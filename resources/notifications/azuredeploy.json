@@ -177,7 +177,7 @@
     },
     "runbookUri": {
       "type": "string",
-      "defaultValue": "https://raw.githubusercontent.com/ugurkocde/TenuVault/252fcc5e81eb7b4e5e519866e7dd5b224d1e5d65/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1",
+      "defaultValue": "https://raw.githubusercontent.com/ugurkocde/TenuVault/0eca2a3e2d1af067b0609ebfee5aaa6b56931daa/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1",
       "metadata": {
         "description": "The default URL pins the same runbook as the desktop installer to a GitHub commit. You can supply your own copy."
       }

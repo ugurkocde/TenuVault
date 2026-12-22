@@ -52,13 +52,15 @@ const notificationHistoryDomains = new Set<string>([DOMAINS.notificationChannels
 const secretPresenceFields: ReadonlyMap<string, string> = new Map([["url", "hasUrl"], ["headerValue", "hasSecret"]])
 
 function notificationSnapshot<T extends object>(snapshot: Partial<T>): Partial<T> {
-  if (!Object.hasOwn(snapshot, "url") && !Object.hasOwn(snapshot, "headerValue")) return snapshot
+  if (!Object.hasOwn(snapshot, "url") && !Object.hasOwn(snapshot, "headerValue") && !Object.hasOwn(snapshot, "syslog")) return snapshot
   // A URL can carry credentials in its path or query. The header value can also be a signing key.
-  const { url, headerValue, ...rest } = snapshot as Partial<T> & { url?: string | null; headerValue?: string | null }
+  // A CA certificate that was removed is not kept either.
+  const { url, headerValue, syslog, ...rest } = snapshot as Partial<T> & { url?: string | null; headerValue?: string | null; syslog?: { caPem?: string | null } | null }
   return {
     ...rest,
     ...(url !== undefined ? { hasUrl: Boolean(url) } : {}),
     ...(headerValue !== undefined ? { hasSecret: Boolean(headerValue) } : {}),
+    ...(syslog ? { syslog: { ...syslog, caPem: syslog.caPem ? "[removed]" : null } } : {}),
   } as Partial<T>
 }
 

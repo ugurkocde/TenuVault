@@ -495,6 +495,7 @@ async function advanceDeploy(deps: FeatureDeps, tenant: string, record: Stored<W
     if (found.length !== 1) return block(deps, tenant, record, actor, "copy-destination", `Pick exactly one ${kind} channel for these alerts, then continue.`)
     const channel = found[0]!
     if (!channel.url) return block(deps, tenant, record, actor, "copy-destination", `The ${kind} channel has no URL to copy.`)
+    if (channel.url.length > 2000) return block(deps, tenant, record, actor, "copy-destination", `The address of the ${kind} channel is longer than the 2,000 characters the watcher takes. Enter a shorter one, then continue.`)
     if (kind === "teams") teamsWebhookUrl = channel.url
     if (kind === "webhook") {
       // Runbook 1.7.0 sends a secret header and the channel's body format like the desktop app.
@@ -781,7 +782,8 @@ async function advanceVerify(deps: FeatureDeps, tenant: string, record: Stored<W
   if (gate.missing.includes("runbook-version") && heartbeat.status === "ok" && heartbeat.runbookVersion) {
     return block(deps, tenant, checked, actor, "runbook-version", `The watcher runbook is ${heartbeat.runbookVersion}; it must support the current alerts configuration and identify its runs. Run the current setup script to upgrade it, then continue here.`)
   }
-  if (lastError && /\b(401|403)\b|forbidden|unauthorized|insufficient privileges|authorization_requestdenied/i.test(lastError)) {
+  // A destination that refuses its secret answers 401 or 403 too, which says nothing about Graph.
+  if (lastError && /\b(401|403)\b|forbidden|unauthorized|insufficient privileges|authorization_requestdenied/i.test(lastError.replace(/\b(webhook|teams): [^;]*/g, ""))) {
     const scheduled = moveToScheduledVerification(deps, tenant, checked, actor)
     return block(deps, tenant, scheduled, actor, "roles-not-effective", "The watcher still cannot read Microsoft Graph. New role assignments can take minutes (rarely hours) to reach a managed identity. Check again later; nothing has been handed over.", true)
   }

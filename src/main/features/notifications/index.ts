@@ -814,10 +814,10 @@ function webhookSettings(current: Pick<ChannelRecord, "headerName" | "headerValu
   return { headerName, headerValue, signRequests, format, preset }
 }
 
-function checkWebhookHeader(settings: WebhookSettings, before: Pick<ChannelRecord, "headerName" | "headerValue"> | null): void {
+function checkWebhookHeader(settings: WebhookSettings, before: Pick<ChannelRecord, "headerName" | "headerValue" | "signRequests"> | null): void {
   // TenuVault sends these itself. A channel saved with one of them before keeps it.
   if (settings.headerName !== (before?.headerName ?? null) && isReservedHeader(settings.headerName)) throw new FeatureError("TenuVault uses that header itself. Pick another header name.")
-  if (settings.headerName && settings.headerValue && settings.headerValue !== before?.headerValue && !fitsHeader(settings.headerValue)) throw new FeatureError("A secret that is sent in a header can only have letters without accents, digits and common symbols. Check that it was copied completely.")
+  if (!settings.signRequests && settings.headerName && settings.headerValue && (settings.headerValue !== before?.headerValue || before?.signRequests) && !fitsHeader(settings.headerValue)) throw new FeatureError("A secret that is sent in a header can only have letters without accents, digits and common symbols. Check that it was copied completely.")
   if (settings.signRequests && !settings.headerValue) throw new FeatureError("Request signing needs a secret value.")
   const header = validateHeader(settings.headerName, settings.headerValue)
   if (!header.ok && !(settings.signRequests && !settings.headerName && settings.headerValue)) throw new FeatureError(header.error)

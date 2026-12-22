@@ -7305,6 +7305,7 @@
       "thatWatcherReadsStorageAccount": "Die watcher leest opslagaccount {{1}}, niet {{2}} van deze tenant.",
       "thatWebhookSecretIsNeither": "Dat webhookgeheim is hier geen header en ook geen ondertekeningssleutel, dus er is niets wat veilig kan worden gekopieerd.",
       "theAddressChangedSoEnter": "Het adres is gewijzigd. Voer het geheim opnieuw in of verwijder het. TenuVault verzendt een opgeslagen geheim nooit naar een nieuw adres.",
+      "theAddressOfTheChannel": "Het adres van het {{1}}-kanaal is langer dan de 2.000 tekens die de watcher accepteert. Voer een korter adres in en ga daarna verder.",
       "theAddressOfYourCollector": "Het adres van uw collector met het pad /services/collector/raw. Noem in het adres een brontype dat de inhoudsindeling leest, zoals de SIEM-pagina van de documentatie laat zien. Schakel de indexerbevestiging voor dit token uit.",
       "theAlertsAreLargerThan": "De waarschuwingen zijn groter dan 500 KB. Kort de voorwaarden in.",
       "theAlertsChangedSinceThis": "De waarschuwingen zijn gewijzigd sinds deze configuratie is bevestigd. Bekijk de controle en start opnieuw.",
@@ -9859,7 +9860,7 @@
     "removeNameNotAnIntune": "{{name}} verwijderen, geen auditcategorie van Intune",
     "removeRecipientIndex": "Ontvanger {{index}} verwijderen",
     "removeTheStoredSecretAlso": "Het opgeslagen geheim verwijderen (schakelt ook ondertekening van aanvragen uit)",
-    "removeThemAndTrustOnly": "Verwijderen en alleen het certificaatarchief van deze computer vertrouwen",
+    "removeTheChannelCertificates": "Verwijderen. Het certificaatarchief van deze computer en de ingebouwde openbare certificeringsinstanties blijven vertrouwd.",
     "removedChannel": "Verwijderd kanaal",
     "removedChannelsAreDroppedFrom": "Verwijderde kanalen vervallen uit deze waarschuwing wanneer u opslaat.",
     "replaceTheCaCertificate": "CA-certificaat vervangen (optioneel)",
@@ -10135,7 +10136,8 @@
     "yourSignInDoesNot": "Uw aanmelding bevat {{missing}} nog niet, dus e-mail vanuit dit kanaal, ook een test, mislukt. Voeg dit toe aan de app-registratie in Entra, verleen beheerderstoestemming en meld u opnieuw aan.",
     "yourSignInDoesNotCarry": "Uw aanmelding bevat {{missing}} nog niet, dus e-mail zou mislukken. Voeg dit toe aan de app-registratie in Entra (configuratieoptie {{setupSwitch}} voor een nieuwe), verleen beheerderstoestemming en meld u opnieuw aan.",
     "yourSignInDoesNotCarryMissing": "Uw aanmelding bevat {{missing}} nog niet, dus e-mail zou mislukken. U kunt de configuratie nu voltooien en dit daarna oplossen: voeg de machtiging toe aan de app-registratie in Entra, verleen beheerderstoestemming en meld u opnieuw aan.",
-    "yourSignInDoesNotCarryMissingWhich": "Uw aanmelding bevat {{missing}} niet, terwijl dit nodig is voor de bewaking van Conditional Access. Voeg dit toe aan de app-registratie in Entra, verleen beheerderstoestemming en meld u opnieuw aan."
+    "yourSignInDoesNotCarryMissingWhich": "Uw aanmelding bevat {{missing}} niet, terwijl dit nodig is voor de bewaking van Conditional Access. Voeg dit toe aan de app-registratie in Entra, verleen beheerderstoestemming en meld u opnieuw aan.",
+    "syslogGetsNoChangesFromAzure": "Syslog-kanalen krijgen geen wijzigingen van Intune of voorwaardelijke toegang zolang een Azure-watcher daarvoor zorgt. Dit geldt voor: {{alerts}}."
   },
   "oib": {
     "aNewerVersionIsIn": "Er is een nieuwere versie in de tenant aanwezig.",

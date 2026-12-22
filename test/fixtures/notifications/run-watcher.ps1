@@ -12,6 +12,7 @@ param(
     [string]$UrlsJson,
     [int]$WebhookStatus,
     [string]$WebhookPreset,
+    [string]$WebhookUrl,
     [string]$RetryAfter
 )
 
@@ -33,6 +34,7 @@ $global:TvRunVariables = @{
     TenuVaultMissedBackupHours = "8760"
     TenuVaultIncludeActor = "true"
 }
+if ($WebhookUrl) { $global:TvRunVariables["TenuVaultWebhookUrl"] = $WebhookUrl }
 if ($WebhookPreset) { $global:TvRunVariables["TenuVaultWebhookPreset"] = $WebhookPreset }
 $variableText = Get-Content -LiteralPath $AlertsVariablePath -Raw
 if ($variableText) { $global:TvRunVariables["TenuVaultAlertRules"] = $variableText.Trim() }

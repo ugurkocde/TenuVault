@@ -314,7 +314,15 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
   for (const [channelKey, until] of cooldown) {
     if (until <= now.getTime()) cooldown.delete(channelKey)
   }
+  // One write for all of them, so a long backlog holds up nobody.
+  const failRemoved = (entries: typeof due): number => {
+    if (entries.length) deps.records.batch(() => {
+      for (const entry of entries) deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "The channel was removed." }), { actor: null, reason: "Channel removed before delivery" })
+    })
+    return entries.length
+  }
   const deliver = async (entries: typeof due): Promise<FlushResult & { held: boolean }> => {
+    const gone = new Set<string>()
     let sent = 0
     let failed = 0
     let held = false
@@ -324,8 +332,10 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
       if (throttled.has(channelKey) || (cooldown.get(channelKey) ?? 0) > now.getTime()) continue
       const channel = channelsOf(deps, tenant).find((candidate) => candidate.id === entry.channelId)
       if (!channel) {
-        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "The channel was removed." }), { actor: null, reason: "Channel removed before delivery" })
-        failed++
+        // Removed while this queue was busy: all its events go in one write, and are skipped below.
+        if (gone.has(entry.channelId)) continue
+        gone.add(entry.channelId)
+        failed += failRemoved(entries.slice(entries.indexOf(entry)).filter((other) => other.channelId === entry.channelId))
         continue
       }
       if (!channel.enabled) continue
@@ -388,8 +398,10 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
     }
   }
   const kinds = new Map(channelsOf(deps, tenant).map((channel) => [channel.id, channel.kind]))
+  const orphaned = failRemoved(due.filter((entry) => !kinds.has(entry.channelId)))
   const queues = new Map<string, typeof due>()
   for (const entry of due) {
+    if (!kinds.has(entry.channelId)) continue
     const queue = `${tenant}:${kinds.get(entry.channelId) === "syslog" ? entry.channelId : ""}`
     queues.set(queue, [...queues.get(queue) ?? [], entry])
   }
@@ -408,7 +420,7 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
   const results = await Promise.allSettled(started)
   const failure = results.find((result) => result.status === "rejected")
   if (failure) throw failure.reason
-  return results.reduce((total, result) => result.status === "fulfilled" ? { sent: total.sent + result.value.sent, failed: total.failed + result.value.failed } : total, { sent: 0, failed: 0 })
+  return results.reduce((total, result) => result.status === "fulfilled" ? { sent: total.sent + result.value.sent, failed: total.failed + result.value.failed } : total, { sent: 0, failed: orphaned })
 }
 
 async function untilAborted(work: Promise<unknown>, signal?: AbortSignal): Promise<void> {

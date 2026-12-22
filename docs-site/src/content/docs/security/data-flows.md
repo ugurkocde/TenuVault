@@ -387,7 +387,7 @@ You choose which [alerts](/notifications/) go to each channel. **This computer**
 
 Off until you add a **Syslog over TLS** channel under **Alerts** > **Channels**. TenuVault then opens a TLS connection from this computer to the collector host and port you entered, for each delivery and each **Send test**, writes one syslog message and closes the connection. The Azure watcher never connects to it.
 
-* **Connection:** TLS 1.2 or later, certificate and host name always checked against this computer's certificate store plus the CA certificates you added to the channel. No plain TCP or UDP. Connect and write each time out after 10 seconds.
+* **Connection:** TLS 1.2 or later, certificate and host name always checked against this computer's certificate store, the built-in public certificate authorities and the CA certificates you added to the channel. No plain TCP or UDP. Connect and write each time out after 10 seconds.
 * **Address checks:** the host is resolved for every delivery and every address is checked before connecting. Private, loopback and internal addresses need the channel's **Allow a private network address** confirmation. Link-local addresses, including the cloud metadata address `169.254.169.254`, and unspecified, multicast and broadcast addresses are always refused.
 * **Sent:** one RFC 5424 syslog message per event in CEF or LEEF, at most 4,096 bytes, with this computer's name as HOSTNAME. It carries the same allowlisted event content as the other alert channels: names, ids, counts, statuses, timestamps, the names of changed settings and, when you opted in, who made a change.
 * **Never sent:** policy content, setting values, tokens, credentials or your backup recovery key.
