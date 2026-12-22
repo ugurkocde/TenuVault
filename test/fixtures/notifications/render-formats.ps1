@@ -40,6 +40,7 @@ if ($Headers) {
         @{ name = "sumo"; secret = "ignored"; preset = "sumo"; headerName = "X-Key" },
         @{ name = "none"; secret = ""; preset = ""; headerName = "" },
         @{ name = "forbidden"; secret = "s"; preset = ""; headerName = "Content-Type" },
+        @{ name = "own"; secret = "s"; preset = ""; headerName = "x-tenuvault-event-id" },
         @{ name = "spaces"; secret = "s"; preset = ""; headerName = "X Key" }
     )
     foreach ($setup in $setups) {

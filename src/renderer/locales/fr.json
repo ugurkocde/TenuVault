@@ -9981,7 +9981,7 @@
     "theSameDestinationAsHere": "la même destination qu'ici",
     "theSameMailSenderRecipients": "le même expéditeur d'e-mail et les mêmes destinataires qu'ici, ainsi qu'une boîte aux lettres de test en dehors de la restriction Exchange",
     "theSameTeamsWorkflowsUrl": "la même URL Workflows de Teams qu'ici",
-    "theSameWebhookUrlAs": "la même URL de webhook qu'ici",
+    "theSameWebhookUrlAs": "la même URL de webhook et le même secret qu'ici, webhookFormat pour un format de corps autre que le JSON standard et, pour une plateforme de journaux ou un en-tête secret, aussi webhookPreset et webhookHeaderName",
     "theScriptCouldNotBe": "Le script n'a pas pu être chargé.",
     "theSecretIsOnlyUsed": "Le secret sert uniquement à signer les requêtes et n'est jamais envoyé.",
     "theSecretValueIsStored": "La valeur du secret est stockée sur cet ordinateur, envoyée uniquement à votre point de terminaison et n'est plus jamais affichée.",
