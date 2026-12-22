@@ -5,13 +5,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { Tenant } from "../../src/portal/contexts/TenantContext"
 import type { NotificationRule, NotificationsStatus, PublicChannel, WatcherDeployView } from "../../src/renderer/features/notifications/api"
+import { testEvent } from "../../src/shared/notifications/envelope"
 import { optionalPermissionStatus, type OptionalPermissionId } from "../../src/shared/services/optional-permissions"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const opened = vi.hoisted(() => [] as string[])
 const permissionState = vi.hoisted(() => ({ scopes: null as string[] | null }))
-const state = vi.hoisted(() => ({ status: null as unknown as NotificationsStatus, watchUpdates: [] as unknown[], pushes: [] as unknown[], added: [] as unknown[], channelsAdded: [] as unknown[], tested: [] as unknown[], updatedRules: [] as unknown[], updatedChannels: [] as unknown[], deployStarts: [] as unknown[], afterTest: null as null | (() => void), pushFails: false }))
+const state = vi.hoisted(() => ({ status: null as unknown as NotificationsStatus, watchUpdates: [] as unknown[], pushes: [] as unknown[], added: [] as unknown[], channelsAdded: [] as unknown[], tested: [] as unknown[], updatedRules: [] as unknown[], updatedChannels: [] as unknown[], deployStarts: [] as unknown[], afterTest: null as null | (() => void), pushFails: false, delivery: null as unknown, deliveryReads: 0 }))
 
 vi.mock("../../src/renderer/features/notifications/api", async (original) => ({
   ...(await original<typeof import("../../src/renderer/features/notifications/api")>()),
@@ -21,6 +22,8 @@ vi.mock("../../src/renderer/features/notifications/api", async (original) => ({
     listAuditCategories: async () => ({ categories: ["Compliance"], source: "known" }),
     listAlertSuggestions: async () => ({ policies: [], settings: [], backup: null, error: null }),
     pushWatcherAlerts: async (_tenant: unknown, body: unknown = {}) => { state.pushes.push(body); if (state.pushFails && (body as { write?: boolean }).write !== false) throw new Error("storage refused the write"); return { watcherAlerts: state.status.watcherAlerts, skipped: [], uncovered: [] } },
+    getDelivery: async () => { state.deliveryReads++; return state.delivery },
+    getCardLayout: async () => ({ layout: null }),
     exportWatcherAlerts: async () => ({ document: { schema: "tenuvault.watcher-alerts/v1", alerts: [{ id: "r" }] }, json: "{}", skipped: [], uncovered: [] }),
     addRule: async (_tenant: unknown, body: unknown) => { state.added.push(body); return { rule: { ...(body as object), id: `rule-${state.added.length}` } } },
     updateRule: async (_tenant: unknown, ruleId: string, body: unknown) => { state.updatedRules.push({ ruleId, body }); return { rule: body } },
@@ -387,6 +390,22 @@ describe("the Alerts page", () => {
     act(() => radio("Exact name").click())
     expect(radio("Exact name").getAttribute("aria-checked")).toBe("true")
     expect(dialog.textContent).toContain("Renaming the policy stops its alerts")
+  })
+
+  it("reads a delivery again after it was closed, so a name left out since then is gone", async () => {
+    state.status = { ...empty, deliveries: [{ id: "d1", eventType: "intune.change", title: "One change", channelTitle: "SIEM", state: "sent", attempts: 1, lastError: null, at: "2026-11-06T09:00:00Z" }] }
+    const delivery = (actor?: string) => ({ id: "d1", channelTitle: "SIEM", channelKind: "webhook", state: "sent", attempts: 1, lastError: null, sentAt: "2026-11-06T09:00:00Z", envelope: { ...testEvent({ tenantId: "11111111-1111-4111-8111-111111111111", tenantName: "Contoso", occurredAt: "2026-11-06T09:00:00Z", channelTitle: "SIEM", source: "desktop" }), items: [{ title: "Baseline", ...(actor ? { actor } : {}) }] }, request: null })
+    const container = await render(DeliveriesTab, true)
+    const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)) })
+    const view = async () => { act(() => [...container.querySelectorAll("button")].find((button) => button.textContent === "View")!.click()); const first = document.body.textContent; await settle(); return `${first}${document.body.textContent}` }
+    state.delivery = delivery("ada@contoso.test")
+    expect(await view()).toContain("ada@contoso.test")
+    act(() => ([...document.querySelectorAll('[role="dialog"] button')].at(-1) as HTMLButtonElement).click())
+    await settle()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    state.delivery = delivery()
+    expect(await view()).not.toContain("ada@contoso.test")
+    expect(state.deliveryReads).toBe(2)
   })
 
   it("shows a queue warning even when only the most recent deliveries are listed", async () => {

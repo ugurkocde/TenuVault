@@ -2806,18 +2806,20 @@ function ConvertTo-TvCef {
     return & $build $state.Title $state.Summary
 }
 
-# The exact body and content type of one webhook post. Standard JSON keeps the content
-# type this runbook always sent.
+# The exact body and content type of one webhook post. A generic webhook keeps the content
+# type this runbook always sent. Elastic Agent compares the whole value, so the presets send
+# the desktop app's.
 function Get-TvWebhookBody {
     param([Parameter(Mandatory)][object]$Envelope, [string]$Format, [string]$Preset, [string]$DeviceVersion)
     $chosen = Get-TvWebhookFormat -Format $Format -Preset $Preset
+    $json = if ($chosen.preset -eq "generic") { "application/json; charset=utf-8" } else { "application/json" }
     switch ($chosen.format) {
         "cef" { return [pscustomobject]@{ body = ConvertTo-TvCef -Envelope $Envelope -DeviceVersion $DeviceVersion; contentType = "text/plain; charset=utf-8" } }
         "flat-json" {
-            if ($chosen.preset -eq "datadog") { return [pscustomobject]@{ body = "[$(ConvertTo-TenuVaultCanonicalJson (ConvertTo-TvDatadogLog $Envelope))]"; contentType = "application/json; charset=utf-8" } }
-            return [pscustomobject]@{ body = ConvertTo-TenuVaultCanonicalJson (ConvertTo-TvFlatEvent $Envelope); contentType = "application/json; charset=utf-8" }
+            if ($chosen.preset -eq "datadog") { return [pscustomobject]@{ body = "[$(ConvertTo-TenuVaultCanonicalJson (ConvertTo-TvDatadogLog $Envelope))]"; contentType = $json } }
+            return [pscustomobject]@{ body = ConvertTo-TenuVaultCanonicalJson (ConvertTo-TvFlatEvent $Envelope); contentType = $json }
         }
-        default { return [pscustomobject]@{ body = ConvertTo-TenuVaultCanonicalJson $Envelope; contentType = "application/json; charset=utf-8" } }
+        default { return [pscustomobject]@{ body = ConvertTo-TenuVaultCanonicalJson $Envelope; contentType = $json } }
     }
 }
 
