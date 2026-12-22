@@ -239,6 +239,8 @@ Electron with a React renderer (Vite) and a Node main process.
 Releases (nightly on every green push to `main`, stable from a version tag) and the signing
 secrets they need are described in [RELEASING.md](RELEASING.md).
 
+Development needs Node.js 26 LTS, the version CI uses.
+
 ```bash
 npm ci
 node scripts/build-mcp-bridge.mjs  # Go for the bridge and the platform SDK for device verification

@@ -47,6 +47,9 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
 
       - name: Resolve the tag and commit
         id: find
@@ -342,6 +345,9 @@ jobs:
           sparse-checkout: |
             .github/scripts
             scripts/nightly-verification
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
 
       # Which checks passed, failed or were cancelled, and whether this run may record and alert
       # (.github/scripts/nightly-verification-outcome.mjs has the rules).
