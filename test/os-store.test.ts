@@ -325,6 +325,44 @@ it("refuses the fixed key Electron falls back to on Linux", async () => {
   await expect(OsCrypt.create(safeStorage, "v11")).resolves.toBeInstanceOf(OsCrypt)
 })
 
+/** The credential store of another user: its own key works, but the saved data does not open. */
+const otherUser: AsyncSafeStorage = {
+  encryptStringAsync: async (text) => Buffer.from(`other${text}`),
+  decryptStringAsync: async (data) => {
+    if (!data.toString().startsWith("other")) throw new Error("Error while decrypting the ciphertext provided to safeStorage.decryptStringAsync.")
+    return { result: data.toString().slice(5), shouldReEncrypt: false }
+  },
+}
+
+it("changes nothing when it is started once as another user", async () => {
+  earlierVersion().set("a", "1")
+  const store = await start({ ...safeStorage, encryptStringAsync: neverAfter(1) })
+  store.set("backup.keyring", "K1")
+  const before = [readFileSync(file), readFileSync(`${file}.pending`)]
+  await expect(start(otherUser)).rejects.toThrow(UnreadableStoreError)
+  expect(readdirSync(root).sort()).toEqual(["app-state.bin", "app-state.bin.pending"])
+  expect([readFileSync(file), readFileSync(`${file}.pending`)]).toEqual(before)
+  expect((await start()).get("backup.keyring")).toBe("K1")
+})
+
+it("keeps the last save when the store file itself is damaged", async () => {
+  earlierVersion().set("a", "1")
+  const store = await start({ ...safeStorage, encryptStringAsync: neverAfter(1) })
+  store.set("a", "2")
+  const pending = readFileSync(`${file}.pending`)
+  writeFileSync(file, "damaged")
+  await expect(start()).rejects.toThrow(UnreadableStoreError)
+  expect(readFileSync(`${file}.pending`)).toEqual(pending)
+})
+
+it("does not take a damaged first save for a new install", async () => {
+  const store = await start({ ...safeStorage, encryptStringAsync: neverAfter(1) })
+  store.set("backup.keyring", "K1")
+  writeFileSync(`${file}.pending`, "damaged")
+  await expect(start()).rejects.toThrow(UnreadableStoreError)
+  expect(readdirSync(root)).toEqual(["app-state.bin.pending"])
+})
+
 /** Encrypts `count` times, then never answers again, like an app that ends right after a save. */
 function neverAfter(count: number): AsyncSafeStorage["encryptStringAsync"] {
   let left = count

@@ -312,9 +312,14 @@ async function osCrypt(): Promise<{ crypt: OsCrypt; encrypted: boolean }> {
   }
 }
 
+/** Tells a waiting user why TenuVault closes when the credential store refused access. */
+function reportLockedStore(error: unknown): void {
+  if (error instanceof LockedStoreError && (!headless || openRequested)) dialog.showErrorBox("TenuVault cannot unlock its saved data.", error.message)
+}
+
 /**
- * Opens an encrypted store. If it cannot be decrypted (for example the Keychain prompt
- * was denied), the user chooses between quitting, so nothing is lost, and starting over.
+ * Opens an encrypted store. If it cannot be decrypted (for example because another user saved
+ * it), the user chooses between quitting, so nothing is lost, and starting over.
  * `startOver` says what starting over means for this store; the default fits the stores
  * that hold sign-ins and the license.
  */
@@ -333,7 +338,7 @@ async function openStore(filePath: string, crypt: OsCrypt, startOver = "your sav
       message: "TenuVault cannot unlock its saved data.",
       detail:
         process.platform === "darwin"
-          ? `Allow TenuVault to access its Keychain item and start the app again. If that does not help, start over: ${startOver}`
+          ? `The data may have been saved with another Keychain, for example that of another macOS user. Start the app as that user, or start over: ${startOver}`
           : `The data may have been created by another Windows user. Start the app as that user, or start over: ${startOver}`,
       buttons: ["Quit", startOverButton],
       defaultId: 0,
@@ -3696,6 +3701,7 @@ async function bootstrap(): Promise<void> {
       if (open) void health.check(open, "launch").catch(() => undefined)
     }).catch(error => {
       console.error("[app] Failed to open the desktop:", error)
+      reportLockedStore(error)
       quitting = true
       app.quit()
     })
@@ -3968,7 +3974,7 @@ if (shouldStart) void app.whenReady().then(async () => {
 }).catch((error: unknown) => {
   logScheduledRun?.("Run failed during startup; quitting")
   console.error("[app] Failed to start:", error)
-  if (error instanceof LockedStoreError && !headless) dialog.showErrorBox("TenuVault cannot unlock its saved data.", error.message)
+  reportLockedStore(error)
   quitting = true
   app.quit()
 })

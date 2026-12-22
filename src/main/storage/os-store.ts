@@ -118,7 +118,8 @@ export class OsCrypt {
  * The file keeps the format of every earlier version, so an older TenuVault can open it.
  * A `.pending` file left by a crash is used at the next start, but only while the file is still the
  * one it was written against. Otherwise that file is newer, for example because an older version
- * saved in between, and the leftover is dropped.
+ * saved in between, and the leftover is dropped. (macOS encrypts the same text to the same bytes, so
+ * an older version that ends on exactly the text of that file does not count as newer.)
  */
 export class OsFile {
   private readonly pendingPath: string
@@ -137,20 +138,17 @@ export class OsFile {
 
   /**
    * The saved text, null when nothing was saved. An unreadable `.pending` throws, or with
-   * `keepOlderSave` is put aside so the save before it is used.
+   * `keepOlderSave` is put aside so the save before it is used, if there is one.
    */
   async read(keepOlderSave = false): Promise<string | null> {
     const file = readOptional(this.path)
     this.base = file && digest(file)
-    let text = await this.readPending(keepOlderSave)
-    if (text !== null) this.unpublished = text
-    else if (file) {
-      const decrypted = await this.crypt.decrypt(file)
-      text = decrypted.result
-      if (decrypted.shouldReEncrypt) this.unpublished = text
-    }
+    // First, so that `.pending` is left alone when this start has the wrong key, for example that of another user.
+    const saved = file && await this.crypt.decrypt(file)
+    const pending = await this.readPending(keepOlderSave && file !== null)
+    if (pending !== null || saved?.shouldReEncrypt) this.unpublished = pending ?? saved!.result
     await this.publish()
-    return text
+    return pending ?? saved?.result ?? null
   }
 
   /**
