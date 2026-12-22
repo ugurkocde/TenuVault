@@ -47,7 +47,7 @@
       "type": "securestring",
       "defaultValue": "",
       "metadata": {
-        "description": "https URL the watcher POSTs notification JSON to. Stored as an encrypted Automation variable. Leave empty when there is no webhook."
+        "description": "https URL the watcher POSTs notifications to. Stored with the webhook settings below as one encrypted Automation variable, TenuVaultWebhook. Leave empty when there is no webhook."
       }
     },
     "webhookSecret": {
@@ -243,18 +243,6 @@
         "value": "[parameters('teamsCardLayout')]"
       },
       {
-        "name": "TenuVaultWebhookFormat",
-        "value": "[parameters('webhookFormat')]"
-      },
-      {
-        "name": "TenuVaultWebhookPreset",
-        "value": "[parameters('webhookPreset')]"
-      },
-      {
-        "name": "TenuVaultWebhookHeaderName",
-        "value": "[parameters('webhookHeaderName')]"
-      },
-      {
         "name": "TenuVaultAlertRules",
         "value": ""
       },
@@ -401,19 +389,19 @@
         "[resourceId('Microsoft.Automation/automationAccounts', parameters('automationAccountName'))]"
       ],
       "properties": {
-        "value": "[substring(string(createArray(parameters('webhookUrl'))), 1, sub(length(string(createArray(parameters('webhookUrl')))), 2))]",
+        "value": "[substring(string(createArray(if(empty(parameters('webhookUrl')), '', 'moved-to-TenuVaultWebhook'))), 1, sub(length(string(createArray(if(empty(parameters('webhookUrl')), '', 'moved-to-TenuVaultWebhook')))), 2))]",
         "isEncrypted": true
       }
     },
     {
       "type": "Microsoft.Automation/automationAccounts/variables",
       "apiVersion": "2023-11-01",
-      "name": "[concat(parameters('automationAccountName'), '/TenuVaultWebhookSecret')]",
+      "name": "[concat(parameters('automationAccountName'), '/TenuVaultWebhook')]",
       "dependsOn": [
         "[resourceId('Microsoft.Automation/automationAccounts', parameters('automationAccountName'))]"
       ],
       "properties": {
-        "value": "[substring(string(createArray(parameters('webhookSecret'))), 1, sub(length(string(createArray(parameters('webhookSecret')))), 2))]",
+        "value": "[substring(string(createArray(if(empty(parameters('webhookUrl')), '', string(createObject('url', parameters('webhookUrl'), 'secret', parameters('webhookSecret'), 'format', parameters('webhookFormat'), 'preset', parameters('webhookPreset'), 'headerName', parameters('webhookHeaderName')))))), 1, sub(length(string(createArray(if(empty(parameters('webhookUrl')), '', string(createObject('url', parameters('webhookUrl'), 'secret', parameters('webhookSecret'), 'format', parameters('webhookFormat'), 'preset', parameters('webhookPreset'), 'headerName', parameters('webhookHeaderName'))))))), 2))]",
         "isEncrypted": true
       }
     },

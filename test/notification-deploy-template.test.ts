@@ -61,14 +61,16 @@ describe("the watcher Deploy to Azure template", () => {
     const read = [...new Set([...runbook.matchAll(/Get-TvAutomationVariable\s+"(TenuVault[A-Za-z]+)"/g)].map((match) => match[1]))]
     expect(read.length).toBeGreaterThanOrEqual(14)
     const written = JSON.stringify(template.resources.filter((resource) => resource.type === "Microsoft.Automation/automationAccounts/variables")) + JSON.stringify(template.variables)
-    // The template keeps one variable per webhook setting; the runbook reads both forms.
-    for (const name of [...read.filter((name) => name !== "TenuVaultWebhook"), ...["Url", "Secret", "Format", "Preset", "HeaderName"].map((name) => `TenuVaultWebhook${name}`)]) expect(written, name).toContain(name)
+    for (const name of read) expect(written, name).toContain(name)
+    // One variable holds the whole webhook, so a run never reads only a part of it. The separate ones are not written.
+    for (const name of ["Secret", "Format", "Preset", "HeaderName"]) expect(written).not.toContain(`TenuVaultWebhook${name}`)
+    for (const [key, parameter] of [["url", "webhookUrl"], ["secret", "webhookSecret"], ["format", "webhookFormat"], ["preset", "webhookPreset"], ["headerName", "webhookHeaderName"]]) expect(written).toContain(`'${key}', parameters('${parameter}')`)
     for (const secret of ["webhookUrl", "webhookSecret", "teamsWebhookUrl"]) expect(template.parameters[secret]?.type, secret).toBe("securestring")
     const encrypted = template.resources.filter((resource) => resource.type === "Microsoft.Automation/automationAccounts/variables" && resource.properties.isEncrypted === true)
     expect(encrypted.length).toBe(3)
     expect(JSON.stringify(encrypted)).toContain("TenuVaultTeamsWebhookUrl")
     expect(JSON.stringify(encrypted)).toContain("TenuVaultWebhookUrl")
-    expect(JSON.stringify(encrypted)).toContain("TenuVaultWebhookSecret")
+    expect(JSON.stringify(encrypted)).toContain("/TenuVaultWebhook')")
     // Automation string variables are stored JSON encoded, not just wrapped in quotes: a
     // Teams card layout is itself JSON, and plain quoting would corrupt it at deploy time.
     const values = template.resources.filter((resource) => resource.type === "Microsoft.Automation/automationAccounts/variables").map((resource) => String(resource.properties.value))

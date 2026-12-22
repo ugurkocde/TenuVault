@@ -2169,7 +2169,7 @@ function Get-TvAutomationVariable {
 
 # The webhook: address, secret, body format, preset and header name. The setup script writes
 # them as one encrypted variable, so an address is never paired with another one's secret.
-# Older setups and the deployment template use one variable each.
+# Older setups and deployments used one variable each.
 function Get-TvWebhookSettings {
     $names = @("secret", "format", "preset", "headerName", "url")
     foreach ($attempt in 1..2) {
@@ -2851,7 +2851,8 @@ function Get-TvWebhookHeaders {
     if ($HeaderName) {
         # The same rule as the desktop app and the setup script, so a hand edited variable
         # fails with a clear message instead of an HTTP client error.
-        $forbidden = @("host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect")
+        # The four last ones are sent by the watcher itself.
+        $forbidden = @("host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect", "x-tenuvault-event-id", "x-tenuvault-timestamp", "x-tenuvault-signature", "x-splunk-request-channel")
         if ($HeaderName -cnotmatch '^[A-Za-z0-9-]{1,64}$' -or $forbidden -contains $HeaderName.ToLowerInvariant()) {
             throw "TenuVaultWebhookHeaderName '$(Get-TvClean $HeaderName 64)' is not an allowed header name."
         }
