@@ -13,15 +13,15 @@ A tenant in TenuVault is one Microsoft tenant you have signed in to, together wi
 | **Dashboard** | Sidebar | Backup overview of the selected tenant |
 | **All tenants** | Sidebar, when two or more tenants are connected | Status of every connected tenant at a glance |
 | **Tenants** | Sidebar | The **Tenant Management** page: rename, tag, refresh, back up and remove tenants |
-| **Services** | Below **Tenants** in the sidebar | **Entra ID** and **Intune** shortcuts to filtered backup contents for the selected tenant |
+| **Entra ID** and **Intune** | Under **Protect** > **Backup & Restore** | **Entra ID** and **Intune** shortcuts to filtered backup contents for the selected tenant |
 | **Settings** | Sidebar | Sign in again and change where a tenant's backups are stored |
-| **License** | Sidebar | License state of each tenant and license sharing |
+| **License** | **More** in the sidebar | License state of each tenant and license sharing |
 
-Below **Dashboard** and **Tenants**, the sidebar lists **Services** followed by **Protect** (backups, App Backup, drift, Copy to Tenants and alerts), **Baselines** (OpenIntuneBaseline, CIS Benchmarks and frameworks) and **Oversight** (reports, audit log, governance, changes and operations). Select a group's heading to fold it away; TenuVault remembers folded groups on this computer, and a dot next to a folded heading shows that the open page is inside it. The arrow next to **Frameworks** folds its list of frameworks the same way, with the same dot. **Help** at the bottom of the sidebar opens **What's new**, **Share feedback** and **Support**.
+Select **Protect**, **Baselines** or **Oversight** to expand or fold a group. TenuVault remembers folded groups on this computer. Open **More** at the bottom of the sidebar for **Local MCP**, **License**, **What's new**, **Share feedback** and **Support**.
 
-The **Services** group below **Dashboard** and **Tenants** lists Entra ID and Intune. **Protect** follows with Backup & Restore, App Backup, Drift Detection, Copy to Tenants and Alerts. A service marked **Off** opens **Settings > Services and permissions**, where you can turn it on. The badges follow the selected tenant and update when a service changes. An enabled service opens **Backup & Restore** with that service selected; its sidebar entry stays highlighted until you choose **All** in the page's **Service** filter.
+Use **Find a page** (Ctrl+K on Windows or Command+K on macOS) to search across groups, including folded ones. Press Enter to open the first result or Escape to clear your search. Select the star beside a page to move it to **Pinned**. You can pin up to four pages on this computer. Select a filled star to return the page to its group.
 
-![Services above Protect, alongside the backup timeline](/images/sidebar/services-group-light.png)
+Under **Backup & Restore**, select **Entra ID** or **Intune** to filter the backup contents for the selected tenant. Choose **All** in the **Service** filter to clear the selection. A service marked **Off** or **Needs access** opens **Settings** > **Services and permissions**, even when pinned.
 
 ## Switch between tenants
 
