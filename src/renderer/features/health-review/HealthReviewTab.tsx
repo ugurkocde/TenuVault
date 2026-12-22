@@ -37,12 +37,12 @@ export default function HealthReviewTab({ tenant, plan, allowed }: FeatureTabPro
   const reviewing = reviewTask?.status === "running"
   const startReview = () => {
     if (!reviewKey) return
-    startBackgroundTask(reviewKey, { title: ui("common.healthReview"), detail: ui("healthReview.reviewingBackupsOfTenantName", { tenantName: tenant.name }), href: "/portal/operations/health-review", tenantId }, async () => {
+    startBackgroundTask(reviewKey, { title: () => ui("common.healthReview"), detail: () => ui("healthReview.reviewingBackupsOfTenantName", { tenantName: tenant.name }), href: "/portal/operations/health-review", tenantId }, async () => {
       try {
         const result = await healthApi.run(tenant)
-        const outcome = `${reviewOutcome(result.run.status)} ${uiKnown(result.run.summary)}`
+        const outcome = () => `${reviewOutcome(result.run.status)} ${uiKnown(result.run.summary)}`
         // A run that could not read the tenant at all is a failure, not a completed review.
-        if (result.run.status === "could-not-authenticate" || result.run.status === "failed") throw new Error(outcome)
+        if (result.run.status === "could-not-authenticate" || result.run.status === "failed") throw new Error(outcome())
         return outcome
       } finally {
         refresh()

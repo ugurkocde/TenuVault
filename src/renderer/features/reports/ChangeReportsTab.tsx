@@ -95,10 +95,10 @@ function NewReport({ tenant, reports, onCreated, onOpen }: { tenant: FeatureTabP
   const running = task?.status === "running"
   const generate = (chosen: { baseline: string; comparison: string }) => {
     if (!key) return
-    startBackgroundTask(key, { title: ui("reports.changeReport"), detail: ui("reports.comparingBackupsOfTenantName", { tenantName: tenant.name }), href: "/portal/reports", tenantId }, async () => {
+    startBackgroundTask(key, { title: () => ui("reports.changeReport"), detail: () => ui("reports.comparingBackupsOfTenantName", { tenantName: tenant.name }), href: "/portal/reports", tenantId }, async () => {
       const result = await reportsApi.generate(tenant, chosen)
       onCreated(result.report.id)
-      return uiKnown(result.report.summary)
+      return () => uiKnown(result.report.summary)
     })
   }
   const describe = (id: string | undefined) => {
@@ -228,10 +228,10 @@ function ReportRow({ tenant, report, open, onToggle, recipients, readOnly, onCha
   const regenerating = regenTask?.status === "running"
   const regenerate = () => {
     if (!regenKey) return
-    startBackgroundTask(regenKey, { title: ui("reports.changeReport"), detail: ui("reports.comparingBackupsOfTenantName", { tenantName: tenant.name }), href: "/portal/reports", tenantId }, async () => {
+    startBackgroundTask(regenKey, { title: () => ui("reports.changeReport"), detail: () => ui("reports.comparingBackupsOfTenantName", { tenantName: tenant.name }), href: "/portal/reports", tenantId }, async () => {
       const result = await reportsApi.generate(tenant, { baseline: report.from.id, comparison: report.to.id })
       onRegenerated(result.report.id)
-      return uiKnown(result.report.summary)
+      return () => uiKnown(result.report.summary)
     })
   }
   const jumpToRecipients = () => {

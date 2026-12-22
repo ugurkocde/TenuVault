@@ -1268,7 +1268,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
           reset(); setError(""); setErrorAt("compare")
           const chosenReference = reference
           const chosenPolicies = policies
-          startBackgroundTask(compareKey, { title: ui("frameworks.frameworkComparison", { framework: uiKnown(framework.name) }), detail: ui("frameworks.readingTenantPoliciesAndComparing"), href: `/portal/frameworks/${framework.id}`, tenantId: credentials!.tenantId }, async () => {
+          startBackgroundTask(compareKey, { title: () => ui("frameworks.frameworkComparison", { framework: uiKnown(framework.name) }), detail: () => ui("frameworks.readingTenantPoliciesAndComparing"), href: `/portal/frameworks/${framework.id}`, tenantId: credentials!.tenantId }, async () => {
             try {
               const result = await request<Assessment>({ action: "assess", tenantId: credentials!.tenantId, appId: credentials!.appId, frameworkId: framework.id, reference: chosenReference, policies: chosenPolicies })
               // The result belongs to the captured pack: install both together, so a pack

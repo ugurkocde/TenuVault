@@ -6,14 +6,17 @@
  * task instead of starting a second one.
  */
 import { uiText } from "@desktop/lib/i18n"
+/** A function is called whenever the text is shown, so that a running task follows a change of the language. */
+export type TaskText = string | (() => string)
+export const taskText = (text: TaskText): string => typeof text === "function" ? text() : text
 export type BackgroundTaskStatus = "running" | "completed" | "failed"
 
 export interface BackgroundTask {
   /** The dedupe key the task was started with, for example `hygiene:<tenantId>`. */
   id: string
-  title: string
+  title: TaskText
   /** The current step while running, or the outcome once finished. */
-  detail?: string
+  detail?: TaskText
   /** 0 to 100 when the work can measure itself; undefined shows an indeterminate bar. */
   percent?: number
   status: BackgroundTaskStatus
@@ -27,13 +30,13 @@ export interface BackgroundTask {
 }
 
 export interface BackgroundTaskReport {
-  detail?: string
+  detail?: TaskText
   percent?: number
 }
 
 export interface BackgroundTaskOptions {
-  title: string
-  detail?: string
+  title: TaskText
+  detail?: TaskText
   href?: string
   tenantId?: string
 }
@@ -53,7 +56,7 @@ export interface BackgroundTaskStore {
    * starting anything when a task with that key is already running. The string `work` returns,
    * when any, becomes the completed detail.
    */
-  start: (key: string, options: BackgroundTaskOptions, work: (report: (update: BackgroundTaskReport) => void) => Promise<string | void>) => boolean
+  start: (key: string, options: BackgroundTaskOptions, work: (report: (update: BackgroundTaskReport) => void) => Promise<TaskText | void>) => boolean
   dismiss: (id: string) => void
   clearFinished: () => void
   getSnapshot: () => BackgroundTask[]

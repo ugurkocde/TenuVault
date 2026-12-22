@@ -217,4 +217,9 @@ it("prints app details in the interface language", () => {
   expect(lines(german)).toEqual(expect.arrayContaining(["\u00abIntune Win32 app details\u00bb \u00b7 TenuVault", "\u00abPublisher\u00bb", "Contoso", "14. Okt. 2026, 08:45 UTC", "\u00abNot specified\u00bb", "Detect.ps1 (\u00abdetection\u00bb)", "setup.exe"]))
   setSpeaker(null)
   expect(appDetailsHtml(app)).toBe(english)
+  // English keeps the values of Microsoft Graph, other languages name them.
+  const assigned = { ...app, assignments: [{ intent: "required", target: "allDevicesAssignmentTarget", groupId: null }, { intent: "available", target: "groupAssignmentTarget", groupId: "g1" }] } as unknown as IntuneAppDetails
+  expect(lines(appDetailsHtml(assigned))).toEqual(expect.arrayContaining(["required \u00b7 allDevicesAssignmentTarget", "available \u00b7 groupAssignmentTarget \u00b7 g1"]))
+  speakGerman()
+  expect(lines(appDetailsHtml(assigned))).toEqual(expect.arrayContaining(["\u00abRequired\u00bb \u00b7 \u00abAll devices\u00bb", "\u00abAvailable\u00bb \u00b7 \u00abIncluded group\u00bb \u00b7 g1"]))
 })

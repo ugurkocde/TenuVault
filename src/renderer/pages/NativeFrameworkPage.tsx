@@ -125,11 +125,11 @@ export default function NativeFrameworkPage({ framework }: { framework: Framewor
   const exportKey = (format: 'pdf' | 'csv' | 'json', runId: string) => `export:${framework.id}:${runId}:${format}`
   const exportRun = (format: 'pdf' | 'csv' | 'json', runId: string) => {
     const requestBody = { ...body, tenantName: selectedTenant?.name, action: `native-${format}`, runId }
-    startBackgroundTask(exportKey(format, runId), { title: ui("frameworks.frameworkFormatExport", { framework: framework.name, format: format.toUpperCase() }), detail: ui("frameworks.buildingTheFormatExport", { format: format.toUpperCase() }), href: `/portal/frameworks/${framework.id}`, tenantId: credentials?.tenantId }, async () => {
+    startBackgroundTask(exportKey(format, runId), { title: () => ui("frameworks.frameworkFormatExport", { framework: framework.name, format: format.toUpperCase() }), detail: () => ui("frameworks.buildingTheFormatExport", { format: format.toUpperCase() }), href: `/portal/frameworks/${framework.id}`, tenantId: credentials?.tenantId }, async () => {
       const response = await fetch('/api/frameworks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(requestBody) })
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? ui("frameworks.exportFailed"))
       download(await response.blob(), `${framework.id}-${runId}.${format}`)
-      return ui("frameworks.frameworkFormatExportDownloaded", { framework: framework.name, format: format.toUpperCase() })
+      return () => ui("frameworks.frameworkFormatExportDownloaded", { framework: framework.name, format: format.toUpperCase() })
     })
   }
   const backgroundTasks = useBackgroundTasks()

@@ -44,10 +44,10 @@ export default function HygieneTab({ tenant, plan, allowed }: FeatureTabProps) {
   const scanning = scanTask?.status === "running"
   const startScan = () => {
     if (!scanKey) return
-    startBackgroundTask(scanKey, { title: ui("hygiene.hygieneScan"), detail: ui("hygiene.scanningTheLatestBackupOf", { tenantName: tenant.name }), href: "/portal/governance/hygiene", tenantId: tenant.credentials?.tenantId }, async () => {
+    startBackgroundTask(scanKey, { title: () => ui("hygiene.hygieneScan"), detail: () => ui("hygiene.scanningTheLatestBackupOf", { tenantName: tenant.name }), href: "/portal/governance/hygiene", tenantId: tenant.credentials?.tenantId }, async () => {
       await runScan(tenant)
       await client.invalidateQueries({ queryKey: ["hygiene", tenant.credentials?.tenantId] })
-      return ui("hygiene.hygieneScanOfTenantName", { tenantName: tenant.name })
+      return () => ui("hygiene.hygieneScanOfTenantName", { tenantName: tenant.name })
     })
   }
 

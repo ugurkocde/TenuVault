@@ -6,7 +6,7 @@ import { Progress } from "~/components/ui/progress"
 import { useSelectedTenant, useTenants } from "~/contexts/TenantContext"
 import { cn } from "~/lib/utils"
 import { cisRunDisplayPhase, cisRunHeading, cisRunProgress } from "../../shared/frameworks/cis-run"
-import { clearFinishedBackgroundTasks, dismissBackgroundTask, noteBackgroundTaskTenant, taskHref, useBackgroundTasks } from "../lib/background-tasks"
+import { clearFinishedBackgroundTasks, dismissBackgroundTask, noteBackgroundTaskTenant, taskHref, taskText, useBackgroundTasks } from "../lib/background-tasks"
 import { useCisJobs } from "../lib/cis-jobs"
 import { cancelDriftScan, useDriftJobs } from "../lib/drift-jobs"
 import { elapsedText } from "../lib/duration"
@@ -211,8 +211,8 @@ export function BackgroundTasksPanel() {
     ...mirrored,
     ...local.map<PanelTask>((task) => ({
       id: task.id,
-      title: task.title,
-      detail: task.detail,
+      title: taskText(task.title),
+      detail: task.detail && taskText(task.detail),
       percent: task.percent,
       status: task.status,
       startedAt: task.startedAt,
