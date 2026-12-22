@@ -8,7 +8,6 @@ import { notificationsApi, type WatcherDeployView } from "./api"
 
 const VARIABLE_NAMES: Record<string, string | UiKey> = {
   teams: "TenuVaultTeamsWebhookUrl",
-  webhook: uiSource("notifications.tenuvaultwebhookurlAndTenuvaultwebhooksecretForSigned"),
   mail: uiSource("notifications.tenuvaultmailsenderAndTenuvaultmailrecipients"),
 }
 
@@ -49,7 +48,9 @@ export function WatcherDeployProgress({ tenant, job, onJob, onChanged }: {
     }
   }
   const blocked = job.state === "blocked" || job.state === "failed" || job.state === "interrupted"
-  const variables = new Intl.ListFormat(uiLanguage(), { type: "conjunction" }).format(job.plan.destinationKinds.map((kind) => ui(VARIABLE_NAMES[kind]!)))
+  // The setup script writes the webhook as one variable, so it is not set by hand like the others.
+  const byHand = job.plan.destinationKinds.filter((kind) => kind !== "webhook")
+  const variables = new Intl.ListFormat(uiLanguage(), { type: "conjunction" }).format(byHand.map((kind) => ui(VARIABLE_NAMES[kind]!)))
   const findings = job.findings.filter((finding) => finding.severity !== "info")
   return (
     <div className="space-y-3" aria-live="polite">
@@ -123,9 +124,10 @@ export function WatcherDeployProgress({ tenant, job, onJob, onChanged }: {
       {job.blockedReason === "needs-destination" && (
         <div className="space-y-2">
           <p className="text-sm text-gray-800">
-            {job.plan.destinationKinds.includes("mail")
+            {byHand.length < job.plan.destinationKinds.length && <>{ui("notifications.setTheWebhookWithTheScript")}{" "}</>}
+            {byHand.length > 0 && <>{byHand.includes("mail")
               ? ui("notifications.setVariablesOnTheAutomationAccount", { variables })
-              : ui("notifications.setVariablesOnTheAutomation", { variables })}{" "}
+              : ui("notifications.setVariablesOnTheAutomation", { variables })}{" "}</>}
             {ui("notifications.aWatcherWithoutADestination")}
           </p>
           <Button type="button" size="sm" disabled={busy !== null} onClick={() => void act("destination", () => notificationsApi.watcherDeployConfirm(tenant, job.id, "destination"))}>

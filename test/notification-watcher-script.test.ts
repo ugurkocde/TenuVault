@@ -272,6 +272,7 @@ describe("Azure notification watcher scripts", () => {
     expect(read(separate)).toEqual({ url: "https://old.example.test/", secret: "old", format: null, preset: "datadog", headerName: "X-Old" })
     // Nothing of an old destination is mixed in.
     expect(read({ ...separate, TenuVaultWebhook: JSON.stringify({ url: "https://new.example.test/", secret: "", format: "cef" }) })).toEqual({ url: "https://new.example.test/", secret: "", format: "cef", preset: "", headerName: "" })
+    for (const secret of ["2026-01-02T03:04:05Z", "/Date(1700000000000)/", "00123", "true", "a\"b\\c\u00fc"]) expect(read({ TenuVaultWebhook: JSON.stringify({ url: "https://new.example.test/", secret }) }).secret).toBe(secret)
     expect(read({ ...separate, TenuVaultWebhook: "{" }).error).toContain("TenuVaultWebhook is not readable")
   }, 60_000)
 
