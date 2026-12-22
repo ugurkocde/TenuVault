@@ -1074,7 +1074,7 @@ function RulesTile({ tenant, data, plan, prefill, onPrefillUsed, onChanged }: { 
       )}
       <ul className="divide-y divide-gray-100 dark:divide-gray-800">
         {rules.map((rule) => (
-          <RuleRow key={rule.id} tenant={tenant} rule={rule} licensed={licensed} blockers={blockersOf(rule)} onChanged={onChanged} onEdit={() => setEditing(rule)} channelTitle={channelTitle} removedChannels={rule.channelIds.filter((id) => !known.has(id)).length} syslogNote={syslogNoteFor(rule, channels)} />
+          <RuleRow key={rule.id} tenant={tenant} rule={rule} licensed={licensed} blockers={blockersOf(rule)} onChanged={onChanged} onEdit={() => setEditing(rule)} channelTitle={channelTitle} removedChannels={rule.channelIds.filter((id) => !known.has(id)).length} syslogNote={syslogNoteFor(rule, channels, Boolean(data.auditWatch?.externalWatcher))} />
         ))}
       </ul>
       {adding && <RuleDialog tenant={tenant} data={data} draft={adding} open onClose={() => setAdding(null)} onSaved={() => { setAdding(null); onChanged() }} onChannelAdded={onChanged} />}

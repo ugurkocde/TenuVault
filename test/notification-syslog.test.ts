@@ -50,7 +50,7 @@ describe("RFC 5424 header and RFC 5425 framing", () => {
   })
 
   it("uses the NILVALUE for an unusable host name and drops characters header fields may not hold", () => {
-    expect(syslogHeader({ facility: 16, severity: "info", occurredAt: "not a time", hostname: "Büro PC", appName: "Tenu Vault", msgId: "test" }))
+    expect(syslogHeader({ facility: 16, severity: "info", occurredAt: "+010000-01-01T00:00:00Z", hostname: "Büro PC", appName: "Tenu Vault", msgId: "test" }))
       .toBe("<134>1 - BroPC TenuVault - test - ")
     expect(syslogHeader({ facility: 16, severity: "info", occurredAt: "2026-11-30T10:00:00Z", hostname: null, appName: "TenuVault", msgId: "test" })).toContain(" - TenuVault - test - ")
   })
@@ -249,6 +249,11 @@ describe("syslog settings on save", () => {
     const system = getCACertificates("system")
     expect(trustStore(null)).toEqual(expect.arrayContaining([...rootCertificates.slice(0, 3), ...system]))
     expect(trustStore(CA)).toEqual([...trustStore(null), CA])
+  })
+
+  it("does not retry a certificate that cannot serve as a server certificate", () => {
+    for (const code of ["INVALID_PURPOSE", "CERT_REVOKED", "UNABLE_TO_GET_CRL"]) expect(describeTlsError(Object.assign(new Error("bad"), { code }), { host: "siem.example", port: 6514, hasCa: true })).toMatchObject({ retryable: false, code })
+    for (const code of ["ECONNRESET", "ECONNREFUSED", "ENETDOWN"]) expect(describeTlsError(Object.assign(new Error("net"), { code }), { host: "siem.example", port: 6514, hasCa: true }).retryable).toBe(true)
   })
 
   it("explains a missing client certificate with the error names of Electron and of Node", () => {

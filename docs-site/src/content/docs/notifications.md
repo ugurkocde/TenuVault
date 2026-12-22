@@ -161,7 +161,7 @@ Mail arrives as HTML with a severity badge, one row per change with a colored ve
 
 A syslog over TLS channel sends each event as one syslog message to a SIEM collector, such as an ArcSight SmartConnector or a QRadar event collector. Use it when your SIEM takes syslog rather than an https webhook.
 
-It only works from this computer. TenuVault sends while it runs here, and only to a collector this computer can reach, on your network or through VPN. The Azure watcher cannot reach a collector inside your network, so it never sends to syslog channels. An alert that sends to a syslog channel says so on its row, and an alert that sends only to channels on this computer stops while the computer is off.
+It only works from this computer. TenuVault sends while it runs here, and only to a collector this computer can reach, on your network or through VPN. The Azure watcher cannot reach a collector inside your network, so it never sends to syslog channels. An alert that sends to a syslog channel says so on its row, and an alert that sends only to channels on this computer stops while the computer is off. Once an Azure watcher has taken over your change alerts, it alone watches Intune and Conditional Access changes, so syslog channels get none of them. Backup, restore and drift events of this computer still go there.
 
 To add one, open **Channels**, choose **Add channel** and pick **Syslog over TLS (SIEM collector)**:
 
@@ -182,7 +182,7 @@ What is sent:
 
 **Send test** sends a made up event marked as a test. **Preview event** shows the exact message. On the **Deliveries** tab, **View** shows it as **Syslog message**: the message of the last attempt as it was sent, or, before the first attempt, as the channel would send it now.
 
-Syslog has no receipt. **Delivered** means the TLS write finished and the connection closed cleanly, not that the collector parsed the event. Check on the collector that events arrive. Network problems (connection refused, timeouts, a host that does not resolve here) retry like other channels. Certificate problems, a refused address and a port that does not speak TLS fail at once with a message that names the fix, because they only change when you change the channel or the collector. Use **Retry** on the delivery after fixing it.
+Syslog has no receipt. **Delivered** means the TLS write finished and the collector did not refuse it, not that it parsed the event. If the connection breaks right after the write, TenuVault sends the event again, so the collector can get it twice with the same event id. Check on the collector that events arrive. Network problems (connection refused, timeouts, a host that does not resolve here) retry like other channels, and the events behind the first one wait without holding up your other channels. Certificate problems, a refused address and a port that does not speak TLS fail at once with a message that names the fix, because they only change when you change the channel or the collector. Use **Retry** on the delivery after fixing it.
 
 **ArcSight.** Use a Syslog NG Daemon SmartConnector with a TLS listener (RFC 5425), and give it a certificate whose name matches the host you enter in TenuVault. Pick **CEF**. The CEF header names vendor `UgurLabs`, product `TenuVault`, the app version and the event type as the event class.
 

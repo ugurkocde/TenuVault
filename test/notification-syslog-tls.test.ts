@@ -1,4 +1,4 @@
-import { createServer as createNetServer, type AddressInfo, type Server as NetServer, type Socket } from "node:net"
+import { connect, createServer as createNetServer, type AddressInfo, type Server as NetServer, type Socket } from "node:net"
 import { createServer as createTlsServer, type Server as TlsServer } from "node:tls"
 import { afterEach, describe, expect, it } from "vitest"
 import { sendSyslog, type SyslogLookup } from "../src/main/features/notifications/syslog"
@@ -37,7 +37,7 @@ async function collector(identity = SERVER, options: { minVersion?: "TLSv1.2" | 
 }
 
 async function rawServer(onConnection: (socket: Socket) => void) {
-  const server = createNetServer((socket) => { sockets.push(socket); onConnection(socket) })
+  const server = createNetServer({ allowHalfOpen: true }, (socket) => { sockets.push(socket); onConnection(socket) })
   servers.push(server)
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   return (server.address() as AddressInfo).port
@@ -131,6 +131,35 @@ describe.runIf(CA)("syslog over TLS transport", () => {
     expect(result).toMatchObject({ ok: false, retryable: false })
     expect(!result.ok && result.error).toMatch(/client certificate/)
     expect(server.received).toEqual([])
+  })
+
+  it("does not claim a delivery when the connection is reset after the write", async () => {
+    // Behind the TLS server, so the reset reaches the client without a TLS close, some time after the write.
+    const server = createTlsServer({ ...SERVER, allowHalfOpen: true }, (socket) => { sockets.push(socket); socket.resume(); socket.on("error", () => undefined) })
+    servers.push(server)
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const port = await rawServer((client) => {
+      const upstream = connect((server.address() as AddressInfo).port, "127.0.0.1")
+      sockets.push(upstream)
+      for (const socket of [client, upstream]) socket.on("error", () => undefined)
+      client.pipe(upstream, { end: false })
+      upstream.pipe(client, { end: false })
+      client.on("end", () => setTimeout(() => client.resetAndDestroy(), 700))
+    })
+    const result = await sendSyslog({ host: "127.0.0.1", port, allowPrivate: true, caPem: CA }, frame)
+    expect(result).toMatchObject({ ok: false, retryable: true, code: "ECLOSED", error: expect.stringContaining("may not have arrived") })
+  })
+
+  it("counts an open connection without an error as delivered, and stops when TenuVault quits", async () => {
+    const server = createTlsServer({ ...SERVER, allowHalfOpen: true }, (socket) => { sockets.push(socket); socket.resume(); socket.on("error", () => undefined) })
+    servers.push(server)
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+    const target = { host: "127.0.0.1", port: (server.address() as AddressInfo).port, allowPrivate: true, caPem: CA }
+    expect((await sendSyslog(target, frame, { closeWaitMs: 200 })).ok).toBe(true)
+    const silent = await rawServer(() => undefined)
+    const started = Date.now()
+    expect(await sendSyslog({ ...target, port: silent }, frame, { signal: AbortSignal.timeout(100) })).toMatchObject({ ok: false, code: "ABORT_ERR" })
+    expect(Date.now() - started).toBeLessThan(2_000)
   })
 
   it("refuses a private address without the confirmation before connecting", async () => {

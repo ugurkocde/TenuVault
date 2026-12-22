@@ -151,7 +151,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       }
       let syslog: SyslogSettings | null = null
       if (kind === "syslog") syslog = await syslogSettings(deps, body, null)
-      const fallbackTitle = kind === "local" ? "This computer" : kind === "email" ? "Email" : kind === "teams" ? "Teams channel" : kind === "syslog" ? syslog!.host : new URL(url!).hostname
+      const fallbackTitle = kind === "local" ? "This computer" : kind === "email" ? "Email" : kind === "teams" ? "Teams channel" : kind === "syslog" ? syslog!.host.slice(0, 120) : new URL(url!).hostname
       const value: ChannelRecord = {
         kind,
         includeActor: resolveIncludeActor({ kind, includeActor: bool(body, "includeActor") }),

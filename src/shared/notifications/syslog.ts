@@ -268,10 +268,11 @@ function headerField(value: string | null | undefined, max: number): string {
   return cleaned || "-"
 }
 
-/** RFC 3339 in UTC with milliseconds, or the NILVALUE for a time that does not parse. */
+/** RFC 3339 in UTC with milliseconds, or the NILVALUE for a time that does not parse or has no four digit year. */
 function timestamp(value: string): string {
   const time = Date.parse(value)
-  return Number.isFinite(time) ? new Date(time).toISOString() : "-"
+  const text = Number.isFinite(time) ? new Date(time).toISOString() : ""
+  return /^\d{4}-/.test(text) ? text : "-"
 }
 
 export interface SyslogHeaderInput {
