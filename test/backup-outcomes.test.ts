@@ -114,6 +114,7 @@ describe("a backup that read nothing", () => {
     // Windows 365 without a license hides nothing: alone it is no failure, next to refused types it is one.
     const unlicensed = { ...leftOut("license"), folder: "CloudPcUserSettings" }
     expect(nothingRead([unlicensed])).toBe(false)
+    expect(nothingRead([unlicensed, { ...leftOut("signedIn"), folder: "CloudPcAlertRules" }])).toBe(false)
     expect(nothingRead([unlicensed, leftOut("permission")])).toBe(true)
     expect(nothingRead([unlicensed, { ...base, outcome: "saved", saved: 0 }])).toBe(false)
     // A type that is empty or was never set up is an answer from the tenant.

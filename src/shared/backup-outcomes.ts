@@ -71,10 +71,11 @@ export interface RunOutcomes {
   types: TypeOutcome[]
 }
 
+/** What says nothing about a run: an optional product the tenant does not have, or the part of it that only a signed-in admin can read. */
+const optionalSkip = (type: TypeOutcome) => type.outcome === "skipped" && (type.cause === "license" || type.cause === "signedIn") && !!typeForFolder(type.folder)?.optionalAvailabilityReason
+
 export function coverageOf(types: readonly TypeOutcome[]): Coverage {
-  return types.every(type => type.outcome === "saved" || type.outcome === "notConfigured"
-    // What only a signed-in admin can read of an optional product is a documented exception, as in the cloud backup.
-    || (type.outcome === "skipped" && (type.cause === "license" || type.cause === "signedIn") && typeForFolder(type.folder)?.optionalAvailabilityReason)) ? "complete" : "incomplete"
+  return types.every(type => type.outcome === "saved" || type.outcome === "notConfigured" || optionalSkip(type)) ? "complete" : "incomplete"
 }
 
 /**
@@ -84,8 +85,8 @@ export function coverageOf(types: readonly TypeOutcome[]): Coverage {
  * empty or not configured did read the tenant, and a run without a selected type had nothing to read.
  */
 export function nothingRead(types: readonly TypeOutcome[]): boolean {
-  // An optional product the tenant does not have says nothing about the rest, and hides nothing of it.
-  const rest = types.filter((type) => !(type.outcome === "skipped" && type.cause === "license" && typeForFolder(type.folder)?.optionalAvailabilityReason))
+  // An optional product hides nothing of the rest.
+  const rest = types.filter((type) => !optionalSkip(type))
   return rest.length > 0 && rest.every((type) => (type.outcome === "skipped" || type.outcome === "failed") && !type.saved)
 }
 

@@ -117,6 +117,18 @@ describe("Backup Details and coverage", () => {
     expect(text).toContain("Windows 365 alert rulesNot included in this backup")
   })
 
+  it("explains the alert rules a Backup Reader leaves out without asking for access", () => {
+    const reason = "Microsoft Graph lets only a signed-in admin read this type, so the Backup Reader leaves it out. Manual backups include it."
+    const text = details(backup({
+      scope: { excluded: [], included: ["CloudPcProvisioningPolicies"], description: "Custom" },
+      coverage: "complete", readableTypes: ["CloudPcProvisioningPolicies"], skippedTypes: ["CloudPcAlertRules"], notRead: ["CloudPcAlertRules"], notReadReasons: { CloudPcAlertRules: reason },
+    }))
+    expect(text).toContain(`Windows 365 alert rules${reason}`)
+    expect(text).not.toContain("Needs access")
+    expect(text).not.toContain("Coverage unknown")
+    expect(text).not.toContain("Add access")
+  })
+
   it("shows nothing about coverage for a complete backup, or for one made before coverage was recorded", () => {
     expect(details(backup({ coverage: "complete", notRead: [] }))).not.toContain("Coverage incomplete")
     expect(details(backup({ coverage: null, notRead: [] }))).not.toContain("Coverage incomplete")

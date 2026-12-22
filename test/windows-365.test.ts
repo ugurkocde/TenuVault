@@ -57,6 +57,16 @@ describe("Windows 365 backups", () => {
     expect(job.results?.notices.filter(notice => notice.message.includes("Windows 365 is not available"))).toHaveLength(1)
   })
 
+  it("completes a scheduled Windows 365 backup in a tenant without a license", async () => {
+    const reader = jwt({ roles: ["CloudPC.Read.All", "DeviceManagementConfiguration.Read.All"] })
+    const run = fixture(scriptedGraph(Object.fromEntries(paths.map(path => [path, accessDenied]))), {
+      services: () => enabled,
+      unattendedTokens: () => ({ mode: "app-only", graph: async () => reader, storage: async () => reader }),
+    })
+    const job = await run.run({ scope: { excluded: [...scope.excluded, "DeviceConfigurations"] }, trigger: "scheduled" })
+    expect(await run.manifest(job)).toMatchObject({ Status: "Success", Failures: 0, Coverage: "Complete" })
+  })
+
   it("reports a role skip when another Windows 365 list was read, even if it was empty", async () => {
     const run = backup(enabled, { [paths[0]!]: accessDenied }, "CloudPC.Read.All")
     const job = await run.run({ scope })

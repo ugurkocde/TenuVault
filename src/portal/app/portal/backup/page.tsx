@@ -766,7 +766,8 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
   const coverage = groupBackupCoverage(selected.filter(folder => !(backup.notReadCauses?.[folder] === "license" && optionalRefusal(folder))), folder => isReadable(folder) ? "readable" : backup.notReadCauses?.[folder] ?? "unknown")
   const leftOut = (folder: string) => excluded.has(folder) || Boolean(backup.scope && !included.has(folder))
   const statusFor = (folder: string, count: number) => {
-    if (leftOut(folder)) return ui("backup.notIncludedInThisBackup")
+    // What only a signed-in admin can read is left out with its reason; no permission changes that.
+    if (leftOut(folder)) return (typeForFolder(folder)?.optionalAvailabilityReason && !excluded.has(folder) && uiKnown(backup.notReadReasons?.[folder])) || ui("backup.notIncludedInThisBackup")
     if (isReadable(folder)) return count > 0 ? null : ui("backup.noneInTheTenant")
     const reason = largeReasons.get(folder) ?? backup.notReadReasons?.[folder]
     const cause = backup.notReadCauses?.[folder] ?? "unknown"
@@ -791,7 +792,7 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
   const skipped = new Set(backup.skippedTypes ?? [])
   const recordedCoverage = !unavailable && backup.scope?.included !== undefined && backup.readableTypes !== undefined
   const omitted = [...new Set([...unread, ...(recordedCoverage ? selected.filter(folder => !isReadable(folder)) : [])])]
-    .filter(folder => !excluded.has(folder) && !optionalRefusal(folder) && (service === "all" || matchesBackupService(folder, service)))
+    .filter(folder => !excluded.has(folder) && !optionalRefusal(folder) && !(typeForFolder(folder)?.optionalAvailabilityReason && leftOut(folder)) && (service === "all" || matchesBackupService(folder, service)))
     .map(folder => {
       const cause = backup.notReadCauses?.[folder]
       const category = cause && cause !== "unknown" ? "access"
