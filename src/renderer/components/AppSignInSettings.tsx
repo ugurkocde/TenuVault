@@ -23,7 +23,7 @@ export function AppSignInSettings({ tenantId, onChanged }: { tenantId: string; o
   const license = status?.tenants.find((tenant) => tenant.tenantId === tenantId.toLowerCase())
 
   const load = useCallback(() => bridge.auth.appSignIn(tenantId).then(setState, () => setState(null)), [tenantId])
-  // A new licence status follows every sign-in, sign-out and change of the Backup Reader's plan.
+  // Licence updates also refresh whether a change is holding the administrator's sign-in.
   useEffect(() => { void load() }, [load, status])
   useEffect(() => bridge.auth.onAccountsChanged((changed) => { if (changed.toLowerCase() === tenantId.toLowerCase()) void load() }), [load, tenantId])
 
@@ -69,7 +69,8 @@ export function AppSignInSettings({ tenantId, onChanged }: { tenantId: string; o
       {state.administrator && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600">
           <p role="status">{state.administrator.username} is signed in for changes until {time(state.administrator.until)}.</p>
-          <Button variant="ghost" size="sm" disabled={busy} onClick={() => void run(() => bridge.auth.endAdministratorSignIn(tenantId), "The administrator is signed out.")}>Sign out now</Button>
+          <Button variant="ghost" size="sm" disabled={busy || state.changing} onClick={() => void run(() => bridge.auth.endAdministratorSignIn(tenantId), "The administrator is signed out.")}>Sign out now</Button>
+          {state.changing && <p>A change is running. You can sign out when it finishes.</p>}
         </div>
       )}
       {state.enabled && (license?.source === "tenant" || license?.source === "trial") && (

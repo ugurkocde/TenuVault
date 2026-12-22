@@ -44,6 +44,10 @@ export class AppSignIn {
     return this.enabled(tenantId) && this.host.ready(normalizeGuid(tenantId))
   }
 
+  changing(tenantId: string): boolean {
+    return this.running.has(normalizeGuid(tenantId))
+  }
+
   state(tenantId: string): AppSignInState {
     const tenant = normalizeGuid(tenantId)
     const account = this.host.account(tenant)
@@ -52,11 +56,12 @@ export class AppSignIn {
       enabled,
       active: this.active(tenant),
       ready: this.host.ready(tenant),
+      changing: this.changing(tenant),
       administrator: enabled && account ? { username: account.username, until: new Date(this.endsAt(tenant)).toISOString() } : null,
     }
   }
 
-  /** Turns app sign-in on and ends the admin's sign-in, which daily work no longer needs. */
+  /** Turns app sign-in on and ends the admin's sign-in if no change is running. */
   async enable(tenantId: string): Promise<void> {
     const tenant = normalizeGuid(tenantId)
     if (!this.host.ready(tenant)) throw new Error("Verify the Backup Reader for this tenant first.")
@@ -80,7 +85,11 @@ export class AppSignIn {
   /** Keeps the admin's sign-in while a change runs. Call the returned function once when it ended. */
   hold(tenantIds: readonly string[]): () => void {
     const tenants = [...new Set(tenantIds.map(normalizeGuid))]
-    for (const tenant of tenants) this.running.set(tenant, (this.running.get(tenant) ?? 0) + 1)
+    for (const tenant of tenants) {
+      const count = this.running.get(tenant) ?? 0
+      this.running.set(tenant, count + 1)
+      if (count === 0 && this.enabled(tenant) && this.host.account(tenant)) this.host.changed?.(tenant)
+    }
     let released = false
     return () => {
       if (released) return
@@ -90,13 +99,16 @@ export class AppSignIn {
         if (left > 0) this.running.set(tenant, left)
         else this.running.delete(tenant)
         this.used(tenant)
+        if (left === 0 && this.enabled(tenant) && this.host.account(tenant)) this.host.changed?.(tenant)
       }
     }
   }
 
-  /** Ends the admin's sign-in now. */
+  /** Ends the admin's sign-in now if no change is running. */
   async end(tenantId: string): Promise<void> {
     const tenant = normalizeGuid(tenantId)
+    // Releasing the last hold restarts the sign-in timeout.
+    if (this.changing(tenant)) return
     this.lastUse.delete(tenant)
     if (this.ending.has(tenant) || !this.host.account(tenant)) return
     this.ending.add(tenant)

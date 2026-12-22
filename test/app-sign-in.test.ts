@@ -12,13 +12,14 @@ function setup(initial: Record<string, string> = {}) {
   let now = 0
   let ready = true
   const signOut = vi.fn(async (tenant: string) => { signedIn.delete(tenant) })
+  const changed = vi.fn()
   const appSignIn = new AppSignIn({
     store: { get: (key) => values.get(key) ?? null, set: (key, value) => { values.set(key, value) }, delete: (key) => { values.delete(key) }, keys: () => [...values.keys()] },
-    ready: () => ready, account: (tenant) => signedIn.get(tenant) ?? null, signOut, now: () => now,
+    ready: () => ready, account: (tenant) => signedIn.get(tenant) ?? null, signOut, changed, now: () => now,
   })
-  return { appSignIn, signedIn, signOut, values, pass: (minutes: number) => { now += minutes * MINUTE }, setReady: (value: boolean) => { ready = value } }
+  return { appSignIn, signedIn, signOut, changed, values, pass: (minutes: number) => { now += minutes * MINUTE }, setReady: (value: boolean) => { ready = value } }
 }
-const admin = { username: "admin@contoso.com" }
+const admin = { username: "admin@contoso.test" }
 
 describe("app sign-in", () => {
   it("ends the admin's session when it is turned on", async () => {
@@ -75,6 +76,28 @@ describe("app sign-in", () => {
     pass(1)
     await appSignIn.sweep()
     expect(signOut).toHaveBeenCalledOnce()
+  })
+
+  it("does not end the administrator's sign-in while a change runs", async () => {
+    const { appSignIn, signedIn, signOut, changed } = setup()
+    await appSignIn.enable(A)
+    signedIn.set(A, admin)
+    changed.mockClear()
+    const release = appSignIn.hold([A])
+    expect(changed).toHaveBeenCalledExactlyOnceWith(A)
+    await appSignIn.end(A)
+    expect(signOut).not.toHaveBeenCalled()
+    expect(changed).toHaveBeenCalledOnce()
+    expect(appSignIn.state(A).changing).toBe(true)
+    appSignIn.disable(A)
+    await appSignIn.enable(A)
+    expect(signOut).not.toHaveBeenCalled()
+    changed.mockClear()
+    release()
+    expect(changed).toHaveBeenCalledExactlyOnceWith(A)
+    expect(appSignIn.state(A).changing).toBe(false)
+    await appSignIn.end(A)
+    expect(signOut).toHaveBeenCalledExactlyOnceWith(A)
   })
 
   it("ends a sign-in left by a closed TenuVault at the start, and leaves other tenants alone", async () => {

@@ -43,6 +43,8 @@ export interface AppSignInState {
   active: boolean
   /** The Backup Reader is verified and the plan includes it, so app sign-in can be turned on. */
   ready: boolean
+  /** A change is running with the administrator's sign-in, so it cannot be ended now. */
+  changing: boolean
   /** The admin signed in for a change, and when that sign-in ends. */
   administrator: { username: string; until: string } | null
 }
