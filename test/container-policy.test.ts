@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest"
-import { containerPolicyDays } from "../src/main/azure/container-policy"
+import { containerPolicyDays, findStorageAccount } from "../src/main/azure/container-policy"
 import type { ArmCaller } from "../src/main/azure/arm"
 
 const account = { subscriptionId: "22222222-2222-4222-8222-222222222222", resourceGroupName: "rg-tenuvault (test)", storageAccountName: "contoso" }
@@ -23,4 +23,14 @@ it.each([
   ["an empty answer", answer(200)],
 ])("does not know the days after %s", async (_name, arm) => {
   expect(await containerPolicyDays(arm, account, "intune-backups")).toBeUndefined()
+})
+
+it("finds the location of an account that a profile only knows by name", async () => {
+  const id = account.subscriptionId
+  const fetchImpl = vi.fn<typeof fetch>(async (url) => Response.json(String(url).includes("/storageAccounts")
+    ? { value: [{ id: `/subscriptions/${id}/resourceGroups/rg-other/providers/Microsoft.Storage/storageAccounts/other`, name: "other" }, { id: `/subscriptions/${id}/resourceGroups/rg-backup/providers/Microsoft.Storage/storageAccounts/contoso`, name: "contoso" }] }
+    : { value: [{ subscriptionId: id, displayName: "Contoso" }] }))
+  expect(await findStorageAccount(fetchImpl, "token", "contoso")).toEqual({ subscriptionId: id, resourceGroupName: "rg-backup" })
+  expect(await findStorageAccount(fetchImpl, "token", "missing")).toBeUndefined()
+  expect(await findStorageAccount(vi.fn<typeof fetch>(async () => new Response(null, { status: 403 })), "token", "contoso")).toBeUndefined()
 })

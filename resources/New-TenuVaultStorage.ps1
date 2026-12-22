@@ -547,19 +547,34 @@ if ($Immutable -or $BackupReaderAppId) {
     $ruleName = "tenuvault-previous-versions"
     # Read again right before writing, so a rule added while this script ran is kept.
     $policy = Get-TenuVaultLifecyclePolicy
-    $rules = @($policy.Rules | Where-Object { $_ -and $_.Name -ne $ruleName })
-    $current = $policy.Rules | Where-Object { $_ -and $_.Name -eq $ruleName }
-    if ($Immutable -and $current) {
-        # An earlier run can have asked for a longer period. Only a run without -Immutable shortens it.
-        $previousVersionDays = [Math]::Max($previousVersionDays, [int]$current.Definition.Actions.Version.Delete.DaysAfterCreationGreaterThan)
-    }
-    if ((-not $current -or ($Immutable -and -not $current.Enabled) -or $current.Definition.Actions.Version.Delete.DaysAfterCreationGreaterThan -ne $previousVersionDays -or
-        $current.Definition.Filters.PrefixMatch -notcontains "intune-backups-large/") -and
-        $PSCmdlet.ShouldProcess($StorageAccountName, "Make previous blob versions eligible for cleanup after $previousVersionDays days")) {
-        $action = Add-AzStorageAccountManagementPolicyAction -BlobVersionAction Delete -DaysAfterCreationGreaterThan $previousVersionDays
-        $filter = New-AzStorageAccountManagementPolicyFilter -PrefixMatch @("intune-backups/", "intune-backups-large/") -BlobType blockBlob
-        $rules += New-AzStorageAccountManagementPolicyRule -Name $ruleName -Action $action -Filter $filter
-        Set-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Rule $rules | Out-Null
+    $rules = @($policy.Rules | Where-Object { $_ })
+    $current = $rules | Where-Object { $_.Name -eq $ruleName }
+    if (-not $current) {
+        if ($PSCmdlet.ShouldProcess($StorageAccountName, "Make previous blob versions eligible for cleanup after $previousVersionDays days")) {
+            $action = Add-AzStorageAccountManagementPolicyAction -BlobVersionAction Delete -DaysAfterCreationGreaterThan $previousVersionDays
+            $filter = New-AzStorageAccountManagementPolicyFilter -PrefixMatch @("intune-backups/", "intune-backups-large/") -BlobType blockBlob
+            $rules += New-AzStorageAccountManagementPolicyRule -Name $ruleName -Action $action -Filter $filter
+            Set-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Rule $rules | Out-Null
+        }
+    } else {
+        # Only the days and a missing container change. Everything else an administrator set in this rule stays.
+        if (-not $current.Enabled) { Write-Warning "The lifecycle rule '$ruleName' is disabled and was left that way. Previous versions stay until someone deletes them." }
+        $delete = $current.Definition.Actions.Version.Delete
+        if (-not $delete) {
+            Write-Warning "The lifecycle rule '$ruleName' does not delete previous versions any more and was left as it is."
+        } else {
+            # An earlier run can have asked for a longer period. Only a run without -Immutable shortens it.
+            if ($Immutable) { $previousVersionDays = [Math]::Max($previousVersionDays, [int]$delete.DaysAfterCreationGreaterThan) }
+            $prefixes = @($current.Definition.Filters.PrefixMatch | Where-Object { $_ })
+            # Without any prefix the rule covers every container already.
+            $needsLarge = $prefixes.Count -and $prefixes -notcontains "intune-backups-large/"
+            if (($delete.DaysAfterCreationGreaterThan -ne $previousVersionDays -or $needsLarge) -and
+                $PSCmdlet.ShouldProcess($StorageAccountName, "Make previous blob versions eligible for cleanup after $previousVersionDays days")) {
+                $delete.DaysAfterCreationGreaterThan = $previousVersionDays
+                if ($needsLarge) { $current.Definition.Filters.PrefixMatch = @($prefixes + "intune-backups-large/") }
+                Set-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Rule $rules | Out-Null
+            }
+        }
     }
 }
 

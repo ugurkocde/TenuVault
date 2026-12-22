@@ -1,3 +1,4 @@
+import { discoverAzureResources } from "../../shared/azure-discovery"
 import type { ArmCaller } from "./arm"
 
 export interface StorageAccountLocation { subscriptionId: string; resourceGroupName: string; storageAccountName: string }
@@ -17,4 +18,10 @@ export async function containerPolicyDays(arm: ArmCaller, account: StorageAccoun
   if (response.status !== 200) return undefined
   const { immutabilityPeriodSinceCreationInDays: days, state } = (response.body as { properties?: { immutabilityPeriodSinceCreationInDays?: unknown; state?: unknown } } | null)?.properties ?? {}
   return (state === "Locked" || state === "Unlocked") && typeof days === "number" && Number.isSafeInteger(days) && days > 0 ? days : undefined
+}
+
+/** Where a storage account is, for a profile that only has its name. Account names are unique in Azure. */
+export async function findStorageAccount(fetchImpl: typeof fetch, token: string, account: string): Promise<Omit<StorageAccountLocation, "storageAccountName"> | undefined> {
+  const found = (await discoverAzureResources(fetchImpl, token))?.storageAccounts.find(({ name }) => name.toLowerCase() === account.toLowerCase())
+  return found?.resourceGroup ? { subscriptionId: found.subscriptionId, resourceGroupName: found.resourceGroup } : undefined
 }

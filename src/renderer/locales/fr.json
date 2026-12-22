@@ -3844,7 +3844,7 @@
       "tenuvaultCouldNotVerifyThe": "TenuVault n'a pas pu vérifier l'heure auprès de Microsoft ({{1}}). Les anciennes sauvegardes ont été conservées.",
       "tenuvaultCouldNotVerifyTheTime": "TenuVault n'a pas pu vérifier l'heure auprès de Microsoft. Les anciennes sauvegardes ont été conservées.",
       "tenuvaultExecutableSha256": "SHA-256 de l'exécutable TenuVault : ",
-      "tenuvaultKeptBackupsBecauseA": "TenuVault a conservé des sauvegardes, car un conteneur de sauvegarde possède une stratégie de rétention limitée dans le temps dont la durée n'a pas pu être lue. Attribuez au groupe d'administrateurs le rôle Lecteur sur le compte de stockage.",
+      "tenuvaultKeptBackupsBecauseA": "TenuVault a conservé des sauvegardes, car un conteneur de sauvegarde possède une stratégie de rétention limitée dans le temps dont la durée n'a pas pu être lue. Attribuez au groupe d'administrateurs le rôle Lecteur sur le compte de stockage. Si le groupe a déjà ce rôle, choisissez de nouveau le compte de stockage dans les paramètres de connexion de TenuVault.",
       "tenuvaultKeptBackupsBecauseAzure": "TenuVault a conservé des sauvegardes, car Azure n'a pas indiqué la protection de chaque fichier sous une forme lisible.",
       "theArchiveChangedSinceReview": "L'archive a changé depuis l'examen",
       "theArchiveDownloadHasNo": "Le téléchargement de l'archive ne contient aucune donnée",

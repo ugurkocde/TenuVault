@@ -450,6 +450,43 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator mixed runs" 
     await run(new Date("2026-11-17T12:00:01Z"))
     expect(await stored()).toEqual([0, 0])
   })
+  it.runIf(azure)("finishes an interrupted removal although a hold covers the empty container of the other half", async () => {
+    undo = registerTestTypes([largeType])
+    const f = await setup()
+    const halves = ["backup-2026-11-01-000000", "backup-large-2026-11-01-000000"] as const
+    for (const id of halves) {
+      const companion = id === halves[0] ? halves[1] : halves[0]
+      await f.seed(id, id === halves[1])
+      await f.write(id, "metadata.json", { ...await f.read(id), RunId: "same-run", CompanionBackup: companion, ...(id === halves[0] ? { LargeBackupOutcomes: [] } : {}) })
+      await f.write(id, ".tenuvault-owner.json", { Source: "TenuVault Desktop", TenantId: TENANT, RunId: "same-run", CompanionBackup: companion, ...(id === halves[1] ? { LargeInventory: { version: 1 } } : {}) })
+    }
+    const left = async (id: string) => (await f.store.list(local, backupContainer(id), backupBlobName(`${id}/`))).map(blob => blob.name)
+    let first = true
+    const original = f.fetcher.getMockImplementation()!
+    f.fetcher.mockImplementation(async (input, init) => {
+      const url = new URL(String(input))
+      if (first && init?.method === "DELETE" && url.pathname.endsWith(`${halves[0]}/.tenuvault-owner.json`)) return new Response(null, { status: 409, headers: { "x-ms-error-code": "BlobImmutableDueToPolicy" } })
+      const properties = !first && url.pathname.startsWith(`/${LARGE_BACKUP_CONTAINER}`) && containerProperties(url, init?.method, { legalHold: true })
+      if (!properties) return original(input, init)
+      properties.headers.set("date", new Date("2026-11-17T12:00:01Z").toUTCString())
+      return properties
+    })
+    const progress = new Map<string, string>()
+    const run = async (at: Date) => {
+      f.setServerTime(at)
+      const engine = new BackupEngine({ now: () => at, fetch: f.fetcher, getToken: async () => jwt({ scp: "Policy.Read.All" }), services: () => ({ services: ["intune", "entra"] }), retentionDays: () => 1,
+        retentionProgress: { get: key => progress.get(key) ?? null, set: (key, value) => { progress.set(key, value) }, delete: key => { progress.delete(key) } } })
+      return engine.waitForJob(engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: f.account, scope: { excluded: INTUNE_TYPES.filter(type => !["DeviceCategories", "AuthorizationPolicy"].includes(type.folder)).map(type => type.folder) } }))
+    }
+    const interrupted = await run(new Date("2026-11-17T12:00:00Z"))
+    expect(interrupted.log.join("\n")).toContain("Retention partly removed")
+    expect(await left(halves[0])).toEqual([`${halves[0]}/.tenuvault-owner.json`])
+    expect(await left(halves[1])).toEqual([])
+    await f.store.delete(local, LARGE_BACKUP_CONTAINER, backupBlobName(`${halves[1]}/.tenuvault-owner.json`))
+    first = false
+    const job = await run(new Date("2026-11-17T12:00:01Z"))
+    expect(await left(halves[0]), job.log.join("\n")).toEqual([])
+  })
   it.runIf(azure).each(["knows the immutability options", "refuses the immutability options", "has a hold on the container of the other half"])("removes a leftover whose other half is gone from an account that %s", async support => {
     undo = registerTestTypes([largeType])
     const f = await setup()

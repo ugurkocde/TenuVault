@@ -17,9 +17,13 @@ const pwsh = ["/usr/local/bin/pwsh", "/opt/homebrew/bin/pwsh", "/usr/bin/pwsh"].
 describe("New-TenuVaultStorage.ps1", () => {
   // Runs the step with stand-ins for the Az.Storage commands, which refuse a null rule like the real one.
   it.runIf(Boolean(pwsh)).each([
-    ["an account without lifecycle rules", "$null", ["tenuvault-previous-versions:90"]],
-    ["a rule of the admin", "[pscustomobject]@{ Rules = @([pscustomobject]@{ Name = 'mine'; Days = 5 }) }", ["mine:5", "tenuvault-previous-versions:90"]],
-    ["a longer period from an earlier run", "[pscustomobject]@{ Rules = @([pscustomobject]@{ Name = 'tenuvault-previous-versions'; Enabled = $false; Definition = [pscustomobject]@{ Actions = [pscustomobject]@{ Version = [pscustomobject]@{ Delete = [pscustomobject]@{ DaysAfterCreationGreaterThan = 365 } } }; Filters = [pscustomobject]@{ PrefixMatch = @('intune-backups/', 'intune-backups-large/') } } }) }", ["tenuvault-previous-versions:365"]],
+    ["an account without lifecycle rules", "$null", ["tenuvault-previous-versions:90:::"]],
+    ["a rule of the admin", "[pscustomobject]@{ Rules = @([pscustomobject]@{ Name = 'mine'; Days = 5 }) }", ["mine:5:::", "tenuvault-previous-versions:90:::"]],
+    ["a longer period from an earlier run", "[pscustomobject]@{ Rules = @([pscustomobject]@{ Name = 'tenuvault-previous-versions'; Enabled = $true; Definition = [pscustomobject]@{ Actions = [pscustomobject]@{ BaseBlob = 'mine'; Version = [pscustomobject]@{ Delete = [pscustomobject]@{ DaysAfterCreationGreaterThan = 365 } } }; Filters = [pscustomobject]@{ PrefixMatch = @('intune-backups/', 'intune-backups-large/') } } }) }", []],
+    ["a shorter period from an earlier run", "[pscustomobject]@{ Rules = @([pscustomobject]@{ Name = 'tenuvault-previous-versions'; Enabled = $true; Definition = [pscustomobject]@{ Actions = [pscustomobject]@{ BaseBlob = 'mine'; Version = [pscustomobject]@{ Delete = [pscustomobject]@{ DaysAfterCreationGreaterThan = 30 } } }; Filters = [pscustomobject]@{ PrefixMatch = @('intune-backups/', 'intune-backups-large/') } } }) }", ["tenuvault-previous-versions:90:True:mine:intune-backups/ intune-backups-large/"]],
+    ["a rule the admin disabled", "[pscustomobject]@{ Rules = @([pscustomobject]@{ Name = 'tenuvault-previous-versions'; Enabled = $false; Definition = [pscustomobject]@{ Actions = [pscustomobject]@{ BaseBlob = 'mine'; Version = [pscustomobject]@{ Delete = [pscustomobject]@{ DaysAfterCreationGreaterThan = 30 } } }; Filters = [pscustomobject]@{ PrefixMatch = @('intune-backups/', 'intune-backups-large/') } } }) }", ["tenuvault-previous-versions:90:False:mine:intune-backups/ intune-backups-large/"]],
+    ["a rule from before the large container, with a filter of the admin", "[pscustomobject]@{ Rules = @([pscustomobject]@{ Name = 'tenuvault-previous-versions'; Enabled = $true; Definition = [pscustomobject]@{ Actions = [pscustomobject]@{ BaseBlob = 'mine'; Version = [pscustomobject]@{ Delete = [pscustomobject]@{ DaysAfterCreationGreaterThan = 90 } } }; Filters = [pscustomobject]@{ PrefixMatch = @('intune-backups/', 'other/') } } }) }", ["tenuvault-previous-versions:90:True:mine:intune-backups/ other/ intune-backups-large/"]],
+    ["a rule that no longer deletes versions", "[pscustomobject]@{ Rules = @([pscustomobject]@{ Name = 'tenuvault-previous-versions'; Enabled = $true; Definition = [pscustomobject]@{ Actions = [pscustomobject]@{ BaseBlob = 'mine'; Version = [pscustomobject]@{ Delete = $null } }; Filters = [pscustomobject]@{ PrefixMatch = @('intune-backups/', 'intune-backups-large/') } } }) }", []],
   ])("sets the lifecycle rule for previous versions with %s", (_name, policy, expected) => {
     const step = /^if \(\$Immutable -or \$BackupReaderAppId\) \{[\s\S]*?^\}/m.exec(storageScript)![0]
     const output = execFileSync(pwsh!, ["-NoProfile", "-Command", `$ErrorActionPreference = "Stop"
@@ -34,8 +38,8 @@ function Get-TenuVaultLifecyclePolicy { ${policy} }
 ${step}
 }
 Invoke-Step
-($written | ForEach-Object { "$($_.Name):$($_.Days)" }) -join ","`], { encoding: "utf8" })
-    expect(output.trim().split("\n").at(-1)!.split(",")).toEqual(expected)
+"RESULT " + ((@($written | Where-Object { $_ }) | ForEach-Object { "$($_.Name):$($_.Days)$($_.Definition.Actions.Version.Delete.DaysAfterCreationGreaterThan):$($_.Enabled):$($_.Definition.Actions.BaseBlob):$($_.Definition.Filters.PrefixMatch)" }) -join ",")`], { encoding: "utf8" })
+    expect(output.trim().split("\n").at(-1)!.replace(/^RESULT ?/, "").split(",").filter(Boolean)).toEqual(expected)
   }, 30_000)
 
   describe.runIf(Boolean(pwsh))("run against stand-ins for the Az commands", () => {

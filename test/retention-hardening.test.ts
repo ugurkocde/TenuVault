@@ -110,7 +110,7 @@ function setupAzure(options: {
           }))].map(stored => stored.endsWith(delimiter)
             ? `<BlobPrefix><Name>${stored}</Name></BlobPrefix>`
             : `<Blob><Name>${stored}</Name><Properties><Etag>${etagOf(`${container}/${stored}`)}</Etag></Properties></Blob>`)
-        : names.map(stored => `<Blob><Name>${stored}</Name><Properties><Content-Length>${saved.get(`${container}/${stored}`)!.byteLength}</Content-Length><Etag>${etagOf(`${container}/${stored}`)}</Etag>${url.searchParams.get("include") === "immutabilitypolicy,legalhold" ? options.protection?.(stored) ?? "" : ""}</Properties></Blob>`)
+        : names.map(stored => `<Blob><Name>${stored}</Name><Properties><Content-Length>${saved.get(`${container}/${stored}`)!.byteLength}</Content-Length><Etag>${etagOf(`${container}/${stored}`)}</Etag>${options.protection?.(stored) ?? ""}</Properties></Blob>`)
       return new Response(`<EnumerationResults><Blobs>${entries.join("")}</Blobs><NextMarker /></EnumerationResults>`)
     }
     if (sent.method === "PUT") {
@@ -916,13 +916,14 @@ describe("retention of assigned groups in Azure backups", () => {
     describe("a time policy on the whole container", () => {
       const at = (hours: number) => new Date(NOW.getTime() - 60 * 86_400_000 + hours * 3_600_000).toUTCString()
       /** The manifest is written after the payload, so it expires last. Azure refuses files that have not expired. */
-      const policyAzure = (metadataHours: number, options: { days?: number | Error; dates?: boolean } = {}) => {
+      const policyAzure = (metadataHours: number, options: { days?: number | Error; dates?: boolean; refuseOptions?: boolean } = {}) => {
         const written = (name: string) => name.startsWith(old) ? at(name.endsWith("metadata.json") ? metadataHours : -5) : NOW.toUTCString()
         const azure = setupAzure({
           container: name => ({ timePolicy: name === BACKUP_CONTAINER }),
           policyDays: async () => { if (options.days instanceof Error) throw options.days; return options.days },
           protection: name => options.dates === false ? "" : `<Creation-Time>${written(name)}</Creation-Time><Last-Modified>${written(name)}</Last-Modified>`,
-          override: (url, request) => request.method === "DELETE" && Date.parse(written(decodeURIComponent(url.pathname).slice(BACKUP_CONTAINER.length + 2))) + 60 * 86_400_000 > NOW.getTime()
+          override: (url, request) => options.refuseOptions && url.searchParams.has("include") ? refusal("InvalidQueryParameterValue")
+            : request.method === "DELETE" && Date.parse(written(decodeURIComponent(url.pathname).slice(BACKUP_CONTAINER.length + 2))) + 60 * 86_400_000 > NOW.getTime()
             ? refusal("BlobImmutableDueToPolicy", 409) : undefined,
         })
         for (const prefix of [old, newer]) {
@@ -941,6 +942,14 @@ describe("retention of assigned groups in Azure backups", () => {
         const removed = await runBackup(expired.createEngine())
         expect(expired.has(`${old}metadata.json`), removed.log.join("\n")).toBe(false)
         expect(expired.has(`${old}DeviceConfigurations/Old.json`)).toBe(false)
+      })
+
+      it.each([[1, "keeps"], [-1, "removes"]])("reads the dates without the options when the account refuses them (%s h, %s it)", async (hours, outcome) => {
+        const azure = policyAzure(hours as number, { days: 60, refuseOptions: true })
+        const job = await runBackup(azure.createEngine())
+        if (outcome === "keeps") expect(deletes(azure)).toEqual([])
+        expect(azure.has(`${old}metadata.json`), job.log.join("\n")).toBe(outcome === "keeps")
+        expect(azure.has(`${old}DeviceConfigurations/Old.json`)).toBe(outcome === "keeps")
       })
 
       it.each([

@@ -3116,14 +3116,15 @@ export class BackupEngine {
         // Without its container the other half is gone and has nothing left to protect.
         else if (!optional || !protection.absent) {
           protections.push(protection)
-          // Nothing of the other half is left, so the rules of its container protect other backups only.
-          if (optional && protection.answered && protection.files?.size === 0) return
+          // Nothing of this half is left, so the rules of its container protect other backups only.
+          if (protection.answered && protection.files?.size === 0) return
           const rules = await rulesOf(checker, backupContainer(prefix), beforeDeleting)
           if (!rules) refused = true
           if (rules?.legalHold) protection.legalHold = true
           if (rules?.timePolicy) {
             // Files expire one after the other, and the manifest is the last one written.
-            const until = protection.newestFile + (rules.days ?? NaN) * 86_400_000
+            const newest = protection.files ? protection.newestFile : await answerOrUnknown(checker.newestFile(prefix)) ?? NaN
+            const until = newest + (rules.days ?? NaN) * 86_400_000
             if (Number.isFinite(until)) protection.immutableUntil = Math.max(protection.immutableUntil, until)
             else unknownPolicyLength = true
           }
@@ -3417,7 +3418,7 @@ export class BackupEngine {
         writeOnce("TenuVault kept backups because Azure did not report the protection of every file in a readable form.")
       }
       if (unknownContainerPolicy) {
-        writeOnce("TenuVault kept backups because a backup container has a time-based retention policy whose length could not be read. Give the admin group the Reader role on the storage account.")
+        writeOnce("TenuVault kept backups because a backup container has a time-based retention policy whose length could not be read. Give the admin group the Reader role on the storage account. If it has that role, choose the storage account again in the sign-in settings of TenuVault.")
       }
       if (unowned > 0) this.write(job, `Kept ${unowned} older backup${unowned === 1 ? "" : "s"} not recorded as this tenant's (another tenant's, without readable metadata, or from an earlier version in a container another tenant also uses).`, "info")
       return warnings

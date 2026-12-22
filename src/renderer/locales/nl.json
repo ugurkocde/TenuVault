@@ -3844,7 +3844,7 @@
       "tenuvaultCouldNotVerifyThe": "TenuVault kon de tijd niet bij Microsoft verifiëren ({{1}}). Oude back-ups zijn behouden.",
       "tenuvaultCouldNotVerifyTheTime": "TenuVault kon de tijd niet bij Microsoft verifiëren. Oude back-ups zijn behouden.",
       "tenuvaultExecutableSha256": "SHA-256 van uitvoerbaar TenuVault-bestand: ",
-      "tenuvaultKeptBackupsBecauseA": "TenuVault heeft back-ups behouden omdat een back-upcontainer een op tijd gebaseerd bewaarbeleid heeft waarvan de duur niet kon worden gelezen. Geef de beheerdersgroep de rol Lezer voor het opslagaccount.",
+      "tenuvaultKeptBackupsBecauseA": "TenuVault heeft back-ups behouden omdat een back-upcontainer een op tijd gebaseerd bewaarbeleid heeft waarvan de duur niet kon worden gelezen. Geef de beheerdersgroep de rol Lezer voor het opslagaccount. Als de groep die rol al heeft, kiest u het opslagaccount opnieuw in de aanmeldingsinstellingen van TenuVault.",
       "tenuvaultKeptBackupsBecauseAzure": "TenuVault heeft back-ups behouden omdat Azure de bescherming niet voor elk bestand in leesbare vorm heeft gemeld.",
       "theArchiveChangedSinceReview": "Het archief is sinds de controle gewijzigd",
       "theArchiveDownloadHasNo": "De archiefdownload heeft geen inhoud",

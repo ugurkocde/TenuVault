@@ -74,6 +74,8 @@ export interface BlobProtection {
   newestFile: number
   /** The files Azure reported on. Undefined for an account that does not know the listing options. */
   files?: Set<string>
+  /** Lists without the options, for an account that refuses them. */
+  datesOnly?: boolean
   /** At least one listing with the options was answered, so the account knows them. */
   answered?: boolean
   /** The container does not exist. */
@@ -185,7 +187,7 @@ export class BlobWriter {
     const seen = new Set<string>()
     do {
       if (seen.size >= MAX_LIST_PAGES) throw protection ? unreadableProtection() : new Error(`Storage listing did not finish after ${MAX_LIST_PAGES} pages`)
-      const query = new URLSearchParams({ restype: "container", comp: "list", prefix: physicalPrefix ? prefix : backupBlobName(prefix), ...(delimiter ? { delimiter } : {}), ...(protection ? { include: "immutabilitypolicy,legalhold" } : {}), ...(marker ? { marker } : {}) })
+      const query = new URLSearchParams({ restype: "container", comp: "list", prefix: physicalPrefix ? prefix : backupBlobName(prefix), ...(delimiter ? { delimiter } : {}), ...(protection && !protection.datesOnly ? { include: "immutabilitypolicy,legalhold" } : {}), ...(marker ? { marker } : {}) })
       const xml = await this.request(`${container}?${query.toString()}`, { method: "GET" }, async (response) => {
         if (response.status === 404) {
           // Only Azure's own answer to the first page says that the container is gone. A later one, or one from a
@@ -269,6 +271,14 @@ export class BlobWriter {
     await this.list(prefix, "", undefined, false, protection)
     if (backupContainer(prefix) === LARGE_BACKUP_CONTAINER) await this.list(prefix, "", LARGE_BACKUP_CONTAINER, true, protection)
     return protection
+  }
+
+  /** When the newest file of a backup was written, for an account that refuses the options of `folderProtection`. NaN when unknown. */
+  async newestFile(prefix: string): Promise<number> {
+    const dates: BlobProtection = { legalHold: false, immutableUntil: 0, unknownExpiry: false, newestFile: 0, files: new Set(), datesOnly: true }
+    await this.list(prefix, "", undefined, false, dates)
+    if (backupContainer(prefix) === LARGE_BACKUP_CONTAINER) await this.list(prefix, "", LARGE_BACKUP_CONTAINER, true, dates)
+    return dates.files?.size ? dates.newestFile : NaN
   }
 
   /**
