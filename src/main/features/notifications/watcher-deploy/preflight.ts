@@ -87,7 +87,7 @@ function localFindings(deps: FeatureDeps, tenantId: string, plan: WatcherDeployP
     findings.push({ severity: "warn", code: "webhook-header", message: "A webhook channel here sends a secret header or a body format other than Standard JSON. A watcher created here copies both. A watcher set up earlier needs watcher runbook 1.7.0 and the setup script run again with -WebhookUrl, -WebhookSecret, -WebhookPreset, -WebhookFormat and -WebhookHeaderName to do the same." })
   }
   if (channels.some((channel) => channel.kind === "webhook" && used.has(channel.id) && channel.headerValue && !channel.signRequests && isReservedHeader(channel.headerName))) {
-    findings.push({ severity: "warn", code: "webhook-reserved-header", message: "A webhook channel here sends its secret in a header name that TenuVault keeps for itself, so that channel cannot be copied into a watcher. Give the header another name in the channel and in the receiving system first." })
+    findings.push({ severity: "warn", code: "webhook-reserved-header", message: "A webhook channel here sends its secret in a header name that TenuVault or HTTP itself uses, so that channel cannot be copied into a watcher. Give the header another name in the channel and in the receiving system first." })
   }
   return findings
 }
