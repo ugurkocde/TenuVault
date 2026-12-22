@@ -1194,6 +1194,13 @@ describe("Secondary cloud backup copies", () => {
     expect(run("saved-is-primary")).toMatchObject({ error: expect.stringContaining("would now be the primary storage account"), actions: [] })
     // A rerun without the secondary parameters checks the saved container and gives a new identity access.
     expect(run("saved-public")).toMatchObject({ error: expect.stringContaining("allows anonymous access"), actions: [] })
+    // The limits of the second copy apply to a saved target too, and turning it off is always possible.
+    expect(run("saved-data-lake")).toMatchObject({ error: expect.stringContaining("primary storage account has a hierarchical namespace"), actions: [] })
+    expect(run("data-lake").error).toContain("secondary storage account has a hierarchical namespace")
+    expect(run("off-data-lake")).toMatchObject({ error: null, saved: "off" })
+    // A profile can be removed whatever became of the second copy.
+    expect(run("remove-profile-public")).toMatchObject({ error: null })
+    for (const name of ["profile-target", "profile-off"]) expect(run(name)).toMatchObject({ error: expect.stringContaining("without -Profile"), actions: [], writes: [] })
     expect(run("saved-new-identity")).toMatchObject({ error: null, secondaryPrincipals: ["00000000-0000-0000-0000-00000000bbbb"] })
     expect(run("saved-new-identity").writes).not.toContain("TenuVaultSecondaryStorage-11111111")
     // The first listing failed, so setup went on and says so at the end.
