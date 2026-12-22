@@ -2,7 +2,7 @@ import type { GraphCall } from "../../portal/lib/policies/graph-restore"
 import type { AssignedGroupMember, AssignedGroupMemberType } from "../../shared/intune/assigned-groups"
 import { isGuid, normalizeGuid } from "../../shared/security"
 import type { KeyValueStore } from "../storage/secure-store"
-import { writeRecords, type WriteRecord } from "../storage/restore-journal"
+import { recordedGroupIds } from "../storage/restore-journal"
 import { directoryMappingKey } from "./directory-object-state"
 
 /**
@@ -28,7 +28,9 @@ async function liveIds(graph: GraphCall, ids: readonly string[]): Promise<{ live
     try {
       const response = await graph("POST", "directoryObjects/getByIds", { ids: batch, types: ["user", "device", "group"] }, { version: "v1.0" })
       const value = response.body?.value
-      if (response.status !== 200 || !Array.isArray(value)) throw new Error("unverified")
+      if (response.status !== 200 || !Array.isArray(value) || response.body.error !== undefined
+        || response.body["@odata.nextLink"] !== undefined || response.body["@odata.deltaLink"] !== undefined
+        || (response.body["@odata.count"] !== undefined && response.body["@odata.count"] !== value.length)) throw new Error("unverified")
       const found: string[] = []
       for (const entry of value) {
         const id = (entry as { id?: unknown } | null)?.id
@@ -36,7 +38,8 @@ async function liveIds(graph: GraphCall, ids: readonly string[]): Promise<{ live
         found.push(normalizeGuid(id))
       }
       const wanted = new Set(batch)
-      for (const id of found) if (wanted.has(id)) live.add(id)
+      if (new Set(found).size !== found.length || found.some(id => !wanted.has(id))) throw new Error("unverified")
+      for (const id of found) live.add(id)
     } catch {
       for (const id of batch) failed.add(id)
     }
@@ -44,20 +47,7 @@ async function liveIds(graph: GraphCall, ids: readonly string[]): Promise<{ live
   return { live, failed }
 }
 
-/** Newest #512 group creation recorded for the source ID. The tenant filter matches group-restore.ts. */
-function journalGroups(tenant: string | undefined): (sourceId: string) => string | undefined {
-  const records: WriteRecord[] = writeRecords()
-  return sourceId => {
-    const match = records.filter(record =>
-      (record.state === "complete" || record.state === "reconciled") && record.method === "POST" && record.path === "groups" &&
-      (!tenant || record.tenant.toLowerCase() === tenant.toLowerCase()) &&
-      typeof record.sourceId === "string" && isGuid(record.sourceId) && normalizeGuid(record.sourceId) === sourceId &&
-      typeof record.objectId === "string" && isGuid(record.objectId)).pop()
-    return match ? normalizeGuid(match.objectId!) : undefined
-  }
-}
-
-export async function resolveObjectIds(graph: GraphCall, tenant: string | undefined, members: readonly AssignedGroupMember[]): Promise<Map<string, ObjectIdResolution>> {
+export async function resolveObjectIds(graph: GraphCall, tenant: string | undefined, members: readonly AssignedGroupMember[], selectedGroups?: ReadonlyMap<string, string>): Promise<Map<string, ObjectIdResolution>> {
   const results = new Map<string, ObjectIdResolution>()
   const types = new Map<string, AssignedGroupMemberType>()
   for (const member of members) {
@@ -75,22 +65,28 @@ export async function resolveObjectIds(graph: GraphCall, tenant: string | undefi
   const pending: string[] = []
   for (const [sourceId, type] of types) {
     if (first.failed.has(sourceId)) unresolved(sourceId, "unverified")
+    // A verified group decision is keyed by directory ID, even when the
+    // snapshot omitted @odata.type. Never substitute an older mapping for it.
+    else if (selectedGroups?.has(sourceId)) {
+      if (selectedGroups.get(sourceId) !== sourceId) pending.push(sourceId)
+      else if (first.live.has(sourceId)) results.set(sourceId, { sourceId, type, targetId: sourceId, via: "same" })
+      else unresolved(sourceId, "stale-mapping")
+    }
     else if (first.live.has(sourceId)) results.set(sourceId, { sourceId, type, targetId: sourceId, via: "same" })
     else pending.push(sourceId)
   }
 
-  let journal: ((sourceId: string) => string | undefined) | "unreadable" | undefined
+  let journal: ReturnType<typeof recordedGroupIds> | undefined
   const candidates = new Map<string, { targetId: string; via: "mapped" | "journal" }>()
   for (const sourceId of pending) {
     const type = types.get(sourceId)!, folder = FOLDERS[type]
     try {
+      const selected = selectedGroups?.get(sourceId)
+      if (selected) { candidates.set(sourceId, { targetId: selected, via: "mapped" }); continue }
       const stored = folder && tenant && mappingStore ? mappingStore.get(directoryMappingKey(tenant, folder, sourceId)) : null
       if (stored !== null && isGuid(stored)) { candidates.set(sourceId, { targetId: normalizeGuid(stored), via: "mapped" }); continue }
-      if (type === "group" && journal !== "unreadable") {
-        try { journal ??= journalGroups(tenant) } catch { journal = "unreadable" }
-      }
-      if (type === "group" && journal === "unreadable") { unresolved(sourceId, "unverified"); continue }
-      const recorded = type === "group" ? (journal as (id: string) => string | undefined)(sourceId) : undefined
+      if (type === "group") journal ??= recordedGroupIds(tenant)
+      const recorded = type === "group" ? journal?.(sourceId)[0] : undefined
       if (recorded) candidates.set(sourceId, { targetId: recorded, via: "journal" })
       else unresolved(sourceId, "missing")
     } catch {

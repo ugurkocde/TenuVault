@@ -29,8 +29,8 @@
     never kept, logged or sent. Secrets, tokens and URLs with query strings are never
     logged.
 
-    With TenuVaultAlertRules (setup -AlertRulesPath) each event goes only where the
-    alerts copied from TenuVault send it, planned exactly like the desktop app.
+    With alerts.json (setup -AlertRulesPath) each event goes only where the alerts
+    copied from TenuVault send it, planned exactly like the desktop app.
 
     Dot source the file with -LibraryOnly to load the library functions without
     running the watcher, which is how the parity check script uses it. Run with
@@ -111,6 +111,16 @@ function Get-TvSafeError {
     # their query strings, so URLs are stripped before anything is logged or stored.
     $text = [string]$Value -replace "https?://\S+", "[url]"
     return Get-TvClean $text 500
+}
+
+function Get-TvHeartbeatError {
+    param([object]$ConfigError, [object]$RunError)
+    if (-not $ConfigError -or $ConfigError -ceq $RunError) { return $RunError }
+    if (-not $RunError) { return $ConfigError }
+    # The desktop shows 300 characters. Leave room for the delivery or job failure
+    # even when Storage returned a long error while reading the alert rules.
+    $warning = Get-TvClean (Get-TvSafeError $ConfigError) 110
+    return Get-TvClean "$warning | $(Get-TvSafeError $RunError)" 300
 }
 
 # ---------------------------------------------------------------------------
@@ -1610,9 +1620,9 @@ function ConvertFrom-TenuVaultBackupOutcome {
     $folder = $folderField.Value
     if ($null -ne $folder -and ($folder -isnot [string] -or $folder -cnotmatch '^backup-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}\z')) { return $null }
     # A real calendar time with an explicit zone, as text (ConvertFrom-TvNoteJson keeps it so).
-    # The exact parse rejects 2026-02-30, T24:00 and offsets past 14 hours, like isZonedTime.
+    # Some .NET versions normalize T24:00 to the next day. Match isZonedTime explicitly.
     $finishedRaw = (Get-TvNoteField $Note "finishedAt").Value
-    if ($finishedRaw -isnot [string] -or $finishedRaw -cnotmatch '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,3})?(Z|[+-][0-9]{2}:[0-9]{2})\z') { return $null }
+    if ($finishedRaw -isnot [string] -or $finishedRaw -cnotmatch '^[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-9]{2}:[0-9]{2}(\.[0-9]{1,3})?(Z|[+-][0-9]{2}:[0-9]{2})\z') { return $null }
     $finishedAt = [DateTimeOffset]::MinValue
     $formats = [string[]]@("yyyy-MM-dd'T'HH:mm:ssK", "yyyy-MM-dd'T'HH:mm:ss.FFFK")
     if (-not [DateTimeOffset]::TryParseExact($finishedRaw, $formats, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$finishedAt)) { return $null }
@@ -2164,7 +2174,8 @@ function Invoke-TvStorageRequest {
         [Parameter(Mandatory)][string]$Token,
         [hashtable]$Headers,
         [byte[]]$BodyBytes,
-        [string]$ContentType
+        [string]$ContentType,
+        [int]$TimeoutSec = 60
     )
     $requestHeaders = @{
         Authorization = "Bearer $Token"
@@ -2174,7 +2185,7 @@ function Invoke-TvStorageRequest {
     if ($Headers) { foreach ($key in $Headers.Keys) { $requestHeaders[$key] = $Headers[$key] } }
     $params = @{
         Uri = $Uri; Method = $Method; Headers = $requestHeaders
-        UseBasicParsing = $true; TimeoutSec = 60
+        UseBasicParsing = $true; TimeoutSec = $TimeoutSec
     }
     if ($null -ne $BodyBytes) { $params.Body = $BodyBytes }
     if ($ContentType) { $params.ContentType = $ContentType }
@@ -2292,13 +2303,23 @@ function ConvertTo-TvPsObject {
 function Set-TvBlobText {
     param(
         [Parameter(Mandatory)][string]$Uri, [Parameter(Mandatory)][string]$Token,
-        [Parameter(Mandatory)][string]$Text, [string]$LeaseId, [switch]$CreateOnly
+        [Parameter(Mandatory)][string]$Text, [string]$LeaseId, [switch]$CreateOnly, [int]$TimeoutSec = 60
     )
     $headers = @{ "x-ms-blob-type" = "BlockBlob" }
     if ($LeaseId) { $headers["x-ms-lease-id"] = $LeaseId }
     if ($CreateOnly) { $headers["If-None-Match"] = "*" }
-    Invoke-TvStorageRequest -Uri $Uri -Method Put -Token $Token -Headers $headers `
+    Invoke-TvStorageRequest -Uri $Uri -Method Put -Token $Token -Headers $headers -TimeoutSec $TimeoutSec `
         -BodyBytes ([Text.Encoding]::UTF8.GetBytes($Text)) -ContentType "application/json; charset=utf-8" | Out-Null
+}
+
+function New-TvInitialWatcherState {
+    param([Parameter(Mandatory)][string]$TenantId, [Parameter(Mandatory)][DateTime]$Now)
+    return [pscustomobject][ordered]@{
+        tenantId = $TenantId.ToLowerInvariant(); configVersion = "1"
+        watermark = ConvertTo-TvIso $Now.AddHours(-1)
+        recentAuditIds = @(); sentEventIds = @(); lastMissedKey = $null; continuation = $null
+        pendingEnvelopes = @(); deadEnvelopes = @(); mailVerified = $false; mailVerifiedSender = $null; mailVerifiedAt = $null
+    }
 }
 
 function Update-TvStateLease {
@@ -3123,11 +3144,12 @@ if ($LibraryOnly) { return }
 # ---------------------------------------------------------------------------
 
 $ErrorActionPreference = "Stop"
-$runbookVersion = "1.6.0"
+$runbookVersion = "1.6.1"
 $runAt = [DateTime]::UtcNow
 $runAtIso = ConvertTo-TvIso $runAt
 $eventsSent = 0
 $lastError = $null
+$configError = $null
 $configVersion = "1"
 $configHash = $null
 $alertsState = $null
@@ -3180,9 +3202,6 @@ try {
 
     if (-not $tenantId) { throw "Automation variable TenuVaultTenantId is not set." }
     if (-not $storageAccount) { throw "Automation variable TenuVaultStorageAccount is not set." }
-    $alertRulesVariable = Get-TvAutomationVariable "TenuVaultAlertRules"
-
-
     # Storage first: state, lease and queued deliveries must keep working when
     # Graph token acquisition fails. The Graph failure is deferred like an
     # ingestion failure and surfaces at the end of the run.
@@ -3242,13 +3261,7 @@ try {
     # exits quietly: the other run owns delivery for this window.
     $existingStateText = Get-TvBlobText -Uri $stateBlobUri -Token $storageToken
     if ($null -eq $existingStateText) {
-        $initialWatermark = ConvertTo-TvIso $runAt.AddHours(-1)
-        $initialState = [pscustomobject][ordered]@{
-            tenantId = $tenantId.ToLowerInvariant(); configVersion = $configVersion
-            watermark = $initialWatermark
-            recentAuditIds = @(); sentEventIds = @(); lastMissedKey = $null; continuation = $null
-            pendingEnvelopes = @(); deadEnvelopes = @(); mailVerified = $false; mailVerifiedSender = $null; mailVerifiedAt = $null
-        }
+        $initialState = New-TvInitialWatcherState -TenantId $tenantId -Now $runAt
         try {
             Set-TvBlobText -Uri $stateBlobUri -Token $storageToken -Text (ConvertTo-TenuVaultCanonicalJson $initialState) -CreateOnly
         } catch {
@@ -3295,10 +3308,10 @@ try {
     }
 
     # Read and cache configuration under the same lease used by deliveries.
+    $alertRulesVariable = Get-TvAutomationVariable "TenuVaultAlertRules"
     $lastGoodUri = "$stateContainerUri/alerts-last-good.json"
     $configuration = $null
     $alertRulesValue = $null
-    $configError = $null
     try {
         $alertRulesValue = Get-TvBlobText -Uri $alertsBlobUri -Token $storageToken
         if ($null -ne $alertRulesValue) {
@@ -3311,12 +3324,18 @@ try {
         $configError = "alerts.json could not be read: $(Get-TvSafeError $_.Exception.Message)"
     }
     if ($configuration) {
+        $cacheChanged = $false
         try {
             $lastGoodText = Get-TvBlobText -Uri $lastGoodUri -Token $storageToken
-            if ($lastGoodText -cne $alertRulesValue) {
-                Set-TvBlobText -Uri $lastGoodUri -Token $storageToken -Text $alertRulesValue
-            }
+            $cacheChanged = $lastGoodText -cne $alertRulesValue
         } catch { Write-Warning "Could not cache the validated alerts.json: $(Get-TvSafeError $_.Exception.Message)" }
+        if ($cacheChanged) {
+            # A slow read can outlast the lease. A clear may have won it since
+            # then, so losing ownership must stop the run before a stale write.
+            Update-TvStateLease -LeaseQueryUri $leaseQueryUri -Token $storageToken -LeaseId $leaseId
+            try { Set-TvBlobText -Uri $lastGoodUri -Token $storageToken -Text $alertRulesValue -TimeoutSec 30 }
+            catch { Write-Warning "Could not cache the validated alerts.json: $(Get-TvSafeError $_.Exception.Message)" }
+        }
     } else {
         try {
             $alertRulesValue = Get-TvBlobText -Uri $lastGoodUri -Token $storageToken
@@ -3942,7 +3961,7 @@ try {
         watcherAlertsSchema = "tenuvault.watcher-alerts/v2"
         watermark = $watermarkIso
         eventsSent = $eventsSent
-        lastError = $lastError
+        lastError = Get-TvHeartbeatError $configError $lastError
     }
     Set-TvBlobText -Uri $heartbeatBlobUri -Token $storageToken -Text (ConvertTo-TenuVaultCanonicalJson $heartbeat)
     if ($alertsState -eq "paused") { Write-Output "Watcher alerts are paused." }
@@ -3976,7 +3995,7 @@ try {
                 watcherAlertsSchema = "tenuvault.watcher-alerts/v2"
                 watermark = $watermarkIso
                 eventsSent = $eventsSent
-                lastError = $lastError
+                lastError = Get-TvHeartbeatError $configError $lastError
             }
             Set-TvBlobText -Uri $heartbeatBlobUri -Token $storageToken -Text (ConvertTo-TenuVaultCanonicalJson $failedHeartbeat)
         } catch { Write-Output "Could not write the failure heartbeat." }

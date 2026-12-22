@@ -6,7 +6,7 @@ import { extendReadOnlyFixture } from "./batch-read-only.mjs"
 function installOibDeployment({ apiRoutes, ipcHandlers }) {
   const tenantId = "11111111-2222-4333-8444-555555555551"
   const clientId = "11111111-2222-4333-8444-555555555552"
-  const pilot = { id: "group-demo-macos-pilot", displayName: "macOS Pilot Devices", kind: "security", dynamic: false }
+  const pilot = { id: "group-macos-pilot", displayName: "macOS Pilot Devices", kind: "security", dynamic: false }
   const mainCommit = "a".repeat(40)
   const releaseTag = "macos-v2.0"
   const releaseCommit = "b".repeat(40)
@@ -39,7 +39,7 @@ function installOibDeployment({ apiRoutes, ipcHandlers }) {
       { source: catalog.policies[0].source, status: "missing", legacy: [] },
       { source: catalog.policies[1].source, status: "missing", legacy: [] },
       { source: compliance.source, status: "current", method: "name", legacy: [],
-        tenant: { id: "policy-demo-compliance", name: compliance.name, folder: compliance.folder } },
+        tenant: { id: "policy-compliance", name: compliance.name, folder: compliance.folder } },
     ],
   }
 

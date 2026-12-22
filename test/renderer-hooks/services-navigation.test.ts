@@ -179,7 +179,7 @@ it("narrows page contents and trends by service and restores All for an unknown 
   expect(contents()).toContain("Device registration policy")
   expect(contents()).not.toContain("Device configuration")
   expect(trends()).not.toContain("Device configuration")
-  const select = container.querySelector<HTMLSelectElement>("#backup-service")!
+  let select = container.querySelector<HTMLSelectElement>("#backup-service")!
   expect([...select.options].map(option => option.textContent)).toEqual(["All", "Entra ID", "Intune"])
   expect(select.value).toBe("entra")
   await act(async () => { select.value = "intune"; select.dispatchEvent(new Event("change", { bubbles: true })) })
@@ -190,7 +190,10 @@ it("narrows page contents and trends by service and restores All for an unknown 
   await act(async () => { [...container.querySelectorAll("button")].find(button => button.textContent === "Schedule")!.click() })
   expect(router.state.location.search).toBe("?service=intune&tab=schedule")
   expect(active()).toBe("Intune")
+  expect(container.querySelector("#backup-service")).toBeNull()
   await navigate(router, -1)
+  select = container.querySelector<HTMLSelectElement>("#backup-service")!
+  expect(select.value).toBe("intune")
   await act(async () => { select.value = "entra"; select.dispatchEvent(new Event("change", { bubbles: true })) })
   expect(contents()).toContain("Authentication contexts")
   expect(contents()).not.toContain("Device configuration")

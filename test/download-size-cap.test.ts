@@ -67,6 +67,20 @@ it("refuses another tenant's backup before listing or counting its files", async
   expect(lists).toEqual([])
 })
 
+it('reserves room for import details in a compact near-limit manifest', async () => {
+  const metadata = JSON.stringify({ TenantId: args.tenantId, Status: 'Success', padding: '' })
+  const raw = metadata.replace('""', '"' + 'x'.repeat(MAX_BACKUP_ARCHIVE_BYTES - metadata.length) + '"')
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    const url = new URL(String(input))
+    if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: 'test' })
+    if (url.searchParams.get('comp') === 'list') return new Response(`<Blobs>${blob(`${args.backupId}/metadata.json`)}</Blobs>`)
+    return url.pathname.endsWith('/metadata.json') ? new Response(raw) : new Response(null, { status: 404 })
+  })
+  const response = await download(request())
+  expect(response.status).toBe(413)
+  expect((await response.json()).error).toContain('import details')
+})
+
 it('refuses an over-limit listing before fetching any file body', async () => {
   const bodyFetches = stubListing(blob(`${args.backupId}/DeviceConfigurations/A.json`, MAX + 1))
   const response = await download(request())

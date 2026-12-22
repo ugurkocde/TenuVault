@@ -491,7 +491,7 @@ describe("Any combination of services for a tenant", () => {
 describe("The access check behind restore history", () => {
   const answer = (body: unknown, status = 200) => async (path: string) => { reads.push(path); return Response.json(body, { status }) }
   const reads: string[] = []
-  const check = (services: ModuleId[], read: (path: string) => Promise<Response>) => requireServiceAccess({ services }, read, "this tenant's restore history")
+  const check = (services: ModuleId[], read: (path: string) => Promise<Response>) => requireServiceAccess({ services }, read)
 
   it("reads Intune for a tenant with Intune on, as before, also when other services are on", async () => {
     reads.length = 0

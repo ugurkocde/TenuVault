@@ -5,15 +5,15 @@ export const pause = delay
 export function buildOverlayInitScript(config) {
   const id = "00000000-0000-0000-0000-000000000000"
   const replacements = [
-    [config.tenantId, id], [config.subscriptionId, id], [config.tenantName, "Contoso Demo"],
-    [config.subscriptionName, "Demo Subscription"], [config.userEmail, "admin@contoso.example"], [config.userDisplayName, "Demo Admin"],
+    [config.tenantId, id], [config.subscriptionId, id], [config.tenantName, "Contoso"],
+    [config.subscriptionName, "Contoso Subscription"], [config.userEmail, "admin@contoso.example"], [config.userDisplayName, "Contoso Admin"],
     ...(config.verifiedDomains ?? []).map(domain => [domain, "contoso.example"]),
     ...(config.domainPrefixes ?? []).map(prefix => [prefix, "contoso", true]),
   ].filter(([value]) => typeof value === "string" && value.trim()).sort((a, b) => b[0].length - a[0].length)
-  return `(${installOverlay.toString()})(${JSON.stringify(replacements)})`
+  return `(${installOverlay.toString()})(${JSON.stringify(replacements)}, ${config.maskGuids === true})`
 }
 
-function installOverlay(replacements) {
+function installOverlay(replacements, maskGuids = false) {
   if (window.__tvMaskInstalled) return
   window.__tvMaskInstalled = true
 
@@ -27,7 +27,7 @@ function installOverlay(replacements) {
     '[data-tv-secret]',
   ].join(",")
   const authPage = /(^|\.)(login\.microsoftonline\.com|login\.live\.com|login\.windows\.net|mysignins\.microsoft\.com)$/.test(location.hostname)
-  const subscriptionAlias = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="145" height="22"><text y="15" fill="#202020" font-family="Segoe UI, sans-serif" font-size="14">Demo Subscription</text></svg>')
+  const subscriptionAlias = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="145" height="22"><text y="15" fill="#202020" font-family="Segoe UI, sans-serif" font-size="14">Contoso Subscription</text></svg>')
   const style = document.createElement("style")
   style.textContent = `
     ${authPage ? "html { visibility: hidden !important; background: #101927 !important; }" : ""}
@@ -52,9 +52,12 @@ function installOverlay(replacements) {
   const patterns = replacements.map(([value, , word]) => word ? `(?<![\\p{L}\\p{N}])${escape(value)}(?![\\p{L}\\p{N}])` : escape(value))
   const pattern = new RegExp([...safe.map(escape), ...patterns].join("|"), "giu")
   const safeValues = new Set(safe.map(value => value.toLowerCase()))
-  const scrub = value => replacements.length
+  // Live captures show real object IDs; every GUID becomes the all-zero ID the leak scan allows.
+  const guid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
+  const scrubGuids = value => maskGuids ? value.replace(guid, "00000000-0000-0000-0000-000000000000") : value
+  const scrub = value => scrubGuids(replacements.length
     ? value.replace(pattern, match => safeValues.has(match.toLowerCase()) ? match : aliases.get(match.toLowerCase()) ?? match)
-    : value
+    : value)
   const avatarRows = ".fxs-avatarmenu-username,.fxs-avatarmenu-tenant"
   const sensitiveLabel = /connection string|storage account key|access key|shared access signature|^\s*key(?:\s*[12])?\s*$/i
 
@@ -64,14 +67,15 @@ function installOverlay(replacements) {
       if (previous !== null && scrub(previous) !== previous) element.setAttribute(attr, scrub(previous))
     }
     if (element.matches(avatarRows)) {
-      const identity = element.matches(".fxs-avatarmenu-username") ? "admin@contoso.example" : "CONTOSO DEMO"
+      const identity = element.matches(".fxs-avatarmenu-username") ? "admin@contoso.example" : "CONTOSO"
       if (element.textContent !== identity) element.textContent = identity
       element.setAttribute("data-tv-clean", "")
     }
     if (!element.matches('input:not([type="checkbox"],[type="radio"]),textarea')) return
     const labels = [element.getAttribute("aria-label"), element.title, ...Array.from(element.labels ?? [], label => label.textContent)]
     if (labels.some(label => label && sensitiveLabel.test(label))) element.setAttribute("data-tv-secret", "")
-    if (!element.matches(secretControls) && scrub(element.value) !== element.value) {
+    // A live recording's unrecorded preparation types real IDs into forms; it pauses input masking meanwhile.
+    if (!window.__tvKeepInputs && !element.matches(secretControls) && scrub(element.value) !== element.value) {
       element.value = scrub(element.value)
     }
   }

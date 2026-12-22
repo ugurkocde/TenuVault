@@ -101,7 +101,7 @@ function installFixture(mock) {
   handle("api", ({ path }) => {
     const payload = {
       "/api/list-azure-resources": { storageAccounts: [mock.storage] },
-      "/api/fetch-tenant-details": { organization: { id: mock.account.tenantId, displayName: "Contoso Demo" } },
+      "/api/fetch-tenant-details": { organization: { id: mock.account.tenantId, displayName: "Contoso" } },
     }[path.split("?")[0]] ?? { backups: [], data: [], entries: [], records: [], tenants: [], jobs: [], exists: true }
     return { status: 200, statusText: "OK", headers: { "content-type": "application/json" }, body: new TextEncoder().encode(JSON.stringify(payload)) }
   })
@@ -122,9 +122,9 @@ function installFixture(mock) {
 function fixture(storageAccountName, resourceGroup, location) {
   const tenantId = randomUUID()
   const clientId = randomUUID()
-  const account = { tenantId, clientId, username: "admin@contoso.example", name: "Demo Admin" }
+  const account = { tenantId, clientId, username: "admin@contoso.example", name: "Contoso Admin" }
   const tenant = {
-    id: 1, name: "Contoso Demo", domain: "contoso.example", status: "healthy", tags: [], configCount: 0,
+    id: 1, name: "Contoso", domain: "contoso.example", status: "healthy", tags: [], configCount: 0,
     users: 0, devices: 0, policies: { compliance: 0, configuration: 0, apps: 0 },
     credentials: { tenantId, appId: clientId, clientSecret: "tenuvault-desktop-delegated-auth" },
     resources: { subscriptionId: "local", resourceGroupName: "local", storageAccountName: `tvlocal-${tenantId}`, automationAccountName: "" },

@@ -12,7 +12,8 @@ import { setTimeout as delay } from "node:timers/promises"
 import test from "node:test"
 import { promisify } from "node:util"
 import { chromium } from "playwright"
-import { watchCaptureState } from "../lib/capture-state.mjs"
+import { assertExpectedCaptureText, watchCaptureState } from "../lib/capture-state.mjs"
+import { validateScenarioContract } from "../lib/contract.mjs"
 import {
   captureFixtureScenario, findVideoTools, MissingReadyEventError, openFixtureElectron, repoRoot,
 } from "../lib/electron-host.mjs"
@@ -342,16 +343,33 @@ test("an interrupted CLI edit removes staging and lock files and can be retried"
   await assert.rejects(exec(process.execPath, [cli, "verify", spec.id, "--dir", outputDir]), /Missing --manifest/)
 })
 
-test("CLI lists and validates the registry and refuses to record read-only FV-01", async t => {
+test("CLI lists and validates the registry and refuses to record FV-01 without its tenant pin", async t => {
   const root = await mkdtemp(join(tmpdir(), "tenuvault-cli-registry-"))
   t.after(() => rm(root, { force: true, recursive: true }))
   const [listed, validated] = await Promise.all([
     exec(process.execPath, [cli, "list"]),
     exec(process.execPath, [cli, "validate"]),
   ])
-  const ids = ["FV-01", "FV-03", "FV-04", "FV-05", "FV-08", "FV-11", "FV-12", "FV-13", "FV-38", "FV-40"]
+  const ids = ["FV-01", "FV-02", "FV-03", "FV-04", "FV-05", "FV-06", "FV-07", "FV-08", "FV-11", "FV-12", "FV-13", "FV-17", "FV-18", "FV-19", "FV-20", "FV-21", "FV-22", "FV-23", "FV-26", "FV-27", "FV-28", "FV-29", "FV-30", "FV-31", "FV-32", "FV-34", "FV-35", "FV-36", "FV-37", "FV-38", "FV-39", "FV-40", "FV-43", "FV-44", "FV-45", "FV-46", "FV-47", "FV-48", "FV-49", "FV-50", "FV-51", "FV-52", "FV-53"]
   assert.deepEqual(listed.stdout.trim().split("\n").map(line => line.split(/\s+/)[0]), ids)
   assert.deepEqual(validated.stdout.trim().split("\n"), ids.map(id => id + " valid"))
-  await assert.rejects(exec(process.execPath, [cli, "record", "FV-01", "--out", root]), /FV-01 is read-only/)
+  // The live runner checks AZURE_DEV_TENANT_ID before Linux, the display or any Azure CLI call.
+  const env = { ...process.env }
+  delete env.AZURE_DEV_TENANT_ID
+  await assert.rejects(exec(process.execPath, [cli, "record", "FV-01", "--out", root], { env }), /Set AZURE_DEV_TENANT_ID/)
+  await assert.rejects(exec(process.execPath, [cli, "record", "FV-04", "--out", root, "--rg", "other-rg"]), /apply only to live scenarios/)
   assert.deepEqual(await readdir(root), [])
+})
+
+test("a scenario exempts only the exact prompts it expects from the capture guard", () => {
+  const offer = "Paste the license key from your email, or start a free trial. Try Pro free"
+  assert.throws(() => assertExpectedCaptureText(offer), /sign-in, trial, or license prompt/)
+  assert.doesNotThrow(() => assertExpectedCaptureText(offer, ["Try Pro free", "start a free trial"]))
+  assert.throws(() => assertExpectedCaptureText(offer + " Upgrade to MSP", ["Try Pro free", "start a free trial"]), /license prompt/)
+  assert.throws(() => assertExpectedCaptureText("Sign in to back up this tenant", ["Try Pro free"]), /sign-in/)
+  const { spec } = getExecutableScenario("FV-28")
+  assert.deepEqual(spec.expectedPrompts, ["Try Pro free", "start a free trial"])
+  assert.equal(validateScenarioContract(spec).ok, true)
+  assert.match(validateScenarioContract({ ...spec, expectedPrompts: ["License activated."] }).errors.join("\n"), /Expected prompts/)
+  assert.match(validateScenarioContract({ ...spec, expectedPrompts: "Try Pro free" }).errors.join("\n"), /Expected prompts/)
 })

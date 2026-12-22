@@ -1,3 +1,4 @@
+import { type UiKey, uiKnown, uiSource, useUiText } from "@desktop/lib/i18n"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Button } from "~/components/ui/button"
@@ -15,7 +16,7 @@ import { TenuVaultConsent } from "./TenuVaultConsent"
 
 type Credentials = { tenantId: string; appId: string }
 type AccessIssue = { id: ModuleId; label: string; missing: string[]; method: "tenuvaultApp" | "ownApp"; enabled?: boolean; areas?: string[] }
-const CHECK_FAILED = "Could not check restore access. Try again."
+const CHECK_FAILED = uiSource("restoreAccess.couldNotCheckRestoreAccess")
 
 export function useRestoreAccess(credentials: Credentials | undefined, active: boolean) {
   const tenantId = credentials?.tenantId.toLowerCase()
@@ -24,7 +25,7 @@ export function useRestoreAccess(credentials: Credentials | undefined, active: b
   const [report, setReport] = useState<ConnectionHealthReport | null>(null)
   const [verified, setVerified] = useState<{ tenantId: string; scopes: string[] } | null>(null)
   const [checking, setChecking] = useState(active)
-  const [error, setError] = useState("")
+  const [error, setError] = useState<string | UiKey>("")
   const generation = useRef(0)
   const refresh = useCallback(async (again = false) => {
     const sent = ++generation.current
@@ -107,42 +108,43 @@ export function RestoreAccess({ credentials, issues, checking, error, onCheck }:
   credentials: Credentials
   issues: readonly AccessIssue[]
   checking: boolean
-  error: string
+  error: string | UiKey
   onCheck: () => Promise<void> | void
 }) {
+  const ui = useUiText()
   const { tenantId, appId: clientId } = credentials
   const services = [...new Set(issues.map(issue => issue.label))]
   const restoreIssues = issues.filter(issue => issue.method === "tenuvaultApp" && issue.enabled)
   const needsSettings = restoreIssues.length < issues.length
   return <div className="space-y-2" data-no-select>
     {services.length > 0 && <NoticeCard
-      summary={services.length === 1 ? `Needs restore access for ${services[0]}.` : `Needs restore access for ${services.length} services.`}
+      summary={services.length === 1 ? ui("restoreAccess.needsRestoreAccessForService", { service: uiKnown(services[0]) }) : ui("restoreAccess.needsRestoreAccessForCount", { count: services.length })}
       action={<>
         {restoreIssues.map(issue => <TenuVaultConsent key={issue.id} tenantId={tenantId}
-          label={issues.length === 1 ? "Add access" : `Add access for ${issue.label}`}
+          label={issues.length === 1 ? ui("common.addAccess") : ui("restoreAccess.addAccessForIssueLabel", { issueLabel: uiKnown(issue.label) })}
           plan={{ packs: [servicePack(issue.id, "restore", issue.areas)] }} active
           restore={{ id: issue.id, label: MODULE_BY_ID.get(issue.id)!.label }} onRestoreVerified={() => void onCheck()} />)}
-        {needsSettings && <Link className={noticeActionClass} to={`${settingsHref("services")}&tenant=${encodeURIComponent(tenantId)}`}>Add access</Link>}
+        {needsSettings && <Link className={noticeActionClass} to={`${settingsHref("services")}&tenant=${encodeURIComponent(tenantId)}`}>{ui("common.addAccess")}</Link>}
       </>}
       details={<>
         {services.map(label => {
           const related = issues.filter(issue => issue.label === label)
           const permissions = new Set(related.flatMap(issue => issue.missing))
           return <section key={label} className="space-y-2">
-            <p className="font-medium">{label}{permissions.size > 0 && ` (${permissions.size} missing)`}</p>
+            <p className="font-medium">{uiKnown(label)}{permissions.size > 0 && <>{" "}{ui("restoreAccess.countMissing", { count: permissions.size })}</>}</p>
             {related.map(issue => {
               const module = MODULE_BY_ID.get(issue.id)!
               return issue.method === "tenuvaultApp"
-                ? !issue.enabled && <p key={issue.id}>Turn on {module.label} in Services and permissions.</p>
+                ? !issue.enabled && <p key={issue.id}>{ui("restoreAccess.turnOnModuleLabelIn", { moduleLabel: uiKnown(module.label) })}</p>
                 : <PermissionRoutes key={issue.id} report={{ tenantId, clientId }} missing={issue.missing} inApp restoring />
             })}
           </section>
         })}
-        <Button variant="outline" size="sm" disabled={checking} onClick={() => void onCheck()}>Check again</Button>
+        <Button variant="outline" size="sm" disabled={checking} onClick={() => void onCheck()}>{ui("common.checkAgain")}</Button>
       </>}
     />}
-    {error && <NoticeCard tone="error" summary={error} action={isTenuVaultApp(clientId) &&
-      <Button variant="outline" size="sm" disabled={checking} onClick={() => void onCheck()}>Check again</Button>
+    {error && <NoticeCard tone="error" summary={uiKnown(error)} action={isTenuVaultApp(clientId) &&
+      <Button variant="outline" size="sm" disabled={checking} onClick={() => void onCheck()}>{ui("common.checkAgain")}</Button>
     } />}
   </div>
 }

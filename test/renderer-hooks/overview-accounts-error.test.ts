@@ -8,17 +8,17 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const TENANT = "11111111-1111-1111-1111-111111111111"
-const state = vi.hoisted(() => ({ accounts: vi.fn(), status: null as LicenseStatus | null }))
+const state = vi.hoisted(() => ({ schedules: [] as unknown[], select: vi.fn(), accounts: vi.fn(), status: null as LicenseStatus | null }))
 
 vi.mock("@desktop/lib/bridge", () => ({ bridge: { auth: { accounts: state.accounts } } }))
 vi.mock("~/contexts/TenantContext", () => ({
-  useTenants: () => [{ id: 1, name: "Contoso", domain: "contoso.onmicrosoft.com", lastBackup: "", credentials: { tenantId: TENANT, appId: "app" }, resources: { storageAccountName: "tvlocal-a" } }],
-  useSelectedTenant: () => ({ selectedTenant: { id: 1, name: "Contoso", domain: "contoso.onmicrosoft.com", credentials: { tenantId: TENANT } }, setSelectedTenantId: vi.fn() }),
+  useTenants: () => [...(state.schedules.length ? [{ id: 2, name: "Cedar Hill", credentials: { tenantId: "second" } }] : []), { id: 1, name: "Contoso", domain: "contoso.onmicrosoft.com", lastBackup: "", credentials: { tenantId: TENANT, appId: "app" }, resources: { storageAccountName: "tvlocal-a" } }],
+  useSelectedTenant: () => ({ selectedTenant: { id: 1, name: "Contoso", domain: "contoso.onmicrosoft.com", credentials: { tenantId: TENANT } }, setSelectedTenantId: state.select }),
 }))
 vi.mock("~/contexts/BackupProgressContext", () => ({ useBackupProgress: () => ({ addJob: vi.fn() }) }))
 vi.mock("@desktop/lib/schedules", async (original) => ({
   ...(await original<typeof import("../../src/renderer/lib/schedules")>()),
-  useSchedules: () => ({ schedules: [], error: null, loading: false, reload: () => undefined }),
+  useSchedules: () => ({ schedules: state.schedules, error: null, loading: false, reload: () => undefined }),
 }))
 vi.mock("@desktop/lib/license", async original => ({
   ...(await original<typeof import("../../src/renderer/lib/license")>()),
@@ -41,6 +41,8 @@ const roots: Root[] = []
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   document.body.innerHTML = ""
+  state.schedules = []
+  state.select.mockReset()
   state.accounts.mockReset()
   state.status = null
 })
@@ -57,6 +59,8 @@ describe("Overview sign-in load failure", () => {
     act(() => root.render(createElement(MemoryRouter, null, createElement(OverviewPage))))
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
 
+    expect(container.querySelector("dl > div > dt")?.textContent).toBe("Account")
+    expect(container.querySelector("dl > div > div > dt")).toBeNull()
     const alerts = [...container.querySelectorAll('[role="alert"]')].map((node) => node.textContent).join(" ")
     expect(alerts).toContain("accounts IPC down")
     expect(container.textContent).toContain("Sign-in unknown")
@@ -111,4 +115,22 @@ describe("Overview tenant license labels", () => {
     expect(name.classList).not.toContain("text-gray-900")
   })
 
+})
+
+it.each(["coverage", "skipped"])("links a %s pause to the affected tenant and counts only running schedules", async kind => {
+  const reason = kind === "coverage" ? "Paused: Azure storage needs Pro" : "Paused: another computer runs this tenant's schedule"
+  state.schedules = [
+    { tenantId: TENANT, enabled: true, frequency: "daily", time: "02:00", nextRunAt: "2026-12-19T02:00:00Z" },
+    { tenantId: "second", enabled: true, ...(kind === "coverage" ? { pausedReason: reason } : { lastSkipped: { reason } }) },
+  ]
+  state.accounts.mockResolvedValue([])
+  const root = createRoot(document.body.appendChild(document.createElement("div")))
+  roots.push(root)
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(OverviewPage))))
+  expect(document.body.textContent).toContain("1 running schedule")
+  expect(document.body.textContent).toContain(reason)
+  expect(document.body.textContent).not.toContain("Next Not scheduled")
+  const paused = [...document.querySelectorAll("button")].find(node => node.textContent === "1 paused · Cedar Hill")!
+  await act(async () => paused.click())
+  expect(state.select).toHaveBeenCalledWith(2)
 })

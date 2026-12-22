@@ -1,3 +1,4 @@
+import { type UiKey, uiKnown, uiLanguage, uiLocale, uiSource, uiText } from "@desktop/lib/i18n"
 import type { Tenant } from "~/contexts/TenantContext"
 import { featureCall } from "../../lib/feature-api"
 import type { NotificationEnvelope, NotificationEventType, NotificationSeverity } from "../../../shared/notifications/envelope"
@@ -110,6 +111,8 @@ export interface NotificationsStatus {
   rules: NotificationRule[]
   auditWatch: AuditWatch | null
   deliveries: DeliveryView[]
+  /** Applies to the entire queue, even though only recent deliveries are listed. */
+  deliveryQueueFull?: boolean
   licensed: boolean
   runtimeNote: string
   /** The hash of the alerts the Azure watcher would get now, and the one its heartbeat reported (null: unknown). */
@@ -257,47 +260,55 @@ export const notificationsApi = {
 }
 
 /** Category names whose split form reads badly. */
-const CATEGORY_LABELS: Record<string, string> = {
-  EBookManagement: "eBook management",
-  EndpointPrivilegeMgmt: "Endpoint privilege management",
-  OnPremiseAccess: "On-premises access",
+const CATEGORY_LABELS: Record<string, UiKey> = {
+  EBookManagement: uiSource("notifications.ebookManagement"),
+  EndpointPrivilegeMgmt: uiSource("notifications.endpointPrivilegeManagement"),
+  OnPremiseAccess: uiSource("notifications.onPremisesAccess"),
 }
 
 /** "DeviceConfiguration" as "Device configuration" for display; the stored value stays the Graph name. */
 export function categoryLabel(category: string): string {
   const special = CATEGORY_LABELS[category]
-  if (special) return special
+  if (special) return uiText(special)
   const words = category.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").split(" ")
-  return words.map((word, index) => (index === 0 || /^[A-Z]{2,}$/.test(word) ? word : word.toLowerCase())).join(" ")
+  return uiKnown(words.map((word, index) => (index === 0 || /^[A-Z]{2,}$/.test(word) ? word : word.toLowerCase())).join(" "))
 }
 
-export function formatTime(value: string | null | undefined, fallback = "Never"): string {
+export function formatTime(value: string | null | undefined, fallback = uiText("common.never")): string {
   if (!value) return fallback
   const date = new Date(value)
-  return Number.isFinite(date.getTime()) ? date.toLocaleString() : fallback
+  return Number.isFinite(date.getTime()) ? date.toLocaleString(uiLocale()) : fallback
 }
 
 /** Plain labels for the event types a rule can match. */
-export const EVENT_TYPE_LABELS: Record<NotificationEventType, string> = {
-  "backup.failed": "Backup failed",
-  "backup.warning": "Backup completed with warnings",
-  "backup.succeeded": "Backup succeeded",
-  "backup.missed": "Backup missed",
-  "restore.completed": "Restore completed",
-  "restore.partial": "Restore partially completed",
-  "restore.failed": "Restore failed",
-  "drift.detected": "Drift detected",
-  "health.finding": "Health review finding",
-  "intune.change": "Intune change (audit watch)",
-  "entra.change": "Conditional Access change (audit watch)",
-  "credential.expiring": "Certificate, token or profile expiring",
-  "watcher.stale": "Watcher stale",
-  test: "Test notification",
+export const EVENT_TYPE_LABELS: Record<NotificationEventType, UiKey> = {
+  "backup.failed": uiSource("common.backupFailed"),
+  "backup.warning": uiSource("notifications.backupCompletedWithWarnings"),
+  "backup.succeeded": uiSource("notifications.backupSucceeded"),
+  "backup.missed": uiSource("notifications.backupMissed"),
+  "restore.completed": uiSource("notifications.restoreCompleted"),
+  "restore.partial": uiSource("notifications.restorePartiallyCompleted"),
+  "restore.failed": uiSource("notifications.restoreFailed"),
+  "drift.detected": uiSource("common.driftDetected"),
+  "health.finding": uiSource("notifications.healthReviewFinding"),
+  "intune.change": uiSource("notifications.intuneChangeAuditWatch"),
+  "entra.change": uiSource("notifications.conditionalAccessChangeAuditWatch"),
+  "credential.expiring": uiSource("notifications.certificateTokenOrProfileExpiring"),
+  "watcher.stale": uiSource("notifications.watcherStale"),
+  test: uiSource("notifications.testNotification"),
 }
 
-export const CHANNEL_KIND_LABELS: Record<ChannelKind, string> = {
-  local: "This computer",
-  webhook: "Webhook",
-  teams: "Teams",
-  email: "Email",
+export const CHANNEL_KIND_LABELS: Record<ChannelKind, UiKey> = {
+  local: uiSource("common.thisComputer"),
+  webhook: uiSource("notifications.webhook"),
+  teams: uiSource("notifications.teams"),
+  email: uiSource("notifications.email"),
+}
+
+const SERVICE_NAMES = { intune: "Intune", conditionalAccess: uiSource("common.conditionalAccess") } as const
+export type WatchedService = keyof typeof SERVICE_NAMES
+
+/** "Intune and Conditional Access", in the interface language. */
+export function serviceList(services: WatchedService[], type: "conjunction" | "disjunction" = "conjunction"): string {
+  return new Intl.ListFormat(uiLanguage(), { type }).format(services.map((service) => uiText(SERVICE_NAMES[service])))
 }

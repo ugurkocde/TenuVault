@@ -646,7 +646,8 @@ describe("LicenseService key activations", () => {
 
     answer = () => Response.json({ reason: "upstream" }, { status: 502 })
     await expect(license.releaseTenant(TENANT)).rejects.toThrow("unavailable")
-    expect(license.status([]).tenants[0]).toMatchObject({ tenantId: TENANT, activated: true })
+    expect(license.status([]).tenants[0]).toMatchObject({ tenantId: TENANT, activated: true, entitled: false })
+    expect(license.status([])).toMatchObject({ keyState: "pending", plan: null, validUntil: null })
 
     answer = () => Response.json({ success: true })
     await license.releaseTenant(TENANT)
@@ -1160,6 +1161,28 @@ describe("LicenseService organization licenses", () => {
     const status = service().status([TENANT])
     expect(status).toMatchObject({ hasKey: false, keyHint: null, plan: null })
     expect(status.tenants[0]).toMatchObject({ entitled: true, source: "tenant", displayKey: "****ABCDEF", shared: null })
+  })
+
+  it("adds a sixth organization installation on Community and retries when a slot is free", async () => {
+    answer = () => denied("install_limit")
+    const license = service()
+    await expect(license.checkNewTenant(TENANT)).resolves.toBe("community")
+    expect(license.status([TENANT]).tenants[0]).toMatchObject({
+      entitled: false, activated: false, plan: "community", message: expect.stringContaining("5 active installations"),
+    })
+    const restarted = service()
+    const status = restarted.status([TENANT])
+    expect(status.tenants[0]?.message).toContain("5 active installations")
+    expect(renderLicensePage(status)).toContain("Deactivate an installation you no longer use")
+    answer = () => { throw new Error("Offline") }
+    await expect(restarted.requireEntitlement(TENANT)).resolves.toBe("community")
+    expect(restarted.status([TENANT]).tenants[0]?.message).toContain("5 active installations")
+    answer = () => denied("install_limit")
+    await expect(restarted.checkNewTenant(TENANT_B)).rejects.toThrow(/Community/)
+    answer = () => granted("act-org", { source: "tenant" })
+    await expect(restarted.requireEntitlement(TENANT, { retry: true })).resolves.toBe("pro")
+    expect(service().status([TENANT]).tenants[0]).toMatchObject({ entitled: true, source: "tenant", message: null })
+    expect(JSON.parse(store.get("license.tenantTrials")!)[TENANT]).not.toHaveProperty("organizationLimitAt")
   })
 
   it("uses Community, without a tenant message, when the tenant has no organization license", async () => {

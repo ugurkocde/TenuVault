@@ -6,13 +6,17 @@ import { extendReadOnlyFixture } from "./batch-read-only.mjs"
 function customize({ ipcHandlers, apiRoutes }) {
   const [account] = /** @type {{ tenantId: string }[]} */ (ipcHandlers["auth:accounts"]())
   ipcHandlers["backups:settings"] = () => ({
-    localFolder: "TenuVault Demo Backups",
-    keyFingerprint: "DEMO-BACKUP-KEY",
+    localFolder: "TenuVault Backups",
+    keyFingerprint: "XXXX-XXXX-XXXX-XXXX",
     recoveryExported: false,
     hasLocalBackups: true,
   })
 
   // Settings mounts its other panels too. Their fixture responses cover reads only.
+  ipcHandlers["backups:copies"] = (_tenant, request) => {
+    if (/** @type {{action?: string}} */ (request)?.action !== "status") throw new Error("Unexpected copy change")
+    return { pending: 0, failed: 0 }
+  }
   ipcHandlers["proxy:saved"] = () => []
   ipcHandlers["auth:packConsentPlan"] = () => null
   ipcHandlers["pdfBranding:get"] = () => ({ branding: null })

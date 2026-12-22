@@ -52,10 +52,6 @@ export const scenario = {
     "src/portal/components/backup/backup-changes-dialog.tsx",
     "src/portal/components/backup/large-inventory.tsx",
   ],
-  disclosure: {
-    badgeText: "Desktop demo · Simulated backup history",
-    transcriptLine: "Silent walkthrough. The backup history, coverage, setting changes, and inventory shown use simulated demo data.",
-  },
   intro: {
     eyebrow: "TenuVault Desktop", title: "Inspect and compare backups",
     subtitleLines: ["Read the timeline, check coverage, and review saved changes."], durationSeconds: 4,
@@ -182,7 +178,7 @@ export async function runSteps({ page, step, click, observe }) {
 
   await step("preview-inventory", () => smoothScrollTo(page, inventoryPanel), async () => {
     await click(autopilot, "Open the saved Autopilot inventory")
-    await inventoryPanel.getByText("Demo device 0001", { exact: true }).waitFor()
+    await inventoryPanel.getByText("Contoso laptop 0001", { exact: true }).waitFor()
     await observe()
     await delay(3800)
     await click(inventoryPanel.getByRole("button", { name: "Next page", exact: true }), "Show the next inventory page")
@@ -191,7 +187,7 @@ export async function runSteps({ page, step, click, observe }) {
     if (await inventoryPanel.locator("details:not([open])").count()) {
       await click(autopilot, "Expand the next page of device names")
     }
-    await inventoryPanel.getByText("Demo device 1001", { exact: true }).waitFor()
+    await inventoryPanel.getByText("Contoso laptop 1001", { exact: true }).waitFor()
     await observe()
     await delay(3800)
   })

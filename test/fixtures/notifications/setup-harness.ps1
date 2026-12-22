@@ -14,6 +14,77 @@ $global:TvVariables = @{}
 $global:TvBlobs = @{}
 $global:TvBlobTypes = @{}
 $global:TvNow = [DateTime]::UtcNow
+$global:TvStateKey = "tenuvault-notification-state/state.json"
+$global:TvStorageActions = [System.Collections.Generic.List[string]]::new()
+$global:TvOwner = ""
+
+# Only the alert scenarios use the BlobContainerClient supplied by Az.Storage.
+if ($Scenario -in @("alerts", "forbidden", "lease")) {
+    Add-Type -TypeDefinition @'
+namespace Azure.Storage.Blobs {
+    namespace Models {
+        public class BlobHttpHeaders { public string ContentType { get; set; } }
+        public class BlobUploadOptions { public BlobHttpHeaders HttpHeaders { get; set; } }
+    }
+    namespace Specialized {
+        public static class SpecializedBlobExtensions {
+            public static object GetBlobLeaseClient(object blob, string id) { return blob; }
+        }
+    }
+}
+'@
+}
+
+class TvSetupConflict : System.Exception {
+    [string]$ErrorCode
+    TvSetupConflict([string]$code) : base($code) { $this.ErrorCode = $code }
+}
+
+function Assert-SetupLease {
+    param([string]$Action)
+    if ($global:TvOwner -ne "setup") { throw "No setup lease for $Action" }
+    $global:TvStorageActions.Add($Action)
+}
+
+class TvSetupBlob {
+    [string]$Key
+    TvSetupBlob([string]$key) { $this.Key = $key }
+    [object] Exists() {
+        if ($global:TvBlobForbidden -and $this.Key -ne $global:TvStateKey) { throw "Forbidden" }
+        return @{ Value = $global:TvBlobs.ContainsKey($this.Key) }
+    }
+    [void] Upload([IO.Stream]$stream, [object]$options, [Threading.CancellationToken]$token) {
+        if ($this.Key -eq $global:TvStateKey) {
+            if ($options -isnot [bool] -or $options) { throw "State must be created conditionally" }
+            $global:TvStorageActions.Add("create")
+            if ($global:TvCreateRace) { $global:TvBlobs[$this.Key] = '{"sentEventIds":["winner"]}' }
+            if ($global:TvBlobs.ContainsKey($this.Key)) { throw [TvSetupConflict]::new("BlobAlreadyExists") }
+        } else {
+            Assert-SetupLease "write"
+            $global:TvBlobTypes[$this.Key] = $options.HttpHeaders.ContentType
+        }
+        $global:TvBlobs[$this.Key] = [Text.Encoding]::UTF8.GetString($stream.ToArray())
+    }
+    [void] Acquire([TimeSpan]$duration, $conditions, [Threading.CancellationToken]$token) {
+        if ($this.Key -ne $global:TvStateKey -or $duration.TotalSeconds -ne 60 -or -not $this.Exists().Value) { throw "Invalid lease" }
+        $global:TvStorageActions.Add("acquire")
+        if ($global:TvOwner) { throw [TvSetupConflict]::new("LeaseAlreadyPresent") }
+        $global:TvOwner = "setup"
+    }
+    [void] Renew() {
+        if ($global:TvLoseLease) { $global:TvOwner = "watcher" }
+        Assert-SetupLease "renew"
+    }
+    [void] Release() {
+        Assert-SetupLease "release"
+        $global:TvOwner = ""
+    }
+    [void] DeleteIfExists($snapshots, $conditions, [Threading.CancellationToken]$token) {
+        Assert-SetupLease "delete $($this.Key.Split('/')[-1])"
+        if ($global:TvDeleteFails) { throw "Delete refused" }
+        $global:TvBlobs.Remove($this.Key)
+    }
+}
 
 function global:Get-Module { param([switch]$ListAvailable, [string]$Name) [pscustomobject]@{ Name = $Name } }
 function global:Get-AzContext { [pscustomobject]@{ Subscription = [pscustomobject]@{ Name = "Lab"; Id = "sub" }; Tenant = [pscustomobject]@{ Id = $tenant }; Account = "admin" } }
@@ -23,7 +94,12 @@ function global:Get-AzAutomationAccount { [pscustomobject]@{ AutomationAccountNa
 function global:Get-AzResource { [pscustomobject]@{ Identity = [pscustomobject]@{ PrincipalId = "principal" }; ResourceId = "/aa" } }
 function global:Get-AzStorageAccount { [pscustomobject]@{ StorageAccountName = "tvlab"; Id = "/sa" } }
 function global:New-AzStorageContext { [pscustomobject]@{ Name = "context" } }
-function global:Get-AzStorageContainer { [pscustomobject]@{ Name = "container" } }
+function global:Get-AzStorageContainer {
+    param($Name, $Context)
+    $client = [pscustomobject]@{ Name = $Name }
+    $client | Add-Member -MemberType ScriptMethod -Name GetBlobClient -Value { param($blob) [TvSetupBlob]::new("$($this.Name)/$blob") }
+    [pscustomobject]@{ Name = $Name; BlobContainerClient = $client }
+}
 function global:Get-AzRoleAssignment { param($ObjectId, $RoleDefinitionName, $Scope) [pscustomobject]@{ Scope = $Scope } }
 function global:Import-AzAutomationRunbook { }
 function global:Publish-AzAutomationRunbook { }
@@ -31,22 +107,13 @@ function global:Remove-AzAutomationRunbook { }
 function global:Get-AzAutomationRunbook { [pscustomobject]@{ Name = "runbook" } }
 
 function global:Get-AzAutomationVariable { param($ResourceGroupName, $AutomationAccountName, $Name) if ($global:TvVariables.ContainsKey($Name)) { [pscustomobject]@{ Name = $Name } } }
-function global:Set-AzAutomationVariable { param($ResourceGroupName, $AutomationAccountName, $Name, [switch]$Encrypted, $Value) $global:TvVariables[$Name] = [string]$Value }
-function global:New-AzAutomationVariable { param($ResourceGroupName, $AutomationAccountName, $Name, [switch]$Encrypted, $Value) $global:TvVariables[$Name] = [string]$Value }
+function global:Set-AzAutomationVariable {
+    param($ResourceGroupName, $AutomationAccountName, $Name, [switch]$Encrypted, $Value)
+    if ($Name -eq "TenuVaultAlertRules") { Assert-SetupLease "variable" }
+    $global:TvVariables[$Name] = [string]$Value
+}
+function global:New-AzAutomationVariable { param($ResourceGroupName, $AutomationAccountName, $Name, [switch]$Encrypted, $Value) Set-AzAutomationVariable @PSBoundParameters }
 function global:Remove-AzAutomationVariable { param($ResourceGroupName, $AutomationAccountName, $Name) $global:TvVariables.Remove($Name) }
-
-function global:Set-AzStorageBlobContent {
-    param($File, $Container, $Blob, $Context, [hashtable]$Properties, [switch]$Force)
-    $global:TvBlobs["$Container/$Blob"] = [IO.File]::ReadAllText($File, [Text.Encoding]::UTF8)
-    $global:TvBlobTypes["$Container/$Blob"] = $Properties.ContentType
-}
-function global:Get-AzStorageBlob {
-    param($Container, $Blob, $Context)
-    if ($global:TvBlobForbidden) { Write-Error "This request is not authorized to perform this operation using this permission." ; return }
-    if ($global:TvBlobs.ContainsKey("$Container/$Blob")) { return [pscustomobject]@{ Name = $Blob } }
-    Write-Error "The specified blob does not exist."
-}
-function global:Remove-AzStorageBlob { param($Container, $Blob, $Context, [switch]$Force) $global:TvBlobs.Remove("$Container/$Blob") }
 
 function global:Get-AzAutomationSchedule {
     param($ResourceGroupName, $AutomationAccountName, $Name)
@@ -83,6 +150,7 @@ function global:Unregister-AzAutomationScheduledRunbook {
 
 function Invoke-Setup {
     param([hashtable]$Extra = @{})
+    $global:TvStorageActions.Clear()
     $params = @{ TenantId = $tenant; StorageAccountName = "tvlab"; NoFailureAlert = $true } + $Extra
     & $setup @params 6>$null | Out-Null
     $schedules = @($global:TvSchedules.Values | ForEach-Object {
@@ -95,6 +163,9 @@ function Invoke-Setup {
         alertsBlob = $global:TvBlobs["tenuvault-notification-state/alerts.json"]
         lastGoodBlob = $global:TvBlobs["tenuvault-notification-state/alerts-last-good.json"]
         alertsBlobType = $global:TvBlobTypes["tenuvault-notification-state/alerts.json"]
+        stateBlob = $global:TvBlobs[$global:TvStateKey]
+        actions = $global:TvStorageActions.ToArray()
+        owner = $global:TvOwner
     }
     Write-Output (ConvertTo-Json $state -Depth 6 -Compress)
 }
@@ -102,7 +173,16 @@ function Invoke-Setup {
 function Invoke-Failing {
     param([hashtable]$Extra)
     try { Invoke-Setup $Extra | Out-Null; Write-Output '{"error":null}' }
-    catch { Write-Output (ConvertTo-Json @{ error = $_.Exception.Message } -Compress) }
+    catch {
+        Write-Output (ConvertTo-Json @{
+            error = $_.Exception.Message
+            owner = $global:TvOwner
+            actions = $global:TvStorageActions.ToArray()
+            live = $global:TvBlobs["tenuvault-notification-state/alerts.json"]
+            cache = $global:TvBlobs["tenuvault-notification-state/alerts-last-good.json"]
+            variable = $global:TvVariables["TenuVaultAlertRules"]
+        } -Compress)
+    }
 }
 
 $alertsPath = Join-Path ([IO.Path]::GetTempPath()) ("tv-alerts-" + [Guid]::NewGuid().ToString("N") + ".json")
@@ -139,6 +219,26 @@ try {
             Invoke-Setup @{ AlertRulesPath = $alertsPath }
             $global:TvBlobs["tenuvault-notification-state/alerts-last-good.json"] = $global:TvBlobs["tenuvault-notification-state/alerts.json"]
             Invoke-Setup
+            Invoke-Setup @{ AlertRulesPath = "" }
+        }
+        "lease" {
+            $global:TvVariables["TenuVaultAlertRules"] = "legacy"
+            $global:TvBlobs["tenuvault-notification-state/alerts.json"] = "live"
+            $global:TvBlobs["tenuvault-notification-state/alerts-last-good.json"] = "cache"
+            Invoke-Setup @{ AlertRulesPath = ""; WhatIf = $true }
+            $global:TvCreateRace = $true
+            $global:TvOwner = "watcher"
+            Invoke-Failing @{ AlertRulesPath = "" }
+            Invoke-Failing @{ AlertRulesPath = $alertsPath }
+            $global:TvOwner = ""
+            $global:TvLoseLease = $true
+            Invoke-Failing @{ AlertRulesPath = "" }
+            $global:TvLoseLease = $false
+            $global:TvOwner = ""
+            $global:TvDeleteFails = $true
+            Invoke-Failing @{ AlertRulesPath = "" }
+            $global:TvDeleteFails = $false
+            Invoke-Setup @{ AlertRulesPath = "" }
             Invoke-Setup @{ AlertRulesPath = "" }
         }
         "disabled" {

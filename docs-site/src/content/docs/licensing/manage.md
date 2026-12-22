@@ -84,7 +84,7 @@ Things to know:
 * To share a key with a tenant for the first time, sign in using your own app registration in **Settings > Sign-in**.
 * To turn sharing on, TenuVault needs a recent sign-in to the tenant as proof. If it shows **Sign in to this tenant again to share the license with it.**, sign in to the tenant again and retry.
 * A different app registration does not inherit the share. To control who can use the registration you shared from, restrict sign-in to a group. See [App registration and delegated permissions](/security/permissions/#restrict-sign-in-to-a-group).
-* Each admin's machine counts as one of the tenant's 5 installations.
+* Each admin's machine counts as one of the tenant's 5 installations. If all five are in use and this computer has no license key, you can connect on Community if its one tenant slot is available. Release an unused installation and select **Retry** on the **License** page to activate the shared license.
 
 ### For admins licensed through their organization
 

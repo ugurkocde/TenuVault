@@ -103,7 +103,8 @@ A backup that leaves out types never ages out the only copy of those types. See 
 The **Backup Progress** dialog shows:
 
 * a progress bar with the current step, for example "Reading configuration..." or "Backing up" a type, and the result when the backup ends
-* **Policies saved** (**Saved so far** while it runs), **Types backed up** and **Duration**
+* **Policies saved** (**Saved so far** while it runs), **Types backed up** and **Duration**. A run that saves only inventory shows the inventory count, such as **Groups saved**. If you expected policies, review the empty types and the types left out by the backup scope.
+* If automatic cleanup pauses, **Review files** opens the affected tenant’s [Backup Timeline](/backups/storage/#damaged-backup-files). New backups can continue.
 * A short notice counts the types that **Need access** separately from read or save failures. Open **Details** to see the affected types and their reasons grouped by service.
 * each type that was backed up, with its count, the types that had nothing to back up, and the types that are not set up in this tenant
 * the error, if the backup fails

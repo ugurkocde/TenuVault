@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 import { Preferences } from "../src/main/preferences"
-import { ORGANIZATION_LICENSE_MESSAGE, TRIAL_USED_MESSAGE } from "../src/shared/constants"
+import { LICENSE_INSTALL_LIMIT, ORGANIZATION_LICENSE_MESSAGE, TRIAL_USED_MESSAGE } from "../src/shared/constants"
 import type { LicenseStatus, TenantLicenseStatus } from "../src/shared/ipc"
 import { trialOfferEligible, trialOfferRefusal } from "../src/renderer/lib/trial-offer"
 import { memoryStore } from "./helpers"
@@ -41,6 +41,7 @@ describe("trial card eligibility", () => {
     ["an ended trial", status(community({ trialEndsAt: "2026-11-01T00:00:00.000Z" }))],
     ["a trial ended early that can be resumed", status(community({ trialCanResume: true, trialResumeUntil: "2026-11-27T00:00:00.000Z" }))],
     ["a refusal by the trial service", status(community({ trialRefusal: "This tenant already had a Pro trial." }))],
+    ["a full organization license", status(community({ message: LICENSE_INSTALL_LIMIT }))],
     ["an organization license this sign-in cannot use", status(community({ trialRefusal: ORGANIZATION_LICENSE_MESSAGE }))],
     ["a trial used on another installation", status(community({ message: TRIAL_USED_MESSAGE }))],
     ["a tenant whose Community choice is pending", status(community(), { communityChoicePendingTenantIds: [id] })],

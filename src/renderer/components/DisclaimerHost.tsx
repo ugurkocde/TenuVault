@@ -1,3 +1,4 @@
+import { UiText, uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ShieldAlert } from "lucide-react"
 import { Button } from "~/components/ui/button"
@@ -19,6 +20,7 @@ interface Pending {
  * accepts it after reading to the end and ticking every confirmation, or cancels the change.
  */
 export function DisclaimerHost() {
+  const ui = useUiText()
   const tenants = useTenants()
   const [pending, setPending] = useState<Pending | null>(null)
   const [read, setRead] = useState(false)
@@ -59,7 +61,7 @@ export function DisclaimerHost() {
       await bridge.disclaimer.accept(pending.tenantIds)
       finish(true)
     } catch (err) {
-      setError(err instanceof Error ? err.message : "The acceptance could not be saved.")
+      setError(err instanceof Error ? err.message : ui("disclaimerHost.theAcceptanceCouldNotBe"))
     } finally {
       setSaving(false)
     }
@@ -79,11 +81,10 @@ export function DisclaimerHost() {
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-xl">
             <ShieldAlert className="h-5 w-5 text-amber-600" aria-hidden="true" />
-            {DISCLAIMER_TITLE}
+            {uiKnown(DISCLAIMER_TITLE)}
           </DialogTitle>
           <DialogDescription>
-            Read and accept this once for {names.length === 1 ? "the tenant" : "each of these tenants"} before TenuVault changes {names.length === 1 ? "it" : "them"}:{" "}
-            <strong className="text-gray-900 dark:text-gray-100">{names.join(", ")}</strong>
+            <UiText id="disclaimerHost.readAndAcceptThisOnce" values={{ count: names.length, names: names.join(", ") }} components={{ strong: <strong className="text-gray-900 dark:text-gray-100" /> }} />
           </DialogDescription>
         </DialogHeader>
         <div
@@ -92,7 +93,7 @@ export function DisclaimerHost() {
           className="max-h-[45vh] space-y-3 overflow-y-auto rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-relaxed text-amber-950 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-100"
         >
           {DISCLAIMER_PARAGRAPHS.map((paragraph, index) => (
-            <p key={index} className={index === DISCLAIMER_PARAGRAPHS.length - 1 ? "font-semibold" : undefined}>{paragraph}</p>
+            <p key={index} className={index === DISCLAIMER_PARAGRAPHS.length - 1 ? "font-semibold" : undefined}>{uiKnown(paragraph)}</p>
           ))}
         </div>
         <div className="space-y-2 text-sm">
@@ -104,16 +105,16 @@ export function DisclaimerHost() {
                 checked={confirmed[index]}
                 onCheckedChange={(checked) => setConfirmed((current) => current.map((value, i) => (i === index ? checked === true : value)))}
               />
-              <span>{text}</span>
+              <span>{uiKnown(text)}</span>
             </label>
           ))}
-          {!read && <p className="text-xs text-gray-500">Scroll to the end of the text to continue.</p>}
-          {error && <p className="text-xs text-red-600">{error}</p>}
+          {!read && <p className="text-xs text-gray-500">{ui("disclaimerHost.scrollToTheEndOf")}</p>}
+          {error && <p className="text-xs text-red-600">{uiKnown(error)}</p>}
         </div>
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" disabled={saving} onClick={() => finish(false)}>Cancel change</Button>
+          <Button type="button" variant="outline" disabled={saving} onClick={() => finish(false)}>{ui("disclaimerHost.cancelChange")}</Button>
           <Button type="button" disabled={!ready} onClick={() => void accept()}>
-            {saving ? "Saving" : "Accept and continue"}
+            {saving ? ui("common.saving") : ui("disclaimerHost.acceptAndContinue")}
           </Button>
         </div>
       </DialogContent>

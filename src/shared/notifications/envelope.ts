@@ -462,7 +462,7 @@ export function watcherStaleEvent(input: WatcherStaleInput): NotificationEnvelop
 }
 
 /** A scheduled backup slot passed while TenuVault was not running; it is caught up now. */
-export function lateBackupEvent(input: { tenantId: string; tenantName?: string | null; occurredAt: string; slot: string; source: "desktop" | "azure-watcher" }): NotificationEnvelope {
+export function lateBackupEvent(input: { tenantId: string; tenantName?: string | null; occurredAt: string; slot: string; skipReason?: string; source: "desktop" | "azure-watcher" }): NotificationEnvelope {
   const tenantLabel = input.tenantName ?? "your tenant"
   return buildEnvelope({
     type: "backup.missed",
@@ -471,8 +471,8 @@ export function lateBackupEvent(input: { tenantId: string; tenantName?: string |
     tenantName: input.tenantName,
     occurredAt: input.occurredAt,
     naturalKey: `missed:slot:${input.slot}`,
-    title: `Scheduled backup missed its time: ${tenantLabel}`,
-    summary: "TenuVault was not running when this backup was due, so it runs now. A separate alert follows if it fails. For backups while this computer is off, use cloud backups.",
+    title: input.skipReason ? `Scheduled backup skipped: ${tenantLabel}` : `Scheduled backup missed its time: ${tenantLabel}`,
+    summary: input.skipReason ?? "TenuVault was not running when this backup was due, so it runs now. A separate alert follows if it fails. For backups while this computer is off, use cloud backups.",
     details: [{ label: "Scheduled for", value: input.slot }],
     source: input.source,
   })

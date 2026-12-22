@@ -1,3 +1,4 @@
+import { say } from "../localize";
 import type {
   CapabilityStatus,
   ControlStatus,
@@ -11,11 +12,11 @@ export function frameworkCoverageLabel(
     const mapped = assessment.controls.filter(
       (row) => row.capabilityIds.length || row.excludedCapabilityIds.length,
     ).length;
-    return `${assessment.framework.totalRequirements} published requirement entries; showing ${mapped} with Intune or Conditional Access policy checks. Operational-only requirements are excluded. Target level only; achieved maturity is not assessed.`;
+    return say("{{total}} published requirement entries; showing {{mapped}} with Intune or Conditional Access policy checks. Operational-only requirements are excluded. Target level only; achieved maturity is not assessed.", { total: String(assessment.framework.totalRequirements), mapped });
   }
   const total = assessment.framework.totalRequirements;
   if (total === undefined) return undefined;
-  return `${assessment.summary.totalControls} of ${total} published requirements have Intune evidence mappings. Supporting evidence only; this is not a full assessment or compliance score.`;
+  return say("{{mapped}} of {{total}} published requirements have Intune evidence mappings. Supporting evidence only; this is not a full assessment or compliance score.", { mapped: assessment.summary.totalControls, total });
 }
 
 export const CONTROL_STATUS_LABELS: Record<ControlStatus, string> = {
@@ -126,7 +127,7 @@ export const COLLECTION_STATUS_LABELS: Record<string, string> = {
 
 /** A stable, locale independent timestamp for reports, e.g. 2026-09-30 14:05 UTC. */
 export function formatReportDate(value: string | undefined): string {
-  if (!value) return "Unknown";
+  if (!value) return say("Unknown");
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
