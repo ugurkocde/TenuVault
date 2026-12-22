@@ -7,7 +7,7 @@ import type { ChannelRecord } from "../src/main/features/notifications/model"
 import type { SyslogSendResult, SyslogTarget } from "../src/main/features/notifications/syslog"
 import { localFindings, normalizeWatcherDeployPlan } from "../src/main/features/notifications/watcher-deploy/preflight"
 import { backupEvent } from "../src/shared/notifications/envelope"
-import { emit } from "../src/main/features/notifications/service"
+import { emit, tick } from "../src/main/features/notifications/service"
 import { DOMAINS } from "../src/main/features/domains"
 import { call, fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
 
@@ -215,6 +215,30 @@ describe("Azure watcher and syslog channels", () => {
     // One attempt told enough; the other two wait without using up a try.
     expect(attempts).toBe(1)
     expect(outboxOf(w.deps, TENANT_A).filter((entry) => entry.channelId === syslog.id).map((entry) => entry.attempts).sort()).toEqual([0, 0, 1])
+  })
+
+  it("goes on with other channels and tenants while a collector is still busy", async () => {
+    const w = world()
+    let release: (result: SyslogSendResult) => void = () => undefined
+    w.deps.syslog!.send = () => new Promise((resolve) => { release = resolve })
+    const notified: string[] = []
+    w.deps.notify = (title) => void notified.push(title)
+    const syslog = (await addSyslog(w)).body.channel
+    const local = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "local" })).body.channel
+    const event = (id: string) => backupEvent({ tenantId: TENANT_A, tenantName: "Contoso", status: "Failed", backupFolder: id, occurredAt: "2026-11-30T12:00:00Z", source: "desktop" })
+    // Emitting does not wait for the collector, and neither does the background pass.
+    await emit(w.deps, TENANT_A, event("one"), { channelIds: [syslog.id, local.id] })
+    expect(notified).toHaveLength(1)
+    await emit(w.deps, TENANT_A, event("two"), { channelIds: [syslog.id, local.id] })
+    expect(notified).toHaveLength(2)
+    await tick(w.deps)
+    // An explicit flush waits for it, but not past its deadline.
+    await flushOutbox(w.deps, TENANT_A, { signal: AbortSignal.timeout(50) })
+    expect(outboxOf(w.deps, TENANT_A).filter((entry) => entry.channelId === syslog.id).map((entry) => entry.state)).toEqual(["pending", "pending"])
+    const done = flushOutbox(w.deps, TENANT_A)
+    release({ ok: true, address: "198.51.99.7", bytes: 1 })
+    await done
+    expect(outboxOf(w.deps, TENANT_A).filter((entry) => entry.channelId === syslog.id && entry.state === "sent")).toHaveLength(1)
   })
 
   it("does not fail an export with only syslog channels, it just has nothing for the watcher", async () => {

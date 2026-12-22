@@ -417,7 +417,7 @@ function leefLine(envelope: NotificationEnvelope, options: LeefOptions, parts: C
   const omittedItems = envelope.items.length - parts.items
   if (envelope.items.length) attributes.push(["items", itemsText(envelope.items.slice(0, parts.items), envelope.moreCount + omittedItems, MAX_FLAT_ITEMS_TEXT)])
   if (envelope.test) attributes.push(["test", "true"])
-  if (parts.truncated) attributes.push(["truncated", "true"])
+  if (parts.truncated || itemsShortened(envelope.items, envelope.moreCount, MAX_FLAT_ITEMS_TEXT)) attributes.push(["truncated", "true"])
   return `${header.join("|")}|${attributes.map(([key, value]) => `${key}=${escapeLeefValue(value, delimiter)}`).join(delimiter)}`
 }
 

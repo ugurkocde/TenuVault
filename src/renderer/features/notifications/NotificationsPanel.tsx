@@ -914,7 +914,7 @@ function useCopyForWatcher(tenant: Tenant) {
     mutationFn: () => notificationsApi.exportWatcherAlerts(tenant),
     onSuccess: async (result) => {
       if (result.document.alerts.length === 0) {
-        toast(ui("notifications.noAlertSendsToA"), "error")
+        toast([ui("notifications.noAlertSendsToA"), ...(result.desktopOnlySyslog?.length ? [ui("notifications.syslogChannelsStayOnThis")] : [])].join(" "), "error")
         return
       }
       try {

@@ -251,6 +251,16 @@ describe("syslog settings on save", () => {
     expect(trustStore(CA)).toEqual([...trustStore(null), CA])
   })
 
+  it("flags an event whose items were cut before the size limit was reached", () => {
+    const event = envelope({ details: [], items: Array.from({ length: 20 }, (_, n) => ({ title: `${n} ${"p".repeat(190)}` })) })
+    for (const [format, flag] of [["cef", "cs6=truncated"], ["leef-1.0", "truncated=true"], ["leef-2.0", "truncated=true"]] as const) {
+      const built = buildSyslogMessage(event, { facility: 16, appName: "TenuVault", format }, { hostname: "PC", deviceVersion: "1" })
+      expect(built.bytes).toBeLessThan(3_000)
+      expect(built.message).toContain(flag)
+    }
+    expect(buildSyslogMessage(envelope(), { facility: 16, appName: "TenuVault", format: "leef-2.0" }, { hostname: "PC", deviceVersion: "1" }).message).not.toContain("truncated")
+  })
+
   it("refuses cloud service addresses and special ranges in every form", () => {
     for (const address of ["168.63.129.16", "100.100.100.200", "::ffff:100.100.100.200", "::ffff:0:a9fe:a9fe", "::ffff:0:100.100.100.200", "192.0.0.8", "192.0.0.192", "3fff:12::1", "5f00::1"]) expect(classifyAddress(address), address).toMatchObject({ kind: "refused" })
     expect(classifyAddress("::ffff:0:10.1.2.3")).toMatchObject({ kind: "private" })
