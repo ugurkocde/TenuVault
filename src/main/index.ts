@@ -183,7 +183,7 @@ import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisBenchmarksP
 import { setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl, setCisContentFetch } from "./frameworks/cis-content"
 import { setNativeFrameworkStore, setNativeFrameworkAuthorization, setNativeFrameworkNotifier } from "./frameworks/native"
 import { allows, effectiveRetentionDays, PlanRequired } from "../shared/plans"
-import { LockedStoreError, OsCrypt, OsStore, PLAIN_TEXT } from "./storage/os-store"
+import { DamagedSaveError, LockedStoreError, OsCrypt, OsStore, PLAIN_TEXT } from "./storage/os-store"
 import { APP_STATE_START_OVER_BUTTON, APP_STATE_START_OVER_DETAIL, SecureStore, UnreadableStoreError } from "./storage/secure-store"
 import { Preferences } from "./preferences"
 import { AppTray } from "./tray"
@@ -323,7 +323,7 @@ function reportLockedStore(error: unknown): void {
  * `startOver` says what starting over means for this store; the default fits the stores
  * that hold sign-ins and the license.
  */
-async function openStore(filePath: string, crypt: OsCrypt, startOver = "your saved data is kept as a backup, and you sign in to your tenants and activate your license again.", startOverButton = "Start over", onStartOver?: () => void): Promise<SecureStore | null> {
+async function openStore(filePath: string, crypt: OsCrypt, startOver = "your saved data is kept as a backup, and you sign in to your tenants and activate your license again.", startOverButton = "Start over", onStartOver?: () => void): Promise<OsStore | null> {
   const store = new OsStore(filePath, crypt)
   try {
     await store.unlock()
@@ -332,6 +332,20 @@ async function openStore(filePath: string, crypt: OsCrypt, startOver = "your sav
     if (!(error instanceof UnreadableStoreError)) throw error
     if (headless) throw error
     console.error("[storage]", error)
+    if (error instanceof DamagedSaveError) {
+      const answer = dialog.showMessageBoxSync({
+        type: "error",
+        title: "TenuVault",
+        message: "The last change TenuVault saved is damaged.",
+        detail: "TenuVault can continue with the data it saved before that change. The damaged file is kept. If a restore was running when TenuVault last closed, check its result in Microsoft Intune before you restore again.",
+        buttons: ["Quit", "Use the earlier data"],
+        defaultId: 0,
+        cancelId: 0,
+      })
+      if (answer !== 1) return null
+      console.warn(`[storage] Kept a damaged save as ${await store.unlockOlderSave()}`)
+      return store
+    }
     const choice = dialog.showMessageBoxSync({
       type: "error",
       title: "TenuVault",
@@ -425,6 +439,8 @@ async function bootstrap(): Promise<void> {
     app.quit()
     return
   }
+  // Journals and ID mappings of directory restores, one file per record.
+  const directoryStore = await DirectoryRestoreStore.open(join(userData, "directory-restore"), crypt)
   // Read before anything writes: only an install without any saved state is asked about setup diagnostics.
   const freshInstall = appStore.keys().length === 0 && !startedOver
 
@@ -699,6 +715,7 @@ async function bootstrap(): Promise<void> {
     authorizeResource: (tenant, scope) => capabilities.requireResource(tenant, scope),
     bindOwnClientCredentials: (tenant, client, scope, token, expiresIn) => capabilities.bindOwnClientCredentials(tenant, client, scope, token, expiresIn),
     handleLocalBlob: (request) => handleLocalBlobRequest(getLocalStore(), request),
+    savesPublished: async () => { await Promise.all([appStore, workspaceStore, directoryStore].map(store => store.published())) },
     getDelegatedToken: async (tenant, clientId, scope, forceRefresh) => {
       const result = await tokenFor(tenant, clientId, scope, forceRefresh)
       return { accessToken: result.accessToken, expiresOn: result.expiresOn }
@@ -743,7 +760,6 @@ async function bootstrap(): Promise<void> {
     const plan = await license.requireEntitlement(tenant).catch(() => null)
     if (!plan || !allows(plan, "replaceRestore")) throw new PlanRequired("replaceRestore")
   })
-  const directoryStore = await DirectoryRestoreStore.open(join(userData, "directory-restore"), crypt)
   setObjectIdMapStore(directoryStore)
   setIdentityRestorePreviews(identityRestore)
   setIdentityRestoreDispatch((tenant, request) => identityRestore.restore(tenant, request))
@@ -3296,7 +3312,7 @@ async function bootstrap(): Promise<void> {
         fetch: bridgedFetch, signal, progress, operationId,
       })) } finally { release() }
     },
-    ensureKeys: () => { backupKeys.keyring() },
+    ensureKeys: () => { backupKeys.keyring(); return appStore.published() },
     capture: async (tenant, appId, jobId, store, signal, progress) => {
       capabilities.requireInteractive(tenant)
       if (process.platform !== "win32") throw new Error("Back up Win32 installers on a Windows PC enrolled in this Intune tenant.")

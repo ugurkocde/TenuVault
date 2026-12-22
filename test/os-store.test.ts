@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { LockedStoreError, OsCrypt, OsFile, OsStore, type AsyncSafeStorage } from "../src/main/storage/os-store"
+import { DamagedSaveError, LockedStoreError, OsCrypt, OsFile, OsStore, type AsyncSafeStorage } from "../src/main/storage/os-store"
 import { SecureStore, UnreadableStoreError } from "../src/main/storage/secure-store"
 
 vi.mock("node:fs", { spy: true })
@@ -224,17 +224,22 @@ describe("OsStore", () => {
     expect(earlierVersion().get("a")).toBe("1")
   })
 
-  it("uses the save before a damaged last one and keeps the damaged file", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+  it("asks before it uses the save before a damaged last one, and keeps the damaged file", async () => {
     earlierVersion().set("a", "1")
     const store = await start({ ...safeStorage, encryptStringAsync: neverAfter(1) })
     store.set("a", "2")
     const damaged = readFileSync(`${file}.pending`)
     damaged[damaged.length - 1]! ^= 1
     writeFileSync(`${file}.pending`, damaged)
+    const reopened = new OsStore(file, await OsCrypt.create(safeStorage))
+    await expect(reopened.unlock()).rejects.toThrow(DamagedSaveError)
+    // Quit: the next start asks again.
+    expect(readFileSync(`${file}.pending`)).toEqual(damaged)
+    await expect(start()).rejects.toThrow(DamagedSaveError)
+    const kept = await reopened.unlockOlderSave()
+    expect(reopened.get("a")).toBe("1")
+    expect(readFileSync(kept)).toEqual(damaged)
     expect((await start()).get("a")).toBe("1")
-    expect(warn).toHaveBeenCalledTimes(1)
-    expect(readdirSync(root).filter((name) => name.includes(".pending.unreadable-"))).toHaveLength(1)
   })
 
   it("encrypts again when safeStorage asks for it", async () => {
@@ -361,6 +366,39 @@ it("does not take a damaged first save for a new install", async () => {
   writeFileSync(`${file}.pending`, "damaged")
   await expect(start()).rejects.toThrow(UnreadableStoreError)
   expect(readdirSync(root)).toEqual(["app-state.bin.pending"])
+})
+
+describe("published", () => {
+  it("resolves once an older version finds the last save", async () => {
+    const store = await start()
+    store.set("backup.keyring", "K1")
+    store.set("a", "2")
+    await store.published()
+    expect(earlierVersion().get("backup.keyring")).toBe("K1")
+    expect(earlierVersion().get("a")).toBe("2")
+    await store.published()
+  })
+
+  it("waits for a program that holds the file briefly, and refuses when it stays held", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const store = await start()
+    const { renameSync } = await vi.importActual<typeof fs>("node:fs")
+    let failures = 2
+    vi.mocked(fs.renameSync).mockImplementation((from, to) => {
+      if (to === file && failures-- > 0) throw Object.assign(new Error("in use"), { code: "EPERM" })
+      renameSync(from, to)
+    })
+    store.set("a", "1")
+    await store.published()
+    expect(earlierVersion().get("a")).toBe("1")
+
+    failures = Infinity
+    store.set("a", "2")
+    await expect(store.published()).rejects.toThrow("could not finish saving")
+    // Still there for the next start of this version.
+    expect(store.get("a")).toBe("2")
+    expect(existsSync(`${file}.pending`)).toBe(true)
+  })
 })
 
 /** Encrypts `count` times, then never answers again, like an app that ends right after a save. */

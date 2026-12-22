@@ -30,6 +30,11 @@ export interface FetchBridgeOptions {
   bindOwnClientCredentials?: (tenant: string, clientId: string, scope: string, token: string, expiresIn?: number) => void
   /** Serves Blob requests for local (`tvlocal-...`) storage accounts from the encrypted store. */
   handleLocalBlob?: (request: Request) => Promise<Response>
+  /**
+   * Resolves once everything saved so far is in its final file, or throws. Awaited before every request
+   * that can change something, so no change is made without the journal entry or key it depends on.
+   */
+  savesPublished?: () => Promise<void>
   fetch?: typeof fetch
 }
 
@@ -67,6 +72,8 @@ export function createBridgedFetch(options: FetchBridgeOptions): typeof fetch {
         return await options.dispatch(new Request(input, init))
       }
 
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase()
+      const changes = method !== "GET" && method !== "HEAD"
       const localAccount = options.handleLocalBlob ? localAccountFromUrl(url) : null
       if (options.handleLocalBlob && localAccount) {
         try {
@@ -78,6 +85,7 @@ export function createBridgedFetch(options: FetchBridgeOptions): typeof fetch {
             { status: 403, headers: { "content-type": "application/xml", "x-ms-error-code": "AuthorizationFailure" } },
           )
         }
+        if (changes) await options.savesPublished?.()
         return await options.handleLocalBlob(new Request(input, init))
       }
 
@@ -135,6 +143,7 @@ export function createBridgedFetch(options: FetchBridgeOptions): typeof fetch {
       }
 
       const authorization = await options.authorizeRequest?.(url, input, init, currentRouteTenant())
+      if (changes) await options.savesPublished?.()
       const authorizedUrl = authorization?.url
       authorization?.beforeDispatch?.()
       if (authorizedUrl) {

@@ -22,6 +22,8 @@ interface StoredRecord { file: OsFile; text: string | undefined }
 export class DirectoryRestoreStore implements PartitionedRestoreStore {
   readonly partitioned = true as const
   private readonly records = new Map<string, StoredRecord>()
+  /** Saved since `published` last succeeded. */
+  private readonly saved = new Set<OsFile>()
 
   private constructor(private readonly directory: string, private readonly crypt: OsCrypt) {
     const first = mkdirSync(directory, { recursive: true, mode: 0o700 })
@@ -68,7 +70,16 @@ export class DirectoryRestoreStore implements PartitionedRestoreStore {
     file.save(text, () => {})
     // The record is on disk from here on, so it is what `get` reports even if the sync below fails.
     this.records.set(name, { file, text })
+    this.saved.add(file)
     requireDirectorySync(this.directory)
+  }
+
+  /** See OsFile. */
+  async published(): Promise<void> {
+    await Promise.all([...this.saved].map(async file => {
+      await file.published()
+      this.saved.delete(file)
+    }))
   }
 
   delete(key: string): void {

@@ -34,6 +34,41 @@ describe("createBridgedFetch", () => {
     expect(realFetch).not.toHaveBeenCalled()
   })
 
+  it("holds back every request that can change something until the last save is published", async () => {
+    const realFetch = vi.fn<typeof fetch>(async () => new Response("{}"))
+    const handleLocalBlob = vi.fn(async () => new Response(null, { status: 201 }))
+    const beforeDispatch = vi.fn()
+    let publish!: () => void
+    const savesPublished = vi.fn(() => new Promise<void>((resolve) => { publish = resolve }))
+    const bridged = createBridgedFetch({ dispatch: vi.fn(), getDelegatedToken: vi.fn(), fetch: realFetch, handleLocalBlob, savesPublished, authorizeRequest: async () => ({ beforeDispatch }) as never })
+    const graph = "https://graph.microsoft.com/beta/groups"
+    const local = `https://${localStorageAccountName(TENANT)}.blob.core.windows.net/intune-backups/a.json`
+
+    await bridged(graph)
+    await bridged(local)
+    expect(savesPublished).not.toHaveBeenCalled()
+    realFetch.mockClear(); handleLocalBlob.mockClear(); beforeDispatch.mockClear()
+
+    for (const [send, sent] of [
+      [() => bridged(graph, { method: "POST", body: "{}" }), realFetch],
+      [() => bridged(new Request(graph, { method: "PATCH", body: "{}" })), realFetch],
+      [() => bridged(local, { method: "PUT", body: "{}" }), handleLocalBlob],
+    ] as const) {
+      savesPublished.mockClear(); sent.mockClear(); beforeDispatch.mockClear()
+      const response = send()
+      await vi.waitFor(() => expect(savesPublished).toHaveBeenCalledTimes(1))
+      expect(sent).not.toHaveBeenCalled()
+      expect(beforeDispatch).not.toHaveBeenCalled()
+      publish()
+      await response
+      expect(sent).toHaveBeenCalledTimes(1)
+    }
+    savesPublished.mockRejectedValue(new Error("could not finish saving"))
+    realFetch.mockClear()
+    await expect(bridged(graph, { method: "DELETE" })).rejects.toThrow("could not finish saving")
+    expect(realFetch).not.toHaveBeenCalled()
+  })
+
   it("needs no Azure Storage token for a route on local storage", async () => {
     const realFetch = vi.fn<typeof fetch>()
     const getDelegatedToken = vi.fn(async () => {

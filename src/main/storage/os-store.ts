@@ -22,6 +22,12 @@ export class LockedStoreError extends Error {
   }
 }
 
+/** The file opens, but the save after it, left in `.pending`, is damaged. */
+export class DamagedSaveError extends UnreadableStoreError {}
+
+/** How long `published` keeps trying while another program holds the file, in milliseconds between attempts. */
+const RETRY_DELAYS = [50, 150, 300, 500, 1000]
+
 const digest = (data: Buffer) => createHash("sha256").update(data).digest("hex")
 
 function readOptional(path: string): Buffer | null {
@@ -71,7 +77,7 @@ export class OsCrypt {
     throw new LockedStoreError()
   }
 
-  encrypt(text: string): Promise<Buffer> {
+  async encrypt(text: string): Promise<Buffer> {
     return this.storage.encryptStringAsync(text)
   }
 
@@ -127,7 +133,7 @@ export class OsFile {
   private base: string | null = null
   /** Text that is not in the file yet. */
   private unpublished: string | null = null
-  private publishing = false
+  private publishing: Promise<void> | null = null
 
   constructor(
     private readonly path: string,
@@ -136,16 +142,13 @@ export class OsFile {
     this.pendingPath = `${path}.pending`
   }
 
-  /**
-   * The saved text, null when nothing was saved. An unreadable `.pending` throws, or with
-   * `keepOlderSave` is put aside so the save before it is used, if there is one.
-   */
-  async read(keepOlderSave = false): Promise<string | null> {
+  /** The saved text, null when nothing was saved. Throws DamagedSaveError when only `.pending` is unreadable. */
+  async read(): Promise<string | null> {
     const file = readOptional(this.path)
     this.base = file && digest(file)
     // First, so that `.pending` is left alone when this start has the wrong key, for example that of another user.
     const saved = file && await this.crypt.decrypt(file)
-    const pending = await this.readPending(keepOlderSave && file !== null)
+    const pending = await this.readPending(file !== null)
     if (pending !== null || saved?.shouldReEncrypt) this.unpublished = pending ?? saved!.result
     await this.publish()
     return pending ?? saved?.result ?? null
@@ -170,6 +173,30 @@ export class OsFile {
     rmSync(this.pendingPath, { force: true })
   }
 
+  /**
+   * Resolves once the file holds the last save, so that an older version would find it too. Wait for
+   * it before anything that must not outlive the save: a request that changes a tenant, or a backup
+   * encrypted with a key that was just created. Throws when the file cannot be replaced.
+   */
+  async published(): Promise<void> {
+    for (const delay of [...RETRY_DELAYS, null]) {
+      while (this.unpublished !== null) {
+        await this.publish()
+        if (this.publishing === null) break
+      }
+      if (this.unpublished === null) return
+      if (delay !== null) await new Promise((resolve) => setTimeout(resolve, delay))
+    }
+    throw new Error("TenuVault could not finish saving its data on this computer, so it did not continue. Another program may be using the TenuVault data folder. Try again in a moment.")
+  }
+
+  /** Puts a damaged `.pending` aside, so that `read` returns the save before it. */
+  dropDamagedSave(): string {
+    const kept = `${this.pendingPath}.unreadable-${Date.now()}`
+    renameSync(this.pendingPath, kept)
+    return kept
+  }
+
   /** Renames the file and a pending save. The pending save goes first: without its file it would be dropped at the next start. */
   moveTo(backup: string): void {
     for (const [from, to] of [[this.pendingPath, `${backup}.pending`], [this.path, backup]] as const) if (existsSync(from)) renameSync(from, to)
@@ -177,7 +204,7 @@ export class OsFile {
     this.base = null
   }
 
-  private async readPending(keepOlderSave: boolean): Promise<string | null> {
+  private async readPending(hasOlderSave: boolean): Promise<string | null> {
     const pending = readOptional(this.pendingPath)
     if (!pending) return null
     try {
@@ -185,18 +212,20 @@ export class OsFile {
       if (text === null) rmSync(this.pendingPath, { force: true })
       return text
     } catch (error) {
-      if (!keepOlderSave || error instanceof LockedStoreError) throw error
-      const kept = `${this.pendingPath}.unreadable-${Date.now()}`
-      renameSync(this.pendingPath, kept)
-      console.warn(`[storage] Could not read the last save, using the one before it. Kept as ${kept}:`, error)
-      return null
+      if (!hasOlderSave || error instanceof LockedStoreError) throw error
+      throw new DamagedSaveError(this.pendingPath, error)
     }
   }
 
   /** Brings the file up to date. If that fails the text stays in `.pending` until the next save or start. */
-  private async publish(): Promise<void> {
-    if (this.publishing) return
-    this.publishing = true
+  private publish(): Promise<void> {
+    if (this.unpublished === null) return Promise.resolve()
+    return this.publishing ??= this.replaceFile()
+  }
+
+  private async replaceFile(): Promise<void> {
+    // Saves made in the same step are written once.
+    await Promise.resolve()
     try {
       while (this.unpublished !== null) {
         const text = this.unpublished
@@ -217,7 +246,7 @@ export class OsFile {
         this.base = file && digest(file)
       } catch { /* Unreadable right now: the save before this one still refers to the right file. */ }
     } finally {
-      this.publishing = false
+      this.publishing = null
     }
   }
 }
@@ -236,12 +265,24 @@ export class OsStore extends SecureStore {
   /** Decrypts the store. Call it before anything else; it throws UnreadableStoreError like `open`. */
   async unlock(): Promise<void> {
     try {
-      const text = await this.file.read(true)
+      const text = await this.file.read()
       this.values = text === null ? {} : parseValues(text)
     } catch (error) {
-      if (error instanceof LockedStoreError) throw error
+      if (error instanceof LockedStoreError || error instanceof DamagedSaveError) throw error
       throw new UnreadableStoreError(this.filePath, error)
     }
+  }
+
+  /** After DamagedSaveError: opens the save before the damaged one and returns where the damaged one is kept. */
+  async unlockOlderSave(): Promise<string> {
+    const kept = this.file.dropDamagedSave()
+    await this.unlock()
+    return kept
+  }
+
+  /** See OsFile. */
+  published(): Promise<void> {
+    return this.file.published()
   }
 
   protected override moveFile(backup: string): void {

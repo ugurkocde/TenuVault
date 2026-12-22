@@ -150,3 +150,23 @@ it("throws when syncing a coordinator directory fails", async () => {
   try { expect(() => store.set("restore.directory.coordinator.tenant", "state")).toThrow("Coordinator sync failed") }
   finally { sync.mockRestore(); rmSync(root, { recursive: true, force: true }) }
 })
+
+it("publishes every record for earlier versions, and reports one that cannot be", async () => {
+  const root = mkdtempSync(join(tmpdir(), "tv-directory-published-"))
+  try {
+    const store = await DirectoryRestoreStore.open(root, await OsCrypt.create(PLAIN_TEXT))
+    for (let i = 0; i < 5; i++) store.set(`restore.directory.${i}`, String(i))
+    await store.published()
+    expect(readdirSync(root).filter(name => name.endsWith(".pending"))).toEqual([])
+    expect(readdirSync(root).map(name => JSON.parse(readFileSync(join(root, name), "utf8")).value).sort()).toEqual(["0", "1", "2", "3", "4"])
+    const { renameSync } = await vi.importActual<typeof import("node:fs")>("node:fs")
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+      if (String(to).endsWith(".bin")) throw Object.assign(new Error("in use"), { code: "EPERM" })
+      renameSync(from, to)
+    })
+    store.set("restore.directory.1", "uncertain")
+    await expect(store.published()).rejects.toThrow("could not finish saving")
+    await expect(store.published()).rejects.toThrow("could not finish saving")
+  } finally { vi.restoreAllMocks(); rmSync(root, { recursive: true, force: true }) }
+})
