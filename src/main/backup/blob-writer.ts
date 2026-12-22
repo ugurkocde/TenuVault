@@ -344,6 +344,7 @@ export class BlobWriter {
     }
   }
 
+  // oxlint-disable-next-line no-unused-private-class-members -- called on the writer that withoutBudget() returns
   private async renewLeaseAt(path: string, leaseId: string, durationSeconds?: number, signal?: AbortSignal): Promise<void> {
     try {
       await this.request(path, {
