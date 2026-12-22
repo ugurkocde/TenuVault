@@ -67,7 +67,7 @@ Datadog gets each event as a log with `ddsource` and `service` set to `tenuvault
 * **Flat JSON**: one flat object per event with no nested lists, easy to index. See [Flat JSON fields](#flat-json-fields).
 * **CEF**: one ArcSight Common Event Format line, sent as `text/plain`. See [CEF fields](#cef-fields).
 
-Request signing is offered for a generic webhook, works with every format and covers the exact body that is sent. Log platforms check their own header instead. When you change **Send to**, TenuVault asks for a new secret and never sends the stored one to another platform. **Send test** and **Preview event** use the channel's format, and **View** on the **Deliveries** tab shows a webhook delivery as it was sent: the body byte for byte and the headers, with secrets and the path of the address hidden.
+Request signing is offered for a generic webhook, works with every format and covers the exact body that is sent. Log platforms check their own header instead. When you change **Send to** or the address, TenuVault asks for the secret again and never sends the stored one to another platform or address. **Send test** and **Preview event** use the channel's format, and **View** on the **Deliveries** tab shows a webhook delivery as it was sent, even after you changed the channel: the body byte for byte and the headers, with secrets and the path of the address hidden. When the channel no longer includes who made each change, the names are left out and the view says so.
 
 #### Flat JSON fields
 
@@ -108,7 +108,6 @@ The header is `CEF:0|UgurLabs|TenuVault|<version>|<event type>|<title>|<severity
 
 In header fields, `\` is sent as `\\` and `|` as `\|`. In extension values, `\` is sent as `\\`, `=` as `\=` and a line break as `\n`. One line is at most 4,096 bytes in UTF-8, the default payload limit of QRadar. When an event is longer, TenuVault leaves out lines from the end first, then detail lines, then shortens the summary and finally the title, and sets `cs6` to `truncated`.
 
-||||||| merged common ancestors
 ### Teams channel (Workflows)
 
 Teams notifications use a Workflows incoming webhook, the supported replacement for the retired Office 365 connectors:
@@ -322,7 +321,7 @@ When you [remove a backup profile](/backups/cloud/#scoped-backup-profiles), the 
 
 For a storage account with private access, use a Windows Hybrid Runbook Worker group. Set it with `-HybridWorkerGroup` in the watcher setup script or `hybridWorkerGroup` in the template. The Azure check in the Alerts setup can verify the worker group on a linked schedule. The worker needs access to the Blob endpoint.
 
-The watcher webhook sends the same bodies as the desktop app (runbook 1.7.0 and later). `-WebhookFormat` picks `envelope-v1` (Standard JSON, the default), `flat-json` or `cef`, `-WebhookPreset` names the preset (`splunk-raw`, `datadog`, `sumo` or `elastic-agent`), and `-WebhookHeaderName` sends `-WebhookSecret` in that header, for example `Authorization` for Splunk or `DD-API-KEY` for Datadog. Without `-WebhookHeaderName`, `-WebhookSecret` stays the signing key, as before. With it, requests are not signed. A watcher created from the app copies all of this from the webhook channel you pick. To change an existing watcher, run the setup script again with these parameters: **Update watcher** sends alerts, not destinations.
+The watcher webhook sends the same body formats as the desktop app (runbook 1.7.0 and later). `-WebhookFormat` picks `envelope-v1` (Standard JSON, the default), `flat-json` or `cef`, `-WebhookPreset` names the preset (`splunk-raw`, `datadog`, `sumo` or `elastic-agent`), and `-WebhookSecret` is the token or key. Splunk, Datadog and Elastic Agent get it in their own header. For a generic webhook, `-WebhookHeaderName` names the header; without it, `-WebhookSecret` stays the signing key, as before. A request with a secret header is not signed. A watcher created from the app copies all of this from the webhook channel you pick. To change an existing watcher, run the setup script again with these parameters: **Update watcher** sends alerts, not destinations. When you pass `-WebhookUrl`, `-WebhookPreset` or `-WebhookHeaderName` to a watcher that already has a secret, pass `-WebhookSecret` too, or `-WebhookSecret ''` to remove it. The script changes the webhook while no watcher run is active. If a run holds the lease, wait for it to finish and run the script again. Leave out all webhook parameters to keep the webhook as it is.
 
 ### Alerts in the watcher
 

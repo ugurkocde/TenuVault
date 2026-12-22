@@ -162,6 +162,24 @@ describe("the webhook channel dialog", () => {
     expect(button(dialog(), "Save channel").disabled).toBe(true)
     expect(dialog().textContent).toContain("Saving removes the secret stored for the previous destination.")
     setValue(labelled("API key"), "dd-key")
+    // The stored address belongs to the previous destination.
+    expect(button(dialog(), "Save channel").disabled).toBe(true)
+    setValue(labelled("https URL"), "https://http-intake.logs.datadoghq.com/api/v2/logs")
+    expect(button(dialog(), "Save channel").disabled).toBe(false)
+    // A key typed for one platform is not kept for the next one.
+    act(() => preset("splunk-raw").click())
+    expect(labelled("HEC token").value).toBe("")
+    expect(button(dialog(), "Save channel").disabled).toBe(true)
+  })
+
+  it("asks for the secret again when only the address changes", async () => {
+    state.status = { ...empty, channels: [legacyWebhook] }
+    const container = await render(ChannelsTab)
+    act(() => button(container, "Edit").click())
+    setValue(labelled("https URL"), "https://other.example/hook")
+    expect(dialog().textContent).toContain("A new address needs the secret again.")
+    expect(button(dialog(), "Save channel").disabled).toBe(true)
+    setValue(labelled("Secret value"), "fresh")
     expect(button(dialog(), "Save channel").disabled).toBe(false)
   })
 

@@ -117,7 +117,7 @@ export function toFlatJson(envelope: NotificationEnvelope): FlatEvent {
     eventType: envelope.type,
     severity: envelope.severity,
     tenantId: envelope.tenant.id,
-    tenantName: envelope.tenant.name ?? null,
+    tenantName: envelope.tenant.name || null,
     occurredAt: isoTime(envelope.occurredAt),
     title: envelope.title,
     summary: envelope.summary,

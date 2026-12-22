@@ -50,11 +50,21 @@ export interface ChannelRecord {
   deliveries: DeliveryResult[]
 }
 
-/** How a webhook delivery was built, kept so the Deliveries view rebuilds the same body. */
+/**
+ * How a webhook delivery was built and where it went, kept so the Deliveries view shows that
+ * request even after the channel changed. Never holds a secret or the path of the address.
+ */
 export interface SentAs {
   format: WebhookFormat
   preset: WebhookPreset
   deviceVersion: string
+  /** Host and port. */
+  host: string | null
+  /** The header that carried the secret, or null when none did. */
+  headerName: string | null
+  signed: boolean
+  /** Whether the names of the people behind changes were sent. */
+  actor: boolean
 }
 
 export interface RuleRecord {
@@ -95,7 +105,7 @@ export interface OutboxRecord {
   lastError: string | null
   lastStatus: number | null
   sentAt: string | null
-  /** Webhooks only: the format of the last attempt. */
+  /** Webhooks only: the request of the last attempt. */
   sentAs?: SentAs
 }
 

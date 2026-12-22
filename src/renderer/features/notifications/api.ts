@@ -56,6 +56,8 @@ export interface WebhookRequestView {
   body: string
   /** True for a delivery from before formats were recorded: built with the channel's settings now. */
   rebuilt?: boolean
+  /** True when the names that were sent are left out, because the channel may not show them any more. */
+  redacted?: boolean
 }
 
 export interface NotificationRule {

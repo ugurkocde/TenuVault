@@ -84,7 +84,7 @@ function localFindings(deps: FeatureDeps, tenantId: string, plan: WatcherDeployP
     if (count > 1) findings.push({ severity: "block", code: "multiple-destinations", message: `More than one ${kind === "email" ? "email" : kind} channel sends these alerts. The watcher has one ${kind === "email" ? "mail" : kind} destination, so keep the alerts it should run on one channel of that kind.` })
   }
   if (channels.some((channel) => channel.kind === "webhook" && used.has(channel.id) && (channel.headerName || channelFormat(channel).format !== "envelope-v1"))) {
-    findings.push({ severity: "warn", code: "webhook-header", message: "A webhook channel here sends a secret header or a body format other than Standard JSON. A watcher created here copies both. A watcher set up earlier needs watcher runbook 1.7.0 and the setup script run again with -WebhookHeaderName, -WebhookFormat and -WebhookPreset to do the same." })
+    findings.push({ severity: "warn", code: "webhook-header", message: "A webhook channel here sends a secret header or a body format other than Standard JSON. A watcher created here copies both. A watcher set up earlier needs watcher runbook 1.7.0 and the setup script run again with -WebhookHeaderName, -WebhookFormat, -WebhookPreset and -WebhookSecret to do the same." })
   }
   return findings
 }

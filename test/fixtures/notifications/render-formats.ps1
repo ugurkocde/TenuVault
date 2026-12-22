@@ -32,8 +32,11 @@ if ($Headers) {
     $envelope = $fixture.cases[0].envelope
     $setups = @(
         @{ name = "legacy"; secret = "s3cret"; preset = ""; headerName = "" },
-        @{ name = "splunk"; secret = "hec-token"; preset = "splunk-raw"; headerName = "Authorization" },
-        @{ name = "datadog"; secret = "dd-key"; preset = "datadog"; headerName = "DD-API-KEY" },
+        @{ name = "splunk"; secret = "hec-token"; preset = "splunk-raw"; headerName = "" },
+        @{ name = "elastic"; secret = "shared"; preset = "elastic-agent"; headerName = "" },
+        @{ name = "elasticNamed"; secret = "shared"; preset = "elastic-agent"; headerName = "X-Own" },
+        @{ name = "datadogEmpty"; secret = ""; preset = "datadog"; headerName = "" },
+        @{ name = "datadog"; secret = "dd-key"; preset = "datadog"; headerName = "X-Wrong" },
         @{ name = "sumo"; secret = "ignored"; preset = "sumo"; headerName = "X-Key" },
         @{ name = "none"; secret = ""; preset = ""; headerName = "" },
         @{ name = "forbidden"; secret = "s"; preset = ""; headerName = "Content-Type" },

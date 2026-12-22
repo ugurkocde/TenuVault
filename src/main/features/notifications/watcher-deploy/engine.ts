@@ -734,6 +734,10 @@ function gateFor(deps: FeatureDeps, tenant: string, record: WatcherDeployRecord,
     scheduleLinked: existing.scheduleLinked,
     failureAlertOk: existing.failureAlert === true || record.plan.noFailureAlert,
     destinationOk,
+    copiedWebhookSettings: record.copiedChannels.some((entry) => {
+      const channel = channels.find((candidate) => candidate.id === entry.channelId)
+      return channel?.kind === "webhook" && (Boolean(channel.headerName) || channelFormat(channel).format !== "envelope-v1" || channelFormat(channel).preset !== "generic")
+    }),
     needsConditionalAccess: record.plan.needsConditionalAccess,
     watchConditionalAccess: existing.watchConditionalAccess,
     alertsHash: record.alertsHash,

@@ -237,6 +237,42 @@ describe("Azure notification watcher scripts", () => {
     expect(conflict.error).toContain("contradict each other")
   }, 120_000)
 
+  it.runIf(Boolean(pwsh))("setup changes the webhook as one step and never keeps a stored secret for a new address", () => {
+    const script = fileURLToPath(new URL("./fixtures/notifications/setup-harness.ps1", import.meta.url))
+    const output = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", "webhook"], { encoding: "utf8" })
+    const [first, rerun, moved, header, preset, cef, standard, noKey, sumoSecret, datadog, sumo, broken, busy, splunk] = output.trim().split(/\r?\n/).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line))
+    const writes = (run: { actions: string[] }) => run.actions.filter((action) => action.startsWith("Webhook"))
+    expect(first.webhook).toEqual(["https://a.example.test/", "one", null, null, null])
+    // The address goes last, after the old one is cleared.
+    expect(writes(first)).toEqual(["WebhookUrl=", "WebhookSecret=one", "WebhookUrl=https://a.example.test/"])
+    expect(first.owner).toBe("")
+    expect(rerun.webhook).toEqual(first.webhook)
+    expect(rerun.actions).toEqual([])
+    // Nor for another header or preset, where a signing key would go out as it is.
+    for (const refused of [moved, header, preset]) {
+      expect(refused.error).toContain("Pass -WebhookSecret again")
+      expect(refused.webhook).toEqual(first.webhook)
+      expect(refused.actions).toEqual([])
+    }
+    // The body format alone keeps the address and the secret.
+    expect(writes(cef)).toEqual(["WebhookFormat=cef"])
+    expect(cef.webhook).toEqual(["https://a.example.test/", "one", "cef", null, null])
+    expect(standard.webhook).toEqual(["https://a.example.test/", "one", "", null, null])
+    expect(noKey.error).toContain("datadog needs -WebhookSecret")
+    expect(sumoSecret.error).toContain("sumo takes no -WebhookSecret")
+    expect(datadog.webhook).toEqual(["https://b.example.test/", "two", "", "datadog", null])
+    expect(sumo.webhook).toEqual(["https://c.example.test/", "", "", "sumo", null])
+    // An interrupted change leaves no address, so nothing is sent to the wrong one.
+    expect(broken.error).toContain("Azure refused")
+    expect(broken.webhook[0]).toBe("")
+    expect(broken.owner).toBe("")
+    expect(output).toContain("The webhook change did not finish")
+    expect(busy.error).toContain("The webhook settings were not changed. Retry after it finishes.")
+    expect(splunk.error).toContain("splunk-raw needs -WebhookSecret")
+    // The runbook reads the webhook settings only while it holds the same lease.
+    expect(runbook.indexOf('"x-ms-lease-action" = "acquire"')).toBeLessThan(runbook.indexOf('Get-TvAutomationVariable "TenuVaultWebhookUrl"'))
+  }, 120_000)
+
   it.runIf(Boolean(pwsh))("setup reports a missing runbook when an alerts file is supplied", () => {
     const dir = mkdtempSync(join(tmpdir(), "tv-setup-"))
     try {
@@ -650,6 +686,10 @@ describe("Azure notification watcher scripts", () => {
     expect(results.legacy).toEqual({ "X-TenuVault-Event-Id": eventId, "X-TenuVault-Timestamp": "1792198800", "X-TenuVault-Signature": signature("s3cret") })
     expect(results.splunk).toEqual({ "X-TenuVault-Event-Id": eventId, "X-Splunk-Request-Channel": formatsFixture.cases[0]!.envelope.tenant.id, Authorization: "Splunk hec-token" })
     expect(results.datadog).toEqual({ "X-TenuVault-Event-Id": eventId, "DD-API-KEY": "dd-key" })
+    // A log platform preset without its header never falls back to signing.
+    expect(results.elastic).toEqual({ "X-TenuVault-Event-Id": eventId, "X-Elastic-Secret": "shared" })
+    expect(results.elasticNamed).toEqual({ "X-TenuVault-Event-Id": eventId, "X-Own": "shared" })
+    expect(results.datadogEmpty?.error).toContain("needs TenuVaultWebhookSecret")
     expect(results.sumo).toEqual({ "X-TenuVault-Event-Id": eventId })
     expect(results.none).toEqual({ "X-TenuVault-Event-Id": eventId })
     expect(results.forbidden?.error).toContain("not an allowed header name")
