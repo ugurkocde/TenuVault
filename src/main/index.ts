@@ -662,7 +662,7 @@ async function bootstrap(): Promise<void> {
   const backupSettings = async () => {
     const folder = localFolder()
     const settings = await readBackupSettings(folder, backupKeys, appStore)
-    return labReadOnly(folder) ? { ...settings, labFolderReadOnly: true, canCopyLabBackups: labCopyKeys().length > 0 } : settings
+    return __TV_LAB_BUILD__ && labReadOnly(folder) ? { ...settings, labFolderReadOnly: true, canCopyLabBackups: labCopyKeys().length > 0 } : settings
   }
 
   // Background requests never open a sign-in window; the renderer shows a prompt instead.
@@ -3216,7 +3216,7 @@ async function bootstrap(): Promise<void> {
   handleTrusted("backups:openFolder", async (_event, tenantId: unknown) => {
     const { mkdir } = await import("node:fs/promises")
     const folder = localFolder()
-    if (!labReadOnly(folder)) {
+    if (!__TV_LAB_BUILD__ || !labReadOnly(folder)) {
       guardBackupWrites?.(folder)
       await mkdir(folder, { recursive: true })
     }

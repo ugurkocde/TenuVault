@@ -2,7 +2,7 @@ const { existsSync, readdirSync, readFileSync } = require("node:fs")
 const { join } = require("node:path")
 const { runInNewContext } = require("node:vm")
 
-const labMarkers = /__TV_LAB_|TENUVAULT_LAB_|com\.tenuvault\.desktop\.lab|TenuVault Lab|Lab build/
+const labMarkers = /__TV_LAB_|TENUVAULT_LAB_|com\.tenuvault\.desktop\.lab|TenuVault Lab|Lab build|backup\.lab-copy-key/
 const labFixture = /TV06-TEST-[a-z0-9-]+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 const labVersion = /\b\d+\.\d+\.\d+-lab\b/i
 // The backup schemas and setup tooling share scope names with restore. These markers belong
