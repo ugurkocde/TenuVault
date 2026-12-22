@@ -68,7 +68,7 @@ import { OibNavigation } from "../../src/renderer/components/OibNavigation"
 import { jobRoute, type OibJob } from "../../src/renderer/components/oib/jobs"
 import { OIB_LEGACY_REDIRECTS, type OibFlow } from "../../src/renderer/components/oib/routes"
 import { CustomizeCard } from "../../src/renderer/pages/OibPage"
-import { SettingsSectionNav } from "../../src/renderer/pages/SettingsPage"
+import { AppearanceSettings, SettingsSectionNav } from "../../src/renderer/pages/SettingsPage"
 import { ViewAllActivityButton } from "../../src/portal/app/portal/dashboard/page"
 import { NAV_PLAN_FEATURES } from "../../src/renderer/components/NavPlanBadge"
 import { HUBS } from "../../src/renderer/features/hubs"
@@ -119,16 +119,15 @@ function sidebarLink(container: HTMLElement, href: string): HTMLAnchorElement {
 }
 
 describe("sidebar plan badges for paid screens", () => {
-  it("places Services between Tenants and Protect without changing the other navigation order", async () => {
+  it("nests service views immediately below Backup & Restore", async () => {
     const container = await render(createElement(DesktopLayout))
     const nav = container.querySelector('nav[aria-label="Main navigation"]')!
     const group = nav.querySelector('section[aria-label="Services"]')!
-    expect(group.querySelector("h2")?.textContent).toBe("Services")
     expect([...group.querySelectorAll("a")].map(link => link.textContent)).toEqual(["Entra ID", "Intune"])
-    expect(group.previousElementSibling?.textContent).toBe("DashboardTenants")
-    expect(group.closest("#nav-items-Protect")).toBeNull()
+    expect(group.previousElementSibling?.textContent).toBe("Backup & Restore")
+    expect(group.closest("#nav-items-Protect")).not.toBeNull()
     for (const link of group.querySelectorAll("a")) expect(link.hasAttribute("data-nav-row")).toBe(true)
-    expect(group.nextElementSibling?.textContent).toContain("ProtectBackup & RestoreApp Backup")
+    expect(group.nextElementSibling?.textContent).toBe("App Backup")
     const filtered = await render(createElement(DesktopLayout), "/portal/backup?service=entra")
     expect(sidebarLink(filtered, "/portal/backup").className).not.toContain("bg-primary")
     const unknown = await render(createElement(DesktopLayout), "/portal/backup?service=unknown")
@@ -433,6 +432,12 @@ describe("license banners after tenant trials", () => {
   })
 })
 
+async function openMore(container: HTMLElement) {
+  const trigger = container.querySelector("aside .tv-footer button")!
+  await act(async () => { trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })
+  return trigger
+}
+
 describe("License badge in the sidebar", () => {
   const TRIAL_ENDS = new Date(Date.now() + 13.5 * 86_400_000).toISOString()
   // One tenant runs the Pro trial, the other is licensed through its organization (MSP).
@@ -443,15 +448,16 @@ describe("License badge in the sidebar", () => {
       { ...tenantEntry("t-org", "msp"), source: "tenant", tenants: 10 },
     ],
   }
-  const badge = (container: HTMLElement) => container.querySelector(`a[href="/license"]`)?.textContent
+  const badge = () => document.querySelector('[role="menu"] a[href="/license"]')?.textContent
 
   it("shows the selected tenant's organization license, not the other tenant's trial", async () => {
     licenseStatus.current = mixed
     signedInIds.current = new Set(["t-trial", "t-org"])
     selectedTenantState.current = { id: 2, name: "Fabrikam", credentials: { tenantId: "t-org", appId: "app-2", clientSecret: "" } }
     const container = await render(createElement(DesktopLayout))
-    expect(badge(container)).toContain("Organization")
-    expect(badge(container)).not.toContain("Pro trial")
+    await openMore(container)
+    expect(badge()).toContain("Organization")
+    expect(badge()).not.toContain("Pro trial")
   })
 
   it("shows the trial and its days left for the tenant that runs it", async () => {
@@ -459,22 +465,18 @@ describe("License badge in the sidebar", () => {
     signedInIds.current = new Set(["t-trial", "t-org"])
     selectedTenantState.current = { id: 1, name: "Contoso", credentials: { tenantId: "t-trial", appId: "app-1", clientSecret: "" } }
     const container = await render(createElement(DesktopLayout))
-    expect(badge(container)).toContain("Pro trial")
-    expect(badge(container)).toContain("14d")
+    await openMore(container)
+    expect(badge()).toContain("Pro trial")
+    expect(badge()).toContain("14d")
   })
 })
 
-describe("sidebar groups and Help", () => {
+describe("sidebar groups and More", () => {
   const groupOf = (container: HTMLElement, label: string) => {
     const heading = [...container.querySelectorAll('nav[aria-label="Main navigation"] button[id^="nav-group-"]')].find((item) => item.textContent === label)!
     return heading.closest('[role="group"]')!
   }
   const hrefs = (root: Element) => [...root.querySelectorAll("a")].map((link) => link.getAttribute("href"))
-  const openHelp = async (container: HTMLElement) => {
-    const trigger = [...container.querySelectorAll("aside button")].find((item) => item.textContent?.startsWith("Help"))!
-    await act(async () => { trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })
-    return trigger
-  }
   const menuItem = (label: string) => [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent?.startsWith(label)) as HTMLElement | undefined
   const choose = async (label: string) => {
     await act(async () => { menuItem(label)!.click() })
@@ -489,23 +491,24 @@ describe("sidebar groups and Help", () => {
     const container = await render(createElement(DesktopLayout))
     const headings = [...container.querySelectorAll('nav[aria-label="Main navigation"] button[id^="nav-group-"]')].map((item) => item.textContent)
     expect(headings).toEqual(["Protect", "Baselines", "Oversight"])
-    expect(hrefs(groupOf(container, "Protect"))).toEqual(["/portal/backup", "/portal/app-backup", "/portal/drift", "/portal/sync", "/portal/alerts"])
+    expect(hrefs(groupOf(container, "Protect"))).toEqual(["/portal/backup", "/portal/backup?service=entra", "/portal/backup?service=intune", "/portal/app-backup", "/portal/drift", "/portal/sync", "/portal/alerts"])
     expect(hrefs(groupOf(container, "Baselines"))).toEqual(expect.arrayContaining(["/portal/oib", "/portal/frameworks/cis-benchmarks", "/portal/frameworks"]))
     expect(hrefs(groupOf(container, "Oversight"))).toEqual(["/portal/reports", "/portal/audit", "/portal/governance", "/portal/changes", "/portal/operations"])
   })
 
-  it("keeps MCP above Settings and shows the listener, approvals and upgrade badge", async () => {
+  it("keeps pending approvals visible and shows MCP status and plan inside More", async () => {
     licenseStatus.current = statusFor("community")
     selectTenant()
     const container = await render(createElement(DesktopLayout))
-    const link = container.querySelector('aside a[href="/portal/mcp"]')!
-    expect(link.nextElementSibling?.getAttribute("href")).toBe("/portal/settings")
+    const more = await openMore(container)
+    expect(more.querySelector('[aria-label="2 pending approvals"]')).not.toBeNull()
+    const link = document.querySelector('[role="menu"] a[href="/portal/mcp"]')!
     expect(link.textContent).toContain("Pro")
     expect(link.querySelector('[aria-label="2 pending approvals"]')).not.toBeNull()
     expect(link.querySelector('[aria-label="Local MCP server running"]')).not.toBeNull()
   })
 
-  it("keeps Settings and License in the footer and moves What's new, Share feedback and Support into Help", async () => {
+  it("keeps Settings in the footer and groups utilities and support in More", async () => {
     licenseStatus.current = statusFor("pro")
     selectTenant()
     const container = await render(createElement(DesktopLayout))
@@ -513,21 +516,21 @@ describe("sidebar groups and Help", () => {
     expect(aside.textContent).not.toContain("Desktop")
     expect(aside.textContent).not.toContain("Share feedback")
     expect(aside.querySelector('a[href="/portal/settings"]')).not.toBeNull()
-    await openHelp(container)
-    expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(["What's new", "Share feedback", "SupportDocumentation, contact options and a free setup call"])
+    await openMore(container)
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual([expect.stringContaining("Local MCP"), expect.stringContaining("License"), "What's new", "Share feedback", "SupportDocumentation, contact options and a free setup call"])
   })
 
   it("opens Support, What's new and a feedback capture from the Help menu", async () => {
     licenseStatus.current = statusFor("pro")
     selectTenant()
     const container = await render(createElement(DesktopLayout))
-    await openHelp(container)
+    await openMore(container)
     await choose("Support")
     expect(supportDialog.mock.lastCall?.[0].open).toBe(true)
-    await openHelp(container)
+    await openMore(container)
     await choose("What's new")
     expect(whatsNewDialog.mock.lastCall?.[0].open).toBe(true)
-    await openHelp(container)
+    await openMore(container)
     await choose("Share feedback")
     expect(feedbackCapture).toHaveBeenCalledTimes(1)
     expect(menuAtCapture).toEqual([false])
@@ -537,7 +540,7 @@ describe("sidebar groups and Help", () => {
     licenseStatus.current = statusFor("pro")
     selectTenant()
     const container = await render(createElement(DesktopLayout))
-    const trigger = await openHelp(container)
+    const trigger = await openMore(container)
     // A second choice made while the menu closes (Support here) is ignored: Share feedback, chosen first, runs.
     const support = menuItem("Support")!
     await act(async () => { menuItem("Share feedback")!.click(); support.click() })
@@ -549,7 +552,7 @@ describe("sidebar groups and Help", () => {
     expect(menuAtCapture).toEqual([false])
     expect(supportDialog.mock.calls.some(([props]) => props.open)).toBe(false)
 
-    await openHelp(container)
+    await openMore(container)
     expect(document.querySelector('[role="menu"]')).not.toBeNull()
     await act(async () => { menuItem("Support")!.click() })
     // Focus moves elsewhere before the queued item runs: Support still returns to Help.
@@ -566,7 +569,7 @@ describe("sidebar groups and Help", () => {
     let go: (path: string) => void = () => undefined
     function Navigator() { go = useNavigate(); return null }
     const container = await render(createElement("div", null, createElement(Navigator), createElement(DesktopLayout)))
-    await openHelp(container)
+    await openMore(container)
     // The user moves on to Settings while the menu closes; the screenshot then shows Settings.
     await act(async () => { menuItem("Share feedback")!.click(); go("/portal/settings") })
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, LAUNCH_MS)) })
@@ -583,7 +586,7 @@ describe("sidebar groups and Help", () => {
     let go: (path: string) => void = () => undefined
     function Navigator() { go = useNavigate(); return null }
     const container = await render(createElement("div", null, createElement(Navigator), createElement(DesktopLayout)))
-    await openHelp(container)
+    await openMore(container)
     await choose("Share feedback")
     expect(feedbackCapture).toHaveBeenCalledTimes(1)
     expect(feedbackCapture.mock.calls[0]![0]).toBe("Dashboard")
@@ -608,7 +611,7 @@ describe("sidebar groups and Help", () => {
       let navigate: ReturnType<typeof useNavigate> = () => undefined
       function Navigator() { navigate = useNavigate(); return null }
       const container = await render(createElement("div", null, createElement(Navigator), createElement(DesktopLayout)))
-      await openHelp(container)
+      await openMore(container)
       await choose("Share feedback")
       return (to: string | number) => act(async () => { if (typeof to === "number") void navigate(to); else void navigate(to) })
     }
@@ -675,7 +678,7 @@ describe("sidebar groups and Help", () => {
       licenseStatus.current = statusFor("pro")
       selectTenant()
       const container = await render(createElement(DesktopLayout))
-      await openHelp(container)
+      await openMore(container)
       const feedback = menuItem("Share feedback")!
       await act(async () => { feedback.focus() })
       await act(async () => { feedback.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })) })
@@ -687,7 +690,7 @@ describe("sidebar groups and Help", () => {
       expect(document.querySelector('[role="menu"]')).toBeNull()
       expect(feedbackCapture).not.toHaveBeenCalled()
       // Help opens again, since nothing was launched.
-      await openHelp(container)
+      await openMore(container)
       expect(document.querySelector('[role="menu"]')?.getAttribute("data-state")).toBe("open")
     } finally {
       styles.mockRestore()
@@ -702,7 +705,7 @@ describe("sidebar groups and Help", () => {
     let go: (path: string) => void = () => undefined
     function Navigator() { go = useNavigate(); return null }
     const container = await render(createElement("div", null, createElement(Navigator), createElement(DesktopLayout)), "/license")
-    await openHelp(container)
+    await openMore(container)
     await act(async () => { menuItem("Share feedback")!.click() })
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, LAUNCH_MS)) })
     expect(feedbackCapture).toHaveBeenCalledTimes(1)
@@ -710,7 +713,7 @@ describe("sidebar groups and Help", () => {
     expect(container.querySelector("aside")).toBeNull()
     await act(async () => go("/license"))
     expect(container.querySelector("aside")).not.toBeNull()
-    await openHelp(container)
+    await openMore(container)
     expect(document.querySelector('[role="menu"]')).toBeNull()
     await act(async () => { finishCapture(); await new Promise((resolve) => setTimeout(resolve, LAUNCH_MS)) })
   })
@@ -729,7 +732,7 @@ describe("sidebar groups and Help", () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, LAUNCH_MS)) })
     expect(feedbackCapture).toHaveBeenCalledTimes(1)
     await act(async () => go("/license"))
-    await openHelp(container)
+    await openMore(container)
     expect(document.querySelector('[role="menu"]')).toBeNull()
     // The page changed under that capture, so it is taken again before the dialog opens.
     await act(async () => { finishCapture(); await new Promise((resolve) => setTimeout(resolve, LAUNCH_MS)) })
@@ -742,12 +745,12 @@ describe("sidebar groups and Help", () => {
     let go: (path: string) => void = () => undefined
     function Navigator() { go = useNavigate(); return null }
     const container = await render(createElement("div", null, createElement(Navigator), createElement(DesktopLayout)), "/license")
-    const first = await openHelp(container)
+    const first = await openMore(container)
     await act(async () => { menuItem("Share feedback")!.click() })
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, LAUNCH_MS)) })
     await act(async () => go("/portal/onboarding"))
     await act(async () => go("/license"))
-    const help = [...container.querySelectorAll("aside button")].find((button) => button.textContent?.startsWith("Help"))!
+    const help = container.querySelector("aside .tv-footer button")!
     expect(help).not.toBe(first)
     await act(async () => { finishCapture(); await new Promise((resolve) => setTimeout(resolve, LAUNCH_MS)) })
     const dialog = document.querySelector('[role="dialog"]')!
@@ -763,7 +766,7 @@ describe("sidebar groups and Help", () => {
     let go: (path: string) => void = () => undefined
     function Navigator() { go = useNavigate(); return null }
     const container = await render(createElement("div", null, createElement(Navigator), createElement(DesktopLayout)), "/license")
-    await openHelp(container)
+    await openMore(container)
     await act(async () => { menuItem("What's new")!.click() })
     await act(async () => go("/portal/onboarding"))
     expect(container.querySelector("aside")).toBeNull()
@@ -780,8 +783,8 @@ describe("sidebar groups and Help", () => {
     selectTenant()
     whatsNewState.current = { hasUnseen: true }
     const container = await render(createElement(DesktopLayout))
-    const trigger = await openHelp(container)
-    expect(trigger.getAttribute("aria-label")).toBe("Help, new changes since you last looked")
+    const trigger = await openMore(container)
+    expect(trigger.textContent).toContain("new changes since you last looked")
     expect(menuItem("What's new")!.textContent).toBe("What's new, new changes since you last looked")
   })
 })
@@ -805,8 +808,8 @@ describe("folding sidebar groups", () => {
     expect(items.getAttribute("data-open")).toBe("false")
     expect(items.querySelector(".tv-fold-inner")!.hasAttribute("inert")).toBe(true)
     // The open page is inside the folded group, so its heading says so.
-    expect(oversight.textContent).toBe("Oversight, holds the open page")
-    expect(JSON.parse(localStorage.getItem("tenuvault.sidebar.folded")!)).toEqual(["Oversight"])
+    expect(oversight.textContent).toBe("Oversight Reports")
+    expect(JSON.parse(localStorage.getItem("tenuvault.sidebar.folded")!)).toEqual(["Baselines", "Oversight"])
 
     const again = await render(createElement(DesktopLayout), "/portal/dashboard")
     expect(head(again, "Oversight").getAttribute("aria-expanded")).toBe("false")
@@ -865,4 +868,77 @@ it("leaves Settings Explorer open and marks both existing-policy actions as Pro 
   expect(locked.querySelector("legend")?.textContent?.trim()).toBe("Existing policies Pro")
   expect((await render(selectAction("pro"))).textContent).not.toContain("Pro")
   expect((await render(selectAction(null))).textContent).not.toContain("Pro")
+})
+
+describe("sidebar preferences and search", () => {
+  afterEach(() => {
+    localStorage.removeItem("tenuvault.sidebar.pins")
+    localStorage.removeItem("tenuvault.sidebar.folded")
+    localStorage.removeItem("tenuvault.sidebar.density")
+  })
+
+  function search(container: HTMLElement, value: string) {
+    const input = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    return input
+  }
+
+  it("uses Balanced by default and applies all three settings immediately", async () => {
+    const container = await render(createElement("div", null, createElement(DesktopLayout), createElement(AppearanceSettings)))
+    const select = container.querySelector<HTMLOptionElement>('option[value="balanced"]')!.closest("select")!
+    const sidebar = container.querySelector("aside")!
+    expect(select.value).toBe("balanced")
+    expect(sidebar.dataset.density).toBe("balanced")
+    for (const density of ["compact", "roomy", "balanced"]) {
+      act(() => {
+        select.value = density
+        select.dispatchEvent(new Event("change", { bubbles: true }))
+      })
+      expect(sidebar.dataset.density).toBe(density)
+      expect(localStorage.getItem("tenuvault.sidebar.density")).toBe(density)
+    }
+  })
+
+  it("searches inside folded sections, clears on Escape and reveals the chosen page on Enter", async () => {
+    localStorage.setItem("tenuvault.sidebar.folded", JSON.stringify(["Oversight", "Baselines"]))
+    const container = await render(createElement(DesktopLayout))
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true })) })
+    const input = search(container, "iso/iec")
+    expect(document.activeElement).toBe(input)
+    expect(container.querySelector(".tv-nav")?.textContent).toContain("ISO/IEC")
+    search(container, "nothing matches this")
+    expect(container.querySelector(".tv-nav")?.textContent).toContain("No matching pages")
+    act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })) })
+    expect(input.value).toBe("")
+    expect(container.querySelector("#nav-group-Oversight")?.getAttribute("aria-expanded")).toBe("false")
+    search(container, "aUdit")
+    expect(sidebarLink(container, "/portal/audit").closest("[inert]")).toBeNull()
+    await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })
+    expect(input.value).toBe("")
+    expect(sidebarLink(container, "/portal/audit").getAttribute("aria-current")).toBe("page")
+    expect(container.querySelector("#nav-group-Oversight")?.getAttribute("aria-expanded")).toBe("true")
+    expect(JSON.parse(localStorage.getItem("tenuvault.sidebar.folded")!)).toContain("Oversight")
+  })
+
+  it("pins up to four pages, preserves their order across remounts and restores an unpinned service", async () => {
+    const container = await render(createElement(DesktopLayout))
+    const ids = ["entra", "/portal/drift", "/portal/alerts", "/portal/sync"]
+    for (const id of [...ids, "intune"]) {
+      act(() => container.querySelector<HTMLButtonElement>(`[data-pin="${id}"]`)!.click())
+    }
+    expect(JSON.parse(localStorage.getItem("tenuvault.sidebar.pins")!)).toEqual(ids)
+    const again = await render(createElement(DesktopLayout))
+    const pinned = again.querySelector('section[aria-label="Pinned"]')!
+    expect([...pinned.querySelectorAll("button")].map(b => b.dataset.pin)).toEqual(ids)
+    expect(again.querySelectorAll('a[href="/portal/backup?service=entra"]')).toHaveLength(1)
+    act(() => pinned.querySelector<HTMLButtonElement>('[aria-label="Unpin Entra ID"]')!.click())
+    expect(sidebarLink(again, "/portal/backup?service=entra").closest("#nav-items-Protect")).not.toBeNull()
+    search(again, "audit")
+    act(() => again.querySelector<HTMLButtonElement>('[aria-label="Pin Audit Log"]')!.click())
+    search(again, "")
+    expect(sidebarLink(again, "/portal/audit").closest('[aria-label="Pinned"]')).not.toBeNull()
+  })
 })

@@ -5,7 +5,7 @@
  * settings are taken from the resource's modified properties; their values are compared in
  * memory by settings.ts and never kept or sent.
  */
-import { buildEnvelope, type NotificationEnvelope, type NotificationItem, type NotificationItemChange } from "./envelope"
+import { buildEnvelope, UNKNOWN_ACTOR, type NotificationEnvelope, type NotificationItem, type NotificationItemChange } from "./envelope"
 import { intuneChangedSettings, MAX_SETTING_NAMES } from "./settings"
 
 export interface AuditEventRaw {
@@ -202,7 +202,7 @@ export function collapseAuditChanges(changes: AuditChange[], options: { includeA
     return {
       title,
       detail: change.resourceName && change.resourceType ? change.resourceType : change.activity,
-      ...(options.includeActor ? { actor: auditActor(change) ?? "unknown app" } : {}),
+      ...(options.includeActor ? { actor: auditActor(change) ?? UNKNOWN_ACTOR } : {}),
       at: change.at,
       change: itemChange(group),
     }
@@ -293,7 +293,7 @@ export function changeEvent(service: ChangeService, input: ChangeEventInput): No
   const target = change.resourceName ?? change.resourceType ?? change.category
   const verb = CHANGE_VERB[change.changeType]
   const tenantLabel = input.tenantName ?? "your tenant"
-  const actor = input.includeActor ? (auditActor(change) ?? "unknown app") : null
+  const actor = input.includeActor ? (auditActor(change) ?? UNKNOWN_ACTOR) : null
   const allSettings = change.settings ?? []
   const settings = allSettings.slice(0, MAX_SETTING_NAMES)
   const more = (change.settingsMore ?? 0) + Math.max(0, allSettings.length - MAX_SETTING_NAMES)

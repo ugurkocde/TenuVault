@@ -86,8 +86,10 @@ function countAuditPolicies(changes: AuditChange[], types: readonly AuditChangeT
     if (!types.includes(change.changeType)) continue
     const key = policyKey(change)
     if (!key || excluded?.has(key)) continue
+    if (policies.has(key)) continue
+    // Only the event that stands for the policy, so alerts that show the same policies send one event.
     auditIds.push(change.auditId)
-    if (!policies.has(key)) policies.set(key, change)
+    policies.set(key, change)
   }
   return {
     count: policies.size,
@@ -140,5 +142,7 @@ export function backupMassChangeEnvelope(
     items: types.flatMap((type) => comparison[type].items),
   }
   if (!reachesMassChangeThreshold(thresholds, deleted.count, changed.count)) return null
-  return massChangeEnvelope(context, `backup:${backup}:${deleted.count}:${types.join(",")}`, "backup", deleted, changed)
+  // Only the kinds that contributed, so alerts that count the same policies send one event.
+  const counted = types.filter((type) => comparison[type].count > 0)
+  return massChangeEnvelope(context, `backup:${backup}:${deleted.count}:${counted.join(",")}`, "backup", deleted, changed)
 }

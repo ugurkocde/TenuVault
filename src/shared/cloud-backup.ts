@@ -47,9 +47,6 @@ export interface CloudBackupStatus {
   lastMessage: string
   backupFolder: string | null
   runbookVersion: string
-  secondaryStorageAccount?: string
-  secondaryContainer?: string
-  secondaryCopy?: SecondaryCopyResult
   auditCapability?: boolean
   auditStatusUnavailable?: boolean
   auditPending?: number
@@ -65,6 +62,14 @@ const STORAGE_ACCOUNT = /^[a-z0-9]{3,24}$/
 const BLOB_CONTAINER = /^[a-z0-9](?:[a-z0-9]|-(?!-)){1,61}[a-z0-9]$/
 
 export type SecondaryCopyResult = "Verified" | "Failed" | "Skipped"
+
+/** How the newest second copy ended, of a regular run or a backup profile. */
+export interface SecondaryCopyStatus {
+  lastRunAt: string
+  storageAccount: string
+  container: string
+  result: SecondaryCopyResult
+}
 
 function secondaryStorage(account: string, container: string) {
   return STORAGE_ACCOUNT.test(account) && BLOB_CONTAINER.test(container)
@@ -83,6 +88,21 @@ const PROFILE_NAME = /^[a-z0-9][a-z0-9-]{0,23}$/
 export function cloudStatusBlobName(tenantId: string, profile?: string): string {
   if (profile && !PROFILE_NAME.test(profile)) throw new Error("Invalid backup profile name")
   return `cloud-backup-status-${cloudTenantKey(tenantId)}${profile ? `-${profile}` : ""}.json`
+}
+
+/** The blob every run with a second copy writes. Profiles share it, so a failed copy of theirs is never hidden. */
+export function cloudCopyStatusBlobName(tenantId: string): string {
+  return `cloud-backup-copy-status-${cloudTenantKey(tenantId)}.json`
+}
+
+/** Reads the runbook's second copy blob, or null when it does not describe a target of this tenant. */
+export function parseSecondaryCopy(value: unknown, tenantId: string): SecondaryCopyStatus | null {
+  const record = value as Record<string, unknown> | null
+  if (typeof record?.TenantId !== "string" || record.TenantId.toLowerCase() !== tenantId.toLowerCase() || record.Source !== "TenuVault Cloud Backup") return null
+  const { LastRunAt: lastRunAt, SecondaryStorageAccount: storageAccount, SecondaryContainer: container, SecondaryCopy: result } = record
+  if (typeof storageAccount !== "string" || typeof container !== "string" || !STORAGE_ACCOUNT.test(storageAccount) || !BLOB_CONTAINER.test(container)) return null
+  if (result !== "Verified" && result !== "Failed" && result !== "Skipped") return null
+  return { lastRunAt: typeof lastRunAt === "string" ? lastRunAt : "", storageAccount, container, result }
 }
 
 export function cloudAuditStatusBlobName(value: unknown, tenantId: string): string | null {
@@ -175,7 +195,6 @@ export function parseCloudStatus(value: unknown, tenantId: string, auditStatus?:
   const audit = record.AuditStatusInResults !== true ? record
     : typeof record.RunId === "string" && auditRecord?.RunId === record.RunId && auditRecord.TenantId === record.TenantId
       ? auditRecord : null
-  const secondaryCopy = record.SecondaryCopy
   return {
     ...(PROFILE_NAME.test(text("Profile")) ? { profile: text("Profile") } : {}),
     ...(typeof record.ExpectedEveryHours === "number" && Number.isSafeInteger(record.ExpectedEveryHours) && record.ExpectedEveryHours > 0
@@ -185,8 +204,6 @@ export function parseCloudStatus(value: unknown, tenantId: string, auditStatus?:
     lastMessage: text("LastMessage"),
     backupFolder: typeof record.BackupFolder === "string" ? record.BackupFolder : null,
     runbookVersion: text("RunbookVersion"),
-    ...secondaryStorage(text("SecondaryStorageAccount"), text("SecondaryContainer")),
-    ...(secondaryCopy === "Verified" || secondaryCopy === "Failed" || secondaryCopy === "Skipped" ? { secondaryCopy } : {}),
     ...(record.AuditCapability === true ? {
       auditCapability: true,
       ...(audit ? {

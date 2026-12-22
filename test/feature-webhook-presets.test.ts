@@ -219,7 +219,7 @@ describe("webhook presets and formats", () => {
 
   it("does not take a header name TenuVault sends itself, but keeps a channel that has one", async () => {
     const w = world()
-    for (const headerName of ["X-TenuVault-Event-Id", "x-tenuvault-signature", "X-Splunk-Request-Channel"]) {
+    for (const headerName of ["X-TenuVault-Event-Id", "x-tenuvault-signature", "X-Splunk-Request-Channel", "Range", "date"]) {
       const refused = await addChannel(w, { headerName, headerValue: "v" })
       expect(refused.status).toBe(400)
       expect(refused.body.error).toContain("Pick another header name")
@@ -242,6 +242,16 @@ describe("webhook presets and formats", () => {
     expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, headerName: "X-Key", headerValue: "schl\u00fcssel", signRequests: true })).status).toBe(200)
     // The same value typed again as a header secret is checked, because the header would now carry it.
     expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, headerValue: "schl\u00fcssel", signRequests: false })).status).toBe(400)
+  })
+
+  it("refuses a secret of only spaces and keeps the stored one", async () => {
+    const w = world()
+    for (const preset of ["generic", "elastic-agent"]) {
+      const channel = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/x", preset, headerName: "X-Key", headerValue: "stored" })).body.channel
+      const blank = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, headerName: "X-Key", headerValue: "   " })
+      expect(blank).toMatchObject({ status: 400, body: { error: "The secret has only spaces. Enter it again." } })
+      expect(w.deps.records.get<ChannelRecord>(DOMAINS.notificationChannels, TENANT_A, channel.id)).toMatchObject({ headerName: "X-Key", headerValue: "stored" })
+    }
   })
 
   it("never turns a stored signing key into a header value", async () => {

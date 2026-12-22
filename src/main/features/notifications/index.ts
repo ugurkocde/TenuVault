@@ -141,7 +141,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         url = checked.url
       }
       if (kind === "webhook") {
-        const settings = webhookSettings({ headerName: optionalText(body, "headerName", 64), headerValue: optionalText(body, "headerValue", 2000), signRequests: bool(body, "signRequests") ?? false }, body, true)
+        const settings = webhookSettings({ headerName: optionalText(body, "headerName", 64), headerValue: typedSecret(body), signRequests: bool(body, "signRequests") ?? false }, body, true)
         checkWebhookHeader(settings, null)
         ;({ headerName, headerValue, signRequests, format, preset } = settings)
       }
@@ -198,7 +198,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const checked = validateWebhookUrl(text(body, "url", 2000))
         if (!checked.ok) throw new FeatureError(checked.error)
         // A stored secret was entered for the stored address and never follows to another one.
-        if (channel.kind === "webhook" && channel.headerValue && checked.url !== channel.url && bool(body, "clearSecret") !== true && !optionalText(body, "headerValue", 2000) && !newPreset) {
+        if (channel.kind === "webhook" && channel.headerValue && checked.url !== channel.url && bool(body, "clearSecret") !== true && !typedSecret(body) && !newPreset) {
           throw new FeatureError("The address changed, so enter the secret again or remove it. TenuVault never sends a stored secret to a new address.")
         }
         changes.url = checked.url
@@ -206,10 +206,10 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         notes.push("URL replaced")
       }
       const clearSecret = bool(body, "clearSecret") === true
-      if (channel.kind === "webhook" && (body.headerName !== undefined || optionalText(body, "headerValue", 2000) !== null || clearSecret)) {
+      if (channel.kind === "webhook" && (body.headerName !== undefined || typedSecret(body) !== null || clearSecret)) {
         // Removing the secret also removes its header name: a name without a value is no header.
         const headerName = clearSecret ? null : body.headerName !== undefined ? optionalText(body, "headerName", 64) : channel.headerName
-        const replaced = optionalText(body, "headerValue", 2000)
+        const replaced = typedSecret(body)
         const headerValue = clearSecret ? null : replaced ?? channel.headerValue
         // Checked below against the preset the channel ends up with, which may fix the header name.
         changes.headerName = headerValue ? headerName : null
@@ -222,7 +222,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const secret = changes.headerValue !== undefined ? changes.headerValue : channel.headerValue
         if (signRequests && !secret) throw new FeatureError("Request signing needs a secret value.")
         // A signing key never left this computer, so it does not become a header value.
-        if (!signRequests && channel.signRequests && channel.headerValue && !newPreset && !optionalText(body, "headerValue", 2000)) throw new FeatureError("The stored secret is a signing key and is never sent. To turn signing off, enter a new secret for the header or remove the stored one.")
+        if (!signRequests && channel.signRequests && channel.headerValue && !newPreset && !typedSecret(body)) throw new FeatureError("The stored secret is a signing key and is never sent. To turn signing off, enter a new secret for the header or remove the stored one.")
         changes.signRequests = signRequests
         notes.push(signRequests ? "signing on" : "signing off")
       }
@@ -296,7 +296,9 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if (layout && styleIssues(layout.base).length) throw new FeatureError(styleIssues(layout.base)[0]!.message)
       const delivery = channelLogEntry(await deliverToChannel(deps, tenantId, channel, envelope, layout))
       const updated = deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channel.id, (value) => ({ ...value, lastDelivery: delivery, deliveries: [...value.deliveries, delivery].slice(-20) }), { actor, reason: delivery.ok ? "Test delivery succeeded" : `Test delivery failed: ${delivery.error ?? "unknown error"}` })
-      return { delivery, channel: publicChannel(updated!, auditWatchOf(deps, tenantId)?.includeActor) }
+      // A collector can take its time, and the channel can be removed meanwhile.
+      if (!updated) throw new FeatureError("Channel not found", 404)
+      return { delivery, channel: publicChannel(updated, auditWatchOf(deps, tenantId)?.includeActor) }
     },
 
     "preview-event": ({ tenantId, body, deps }) => {
@@ -444,7 +446,8 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
 
     // The alerts and channel bindings as the Azure watcher reads them (setup -AlertRulesPath).
     "export-watcher-alerts": ({ tenantId, deps }) => {
-      const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId)
+      // For a run of the setup script, which brings the current runbook.
+      const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId, { requireOwnership: false })
       // Events the watcher produces that no copied alert takes stop reaching any destination.
       const uncovered = uncoveredWatcherEvents(document)
       return { document, json: JSON.stringify(document, null, 2), skipped, uncovered, desktopOnlySyslog }
@@ -543,7 +546,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       return { removed: rule.id }
     },
 
-    "update-audit-watch": ({ tenantId, body, deps, actor }) => {
+    "update-audit-watch": async ({ tenantId, body, deps, actor }) => {
       const change: AuditWatchChange = {}
       const enabled = bool(body, "enabled")
       if (enabled !== undefined) change.enabled = enabled
@@ -562,6 +565,13 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if (includeActor !== undefined) change.includeActor = includeActor
       const externalWatcher = bool(body, "externalWatcher")
       if (externalWatcher !== undefined) change.externalWatcher = externalWatcher
+      // This computer stops polling for the mass change alert, so the watcher has to know it. Asked now: the last check can be of an older runbook.
+      if (externalWatcher && !auditWatchOf(deps, tenantId)?.externalWatcher && deps.watcherHeartbeat && rulesOf(deps, tenantId).some((rule) => rule.enabled && rule.eventTypes.includes(MASS_CHANGE_EVENT))) {
+        const heartbeat = await deps.watcherHeartbeat(tenantId).catch(() => null)
+        if (heartbeat?.status !== "ok" || !heartbeat.runbookVersion || !versionAtLeast(heartbeat.runbookVersion, MASS_CHANGE_RUNBOOK_VERSION)) {
+          throw new FeatureError("The mass change alert needs a watcher with runbook 1.9.0 or later, and that could not be confirmed. Run the watcher setup again and start it once, or turn the alert off first.", 409)
+        }
+      }
       const current = auditWatchOf(deps, tenantId)
       // Conditional Access keeps its own position in the Entra audit log, and like Intune
       // starts from now when it is turned on (keeping its dedupe ids for the overlap).
@@ -770,6 +780,13 @@ function summaryFor(kind: ChannelRecord["kind"], url: string | null, webhook?: P
   return `POST to ${urlHost(url) ?? "a webhook"} as ${WEBHOOK_FORMAT_INFO[format].label}${preset === "generic" ? "" : ` (${WEBHOOK_PRESET_INFO[preset].label})`}.`
 }
 
+/** The webhook secret typed in the dialog. One of only spaces would count as none and remove the stored secret. */
+function typedSecret(body: Body): string | null {
+  const secret = optionalText(body, "headerValue", 2000)
+  if (secret === "") throw new FeatureError("The secret has only spaces. Enter it again.")
+  return secret
+}
+
 type WebhookSettings = Pick<ChannelRecord, "headerName" | "headerValue" | "signRequests"> & { format: NonNullable<ChannelRecord["format"]>; preset: NonNullable<ChannelRecord["preset"]> }
 
 /**
@@ -793,7 +810,7 @@ function webhookSettings(current: Pick<ChannelRecord, "headerName" | "headerValu
   }
   let { headerName, headerValue, signRequests } = current
   // A stored secret belongs to the platform it was entered for and never goes to another one.
-  if (!creating && preset !== stored.preset && !optionalText(body, "headerValue", 2000)) {
+  if (!creating && preset !== stored.preset && !typedSecret(body)) {
     headerName = optionalText(body, "headerName", 64)
     headerValue = null
   }
@@ -813,7 +830,7 @@ function webhookSettings(current: Pick<ChannelRecord, "headerName" | "headerValu
 
 function checkWebhookHeader(settings: WebhookSettings, before: Pick<ChannelRecord, "headerName" | "headerValue" | "signRequests"> | null): void {
   // TenuVault sends these itself. A channel saved with one of them before keeps it.
-  if (settings.headerName !== (before?.headerName ?? null) && isReservedHeader(settings.headerName)) throw new FeatureError("TenuVault uses that header itself. Pick another header name.")
+  if (settings.headerName !== (before?.headerName ?? null) && isReservedHeader(settings.headerName)) throw new FeatureError("This header name cannot carry a secret: TenuVault or HTTP itself uses it. Pick another header name.")
   if (!settings.signRequests && settings.headerName && settings.headerValue && (settings.headerValue !== before?.headerValue || before?.signRequests) && !fitsHeader(settings.headerValue)) throw new FeatureError("A secret that is sent in a header can only have letters without accents, digits and common symbols. Check that it was copied completely.")
   if (settings.signRequests && !settings.headerValue) throw new FeatureError("Request signing needs a secret value.")
   const header = validateHeader(settings.headerName, settings.headerValue)

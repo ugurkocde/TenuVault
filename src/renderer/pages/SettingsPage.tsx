@@ -7,6 +7,7 @@ import { TenantConnectionSettings } from "../components/TenantConnectionSettings
 import { isTenuVaultApp } from "../../shared/tenant-connection"
 import { IdentityRestoreSafety } from "../components/IdentityRestoreSafety"
 import type { WriteRecord } from "../../main/storage/restore-journal"
+import { useSidebarDensity, setSidebarDensity, type SidebarDensity } from "../lib/sidebar-density"
 import { getAppearance, setAppearance, type Appearance } from "../lib/appearance"
 import { Fragment, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { Link, useLocation, useSearchParams } from "react-router-dom"
@@ -927,7 +928,8 @@ function About({ active }: { active: boolean }) {
   )
 }
 
-function AppearanceSettings() {
+export function AppearanceSettings() {
+  const density = useSidebarDensity()
   const ui = useUiText()
   return (
     <Card>
@@ -941,6 +943,13 @@ function AppearanceSettings() {
         <label className="flex items-center gap-3 text-sm font-medium text-gray-600">{ui("settings.appearance")}
           <select className="h-10 rounded-full border border-gray-200 bg-white px-4 text-gray-900" defaultValue={getAppearance()} onChange={e => setAppearance(e.target.value as Appearance)}>
             <option value="system">{ui("settings.useSystemSetting")}</option><option value="light">{ui("common.light")}</option><option value="dark">{ui("common.dark")}</option>
+          </select>
+        </label>
+        <label className="mt-4 flex flex-wrap items-center gap-3 text-sm font-medium text-gray-600">{ui("settings.sidebarDensity")}
+          <select className="h-10 rounded-full border border-gray-200 bg-white px-4 text-gray-900" value={density} onChange={e => setSidebarDensity(e.target.value as SidebarDensity)}>
+            <option value="compact">{ui("settings.densityCompact")}</option>
+            <option value="balanced">{ui("settings.densityBalanced")}</option>
+            <option value="roomy">{ui("settings.densityRoomy")}</option>
           </select>
         </label>
         <LanguageSetting />

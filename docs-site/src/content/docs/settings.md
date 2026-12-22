@@ -11,7 +11,9 @@ Settings generally apply to this profile. [Hosted settings sync](#hosted-setting
 
 ## Appearance
 
-The **Appearance** section sets the color theme and the language.
+The **Appearance** section sets the color theme, sidebar density and language.
+
+Under **Sidebar density**, choose **Compact** to fit more pages, **Balanced** for the default spacing or **Roomy** for larger text and more space between pages. The sidebar updates immediately and remembers your choice on this computer.
 
 | Option | Effect |
 | --- | --- |
@@ -55,7 +57,7 @@ To add or remove tenants, use **Tenants**. See [Manage tenants](/tenants/).
 
 Choose a tenant to see three independent connections: **Microsoft Graph sign-in**, **Backup Reader** and **Backup storage**. Opening Settings checks the connection with a fresh token request (or reuses a check from the last minute). It never opens a sign-in window and never blocks a backup. **Check again** asks Microsoft again, including for the Backup Reader.
 
-The sidebar also lists **Entra ID** and **Intune** in a **Services** group below **Backup & Restore**. An enabled service with access opens backup contents filtered to that service. **Needs access** opens this Settings section for a service you chose that the current sign-in cannot read. It stays enabled. Open **Details** on the service notice to see the areas that need access and guidance for your sign-in method. **Off** also opens this Settings section. Badges follow the selected tenant. While service status is loading or unavailable, links open filtered backup contents without a badge. The backup page's **Service** filter only changes the view; use the switches here to change future backup coverage.
+The sidebar also lists **Entra ID** and **Intune** under **Protect** > **Backup & Restore**. An enabled service with access opens backup contents filtered to that service. **Needs access** opens this Settings section for a service you chose that the current sign-in cannot read. It stays enabled. Open **Details** on the service notice to see the areas that need access and guidance for your sign-in method. **Off** also opens this Settings section. Badges follow the selected tenant. While service status is loading or unavailable, links open filtered backup contents without a badge. The backup page's **Service** filter only changes the view; use the switches here to change future backup coverage.
 
 ![Services and permissions with independent connection states and both services](/images/services/healthy-light.png)
 

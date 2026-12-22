@@ -183,8 +183,9 @@ export function CloudBackupSettings({ tenant, plan, cloud, scopeVersion = 0 }: {
   const config = cloud.config
   const secondaryAccount = config?.secondaryStorageAccount
   const secondaryContainer = config?.secondaryContainer
-  const secondaryCopy = !cloud.statusError && cloud.status?.secondaryStorageAccount === secondaryAccount &&
-    cloud.status?.secondaryContainer === secondaryContainer ? cloud.status?.secondaryCopy : undefined
+  const lastCopy = cloud.statusError ? "unavailable" : cloud.secondaryCopy
+  const secondaryCopy = lastCopy === "unavailable" ? lastCopy
+    : lastCopy?.storageAccount === secondaryAccount && lastCopy?.container === secondaryContainer ? lastCopy?.result : undefined
   const viewingSecondary = storageAccount === secondaryAccount && secondaryContainer === "intune-backups"
   const runs = useMemo(
     () => (config?.linked && config.time ? nextRunsInZone(config, config.timeZone || computerZone, new Date(), 31 * 4) : []),
@@ -253,7 +254,8 @@ export function CloudBackupSettings({ tenant, plan, cloud, scopeVersion = 0 }: {
                     {secondaryCopy === "Verified" ? ui("settings.lastCopyVerified")
                       : secondaryCopy === "Failed" ? ui("settings.lastCopyCouldNotBeVerified")
                         : secondaryCopy === "Skipped" ? ui("settings.copySkippedPrimaryIncomplete")
-                          : ui("settings.noCopyResultForThisTarget")}
+                          : secondaryCopy === "unavailable" ? ui("settings.lastCopyResultNotRead")
+                            : ui("settings.noCopyResultForThisTarget")}
                   </dd>
                 </div>
               )}

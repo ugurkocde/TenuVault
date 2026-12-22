@@ -1248,8 +1248,10 @@ function Get-TvMassAuditCount {
         $key = $change.resourceId
         if (-not $key -and $change.resourceName) { $key = "$type|$($change.resourceName)" }
         if (-not $key -or ($null -ne $ExcludedKeys -and $ExcludedKeys.Contains([string]$key))) { continue }
+        if (-not $keys.Add([string]$key)) { continue }
+        # Only the event that stands for the policy, so alerts that show the same policies send one event.
         [void]$ids.Add([string]$change.auditId)
-        if (-not $keys.Add([string]$key) -or $items.Count -ge 5) { continue }
+        if ($items.Count -ge 5) { continue }
         $title = if ($change.resourceName) { $change.resourceName } else { $type }
         $item = @{ title = $title; detail = $change.changeType; at = $change.at }
         if ($IncludeActor) { $item.actor = if ($change.actorUpn) { $change.actorUpn } else { $change.actorAppName } }
@@ -1285,7 +1287,8 @@ function Get-TvBackupMassChangePlan {
             if (-not $settings.changed -or $settings.changeTypes -cnotcontains $type) { continue }
             $changed.count += $comparison[$type].count
             $changed.items += $comparison[$type].items
-            $type
+            # Only the kinds that contributed, so alerts that count the same policies send one event.
+            if ($comparison[$type].count -gt 0) { $type }
         })
         if (-not (Test-TvMassThreshold $settings $deleted.count $changed.count)) { continue }
         if (-not $IncludeActor) {
@@ -2939,18 +2942,20 @@ function ConvertTo-TvCef {
     return & $build $state.Title $state.Summary
 }
 
-# The exact body and content type of one webhook post. Standard JSON keeps the content
-# type this runbook always sent.
+# The exact body and content type of one webhook post. A webhook without any of the newer
+# settings keeps the content type this runbook always sent. Every other one sends the desktop
+# app's: a receiver such as Elastic Agent compares the whole value.
 function Get-TvWebhookBody {
-    param([Parameter(Mandatory)][object]$Envelope, [string]$Format, [string]$Preset, [string]$DeviceVersion)
+    param([Parameter(Mandatory)][object]$Envelope, [string]$Format, [string]$Preset, [string]$DeviceVersion, [string]$HeaderName)
     $chosen = Get-TvWebhookFormat -Format $Format -Preset $Preset
+    $json = if (-not $Format -and -not $Preset -and -not $HeaderName) { "application/json; charset=utf-8" } else { "application/json" }
     switch ($chosen.format) {
         "cef" { return [pscustomobject]@{ body = ConvertTo-TvCef -Envelope $Envelope -DeviceVersion $DeviceVersion; contentType = "text/plain; charset=utf-8" } }
         "flat-json" {
-            if ($chosen.preset -eq "datadog") { return [pscustomobject]@{ body = "[$(ConvertTo-TenuVaultCanonicalJson (ConvertTo-TvDatadogLog $Envelope))]"; contentType = "application/json; charset=utf-8" } }
-            return [pscustomobject]@{ body = ConvertTo-TenuVaultCanonicalJson (ConvertTo-TvFlatEvent $Envelope); contentType = "application/json; charset=utf-8" }
+            if ($chosen.preset -eq "datadog") { return [pscustomobject]@{ body = "[$(ConvertTo-TenuVaultCanonicalJson (ConvertTo-TvDatadogLog $Envelope))]"; contentType = $json } }
+            return [pscustomobject]@{ body = ConvertTo-TenuVaultCanonicalJson (ConvertTo-TvFlatEvent $Envelope); contentType = $json }
         }
-        default { return [pscustomobject]@{ body = ConvertTo-TenuVaultCanonicalJson $Envelope; contentType = "application/json; charset=utf-8" } }
+        default { return [pscustomobject]@{ body = ConvertTo-TenuVaultCanonicalJson $Envelope; contentType = $json } }
     }
 }
 
@@ -2963,7 +2968,7 @@ function Get-TvSecretHeaderValue {
 
 # The header each preset sends its secret in, as in the desktop app. Splunk and Datadog fix
 # it; Elastic Agent takes another name too.
-$script:TvSecretDoesNotFit = "The webhook secret does not fit the header it is sent in. Run the setup script again with the right -WebhookSecret and header name."
+$script:TvSecretDoesNotFit = "The webhook secret does not fit the header it is sent in. Run the setup script again with -WebhookUrl, the right -WebhookSecret and the header name."
 $script:TvWebhookPresetHeaders = @{ "splunk-raw" = "Authorization"; "datadog" = "DD-API-KEY"; "elastic-agent" = "X-Elastic-Secret" }
 
 # Headers of one webhook post. A generic webhook without a header name signs with the
@@ -2978,6 +2983,9 @@ function Get-TvWebhookHeaders {
     if ($Preset -in @("splunk-raw", "datadog")) {
         if (-not $Secret) { throw (New-TvHttpError "The webhook preset $Preset needs a secret. Run the setup script again with -WebhookUrl and -WebhookSecret." 401 $null) }
         $HeaderName = $script:TvWebhookPresetHeaders[$Preset]
+    } elseif ($Preset -ne "sumo" -and $HeaderName -and -not $Secret) {
+        # Only the template can save this. Without an error, the receiver would refuse the first alert.
+        throw (New-TvHttpError "TenuVaultWebhookHeaderName is set, but there is no webhook secret to send in that header. Run the setup script again with -WebhookUrl and -WebhookSecret." 401 $null)
     } elseif ($Preset -eq "elastic-agent" -and -not $HeaderName) {
         $HeaderName = $script:TvWebhookPresetHeaders[$Preset]
     }
@@ -2991,7 +2999,8 @@ function Get-TvWebhookHeaders {
         if ($HeaderName -cnotmatch '^[A-Za-z0-9-]{1,64}\z' -or $forbidden -contains $HeaderName.ToLowerInvariant() -or $HeaderName -like "x-tenuvault-*") {
             throw "TenuVaultWebhookHeaderName '$(Get-TvClean $HeaderName 64)' is not an allowed header name."
         }
-        if ($Secret -cmatch '[^\x20-\x7e]') { throw (New-TvHttpError $script:TvSecretDoesNotFit 400 $null) }
+        # HTTP drops spaces around a header value, so a blank secret would arrive as none.
+        if ($Secret -cmatch '[^\x20-\x7e]|^ | \z') { throw (New-TvHttpError $script:TvSecretDoesNotFit 400 $null) }
         $headers[$HeaderName] = Get-TvSecretHeaderValue -Preset $Preset -Secret $Secret
     } else {
         $hmac = [Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($Secret))
@@ -3005,7 +3014,7 @@ function Get-TvWebhookHeaders {
 function Send-TvWebhook {
     param([object]$Envelope, [string]$Url, [string]$Secret, [string]$Format, [string]$Preset, [string]$HeaderName, [string]$DeviceVersion)
     if (-not $Url) { return }
-    $built = Get-TvWebhookBody -Envelope $Envelope -Format $Format -Preset $Preset -DeviceVersion $DeviceVersion
+    $built = Get-TvWebhookBody -Envelope $Envelope -Format $Format -Preset $Preset -DeviceVersion $DeviceVersion -HeaderName $HeaderName
     $headers = Get-TvWebhookHeaders -Envelope $Envelope -Body $built.body -Secret $Secret -Preset (Get-TvWebhookFormat -Format $Format -Preset $Preset).preset `
         -HeaderName $HeaderName -Timestamp ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
     # Redirects are not followed for signed deliveries. A redirect answer therefore
@@ -3020,7 +3029,7 @@ function Send-TvWebhook {
         # the credential for Sumo Logic, in its answer. The status and Retry-After are kept.
         $status = Get-TvHttpStatus $_.Exception
         if ($status) { throw (New-TvHttpError "Webhook delivery failed with HTTP $status." $status $_.Exception.Response) }
-        if ($Secret -and $_.Exception.Message.Contains($Secret)) {
+        if ($Secret -and -not $headers.Contains("X-TenuVault-Signature") -and $_.Exception.Message.Contains($Secret)) {
             throw (New-TvHttpError $script:TvSecretDoesNotFit 400 $null)
         }
         # Names of .NET error codes and types only, such as NameResolutionError or TrustFailure.

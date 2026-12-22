@@ -253,14 +253,11 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
   }
   if (toQueue.length) {
     deps.records.batch(() => {
-      const { given, waiting } = makeSyslogRoom(deps, tenant, existing, toQueue.filter((channel) => channel.kind === "syslog").length)
+      const given = makeSyslogRoom(deps, tenant, existing, toQueue.filter((channel) => channel.kind === "syslog").length)
       if (existing.filter((entry) => entry.state === "pending").length - given + toQueue.length > MAX_RECORDS) {
         throw new Error("The notification queue is full. Check pending deliveries and retry after they clear.")
       }
-      // Free completed slots before create checks capacity. Never discard other pending deliveries.
-      // Waiting syslog events do not count against the history of the other channels.
-      const keep = Math.max(0, Math.min(MAX_OUTBOX_KEPT + waiting, MAX_RECORDS) - toQueue.length)
-      if (existing.length > keep) deps.records.prune<OutboxRecord>(DOMAINS.notificationOutbox, tenant, keep, (entry) => entry.state !== "pending", "createdAt")
+      pruneOutbox(deps, tenant, existing, given, toQueue)
       for (const channel of toQueue) {
         deps.records.create<OutboxRecord>(DOMAINS.notificationOutbox, tenant, {
           channelId: channel.id,
@@ -273,6 +270,7 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
           lastError: null,
           lastStatus: null,
           sentAt: null,
+          ...(channel.kind === "syslog" && { syslog: true as const }),
         }, { actor: null, reason: `Queued ${envelope.type} for ${channel.title}` })
       }
     })
@@ -286,14 +284,29 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
  * Events for a collector that cannot be reached, such as from outside the network, may wait long, but
  * all syslog channels together never take the room of the others. The event being sent now is left alone.
  */
-function makeSyslogRoom(deps: FeatureDeps, tenant: string, existing: Stored<OutboxRecord>[], incoming: number): { given: number; waiting: number } {
-  const syslogIds = new Set(channelsOf(deps, tenant).filter((channel) => channel.kind === "syslog").map((channel) => channel.id))
-  const waiting = existing.filter((entry) => entry.state === "pending" && syslogIds.has(entry.channelId))
+function makeSyslogRoom(deps: FeatureDeps, tenant: string, existing: Stored<OutboxRecord>[], incoming: number): number {
+  const waiting = existing.filter((entry) => entry.syslog && entry.state === "pending")
   const excess = incoming ? waiting.length + incoming - MAX_SYSLOG_WAITING : 0
-  if (excess <= 0) return { given: 0, waiting: waiting.length }
+  if (excess <= 0) return 0
   const oldest = waiting.filter((entry) => !sending.get(deps)?.has(entry.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(0, excess)
   for (const entry of oldest) deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "Too many events are waiting for syslog collectors, so the oldest were given up." }), { actor: null, reason: `Delivery to ${entry.channelTitle} gave up: too many events wait for syslog collectors` })
-  return { given: oldest.length, waiting: waiting.length - oldest.length }
+  return oldest.length
+}
+
+/**
+ * Frees completed deliveries before new ones are added, never pending ones. Syslog has a history of its
+ * own: many events for a collector, waiting, sent or given up, must not push out what other channels
+ * sent, which also keeps their alerts from repeating.
+ */
+function pruneOutbox(deps: FeatureDeps, tenant: string, existing: Stored<OutboxRecord>[], given: number, toQueue: Stored<ChannelRecord>[]): void {
+  const prune = (keep: number, removable: (entry: Stored<OutboxRecord>) => boolean) =>
+    deps.records.prune<OutboxRecord>(DOMAINS.notificationOutbox, tenant, Math.max(0, keep), (entry) => entry.state !== "pending" && removable(entry), "createdAt")
+  const syslog = existing.filter((entry) => entry.syslog)
+  const others = existing.length - syslog.length
+  const waiting = syslog.filter((entry) => entry.state === "pending").length - given
+  const removed = syslog.length ? prune(others + waiting + MAX_OUTBOX_KEPT, (entry) => Boolean(entry.syslog)) : 0
+  prune(syslog.length - removed + Math.max(0, MAX_OUTBOX_KEPT - toQueue.filter((channel) => channel.kind !== "syslog").length), (entry) => !entry.syslog)
+  prune(MAX_RECORDS - toQueue.length, () => true)
 }
 
 type FlushResult = { sent: number; failed: number }
@@ -953,11 +966,13 @@ export async function checkWatcher(deps: FeatureDeps, tenantId: string, options:
     enqueued = await emit(deps, tenant, envelope, options)
   }
   saveAuditWatch(deps, tenant, { watcherCheck: { checkedAt: now.toISOString(), lastRunAt, stale, error: null, alertsHash: read.status === "ok" ? read.alertsHash ?? null : null, runbookVersion: read.status === "ok" ? read.runbookVersion ?? null : null, alertsSource: read.status === "ok" ? read.alertsSource ?? null : null, alertsState: read.status === "ok" ? read.alertsState ?? null : null, supportsAlertsV2: read.status === "ok" ? read.supportsAlertsV2 : undefined, lastError: read.status === "ok" ? read.lastError : null } }, { actor: null, reason: stale ? "Azure watcher heartbeat is stale" : "Azure watcher heartbeat is fresh" })
+  // Another runbook can take other alerts: the mass change alert reaches the watcher after its upgrade.
+  if (read.status === "ok" && (read.runbookVersion ?? null) !== (watch.watcherCheck?.runbookVersion ?? null)) await syncWatcherAlerts(deps, tenant, null, await licensed(deps, tenant)).catch(() => undefined)
   return { stale, enqueued, error: null }
 }
 
 export type WatcherPushResult =
-  | { ok: true; hash: string; pushedAt: string; alerts: number; skipped: string[]; uncovered: string[]; desktopOnlySyslog: string[] }
+  | { ok: true; hash: string; pushedAt: string; alerts: number; skipped: string[]; uncovered: string[]; desktopOnlySyslog: string[]; needsNewerRunbook: string[] }
   | { ok: false; error: string; status: number }
 
 const WATCHER_DESTINATIONS: WatcherDestination[] = ["webhook", "teams", "mail"]
@@ -988,7 +1003,7 @@ export function watcherBindings(deps: FeatureDeps, tenantId: string, deployment?
   return bindings
 }
 
-export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, options: { paused?: boolean; bindings?: WatcherBindings; conditionalAccessEnabled?: boolean; requireOwnership?: boolean } = {}): { document: WatcherAlerts; skipped: string[]; desktopOnlySyslog: string[] } {
+export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, options: { paused?: boolean; bindings?: WatcherBindings; conditionalAccessEnabled?: boolean; requireOwnership?: boolean } = {}): { document: WatcherAlerts; skipped: string[]; desktopOnlySyslog: string[]; needsNewerRunbook: string[] } {
   const channels = channelsOf(deps, tenantId)
   const watch = auditWatchOf(deps, tenantId)
   const bindings = options.bindings ?? watcherBindings(deps, tenantId)
@@ -997,14 +1012,16 @@ export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, optio
   const skipped: string[] = []
   /** Alerts that also send to a syslog collector, which only this computer can reach. */
   const desktopOnlySyslog: string[] = []
+  /** Mass change alerts the watcher's runbook does not know yet. */
+  const needsNewerRunbook: string[] = []
   const paused = options.paused ?? watch?.watcherAlertsSync?.paused ?? false
-  // A watcher before the mass change alert refuses the whole file when it names that event. A new setup requires the newer runbook instead.
-  const runbook = watch?.externalWatcher && options.requireOwnership !== false ? watch.watcherCheck?.runbookVersion : null
-  const olderRunbook = Boolean(runbook && !versionAtLeast(runbook, MASS_CHANGE_RUNBOOK_VERSION))
+  // A watcher before the mass change alert, or one not heard from yet, may refuse the whole file when it names that event. A new setup requires the newer runbook instead.
+  const runbook = watch?.externalWatcher && options.requireOwnership !== false ? watch.watcherCheck?.runbookVersion ?? "0" : null
+  const olderRunbook = runbook !== null && !versionAtLeast(runbook, MASS_CHANGE_RUNBOOK_VERSION)
   for (const rule of rulesOf(deps, tenantId)) {
     if (!rule.enabled || paused) continue
     const eventTypes = rule.eventTypes.filter((type) => type !== "test" && !(type === MASS_CHANGE_EVENT && olderRunbook))
-    if (olderRunbook && rule.eventTypes.includes(MASS_CHANGE_EVENT)) skipped.push(rule.title)
+    if (olderRunbook && rule.eventTypes.includes(MASS_CHANGE_EVENT)) needsNewerRunbook.push(rule.title)
     if (!eventTypes.length) continue
     const selected = channels.filter((channel) => channel.enabled && rule.channelIds.includes(channel.id))
     if (selected.some((channel) => channel.kind === "syslog")) desktopOnlySyslog.push(rule.title)
@@ -1015,7 +1032,7 @@ export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, optio
       destinations[channel.id] = { kind, includeActor: resolveIncludeActor(channel, watch?.includeActor) }
       ids.push(channel.id)
     }
-    if (!ids.length || selected.some((channel) => watcherKind(channel.kind) && !ids.includes(channel.id))) { if (!skipped.includes(rule.title)) skipped.push(rule.title) }
+    if (!ids.length || selected.some((channel) => watcherKind(channel.kind) && !ids.includes(channel.id))) skipped.push(rule.title)
     if (!ids.length) continue
     const massChange = eventTypes.includes(MASS_CHANGE_EVENT) ? parseMassChange(rule.massChange) : null
     alerts.push({ ...(massChange ? { massChange } : {}), id: rule.id, title: rule.title, eventTypes, minSeverity: rule.minSeverity, destinations: ids, delivery: parseDelivery(rule.delivery), conditions: parseConditions(rule.conditions) })
@@ -1033,7 +1050,7 @@ export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, optio
       conditionalAccessEnabled: options.conditionalAccessEnabled ?? (Boolean(watch?.conditionalAccess?.enabled) || alerts.some((alert) => alert.eventTypes.includes("entra.change"))),
     },
     alerts,
-  }, skipped, desktopOnlySyslog }
+  }, skipped, desktopOnlySyslog, needsNewerRunbook }
 }
 
 export function uncoveredWatcherEvents(document: WatcherAlerts): string[] {
@@ -1085,9 +1102,14 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
     if (heartbeat.status !== "ok" || !heartbeat.supportsAlertsV2) {
       return fail("Run the current watcher setup script to update the Azure runbook, then run it once before updating or pausing alerts.", 409)
     }
+    // The alerts are written for the runbook that runs now, not for the one of the last check.
+    const check = auditWatchOf(deps, tenantId)?.watcherCheck
+    if ((heartbeat.runbookVersion ?? null) !== (check?.runbookVersion ?? null)) {
+      saveAuditWatch(deps, tenantId, { watcherCheck: { ...(check ?? { checkedAt: deps.now().toISOString(), lastRunAt: heartbeat.runAt, stale: false, error: null }), runbookVersion: heartbeat.runbookVersion ?? null, supportsAlertsV2: heartbeat.supportsAlertsV2 } }, { actor: null, reason: "Azure watcher runbook version read" })
+    }
   }
   const bindings = options.bindings ?? watcherBindings(deps, tenantId)
-  const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId, { ...options, bindings })
+  const { document, skipped, desktopOnlySyslog, needsNewerRunbook } = watcherAlertsDocument(deps, tenantId, { ...options, bindings })
   const json = JSON.stringify(document, null, 2)
   if (json.length > MAX_WATCHER_ALERTS_LENGTH) return fail("The alerts are larger than 500 KB. Shorten their conditions.")
   let written: Awaited<ReturnType<NonNullable<FeatureDeps["watcherAlertsWrite"]>>>
@@ -1100,7 +1122,7 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
   const hash = watcherAlertsHash(document)
   const pushedAt = deps.now().toISOString()
   saveWatcherSync(deps, tenantId, { pushedAt, pushedHash: hash, error: null, errorAt: null, bindings, ...(options.paused !== undefined && { paused: options.paused }) }, actor, `Watcher alerts updated: ${document.alerts.length} alert${document.alerts.length === 1 ? "" : "s"}`)
-  return { ok: true, hash, pushedAt, alerts: document.alerts.length, skipped, uncovered: uncoveredWatcherEvents(document), desktopOnlySyslog }
+  return { ok: true, hash, pushedAt, alerts: document.alerts.length, skipped, uncovered: uncoveredWatcherEvents(document), desktopOnlySyslog, needsNewerRunbook }
 }
 
 /**

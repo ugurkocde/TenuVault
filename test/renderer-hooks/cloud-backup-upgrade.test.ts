@@ -21,7 +21,7 @@ it("asks for a runbook update until Azure reports version 1.11.0 or later", asyn
   const root = createRoot(node)
   const render = (runbookVersion: string) => act(async () => root.render(createElement(CloudBackupSettings, {
     tenant: undefined, plan: "pro",
-    cloud: { config, status: { ...status, runbookVersion }, statusError: null, refresh: vi.fn(), save: vi.fn(), clear: vi.fn() },
+    cloud: { config, status: { ...status, runbookVersion }, secondaryCopy: null, statusError: null, refresh: vi.fn(), save: vi.fn(), clear: vi.fn() },
   })))
   try {
     await render("1.5.0")
@@ -44,10 +44,36 @@ it("asks for a runbook update until Azure reports version 1.11.0 or later", asyn
   }
 })
 
+it("shows the last second copy of the saved target, also without a regular run", async () => {
+  const config: CloudBackupConfig = {
+    tenantId: "tenant", subscriptionId: "subscription", resourceGroup: "rg", automationAccount: "automation",
+    storageAccount: "store", secondaryStorageAccount: "copystore", secondaryContainer: "intune-backups", scheduleName: "Daily", frequency: "daily", time: "", weekday: 0, timeZone: "UTC", tenantKey: "tenant", linked: true,
+  }
+  const node = document.createElement("div")
+  const root = createRoot(node)
+  const show = (secondaryCopy: Parameters<typeof CloudBackupSettings>[0]["cloud"]["secondaryCopy"]) => act(async () => root.render(createElement(CloudBackupSettings, {
+    tenant: undefined, plan: "pro",
+    cloud: { config, status: null, secondaryCopy, statusError: null, refresh: vi.fn(), save: vi.fn(), clear: vi.fn() },
+  })))
+  const render = (storageAccount: string, result: "Verified" | "Failed") => show({ lastRunAt: "2026-12-22T01:00:00Z", storageAccount, container: "intune-backups", result })
+  try {
+    await show("unavailable")
+    expect(node.textContent).toContain("The result of the last copy could not be read.")
+    await render("copystore", "Failed")
+    expect(node.textContent).toContain("could not be verified")
+    await render("copystore", "Verified")
+    expect(node.textContent).toContain("Last copy verified")
+    await render("formerstore", "Verified")
+    expect(node.textContent).not.toContain("Last copy verified")
+  } finally {
+    await act(async () => root.unmount())
+  }
+})
+
 it("only offers a PowerShell setup command for Azure storage", async () => {
   const node = document.createElement("div")
   const root = createRoot(node)
-  const cloud = { config: null, status: null, statusError: null, refresh: vi.fn(), save: vi.fn(), clear: vi.fn() }
+  const cloud = { config: null, status: null, secondaryCopy: null, statusError: null, refresh: vi.fn(), save: vi.fn(), clear: vi.fn() }
   const render = (storageAccountName: string) => act(async () => root.render(createElement(CloudBackupSettings, {
     tenant: { credentials: { tenantId: "tenant" }, resources: { storageAccountName } } as Tenant, plan: "pro", cloud,
   })))

@@ -589,4 +589,15 @@ describe("mass change alerts after backup", () => {
     expect(w.apiCalls[0]).toEqual({ path: "/api/detect-drifts", body: { comparison: backup, documentItems: false } })
     expect(w.graphCalls).toEqual([])
   })
+
+  it("does not count Entra ID policies as Intune policies", async () => {
+    const drift = driftResult()
+    const w = world({ drift: { ...drift, drifts: drift.drifts.map((entry) => ({ ...entry, type: "Authentication methods policy" })) } })
+    const notifications = notificationRoutes(w.deps)
+    const request = (action: string, body: Record<string, unknown>) => call(notifications, "/api/notifications", { action, tenantId: TENANT_A, ...body })
+    const channel = (await request("add-channel", { title: "Local", kind: "local" })).body.channel
+    await request("add-rule", { title: "Mass change", eventTypes: ["intune.massChange"], channelIds: [channel.id], massChange: { deleted: null, changed: 1, changeTypes: ["updated", "created"] } })
+    await alertOnBackupComparison(w.deps, TENANT_A, "backup-2026-11-06-020000")
+    expect(outboxOf(w.deps, TENANT_A)).toEqual([])
+  })
 })
