@@ -41,6 +41,7 @@ export function evaluateAssignments(appId: string, rows: AssignmentObservation[]
   const states = rows.map(row => {
     const exclusion = row.type === "exclusionGroupAssignmentTarget"
     let device: Membership, user: Membership
+    let targetNamed = false
     let target = "Unrecognized assignment target", detail = "Review this target in Intune."
     if (row.type === "allDevicesAssignmentTarget") {
       target = "All devices"
@@ -52,7 +53,9 @@ export function evaluateAssignments(appId: string, rows: AssignmentObservation[]
       detail = facts.user ? `Targets ${facts.user.label} if licensed for Intune.` : "An Intune user could not be identified for this device."
     } else if (["groupAssignmentTarget", "exclusionGroupAssignmentTarget"].includes(row.type) && row.groupId) {
       const group = facts.groups.get(row.groupId)
-      target = group?.name || facts.memberships?.get(row.groupId) || facts.user?.memberships?.get(row.groupId) || `Group ${row.groupId}`
+      const name = group?.name || facts.memberships?.get(row.groupId) || facts.user?.memberships?.get(row.groupId)
+      target = name || `Group ${row.groupId}`
+      targetNamed = !!name
       const visible = Boolean(group && !group.hidden)
       device = facts.deviceKnown ? groupMembership(facts.memberships, row.groupId, visible) : undefined
       user = facts.user ? groupMembership(facts.user.memberships, row.groupId, visible) : undefined
@@ -74,7 +77,7 @@ export function evaluateAssignments(appId: string, rows: AssignmentObservation[]
       detail += " Intune filter evaluation still needs review."
       output.steps.push(row.filterMode === "include" ? `Check include filter “${filter.name}”: this PC must match its rule.` : row.filterMode === "exclude" ? `Check exclude filter “${filter.name}”: this PC must not match its rule.` : `Review the unresolved filter on “${target}” in Intune.`)
     }
-    output.assignments.push({ id: row.id, intent: explainIntent(row.intent), target, match: nonmember ? "not-member" : !matched || filtered ? "unknown" : exclusion ? "excluded" : "included", detail, filter })
+    output.assignments.push({ id: row.id, intent: explainIntent(row.intent), target, ...(targetNamed && { targetNamed }), match: nonmember ? "not-member" : !matched || filtered ? "unknown" : exclusion ? "excluded" : "included", detail, filter })
     return { row, target, device, user, checked, matched, nonmember, exclusion, filtered }
   })
   if (!facts.deviceKnown && !facts.user) {

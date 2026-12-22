@@ -1,3 +1,4 @@
+import { gitArchive, gitRefs } from "./oib-github"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { handleOib, setOibStore } from "../src/main/oib/service"
 import { packFolder, packItems, resetOibSource } from "../src/main/oib/source"
@@ -24,14 +25,13 @@ const androidProtection = { "@odata.type": "#microsoft.graph.androidManagedAppPr
 function macFetch(graph: string[], backups: string[], deniedTenant?: string) {
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url.endsWith("/commits/main")) return Response.json({ sha: COMMIT })
-    if (url.includes("/git/trees/")) return Response.json({ truncated: false, tree: [
-      { type: "blob", path: "MACOS/README.md" },
-      { type: "blob", path: "MACOS/IntuneManagement/SettingsCatalog/MacOS - OIB - FileVault.json" },
-      { type: "blob", path: "MACOS/Scripts/Set-Defaults.sh" },
-      { type: "blob", path: "MACOS/IntuneManagement/CustomAttributes/Attribute.json" },
-    ] })
-    if (url.startsWith("https://raw.githubusercontent.com/")) return new Response(JSON.stringify(macPolicy))
+    if (url.includes("/info/refs?")) return gitRefs(COMMIT)
+    if (url.startsWith("https://codeload.github.com/")) return gitArchive(COMMIT, {
+      "MACOS/README.md": "README",
+      "MACOS/IntuneManagement/SettingsCatalog/MacOS - OIB - FileVault.json": macPolicy,
+      "MACOS/Scripts/Set-Defaults.sh": "script",
+      "MACOS/IntuneManagement/CustomAttributes/Attribute.json": {},
+    })
     if (url.includes("oauth2")) {
       // The fetch bridge answers the token request with 403 when the license does not cover the tenant.
       return deniedTenant && url.includes(deniedTenant)
@@ -72,10 +72,11 @@ describe("OIB assignment requests", () => {
     const writes: Array<{ path: string; body: Item }> = []
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = decodeURIComponent(String(input))
-      if (url.endsWith("/commits/main")) return Response.json({ sha: COMMIT })
-      if (url.includes("/git/trees/")) return Response.json({ truncated: false, tree: [source, manifest].map(path => ({ type: "blob", path })) })
-      if (url.endsWith(manifest)) return Response.json({ policies: [{ oibId: POLICY, name, scope: user ? "User" : "Device" }] })
-      if (url.endsWith(source)) return Response.json({ ...snapshot, name, displayName: name })
+      if (url.includes("/info/refs?")) return gitRefs(COMMIT)
+      if (url.startsWith("https://codeload.github.com/")) return gitArchive(COMMIT, {
+        [manifest]: { policies: [{ oibId: POLICY, name, scope: user ? "User" : "Device" }] },
+        [source]: { ...snapshot, name, displayName: name },
+      })
       if (url.includes("oauth2")) return Response.json({ access_token: "test" })
       const path = url.replace("https://graph.microsoft.com/beta/", "")
       if (path.startsWith("groups?")) return Response.json({ value: [{ id: GROUP, displayName: "Pilot", securityEnabled: true }] })

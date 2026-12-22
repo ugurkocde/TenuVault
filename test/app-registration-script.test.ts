@@ -176,7 +176,7 @@ describe.runIf(Boolean(powershell))("real setup script over HTTP", () => {
     const graphScopes = [...GRAPH_DEFAULTS, ...switches.flatMap(name => OPT_IN[name as keyof typeof OPT_IN])]
     const scopesOf = (api: string) => (api === "Microsoft Graph" ? graphScopes : ["user_impersonation"])
     const app = result.requests.find(r => r.method === "POST" && r.path.endsWith("/applications"))!
-    expect(app.body).toMatchObject({ signInAudience: "AzureADMyOrg", publicClient: { redirectUris: ["http://localhost"] }, notes: "Used by the TenuVault desktop app. Delegated permissions only, no credentials." })
+    expect(app.body).toMatchObject({ signInAudience: "AzureADMyOrg", groupMembershipClaims: "DirectoryRole", publicClient: { redirectUris: ["http://localhost"] }, notes: "Used by the TenuVault desktop app. Delegated permissions only, no credentials." })
     expect(app.body.displayName).toBe(scenario === "unicode" ? "TenuVault Caf\u00e9" : "TenuVault Desktop")
     expect(app.body.requiredResourceAccess).toEqual(DESKTOP_APP_PERMISSIONS.map(({ api }) => ({
       resourceAppId: API_IDS[api],

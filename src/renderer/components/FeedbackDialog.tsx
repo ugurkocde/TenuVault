@@ -1,3 +1,4 @@
+import { UiText, uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useId, useState, type RefObject } from "react"
 import { returnFocusTo } from "../lib/return-focus"
 import { Mail } from "lucide-react"
@@ -32,10 +33,10 @@ function Question({ id, label, value, onChange, disabled, error }: { id: string;
     <div className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-3">
         <Label htmlFor={id}>{label}</Label>
-        <span className="shrink-0 text-xs text-gray-500">Required · <span id={`${id}-count`}>{value.length}/{FEEDBACK_TEXT_MAX}</span></span>
+        <span className="shrink-0 text-xs text-gray-500"><UiText id="settings.requiredLengthLimit" values={{ length: value.length, limit: FEEDBACK_TEXT_MAX }} components={{ span: <span id={`${id}-count`} /> }} /></span>
       </div>
       <textarea id={id} className={textareaClass} rows={3} maxLength={FEEDBACK_TEXT_MAX} required aria-invalid={error ? true : undefined} aria-describedby={error ? `${id}-count ${id}-error` : `${id}-count`} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)} />
-      {error && <p id={`${id}-error`} className="text-xs text-red-700">{error}</p>}
+      {error && <p id={`${id}-error`} className="text-xs text-red-700">{uiKnown(error)}</p>}
     </div>
   )
 }
@@ -56,6 +57,7 @@ export function FeedbackDialog({ open, onOpenChange, snapshot, onOpenSupport, re
   snapshot: FeedbackSnapshot | null
   onOpenSupport: () => void
 }) {
+  const ui = useUiText()
   const ids = useId()
   const [goal, setGoal] = useState("")
   const [blocker, setBlocker] = useState("")
@@ -83,7 +85,7 @@ export function FeedbackDialog({ open, onOpenChange, snapshot, onOpenSupport, re
     setFieldErrors(({ [field]: _cleared, ...rest }) => rest)
   }
   const email = replyTo.trim()
-  const emailError = email !== "" && !isValidFeedbackEmail(email) ? "Enter a valid email address, or leave it empty." : fieldErrors.replyTo
+  const emailError = email !== "" && !isValidFeedbackEmail(email) ? ui("settings.enterAValidEmailAddress") : fieldErrors.replyTo
   const goalError = feedbackTextProblem(goal) ?? fieldErrors.goal
   const blockerError = feedbackTextProblem(blocker) ?? fieldErrors.blocker
   const screenshot = includeScreenshot && preview !== null
@@ -104,7 +106,7 @@ export function FeedbackDialog({ open, onOpenChange, snapshot, onOpenSupport, re
     try {
       result = await bridge.feedback.send(snapshot.id, { submissionId, goal, blocker, ...(email ? { replyTo: email } : {}), includeScreenshot: screenshot })
     } catch {
-      result = { ok: false, kind: "server", message: "The feedback could not be sent. Try again, or use Copy as email." }
+      result = { ok: false, kind: "server", message: ui("settings.theFeedbackCouldNotBe") }
     }
     setSending(false)
     if (!result.ok) {
@@ -115,7 +117,7 @@ export function FeedbackDialog({ open, onOpenChange, snapshot, onOpenSupport, re
     setBlocker("")
     setReplyTo("")
     setSubmissionId(crypto.randomUUID())
-    toast("Thanks, your feedback was sent.", "success")
+    toast(ui("settings.thanksYourFeedbackWasSent"), "success")
     onOpenChange(false)
   }
 
@@ -132,11 +134,11 @@ export function FeedbackDialog({ open, onOpenChange, snapshot, onOpenSupport, re
     }
     try {
       await bridge.app.openExternal(feedbackMailto(draft))
-      toast(copied ? "Your feedback was copied. If the email draft is cut off, paste the copied text." : "Your feedback could not be copied; the email draft may be shortened.", copied ? "success" : "info")
+      toast(copied ? ui("settings.yourFeedbackWasCopiedIf") : ui("settings.yourFeedbackCouldNotBe"), copied ? "success" : "info")
     } catch {
       toast(copied
-        ? `No email app could be opened. Your feedback is on the clipboard: paste it into an email to ${SUPPORT_EMAIL}.`
-        : `No email app could be opened, and your feedback could not be copied. Email ${SUPPORT_EMAIL} instead.`, "error")
+        ? ui("settings.noEmailAppCouldBeOpened", { email: SUPPORT_EMAIL })
+        : ui("settings.noEmailAppCouldBe", { email: SUPPORT_EMAIL }), "error")
     }
   }
 
@@ -144,62 +146,61 @@ export function FeedbackDialog({ open, onOpenChange, snapshot, onOpenSupport, re
     <Dialog open={open} onOpenChange={close}>
       <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto sm:max-w-lg" onCloseAutoFocus={returnFocusTo(returnFocus)}>
         <DialogHeader>
-          <DialogTitle>Share feedback</DialogTitle>
+          <DialogTitle>{ui("common.shareFeedback")}</DialogTitle>
           <DialogDescription>
-            Something broken or need help?{" "}
-            <button type="button" className="font-medium text-blue-600 hover:underline disabled:opacity-50" disabled={sending} onClick={() => { close(false); onOpenSupport() }}>Open Support.</button>
+            <UiText id="settings.somethingBrokenOrNeedHelp" components={{ button: <button type="button" className="font-medium text-blue-600 hover:underline disabled:opacity-50" disabled={sending} onClick={() => { close(false); onOpenSupport() }} /> }} />
           </DialogDescription>
         </DialogHeader>
 
         <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void send() }}>
-          <Question id={`${ids}-goal`} label="What were you trying to do?" value={goal} onChange={edit("goal", setGoal)} disabled={sending} error={goalError} />
-          <Question id={`${ids}-blocker`} label="What got in your way, and what would help?" value={blocker} onChange={edit("blocker", setBlocker)} disabled={sending} error={blockerError} />
+          <Question id={`${ids}-goal`} label={ui("settings.whatWereYouTryingTo")} value={goal} onChange={edit("goal", setGoal)} disabled={sending} error={goalError} />
+          <Question id={`${ids}-blocker`} label={ui("settings.whatGotInYourWay")} value={blocker} onChange={edit("blocker", setBlocker)} disabled={sending} error={blockerError} />
 
           {preview !== null && (
             <div className="flex items-start gap-3">
               <Checkbox id={`${ids}-screenshot`} className="mt-0.5" checked={includeScreenshot} disabled={sending} onCheckedChange={(checked) => setIncludeScreenshot(checked === true)} />
               <div className="min-w-0 flex-1 space-y-1">
-                <Label htmlFor={`${ids}-screenshot`}>Attach a screenshot of this window</Label>
-                <p className="text-xs text-gray-500">It may show tenant, policy or user names.</p>
+                <Label htmlFor={`${ids}-screenshot`}>{ui("settings.attachAScreenshotOfThis")}</Label>
+                <p className="text-xs text-gray-500">{ui("settings.itMayShowTenantPolicy")}</p>
               </div>
-              <img src={preview} alt="Screenshot of this window" className={cn("h-16 shrink-0 rounded-lg border border-gray-200", !includeScreenshot && "opacity-60")} />
+              <img src={preview} alt={ui("settings.screenshotOfThisWindow")} className={cn("h-16 shrink-0 rounded-lg border border-gray-200", !includeScreenshot && "opacity-60")} />
             </div>
           )}
 
           <div className="space-y-1.5">
             <div className="flex items-baseline justify-between gap-3">
-              <Label htmlFor={`${ids}-email`}>Reply-to email</Label>
-              <span className="shrink-0 text-xs text-gray-500">Optional</span>
+              <Label htmlFor={`${ids}-email`}>{ui("settings.replyToEmail")}</Label>
+              <span className="shrink-0 text-xs text-gray-500">{ui("common.optional")}</span>
             </div>
             <Input id={`${ids}-email`} type="email" autoComplete="email" maxLength={FEEDBACK_EMAIL_MAX} value={replyTo} disabled={sending} aria-invalid={emailError ? true : undefined} aria-describedby={emailError ? `${ids}-email-error` : undefined} onChange={(event) => edit("replyTo", setReplyTo)(event.target.value)} />
-            {emailError && <p id={`${ids}-email-error`} className="text-xs text-red-700">{emailError}</p>}
+            {emailError && <p id={`${ids}-email-error`} className="text-xs text-red-700">{uiKnown(emailError)}</p>}
           </div>
 
           <div className="rounded-2xl bg-secondary px-4 py-3 text-sm">
-            <div className="font-medium text-foreground">Sent with your feedback</div>
-            <ul aria-label="Sent with your feedback" className="mt-1.5 space-y-0.5 break-words text-gray-700">
+            <div className="font-medium text-foreground">{ui("settings.sentWithYourFeedback")}</div>
+            <ul aria-label={ui("settings.sentWithYourFeedback")} className="mt-1.5 space-y-0.5 break-words text-gray-700">
               {context
-                ? feedbackDiagnostics(context, page).map((row) => <li key={row.label}>{row.label}: {row.value}</li>)
-                : <li className="text-red-700">The app details could not be read. Close Share feedback and open it again.</li>}
-              {email && isValidFeedbackEmail(email) && <li>Reply-to email: {email}</li>}
-              <li>A random message ID, so a retry is not counted twice</li>
-              {screenshot && <li>Screenshot of this window</li>}
+                ? feedbackDiagnostics(context, page).map((row) => <li key={row.label}>{uiKnown(row.label)}: {uiKnown(row.value)}</li>)
+                : <li className="text-red-700">{ui("settings.theAppDetailsCouldNot")}</li>}
+              {email && isValidFeedbackEmail(email) && <li>{ui("settings.replyToEmailEmail", { email })}</li>}
+              <li>{ui("settings.aRandomMessageIdSo")}</li>
+              {screenshot && <li>{ui("settings.screenshotOfThisWindow")}</li>}
             </ul>
           </div>
 
           {failure && (
             <div role="alert" className="space-y-3 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700">
-              <p>{failure.message}</p>
+              <p>{uiKnown(failure.message)}</p>
               <Button type="button" size="sm" variant="outline" onClick={() => void copyAsEmail()}>
                 <Mail className="mr-2 h-4 w-4" />
-                Copy as email
+                {ui("settings.copyAsEmail")}
               </Button>
             </div>
           )}
 
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={sending} onClick={() => close(false)}>Cancel</Button>
-            <Button type="submit" disabled={!canSend}>{sending ? "Sending..." : "Send feedback"}</Button>
+            <Button type="button" variant="outline" disabled={sending} onClick={() => close(false)}>{ui("common.cancel")}</Button>
+            <Button type="submit" disabled={!canSend}>{sending ? ui("settings.sending") : ui("settings.sendFeedback")}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

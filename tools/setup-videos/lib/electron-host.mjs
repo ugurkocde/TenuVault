@@ -277,7 +277,7 @@ function evaluate(expression, socket, id) {
 }
 
 /** @param {string} url */
-async function connectMain(url) {
+export async function connectMain(url) {
   const socket = new WebSocket(url)
   try {
     await new Promise((resolveConnection, reject) => {
@@ -304,6 +304,10 @@ function installMain(install, createDispatcher, hash, blankPath) {
   const { ipcMain, app, session, BrowserWindow } = process.getBuiltinModule("module").createRequire(process.cwd() + "/package.json")("electron")
   const globals = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (globalThis))
   const { ipcHandlers, apiRoutes, storage } = install()
+  // Fixtures start in a local profile with hosted settings sync off.
+  ipcHandlers["hostedSettings:ready"] ??= () => undefined
+  ipcHandlers["hostedSettings:state"] ??= tenantId => ({ tenantId, enabled: false, sharing: false, phase: "idle" })
+  ipcHandlers["hostedSettings:onboarding"] ??= () => ({})
   const dispatcher = createDispatcher(ipcHandlers, apiRoutes)
   globals.__tvUnexpectedCalls = dispatcher.unexpectedCalls
   const handle = ipcMain.handle.bind(ipcMain)
@@ -563,28 +567,45 @@ function unionRect(a, b) {
  * @typedef {{ spec: ScenarioSpec, fixture: FixtureBundle, runSteps: (context: CaptureContext) => Promise<void>,
  *   outputDir: string, signal?: AbortSignal }} CaptureOptions
  */
+/**
+ * A started app the capture runner records: the offline fixture app, or the live app signed in to a lab tenant.
+ * @typedef {{ page: Page, electronVersion: string, assertNoUnexpectedCalls: () => Promise<void>,
+ *   close: () => Promise<void>, show: () => Promise<void> }} CaptureHost
+ * @typedef {{ spec: ScenarioSpec, runSteps: (context: CaptureContext) => Promise<void>, outputDir: string,
+ *   signal?: AbortSignal, mode: "fixture" | "live", clockSeed: string,
+ *   openHost: (display: { display: string, env: NodeJS.ProcessEnv }, signal: AbortSignal) => Promise<CaptureHost> }} HostCaptureOptions
+ */
+
 /** @param {CaptureOptions} options */
-export async function captureFixtureScenario(options) {
+export function captureFixtureScenario({ fixture, ...options }) {
+  return captureHostScenario({
+    ...options, mode: "fixture", clockSeed: fixture.clockSeed,
+    openHost: (display, signal) => openFixtureElectron(display, fixture, signal),
+  })
+}
+
+/** Records a scenario's steps on any capture host. @param {HostCaptureOptions} options */
+export async function captureHostScenario(options) {
   const controller = new AbortController()
   const interrupt = () => controller.abort(new Error("Capture interrupted."))
   const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal
   process.on("SIGINT", interrupt)
   process.on("SIGTERM", interrupt)
   try {
-    return await captureFixture({ ...options, signal })
+    return await captureOnHost({ ...options, signal })
   } finally {
     process.off("SIGINT", interrupt)
     process.off("SIGTERM", interrupt)
   }
 }
 
-/** @param {CaptureOptions & { signal: AbortSignal }} options */
-async function captureFixture({ spec, fixture, runSteps, outputDir, signal }) {
+/** @param {HostCaptureOptions & { signal: AbortSignal }} options */
+async function captureOnHost({ spec, runSteps, outputDir, signal, mode, clockSeed, openHost }) {
   signal.throwIfAborted()
   assertValidScenarioContract(spec, { repoRoot })
-  if (spec.mode !== "fixture") throw new Error("The offline capture runner requires fixture mode.")
+  if (spec.mode !== mode) throw new Error("The " + mode + " capture runner requires " + mode + " mode.")
   const theme = getTheme(spec.theme)
-  if (!("maskFillFfmpeg" in theme)) throw new Error("Fixture capture requires a writable theme.")
+  if (!("maskFillFfmpeg" in theme)) throw new Error("Desktop capture requires a writable theme.")
   const { ffmpeg, ffprobe } = await findVideoTools()
   const fonts = resolvePinnedFonts()
   const [toolchain, appBuild] = await Promise.all([
@@ -601,7 +622,7 @@ async function captureFixture({ spec, fixture, runSteps, outputDir, signal }) {
   const published = []
   try {
     const display = await startDisplay()
-    /** @type {Awaited<ReturnType<typeof openFixtureElectron>> | undefined} */
+    /** @type {CaptureHost | undefined} */
     let host
     /** @type {Awaited<ReturnType<typeof startRecording>> | undefined} */
     let recording
@@ -615,7 +636,7 @@ async function captureFixture({ spec, fixture, runSteps, outputDir, signal }) {
     const failures = []
     try {
       signal.throwIfAborted()
-      host = await openFixtureElectron(display, fixture, signal)
+      host = await openHost(display, signal)
       signal.throwIfAborted()
       const { page, assertNoUnexpectedCalls } = host
       await host.show()
@@ -742,7 +763,7 @@ async function captureFixture({ spec, fixture, runSteps, outputDir, signal }) {
     signal.throwIfAborted()
     if (failures.length === 1) throw failures[0]
     if (failures.length) throw new AggregateError(failures, failures.map(error => String(error)).join("\n"))
-    if (!host) throw new Error("Offline Electron capture did not start.")
+    if (!host) throw new Error("Electron capture did not start.")
     const [{ stdout }, sourceSha256] = await Promise.all([
       exec(ffprobe, ["-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries",
         "stream=nb_read_frames", "-of", "csv=p=0", raw], { signal }),
@@ -759,7 +780,7 @@ async function captureFixture({ spec, fixture, runSteps, outputDir, signal }) {
     const manifest = {
       schemaVersion: 1, scenarioId: spec.id, mode: spec.mode, sourceVideo, sourceSha256,
       fps: FPS, width: WIDTH, height: HEIGHT, totalFrames, capturedAt: new Date().toISOString(),
-      clockSeed: fixture.clockSeed, markers, stepCaptures, domAuditText: [...audit], appBuild,
+      clockSeed, markers, stepCaptures, domAuditText: [...audit], appBuild,
       toolVersions: {
         node: process.version, electron: host.electronVersion, playwright: videoRequire("playwright/package.json").version,
         ffmpeg: toolchain.ffmpegVersion, ffprobe: toolchain.ffprobeVersion,

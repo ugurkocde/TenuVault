@@ -20,6 +20,8 @@
     "lib/redaction.mjs",
     "lib/timeline-editor.mjs",
     "lib/electron-host.mjs",
+    "lib/live-electron-host.mjs",
+    "lib/live-lab.mjs",
     "lib/capture-engine.mjs",
     "lib/azure-storage-capture.mjs",
     "lib/embed-player.mjs",

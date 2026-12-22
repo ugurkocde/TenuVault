@@ -6,7 +6,7 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
   const body = `${doc}.body`
   // The Schedule tab has a Save button per card (storage dialog, "What to back up", the schedule
   // itself); pick the one inside the Automatic backups card, not the first on the page.
-  const save = `[...${body}.querySelectorAll("button")].find(button => button.textContent.trim() === "Save" && button.closest("div.rounded-3xl")?.querySelector("h2")?.textContent === "Automatic backups")`
+  const save = `[...${body}.querySelectorAll("button")].find(button => button.textContent.trim() === "Save" && button.closest("div.rounded-3xl")?.querySelector("h2")?.textContent === "3 · Automatic backups")`
   const dailyButton = `${doc}.getElementById('schedule-frequency-daily')`
   const weeklyButton = `${doc}.getElementById('schedule-frequency-weekly')`
   const day = name => `${doc}.querySelector('#schedule-weekdays-label + div button[aria-label="${name}"]')`
@@ -168,10 +168,7 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
   })
 
   await check("Community can pause an existing daily schedule with its saved summary intact", async () => {
-    const settled = await waitForTrialHealth()
-    const tenantTrialsEnabled = settled.tenantTrialsEnabled
-    console.log(`     trial switch: ${tenantTrialsEnabled ? "enabled, Buy Pro in plan dialogs" : "disabled, emailed trial link in plan dialogs"}`)
-    const originalCommunityTenant = settled.communityTenantId
+    const originalCommunityTenant = (await waitForTrialHealth()).communityTenantId
     try {
       if (originalCommunityTenant) await evaluate(`window.tenuvault.license.releaseTenant(${JSON.stringify(originalCommunityTenant)})`)
       const schedules = await evaluate(`window.tenuvault.schedules.set({ tenantId: ${JSON.stringify(tenantId)}, enabled: true, frequency: 'daily', time: '07:45' })`)
@@ -189,7 +186,7 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
       assert(await waitForCondition(`${body}.innerText.includes('Runs weekly on Monday at 07:45 on Community. Your saved schedule returns with Pro.')`), "fallback explanation is missing")
       assert(await evaluate(`${dailyButton}?.disabled === false`), "downgraded daily option cannot be explored")
       assert(await evaluate(`${body}.innerText.includes('Runs on this computer, also when TenuVault is closed.')`), "active closed-app backup status is missing")
-      assert(await evaluate(`!${body}.innerText.includes(${JSON.stringify(weeklyNote)})`), "daily schedule shows the weekly consequence")
+      assert(await evaluate(`${weeklyButton}.getAttribute("aria-checked") === "true" && ${save}.disabled`), "weekly fallback is not the unchanged selection")
       await evaluate(`${automatic}.click()`)
       assert(await waitForCondition(`${body}.innerText.includes('at 07:45') && !${doc}.getElementById('schedule-time')`), "pausing hid the saved recurrence summary")
       await evaluate(`${save}.click()`)
@@ -208,6 +205,7 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
       assert(await waitForCondition(`${body}.innerText.includes('Schedule saved')`), "resume success message missing")
       const resumedFromEditor = await evaluate(`window.tenuvault.schedules.list()`)
       assert(resumedFromEditor.some(schedule => schedule.tenantId === tenantId && schedule.enabled && schedule.frequency === 'daily' && schedule.time === '07:45'), "the editor did not resume the saved daily schedule")
+      await evaluate(`${dailyButton}.click()`)
       await setValue("schedule-time", "08:00")
       await evaluate(`${save}.click()`)
       assert(await waitForCondition(`${body}.innerText.includes(${JSON.stringify(upgradeNote)})`), "changed daily schedule did not show the plan explanation")
@@ -218,14 +216,9 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
       await setValue("schedule-time", "09:00")
       await evaluate(`${save}.click()`)
       assert(await waitForCondition(`${body}.querySelector('[role="dialog"]')?.innerText.includes('Included in TenuVault Pro and MSP')`), "schedule refusal did not open the plan dialog")
-      if (tenantTrialsEnabled) {
-        assert(await evaluate(`[...${body}.querySelectorAll('[role="dialog"] button')].some(button => button.textContent.trim() === 'Buy Pro')`), "plan dialog does not offer Buy Pro")
-        assert(await evaluate(`!${body}.querySelector('[role="dialog"] input[type="email"]') && ![...${body}.querySelectorAll('[role="dialog"] a, [role="dialog"] button')].some(item => ['Start free trial', 'Start 30 day free trial'].includes(item.textContent.trim()))`), "plan dialog offers emailed trials with tenant trials enabled")
-      } else {
-        // Without a license on this machine, the plan dialog offers the no-card trial on the License page.
-        assert(await evaluate(`[...${body}.querySelectorAll('[role="dialog"] a')].some(link => link.textContent.trim() === 'Start 30 day free trial' && link.getAttribute('href')?.endsWith('/license'))`), "plan dialog does not offer the trial")
-      }
-      assert(await evaluate(`![...${body}.querySelectorAll('[role="dialog"] button')].some(button => button.textContent.trim() === 'See plans')`), "plan dialog offers the plans instead of the trial")
+      assert(await evaluate(`[...${body}.querySelectorAll('[role="dialog"] button')].some(button => button.textContent.trim() === 'Buy Pro')`), "plan dialog does not offer Buy Pro")
+      assert(await evaluate(`!${body}.querySelector('[role="dialog"] input[type="email"]') && ![...${body}.querySelectorAll('[role="dialog"] a, [role="dialog"] button')].some(item => ['Start free trial', 'Start 30 day free trial'].includes(item.textContent.trim()))`), "plan dialog offers emailed trials")
+      assert(await evaluate(`![...${body}.querySelectorAll('[role="dialog"] button')].some(button => button.textContent.trim() === 'See plans')`), "plan dialog offers plans instead of checkout")
       await screenshot("09c-schedule-plan-dialog")
       await evaluate(`[...${body}.querySelectorAll('[role="dialog"] button')].find(button => button.textContent.trim() === 'Close').click()`)
       const openSecondTenantDialog = async () => {
@@ -245,20 +238,12 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
       }
       await openSecondTenantDialog()
       await screenshot("09d-community-tenant-dialog")
-      if (tenantTrialsEnabled) {
-        const linksBefore = await evaluate(`window.__scheduleFixture.links.length`)
-        assert(await evaluate(`![...${body}.querySelectorAll('[role="dialog"] a')].some(link => link.textContent.trim() === 'Start 30 day free trial')`), "second tenant dialog offers an emailed trial")
-        await evaluate(`[...${body}.querySelectorAll('[role="dialog"] button')].find(button => button.textContent.trim() === 'Buy Pro').click()`)
-        assert(await waitForCondition(`window.__scheduleFixture.links.length === ${linksBefore + 1}`), "second tenant Buy Pro did not open the checkout")
-        assert(await evaluate(`window.__scheduleFixture.links.at(-1).target === 'checkout' && window.__scheduleFixture.links.at(-1).source === 'second-tenant'`), "second tenant Buy Pro used the wrong destination or source")
-        await evaluate(`[...${body}.querySelectorAll('[role="dialog"] button')].find(button => button.textContent.trim() === 'Not now').click()`)
-      } else {
-        // The trial starts on the License page, in the app, without a browser.
-        const linksBefore = await evaluate(`window.__scheduleFixture.links.length`)
-        await evaluate(`[...${body}.querySelectorAll('[role="dialog"] a, [role="dialog"] button')].find(item => item.textContent.trim() === 'Start 30 day free trial').click()`)
-        assert(await waitForCondition(`${body}.innerText.includes('Try Pro free for 30 days, no card needed.') && !${body}.querySelector('[role="dialog"]')`), "second tenant trial did not open the trial form on the License page")
-        assert(await evaluate(`window.__scheduleFixture.links.length === ${linksBefore}`), "second tenant trial opened a browser page")
-      }
+      const linksBefore = await evaluate(`window.__scheduleFixture.links.length`)
+      assert(await evaluate(`![...${body}.querySelectorAll('[role="dialog"] a')].some(link => link.textContent.trim() === 'Start 30 day free trial')`), "second tenant dialog offers an emailed trial")
+      await evaluate(`[...${body}.querySelectorAll('[role="dialog"] button')].find(button => button.textContent.trim() === 'Buy Pro').click()`)
+      assert(await waitForCondition(`window.__scheduleFixture.links.length === ${linksBefore + 1}`), "second tenant Buy Pro did not open the checkout")
+      assert(await evaluate(`window.__scheduleFixture.links.at(-1).target === 'checkout' && window.__scheduleFixture.links.at(-1).source === 'second-tenant'`), "second tenant Buy Pro used the wrong destination or source")
+      await evaluate(`[...${body}.querySelectorAll('[role="dialog"] button')].find(button => button.textContent.trim() === 'Not now').click()`)
       await openSecondTenantDialog()
       await evaluate(`[...${body}.querySelectorAll('[role="dialog"] button')].find(button => button.textContent.trim() === 'Add a license key').click()`)
       assert(await waitForCondition(`${body}.innerText.includes('License key') && !${body}.querySelector('[role="dialog"]')`), "Add a license key did not open the License page")

@@ -1,3 +1,4 @@
+import { gitArchive, gitRefs } from "./oib-github"
 import { afterEach, expect, it, vi } from "vitest"
 import { routes } from "../src/main/features/custom-baselines"
 import { handleOib, setOibStore } from "../src/main/oib/service"
@@ -33,9 +34,8 @@ it.each([
       setOibStore(memoryStore())
       vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        if (url.endsWith("/commits/main")) return Response.json({ sha: commit, commit: { committer: { date: "2026-09-01T00:00:00Z" } } })
-        if (url.includes("/git/trees/")) return Response.json({ truncated: false, tree: [{ type: "blob", path: source }] })
-        if (url.startsWith("https://raw.githubusercontent.com/")) return Response.json(snapshot)
+        if (url.includes("/info/refs?")) return gitRefs(commit)
+        if (url.startsWith("https://codeload.github.com/")) return gitArchive(commit, { [source]: snapshot })
         if (url.includes("oauth2")) return Response.json({ access_token: "test" })
         if (url.startsWith(graphRoot)) {
           const method = init?.method ?? "GET"

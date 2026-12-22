@@ -3,7 +3,7 @@ import { createCipheriv, createHash, createHmac, randomBytes, randomUUID } from 
 import { mkdtemp, readFile, rm, writeFile, readdir, mkdir } from "node:fs/promises"
 import { readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import JSZip from "jszip"
 import { build } from "esbuild"
 import { spawn } from "node:child_process"
@@ -24,6 +24,7 @@ import { assertRestoredSettings, readRestoreSnapshot, restoreBody, snapshotHash,
 import { executionMetadata } from "../src/main/api/execution-metadata"
 import { createBridgedFetch } from "../src/main/api/fetch-bridge"
 import { FetchPreconditionError } from "../src/main/api/network-error"
+import { fetchPrecondition } from "../src/shared/fetch-precondition"
 import { RESOURCE_SCOPES } from "../src/shared/constants"
 import { ConnectionCapabilities } from "../src/main/auth/connection-capabilities"
 import { START_NOW_REMOVED_REASON, TENUVAULT_CLIENT_ID, type TenantConnection } from "../src/shared/tenant-connection"
@@ -644,6 +645,45 @@ it("classifies sign-in and authorization failures before dispatch", async () => 
   await expect(authorizationResult).rejects.toThrow("connection changed")
   await expect(tokenFails("POST", url, {})).rejects.toBeInstanceOf(FetchPreconditionError)
   expect(fetcher).not.toHaveBeenCalled()
+})
+
+it("classifies refused upload authorization before dispatch", async () => {
+  const fetcher = vi.fn<typeof fetch>()
+  const message = "connection changed"
+  const authorizeUpload = vi.fn().mockRejectedValue(new Error(message))
+  const result = putRestoreBlock("https://example.blob.core.windows.net/file?sig=test", { comp: "block" },
+    Buffer.from("test"), fetcher, new AbortController().signal, authorizeUpload)
+
+  await expect(result).rejects.toBeInstanceOf(FetchPreconditionError)
+  expect(fetchPrecondition(await result.catch((error: unknown) => error))).toEqual({ message })
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it("keeps an abort during upload authorization as the abort", async () => {
+  const fetcher = vi.fn<typeof fetch>()
+  const controller = new AbortController()
+  const authorizeUpload = vi.fn(async () => {
+    controller.abort()
+    throw new Error("connection changed")
+  })
+  const result = putRestoreBlock("https://example.blob.core.windows.net/file?sig=test", { comp: "block" },
+    Buffer.from("test"), fetcher, controller.signal, authorizeUpload)
+
+  await expect(result).rejects.toBe(controller.signal.reason)
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it("uses the precondition helper to wrap existing errors in src/main", async () => {
+  const root = join(import.meta.dirname, "../src/main")
+  const helper = join(root, "api/network-error.ts")
+  const directWrap = /\bnew\s+FetchPreconditionError\s*\(\s*[$\w]+\s*,?\s*\)/
+  const offenders: string[] = []
+  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".ts")) continue
+    const path = join(entry.parentPath, entry.name)
+    if (path !== helper && directWrap.test(await readFile(path, "utf8"))) offenders.push(relative(root, path))
+  }
+  expect(offenders.sort(), "Use asPrecondition(error) to wrap existing errors in src/main.").toEqual([])
 })
 
 it("uses fresh ProfileVersion1 keys and refuses altered content on the second encryption pass", async () => {

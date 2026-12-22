@@ -1,3 +1,4 @@
+import { gitArchive, gitRefs } from "./oib-github"
 import { defaultSources } from "../src/main/features/baseline-upgrades/sources"
 import { fakeDeps } from "./feature-helpers"
 import { listCustomizations } from "../src/main/features/standards/service"
@@ -80,15 +81,12 @@ function world(state: Tenant, writes: string[]) {
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? "GET"
-    if (url.endsWith("/commits/main")) return Response.json({ sha: commit, commit: { committer: { date: "2026-09-01T00:00:00Z" } } })
-    if (url.includes("/git/trees/")) return Response.json({ truncated: false, tree: [
-      { type: "blob", path: "WINDOWS/PolicyManifest.json" }, { type: "blob", path: "WINDOWS/README.md" }, { type: "blob", path: SC }, { type: "blob", path: COMPLIANCE },
-      { type: "blob", path: "MACOS/IntuneManagement/SettingsCatalog/Mac.json" },
-    ] })
-    if (url.startsWith("https://raw.githubusercontent.com/")) {
-      if (url.endsWith("PolicyManifest.json")) return Response.json(manifest)
-      return new Response(`\uFEFF${JSON.stringify(url.includes("CompliancePolicies") ? compliance : settingsCatalog("Win - OIB - SC - Test - v3.8", 1))}`)
-    }
+    if (url.endsWith("/releases.json")) return Response.json({ platforms: [] })
+    if (url.includes("/info/refs?")) return gitRefs(commit)
+    if (url.startsWith("https://codeload.github.com/")) return gitArchive(commit, {
+      "WINDOWS/PolicyManifest.json": manifest, "WINDOWS/README.md": "README", [SC]: settingsCatalog("Win - OIB - SC - Test - v3.8", 1), [COMPLIANCE]: compliance,
+      "MACOS/IntuneManagement/SettingsCatalog/Mac.json": settingsCatalog("Mac - OIB - SC - Test - v3.8", 1),
+    })
     if (url.includes("oauth2")) return Response.json({ access_token: "test" })
     if (url.endsWith("/api/backup/start")) {
       state.started?.push(JSON.parse(String(init!.body)) as Record<string, unknown>)
@@ -231,17 +229,18 @@ describe("OIB source", () => {
 })
 
 describe("OIB source failures", () => {
-  it("names the platform and release without repository paths or commits, keeps other platforms and retries the download", async () => {
+  it("names the platform and release without repository paths or commits and retries a shared download", async () => {
     let fail = true
     const inner = world({ policies: [] }, [])
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => fail && String(input).includes("CompliancePolicies") ? new Response("busy", { status: 503 }) : inner(input, init)))
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => fail && String(input).startsWith("https://codeload.github.com/") ? new Response("busy", { status: 503 }) : inner(input, init)))
     await source()
     const [windows, macos] = await Promise.allSettled([handleOib({ action: "oib-load", platform: "windows", commit }), handleOib({ action: "oib-load", platform: "macos", commit })])
     expect(windows.status === "rejected" && (windows.reason as Error).message).toBe("OpenIntuneBaseline Windows main @ aaaaaaa could not be loaded: GitHub returned 503.")
-    expect(macos).toMatchObject({ status: "fulfilled", value: { platform: "macos" } })
+    expect(macos.status).toBe("rejected")
     expect(warn.mock.calls.some(([line]) => String(line).includes(commit))).toBe(true)
     fail = false
+    expect(await handleOib({ action: "oib-load", platform: "macos", commit })).toMatchObject({ platform: "macos" })
     expect(await handleOib({ action: "oib-load", platform: "windows", commit })).toMatchObject({ platform: "windows", policies: [{}, {}] })
     warn.mockRestore()
   })

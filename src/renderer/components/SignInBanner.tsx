@@ -1,3 +1,4 @@
+import { UiText, uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { KeyRound, Loader2, X } from "lucide-react"
 import { Link } from "react-router-dom"
@@ -18,6 +19,7 @@ const promptKey = (event: SignInRequiredEvent) => `${event.tenantId.toLowerCase(
  * Prompts queue per tenant and scope, so one tenant's prompt never hides another's.
  */
 export function SignInBanner({ hidden = false }: { hidden?: boolean }) {
+  const ui = useUiText()
   const tenants = useTenants()
   const [queue, setQueue] = useState<SignInRequiredEvent[]>([])
   const queueRef = useRef(queue)
@@ -48,13 +50,13 @@ export function SignInBanner({ hidden = false }: { hidden?: boolean }) {
       resolve()
       // Reloading would drop the prompts still queued, so it waits for the last one.
       if (queueRef.current.length > 0) {
-        toast(`Signed in as ${account.username}.`, "success")
+        toast(ui("common.signedInAsUsername2", { username: account.username }), "success")
       } else {
-        toast(`Signed in as ${account.username}. Reloading...`, "success")
+        toast(ui("signInBanner.signedInAsUsernameReloading", { username: account.username }), "success")
         setTimeout(() => window.location.reload(), 800)
       }
     } catch (error) {
-      toast(error instanceof Error ? error.message : "Sign-in failed.", "error")
+      toast(error instanceof Error ? error.message : ui("common.signInFailed"), "error")
     } finally {
       setBusy(false)
     }
@@ -68,26 +70,26 @@ export function SignInBanner({ hidden = false }: { hidden?: boolean }) {
       </span>
       <p className="flex-1">
         <span className="font-medium">{tenant?.name ?? pending.tenantId}: </span>
-        {pending.message}
-        {inSettings && <span className="block text-xs text-amber-800">Sign in again in Settings &gt; Sign-in.</span>}
-        {others > 0 && <span className="block text-xs text-amber-800">{others === 1 ? "1 more sign-in is waiting." : `${others} more sign-ins are waiting.`}</span>}
+        {uiKnown(pending.message)}
+        {inSettings && <span className="block text-xs text-amber-800">{ui("signInBanner.signInAgainInSettings")}</span>}
+        {others > 0 && <span className="block text-xs text-amber-800">{ui("signInBanner.countMoreSignInsAre", { count: others })}</span>}
         {suggestsBackupReader(pending.message) && (
           <span className="block text-xs text-amber-800">
-            If this keeps stopping scheduled backups, the optional <Link to={settingsHref("background")} className="font-medium underline">Backup Reader</Link> runs them without your sign-in.
+            <UiText id="signInBanner.ifThisKeepsStoppingScheduled" components={{ a: <Link to={settingsHref("background")} className="font-medium underline" /> }} />
           </span>
         )}
       </p>
       {inSettings ? (
         <Button size="sm" asChild>
-          <Link to={settingsHref("signin", `sign-in-${pending.tenantId.toLowerCase()}`)}>Sign in</Link>
+          <Link to={settingsHref("signin", `sign-in-${pending.tenantId.toLowerCase()}`)}>{ui("common.signIn")}</Link>
         </Button>
       ) : (
         <Button size="sm" onClick={() => void signIn()} disabled={busy}>
           {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-          Sign in
+          {ui("common.signIn")}
         </Button>
       )}
-      <button type="button" onClick={resolve} className="flex size-9 flex-shrink-0 items-center justify-center rounded-full text-amber-700 transition-colors hover:bg-amber-100" aria-label="Dismiss">
+      <button type="button" onClick={resolve} className="flex size-9 flex-shrink-0 items-center justify-center rounded-full text-amber-700 transition-colors hover:bg-amber-100" aria-label={ui("common.dismiss")}>
         <X className="h-4 w-4" />
       </button>
     </div>

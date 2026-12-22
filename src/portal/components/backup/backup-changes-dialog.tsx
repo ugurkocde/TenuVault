@@ -1,5 +1,6 @@
 "use client"
 
+import { uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import { BellPlus, ChevronDown, ChevronRight, Loader2, Minus, PencilLine, Plus } from "lucide-react"
@@ -7,8 +8,9 @@ import { NoticeCard } from "@desktop/components/NoticeCard"
 import { alertForPolicyHref } from "@desktop/lib/alert-links"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { cn } from "~/lib/utils"
+import { backupDate } from "~/lib/backup-job-display"
 import { NO_CHANGES_IN_COMPARED_TYPES, UnknownComparisonTypes } from "./unknown-comparison-types"
-import { formatDate, type BackupSummary, type BackupTenant } from "./types"
+import { type BackupSummary, type BackupTenant } from "./types"
 
 interface ChangedItem {
   folder: string
@@ -29,17 +31,18 @@ interface BackupChangesDialogProps {
 }
 
 const ICONS = { added: Plus, modified: PencilLine, removed: Minus }
-const LABELS = { added: "Added", modified: "Changed", removed: "Deleted" }
+const LABELS = { added: uiSource("common.added"), modified: uiSource("common.changed"), removed: uiSource("common.deleted") }
 const TONES = { added: "text-green-700 bg-green-50", modified: "text-amber-800 bg-amber-50", removed: "text-red-700 bg-red-50" }
 
 const show = (value: unknown) => {
-  if (value === undefined) return "not set"
+  if (value === undefined) return uiText("backupChangesDialog.notSet")
   const text = typeof value === "string" ? value : JSON.stringify(value)
   return text.length > 160 ? `${text.slice(0, 157)}...` : text
 }
 
 /** Items added, changed and deleted in the tenant between the previous backup and this one. */
 export function BackupChangesDialog({ open, onOpenChange, tenant, backup, previous }: BackupChangesDialogProps) {
+  const ui = useUiText()
   const [items, setItems] = useState<ChangedItem[] | null>(null)
   const [unknownTypes, setUnknownTypes] = useState<string[]>()
   const [legacyReadFailure, setLegacyReadFailure] = useState(false)
@@ -61,7 +64,7 @@ export function BackupChangesDialog({ open, onOpenChange, tenant, backup, previo
     })
       .then(async (response) => {
         const data = await response.json()
-        if (!response.ok) throw new Error(data.error ?? "Changes could not be listed.")
+        if (!response.ok) throw new Error(data.error ?? ui("backupChangesDialog.changesCouldNotBeListed"))
         if (controller.signal.aborted) return
         setItems(data.changes)
         setUnknownTypes(data.unknownTypes)
@@ -88,20 +91,22 @@ export function BackupChangesDialog({ open, onOpenChange, tenant, backup, previo
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] max-w-3xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Changes in this backup</DialogTitle>
+          <DialogTitle>{ui("backupChangesDialog.changesInThisBackup")}</DialogTitle>
           <DialogDescription>
-            {formatDate(backup.timestamp)} compared with {multipleBaselines ? "the newest earlier backup for each category" : previous ? formatDate(previous.timestamp) : "the previous backup"}.
+            {multipleBaselines ? ui("backupChangesDialog.dateComparedWithTheNewest", { date: backupDate(backup.timestamp) })
+              : previous ? ui("backupChangesDialog.dateComparedWithPreviousDate", { date: backupDate(backup.timestamp), previousDate: backupDate(previous.timestamp) })
+              : ui("backupChangesDialog.dateComparedWithThePrevious", { date: backupDate(backup.timestamp) })}
           </DialogDescription>
         </DialogHeader>
 
-        {error && <NoticeCard summary="Backup changes could not be loaded." tone="error" details={error} />}
+        {error && <NoticeCard summary={ui("backupChangesDialog.backupChangesCouldNotBe")} tone="error" details={uiKnown(error)} />}
         {!items && !error && (
           <div className="flex items-center gap-2 py-8 text-sm text-gray-500">
-            <Loader2 className="h-4 w-4 animate-spin" /> Comparing backups...
+            <Loader2 className="h-4 w-4 animate-spin" /> {ui("backupChangesDialog.comparingBackups")}
           </div>
         )}
         <UnknownComparisonTypes folders={unknownTypes} legacyReadFailure={legacyReadFailure} />
-        {items && items.length === 0 && <p className="py-6 text-sm text-gray-600">{(unknownTypes?.length || legacyReadFailure) ? NO_CHANGES_IN_COMPARED_TYPES : "Nothing changed between these backups."}</p>}
+        {items && items.length === 0 && <p className="py-6 text-sm text-gray-600">{(unknownTypes?.length || legacyReadFailure) ? ui(NO_CHANGES_IN_COMPARED_TYPES) : ui("backupChangesDialog.nothingChangedBetweenTheseBackups")}</p>}
         {items && items.length > 0 && (
           <ul className="divide-y divide-gray-100">
             {items.map((item) => {
@@ -118,14 +123,14 @@ export function BackupChangesDialog({ open, onOpenChange, tenant, backup, previo
                     onClick={() => expandable && toggle(key)}
                     aria-expanded={expandable ? open : undefined}
                   >
-                    <span className={cn("flex size-7 flex-shrink-0 items-center justify-center rounded-full", TONES[item.change])} title={LABELS[item.change]}>
+                    <span className={cn("flex size-7 flex-shrink-0 items-center justify-center rounded-full", TONES[item.change])} title={ui(LABELS[item.change])}>
                       <Icon className="h-3.5 w-3.5" />
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium text-gray-900">{item.name}</span>
                       <span className="block text-xs text-gray-500">
-                        {LABELS[item.change]}, {item.typeLabel}
-                        {expandable && `, ${item.fields!.length} setting${item.fields!.length === 1 ? "" : "s"}`}
+                        {ui(LABELS[item.change])}, {uiKnown(item.typeLabel)}
+                        {expandable && `, ${ui("common.countSettings", { count: item.fields!.length })}`}
                       </span>
                     </span>
                     {expandable && (open ? <ChevronDown className="h-4 w-4 text-gray-500" /> : <ChevronRight className="h-4 w-4 text-gray-500" />)}
@@ -134,8 +139,8 @@ export function BackupChangesDialog({ open, onOpenChange, tenant, backup, previo
                     <Link
                       to={alertForPolicyHref(item.name, item.folder)}
                       className="flex size-8 flex-shrink-0 items-center justify-center rounded-full text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900"
-                      title={`Alert me about changes to ${item.name}`}
-                      aria-label={`Alert me about changes to ${item.name}`}
+                      title={ui("backupChangesDialog.alertMeAboutChangesTo", { itemName: item.name })}
+                      aria-label={ui("backupChangesDialog.alertMeAboutChangesTo", { itemName: item.name })}
                     >
                       <BellPlus className="h-4 w-4" aria-hidden="true" />
                     </Link>

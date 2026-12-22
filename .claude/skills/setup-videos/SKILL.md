@@ -38,6 +38,17 @@ Run long recordings in the background. The first run builds the image, which tak
 - Credentials are in the keychain service `tenuvault-setup-videos`, one item per name: `AZURE_RECORDER_CLIENT_ID`, `AZURE_RECORDER_CLIENT_SECRET`, `AZURE_RECORDER_TENANT_ID`, `AZURE_RECORDER_SUBSCRIPTION_ID`. `BLOB_READ_WRITE_TOKEN` is for publishing. An environment variable with the same name wins.
 - `run.sh` deletes leftover `tenuvault-recording-run` resource groups and `tv-video-user-*` users after the run. Confirm the tenant is clean afterwards.
 
+## Live desktop scenarios (lab tenant)
+
+Scenarios with `liveAdapter: "tenuvault-lab"` (FV-02, FV-06, FV-07, FV-17, FV-19, FV-39) record the built app against the lab tenant **Ugur Koc Lab** (`lib/live-electron-host.mjs`, `lib/live-lab.mjs`).
+
+- The app signs in as the lab user `tv-video-admin` (password only, lab MFA exception). Microsoft sign-in and consent pages are completed in a separate headless browser and are never recorded.
+- Pro scenarios sign in through the lab app registration that the organization license is shared through (`TV_VIDEO_CLIENT_ID`) and reuse one installation ID (`TV_VIDEO_INSTALL_ID`), because a tenant allows five active installations. The build must trust the production license key (`TV_VIDEO_LICENSE_PUBLIC_KEY`, public, read from any installer).
+- Each scenario creates its own disposable lab objects in `setup`, changes them only through the app, reads the outcome back with Graph, and deletes them by exact name in `cleanup`, also after a failure.
+- The overlay swaps the tenant name, domains, people and every GUID for Contoso values. Review the frames anyway.
+- Keychain items, besides the recorder ones: `TV_VIDEO_ADMIN_UPN`, `TV_VIDEO_ADMIN_PASSWORD`, `TV_VIDEO_CLIENT_ID`, `TV_VIDEO_INSTALL_ID`, `TV_VIDEO_LICENSE_PUBLIC_KEY`.
+- `check` runs only fixture scenarios; live scenarios are recorded on request.
+
 ## Secrets
 
 Never print a credential. Pass them through the environment, never as arguments. Write keychain items with `security -i` on stdin, not `-w <value>` on the command line.

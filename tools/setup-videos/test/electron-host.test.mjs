@@ -194,9 +194,15 @@ test("alert delivery fixture supplies read-only, leak-free delivery details", ()
 test("scenario registry exposes the executable Batch 1 walkthroughs", () => {
   const batchIds = ["FV-03", "FV-04", "FV-05", "FV-08", "FV-11", "FV-12", "FV-13", "FV-38", "FV-40"]
   // Walkthroughs added after Batch 1. Every one is a fixture scenario whose fixture opens its route.
-  const laterIds = SCENARIO_REGISTRY.map(({ spec }) => spec.id).filter(id => id !== "FV-01" && !batchIds.includes(id))
+  const laterIds = SCENARIO_REGISTRY.filter(({ captureLive }) => !captureLive).map(({ spec }) => spec.id).filter(id => !batchIds.includes(id))
   assert.ok(laterIds.length > 0)
   for (const id of laterIds) assert.equal(getExecutableScenario(id).spec.mode, "fixture", id)
+  // Live desktop walkthroughs record the built app in the lab tenant, never from a fixture.
+  for (const { spec, captureLive } of SCENARIO_REGISTRY.filter(({ spec }) => spec.liveAdapter === "tenuvault-lab")) {
+    assert.equal(spec.mode, "live", spec.id)
+    assert.equal(typeof captureLive, "function", spec.id)
+    assert.ok(spec.steps.every(step => step.resultProvenance === "live"), spec.id)
+  }
   // One walkthrough per docs page or section.
   const surfaces = SCENARIO_REGISTRY.map(({ docsSurface }) => docsSurface)
   assert.equal(new Set(surfaces).size, surfaces.length)

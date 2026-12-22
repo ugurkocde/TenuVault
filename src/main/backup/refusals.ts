@@ -8,7 +8,7 @@ export const MAX_REFUSALS = 200
 const MAX_TEXT = 500
 
 /**
- * Backups TenuVault refused to run because the license did not cover the tenant.
+ * Backups TenuVault refused to run during license or shared schedule checks.
  *
  * A tenant's audit log lives in the tenant's own backup storage, which is closed without
  * a license too, so refusals are kept here, in the app's encrypted store on this device.
@@ -28,6 +28,7 @@ export class RefusalLog {
       tenantId: entry.tenantId.toLowerCase(),
       tenantName: entry.tenantName.slice(0, MAX_TEXT),
       trigger: entry.trigger,
+      ...(entry.slot && { slot: entry.slot }),
       reason: entry.reason.slice(0, MAX_TEXT),
     }
     this.store.set(KEY, JSON.stringify([refusal, ...this.read()].slice(0, MAX_REFUSALS)))

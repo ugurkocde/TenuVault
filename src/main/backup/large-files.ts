@@ -1,4 +1,5 @@
 import { recordedCoverage } from "../../shared/backup-outcomes"
+import { copyableHalf } from "../../shared/backup-companion"
 import { DIRECTORY_SCHEMAS, directoryObjectId, assertDirectorySnapshot, assertDirectoryDefinition } from "../../shared/intune/entra-directory"
 import { comparableSnapshot } from "../../shared/intune/compare"
 import { createHash } from "node:crypto"
@@ -11,7 +12,7 @@ export class BackupFingerprintMismatch extends Error {}
 export const LARGE_ENTRY_MAX = 8 * 1024 * 1024
 
 /** The same completeness and count checks apply to archive transfers and local recovery. */
-export function checkedLargeInventory(metadata: Record<string, any>, requireLarge = true) {
+export function checkedLargeInventory(metadata: Record<string, any>, requireLarge = true, purpose: "archive" | "secondary" = "archive") {
   const indexes = largeIndexes(metadata)
   if (!metadata.Items || typeof metadata.Items !== "object" || Array.isArray(metadata.Items) || !metadata.ItemCounts || typeof metadata.ItemCounts !== "object") throw new Error("Invalid backup inventory")
   const legacy = Object.keys(metadata.Items).length
@@ -24,7 +25,8 @@ export function checkedLargeInventory(metadata: Record<string, any>, requireLarg
   for (const [folder, index] of Object.entries(indexes)) counts[folder] = index.count
   const policies = Object.entries(counts).reduce((sum, [folder, count]) => sum + (typeForFolder(folder)?.inventory ? 0 : count), 0)
   if (metadata.ItemCounts.TotalPolicies !== policies || Object.entries(metadata.ItemCounts).some(([folder, count]) => folder !== "TotalPolicies" && count !== (counts[folder] ?? 0)) || Object.entries(counts).some(([folder, count]) => metadata.ItemCounts[folder] !== count)) throw new Error("Invalid backup counts")
-  if ((requireLarge && !Object.keys(indexes).length) || legacy > 60_000 || metadata.Status !== "Success" || metadata.Failures !== 0 || recordedCoverage(metadata) !== "Complete") throw new Error("Only complete large backups can be exported or imported")
+  const eligible = purpose === "secondary" ? copyableHalf(metadata) : recordedCoverage(metadata) === "Complete"
+  if ((requireLarge && !Object.keys(indexes).length) || legacy > 60_000 || metadata.Status !== "Success" || metadata.Failures !== 0 || !eligible) throw new Error("Only complete large backups can be exported or imported")
   for (const [folder, index] of Object.entries(indexes)) if (!index.complete || !typeForFolder(folder) || metadata.ItemCounts?.[folder] !== index.count) throw new Error("Invalid large backup counts")
   const count = legacy + Object.values(indexes).reduce((sum, index) => sum + index.count, 0)
   return { indexes, count }
