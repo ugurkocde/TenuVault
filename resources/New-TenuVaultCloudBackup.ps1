@@ -346,8 +346,8 @@ if ($StorageAccountName -notmatch '^[a-z0-9]{3,24}$') {
 if ($secondaryContainerPassed -and -not $SecondaryStorageAccountId) {
     throw "Pass -SecondaryStorageAccountId when choosing -SecondaryContainerName."
 }
-if ($secondaryPassed -and ($Remove -or $AuditRoleOnly)) {
-    throw "Set the secondary target in a normal setup run."
+if ($secondaryPassed -and ($removing -or $AuditRoleOnly -or $BackupProfile)) {
+    throw "Set the secondary target in a normal setup run, without -Profile. It applies to every backup of the tenant."
 }
 if (-not $secondaryContainerPassed) { $SecondaryContainerName = $backupContainer }
 $storageIdPattern = '^(/subscriptions/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/resourceGroups/([\w.()-]+))/providers/Microsoft\.Storage/storageAccounts/([a-z0-9]{3,24})'
@@ -1071,7 +1071,6 @@ if (-not $removing) {
 }
 
 if ($secondaryTarget) {
-    if ($storageAccount.EnableHierarchicalNamespace) { throw "The primary storage account has a hierarchical namespace (Data Lake Storage), which the second copy does not support. Nothing was written." }
     $subscription = Get-AzSubscription -SubscriptionId $secondaryTarget.Subscription -TenantId $contextTenantId -ErrorAction Stop
     if (-not $subscription -or $subscription.TenantId -ne $contextTenantId) {
         throw "The secondary subscription must be accessible in the Automation account's Entra tenant. Nothing was written."
@@ -1086,7 +1085,7 @@ if ($secondaryTarget) {
         }
         Assert-TenuVaultAuthorizationActions -Scope $secondaryTarget.GroupScope -RequiredActions $requiredSecondaryActions -RoleName "TenuVault Copy Writer"
     }
-} elseif (-not $secondaryPassed -and -not $Remove -and -not $AuditRoleOnly) {
+} elseif (-not $secondaryPassed -and -not $removing -and -not $AuditRoleOnly) {
     # The former secondary account can become the primary one after a loss. It cannot be its own second copy.
     # When the variables cannot be listed now, the check at the end of setup finds it.
     $listed = Get-TenuVaultAutomationVariables
@@ -1097,13 +1096,19 @@ if ($secondaryTarget) {
             throw "The saved second copy goes to '$StorageAccountName', which would now be the primary storage account. Pass -SecondaryStorageAccountId with another account, or -SecondaryStorageAccountId '' to turn the second copy off. Nothing was written."
         }
         # The person who runs setup again may have no access to the other subscription. That is no reason to stop.
+        $savedAccount = $null
         $savedContainer = try {
+            $savedAccount = Invoke-TenuVaultSecondaryContext $savedTarget { Get-AzStorageAccount -ResourceGroupName $savedTarget.Group -Name $savedTarget.Account -ErrorAction Stop }
             Invoke-TenuVaultSecondaryContext $savedTarget { Get-AzRmStorageContainer -ResourceGroupName $savedTarget.Group -StorageAccountName $savedTarget.Account -Name $savedTarget.Container -ErrorAction Stop }
         } catch { Write-Warning "The container of the saved second copy could not be checked: $($_.Exception.Message)" }
         if (Test-TenuVaultPublicContainer $savedContainer) {
             throw "The container '$($savedTarget.Container)' of the second copy in '$($savedTarget.Account)' allows anonymous access, so anyone could read the copies. Turn that off, or pass -SecondaryStorageAccountId with another account or '' to turn the second copy off. Nothing was written."
         }
+        if ($savedAccount.EnableHierarchicalNamespace) { throw "The storage account of the second copy has a hierarchical namespace (Data Lake Storage), which the second copy does not support. Pass -SecondaryStorageAccountId with a standard account, or '' to turn the second copy off. Nothing was written." }
     }
+}
+if (($secondaryTarget -or $savedTarget) -and $storageAccount.EnableHierarchicalNamespace) {
+    throw "The primary storage account has a hierarchical namespace (Data Lake Storage), which the second copy does not support. Use a standard account, or pass -SecondaryStorageAccountId '' to turn the second copy off. Nothing was written."
 }
 
 # ---------------------------------------------------------------------------

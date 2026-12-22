@@ -122,6 +122,8 @@ export interface OutboxRecord {
   sentAt: string | null
   /** Webhooks only: the request of the last attempt. */
   sentAs?: SentAs
+  /** Set for a syslog channel, also after the channel is gone: these have a limit and a history of their own. */
+  syslog?: true
   /** Syslog only: the message of the last attempt. */
   syslogSent?: SyslogSent
 }
