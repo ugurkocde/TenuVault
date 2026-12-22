@@ -36,6 +36,8 @@ if ($Headers) {
         @{ name = "elastic"; secret = "shared"; preset = "elastic-agent"; headerName = "" },
         @{ name = "elasticNamed"; secret = "shared"; preset = "elastic-agent"; headerName = "X-Own" },
         @{ name = "datadogEmpty"; secret = ""; preset = "datadog"; headerName = "" },
+        @{ name = "datadogBlank"; secret = "  "; preset = "datadog"; headerName = "" },
+        @{ name = "blankKey"; secret = "  "; preset = "generic"; headerName = "" },
         @{ name = "headerEmpty"; secret = ""; preset = "generic"; headerName = "X-Key" },
         @{ name = "elasticHeaderEmpty"; secret = ""; preset = "elastic-agent"; headerName = "X-Key" },
         @{ name = "elasticNone"; secret = ""; preset = "elastic-agent"; headerName = "" },
