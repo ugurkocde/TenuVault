@@ -75,7 +75,7 @@
 .PARAMETER VersionRetentionDays
     Days previous blob versions are kept before the lifecycle rule removes them. Only with
     -BackupReaderAppId. Default: 30. With -Immutable, this is raised to at least the
-    immutable policy period.
+    immutable policy period, but Azure does not apply the rule to immutable containers.
 
 .PARAMETER Immutable
     Enables blob versioning and creates a default time-based policy on intune-backups and
@@ -565,7 +565,7 @@ if ($Immutable -or $BackupReaderAppId) {
     # Read again right before writing, so a rule added while this script ran is kept.
     $policy = Get-TenuVaultLifecyclePolicy
     $rules = @($policy.Rules | Where-Object { $_ })
-    $current = $rules | Where-Object { $_.Name -eq $ruleName }
+    $current = $rules | Where-Object { $_.Name -ceq $ruleName } # Azure distinguishes case in rule names and prefixes.
     if (-not $current) {
         $versionRuleText = "lifecycle rule for previous backup versions older than $previousVersionDays days"
         if ($PSCmdlet.ShouldProcess($StorageAccountName, "Make previous blob versions eligible for cleanup after $previousVersionDays days")) {
@@ -581,9 +581,11 @@ if ($Immutable -or $BackupReaderAppId) {
         $filters = $current.Definition.Filters
         $delete = $actions.Version.Delete
         $otherActions = @($actions.BaseBlob, $actions.Snapshot, $actions.Version.TierToCool, $actions.Version.TierToCold, $actions.Version.TierToArchive, $actions.Version.TierToHot | Where-Object { $_ }).Count
-        $prefixes = (@($filters.PrefixMatch | Where-Object { $_ }) | Sort-Object) -join ","
+        $prefixes = @($filters.PrefixMatch | Where-Object { $_ })
+        $coversFirst = $prefixes -ccontains "intune-backups/"
+        $coversLarge = $prefixes -ccontains "intune-backups-large/"
         # Earlier versions of this script covered only the first container.
-        $ownFilters = $prefixes -in "intune-backups-large/,intune-backups/", "intune-backups/,intune-backups-large/", "intune-backups/" -and
+        $ownFilters = $coversFirst -and $prefixes.Count -eq $(if ($coversLarge) { 2 } else { 1 }) -and
             ($filters.BlobTypes -join ",") -eq "blockBlob" -and -not @($filters.BlobIndexMatch | Where-Object { $_ }).Count
         if (-not $current.Enabled) {
             $versionRuleText = "the lifecycle rule for previous backup versions is disabled, so they stay until someone deletes them"
@@ -595,7 +597,7 @@ if ($Immutable -or $BackupReaderAppId) {
             # Someone can have chosen a longer period before. Only an explicit -VersionRetentionDays without -Immutable shortens it.
             if ($Immutable -or -not $PSBoundParameters.ContainsKey("VersionRetentionDays")) { $previousVersionDays = [Math]::Max($previousVersionDays, [int]$delete.DaysAfterCreationGreaterThan) }
             $versionRuleText = "lifecycle rule for previous backup versions older than $previousVersionDays days"
-            $needsLarge = $prefixes -eq "intune-backups/"
+            $needsLarge = -not $coversLarge
             if (($delete.DaysAfterCreationGreaterThan -ne $previousVersionDays -or $needsLarge) -and
                 $PSCmdlet.ShouldProcess($StorageAccountName, "Make previous blob versions eligible for cleanup after $previousVersionDays days")) {
                 $delete.DaysAfterCreationGreaterThan = $previousVersionDays

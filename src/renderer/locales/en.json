@@ -8439,7 +8439,7 @@
       "createsTheTenuvaultNotificationState": "creates the tenuvault-notification-state container in the backup storage account for watcher state and heartbeat blobs, and the tenuvault-backup-results container where cloud backups leave their result notes",
       "day1Through28Or": "Day 1 through 28 or -1 for the last day of the month. Default 1.",
       "dayOfTheWeekFor": "Day of the week for a weekly schedule. Default Sunday.",
-      "daysPreviousBlobVersionsAre": "Days previous blob versions are kept before the lifecycle rule removes them. Only with -BackupReaderAppId. Default: 30. With -Immutable, this is raised to at least the immutable policy period.",
+      "daysPreviousBlobVersionsAre": "Days previous blob versions are kept before the lifecycle rule removes them. Only with -BackupReaderAppId. Default: 30. With -Immutable, this is raised to at least the immutable policy period, but Azure does not apply the rule to immutable containers.",
       "daysToProtectEachNew": "Days to protect each new backup blob version. Default: 30. Choose at least the retention period you plan to set in TenuVault. Only with -Immutable.",
       "deprecatedAndAcceptedForCompatibility": "Deprecated and accepted for compatibility. GroupMember.Read.All is added by default.",
       "devicecategoriesAndDevicecleanuprulesNeedDevicemanagementmanageddevices": "DeviceCategories and DeviceCleanupRules need DeviceManagementManagedDevices.Read.All, which also exposes the device inventory. It is off by default: cloud backups then leave those two types out (recorded as AppOnlyExcludedTypes), exactly like the Backup Reader. Pass -IncludeDeviceCategories after that decision has been made for the tenant.",

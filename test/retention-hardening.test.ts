@@ -1016,6 +1016,21 @@ describe("retention of assigned groups in Azure backups", () => {
       })
     })
 
+    it.each(["true, true", "yes", ""])("keeps the backup when a proxy changed the hold of the container to '%s'", async value => {
+      const azure = setupAzure({ override: (url, request) => {
+        const properties = containerProperties(url, request.method)
+        properties?.headers.set("x-ms-has-legal-hold", value)
+        return properties
+      } })
+      for (const prefix of [old, newer]) {
+        azure.folder(prefix)
+        azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+      }
+      const job = await runBackup(azure.createEngine())
+      expect(deletes(azure), job.log.join("\n")).toEqual([])
+      expect(job.log.join("\n")).toContain("did not report the protection of every file")
+    })
+
     it("asks for the length of a policy again after a failed answer", async () => {
       const other = "backup-2026-08-02-020000/", long = "Wed, 01 Jan 2020 00:00:00 GMT"
       let asked = 0

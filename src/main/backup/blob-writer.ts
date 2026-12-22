@@ -292,11 +292,16 @@ export class BlobWriter {
     return this.request(`${container}?restype=container`, { method: "GET" }, async (response) => {
       if (response.status === 404 && response.headers.get("x-ms-error-code") === "ContainerNotFound") return { legalHold: false, timePolicy: false }
       if (response.status !== 404 && !response.ok) throw await storageFailure(response, this.account)
-      const flag = (name: string) => response.headers.get(name)?.toLowerCase()
+      // Anything but a plain true or false is unreadable, for example a header that a proxy repeats.
+      const flag = (name: string, missing?: string) => {
+        const value = (response.headers.get(name) ?? missing)?.trim().toLowerCase()
+        if (value !== "true" && value !== "false") throw unreadableProtection()
+        return value === "true"
+      }
       const legalHold = flag("x-ms-has-legal-hold"), policy = flag("x-ms-has-immutability-policy")
-      if (!legalHold || !policy) throw unreadableProtection()
       // With version-level support the policy is only the default for new versions, and listings show what applies.
-      return { legalHold: legalHold === "true", timePolicy: policy === "true" && flag("x-ms-immutable-storage-with-versioning-enabled") !== "true" }
+      const versionLevel = flag("x-ms-immutable-storage-with-versioning-enabled", "false")
+      return { legalHold, timePolicy: policy && !versionLevel }
     })
   }
 
