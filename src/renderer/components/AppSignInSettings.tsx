@@ -70,9 +70,9 @@ export function AppSignInSettings({ tenantId, onChanged }: { tenantId: string; o
       </p>
       {state.administrator && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600">
-          <p role="status">{ui("settings.usernameIsSignedInFor", { username: state.administrator.username, time: time(state.administrator.until) })}</p>
-          <Button variant="ghost" size="sm" disabled={busy || state.changing} onClick={() => void run(() => bridge.auth.endAdministratorSignIn(tenantId), ui("settings.theAdministratorIsSignedOut"))}>{ui("settings.signOutNow")}</Button>
-          {state.changing && <p>{ui("settings.aChangeIsRunning")}</p>}
+          <p role="status" className="mr-auto break-words">{ui("settings.usernameIsSignedInFor", { username: state.administrator.username, time: time(state.administrator.until) })}</p>
+          <Button variant="outline" size="sm" disabled={busy || state.changing} onClick={() => void run(() => bridge.auth.endAdministratorSignIn(tenantId), ui("settings.theAdministratorIsSignedOut"))}>{ui("settings.signOutNow")}</Button>
+          {state.changing && <p className="basis-full">{ui("settings.aChangeIsRunning")}</p>}
         </div>
       )}
       {state.enabled && (license?.source === "tenant" || license?.source === "trial") && (

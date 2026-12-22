@@ -1,6 +1,8 @@
 /**
  * Captures app sign-in from the built app with fictional tenants and swapped IPC handlers.
- * node scripts/app-sign-in-shots.mjs <output folder> [scene,scene]   (SHOT_APP_PATH: another built checkout, for "before")
+ * node scripts/app-sign-in-shots.mjs <output folder> [scene,scene]
+ * SHOT_APP_PATH: another built checkout, for "before". SHOT_WIDTH, SHOT_LANGUAGE and SHOT_SCHEME (light or dark): the window.
+ * Reports text and controls that run out of their box, which a screenshot shows only to a careful eye.
  */
 import { spawn } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -31,6 +33,7 @@ const scenes = {
   "sign-in-off": { route: SIGN_IN, accounts: [admin], appSignIn: off, reader: reader() },
   "sign-in-on": { route: SIGN_IN, accounts: [appAccount], appSignIn: on, reader: reader() },
   "sign-in-administrator": { route: SIGN_IN, accounts: [{ ...admin, until: signedOutAt }], appSignIn: { ...on, administrator: { username: admin.username, until: signedOutAt } }, reader: reader() },
+  "sign-in-changing": { route: SIGN_IN, accounts: [{ ...admin, until: signedOutAt }], appSignIn: { ...on, changing: true, administrator: { username: admin.username, until: signedOutAt } }, reader: reader() },
   "overview-app": { route: "/portal/overview", accounts: [appAccount], appSignIn: on, reader: reader() },
   "reader-setup": { route: READER_CARD, accounts: [admin], appSignIn: { ...off, ready: false }, reader: null },
   "reader-windows-certificate": { route: READER_CARD, accounts: [admin], appSignIn: { ...off, ready: false }, reader: null, pick: 1 },
@@ -92,7 +95,20 @@ try {
   })()`)
   const page = await connect(`http://127.0.0.1:${port}/json/list`, (entry) => entry.type === "page")
   await page.send("Page.enable")
-  await page.send("Emulation.setDeviceMetricsOverride", { width: 1180, height: 1000, deviceScaleFactor: 1.5, mobile: false })
+  await page.send("Emulation.setDeviceMetricsOverride", { width: Number(process.env.SHOT_WIDTH ?? 1180), height: 1000, deviceScaleFactor: 1.5, mobile: false })
+  if (process.env.SHOT_SCHEME) await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: process.env.SHOT_SCHEME }] })
+  if (process.env.SHOT_LANGUAGE) await page.evaluate(`window.tenuvault.preferences.set({ language: ${JSON.stringify(process.env.SHOT_LANGUAGE)} })`)
+  // What is cut off, or wider than the page, inside the part of the page a scene is about.
+  const overflow = (anchor) => page.evaluate(`(() => {
+    const root = (${anchor ?? "document.querySelector('main')"}) ?? document.body, found = []
+    for (const node of [root, ...root.querySelectorAll("*")]) {
+      const style = getComputedStyle(node), box = node.getBoundingClientRect()
+      if (!box.width || node.closest(".sr-only") || style.visibility === "hidden") continue
+      if (node.scrollWidth > node.clientWidth + 1 && style.overflowX !== "visible" && style.display !== "inline" && node.innerText?.trim()) found.push("cut off: " + node.innerText.trim().slice(0, 70))
+      if (box.right > innerWidth + 1) found.push("outside the window: " + (node.innerText ?? node.tagName).trim().slice(0, 70))
+    }
+    return [...new Set(found)]
+  })()`)
   const until = async (expression) => { for (let i = 0; i < 60; i++) { if (await page.evaluate(expression).catch(() => false)) return true; await sleep(150) } return false }
   for (const [name, scene] of Object.entries(scenes)) {
     if (wanted && !wanted.includes(name)) continue
@@ -109,7 +125,7 @@ try {
     await sleep(300)
     const { data } = await page.send("Page.captureScreenshot", { format: "png" })
     writeFileSync(join(output, `${name}.png`), Buffer.from(data, "base64"))
-    console.log(name)
+    console.log([name, ...await overflow(anchor)].join("\n  "))
   }
   page.close(); main.close()
 } catch (error) { console.error(error); failed++ } finally {
