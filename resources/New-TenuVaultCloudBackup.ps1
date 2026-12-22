@@ -1071,6 +1071,7 @@ if (-not $removing) {
 }
 
 if ($secondaryTarget) {
+    if ($storageAccount.EnableHierarchicalNamespace) { throw "The primary storage account has a hierarchical namespace (Data Lake Storage), which the second copy does not support. Nothing was written." }
     $subscription = Get-AzSubscription -SubscriptionId $secondaryTarget.Subscription -TenantId $contextTenantId -ErrorAction Stop
     if (-not $subscription -or $subscription.TenantId -ne $contextTenantId) {
         throw "The secondary subscription must be accessible in the Automation account's Entra tenant. Nothing was written."
