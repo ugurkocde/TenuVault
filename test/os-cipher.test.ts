@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { LateResultError, osCipher, settled, type AsyncSafeStorage } from "../src/main/storage/os-cipher"
+import { isEncryptedStore, LateResultError, osCipher, settled, type AsyncSafeStorage } from "../src/main/storage/os-cipher"
 import { LockedStoreError, SecureStore, UnreadableStoreError, type Cipher } from "../src/main/storage/secure-store"
 
 /** What `encryptString` and `decryptString` did in earlier versions, on the same format as the asynchronous methods. */
@@ -120,6 +120,14 @@ describe("osCipher", () => {
     await expect(osCipher(electron(), "v10")).rejects.toThrow(LockedStoreError)
     await expect(osCipher(electron(), "v11")).resolves.toBeDefined()
   })
+})
+
+it("tells an encrypted store from a plain one", () => {
+  expect(isEncryptedStore(file)).toBe(false)
+  new SecureStore(file, { encrypt: (text) => Buffer.from(text), decrypt: (data) => data.toString() }).set("a", "1")
+  expect(isEncryptedStore(file)).toBe(false)
+  new SecureStore(join(root, "encrypted.bin"), earlier).set("a", "1")
+  expect(isEncryptedStore(join(root, "encrypted.bin"))).toBe(true)
 })
 
 describe("settled", () => {

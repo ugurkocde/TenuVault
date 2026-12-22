@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs"
 import { createContext, Script } from "node:vm"
 import { LockedStoreError, type Cipher } from "./secure-store"
 
@@ -10,6 +11,11 @@ export interface AsyncSafeStorage {
 /** The credential store answered later than the stores need. Like every LockedStoreError it says nothing about the saved data. */
 export class LateResultError extends LockedStoreError {
   override readonly name = "LateResultError"
+}
+
+/** Whether a store file was saved with encryption. Without it, a store is plain JSON (development only). */
+export function isEncryptedStore(filePath: string): boolean {
+  return existsSync(filePath) && readFileSync(filePath).subarray(0, 1).toString() !== "{"
 }
 
 type Outcome<T> = { value: T } | { error: unknown } | null
