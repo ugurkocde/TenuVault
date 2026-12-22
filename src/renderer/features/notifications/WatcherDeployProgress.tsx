@@ -4,6 +4,7 @@ import { Check, CheckCircle2, Copy, Loader2, TriangleAlert } from "lucide-react"
 import type { Tenant } from "~/contexts/TenantContext"
 import { Button } from "~/components/ui/button"
 import { toast } from "../../lib/toast"
+import { webhookSetupArguments, type WatcherSetupWebhook } from "../../../shared/notifications/setup"
 import { notificationsApi, type WatcherDeployView } from "./api"
 
 const VARIABLE_NAMES: Record<string, string | UiKey> = {
@@ -16,9 +17,11 @@ const VARIABLE_NAMES: Record<string, string | UiKey> = {
  * waiting for, and Continue or Stop. The setup itself runs in the main process, so this
  * panel can close and reopen without losing it.
  */
-export function WatcherDeployProgress({ tenant, job, onJob, onChanged }: {
+export function WatcherDeployProgress({ tenant, job, webhook, onJob, onChanged }: {
   tenant: Tenant
   job: WatcherDeployView
+  /** The webhook channel the watcher takes over, for the exact parameters of the setup script. */
+  webhook?: WatcherSetupWebhook
   onJob: (job: WatcherDeployView) => void
   onChanged: () => void
 }) {
@@ -123,8 +126,13 @@ export function WatcherDeployProgress({ tenant, job, onJob, onChanged }: {
 
       {job.blockedReason === "needs-destination" && (
         <div className="space-y-2">
+          {byHand.length < job.plan.destinationKinds.length && (
+            <>
+              <p className="text-sm text-gray-800">{ui("notifications.setTheWebhookWithTheScript")}</p>
+              <pre className="overflow-auto whitespace-pre-wrap break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{webhookSetupArguments(webhook)}</pre>
+            </>
+          )}
           <p className="text-sm text-gray-800">
-            {byHand.length < job.plan.destinationKinds.length && <>{ui("notifications.setTheWebhookWithTheScript")}{" "}</>}
             {byHand.length > 0 && <>{byHand.includes("mail")
               ? ui("notifications.setVariablesOnTheAutomationAccount", { variables })
               : ui("notifications.setVariablesOnTheAutomation", { variables })}{" "}</>}

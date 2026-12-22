@@ -66,6 +66,7 @@ vi.mock("../../src/renderer/features/notifications/optional-permissions", async 
 }))
 
 import { AlertsTab, ChannelsTab, DeliveriesTab, WatchingTab } from "../../src/renderer/features/notifications/NotificationsPanel"
+import type { WatcherSetupWebhook } from "../../src/shared/notifications/setup"
 import { WatcherDeployProgress } from "../../src/renderer/features/notifications/WatcherDeployProgress"
 import { HUBS } from "../../src/renderer/features/hubs"
 
@@ -236,12 +237,12 @@ describe("the Alerts page", () => {
       steps: [], graphRoles: ["DeviceManagementApps.Read.All"], graphRoleStatus: "unknown", principalId: "33333333-3333-4333-8333-333333333333", grantSnippet: "Connect-MgGraph", blockedReason: "needs-admin", error: "A Global Administrator still has to assign the roles.", alertsHash: null, automationJobId: null, createdAt: "2026-11-06T09:00:00Z", updatedAt: "2026-11-06T09:00:00Z",
       ...overrides,
     })
-    const renderDeploy = (deploy: WatcherDeployView) => {
+    const renderDeploy = (deploy: WatcherDeployView, webhookChannel?: WatcherSetupWebhook) => {
       const container = document.createElement("div")
       document.body.appendChild(container)
       const root = createRoot(container)
       roots.push(root)
-      act(() => root.render(createElement(WatcherDeployProgress, { tenant, job: deploy, onJob: () => undefined, onChanged: () => undefined })))
+      act(() => root.render(createElement(WatcherDeployProgress, { tenant, job: deploy, webhook: webhookChannel, onJob: () => undefined, onChanged: () => undefined })))
       return container
     }
 
@@ -254,8 +255,12 @@ describe("the Alerts page", () => {
 
     // The setup script owns the webhook, so nobody is told to edit variables the runbook may not read.
     const plan = job().plan
-    const webhook = renderDeploy(job({ blockedReason: "needs-destination", plan: { ...plan, destinationKinds: ["webhook"] } }))
-    expect(webhook.textContent).toContain("running the watcher setup script again with -WebhookUrl and -WebhookSecret")
+    const needsWebhook = job({ blockedReason: "needs-destination", plan: { ...plan, destinationKinds: ["webhook"] } })
+    const webhook = renderDeploy(needsWebhook, { headerName: "X-Api-Key", format: "cef", hasSecret: true })
+    // Every parameter of this channel, because the script replaces the webhook as a whole.
+    expect(webhook.querySelector("pre")!.textContent).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>' -WebhookFormat cef -WebhookHeaderName X-Api-Key")
+    expect(renderDeploy(needsWebhook, { hasSecret: true, signRequests: true }).querySelector("pre")!.textContent).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>'")
+    expect(renderDeploy(needsWebhook, { preset: "sumo", format: "flat-json", hasSecret: false }).querySelector("pre")!.textContent).toBe("-WebhookUrl '<webhook-url>' -WebhookPreset sumo -WebhookFormat flat-json")
     expect(webhook.textContent).not.toMatch(/TenuVaultWebhook|on the Automation account then confirm/)
     const both = renderDeploy(job({ blockedReason: "needs-destination", plan: { ...plan, destinationKinds: ["teams", "webhook"] } }))
     expect(both.textContent).toContain("Set TenuVaultTeamsWebhookUrl on the Automation account then confirm.")

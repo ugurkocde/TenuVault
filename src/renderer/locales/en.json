@@ -9815,7 +9815,7 @@
     "serviceOnlyTheFirstRead": "{{service}}: only the first {{read}} audit events were read; the preview may miss older ones.",
     "servicesWhileTenuvaultIsRunning": "Services, while TenuVault is running",
     "setActorVisibilityForEach": "Set actor visibility for each desktop destination on the Channels tab. This setting is used by the Azure watcher setup and older channels that still inherit the tenant preference.",
-    "setTheWebhookWithTheScript": "Set the webhook by running the watcher setup script again with -WebhookUrl and -WebhookSecret, and for a log platform -WebhookPreset, -WebhookFormat and -WebhookHeaderName, then confirm. It replaces the saved webhook as a whole.",
+    "setTheWebhookWithTheScript": "Run the watcher setup script again and add these parameters, with the address and the secret filled in, then confirm. They replace the saved webhook as a whole, so leave none of them out.",
     "setUpAlerts": "Set up alerts",
     "setUpAlertsInAbout": "Set up alerts in about a minute",
     "setUpTheAzureWatcher": "Set up the Azure watcher",
