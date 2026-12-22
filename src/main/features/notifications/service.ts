@@ -227,14 +227,11 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
   }
   if (toQueue.length) {
     deps.records.batch(() => {
-      const { given, waiting } = makeSyslogRoom(deps, tenant, existing, toQueue.filter((channel) => channel.kind === "syslog").length)
+      const given = makeSyslogRoom(deps, tenant, existing, toQueue.filter((channel) => channel.kind === "syslog").length)
       if (existing.filter((entry) => entry.state === "pending").length - given + toQueue.length > MAX_RECORDS) {
         throw new Error("The notification queue is full. Check pending deliveries and retry after they clear.")
       }
-      // Free completed slots before create checks capacity. Never discard other pending deliveries.
-      // Waiting syslog events do not count against the history of the other channels.
-      const keep = Math.max(0, Math.min(MAX_OUTBOX_KEPT + waiting, MAX_RECORDS) - toQueue.length)
-      if (existing.length > keep) deps.records.prune<OutboxRecord>(DOMAINS.notificationOutbox, tenant, keep, (entry) => entry.state !== "pending", "createdAt")
+      pruneOutbox(deps, tenant, existing, given, toQueue.length)
       for (const channel of toQueue) {
         deps.records.create<OutboxRecord>(DOMAINS.notificationOutbox, tenant, {
           channelId: channel.id,
@@ -247,6 +244,7 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
           lastError: null,
           lastStatus: null,
           sentAt: null,
+          ...(channel.kind === "syslog" && { syslog: true as const }),
         }, { actor: null, reason: `Queued ${envelope.type} for ${channel.title}` })
       }
     })
@@ -260,14 +258,29 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
  * Events for a collector that cannot be reached, such as from outside the network, may wait long, but
  * all syslog channels together never take the room of the others. The event being sent now is left alone.
  */
-function makeSyslogRoom(deps: FeatureDeps, tenant: string, existing: Stored<OutboxRecord>[], incoming: number): { given: number; waiting: number } {
-  const syslogIds = new Set(channelsOf(deps, tenant).filter((channel) => channel.kind === "syslog").map((channel) => channel.id))
-  const waiting = existing.filter((entry) => entry.state === "pending" && syslogIds.has(entry.channelId))
+function makeSyslogRoom(deps: FeatureDeps, tenant: string, existing: Stored<OutboxRecord>[], incoming: number): number {
+  const waiting = existing.filter((entry) => entry.syslog && entry.state === "pending")
   const excess = incoming ? waiting.length + incoming - MAX_SYSLOG_WAITING : 0
-  if (excess <= 0) return { given: 0, waiting: waiting.length }
+  if (excess <= 0) return 0
   const oldest = waiting.filter((entry) => !sending.get(deps)?.has(entry.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(0, excess)
   for (const entry of oldest) deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "Too many events are waiting for syslog collectors, so the oldest were given up." }), { actor: null, reason: `Delivery to ${entry.channelTitle} gave up: too many events wait for syslog collectors` })
-  return { given: oldest.length, waiting: waiting.length - oldest.length }
+  return oldest.length
+}
+
+/**
+ * Frees completed deliveries before new ones are added, never pending ones. Syslog has a history of its
+ * own: many events for a collector, waiting, sent or given up, must not push out what other channels
+ * sent, which also keeps their alerts from repeating.
+ */
+function pruneOutbox(deps: FeatureDeps, tenant: string, existing: Stored<OutboxRecord>[], given: number, incoming: number): void {
+  const prune = (keep: number, removable: (entry: Stored<OutboxRecord>) => boolean) =>
+    deps.records.prune<OutboxRecord>(DOMAINS.notificationOutbox, tenant, Math.max(0, keep), (entry) => entry.state !== "pending" && removable(entry), "createdAt")
+  const syslog = existing.filter((entry) => entry.syslog)
+  const others = existing.length - syslog.length
+  const waiting = syslog.filter((entry) => entry.state === "pending").length - given
+  const removed = syslog.length ? prune(others + waiting + MAX_OUTBOX_KEPT, (entry) => Boolean(entry.syslog)) : 0
+  prune(syslog.length - removed + Math.max(0, MAX_OUTBOX_KEPT - incoming), (entry) => !entry.syslog)
+  prune(MAX_RECORDS - incoming, () => true)
 }
 
 type FlushResult = { sent: number; failed: number }
