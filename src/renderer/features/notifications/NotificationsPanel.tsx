@@ -262,7 +262,8 @@ function DeliveriesTile({ tenant, data, onChanged }: { tenant: Tenant; data: Not
 /** One delivery as it was sent: the mail, the Teams card and the webhook JSON, built from the stored event. */
 function DeliveryDialog({ tenant, deliveryId, onClose }: { tenant: Tenant; deliveryId: string; onClose: () => void }) {
   const ui = useUiText()
-  const detail = useQuery({ queryKey: ["notifications-delivery", tenant.credentials?.tenantId, deliveryId], queryFn: () => notificationsApi.getDelivery(tenant, deliveryId) })
+  // Not kept: whether names may be shown can change between two looks at the same delivery.
+  const detail = useQuery({ queryKey: ["notifications-delivery", tenant.credentials?.tenantId, deliveryId], queryFn: () => notificationsApi.getDelivery(tenant, deliveryId), gcTime: 0 })
   const layout = useQuery({ queryKey: ["notifications-card-layout", tenant.credentials?.tenantId], queryFn: () => notificationsApi.getCardLayout(tenant), staleTime: 60_000 })
   const [view, setView] = useState<"message" | "teams" | "json" | "syslog">("message")
   const envelope = detail.data?.envelope

@@ -159,6 +159,7 @@ describe.runIf(CA)("syslog over TLS transport", () => {
     const silent = await rawServer(() => undefined)
     const started = Date.now()
     expect(await sendSyslog({ ...target, port: silent }, frame, { signal: AbortSignal.timeout(100) })).toMatchObject({ ok: false, code: "ABORT_ERR" })
+    expect(await sendSyslog({ ...target, host: "siem.example.test" }, frame, { lookup: () => new Promise(() => undefined), signal: AbortSignal.timeout(100) })).toMatchObject({ ok: false, retryable: true, code: "ABORT_ERR" })
     expect(Date.now() - started).toBeLessThan(2_000)
   })
 

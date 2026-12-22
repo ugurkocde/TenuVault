@@ -264,8 +264,11 @@ function cooldownMs(header: string | null | undefined, now: number): number {
 export async function flushNotificationOutboxes(deps: FeatureDeps, signal: AbortSignal): Promise<void> {
   for (const tenantId of deps.tenants()) {
     if (signal.aborted) return
-    if (await licensed(deps, tenantId)) await flushOutbox(deps, tenantId, { signal })
+    if (await licensed(deps, tenantId)) await flushOutbox(deps, tenantId, { signal, background: true })
   }
+  // Every tenant's other channels had their turn. What is left of the time goes to the syslog queues.
+  const running = [...flushing.get(deps) ?? []].filter(([queue]) => !queue.endsWith(":")).map(([, run]) => run)
+  await untilAborted(Promise.allSettled(running), signal)
 }
 
 /**

@@ -269,7 +269,7 @@ describe("syslog settings on save", () => {
 
   it("does not retry a certificate that cannot serve as a server certificate", () => {
     for (const code of ["INVALID_PURPOSE", "CERT_REVOKED", "UNABLE_TO_GET_CRL", "UNSPECIFIED", "EE_KEY_TOO_SMALL"]) expect(describeTlsError(Object.assign(new Error("bad"), { code }), { host: "siem.example", port: 6514, hasCa: true })).toMatchObject({ retryable: false, code })
-    for (const code of ["ECONNRESET", "ECONNREFUSED", "ENETDOWN", "EAI_AGAIN"]) expect(describeTlsError(Object.assign(new Error("net"), { code }), { host: "siem.example", port: 6514, hasCa: true }).retryable).toBe(true)
+    for (const code of ["ECONNRESET", "ECONNREFUSED", "ENETDOWN", "EAI_AGAIN", "UNKNOWN"]) expect(describeTlsError(Object.assign(new Error("net"), { code }), { host: "siem.example", port: 6514, hasCa: true }).retryable).toBe(true)
   })
 
   it("explains a missing client certificate with the error names of Electron and of Node", () => {
