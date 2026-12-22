@@ -56,7 +56,7 @@ export const WEBHOOK_PRESET_INFO: Record<WebhookPreset, WebhookPresetInfo> = {
     id: "splunk-raw",
     label: "Splunk HEC (raw)",
     description: "HTTP Event Collector, raw endpoint. Paste the bare HEC token.",
-    hint: "The address of your collector with the path /services/collector/raw. With a JSON format, add ?sourcetype=_json so Splunk extracts the fields. Turn indexer acknowledgment off for this token.",
+    hint: "The address of your collector with the path /services/collector/raw. Name a source type that reads the body format in the address, as the SIEM page of the documentation shows. Turn indexer acknowledgment off for this token.",
     urlPlaceholder: "https://splunk.example.com:8088/services/collector/raw",
     headerName: "Authorization",
     headerEditable: false,

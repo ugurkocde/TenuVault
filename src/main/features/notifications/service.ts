@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto"
 import { redactAuditActor, resolveIncludeActor } from "../../../shared/notifications/actors"
-import { SEVERITY_RANK, watcherStaleEvent, type NotificationEnvelope } from "../../../shared/notifications/envelope"
+import { canonicalJson, SEVERITY_RANK, watcherStaleEvent, type NotificationEnvelope } from "../../../shared/notifications/envelope"
 import { emailHtml, emailSubject, localText, teamsWorkflowsPayload } from "../../../shared/notifications/render"
 import { AUDIT_EVENT_SELECT, filterAuditChanges, mapAuditEvent, type AuditChange, type AuditEventRaw, type ChangeService } from "../../../shared/notifications/audit"
 import { hasConditions, isChangeEventType, parseConditions, parseDelivery, planChangeAlerts, WATCHER_ALERTS_SCHEMA, watcherAlertsHash, type AlertMatcher, type WatcherAlert, type WatcherAlerts, type WatcherBindings, type WatcherDestination } from "../../../shared/notifications/alerts"
@@ -300,17 +300,17 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
       const { retryAfter, permanent, ...result } = await attemptChannelDelivery(deps, tenant, channel, entry.envelope, undefined, options.signal)
       if (options.signal?.aborted) break
       recordChannelDelivery(deps, tenant, channel.id, result)
+      // The request of this attempt, so the Deliveries view shows what went out.
+      const sentAs = channel.kind === "webhook" ? { sentAs: sentAsFor(deps, tenant, channel) } : result.syslogSent ? { syslogSent: result.syslogSent } : {}
       if (result.status === 429) {
         const responseAt = deps.now().getTime()
         const until = responseAt + cooldownMs(retryAfter, responseAt)
         cooldown.set(channelKey, until)
         throttled.add(channelKey)
-        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, lastError: result.error, lastStatus: result.status, nextAttemptAt: new Date(until).toISOString() }), { actor: null, reason: `Delivery to ${channel.title} was throttled` })
+        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, ...sentAs, lastError: result.error, lastStatus: result.status, nextAttemptAt: new Date(until).toISOString() }), { actor: null, reason: `Delivery to ${channel.title} was throttled` })
         continue
       }
       const attempts = entry.attempts + Math.max(1, result.attempts)
-      // The format of this attempt, so the Deliveries view shows the body that went out.
-      const sentAs = channel.kind === "webhook" ? { sentAs: sentAsFor(deps, channel) } : result.syslogSent ? { syslogSent: result.syslogSent } : {}
       if (result.ok) {
         deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, ...sentAs, state: "sent", attempts, lastError: null, lastStatus: result.status, sentAt: deps.now().toISOString() }), { actor: null, reason: `Delivered to ${channel.title}` })
         sent++
@@ -356,9 +356,17 @@ export function envelopeForChannel(envelope: NotificationEnvelope, channel: Chan
 
 type ChannelDelivery = DeliveryResult & { retryAfter?: string | null; permanent?: boolean }
 
-/** The format a webhook channel sends now: its stored choice and the app version for CEF. */
-export function sentAsFor(deps: Pick<FeatureDeps, "appVersion">, channel: Pick<ChannelRecord, "format" | "preset">): SentAs {
-  return { ...channelFormat(channel), deviceVersion: deps.appVersion?.() || "0.0.0" }
+/** How a webhook channel sends now: its stored choices and the app version for CEF. */
+export function sentAsFor(deps: FeatureDeps, tenantId: string, channel: ChannelRecord): SentAs {
+  const signed = Boolean(channel.signRequests && channel.headerValue)
+  return {
+    ...channelFormat(channel),
+    deviceVersion: deps.appVersion?.() || "0.0.0",
+    host: urlAuthority(channel.url),
+    headerName: !signed && channel.headerValue ? channel.headerName : null,
+    signed,
+    actor: resolveIncludeActor(channel, auditWatchOf(deps, tenantId)?.includeActor),
+  }
 }
 
 const SPLUNK_CHANNEL_HEADER = "x-splunk-request-channel"
@@ -378,8 +386,8 @@ export function webhookRequest(channel: ChannelRecord, envelope: NotificationEnv
   const headers: Record<string, string> = { "content-type": contentType, "x-tenuvault-event-id": envelope.eventId }
   // Splunk asks for a channel on raw requests, any fixed GUID. The tenant id is one.
   if (sentAs.preset === "splunk-raw") headers[SPLUNK_CHANNEL_HEADER] = envelope.tenant.id
-  if (channel.headerName && channel.headerValue && !channel.signRequests) headers[channel.headerName] = secretHeaderValue(sentAs.preset, channel.headerValue)
-  if (channel.signRequests && channel.headerValue) {
+  if (sentAs.headerName && channel.headerValue) headers[sentAs.headerName] = secretHeaderValue(sentAs.preset, channel.headerValue)
+  if (sentAs.signed && channel.headerValue) {
     headers["x-tenuvault-timestamp"] = String(timestampSeconds)
     headers["x-tenuvault-signature"] = signBody(channel.headerValue, timestampSeconds, body)
   }
@@ -391,22 +399,24 @@ export function webhookRequest(channel: ChannelRecord, envelope: NotificationEnv
  * every secret hidden. The address shows its host only, because paths and query strings
  * carry credentials (a Sumo Logic source address is the credential itself).
  */
-export function describeWebhookRequest(channel: ChannelRecord, envelope: NotificationEnvelope, sentAs: SentAs, rebuilt = false) {
+export function describeWebhookRequest(stored: NotificationEnvelope, sentAs: SentAs, actorAllowed: boolean, rebuilt = false) {
+  const envelope = sentAs.actor && actorAllowed ? stored : redactAuditActor(stored)
+  // Names that were sent, but that the channel may not show any more.
+  const redacted = sentAs.actor && !actorAllowed && canonicalJson(envelope) !== canonicalJson(stored)
   const { body, contentType } = webhookBody(envelope, { format: sentAs.format, datadog: sentAs.preset === "datadog", deviceVersion: sentAs.deviceVersion })
   const headers: Array<{ name: string; value: string }> = [
     { name: "content-type", value: contentType },
     { name: "x-tenuvault-event-id", value: envelope.eventId },
   ]
   if (sentAs.preset === "splunk-raw") headers.push({ name: SPLUNK_CHANNEL_HEADER, value: envelope.tenant.id })
-  if (channel.headerName && channel.headerValue && !channel.signRequests) {
-    headers.push({ name: channel.headerName, value: secretHeaderValue(sentAs.preset, "[hidden]") })
+  if (sentAs.headerName) {
+    headers.push({ name: sentAs.headerName, value: secretHeaderValue(sentAs.preset, "[hidden]") })
   }
-  if (channel.signRequests && channel.headerValue) {
+  if (sentAs.signed) {
     headers.push({ name: "x-tenuvault-timestamp", value: "[set when sent]" }, { name: "x-tenuvault-signature", value: "[HMAC-SHA256 of timestamp.body, set when sent]" })
   }
-  const host = urlAuthority(channel.url)
   // rebuilt: a delivery from before formats were recorded, shown with the channel's settings now.
-  return { method: "POST", url: host ? `https://${host}/[hidden]` : null, format: sentAs.format, preset: sentAs.preset, contentType, headers, body, rebuilt }
+  return { method: "POST", url: sentAs.host ? `https://${sentAs.host}/[hidden]` : null, format: sentAs.format, preset: sentAs.preset, contentType, headers, body, rebuilt, redacted }
 }
 
 /** Host and port of an address, never its path or query. */
@@ -445,7 +455,7 @@ async function attemptChannelDelivery(deps: FeatureDeps, tenantId: string, chann
       body = JSON.stringify(teamsWorkflowsPayload(envelope, styleFor(layout ?? layoutOf(deps, tenantId), envelope.type)))
       headers = { "content-type": "application/json", "x-tenuvault-event-id": envelope.eventId }
     } else {
-      ;({ body, headers } = webhookRequest(channel, envelope, sentAsFor(deps, channel), Math.floor(deps.now().getTime() / 1000)))
+      ;({ body, headers } = webhookRequest(channel, envelope, sentAsFor(deps, tenantId, channel), Math.floor(deps.now().getTime() / 1000)))
     }
     const timeout = AbortSignal.timeout(DELIVERY_TIMEOUT_MS)
     const response = await deps.externalFetch(channel.url, { method: "POST", headers, body, redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout })

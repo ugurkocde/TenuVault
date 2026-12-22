@@ -191,6 +191,10 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if ((channel.kind === "webhook" || channel.kind === "teams") && typeof body.url === "string" && body.url.trim()) {
         const checked = validateWebhookUrl(text(body, "url", 2000))
         if (!checked.ok) throw new FeatureError(checked.error)
+        // A stored secret was entered for the stored address and never follows to another one.
+        if (channel.kind === "webhook" && channel.headerValue && checked.url !== channel.url && bool(body, "clearSecret") !== true && !optionalText(body, "headerValue", 2000) && !(isWebhookPreset(body.preset) && !WEBHOOK_PRESET_INFO[body.preset].usesSecret)) {
+          throw new FeatureError("The address changed, so enter the secret again or remove it. TenuVault never sends a stored secret to a new address.")
+        }
         changes.url = checked.url
         changes.summary = summaryFor(channel.kind, checked.url, channel)
         notes.push("URL replaced")
@@ -218,6 +222,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       // checked against the preset it ends up with.
       if (channel.kind === "webhook" && (body.preset !== undefined || body.format !== undefined || body.headerName !== undefined || body.headerValue !== undefined || body.signRequests !== undefined || clearSecret)) {
         const before = channelFormat(channel)
+        if (isWebhookPreset(body.preset) && body.preset !== before.preset && !changes.url) throw new FeatureError(`Enter the address of ${WEBHOOK_PRESET_INFO[body.preset].label} too. The stored address belongs to the previous destination.`)
         const settings = webhookSettings({ ...channel, ...changes }, body, false)
         checkWebhookHeader(settings)
         if (channel.headerValue && !settings.headerValue && !clearSecret) notes.push("secret removed")
@@ -286,7 +291,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const channel = typeof body.channelId === "string" ? requireChannel(deps, tenantId, body) : null
       const envelope = testEvent({ tenantId, tenantName: deps.tenant(tenantId)?.name ?? null, occurredAt: deps.now().toISOString(), channelTitle: channel?.title ?? "Preview", source: "desktop" })
       if (channel?.kind === "webhook") {
-        const sentAs = sentAsFor(deps, channel)
+        const sentAs = sentAsFor(deps, tenantId, channel)
         const built = webhookBody(envelope, { format: sentAs.format, datadog: sentAs.preset === "datadog", deviceVersion: sentAs.deviceVersion })
         return { body: built.contentType === "application/json" ? JSON.stringify(JSON.parse(built.body), null, 2) : built.body, envelope, format: sentAs.format }
       }
@@ -484,8 +489,11 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if (!entry) throw new FeatureError("Delivery not found", 404)
       const channel = channelsOf(deps, tenantId).find((candidate) => candidate.id === entry.channelId)
       const envelope = envelopeForChannel(entry.envelope, channel ?? null, auditWatchOf(deps, tenantId)?.includeActor)
-      // A webhook delivery shows the body as it was built, with secrets and the address path hidden.
-      const request = channel?.kind === "webhook" ? describeWebhookRequest(channel, envelope, entry.sentAs ?? sentAsFor(deps, channel), !entry.sentAs) : null
+      // A webhook delivery shows the request as it was built, with secrets and the address path hidden.
+      const sentAs = entry.sentAs ?? (channel?.kind === "webhook" ? sentAsFor(deps, tenantId, channel) : null)
+      const actorAllowed = Boolean(channel && resolveIncludeActor(channel, auditWatchOf(deps, tenantId)?.includeActor))
+      const queued = entry.attempts === 0 && entry.lastStatus === null
+      const request = sentAs ? { ...describeWebhookRequest(entry.envelope, sentAs, actorAllowed, !entry.sentAs && !queued), queued } : null
       // The message of the last attempt as sent, unless it names who made a change and the channel no longer does.
       const sent = entry.syslogSent && (envelope === entry.envelope || !entry.syslogSent.actor) ? entry.syslogSent : null
       const syslog = sent ?? (channel?.kind === "syslog" ? syslogMessageOf(deps, channel, envelope) : null)

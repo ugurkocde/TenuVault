@@ -162,6 +162,40 @@ describe("the webhook channel dialog", () => {
     expect(button(dialog(), "Save channel").disabled).toBe(true)
     expect(dialog().textContent).toContain("Saving removes the secret stored for the previous destination.")
     setValue(labelled("API key"), "dd-key")
+    // The stored address belongs to the previous destination.
+    expect(button(dialog(), "Save channel").disabled).toBe(true)
+    setValue(labelled("https URL"), "https://http-intake.logs.datadoghq.com/api/v2/logs")
+    expect(button(dialog(), "Save channel").disabled).toBe(false)
+    // A key typed for one platform is not kept for the next one.
+    act(() => preset("splunk-raw").click())
+    expect(labelled("HEC token").value).toBe("")
+    setValue(labelled("HEC token"), "hec")
+    // Nor is its address.
+    expect(labelled("https URL").value).toBe("")
+    expect(button(dialog(), "Save channel").disabled).toBe(true)
+    setValue(labelled("https URL"), "https://splunk.example:8088/services/collector/raw")
+    // The original format is sent too, because the preset has another default.
+    setValue(formatSelect(), "envelope-v1")
+    await act(async () => { button(dialog(), "Save channel").click() })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(state.updated).toEqual([{ channelId: "w1", body: { url: "https://splunk.example:8088/services/collector/raw", preset: "splunk-raw", format: "envelope-v1", headerValue: "hec" } }])
+  })
+
+  it("asks for the secret again when only the address changes", async () => {
+    state.status = { ...empty, channels: [legacyWebhook] }
+    const container = await render(ChannelsTab)
+    act(() => button(container, "Edit").click())
+    // Removing the stored secret is a choice for this platform only.
+    const remove = () => [...dialog().querySelectorAll('input[type="checkbox"]')].find((input) => input.parentElement?.textContent?.startsWith("Remove the stored secret")) as HTMLInputElement
+    act(() => remove().click())
+    act(() => preset("elastic-agent").click())
+    expect(labelled("Secret value").disabled).toBe(false)
+    act(() => preset("generic").click())
+    expect(remove().checked).toBe(false)
+    setValue(labelled("https URL"), "https://other.example/hook")
+    expect(dialog().textContent).toContain("A new address needs the secret again.")
+    expect(button(dialog(), "Save channel").disabled).toBe(true)
+    setValue(labelled("Secret value"), "fresh")
     expect(button(dialog(), "Save channel").disabled).toBe(false)
   })
 

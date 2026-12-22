@@ -186,7 +186,8 @@ describe("Azure watcher and syslog channels", () => {
     await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-rule", title: "Both", eventTypes: ["intune.change"], minSeverity: "info", channelIds: [syslog.id, webhook.id] })
     const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(w.deps, TENANT_A)
     expect(document.alerts.map((alert) => alert.title)).toEqual(["Both"])
-    expect(document.alerts[0]!.destinations).toEqual(["webhook"])
+    // Destinations are channel ids, and only the webhook is bound to the watcher.
+    expect(document.alerts[0]!.destinations).toEqual([webhook.id])
     expect(JSON.stringify(document)).not.toMatch(/syslog|siem\.example/)
     expect(skipped).toEqual(["Only syslog"])
     expect(desktopOnlySyslog).toEqual(["Only syslog", "Both"])

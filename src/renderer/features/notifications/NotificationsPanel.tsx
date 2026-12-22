@@ -333,7 +333,7 @@ function WebhookRequestPanel({ request }: { request: NonNullable<DeliveryDetail[
         ))}
       </dl>
       <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap break-all rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0} aria-label={ui("notifications.requestBodyAsSent")}>{request.body}</pre>
-      <p className="text-xs text-gray-500">{request.rebuilt ? ui("notifications.builtWithThisChannelsSettings") : ui("notifications.theBodyAsItWasSent")}</p>
+      <p className="text-xs text-gray-500">{request.queued ? ui("notifications.notSentYetBuiltWith") : request.rebuilt ? ui("notifications.builtWithThisChannelsSettings") : request.redacted ? ui("notifications.theBodyAsSentWithoutNames") : ui("notifications.theBodyAsItWasSent")}</p>
     </div>
   )
 }
@@ -640,6 +640,10 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
     setPreset(next)
     setFormat(picked[next] ?? (next === "generic" ? "envelope-v1" : info.formats[0]!))
     setHeaderName(info.headerName ?? (next === stored.preset ? channel?.headerName ?? "" : ""))
+    // An address and a secret typed for one platform are never saved for another.
+    setUrl("")
+    setHeaderValue("")
+    setClearSecret(false)
     // Signing is left as it is: a preset without a secret hides it and the save leaves it out.
   }
   const [rows, setRows] = useState<RecipientRow[]>(
@@ -649,7 +653,8 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
   )
   const recipients = buildRecipients(rows)
   // On edit, a stored secret counts unless it is being removed; the value itself is never shown.
-  const keptSecret = Boolean(channel?.hasSecret) && !clearSecret && preset === stored.preset
+  // It belongs to the stored address, so a new address or platform needs it again.
+  const keptSecret = Boolean(channel?.hasSecret) && !clearSecret && preset === stored.preset && !url.trim()
   const hasSecretValue = Boolean(headerValue) || keptSecret
   const needsPresetSecret = kind === "webhook" && fixedHeader && !hasSecretValue
   const headerPairIncomplete = kind === "webhook" && usesSecret && !clearSecret && !signs && Boolean(headerName.trim()) !== hasSecretValue
@@ -667,7 +672,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
           : !signs && headerName.trim() && !hasSecretValue
             ? ui("notifications.addTheSecretValueFor")
             : null
-  const needsUrl = (kind === "webhook" || kind === "teams") && !editing
+  const needsUrl = (kind === "webhook" || kind === "teams") && (!editing || preset !== stored.preset)
   const valid = kind === "syslog" ? syslog.valid : kind === "email" ? recipients.length > 0 : kind === "local" ? true : (!needsUrl || Boolean(url.trim())) && (!signs || hasSecretValue) && !headerPairIncomplete && !needsPresetSecret
   const save = useMutation({
     mutationFn: () => {
@@ -693,7 +698,8 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
       if (url.trim()) body.url = url.trim()
       if (kind === "webhook") {
         if (preset !== stored.preset) body.preset = preset
-        if (format !== stored.format) body.format = format
+        // A new preset would otherwise start with its own default format.
+        if (format !== stored.format || preset !== stored.preset) body.format = format
         if (!usesSecret) {
           // Sumo Logic takes no secret; the server removes a stored one.
         } else if (clearSecret) body.clearSecret = true
@@ -752,7 +758,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
           {(kind === "webhook" || kind === "teams") && (
             <label className="block text-sm text-gray-700">
               {kind === "teams" ? ui("notifications.workflowsUrl") : ui("common.httpsUrl")}
-              <Input className="mt-1" type="url" required={!editing} maxLength={2000} placeholder={editing ? ui("notifications.leaveEmptyToKeepThe", { host: channel?.urlHost ?? ui("notifications.stored") }) : kind === "webhook" ? presetInfo.urlPlaceholder : "https://"} value={url} aria-describedby={kind === "webhook" ? "webhook-url-hint" : undefined} onChange={(event) => setUrl(event.target.value)} />
+              <Input className="mt-1" type="url" required={needsUrl} maxLength={2000} placeholder={!needsUrl ? ui("notifications.leaveEmptyToKeepThe", { host: channel?.urlHost ?? ui("notifications.stored") }) : kind === "webhook" ? presetInfo.urlPlaceholder : "https://"} value={url} aria-describedby={kind === "webhook" ? "webhook-url-hint" : undefined} onChange={(event) => setUrl(event.target.value)} />
               {editing && kind === "teams" && <span className="mt-1 block text-xs text-gray-500">{ui("notifications.pasteANewWorkflowsUrl")}</span>}
               {kind === "webhook" && <span id="webhook-url-hint" className="mt-1 block text-xs text-gray-500">{uiKnown(presetInfo.hint)}</span>}
             </label>
@@ -772,6 +778,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
               </p>
           )}
           {kind === "webhook" && channel?.hasSecret && preset !== stored.preset && <p className="text-xs text-gray-500">{ui("notifications.savingRemovesTheSecret")}</p>}
+          {kind === "webhook" && channel?.hasSecret && preset === stored.preset && Boolean(url.trim()) && !clearSecret && <p className="text-xs text-gray-500">{ui("notifications.aNewAddressNeedsTheSecret")}</p>}
           {kind === "webhook" && usesSecret && (
             <>
               <div className="grid gap-3 sm:grid-cols-2">

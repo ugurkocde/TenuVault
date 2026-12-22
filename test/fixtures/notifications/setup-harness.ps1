@@ -18,8 +18,8 @@ $global:TvStateKey = "tenuvault-notification-state/state.json"
 $global:TvStorageActions = [System.Collections.Generic.List[string]]::new()
 $global:TvOwner = ""
 
-# Only the alert scenarios use the BlobContainerClient supplied by Az.Storage.
-if ($Scenario -in @("alerts", "forbidden", "lease")) {
+# Only the alert and webhook scenarios use the BlobContainerClient supplied by Az.Storage.
+if ($Scenario -in @("alerts", "forbidden", "lease", "webhook", "webhook-urls")) {
     Add-Type -TypeDefinition @'
 namespace Azure.Storage.Blobs {
     namespace Models {
@@ -110,6 +110,10 @@ function global:Get-AzAutomationVariable { param($ResourceGroupName, $Automation
 function global:Set-AzAutomationVariable {
     param($ResourceGroupName, $AutomationAccountName, $Name, [switch]$Encrypted, $Value)
     if ($Name -eq "TenuVaultAlertRules") { Assert-SetupLease "variable" }
+    if ($Name -like "TenuVaultWebhook*") {
+        Assert-SetupLease "$($Name.Substring(9))=$Value"
+        if ($global:TvFailVariable -eq $Name) { throw "Azure refused $Name" }
+    }
     $global:TvVariables[$Name] = [string]$Value
 }
 function global:New-AzAutomationVariable { param($ResourceGroupName, $AutomationAccountName, $Name, [switch]$Encrypted, $Value) Set-AzAutomationVariable @PSBoundParameters }
@@ -160,6 +164,7 @@ function Invoke-Setup {
         schedules = $schedules
         links = @($global:TvLinks)
         alertRulesVariable = $global:TvVariables["TenuVaultAlertRules"]
+        webhook = @("Url", "Secret", "Format", "Preset", "HeaderName" | ForEach-Object { $global:TvVariables["TenuVaultWebhook$_"] })
         alertsBlob = $global:TvBlobs["tenuvault-notification-state/alerts.json"]
         lastGoodBlob = $global:TvBlobs["tenuvault-notification-state/alerts-last-good.json"]
         alertsBlobType = $global:TvBlobTypes["tenuvault-notification-state/alerts.json"]
@@ -181,6 +186,7 @@ function Invoke-Failing {
             live = $global:TvBlobs["tenuvault-notification-state/alerts.json"]
             cache = $global:TvBlobs["tenuvault-notification-state/alerts-last-good.json"]
             variable = $global:TvVariables["TenuVaultAlertRules"]
+            webhook = @("Url", "Secret", "Format", "Preset", "HeaderName" | ForEach-Object { $global:TvVariables["TenuVaultWebhook$_"] })
         } -Compress)
     }
 }
@@ -194,9 +200,31 @@ try {
         "webhook-urls" {
             foreach ($url in ($UrlsJson | ConvertFrom-Json)) {
                 foreach ($name in @("WebhookUrl", "TeamsWebhookUrl")) {
-                    Invoke-Failing @{ $name = $url }
+                    $extra = @{ $name = $url }
+                    if ($name -eq "WebhookUrl") { $extra.WebhookSecret = "" }
+                    Invoke-Failing $extra
                 }
             }
+        }
+        "webhook" {
+            $first = @{ WebhookUrl = "https://a.example.test/"; WebhookSecret = "one"; WebhookPreset = "datadog" }
+            Invoke-Setup $first
+            Invoke-Setup
+            Invoke-Setup @{ WebhookFormat = "flat-json" }
+            Invoke-Failing @{ WebhookUrl = "https://b.example.test/" }
+            Invoke-Failing @{ WebhookSecret = "two" }
+            Invoke-Failing @{ WebhookPreset = "generic" }
+            Invoke-Failing @{ WebhookHeaderName = "Authorization" }
+            Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookPreset = "datadog"; WebhookSecret = "" }
+            Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookPreset = "sumo"; WebhookSecret = "x" }
+            Invoke-Setup @{ WebhookUrl = "https://b.example.test/"; WebhookSecret = "signing-key" }
+            Invoke-Setup @{ WebhookUrl = "https://c.example.test/"; WebhookPreset = "sumo" }
+            $global:TvFailVariable = "TenuVaultWebhookPreset"
+            Invoke-Failing @{ WebhookUrl = "https://d.example.test/"; WebhookSecret = "three"; WebhookPreset = "splunk-raw" }
+            $global:TvFailVariable = $null
+            $global:TvOwner = "watcher"
+            Invoke-Failing $first
+            $global:TvOwner = ""
         }
         "schedules" {
             # A schedule of someone else with a similar name is never touched.
