@@ -3109,6 +3109,7 @@ export class BackupEngine {
       const checker = metered()
       const protections: BlobProtection[] = []
       let refused = false
+      let unknownPolicyLength = false
       const look = async (prefix: string, optional = false) => {
         const protection = await protectionOf(checker, prefix)
         if (!protection) refused = true
@@ -3124,10 +3125,7 @@ export class BackupEngine {
             // Files expire one after the other, and the manifest is the last one written.
             const until = protection.newestFile + (rules.days ?? NaN) * 86_400_000
             if (Number.isFinite(until)) protection.immutableUntil = Math.max(protection.immutableUntil, until)
-            else {
-              protection.unknownExpiry = true
-              unknownContainerPolicy = true
-            }
+            else unknownPolicyLength = true
           }
         }
       }
@@ -3139,8 +3137,9 @@ export class BackupEngine {
       // file that no answer names is not known to be unprotected.
       const unsupported = !refused && !this.reportsProtection.has(job.storageAccountName) && protections.every(protection => !protection.files)
       const missing = refused || !unsupported && (protections.some(protection => !protection.files) || unit.halves.some(half => [...half.blobs.keys()].some(name => !protections.some(protection => protection.files?.has(name)))))
-      const held = protections.some(protection => protection.legalHold || protection.unknownExpiry || protection.immutableUntil > now)
+      const held = unknownPolicyLength || protections.some(protection => protection.legalHold || protection.unknownExpiry || protection.immutableUntil > now)
       if (!missing && !held) return false
+      if (unknownPolicyLength) unknownContainerPolicy = true
       for (const protection of protections) {
         if (protection.immutableUntil > now) protectedUntil = Math.max(protectedUntil, protection.immutableUntil)
       }
@@ -3411,12 +3410,14 @@ export class BackupEngine {
       if (protectedKept > 0) {
         this.write(job, `Kept ${protectedKept} older backup${protectedKept === 1 ? "" : "s"} protected by the storage account's immutability policy or legal hold.`, "info")
       }
-      if (protectedUntil > 0) this.write(job, `The latest immutability policy of expired backups ends on ${new Date(protectedUntil).toISOString().slice(0, 10)}.`, "info")
+      // Both halves of a mixed run report here, and a leftover pair concerns both.
+      const writeOnce = (text: string) => { if (!job.log.some(line => line.endsWith(text))) this.write(job, text, "info") }
+      if (protectedUntil > 0) writeOnce(`The latest immutability policy of expired backups ends on ${new Date(protectedUntil).toISOString().slice(0, 10)}.`)
       if (unknownProtection) {
-        this.write(job, "TenuVault kept backups because Azure did not report the protection of every file in a readable form.", "info")
+        writeOnce("TenuVault kept backups because Azure did not report the protection of every file in a readable form.")
       }
       if (unknownContainerPolicy) {
-        this.write(job, "TenuVault kept backups because a backup container has a time-based retention policy whose length could not be read. Give the admin group the Reader role on the storage account.", "info")
+        writeOnce("TenuVault kept backups because a backup container has a time-based retention policy whose length could not be read. Give the admin group the Reader role on the storage account.")
       }
       if (unowned > 0) this.write(job, `Kept ${unowned} older backup${unowned === 1 ? "" : "s"} not recorded as this tenant's (another tenant's, without readable metadata, or from an earlier version in a container another tenant also uses).`, "info")
       return warnings

@@ -436,6 +436,9 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator mixed runs" 
     }
     const job = await run(new Date("2026-11-17T12:00:00Z"))
     expect(await stored(), job.log.join("\n")).toEqual(before)
+    const told = (text: string) => job.log.filter(line => line.includes(text)).length
+    expect(told("whose length could not be read")).toBe(rule === "timePolicy" ? 1 : 0)
+    expect(told("did not report the protection of every file")).toBe(rule === "late 404" ? 1 : 0)
     active = false
     await run(new Date("2026-11-17T12:00:01Z"))
     expect(await stored()).toEqual([0, 0])
