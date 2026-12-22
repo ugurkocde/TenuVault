@@ -33,7 +33,7 @@ export function checkedS3(input: S3Location): S3Location {
 export function sameCopyLocation(a: CopyLocation, b: CopyLocation): boolean {
   if (a.kind === "folder" && b.kind === "folder") return resolve(a.root) === resolve(b.root)
   return a.kind === "s3" && b.kind === "s3" && a.bucket === b.bucket && a.prefix === b.prefix &&
-    a.region === b.region && a.owner === b.owner
+    a.region === b.region && a.owner === b.owner && a.kmsKey === b.kmsKey
 }
 
 export class DesktopCopies {
