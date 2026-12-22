@@ -1,7 +1,8 @@
-import { needsSharedAccess, RUNBOOK_ROLES, STORAGE_ROLES, type HostedSettingsDocument, type SharedAccess, type SharedAccessCheck } from "../../shared/hosted-settings"
+import { HOSTED_PREFERENCES, needsSharedAccess, RUNBOOK_ROLES, STORAGE_ROLES, type HostedSettingsDocument, type SharedAccess, type SharedAccessCheck } from "../../shared/hosted-settings"
 import { parseConditions, parseDelivery } from "../../shared/notifications/alerts"
 import { parseCardLayout } from "../../shared/notifications/layout"
 import { createHash, randomUUID } from "node:crypto"
+import { validRetentionTier } from "../../shared/backup-retention"
 import { cloudTenantKey, describeCloudSchedule, parseCloudSetup, type CloudBackupConfig } from "../../shared/cloud-backup"
 import { LOCAL_STORAGE_PREFIX } from "../../shared/constants"
 import type { AppPreferences, BackupSchedule, ScheduleInput } from "../../shared/ipc"
@@ -29,13 +30,15 @@ import { parseSettingsFile, writeSettingsFile, type SettingsFile, type SettingsF
  */
 
 /** Preferences a settings file carries. Dismissed notices and one-time notes stay on each computer. */
-const EXPORTED_PREFERENCES = ["retentionDays", "keepRunningInTray", "startAtLogin", "autoUpdate", "nightlyUpdates"] as const
+const EXPORTED_PREFERENCES = ["retentionDays", "retentionMonths", "retentionYears", "keepRunningInTray", "startAtLogin", "autoUpdate", "nightlyUpdates"] as const
 type ExportedPreference = (typeof EXPORTED_PREFERENCES)[number]
 
 /** Where the tray icon lives, as the Settings labels name it. */
 const ICON_LOCATION = process.platform === "darwin" ? "menu bar" : "tray"
 const PREFERENCE_LABELS: Record<ExportedPreference, string> = {
   retentionDays: "Keep backups for",
+  retentionMonths: "Monthly copies",
+  retentionYears: "Yearly copies",
   keepRunningInTray: `Keep running in the ${ICON_LOCATION} when I close the window`,
   startAtLogin: `Start TenuVault in the ${ICON_LOCATION} when I sign in to this computer`,
   autoUpdate: "Download and install updates automatically",
@@ -345,8 +348,14 @@ export class SettingsTransfer {
     const here = this.localTenants().find((entry) => entry.tenantId === tenantId)
     const storage = fileConnection(here, { tenantId, unknown: [] })?.storage
     const { tenantId: _tenantId, ...schedule } = scheduleConfig(this.deps.schedules.list().find((entry) => entry.tenantId === tenantId)) ?? {}
+    // Monthly and yearly copies are shared once an admin has set them, so an update does not look like a change.
+    const { retentionMonths, retentionYears } = this.deps.preferences.saved()
     return {
-      app: { preferences: { retentionDays: this.deps.preferences.get().retentionDays } },
+      app: { preferences: {
+        retentionDays: this.deps.preferences.get().retentionDays,
+        ...(retentionMonths !== undefined && { retentionMonths }),
+        ...(retentionYears !== undefined && { retentionYears }),
+      } },
       tenant: {
         ...this.exportTenantSettings(tenantId),
         storage: storage?.kind === "azure" ? storage : null,
@@ -394,7 +403,7 @@ export class SettingsTransfer {
     const tenantInput = document.tenant
     const pref = input.preferences
     // Older shared documents can include local preferences and branding.
-    const app = { preferences: isObject(pref) ? pick(pref, ["retentionDays"]) : pref }
+    const app = { preferences: isObject(pref) ? pick(pref, HOSTED_PREFERENCES) : pref }
     const tenant: SettingsFileTenant = {
       tenantId, unknown: [],
       services: tenantInput.services,
@@ -456,7 +465,7 @@ export class SettingsTransfer {
         ...(cleaned && { notifications: cleaned }),
       },
     }
-    const sharedDays = record(pref)?.retentionDays
+    const shared = record(pref) ?? {}
     const access = this.deps.hostedAccess
     const changeCloud = tenantInput.cloudBackup !== undefined && !sameCloud(cloud, currentCloud)
     const applyPrepared = () => {
@@ -468,9 +477,13 @@ export class SettingsTransfer {
           result.items.push({ id: item.id, group, label: item.label, outcome: "skipped", message: scheduleBlock })
           continue
         }
-        if (group === "app" && item.id !== "app:retentionDays") continue
-        // A different tenant may have changed the profile while access checks were in flight.
-        if (item.id === "app:retentionDays" && typeof sharedDays === "number" && shorterRetention(this.deps.preferences.get().retentionDays, sharedDays)) continue
+        const preference = HOSTED_PREFERENCES.find(key => item.id === `app:${key}`)
+        if (group === "app" && !preference) continue
+        // A shared value never shortens what this profile keeps without approval. A different tenant may also
+        // have changed the profile while access checks were in flight.
+        const next = preference && shared[preference]
+        const now = preference && this.deps.preferences.get()[preference] || 0
+        if (typeof next === "number" && (preference === "retentionDays" ? shorterRetention(now, next) : next <= now)) continue
         const effect = apply()
         if (effect?.services) (result.servicesEnabled[tenantId] ??= []).push(effect.services.moduleId)
         applied(item.id, group, item.label)
@@ -780,6 +793,29 @@ export class SettingsTransfer {
           state: [current.retentionDays, saved.retentionDays],
           ...(shorter && { warning: retentionWarning(value) }),
           apply: () => void this.deps.preferences.set({ retentionDays: value as number }),
+        }))
+        continue
+      }
+      if (key === "retentionMonths" || key === "retentionYears") {
+        const valid = validRetentionTier(key, value)
+        const now = current[key] ?? 0
+        const shorter = valid && value < now
+        const asDefault = valid && value === now && saved[key] === undefined
+        const unit = key === "retentionMonths" ? "month" : "year"
+        const describeCount = (count: number) => count === 0 ? "Off" : count === 1 ? `1 ${unit}` : `${count} ${unit}s`
+        const note = [
+          "Applies to every tenant on this computer. Changing it needs Pro or MSP.",
+          asDefault && DEFAULT_NOTE,
+        ].filter(Boolean).join(" ")
+        // Community keeps saved copies but cannot change them, as in Settings.
+        const planBlocked = valid && !customRetention && value !== now
+        items.push(this.item(id, label, describeCount(now), valid ? describeCount(value) : shown(value), valid && value === now && !asDefault, !valid ? NOT_VALID
+          : planBlocked ? "Monthly and yearly copies are included in Pro and MSP." : null, {
+          ...(!customRetention && { feature: "customRetention" as const }),
+          note,
+          state: [now, saved[key]],
+          ...(shorter && { warning: "Keeps fewer backups, for every tenant on this computer, also those not in the file. Older backups can be deleted after the next complete backup of a tenant." }),
+          apply: () => void this.deps.preferences.set({ [key]: value as number }),
         }))
         continue
       }

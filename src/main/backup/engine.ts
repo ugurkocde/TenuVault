@@ -15,11 +15,13 @@ export { assertStorageAccountName } from "../../shared/storage-account"
 export { ProtectedBlobError, isImmutabilityRefusal } from "./request"
 import { createHash, randomUUID } from "node:crypto"
 import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_FORMAT_VERSION, BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
+import { datedInFuture, retentionBackupTime, type RetentionPolicy } from "../../shared/backup-retention"
 import { resolveBackupOwnership, type OwnershipFile } from "../../shared/backup-ownership"
 import { BlobLeaseError, BlobWriter, type BlobProtection, type ContainerProtection, ReplacementChangedError, wasDeleteConfirmedUnchanged, type ExpectedReplacement } from "./blob-writer"
 import { createRetentionLeaseManager, hardLinksUnsupportedWarning, LEASE_DURATION_MS, LEASE_DURATION_SECONDS, leaseFailureKey, PERMANENT_LEASE_FAILURE_RUNS, permanentLeaseFailureWarning } from "./retention-lease"
 import { RetentionBudget, RetentionBudgetError, RETENTION_LIMITS, type RetentionLimits } from "./retention-budget"
 import { readRetentionProgress, retentionIdentity, type DeletionJournalEntry, type FreshVerificationProgress, type RetentionProgressStore } from "./retention-progress"
+import { selectTierCopies, type TierCopies } from "./retention-tiers"
 import { RetentionManifestMismatch, verifyHalf, type VerifiedHalf } from "./retention-verification"
 import { GraphSession, type GraphItem, type ReadControl } from "./graph-session"
 import { ReadBudgetError, typeReadBudget, withReadBudget } from "./read-budget"
@@ -42,8 +44,21 @@ import { grantedPermissions } from "../../shared/services/token"
 import { MAX_ITEM_ERRORS, type BackupNotice, type BackupResults, type BackupTypeResult } from "../../shared/backup-results"
 import { classifyAnswer, coverageOf, recordedCoverage, manifestOutcomes, nothingRead, nothingReadReason, signInRefused, skipReason, type Coverage, type RunOutcomes, type SkipCause, type TypeOutcome } from "../../shared/backup-outcomes"
 
+/** The deletions of one pass. The first check runs before every backup, the second before every attempt to start deleting one. */
+type PendingCleanup = (beforeDelete: () => void, checkRule: () => void) => Promise<number>
+
 /** Longest wait for the length of a container policy, with sign-in and the search for a moved account. */
 const POLICY_LOOKUP_TIMEOUT_MS = 60_000
+
+/** Not retried: the whole cleanup ends and starts again with the new settings on the next run. */
+class RetentionSettingsError extends FetchApplicationError {
+  constructor() { super(new Error("The retention settings changed during cleanup")) }
+}
+
+/** Not retried: the copies that take the place of a backup were checked before the first attempt, and may be gone after the wait. */
+class DeleteDeferredError extends FetchApplicationError {
+  constructor() { super(new Error("Storage did not confirm the first deletion")) }
+}
 
 class RetentionClockError extends Error {
   constructor(message: string, readonly untrustedSource = false) {
@@ -198,8 +213,10 @@ export interface BackupEngineDeps {
    * services that are on by default.
    */
   services?: (tenantId: string) => ServiceSelection
-  /** Backups older than this many days are deleted after each backup; 0 keeps everything. */
+  /** Backups older than this many days are deleted after each backup, except monthly and yearly copies; 0 keeps everything. */
   retentionDays?: (tenantId: string) => number
+  /** The monthly and yearly copies to keep beyond the daily window. */
+  retentionTiers?: (tenantId: string) => RetentionPolicy
   retentionLimits?: RetentionLimits
   retentionProgress?: RetentionProgressStore
   recoveryKeyFingerprint?: () => string
@@ -1669,6 +1686,10 @@ export class BackupEngine {
     const complete = !retry && (mixed ? coverageOf(outcomes.types.filter(type => typeForFolder(type.folder)?.volume !== "large")) === "complete" : failures === 0 && !unread && Object.values(largeItems).every(index => index.complete))
     let held = false
     try { held = !!this.deps.holdRetention?.(job.tenantId, job.id) } catch { held = true }
+    // Taken before anything waits: a change of the settings from here on stops the cleanup.
+    const retentionRule = () => JSON.stringify([this.deps.retentionDays?.(job.tenantId) ?? 0, this.deps.retentionTiers?.(job.tenantId)])
+    const plannedRule = retentionRule()
+    const tierPolicy = this.deps.retentionTiers?.(job.tenantId)
     let days = this.deps.retentionDays?.(job.tenantId) ?? 0
     if (!local && deletesAllowed && complete && !held && days > 0 && this.deps.sharedRetention) {
       try {
@@ -1702,19 +1723,31 @@ export class BackupEngine {
         const now = checkClock()
         this.updateTimeDeferral(timeProgressKey, false)
         const keyFingerprint = limits ? this.deps.recoveryKeyFingerprint?.() : undefined
-        const pending: Array<(checkClock: () => void) => Promise<number>> = []
-        const unreadableOlder = await this.applyRetention(job, retentionStorage, backupFolder, isLargeBackup(backupFolder) ? committedLargeManifest : metadata, pending, retentionNetwork.signal, now, keyFingerprint, limits, mixed, committedLargeManifest, days)
+        const pending: PendingCleanup[] = []
+        const current = isLargeBackup(backupFolder) ? committedLargeManifest : metadata
+        const written = new Map<string, Record<string, unknown>>()
+        if (current) written.set(backupFolder, current)
+        if (mixed && committedLargeManifest) written.set(largeFolder, committedLargeManifest)
+        const tiers = await this.tierCopies(job, retentionStorage, tierPolicy, written, retentionNetwork.signal, now, limits, days)
+        const unreadableOlder = await this.applyRetention(job, retentionStorage, backupFolder, current, pending, retentionNetwork.signal, now, keyFingerprint, limits, mixed, committedLargeManifest, days, tiers)
         let unreadableLarge = 0
         if (mixed && committedLargeManifest) {
-          unreadableLarge = await this.applyRetention(job, retentionStorage, largeFolder, committedLargeManifest, pending, retentionNetwork.signal, now, keyFingerprint, limits, mixed, undefined, days)
+          unreadableLarge = await this.applyRetention(job, retentionStorage, largeFolder, committedLargeManifest, pending, retentionNetwork.signal, now, keyFingerprint, limits, mixed, undefined, days, tiers)
         }
+        const checkRule = () => { if (retentionRule() !== plannedRule) throw new RetentionSettingsError() }
         const beforeDelete = () => {
           checkClock()
+          checkRule()
           if (limits && keyFingerprint !== this.deps.recoveryKeyFingerprint?.()) throw new Error("The recovery key changed during retention")
         }
         beforeDelete()
         let deletionWarnings = 0
-        for (const apply of pending) deletionWarnings += await apply(beforeDelete)
+        for (const apply of pending) deletionWarnings += await apply(beforeDelete, checkRule)
+        if (tiers?.count) this.write(job, `Kept ${tiers.count} older backup${tiers.count === 1 ? "" : "s"} for monthly or yearly retention.`, "info")
+        if (tiers?.unread) {
+          retentionWarnings++
+          this.write(job, `Could not read ${tiers.unread} backup${tiers.unread === 1 ? "" : "s"}. Every backup from the same month or year was kept.`, "warning")
+        }
         const policyEnd = this.latestPolicyEnd.get(job)
         if (policyEnd) this.write(job, `The latest immutability policy of expired backups ends on ${new Date(policyEnd).toISOString().slice(0, 10)}.`, "info")
         if (unreadableOlder || unreadableLarge || deletionWarnings) retentionWarnings++
@@ -1818,6 +1851,54 @@ export class BackupEngine {
     }
   }
 
+  /** The monthly and yearly copies of this run, or undefined when both tiers are off. Only reads. */
+  private async tierCopies(job: BackupJob, storage: BlobWriter, policy: RetentionPolicy | undefined, written: Map<string, Record<string, unknown>>, signal: AbortSignal, now: number, limits: RetentionLimits | undefined, days: number): Promise<TierCopies | undefined> {
+    if (days <= 0 || !(policy?.retentionMonths || policy?.retentionYears)) return undefined
+    const metered = () => limits ? storage.withBudget(new RetentionBudget(limits)) : storage
+    // Folders of older runbooks are never copies, but show whether another tenant uses the storage.
+    const ordinary = await metered().list("", "/")
+    // Only a run with large types cleans up large backups, so unavailable large storage never stops the others.
+    const large = [...written.keys()].some(isLargeBackup) ? await metered().list("backup-large-", "/", LARGE_BACKUP_CONTAINER, true) : { blobs: [], prefixes: [] }
+    const marked = new Set([...ordinary.blobs, ...large.blobs].map(untrustedTimeFolder))
+    const names = [...ordinary.prefixes.map(prefix => prefix.slice(0, -1)), ...[...large.prefixes, ...large.blobs].map(name => name.split("/")[0]!).filter(isLargeBackup)]
+    const folders: string[] = []
+    const undated: string[] = []
+    for (const folder of new Set(names)) {
+      const parsed = parseBackupName(folder)
+      if (!parsed || written.has(folder)) continue
+      const time = Date.parse(parsed.timestamp)
+      if (datedInFuture(time, now, marked.has(folder)) || retentionBackupTime(folder) === null) undated.push(folder)
+      else folders.push(folder)
+    }
+    const started = new Set<string>()
+    const uncertain = new Set<string>()
+    for (const large of new Set([...written.keys()].map(isLargeBackup))) {
+      const key = `${job.tenantId}/${job.storageAccountName}/${large}`
+      const { deletions } = readRetentionProgress(this.deps.retentionProgress?.get(key) ?? this.retentionProgress.get(key))
+      for (const journal of Object.values(deletions ?? {})) {
+        let incomplete = journal.deleted.length > 0 || Boolean(journal.absent?.length)
+        // A run that ended abruptly did not record its last deletes.
+        if (!incomplete) {
+          try {
+            const listed = new Set<string>()
+            for (const prefix of journal.prefixes) for (const name of (await metered().listFolder(prefix)).blobs) listed.add(name)
+            incomplete = Object.keys(journal.remaining).some(name => !listed.has(name))
+          } catch (error) {
+            if (!unreadableForRetention(error, signal)) throw error
+            for (const prefix of journal.prefixes) uncertain.add(prefix.slice(0, -1))
+          }
+        }
+        if (incomplete) for (const prefix of journal.prefixes) started.add(prefix.slice(0, -1))
+      }
+    }
+    return selectTierCopies({
+      policy, days, now, folders, undated, written, started, uncertain,
+      tenant: job.tenantId.toLowerCase(),
+      read: (folder, file) => readForRetention(metered(), `${folder}/${file}`, signal),
+      each: (entries, task) => pool(entries, CONCURRENCY, task, signal),
+    })
+  }
+
   /**
    * Deletes backup folders older than the retention period, never the one just written, and never the
    * newest backup that holds a type the current backup left out: a backup of fewer types must not
@@ -1828,7 +1909,7 @@ export class BackupEngine {
    * either count as this tenant's unless the container also holds a backup recorded as another
    * tenant's, or one whose metadata or marker cannot be read.
    */
-  private async applyRetention(job: BackupJob, storage: BlobWriter, current: string, written: Record<string, unknown> | null, pending: Array<(checkClock: () => void) => Promise<number>>, signal: AbortSignal, now: number, keyFingerprint?: string, limits?: RetentionLimits, mixed = false, writtenCompanion?: Record<string, unknown> | null, days = this.deps.retentionDays?.(job.tenantId) ?? 0): Promise<number> {
+  private async applyRetention(job: BackupJob, storage: BlobWriter, current: string, written: Record<string, unknown> | null, pending: PendingCleanup[], signal: AbortSignal, now: number, keyFingerprint?: string, limits?: RetentionLimits, mixed = false, writtenCompanion?: Record<string, unknown> | null, days = this.deps.retentionDays?.(job.tenantId) ?? 0, tiers?: TierCopies): Promise<number> {
     if (days <= 0) return 0
     const cutoff = now - days * DAY_MS
     const metered = () => limits ? storage.withBudget(new RetentionBudget(limits)) : storage
@@ -1988,16 +2069,7 @@ export class BackupEngine {
     const unreadable = new Set<number>()
     let unreadableReason = ""
     // Unknown ownership makes the container shared. Only explicitly owned candidates can still be removed.
-    const readFile = async (writer: BlobWriter, name: string): Promise<OwnershipFile> => {
-      try {
-        const value = await writer.readJson(name)
-        return value === null ? { kind: "missing" } : { kind: "found", value }
-      } catch (error) {
-        signal.throwIfAborted()
-        if ((error instanceof InventoryDamagedError && !error.recoveryConflict) || !(error instanceof RequestTimeoutError || error instanceof FetchApplicationError || error instanceof StorageError)) throw error
-        return { kind: "unreadable", error }
-      }
-    }
+    const readFile = (writer: BlobWriter, name: string) => readForRetention(writer, name, signal)
     const candidateWriters = backups.map(metered)
     let hasNonConflictUnreadable = false
     await pool(backups.map((backup, index) => ({ backup, index })), CONCURRENCY, async ({ backup, index }) => {
@@ -2384,6 +2456,7 @@ export class BackupEngine {
     let removed = 0
     let kept = 0
     let keptForGroups = 0
+    let keptForCopies = 0
     let unowned = 0
     let protectedKept = 0
     let protectedUntil = 0
@@ -2401,12 +2474,18 @@ export class BackupEngine {
       folders: string[]
       untagged: boolean
       replacements: Array<{ prefix: string; blobs: Map<string, string> }>
+      /** Newer monthly or yearly copies that leave no room for this backup. Checked, but not leased. */
+      displacing?: Array<{ prefix: string; blobs: Map<string, string> }>
       writer: BlobWriter
       resumed?: boolean
     }> = []
+    const failedReviews = new Set<string>()
+    const failedCopies = new Set<string>()
     const keptForReview = (prefix: string, error: unknown) => {
       signal.throwIfAborted()
       if ((error instanceof InventoryDamagedError && !error.recoveryConflict) || error instanceof TokenError || error instanceof RetentionClockError || (!limits && error instanceof RetentionManifestMismatch)) throw error
+      failedReviews.add(prefix)
+      if (failedCopies.has(prefix)) return
       unverified++
       noteRepeatedFailure(prefix)
       const reason = error instanceof Error ? error.message : String(error)
@@ -2435,6 +2514,54 @@ export class BackupEngine {
     }
     if (typeof anchorManifest.CompanionBackup === "string" && isBackupName(anchorManifest.CompanionBackup)) {
       protectedPrefixes.add(`${anchorManifest.CompanionBackup}/`)
+    }
+    // An expired backup goes only while the copy that stays for its month or year is whole.
+    type Copy = { prefix: string; blobs: Map<string, string> }
+    const wholeCopies = new Map<string, Copy | null>()
+    const checkCopy = async (folder: string): Promise<Copy | null> => {
+      const prefix = `${folder}/`
+      if (failedReviews.has(prefix)) return null
+      try {
+        let claim: OwnershipFile | undefined
+        const { manifest, owner } = await resolveBackupOwnership(async file => {
+          const read = await readFile(metered(), prefix + file)
+          if (file === BACKUP_OWNER_FILE) claim = read
+          return read
+        }, tenant)
+        if (manifest.kind === "unreadable") throw manifest.error
+        if (owner.kind === "unreadable") throw owner.error
+        if (manifest.kind !== "found" || owner.kind === "other" || !tiers!.sameOwner(folder, owner.kind === "owned" ? "this" : owner.kind) || !tiers!.unchanged(folder, manifest.metadata)) throw new Error("its manifest changed during retention")
+        return { prefix, blobs: (await verify(metered(), prefix, manifest.metadata, undefined, claim)).blobs }
+      } catch (error) {
+        keptForReview(prefix, error)
+        failedCopies.add(prefix)
+        return null
+      }
+    }
+    /** What a deletion depends on: its replacements and the verified copies. Null when the backup has to stay. */
+    const dependencies = async (prefix: string, manifest: Record<string, unknown> | null): Promise<{ replacements: Copy[]; displacing?: Copy[] } | null> => {
+      const folder = prefix.slice(0, -1)
+      if (!tiers) return { replacements: [...replacements] }
+      if (tiers.keeps(folder, manifest)) return null
+      const whole = async (folders: string[]): Promise<Copy[] | null> => {
+        const copies: Copy[] = []
+        for (const copy of folders) {
+          if (!wholeCopies.has(copy)) wholeCopies.set(copy, await checkCopy(copy))
+          const checked = wholeCopies.get(copy)
+          if (!checked) return null
+          copies.push(checked)
+        }
+        return copies
+      }
+      const copies = await whole(tiers.copiesFor(folder))
+      const displacing = copies && await whole(tiers.displacing(folder))
+      if (!copies || !displacing) {
+        keptForCopies++
+        return null
+      }
+      const add = (known: Copy[], more: Copy[]) => more.filter(copy => !known.some(({ prefix: other }) => other === copy.prefix))
+      const needed = [...replacements, ...add(replacements, copies)]
+      return { replacements: needed, displacing: add(needed, displacing) }
     }
     const discardJournal = (primaryPrefix: string, reason: string) => {
       if (state.deletions) delete state.deletions[primaryPrefix]
@@ -2557,6 +2684,13 @@ export class BackupEngine {
         }
       }
 
+      // A deletion that already removed files goes on. A planned one ends if the backup became a monthly or yearly copy.
+      const planned = tiers !== undefined && !journal.prefixes.some(prefix => tiers.started.has(prefix.slice(0, -1)))
+      if (planned && journal.prefixes.some(prefix => tiers.selected(prefix.slice(0, -1)))) {
+        delete state.deletions![primaryPrefix]
+        saveProgress()
+        return
+      }
       const listings = new Map<string, VerifiedHalf["listing"]>()
       let listedCount = 0
       for (const prefix of journal.prefixes) {
@@ -2897,6 +3031,8 @@ export class BackupEngine {
         saveProgress()
         return
       }
+      const needed = planned ? await dependencies(primaryPrefix, halfRecords.get(primaryPrefix)?.metadata ?? null) : { replacements: [...replacements] }
+      if (!needed) return
       const deletion = deletionWriter(totalBlobs)
       if (limits) review(primaryPrefix).attempts = 0
       plan.push({
@@ -2906,7 +3042,7 @@ export class BackupEngine {
         ...(remnantCompanion ? { companion: remnantCompanion } : {}),
         folders: journal.folders,
         untagged: effectiveUntagged,
-        replacements: [...replacements],
+        ...needed,
         writer: deletion,
         resumed: true,
       })
@@ -2963,6 +3099,7 @@ export class BackupEngine {
             }
           }
           if (!owned || !modern) { remnants.unowned++; remnants.unownedBytes += bytes; if (backup.time < cutoff) unowned++; continue }
+          if (tiers?.keeps(id, metadata ?? null)) continue
           // A remnant keeps every type it read completely, even when the half as a whole is incomplete
           // or its companion is missing, so it is never removed while it holds a type's newest copy.
           const providesCoverage = [...completeFolders(metadata)].filter(folder => uncovered.has(folder))
@@ -2973,6 +3110,8 @@ export class BackupEngine {
             [...verified.counts.keys()].some(folder => uncovered.has(folder) || !typeForFolder(folder))) {
             remnants.kept++; remnants.keptBytes += bytes; continue
           }
+          const needed = await dependencies(backup.prefix, metadata ?? null)
+          if (!needed) continue
           const deletion = deletionWriter(verified.blobs.size)
           if (limits) review(backup.prefix).attempts = 0
           plan.push({
@@ -2982,7 +3121,7 @@ export class BackupEngine {
             ...(isBackupName(linked) ? { companion: `${linked}/` } : {}),
             folders: [...verified.counts.keys()],
             untagged: false,
-            replacements: [...replacements],
+            ...needed,
             writer: deletion,
           })
           continue
@@ -3006,12 +3145,14 @@ export class BackupEngine {
         const holds = Array.isArray(metadata.Outcomes) ? completeFolders(metadata) : complete ? indexedFolders(metadata, restorableFolders(metadata)) : new Set<string>()
         // Authenticate the files before counting any older backup as the only remaining copy.
         const providesCoverage = [...holds, ...(paired && companion ? indexedFolders(companion, restorableFolders(companion)) : [])].filter(folder => uncovered.has(folder))
-        const expired = backup.time < cutoff && (!paired || (
+        const expired = backup.time < cutoff && !tiers?.keeps(backup.prefix.slice(0, -1), metadata) && (!companion || !tiers?.keeps(String(companionId), companion)) && (!paired || (
           Date.parse(parseBackupName(String(companionId))!.timestamp) < cutoff
           && [...restorableFolders(companion!)].every(folder => covered.has(folder))
         ))
         const verified = await verify(writer, backup.prefix, metadata, undefined, entry.claim)
         const other = companion && await verify(metered(), `${companionId}/`, companion)
+        if (tiers?.unchanged(backup.prefix.slice(0, -1), metadata) && tiers.sameOwner(backup.prefix.slice(0, -1), entry.owner)) wholeCopies.set(backup.prefix.slice(0, -1), { prefix: backup.prefix, blobs: verified.blobs })
+        if (other && tiers?.unchanged(String(companionId), companion)) wholeCopies.set(String(companionId), { prefix: `${companionId}/`, blobs: other.blobs })
         const coverage = providesCoverage.filter(folder => {
           const inventory = other && companion && restorableFolders(companion).has(folder) ? companion : metadata
           return inventory.Items !== undefined || inventory.ItemCounts !== undefined || inventory.LargeItems !== undefined || Array.isArray(inventory.Outcomes)
@@ -3027,6 +3168,8 @@ export class BackupEngine {
           if (holdsNewestGroups) keptForGroups++
           else if (providesCoverage.length || payloadFolders.some(folder => uncovered.has(folder) || !typeForFolder(folder))) kept++
           else {
+            const needed = await dependencies(backup.prefix, metadata)
+            if (!needed) continue
             const deletion = deletionWriter(verified.blobs.size + (other ? other.blobs.size : 0))
             plan.push({
               halves: other ? [verified, other] : [verified],
@@ -3034,7 +3177,7 @@ export class BackupEngine {
               remnant: false,
               folders: payloadFolders,
               untagged: entry.owner === "untagged",
-              replacements: [...replacements],
+              ...needed,
               writer: deletion,
             })
           }
@@ -3196,7 +3339,7 @@ export class BackupEngine {
         if ((await protectionOf(metered(), prefix))?.answered) this.reportsProtection.add(job.storageAccountName)
       }
     }
-    pending.push(async beforeDelete => {
+    pending.push(async (beforeDelete, checkRule) => {
       let warnings = replacementChangedDuringRun ? 1 : 0
       let completedPlan = !replacementChangedDuringRun
       let leaseAcquiredThisRun = false
@@ -3215,7 +3358,7 @@ export class BackupEngine {
         try {
           if (localStorage) {
             const lockContainers = [...new Set([lockContainer, ...unit.prefixes.map(prefix => backupContainer(prefix))])].sort()
-            const replacementPrefixes = unit.replacements.map(rep => rep.prefix)
+            const replacementPrefixes = [...unit.replacements, ...unit.displacing ?? []].map(rep => rep.prefix)
             try {
               // Acquiring the local lock also registers the in-process write guard on `replacementPrefixes`
               // before the final identity check below; release happens in `finally`.
@@ -3281,7 +3424,7 @@ export class BackupEngine {
             }
           }
           try {
-            await verifyReplacements(unit.replacements)
+            await verifyReplacements([...unit.replacements, ...unit.displacing ?? []])
           } catch (error) {
             if (!(error instanceof ReplacementChangedError)) throw error
             warnings++
@@ -3293,6 +3436,21 @@ export class BackupEngine {
           // Leasing and checking the replacements takes time, so a hold placed meanwhile is looked for once more
           // right before the first delete. Azure cannot tie a delete to the absence of a hold.
           if (!localStorage && await keepProtected(unit, true)) continue
+          // Without a lease, the copies that take this backup's place are looked at last.
+          if (!localStorage && unit.displacing?.length) {
+            try {
+              await verifyReplacements(unit.displacing)
+            } catch (error) {
+              if (!(error instanceof ReplacementChangedError)) throw error
+              warnings++
+              this.write(job, `Kept remaining backups: ${error.message}.`, "warning")
+              completedPlan = false
+              stopCleanup = true
+              break
+            }
+          }
+          // The checks above take time as well, and an admin may have changed how long backups are kept.
+          beforeDelete()
           const verified = new Map(unit.halves.flatMap(half => [...half.blobs]))
           const size = (name: string) => unit.halves.reduce((sum, half) => sum + (half.listing.sizes.get(name) ?? 0), 0)
           const manifests = new Set(unit.prefixes.map(prefix => `${prefix}metadata.json`))
@@ -3315,6 +3473,8 @@ export class BackupEngine {
           state.deletions[primaryPrefix] = journal
           saveProgress()
           let deleted = 0
+          // A retry can wait for a while. Until the first file is gone, the backup can still be kept.
+          const begun = journal.deleted.length > 0 || Boolean(journal.absent?.length)
           let remaining = names.reduce((sum, name) => sum + size(name), 0)
           const expectedReplacements: ExpectedReplacement[] | undefined = localStorage
             ? unit.replacements.map(rep => ({ prefix: rep.prefix, blobs: Object.fromEntries(rep.blobs) }))
@@ -3322,8 +3482,14 @@ export class BackupEngine {
           const remove = async (name: string) => {
             if (leaseManager) await leaseManager.ensureFresh()
             if (localStorage) await verifyReplacements(unit.replacements)
+            let attempts = 0
+            const beforeAttempt = () => {
+              if (begun || deleted > 0) return
+              checkRule()
+              if (attempts++ && unit.displacing?.length) throw new DeleteDeferredError()
+            }
             try {
-              await unit.writer.delete(name, verified.get(name)!, localLocks.get(backupContainer(name)), expectedReplacements)
+              await unit.writer.delete(name, verified.get(name)!, localLocks.get(backupContainer(name)), expectedReplacements, beforeAttempt)
             } catch (error) {
               if (error instanceof ReplacementChangedError && error.restoredEtag && Object.hasOwn(journal.remaining, name)) {
                 journal.remaining[name] = error.restoredEtag
@@ -3361,6 +3527,12 @@ export class BackupEngine {
             if (deleted) {
               warnings++
               this.write(job, `Retention partly removed ${unit.prefixes.join(", ")}. Remaining files were kept for recovery.`, "warning")
+            }
+            if (error instanceof DeleteDeferredError) {
+              warnings++
+              this.write(job, `Kept ${unit.prefixes.join(", ")} for now because storage did not confirm the first deletion. The next backup checks the copies that take its place again.`, "warning")
+              completedPlan = false
+              continue
             }
             if (error instanceof ReplacementChangedError) {
               warnings++
@@ -3441,6 +3613,7 @@ export class BackupEngine {
       reportRemnants()
       if (removed > 0) this.write(job, `Removed ${removed} backup${removed === 1 ? "" : "s"} older than ${days} days.`, "info")
       if (kept > 0) this.write(job, `Kept ${kept} older backup${kept === 1 ? "" : "s"} because ${kept === 1 ? "it holds" : "they hold"} the newest copy of types this backup leaves out.`, "info")
+      if (keptForCopies > 0) this.write(job, `Kept ${keptForCopies} older backup${keptForCopies === 1 ? "" : "s"} because the copy that stays for the same month or year could not be verified.`, "warning")
       if (keptForGroups > 0) this.write(job, `Kept ${keptForGroups} older backup${keptForGroups === 1 ? "" : "s"} with the newest complete membership for one or more assigned Entra groups.`, "info")
       if (protectedKept > 0) {
         this.write(job, `Kept ${protectedKept} older backup${protectedKept === 1 ? "" : "s"} protected by the storage account's immutability policy or legal hold.`, "info")
@@ -3531,6 +3704,23 @@ export class BackupEngine {
       this.jobs.delete(oldest.id)
     }
   }
+}
+
+/** Reads a backup's manifest or marker for retention. A file that cannot be read is an answer, a lost connection is not. */
+async function readForRetention(writer: BlobWriter, name: string, signal: AbortSignal): Promise<OwnershipFile> {
+  try {
+    const value = await writer.readJson(name)
+    return value === null ? { kind: "missing" } : { kind: "found", value }
+  } catch (error) {
+    if (!unreadableForRetention(error, signal)) throw error
+    return { kind: "unreadable", error }
+  }
+}
+
+/** Whether a failed read concerns the file or folder only. Everything else ends the cleanup. */
+function unreadableForRetention(error: unknown, signal: AbortSignal): boolean {
+  signal.throwIfAborted()
+  return !(error instanceof InventoryDamagedError && !error.recoveryConflict) && (error instanceof RequestTimeoutError || error instanceof FetchApplicationError || error instanceof StorageError)
 }
 
 /**

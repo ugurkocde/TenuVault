@@ -1,3 +1,4 @@
+import type { RetentionQuality } from "../../../shared/backup-retention"
 import type { BackupCoverageIssue } from "../../../shared/tenant-connection"
 
 /** A backup as /api/list-backups describes it. */
@@ -22,6 +23,8 @@ export interface BackupSummary {
   /** Stored bytes per registry folder, from the same listing as `counts`. */
   sizes?: Record<string, number>
   scope: { excluded: string[]; included?: string[]; description: string } | null
+  /** What the backup is worth as a monthly or yearly copy, or null when it cannot be one. */
+  retentionQuality?: RetentionQuality | null
   failures?: number
   skippedTypes?: string[]
   failedTypes?: string[]
