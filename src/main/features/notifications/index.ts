@@ -8,7 +8,7 @@ import { changeEvent } from "../../../shared/notifications/audit"
 import { describeConditions, hasConditions, isChangeEventType, parseConditions, parseDelivery, watcherAlertsHash } from "../../../shared/notifications/alerts"
 import { DEFAULT_CARD_LAYOUT, isDefaultLayout, parseCardLayout, styleIssues } from "../../../shared/notifications/layout"
 import { isWebhookFormat, WEBHOOK_FORMATS, webhookBody } from "../../../shared/notifications/formats"
-import { channelFormat, isWebhookPreset, WEBHOOK_FORMAT_INFO, WEBHOOK_PRESET_INFO } from "../../../shared/notifications/webhook-presets"
+import { channelFormat, isReservedHeader, isWebhookPreset, WEBHOOK_FORMAT_INFO, WEBHOOK_PRESET_INFO } from "../../../shared/notifications/webhook-presets"
 import { canRead, type FeatureDeps } from "../deps"
 import { normalizeBackupStatus } from "../../../portal/lib/backup-health"
 import type { BackupSummary } from "../../../portal/components/backup/types"
@@ -761,7 +761,7 @@ function webhookSettings(current: Pick<ChannelRecord, "headerName" | "headerValu
 
 function checkWebhookHeader(settings: WebhookSettings, before: string | null): void {
   // TenuVault sends these itself. A channel saved with one of them before keeps it.
-  if (settings.headerName && settings.headerName !== before && /^(x-tenuvault-.*|x-splunk-request-channel)$/i.test(settings.headerName)) throw new FeatureError("TenuVault uses that header itself. Pick another header name.")
+  if (settings.headerName !== before && isReservedHeader(settings.headerName)) throw new FeatureError("TenuVault uses that header itself. Pick another header name.")
   if (settings.signRequests && !settings.headerValue) throw new FeatureError("Request signing needs a secret value.")
   const header = validateHeader(settings.headerName, settings.headerValue)
   if (!header.ok && !(settings.signRequests && !settings.headerName && settings.headerValue)) throw new FeatureError(header.error)
