@@ -89,6 +89,12 @@ function Invoke-TvHttp {
                 return @{ Status = 201 }
             }
             $script:backupBlobs[$Uri] = $BodyBytes.Length
+            if ($targetUri.AbsolutePath -like "*/auditEvents.json") { $script:auditBody = $BodyBytes }
+        } elseif ($Method -eq "Get" -and $targetUri.AbsolutePath -like "*/auditEvents.json") {
+            # Another file of the same length, which names and sizes cannot tell apart.
+            $bytes = [byte[]]$script:auditBody.Clone()
+            if ($script:copyScenario -eq "audit-changed") { $bytes[$bytes.Length - 1] = 32 }
+            return @{ Status = 200; Bytes = $bytes }
         } elseif ($targetUri.Query -like "*comp=list&prefix=*") {
             $container = $targetUri.GetLeftPart([UriPartial]::Path) + "/"
             $prefix = [uri]::UnescapeDataString(($targetUri.Query -split "prefix=")[1].Split("&")[0])
@@ -200,7 +206,8 @@ if ($SecondaryCopyTests) {
         return $task.Task
     }
     [Environment]::SetEnvironmentVariable("TenuVaultProfileFolders-daily", "DeviceConfigurations")
-    foreach ($scenario in "verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "off") {
+    foreach ($scenario in "verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "off") {
+        [Environment]::SetEnvironmentVariable("TenuVaultArchiveIntuneAudit", $(if ($scenario -like "audit*") { "true" } else { $null }))
         # The answer of the slow retry asks for 60 seconds, more than the copy has left.
         $script:CopyLimitMinutes = if ($scenario -eq "no-time") { -1 } elseif ($scenario -eq "slow-retry") { 0.75 } else { 150 }
         $BackupProfile = if ($scenario -eq "profile") { "daily" } else { "" }

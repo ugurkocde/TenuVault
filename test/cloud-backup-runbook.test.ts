@@ -1164,7 +1164,7 @@ describe("Secondary cloud backup copies", () => {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/plain-run.ps1", import.meta.url))
     const runs = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-SecondaryCopyTests"], { encoding: "utf8", timeout: 60_000 })
       .trim().split(/\r?\n/).map((line) => JSON.parse(line) as Run & { scenario: string; copyAttempts: number })
-    expect(runs.map((run) => run.scenario)).toEqual(["verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "off"])
+    expect(runs.map((run) => run.scenario)).toEqual(["verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "off"])
     // A lost answer for the claim or the manifest does not turn a complete copy into a failed one.
     for (const name of ["manifest-retry", "owner-retry"]) {
       const run = runs.find((entry) => entry.scenario === name)!
@@ -1173,7 +1173,7 @@ describe("Secondary cloud backup copies", () => {
     }
     for (const run of runs.filter((entry) => !["manifest-retry", "owner-retry"].includes(entry.scenario))) {
       const profile = run.scenario === "profile"
-      const verified = run.scenario === "verified" || run.scenario === "data-retry" || profile
+      const verified = run.scenario === "verified" || run.scenario === "data-retry" || run.scenario === "audit" || profile
       const primaryWarnings = run.scenario === "primary-warnings"
       const malformed = run.scenario === "malformed"
       const off = run.scenario === "off"
@@ -1208,7 +1208,7 @@ describe("Secondary cloud backup copies", () => {
       if (copy === "Failed") {
         expect(outcome.failures).toBe(0)
         expect(alert.summary).toContain("secondary copy could not be verified")
-        expect(run.output!.join("\n")).toContain(run.scenario === "wrong-size" ? "blob names or sizes differ" : malformed ? "separate storage account" : noTime || slowRetry ? "the second copy was stopped" : "HTTP 403")
+        expect(run.output!.join("\n")).toContain(run.scenario === "wrong-size" ? "blob names or sizes differ" : run.scenario === "audit-changed" ? "the Intune audit archive differs" : malformed ? "separate storage account" : noTime || slowRetry ? "the second copy was stopped" : "HTTP 403")
       }
       const secondary = run.calls.filter((call) => call.uri.includes("stcontosorecovery.blob.core.windows.net"))
       const copies = secondary.filter((call) => call.method === "Put")

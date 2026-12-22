@@ -41,6 +41,7 @@ type Fixture = {
   files: Record<string, Record<string, unknown> | "unreadable">
   pages: (Page | "timeout")[]
   maxBytes?: number
+  searchSeconds?: number
 }
 // The desktop puts the filter back on a continuation link that left it out; the runbook follows the link as it is.
 const query = (url: string) => {
@@ -102,7 +103,7 @@ async function runDesktop(retry: boolean, source = fixture) {
       return { value: data, sha256: sha256Of(JSON.stringify(data)) }
     },
     put,
-  }, graph, input.tenant, input.current, new Date(input.started), { signal: deadline.signal, maxBytes: input.maxBytes, note: message => notes.push(message) })
+  }, graph, input.tenant, input.current, new Date(input.started), { signal: deadline.signal, maxBytes: input.maxBytes, ...(input.searchSeconds === undefined ? {} : { searchMs: input.searchSeconds * 1000 }), note: message => notes.push(message) })
   if (!window) return { result: { window: null!, reads, notes, archive: null! }, attempts }
   const [name, body] = put.mock.calls[0]!
   // Each runner writes its own JSON spacing, so the hash is checked here and left out of the comparison.
@@ -150,6 +151,30 @@ describe("Intune audit checkpoint recovery", () => {
     expect(result.archive.body.value).toEqual([late, fresh])
     if (problem !== "deleted") expect(result.notes).toEqual([expect.stringContaining(`Skipped ${previous}`)])
     assertParity(result, input)
+  }, 25_000)
+
+  it("starts with the whole history when the search for an archive takes too long", async () => {
+    const input = { ...fixture, searchSeconds: 0, pages: Array.from({ length: 365 }, (_, day) => ({ value: day === 364 ? [late, fresh] : [] })) }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: "2025-11-23T12:00:00.000Z", to: started, count: 2 })
+    expect(result.notes).toEqual([expect.stringContaining("Stopped looking for an earlier Intune audit archive")])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("looks past old item retries for the checkpoint", async () => {
+    const input = { ...fixture, folders: [...folders, "backup-retry-2024-01-01-120000"] }
+    const { result } = await runDesktop(false, input)
+    expect(result.window.from).toBe(from)
+    assertParity(result, input)
+  }, 25_000)
+
+  it.each([
+    ["an empty continuation link", { value: [late], "@odata.nextLink": "" }],
+    ["a link to another collection", { value: [late], "@odata.nextLink": "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations?$skiptoken=2" }],
+  ])("never takes %s for the end of the events", async (_name, page) => {
+    const input = { ...fixture, pages: [page, { value: [] }] }
+    await expect(runDesktop(false, input)).rejects.toThrow()
+    if (pwsh) expect(() => runCloud(input)).toThrow("invalid Intune audit collection")
   }, 25_000)
 
   it.each([
