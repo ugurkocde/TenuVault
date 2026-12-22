@@ -17,7 +17,7 @@ if (process.platform === 'win32') {
   const created = []
   try {
     const helperPath = join(folder, 'TenuVault.Certificates.exe'), bundle = join(folder, 'certificates.cjs')
-    buildCertificateHelper(helperPath)
+    buildCertificateHelper(helperPath, { release: false })
     await build({
       stdin: { contents: 'export * from "./src/main/auth/windows-certificates"; export * from "./src/main/auth/client-assertion"', resolveDir: root, loader: 'ts' },
       bundle: true, platform: 'node', format: 'cjs', outfile: bundle, logLevel: 'error',

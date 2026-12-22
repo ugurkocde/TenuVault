@@ -159,10 +159,10 @@ export class SharedPolicies {
     return current && !current.secondaryUnavailable ? current.policy.secondaryId : null
   }
 
-  finish(id: string, token: string, outcome: ScheduledRunResult & { reconciliationOnly?: boolean }, pending?: PendingCommit) {
+  finish(id: string, token: string, outcome: ScheduledRunResult & { reconciliationOnly?: boolean; retry?: boolean }, pending?: PendingCommit) {
     const tenant = canonical(id)
     this.authority.authorize(tenant, "claim")
-    const retry = !!pending || (outcome.status !== "Completed" && !outcome.credential)
+    const retry = !!pending || (outcome.retry ?? (outcome.status !== "Completed" && !outcome.credential))
     // An ambiguous write counts when dispatched. Later reads never spend another attempt.
     const count = outcome.reconciliationOnly || (!pending && (outcome.status === "Cancelled" || outcome.unreachable)) ? 0 : 1
     const result = this.db.prepare(`UPDATE schedule_claims SET token=NULL, attempts=attempts+?, pending_commit=?, next_try=?

@@ -1,5 +1,5 @@
 import { UiText, uiKnown, uiLanguage, uiText, useUiText } from "@desktop/lib/i18n"
-import { OTHER_SCHEDULE_OWNER, scheduleOwnerHelp, SHARED_ACCESS_PAUSE } from "../../shared/hosted-settings"
+import { OTHER_SCHEDULE_OWNER, UNCONFIRMED_SCHEDULE_OWNER, scheduleOwnerHelp, SHARED_ACCESS_PAUSE } from "../../shared/hosted-settings"
 import { useHostedSetup, waitingForSharedAccess } from "./SharedSetupNotice"
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
@@ -186,6 +186,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const sharedPause = waiting
     ? sharedSetup?.scheduleUsesValidatedStorage ? undefined : SHARED_ACCESS_PAUSE
     : ownedElsewhere ? OTHER_SCHEDULE_OWNER : current?.lastSkipped?.reason
+  const reviewSharedSettings = sharedPause === SHARED_ACCESS_PAUSE || sharedPause === OTHER_SCHEDULE_OWNER || sharedPause === UNCONFIRMED_SCHEDULE_OWNER
   const schedulePaused = !!sharedPause
   const otherPaused = !azurePaused && Boolean(current?.enabled && current.pausedReason)
   const effective = useMemo(() => current?.enabled && !azurePaused && !otherPaused && !schedulePaused ? effectiveSchedule(current) : null, [current, azurePaused, otherPaused, schedulePaused])
@@ -260,7 +261,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
 
         {sharedPause && <NoticeCard tone="warning" summary={uiKnown(sharedPause)}
           details={sharedPause === OTHER_SCHEDULE_OWNER ? uiKnown(scheduleOwnerHelp(!!sharedSetup?.enabled)) : undefined}
-          action={<Link to={`/portal/settings?section=transfer&tenant=${tenantId}`} className={noticeActionClass}>{ui("settings.reviewSharedSettings")}</Link>} />}
+          action={reviewSharedSettings && <Link to={`/portal/settings?section=transfer&tenant=${tenantId}`} className={noticeActionClass}>{ui("settings.reviewSharedSettings")}</Link>} />}
         {fallbackWeekday !== undefined && current && <NoticeCard summary={ui("settings.runsWeeklyOnWeekdayAt", { weekday: weekdayName(fallbackWeekday), time: current.time })} />}
         {otherPaused && current?.pausedReason && (
           <NoticeCard

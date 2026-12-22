@@ -1398,6 +1398,9 @@ export class BackupEngine {
                 network.signal.throwIfAborted()
                 if (signInEnded(error)) throw error
                 group.membersIncomplete = true
+                if (error instanceof GraphError && error.status === 403) {
+                  warn("Microsoft Graph refused access to members of referenced Entra groups. Add GroupMember.Read.All (or Group.Read.All) to capture group membership.")
+                }
               }
               group.members = [...members.values()].sort((a, b) => a.id.localeCompare(b.id))
               if (group.membersIncomplete) warn(`Membership for Entra group ${id} was only partially captured.`)
@@ -1472,12 +1475,12 @@ export class BackupEngine {
       typeTimer.unref?.()
       const budget = typeReadBudget(typeSignal, limits)
       const { session } = serviceOf(type)
-      const boundedPages = async function* (path: string) {
+      const budgetedPages = async function* (createIterator: (controls: ReadControl) => AsyncGenerator<Item[]>) {
         // Every concurrent relationship iterator owns its request controls. The allowance and
         // type signal remain shared across all pages, retries and relationships.
         const pageControl: { current: ReadControl } = { current: {} }
         const controls = { get signal() { return pageControl.current.signal }, beforeRequest: () => pageControl.current.beforeRequest?.() }
-        const iterator = session.pages(graphUrl(readVersion(type), path, type.additionalReadVersions), { get signal() { return controls.signal }, beforeRequest: controls.beforeRequest, headers: type.headers, ...(path === listPath(type) ? { filter: type.filter } : {}) })
+        const iterator = createIterator(controls)
         try {
           for (;;) {
             const next = await budget(async control => {
@@ -1491,12 +1494,15 @@ export class BackupEngine {
           }
         } finally { await iterator.return(undefined) }
       }
+      const boundedPages = (path: string) => budgetedPages(controls =>
+        session.pages(graphUrl(readVersion(type), path, type.additionalReadVersions), { get signal() { return controls.signal }, beforeRequest: controls.beforeRequest, headers: type.headers, ...(path === listPath(type) ? { filter: type.filter } : {}) }))
       try {
         // Hardware keys come from one read of the Intune managed devices. Without them the devices are still backed up.
         let deviceKeys: Awaited<ReturnType<typeof collectIntuneDeviceKeys>> | undefined
         if (type.folder === "EntraDevices" && expandedEntraScope) {
           try {
-            deviceKeys = await collectIntuneDeviceKeys(new GraphSession(fetchImpl, graphToken, network, { isolated: true, grantForToken: readGrant }).pages(MANAGED_DEVICES_PATH, { signal: typeSignal }))
+            const managedDevices = new GraphSession(fetchImpl, graphToken, network, { isolated: true, grantForToken: readGrant })
+            deviceKeys = await collectIntuneDeviceKeys(budgetedPages(controls => managedDevices.pages(MANAGED_DEVICES_PATH, controls)))
           } catch (error) {
             network.signal.throwIfAborted()
             if (signInEnded(error)) throw error

@@ -837,7 +837,7 @@ describe("retention of assigned groups in Azure backups", () => {
 
   describe("version-level immutability", () => {
     const old = "backup-2026-08-01-020000/", newer = "backup-2026-10-01-020000/"
-    /** Azure as documented: a delete of a protected current version succeeds, only the listing reports the protection. */
+    /** This Azure would accept every delete, so only the check before the cleanup can keep the files. */
     const protectedAzure = (properties: string, listing?: (url: URL) => Response | undefined) => {
       const azure = setupAzure({
         protection: name => name.endsWith("Old.json") ? properties : "",

@@ -218,6 +218,7 @@ function itemHtml(item: ReportItem, report: ChangeReport): string {
       table = `<table><colgroup><col style="width:40%"><col style="width:60%"></colgroup>${head(say("Setting"), say("Value"))}<tbody>${item.settings.map((setting) => `<tr><td>${text(setting.name)}</td>${cell(setting, item.change === "added" ? setting.after : setting.before, "")}</tr>`).join("")}</tbody></table>`
     }
   }
+  const moreActivity = item.moreActivity ? `<p class="more">${text(item.moreActivity === 1 ? say("{{count}} older event is not listed.", { count: item.moreActivity }) : say("{{count}} older events are not listed.", { count: item.moreActivity }))}</p>` : ""
   const more = item.moreSettings ? `<p class="more">${text(item.moreSettings === 1 ? say("{{count}} more setting is not listed.", { count: item.moreSettings }) : say("{{count}} more settings are not listed.", { count: item.moreSettings }))}</p>` : ""
-  return `<div class="item"><div class="item-head"><h3>${text(item.name)}</h3><div class="chips">${chips}</div>${meta ? `<p class="meta">${text(meta)}</p>` : ""}${activity}</div>${table}${more}</div>`
+  return `<div class="item"><div class="item-head"><h3>${text(item.name)}</h3><div class="chips">${chips}</div>${meta ? `<p class="meta">${text(meta)}</p>` : ""}${activity}${moreActivity}</div>${table}${more}</div>`
 }

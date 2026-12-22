@@ -238,9 +238,9 @@ export class BlobWriter {
   }
 
   /**
-   * The protection of every current blob of a backup, root records included. With version-level
-   * immutability Azure accepts the delete of a protected current version and only turns it into a
-   * previous version, so the refusal of a delete is no evidence that nothing was protected.
+   * The protection of every current blob of a backup, root records included. Azure refuses the delete
+   * of a protected file, but not of the unprotected files next to it, so a cleanup that only waits for
+   * the refusal would leave a backup with some of its files missing.
    */
   async folderProtection(prefix: string): Promise<BlobProtection> {
     const protection: BlobProtection = { legalHold: false, immutableUntil: 0, unknownExpiry: false, files: new Set() }
@@ -392,6 +392,7 @@ export class BlobWriter {
     }
   }
 
+  // oxlint-disable-next-line no-unused-private-class-members -- called on the writer that withoutBudget() returns
   private async renewLeaseAt(path: string, leaseId: string, durationSeconds?: number, signal?: AbortSignal): Promise<void> {
     try {
       await this.request(path, {

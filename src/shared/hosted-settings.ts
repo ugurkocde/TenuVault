@@ -13,6 +13,7 @@ export interface ScheduleOwner { installId: string; since: string }
 
 export const STORAGE_ROLES = ["Storage Blob Data Contributor", "Reader"] as const
 export const RUNBOOK_ROLES = ["Reader"] as const
+export const UNCONFIRMED_SCHEDULE_OWNER = "Paused: could not confirm that this computer owns the schedule. Sign in and sync settings."
 export const OTHER_SCHEDULE_OWNER = "Paused: another computer runs this tenant's schedule"
 export const scheduleOwnerHelp = (enabled: boolean) => enabled
   ? "In Settings > Import and export, select “Run the schedule here instead” to take over. If it is unavailable, check your access to the shared setup first."

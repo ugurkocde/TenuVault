@@ -24,5 +24,8 @@ tasks/proxy-harness/
 /out-lab/
 /dist-lab/
 
-# Local setup video runs (tools/setup-videos/local.mjs)
+# Video tooling stays on the local machine, with its plan, skill and runs
+/tools/setup-videos/
+/.claude/skills/setup-videos/
+/docs/feature-videos/
 /.video-runs/
