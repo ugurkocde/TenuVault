@@ -232,7 +232,11 @@ try {
   await evaluate(`Promise.all([window.tenuvault.storage.setItem("tenuvault_tenants", ${JSON.stringify(JSON.stringify([tenant]))}), window.tenuvault.storage.setItem("tenuvault_selected_tenant", "1")])`)
   await resize(1240, 1100)
   await evaluate(`location.hash = "#/portal/mcp"; location.reload()`)
-  if (!await waitFor(`document.querySelector("main")?.innerText.includes("Test local server")`)) throw new Error("MCP page did not load")
+  if (!await waitFor(`document.querySelector("main")?.innerText.includes("Test local server")`)) {
+    // The route without its query and the heading only: this ends up in the CI log.
+    const shown = await evaluate("`${location.hash.split('?')[0]}, heading: ${document.querySelector('main h1')?.textContent ?? 'none'}`").catch(() => "the page did not answer")
+    throw new Error(`MCP page did not load. Open page: ${shown}`)
+  }
   await disableAnimations()
   const checkWidth = async () => {
     if (await evaluate(`document.documentElement.scrollWidth > innerWidth`)) throw new Error("MCP page overflowed the window")
