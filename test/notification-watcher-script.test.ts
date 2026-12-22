@@ -274,6 +274,11 @@ describe("Azure notification watcher scripts", () => {
     expect(read({ ...separate, TenuVaultWebhook: JSON.stringify({ url: "https://new.example.test/", secret: "", format: "cef" }) })).toEqual({ url: "https://new.example.test/", secret: "", format: "cef", preset: "", headerName: "" })
     // The new variable exists but could not be read: nothing older is used instead.
     expect(read({ ...separate, TenuVaultWebhookUrl: "moved-to-TenuVaultWebhook" }).error).toContain("could not be read")
+    // The setup script moves the webhook while the runbook reads the old variables: never a mix of both.
+    const race = `. '${runbookFile}' -LibraryOnly; $global:v = @{ TenuVaultWebhookUrl = 'https://old.example.test/'; TenuVaultWebhookSecret = 'old'; TenuVaultWebhookPreset = 'datadog' }; $global:left = __N__; function Get-TvAutomationVariable { param($Name) if ($global:left-- -eq 0) { $global:v = @{ TenuVaultWebhook = '{"url":"https://new.example.test/","secret":"new"}'; TenuVaultWebhookUrl = 'moved-to-TenuVaultWebhook' } }; $global:v[$Name] }; $r = Get-TvWebhookSettings; "$($r.url) $($r.secret)"`
+    const outcomes = execFileSync(pwsh!, ["-NoProfile", "-Command", [0, 1, 2, 3, 4, 5, 6].map((n) => `& { ${race.replace("__N__", String(n))} }`).join("; ")], { encoding: "utf8" }).trim().split(/\r?\n/)
+    expect(outcomes).toHaveLength(7)
+    for (const outcome of outcomes) expect(["https://old.example.test/ old", "https://new.example.test/ new"]).toContain(outcome)
     for (const secret of ["2026-01-02T03:04:05Z", "/Date(1700000000000)/", "00123", "true", "a\"b\\c\u00fc"]) expect(read({ TenuVaultWebhook: JSON.stringify({ url: "https://new.example.test/", secret }) }).secret).toBe(secret)
     expect(read({ ...separate, TenuVaultWebhook: "{" }).error).toContain("TenuVaultWebhook is not readable")
   }, 60_000)

@@ -2171,23 +2171,23 @@ function Get-TvAutomationVariable {
 # them as one encrypted variable, so an address is never paired with another one's secret.
 # Older setups and the deployment template use one variable each.
 function Get-TvWebhookSettings {
-    $names = @("url", "secret", "format", "preset", "headerName")
-    $settings = @{}
-    $value = Get-TvAutomationVariable "TenuVaultWebhook"
-    if ($value) {
-        # Strings stay strings: a secret or header name that looks like a date is not turned into one.
-        try { $parsed = ConvertFrom-TvJson $value }
-        catch { throw "TenuVaultWebhook is not readable. Run the setup script again with -WebhookUrl." }
-        foreach ($name in $names) { $settings[$name] = [string](Get-TvProp $parsed $name) }
-        return $settings
+    $names = @("secret", "format", "preset", "headerName", "url")
+    foreach ($attempt in 1..2) {
+        $settings = @{}
+        $value = Get-TvAutomationVariable "TenuVaultWebhook"
+        if ($value) {
+            # Strings stay strings: a secret or header name that looks like a date is not turned into one.
+            try { $parsed = ConvertFrom-TvJson $value }
+            catch { throw "TenuVaultWebhook is not readable. Run the setup script again with -WebhookUrl." }
+            foreach ($name in $names) { $settings[$name] = [string](Get-TvProp $parsed $name) }
+            return $settings
+        }
+        # The address is read last. The setup script replaces it with this mark before it removes the
+        # others, so an address other than the mark belongs to the values read before it.
+        foreach ($name in $names) { $settings[$name] = Get-TvAutomationVariable "TenuVaultWebhook$($name.Substring(0, 1).ToUpperInvariant())$($name.Substring(1))" }
+        if ($settings.url -cne "moved-to-TenuVaultWebhook") { return $settings }
     }
-    # The setup script leaves this mark in the old address, so a read that failed for the moment is
-    # never taken for a setup that has no such variable. The run stops and the next one reads again.
-    if ((Get-TvAutomationVariable "TenuVaultWebhookUrl") -ceq "moved-to-TenuVaultWebhook") {
-        throw "TenuVaultWebhook could not be read. Nothing was sent; the next run tries again."
-    }
-    foreach ($name in $names) { $settings[$name] = Get-TvAutomationVariable "TenuVaultWebhook$($name.Substring(0, 1).ToUpperInvariant())$($name.Substring(1))" }
-    return $settings
+    throw "TenuVaultWebhook could not be read. Nothing was sent; the next run tries again."
 }
 
 function Invoke-TvStorageRequest {
