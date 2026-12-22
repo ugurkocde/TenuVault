@@ -180,8 +180,8 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
   const config = cloud.config
   const secondaryAccount = config?.secondaryStorageAccount
   const secondaryContainer = config?.secondaryContainer
-  const secondaryCopy = !cloud.statusError && cloud.status?.secondaryStorageAccount === secondaryAccount &&
-    cloud.status?.secondaryContainer === secondaryContainer ? cloud.status?.secondaryCopy : undefined
+  const secondaryCopy = !cloud.statusError && cloud.secondaryCopy?.storageAccount === secondaryAccount &&
+    cloud.secondaryCopy?.container === secondaryContainer ? cloud.secondaryCopy?.result : undefined
   const viewingSecondary = storageAccount === secondaryAccount && secondaryContainer === "intune-backups"
   const runs = useMemo(
     () => (config?.linked && config.time ? nextRunsInZone(config, config.timeZone || computerZone, new Date(), 31 * 4) : []),

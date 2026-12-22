@@ -307,7 +307,7 @@ html:has([data-flow-shell]) {
   .run-overlay, .run-panel, .run-indeterminate, .run-results-reveal { animation: none; }
 }
 
-/* Sidebar (components/SidebarNavigation, TenantSwitcher, DesktopLayout's Help menu).
+/* Sidebar (components/SidebarNavigation, TenantSwitcher, DesktopLayout's More menu).
    Folding groups ease their row between full and zero height, after the Details Vault accordion,
    shortened for a sidebar. The rows themselves never fade or blur, so every label in view keeps its
    full contrast while a group moves; the clip reveals and hides them. Folded content turns hidden once
@@ -324,17 +324,30 @@ html:has([data-flow-shell]) {
    the open page drop their own hover background and sit above it; the open page keeps its fill. */
 .tv-pill { position: absolute; left: 0; top: 0; z-index: 0; width: 0; height: 0; border-radius: 9999px; pointer-events: none; opacity: 0; background: var(--secondary); transition: transform .18s cubic-bezier(0, 0, .2, 1), width .18s cubic-bezier(0, 0, .2, 1), height .18s cubic-bezier(0, 0, .2, 1), opacity .14s ease-out; }
 .tv-pill[data-shown="true"] { opacity: 1; }
-/* Keep the main destinations in view. Expanded submenus can still scroll. */
-@media (max-height: 1090px) {
-  .tv-sidebar :is(a, button).min-h-8 { min-height: 24px; padding-block: 2px; }
-  .tv-nav [id^="nav-group-"] { padding-block: 4px; }
-  .tv-nav section { padding-block: 2px; }
+/* Keep the chosen reading size even on short windows. Only the list scrolls. */
+.tv-sidebar { --nav-height: 34px; --nav-size: 14px; --nav-gap: 2px; }
+.tv-sidebar[data-density="compact"] { --nav-height: 30px; --nav-size: 14px; --nav-gap: 1px; }
+.tv-sidebar[data-density="roomy"] { --nav-height: 38px; --nav-size: 15px; --nav-gap: 3px; }
+.tv-sidebar :is(a, button, span).min-h-8 {
+  min-height: var(--nav-height);
+  font-size: var(--nav-size);
+  padding-block: 3px;
+  line-height: 20px;
 }
+.tv-nav { scrollbar-width: thin; }
+.tv-footer > :is(a, button) { padding-inline: 8px; gap: 6px; }
+.tv-footer > :is(a, button) > svg { flex-shrink: 0; }
+.tv-page > div > a { flex: 1; min-width: 0; }
+.tv-page > div > a:has(+ [data-pin]) { padding-right: 6px; }
+.tv-page > div > a > .ml-auto { overflow-wrap: anywhere; }
+.tv-page > div > a > svg { flex-shrink: 0; }
+.tv-rows { display: flex; flex-direction: column; gap: var(--nav-gap); }
+.tv-nav .tv-fold-inner > div[aria-label] > :not(:last-child) { margin-bottom: var(--nav-gap); }
+.tv-nav [data-nav-row] > a.min-h-8 { padding-left: 10px; gap: 10px; }
+.tv-nav [data-nav-row] > a.min-h-8 > svg { flex-shrink: 0; }
 @media (max-height: 870px) {
   .tv-sidebar .tv-brand { display: none; }
   .tv-sidebar .tv-brand + div { padding-block: 6px 0; }
-  .tv-nav [id^="nav-group-"] { padding-block: 2px; }
-  [data-chrome="mac"] .tv-nav, [data-chrome="mac"] .tv-nav section { padding-block: 0; }
 }
 
 .tv-nav[data-pills="on"] [data-nav-row] { position: relative; z-index: 1; }
@@ -345,7 +358,7 @@ html:has([data-flow-shell]) {
    focused row alike; the dark theme's muted shade already does. */
 :root:not(.dark) :is(.tv-sidebar, .tv-pop) { --muted-foreground: #6b665f; }
 
-/* Sidebar menus (tenant switcher, Help): fade and scale in from the edge they open from, after the
+/* Sidebar menus (tenant switcher, More): fade and scale in from the edge they open from, after the
    AccessGrid navigation panel. */
 @keyframes tv-pop-in { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: scale(1); } }
 @keyframes tv-pop-out { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(.97); } }
