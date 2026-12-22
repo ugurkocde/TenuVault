@@ -14,6 +14,8 @@ export interface TierCopies {
   keeps(folder: string): boolean
   /** The folders that stand for this backup's month and year, which must be intact before it may expire. */
   copiesFor(folder: string): string[]
+  /** The newer copies that leave no room for this backup's month or year. They must be intact as well. */
+  displacing(folder: string): string[]
 }
 
 export interface TierSource {
@@ -29,6 +31,8 @@ export interface TierSource {
   written: Map<string, Record<string, unknown>>
   /** Folders whose deletion already removed files. They cannot be a copy. */
   started: ReadonlySet<string>
+  /** Folders of a planned deletion whose files could not be listed. */
+  uncertain: ReadonlySet<string>
   read(folder: string, file: string): Promise<OwnershipFile>
   each<T>(entries: T[], task: (entry: T) => Promise<void>): Promise<void>
 }
@@ -45,7 +49,7 @@ interface Entry { owner: "this" | "other" | "untagged" | "unread"; manifest: Man
  * otherwise be deleted before a better one is seen. The ordinary half of a mixed run decides for both.
  */
 export async function selectTierCopies(source: TierSource): Promise<TierCopies> {
-  const { policy, days, tenant, written, started } = source
+  const { policy, days, tenant, written, started, uncertain } = source
   const now = new Date(source.now)
   const entries = new Map<string, Entry>([...written].map(([folder, manifest]) => [folder, { owner: "this", manifest: summary(manifest) }]))
   const load = async (folder: string) => {
@@ -79,7 +83,7 @@ export async function selectTierCopies(source: TierSource): Promise<TierCopies> 
 
   const qualityOf = (folder: string, { owner, manifest }: Entry): RetentionBackup["quality"] => {
     if (started.has(folder)) return null
-    if (owner === "unread") return "unknown"
+    if (owner === "unread" || (owner === "this" && uncertain.has(folder))) return "unknown"
     if ((owner === "untagged" && shared) || isFailedItemBackup(folder, manifest)) return null
     const link = linked(folder)
     if (!link) return runRetentionQuality(folder, manifest)
@@ -97,23 +101,28 @@ export async function selectTierCopies(source: TierSource): Promise<TierCopies> 
   const selection = selectRetentionTiers(backups, now, days, policy)
 
   const kept = new Set([...selection.tiers.keys(), ...selection.held])
+  // This looks at both containers, a cleanup pass only at its own. One that sees no sign of other tenants would
+  // take a backup that names none for this tenant's and delete it, although it was not considered as a copy here.
+  if (shared) for (const [folder, { owner }] of entries) if (owner === "untagged") kept.add(folder)
   for (const folder of entries.keys()) {
     const link = linked(folder)
     if (link && kept.has(folder) && !isLargeBackup(folder)) kept.add(link)
     if (link && kept.has(link) && isLargeBackup(folder)) kept.add(folder)
+  }
+  const foldersOf = (copies: Map<string, Set<string>>, folder: string) => {
+    const run = isLargeBackup(folder) ? linked(folder) ?? folder : folder
+    return [...copies.get(run) ?? []].flatMap(copy => {
+      const link = linked(copy)
+      // A run that lost its large half has nothing there to check.
+      return link && retentionQuality(entries.get(link)?.manifest) ? [copy, link] : [copy]
+    })
   }
   return {
     count: selection.tiers.size,
     unread: backups.filter(backup => backup.quality === "unknown").length,
     started,
     keeps: folder => kept.has(folder),
-    copiesFor: folder => {
-      const run = isLargeBackup(folder) ? linked(folder) ?? folder : folder
-      return [...selection.copies.get(run) ?? []].flatMap(copy => {
-        const link = linked(copy)
-        // A partial copy may have lost its large half. Only a whole half can be checked.
-        return link && retentionQuality(entries.get(link)?.manifest) ? [copy, link] : [copy]
-      })
-    },
+    copiesFor: folder => foldersOf(selection.copies, folder),
+    displacing: folder => foldersOf(selection.displacedBy, folder),
   }
 }

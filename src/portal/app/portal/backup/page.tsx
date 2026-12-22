@@ -40,9 +40,9 @@ import { retentionNote } from "@desktop/lib/plan-notes"
 import { FirstBackupNote } from "@desktop/components/FirstBackupNote"
 import { LegacySealedBackupsNotice } from "@desktop/components/LegacySealedBackupsNotice"
 import { DamagedBackupFilesNotice } from "@desktop/components/DamagedBackupFilesNotice"
-import type { AppPreferences } from "../../../../shared/ipc"
-import { retentionBackupTime, savedRetentionPolicy, selectRetentionTiers } from "../../../../shared/backup-retention"
-import { allows, effectiveRetentionDays } from "../../../../shared/plans"
+import type { BackupRetention } from "../../../../shared/ipc"
+import { retentionBackupTime, selectRetentionTiers } from "../../../../shared/backup-retention"
+import { allows } from "../../../../shared/plans"
 import { compareBackupServices } from "../../../../shared/services/presentation"
 import { typeForFolder, type Item } from "../../../../shared/intune/registry"
 import { autopilotDevicesCsv } from "../../../../shared/intune/autopilot-devices"
@@ -161,25 +161,24 @@ export default function BackupRestorePage() {
     ? [...captures, ...backupList.retryBackups].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
     : captures, [captures, backupList.retryBackups])
   const unavailableBackups = backups.filter(backup => backup.status.toLowerCase() === "unavailable")
-  const [prefs, setPrefs] = useState<AppPreferences | null>(null)
+  const [retention, setRetention] = useState<{ tenantId: string; rule: BackupRetention } | null>(null)
   useEffect(() => {
-    if (activeTab !== "backup") return
+    if (activeTab !== "backup" || !sharedTenant) return
     let active = true
-    void bridge.preferences.get().then((value) => { if (active) setPrefs(value) }).catch(() => {})
+    void bridge.backups.retention(sharedTenant).then((rule) => { if (active) setRetention({ tenantId: sharedTenant, rule }) }).catch(() => {})
     return () => { active = false }
-  }, [activeTab])
+  }, [activeTab, sharedTenant, plan])
+  const rule = retention?.tenantId === sharedTenant ? retention?.rule : undefined
+  const keepsCopies = !!(rule?.retentionMonths || rule?.retentionYears)
   const tiers = useMemo(() => {
-    if (!prefs) return null
-    const policy = savedRetentionPolicy(prefs)
-    const days = effectiveRetentionDays(prefs.retentionDays, plan)
-    if (days === 0 || (!policy.retentionMonths && !policy.retentionYears)) return null
+    if (!rule || !keepsCopies || rule.days === 0) return null
     const candidates = captures.flatMap((backup) => {
       const time = retentionBackupTime(backup.id)
       return time === null || !backup.retentionQuality ? [] : [{ id: backup.id, time, quality: backup.retentionQuality }]
     })
-    return selectRetentionTiers(candidates, new Date(), days, policy).tiers
-  }, [captures, plan, prefs])
-  const retentionMessage = prefs?.retentionMonths || prefs?.retentionYears ? null : retentionNote(plan, captures, new Date())
+    return selectRetentionTiers(candidates, new Date(), rule.days, rule).tiers
+  }, [captures, keepsCopies, rule])
+  const retentionMessage = keepsCopies ? null : retentionNote(plan, captures, new Date())
   const isLoading = backupList.loading && backupList.backups === null
   // The tenant and storage the list is for. Notices are keyed by it, so their state, such as a check
   // after a key import, never carries over to another tenant's list.

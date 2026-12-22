@@ -262,7 +262,7 @@ If you quit before an edit uploads, TenuVault tries again at the next sign-in. T
 
 A shorter shared retention period waits for your approval, including a change from keeping everything to a fixed number of days. Select **Review retention** on the tenant card in **All tenants**, or review the periods and affected tenants under **Settings** > **Import and export**. **Apply shorter period** affects every tenant on this computer, including those with sync off. Each tenant loses older backups after its next complete backup. **Keep my period** leaves the shared value unchanged. TenuVault remembers that choice for this tenant until the shared period or the period on this computer changes. Longer periods apply automatically.
 
-Monthly and yearly copies are shared once an admin has set them. A higher number applies automatically. A lower number never applies through sync: change it on each computer that should keep fewer copies.
+Monthly and yearly copies are shared once an admin has set them. A higher number applies automatically. A lower number never applies through sync: change it on each computer that should keep fewer copies. When an older TenuVault version changes a shared setting, it leaves both numbers out. Computers that have them keep them and share them again with their next change.
 
 Before a scheduled backup, TenuVault checks which computer owns the schedule, even when the window is closed. If the check fails, only the last confirmed owner runs the backup. If Azure access cannot be confirmed, TenuVault checks again when a backup is due. The confirmed owner can continue using the same previously verified storage. A denied role or an unverified storage change blocks the backup.
 

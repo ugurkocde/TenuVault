@@ -232,6 +232,101 @@ describe("monthly and yearly copies", () => {
     expect(f.files(large)).toBe(0)
   })
 
+  it("keeps the fallback when the copy disappears between planning and the first delete", async () => {
+    let onLookup: (() => void) | undefined
+    const f = azure({ tiers: { retentionMonths: 1 }, override: (_method, _name, url) => { if (url.searchParams.has("include")) { onLookup?.(); onLookup = undefined } return undefined } })
+    const older = f.seed("2026-07-05T02:00:00Z"), copy = f.seed("2026-07-25T02:00:00Z")
+    onLookup = () => { for (const name of [...f.saved.keys()].filter(name => name.includes(copy.ordinary))) f.saved.delete(name) }
+    const job = await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    expect(f.files(copy.ordinary)).toBe(0)
+    expect(f.files(older.ordinary)).toBe(2)
+    expect(logOf(job)).toContain("changed before cleanup completed")
+  })
+
+  it.each([
+    ["the plan", (url: URL) => url.searchParams.has("include")],
+    ["the last check", (url: URL) => url.searchParams.get("comp") === "lease"],
+  ])("deletes nothing when the settings change after %s", async (_when, matches) => {
+    let change: (() => void) | undefined
+    const f = azure({ tiers: { retentionMonths: 1 }, override: (_method, _name, url) => { if (matches(url)) { change?.(); change = undefined } return undefined } })
+    f.seed("2026-07-25T02:00:00Z")
+    const june = f.seed("2026-06-25T02:00:00Z")
+    change = () => { f.settings.tiers = { retentionMonths: 2 } }
+    const job = await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    expect(f.files(june.ordinary)).toBe(2)
+    expect(f.calls.some(call => call.startsWith("DELETE"))).toBe(false)
+    expect(logOf(job)).toContain("The retention settings changed during cleanup")
+    await f.run("2026-11-20T13:00:00Z", [FOLDERS[0]!])
+    expect(f.files(june.ordinary)).toBe(2)
+  })
+
+  it("prefers a whole backup with a smaller scope over a run that lost its large half", async () => {
+    const f = azure({ tiers: { retentionMonths: 1 } })
+    const whole = f.seed("2026-07-05T02:00:00Z", "ordinary", { Scope: { Excluded: ["DeviceCompliancePolicies"], Included: ["DeviceCategories"] } })
+    const half = f.seed("2026-07-25T02:00:00Z", "mixed")
+    for (const name of [...f.saved.keys()].filter(name => name.includes(half.large))) f.saved.delete(name)
+    await f.run("2026-11-20T12:00:00Z")
+    expect(f.files(whole.ordinary)).toBe(2)
+  })
+
+  it("does not give up an older month while a newer copy is damaged", async () => {
+    const f = azure({ tiers: { retentionMonths: 1 }, limits: { candidates: 32, requests: 5_000, bytes: 10_000_000 } })
+    const june = f.seed("2026-06-25T02:00:00Z"), july = f.seed("2026-07-25T02:00:00Z")
+    f.saved.delete(f.key(`${july.ordinary}/DeviceCategories/one.json`))
+    const job = await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    expect(f.files(june.ordinary)).toBe(2)
+    expect(logOf(job)).toContain("could not be verified")
+    f.write(`${july.ordinary}/DeviceCategories/one.json`, policy)
+    await f.run("2026-11-20T13:00:00Z", [FOLDERS[0]!])
+    expect(f.files(june.ordinary)).toBe(0)
+    expect(f.files(july.ordinary)).toBe(2)
+  })
+
+  it("cleans up ordinary backups while a planned deletion of a large one cannot be listed", async () => {
+    const f = azure({ tiers: { retentionMonths: 1 }, override: (_method, name, url) => (name + url.pathname).includes(LARGE_BACKUP_CONTAINER) ? new Response("<Error><Code>AuthorizationPermissionMismatch</Code></Error>", { status: 403 }) : undefined })
+    const july = f.seed("2026-07-25T02:00:00Z"), june = f.seed("2026-06-25T02:00:00Z"), { large } = f.seed("2026-05-25T02:00:00Z", "large")
+    f.progress.set(`${TENANT}/contoso/true`, JSON.stringify({ reviews: {}, deletions: { [`${large}/`]: { prefixes: [`${large}/`], remnant: false, folders: [FOLDERS[1]], untagged: false, remaining: { [`${large}/metadata.json`]: '"planned"' }, deleted: [] } } }))
+    await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    expect(f.files(june.ordinary)).toBe(0)
+    expect(f.files(july.ordinary)).toBe(2)
+  })
+
+  it("keeps the period of a planned mixed deletion whose large half cannot be listed", async () => {
+    const f = azure({ tiers: { retentionMonths: 1 }, override: (_method, name, url) => (name + url.pathname).includes(LARGE_BACKUP_CONTAINER) ? new Response("<Error><Code>AuthorizationPermissionMismatch</Code></Error>", { status: 403 }) : undefined })
+    const { ordinary, large } = f.seed("2026-07-25T02:00:00Z", "mixed"), older = f.seed("2026-07-05T02:00:00Z")
+    f.progress.set(`${TENANT}/contoso/false`, JSON.stringify({ reviews: {}, deletions: { [`${ordinary}/`]: { prefixes: [`${ordinary}/`, `${large}/`], remnant: false, folders: FOLDERS, untagged: false, remaining: { [`${ordinary}/metadata.json`]: '"planned"' }, deleted: [] } } }))
+    const job = await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    for (const folder of [ordinary, older.ordinary]) expect(f.files(folder)).toBe(2)
+    expect(logOf(job)).toContain("Could not read 1 backup.")
+  })
+
+  it.each([
+    ["belongs to another tenant", {}, OTHER],
+    ["cannot be read", { TenantId: "" }, TENANT],
+  ])("keeps backups that name no tenant when a large backup %s", async (_what, manifest, tenant) => {
+    const f = azure({ tiers: { retentionMonths: 6 } })
+    const untagged = ["2026-06-05", "2026-06-25", "2026-07-05", "2026-07-25"].map(date => f.seed(`${date}T02:00:00Z`, "ordinary", {}, null))
+    f.seed("2026-07-10T02:00:00Z", "large", manifest, tenant)
+    await f.run("2026-11-20T12:00:00Z")
+    for (const { ordinary } of untagged) expect(f.files(ordinary)).toBe(2)
+  })
+
+  it("does not let the stand-in for an unreadable backup push out an older copy", async () => {
+    let broken = true
+    const unread = "backup-2026-10-10-020000"
+    const f = azure({ tiers: { retentionMonths: 1 }, limits: { candidates: 32, requests: 5_000, bytes: 10_000_000 }, override: (method, name) => broken && method === "GET" && name === `${BACKUP_CONTAINER}/${unread}/metadata.json` ? new Response("<Error><Code>AuthorizationPermissionMismatch</Code></Error>", { status: 403 }) : undefined })
+    const september = f.seed("2026-09-28T02:00:00Z"), early = f.seed("2026-10-05T02:00:00Z")
+    f.seed("2026-10-10T02:00:00Z")
+    await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    expect(f.files(september.ordinary)).toBe(2)
+    broken = false
+    await f.run("2026-11-20T13:00:00Z", [FOLDERS[0]!])
+    // October is past the window and readable now, so it takes the only place with its newest whole backup.
+    expect(f.files(unread)).toBe(2)
+    expect(f.files(early.ordinary)).toBe(0)
+    expect(f.files(september.ordinary)).toBe(0)
+  })
+
   it("leaves other tenants alone and does not count their backups or those that name no tenant", async () => {
     const f = azure({ tiers: { retentionMonths: 1 } })
     const own = f.seed("2026-07-05T02:00:00Z"), foreign = f.seed("2026-07-25T02:00:00Z", "ordinary", {}, OTHER), untagged = f.seed("2026-07-20T02:00:00Z", "ordinary", {}, null)

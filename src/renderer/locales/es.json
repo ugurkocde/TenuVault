@@ -3903,6 +3903,7 @@
       "theResultOfTheBackup": "No se pudo leer el resultado de la copia de seguridad {{1}}, por lo que no se cambió nada.",
       "theResultOfThePre": "No se pudo leer el resultado de la copia de seguridad previa al cambio {{1}}, por lo que no se escribió nada.",
       "theRetentionReviewReachedIts": "La revisión de retención alcanzó su límite de almacenamiento.",
+      "theRetentionSettingsChangedDuring": "La configuración de retención cambió durante la limpieza",
       "theScheduleChangedWhileThis": "La programación cambió mientras se comprobaba esta hora programada.",
       "theSecondaryCopyCouldNot": "No se pudo poner en cola la copia secundaria. Compruebe Almacenamiento y recuperación.",
       "theSelectedFileChangedDuring": "El archivo seleccionado cambió durante la exportación. Vuelva a elegir un destino.",

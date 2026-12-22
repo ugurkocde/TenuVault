@@ -891,19 +891,21 @@ describe("retention tier transfer", () => {
     expect(destination.preferences.saved()).toMatchObject({ retentionDays: 90, retentionMonths: 12, retentionYears: 7 })
   })
 
-  it("blocks invalid counts, leaves shortening unticked, and labels choices saved on Community", () => {
-    const destination = machine([{ tenantId: TENANT }], { [TENANT]: "community" })
+  it("blocks invalid counts and leaves shortening unticked", () => {
+    const destination = machine([{ tenantId: TENANT }])
     destination.preferences.set({ retentionYears: 7 })
     const preview = destination.transfer.open(file({ app: { preferences: { retentionMonths: 121, retentionYears: 0 } }, tenants: [] }), "system")
     expect(find(preview, "app:retentionMonths")).toMatchObject({ status: "blocked", selected: false })
-    expect(find(preview, "app:retentionYears")).toMatchObject({ next: "Off", selected: false, feature: "customRetention", warning: expect.stringContaining("Older backups can be deleted") })
+    expect(find(preview, "app:retentionYears")).toMatchObject({ next: "Off", status: "change", selected: false, warning: expect.stringContaining("Older backups can be deleted") })
   })
 
-  it("does not let a settings file add or lengthen tiers on Community", () => {
+  it("does not let a settings file change the copies on Community", () => {
     const destination = machine([{ tenantId: TENANT }], { [TENANT]: "community" })
     destination.preferences.set({ retentionYears: 2 })
     const preview = destination.transfer.open(file({ app: { preferences: { retentionMonths: 12, retentionYears: 7 } }, tenants: [] }), "system")
     expect(find(preview, "app:retentionMonths")).toMatchObject({ status: "blocked", selected: false, feature: "customRetention" })
     expect(find(preview, "app:retentionYears")).toMatchObject({ status: "blocked", selected: false, feature: "customRetention" })
+    const off = destination.transfer.open(file({ app: { preferences: { retentionYears: 0 } }, tenants: [] }), "system")
+    expect(find(off, "app:retentionYears")).toMatchObject({ status: "blocked", feature: "customRetention" })
   })
 })

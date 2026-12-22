@@ -3903,6 +3903,7 @@
       "theResultOfTheBackup": "Das Ergebnis der Sicherung {{1}} konnte nicht gelesen werden, daher wurde nichts geändert.",
       "theResultOfThePre": "Das Ergebnis der Sicherung vor der Änderung {{1}} konnte nicht gelesen werden, daher wurde nichts geschrieben.",
       "theRetentionReviewReachedIts": "Die Aufbewahrungsprüfung hat ihr Speicherbudget erreicht.",
+      "theRetentionSettingsChangedDuring": "Die Aufbewahrungseinstellungen wurden während der Bereinigung geändert",
       "theScheduleChangedWhileThis": "Der Zeitplan wurde geändert, während dieser Termin geprüft wurde.",
       "theSecondaryCopyCouldNot": "Die sekundäre Kopie konnte nicht in die Warteschlange gestellt werden. Prüfen Sie \"Speicher und Wiederherstellung\".",
       "theSelectedFileChangedDuring": "Die ausgewählte Datei hat sich während des Exports geändert. Wählen Sie erneut ein Ziel aus.",
@@ -12844,7 +12845,7 @@
     "yourOwnCertificateFromThe": "Ihr eigenes Zertifikat aus dem Windows-Zertifikatspeicher. Der zugehörige Schlüssel bleibt in Windows oder im TPM.",
     "yourSavedChoiceIsForever": "Ihre gespeicherte Auswahl ist \"Unbegrenzt\". Mit Community gelten {{effectiveDays}} Tage, bis ein Mandant Pro oder MSP hat.",
     "yourSavedChoiceIsSaved": "Ihre gespeicherte Auswahl beträgt {{savedDays}} Tage. Mit Community gelten {{effectiveDays}} Tage, bis ein Mandant Pro oder MSP hat.",
-    "yourSavedMonthlyAndYearly": "Ihre gespeicherten Monats- und Jahreskopien werden weiter behalten. Zum Ändern benötigen Sie Pro oder MSP.",
+    "yourSavedMonthlyAndYearly": "Ihre gespeicherten Monats- und Jahreskopien bleiben weiterhin erhalten. Zum Ändern benötigen Sie Pro oder MSP.",
     "yourSignInHasThe": "Ihre Anmeldung verfügt über die Berechtigungen, die diese Dienste benötigen.",
     "yourSignInLostAccess": "Ihre Anmeldung hat den Zugriff verloren."
   },

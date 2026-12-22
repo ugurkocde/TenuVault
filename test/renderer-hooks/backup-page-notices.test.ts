@@ -8,7 +8,7 @@ vi.mock("../../src/renderer/components/ServiceBackupNotice", () => ({ ServiceBac
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const state = vi.hoisted(() => ({ warnings: [] as string[], tenant: 0, damagedFiles: 3, sealed: 0, refresh: (() => Promise.resolve("updated")) as () => Promise<string> }))
-const downloadState = vi.hoisted(() => ({ rows: [] as BackupSummary[], storage: "", search: "", loading: false, prefs: { retentionDays: 30 } as Record<string, number> }))
+const downloadState = vi.hoisted(() => ({ rows: [] as BackupSummary[], storage: "", search: "", loading: false, retention: { days: 30 } as Record<string, number> }))
 const backups = vi.hoisted(() => ({ importRecoveryKey: vi.fn(), openFolder: vi.fn() }))
 vi.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams(downloadState.search), vi.fn()], Link: ({ children, to }: { children: string; to: string }) => createElement("a", { href: to }, children) }))
 const tenants = vi.hoisted(() => [
@@ -24,7 +24,7 @@ vi.mock("~/contexts/TenantContext", () => ({
   useTenantOperations: () => ({ updateTenant: vi.fn() }),
 }))
 vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => null, useLicense: () => ({ status: null, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
-vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() }, preferences: { get: async () => downloadState.prefs }, backups } }))
+vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() }, backups: { ...backups, retention: async () => downloadState.retention } } }))
 vi.mock("@desktop/lib/backup-list", () => ({
   useBackupList: () => ({ warnings: state.warnings, backups: downloadState.rows, loading: downloadState.loading, error: "", unresolved: 0, sealed: state.sealed, damagedFiles: state.damagedFiles, damagedFileNames: [], damagedKinds: { counts: { key: state.damagedFiles, os: 0, duplicate: 0, damaged: 0 }, codes: [], names: { key: [], os: [], duplicate: [], damaged: [] } }, refresh: () => state.refresh() }),
 }))
@@ -44,7 +44,7 @@ afterEach(() => {
   downloadState.storage = ""
   downloadState.search = ""
   downloadState.loading = false
-  downloadState.prefs = { retentionDays: 30 }
+  downloadState.retention = { days: 30 }
   state.damagedFiles = 3
   vi.unstubAllGlobals()
 })
@@ -69,11 +69,19 @@ describe("Backup Details", () => {
     const labels = () => [...container.querySelectorAll("span")].map(node => node.textContent).filter(text => /copy$/.test(text ?? ""))
     await act(async () => render())
     expect(labels()).toEqual([])
-    downloadState.prefs = { retentionDays: 30, retentionMonths: 3, retentionYears: 1 }
+    downloadState.retention = { days: 30, retentionMonths: 3, retentionYears: 1 }
     const second = document.body.appendChild(document.createElement("div")), root = createRoot(second)
     roots.push(root)
     await act(async () => root.render(createElement(BackupRestorePage)))
     expect([...second.querySelectorAll("span")].map(node => node.textContent).filter(text => /copy$/.test(text ?? ""))).toEqual(["Monthly and yearly copy", "Monthly copy"])
+    // A longer shared window moves the label with the copy that cleanup keeps.
+    vi.setSystemTime(new Date("2020-04-25T12:00:00Z"))
+    downloadState.retention = { days: 90, retentionMonths: 3 }
+    const third = document.body.appendChild(document.createElement("div")), shared = createRoot(third)
+    roots.push(shared)
+    await act(async () => shared.render(createElement(BackupRestorePage)))
+    expect([...third.querySelectorAll("span")].map(node => node.textContent).filter(text => /copy$/.test(text ?? ""))).toEqual(["Monthly copy"])
+    vi.useRealTimers()
   })
 
   it("opens the exact backup requested from the Dashboard", () => {

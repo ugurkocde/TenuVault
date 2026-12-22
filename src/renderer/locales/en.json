@@ -3903,6 +3903,7 @@
       "theResultOfTheBackup": "The result of the backup {{1}} could not be read, so nothing was changed.",
       "theResultOfThePre": "The result of the pre-change backup {{1}} could not be read, so nothing was written.",
       "theRetentionReviewReachedIts": "The retention review reached its storage budget.",
+      "theRetentionSettingsChangedDuring": "The retention settings changed during cleanup",
       "theScheduleChangedWhileThis": "The schedule changed while this slot was being checked.",
       "theSecondaryCopyCouldNot": "The secondary copy could not be queued. Check Storage and recovery.",
       "theSelectedFileChangedDuring": "The selected file changed during export. Choose a destination again.",

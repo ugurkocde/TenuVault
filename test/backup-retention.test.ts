@@ -21,7 +21,7 @@ describe("retention tiers in America/New_York", () => {
       backup("Too old", "2025-11-30T00:00:00Z"),
     ], new Date("2027-03-01T04:59:59Z"), 30, { retentionMonths: 3, retentionYears: 2 })
     expect(result.newest).toBe("January")
-    expect([...result.tiers]).toEqual([["January", "Monthly and yearly"], ["December", "Monthly and yearly"], ["October", "Monthly"]])
+    expect([...result.tiers]).toEqual([["January", "Monthly and yearly"], ["December", "Monthly and yearly"], ["October", "Monthly"], ["Too old", "Yearly"]])
   })
 
   it("orders by instant across the repeated local hour at the end of daylight saving time", () => {
@@ -50,6 +50,31 @@ describe("retention tiers in America/New_York", () => {
     ], new Date("2026-09-01T12:30:00Z"), 30, { retentionMonths: 4, retentionYears: 1 })
     expect(result.newest).toBe("Latest incomplete")
     expect([...result.tiers]).toEqual([["Successful", "Monthly and yearly"]])
+  })
+
+  it("does not count the current month and year, so the last finished one keeps its copy", () => {
+    const history = [
+      backup("Now limited", "2027-03-14T12:30:00Z", "partial"),
+      backup("Last full of this year", "2027-01-31T12:30:00Z"),
+      backup("Last year", "2026-12-31T12:30:00Z"),
+      backup("Year before", "2025-12-31T12:30:00Z"),
+    ]
+    expect([...selectRetentionTiers(history, new Date("2027-03-15T12:30:00Z"), 30, { retentionYears: 1 }).tiers]).toEqual([["Last full of this year", "Yearly"], ["Last year", "Yearly"]])
+    // Within a month and with a short window, the same holds for months.
+    const month = [backup("This month", "2027-03-02T12:30:00Z"), backup("February", "2027-02-27T12:30:00Z"), backup("January", "2027-01-30T12:30:00Z")]
+    expect([...selectRetentionTiers(month, new Date("2027-03-20T12:30:00Z"), 7, { retentionMonths: 1 }).tiers]).toEqual([["This month", "Monthly"], ["February", "Monthly"]])
+  })
+
+  it("gives a period with an unread backup no place and gives up nothing in it", () => {
+    const result = selectRetentionTiers([
+      backup("Unread October", "2026-10-28T12:30:00Z", "unknown"),
+      backup("October", "2026-10-05T12:30:00Z"),
+      backup("September", "2026-09-28T12:30:00Z"),
+      backup("August", "2026-08-28T12:30:00Z"),
+    ], new Date("2026-12-20T12:30:00Z"), 30, { retentionMonths: 1 })
+    expect([...result.tiers]).toEqual([["September", "Monthly"]])
+    expect([...result.held]).toEqual(["Unread October", "October"])
+    expect([...result.displacedBy]).toEqual([["August", new Set(["September"])]])
   })
 
   it("keeps a prior year while the latest backup of this year is still in daily retention", () => {

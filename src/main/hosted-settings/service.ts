@@ -849,6 +849,10 @@ export class HostedSettingsSync {
     if (waiting) this.deps.store.set(accessKey(tenantId), JSON.stringify(waiting))
     else this.deps.store.delete(accessKey(tenantId))
     this.deps.store.set(modeKey(tenantId), "enabled")
+    // An older version does not know monthly and yearly copies and leaves them out when it saves. Its edit did not
+    // turn them off, so the next change from here shares them again.
+    const { retentionDays: _days, ...copies } = entry.document ? sharedPreferences(entry.document) : {}
+    if (Object.keys(copies).length) settings.app.preferences = { ...copies, ...record(settings.app.preferences) }
     entry.base = undefined
     entry.document = settings
     entry.inFlight = undefined

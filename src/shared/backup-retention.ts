@@ -36,8 +36,12 @@ export function completeForRetention(metadata: Record<string, unknown> | null): 
   return metadata !== null && (status === "success" || status === "succeeded") && (metadata.Failures === undefined || metadata.Failures === 0)
 }
 
-/** "unknown" stands for a backup that could not be read. */
-export type RetentionQuality = "full" | "partial" | "unknown"
+/**
+ * What a backup is worth as a copy: "full" covers everything, "partial" is whole but leaves something out,
+ * "half" lost the large part of its run, and "unknown" could not be read.
+ */
+export type RetentionQuality = "full" | "partial" | "half" | "unknown"
+const RANK = { full: 3, partial: 2, half: 1 }
 
 export function retentionQuality(metadata: Record<string, unknown> | null | undefined): RetentionQuality | null {
   if (!metadata || !completeForRetention(metadata)) return null
@@ -47,11 +51,13 @@ export function retentionQuality(metadata: Record<string, unknown> | null | unde
     .some((items) => Array.isArray(items) && items.length > 0) ? "partial" : "full"
 }
 
-/** The quality of a whole run. A run whose large half is missing or incomplete is a partial copy. */
+/** The quality of a whole run. Without its large half, a run only stands in while no whole backup exists. */
 export function runRetentionQuality(id: string, metadata: Record<string, unknown> | null | undefined, companion?: Record<string, unknown> | null): RetentionQuality | null {
   const own = retentionQuality(metadata)
   if (!own || !metadata || (metadata.CompanionBackup === undefined && metadata.LargeBackupOutcomes === undefined)) return own
-  return matchingCompanions(id, metadata, metadata.CompanionBackup, companion) && completeHalf(companion) && retentionQuality(companion) === "full" ? own : "partial"
+  const other = matchingCompanions(id, metadata, metadata.CompanionBackup, companion) ? retentionQuality(companion) : null
+  if (!other || !companion) return "half"
+  return completeHalf(companion) && other === "full" ? own : "partial"
 }
 
 export interface RetentionBackup {
@@ -68,6 +74,8 @@ export interface RetentionSelection {
   held: Set<string>
   /** The copies that stand for a backup's month and year. It may only expire while they are intact. */
   copies: Map<string, Set<string>>
+  /** The newer copies that use up the number to keep, for a backup of an older month or year. The same rule applies. */
+  displacedBy: Map<string, Set<string>>
 }
 
 const monthOf = (time: number) => { const date = new Date(time); return date.getFullYear() * 12 + date.getMonth() }
@@ -81,12 +89,18 @@ export function backupsInExpiredPeriods<T extends { time: number }>(backups: rea
   return backups.filter((backup) => months.has(monthOf(backup.time)) || years.has(yearOf(backup.time)))
 }
 
+const note = (map: Map<string, Set<string>>, id: string, copies: Iterable<string>) => {
+  const known = map.get(id) ?? new Set()
+  for (const copy of copies) if (copy !== id) known.add(copy)
+  if (known.size) map.set(id, known)
+}
+
 /** Pick the newest full backup in each local period, or the newest partial backup as a fallback.
- * Only periods whose keeper is beyond the daily window use a tier slot. Runs that hold only large
+ * Only past periods whose keeper is beyond the daily window use a tier slot. Runs that hold only large
  * types are picked on their own, because an ordinary backup does not replace them.
  */
 export function selectRetentionTiers(backups: readonly RetentionBackup[], now: Date, days: number, policy: RetentionPolicy): RetentionSelection {
-  const selection: RetentionSelection = { newest: undefined, tiers: new Map(), held: new Set(), copies: new Map() }
+  const selection: RetentionSelection = { newest: undefined, tiers: new Map(), held: new Set(), copies: new Map(), displacedBy: new Map() }
   const { retentionMonths = 0, retentionYears = 0, tierDays = days } = policy
   if (days <= 0 || (!retentionMonths && !retentionYears)) return selection
 
@@ -103,14 +117,18 @@ export function selectRetentionTiers(backups: readonly RetentionBackup[], now: D
       if (backup.quality === "unknown") unread.add(period)
       if (!backup.quality || backup.quality === "unknown") continue
       const keeper = periods.get(period)
-      if (!keeper || (keeper.quality === "partial" && backup.quality === "full")) periods.set(period, backup)
+      if (!keeper || RANK[backup.quality] > RANK[keeper.quality as keyof typeof RANK]) periods.set(period, backup)
     }
-    const aged = [...periods].filter(([, keeper]) => keeper.time < tierCutoff)
+    // A stand-in for a backup that could not be read must not use up a place, and neither may a month or year
+    // that is not over yet: its copy can still change, while the one it pushes out would be gone.
+    const current = periodOf(now.getTime())
+    const aged = [...periods].filter(([period, keeper]) => keeper.time < tierCutoff && period !== current && !unread.has(period))
     const beyond = new Set(aged.slice(limit).map(([period]) => period))
+    const used = aged.slice(0, limit).map(([, keeper]) => keeper.id)
     for (const [period, keeper] of periods) {
       // If the plan clamps the daily window, this also preserves the keepers waiting to age out of the saved
       // window. They can still enter the tiers later, and cannot displace the existing tier copies.
-      if (keeper.time < cutoff && !beyond.has(period)) selection.tiers.set(keeper.id, selection.tiers.has(keeper.id) ? "Monthly and yearly" : tier)
+      if (keeper.time < cutoff && !beyond.has(period) && !unread.has(period)) selection.tiers.set(keeper.id, selection.tiers.has(keeper.id) ? "Monthly and yearly" : tier)
     }
     // An unread backup may be its period's best copy, so nothing in a period the tier can still reach is given up.
     for (const period of unread) if (aged.filter(([newer]) => newer > period).length >= limit) unread.delete(period)
@@ -118,9 +136,8 @@ export function selectRetentionTiers(backups: readonly RetentionBackup[], now: D
       const period = periodOf(backup.time)
       if (unread.has(period)) selection.held.add(backup.id)
       const keeper = periods.get(period)
-      if (!keeper || beyond.has(period) || keeper.id === backup.id) continue
-      const copies = selection.copies.get(backup.id) ?? new Set()
-      selection.copies.set(backup.id, copies.add(keeper.id))
+      if (beyond.has(period)) note(selection.displacedBy, backup.id, used)
+      else if (keeper) note(selection.copies, backup.id, [keeper.id])
     }
   }
 

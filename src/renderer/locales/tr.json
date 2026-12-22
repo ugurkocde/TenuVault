@@ -3903,6 +3903,7 @@
       "theResultOfTheBackup": "Yedeklemenin sonucu okunamadı, bu nedenle hiçbir şey değiştirilmedi. Yedek: {{1}}.",
       "theResultOfThePre": "Değişiklik öncesi yedeklemenin sonucu okunamadı, bu nedenle hiçbir şey yazılmadı. Yedek: {{1}}.",
       "theRetentionReviewReachedIts": "Saklama incelemesi depolama bütçesine ulaştı.",
+      "theRetentionSettingsChangedDuring": "Saklama ayarları temizleme sırasında değişti",
       "theScheduleChangedWhileThis": "Bu zaman dilimi denetlenirken zamanlama değişti.",
       "theSecondaryCopyCouldNot": "İkincil kopya kuyruğa alınamadı. Depolama ve kurtarma bölümünü denetleyin.",
       "theSelectedFileChangedDuring": "Seçilen dosya dışarı aktarma sırasında değişti. Yeniden bir hedef seçin.",

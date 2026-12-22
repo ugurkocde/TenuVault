@@ -12,7 +12,7 @@ vi.mock("~/contexts/TenantContext", () => ({
   useSelectedTenant: () => ({ selectedTenant: mocks.tenant, selectedTenantId: mocks.tenant.id, setSelectedTenantId: vi.fn() }),
   useTenantOperations: () => ({ updateTenant: vi.fn() }),
 }))
-vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() }, preferences: { get: async () => ({ retentionDays: 30 }) } } }))
+vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() }, backups: { retention: async () => ({ days: 30 }) } } }))
 vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => "pro", useLicense: () => ({ status: null, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
 vi.mock("@desktop/lib/backup-list", () => ({ useBackupList: () => ({ backups: [{
   id: "backup", timestamp: "2026-11-15T02:00:00Z", status: "Completed", totalPolicies: 2, counts: { DeviceConfigurations: 2 },

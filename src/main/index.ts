@@ -107,7 +107,7 @@ import { app, BrowserWindow, clipboard, ipcMain, nativeImage, nativeTheme, net, 
 import { createChromiumFetch } from "./chromium-fetch"
 import { ProxyAuth, ProxyPrompts, type ProxyAuthAttempt, type ProxyChallenge } from "./proxy-auth"
 import { basename, dirname, join } from "node:path"
-import type { ApiRequest, AppPreferences, ScheduleInput, SignedInAccount } from "../shared/ipc"
+import type { ApiRequest, AppPreferences, BackupRetention, ScheduleInput, SignedInAccount } from "../shared/ipc"
 import { BACKUP_RUN_RECORD_FILE, INTERNAL_API_ORIGIN, LOCAL_STORAGE_PREFIX, RESOURCE_SCOPES, localStorageAccountName } from "../shared/constants"
 import { captureDownloadAudit, createAuditRecorder } from "./api/audit"
 import { setAuditOutboxStore } from "../portal/lib/audit/outbox"
@@ -899,6 +899,16 @@ async function bootstrap(): Promise<void> {
   }).catch(() => {
     console.warn("[secondary] Delivery pending. Check Storage and recovery.")
   })
+  /** The daily window with the Windows service's policy for the same Azure account. Zero keeps everything. */
+  const sharedRetentionDays = async (tenant: string, account: string, days: number): Promise<{ days: number; paused?: boolean }> => {
+    const id = tenant.toLowerCase()
+    if (process.platform !== "win32" || __TV_LAB_BUILD__) return { days }
+    const status = await managed.connectedStatus(id, license.entitlementToken(id))
+    if (!status || status.account !== account) return { days }
+    const paused = status.stagingPending !== false || !!status.running
+    if (!status.policy) return { days, paused }
+    return { days: status.policy.retentionDays ? Math.max(days, status.policy.retentionDays) : 0, paused }
+  }
   const containerPolicies = new ContainerPolicies()
   const engine = new BackupEngine({
     prepareCopy: run => {
@@ -907,14 +917,8 @@ async function bootstrap(): Promise<void> {
     },
     holdRetention: (tenant, job) => copies.waiting(tenant, job),
     sharedRetention: async (tenant, account, days) => {
-      const id = tenant.toLowerCase()
-      if (process.platform !== "win32" || __TV_LAB_BUILD__) return days
-      const status = await managed.connectedStatus(id, license.entitlementToken(id))
-      if (!status || status.account !== account) return days
-      if (status.stagingPending !== false || status.running) return 0
-      if (!status.policy) return days
-      if (!status.policy.retentionDays) return 0
-      return Math.max(days, status.policy.retentionDays)
+      const shared = await sharedRetentionDays(tenant, account, days)
+      return shared.paused ? 0 : shared.days
     },
     containerPolicyDays: async (tenant, account, container, signal) => {
       const admin = accounts.get(tenant)
@@ -2886,6 +2890,14 @@ async function bootstrap(): Promise<void> {
     } finally { importingArchive = false }
   })
   handleTrusted("backups:settings", () => backupSettings())
+  handleTrusted("backups:retention", async (_event, tenantId: unknown): Promise<BackupRetention> => {
+    if (typeof tenantId !== "string") return { days: 0 }
+    const days = backupAccess.retentionDays(tenantId)
+    const account = tenantProfile(tenantId)?.storageAccountName
+    // Cleanup keeps everything while the service cannot be asked, so nothing is shown as a copy either.
+    const shared = days > 0 && account && !isLocalAccount(account) ? await sharedRetentionDays(tenantId, account, days).catch(() => ({ days: 0 })) : { days }
+    return { ...savedRetentionPolicy(preferences.get()), days: shared.days }
+  })
   handleTrusted("backups:inventoryProblem", (_event, tenantId: unknown) => {
     if (!isGuid(tenantId)) throw new Error("Unknown tenant.")
     return localInventoryProblem(getCheckStore(), localFolder(), tenantId)

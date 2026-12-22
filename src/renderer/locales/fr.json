@@ -3903,6 +3903,7 @@
       "theResultOfTheBackup": "Le résultat de la sauvegarde {{1}} n'a pas pu être lu, rien n'a donc été modifié.",
       "theResultOfThePre": "Le résultat de la sauvegarde préalable {{1}} n'a pas pu être lu, rien n'a donc été écrit.",
       "theRetentionReviewReachedIts": "L'examen de la conservation a atteint sa limite de stockage.",
+      "theRetentionSettingsChangedDuring": "Les paramètres de conservation ont changé pendant le nettoyage",
       "theScheduleChangedWhileThis": "La planification a changé pendant la vérification de ce créneau.",
       "theSecondaryCopyCouldNot": "La copie secondaire n'a pas pu être mise en file d'attente. Vérifiez Stockage et récupération.",
       "theSelectedFileChangedDuring": "Le fichier sélectionné a changé pendant l'exportation. Choisissez à nouveau une destination.",

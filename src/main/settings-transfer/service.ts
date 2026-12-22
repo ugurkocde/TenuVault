@@ -807,8 +807,8 @@ export class SettingsTransfer {
           "Applies to every tenant on this computer. Changing it needs Pro or MSP.",
           asDefault && DEFAULT_NOTE,
         ].filter(Boolean).join(" ")
-        // Community keeps saved tiers but cannot add or lengthen them, as in Settings.
-        const planBlocked = valid && !customRetention && value > now
+        // Community keeps saved copies but cannot change them, as in Settings.
+        const planBlocked = valid && !customRetention && value !== now
         items.push(this.item(id, label, describeCount(now), valid ? describeCount(value) : shown(value), valid && value === now && !asDefault, !valid ? NOT_VALID
           : planBlocked ? "Monthly and yearly copies are included in Pro and MSP." : null, {
           ...(!customRetention && { feature: "customRetention" as const }),

@@ -3903,6 +3903,7 @@
       "theResultOfTheBackup": "Het resultaat van de back-up {{1}} kan niet worden gelezen, dus er is niets gewijzigd.",
       "theResultOfThePre": "Het resultaat van de back-up vooraf {{1}} kan niet worden gelezen, dus er is niets geschreven.",
       "theRetentionReviewReachedIts": "De controle van de bewaarperiode heeft het opslagbudget bereikt.",
+      "theRetentionSettingsChangedDuring": "De bewaarinstellingen zijn tijdens het opschonen gewijzigd",
       "theScheduleChangedWhileThis": "De planning is gewijzigd terwijl dit tijdvak werd gecontroleerd.",
       "theSecondaryCopyCouldNot": "De secundaire kopie kon niet in de wachtrij worden geplaatst. Controleer Opslag en herstel.",
       "theSelectedFileChangedDuring": "Het geselecteerde bestand is tijdens het exporteren gewijzigd. Kies opnieuw een bestemming.",

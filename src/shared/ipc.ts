@@ -1,3 +1,4 @@
+import type { RetentionPolicy } from "./backup-retention"
 import type { Language, LanguagePreference } from "./localize"
 import type { HostedSettingsBridge } from "./hosted-settings"
 import type { AzureStorageAccount } from "./azure-discovery"
@@ -399,6 +400,11 @@ export interface BackgroundLaunchStatus {
   error?: string
 }
 
+/** The rule cleanup applies: all backups for `days` (0 keeps everything), then the monthly and yearly copies. */
+export interface BackupRetention extends RetentionPolicy {
+  days: number
+}
+
 export interface AppPreferences {
   /** Check for scheduled backups even after quitting TenuVault. */
   closedAppBackups: boolean
@@ -771,6 +777,8 @@ export interface TenuVaultBridge {
     managed: (tenant: string, action: import("./managed-backup").ManagedAction) => Promise<import("./managed-backup").ManagedStatus>
     copies: (tenant: string, action: import("./managed-backup").CopyAction) => Promise<import("./managed-backup").CopyStatus>
     settings: () => Promise<BackupSettings>
+    /** How long cleanup keeps this tenant's backups in the storage it uses now. */
+    retention: (tenantId: string) => Promise<BackupRetention>
     /** Issues with existing local backups that may pause cleanup. New backups can still be saved. */
     inventoryProblem: (tenantId: string) => Promise<string | null>
     /** Saves the tenant's complete list of affected local files through a native dialog. */
