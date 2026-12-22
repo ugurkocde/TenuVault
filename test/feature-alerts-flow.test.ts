@@ -383,6 +383,23 @@ describe("updating the Azure watcher's alerts from the app", () => {
     expect((await call(w.api, PATH, { tenantId: TENANT_B, action: "push-watcher-alerts" })).status).toBe(402)
   })
 
+  it("leaves the mass change alert out for an older watcher and keeps the other alerts", async () => {
+    const w = world()
+    const id = await webhook(w)
+    const rule = (title: string, body: Record<string, unknown>) => call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title, channelIds: [id], ...body })
+    await rule("Compliance", { eventTypes: ["intune.change"] })
+    await rule("Mass", { eventTypes: ["intune.massChange"], minSeverity: "critical", massChange: { deleted: 5, changed: null, changeTypes: [] } })
+    watched(w)
+    const runs = (runbookVersion: string) => { w.deps.watcherHeartbeat = async () => ({ status: "ok", runAt: NOW.toISOString(), lastError: null, alertsHash: "none", runbookVersion }); return checkWatcher(w.deps, TENANT_A) }
+    await runs("1.8.0")
+    expect(watcherAlertsDocument(w.deps, TENANT_A)).toMatchObject({ skipped: ["Mass"], document: { state: "active", alerts: [expect.objectContaining({ title: "Compliance" })] } })
+    expect((await call(w.api, PATH, { tenantId: TENANT_A, action: "get-status" })).body.watcherAlerts.supportsMassChange).toBe(false)
+    // A new setup brings its own runbook, so it writes the alert.
+    expect(watcherAlertsDocument(w.deps, TENANT_A, { requireOwnership: false }).document.alerts).toHaveLength(2)
+    await runs("1.9.0")
+    expect(watcherAlertsDocument(w.deps, TENANT_A)).toMatchObject({ skipped: [], document: { alerts: expect.arrayContaining([expect.objectContaining({ title: "Mass", massChange: { deleted: 5, changed: null, changeTypes: [] } })]) } })
+  })
+
   it("tells an older runbook from one that reads alerts.json", async () => {
     const w = world()
     watched(w)

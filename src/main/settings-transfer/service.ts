@@ -1,5 +1,6 @@
 import { HOSTED_PREFERENCES, needsSharedAccess, RUNBOOK_ROLES, STORAGE_ROLES, type HostedSettingsDocument, type SharedAccess, type SharedAccessCheck } from "../../shared/hosted-settings"
 import { parseConditions, parseDelivery } from "../../shared/notifications/alerts"
+import { parseMassChange } from "../../shared/notifications/mass-change"
 import { parseCardLayout } from "../../shared/notifications/layout"
 import { createHash, randomUUID } from "node:crypto"
 import { validRetentionTier } from "../../shared/backup-retention"
@@ -448,6 +449,7 @@ export class SettingsTransfer {
           mode: rule.mode === "digest" ? "digest" : "immediate",
           conditions: parseConditions(rule.conditions),
           delivery: parseDelivery(rule.delivery),
+          ...(parseMassChange(rule.massChange) && { massChange: parseMassChange(rule.massChange) }),
           ...(Array.isArray(rule.channels) && { channels: rule.channels.filter(isObject).map((channel) => pick(channel, ["kind", "title"])) }),
         }
       }) }),
