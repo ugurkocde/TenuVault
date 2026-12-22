@@ -301,9 +301,10 @@ let logScheduledRun: ReturnType<typeof scheduledRunLog> | undefined
 /** The operating system's encryption for the stores. Only a development build runs without it. */
 async function osCrypt(): Promise<{ crypt: OsCrypt; encrypted: boolean }> {
   try {
-    // Linux without a credential store: its "encryption" uses a key anyone can look up.
-    if (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text") throw new LockedStoreError()
-    return { crypt: await OsCrypt.create(safeStorage), encrypted: true }
+    // Linux without a credential store, or one that refused: "v10" data uses a key anyone can look up.
+    const linux = process.platform === "linux"
+    if (linux && safeStorage.getSelectedStorageBackend() === "basic_text") throw new LockedStoreError()
+    return { crypt: await OsCrypt.create(safeStorage, linux ? "v10" : undefined), encrypted: true }
   } catch (error) {
     if (app.isPackaged) throw error
     console.warn("[storage] OS encryption unavailable, storing data unencrypted (development only).", error)

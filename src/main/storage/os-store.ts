@@ -54,13 +54,17 @@ export class OsCrypt {
     private readonly wrappedKey: string,
   ) {}
 
-  /** Throws LockedStoreError when encryption does not work: `isAsyncEncryptionAvailable` also says yes after a refused Keychain prompt. */
-  static async create(storage: AsyncSafeStorage): Promise<OsCrypt> {
+  /**
+   * Throws LockedStoreError when encryption does not work: `isAsyncEncryptionAvailable` also says yes
+   * after a refused Keychain prompt. `refusedPrefix` marks data encrypted with a key that protects nothing.
+   */
+  static async create(storage: AsyncSafeStorage, refusedPrefix?: string): Promise<OsCrypt> {
     const key = randomBytes(32)
     const text = key.toString("base64")
     try {
       const wrapped = await storage.encryptStringAsync(text)
-      if ((await storage.decryptStringAsync(wrapped)).result === text) return new OsCrypt(storage, key, wrapped.toString("base64"))
+      const refused = refusedPrefix !== undefined && wrapped.subarray(0, refusedPrefix.length).toString("latin1") === refusedPrefix
+      if (!refused && (await storage.decryptStringAsync(wrapped)).result === text) return new OsCrypt(storage, key, wrapped.toString("base64"))
     } catch (error) {
       throw new LockedStoreError(error)
     }
@@ -88,17 +92,17 @@ export class OsCrypt {
     return Buffer.concat([header, cipher.update(text, "utf8"), cipher.final(), cipher.getAuthTag()])
   }
 
-  /** The values of a pending save, or null when the store file was saved again after it. */
+  /** The values of a pending save, or null when the store file was saved again after it. Throws for a damaged save, whatever its header says. */
   async unseal(data: Buffer, base: string | null): Promise<string | null> {
     const end = data.indexOf("\n") + 1
     const header = JSON.parse(data.subarray(0, end).toString("utf8")) as PendingHeader
     if (header.v !== 1) throw new Error("unknown version")
-    if (header.base !== base) return null
     const { result } = await this.decrypt(Buffer.from(header.key, "base64"))
     const decipher = createDecipheriv("aes-256-gcm", Buffer.from(result, "base64"), Buffer.from(header.iv, "base64"), { authTagLength: 16 })
     decipher.setAAD(data.subarray(0, end))
     decipher.setAuthTag(data.subarray(-16))
-    return Buffer.concat([decipher.update(data.subarray(end, -16)), decipher.final()]).toString("utf8")
+    const text = Buffer.concat([decipher.update(data.subarray(end, -16)), decipher.final()]).toString("utf8")
+    return header.base === base ? text : null
   }
 }
 
@@ -160,18 +164,18 @@ export class OsFile {
   }
 
   remove(): void {
-    this.unpublished = null
-    // In this order, a crash in between leaves a `.pending` that no longer belongs to a file and is
+    // In this order, an end in between leaves a `.pending` that no longer belongs to a file and is
     // dropped. The other way round it would bring back the text from before the last save.
     rmSync(this.path, { force: true })
-    rmSync(this.pendingPath, { force: true })
     this.base = null
+    this.unpublished = null
+    rmSync(this.pendingPath, { force: true })
   }
 
-  /** The file was renamed to `backup`; keeps a pending save next to it. */
-  movedTo(backup: string): void {
+  /** Renames the file and a pending save. The pending save goes first: without its file it would be dropped at the next start. */
+  moveTo(backup: string): void {
+    for (const [from, to] of [[this.pendingPath, `${backup}.pending`], [this.path, backup]] as const) if (existsSync(from)) renameSync(from, to)
     this.unpublished = null
-    if (existsSync(this.pendingPath)) renameSync(this.pendingPath, `${backup}.pending`)
     this.base = null
   }
 
@@ -242,10 +246,8 @@ export class OsStore extends SecureStore {
     }
   }
 
-  override moveAside(): string {
-    const backup = super.moveAside()
-    this.file.movedTo(backup)
-    return backup
+  protected override moveFile(backup: string): void {
+    this.file.moveTo(backup)
   }
 
   protected override flush(values: Record<string, string>): void {

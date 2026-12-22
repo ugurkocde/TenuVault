@@ -153,9 +153,13 @@ export class SecureStore {
   /** Renames an unreadable file to a timestamped backup and starts with an empty store. */
   moveAside(): string {
     const backup = `${this.filePath}.unreadable-${Date.now()}`
-    if (existsSync(this.filePath)) renameSync(this.filePath, backup)
+    this.moveFile(backup)
     this.values = {}
     return backup
+  }
+
+  protected moveFile(backup: string): void {
+    if (existsSync(this.filePath)) renameSync(this.filePath, backup)
   }
 
   private load(): Record<string, string> {

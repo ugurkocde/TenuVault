@@ -25,7 +25,9 @@ app.whenReady().then(async () => {
     // A released version that is installed again reads the same file with the synchronous method.
     if (encrypted && safeStorage.decryptString) readings.push(safeStorage.decryptString(contents))
     for (const text of readings) {
-      if (JSON.parse(text)["backup.keyring"] !== frozen["backup.keyring"]) throw new Error("Upgrade changed the historical keyring")
+      const upgraded = JSON.parse(text)
+      if (upgraded["backup.keyring"] !== frozen["backup.keyring"]) throw new Error("Upgrade changed the historical keyring")
+      if (JSON.parse(upgraded["app.preferences"] ?? "{}").retentionDays !== 3210) throw new Error("The upgraded app did not save its state for earlier versions")
     }
   } else {
     throw new Error("Expected seed or verify")

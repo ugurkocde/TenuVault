@@ -272,6 +272,59 @@ it("does not bring back an earlier state when the app ends while a file is remov
   expect(readdirSync(root)).toEqual([])
 })
 
+it("accepts a save after a removal that could not finish", async () => {
+  await start().then((store) => { store.set("n", "0") })
+  await settled()
+  const file1 = new OsFile(file, await OsCrypt.create({ ...safeStorage, encryptStringAsync: neverAfter(1) }))
+  await file1.read()
+  file1.save("before")
+  const { rmSync: remove } = await vi.importActual<typeof fs>("node:fs")
+  vi.mocked(fs.rmSync).mockImplementation((path, options) => {
+    if (String(path).endsWith(".pending")) throw Object.assign(new Error("in use"), { code: "EPERM" })
+    remove(path, options)
+  })
+  expect(() => file1.remove()).toThrow("in use")
+  vi.mocked(fs.rmSync).mockImplementation(remove)
+  file1.save("after")
+  // The app ends before safeStorage answers.
+  expect(await new OsFile(file, await OsCrypt.create(safeStorage)).read()).toBe("after")
+})
+
+it("refuses a save whose header was damaged instead of returning the state before it", async () => {
+  const written = new OsFile(file, await OsCrypt.create(safeStorage))
+  written.save("captured")
+  await settled()
+  const stopped = new OsFile(file, await OsCrypt.create({ ...safeStorage, encryptStringAsync: neverAfter(1) }))
+  await stopped.read()
+  stopped.save("uncertain")
+  const damaged = readFileSync(`${file}.pending`)
+  const at = damaged.indexOf('"base":"') + 8
+  damaged[at] = damaged[at] === 0x61 ? 0x62 : 0x61
+  writeFileSync(`${file}.pending`, damaged)
+  await expect(new OsFile(file, await OsCrypt.create(safeStorage)).read()).rejects.toThrow()
+  expect(readFileSync(`${file}.pending`)).toEqual(damaged)
+})
+
+it("asks again after moving an unreadable store aside was interrupted", async () => {
+  writeFileSync(file, "garbage")
+  writeFileSync(`${file}.pending`, "last save")
+  const store = new OsStore(file, await OsCrypt.create(safeStorage))
+  const { renameSync } = await vi.importActual<typeof fs>("node:fs")
+  vi.mocked(fs.renameSync).mockImplementation((from, to) => {
+    if (from === file) throw new Error("the app ended")
+    renameSync(from, to)
+  })
+  expect(() => store.moveAside()).toThrow("the app ended")
+  vi.mocked(fs.renameSync).mockImplementation(renameSync)
+  expect(readdirSync(root).map((name) => name.replace(/\d{5,}/, "N")).sort()).toEqual(["app-state.bin", "app-state.bin.unreadable-N.pending"])
+  await expect(start()).rejects.toThrow(UnreadableStoreError)
+})
+
+it("refuses the fixed key Electron falls back to on Linux", async () => {
+  await expect(OsCrypt.create(safeStorage, "v10")).rejects.toThrow(LockedStoreError)
+  await expect(OsCrypt.create(safeStorage, "v11")).resolves.toBeInstanceOf(OsCrypt)
+})
+
 /** Encrypts `count` times, then never answers again, like an app that ends right after a save. */
 function neverAfter(count: number): AsyncSafeStorage["encryptStringAsync"] {
   let left = count
