@@ -1,5 +1,5 @@
 import { normalizeSchedule } from "../../shared/schedule-slots"
-import { OTHER_SCHEDULE_OWNER, scheduleOwnerHelp, SHARED_ACCESS_PAUSE, type HostedSettingsApplied, type HostedSettingsDocument, type HostedSettingsState } from "../../shared/hosted-settings"
+import { OTHER_SCHEDULE_OWNER, UNCONFIRMED_SCHEDULE_OWNER, scheduleOwnerHelp, SHARED_ACCESS_PAUSE, type HostedSettingsApplied, type HostedSettingsDocument, type HostedSettingsState } from "../../shared/hosted-settings"
 import { canonicalJson } from "../../shared/notifications/envelope"
 import { isGuid } from "../../shared/security"
 import { shorterRetention, type TransferApplyResult } from "../../shared/settings-transfer"
@@ -341,7 +341,7 @@ export class HostedSettingsSync {
       if (confirmed && isGuid(installId) && confirmed.ownerInstallId === installId.toLowerCase() &&
         (!enabled || (confirmed.enabled === true && confirmed.linked === false))) return
     } catch { /* An unreadable record cannot establish ownership. */ }
-    return "Paused: could not confirm that this computer owns the schedule. Sign in and sync settings."
+    return UNCONFIRMED_SCHEDULE_OWNER
   }
 
   /** Pausing sync keeps the ownership check, but leaves the local schedule and storage alone. */

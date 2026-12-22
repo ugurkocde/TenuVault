@@ -1,6 +1,6 @@
 import { BackupScheduler } from "../../src/main/backup/scheduler"
 import { HostedSettingsSync } from "../../src/main/hosted-settings/service"
-import { OTHER_SCHEDULE_OWNER, SHARED_ACCESS_PAUSE, type HostedSettingsState } from "../../src/shared/hosted-settings"
+import { OTHER_SCHEDULE_OWNER, SHARED_ACCESS_PAUSE, UNCONFIRMED_SCHEDULE_OWNER, type HostedSettingsState } from "../../src/shared/hosted-settings"
 import { memoryStore } from "../helpers"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
@@ -136,6 +136,7 @@ it("offers to save the unsaved local key and refreshes the notice after export",
 it.each([
   [OTHER_SCHEDULE_OWNER, true],
   [SHARED_ACCESS_PAUSE, true],
+  [UNCONFIRMED_SCHEDULE_OWNER, true],
   ["Paused: this tenant uses cloud backups.", false],
 ])("shows a skipped slot with reason %s and a shared settings link only when relevant", async (reason, linksToSharedSettings) => {
   licenseStatus.current = statusFor("pro")
