@@ -21,6 +21,7 @@ import { executionMetadata } from "../api/execution-metadata"
 import type { RequestAuthorization } from "../api/fetch-bridge"
 
 const CONNECTION_CHANGED = "This tenant's sign-in method changed. Reload the tenant and try again."
+const READER_WRITE_REFUSED = "The Backup Reader is read-only and cannot restore or change anything. Sign in as an administrator."
 const TOKEN_UNVERIFIED = "TenuVault could not verify the tenant and app in this access token. Sign in again."
 const NEEDS_SIGN_IN_METHOD = `${START_NOW_REMOVED_REASON} Choose a sign-in method.`
 const SETUP_HELPER_ONLY = "Microsoft Graph Command Line Tools is only used by the setup helper and cannot back up or restore tenants."
@@ -252,6 +253,9 @@ export class ConnectionCapabilities {
         : [""]
     }
 
+    // The Backup Reader only holds read permissions. Its writes stop here, before Microsoft refuses them.
+    if (acquisition?.reader && writes.length) throw new Error(READER_WRITE_REFUSED)
+
     const tenantWrite = writes.length > 0 || azureWrite
     const checkAtDispatch = tenantWrite || shared || Boolean(appRestoreDestination) || (graph && (bound?.size ?? 0) > 1)
     const writeConnections = new Map(bound)
@@ -309,7 +313,6 @@ export class ConnectionCapabilities {
       if (!writes.length) return
       const targets = [tenantId ?? routeTenant].filter((id): id is string => id != null)
       this.requireWrite(targets)
-      if (acquisition?.reader) throw new Error("Backup Reader is read-only and cannot restore.")
       if (!shared) {
         if (!token && targets.some(id => this.record(id)?.method === "tenuvaultApp")) throw new Error(PACK_REQUIRED)
         return

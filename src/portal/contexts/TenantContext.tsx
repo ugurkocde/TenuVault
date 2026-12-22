@@ -1,5 +1,6 @@
 "use client"
 
+import { useUiText } from "@desktop/lib/i18n"
 import { bridge } from "@desktop/lib/bridge"
 import { tenantLicense, tenantPlan, useLicense } from "@desktop/lib/license"
 import { allows } from "../../shared/plans"
@@ -79,6 +80,7 @@ const STORAGE_KEY = "tenuvault_tenants"
 const SELECTED_TENANT_KEY = "tenuvault_selected_tenant"
 
 export function TenantProvider({ children }: { children: React.ReactNode }) {
+  const ui = useUiText()
   const { status: licenseStatus } = useLicense()
   const licenseRef = useRef(licenseStatus)
   useLayoutEffect(() => { licenseRef.current = licenseStatus }, [licenseStatus])
@@ -229,7 +231,7 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
           return
         }
         
-        throw new Error(errorData.error ?? "Failed to sync tenant to Azure")
+        throw new Error(errorData.error ?? ui("tenantContext.failedToSyncTenantTo"))
       }
 
       console.log("Tenant synced to Azure successfully")
@@ -303,7 +305,7 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
           return
         }
         
-        throw new Error(errorData.error ?? "Failed to sync tenant to Azure")
+        throw new Error(errorData.error ?? ui("tenantContext.failedToSyncTenantTo"))
       }
 
       console.log("Tenant synced to Azure successfully")

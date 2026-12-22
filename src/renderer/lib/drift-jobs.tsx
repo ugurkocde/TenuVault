@@ -1,3 +1,4 @@
+import { uiKnown, uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useSyncExternalStore } from "react"
 import { useLocation } from "react-router-dom"
 import { LoaderCircle } from "lucide-react"
@@ -44,7 +45,7 @@ function emit() {
 async function request<T>(body: object): Promise<T> {
   const response = await fetch("/api/drift-scan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
   const value = (await response.json().catch(() => ({}))) as T & { error?: string }
-  if (!response.ok) throw new Error(value.error ?? "Drift scan request failed.")
+  if (!response.ok) throw new Error(value.error ?? uiText("driftJobs.driftScanRequestFailed"))
   return value
 }
 
@@ -177,13 +178,15 @@ export function onDriftScanFinished(listener: (job: DriftJob, result: DriftResul
 
 /** In the sidebar's Drift Detection entry while a scan runs. */
 export function DriftScanIndicator() {
+  const ui = useUiText()
   const running = useDriftJobs().filter((job) => job.status === "running")
   if (!running.length) return null
-  return <LoaderCircle className="ml-auto h-4 w-4 shrink-0 motion-safe:animate-spin" aria-label={`${running.length} drift scan${running.length === 1 ? "" : "s"} running`} />
+  return <LoaderCircle className="ml-auto h-4 w-4 shrink-0 motion-safe:animate-spin" aria-label={ui("driftJobs.countDriftScansRunning", { count: running.length })} />
 }
 
 /** Mounted once in the layout: announces finished drift scans on whichever page is open. */
 export function DriftScanNotifier() {
+  const ui = useUiText()
   const { pathname } = useLocation()
   const { selectedTenant } = useSelectedTenant()
   const tenants = useTenants()
@@ -192,11 +195,16 @@ export function DriftScanNotifier() {
   useEffect(() => onDriftScanFinished((job) => {
     // The drift page of that tenant shows its own result, so a toast there would only repeat it.
     if (pathname.replace(/\/$/, "") === "/portal/drift" && selected === job.tenantId) return
-    const name = tenants.find((tenant) => tenant.credentials?.tenantId.toLowerCase() === job.tenantId)?.name ?? "this tenant"
+    const name = tenants.find((tenant) => tenant.credentials?.tenantId.toLowerCase() === job.tenantId)?.name
     // The route selects the tenant the scan ran for, which may not be the one on screen.
     const route = `/portal/drift?tenant=${job.tenantId}`
-    if (job.status === "completed") toast(`Drift scan of ${name} is ready: ${job.summary?.total ?? 0} change${job.summary?.total === 1 ? "" : "s"}.`, "success", { label: "View results", href: route })
-    else if (job.status === "failed") toast(`Drift scan of ${name} failed. ${job.error ?? ""}`.trim(), "error", { label: "Open", href: route })
+    if (job.status === "completed") toast(name
+      ? ui("driftJobs.driftScanOfNameIs", { count: job.summary?.total ?? 0, name })
+      : ui("driftJobs.driftScanOfThisTenantIs", { count: job.summary?.total ?? 0 }), "success", { label: ui("common.viewResults"), href: route })
+    else if (job.status === "failed") {
+      const failed = name ? ui("driftJobs.driftScanOfNameFailed", { name }) : ui("driftJobs.driftScanOfThisTenant")
+      toast(`${failed} ${uiKnown(job.error) ?? ""}`.trim(), "error", { label: ui("common.open"), href: route })
+    }
   }), [pathname, selected, tenants])
   return null
 }

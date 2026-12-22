@@ -1,3 +1,4 @@
+import { type UiKey, uiLocale, uiSource, uiText } from "@desktop/lib/i18n"
 import type { ChangeSetRecord, DiffEntry, OperationResult } from "../../../main/features/change-sets/model"
 import type { ChangeSetPreview, RollbackPreview } from "../../../main/features/change-sets/engine"
 
@@ -32,9 +33,36 @@ export const STATUS_TONE: Record<ChangeSetRecord["status"], "neutral" | "coral" 
   uncertain: "danger",
 }
 
-/** A change set status in words: "in review" instead of the stored "in-review". */
-export function statusLabel(status: string): string {
-  return status === "in-review" ? "in review" : status
+const STATUS_LABELS: Record<ChangeSetRecord["status"], UiKey> = {
+  "in-review": uiSource("shared.inReview"),
+  approved: uiSource("shared.approved"),
+  rejected: uiSource("shared.rejectedInline"),
+  stale: uiSource("shared.stale"),
+  applying: uiSource("shared.applying"),
+  applied: uiSource("common.applied"),
+  partial: uiSource("common.partialInline"),
+  failed: uiSource("common.failedInline"),
+  uncertain: uiSource("common.uncertain"),
+}
+
+/** A change set status in words: "in review" instead of the stored "in-review". Shown with ui(). */
+export function statusLabel(status: string): string | UiKey {
+  return STATUS_LABELS[status as ChangeSetRecord["status"]] ?? status
+}
+
+export const ACTION_LABELS: Record<ChangeSetRecord["operations"][number]["action"], UiKey> = {
+  create: uiSource("common.createInline"),
+  update: uiSource("common.updateInline"),
+  delete: uiSource("shared.delete"),
+}
+
+export const RESULT_LABELS: Record<OperationResult["status"], UiKey> = {
+  approval: uiSource("shared.approval"),
+  pending: uiSource("common.pending"),
+  writing: uiSource("shared.writing"),
+  verified: uiSource("common.verified"),
+  failed: uiSource("common.failedInline"),
+  uncertain: uiSource("common.uncertain"),
 }
 
 export const RESULT_TONE: Record<OperationResult["status"], "neutral" | "success" | "warning" | "danger"> = {
@@ -47,7 +75,7 @@ export const RESULT_TONE: Record<OperationResult["status"], "neutral" | "success
 }
 
 export function formatDate(value: string | null | undefined): string {
-  if (!value) return "unknown"
+  if (!value) return uiText("common.unknownInline")
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? "unknown" : date.toLocaleString()
+  return Number.isNaN(date.getTime()) ? uiText("common.unknownInline") : date.toLocaleString(uiLocale())
 }

@@ -1,3 +1,4 @@
+import { type UiKey, uiLocale, uiSource, uiText } from "@desktop/lib/i18n"
 import type { Tenant } from "~/contexts/TenantContext"
 import { featureCall } from "../../lib/feature-api"
 
@@ -110,18 +111,18 @@ export const healthApi = {
   portfolio: (tenant: Tenant, targets: string[]) => featureCall<{ tenants: PortfolioRow[] }>(PATH, tenant, "portfolio-status", { targetTenants: targets.map((tenantId) => ({ tenantId })) }),
 }
 
-export function formatTime(value: string | null | undefined, fallback = "Never"): string {
+export function formatTime(value: string | null | undefined, fallback = uiText("common.never")): string {
   if (!value) return fallback
   const date = new Date(value)
-  return Number.isFinite(date.getTime()) ? date.toLocaleString() : fallback
+  return Number.isFinite(date.getTime()) ? date.toLocaleString(uiLocale()) : fallback
 }
 
-export const OUTCOME_LABELS: Record<string, string> = {
-  completed: "Completed",
-  partial: "Partial: some evidence could not be read",
-  "could-not-authenticate": "Could not authenticate",
-  "not-licensed": "Skipped: not licensed",
-  failed: "Failed",
+export const OUTCOME_LABELS: Record<string, UiKey> = {
+  completed: uiSource("common.completed"),
+  partial: uiSource("healthReview.partialSomeEvidenceCouldNot"),
+  "could-not-authenticate": uiSource("healthReview.couldNotAuthenticate"),
+  "not-licensed": uiSource("healthReview.skippedNotLicensed"),
+  failed: uiSource("common.failed"),
 }
 
 export const SEVERITY_TONE = { critical: "danger", high: "danger", medium: "warning", low: "neutral" } as const

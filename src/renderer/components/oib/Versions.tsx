@@ -1,3 +1,4 @@
+import { uiText, useUiText } from "@desktop/lib/i18n"
 import { NoticeCard } from "../NoticeCard"
 import { useContext, useState } from "react"
 import { cn } from "~/lib/utils"
@@ -29,32 +30,33 @@ export function mainNotes(versions: OibVersions, selections: Selections, platfor
   const unreleased = onMain.filter(p => platformReleases(versions, p).length && !platformReleases(versions, p).some(r => r.commit === selections[p].commit))
   const only = onMain.filter(p => !platformReleases(versions, p).length)
   const prerelease = scope.filter(p => selectedPrerelease(versions, selections, p))
-  const mainWarning = unreleased.length ? `${platformsLabel(unreleased)} ${unreleased.length === 1 ? "uses" : "use"} main, which can hold changes that are not released yet. Test in a pilot tenant first.` : ""
-  const prereleaseWarning = prerelease.length ? `${platformsLabel(prerelease)} ${prerelease.length === 1 ? "uses a prerelease" : "use prereleases"}, which are not production-ready. Test in a pilot tenant first.` : ""
+  const mainWarning = unreleased.length ? uiText("oib.platformsUseMainWhichCan", { count: unreleased.length, platforms: platformsLabel(unreleased) }) : ""
+  const prereleaseWarning = prerelease.length ? uiText("oib.platformsUsePrereleasesWhichAre", { count: prerelease.length, platforms: platformsLabel(prerelease) }) : ""
   return {
     warning: [mainWarning, prereleaseWarning].filter(Boolean).join(" "),
-    info: only.length ? `${platformsLabel(only)}: main (no published release yet).` : "",
+    info: only.length ? uiText("oib.platformsMainNoPublishedRelease", { platforms: platformsLabel(only) }) : "",
   }
 }
 
 /** Version selects with a prerelease toggle, Use latest releases, Cancel and Done; nothing applies before Done. */
 export function VersionsPanel({ versions, selections, onDone, onCancel, className, allowPrerelease, onAllowPrereleaseChange }: { versions: OibVersions; selections: Selections; onDone: (value: Selections) => void; onCancel: () => void; className?: string; allowPrerelease: boolean; onAllowPrereleaseChange: (value: boolean) => void }) {
+  const ui = useUiText()
   const [draft, setDraft] = useState(selections)
   // The toggle is part of the draft like the selects: Cancel must not change it.
   const [draftPrerelease, setDraftPrerelease] = useState(allowPrerelease)
   const applyLatest = (prerelease: boolean) => setDraft(Object.fromEntries(ALL.map(p => [p, defaultSelection(versions, p, prerelease)])) as Selections)
-  return <div className={cn("rounded-2xl border border-gray-200 bg-white p-5", className)} role="group" aria-label="OpenIntuneBaseline versions">
-    <p className="mb-4 text-sm text-gray-600">Each platform uses its latest published release unless you choose another. Older releases have fewer or older policies; main includes changes that are not released yet. Platforms without a published release use main, or their beta release where that is the only release.</p>
+  return <div className={cn("rounded-2xl border border-gray-200 bg-white p-5", className)} role="group" aria-label={ui("oib.openintunebaselineVersions")}>
+    <p className="mb-4 text-sm text-gray-600">{ui("oib.eachPlatformUsesItsLatest")}</p>
     <VersionPicker versions={versions} value={draft} onChange={setDraft} allowPrerelease={draftPrerelease} />
     <div className="mt-4">
-      <Toggle checked={draftPrerelease} onChange={value => { setDraftPrerelease(value); applyLatest(value) }} label="Include beta prereleases">
-        Offers beta baselines as each platform's latest version. These are not production-ready. Use them only to evaluate upcoming changes in a pilot tenant.
+      <Toggle checked={draftPrerelease} onChange={value => { setDraftPrerelease(value); applyLatest(value) }} label={ui("oib.includeBetaPrereleases")}>
+        {ui("oib.offersBetaBaselinesAsEach")}
       </Toggle>
     </div>
     <div className="mt-4 flex flex-wrap justify-end gap-3">
-      <button type="button" className={button} onClick={() => applyLatest(draftPrerelease)}>Use latest releases</button>
-      <button type="button" className={button} onClick={onCancel}>Cancel</button>
-      <button type="button" className={primary} onClick={() => { onAllowPrereleaseChange(draftPrerelease); onDone(draft) }}>Done</button>
+      <button type="button" className={button} onClick={() => applyLatest(draftPrerelease)}>{ui("oib.useLatestReleases")}</button>
+      <button type="button" className={button} onClick={onCancel}>{ui("common.cancel")}</button>
+      <button type="button" className={primary} onClick={() => { onAllowPrereleaseChange(draftPrerelease); onDone(draft) }}>{ui("common.done")}</button>
     </div>
   </div>
 }
@@ -64,17 +66,18 @@ export function VersionsPanel({ versions, selections, onDone, onCancel, classNam
  * is loaded). Applying new versions restarts the workflow at its first step.
  */
 export function ChangeVersions({ platforms = [], disabled }: { platforms?: OibPlatform[]; disabled?: boolean }) {
+  const ui = useUiText()
   const choice = useContext(VersionsContext)
   const [open, setOpen] = useState(false)
   if (!choice) return null
   const { versions, selections, choose, allowPrerelease, setAllowPrerelease } = choice
   const notes = mainNotes(versions, selections, platforms)
   return <div className="mt-5 text-sm text-gray-600">
-    <p>Versions: {selectionsLabel(selections, platforms)}.{" "}
-      {!open && <button type="button" className="text-blue-700 underline disabled:cursor-not-allowed disabled:opacity-50" disabled={disabled} onClick={() => setOpen(true)}>Change versions</button>}
+    <p>{ui("oib.versionsSelections", { selections: selectionsLabel(selections, platforms) })}{" "}
+      {!open && <button type="button" className="text-blue-700 underline disabled:cursor-not-allowed disabled:opacity-50" disabled={disabled} onClick={() => setOpen(true)}>{ui("oib.changeVersions")}</button>}
     </p>
     {notes.info && <p className="mt-1 text-xs text-gray-500">{notes.info}</p>}
-    {notes.warning && <NoticeCard className="mt-1" tone="warning" summary="Test the selected baseline versions in a pilot tenant." details={notes.warning} />}
+    {notes.warning && <NoticeCard className="mt-1" tone="warning" summary={ui("oib.testTheSelectedBaselineVersions")} details={notes.warning} />}
     {open && <VersionsPanel className="mt-3" versions={versions} selections={selections} allowPrerelease={allowPrerelease} onAllowPrereleaseChange={setAllowPrerelease} onCancel={() => setOpen(false)} onDone={value => { setOpen(false); choose(value) }} />}
   </div>
 }

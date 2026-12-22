@@ -1,6 +1,6 @@
 import type { RouteModule } from "../../api/host"
 import { allows } from "../../../shared/plans"
-import type { FeatureDeps } from "../deps"
+import { canRead, type FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
 import type { Stored } from "../records"
 import { featureRoute, FeatureError, optionalText, text, type Body } from "../route"
@@ -38,7 +38,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const schedule = scheduleOf(deps, tenantId)
       const runs = runsOf(deps, tenantId)
       const findings = findingsOf(deps, tenantId)
-      const signedIn = deps.actor(tenantId) !== null
+      const signedIn = canRead(deps, tenantId)
       const isLicensed = allows(plan, "healthReview")
       const readiness = !isLicensed
         ? { state: "not-licensed", message: "The plan of this tenant does not include scheduled health reviews. Stored results stay readable." }
@@ -201,7 +201,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         return {
           tenantId: id,
           name: deps.tenant(id)?.name ?? null,
-          signedIn: deps.actor(id) !== null,
+          signedIn: canRead(deps, id),
           scheduleEnabled: schedule?.enabled ?? false,
           lastReviewAt: schedule?.lastReviewAt ?? null,
           lastOutcome: schedule?.lastOutcome ?? null,

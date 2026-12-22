@@ -1,4 +1,5 @@
-import { dialog, type BrowserWindow, type SaveDialogOptions } from "electron"
+import { type BrowserWindow, type SaveDialogOptions } from "electron"
+import { dialog } from "../native-dialog"
 import { writeFile } from "node:fs/promises"
 import type { ManagedAction, ManagedStatus } from "../../shared/managed-backup"
 import type { SaveDownload } from "../backup/lab-download"
@@ -21,9 +22,9 @@ async function savePrivateExport(parent: BrowserWindow, kind: "key" | "index", o
     } catch (error) {
       if (process.platform !== "win32") throw error
       const choice = await dialog.showMessageBox(parent, {
-        type: "warning", title: "Save recovery " + kind,
+        type: "warning", title: kind === "key" ? "Save recovery key" : "Save recovery index",
         message: "TenuVault could not restrict this location to your account.",
-        detail: "Anyone with access to this location can read the recovery " + kind + ".\n\n" + filePath,
+        detail: `${kind === "key" ? "Anyone with access to this location can read the recovery key." : "Anyone with access to this location can read the recovery index."}\n\n${filePath}`,
         buttons: ["Choose another location", "Save here anyway"], defaultId: 0, cancelId: 0,
       })
       if (choice.response !== 1) continue

@@ -1,3 +1,4 @@
+import { type UiKey, uiKnown, uiLocale, uiPercent, uiSource, uiText } from "@desktop/lib/i18n"
 import type { Tenant } from "~/contexts/TenantContext"
 import type { FrameworkDetail, FrameworkScore } from "../../../main/features/scores/view"
 import { CIS_BENCHMARKS_ID } from "../../../shared/frameworks/cis-internal"
@@ -61,8 +62,8 @@ export function freshData<T>(query: { status: "pending" | "error" | "success"; d
 }
 
 /** "72.5%" or a plain word when there is no value; never a number for missing evidence. The one percent format of every score view. */
-export function formatPercent(value: number | null, empty = "Not scored"): string {
-  return value === null || !Number.isFinite(value) ? empty : `${Math.round(value * 10) / 10}%`
+export function formatPercent(value: number | null, empty = uiText("common.notScored")): string {
+  return value === null || !Number.isFinite(value) ? empty : uiPercent(value)
 }
 
 /**
@@ -70,32 +71,27 @@ export function formatPercent(value: number | null, empty = "Not scored"): strin
  * the framework the score could evaluate, so the score is never shown without it.
  */
 export function formatScore(score: { score: number | null; coverage: number | null }): string {
-  if (score.score === null) return "Not scored"
-  return score.coverage === null ? `${formatPercent(score.score)}, coverage unknown` : `${formatPercent(score.score)} on ${formatPercent(score.coverage)} coverage`
-}
-
-/** "capabilities" or "settings": what the counts of a score refer to. */
-export function unitLabel(unit: "capability" | "setting", count: number): string {
-  return unit === "setting" ? (count === 1 ? "setting" : "settings") : count === 1 ? "capability" : "capabilities"
+  if (score.score === null) return uiText("common.notScored")
+  return score.coverage === null ? uiText("scores.scoreCoverageUnknown2", { score: formatPercent(score.score) }) : uiText("scores.scoreOnCoverageCoverage2", { score: formatPercent(score.score), coverage: formatPercent(score.coverage) })
 }
 
 export function formatDate(iso: string | null): string {
-  if (!iso) return "Unknown date"
+  if (!iso) return uiText("scores.unknownDate")
   const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? "Unknown date" : date.toLocaleDateString(undefined, { dateStyle: "medium" })
+  return Number.isNaN(date.getTime()) ? uiText("scores.unknownDate") : date.toLocaleDateString(uiLocale(), { dateStyle: "medium" })
 }
 
 /** How long ago a comparison ran: "today" on the same local day, never "0 days ago". Null without an age. */
 export function ageText(assessedAt: string, ageDays: number | null, now: Date = new Date()): string | null {
   if (ageDays === null) return null
-  if (ageDays === 0) return new Date(assessedAt).toDateString() === now.toDateString() ? "today" : "less than a day ago"
-  return `${ageDays} day${ageDays === 1 ? "" : "s"} ago`
+  if (ageDays === 0) return new Date(assessedAt).toDateString() === now.toDateString() ? uiText("scores.today") : uiText("scores.lessThanADayAgo")
+  return uiText("common.countDaysAgo", { count: ageDays })
 }
 
-const PLATFORM_LABELS: Record<string, string> = { windows: "Windows", macos: "macOS", ios: "iOS", android: "Android", tenant: "Conditional Access" }
+const PLATFORM_LABELS: Record<string, string | UiKey> = { windows: "Windows", macos: "macOS", ios: "iOS", android: "Android", tenant: uiSource("common.conditionalAccess") }
 
 export function scopeLabel(platforms: string[]): string {
-  return platforms.map((platform) => PLATFORM_LABELS[platform] ?? platform).join(", ")
+  return platforms.map((platform) => uiKnown(PLATFORM_LABELS[platform] ?? platform)).join(", ")
 }
 
 /**
@@ -105,7 +101,7 @@ export function scopeLabel(platforms: string[]): string {
 export function groupUnavailable(frameworks: Array<Pick<FrameworkScore, "frameworkName" | "message">>): Array<{ message: string; names: string[] }> {
   const groups = new Map<string, string[]>()
   for (const framework of frameworks) {
-    const message = framework.message ?? "The saved results could not be read."
+    const message = framework.message ?? uiText("scores.theSavedResultsCouldNot")
     groups.set(message, [...(groups.get(message) ?? []), framework.frameworkName])
   }
   return [...groups].map(([message, names]) => ({ message, names }))
@@ -113,13 +109,13 @@ export function groupUnavailable(frameworks: Array<Pick<FrameworkScore, "framewo
 
 /** "ISO 27001, NIST CSF 2.0" or "18 frameworks" once a list gets too long to read. */
 export function namesLabel(names: string[]): string {
-  return names.length > 3 ? `${names.length} frameworks` : names.join(", ")
+  return names.length > 3 ? uiText("scores.countFrameworks", { count: names.length }) : names.join(", ")
 }
 
 /** The saved CIS Benchmarks workspace of a tenant; read only, nothing is collected. */
 export async function loadCisWorkspace(tenantId: string): Promise<CisPortfolioWorkspace> {
   const response = await fetch("/api/frameworks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "workspace-load", tenantId, frameworkId: CIS_BENCHMARKS_ID }) })
   const value = (await response.json().catch(() => ({}))) as CisPortfolioWorkspace & { error?: string }
-  if (!response.ok) throw new Error(value.error ?? `The saved CIS assessments could not be read (${response.status}).`)
+  if (!response.ok) throw new Error(value.error ?? uiText("scores.theSavedCisAssessmentsCould", { status: response.status }))
   return value
 }

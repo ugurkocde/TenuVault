@@ -1,3 +1,4 @@
+import { uiKnown, uiSource, useUiText } from "@desktop/lib/i18n"
 import { TenantPrompt } from "../components/TenantPrompt"
 import { Suspense, lazy, useState } from "react"
 import { Link, useNavigate, useParams } from "react-router-dom"
@@ -19,11 +20,11 @@ const card = "space-y-4 rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,
 const inputClass = "h-10 w-full rounded-full border border-gray-200 bg-white px-4 text-sm text-gray-800 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
 
 const PREVIEW = {
-  summary: "Your organization's own Settings Catalog baselines: customize an OpenIntuneBaseline release or turn a complete backup into a company baseline, edit it in versions and deploy it through a reviewed change set.",
+  summary: uiSource("baselines.yourOrganizationsOwnSettingsCatalog"),
   points: [
-    "Immutable versions with a change note; secret values are never stored or deployed.",
-    "Rebase onto a newer OIB release with a three-way comparison; conflicts need your decision.",
-    "Compare a baseline with OIB, NCSC, your policy packs and native frameworks without reading the tenant.",
+    uiSource("baselines.immutableVersionsWithAChange"),
+    uiSource("baselines.rebaseOntoANewerOib"),
+    uiSource("baselines.compareABaselineWithOib"),
   ],
 }
 
@@ -32,6 +33,7 @@ const PREVIEW = {
  * every plan; creating, editing, deploying and comparing need customBaselines.
  */
 export default function BaselinesPage() {
+  const ui = useUiText()
   const { baselineId } = useParams()
   const { selectedTenant } = useSelectedTenant()
   const tenantId = selectedTenant?.credentials?.tenantId
@@ -43,16 +45,16 @@ export default function BaselinesPage() {
   const baselines = (list.data?.baselines ?? []).filter((baseline) => baseline.status !== "archived")
   const archived = (list.data?.baselines ?? []).filter((baseline) => baseline.status === "archived")
 
-  if (!selectedTenant) return <div className="mx-auto max-w-6xl p-6 lg:p-8"><h1 className="mb-6 text-4xl font-medium tracking-tight">My baselines</h1><TenantPrompt description="Create and compare baselines for a tenant before deploying policy changes." /></div>
+  if (!selectedTenant) return <div className="mx-auto max-w-6xl p-6 lg:p-8"><h1 className="mb-6 text-4xl font-medium tracking-tight">{ui("common.myBaselines")}</h1><TenantPrompt description={ui("baselines.createAndCompareBaselinesFor")} /></div>
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-6 lg:p-8">
       <div>
-        <Link to="/portal/frameworks" className="text-sm text-blue-700 hover:underline dark:text-blue-400">Frameworks</Link>
-        <h1 className="mt-2 flex items-center gap-3 text-4xl font-medium tracking-tight text-gray-900 dark:text-gray-100 text-balance leading-tight"><Layers className="h-8 w-8" aria-hidden="true" />My baselines</h1>
-        <p className="mt-2 max-w-3xl text-sm text-gray-600 dark:text-gray-400 text-pretty">Baselines of {selectedTenant.name}. A baseline belongs to the tenant it was created in. Nothing here changes the tenant until you approve and apply a deployment change set.</p>
+        <Link to="/portal/frameworks" className="text-sm text-blue-700 hover:underline dark:text-blue-400">{ui("common.frameworks")}</Link>
+        <h1 className="mt-2 flex items-center gap-3 text-4xl font-medium tracking-tight text-gray-900 dark:text-gray-100 text-balance leading-tight"><Layers className="h-8 w-8" aria-hidden="true" />{ui("common.myBaselines")}</h1>
+        <p className="mt-2 max-w-3xl text-sm text-gray-600 dark:text-gray-400 text-pretty">{ui("baselines.baselinesOfSelectedTenantName", { selectedTenantName: selectedTenant.name })}</p>
       </div>
-      {licenseKnown && !allowed && <LockedPreview feature="customBaselines" summary={PREVIEW.summary} points={PREVIEW.points} />}
+      {licenseKnown && !allowed && <LockedPreview feature="customBaselines" summary={ui(PREVIEW.summary)} points={PREVIEW.points.map((point) => ui(point))} />}
 
       {baselineId ? (
         <Suspense fallback={<div className="h-24 animate-pulse rounded-3xl bg-card" />}>
@@ -60,28 +62,28 @@ export default function BaselinesPage() {
         </Suspense>
       ) : (
         <>
-          <section aria-label="Create a baseline" className={card}>
-            <h2 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">Create a baseline</h2>
+          <section aria-label={ui("baselines.createABaseline")} className={card}>
+            <h2 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">{ui("baselines.createABaseline")}</h2>
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2 rounded-2xl border border-gray-100 p-4 dark:border-gray-800">
-                <p className="text-sm font-medium text-gray-900 dark:text-gray-100 text-pretty">Customize OpenIntuneBaseline</p>
-                <p className="text-sm text-gray-600 dark:text-gray-400 text-pretty">Choose a platform under Your own baseline in the OpenIntuneBaseline section and select Customize. The exact OIB commit is recorded as the base of later upgrades.</p>
-                <Button type="button" variant="outline" onClick={() => navigate(OIB_CUSTOMISE_ROUTE)}>Open OpenIntuneBaseline</Button>
+                <p className="text-sm font-medium text-gray-900 dark:text-gray-100 text-pretty">{ui("baselines.customizeOpenintunebaseline")}</p>
+                <p className="text-sm text-gray-600 dark:text-gray-400 text-pretty">{ui("baselines.chooseAPlatformUnderYour")}</p>
+                <Button type="button" variant="outline" onClick={() => navigate(OIB_CUSTOMISE_ROUTE)}>{ui("baselines.openOpenintunebaseline")}</Button>
               </div>
               <SnapshotCreator key={selectedTenant.id} tenant={selectedTenant} allowed={allowed} plan={plan} onCreated={(id) => { void list.refetch(); navigate(`/portal/baselines/${id}`) }} />
             </div>
           </section>
 
-          <section aria-label="Baselines" className={card}>
-            <h2 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">{allowed ? "Baselines" : "Stored baselines (read-only)"}</h2>
+          <section aria-label={ui("common.baselines")} className={card}>
+            <h2 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">{allowed ? ui("common.baselines") : ui("common.storedBaselinesReadOnly")}</h2>
             {list.isLoading && <div className="h-16 animate-pulse rounded-2xl bg-gray-100 dark:bg-gray-800" />}
-            {list.error && <p role="alert" className="text-sm text-red-700 dark:text-red-400 text-pretty">{list.error instanceof Error ? list.error.message : "Baselines could not be loaded."}</p>}
-            {list.data && !baselines.length && <p className="text-sm text-gray-600 dark:text-gray-400 text-pretty">{archived.length ? "No active baseline." : "No baseline yet."}</p>}
+            {list.error && <p role="alert" className="text-sm text-red-700 dark:text-red-400 text-pretty">{list.error instanceof Error ? uiKnown(list.error.message) : ui("common.baselinesCouldNotBeLoaded")}</p>}
+            {list.data && !baselines.length && <p className="text-sm text-gray-600 dark:text-gray-400 text-pretty">{archived.length ? ui("baselines.noActiveBaseline") : ui("baselines.noBaselineYet")}</p>}
             <BaselineList baselines={baselines} />
             {archived.length > 0 && (
               <details className="pt-2">
-                <summary className="cursor-pointer text-sm font-medium text-gray-700 dark:text-gray-300">Archived ({archived.length})</summary>
-                <p className="mt-2 text-xs text-gray-500 text-pretty">Archived baselines are read-only; their deployments still work. Open one to restore it.</p>
+                <summary className="cursor-pointer text-sm font-medium text-gray-700 dark:text-gray-300">{ui("baselines.archivedArchivedCount", { archivedCount: archived.length })}</summary>
+                <p className="mt-2 text-xs text-gray-500 text-pretty">{ui("baselines.archivedBaselinesAreReadOnly")}</p>
                 <BaselineList baselines={archived} />
               </details>
             )}
@@ -93,6 +95,7 @@ export default function BaselinesPage() {
 }
 
 function BaselineList({ baselines }: { baselines: Baseline[] }) {
+  const ui = useUiText()
   return (
     <ul className="divide-y divide-gray-100 dark:divide-gray-800">
       {baselines.map((baseline) => (
@@ -100,11 +103,11 @@ function BaselineList({ baselines }: { baselines: Baseline[] }) {
           <Link to={`/portal/baselines/${baseline.id}`} className="flex flex-wrap items-center gap-3 rounded-2xl px-2 py-3 hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 dark:hover:bg-gray-900">
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium text-gray-900 dark:text-gray-100">{baseline.name}</span>
-              <span className="block text-xs text-gray-500">{baseline.summary}</span>
+              <span className="block text-xs text-gray-500">{uiKnown(baseline.summary)}</span>
             </span>
-            <Chip tone="neutral">{baseline.origin === "oib" ? "from OIB" : "from snapshot"}</Chip>
+            <Chip tone="neutral">{baseline.origin === "oib" ? ui("baselines.fromOib") : ui("baselines.fromSnapshot")}</Chip>
             <Chip tone="coral">v{baseline.currentVersion}</Chip>
-            {baseline.status !== "archived" && baseline.latestKnownRelease && <Chip tone="warning">newer OIB version</Chip>}
+            {baseline.status !== "archived" && baseline.latestKnownRelease && <Chip tone="warning">{ui("baselines.newerOibVersion")}</Chip>}
           </Link>
         </li>
       ))}
@@ -113,6 +116,7 @@ function BaselineList({ baselines }: { baselines: Baseline[] }) {
 }
 
 function SnapshotCreator({ tenant, allowed, plan, onCreated }: { tenant: NonNullable<ReturnType<typeof useSelectedTenant>["selectedTenant"]>; allowed: boolean; plan: ReturnType<typeof useTenantPlan>; onCreated: (id: string) => void }) {
+  const ui = useUiText()
   const [snapshots, setSnapshots] = useState<SnapshotOption[] | null>(null)
   const [backupId, setBackupId] = useState("")
   const [name, setName] = useState("")
@@ -123,32 +127,32 @@ function SnapshotCreator({ tenant, allowed, plan, onCreated }: { tenant: NonNull
       await action()
     } catch (error) {
       showFeaturePlanError(error)
-      toast(error instanceof Error ? error.message : "The request failed.", "error")
+      toast(error instanceof Error ? uiKnown(error.message) : ui("common.theRequestFailed"), "error")
     } finally {
       setBusy(false)
     }
   }
   return (
     <div className="space-y-2 rounded-2xl border border-gray-100 p-4 dark:border-gray-800">
-      <p className="text-sm font-medium text-gray-900 dark:text-gray-100 text-pretty">Company baseline from a backup</p>
-      <p className="text-sm text-gray-600 dark:text-gray-400 text-pretty">Uses the Settings Catalog policies of a complete backup of this tenant, without IDs, assignments or scope tags. Masked secrets are marked as not portable and are never deployed.</p>
+      <p className="text-sm font-medium text-gray-900 dark:text-gray-100 text-pretty">{ui("baselines.companyBaselineFromABackup")}</p>
+      <p className="text-sm text-gray-600 dark:text-gray-400 text-pretty">{ui("baselines.usesTheSettingsCatalogPolicies")}</p>
       {!snapshots ? (
-        <GatedButton feature="customBaselines" plan={plan} variant="outline" disabled={busy} onClick={() => void run(async () => setSnapshots((await listSnapshots(tenant)).snapshots))}>Choose a backup</GatedButton>
+        <GatedButton feature="customBaselines" plan={plan} variant="outline" disabled={busy} onClick={() => void run(async () => setSnapshots((await listSnapshots(tenant)).snapshots))}>{ui("common.chooseABackup")}</GatedButton>
       ) : (
         <div className="space-y-2">
-          <label className="block text-xs text-gray-500">Backup
+          <label className="block text-xs text-gray-500">{ui("common.backup")}
             <select className={inputClass} value={backupId} onChange={(event) => setBackupId(event.target.value)}>
-              <option value="">Choose a complete backup</option>
-              {snapshots.map((entry) => <option key={entry.id} value={entry.id} disabled={!entry.usable}>{entry.id}{entry.usable ? "" : ` (${entry.status}, not complete)`}</option>)}
+              <option value="">{ui("baselines.chooseACompleteBackup")}</option>
+              {snapshots.map((entry) => <option key={entry.id} value={entry.id} disabled={!entry.usable}>{entry.usable ? entry.id : ui("baselines.backupStatusNotComplete", { backup: entry.id, status: uiKnown(entry.status) })}</option>)}
             </select>
           </label>
-          <label className="block text-xs text-gray-500">Name<input className={inputClass} value={name} maxLength={200} onChange={(event) => setName(event.target.value)} placeholder="For example: Contoso workstation standard" /></label>
+          <label className="block text-xs text-gray-500">{ui("common.name")}<input className={inputClass} value={name} maxLength={200} onChange={(event) => setName(event.target.value)} placeholder={ui("baselines.forExampleContosoWorkstationStandard")} /></label>
           <Button type="button" disabled={busy || !backupId || !allowed} onClick={() => void run(async () => {
             const { baseline } = await createFromSnapshot(tenant, backupId, name.trim() || undefined)
-            toast("Company baseline created as version 1.", "success")
+            toast(ui("baselines.companyBaselineCreatedAsVersion"), "success")
             onCreated(baseline.id)
-          })}>{busy ? "Reading the backup" : "Create company baseline"}</Button>
-          {!snapshots.length && <p className="text-xs text-gray-500 text-pretty">No backup is available. Run a backup first.</p>}
+          })}>{busy ? ui("common.readingTheBackup") : ui("baselines.createCompanyBaseline")}</Button>
+          {!snapshots.length && <p className="text-xs text-gray-500 text-pretty">{ui("baselines.noBackupIsAvailableRun")}</p>}
         </div>
       )}
     </div>
