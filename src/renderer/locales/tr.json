@@ -12962,6 +12962,7 @@
     "writing": "yazılıyor"
   },
   "shell": {
+    "findPageShortcut": "Ctrl K",
     "findPage": "Sayfa ara",
     "pinned": "Sabitlenenler",
     "pinPage": "{{page}} sayfasını sabitle",
@@ -13003,7 +13004,6 @@
     "frameworkList": "Çerçeve listesi",
     "frameworkNameComparison": "{{frameworkName}} karşılaştırması",
     "help": "Yardım",
-    "helpNewChangesSinceYou": "Yardım, son bakışınızdan bu yana yeni değişiklikler var",
     "hideBackgroundTasks": "Arka plan görevlerini gizle",
     "holdsTheOpenPage": ", açık sayfayı içerir",
     "intuneAppsAndInstallerBackups": "Intune uygulamaları ve yükleyici yedekleri",

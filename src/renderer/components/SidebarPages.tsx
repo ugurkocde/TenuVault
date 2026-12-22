@@ -263,7 +263,7 @@ export function SidebarPages() {
           if (event.key === "Escape") { event.preventDefault(); setQuery(""); input.current?.blur() }
           if (event.key === "Enter" && term && !event.nativeEvent.isComposing) hover.nav?.querySelector("a")?.click()
         }} />
-      {!query && <kbd aria-hidden="true" className="text-[11px]">{navigator.platform.includes("Mac") ? "⌘ K" : "Ctrl K"}</kbd>}
+      {!query && <kbd aria-hidden="true" className="text-[11px]">{navigator.platform.includes("Mac") ? "⌘ K" : ui("shell.findPageShortcut")}</kbd>}
     </label>
     <nav ref={hover.navRef} aria-label={ui("shell.mainNavigation")} data-pills={hover.on ? "on" : undefined}
       className={cn("tv-nav relative min-h-0 flex-1 overflow-y-auto px-3 py-1", overflowing && "overscroll-contain")}>

@@ -12962,6 +12962,7 @@
     "writing": "writing"
   },
   "shell": {
+    "findPageShortcut": "Ctrl K",
     "findPage": "Find a page",
     "pinned": "Pinned",
     "pinPage": "Pin {{page}}",
@@ -13003,7 +13004,6 @@
     "frameworkList": "Framework list",
     "frameworkNameComparison": "{{frameworkName}} comparison",
     "help": "Help",
-    "helpNewChangesSinceYou": "Help, new changes since you last looked",
     "hideBackgroundTasks": "Hide background tasks",
     "holdsTheOpenPage": ", holds the open page",
     "intuneAppsAndInstallerBackups": "Intune apps and installer backups",

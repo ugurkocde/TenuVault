@@ -12962,6 +12962,7 @@
     "writing": "wordt geschreven"
   },
   "shell": {
+    "findPageShortcut": "Ctrl K",
     "findPage": "Pagina zoeken",
     "pinned": "Vastgemaakt",
     "pinPage": "{{page}} vastmaken",
@@ -13003,7 +13004,6 @@
     "frameworkList": "Lijst met frameworks",
     "frameworkNameComparison": "Vergelijking met {{frameworkName}}",
     "help": "Help",
-    "helpNewChangesSinceYou": "Help, nieuwe wijzigingen sinds u voor het laatst hebt gekeken",
     "hideBackgroundTasks": "Achtergrondtaken verbergen",
     "holdsTheOpenPage": ", bevat de geopende pagina",
     "intuneAppsAndInstallerBackups": "Intune-apps en back-ups van installatieprogramma's",
