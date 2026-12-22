@@ -37,7 +37,7 @@ const storageHeaders = (token: string) => ({ 'x-ms-version': '2021-12-02', 'x-ms
 // At most eight missing-discovery companion lookups per history request.
 export const COMPANION_LOOKUP_BUDGET = 8
 
-interface MetadataRead { metadata: any; metadataError?: string; retryable?: boolean; unavailable?: boolean; sealed?: boolean; foreign?: boolean }
+interface MetadataRead { metadata: any; metadataError?: string; retryable?: boolean; unread?: boolean; unavailable?: boolean; sealed?: boolean; foreign?: boolean }
 
 /**
  * Why a backup on this device is unavailable, from the local store's refusal: damaged or
@@ -518,6 +518,8 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
       const describedCompanion = byId.get(companionId)
       let other: any = describedCompanion?.fingerprint
       let companionUnavailable = describedCompanion?.metadataRetryable === true
+      // Cleanup keeps the month and year of a run whose large half exists but cannot be read, also when access was refused.
+      let companionUnread = describedCompanion?.retentionQuality === "unknown"
       let cause: string | undefined
       if (!other) {
         if (describedCompanion) {
@@ -533,10 +535,10 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
             reading = (async (): Promise<MetadataRead> => {
               try {
                 const response = await fetch(`https://${storageAccountName}.blob.core.windows.net/${backupStoragePath(`${companionId}/metadata.json`)}`, { headers: storageHeaders(accessToken) })
-                if (!response.ok) return { metadata: null, metadataError: response.status === 404 ? "Large companion is missing (removed or never committed)." : `Large companion is unreadable (${response.status}).`, retryable: response.status >= 500 }
+                if (!response.ok) return { metadata: null, metadataError: response.status === 404 ? "Large companion is missing (removed or never committed)." : `Large companion is unreadable (${response.status}).`, retryable: response.status >= 500, unread: response.status !== 404 }
                 const read = await readJsonCapped(response, MAX_BACKUP_ARCHIVE_BYTES)
-                return read.kind === "json" ? { metadata: read.value } : { metadata: null, metadataError: "Large companion is unreadable." }
-              } catch { return { metadata: null, metadataError: "Large companion is unreadable.", retryable: true } }
+                return read.kind === "json" ? { metadata: read.value } : { metadata: null, metadataError: "Large companion is unreadable.", unread: true }
+              } catch { return { metadata: null, metadataError: "Large companion is unreadable.", retryable: true, unread: true } }
             })()
             linkedReads.set(companionId, reading)
           }
@@ -545,6 +547,7 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
             other = read.metadata
             cause = read.metadataError
             companionUnavailable = read.retryable === true
+            companionUnread = read.unread === true
           }
         } else cause = "Large companion does not match: invalid or missing companion ID."
       }
@@ -581,7 +584,7 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
           if (typeof other.Failures === "number") backup.failures += other.Failures
         }
       }
-      if (backup.retentionQuality !== "unknown") backup.retentionQuality = companionUnavailable && backup.retentionQuality ? "unknown" : runRetentionQuality(backup.id, metadata, other)
+      if (backup.retentionQuality !== "unknown") backup.retentionQuality = (companionUnavailable || companionUnread) && backup.retentionQuality ? "unknown" : runRetentionQuality(backup.id, metadata, other)
       const largeProblems = largeRunProblems(metadata, cause, matches ? other : null)
       backup.largeProblems = largeProblems
       if (backup.scope?.included) {

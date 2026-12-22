@@ -56,6 +56,12 @@ const sharedPreferences = (document: HostedSettingsDocument) => {
   const preferences = record(document.app.preferences) ?? {}
   return Object.fromEntries(HOSTED_PREFERENCES.filter(key => preferences[key] !== undefined).map(key => [key, preferences[key]]))
 }
+/** Older versions leave the monthly and yearly numbers out when they save. The last known ones stay; an explicit 0 counts. */
+function keepRetentionTiers(settings: HostedSettingsDocument, known?: HostedSettingsDocument): HostedSettingsDocument {
+  const last = known?.app.preferences as Record<string, unknown> | undefined, preferences = settings.app.preferences as Record<string, unknown> | undefined
+  const missing = last && preferences ? (["retentionMonths", "retentionYears"] as const).filter(key => preferences[key] === undefined && last[key] !== undefined) : []
+  return missing.length ? { ...settings, app: { ...settings.app, preferences: { ...preferences, ...Object.fromEntries(missing.map(key => [key, last![key]])) } } } : settings
+}
 function retentionOnly(document: HostedSettingsDocument): HostedSettingsDocument {
   const preferences = sharedPreferences(document)
   return { app: Object.keys(preferences).length ? { preferences } : {}, tenant: document.tenant }
@@ -598,7 +604,7 @@ export class HostedSettingsSync {
         if (entry.deferredTakeover === owner.since || (previous && previous.installId !== identity.installId)) return owner.since
       }
       const prepareRead = (settings: HostedSettingsDocument) =>
-        this.deps.prepare(tenantId, settings, identity.installId, false, entry.state.alternate, !!recoveredSince(settings))
+        this.deps.prepare(tenantId, keepRetentionTiers(settings, entry.base ?? entry.document ?? this.snapshot(tenantId)?.document), identity.installId, false, entry.state.alternate, !!recoveredSince(settings))
       const adopt = async (settings: HostedSettingsDocument, revision: number, updatedAt: string, reason: HostedSettingsApplied["reason"]) => {
         const alternate = entry.state.alternate
         let apply = await prepareRead(settings)

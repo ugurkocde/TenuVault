@@ -303,6 +303,27 @@ describe("hosted sync", () => {
     await expect(local.prepare(TENANT_A, invalid, OTHER_INSTALL)).rejects.toMatchObject({ kind: "invalid" })
   })
 
+  it("keeps the previous shared tiers when rebasing an unrelated edit on an old client write", async () => {
+    vi.useFakeTimers()
+    const base = owned(INSTALL)
+    Object.assign(base.app.preferences!, { retentionMonths: 12, retentionYears: 2 })
+    const legacy = { ...base, app: shared(120).app }
+    const fetch = vi.fn<typeof globalThis.fetch>()
+        .mockImplementationOnce(async () => read(base, 2))
+        .mockImplementationOnce(async () => conflict(legacy, 3))
+        .mockImplementation(async () => written(4))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "proof")
+    await local.sync.signedIn(TENANT_A)
+    local.scheduler.set({ tenantId: TENANT_A, ...schedule, time: "17:33" })
+    local.sync.localChanged()
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(local.preferences.get()).toMatchObject({ retentionMonths: 12, retentionYears: 2, retentionDays: 120 })
+    const sent = JSON.parse(String(fetch.mock.calls[2]?.[1]?.body))
+    expect(sent.settings.app.preferences).toEqual({ retentionDays: 120, retentionMonths: 12, retentionYears: 2 })
+  })
+
   it("shares the copies again after an older version saved the settings without them", async () => {
     vi.useFakeTimers()
     const settings = shared(90)

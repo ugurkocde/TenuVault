@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto"
 import { afterEach, beforeAll, afterAll, describe, expect, it, vi } from "vitest"
+import { NextRequest } from "next/server"
 import { BackupEngine } from "../src/main/backup/engine"
+import { POST as listBackups } from "../src/portal/app/api/list-backups/route"
+import { retentionBackupTime, selectRetentionTiers } from "../src/shared/backup-retention"
 import type { RetentionLimits } from "../src/main/backup/retention-budget"
 import { registerStorageToken } from "../src/main/storage/azure-seal"
 import { backupBlobName, backupContainer, isLargeBackup, LARGE_BACKUP_CONTAINER } from "../src/shared/backup-storage"
@@ -113,13 +116,13 @@ function azure(options: {
   const folders = (large = false) => [...new Set([...saved.keys()].map(name => name.split("/")).flatMap(([container, first, second]) =>
     container === (large ? LARGE_BACKUP_CONTAINER : BACKUP_CONTAINER) ? [first === "payload" ? second! : first!] : []))].filter(name => isLargeBackup(name) === large).sort()
   const files = (folder: string) => [...saved.keys()].filter(name => name.includes(`/${folder}/`)).length
-  return { settings, saved, calls, progress, write, key, seed, run, folders, files }
+  return { settings, saved, calls, fetch, progress, write, key, seed, run, folders, files }
 }
 
 const zone = process.env.TZ
 beforeAll(() => { process.env.TZ = "UTC"; undo = registerTestTypes([]) })
 afterAll(() => { undo(); if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone })
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 const logOf = (job: { log: string[] }) => job.log.join("\n")
 
 describe("monthly and yearly copies", () => {
@@ -429,6 +432,65 @@ describe("monthly and yearly copies", () => {
     // The deletes of one backup start side by side, but none is sent again.
     expect(attempts).toBeLessThanOrEqual(2)
     expect(f.files(june.ordinary)).toBe(2)
+  })
+
+  it("keeps the previous month when its replacement is damaged during the first delete retry", async () => {
+    let attempts = 0
+    const f = azure({ tiers: { retentionMonths: 1 }, override: (method, name) => {
+      if (method === "DELETE" && name.includes(june.ordinary) && ++attempts === 1) {
+        f.saved.delete(f.key(`${july.ordinary}/DeviceCategories/one.json`))
+        return new Response("<Error><Code>ServerBusy</Code></Error>", { status: 503 })
+      }
+      return undefined
+    } })
+    const june = f.seed("2026-06-25T02:00:00Z"), july = f.seed("2026-07-25T02:00:00Z")
+    vi.setSystemTime(new Date("2026-11-20T12:00:00Z"))
+    const running = f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    await vi.advanceTimersByTimeAsync(120_000)
+    const job = await running
+    expect(logOf(job)).toContain("storage did not confirm the first deletion")
+    expect(attempts).toBeLessThanOrEqual(2)
+    expect(f.files(june.ordinary)).toBe(2)
+  })
+
+  it("removes a backup in the next run after storage did not confirm the first deletion", async () => {
+    let attempts = 0
+    const f = azure({ tiers: { retentionMonths: 1 }, override: (method, name) => method === "DELETE" && name.includes(june.ordinary) && ++attempts === 1 ? new Response("<Error><Code>ServerBusy</Code></Error>", { status: 503 }) : undefined })
+    const june = f.seed("2026-06-25T02:00:00Z"), july = f.seed("2026-07-25T02:00:00Z")
+    vi.setSystemTime(new Date("2026-11-20T12:00:00Z"))
+    const running = f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    await vi.advanceTimersByTimeAsync(120_000)
+    await running
+    expect(f.files(june.ordinary)).toBe(2)
+    await f.run("2026-11-20T13:00:00Z", [FOLDERS[0]!])
+    expect(f.files(june.ordinary)).toBe(0)
+    expect(f.files(july.ordinary)).toBe(2)
+  })
+
+  it("does not display a monthly label when an ordinary candidate's large half is unreadable", async () => {
+    const f = azure({ tiers: { retentionMonths: 1 }, override: (method, name) => {
+      if (method === "GET" && name === f.key(`${mixed.large}/metadata.json`)) return new Response("<Error><Code>AuthorizationPermissionMismatch</Code></Error>", { status: 403 })
+      return undefined
+    } })
+    const mixed = f.seed("2026-07-25T02:00:00Z", "mixed")
+    const older = f.seed("2026-07-05T02:00:00Z")
+    const now = new Date("2026-11-20T12:00:00Z")
+    const job = await f.run(now, [FOLDERS[0]!])
+    expect(logOf(job)).toContain("Could not read 1 backup. Every backup from the same month or year was kept.")
+    expect(f.files(older.ordinary)).toBe(2)
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      if (new URL(String(input)).hostname === "login.microsoftonline.com") return Promise.resolve(Response.json({ access_token: "token" }))
+      return f.fetch(input, init)
+    })
+    const response = await listBackups(new NextRequest("http://tenuvault.internal/api/list-backups", {
+      method: "POST",
+      body: JSON.stringify({ tenantId: TENANT, appId: "app", clientSecret: "placeholder", subscriptionId: "sub", resourceGroupName: "rg", storageAccountName: "contoso", summary: true }),
+    }))
+    expect(response.ok).toBe(true)
+    const data = await response.json()
+    const entries = [...data.backups, ...(data.unread ?? []).map((id: string) => ({ id, retentionQuality: "unknown" }))]
+    const selection = selectRetentionTiers(entries.flatMap((b) => b.retentionQuality ? [{ id: b.id, time: retentionBackupTime(b.id)!, quality: b.retentionQuality }] : []), now, 30, { retentionMonths: 1 })
+    expect(selection.tiers.get(older.ordinary)).toBeUndefined()
   })
 
   it("removes expired item-only retries while copies are kept", async () => {

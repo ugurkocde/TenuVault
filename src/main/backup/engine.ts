@@ -55,6 +55,11 @@ class RetentionSettingsError extends FetchApplicationError {
   constructor() { super(new Error("The retention settings changed during cleanup")) }
 }
 
+/** Not retried: the copies that take the place of a backup were checked before the first attempt, and may be gone after the wait. */
+class DeleteDeferredError extends FetchApplicationError {
+  constructor() { super(new Error("Storage did not confirm the first deletion")) }
+}
+
 class RetentionClockError extends Error {
   constructor(message: string, readonly untrustedSource = false) {
     super(message)
@@ -3476,8 +3481,14 @@ export class BackupEngine {
           const remove = async (name: string) => {
             if (leaseManager) await leaseManager.ensureFresh()
             if (localStorage) await verifyReplacements(unit.replacements)
+            let attempts = 0
+            const beforeAttempt = () => {
+              if (begun || deleted > 0) return
+              checkRule()
+              if (attempts++ && unit.displacing?.length) throw new DeleteDeferredError()
+            }
             try {
-              await unit.writer.delete(name, verified.get(name)!, localLocks.get(backupContainer(name)), expectedReplacements, () => { if (!begun && deleted === 0) checkRule() })
+              await unit.writer.delete(name, verified.get(name)!, localLocks.get(backupContainer(name)), expectedReplacements, beforeAttempt)
             } catch (error) {
               if (error instanceof ReplacementChangedError && error.restoredEtag && Object.hasOwn(journal.remaining, name)) {
                 journal.remaining[name] = error.restoredEtag
@@ -3515,6 +3526,12 @@ export class BackupEngine {
             if (deleted) {
               warnings++
               this.write(job, `Retention partly removed ${unit.prefixes.join(", ")}. Remaining files were kept for recovery.`, "warning")
+            }
+            if (error instanceof DeleteDeferredError) {
+              warnings++
+              this.write(job, `Kept ${unit.prefixes.join(", ")} for now because storage did not confirm the first deletion. The next backup checks the copies that take its place again.`, "warning")
+              completedPlan = false
+              continue
             }
             if (error instanceof ReplacementChangedError) {
               warnings++
