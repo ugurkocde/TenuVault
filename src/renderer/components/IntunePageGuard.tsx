@@ -1,3 +1,4 @@
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useState, type ReactNode } from "react"
 import { Link } from "react-router-dom"
 import { useSelectedTenant } from "~/contexts/TenantContext"
@@ -12,6 +13,7 @@ export function IntunePageGuard({ children }: { children: ReactNode }) {
 }
 
 function IntuneContent({ children }: { children: ReactNode }) {
+  const ui = useUiText()
   const { selectedTenant } = useSelectedTenant()
   const tenantId = selectedTenant?.credentials?.tenantId
   const clientId = selectedTenant?.credentials?.appId
@@ -32,13 +34,13 @@ function IntuneContent({ children }: { children: ReactNode }) {
     return () => { active = false; generation++; unsubscribe() }
   }, [tenantId, clientId, attempt])
   if (!tenantId) return children
-  if (state?.tenantId !== tenantId) return <p role="status" className="p-6 text-sm text-gray-600">Checking this tenant's services...</p>
-  if (state.error) return <NoticeCard className="m-6" tone="error" summary="Services could not be checked."
-    details={state.error} action={<button className={noticeActionClass} type="button" onClick={() => setAttempt(value => value + 1)}>Try again</button>} />
+  if (state?.tenantId !== tenantId) return <p role="status" className="p-6 text-sm text-gray-600">{ui("intunePageGuard.checkingThisTenantsServices")}</p>
+  if (state.error) return <NoticeCard className="m-6" tone="error" summary={ui("intunePageGuard.servicesCouldNotBeChecked")}
+    details={uiKnown(state.error)} action={<button className={noticeActionClass} type="button" onClick={() => setAttempt(value => value + 1)}>{ui("common.tryAgain")}</button>} />
   if (state.enabled) return children
   return <section className="mx-auto mt-8 max-w-2xl p-6" data-intune-required>
-    <NoticeCard summary="This page needs Intune."
-      details={`Intune is off for ${selectedTenant?.name}. Your other chosen services and existing backups stay available.`}
-      action={<Link to={settingsHref("services")} className={noticeActionClass}>Turn on Intune in Settings</Link>} />
+    <NoticeCard summary={ui("intunePageGuard.thisPageNeedsIntune")}
+      details={ui("intunePageGuard.intuneIsOffForTenant", { tenantName: selectedTenant?.name })}
+      action={<Link to={settingsHref("services")} className={noticeActionClass}>{ui("intunePageGuard.turnOnIntuneInSettings")}</Link>} />
   </section>
 }

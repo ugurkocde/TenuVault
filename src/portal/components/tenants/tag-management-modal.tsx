@@ -1,5 +1,6 @@
 "use client"
 
+import { useUiText } from "@desktop/lib/i18n"
 import { useState } from "react"
 import { X, Plus, Tag } from "lucide-react"
 import {
@@ -85,6 +86,7 @@ export function TagManagementModal({
   availableTags,
   onTagsUpdate,
 }: TagManagementModalProps) {
+  const ui = useUiText()
   const [selectedTags, setSelectedTags] = useState<string[]>(currentTags)
   const [customTag, setCustomTag] = useState("")
   const [showCustomInput, setShowCustomInput] = useState(false)
@@ -129,10 +131,10 @@ export function TagManagementModal({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 font-medium tracking-tight">
             <Tag className="h-5 w-5 text-blue-700" />
-            Manage Tags for {tenantName}
+            {ui("tenants.manageTagsForTenantName", { tenantName })}
           </DialogTitle>
           <DialogDescription>
-            Add or remove tags to organize and filter your tenants
+            {ui("tenants.addOrRemoveTagsTo")}
           </DialogDescription>
         </DialogHeader>
 
@@ -140,11 +142,11 @@ export function TagManagementModal({
           {/* Current Tags */}
           <div>
             <h3 className="text-xs font-medium text-gray-500 mb-3">
-              Current Tags ({selectedTags.length})
+              {ui("tenants.currentTagsSelectedTagsCount", { selectedTagsCount: selectedTags.length })}
             </h3>
             <div className="flex flex-wrap items-center content-center gap-2 min-h-[40px] p-4 bg-gray-50 rounded-2xl">
               {selectedTags.length === 0 ? (
-                <span className="text-sm text-gray-500">No tags selected</span>
+                <span className="text-sm text-gray-500">{ui("tenants.noTagsSelected")}</span>
               ) : (
                 selectedTags.map((tag) => (
                   <Badge
@@ -165,7 +167,7 @@ export function TagManagementModal({
           <div>
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-xs font-medium text-gray-500">
-                Available Tags
+                {ui("tenants.availableTags")}
               </h3>
               <Button
                 variant="ghost"
@@ -173,7 +175,7 @@ export function TagManagementModal({
                 onClick={() => setShowCustomInput(!showCustomInput)}
               >
                 <Plus className="h-4 w-4 mr-1" />
-                Custom Tag
+                {ui("tenants.customTag")}
               </Button>
             </div>
 
@@ -181,7 +183,7 @@ export function TagManagementModal({
             {showCustomInput && (
               <div className="flex items-center gap-2 mb-3">
                 <Input
-                  placeholder="Enter custom tag..."
+                  placeholder={ui("tenants.enterCustomTag")}
                   value={customTag}
                   onChange={(e) => setCustomTag(e.target.value)}
                   onKeyDown={(e) => {
@@ -196,7 +198,7 @@ export function TagManagementModal({
                   autoFocus
                 />
                 <Button onClick={addCustomTag} size="sm" className="bg-coral-600 text-white hover:bg-coral-700">
-                  Add
+                  {ui("tenants.add")}
                 </Button>
                 <Button
                   variant="ghost"
@@ -206,7 +208,7 @@ export function TagManagementModal({
                     setCustomTag("")
                   }}
                 >
-                  Cancel
+                  {ui("common.cancel")}
                 </Button>
               </div>
             )}
@@ -234,7 +236,7 @@ export function TagManagementModal({
 
           {/* Tag Categories */}
           <div className="text-xs text-gray-500 space-y-1">
-            <p className="font-medium">Quick categories:</p>
+            <p className="font-medium">{ui("tenants.quickCategories")}</p>
             <div className="flex flex-wrap gap-4">
               <button
                 className="text-blue-700 hover:underline"
@@ -247,7 +249,7 @@ export function TagManagementModal({
                   ])
                 }}
               >
-                Production Setup
+                {ui("tenants.productionSetup")}
               </button>
               <button
                 className="text-blue-700 hover:underline"
@@ -255,7 +257,7 @@ export function TagManagementModal({
                   setSelectedTags(["Development", "Testing", "Staging"])
                 }}
               >
-                Non-Production
+                {ui("tenants.nonProduction")}
               </button>
               <button
                 className="text-blue-700 hover:underline"
@@ -263,13 +265,13 @@ export function TagManagementModal({
                   setSelectedTags(["GDPR", "HIPAA", "SOC2", "ISO27001"])
                 }}
               >
-                Compliance
+                {ui("common.compliance")}
               </button>
               <button
                 className="text-red-600 hover:underline"
                 onClick={() => setSelectedTags([])}
               >
-                Clear All
+                {ui("tenants.clearAll")}
               </button>
             </div>
           </div>
@@ -278,10 +280,10 @@ export function TagManagementModal({
         {/* Actions */}
         <div className="flex justify-end gap-2 pt-4 border-t border-border">
           <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
+            {ui("common.cancel")}
           </Button>
           <Button onClick={handleSave} className="bg-coral-600 text-white hover:bg-coral-700">
-            Save Tags
+            {ui("tenants.saveTags")}
           </Button>
         </div>
       </DialogContent>

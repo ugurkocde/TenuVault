@@ -1,5 +1,6 @@
 "use client"
 
+import { type UiKey, UiText, uiKnown, uiLocale, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { TenantPrompt } from "@desktop/components/TenantPrompt"
 import { NoticeCard } from "@desktop/components/NoticeCard"
 
@@ -59,7 +60,8 @@ import { Alert, AlertDescription } from "~/components/ui/alert"
 import { RevertProgressModal } from "~/components/drift/revert-progress-modal"
 import { ChangeList } from "~/components/drift/change-list"
 import { BackupPairPicker } from "~/components/drift/backup-pair-picker"
-import { formatDate, TRIGGER_LABEL, type BackupSummary } from "~/components/backup/types"
+import { backupDate } from "~/lib/backup-job-display"
+import { type BackupSummary } from "~/components/backup/types"
 import { backupCompleteness, driftActionBlockers, type Drift, type DriftBackupRef, type SettingNames } from "../../../../shared/intune/drift"
 import { settingLabel } from "../../../../shared/intune/drift-format"
 import { driftCsv, driftExportName, driftJson } from "../../../../shared/intune/drift-export"
@@ -73,24 +75,27 @@ import {
 
 /** "Oct 6, 2026, 02:00 (scheduled)", or only the date when the trigger was not recorded. */
 function backupLabel(backup: DriftBackupRef): string {
-  const trigger = backup.trigger && backup.trigger in TRIGGER_LABEL ? ` (${TRIGGER_LABEL[backup.trigger as keyof typeof TRIGGER_LABEL].toLowerCase()})` : ""
-  return `${formatDate(backup.timestamp)}${trigger}`
+  const date = backupDate(backup.timestamp)
+  if (backup.trigger === "manual") return uiText("drift.dateManual", { date })
+  if (backup.trigger === "scheduled") return uiText("drift.dateScheduled", { date })
+  if (backup.trigger === "tray") return uiText("drift.dateFromTray", { date })
+  return date
 }
 
 const NO_BACKUPS: BackupSummary[] = []
 
 /** Added green, modified amber, deleted red: the same on every badge, icon and count. */
-const CHANGE_STYLE: Record<Drift["changeType"], { label: string; tone: string; dot: string; Icon: typeof Plus }> = {
-  added: { label: "Added", tone: "bg-green-50 text-green-700", dot: "bg-green-600", Icon: Plus },
-  modified: { label: "Modified", tone: "bg-amber-50 text-amber-800", dot: "bg-amber-500", Icon: Pencil },
-  deleted: { label: "Deleted", tone: "bg-red-50 text-red-700", dot: "bg-red-600", Icon: Minus },
+const CHANGE_STYLE: Record<Drift["changeType"], { label: UiKey; count: UiKey; tone: string; dot: string; Icon: typeof Plus }> = {
+  added: { label: uiSource("common.added"), count: uiSource("drift.countAdded"), tone: "bg-green-50 text-green-700", dot: "bg-green-600", Icon: Plus },
+  modified: { label: uiSource("drift.modified"), count: uiSource("drift.countModified"), tone: "bg-amber-50 text-amber-800", dot: "bg-amber-500", Icon: Pencil },
+  deleted: { label: uiSource("common.deleted"), count: uiSource("drift.countDeleted"), tone: "bg-red-50 text-red-700", dot: "bg-red-600", Icon: Minus },
 }
 
 /** The first changed settings by name, such as "Allow Cloud Protection, Password minimum length and 3 more". */
 function changedSettings(drift: Drift, names?: SettingNames): string {
   const labels = [...new Set((drift.changes ?? []).map(change => settingLabel(change, names).label))]
   if (labels.length <= 3) return labels.join(", ")
-  return `${labels.slice(0, 3).join(", ")} and ${labels.length - 3} more`
+  return uiText("common.settingsAndMoreMore", { settings: labels.slice(0, 3).join(", "), more: labels.length - 3 })
 }
 
 function download(name: string, content: string, type: string) {
@@ -125,6 +130,7 @@ function EmptyState({ icon, title, children }: { icon: React.ReactNode; title: s
 }
 
 export default function DriftDetectionPage() {
+  const ui = useUiText()
   const tenants = useTenants()
   const { selectedTenant, setSelectedTenantId } = useSelectedTenant()
   const plan = useTenantPlan(selectedTenant?.credentials?.tenantId)
@@ -264,7 +270,7 @@ export default function DriftDetectionPage() {
   useEffect(() => {
     if (!tenantId || !storageAccountName || !loaded || result || job || autoStarted.has(tenantId)) return
     autoStarted.add(tenantId)
-    startDriftScan(tenantId).catch((failure: unknown) => setError(failure instanceof Error ? failure.message : "The drift scan could not start."))
+    startDriftScan(tenantId).catch((failure: unknown) => setError(failure instanceof Error ? failure.message : ui("drift.theDriftScanCouldNot")))
   }, [tenantId, storageAccountName, loaded, result, job])
 
   const startScan = async (chosen?: { baseline: string; comparison: string }) => {
@@ -275,7 +281,7 @@ export default function DriftDetectionPage() {
     try {
       await startDriftScan(tenantId, chosen)
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "The drift scan could not start.")
+      setError(failure instanceof Error ? failure.message : ui("drift.theDriftScanCouldNot"))
     }
   }
 
@@ -300,7 +306,7 @@ export default function DriftDetectionPage() {
   const showResult = !!result && !!selectedTenant
   const hasCoverageNotice = Boolean(result?.unknownTypes?.length || result?.legacyReadFailure || result?.largeFolders?.length)
   const multipleBaselines = new Set(Object.values(result?.baselineByFolder ?? {})).size > 1
-  const noDriftText = result?.largeFolders?.length ? "No policy drift. Compare inventory in pages below." : hasCoverageNotice || multipleBaselines ? "No drift found in the types compared." : result ? `No drift between ${formatDate(result.baseline.timestamp)} and ${formatDate(result.comparison.timestamp)}` : ""
+  const noDriftText = result?.largeFolders?.length ? ui("drift.noPolicyDriftCompareInventory") : hasCoverageNotice || multipleBaselines ? ui("drift.noDriftFoundInThe") : result ? ui("drift.noDriftBetweenBaselineAnd", { baseline: backupDate(result.baseline.timestamp), comparison: backupDate(result.comparison.timestamp) }) : ""
   const counts = {
     added: drifts.filter(d => d.changeType === "added").length,
     modified: drifts.filter(d => d.changeType === "modified").length,
@@ -323,8 +329,8 @@ export default function DriftDetectionPage() {
   // Change type counts follow the search and type, so each chip says what choosing it shows.
   const unfilteredByChange = filterDrifts(drifts, { ...shownFilter, change: "all" }, searchText)
   const changeOptions = [
-    { value: "all" as const, label: "All", count: unfilteredByChange.length },
-    ...(["added", "modified", "deleted"] as const).map(change => ({ value: change, label: CHANGE_STYLE[change].label, dot: CHANGE_STYLE[change].dot, count: unfilteredByChange.filter(d => d.changeType === change).length })),
+    { value: "all" as const, label: ui("common.all"), count: unfilteredByChange.length },
+    ...(["added", "modified", "deleted"] as const).map(change => ({ value: change, label: ui(CHANGE_STYLE[change].label), dot: CHANGE_STYLE[change].dot, count: unfilteredByChange.filter(d => d.changeType === change).length })),
   ]
 
 
@@ -334,10 +340,10 @@ export default function DriftDetectionPage() {
       drift, tenantId, storageAccountName, jobId: result?.jobId,
       action: "revert",
       recreate: drift.changeType === "deleted",
-      title: drift.changeType === "deleted" ? "Recreate Deleted Policy" : "Revert to Previous Version",
+      title: drift.changeType === "deleted" ? ui("drift.recreateDeletedPolicy") : ui("drift.revertToPreviousVersion"),
       message: drift.changeType === "deleted"
-        ? `Recreate "${drift.configName}" from the backup under its original name? Assignments are not restored.`
-        : `Put "${drift.configName}" back to the backed-up version? The current settings are overwritten and reach devices at their next check-in. Assignments stay as they are.`
+        ? ui("drift.recreateConfigNameFromThe", { configName: drift.configName })
+        : ui("drift.putConfigNameBackTo", { configName: drift.configName })
     })
   }
 
@@ -346,10 +352,10 @@ export default function DriftDetectionPage() {
       drift, tenantId, storageAccountName, jobId: result?.jobId,
       action: "restore",
       recreate: false,
-      title: drift.changeType === "deleted" ? "Restore Deleted Policy" : "Restore Previous Version",
+      title: drift.changeType === "deleted" ? ui("drift.restoreDeletedPolicy") : ui("drift.restorePreviousVersion"),
       message: drift.changeType === "deleted"
-        ? `Are you sure you want to restore "${drift.configName}"? This will create a new policy with the prefix "[Restored]".`
-        : `Are you sure you want to restore the previous version of "${drift.configName}"? This will create a new policy with the prefix "[Restored]" without modifying the current policy.`
+        ? ui("drift.areYouSureYouWant", { configName: drift.configName })
+        : ui("drift.areYouSureYouWantTo", { configName: drift.configName })
     })
   }
 
@@ -414,7 +420,7 @@ export default function DriftDetectionPage() {
 
       if (!response.ok) {
         const error = await response.json()
-        throw new FeatureApiError(error.error || "Failed to revert policy", response.status, error.upgrade)
+        throw new FeatureApiError(error.error || ui("drift.failedToRevertPolicy"), response.status, error.upgrade)
       }
 
       const result = await response.json()
@@ -443,7 +449,7 @@ export default function DriftDetectionPage() {
     } catch (err) {
       showFeaturePlanError(err)
       console.error("Revert error:", err)
-      const errorMessage = err instanceof Error ? err.message : "Failed to revert policy"
+      const errorMessage = err instanceof Error ? err.message : ui("drift.failedToRevertPolicy")
 
       // Show error in modal
       setProgressModal(prev => ({
@@ -461,11 +467,11 @@ export default function DriftDetectionPage() {
 
   const getPolicyTypePath = (type: string): string => {
     switch (type) {
-      case "Device Configuration": return "DeviceConfigurations"
-      case "Compliance Policy": return "CompliancePolicies"
-      case "Configuration Policy": return "ConfigurationPolicies"
-      case "App Protection": return "AppProtectionPolicies"
-      case "Conditional Access": return "ConditionalAccessPolicies"
+      case "Device Configuration": return "DeviceConfigurations" // i18n-ignore: policy type key
+      case "Compliance Policy": return "CompliancePolicies" // i18n-ignore: policy type key
+      case "Configuration Policy": return "ConfigurationPolicies" // i18n-ignore: policy type key
+      case "App Protection": return "AppProtectionPolicies" // i18n-ignore: policy type key
+      case "Conditional Access": return "ConditionalAccessPolicies" // i18n-ignore: policy type key
       default: return "Unknown"
     }
   }
@@ -474,30 +480,30 @@ export default function DriftDetectionPage() {
 
   const getConfigTypeIcon = (type: string) => {
     switch (type) {
-      case "Compliance Policy":
+      case "Compliance Policy": // i18n-ignore: policy type key
         return <Shield className="h-5 w-5" />
-      case "Device Configuration":
+      case "Device Configuration": // i18n-ignore: policy type key
         return <Smartphone className="h-5 w-5" />
-      case "App Protection":
-      case "App Deployment":
+      case "App Protection": // i18n-ignore: policy type key
+      case "App Deployment": // i18n-ignore: policy type key
         return <Package className="h-5 w-5" />
-      case "Conditional Access":
+      case "Conditional Access": // i18n-ignore: policy type key
         return <FileText className="h-5 w-5" />
       default:
         return <Settings className="h-5 w-5" />
     }
   }
 
-  const backupTime = (timestamp: string | undefined, folder: string) => timestamp ? new Date(timestamp).toLocaleString() : folder
+  const backupTime = (timestamp: string | undefined, folder: string) => timestamp ? new Date(timestamp).toLocaleString(uiLocale()) : folder
 
   const getRelativeTime = (dateString: string) => {
     const date = new Date(dateString)
     const now = new Date()
     const diffInHours = Math.floor((now.getTime() - date.getTime()) / (1000 * 60 * 60))
 
-    if (diffInHours < 1) return "Just now"
-    if (diffInHours < 24) return `${diffInHours}h ago`
-    return `${Math.floor(diffInHours / 24)}d ago`
+    if (diffInHours < 1) return ui("common.justNow")
+    if (diffInHours < 24) return ui("common.hoursHAgo", { hours: diffInHours })
+    return ui("common.daysDAgo", { days: Math.floor(diffInHours / 24) })
   }
 
   const handleExport = (format: "csv" | "json") => {
@@ -511,23 +517,23 @@ export default function DriftDetectionPage() {
   /** What an added or deleted item is, and where its backed-up copy is. */
   const itemDetails = (drift: Drift) => (
     <div className="rounded-2xl bg-gray-50 p-4 text-sm">
-      <h4 className="mb-2 font-medium text-gray-900">{drift.changeType === "added" ? "Added item" : "Deleted item"}</h4>
+      <h4 className="mb-2 font-medium text-gray-900">{drift.changeType === "added" ? ui("drift.addedItem") : ui("drift.deletedItem")}</h4>
       <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1 text-gray-700">
-        <dt className="text-gray-500">Type</dt><dd>{drift.type}</dd>
-        <dt className="text-gray-500">Name</dt><dd>{drift.configName}</dd>
-        {drift.configId && <><dt className="text-gray-500">ID</dt><dd className="break-all font-mono text-xs">{drift.configId}</dd></>}
-        <dt className="text-gray-500">Backed up in</dt><dd>{drift.changeType === "added" ? backupTime(drift.toBackupTimestamp, drift.toBackup) : backupTime(drift.fromBackupTimestamp, drift.fromBackup)}</dd>
-        {drift.backupFile && <><dt className="text-gray-500">File</dt><dd className="break-all font-mono text-xs">{drift.changeType === "added" ? drift.toBackup : drift.fromBackup}/{drift.backupFile}</dd></>}
+        <dt className="text-gray-500">{ui("common.type")}</dt><dd>{uiKnown(drift.type)}</dd>
+        <dt className="text-gray-500">{ui("common.name")}</dt><dd>{drift.configName}</dd>
+        {drift.configId && <><dt className="text-gray-500">{ui("drift.id")}</dt><dd className="break-all font-mono text-xs">{drift.configId}</dd></>}
+        <dt className="text-gray-500">{ui("drift.backedUpIn")}</dt><dd>{drift.changeType === "added" ? backupTime(drift.toBackupTimestamp, drift.toBackup) : backupTime(drift.fromBackupTimestamp, drift.fromBackup)}</dd>
+        {drift.backupFile && <><dt className="text-gray-500">{ui("drift.file")}</dt><dd className="break-all font-mono text-xs">{drift.changeType === "added" ? drift.toBackup : drift.fromBackup}/{drift.backupFile}</dd></>}
       </dl>
     </div>
   )
 
   const insufficientState = (
-    <EmptyState icon={<Database className="h-6 w-6" />} title="Drift detection starts after your second complete backup">
-      <p>Then you can compare backups to see what changed in this tenant.</p>
+    <EmptyState icon={<Database className="h-6 w-6" />} title={ui("drift.driftDetectionStartsAfterYour")}>
+      <p>{ui("drift.thenYouCanCompareBackups")}</p>
       <div className="mt-4 flex flex-wrap justify-center gap-2">
-        {canBackUp && <Button className="h-10 rounded-full bg-coral-600 px-5 text-white hover:bg-coral-700" onClick={() => setBackingUp(true)}>Back up now</Button>}
-        <Link to="/portal/backup" className="inline-flex h-10 items-center rounded-full px-5 text-sm font-medium text-gray-700 hover:bg-gray-100">Open Backup & Restore</Link>
+        {canBackUp && <Button className="h-10 rounded-full bg-coral-600 px-5 text-white hover:bg-coral-700" onClick={() => setBackingUp(true)}>{ui("common.backUpNow")}</Button>}
+        <Link to="/portal/backup" className="inline-flex h-10 items-center rounded-full px-5 text-sm font-medium text-gray-700 hover:bg-gray-100">{ui("drift.openBackupRestore")}</Link>
       </div>
     </EmptyState>
   )
@@ -538,22 +544,22 @@ export default function DriftDetectionPage() {
           running when you leave the page, and the activity panel mirrors it there. */}
       {showOverlay && job && (
         <RunOverlay
-          ariaLabel="Drift scan in progress"
-          title={driftRunHeading(job.phase, finishing)}
+          ariaLabel={ui("drift.driftScanInProgress")}
+          title={uiKnown(driftRunHeading(job.phase, finishing))}
           subtitle={result
-            ? "Your previous result is kept if this scan does not finish. The scan keeps running if you open another page."
-            : "TenuVault only reads your saved backups. Nothing in the tenant is changed. The scan keeps running if you open another page."}
+            ? ui("drift.yourPreviousResultIsKept")
+            : ui("drift.tenuvaultOnlyReadsYourSaved")}
           percent={finishing ? 100 : job.percent}
-          progressLabel="Drift scan progress"
-          detail={finishing ? "Loading the result" : job.detail}
-          steps={driftRunSteps(job.phase, finishing)}
+          progressLabel={ui("drift.driftScanProgress")}
+          detail={finishing ? ui("common.loadingTheResult") : uiKnown(job.detail)}
+          steps={driftRunSteps(job.phase, finishing).map(step => ({ ...step, label: uiKnown(step.label) }))}
           captureFocus={startedHere.current}
           focusFallbackSelector="#drift-results-summary"
-          error={cancelError?.jobId === job.jobId ? cancelError.message : ""}
+          error={cancelError?.jobId === job.jobId ? uiKnown(cancelError.message) : ""}
           actions={running ? (
-            <Button variant="outline" onClick={() => { const target = job; setCancelError(null); void cancelDriftScan(target).catch((failure: unknown) => setCancelError({ jobId: target.jobId, message: failure instanceof Error ? failure.message : "The scan could not be cancelled." })) }}>
+            <Button variant="outline" onClick={() => { const target = job; setCancelError(null); void cancelDriftScan(target).catch((failure: unknown) => setCancelError({ jobId: target.jobId, message: failure instanceof Error ? failure.message : ui("drift.theScanCouldNotBe") })) }}>
               <X className="mr-2 h-4 w-4" />
-              Cancel scan
+              {ui("drift.cancelScan")}
             </Button>
           ) : undefined}
         />
@@ -589,7 +595,7 @@ export default function DriftDetectionPage() {
               <div className="flex items-center gap-3">
                 <FileText className="h-5 w-5 text-gray-400" />
                 <div className="flex-1">
-                  <p className="text-sm font-medium text-gray-900">Policy Name</p>
+                  <p className="text-sm font-medium text-gray-900">{ui("drift.policyName")}</p>
                   <p className="text-sm text-gray-600">{confirmDialog.drift.configName}</p>
                 </div>
               </div>
@@ -604,17 +610,17 @@ export default function DriftDetectionPage() {
                 className="flex-1"
                 onClick={() => setConfirmDialog(null)}
               >
-                Cancel
+                {ui("common.cancel")}
               </Button>
               {restoreIssues.length === 0 && (confirmDialog.action === "revert" ? (
                 <Button variant="destructive" className="flex-1 font-medium" onClick={executeRevert}>
                   <RefreshCw className="h-4 w-4 mr-2" />
-                  {confirmDialog.recreate ? "Recreate policy" : "Revert policy"}
+                  {confirmDialog.recreate ? ui("drift.recreatePolicy") : ui("drift.revertPolicy")}
                 </Button>
               ) : (
                 <Button className="flex-1 text-white font-medium bg-coral-600 hover:bg-coral-700" onClick={executeRevert}>
                   <Plus className="h-4 w-4 mr-2" />
-                  Create copy
+                  {ui("common.createCopy")}
                 </Button>
               ))}
             </div>
@@ -660,7 +666,7 @@ export default function DriftDetectionPage() {
           trackBackup(selectedTenant, jobId, addJob, { status })
           const tenant = selectedTenant
           whenBackupEnds(jobId, () => void refreshBackupList(tenant, { force: true }))
-          toast(`Backup of ${selectedTenant.name} started. When it completes, it can be chosen here.`, "success")
+          toast(ui("drift.backupOfSelectedTenantName", { selectedTenantName: selectedTenant.name }), "success")
         }}
       />
       {/* The page under a running scan is inert, so covered controls leave the tab order. */}
@@ -668,26 +674,26 @@ export default function DriftDetectionPage() {
       {/* Header */}
       <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h1 className="text-4xl font-medium tracking-tight text-gray-900">Drift Detection</h1>
-          <p className="mt-2 text-base text-gray-500">See what changed between two backups</p>
+          <h1 className="text-4xl font-medium tracking-tight text-gray-900">{ui("common.driftDetection")}</h1>
+          <p className="mt-2 text-base text-gray-500">{ui("drift.seeWhatChangedBetweenTwo")}</p>
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" size="lg" disabled={!selectedTenant || !result || (shownDrifts.length === 0 && !hasCoverageNotice)}>
               <Download className="h-4 w-4 mr-2" />
-              Export
+              {ui("common.export")}
               <ChevronDown className="h-4 w-4 ml-1" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            {filtering && <p className="px-2 py-1.5 text-xs text-gray-500">Exports the {shownDrifts.length} {shownDrifts.length === 1 ? "change" : "changes"} shown</p>}
+            {filtering && <p className="px-2 py-1.5 text-xs text-gray-500">{ui("drift.exportsTheCountChangesShown", { count: shownDrifts.length })}</p>}
             <DropdownMenuItem onClick={() => handleExport("csv")}>
               <FileSpreadsheet className="h-4 w-4 mr-2" />
-              CSV, one row per changed setting
+              {ui("drift.csvOneRowPerChanged")}
             </DropdownMenuItem>
             <DropdownMenuItem onClick={() => handleExport("json")}>
               <FileJson className="h-4 w-4 mr-2" />
-              JSON
+              {ui("common.json")}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -698,7 +704,7 @@ export default function DriftDetectionPage() {
       {selectedTenant && !storageAccountName && (
         <Alert variant="destructive">
           <AlertTriangle className="h-4 w-4" />
-          <AlertDescription>Connect this tenant and choose its backup storage in Settings before comparing drift.</AlertDescription>
+          <AlertDescription>{ui("drift.connectThisTenantAndChoose")}</AlertDescription>
         </Alert>
       )}
 
@@ -731,22 +737,22 @@ export default function DriftDetectionPage() {
       {shownError && (
         <Alert variant="destructive">
           <AlertTriangle className="h-4 w-4" />
-          <AlertDescription>{shownError}</AlertDescription>
+          <AlertDescription>{uiKnown(shownError)}</AlertDescription>
         </Alert>
       )}
       {resultLoadFailedJobId && job?.jobId === resultLoadFailedJobId && result?.jobId !== resultLoadFailedJobId && !showOverlay && (
         <Alert variant="destructive">
           <AlertTriangle className="h-4 w-4" />
           <AlertDescription>
-            The last drift scan finished, but its result could not be loaded.{result ? " The result below is from an earlier scan." : ""}{" "}
-            <button type="button" className="font-medium underline" onClick={() => { if (tenantId) void loadDriftResult(tenantId, true) }}>Retry</button>
+            {ui("drift.theLastDriftScanFinished")}{result ? ` ${ui("drift.theResultBelowIsFrom")}` : ""}{" "}
+            <button type="button" className="font-medium underline" onClick={() => { if (tenantId) void loadDriftResult(tenantId, true) }}>{ui("common.retry")}</button>
           </AlertDescription>
         </Alert>
       )}
       {failedJob && failedJob.code !== "INSUFFICIENT_BACKUPS" && (
         <Alert variant="destructive">
           <AlertTriangle className="h-4 w-4" />
-          <AlertDescription>The last drift scan failed. {failedJob.error}{result ? " The result below is from an earlier scan." : ""}</AlertDescription>
+          <AlertDescription>{ui("drift.theLastDriftScanFailed")} {uiKnown(failedJob.error)}{result ? ` ${ui("drift.theResultBelowIsFrom")}` : ""}</AlertDescription>
         </Alert>
       )}
 
@@ -755,8 +761,8 @@ export default function DriftDetectionPage() {
 
       {/* Nothing compared yet */}
       {selectedTenant && storageAccountName && loaded && !result && !running && !insufficient && (!failedJob || failedJob.code === "INSUFFICIENT_BACKUPS") && (
-        <EmptyState icon={<GitCompare className="h-6 w-6" />} title="No comparison yet">
-          <p>Choose two backups above and click Compare.</p>
+        <EmptyState icon={<GitCompare className="h-6 w-6" />} title={ui("common.noComparisonYet")}>
+          <p>{ui("drift.chooseTwoBackupsAboveAnd")}</p>
         </EmptyState>
       )}
 
@@ -765,40 +771,39 @@ export default function DriftDetectionPage() {
           {/* The compared pair and what changed */}
           <div id="drift-results-summary" tabIndex={-1} className={cn("space-y-3 rounded-3xl bg-white px-6 py-5 text-sm text-gray-700 outline-none", result.jobId === revealedJobId && "run-results-reveal")}>
             <p>
-              <span className="text-gray-500">{multipleBaselines ? "Newest baseline:" : "Baseline:"}</span> <span className="font-medium text-gray-900">{backupLabel(result.baseline)}</span>
-              <span className="mx-2 text-gray-400" aria-label="compared with">→</span>
-              <span className="text-gray-500">Comparison:</span> <span className="font-medium text-gray-900">{backupLabel(result.comparison)}</span>
+              <span className="text-gray-500">{multipleBaselines ? ui("drift.newestBaseline") : ui("drift.baseline")}</span> <span className="font-medium text-gray-900">{backupLabel(result.baseline)}</span>
+              <span className="mx-2 text-gray-400" aria-label={ui("drift.comparedWith")}>→</span>
+              <span className="text-gray-500">{ui("drift.comparison")}</span> <span className="font-medium text-gray-900">{backupLabel(result.comparison)}</span>
             </p>
-            {multipleBaselines && <p>Each category uses the newest earlier backup that covered it.</p>}
+            {multipleBaselines && <p>{ui("drift.eachCategoryUsesTheNewest")}</p>}
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-              <span className="font-medium text-gray-900">{drifts.length} {drifts.length === 1 ? "change" : "changes"}</span>
+              <span className="font-medium text-gray-900">{ui("common.countChanges", { count: drifts.length })}</span>
               {(["added", "modified", "deleted"] as const).map(change => (
                 <span key={change} className="inline-flex items-center gap-1.5">
                   <span className={cn("h-2 w-2 rounded-full", CHANGE_STYLE[change].dot)} aria-hidden="true" />
-                  {counts[change]} {CHANGE_STYLE[change].label.toLowerCase()}
+                  {ui(CHANGE_STYLE[change].count, { count: counts[change] })}
                 </span>
               ))}
               <span className="text-xs text-gray-500 sm:ml-auto">
-                {result.stats.compared + result.stats.unchanged} items checked. {running ? "Previous result, shown while the new scan runs." : `Scanned ${new Date(result.lastScan).toLocaleString()}.`}
+                {ui("drift.comparedItemsChecked", { compared: result.stats.compared + result.stats.unchanged })}{" "}{running ? ui("drift.previousResultShownWhileThe") : ui("drift.scannedLastScan", { lastScan: new Date(result.lastScan).toLocaleString(uiLocale()) })}
               </span>
             </div>
           </div>
 
           {!running && shouldShowDriftNote(plan, revertibleCount) && (
             <p className="text-sm text-gray-500">
-              Pro reverts these {revertibleCount} changed or deleted policies with one click and records the change in the audit log.{" "}
-              <button type="button" className="font-medium underline" onClick={() => void bridge.license.open("buy", { source: "note-drift" })}>See plans</button>
+              <UiText id="drift.proRevertsTheseRevertibleCount" values={{ revertibleCount }} components={{ button: <button type="button" className="font-medium underline" onClick={() => void bridge.license.open("buy", { source: "note-drift" })} /> }} />
             </p>
           )}
 
           {!!result.largeFolders?.length && selectedTenant && <LargeComparison key={`${tenantId}/${storageAccountName}/${result.baseline.id}/${result.comparison.id}`} credentials={{ ...selectedTenant.credentials, storageAccountName }} baseline={result.baseline.id} backupId={result.comparison.id} baselineByFolder={result.baselineByFolder} folders={result.largeFolders} />}
           <UnknownComparisonTypes folders={result.unknownTypes} legacyReadFailure={result.legacyReadFailure} warnings={result.warnings} />
-          {counts.added > 50 && <NoticeCard summary="This comparison found many new policies."
-            details="Older backups may not provide a full baseline. Compare two consecutive backups for a more accurate picture." />}
+          {counts.added > 50 && <NoticeCard summary={ui("drift.thisComparisonFoundManyNew")}
+            details={ui("drift.olderBackupsMayNotProvide")} />}
 
           {drifts.length === 0 && (
             <EmptyState icon={<Check className="h-6 w-6" />} title={noDriftText}>
-              <p>Choose other backups above to compare a different period.</p>
+              <p>{ui("drift.chooseOtherBackupsAboveTo")}</p>
             </EmptyState>
           )}
 
@@ -809,33 +814,33 @@ export default function DriftDetectionPage() {
                   checked={attribution.includeActors} disabled={attribution.disabled}
                   onChange={event => void attribution.setIncludeActors(event.target.checked)} />
                 <span>
-                  Show who made each change
-                  <span className="block text-xs text-gray-500">From the audit logs. Names are personal data.</span>
+                  {ui("drift.showWhoMadeEachChange")}
+                  <span className="block text-xs text-gray-500">{ui("drift.fromTheAuditLogsNames")}</span>
                 </span>
               </label>
-              {attribution.note && <p className="text-xs text-gray-500">{attribution.note}</p>}
+              {attribution.note && <p className="text-xs text-gray-500">{uiKnown(attribution.note)}</p>}
             </div>
           )}
 
           {/* Search, change type and policy type */}
           {drifts.length > 0 && (
             <div className="flex flex-wrap items-center gap-3">
-              <SearchInput value={filter.query} onChange={query => setFilter(old => ({ ...old, query }))} label="Search changes" placeholder="Search policy or setting" />
-              <FilterChips label="Filter by change type" options={changeOptions} value={shownFilter.change} onChange={change => setFilter(old => ({ ...old, change }))} />
+              <SearchInput value={filter.query} onChange={query => setFilter(old => ({ ...old, query }))} label={ui("drift.searchChanges")} placeholder={ui("drift.searchPolicyOrSetting")} />
+              <FilterChips label={ui("drift.filterByChangeType")} options={changeOptions} value={shownFilter.change} onChange={change => setFilter(old => ({ ...old, change }))} />
               {types.length > 1 && (
-                <FilterSelect label="Filter by policy type" value={shownFilter.type} onChange={type => setFilter(old => ({ ...old, type }))}
-                  options={[{ value: "", label: "All policy types" }, ...types.map(type => ({ value: type, label: type }))]} />
+                <FilterSelect label={ui("drift.filterByPolicyType")} value={shownFilter.type} onChange={type => setFilter(old => ({ ...old, type }))}
+                  options={[{ value: "", label: ui("drift.allPolicyTypes") }, ...types.map(type => ({ value: type, label: uiKnown(type) }))]} />
               )}
               <span className="text-sm text-gray-500 lg:ml-auto">
-                <span aria-live="polite">{filtering ? `${shownDrifts.length} of ${drifts.length} changes shown.` : ""}</span>
-                {filtering && <>{" "}<button type="button" className="font-medium text-gray-700 underline" onClick={() => setFilter(NO_DRIFT_FILTER)}>Clear filters</button></>}
+                <span aria-live="polite">{filtering ? ui("drift.shownOfTotalChangesShown", { shown: shownDrifts.length, total: drifts.length }) : ""}</span>
+                {filtering && <>{" "}<button type="button" className="font-medium text-gray-700 underline" onClick={() => setFilter(NO_DRIFT_FILTER)}>{ui("common.clearFilters")}</button></>}
               </span>
             </div>
           )}
 
           {drifts.length > 0 && shownDrifts.length === 0 && (
-            <EmptyState icon={<Search className="h-6 w-6" />} title="No changes match the filters">
-              <Button variant="outline" className="mt-2" onClick={() => setFilter(NO_DRIFT_FILTER)}>Clear filters</Button>
+            <EmptyState icon={<Search className="h-6 w-6" />} title={ui("drift.noChangesMatchTheFilters")}>
+              <Button variant="outline" className="mt-2" onClick={() => setFilter(NO_DRIFT_FILTER)}>{ui("common.clearFilters")}</Button>
             </EmptyState>
           )}
 
@@ -843,9 +848,9 @@ export default function DriftDetectionPage() {
           {shownDrifts.length > 0 && (
             <div className="space-y-8">
               {byType(shownDrifts).map((group) => (
-                <section key={group.type} aria-label={group.type} className="space-y-3">
+                <section key={group.type} aria-label={uiKnown(group.type)} className="space-y-3">
                   <h2 className="flex items-center gap-2 px-1 text-lg font-medium tracking-tight text-gray-900">
-                    {group.type}
+                    {uiKnown(group.type)}
                     <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-medium text-gray-600">{group.drifts.length}</span>
                   </h2>
                   {group.drifts.map((drift) => {
@@ -855,14 +860,12 @@ export default function DriftDetectionPage() {
                     const activity = attributionById.get(drift.id)
                     // Actions Intune cannot run (such as recreating an app whose installer a backup cannot hold) are greyed out with their reason, as in the restore wizard.
                     const blockers = driftActionBlockers(drift)
-                    const revertLabel = drift.changeType === "deleted" ? "Recreate" : "Revert"
-                    const blockerNote = blockers.revert && blockers.copy
-                      ? blockers.revert === blockers.copy ? blockers.revert : `${revertLabel} is not available: ${blockers.revert} Restore as copy is not available: ${blockers.copy}`
-                      : blockers.revert
-                        ? `${revertLabel} is not available: ${blockers.revert}`
-                        : blockers.copy
-                          ? `Restore as copy is not available: ${blockers.copy}`
-                          : undefined
+                    const blockerNote = blockers.revert && blockers.revert === blockers.copy ? uiKnown(blockers.revert) : [
+                      blockers.revert && (drift.changeType === "deleted"
+                        ? ui("drift.recreateIsNotAvailableReason", { reason: uiKnown(blockers.revert) })
+                        : ui("drift.revertIsNotAvailableReason", { reason: uiKnown(blockers.revert) })),
+                      blockers.copy && ui("drift.restoreAsCopyIsNot", { reason: uiKnown(blockers.copy) }),
+                    ].filter(Boolean).join(" ")
                     return (
                       <div
                         key={`${drift.id}-${drift.configId}`}
@@ -888,39 +891,40 @@ export default function DriftDetectionPage() {
                               {drift.lastRevertedAt && !drift.isRevertDrift && (
                                 <span className="flex items-center gap-1 rounded-full bg-green-50 px-2.5 py-0.5 text-xs font-medium text-green-700">
                                   <Check className="h-3 w-3" />
-                                  Reverted {getRelativeTime(drift.lastRevertedAt)}
+                                  {ui("drift.revertedLastRevertedAt", { lastRevertedAt: getRelativeTime(drift.lastRevertedAt) })}
                                 </span>
                               )}
                               {drift.isRevertDrift && (
                                 <span className="flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-gray-600">
                                   <Info className="h-3 w-3" />
-                                  Result of Revert
+                                  {ui("drift.resultOfRevert")}
                                 </span>
                               )}
                               {drift.likelyRestoredCopy && (
                                 <span className="flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-gray-600">
                                   <Info className="h-3 w-3" />
-                                  Likely restored copy
+                                  {ui("drift.likelyRestoredCopy")}
                                 </span>
                               )}
                             </span>
-                            {drift.previousName && <span className="mb-1 block text-xs text-gray-500">Renamed from "{drift.previousName}"</span>}
+                            {drift.previousName && <span className="mb-1 block text-xs text-gray-500">{ui("drift.renamedFromPreviousName", { previousName: drift.previousName })}</span>}
                             {drift.changeType === "modified" && drift.changes && drift.changes.length > 0 && (
                               <span className="block text-sm text-gray-600">
-                                <span className="font-medium text-gray-700">{drift.changes.length} changed setting{drift.changes.length === 1 ? "" : "s"}:</span> {settings}
+                                <span className="font-medium text-gray-700">{ui("drift.countChangedSettings", { count: drift.changes.length })}</span> {settings}
                               </span>
                             )}
                             {activity && (
                               <span className="mt-1 block break-words text-xs text-gray-500">
-                                {activity.who ? `Changed by ${activity.who} on ` : "Changed "}
-                                <time dateTime={activity.at}>{new Date(activity.at).toLocaleString()}</time>
+                                {activity.who
+                                  ? <UiText id="drift.changedByWhoOnDate" values={{ who: activity.who, date: new Date(activity.at).toLocaleString(uiLocale()) }} components={{ time: <time dateTime={activity.at} /> }} />
+                                  : <UiText id="drift.changedDate" values={{ date: new Date(activity.at).toLocaleString(uiLocale()) }} components={{ time: <time dateTime={activity.at} /> }} />}
                               </span>
                             )}
                           </span>
                           <span className="flex shrink-0 items-center gap-3">
                             <span className={cn("inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium", style.tone)}>
                               <style.Icon className="h-3 w-3" aria-hidden="true" />
-                              {style.label}
+                              {ui(style.label)}
                             </span>
                             <ChevronDown className={cn("h-4 w-4 text-gray-500 transition-transform", open && "rotate-180")} aria-hidden="true" />
                           </span>
@@ -930,17 +934,16 @@ export default function DriftDetectionPage() {
                           <div id={`drift-${drift.id}`} className="mx-6 space-y-3 border-t border-gray-100 pb-6 pt-5">
                             {drift.isRevertDrift && (
                               <div className="bg-gray-50 rounded-2xl p-4">
-                                <h4 className="font-medium text-gray-900 mb-1">Revert Drift Information</h4>
+                                <h4 className="font-medium text-gray-900 mb-1">{ui("drift.revertDriftInformation")}</h4>
                                 <p className="text-sm text-gray-700">
-                                  This change was detected because you reverted the policy on {new Date(drift.revertTimestamp!).toLocaleString()}.
-                                  This is expected behavior and no action is needed.
+                                  {ui("drift.thisChangeWasDetectedBecause", { revertTimestamp: new Date(drift.revertTimestamp!).toLocaleString(uiLocale()) })}
                                 </p>
                               </div>
                             )}
 
                             {drift.changes && drift.changes.length > 0 && (
                               <div className="bg-gray-50 rounded-2xl p-4">
-                                <h4 className="font-medium text-gray-900 mb-3">Changed settings</h4>
+                                <h4 className="font-medium text-gray-900 mb-3">{ui("drift.changedSettings")}</h4>
                                 <ChangeList changes={drift.changes} names={result.settingNames} />
                               </div>
                             )}
@@ -953,21 +956,21 @@ export default function DriftDetectionPage() {
                                 className="inline-flex h-8 items-center gap-1.5 rounded-full border border-gray-200 px-3 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50"
                               >
                                 <BellPlus className="h-4 w-4" aria-hidden="true" />
-                                Alert me about changes to this policy
+                                {ui("drift.alertMeAboutChangesTo")}
                               </Link>
                             )}
 
                             {drift.revertHistory && drift.revertHistory.length > 0 && (
                               <div className="bg-green-50 rounded-2xl px-4 py-3">
-                                <h4 className="font-medium text-green-900 text-sm mb-2">Revert History</h4>
+                                <h4 className="font-medium text-green-900 text-sm mb-2">{ui("drift.revertHistory")}</h4>
                                 <div className="space-y-1">
                                   {drift.revertHistory.map((revert, idx) => (
                                     <div key={idx} className="flex items-center justify-between text-xs text-green-700">
                                       <span className="flex items-center gap-2">
                                         <RefreshCw className="h-3 w-3" />
-                                        {revert.action === "revert" ? "Reverted" : "Restored as new policy"}
+                                        {revert.action === "revert" ? ui("drift.reverted") : ui("drift.restoredAsNewPolicy")}
                                       </span>
-                                      <span>{new Date(revert.timestamp).toLocaleString()}</span>
+                                      <span>{new Date(revert.timestamp).toLocaleString(uiLocale())}</span>
                                     </div>
                                   ))}
                                 </div>
@@ -984,24 +987,24 @@ export default function DriftDetectionPage() {
                                     variant="outline"
                                     onClick={() => handleRevertAction(drift)}
                                     disabled={revertingDrift === drift || !!blockers.revert}
-                                    title={blockers.revert}
+                                    title={uiKnown(blockers.revert)}
                                   >
                                     <RefreshCw className="h-4 w-4 mr-1" />
-                                    {drift.changeType === "deleted" ? "Recreate" : "Revert"}
+                                    {drift.changeType === "deleted" ? ui("common.recreate") : ui("drift.revert")}
                                   </GatedButton>
                                   <Button
                                     size="sm"
                                     variant="outline"
                                     onClick={() => handleRestoreAction(drift)}
                                     disabled={revertingDrift === drift || !!blockers.copy}
-                                    title={blockers.copy}
+                                    title={uiKnown(blockers.copy)}
                                   >
                                     {revertingDrift === drift ? (
                                       <Loader2 className="h-4 w-4 mr-1 animate-spin" />
                                     ) : (
                                       <Plus className="h-4 w-4 mr-1" />
                                     )}
-                                    {drift.changeType === "deleted" ? "Restore as copy" : "Restore previous version as copy"}
+                                    {drift.changeType === "deleted" ? ui("drift.restoreAsCopy") : ui("drift.restorePreviousVersionAsCopy")}
                                   </Button>
                                 </div>
                                 {blockerNote && <p className="mt-2 text-xs text-gray-500">{blockerNote}</p>}
@@ -1014,7 +1017,7 @@ export default function DriftDetectionPage() {
                   })}
                 </section>
               ))}
-              <p className="px-1 text-xs text-gray-500">Added items named "[Restored] ..." are marked as likely restored copies, because a policy created outside TenuVault can carry the same prefix.</p>
+              <p className="px-1 text-xs text-gray-500">{ui("drift.addedItemsNamedRestoredAre")}</p>
             </div>
           )}
         </>

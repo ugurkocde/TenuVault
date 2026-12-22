@@ -1,3 +1,4 @@
+import { type UiKey, UiText, uiKnown, uiSource, useUiText } from "@desktop/lib/i18n"
 import { useState } from "react"
 import { ChevronDown, ChevronRight, Info } from "lucide-react"
 import { Link } from "react-router-dom"
@@ -9,10 +10,10 @@ import { includedTypes, normalizeScope, presetOf, scopeForPreset, type BackupSco
 
 import { BACKUP_SERVICE_AREAS } from "../lib/backup-service"
 
-const PRESETS: Array<{ id: ScopePreset; title: string; text: string }> = [
-  { id: "policies", title: "Everything except apps", text: "Configuration from all enabled services, excluding Intune app details." },
-  { id: "everything", title: "Everything", text: "Also app details and assignments. Installer files are never included." },
-  { id: "custom", title: "Custom", text: "Choose areas and individual types." },
+const PRESETS: Array<{ id: ScopePreset; title: UiKey; text: UiKey }> = [
+  { id: "policies", title: uiSource("settings.everythingExceptApps"), text: uiSource("settings.configurationFromAllEnabledServices") },
+  { id: "everything", title: uiSource("settings.everything"), text: uiSource("settings.alsoAppDetailsAndAssignments") },
+  { id: "custom", title: uiSource("settings.custom"), text: uiSource("settings.chooseAreasAndIndividualTypes") },
 ]
 
 interface BackupScopePickerProps {
@@ -30,6 +31,7 @@ const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1
 
 /** Chooses what a backup covers: a preset, or areas and types. */
 export function BackupScopePicker({ selection = DEFAULT_SELECTION, value, onChange, counts, uncounted = [], disabled }: BackupScopePickerProps) {
+  const ui = useUiText()
   const preset = presetOf(value)
   const [custom, setCustom] = useState(preset === "custom")
   const [open, setOpen] = useState<Set<string>>(new Set())
@@ -68,7 +70,7 @@ export function BackupScopePicker({ selection = DEFAULT_SELECTION, value, onChan
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3" role="radiogroup" aria-label="What to back up">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3" role="radiogroup" aria-label={ui("settings.whatToBackUp")}>
         {PRESETS.map((option) => (
           <label
             key={option.id}
@@ -80,8 +82,8 @@ export function BackupScopePicker({ selection = DEFAULT_SELECTION, value, onChan
           >
             <input type="radio" name="backup-scope" className="mt-1" checked={selectedPreset === option.id} disabled={disabled} onChange={() => choose(option.id)} />
             <span>
-              <span className="block text-sm font-medium text-gray-900">{option.title}</span>
-              <span className="mt-0.5 block text-xs text-gray-500">{option.text}</span>
+              <span className="block text-sm font-medium text-gray-900">{ui(option.title)}</span>
+              <span className="mt-0.5 block text-xs text-gray-500">{ui(option.text)}</span>
             </span>
           </label>
         ))}
@@ -90,10 +92,10 @@ export function BackupScopePicker({ selection = DEFAULT_SELECTION, value, onChan
       {selectedPreset === "custom" && (
         <div className="flex justify-end gap-2">
           <Button variant="outline" size="sm" disabled={disabled || included.length === available.length} onClick={() => setExcluded(available.map((type) => type.folder), false)}>
-            Select all
+            {ui("common.selectAll")}
           </Button>
           <Button variant="outline" size="sm" disabled={disabled || included.length === 0} onClick={() => setExcluded(available.map((type) => type.folder), true)}>
-            Unselect all
+            {ui("settings.unselectAll")}
           </Button>
         </div>
       )}
@@ -109,7 +111,7 @@ export function BackupScopePicker({ selection = DEFAULT_SELECTION, value, onChan
               <div key={key}>
                 <div className="flex items-center gap-3 px-4 py-3">
                   <Checkbox
-                    aria-label={`Back up ${area}`}
+                    aria-label={ui("settings.backUpArea", { area: uiKnown(area) })}
                     checked={chosen === types.length ? true : chosen === 0 ? false : "indeterminate"}
                     indeterminate={chosen > 0 && chosen < types.length}
                     className="data-[state=indeterminate]:border-coral-600 data-[state=indeterminate]:bg-coral-600 data-[state=indeterminate]:text-white"
@@ -117,9 +119,11 @@ export function BackupScopePicker({ selection = DEFAULT_SELECTION, value, onChan
                     onCheckedChange={() => setExcluded(types.map((type) => type.folder), chosen === types.length)}
                   />
                   <button type="button" className="flex flex-1 items-center justify-between gap-3 text-left" onClick={() => toggleArea(key)} aria-expanded={expanded}>
-                    <span className="text-sm font-medium text-gray-900">{service.label}: {area}</span>
+                    <span className="text-sm font-medium text-gray-900">{uiKnown(service.label)}: {uiKnown(area)}</span>
                     <span className="flex items-center gap-2 text-xs text-gray-500">
-                      {chosen} of {types.length} types{areaItems !== null ? `, ${areaItems} items last time` : ""}
+                      {areaItems !== null
+                        ? ui("settings.chosenOfTotalTypesItems", { chosen, total: types.length, items: areaItems })
+                        : ui("settings.chosenOfTotalTypes", { chosen, total: types.length })}
                       {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                     </span>
                   </button>
@@ -134,9 +138,9 @@ export function BackupScopePicker({ selection = DEFAULT_SELECTION, value, onChan
                             disabled={disabled}
                             onCheckedChange={(checked) => setExcluded([type.folder], checked !== true)}
                           />
-                          {capitalize(type.label)}
+                          {capitalize(uiKnown(type.label))}
                         </span>
-                        {known && <span className="text-xs text-gray-500">{countOf(type.folder) ?? "not in the latest backup"}</span>}
+                        {known && <span className="text-xs text-gray-500">{countOf(type.folder) ?? ui("settings.notInTheLatestBackup")}</span>}
                       </label>
                     ))}
                   </div>
@@ -148,18 +152,20 @@ export function BackupScopePicker({ selection = DEFAULT_SELECTION, value, onChan
       )}
 
       <p className="text-xs text-gray-500">
-        {included.length === available.length ? "All" : included.length} of {available.length} types
-        {estimate !== null && `, about ${estimate} items based on the latest backup`}.
+        {included.length === available.length
+          ? estimate !== null
+            ? ui("settings.allOfTotalTypesAbout", { total: available.length, estimate })
+            : ui("settings.allOfTotalTypes", { total: available.length })
+          : estimate !== null
+            ? ui("settings.chosenOfTotalTypesAbout", { chosen: included.length, total: available.length, estimate })
+            : ui("settings.chosenOfTotalTypes2", { chosen: included.length, total: available.length })}
       </p>
 
       {included.some(type => type.folder === "Apps") && (
         <div className="flex gap-3 rounded-2xl bg-gray-50 px-4 py-3 text-xs text-gray-600">
           <Info className="mt-0.5 h-4 w-4 flex-shrink-0" />
           <p>
-            Apps are saved as their Intune details and assignments, which makes them the slowest type to back up. Installer files
-            are never downloaded, so Win32 and line-of-business apps cannot be recreated from a backup; store, web and Microsoft 365 apps can.
-            {" "}To back up individual Win32 apps with their installers, use{" "}
-            <Link to="/portal/app-backup" className="font-medium text-blue-700 underline underline-offset-2">App Backup</Link>.
+            <UiText id="settings.appsAreSavedAsTheir" components={{ a: <Link to="/portal/app-backup" className="font-medium text-blue-700 underline underline-offset-2" /> }} />
           </p>
         </div>
       )}

@@ -1,3 +1,4 @@
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useState } from "react"
 import { Button } from "~/components/ui/button"
 import type { PackConsentPlan } from "../../shared/pack-consent"
@@ -25,6 +26,7 @@ export function TenantConnectionSettings({ tenantId, clientId, initialPack, onCh
   /** Who is signed in changed, but not the app registration. */
   onAccountsChanged?: () => void
 }) {
+  const ui = useUiText()
   const [connection, setConnection] = useState<TenantConnection | null>(null)
   const [consent, setConsent] = useState<PackConsentPlan | null>(null)
   const [tenuvaultAvailable, setTenuvaultAvailable] = useState<boolean | null>(null)
@@ -81,7 +83,7 @@ export function TenantConnectionSettings({ tenantId, clientId, initialPack, onCh
 
   return (
     <div className="mt-2 flex scroll-mt-4 flex-wrap items-center gap-2">
-      <p className="text-xs text-gray-500">Sign-in method: {SIGN_IN_METHODS[connection.method!]}</p>
+      <p className="text-xs text-gray-500">{ui("tenantConnectionSettings.signInMethodMethod", { method: uiKnown(SIGN_IN_METHODS[connection.method!]) })}</p>
       {tenuvaultReady && consent && (
         <TenuVaultConsent
           key={`${tenantId}/${initialPack ?? ""}`}
@@ -89,29 +91,29 @@ export function TenantConnectionSettings({ tenantId, clientId, initialPack, onCh
           plan={consent}
           initialPack={initialPack}
           active={connection.method === "tenuvaultApp"}
-          label={connection.method === "tenuvaultApp" ? "Review permission packs" : "Use TenuVault app"}
+          label={connection.method === "tenuvaultApp" ? ui("common.reviewPermissionPacks") : ui("common.useTenuvaultApp")}
           onChanged={result => {
             setConnection(result.connection)
             onChanged(result.connection.clientId)
-            toast("TenuVault app permissions verified.", "success")
+            toast(ui("common.tenuvaultAppPermissionsVerified"), "success")
           }}
         />
       )}
       <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
-        {connection.method === "tenuvaultApp" ? OWN_APP_UPGRADE : "Change app registration"}
+        {connection.method === "tenuvaultApp" ? uiKnown(OWN_APP_UPGRADE) : ui("tenantConnectionSettings.changeAppRegistration")}
       </Button>
       {tenuvaultUnavailable && (
-        <p role="status" className="basis-full text-xs text-muted-foreground">{TENUVAULT_APP_UNAVAILABLE}</p>
+        <p role="status" className="basis-full text-xs text-muted-foreground">{uiKnown(TENUVAULT_APP_UNAVAILABLE)}</p>
       )}
       <AppSignInSettings tenantId={tenantId} onChanged={() => onAccountsChanged?.()} />
-      {tenantLicense?.organizationRenewalPending && <p role="status" className="basis-full text-sm text-gray-600">{ORGANIZATION_RENEWAL_NOTICE}</p>}
+      {tenantLicense?.organizationRenewalPending && <p role="status" className="basis-full text-sm text-gray-600">{uiKnown(ORGANIZATION_RENEWAL_NOTICE)}</p>}
       <OwnAppSwitchDialog
         open={open}
         onOpenChange={setOpen}
         tenantId={tenantId}
         currentClientId={currentClientId}
-        title={connection.method === "tenuvaultApp" ? OWN_APP_UPGRADE : "Change app registration"}
-        description="Sign in with your own app registration for this tenant. Your backups and schedules stay with the tenant."
+        title={connection.method === "tenuvaultApp" ? uiKnown(OWN_APP_UPGRADE) : ui("tenantConnectionSettings.changeAppRegistration")}
+        description={ui("common.signInWithYourOwn")}
         onSwitched={result => {
           setConnection(result.connection)
           onChanged(result.connection.clientId)

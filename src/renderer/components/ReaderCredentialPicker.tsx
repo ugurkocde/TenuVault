@@ -4,14 +4,15 @@ import { Button } from "~/components/ui/button"
 import { Input } from "~/components/ui/input"
 import type { ReaderCredentialChoice, ReaderCredentialKind, WindowsCertificate } from "../../shared/app-sign-in"
 import { isGuid } from "../../shared/security"
+import { type UiKey, uiKnown, uiLocale, uiSource, useUiText } from "../lib/i18n"
 import { bridge } from "../lib/bridge"
 
-const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })
+const day = (iso: string) => new Date(iso).toLocaleDateString(uiLocale(), { year: "numeric", month: "short", day: "numeric" })
 
-const OPTIONS: Array<{ kind: ReaderCredentialKind; title: string; copy: string }> = [
-  { kind: "generated", title: "Certificate from TenuVault", copy: "TenuVault creates it and keeps its key encrypted on this computer. Works everywhere." },
-  { kind: "windowsStore", title: "Certificate from this PC", copy: "Your own certificate from the Windows certificate store. Its key stays in Windows or the TPM." },
-  { kind: "managedIdentity", title: "Managed identity", copy: "For Azure virtual machines and Azure Arc servers. No certificate to renew." },
+const OPTIONS: Array<{ kind: ReaderCredentialKind; title: UiKey; copy: UiKey }> = [
+  { kind: "generated", title: uiSource("settings.certificateFromTenuvault"), copy: uiSource("settings.tenuvaultCreatesItAndKeeps") },
+  { kind: "windowsStore", title: uiSource("settings.certificateFromThisPc"), copy: uiSource("settings.yourOwnCertificateFromThe") },
+  { kind: "managedIdentity", title: uiSource("settings.managedIdentity"), copy: uiSource("settings.forAzureVirtualMachinesAnd") },
 ]
 
 /**
@@ -26,6 +27,7 @@ export function ReaderCredentialPicker({ windows, renewal = false, disabled, bus
   onChoose: (choice: ReaderCredentialChoice) => void
   onCancel?: () => void
 }) {
+  const ui = useUiText()
   const id = useId()
   const [kind, setKind] = useState<ReaderCredentialKind>("generated")
   const [certificates, setCertificates] = useState<WindowsCertificate[] | null>(null)
@@ -55,43 +57,43 @@ export function ReaderCredentialPicker({ windows, renewal = false, disabled, bus
     <div className="space-y-3">
       {windows && (
         <fieldset className="space-y-2" disabled={disabled || busy}>
-          <legend className="mb-2 font-medium">{renewal ? "Which certificate comes next?" : "How should the Backup Reader prove itself?"}</legend>
+          <legend className="mb-2 font-medium">{renewal ? ui("settings.whichCertificateComesNext") : ui("settings.howShouldTheBackupReader")}</legend>
           {OPTIONS.filter((option) => !renewal || option.kind !== "managedIdentity").map((option) => (
             <label key={option.kind} className="flex cursor-pointer items-start gap-3 rounded-xl border border-gray-200 p-3 has-[:checked]:border-blue-600">
               <input type="radio" name={`${id}-kind`} className="mt-0.5 h-4 w-4" checked={kind === option.kind} onChange={() => setKind(option.kind)} />
-              <span><span className="block font-medium">{option.title}</span><span className="block text-xs text-gray-500">{option.copy}</span></span>
+              <span><span className="block font-medium">{ui(option.title)}</span><span className="block text-xs text-gray-500">{ui(option.copy)}</span></span>
             </label>
           ))}
         </fieldset>
       )}
       {kind === "windowsStore" && (certificates === null
-        ? <p role="status" className="flex items-center gap-2 text-xs"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> Reading certificates...</p>
+        ? <p role="status" className="flex items-center gap-2 text-xs"><Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> {ui("settings.readingCertificates")}</p>
         : certificates.length ? (
           <div className="space-y-1.5">
-            <label htmlFor={`${id}-certificate`} className="text-xs font-medium text-gray-500">Certificate</label>
+            <label htmlFor={`${id}-certificate`} className="text-xs font-medium text-gray-500">{ui("settings.certificate")}</label>
             <select id={`${id}-certificate`} className="h-10 w-full rounded-full border border-gray-300 bg-white px-4" value={certificate} disabled={disabled || busy} onChange={(event) => setCertificate(event.target.value)}>
               {certificates.map((entry) => (
                 <option key={`${entry.store}|${entry.thumbprintSha256}`} value={`${entry.store}|${entry.thumbprintSha256}`}>
-                  {entry.subject}, until {day(entry.notAfter)}{entry.hardware ? ", TPM" : ""}{entry.store === "LocalMachine" ? ", this computer" : ""}
+                  {[ui("settings.subjectUntilDate", { subject: entry.subject, date: day(entry.notAfter) }), entry.hardware && "TPM", entry.store === "LocalMachine" && ui("settings.thisComputer")].filter(Boolean).join(", ")}
                 </option>
               ))}
             </select>
-            {selected && <p className="break-all text-xs text-gray-500">Issued by {selected.issuer}. Thumbprint {selected.thumbprint}. {selected.hardware ? "The key is held by the TPM." : `Key provider: ${selected.provider || "unknown"}.`}</p>}
+            {selected && <p className="break-all text-xs text-gray-500">{ui("settings.issuedByIssuerThumbprintThumbprint", { issuer: selected.issuer, thumbprint: selected.thumbprint })} {selected.hardware ? ui("settings.theKeyIsHeldBy") : ui("settings.keyProviderProvider", { provider: selected.provider || ui("common.unknownInline") })}</p>}
           </div>
-        ) : !error && <p className="text-xs">No usable certificate was found. It needs an RSA key of at least 2048 bits that this Windows account may use.</p>)}
+        ) : !error && <p className="text-xs">{ui("settings.noUsableCertificateWasFound")}</p>)}
       {kind === "managedIdentity" && (
         <div className="space-y-1.5">
-          <label htmlFor={`${id}-identity`} className="text-xs font-medium text-gray-500">Client ID of a user-assigned identity (leave empty for the computer&apos;s own)</label>
+          <label htmlFor={`${id}-identity`} className="text-xs font-medium text-gray-500">{ui("settings.clientIdOfAUser")}</label>
           <Input id={`${id}-identity`} value={identity} disabled={disabled || busy} placeholder="00000000-0000-0000-0000-000000000000" onChange={(event) => setIdentity(event.target.value.trim())} />
-          <p className="text-xs text-gray-500">Every program with access to this computer&apos;s identity gets the same read permissions.</p>
+          <p className="text-xs text-gray-500">{ui("settings.everyProgramWithAccessTo")}</p>
         </div>
       )}
-      {error && <p role="alert" className="text-xs text-red-700">{error}</p>}
+      {error && <p role="alert" className="text-xs text-red-700">{uiKnown(error)}</p>}
       <div className="flex flex-wrap gap-2">
         <Button disabled={disabled || busy || !ready} onClick={choose}>
-          {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{renewal ? "Use this certificate" : "Set up the Backup Reader"}
+          {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{renewal ? ui("settings.useThisCertificate") : ui("settings.setUpTheBackupReader")}
         </Button>
-        {onCancel && <Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>}
+        {onCancel && <Button variant="ghost" disabled={busy} onClick={onCancel}>{ui("common.cancel")}</Button>}
       </div>
     </div>
   )

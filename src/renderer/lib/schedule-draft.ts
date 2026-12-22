@@ -1,3 +1,4 @@
+import { uiText } from "@desktop/lib/i18n"
 import type { ScheduleInput } from "../../shared/ipc"
 import type { Plan } from "../../shared/plans"
 import { isCommunitySchedule, normalizeSchedule } from "../../shared/schedule-slots"
@@ -20,7 +21,7 @@ export function validateScheduleDraft(draft: ScheduleInput) {
       monthDay: draft.monthDay ?? 1,
     }), error: null }
   } catch (error) {
-    return { schedule: null, error: error instanceof Error ? error.message : "Check the schedule settings." }
+    return { schedule: null, error: error instanceof Error ? error.message : uiText("scheduleDraft.checkTheScheduleSettings") }
   }
 }
 
