@@ -3872,7 +3872,7 @@
       "theLargeTypeTimeBudget": "Büyük tür için süre bütçesine ulaşıldı. Bu tür tam olarak okunmadı.",
       "theLatestBackupHasNo": "En son yedeğin okunabilir bir manifesti yok",
       "theLatestBackupsCompanionDoes": "En son yedeğin tamamlayıcı yedeği eşleşmiyor",
-      "theLatestImmutabilityPolicyOf": "Bu yedeklerin son değişmezlik ilkesi {{1}} tarihinde sona eriyor.",
+      "theLatestImmutabilityPolicyOf": "Süresi dolan yedeklerin son değişmezlik ilkesi {{1}} tarihinde sona eriyor.",
       "theLocalRetentionLockCould": "Yerel saklama kilidi serbest bırakılamadı. TenuVault'tan çıkılana kadar diskte kalır.",
       "theNewestBackupsCompanionDoes": "En yeni yedeğin tamamlayıcı yedeği eşleşmiyor",
       "thePlanDoesNotInclude": "Plan bu yedeği içermiyor.",

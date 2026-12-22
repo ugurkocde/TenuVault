@@ -2379,6 +2379,8 @@ export class BackupEngine {
       halves: VerifiedHalf[]
       prefixes: string[]
       remnant: boolean
+      /** The other half of a mixed run whose halves are cleaned up on their own. */
+      companion?: string
       folders: string[]
       untagged: boolean
       replacements: Array<{ prefix: string; blobs: Map<string, string> }>
@@ -2495,6 +2497,7 @@ export class BackupEngine {
         return
       }
       const companionPrefix = journal.prefixes[1]
+      let remnantCompanion: string | undefined
       let companionTime: number | undefined
       if (companionPrefix !== undefined) {
         const companionId = companionPrefix.slice(0, -1)
@@ -2624,6 +2627,7 @@ export class BackupEngine {
             remnants.kept++
             return
           }
+          if (isBackupName(linked)) remnantCompanion = `${linked}/`
         }
       } else if (companionPrefix !== undefined) {
         if (journal.untagged === true) {
@@ -2882,6 +2886,7 @@ export class BackupEngine {
         halves,
         prefixes: journal.prefixes,
         remnant: journal.remnant,
+        ...(remnantCompanion ? { companion: remnantCompanion } : {}),
         folders: journal.folders,
         untagged: effectiveUntagged,
         replacements: [...replacements],
@@ -2957,6 +2962,7 @@ export class BackupEngine {
             halves: [verified],
             prefixes: [backup.prefix],
             remnant: true,
+            ...(isBackupName(linked) ? { companion: `${linked}/` } : {}),
             folders: [...verified.counts.keys()],
             untagged: false,
             replacements: [...replacements],
@@ -3059,6 +3065,8 @@ export class BackupEngine {
       }
     }
 
+    // Another half may still detect a manifest mismatch and veto this run's removals.
+    saveProgress()
     // Learn whether the account knows immutability options before the first delete of any pass. One answer is
     // enough; an account that refuses them for every backup has no version-level protection.
     if (!isLocalAccount(job.storageAccountName)) {
@@ -3067,9 +3075,6 @@ export class BackupEngine {
         if ((await metered().folderProtection(prefix)).answered) this.reportsProtection.add(job.storageAccountName)
       }
     }
-
-    // Another half may still detect a manifest mismatch and veto this run's removals.
-    saveProgress()
     pending.push(async beforeDelete => {
       let warnings = replacementChangedDuringRun ? 1 : 0
       let completedPlan = !replacementChangedDuringRun
@@ -3086,12 +3091,13 @@ export class BackupEngine {
           // Checked for the whole backup before its first delete: one protected file keeps all of it.
           const checker = metered()
           const protections: BlobProtection[] = []
-          for (const prefix of unit.prefixes) protections.push(await checker.folderProtection(prefix))
+          // Leftover halves are removed one by one, but one half is of little use without the other.
+          for (const prefix of [...unit.prefixes, ...(unit.companion ? [unit.companion] : [])]) protections.push(await checker.folderProtection(prefix))
           if (protections.some(protection => protection.answered)) this.reportsProtection.add(job.storageAccountName)
           // Only an account that refused the options every time has no version-level protection. Otherwise a
           // file that no answer names is not known to be unprotected.
           const unsupported = !this.reportsProtection.has(job.storageAccountName) && protections.every(protection => !protection.files)
-          const missing = !unsupported && unit.halves.some(half => [...half.blobs.keys()].some(name => !protections.some(protection => protection.files?.has(name))))
+          const missing = !unsupported && (protections.some(protection => !protection.files) || unit.halves.some(half => [...half.blobs.keys()].some(name => !protections.some(protection => protection.files?.has(name)))))
           const held = protections.some(protection => protection.legalHold || protection.unknownExpiry || protection.immutableUntil > now)
           if (missing || held) {
             for (const protection of protections) {
@@ -3338,7 +3344,7 @@ export class BackupEngine {
       if (protectedKept > 0) {
         this.write(job, `Kept ${protectedKept} older backup${protectedKept === 1 ? "" : "s"} protected by the storage account's immutability policy or legal hold.`, "info")
       }
-      if (protectedUntil > 0) this.write(job, `The latest immutability policy of these backups ends on ${new Date(protectedUntil).toISOString().slice(0, 10)}.`, "info")
+      if (protectedUntil > 0) this.write(job, `The latest immutability policy of expired backups ends on ${new Date(protectedUntil).toISOString().slice(0, 10)}.`, "info")
       if (unknownProtection) {
         this.write(job, "TenuVault kept backups because Azure did not report the protection of every file in a readable form.", "info")
       }

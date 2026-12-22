@@ -3872,7 +3872,7 @@
       "theLargeTypeTimeBudget": "La durée maximale de lecture du type volumineux a été atteinte. Ce type n'a pas été lu intégralement.",
       "theLatestBackupHasNo": "La dernière sauvegarde n'a pas de manifeste lisible",
       "theLatestBackupsCompanionDoes": "Le fichier associé à la dernière sauvegarde ne correspond pas",
-      "theLatestImmutabilityPolicyOf": "La dernière stratégie d'immuabilité de ces sauvegardes se termine le {{1}}.",
+      "theLatestImmutabilityPolicyOf": "La dernière stratégie d'immuabilité des sauvegardes expirées se termine le {{1}}.",
       "theLocalRetentionLockCould": "Le verrou de conservation local n'a pas pu être libéré. Il reste sur le disque jusqu'à la fermeture de TenuVault.",
       "theNewestBackupsCompanionDoes": "Le fichier associé à la sauvegarde la plus récente ne correspond pas",
       "thePlanDoesNotInclude": "La formule n'inclut pas cette sauvegarde.",

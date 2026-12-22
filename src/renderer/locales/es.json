@@ -3872,7 +3872,7 @@
       "theLargeTypeTimeBudget": "Se alcanzó el límite de tiempo para tipos grandes. Este tipo no se leyó por completo.",
       "theLatestBackupHasNo": "La última copia de seguridad no tiene un manifiesto legible",
       "theLatestBackupsCompanionDoes": "El archivo complementario de la última copia de seguridad no coincide",
-      "theLatestImmutabilityPolicyOf": "La última directiva de inmutabilidad de estas copias de seguridad finaliza el {{1}}.",
+      "theLatestImmutabilityPolicyOf": "La última directiva de inmutabilidad de las copias de seguridad caducadas finaliza el {{1}}.",
       "theLocalRetentionLockCould": "No se pudo liberar el bloqueo de retención local. Permanece en el disco hasta que se cierre TenuVault.",
       "theNewestBackupsCompanionDoes": "El archivo complementario de la copia de seguridad más reciente no coincide",
       "thePlanDoesNotInclude": "El plan no incluye esta copia de seguridad.",

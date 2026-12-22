@@ -3872,7 +3872,7 @@
       "theLargeTypeTimeBudget": "Het tijdsbudget voor het grote type is bereikt. Dit type is niet volledig gelezen.",
       "theLatestBackupHasNo": "De nieuwste back-up heeft geen leesbaar manifest",
       "theLatestBackupsCompanionDoes": "De begeleidende back-up van de laatste back-up komt niet overeen",
-      "theLatestImmutabilityPolicyOf": "Het laatste onveranderlijkheidsbeleid van deze back-ups eindigt op {{1}}.",
+      "theLatestImmutabilityPolicyOf": "Het laatste onveranderlijkheidsbeleid van verlopen back-ups eindigt op {{1}}.",
       "theLocalRetentionLockCould": "De lokale bewaarvergrendeling kon niet worden vrijgegeven. Deze blijft op de schijf staan totdat TenuVault wordt afgesloten.",
       "theNewestBackupsCompanionDoes": "De begeleidende back-up van de nieuwste back-up komt niet overeen",
       "thePlanDoesNotInclude": "Deze back-up is niet inbegrepen in het abonnement.",

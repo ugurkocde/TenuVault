@@ -267,9 +267,11 @@ if ($Immutable) {
         throw "Immutable backups need a StorageV2 account without hierarchical namespace, NFS or SFTP."
     }
     # Both containers are checked before the first change, so one that needs a migration stops the script early.
+    # The list tells a missing container from one that could not be read.
+    $containerNames = @(Get-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName | ForEach-Object { $_.Name })
     foreach ($container in $backupContainers) {
-        $backupContainer = Get-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Name $container -ErrorAction SilentlyContinue
-        if (-not $backupContainer) { continue }
+        if ($containerNames -notcontains $container) { continue }
+        $backupContainer = Get-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Name $container
         $versioning = $backupContainer.ImmutableStorageWithVersioning
         if ($versioning -and $versioning.MigrationState -eq "InProgress") {
             throw "A version-level immutability migration for '$container' is in progress. Wait for Azure to complete it, then run this script again."

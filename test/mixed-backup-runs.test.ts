@@ -358,6 +358,40 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator mixed runs" 
       for (const id of halves) expect(await f.store.list(local, backupContainer(id), `${id}/`)).toHaveLength(0)
     }
   })
+  it.runIf(azure).each([
+    ["with warnings", "ordinary"], ["with warnings", "large"], ["cancelled", "ordinary"], ["cancelled", "large"], ["stopped early", "ordinary"], ["stopped early", "large"],
+  ])("keeps both halves of a run %s while Azure protects the %s one", async (state, held) => {
+    undo = registerTestTypes([largeType])
+    const f = await setup()
+    const halves = ["backup-2026-11-01-000000", "backup-large-2026-11-01-000000"] as const
+    for (const id of halves) {
+      const companion = id === halves[0] ? halves[1] : halves[0]
+      await f.seed(id, id === halves[1])
+      await f.write(id, "metadata.json", { ...await f.read(id), RunId: "same-run", CompanionBackup: companion, ...(id === halves[0] ? { LargeBackupOutcomes: [] } : {}),
+        ...(state === "cancelled" ? { Status: "Cancelled", Coverage: "Incomplete" } : id === halves[0] ? { Status: "CompletedWithWarnings", Failures: 1, Coverage: "Incomplete" } : {}) })
+      if (state === "stopped early") await f.store.delete(local, backupContainer(id), `${id}/metadata.json`)
+      await f.write(id, ".tenuvault-owner.json", { Source: "TenuVault Desktop", TenantId: TENANT, RunId: "same-run", CompanionBackup: companion, ...(id === halves[1] ? { LargeInventory: { version: 1 } } : {}) })
+    }
+    let hold = true
+    const target = held === "ordinary" ? halves[0] : halves[1]
+    const original = f.fetcher.getMockImplementation()!
+    f.fetcher.mockImplementation(async (input, init) => {
+      const response = await original(input, init)
+      const query = new URL(String(input)).searchParams
+      if (!hold || !query.has("include") || !query.get("prefix")!.includes(target)) return response
+      return new Response((await response.text()).replace("</Properties>", "<LegalHold>true</LegalHold></Properties>"), { headers: response.headers })
+    })
+    const run = async (at: Date) => {
+      f.setServerTime(at)
+      const engine = new BackupEngine({ now: () => at, fetch: f.fetcher, getToken: async () => jwt({ scp: "Policy.Read.All" }), services: () => ({ services: ["intune", "entra"] }), retentionDays: () => 1 })
+      return engine.waitForJob(engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: f.account, scope: { excluded: INTUNE_TYPES.filter(type => !["DeviceCategories", "AuthorizationPolicy"].includes(type.folder)).map(type => type.folder) } }))
+    }
+    const job = await run(new Date("2026-11-17T12:00:00Z"))
+    expect(f.requests.filter(value => value.startsWith("DELETE") && halves.some(id => value.includes(id))), job.log.join("\n")).toEqual([])
+    hold = false
+    await run(new Date("2026-11-17T12:00:01Z"))
+    for (const id of halves) expect(await f.store.list(local, backupContainer(id), backupBlobName(`${id}/`))).toHaveLength(0)
+  })
   it("keeps a complete ordinary half whose companion is missing while it holds the newest complete copy of a type", async () => {
     undo = registerTestTypes([largeType])
     const f = await setup()

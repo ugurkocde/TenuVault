@@ -3872,7 +3872,7 @@
       "theLargeTypeTimeBudget": "Das Zeitbudget für den großen Typ wurde erreicht. Dieser Typ wurde nicht vollständig gelesen.",
       "theLatestBackupHasNo": "Die letzte Sicherung hat kein lesbares Manifest",
       "theLatestBackupsCompanionDoes": "Die Begleitsicherung der letzten Sicherung stimmt nicht überein",
-      "theLatestImmutabilityPolicyOf": "Die letzte Unveränderlichkeitsrichtlinie dieser Sicherungen endet am {{1}}.",
+      "theLatestImmutabilityPolicyOf": "Die letzte Unveränderlichkeitsrichtlinie abgelaufener Sicherungen endet am {{1}}.",
       "theLocalRetentionLockCould": "Die lokale Aufbewahrungssperre konnte nicht aufgehoben werden. Sie bleibt auf dem Datenträger, bis TenuVault beendet wird.",
       "theNewestBackupsCompanionDoes": "Die Begleitsicherung der neuesten Sicherung stimmt nicht überein",
       "thePlanDoesNotInclude": "Der Plan umfasst diese Sicherung nicht.",
