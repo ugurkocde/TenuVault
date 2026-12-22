@@ -265,8 +265,8 @@ function DeliveriesTile({ tenant, data, onChanged }: { tenant: Tenant; data: Not
 /** One delivery as it was sent: the mail, the Teams card and the webhook JSON, built from the stored event. */
 function DeliveryDialog({ tenant, deliveryId, onClose }: { tenant: Tenant; deliveryId: string; onClose: () => void }) {
   const ui = useUiText()
-  // Not kept: whether names may be shown can change between two looks at the same delivery.
-  const detail = useQuery({ queryKey: ["notifications-delivery", tenant.credentials?.tenantId, deliveryId], queryFn: () => notificationsApi.getDelivery(tenant, deliveryId), gcTime: 0 })
+  // Not kept after closing: the main process leaves names out as soon as the channel's setting says so.
+  const detail = useQuery({ queryKey: ["notifications-delivery", tenant.credentials?.tenantId, deliveryId], queryFn: () => notificationsApi.getDelivery(tenant, deliveryId), staleTime: 0, gcTime: 0 })
   const layout = useQuery({ queryKey: ["notifications-card-layout", tenant.credentials?.tenantId], queryFn: () => notificationsApi.getCardLayout(tenant), staleTime: 60_000 })
   const [view, setView] = useState<"message" | "teams" | "json" | "syslog">("message")
   const envelope = detail.data?.envelope
@@ -800,7 +800,8 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
                 <label className="block text-sm text-gray-700">{uiKnown(presetInfo.secret.label)}<Input className="mt-1" type="password" autoComplete="off" maxLength={2000} value={headerValue} disabled={clearSecret} placeholder={keptSecret ? ui("notifications.leaveEmptyToKeepTheCurrent") : undefined} onChange={(event) => setHeaderValue(event.target.value)} /></label>
               </div>
               {presetInfo.secret.help && <p className="text-xs text-gray-500">{uiKnown(presetInfo.secret.help)}</p>}
-              {channel?.hasSecret && preset === stored.preset && (
+              {/* Splunk and Datadog cannot do without one. */}
+              {channel?.hasSecret && preset === stored.preset && !fixedHeader && (
                 <label className="flex items-center gap-2 text-sm text-gray-700">
                   <input type="checkbox" className="size-4 accent-coral-600" checked={clearSecret} onChange={(event) => { if (!event.target.checked) return keepStoredSecret(); setClearSecret(true); setSignRequests(false); setHeaderValue("") }} />
                   {ui("notifications.removeTheStoredSecretAlso")}

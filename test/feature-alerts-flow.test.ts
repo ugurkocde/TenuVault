@@ -383,6 +383,27 @@ describe("updating the Azure watcher's alerts from the app", () => {
     expect((await call(w.api, PATH, { tenantId: TENANT_B, action: "push-watcher-alerts" })).status).toBe(402)
   })
 
+  it("hands change alerts to a watcher by hand only when it knows the mass change alert", async () => {
+    const w = world()
+    const id = await webhook(w)
+    const handOver = () => call(w.api, PATH, { tenantId: TENANT_A, action: "update-audit-watch", externalWatcher: true })
+    const rule = (await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "Mass", channelIds: [id], eventTypes: ["intune.massChange"], minSeverity: "critical", massChange: { deleted: 5, changed: null, changeTypes: [] } })).body.rule
+    const reads = (runbookVersion: string) => { w.deps.watcherHeartbeat = async () => ({ status: "ok", runAt: NOW.toISOString(), lastError: null, runbookVersion }) }
+    reads("1.8.0")
+    expect(await handOver()).toMatchObject({ status: 409, body: { error: expect.stringContaining("runbook 1.9.0 or later") } })
+    w.deps.watcherHeartbeat = async () => { throw new Error("offline") }
+    expect((await handOver()).status).toBe(409)
+    expect(auditWatchOf(w.deps, TENANT_A)?.externalWatcher ?? false).toBe(false)
+    // Without the alert, an older watcher can take over as before.
+    reads("1.8.0")
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "update-rule", ruleId: rule.id, enabled: false })
+    expect((await handOver()).status).toBe(200)
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "update-audit-watch", externalWatcher: false })
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "update-rule", ruleId: rule.id, enabled: true })
+    reads("1.9.0")
+    expect((await handOver()).status).toBe(200)
+  })
+
   it("leaves the mass change alert out for an older watcher and keeps the other alerts", async () => {
     const w = world()
     const id = await webhook(w)

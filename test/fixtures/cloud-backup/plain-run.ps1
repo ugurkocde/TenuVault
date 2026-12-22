@@ -400,3 +400,11 @@ $script:ReportFirstMinutes = 0
 $script:policyRevision = "before"
 $output = @(Invoke-TvBackup)
 Write-Output (@{ calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
+
+# A report that runs out of time ends without costing the result, and never compares half of the files.
+$script:calls.Clear()
+$script:OutcomeSent = $false
+$script:ReportFirstMinutes = 120
+$script:ReportLimitMinutes = -1
+$output = @(Invoke-TvBackup)
+Write-Output (@{ calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)

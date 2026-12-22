@@ -86,8 +86,10 @@ function countAuditPolicies(changes: AuditChange[], types: readonly AuditChangeT
     if (!types.includes(change.changeType)) continue
     const key = policyKey(change)
     if (!key || excluded?.has(key)) continue
+    if (policies.has(key)) continue
+    // Only the event that stands for the policy, so alerts that show the same policies send one event.
     auditIds.push(change.auditId)
-    if (!policies.has(key)) policies.set(key, change)
+    policies.set(key, change)
   }
   return {
     count: policies.size,

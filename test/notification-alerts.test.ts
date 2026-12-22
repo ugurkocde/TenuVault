@@ -11,7 +11,7 @@ import { emailHtml, emailText, teamsWorkflowsPayload } from "../src/shared/notif
 import { DEFAULT_CARD_STYLE } from "../src/shared/notifications/layout"
 import { entraChangedSettings, intuneChangedSettings } from "../src/shared/notifications/settings"
 import { changeMatches, describeConditions, MAX_EACH_PER_CHECK, parseConditions, planChangeAlerts, WATCHER_ALERTS_SCHEMA, watcherAlertsHash, type AlertMatcher, type WatcherAlert, type WatcherAlerts } from "../src/shared/notifications/alerts"
-import { backupMassChangeEnvelope, MASS_CHANGE_EVENT, type BackupMassChange, type MassChangeType } from "../src/shared/notifications/mass-change"
+import { auditMassChangeEnvelope, backupMassChangeEnvelope, MASS_CHANGE_EVENT, type BackupMassChange, type MassChangeType } from "../src/shared/notifications/mass-change"
 import live from "./fixtures/notifications/alert-live.json"
 
 const pwsh = ["/usr/local/bin/pwsh", "/opt/homebrew/bin/pwsh", "/usr/bin/pwsh", ...(process.env.HOME ? [`${process.env.HOME}/.local/bin/pwsh`] : [])].find((candidate) => existsSync(candidate))
@@ -217,7 +217,7 @@ describe("rendering changed settings", () => {
 describe("watcher parity", () => {
   it.runIf(Boolean(pwsh))("PowerShell maps, plans and renders alerts exactly like TypeScript", () => {
     const script = fileURLToPath(new URL("./fixtures/notifications/render-alerts.ps1", import.meta.url))
-    const [mappedIntune, mappedEntra, intunePlan, entraPlan, teams, mail, routing, taking, teamsWithoutActor, massTeams, massMail, backupPlan, unsortedMass, massWithoutActor, overlapping] = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }).trim().split(/\r?\n/)
+    const [mappedIntune, mappedEntra, intunePlan, entraPlan, teams, mail, routing, taking, teamsWithoutActor, massTeams, massMail, backupPlan, unsortedMass, massWithoutActor, overlapping, auditOverlap] = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }).trim().split(/\r?\n/)
     expect(mappedIntune).toBe(canonicalJson(intune))
     expect(mappedEntra).toBe(canonicalJson(entra))
     const planJson = (service: "intune" | "conditionalAccess", changes: AuditChange[]) => canonicalJson(planChangeAlerts(service, changes, matchers, context).map((entry) => ({
@@ -250,6 +250,11 @@ describe("watcher parity", () => {
     const eventIds = JSON.parse(overlapping!) as string[]
     expect(eventIds).toHaveLength(2)
     expect(eventIds[0]).toBe(eventIds[1])
+    // Assigned and then updated: the update stands for each policy, whether or not assignments count.
+    const edits = ["first", "second"].flatMap((policy) => ([["assigned", intune[0]!.at], ["updated", intune[1]!.at]] as const).map(([changeType, at]): AuditChange => ({ ...intune[1]!, auditId: `${policy}-${changeType}`, resourceId: `${policy}-policy`, changeType, at })))
+    const editIds = [["updated"], ["updated", "assigned"]].map((changeTypes) => auditMassChangeEnvelope(edits, { deleted: null, changed: 2, changeTypes: changeTypes as MassChangeType[] }, { ...context, includeActor: true })!.eventId)
+    expect(editIds[0]).toBe(editIds[1])
+    expect(JSON.parse(auditOverlap!)).toEqual(editIds)
     const backupEnvelope = backupMassChangeEnvelope({
       deleted: { count: 1, items: [{ title: "Contoso removed profile", detail: "deleted" }] },
       updated: { count: 2, items: [{ title: "Contoso encryption", detail: "updated", actor: "Contoso automation" }] },
