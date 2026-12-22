@@ -662,6 +662,16 @@ describe("watcher deployment engine", () => {
     expect(w.arm.deploymentPuts).toBe(0)
   })
 
+  it("refuses to copy an address longer than the watcher takes", async () => {
+    const w = await world({ accountExists: false, graph: graphVerified() })
+    const webhook = (await call(w.api, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/in" })).body.channel
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "To webhook", eventTypes: ["backup.failed"], channelIds: [webhook.id] })
+    w.deps.records.update(DOMAINS.notificationChannels, TENANT_A, webhook.id, (value: any) => ({ ...value, url: `https://hooks.example.test/${"a".repeat(2_000)}` }), { actor: "test", reason: "older version" })
+    await startDeploy(w, { destinationConfirmed: false, copyDestinationKinds: ["teams", "webhook"], grantRoles: false, rolesConfirmed: false }, { destinationKinds: ["teams", "webhook"] })
+    expect(await drive(w)).toMatchObject({ state: "blocked", blockedReason: "copy-destination", error: expect.stringContaining("2,000") })
+    expect(w.arm.deploymentPuts).toBe(0)
+  })
+
   it("refuses to copy a header secret the watcher cannot send", async () => {
     const w = await world({ accountExists: false, graph: graphVerified() })
     const webhook = (await call(w.api, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/in", headerName: "X-Api-Key", headerValue: "plain" })).body.channel

@@ -41,6 +41,8 @@ if ($Headers) {
         @{ name = "none"; secret = ""; preset = ""; headerName = "" },
         @{ name = "forbidden"; secret = "s"; preset = ""; headerName = "Content-Type" },
         @{ name = "own"; secret = "s"; preset = ""; headerName = "x-tenuvault-event-id" },
+        @{ name = "ownOther"; secret = "s"; preset = ""; headerName = "X-TenuVault-Custom" },
+        @{ name = "restricted"; secret = "s"; preset = ""; headerName = "Range" },
         @{ name = "spaces"; secret = "s"; preset = ""; headerName = "X Key" }
     )
     foreach ($setup in $setups) {

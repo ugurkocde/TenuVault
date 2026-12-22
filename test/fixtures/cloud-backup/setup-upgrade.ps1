@@ -353,7 +353,7 @@ if ($SecondaryCopyTests) {
         param($ResourceGroupName, $StorageAccountName, $Name, $ErrorAction)
         if ($script:secondaryScenario -eq "container-forbidden") { throw "Forbidden reading secondary container" }
         if (-not $script:secondaryContainerCreated) { throw [ResourceNotFoundException]::new("Secondary container not found") }
-        return @{ Name = $Name; PublicAccess = $(if ($script:secondaryScenario -eq "public-container") { [MockedPublicAccess]::Container } else { [MockedPublicAccess]::None }) }
+        return @{ Name = $Name; PublicAccess = $(if ($script:secondaryScenario -in @("public-container", "saved-public")) { [MockedPublicAccess]::Container } else { [MockedPublicAccess]::None }) }
     }
     function New-AzRmStorageContainer {
         param($ResourceGroupName, $StorageAccountName, $Name, $PublicAccess, $ErrorAction)
@@ -364,7 +364,7 @@ if ($SecondaryCopyTests) {
         param($Seconds)
         $script:actions.Add("retry after ${Seconds}s")
     }
-    foreach ($scenario in "default", "custom", "rerun", "omitted", "disable", "denied", "fallback", "fallback-omitted", "fallback-rerun", "propagation", "missing-role-definition-write", "container-forbidden", "unexpected", "bad-id", "bad-container", "container-only", "same-account", "different-tenant", "two-identities", "public-container", "former-primary", "saved-is-primary", "saved-is-primary-unread", "data-lake") {
+    foreach ($scenario in "default", "custom", "rerun", "omitted", "disable", "denied", "fallback", "fallback-omitted", "fallback-rerun", "propagation", "missing-role-definition-write", "container-forbidden", "unexpected", "bad-id", "bad-container", "container-only", "same-account", "different-tenant", "two-identities", "public-container", "former-primary", "saved-is-primary", "saved-is-primary-unread", "data-lake", "saved-public", "saved-new-identity") {
         if ($scenario -notin @("rerun", "omitted", "disable", "fallback-omitted", "fallback-rerun")) {
             Reset-OldSetup
             $script:secondaryAssignment = $null
@@ -373,7 +373,7 @@ if ($SecondaryCopyTests) {
                 $script:secondaryAssignment = @{ Scope = "/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy/providers/Microsoft.Storage/storageAccounts/stcontosorecovery/blobServices/default/containers/intune-backups"
                     RoleDefinitionId = "former-writer-role"; RoleDefinitionName = "TenuVault Backup Writer"; ObjectId = "00000000-0000-0000-0000-00000000aaaa" }
             }
-            $script:secondaryContainerCreated = $scenario -eq "public-container"
+            $script:secondaryContainerCreated = $scenario -in @("public-container", "saved-public", "saved-new-identity")
         }
         $script:actions.Clear()
         $script:variableWrites.Clear()
@@ -386,6 +386,14 @@ if ($SecondaryCopyTests) {
         $arguments = @{ TenantId = $TenantId; StorageAccountName = $StorageAccountName; GraphRolesGranted = $true; NoFailureAlert = $true; SecondaryStorageAccountId = $secondaryId }
         switch ($scenario) {
             { $_ -in @("custom", "rerun") } { $arguments.SecondaryContainerName = "backup-copies" }
+            { $_ -in @("saved-public", "saved-new-identity") } {
+                $arguments.Remove("SecondaryStorageAccountId")
+                $script:variables["TenuVaultSecondaryStorage-$tenantKey"] = "$secondaryId/blobServices/default/containers/intune-backups"
+            }
+            "saved-new-identity" {
+                $arguments.GrantToPrincipalId = "00000000-0000-0000-0000-00000000bbbb"
+                $script:secondaryAssignment = @{ Scope = "$secondaryId/blobServices/default/containers/intune-backups"; RoleDefinitionId = "ba92f5b4-2d11-453d-a403-e96b0029c9fe"; ObjectId = "00000000-0000-0000-0000-00000000aaaa" }
+            }
             { $_ -in @("saved-is-primary", "saved-is-primary-unread") } {
                 $arguments.Remove("SecondaryStorageAccountId")
                 $script:variables["TenuVaultSecondaryStorage-$tenantKey"] = "$($secondaryId.Replace("stcontosorecovery", $StorageAccountName))/blobServices/default/containers/intune-backups"
