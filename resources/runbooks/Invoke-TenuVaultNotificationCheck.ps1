@@ -526,6 +526,14 @@ function ConvertFrom-TenuVaultAuditEvent {
         foreach ($entry in $resourceEntries) {
             if (Get-TvText (Get-TvProp $entry "displayName")) { $resource = $entry; break }
         }
+        if (-not $resource) {
+            # Without any name, the policy says more than the assignment listed with it.
+            foreach ($entry in $resourceEntries) {
+                $entryType = Get-TvText (Get-TvProp $entry "type")
+                if (-not $entryType) { $entryType = Get-TvText (Get-TvProp $entry "auditResourceType") }
+                if ($entryType -notmatch 'assignment(?!filter)') { $resource = $entry; break }
+            }
+        }
         if (-not $resource -and $resourceEntries.Count -gt 0) { $resource = $resourceEntries[0] }
         $resourceNameText = if ($resource) { Get-TvText (Get-TvProp $resource "displayName") } else { $null }
         $resourceName = if ($resourceNameText) {
@@ -1244,7 +1252,7 @@ function Get-TvMassAuditCount {
     foreach ($change in $Changes) {
         if ($Types -cnotcontains $change.changeType) { continue }
         $type = $change.resourceType
-        if ($type -notmatch 'polic(?:y|ies)|configuration|intent|(?:update|enrollment|deployment|template) ?profiles?|security baselines|administrative templates|managedAppProtection' -or $type -match 'conditional ?access|unknown policy') { continue }
+        if ($type -notmatch 'polic(?:y|ies)|configuration|intent|(?:update|enrollment|deployment|template) ?profiles?|security baselines|administrative templates|managedAppProtection' -or $type -match 'conditional ?access|unknown policy|assignment(?!filter)') { continue }
         $key = $change.resourceId
         if (-not $key -and $change.resourceName) { $key = "$type|$($change.resourceName)" }
         if (-not $key -or ($null -ne $ExcludedKeys -and $ExcludedKeys.Contains([string]$key))) { continue }

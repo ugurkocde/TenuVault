@@ -405,9 +405,31 @@ describe("updating the Azure watcher's alerts from the app", () => {
     const check = (runbookVersion: string) => saveAuditWatch(w.deps, TENANT_A, { externalWatcher: true, watcherCheck: { checkedAt: NOW.toISOString(), lastRunAt: NOW.toISOString(), stale: false, error: null, runbookVersion } }, { actor: null, reason: "test" })
     check("1.8.0")
     expect(watcherAlertsDocument(w.deps, TENANT_A)).toMatchObject({ document: { state: "active", alerts: [{ title: "Compliance", destinations: [first] }] }, needsNewerRunbook: ["Mass"] })
+    // The export for an upgrade is made for the new runbook, also when only the mass change alert uses a webhook.
+    const compliance = (await call(w.api, PATH, { tenantId: TENANT_A, action: "get-status" })).body.rules.find((entry: { title: string }) => entry.title === "Compliance")
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "update-rule", ruleId: compliance.id, enabled: false })
+    expect(watcherAlertsDocument(w.deps, TENANT_A, { requireOwnership: false }).document.alerts).toEqual([expect.objectContaining({ title: "Mass", destinations: [second] })])
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "update-rule", ruleId: compliance.id, enabled: true })
     // The watcher has one webhook. After an upgrade it stays the one of the other alerts, and the app says what is left out.
     check("1.9.0")
     expect(watcherAlertsDocument(w.deps, TENANT_A)).toMatchObject({ document: { state: "active", alerts: [{ title: "Compliance", destinations: [first] }] }, skipped: ["Mass"] })
+  })
+
+  it("sends a mass change alert to its own kind of channel once the watcher was upgraded", async () => {
+    const w = world()
+    const hook = await webhook(w)
+    const teams = (await call(w.api, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "teams", url: "https://contoso.webhook.office.com/workflows/a" })).body.channel.id as string
+    const add = (title: string, body: Record<string, unknown>) => call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title, ...body })
+    await add("Compliance", { channelIds: [hook], eventTypes: ["intune.change"] })
+    await add("Mass", { channelIds: [teams], eventTypes: ["intune.massChange"], minSeverity: "critical", massChange: { deleted: 5, changed: null, changeTypes: [] } })
+    const writes = watched(w)
+    const push = async (runbookVersion: string) => {
+      w.deps.watcherHeartbeat = async () => ({ status: "ok", runAt: NOW.toISOString(), lastError: null, alertsHash: "none", runbookVersion, supportsAlertsV2: true })
+      expect((await call(w.api, PATH, { tenantId: TENANT_A, action: "push-watcher-alerts" })).status).toBe(200)
+      return JSON.parse(writes.at(-1)!).alerts.map((alert: { title: string; destinations: string[] }) => [alert.title, alert.destinations])
+    }
+    expect(await push("1.8.0")).toEqual([["Compliance", [hook]]])
+    expect(await push("1.9.0")).toEqual([["Compliance", [hook]], ["Mass", [teams]]])
   })
 
   it("hands change alerts to a watcher by hand only when it knows the mass change alert", async () => {

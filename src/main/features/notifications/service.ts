@@ -992,9 +992,10 @@ function watcherLacksMassChange(deps: FeatureDeps, tenantId: string): boolean {
 /** Use copied IDs when available. Legacy and manually configured destinations can be
  * associated only when exactly one enabled channel of that kind is used by alerts.
  * Persist that decision so removing a channel never transfers its Azure destination. */
-export function watcherBindings(deps: FeatureDeps, tenantId: string, deployment?: WatcherDeployRecord): WatcherBindings {
+export function watcherBindings(deps: FeatureDeps, tenantId: string, options: { deployment?: WatcherDeployRecord; requireOwnership?: boolean } = {}): WatcherBindings {
+  const { deployment } = options
   const watch = auditWatchOf(deps, tenantId)
-  if (!deployment && watch?.watcherAlertsSync?.bindings) return watch.watcherAlertsSync.bindings
+  const stored = deployment ? undefined : watch?.watcherAlertsSync?.bindings
   const completed = deployment ?? deps.records.list<WatcherDeployRecord>(DOMAINS.notificationWatcherDeploy, tenantId)
     .filter((record) => record.state === "complete").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
   const rules = rulesOf(deps, tenantId).filter((rule) => rule.enabled)
@@ -1004,13 +1005,19 @@ export function watcherBindings(deps: FeatureDeps, tenantId: string, deployment?
   }
   // The other alerts decide first: a mass change alert on a second channel must not leave them without a destination.
   const channels = channelsUsedBy(rules.filter((rule) => rule.eventTypes.some((type) => type !== "test" && type !== MASS_CHANGE_EVENT)))
-  const massChannels = deployment || !watcherLacksMassChange(deps, tenantId) ? channelsUsedBy(rules) : []
-  const bindings: WatcherBindings = {}
+  // A new setup or an upgrade brings a runbook that knows it.
+  const massChannels = deployment || options.requireOwnership === false || !watcherLacksMassChange(deps, tenantId) ? channelsUsedBy(rules) : []
+  const bindings: WatcherBindings = { ...stored }
   for (const kind of completed?.plan.destinationKinds ?? WATCHER_DESTINATIONS) {
     const copied = completed?.copiedChannels.find((channel) => channel.kind === kind)
     const ofKind = (list: typeof channels) => list.filter((channel) => watcherKind(channel.kind) === kind)
     const matching = ofKind(channels).length ? ofKind(channels) : ofKind(massChannels)
-    if (copied) bindings[kind] = copied.channelId
+    if (bindings[kind]) continue
+    if (stored) {
+      // Stored while the watcher did not know the mass change alert. Only a kind no other alert uses is still open.
+      const [only, ...others] = ofKind(channels).length ? [] : ofKind(massChannels)
+      if (only && !others.length) bindings[kind] = only.id
+    } else if (copied) bindings[kind] = copied.channelId
     else if (matching.length === 1) bindings[kind] = matching[0]!.id
   }
   return bindings
@@ -1019,7 +1026,7 @@ export function watcherBindings(deps: FeatureDeps, tenantId: string, deployment?
 export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, options: { paused?: boolean; bindings?: WatcherBindings; conditionalAccessEnabled?: boolean; requireOwnership?: boolean } = {}): { document: WatcherAlerts; skipped: string[]; desktopOnlySyslog: string[]; needsNewerRunbook: string[] } {
   const channels = channelsOf(deps, tenantId)
   const watch = auditWatchOf(deps, tenantId)
-  const bindings = options.bindings ?? watcherBindings(deps, tenantId)
+  const bindings = options.bindings ?? watcherBindings(deps, tenantId, { requireOwnership: options.requireOwnership })
   const destinations: WatcherAlerts["destinations"] = {}
   const alerts: WatcherAlert[] = []
   const skipped: string[] = []
@@ -1120,7 +1127,7 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
       saveAuditWatch(deps, tenantId, { watcherCheck: { ...(check ?? { checkedAt: deps.now().toISOString(), lastRunAt: heartbeat.runAt, stale: false, error: null }), runbookVersion: heartbeat.runbookVersion ?? null, supportsAlertsV2: heartbeat.supportsAlertsV2 } }, { actor: null, reason: "Azure watcher runbook version read" })
     }
   }
-  const bindings = options.bindings ?? watcherBindings(deps, tenantId)
+  const bindings = options.bindings ?? watcherBindings(deps, tenantId, { requireOwnership: options.requireOwnership })
   const { document, skipped, desktopOnlySyslog, needsNewerRunbook } = watcherAlertsDocument(deps, tenantId, { ...options, bindings })
   const json = JSON.stringify(document, null, 2)
   if (json.length > MAX_WATCHER_ALERTS_LENGTH) return fail("The alerts are larger than 500 KB. Shorten their conditions.")
