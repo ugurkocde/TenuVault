@@ -20,25 +20,34 @@ foreach ($dll in $dlls) {
         }
     }
 }
-$subjects = @()
-foreach ($file in @($app, $helper, $mcpBridge, $mcpVerifier) + @($dlls | ForEach-Object FullName)) {
-    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing signed binary: $file" }
+$service = Join-Path $AppDirectory 'resources/managed/TenuVault.Service.exe'
+$installer = Join-Path $AppDirectory 'resources/managed/Install-TenuVaultService.ps1'
+$certificates = Join-Path $AppDirectory 'resources/certificates/TenuVault.Certificates.exe'
+$publisherFiles = @($app, $helper, $certificates, $mcpBridge, $mcpVerifier, $service, $installer)
+$subject = $null
+foreach ($file in $publisherFiles + @($dlls | ForEach-Object FullName)) {
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing signed file: $file" }
     $signature = Get-AuthenticodeSignature -LiteralPath $file
     if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate) {
         throw "Invalid Authenticode signature for $file ($($signature.Status))."
     }
     $name = [IO.Path]::GetFileName($file)
-    if ($file -in @($app, $helper, $mcpBridge, $mcpVerifier) -or $name -in $publisherDlls) {
+    if ($file -in $publisherFiles -or $name -in $publisherDlls) {
         $publisher = $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
         if (-not [string]::Equals($publisher, $ExpectedPublisher, [StringComparison]::Ordinal)) {
             throw "Unexpected Authenticode publisher for $file."
         }
     }
-    if ($file -in @($app, $helper, $mcpBridge, $mcpVerifier)) { $subjects += $signature.SignerCertificate.Subject }
+    if ($file -in $publisherFiles) {
+        if ($null -eq $subject) { $subject = $signature.SignerCertificate.Subject }
+        if (![string]::Equals($subject, $signature.SignerCertificate.Subject, [StringComparison]::Ordinal)) {
+            throw "Authenticode publisher differs from the app for $file."
+        }
+    }
     Write-Output "Signature verified: $name"
 }
-if (-not [string]::Equals($subjects[0], $subjects[1], [StringComparison]::Ordinal) -or
-    -not [string]::Equals($subjects[0], $subjects[3], [StringComparison]::Ordinal) -or
-    -not [string]::Equals($subjects[0], $subjects[2], [StringComparison]::Ordinal)) {
-    throw 'The app, capture helper, MCP bridge and device verifier have different Authenticode publishers.'
-}
+# Release builds of this helper refuse to work when their own signature check fails. The answer can
+# name certificates of this computer, so it is not printed.
+$answer = '{"action":"list"}' | & $certificates
+if ($LASTEXITCODE -ne 0 -or $null -eq ($answer | ConvertFrom-Json).certificates) { throw 'The signed certificate helper does not run.' }
+Write-Output 'The signed certificate helper runs.'

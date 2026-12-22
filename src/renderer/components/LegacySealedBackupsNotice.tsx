@@ -1,3 +1,4 @@
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useState } from "react"
 import { Loader2, Upload } from "lucide-react"
 import { Button } from "~/components/ui/button"
@@ -18,6 +19,7 @@ interface LegacySealedBackupsNoticeProps {
  * this device does not have. Importing that device's recovery key opens them.
  */
 export function LegacySealedBackupsNotice({ count, onImported }: LegacySealedBackupsNoticeProps) {
+  const ui = useUiText()
   const [importing, setImporting] = useState(false)
   // An import is running, or the list is read again after one.
   const [pending, setPending] = useState(false)
@@ -30,23 +32,22 @@ export function LegacySealedBackupsNotice({ count, onImported }: LegacySealedBac
   }, [count])
 
   if (count <= 0) return null
-  const plural = count !== 1
+  const several = count !== 1
 
   return (
     <NoticeCard
       className="mb-4"
-      summary={plural ? `${count} older Azure backups need a recovery key` : "An older Azure backup needs a recovery key"}
+      summary={several ? ui("legacySealedBackupsNotice.totalOlderAzureBackupsNeed", { total: count }) : ui("legacySealedBackupsNotice.anOlderAzureBackupNeeds")}
       details={
         <p>
-          {plural ? "These backups were" : "This backup was"} encrypted by an earlier TenuVault version, and no recovery key on
-          this device opens {plural ? "them" : "it"}. Import the recovery key of the device that made {plural ? "them" : "it"} to
-          see {plural ? "them" : "it"} here. If another tenant shares this storage account, {plural ? "they may be" : "it may be"} that
-          tenant's. New backups and your other backups are not affected, and a backup that cannot be read is never deleted.
+          {several
+            ? ui("legacySealedBackupsNotice.theseBackupsWereEncryptedBy")
+            : ui("legacySealedBackupsNotice.thisBackupWasEncryptedBy")}
         </p>
       }
       action={
         <Button type="button" variant="outline" size="sm" className="bg-white" disabled={pending || refreshing} onClick={() => setImporting((value) => !value)}>
-          <Upload className="mr-2 h-4 w-4" /> Import recovery key
+          <Upload className="mr-2 h-4 w-4" /> {ui("common.importRecoveryKey")}
         </Button>
       }
     >
@@ -67,10 +68,12 @@ export function LegacySealedBackupsNotice({ count, onImported }: LegacySealedBac
         />
       )}
       {refreshing && (
-        <p className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Checking the backups again...</p>
+        <p className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> {ui("common.checkingTheBackupsAgain")}</p>
       )}
-      {checked && !refreshing && <p className="text-red-700">This device still cannot open {plural ? `${count} of these backups` : "this backup"}. Import the recovery key of the device that made {plural ? "them" : "it"}.</p>}
-      {error && <p className="text-red-700">{error}</p>}
+      {checked && !refreshing && <p className="text-red-700">{several
+        ? ui("legacySealedBackupsNotice.thisDeviceStillCannotOpenTotal", { total: count })
+        : ui("legacySealedBackupsNotice.thisDeviceStillCannotOpen")}</p>}
+      {error && <p className="text-red-700">{uiKnown(error)}</p>}
     </NoticeCard>
   )
 }

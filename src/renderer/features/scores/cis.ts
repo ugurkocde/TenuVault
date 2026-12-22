@@ -1,8 +1,10 @@
+import { uiKnown, uiPercent, uiText } from "@desktop/lib/i18n"
 import { benchmarkTitle } from "../../../shared/frameworks/cis-display"
 import type { CisPortfolioWorkspace } from "../../../shared/frameworks/cis-portfolio"
 import { compareAssessments, exclusionsText, levelHeadline, packBenchmark, ratePercent, readinessFor } from "../../../shared/frameworks/cis-readiness"
 import type { KitLevel } from "../../../shared/frameworks/cis-kit"
 import { loadCisWorkspace } from "./api"
+import { exclusionsLabel } from "./cis-text"
 
 export interface CisScoreLevel {
   level: KitLevel
@@ -63,6 +65,10 @@ export function cisScoreCards(access: boolean, workspace: CisPortfolioWorkspace 
   return [...cards.values()]
 }
 
+export function cardExclusions(level: CisScoreLevel): string | null {
+  return exclusionsLabel(level, uiPercent)
+}
+
 /**
  * The CIS page link of a card: it names the saved run the card shows, so the page opens on exactly
  * that assessment, read-only. The benchmark, version and the Level the card rates only name the
@@ -92,7 +98,7 @@ export async function loadPortfolioCis(access: boolean, tenantIds: string[], rea
     try {
       return [tenantId.toLowerCase(), { cards: cisScoreCards(true, await read(tenantId), tenantId, todayISO), error: null }]
     } catch (error) {
-      return [tenantId.toLowerCase(), { cards: [], error: error instanceof Error ? error.message : "The saved CIS assessments could not be read." }]
+      return [tenantId.toLowerCase(), { cards: [], error: error instanceof Error ? uiKnown(error.message) : uiText("scores.theSavedCisAssessmentsCouldNot") }]
     }
   }))
   return new Map(entries)

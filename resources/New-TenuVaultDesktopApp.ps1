@@ -466,6 +466,7 @@ if ($IncludeGroupRestore) {
     $optional += "Group.ReadWrite.All"
     $optional += "Policy.Read.All"
 }
+if ($IncludeUserRestore) { Write-Warning "-IncludeUserRestore is for TenuVault lab builds only. Leave this switch off when running a release build." }
 if ($IncludeUserRestore) { $optional += "User.DeleteRestore.All" }
 
 foreach ($name in $optional) { if ($resources[0].Scopes -notcontains $name) { $resources[0].Scopes += $name } }
@@ -496,6 +497,7 @@ try {
     $app = Invoke-Graph POST '/applications' @{
         displayName = $DisplayName
         signInAudience = 'AzureADMyOrg'
+        groupMembershipClaims = 'DirectoryRole'
         requiredResourceAccess = $requiredResourceAccess
         notes = 'Used by the TenuVault desktop app. Delegated permissions only, no credentials.'
         publicClient = @{ redirectUris = @('http://localhost') }

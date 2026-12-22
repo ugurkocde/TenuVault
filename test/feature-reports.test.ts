@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { afterScheduledBackup, MAX_AUDIT_PAGES, MAX_REPORTS, readAudit, retentionStart, routes } from "../src/main/features/reports"
 import { DOMAINS } from "../src/main/features/domains"
 import type { Drift, DriftResult } from "../src/shared/intune/drift"
+import { fillText, setSpeaker } from "../src/shared/localize"
 import { call, fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
 
 const PATH = "/api/reports"
@@ -73,6 +74,30 @@ async function generate(w: ReturnType<typeof world>, body: Record<string, unknow
 }
 
 describe("change reports route", () => {
+  it("exports the PDF in the interface language and stores and emails the report in English", async () => {
+    const w = world()
+    const printed: string[] = []
+    w.deps.printPdf = async (html) => { printed.push(html); return new Uint8Array(PDF) }
+    setSpeaker((text, values) => `[${fillText(text, values)}]`, "de")
+    try {
+      const { id } = await generate(w)
+      const stored = w.deps.records.list<{ title: string; summary: string }>(DOMAINS.changeReports, TENANT_A)[0]!
+      expect(stored.title).toMatch(/^Changes in .+, 5 Nov 2026 to 6 Nov 2026$/)
+      expect(stored.summary).toBe("1 changed; 1 of 1 with matching audit events.")
+      expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-export", reportId: id, format: "pdf" })).status).toBe(200)
+      expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "send", reportId: id, recipients: [{ type: "address", address: "team@contoso.test" }] })).status).toBe(200)
+      expect(printed[0]).toContain('<html lang="de">')
+      expect(printed[0]).toContain("[Change report]")
+      expect(printed[1]).toContain('<html lang="en">')
+      expect(printed[1]).not.toContain("[Change report]")
+      const mail = w.graphCalls.find((entry) => entry.path === "me/sendMail")!.body.message
+      expect(mail.subject).toContain("5 Nov 2026 to 6 Nov 2026")
+      expect(mail.body.content).not.toContain("[")
+    } finally {
+      setSpeaker(null)
+    }
+  })
+
   it("compares the backups with documented items, reads the audit window and stores the report", async () => {
     const w = world()
     const report = await generate(w, { baseline: "backup-2026-11-05-020000", comparison: "backup-2026-11-06-020000" })
@@ -513,7 +538,7 @@ describe("inventory change reports after scheduled backups", () => {
       { baseline: drift.inventoryBackups.baseline, backupId: drift.inventoryBackups.comparison, folder: "Users", cursor: [2, 2] },
     ])
   })
-  it.each(["not-performed", "incomplete", "complete"])("skips empty scheduled reports only after a complete inventory comparison: %s", async state => {
+  async function runEmpty(state: "not-performed" | "incomplete" | "complete") {
     const drift = { ...driftResult(), drifts: [], largeFolders: ["Groups"] }
     const w = world({ drift, inventoryPages: state === "not-performed" ? [new Error("No coverage")] : [
       { changes: [], examined: 1, unchanged: 1, next: state === "complete" ? null : [1, 1] }, new Error("Shard unreadable"),
@@ -521,9 +546,18 @@ describe("inventory change reports after scheduled backups", () => {
     await call(w.routes, PATH, { tenantId: TENANT_A, action: "save-settings", afterScheduledBackup: true, recipients })
     await afterScheduledBackup(w.deps, TENANT_A, drift.comparison.id)
     const status = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-status" })
-    expect(status.body.settings.lastAutomatic.outcome).toBe(state === "complete" ? "skipped" : "sent")
-    // A complete empty report is skipped and not stored; anything less is stored and sent.
-    if (state === "complete") return expect(status.body.reports).toHaveLength(0)
+    return { w, status }
+  }
+
+  it("skips and does not store an empty scheduled report after a complete inventory comparison", async () => {
+    const { status } = await runEmpty("complete")
+    expect(status.body.settings.lastAutomatic.outcome).toBe("skipped")
+    expect(status.body.reports).toHaveLength(0)
+  })
+
+  it.each(["not-performed", "incomplete"] as const)("stores and sends an empty scheduled report after a %s inventory comparison", async state => {
+    const { w, status } = await runEmpty(state)
+    expect(status.body.settings.lastAutomatic.outcome).toBe("sent")
     const full = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-report", reportId: status.body.reports[0].id })
     expect(full.body.report.comparison.inventory[0].status).toBe(state)
     expect(status.body.reports[0].unchanged).toBe(false)

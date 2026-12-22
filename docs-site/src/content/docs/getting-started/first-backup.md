@@ -3,24 +3,24 @@ title: "Run your first backup"
 description: Take your first backup, read its results and confirm it worked.
 ---
 
-The last setup step takes a first backup, so you know sign-in, permissions and storage all work before you rely on TenuVault.
+On **Connect**, choose **TenuVault app** when available or **Your own app registration**, then [sign in to your tenant](/getting-started/connect-tenant/). On **Check**, review access to Intune and any Entra ID areas you choose. Your first backup covers the areas your sign-in can read.
 
 ## Run it from the guided setup
 
-Select **Start first backup** on **Where should backups go?**. The backup starts automatically and the progress bar shows what TenuVault is saving. Select **Cancel backup** to stop it.
+On **Storage**, [choose where backups go](/getting-started/choose-storage/) and select **Start first backup**. On **First backup**, the progress bar shows what TenuVault is saving. Select **Cancel backup** to stop it.
 
 When **Your first backup is done** appears, you can review the counts and duration, expand **See backup details**, or set up the options below. On a new installation, TenuVault may ask whether you want to share [setup diagnostics](/security/data-flows/#setup-diagnostics) below the result. Select **Go to dashboard** when you are ready to leave setup. On the Dashboard, **Turn on daily backups** (or **Set up automatic backups** on Community) opens Schedule, and **View backup** opens the saved backup. The first-backup card stays until you dismiss it or a second backup succeeds.
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/setup-first-backup.webp" aria-label="Open the first backup screenshot">
-    <img src="/images/screenshots/setup-first-backup.webp" alt="First backup completion card with counts, duration and a Go to dashboard button" width="1440" height="900" loading="lazy" decoding="async" />
+    <img src="/images/screenshots/setup-first-backup.webp" alt="Step 4 of 4, First backup, showing the saved policies, duration and Go to dashboard button" width="1024" height="768" loading="lazy" decoding="async" />
   </a>
   <figcaption>Review the backup and choose when to open the dashboard.</figcaption>
 </figure>
 
 The first backup uses the default scope, **Everything except apps**: policies, scripts, updates, enrollment and tenant settings. To include apps, run a manual backup with **Everything** from **Backup & Restore**, described below. See [What gets backed up](/backups/coverage/).
 
-To do it later, select **Skip for now**. TenuVault opens the dashboard, and you can run the backup from **Backup & Restore** at any time.
+If you see **Run first backup** and want to do it later, select **Skip for now**. TenuVault opens the dashboard, and you can run the backup from **Backup & Restore** at any time.
 
 If the first backup fails or you cancel it, select **Try again** to run it again, or **Go to Backup & Restore** to continue there. Under a first backup that failed or could not start, **Stuck here? Book a free setup call** opens the [free setup call](/getting-started/#free-setup-call) page in your browser. A backup you cancelled does not show it.
 
@@ -98,7 +98,3 @@ Once you have a successful backup, practice a restore before you need one in an 
 ## Related pages
 
 * [Set up and schedule Microsoft Intune backups](https://www.tenuvault.com/guides/intune-backup-setup): the setup guide, on the product site
-
-## Your chosen services
-
-Your first backup covers Intune and the Entra ID areas you enabled on **Check** that your sign-in can read.

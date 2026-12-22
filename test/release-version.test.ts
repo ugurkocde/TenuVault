@@ -1,3 +1,4 @@
+import { resolve } from "node:path"
 import { describe, expect, it } from "vitest"
 
 // The release workflow runs this script with plain Node.
@@ -29,5 +30,17 @@ describe("release versions", () => {
     expect(stable("v0.1.0")).toEqual({ version: "0.1.0", tag: "v0.1.0", prerelease: false })
     expect(() => stable("0.1.0-nightly.1")).toThrow()
     expect(() => stable("main")).toThrow()
+  })
+})
+
+describe("Windows certificate helper build", () => {
+  it.each([false, true])("sets the compiler arguments when release is %s", async (release) => {
+    const { certificateHelperArguments } = (await import("../scripts/build-certificate-helper.mjs" as string)) as {
+      certificateHelperArguments: (options: { output: string; release: boolean }) => string[]
+    }
+    const args = certificateHelperArguments({ output: "helper.exe", release })
+    expect(args.includes("/define:REQUIRE_SIGNATURE")).toBe(release)
+    expect(args).toContain(`/win32manifest:${resolve(import.meta.dirname, "../native/app-backup/app.manifest")}`)
+    expect(args).toContain(resolve(import.meta.dirname, "../native/certificates/Program.cs"))
   })
 })

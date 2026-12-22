@@ -44,6 +44,7 @@ describe("optional permissions", () => {
     const script = readFileSync(new URL("../resources/New-TenuVaultDesktopApp.ps1", import.meta.url), "utf8")
     expect(script).toContain("[switch]$IncludeUserRestore")
     expect(script).toContain(".PARAMETER IncludeUserRestore")
+    expect(script).toMatch(/if \(\$IncludeUserRestore\) \{ Write-Warning "[^"]*lab builds only/)
     expect(script).toContain('if ($IncludeUserRestore) { $optional += "User.DeleteRestore.All" }')
   })
 })

@@ -17,7 +17,7 @@ module.exports = {
   asarUnpack: release.asarUnpack,
   electronFuses: release.electronFuses,
   mac: { identity: null, notarize: false },
-  win: { signAndEditExecutable: false, extraResources: release.win.extraResources },
+  win: { signAndEditExecutable: false, extraResources: release.win.extraResources.filter(item => item.to !== "managed") },
   beforePack: (context) => {
     if (process.env.TENUVAULT_RELEASE_BUILD === "1" || !readFileSync("out-lab/main/index.js", "utf8").includes("com.tenuvault.desktop.lab")) {
       throw new Error("Lab packaging requires a dedicated lab bundle.")

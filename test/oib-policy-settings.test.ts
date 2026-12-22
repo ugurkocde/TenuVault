@@ -1,3 +1,4 @@
+import { gitArchive, gitRefs } from "./oib-github"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { rmSync } from "node:fs"
 import { clearSettingNames } from "../src/portal/lib/drift/setting-names"
@@ -121,11 +122,8 @@ function world(requests: string[], options: { batch?: number; failItem?: boolean
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? "GET"
-    if (url.endsWith("/commits/main")) return Response.json({ sha: commit, commit: { committer: { date: "2026-09-01T00:00:00Z" } } })
-    if (url.includes("/git/trees/")) return Response.json({ truncated: false, tree: [{ type: "blob", path: SC }] })
-    if (url.startsWith("https://raw.githubusercontent.com/")) {
-      return Response.json({ name: "Win - OIB - SC - Defender - v4.0", description: "Tenant %OrganizationId%", settings: [choice(CLOUD, `${CLOUD}_1`), simple("device_vendor_msft_policy_config_defender_tenant", "%OrganizationId%")] })
-    }
+    if (url.includes("/info/refs?")) return gitRefs(commit)
+    if (url.startsWith("https://codeload.github.com/")) return gitArchive(commit, { [SC]: { name: "Win - OIB - SC - Defender - v4.0", description: "Tenant %OrganizationId%", settings: [choice(CLOUD, `${CLOUD}_1`), simple("device_vendor_msft_policy_config_defender_tenant", "%OrganizationId%")] } })
     if (url.includes("oauth2")) return Response.json({ access_token: "test" })
     const path = url.replace("https://graph.microsoft.com/beta/", "")
     requests.push(`${method} ${path}`)

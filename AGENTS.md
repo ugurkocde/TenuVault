@@ -23,7 +23,6 @@
 
 ## Setup and docs videos
 
-- **Local only.** Videos are recorded and published only when asked, on the local machine, with `tools/setup-videos/local.mjs`. Never record or publish them in GitHub Actions, and never add a workflow for it.
-- **Linux in OrbStack.** The engine needs Linux, so it runs in the container from `tools/setup-videos/docker/` under OrbStack on macOS. The container is native arm64 on Apple silicon: Rosetta lacks Landlock, and the x64-only pinned FFmpeg runs through Rosetta inside the arm64 image. Don't force `linux/amd64`.
-- **Flow.** `record`, then review the run in `.video-runs/`, then `publish`, then a normal pull request with `walkthroughs.json`. Run `check` after installer, setup or video tooling changes. The `setup-videos` skill (`.claude/skills/setup-videos/SKILL.md`) has the details.
+- **Not in this repository.** The recording and publishing tools, their plan and their skill exist only on the local machine and are ignored by git (`/tools/setup-videos/`, `/.claude/skills/setup-videos/`, `/docs/feature-videos/`, `/.video-runs/`). Never commit them, and never add a workflow that records or publishes videos.
+- **Published videos.** The docs site shows the published walkthroughs from `docs-site/src/data/walkthroughs.json`. Record or publish only when asked; changes to that file go through a normal pull request.
 - **Secrets.** Credentials live in the macOS keychain service `tenuvault-setup-videos`. Never print them or pass them as command arguments.

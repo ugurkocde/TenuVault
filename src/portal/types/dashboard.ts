@@ -30,6 +30,8 @@ export interface DashboardActivity {
   tenantId: number
   time: Date
   message: string
+  /** `tenant` holds the action of TenuVault instead of a name, so it is translated. */
+  actionHeading?: boolean
   details?: any
 }
 

@@ -11,6 +11,12 @@ const evaluate = (rows: AssignmentObservation[], value = facts()) => evaluateAss
 const raw = (overrides: Record<string, unknown> = {}) => ({ id: "assignment", intent: "required", target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget", deviceAndAppManagementAssignmentFilterType: "none", ...overrides } })
 const adminNote = "You are signed in as an administrator only to read Intune, so your own account does not need this assignment."
 
+it("tells a group named like a built-in target from the built-in target", () => {
+  const row = (type: string, groupId?: string) => ({ id: type, type, groupId, intent: "required", filterId: null, filterMode: "none" }) as unknown as AssignmentObservation
+  const named = facts({ groups: new Map([[group, { name: "All users", hidden: false }]]) })
+  expect(evaluate([row("groupAssignmentTarget", group), row("allDevicesAssignmentTarget")], named).assignments.map(({ target, targetNamed }) => [target, targetNamed])).toEqual([["All users", true], ["All devices", undefined]])
+})
+
 describe("assignment PC context", () => {
   const user = "00112233-4455-6677-8899-aabbccddeeff", primary = "55555555-4444-3333-2222-111111111111"
   const admin = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", managed = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
@@ -45,6 +51,14 @@ describe("assignment PC context", () => {
       if (url.pathname === `${managedPath}/${managed}/users`) return Response.json({ value: [{ id: user, displayName: "Casey" }, { id: primary, displayName: "Morgan" }] })
       throw new Error("unexpected URL")
     })
+  }
+
+  function graphWithMissingUser(rows: ReturnType<typeof raw>[], ...objectIds: string[]) {
+    const fetch = graph(rows)
+    const respond = fetch.getMockImplementation()!
+    const missingPaths = objectIds.map(userPath)
+    return fetch.mockImplementation(input => missingPaths.includes(new URL(String(input)).pathname)
+      ? Promise.resolve(new Response(null, { status: 404 })) : respond(input))
   }
 
   it("decodes four Windows SID subauthorities using GUID byte order", () => {
@@ -103,6 +117,38 @@ describe("assignment PC context", () => {
     expect(fetch.mock.calls.some(([url]) => String(url).includes(admin))).toBe(false)
   })
 
+  it("falls back to the Intune primary user when the detected Windows user is missing", async () => {
+    const fetch = graphWithMissingUser([userGroup], user)
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch })
+    expect(output.userContext?.label).toBe("Morgan")
+    expect(output.summary).toBe("No assignment matched the checked context.")
+    expect(output.warnings).not.toContain("The selected user could not be found in this tenant. User targeting was not checked.")
+    expect(fetch.mock.calls.filter(([url]) => new URL(String(url)).pathname === userPath(primary))).toHaveLength(1)
+  })
+
+  it("does not report All users for a Windows user who no longer exists", async () => {
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: graphWithMissingUser([allUsers], user) })
+    expect(output.summary).toBe("Assigned to Morgan on this PC. Backup will work.")
+    expect(output.warnings).toContain("The Windows user was not found in this tenant. The Intune user of this device was checked instead, if there is one.")
+    const nobody = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: graphWithMissingUser([allUsers], user, primary) })
+    expect(nobody.userContext).toBeNull()
+    expect(nobody.status).toBe("review")
+  })
+
+  it("does not ask for a permission that an app assigned to All users does not need", async () => {
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: graph([allUsers], true) })
+    expect(output.status).toBe("user-targeted")
+    expect(output.warnings.join()).not.toContain("denied user-group membership")
+  })
+
+  it("stops after one retry when both the Windows user and Intune primary user are missing", async () => {
+    const fetch = graphWithMissingUser([userGroup], user, primary)
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch })
+    expect(output.userContext).toBeNull()
+    expect(output.warnings).toContain("The selected user could not be found in this tenant. User targeting was not checked.")
+    expect(fetch.mock.calls.filter(([url]) => new URL(String(url)).pathname === userPath(primary))).toHaveLength(1)
+  })
+
   it("defaults to the associated primary user when the navigation returns another user first", async () => {
     const fetch = graph([allUsers])
     const respond = fetch.getMockImplementation()!
@@ -135,6 +181,14 @@ describe("assignment PC context", () => {
     expect(device).not.toHaveBeenCalled()
     expect(user).not.toHaveBeenCalled()
     expect(fetch.mock.calls.some(([url]) => String(url).includes("/beta/devices"))).toBe(false)
+  })
+
+  it("clears the Mac user context when the selected Intune user is missing", async () => {
+    const fetch = graphWithMissingUser([userGroup], primary)
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, platform: "darwin", macSerial: async () => macSerial, fetch })
+    expect(output.userContext).toBeNull()
+    expect(output.warnings).toContain("The selected user could not be found in this tenant. User targeting was not checked.")
+    expect(output.warnings).toContain("User targeting was not checked. An Intune user could not be confirmed for this device.")
   })
 
   it("keeps user group targeting uncertain when delegated membership reads are denied", async () => {

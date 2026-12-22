@@ -80,8 +80,11 @@ describe("recovery drill plan gate", () => {
     // Deleting a drill's own copies stays possible after a downgrade, also for another tenant.
     expect(requiredFeatures("/api/recovery-drill", { action: "delete-copies" })).toEqual([])
     expect(requiredFeatures("/api/recovery-drill", { action: "delete-copies", targetTenants: [{ tenantId: TENANT_B }] })).toEqual([])
-    // Only a drill may name its copies with a prefix.
+    // The prefix of drill copies belongs to the feature. Every plan may name its own copies.
     expect(requiredFeatures("/api/restore-backup", { restoreType: "selective", selectedPolicies: [{}], prefix: "[Drill]" })).toEqual(["recoveryDrill"])
+    for (const prefix of ["[Restored]", "[Restore 2026-12]"]) {
+      expect(requiredFeatures("/api/restore-backup", { restoreType: "selective", selectedPolicies: [{}], mode: "copy", prefix })).toEqual([])
+    }
     // Stored evidence stays readable after a downgrade.
     expect(requiredFeatures("/api/recovery-drill", { action: "get-pdf" })).toEqual([])
   })

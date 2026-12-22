@@ -47,10 +47,10 @@ export function redirect(href: string): never {
   const target = resolveHref(href)
   if (target.kind === "external") openExternal(target.url)
   else window.location.hash = target.path
-  throw new Error(`Redirected to ${href}`)
+  throw new Error(`Redirected to ${href}`) // i18n-ignore: control flow, never shown
 }
 
 export function notFound(): never {
   window.location.hash = "/portal/dashboard"
-  throw new Error("Not found")
+  throw new Error("Not found") // i18n-ignore: control flow, never shown
 }
