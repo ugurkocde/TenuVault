@@ -1,4 +1,4 @@
-import { sayLocale } from "../localize"
+import { type Language, LANGUAGES, sayLocale } from "../localize"
 
 /** OpenIntuneBaseline reports: plain text tables the main process turns into a PDF, and CSV exports. */
 
@@ -32,6 +32,8 @@ export interface Report {
 /** A report as the renderer sends it: the tenant it describes decides the plan, and so the branding. */
 export interface ReportPayload extends Report {
   tenantId: string
+  /** The language the window wrote it in. The cover and the page footer follow it. */
+  language?: Language
 }
 
 const TONES = ["good", "different", "missing", "conflict", "neutral"] as const
@@ -90,7 +92,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
  */
 export function parseReportPayload(value: unknown): ReportPayload {
   if (!isRecord(value)) throw new ReportShapeError("the report is missing")
-  const allowed = new Set(["tenantId", "title", "subtitle", "eyebrow", "tenantName", "meta", "summary", "summaryTones", "sections", "attribution"])
+  const allowed = new Set(["tenantId", "language", "title", "subtitle", "eyebrow", "tenantName", "meta", "summary", "summaryTones", "sections", "attribution"])
   const unknown = Object.keys(value).find(key => !allowed.has(key))
   if (unknown) throw new ReportShapeError(`unknown field ${unknown.slice(0, 40)}`)
   let characters = 0
@@ -119,6 +121,8 @@ export function parseReportPayload(value: unknown): ReportPayload {
     return input.map(entry => tone(entry, field))
   }
   if (typeof value.tenantId !== "string" || !GUID.test(value.tenantId)) throw new ReportShapeError("the tenant ID is invalid")
+  const language = value.language as Language | undefined
+  if (language !== undefined && !(typeof language === "string" && Object.hasOwn(LANGUAGES, language))) throw new ReportShapeError("the language is unknown")
   const title = text(value.title, "title", REPORT_LIMITS.label)!
   if (!title.trim()) throw new ReportShapeError("title is empty")
   // The subtitle lists the pack reference of every platform compared.
@@ -157,7 +161,7 @@ export function parseReportPayload(value: unknown): ReportPayload {
     return { heading, ...(section.tone !== undefined && { tone: tone(section.tone, `${field} tone`) }), ...(note !== undefined && { note }), columns, rows: cells, ...(status && { status }) }
   })
   return {
-    tenantId: value.tenantId.toLowerCase(), title,
+    tenantId: value.tenantId.toLowerCase(), ...(language && { language }), title,
     ...(subtitle !== undefined && { subtitle }), ...(eyebrow !== undefined && { eyebrow }),
     ...(tenantName !== undefined && { tenantName }), meta, ...(summary && { summary }), ...(summaryTones && { summaryTones }), sections, ...(attribution !== undefined && { attribution }),
   }

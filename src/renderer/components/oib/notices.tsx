@@ -1,4 +1,4 @@
-import { UiText, uiText, useUiText } from "@desktop/lib/i18n"
+import { i18n, type Language, UiText, uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useRef, useState } from "react"
 import { CheckCircle2, Info, X } from "lucide-react"
 import { cn } from "~/lib/utils"
@@ -36,7 +36,7 @@ export const saveText = (content: string, fileName: string, _type?: string): Pro
 export async function savePdf(report: ReportPayload, fileName: string): Promise<SaveResult> {
   const name = fileName.endsWith(".pdf") ? fileName : `${fileName}.pdf`
   try {
-    return saved(await bridge.reports.savePdf(report, name), name)
+    return saved(await bridge.reports.savePdf({ ...report, language: i18n.language as Language }, name), name)
   } catch (error) {
     return { saved: false, fileName: name, error: errorText(error, uiText("oib.thePdfCouldNotBe")) }
   }

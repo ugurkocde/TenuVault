@@ -44,9 +44,11 @@ type Pattern = {
   fixed: string
   weight: number
   short: boolean
-  /** detail: set apart by punctuation, such as the text after a colon, so it can be anything. */
-  /** message: a new sentence follows it, so a value with a full stop is a message of its own. */
-  values: Array<{ name: string; label: boolean; detail: boolean; message: boolean }>
+  /**
+   * kind: what the collector found, see scripts/known-text.mjs. detail: set apart by punctuation, such as the text
+   * after a colon, so it can be anything. leading: the text starts with it and a new sentence follows, so it is a sentence.
+   */
+  values: Array<{ name: string; kind: "label" | "message" | "value"; detail: boolean; leading: boolean }>
 }
 
 function patternOf(key: string, text: string): Pattern {
@@ -61,7 +63,8 @@ function patternOf(key: string, text: string): Pattern {
     values: parts.filter((_, index) => index % 2 === 1).map((name, index) => {
       const before = fixed[index]!, after = fixed[index + 1]!
       const detail = /[:("'\u201c.]\s*$/.test(before) && (!after || /^\s*[:;,.()"'\u201d]/.test(after))
-      return { name, label: name.startsWith("label"), detail, message: /^ [A-Z]/.test(after) }
+      const leading = !index && !before && /^ [A-Z]/.test(after)
+      return { name, kind: name.startsWith("label") ? "label" : leading || name.startsWith("message") ? "message" : "value", detail, leading }
     }),
   }
 }
@@ -70,27 +73,35 @@ function patternOf(key: string, text: string): Pattern {
  * Recognises finished English text by the catalog. Texts with values match as patterns, the most
  * specific one first. Unknown text is returned unchanged.
  */
-export function knownTranslator(english: Catalog, translate: Translate): (text: string) => string {
+export function knownTranslator(english: Catalog, translate: Translate, locale: string): (text: string) => string {
   const texts = new Map<string, string>()
   const patterns: Pattern[] = []
   for (const [key, text] of flattenCatalog(english)) {
     if (!text.includes("{{")) texts.set(text, texts.get(text) ?? key)
     // Numbered values come from text the collector found. Named values belong to say(), which knows its key.
-    else if (key.startsWith("known.") && /{{(label)?1}}/.test(text)) patterns.push(patternOf(key, text))
+    else if (key.startsWith("known.") && /{{(label|message)?1}}/.test(text)) patterns.push(patternOf(key, text))
   }
   patterns.sort((a, b) => b.weight - a.weight)
   const shown = new Map<string, string>()
 
+  /** Several labels the code joined with a comma, "and" or "or". */
+  const labelText = (value: string): string | null => {
+    const key = texts.get(value)
+    if (key) return translate(key, {})
+    const separator = [", ", " or ", " and "].find((entry) => value.includes(entry))
+    const keys = separator ? value.split(separator).map((entry) => texts.get(entry)) : []
+    if (!keys.length || keys.includes(undefined)) return null
+    return new Intl.ListFormat(locale, { type: separator === " or " ? "disjunction" : separator === ", " ? "unit" : "conjunction" }).format(keys.map((entry) => translate(entry!, {})))
+  }
+
   /** The value to insert, or null when the text only fits the pattern by accident. */
-  const valueFor = (value: string, { label, detail, message }: Pattern["values"][number], short: boolean): string | null => {
-    // Only values the code marks as product labels are translated. Any other value can be a name an admin chose.
-    const known = label ? texts.get(value) : undefined
-    if (known) return translate(known, {})
-    if (!SENTENCE.test(value) && !(message && /[.!?]$/.test(value))) return !detail && (ARTICLE.test(value) || short && PHRASE.test(value)) ? null : value
-    // Whole sentences the app joined, such as an error and what to do next.
-    const sentence = show(value)
-    if (sentence !== value) return sentence
-    return detail ? value : null
+  const valueFor = (value: string, { kind, detail, leading }: Pattern["values"][number], short: boolean): string | null => {
+    const translated = kind === "label" ? labelText(value) : kind === "message" ? show(value) : value
+    if (translated !== null && translated !== value) return translated
+    if (detail) return value
+    if (SENTENCE.test(value) || ARTICLE.test(value) || leading && /[.!?]$/.test(value) || short && PHRASE.test(value)) return null
+    // Any other value can be a name an admin chose. It is never translated.
+    return value
   }
 
   const show = (text: string): string => {
@@ -157,15 +168,22 @@ export function sayLocale(fallback = "en-GB"): string {
   return speakerLocale ?? fallback
 }
 
-/** Runs a builder in English, for text that is sent or stored and must not depend on this computer. */
-export function inEnglish<T>(build: () => T): T {
+export type Speakers = Parameters<typeof setSpeaker>
+
+/** Runs a synchronous builder with other speakers. */
+export function withSpeaker<T>(speakers: Speakers, build: () => T): T {
   const previous = [speaker, speakerLocale, knownSpeaker] as const
-  setSpeaker(null)
+  setSpeaker(...speakers)
   try {
     return build()
   } finally {
     setSpeaker(...previous)
   }
+}
+
+/** Runs a builder in English, for text that is sent or stored and must not depend on this computer. */
+export function inEnglish<T>(build: () => T): T {
+  return withSpeaker([null], build)
 }
 
 const HELP_WIDTH = 100

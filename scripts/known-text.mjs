@@ -19,10 +19,16 @@ const reporting = /^(fail|refuse|refused|reject|update|report|progress|onProgres
 const comparing = /^console|\.(includes|startsWith|endsWith|test|match|set|append|setHeader|replace|execFile|split)$/
 const VALUE = "\ue000"
 const LABEL = "\ue001"
+const MESSAGE = "\ue002"
 /** Values that are names of the product: types, services, areas and plan features. Every other value can be a name an admin chose. */
-const productLabel = /\b(type|area|module|pack|read|progress)\??\.label\b|\btypeForFolder\(.*\)!?\??\.label\b|\b(useT|t)ypeLabel\b|\bfolderLabel\(|\w*TypeName\(|\bFEATURE_NAMES\[|\bsettingsPage\b|\bSERVICES_PAGE\b|^context\.service$|^(types|policyType|because|leftOut|refusedApp)$/
+const productLabel = /\b(type|area|module|pack|read|progress|candidate)\??\.label\b|\btypeForFolder\(.*\)!?\??\.label\b|\b(useT|t)ypeLabel\b|\bfolderLabel\(|\w*TypeName\(|\bFEATURE_NAMES\[|\bsettingsPage\b|\bSERVICES_PAGE\b|^context\.service$|^(types|policyType|because|leftOut|refusedApp)$/
 /** Parts of a sentence kept in a variable of this name are collected as they are and count as product labels. */
 const sentencePart = /^(because|leftOut|refusedApp)$/
+/**
+ * Values that are another message of the app or of a service it calls, such as an error. A known one is translated too.
+ * What an admin wrote, such as a reason or a note, is not one of them.
+ */
+const appMessage = /\b(\w*[eE]rror\w*|\w*Message|messageOf|message|brief|refreshIssue|skipReason|\w*Notice|\w*Guidance|\w*Summary|\w*Help)\(|\.(error|errors|message|exception|progressMessage|failure|notice|statusText)\b|^(granted|check|report\.manifest)\.detail\b|^(why|file|problem|older)\.reason\b|^(error|message|failure|refusal|reason|recovery|guidance|hint|saveError|shown|unreadableReason)\b|[bB]lockers\b|_(MESSAGE|REASON|NOTICE|HINT|NOTE|UNAVAILABLE)$/
 let code = ""
 
 /** The literal alternatives of an expression, or null when it is not made of literals only. */
@@ -42,29 +48,30 @@ function variants(node) {
     const expression = node.expressions[index]
     if (!expression) return
     const options = expression.type === "ConditionalExpression" ? alternatives(expression) : null
-    texts = options && texts.length * options.length <= 12 ? texts.flatMap((text) => options.map((option) => text + option)) : texts.map((text) => text + (productLabel.test(code.slice(expression.start, expression.end)) ? LABEL : VALUE))
+    texts = options && texts.length * options.length <= 12 ? texts.flatMap((text) => options.map((option) => text + option)) : texts.map((text) => text + markOf(code.slice(expression.start, expression.end)))
   })
   return texts
 }
 
 function numbered(text) {
   let index = 0
-  const labels = new Set()
-  const result = text.replace(/[\ue000\ue001]/g, (mark) => {
-    index++
-    if (mark === LABEL) labels.add(index)
+  const kinds = []
+  const result = text.replace(/[\ue000-\ue002]/g, (mark) => {
+    kinds[++index] = mark === LABEL ? "label" : mark === MESSAGE ? "message" : ""
     return `{{${index}}}`
   })
-  // The same text from two places keeps a label only where both insert one.
-  labelled.set(result, labelled.has(result) ? labels.intersection(labelled.get(result)) : labels)
+  // The same text from two places keeps the kind of a value only where both agree.
+  const before = marked.get(result)
+  marked.set(result, before ? kinds.map((kind, position) => kind === before[position] ? kind : "") : kinds)
   return result
 }
-/** By text, the positions that hold a product label. They are written as {{label1}} in the catalog. */
-const labelled = new Map()
+/** By text, the kind of each value. In the catalog a product label is {{label1}}, a message {{message1}} and anything else {{1}}. */
+const marked = new Map()
+const markOf = (expression) => productLabel.test(expression) ? LABEL : appMessage.test(expression) ? MESSAGE : VALUE
 
 function isText(text, file, kind) {
   const letters = text.replace(/{{\d+}}/g, "").replace(/[^A-Za-z]/g, "").length
-  if (!/^([A-Z{]|1 |macOS |iOS )/.test(text) || !/[A-Za-z]{3}/.test(text) || letters < (text.includes("{{") ? 8 : 3)) return false
+  if (!/^(["\u201c']?[A-Z{]|1 |macOS |iOS )/.test(text) || !/[A-Za-z]{3}/.test(text) || letters < (text.includes("{{") ? 8 : 3)) return false
   if (/[<>\n\u2014]|\$\w|https?:|^[A-Z][\w.]+\.(All|Read|ReadWrite)|^[A-Z]\w*[A-Z.]\w*$|\bLab\b/.test(text)) return false
   if (/^{{1}}[^A-Za-z]*{{2}}|^[A-Z]+_|\w=\w|;\s*$|^{{1}}[:.]/.test(text) && !/^{{1}}: \w+ \w+/.test(text)) return false
   if (kind === "list" && !/[a-z)}]\.$/.test(text)) return false
@@ -89,7 +96,7 @@ function parts(node) {
   if (node.type === "MemberExpression") return parts(node.object)
   if (node.type === "ObjectExpression") return node.properties.flatMap((property) => parts(property.value))
   if (node.type === "ConditionalExpression") return [...parts(node.consequent), ...parts(node.alternate)]
-  return (alternatives(node) ?? []).filter((text) => /[a-z]{3}/.test(text) && !text.includes(VALUE))
+  return (alternatives(node) ?? []).filter((text) => /[a-z]{3}/.test(text))
 }
 
 const native = /(^|\.)(dialog\.show\w+|nativeText|noticeText|notifyAndOpen|savePrivateExport)$/
@@ -144,6 +151,11 @@ export function knownTexts() {
         node.arguments.slice(1).forEach((argument) => visit(argument, null))
         return
       }
+      // The words settingValueText() writes itself.
+      if (node.type === "CallExpression" && node.callee.name === "own") {
+        for (const text of parts(node.arguments[0]).map(numbered)) if (!found.has(text)) found.set(text, file)
+        return
+      }
       // Reasons and notes collected in a list are whole sentences.
       if (node.type === "CallExpression" && /\.push$/.test(code.slice(node.callee.start, node.callee.end))) next = "list"
       if (excluded.test(file)) next = null
@@ -176,10 +188,10 @@ export function knownTexts() {
     for (const part of helpParts(header)) if ("text" in part && !found.has(part.text)) found.set(part.text, "resources/scripts")
   }
   for (const text of typeLabels()) if (!found.has(text)) found.set(text, "src/shared/intune/registry.ts")
-  return new Map([...found].map(([text, file]) => [text.replace(/{{(\d+)}}/g, (mark, index) => labelled.get(text)?.has(Number(index)) ? `{{label${index}}}` : mark), file]))
+  return new Map([...found].map(([text, file]) => [text.replace(/{{(\d+)}}/g, (mark, index) => marked.get(text)?.[index] ? `{{${marked.get(text)[index]}${index}}}` : mark), file]))
 }
 
-const words = (text) => text.replace(/{{(label)?\d+}}/g, " ").replace(/['’]/g, "").replace(/[^A-Za-z0-9]+/g, " ").trim().toLowerCase().split(" ").filter(Boolean)
+const words = (text) => text.replace(/{{(label|message)?\d+}}/g, " ").replace(/['’]/g, "").replace(/[^A-Za-z0-9]+/g, " ").trim().toLowerCase().split(" ").filter(Boolean)
 const camel = (list) => list.map((word, index) => index ? word[0].toUpperCase() + word.slice(1) : word).join("")
 
 /** Updates the "known" section and keeps the keys of texts that did not change. */

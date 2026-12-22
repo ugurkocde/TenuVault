@@ -123,7 +123,7 @@ const inLanguage = sourceTranslator(en, translate)
 function followLanguage() {
   // The matcher keeps what it translated, so every language needs its own.
   if (i18n.language === "en") setSpeaker(null)
-  else setSpeaker(inLanguage, i18n.language, knownTranslator(en, translate))
+  else setSpeaker(inLanguage, i18n.language, knownTranslator(en, translate, i18n.language))
 }
 i18n.on("languageChanged", followLanguage)
 followLanguage()

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 const electron = vi.hoisted(() => ({ showMessageBox: vi.fn(async (..._args: unknown[]) => ({ response: 0 })), showSaveDialog: vi.fn(async (..._args: unknown[]) => ({ canceled: true })) }))
 vi.mock("electron", () => ({ dialog: electron }))
-import { nativeText, setMainLanguage, setupScriptFile } from "../src/main/language"
+import { documentLanguage, nativeText, setMainLanguage, setupScriptFile } from "../src/main/language"
 import { dialog, noticeText } from "../src/main/native-dialog"
 import { nothingReadReason } from "../src/shared/backup-outcomes"
 import { comparisonReadNotices, comparisonReadNoticesText } from "../src/shared/intune/backup-read-coverage"
@@ -68,6 +68,39 @@ describe("messages the app joins", () => {
     await setMainLanguage("de")
     expect(comparisonReadNoticesText(coverage).join(" ")).toContain("App-Kategorien")
     expect(comparisonReadNotices(coverage).join(" ")).toContain("App Categories")
+  })
+})
+
+describe("names that read like a message of the app", () => {
+  it("translates an error the app inserts, but never a name", async () => {
+    await setMainLanguage("de")
+    expect(nativeText("Backup failed")).toBe("Sicherung fehlgeschlagen")
+    // An assignment filter, a distribution list and a policy, all named "Backup failed".
+    for (const text of ["Check include filter \u201cBackup failed\u201d: this PC must match its rule.", "Intune cannot assign \"Backup failed\": it is a distribution list.", "\"Backup failed\" could not be read (Backup failed). Nothing was created; try again."]) {
+      expect(nativeText(text), text).not.toBe(text)
+      expect(nativeText(text), text).toMatch(/[\u201c"]Backup failed[\u201d"]/)
+    }
+    expect(nativeText("Delivery failed: Backup failed")).not.toContain("Backup failed")
+    // What an admin wrote as a reason stays.
+    expect(nativeText("Discarded: Backup failed")).toContain("Backup failed")
+  })
+
+  it("joins several services in the language", async () => {
+    await setMainLanguage("de")
+    expect(nativeText("Turn on Intune or Entra Conditional Access for this tenant in Settings before opening this tenant's restore history.")).toContain("Intune oder Entra Conditional Access")
+    await setMainLanguage("tr")
+    expect(nativeText("Turn on Intune or Entra Conditional Access for this tenant in Settings before opening this tenant's restore history.")).toContain("Intune veya Entra Conditional Access")
+  })
+})
+
+describe("documents the window started", () => {
+  it("keeps one language when the setting changes meanwhile", async () => {
+    await setMainLanguage("de")
+    const german = await documentLanguage("de")
+    await setMainLanguage("fr")
+    expect(german(() => say("Contents"))).toBe("Inhalt")
+    expect(say("Contents")).not.toBe("Inhalt")
+    expect((await documentLanguage("en"))(() => say("Contents"))).toBe("Contents")
   })
 })
 

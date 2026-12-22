@@ -1,4 +1,4 @@
-import { fillText, flattenCatalog, known, knownTranslator, localizedScript, setSpeaker, sourceTranslator, type Catalog, type Language } from "../shared/localize"
+import { fillText, flattenCatalog, known, knownTranslator, localizedScript, type SayValues, setSpeaker, type Speakers, sourceTranslator, withSpeaker, type Catalog, type Language } from "../shared/localize"
 
 // Loaded only for the language in use. English needs no catalog.
 const catalogs: Record<Exclude<Language, "en">, () => Promise<{ default: Catalog }>> = {
@@ -11,19 +11,26 @@ const catalogs: Record<Exclude<Language, "en">, () => Promise<{ default: Catalog
 
 let request = 0
 
+async function speakersOf(language: Language): Promise<Speakers> {
+  if (language === "en") return [null]
+  const [english, target] = await Promise.all([import("../renderer/locales/en.json"), catalogs[language]()])
+  const texts = new Map(flattenCatalog(target.default))
+  const source = new Map(flattenCatalog(english.default))
+  const translate = (key: string, values: SayValues) => fillText(texts.get(key) ?? source.get(key) ?? key, values)
+  return [sourceTranslator(english.default, translate), language, knownTranslator(english.default, translate, language)]
+}
+
 /** Sets the language of dialogs, notifications, the tray and reports. A failed load keeps the current one. */
 export async function setMainLanguage(language: Language): Promise<void> {
   const current = ++request
-  if (language === "en") {
-    setSpeaker(null)
-    return
-  }
-  const [english, target] = await Promise.all([import("../renderer/locales/en.json"), catalogs[language]()])
-  if (current !== request) return
-  const texts = new Map(flattenCatalog(target.default))
-  const source = new Map(flattenCatalog(english.default))
-  const translate = (key: string, values: Record<string, string | number | null | undefined>) => fillText(texts.get(key) ?? source.get(key) ?? key, values)
-  setSpeaker(sourceTranslator(english.default, translate), language, knownTranslator(english.default, translate))
+  const speakers = await speakersOf(language)
+  if (current === request) setSpeaker(...speakers)
+}
+
+/** Loads what a document needs that the window started in `language`, so that a later change does not mix two languages. */
+export async function documentLanguage(language: Language): Promise<<T>(build: () => T) => T> {
+  const speakers = await speakersOf(language)
+  return (build) => withSpeaker(speakers, build)
 }
 
 /** Translates text the code writes in English, line by line. Unknown lines, such as names and paths, stay as they are. */

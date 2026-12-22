@@ -14,7 +14,7 @@ const assigned = (policy?: ConflictPolicy) => policy?.assignments.state === "ass
 export function conflictSentence(finding: TenantSettingConflict, stock?: ConflictPolicy, other?: ConflictPolicy): string {
   const name = other?.name ?? uiText("oib.anotherPolicy")
   const stockName = stock?.name ? `'${stock.name}'` : "OIB"
-  const value = (text: string) => settingValueText(parseSettingValue(text), finding.settingId)
+  const value = (text: string) => settingValueText(parseSettingValue(text), finding.settingId, undefined, undefined, uiKnown)
   const sharedTargets = ["All devices", "All users"].filter(target => finding.evidence.includes(`Both include ${target}.`)) // i18n-ignore: compared with the scan's evidence
   const assignment = sharedTargets.length ? uiText("oib.bothIncludeTargets", { targets: listJoin(sharedTargets.map(target => uiKnown(target))) })
     : finding.risk === "overlapping" ? uiText("oib.bothIncludeTheSameGroup")
