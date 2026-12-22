@@ -186,7 +186,7 @@ License requests exclude policy and backup contents, directory records, Microsof
 
 ### Feedback
 
-**Help** > **Share feedback** in the sidebar sends your feedback to `https://www.tenuvault.com/api/desktop-feedback`. Nothing is sent until you click **Send feedback**, and the dialog lists everything that goes with your answers before you send.
+**More** > **Share feedback** in the sidebar sends your feedback to `https://www.tenuvault.com/api/desktop-feedback`. Nothing is sent until you click **Send feedback**, and the dialog lists everything that goes with your answers before you send.
 
 * **Sent:** your answers to the two questions, the reply-to email if you enter one, the TenuVault version, the operating system and its version, your plan (Community, Pro, MSP or none) and, when TenuVault can tell, the name of the section you were on, such as Drift Detection. It leaves the section out when it does not match the screenshot for certain, for example if you switch pages while the window is captured. A random message ID, so a retry of the same draft is not counted twice.
 * **Only if you tick it:** a screenshot of the TenuVault window, taken when you open **Share feedback**. It may show tenant, policy or user names. It is unticked every time the dialog opens, and the app discards it when you close the dialog or the feedback is sent.

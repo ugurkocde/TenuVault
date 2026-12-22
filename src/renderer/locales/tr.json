@@ -12069,6 +12069,10 @@
     "showTechnicalDetails": "Teknik ayrıntıları göster"
   },
   "settings": {
+    "sidebarDensity": "Kenar çubuğu yoğunluğu",
+    "densityCompact": "Sıkışık",
+    "densityBalanced": "Dengeli",
+    "densityRoomy": "Geniş",
     "1BackupStorage": "1 · Yedek depolaması",
     "2WhatToBackUp": "2 · Yedeklenecekler",
     "3AutomaticBackups": "3 · Otomatik yedekleme",
@@ -13045,6 +13049,14 @@
     "writing": "yazılıyor"
   },
   "shell": {
+    "findPageShortcut": "Ctrl K",
+    "findPage": "Sayfa ara",
+    "pinned": "Sabitlenenler",
+    "pinPage": "{{page}} sayfasını sabitle",
+    "unpinPage": "{{page}} sayfasını kaldır",
+    "pinLimit": "Önce bir sayfanın sabitlemesini kaldırın. En fazla dört sayfa sabitleyebilirsiniz.",
+    "noMatchingPages": "Eşleşen sayfa yok",
+    "more": "Diğer",
     "activeTenant": "Etkin kiracı",
     "addAnotherTenantWithThe": "Kılavuzlu kurulumla başka bir kiracı ekle",
     "assessmentComplete": "Değerlendirme tamamlandı",
@@ -13079,7 +13091,6 @@
     "frameworkList": "Çerçeve listesi",
     "frameworkNameComparison": "{{frameworkName}} karşılaştırması",
     "help": "Yardım",
-    "helpNewChangesSinceYou": "Yardım, son bakışınızdan bu yana yeni değişiklikler var",
     "hideBackgroundTasks": "Arka plan görevlerini gizle",
     "holdsTheOpenPage": ", açık sayfayı içerir",
     "intuneAppsAndInstallerBackups": "Intune uygulamaları ve yükleyici yedekleri",

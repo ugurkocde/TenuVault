@@ -28,13 +28,11 @@ To retrieve supported Win32 installer content from Intune, use [free App Backup]
 
 ## Browse backups by service
 
-Below **Backup & Restore**, the sidebar's **Services** group lists **Entra ID** and **Intune**. Select an enabled service to open this page filtered to its policies. A service marked **Off** opens **Settings > Services and permissions** instead. While service status is loading or unavailable, each link opens filtered backup contents without an **Off** badge. Only a confirmed off service opens Settings.
+In the sidebar, expand **Protect** and select **Entra ID** or **Intune** under **Backup & Restore** to filter this page. Pinned services appear under **Pinned** instead. A service marked **Off** or **Needs access** opens **Settings** > **Services and permissions**. While service status is loading or unavailable, each link opens filtered backup contents without a badge.
 
 The **Service** filter offers **All**, **Entra ID** and **Intune**. It narrows **Contents**, **Trends by policy type**, large inventory and the **Restore** type lists. Backup contents group the areas under their services. Conditional Access appears under Entra ID and keeps its own backup switch. If only Conditional Access is on, the Entra ID sidebar link still opens backup contents. The filter stays in the page address across reloads, tab changes and back/forward navigation. Choose **All** to clear the highlighted sidebar service. An unknown service in an address shows All.
 
 The timeline, totals, downloads and **Run Backup** still cover the whole backup. This view does not change the tenant's saved backup scope or which services new backups include. Turn services on or off in Settings.
-
-![Entra ID selected in the sidebar and the backup Service filter](/images/sidebar/entra-active-light.png)
 
 ## Before you start
 

@@ -1,5 +1,6 @@
-import { type UiKey, uiKnown, uiSource, useUiText } from "@desktop/lib/i18n"
-import { Package } from "lucide-react"
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
+import { SidebarPages, sidebarLinkClass } from "./SidebarPages"
+import { useSidebarDensity } from "../lib/sidebar-density"
 import { trialName, trialEndWhen, installationLimit, organizationLicenseRefusal } from "../../shared/trial-notices"
 import { Button } from "~/components/ui/button"
 import { openCheckout } from "../lib/purchase"
@@ -7,33 +8,20 @@ import { durationText } from "../lib/duration"
 import { TenantTrialNotices, TrialActions, TrialUsage, TrialChanges, trialEndVisible } from "./TenantTrial"
 import { CommunityChoiceBanner } from "./CommunityTenantPicker"
 import { isAppBackupPath, desktopRouteBoundaryKey } from "../lib/app-backup-route"
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { Link, Outlet, useLocation } from "react-router-dom"
 import {
-  Activity,
   AlertTriangle,
-  ClipboardCheck,
-  GitPullRequest,
   ArrowRight,
-  Building2,
-  BookOpen,
   ChevronDown,
-  CircleHelp,
+  Ellipsis,
   Clock,
-  Database,
   ExternalLink,
-  FileText,
-  GitCompare,
   KeyRound,
-  LayoutDashboard,
-  LayoutGrid,
   LifeBuoy,
   MessageSquareHeart,
-  Copy,
   Settings,
   Unplug,
-  Shield,
-  Siren,
   Sparkles,
 } from "lucide-react"
 import { FloatingProgress } from "~/components/backup/floating-progress"
@@ -52,7 +40,7 @@ import { FrameworkJobNotifier } from "../lib/framework-jobs"
 import { CisJobNotifier } from "../lib/cis-jobs"
 import { BackgroundTasksPanel } from "./BackgroundTasksPanel"
 import { useScoreInvalidation } from "../features/scores/invalidate"
-import { DriftScanIndicator, DriftScanNotifier } from "../lib/drift-jobs"
+import { DriftScanNotifier } from "../lib/drift-jobs"
 import { setupCallUrl } from "../../shared/setup-call"
 import { SignInBanner } from "./SignInBanner"
 import { ChooseSignInMethodBanner } from "./ChooseSignInMethodCard"
@@ -64,56 +52,10 @@ import { UpdateSidebarLabel } from "./UpdateSidebarLabel"
 import { WhatsNewAnnouncement, WhatsNewDialog } from "./WhatsNewDialog"
 import { useWhatsNew } from "../lib/whats-new"
 import { TenantAccessNotice } from "./TenantAccessNotice"
-import { CisBenchmarksNavigation } from "./CisBenchmarksNavigation"
 import { McpSidebarIndicator } from "./McpSidebarIndicator"
 import { NAV_PLAN_FEATURES, NavPlanBadge } from "./NavPlanBadge"
-import { FrameworkNavigation } from "./FrameworkNavigation"
-import { ServicesNavigation } from "./ServicesNavigation"
-import { parseBackupService } from "../lib/backup-service"
-import { OibNavigation, isOibPath } from "./OibNavigation"
 import { OibJobIndicator } from "./oib/JobIndicator"
-import { NavFoldGroup, useFoldedGroups, useHoverPill } from "./SidebarNavigation"
 import { firstConnected } from "../lib/return-focus"
-
-interface NavItem {
-  name: UiKey
-  href?: string
-  /** One-line job of the screen, shown as the link title where names alone blur together. */
-  hint?: UiKey
-  icon?: ComponentType<{ className?: string }>
-  children?: NavItem[]
-}
-
-/** The sidebar's entries in groups; the first group has no heading. */
-interface NavGroup {
-  /** Saved with the folded state, so it never changes with the label. */
-  id?: string
-  label?: UiKey
-  items: NavItem[]
-}
-
-const navigationGroups: NavGroup[] = [
-  { items: [
-    { name: uiSource("common.dashboard"), href: "/portal/dashboard", icon: LayoutDashboard },
-    { name: uiSource("common.tenants"), href: "/portal/tenants", icon: Building2 },
-  ] },
-  { id: "Protect", label: uiSource("shell.protect"), items: [
-    { name: uiSource("common.backupRestore"), href: "/portal/backup", icon: Database },
-    { name: uiSource("common.appBackup"), href: "/portal/app-backup", icon: Package, hint: uiSource("shell.intuneAppsAndInstallerBackups") },
-    { name: uiSource("common.driftDetection"), href: "/portal/drift", icon: GitCompare },
-    { name: uiSource("common.copyToTenants"), href: "/portal/sync", icon: Copy, hint: uiSource("shell.copySettingsFromOneTenant") },
-    { name: uiSource("common.alerts"), href: "/portal/alerts", icon: Siren, hint: uiSource("shell.teamsEmailAndWebhookAlerts") },
-  ] },
-  // OpenIntuneBaseline, CIS Benchmarks and Frameworks are rendered by their own components after these items.
-  { id: "Baselines", label: uiSource("common.baselines"), items: [{ name: uiSource("common.settingsExplorer"), href: "/portal/settings-explorer", icon: BookOpen }] },
-  { id: "Oversight", label: uiSource("shell.oversight"), items: [
-    { name: uiSource("common.reports"), href: "/portal/reports", icon: FileText, hint: uiSource("shell.whatChangedSettingBySetting") },
-    { name: uiSource("common.auditLog"), href: "/portal/audit", icon: Shield, hint: uiSource("shell.whatTenuvaultDidWhenAnd") },
-    { name: uiSource("common.governance"), href: "/portal/governance", icon: ClipboardCheck, hint: uiSource("shell.postureAcceptedDeviationsAndStandards") },
-    { name: uiSource("common.changes"), href: "/portal/changes", icon: GitPullRequest, hint: uiSource("shell.reviewedAndApprovedTenantWrites") },
-    { name: uiSource("common.operations"), href: "/portal/operations", icon: Activity },
-  ] },
-]
 
 /** A calm pill inside the content padding: tinted surface, round icon, round arrow action. */
 function BannerLink({ tone, icon, children, action, onDismiss, dismissing }: { tone: "coral" | "amber" | "neutral"; icon: ReactNode; children: ReactNode; action?: ReactNode; onDismiss?: () => void; dismissing?: boolean }) {
@@ -354,20 +296,19 @@ function afterPaint(run: () => void) {
 }
 
 /**
- * Help at the foot of the sidebar: the release notes and feedback, with Support as the panel's last
+ * More at the foot of the sidebar: the release notes and feedback, with Support as the panel's last
  * row. It opens upward with the same motion as the tenant switcher. The release notes keep
- * their dot on the Help entry while an installed build is unseen. A chosen item runs once the menu has
- * closed and painted, and the dialog it opens hands focus back to Help. Until that item has done its
- * work (for Share feedback, until the window is captured) Help does not open again, so the menu can
+ * their dot on the More entry while an installed build is unseen. A chosen item runs once the menu has
+ * closed and painted, and the dialog it opens hands focus back to More. Until that item has done its
+ * work (for Share feedback, until the window is captured) More does not open again, so the menu can
  * never be in the feedback screenshot.
  */
-function HelpMenu({ linkClass, onWhatsNew, onFeedback, onSupport, launching, busy, trigger }: {
-  linkClass: (active: boolean) => string
+function MoreMenu({ onWhatsNew, onFeedback, onSupport, launching, busy, trigger }: {
   /** Set while a chosen item launches. Owned by DesktopLayout, so it outlives a sidebar that unmounts meanwhile. */
   launching: RefObject<boolean>
-  /** True while Help must stay closed: an item is launching, or a feedback capture started anywhere is pending. */
+  /** True while More must stay closed: an item is launching, or a feedback capture started anywhere is pending. */
   busy: () => boolean
-  /** The Help button, owned by DesktopLayout so dialogs can return focus to the current one. */
+  /** The More button, owned by DesktopLayout so dialogs can return focus to the current one. */
   trigger: RefObject<HTMLButtonElement | null>
   /** The items' actions and dialogs live in DesktopLayout too, so a queued item still runs if the sidebar unmounts first. */
   onWhatsNew: (opener: HTMLElement | null) => void
@@ -376,6 +317,7 @@ function HelpMenu({ linkClass, onWhatsNew, onFeedback, onSupport, launching, bus
 }) {
   const ui = useUiText()
   const { state } = useWhatsNew()
+  const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
   const pending = useRef<(() => void | Promise<void>) | null>(null)
   // The first item chosen wins: the closing menu stays on screen for its exit animation, and a second
@@ -394,9 +336,11 @@ function HelpMenu({ linkClass, onWhatsNew, onFeedback, onSupport, launching, bus
     <>
       <DropdownMenu open={open} onOpenChange={(next) => { if (!next || !busy()) setOpen(next) }}>
         <DropdownMenuTrigger asChild>
-          <button ref={trigger} type="button" className={cn(linkClass(false), "w-full")} aria-label={unseen ? ui("shell.helpNewChangesSinceYou") : undefined}>
-            <CircleHelp className="h-[18px] w-[18px]" aria-hidden="true" />
-            {ui("shell.help")}
+          <button ref={trigger} type="button" className={sidebarLinkClass(pathname === "/portal/mcp" || pathname.startsWith("/license"))}>
+            <Ellipsis className="size-[18px]" aria-hidden="true" />
+            {ui("shell.more")}
+            <McpSidebarIndicator pendingOnly />
+            {unseen && <span className="sr-only">{ui("shell.newChangesSinceYouLast")}</span>}
             {unseen && <span aria-hidden="true" className="ml-auto size-2 rounded-full bg-blue-600" />}
           </button>
         </DropdownMenuTrigger>
@@ -404,7 +348,7 @@ function HelpMenu({ linkClass, onWhatsNew, onFeedback, onSupport, launching, bus
           side="top"
           align="start"
           sideOffset={6}
-          className="tv-pop w-72 overflow-hidden rounded-[1.375rem] p-0"
+          className="tv-pop max-h-[var(--radix-dropdown-menu-content-available-height)] w-72 overflow-y-auto rounded-[1.375rem] p-0"
           onCloseAutoFocus={() => {
             const run = pending.current
             pending.current = null
@@ -414,6 +358,14 @@ function HelpMenu({ linkClass, onWhatsNew, onFeedback, onSupport, launching, bus
             })
           }}
         >
+          <div className="space-y-px border-b p-1.5">
+            <DropdownMenuItem asChild className="gap-3 rounded-2xl px-3 py-2">
+              <Link to="/portal/mcp"><Unplug aria-hidden="true" />{ui("common.localMcp")}<McpSidebarIndicator /><NavPlanBadge features={NAV_PLAN_FEATURES["/portal/mcp"]!} /></Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild className="gap-3 rounded-2xl px-3 py-2">
+              <Link to="/license"><KeyRound aria-hidden="true" />{ui("common.license")}<LicenseNavBadge /></Link>
+            </DropdownMenuItem>
+          </div>
           <div className="space-y-px p-1.5">
             <DropdownMenuItem onSelect={choose(() => onWhatsNew(trigger.current))} className="gap-3 rounded-2xl px-3 py-2">
               <Sparkles className="h-4 w-4" aria-hidden="true" />
@@ -460,48 +412,14 @@ function LicenseNavBadge() {
   return <span className={cn(chip, state.tone === "inactive" ? "bg-red-50 text-red-700" : "bg-secondary text-gray-700")}>{state.label}</span>
 }
 
-/**
- * Whether the element's content is taller than the element. Watches the element and its children, so
- * expanding a section of the sidebar updates it.
- */
-function useOverflowing(element: HTMLElement | null): boolean {
-  const [overflowing, setOverflowing] = useState(false)
-  useEffect(() => {
-    if (!element) return
-    const measure = () => setOverflowing(element.scrollHeight > element.clientHeight + 1)
-    if (typeof ResizeObserver === "undefined") return measure()
-    const resize = new ResizeObserver(measure)
-    const watch = () => {
-      resize.disconnect()
-      resize.observe(element)
-      for (const child of element.children) resize.observe(child)
-      measure()
-    }
-    const children = new MutationObserver(watch)
-    children.observe(element, { childList: true })
-    watch()
-    return () => {
-      resize.disconnect()
-      children.disconnect()
-    }
-  }, [element])
-  return overflowing
-}
-
 export function DesktopLayout() {
   const ui = useUiText()
   const { status: licenseStatus } = useLicense()
   const location = useLocation()
-  const { pathname, search } = location
-  const serviceFilter = parseBackupService(new URLSearchParams(search).get("service"))
+  const { pathname } = location
+  const density = useSidebarDensity()
   const appBackupPage = isAppBackupPath(pathname)
-  const tenants = useTenants()
   useScoreInvalidation()
-  // MSPs with several tenants get the all-tenants overview at the top.
-  const groups: NavGroup[] = tenants.length > 1
-    ? [{ items: [{ name: uiSource("common.allTenants"), href: "/portal/overview", icon: LayoutGrid }, ...navigationGroups[0]!.items] }, ...navigationGroups.slice(1)]
-    : navigationGroups
-  const [expanded, setExpanded] = useState<Set<UiKey>>(new Set())
   const [supportOpen, setSupportOpen] = useState(false)
   const [whatsNewOpen, setWhatsNewOpen] = useState(false)
   const whatsNewReturn = useRef<HTMLElement | null>(null)
@@ -510,7 +428,7 @@ export function DesktopLayout() {
   const helpLaunching = useRef(false)
   const helpTrigger = useRef<HTMLButtonElement>(null)
   const [setupHelpOpen, setSetupHelpOpen] = useState(false)
-  // Dialogs opened from Help or the first-run header hand focus back to the control that opened them.
+  // Dialogs opened from More or the first-run header hand focus back to the control that opened them.
   const supportReturn = useRef<HTMLElement | null>(null)
   const feedbackReturn = useRef<HTMLElement | null>(null)
   const openSupport = (opener: HTMLElement | null) => {
@@ -518,7 +436,7 @@ export function DesktopLayout() {
     setSupportOpen(true)
   }
   // The window is captured before the dialog opens, so the dialog is not in the screenshot.
-  // The page is read when the capture starts: a Help choice runs after the menu's exit, and the user
+  // The page is read when the capture starts: a menu choice runs after the menu's exit, and the user
   // may have moved to another page meanwhile, which is then the one in the screenshot. The count goes up
   // on every navigation, also one back to the same page or to an entry already in the history.
   const currentRoute = useRef({ pathname, count: 0 })
@@ -546,71 +464,6 @@ export function DesktopLayout() {
   }
   const focus = pathname === "/portal/onboarding"
   useEffect(() => { if (!focus) setSetupHelpOpen(false) }, [focus])
-  const hoverPill = useHoverPill(`${pathname}${search}`)
-  // Measured on the mounted nav, so a sidebar that appears after the first-run setup is watched too.
-  const navOverflowing = useOverflowing(hoverPill.nav)
-  const { folded, toggle: toggleGroup } = useFoldedGroups()
-  // Baselines also holds OpenIntuneBaseline, CIS Benchmarks, the framework catalog and custom baselines.
-  const holdsActive = (group: NavGroup) =>
-    group.items.some((item) => item.href && pathname.startsWith(item.href)) ||
-    (group.id === "Baselines" && (isOibPath(pathname) || /^\/portal\/(frameworks|baselines)(\/|$)/.test(pathname)))
-
-  const toggle = (name: UiKey) =>
-    setExpanded((prev) => {
-      const next = new Set(prev)
-      if (next.has(name)) next.delete(name)
-      else next.add(name)
-      return next
-    })
-
-  const linkClass = (active: boolean, nested = false) =>
-    cn(
-      // Shorter windows use compact rows in desktop.css. No colour
-      // transition: a row that becomes the open page takes its fill and white label at once, so the label
-      // never passes through a shade that matches its background. Hover motion is the sliding pill's job.
-      "flex min-h-8 items-center gap-3 rounded-full px-4 py-1.5 text-sm font-medium",
-      active
-        ? "bg-primary text-primary-foreground"
-        : nested
-          ? "text-muted-foreground hover:bg-secondary hover:text-foreground"
-          : "text-muted-foreground hover:bg-secondary hover:text-foreground",
-    )
-
-  const renderItem = (item: NavItem, depth = 0) => {
-    const active = item.href
-      ? pathname.startsWith(item.href) && (item.href !== "/portal/backup" || serviceFilter === "all")
-      : Boolean(item.children?.some((child) => child.href && pathname.startsWith(child.href)))
-
-    if (item.children) {
-      const open = expanded.has(item.name)
-      return (
-        <div key={String(item.name)}>
-          <button type="button" onClick={() => toggle(item.name)} className={cn(linkClass(active), "w-full")}>
-            {item.icon && <item.icon className="h-[18px] w-[18px]" />}
-            <span className="flex-1 text-left">{ui(item.name)}</span>
-            <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
-          </button>
-          {open && <div className="mt-1 space-y-1">{item.children.map((child) => renderItem(child, depth + 1))}</div>}
-        </div>
-      )
-    }
-
-    return (
-      <Link key={item.href} to={item.href!} title={item.hint && ui(item.hint)} aria-current={active ? "page" : undefined} data-nav-row="" className={cn(linkClass(active, depth > 0), depth > 0 && "ml-4")}>
-        {item.icon ? (
-          <item.icon className="h-[18px] w-[18px]" />
-        ) : (
-          <span className="flex h-5 w-5 items-center justify-center">
-            <span className={cn("h-2 w-2 rounded-full", active ? "bg-coral-500" : "bg-gray-400")} />
-          </span>
-        )}
-        <span className="truncate">{ui(item.name)}</span>
-        {item.href === "/portal/drift" && <DriftScanIndicator />}
-        {NAV_PLAN_FEATURES[item.href!] && <NavPlanBadge features={NAV_PLAN_FEATURES[item.href!]!} className="ml-auto" />}
-      </Link>
-    )
-  }
-
   const quiet = "rounded-full px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
 
   return (
@@ -640,7 +493,7 @@ export function DesktopLayout() {
           </nav>
         </header>
       ) : (
-      <aside className="tv-sidebar fixed bottom-3 left-3 top-3 z-40 flex w-[16.75rem] flex-col rounded-3xl bg-card shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
+      <aside data-density={density} className="tv-sidebar fixed bottom-3 left-3 top-3 z-40 flex w-[16.75rem] flex-col rounded-3xl bg-card shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
         <div className="tv-traffic-light-row" aria-hidden="true" />
         <div className="tv-brand flex items-center gap-3 px-5 pb-3 pt-4">
           <BrandMark className="size-9" />
@@ -651,42 +504,17 @@ export function DesktopLayout() {
           <TenantSwitcher />
         </div>
 
-        {/* min-h-0 lets the list shrink and scroll inside the panel instead of pushing past it. Only while it
-            scrolls does it keep the wheel to itself; otherwise the wheel over the sidebar scrolls the page. */}
-        <nav ref={hoverPill.navRef} aria-label={ui("shell.mainNavigation")} data-pills={hoverPill.on ? "on" : undefined} className={cn("tv-nav relative min-h-0 flex-1 overflow-y-auto px-3 py-1", navOverflowing && "overscroll-contain")}>
-          <span aria-hidden="true" className="tv-pill" />
-          {groups.map((group) => group.id && group.label ? (
-            <NavFoldGroup key={group.id} id={group.id} label={group.label} open={!folded.has(group.id!)} holdsActive={holdsActive(group)} onToggle={() => toggleGroup(group.id!)}>
-              {group.items.map((item) => renderItem(item))}
-              {group.id === "Baselines" && <><OibNavigation /><CisBenchmarksNavigation linkClass={(active) => linkClass(active)} /><FrameworkNavigation /></>}
-            </NavFoldGroup>
-          ) : (
-            <Fragment key="start">
-              <div className="space-y-px">{group.items.map((item) => renderItem(item))}</div>
-              <ServicesNavigation linkClass={linkClass} />
-            </Fragment>
-          ))}
-        </nav>
-
+        <SidebarPages />
         <OibJobIndicator />
-        <div className="space-y-0.5 px-3 pb-3 pt-1">
+        <div className="mx-3 border-t pb-2 pt-1">
           <UpdateSidebarLabel />
-          <Link to="/portal/mcp" className={linkClass(pathname === "/portal/mcp")}>
-            <Unplug className="h-[18px] w-[18px]" aria-hidden="true" />
-            {ui("common.localMcp")}
-            <McpSidebarIndicator />
-            <NavPlanBadge features={NAV_PLAN_FEATURES["/portal/mcp"]!} />
-          </Link>
-          <Link to="/portal/settings" className={linkClass(pathname === "/portal/settings" || pathname.startsWith("/portal/settings/"))}>
-            <Settings className="h-[18px] w-[18px]" />
-            {ui("common.settings")}
-          </Link>
-          <Link to="/license" className={linkClass(pathname.startsWith("/license"))}>
-            <KeyRound className="h-[18px] w-[18px]" />
-            {ui("common.license")}
-            <LicenseNavBadge />
-          </Link>
-          <HelpMenu linkClass={linkClass} onFeedback={openFeedback} onSupport={openSupport} onWhatsNew={(opener) => { whatsNewReturn.current = opener; setWhatsNewOpen(true) }} launching={helpLaunching} busy={() => helpLaunching.current || capturingFeedback.current} trigger={helpTrigger} />
+          <div className="tv-footer flex items-center justify-between gap-1">
+            <Link to="/portal/settings" className={sidebarLinkClass(pathname === "/portal/settings" || pathname.startsWith("/portal/settings/"))}>
+              <Settings className="size-[18px] shrink-0" aria-hidden="true" />
+              {ui("common.settings")}
+            </Link>
+            <MoreMenu onFeedback={openFeedback} onSupport={openSupport} onWhatsNew={(opener) => { whatsNewReturn.current = opener; setWhatsNewOpen(true) }} launching={helpLaunching} busy={() => helpLaunching.current || capturingFeedback.current} trigger={helpTrigger} />
+          </div>
         </div>
       </aside>
       )}

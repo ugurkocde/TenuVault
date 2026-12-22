@@ -12069,6 +12069,10 @@
     "showTechnicalDetails": "Show technical details"
   },
   "settings": {
+    "sidebarDensity": "Sidebar density",
+    "densityCompact": "Compact",
+    "densityBalanced": "Balanced",
+    "densityRoomy": "Roomy",
     "1BackupStorage": "1 · Backup storage",
     "2WhatToBackUp": "2 · What to back up",
     "3AutomaticBackups": "3 · Automatic backups",
@@ -13045,6 +13049,14 @@
     "writing": "writing"
   },
   "shell": {
+    "findPageShortcut": "Ctrl K",
+    "findPage": "Find a page",
+    "pinned": "Pinned",
+    "pinPage": "Pin {{page}}",
+    "unpinPage": "Unpin {{page}}",
+    "pinLimit": "Unpin a page first. You can pin up to four pages.",
+    "noMatchingPages": "No matching pages",
+    "more": "More",
     "activeTenant": "Active tenant",
     "addAnotherTenantWithThe": "Add another tenant with the guided setup",
     "assessmentComplete": "Assessment complete",
@@ -13079,7 +13091,6 @@
     "frameworkList": "Framework list",
     "frameworkNameComparison": "{{frameworkName}} comparison",
     "help": "Help",
-    "helpNewChangesSinceYou": "Help, new changes since you last looked",
     "hideBackgroundTasks": "Hide background tasks",
     "holdsTheOpenPage": ", holds the open page",
     "intuneAppsAndInstallerBackups": "Intune apps and installer backups",
