@@ -57,9 +57,13 @@ const reasonLabels: Record<string, UiKey> = {
   OIB_FAILED: uiSource("audit.reasonOibFailed"),
   RESTORE_FAILED: uiSource("audit.reasonRestoreFailed"),
 }
-/** Actors TenuVault names itself. Every other name is an admin, and so is one of these names with an account. */
+/** Actors TenuVault names itself. The rest of the record tells them from an admin with the same name. */
 // i18n-ignore: compared with the stored name, shown with uiKnown
-const ownActors = ["Unknown user", "System", "Backup Reader service principal", "Application service principal"]
+const ownActors: Record<string, (entry: Pick<AuditLogEntry, "user" | "job">) => boolean> = {
+  "Unknown user": /* i18n-ignore: stored name */ ({ user }) => user.id === "unknown",
+  System: ({ user }) => user.id === "system",
+  "Backup Reader service principal": /* i18n-ignore: stored name */ ({ job }) => job?.producer === "backup-reader",
+}
 
 const show = (labels: Record<string, UiKey>, value: string, fallback: string) => Object.hasOwn(labels, value) ? uiText(labels[value]!) : fallback
 const upper = (text: string) => text.toLocaleUpperCase(uiLanguage())
@@ -70,8 +74,8 @@ export const auditSeverityText = (severity: AuditSeverity) => upper(show(severit
 export const auditResultText = (result: AuditResult) => upper(show(resultLabels, result, result))
 export const auditResourceText = (type: string) => show(resourceLabels, type, type)
 export const auditReasonText = (reason: string) => show(reasonLabels, reason, reason.toLowerCase().replaceAll("_", " "))
-export const auditActorText = ({ name, email }: AuditLogEntry["user"]) =>
-  ownActors.includes(name) && (!email?.includes("@") || email === "system@tenuvault.com") ? uiKnown(name) : name
+export const auditActorText = (entry: Pick<AuditLogEntry, "user" | "job">) =>
+  Object.hasOwn(ownActors, entry.user.name) && ownActors[entry.user.name]!(entry) ? uiKnown(entry.user.name) : entry.user.name
 
 /** The stored name repeats the action, unless the entry names a policy, a change set or another object. */
 export function auditResourceName({ action, resource }: Pick<AuditLogEntry, "action" | "resource">): string {

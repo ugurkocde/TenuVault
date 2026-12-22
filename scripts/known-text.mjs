@@ -9,9 +9,9 @@ import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const root = fileURLToPath(new URL("../", import.meta.url))
-// CIS certification and licensed content, exported data files, messages sent in English, the MCP interface
-// and lab builds keep their English text. say() marks text of these files that is translated anyway.
-const excluded = /report-html|report-pdf|drill-pdf|compliance\/export|cis-(content|certification|kit|sample|internal)|main\/(mcp\/(?!client-detect)|cli)|restore\/(directory|entra|app-metadata)|intune\/entra-(directory|privileged)|directory-|entra-app|app-metadata|notifications\/(envelope|card|email|teams|audit)|settings-catalog|(^|\/)lab/i
+// CIS certification and licensed content, exported data files, messages sent in English, the answers of the MCP
+// server and lab builds keep their English text. say() marks text of these files that is translated anyway.
+const excluded = /report-html|report-pdf|drill-pdf|compliance\/export|cis-(certification|sample|internal)|main\/(mcp\/(?!client-|action|pending-actions)|cli)|notifications\/(envelope|card|email|teams|audit)|directory-9b|app-metadata-(access|removal)|(^|\/)lab|-lab\b|lab-folder/i
 /** Explanations and results of framework comparisons. Titles of official controls are not collected. */
 const compliance = /^src\/shared\/compliance\/(?!frameworks\/)/
 const displayed = /^(title|label|name|displayName|description|message|detail|reason|summary|text|hint|note|error|warning|action|heading|body|status|progressMessage|consequence|impact|why|fix|remedy|limitation|scope|area|group|category|short|long|help|steps?|noun|subtitle|notice|statement)$/
@@ -28,7 +28,7 @@ const sentencePart = /^(because|leftOut|refusedApp)$/
  * Values that are another message of the app or of a service it calls, such as an error. A known one is translated too.
  * What an admin wrote, such as a reason or a note, is not one of them.
  */
-const appMessage = /\b(\w*[eE]rror\w*|\w*Message|messageOf|message|brief|refreshIssue|skipReason|\w*Notice|\w*Guidance|\w*Summary|\w*Help)\(|\.(error|errors|message|exception|progressMessage|failure|notice|statusText)\b|^(granted|check|report\.manifest)\.detail\b|^(why|file|problem|older)\.reason\b|^(error|message|failure|refusal|reason|recovery|guidance|hint|saveError|shown|unreadableReason)\b|[bB]lockers\b|_(MESSAGE|REASON|NOTICE|HINT|NOTE|UNAVAILABLE)$/
+const appMessage = /\b(\w*[eE]rror\w*|\w*Message|messageOf|message|brief|refreshIssue|skipReason|\w*Notice|\w*Guidance|\w*Summary|\w*Help)\(|\.(error|errors|message|exception|progressMessage|failure|notice|statusText|roles)\b|^(granted|check|report\.manifest)\.detail\b|^(why|file|problem|older)\.reason\b|^(error|message|failure|refusal|reason|recovery|guidance|hint|saveError|shown|unreadableReason)\b|[bB]lockers\b|_(MESSAGE|REASON|NOTICE|HINT|NOTE|UNAVAILABLE)$/
 let code = ""
 
 /** The literal alternatives of an expression, or null when it is not made of literals only. */
@@ -40,17 +40,26 @@ function alternatives(node) {
   return yes && no ? [...yes, ...no] : null
 }
 
-/** `${n} item${n === 1 ? "" : "s"}` becomes two complete texts, so that each can be translated. */
+/**
+ * `${n} item${n === 1 ? "" : "s"}` becomes two complete texts, so that each can be translated. The same
+ * condition twice in a sentence takes the same side, so "1 files is" is not one of them.
+ */
 function variants(node) {
-  let texts = [""]
+  let texts = [{ text: "", sides: {} }]
   node.quasis.forEach((quasi, index) => {
-    texts = texts.map((text) => text + quasi.value.cooked)
+    texts = texts.map(({ text, sides }) => ({ text: text + quasi.value.cooked, sides }))
     const expression = node.expressions[index]
     if (!expression) return
-    const options = expression.type === "ConditionalExpression" ? alternatives(expression) : null
-    texts = options && texts.length * options.length <= 12 ? texts.flatMap((text) => options.map((option) => text + option)) : texts.map((text) => text + markOf(code.slice(expression.start, expression.end)))
+    const conditional = expression.type === "ConditionalExpression"
+    const yes = conditional && alternatives(expression.consequent), no = conditional && alternatives(expression.alternate)
+    if (yes && no && texts.length * (yes.length + no.length) <= 12) {
+      const test = code.slice(expression.test.start, expression.test.end)
+      texts = texts.flatMap(({ text, sides }) => [[true, yes], [false, no]]
+        .filter(([side]) => (sides[test] ?? side) === side)
+        .flatMap(([side, options]) => options.map((option) => ({ text: text + option, sides: { ...sides, [test]: side } }))))
+    } else texts = texts.map(({ text, sides }) => ({ text: text + markOf(code.slice(expression.start, expression.end)), sides }))
   })
-  return texts
+  return texts.map(({ text }) => text)
 }
 
 function numbered(text) {
@@ -68,6 +77,14 @@ function numbered(text) {
 /** By text, the kind of each value. In the catalog a product label is {{label1}}, a message {{message1}} and anything else {{1}}. */
 const marked = new Map()
 const markOf = (expression) => productLabel.test(expression) ? LABEL : appMessage.test(expression) ? MESSAGE : VALUE
+
+/**
+ * A sentence can always reach a screen, whatever call it is written in, so it counts without a known context.
+ * Shorter texts, such as a label, only count where the context shows that they are displayed.
+ */
+const isSentence = (text) => (text.match(/\b[a-z]{2,}\b/g)?.length ?? 0) >= 4 && !/^(INSERT|UPDATE|DELETE|SELECT|CREATE|ALTER|PRAGMA|WITH) |\\[.d(]|\(\.\+|\b(ne|eq) '/.test(text)
+/** The local server answers its own clients, and the log of a run without a window is a file. */
+const internal = /storage\/blob-emulator|backup\/headless-run/
 
 function isText(text, file, kind) {
   const letters = text.replace(/{{\d+}}/g, "").replace(/[^A-Za-z]/g, "").length
@@ -133,7 +150,9 @@ export function knownTexts() {
         if (file.startsWith("src/main/") && native.test(name)) {
           for (const text of node.arguments.flatMap(nativeTexts).map(numbered).map((line) => line.trim())) if (isNativeText(text) && !found.has(text)) found.set(text, file)
         }
-        if (comparing.test(name)) return
+        if (comparing.test(name) || /^(log\??\.?|\w+Log|logger\.\w+)$/.test(name)) return
+        // A line of the technical log, which stays English. With a level it is also a notice in the result.
+        if (name === "this.write" && node.arguments.length < 3) return
         next = name === "super" || reporting.test(name) ? "call" : null
       } else if (/Property$/.test(node.type) && file.startsWith("src/shared/compliance/frameworks/") && /^(title|name|label|family|theme|id|ref|requirement|statement|version|publisher)$/.test(node.key?.name ?? "")) return
       else if (/Property$/.test(node.type)) return visit(node.value, displayed.test(node.key?.name ?? node.key?.value ?? "") ? "property" : "other")
@@ -163,7 +182,7 @@ export function knownTexts() {
       const texts = node.type === "StringLiteral" ? [node.value] : node.type === "TemplateLiteral" ? variants(node).map(numbered) : []
       // A framework note mixes explanations with attribution lines that stay English, so its sentences are matched one by one.
       if (next && file.startsWith("src/shared/compliance/frameworks/")) texts.push(...texts.flatMap((text) => text.split(/(?<=[.!?]) (?=\p{Lu}|\{\{)/u).filter((part) => part !== text).map((part) => { let index = 0; return part.replace(/{{\d+}}/g, () => `{{${++index}}}`) })))
-      if (next) for (const text of texts) if (!found.has(text) && isText(text, file, next)) found.set(text, file)
+      for (const text of texts) if (!found.has(text) && (next || (!excluded.test(file) && !internal.test(file) && isSentence(text))) && isText(text, file, next ?? "sentence")) found.set(text, file)
       if (node.type === "StringLiteral") return
       for (const key in node) {
         if (/^(loc|start|end|extra|\w*Comments|key)$/.test(key)) continue

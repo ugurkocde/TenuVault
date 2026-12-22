@@ -69,11 +69,15 @@ function patternOf(key: string, text: string): Pattern {
   }
 }
 
+/** `mark` is a product label. Where the code inserted it, its translation stands between MARKED[0] and MARKED[1]. */
+type KnownText = (text: string, mark?: string) => string
+export const MARKED = ["\ue002", "\ue003"] as const
+
 /**
  * Recognises finished English text by the catalog. Texts with values match as patterns, the most
  * specific one first. Unknown text is returned unchanged.
  */
-export function knownTranslator(english: Catalog, translate: Translate, locale: string): (text: string) => string {
+export function knownTranslator(english: Catalog, translate: Translate, locale: string): KnownText {
   const texts = new Map<string, string>()
   const patterns: Pattern[] = []
   for (const [key, text] of flattenCatalog(english)) {
@@ -84,19 +88,27 @@ export function knownTranslator(english: Catalog, translate: Translate, locale: 
   patterns.sort((a, b) => b.weight - a.weight)
   const shown = new Map<string, string>()
 
-  /** Several labels the code joined with a comma, "and" or "or". */
-  const labelText = (value: string): string | null => {
+  /** One label, or several the code joined with a comma, "and" or "or". */
+  const labelText = (value: string, mark?: string): string | null => {
     const key = texts.get(value)
-    if (key) return translate(key, {})
+    if (key) return value === mark ? MARKED[0] + translate(key, {}) + MARKED[1] : translate(key, {})
     const separator = [", ", " or ", " and "].find((entry) => value.includes(entry))
     const keys = separator ? value.split(separator).map((entry) => texts.get(entry)) : []
     if (!keys.length || keys.includes(undefined)) return null
     return new Intl.ListFormat(locale, { type: separator === " or " ? "disjunction" : separator === ", " ? "unit" : "conjunction" }).format(keys.map((entry) => translate(entry!, {})))
   }
 
+  /** A message the code may have inserted without its full stop. */
+  const messageText = (value: string, mark?: string): string => {
+    const shown = show(value, mark)
+    if (shown !== value || /[.!?]$/.test(value)) return shown
+    const whole = show(`${value}.`, mark)
+    return whole === `${value}.` ? value : whole.replace(/\.$/, "")
+  }
+
   /** The value to insert, or null when the text only fits the pattern by accident. */
-  const valueFor = (value: string, { kind, detail, leading }: Pattern["values"][number], short: boolean): string | null => {
-    const translated = kind === "label" ? labelText(value) : kind === "message" ? show(value) : value
+  const valueFor = (value: string, { kind, detail, leading }: Pattern["values"][number], short: boolean, mark?: string): string | null => {
+    const translated = kind === "label" ? labelText(value, mark) : kind === "message" ? messageText(value, mark) : value
     if (translated !== null && translated !== value) return translated
     if (detail) return value
     if (SENTENCE.test(value) || ARTICLE.test(value) || leading && /[.!?]$/.test(value) || short && PHRASE.test(value)) return null
@@ -104,8 +116,9 @@ export function knownTranslator(english: Catalog, translate: Translate, locale: 
     return value
   }
 
-  const show = (text: string): string => {
-    const cached = shown.get(text)
+  const show = (text: string, mark?: string): string => {
+    const entry = mark ? `${mark}\n${text}` : text
+    const cached = shown.get(entry)
     if (cached !== undefined) return cached
     let result = text
     const key = texts.get(text)
@@ -114,14 +127,14 @@ export function knownTranslator(english: Catalog, translate: Translate, locale: 
       for (const pattern of patterns) {
         if (!text.includes(pattern.fixed)) continue
         const found = pattern.match.exec(text)?.slice(1)
-        const values = found?.map((value, index) => valueFor(value, pattern.values[index]!, pattern.short))
+        const values = found?.map((value, index) => valueFor(value, pattern.values[index]!, pattern.short, mark))
         if (!values || values.includes(null)) continue
         result = translate(pattern.key, Object.fromEntries(pattern.values.map(({ name }, index) => [name, values[index]])))
         break
       }
     }
     if (shown.size > 5000) shown.clear()
-    shown.set(text, result)
+    shown.set(entry, result)
     return result
   }
   return show
@@ -140,10 +153,10 @@ export function sourceTranslator(english: Catalog, translate: Translate): (text:
 type Speaker = (text: string, values: SayValues) => string
 let speaker: Speaker | null = null
 let speakerLocale: string | undefined
-let knownSpeaker: ((text: string) => string) | null = null
+let knownSpeaker: KnownText | null = null
 
 /** Set once per process when its language is known. Null keeps English. */
-export function setSpeaker(next: Speaker | null, locale?: string, finished: ((text: string) => string) | null = null): void {
+export function setSpeaker(next: Speaker | null, locale?: string, finished: KnownText | null = null): void {
   speaker = next
   speakerLocale = locale
   knownSpeaker = finished
@@ -161,6 +174,11 @@ export function say(text: string, values: SayValues = {}): string {
 /** Finished English text, such as a stored status or a label. Unknown text, like a name, is returned unchanged. */
 export function known(text: string): string {
   return knownSpeaker ? knownSpeaker(text) : text
+}
+
+/** known() that also marks where the code inserted a product label, for example to make it a link. */
+export function knownMarked(text: string, label: string): string {
+  return knownSpeaker ? knownSpeaker(text, label) : text
 }
 
 /** Locale for dates, numbers and lists next to say(). */

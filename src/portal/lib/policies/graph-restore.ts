@@ -312,7 +312,7 @@ const writeError = (type: IntuneType, body: Item, status: number) => {
   // Restores run as the signed-in admin, so the delegated permissions are the ones to name.
   const needed = entry.part.restore.delegated
   if (status !== 403 || needed === "unsupported") return message
-  return `Microsoft refused to change ${entry.module.label} (${message}). The TenuVault app registration needs the ${describeRequirement(needed)} permission with admin consent, and your account an admin role that may change it: ${entry.module.roles} ${SERVICES_PAGE} in Settings shows what is missing.`
+  return `Microsoft refused to change ${entry.module.label} (${message}). The TenuVault app registration needs the ${describeRequirement(needed)} permission with admin consent, and your account an admin role that may change it: ${entry.module.roles.replace(/\.$/, "")}. ${SERVICES_PAGE} in Settings shows what is missing.`
 }
 
 function forOtherTenant(snapshot: Item): Item {

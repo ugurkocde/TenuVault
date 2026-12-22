@@ -44,10 +44,12 @@ describe("window text", () => {
     expect(auditEventText(AuditEventType.BACKUP_COMPLETED)).toBe("SICHERUNG ABGESCHLOSSEN")
     expect([auditResultText(AuditResult.SUCCESS), auditReasonText("WRITE_FAILED")]).toEqual(["ERFOLG", "Schreiben fehlgeschlagen"])
     expect(auditRateText("98.50%")).toMatch(/^98,50\s%$/)
-    expect(auditActorText({ id: "a", email: "berlin@contoso.com", name: "Berlin Admin" })).toBe("Berlin Admin")
-    expect(auditActorText({ id: "unknown", email: "unknown", name: "Unknown user" })).not.toBe("Unknown user")
-    // An administrator can be called like an actor of TenuVault.
-    expect(auditActorText({ id: "a", email: "system@contoso.com", name: "Unknown user" })).toBe("Unknown user")
+    const actor = (name: string, id: string, email = "", producer?: "backup-reader") => auditActorText({ user: { id, email, name }, ...(producer && { job: { producer } as never }) })
+    expect(actor("Berlin Admin", "a", "berlin@contoso.com")).toBe("Berlin Admin")
+    expect(actor("Unknown user", "unknown", "unknown")).not.toBe("Unknown user")
+    expect(actor("Backup Reader service principal", "a", "", "backup-reader")).not.toBe("Backup Reader service principal")
+    // An administrator can be called like an actor of TenuVault, also in a record without an email.
+    for (const name of ["Unknown user", "System", "Backup Reader service principal"]) expect(actor(name, "11111111-1111-4111-8111-111111111111")).toBe(name)
     expect(auditResourceName(entry)).toBe("Berlin policy")
     expect(auditResourceName({ ...entry, resource: { ...entry.resource, name: entry.action } })).not.toBe("Download backup")
   })

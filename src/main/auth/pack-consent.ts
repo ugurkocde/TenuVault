@@ -1,4 +1,5 @@
-import { known, say } from "../../shared/localize"
+import { known, say, sayLocale } from "../../shared/localize"
+import { escapeHtml } from "../../shared/oib/report-html"
 import { ORGANIZATIONS } from "./onboarding-tenant"
 import { randomBytes } from "node:crypto"
 import { isGuid } from "../../shared/security"
@@ -53,7 +54,7 @@ export function parseConsentCallback(query: URLSearchParams, tenant: string, sta
   return { status: "received", scopes: (query.get("scope") ?? "").split(/\s+/).filter(Boolean) }
 }
 
-const page = (message: string) => `<!doctype html><html lang="en"><meta charset="utf-8"><title>TenuVault</title><p>${message}</p></html>`
+const page = (message: string) => `<!doctype html><html lang="${sayLocale("en")}"><meta charset="utf-8"><title>TenuVault</title><p>${escapeHtml(known(message))}</p></html>`
 
 /** Microsoft confirmed an admin consent: the tenant it names and the requested scopes it lists. */
 export type ConsentReceipt = { status: "received"; tenant: string; scopes: string[] }

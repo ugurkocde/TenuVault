@@ -768,7 +768,7 @@ function AuditPageContent() {
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm">
                         <div>
-                          <div className="font-medium text-gray-900">{auditActorText(log.user)}</div>
+                          <div className="font-medium text-gray-900">{auditActorText(log)}</div>
                           <div className="text-xs text-gray-500">{log.user.email}</div>
                         </div>
                       </td>
@@ -828,7 +828,7 @@ function AuditPageContent() {
                         
                         <div className="flex items-center justify-between">
                           <div>
-                            <p className="text-xs font-medium text-gray-700">{auditActorText(log.user)}</p>
+                            <p className="text-xs font-medium text-gray-700">{auditActorText(log)}</p>
                             <p className="text-xs text-gray-500">{log.user.email}</p>
                           </div>
                           <div className="flex items-center gap-1">

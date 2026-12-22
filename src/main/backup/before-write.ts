@@ -20,13 +20,13 @@ interface BackupOptions {
  */
 export async function backupBeforeWrite(options: BackupOptions): Promise<string> {
   const { post, folders, polling, report } = options
+  // The two workflows are written out in each sentence, so that every sentence can be translated as a whole.
   const oib = options.workflow === "oib"
-  const backup = oib ? "backup" : "pre-change backup"
-  const stopped = oib ? "nothing was changed" : "nothing was written"
   const fail: (message: string, status?: number) => never = (message, status = 502) => { throw options.error(message, status) }
   const started = await post("/api/backup/start", options.startBody)
   if (!started.ok || typeof started.json.jobId !== "string") {
-    fail(`The ${backup} could not start, so ${stopped}. ${typeof started.json.error === "string" ? started.json.error : ""}`.trim(), started.status === 402 ? 402 : 502)
+    const failure = typeof started.json.error === "string" ? started.json.error.trim() : ""
+    fail(`The ${oib ? "backup" : "pre-change backup"} could not start, so ${oib ? "nothing was changed" : "nothing was written"}.${failure ? ` ${failure}` : ""}`, started.status === 402 ? 402 : 502)
   }
   const jobId = started.json.jobId
   const types = `${folders.length} policy type${folders.length === 1 ? "" : "s"}`
@@ -35,27 +35,27 @@ export async function backupBeforeWrite(options: BackupOptions): Promise<string>
   let deadline = options.now() + polling.timeoutMs
   for (;;) {
     const status = await post("/api/backup/status", { jobId })
-    if (!status.ok) fail(`The ${backup} status could not be read, so ${stopped}.`)
+    if (!status.ok) fail(`The ${oib ? "backup" : "pre-change backup"} status could not be read, so ${oib ? "nothing was changed" : "nothing was written"}.`)
     if (status.json.isComplete === true) {
       if (status.json.isSuccessful !== true || typeof status.json.backupFolder !== "string" || !status.json.backupFolder) {
-        fail(`The ${backup} failed, so ${stopped}. ${typeof status.json.exception === "string" ? status.json.exception : ""}`.trim())
+        const failure = typeof status.json.exception === "string" ? status.json.exception.trim() : ""
+        fail(`The ${oib ? "backup" : "pre-change backup"} failed, so ${oib ? "nothing was changed" : "nothing was written"}.${failure ? ` ${failure}` : ""}`)
       }
       const backupFolder = status.json.backupFolder
       report?.({ stage: "Checking the backup", percent: 100, backupJobId: jobId })
       const contents = await post("/api/list-backup-contents", { backupId: backupFolder })
       const gaps = contents.ok ? backupGaps(record(contents.json.content) ? contents.json.content.metadata : undefined, folders) : null
-      if (!gaps) fail(`The result of the ${backup} ${backupFolder} could not be read, so ${stopped}.`)
-      if (!gaps.succeeded) fail(`The ${backup} ${backupFolder} is not complete (${describeStatus(gaps)}), so ${stopped}. Check the backup log, fix the cause and ${oib ? "try again" : "apply again"}.`)
+      if (!gaps) fail(`The result of the ${oib ? "backup" : "pre-change backup"} ${backupFolder} could not be read, so ${oib ? "nothing was changed" : "nothing was written"}.`)
+      if (!gaps.succeeded) fail(`The ${oib ? "backup" : "pre-change backup"} ${backupFolder} is not complete (${describeStatus(gaps)}), so ${oib ? "nothing was changed" : "nothing was written"}. Check the backup log, fix the cause and ${oib ? "try again" : "apply again"}.`)
       if (gaps.missing.length) {
-        const typesWritten = oib ? "policy type this run changes" : "type this change set writes"
         const steps = [...(gaps.missing.some((entry) => entry.reason === "uncovered") ? ["turn the service on"] : []), ...(oib ? [] : ["include those types in the backup scope"]), "grant the missing permissions"].join(", ")
         const retry = `${steps.charAt(0).toUpperCase()}${steps.slice(1)} and ${oib ? "try" : "apply"} again.`
-        fail(`The ${backup} ${backupFolder} did not collect every ${typesWritten} (${describeMissing(gaps)}), so ${stopped}. ${retry}`)
+        fail(`The ${oib ? "backup" : "pre-change backup"} ${backupFolder} did not collect every ${oib ? "policy type this run changes" : "type this change set writes"} (${describeMissing(gaps)}), so ${oib ? "nothing was changed" : "nothing was written"}. ${retry}`)
       }
       return backupFolder
     }
     if (status.json.status === "Queued") deadline = options.now() + polling.timeoutMs
-    if (options.now() > deadline) fail(`The ${backup} did not finish within an hour, so ${stopped}.`, 504)
+    if (options.now() > deadline) fail(`The ${oib ? "backup" : "pre-change backup"} did not finish within an hour, so ${oib ? "nothing was changed" : "nothing was written"}.`, 504)
     const percent = typeof status.json.progress === "number" && Number.isFinite(status.json.progress) ? Math.min(100, Math.max(0, Math.round(status.json.progress))) : undefined
     report?.({ stage: `Backing up ${types}: ${typeof status.json.progressMessage === "string" ? status.json.progressMessage : "in progress"}`, ...(percent !== undefined ? { percent } : {}), backupJobId: jobId })
     await polling.sleep(polling.intervalMs)

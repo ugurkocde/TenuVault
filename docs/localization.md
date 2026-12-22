@@ -47,6 +47,8 @@ A screen that shows a name next to built-in labels needs to know which one it ha
 
 The main process keeps the language preference and resolves the system language. The window only has a copy, for a start in the right language.
 
+The collector takes every sentence in `src/main`, `src/shared` and the portal API, whatever call it stands in. Short labels only count where the context shows that they are displayed. What stays out is listed in `excluded` and `internal` in `scripts/known-text.mjs`.
+
 After changing such a text run `npm run translate -- --update`, which collects it from the source, and translate what the check reports as missing.
 
 Turkish PDF reports embed a subset of Arimo (`resources/fonts`), because the built-in PDF fonts have no Turkish letters.
