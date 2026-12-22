@@ -261,8 +261,8 @@ export interface IntuneType {
   review?: (snapshot: Item, current: Item) => ReviewChange[]
   /** Longest name Graph accepts; a restored copy's prefixed name is shortened to fit. */
   maxNameLength?: number
-  /** What the restore result should tell the admin about the object as written (`written` is the body sent). */
-  warnings?: (snapshot: Item, written: Item) => string[]
+  /** What the restore result should tell the admin about the object as written (`written` is the body sent, `current` the object an in-place restore changed). */
+  warnings?: (snapshot: Item, written: Item, current?: Item) => string[]
 }
 
 export interface ReviewChange {
@@ -537,13 +537,27 @@ const cloudPcWarnings = (snapshot: Item): string[] => {
   const references = cloudPcReferences(snapshot)
   return references.length ? [`This policy refers to ${references.join(", ")} by ID. They must exist in this tenant with the same ID, or Windows 365 cannot provision Cloud PCs with it.`] : []
 }
-/** What Microsoft documents as changeable on an existing provisioning policy. License type, experience, naming and local admin are fixed at creation. */
+/** What Microsoft documents as changeable on an existing provisioning policy. */
 const PROVISIONING_POLICY_CHANGEABLE = [
   "autopatch", "autopilotConfiguration", "description", "displayName", "domainJoinConfigurations", "enableSingleSignOn", "imageDisplayName", "imageId", "imageType",
   "microsoftManagedDesktop", "snapshotResetMode", "userSettingsPersistenceConfiguration", "windowsSetting",
 ]
 /** Graph names a value it does not explain with this placeholder, which cannot be written back. */
 const hasUnknownEnum = (value: Json): boolean => JSON.stringify(value)?.includes('"unknownFutureValue"') ?? false
+/** Settings of a provisioning policy that Microsoft fixes at creation or documents no change for. */
+const PROVISIONING_POLICY_FIXED = [["provisioningType", "License type"], ["userExperienceType", "Experience"], ["cloudPcNamingTemplate", "Naming template"], ["localAdminEnabled", "Local admin"]] as const
+const fixedPolicyChanges = (snapshot: Item, current: Item): ReviewChange[] => PROVISIONING_POLICY_FIXED.flatMap(([key, label]) => {
+  const [to, from] = [snapshot[key] ?? null, current[key] ?? null]
+  return key in snapshot && to !== from ? [{ label, from: String(from ?? ""), to: String(to ?? ""), restored: false, warning: "Microsoft documents no way to change this on an existing policy. Check it in Intune." }] : []
+})
+/** What an in-place restore could not write. */
+const cloudPcLeftAsIs = (snapshot: Item, current: Item): string[] => [
+  ...(fixedPolicyChanges(snapshot, current).length ? ["The license type, experience, naming template or local admin setting of this policy differs from the backup and was left as it is, because Microsoft documents no way to change it on an existing policy. Check it in Intune."] : []),
+  ...(hasUnknownEnum(snapshot) ? ["This backup does not hold every value of the policy. What is missing was left as it is. Check the policy in Intune."] : []),
+]
+const cloudPcCreateBlocker = (item: Item) => hasUnknownEnum(item) ? "This backup does not hold every value of the policy, because Microsoft Graph did not name one of them. Create the policy again in Intune." : undefined
+/** The payload without values Graph did not name. */
+const knownValues = (payload: Item): Item => Object.fromEntries(Object.entries(payload).filter(([, value]) => !hasUnknownEnum(value)))
 /** Settings TenuVault restores on existing Windows 365 alert rules. */
 const ALERT_RULE_CHANGEABLE = ["enabled", "notificationChannels", "severity", "threshold", "conditions"]
 const CLOUD_PC_AVAILABILITY = {
@@ -1191,9 +1205,13 @@ export const INTUNE_TYPES: IntuneType[] = [
     assign: { key: "assignments" },
     // Read-only or derived values, and the deprecated forms of domainJoinConfigurations and windowsSetting.
     readOnly: ["alternateResourceUrl", "cloudPcGroupDisplayName", "createdBy", "lastModifiedBy", "gracePeriodInHours", "scopeIds", "domainJoinConfiguration", "onPremisesConnectionId", "windowsSettings"],
-    restorable: (item) => (hasUnknownEnum(item) ? "This backup does not hold every value of the policy, because Microsoft Graph did not name one of them. Create the policy again in Intune." : undefined),
+    restorable: cloudPcCreateBlocker,
     update: (payload) => [patch(Object.fromEntries(PROVISIONING_POLICY_CHANGEABLE.filter((key) => key in payload && !hasUnknownEnum(payload[key]!)).map((key) => [key, payload[key] ?? null])) as Item)],
-    warnings: (snapshot) => cloudPcWarnings(snapshot),
+    // Graph derives both from the region.
+    prepare: (payload) => Array.isArray(payload.domainJoinConfigurations)
+      ? { ...payload, domainJoinConfigurations: collection(payload.domainJoinConfigurations).map(({ geographicLocationType: _location, regionGroup: _group, ...join }) => join) } : payload,
+    review: fixedPolicyChanges,
+    warnings: (snapshot, _written, current) => [...cloudPcWarnings(snapshot), ...(current ? cloudPcLeftAsIs(snapshot, current) : [])],
   },
   {
     folder: "CloudPcUserSettings",
@@ -1208,7 +1226,9 @@ export const INTUNE_TYPES: IntuneType[] = [
     assign: { key: "assignments" },
     // Deprecated properties Microsoft still returns; the current ones carry the same settings.
     readOnly: ["selfServiceEnabled", "notificationSetting"],
-    warnings: (snapshot) => cloudPcWarnings(snapshot),
+    restorable: cloudPcCreateBlocker,
+    update: (payload) => [patch(knownValues(payload))],
+    warnings: (snapshot, _written, current) => [...cloudPcWarnings(snapshot), ...(current && hasUnknownEnum(snapshot) ? cloudPcLeftAsIs(snapshot, snapshot) : [])],
   },
   {
     folder: "CloudPcAlertRules",

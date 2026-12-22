@@ -168,6 +168,28 @@ describe("Windows 365 restore plans", () => {
     expect(buildUpdatePlan(type, { ...source, provisioningType: "unknownFutureValue", snapshotResetMode: "unknownFutureValue" }, "current")[0]!.body).not.toHaveProperty("snapshotResetMode")
   })
 
+  it("names what an in-place restore leaves as it is", async () => {
+    const type = types[0]!
+    const source = { ...snapshot, localAdminEnabled: false, provisioningType: "dedicated", cloudPcNamingTemplate: "CPC-%RAND:5%" }
+    const live = { ...source, id: "current", displayName: "Renamed", localAdminEnabled: true }
+    expect(type.review!(source, live)).toEqual([expect.objectContaining({ label: "Local admin", from: "true", to: "false", restored: false })])
+    expect(type.warnings!(source, {}, live)).toEqual([expect.stringContaining("local admin setting of this policy differs from the backup")])
+    expect(type.warnings!(source, {}, { ...live, localAdminEnabled: false })).toEqual([])
+    // A new policy gets every value.
+    expect(type.warnings!(source, {})).toEqual([])
+    expect(types[1]!.warnings!({ ...snapshot, provisioningSourceType: "unknownFutureValue" }, {}, {})).toEqual([expect.stringContaining("What is missing was left as it is")])
+  })
+
+  it("never writes what Graph derives or did not name", () => {
+    const join = { domainJoinType: "azureADJoin", regionName: "westeurope" }
+    const policy = { ...snapshot, domainJoinConfigurations: [{ ...join, regionGroup: "europeUnion", geographicLocationType: "europe" }] }
+    expect(buildRestorePlan(types[0]!, policy).create.body).toMatchObject({ domainJoinConfigurations: [join] })
+    expect(buildUpdatePlan(types[0]!, policy, "current")[0]!.body).toEqual({ displayName: "Example", domainJoinConfigurations: [join] })
+    const setting = { ...snapshot, resetEnabled: true, provisioningSourceType: "unknownFutureValue", crossRegionDisasterRecoverySetting: { crossRegionDisasterRecoveryEnabled: true, disasterRecoveryType: "unknownFutureValue" } }
+    expect(restoreBlocker(types[1]!, setting)).toContain("does not hold every value")
+    expect(buildUpdatePlan(types[1]!, setting, "current")[0]!.body).toEqual({ displayName: "Example", resetEnabled: true })
+  })
+
   it("takes a gallery image as known in every tenant, and a custom one as a reference", () => {
     expect(unresolvedDependencies({ imageType: "gallery", imageId: "microsoftwindowsdesktop_windows-ent-cpc" }, new Set())).toEqual([])
     expect(unresolvedDependencies({ imageType: "custom", imageId: "image" }, new Set())).toEqual(["snapshot.imageId"])

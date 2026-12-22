@@ -49,6 +49,8 @@ The **Backup & Restore** configuration wizard disables selection for backup-only
 
 * Restore follows Microsoft's documentation and has not been checked in a tenant with a Windows 365 license yet. Restore one object first and check it in Intune.
 * Restore updates existing system and custom alert rules in place, including the enabled setting, notification channels, severity, threshold and conditions. TenuVault cannot recreate deleted custom alert rules from a backup or copy them to another tenant.
+* An in-place restore of a provisioning policy leaves its license type, experience, naming template and local admin setting as they are, because Microsoft documents no way to change them on an existing policy. The review and the result name the difference.
+* Restoring the assignments of a provisioning policy in place replaces its groups. Users who lose the policy can lose their Cloud PC: Windows 365 deprovisions it at once or after a grace period, depending on the license. Compare the groups first.
 * Azure network connections are saved for reference. Their domain join password is write-only. Recreate the connection in Intune with the backed-up settings and the correct password.
 * Referenced Azure network connections, custom images, Autopatch groups and Autopilot device preparation profiles must exist under the same IDs in the target tenant. Review these references before restoring provisioning policies or user settings.
 

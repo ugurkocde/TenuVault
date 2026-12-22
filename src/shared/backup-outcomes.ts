@@ -84,7 +84,9 @@ export function coverageOf(types: readonly TypeOutcome[]): Coverage {
  * empty or not configured did read the tenant, and a run without a selected type had nothing to read.
  */
 export function nothingRead(types: readonly TypeOutcome[]): boolean {
-  return types.length > 0 && types.every((type) => (type.outcome === "skipped" || type.outcome === "failed") && !type.saved && !(type.outcome === "skipped" && type.cause === "license" && typeForFolder(type.folder)?.optionalAvailabilityReason))
+  // An optional product the tenant does not have says nothing about the rest, and hides nothing of it.
+  const rest = types.filter((type) => !(type.outcome === "skipped" && type.cause === "license" && typeForFolder(type.folder)?.optionalAvailabilityReason))
+  return rest.length > 0 && rest.every((type) => (type.outcome === "skipped" || type.outcome === "failed") && !type.saved)
 }
 
 /** The outcomes as a backup's manifest records them, in the manifest's own naming. */
