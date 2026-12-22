@@ -1364,9 +1364,6 @@ if ($secondaryTarget) {
     $granted = @($backupPrincipalIds | Where-Object { $_ } | ForEach-Object { [bool](Initialize-TenuVaultSecondaryAccess $secondaryTarget $_) })
     $secondaryReady = $granted.Count -gt 0 -and $granted -notcontains $false
     if (-not $secondaryReady -and -not $WhatIfPreference) {
-        if ((Get-TenuVaultAutomationVariables).Variables[$secondaryVariable] -match "/storageAccounts/$StorageAccountName/") {
-            throw "Not every backup identity got access to the container of the second copy, and the saved second copy goes to '$StorageAccountName', the new primary storage account. Neither was changed. Run setup again to finish it."
-        }
         Write-Warning "The second copy was not saved, because not every backup identity got access to its container. Run setup again to finish it."
     }
 }
@@ -1379,7 +1376,17 @@ if ($secondaryPassed -and (-not $secondaryTarget -or $secondaryReady)) {
 }
 # After the second copy, which can stop setup: a former secondary account must not become the primary one
 # while it is still the saved target of the second copy.
-if ($secondaryPassed) { Grant-TenuVaultPrimaryAccess }
+if ($secondaryPassed) {
+    if (-not $WhatIfPreference) {
+        # Read back, because a grant or the change of the variable can also be declined.
+        $settled = Get-TenuVaultAutomationVariables
+        if ($settled.Error) { throw "The saved second copy could not be read back, so the primary storage account was not changed. Run setup again to finish it." }
+        if ($settled.Variables[$secondaryVariable] -match "/storageAccounts/$StorageAccountName/") {
+            throw "The saved second copy still goes to '$StorageAccountName', which would now be the primary storage account, so the primary storage account was not changed. Run setup again and accept the change of the second copy."
+        }
+    }
+    Grant-TenuVaultPrimaryAccess
+}
 Set-TenuVaultAutomationVariable -Name "TenuVaultStorageAccount-$tenantKey" -Value $StorageAccountName
 if (-not $BackupProfile -or $PSBoundParameters.ContainsKey("Scope")) { Set-TenuVaultAutomationVariable -Name "TenuVaultScope-$tenantKey" -Value $Scope }
 if (-not $BackupProfile -or $PSBoundParameters.ContainsKey("ExcludedFolders")) { Set-TenuVaultAutomationVariable -Name "TenuVaultExcludedFolders-$tenantKey" -Value $ExcludedFolders }
