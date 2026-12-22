@@ -2177,25 +2177,25 @@ function Get-TvAutomationVariable {
 
 # The webhook: address, secret, body format, preset and header name. The setup script writes
 # them as one encrypted variable, so an address is never paired with another one's secret.
-# Older setups and the deployment template use one variable each.
+# Older setups and deployments used one variable each.
 function Get-TvWebhookSettings {
-    $names = @("url", "secret", "format", "preset", "headerName")
-    $settings = @{}
-    $value = Get-TvAutomationVariable "TenuVaultWebhook"
-    if ($value) {
-        # Strings stay strings: a secret or header name that looks like a date is not turned into one.
-        try { $parsed = ConvertFrom-TvJson $value }
-        catch { throw "TenuVaultWebhook is not readable. Run the setup script again with -WebhookUrl." }
-        foreach ($name in $names) { $settings[$name] = [string](Get-TvProp $parsed $name) }
-        return $settings
+    $names = @("secret", "format", "preset", "headerName", "url")
+    foreach ($attempt in 1..2) {
+        $settings = @{}
+        $value = Get-TvAutomationVariable "TenuVaultWebhook"
+        if ($value) {
+            # Strings stay strings: a secret or header name that looks like a date is not turned into one.
+            try { $parsed = ConvertFrom-TvJson $value }
+            catch { throw "TenuVaultWebhook is not readable. Run the setup script again with -WebhookUrl." }
+            foreach ($name in $names) { $settings[$name] = [string](Get-TvProp $parsed $name) }
+            return $settings
+        }
+        # The address is read last. The setup script replaces it with this mark before it removes the
+        # others, so an address other than the mark belongs to the values read before it.
+        foreach ($name in $names) { $settings[$name] = Get-TvAutomationVariable "TenuVaultWebhook$($name.Substring(0, 1).ToUpperInvariant())$($name.Substring(1))" }
+        if ($settings.url -cne "moved-to-TenuVaultWebhook") { return $settings }
     }
-    # The setup script leaves this mark in the old address, so a read that failed for the moment is
-    # never taken for a setup that has no such variable. The run stops and the next one reads again.
-    if ((Get-TvAutomationVariable "TenuVaultWebhookUrl") -ceq "moved-to-TenuVaultWebhook") {
-        throw "TenuVaultWebhook could not be read. Nothing was sent; the next run tries again."
-    }
-    foreach ($name in $names) { $settings[$name] = Get-TvAutomationVariable "TenuVaultWebhook$($name.Substring(0, 1).ToUpperInvariant())$($name.Substring(1))" }
-    return $settings
+    throw "TenuVaultWebhook could not be read. Nothing was sent; the next run tries again. If you removed the webhook on purpose, delete the variable TenuVaultWebhookUrl as well."
 }
 
 function Invoke-TvStorageRequest {
@@ -2859,7 +2859,8 @@ function Get-TvWebhookHeaders {
     if ($HeaderName) {
         # The same rule as the desktop app and the setup script, so a hand edited variable
         # fails with a clear message instead of an HTTP client error.
-        $forbidden = @("host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect")
+        # The four last ones are sent by the watcher itself.
+        $forbidden = @("host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect", "x-tenuvault-event-id", "x-tenuvault-timestamp", "x-tenuvault-signature", "x-splunk-request-channel")
         if ($HeaderName -cnotmatch '^[A-Za-z0-9-]{1,64}$' -or $forbidden -contains $HeaderName.ToLowerInvariant()) {
             throw "TenuVaultWebhookHeaderName '$(Get-TvClean $HeaderName 64)' is not an allowed header name."
         }
@@ -2886,9 +2887,11 @@ function Send-TvWebhook {
             -Body ([Text.Encoding]::UTF8.GetBytes($built.body)) -ContentType $built.contentType `
             -UseBasicParsing -TimeoutSec 30
     } catch {
-        # PowerShell 7 quotes a header value it cannot parse, and the error text is saved and logged. An
-        # answer of the destination keeps its status, and a signing key is in no header.
-        if ($Secret -and -not (Get-TvHttpStatus $_.Exception) -and ($headers.Values -join "`n").Contains($Secret) -and $_.Exception.Message.Contains($Secret)) {
+        # The error text is saved and logged. PowerShell 7 quotes a header value it cannot parse, and a
+        # destination can repeat it in its answer. The status and Retry-After of an answer are kept.
+        if ($Secret -and $_.Exception.Message.Contains($Secret)) {
+            $status = Get-TvHttpStatus $_.Exception
+            if ($status) { throw (New-TvHttpError "Webhook delivery failed with HTTP $status." $status $_.Exception.Response) }
             throw (New-TvHttpError "The webhook secret does not fit the header it is sent in. Run the setup script again with the right -WebhookSecret and header name." 400 $null)
         }
         throw

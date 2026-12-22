@@ -9986,7 +9986,7 @@
     "theSameDestinationAsHere": "buradakiyle aynı hedef",
     "theSameMailSenderRecipients": "buradakiyle aynı e-posta göndereni, alıcılar ve Exchange kısıtlamasının dışında bir yoklama posta kutusu",
     "theSameTeamsWorkflowsUrl": "buradakiyle aynı Teams Workflows URL'si",
-    "theSameWebhookUrlAs": "buradakiyle aynı webhook URL'si",
+    "theSameWebhookUrlAs": "buradakiyle aynı webhook URL'si ve gizli değeri, Standart JSON dışında bir gövde biçimi için webhookFormat, günlük platformu veya gizli üst bilgi için ayrıca webhookPreset ve webhookHeaderName",
     "theScriptCouldNotBe": "Betik yüklenemedi.",
     "theSecretIsOnlyUsed": "Gizli dizi yalnızca istekleri imzalamak için kullanılır ve asla gönderilmez.",
     "theSecretValueIsStored": "Gizli dizi değeri bu bilgisayarda depolanır, yalnızca uç noktanıza gönderilir ve bir daha asla gösterilmez.",

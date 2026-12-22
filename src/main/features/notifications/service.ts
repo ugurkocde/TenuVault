@@ -305,11 +305,12 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
       if (!channel.enabled) continue
       // Graph backed channels pause while signed out instead of burning their attempts.
       if (channel.kind === "email" && !deps.actor(tenant)) continue
+      // The request of this attempt, so the Deliveries view shows what went out even if settings change meanwhile.
+      const webhookSentAs = channel.kind === "webhook" ? { sentAs: sentAsFor(deps, tenant, channel) } : {}
       const { retryAfter, permanent, ...result } = await attemptChannelDelivery(deps, tenant, channel, entry.envelope, undefined, options.signal)
       if (options.signal?.aborted) break
       recordChannelDelivery(deps, tenant, channel.id, result)
-      // The request of this attempt, so the Deliveries view shows what went out.
-      const sentAs = channel.kind === "webhook" ? { sentAs: sentAsFor(deps, tenant, channel) } : result.syslogSent ? { syslogSent: result.syslogSent } : {}
+      const sentAs = result.syslogSent ? { syslogSent: result.syslogSent } : webhookSentAs
       if (result.status === 429) {
         const responseAt = deps.now().getTime()
         const until = responseAt + cooldownMs(retryAfter, responseAt)
