@@ -270,7 +270,7 @@ plan records events; Community sees a locked preview on the Audit Log page.
 
 ## Verify the local MCP server
 
-Build the native bridge on each packaging runner with Go from `native/mcp-bridge/go.mod`. The two architecture folders are shared by targets, so build the intended platform immediately before packaging. The build checks the executable format and processor type of both the bridge and the first-party device verifier. On macOS install Xcode command line tools. On Windows install Visual Studio C++ Build Tools, MSVC x64 and ARM64 targets, and a Windows 11 SDK with C++/WinRT and UserConsentVerifierInterop.h. Cross-compiling only the Go bridge is insufficient for a desktop package.
+Use Node.js 26 LTS for this and every other local check, as CI does. Build the native bridge on each packaging runner with Go from `native/mcp-bridge/go.mod`. The two architecture folders are shared by targets, so build the intended platform immediately before packaging. The build checks the executable format and processor type of both the bridge and the first-party device verifier. On macOS install Xcode command line tools. On Windows install Visual Studio C++ Build Tools, MSVC x64 and ARM64 targets, and a Windows 11 SDK with C++/WinRT and UserConsentVerifierInterop.h. Cross-compiling only the Go bridge is insufficient for a desktop package.
 
 ```sh
 (cd native/mcp-bridge && go vet ./... && go test ./...)

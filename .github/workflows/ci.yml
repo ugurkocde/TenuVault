@@ -35,6 +35,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
 
       - name: Fetch pull request tips for change detection
         if: github.event_name == 'pull_request'
@@ -73,15 +76,15 @@ jobs:
         with:
           fetch-depth: 1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
           cache-dependency-path: |
             package-lock.json
             scripts/sign-in-e2e/package-lock.json
 
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: native/mcp-bridge/go.mod
           cache-dependency-path: native/mcp-bridge/go.mod
@@ -276,13 +279,13 @@ jobs:
     steps: &installer_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: native/mcp-bridge/go.mod
           cache-dependency-path: native/mcp-bridge/go.mod
@@ -347,7 +350,7 @@ jobs:
         shell: pwsh
         timeout-minutes: 5
         run: |
-          node --experimental-transform-types scripts/windows-task-smoke.mjs
+          node scripts/windows-task-smoke.mjs
           if ($LASTEXITCODE -ne 0) { throw 'Scheduled task smoke failed for the runner account.' }
 
           $id = [guid]::NewGuid().ToString('N')
@@ -371,7 +374,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Could not grant the standard user access to the smoke directory.' }
             $credential = [pscredential]::new(".\$name", $password)
             try {
-              $child = Start-Process -FilePath "$stage/node.exe" -ArgumentList '--experimental-transform-types', 'scripts/windows-task-smoke.mjs', $user.SID.Value -WorkingDirectory $stage -Credential $credential -LoadUserProfile -Wait -PassThru
+              $child = Start-Process -FilePath "$stage/node.exe" -ArgumentList 'scripts/windows-task-smoke.mjs', $user.SID.Value -WorkingDirectory $stage -Credential $credential -LoadUserProfile -Wait -PassThru
             } catch {
               $code = $_.Exception.GetBaseException().NativeErrorCode
               if ($code -notin @(1058, 1314, 1385)) { throw }
