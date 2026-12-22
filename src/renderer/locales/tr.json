@@ -7760,6 +7760,7 @@
       "selectPoliciesToPromote": "Üretime taşınacak ilkeleri seçin.",
       "sourceAndDestinationMustBe": "Kaynak ve hedef farklı kiracılar olmalıdır.",
       "sourceAssignmentsCouldNotBe": "Kaynak atamaları okunamadı. Atamalarını kopyalamadan önce kaynak ilkeyi denetleyin.",
+      "theAssignmentFilterIsFor": "\"{{1}}\" atama filtresi, \"{{2}}\" filtresinden farklı bir platform veya yönetim türü için. Aynı türden bir filtre eşleyin.",
       "theChosenDestinationObjectDoes": "Seçilen hedef nesne, hedef kiracıda yok.",
       "theDestinationCouldNotBe": "Hedef yeniden denetlenemedi: {{message1}}",
       "theDestinationObjectsReliedOn": "\"{{1}}\" için dayanak alınan hedef nesneler, hedef ilke denetimleri henüz yokken planlandı. Yeniden planlayın.",

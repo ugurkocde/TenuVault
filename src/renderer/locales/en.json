@@ -7760,6 +7760,7 @@
       "selectPoliciesToPromote": "Select policies to promote.",
       "sourceAndDestinationMustBe": "Source and destination must be different tenants.",
       "sourceAssignmentsCouldNotBe": "Source assignments could not be read. Check the source policy before copying its assignments.",
+      "theAssignmentFilterIsFor": "The assignment filter \"{{1}}\" is for another platform or management type than \"{{2}}\". Map a filter of the same kind.",
       "theChosenDestinationObjectDoes": "The chosen destination object does not exist in the destination tenant.",
       "theDestinationCouldNotBe": "The destination could not be re-checked: {{message1}}",
       "theDestinationObjectsReliedOn": "The destination objects \"{{1}}\" relied on were planned before destination policy checks existed. Plan again.",

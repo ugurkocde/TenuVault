@@ -91,7 +91,7 @@ export function ReferenceMappings({ tenant, references, mappings, onChange, sour
                   </td>
                   <td className="py-2 pr-3 align-top">
                     <Chip tone={STATE_TONE[reference.state]}>{uiKnown(reference.state)}</Chip>
-                    {reference.suggestion && reference.kind !== "group" && !mapping && (
+                    {reference.suggestion && reference.kind !== "group" && !mapping?.targetId && (
                       <button type="button" className="mt-1 block text-xs text-blue-700 underline dark:text-blue-300" onClick={() => set(reference, { targetId: reference.suggestion!.targetId })}>
                         {ui("promotion.sameNameInTargetTarget", { targetName: reference.suggestion.targetName })}
                       </button>

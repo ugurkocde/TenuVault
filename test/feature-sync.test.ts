@@ -1643,6 +1643,26 @@ describe("Copy to Tenants assignment option", () => {
     expect(destination.writeCount()).toBe(0)
   })
 
+  it("blocks a filter of another platform or management type before anything is written", async () => {
+    const context = setup()
+    context.policy.assignments = [assignment]
+    context.source.groups.set(groupId, { id: groupId, displayName: "Windows pilot" })
+    context.source.filters = [{ id: filterId, displayName: "Corporate devices", platform: "windows10AndLater", assignmentFilterManagementType: "devices" }]
+    const destination = context.targets[TENANT_B]!
+    destination.groups.set(newGroup, { id: newGroup, displayName: "Windows pilot", securityEnabled: true, groupTypes: [] })
+    const planned = async (kind: object) => {
+      destination.filters = [{ id: newFilter, displayName: "Corporate", ...kind }]
+      return (await plan(context, [TENANT_B], { includeAssignments: true, mappings: { [TENANT_B]: entries.slice(0, 2) } })).body.targets[0].promotion
+    }
+    for (const kind of [{ platform: "iOS", assignmentFilterManagementType: "devices" }, { platform: "windows10AndLater", assignmentFilterManagementType: "apps" }]) {
+      const blocked = await planned(kind)
+      expect(blocked).toMatchObject({ status: "blocked", changeSetId: null })
+      expect(blocked.items[0].findings).toContainEqual({ code: "rejected-mapping", severity: "blocking", message: 'The assignment filter "Corporate" is for another platform or management type than "Corporate devices". Map a filter of the same kind.' })
+    }
+    expect(destination.writeCount()).toBe(0)
+    expect((await planned({ platform: "windows10AndLater", assignmentFilterManagementType: "devices" })).status).toBe("in-review")
+  })
+
   it("writes one assignment for two groups mapped to one, and blocks two different ones", async () => {
     const context = setup()
     const second = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"

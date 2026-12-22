@@ -7760,6 +7760,7 @@
       "selectPoliciesToPromote": "Wählen Sie die zu übertragenden Richtlinien aus.",
       "sourceAndDestinationMustBe": "Quelle und Ziel müssen unterschiedliche Mandanten sein.",
       "sourceAssignmentsCouldNotBe": "Die Zuweisungen der Quelle konnten nicht gelesen werden. Prüfen Sie die Quellrichtlinie, bevor Sie ihre Zuweisungen kopieren.",
+      "theAssignmentFilterIsFor": "Der Zuweisungsfilter \"{{1}}\" gilt für eine andere Plattform oder einen anderen Verwaltungstyp als \"{{2}}\". Ordnen Sie einen Filter derselben Art zu.",
       "theChosenDestinationObjectDoes": "Das ausgewählte Zielobjekt ist im Zielmandanten nicht vorhanden.",
       "theDestinationCouldNotBe": "Das Ziel konnte nicht erneut geprüft werden: {{message1}}",
       "theDestinationObjectsReliedOn": "Die Zielobjekte, auf denen \"{{1}}\" beruht, wurden geplant, bevor es Prüfungen der Zielrichtlinien gab. Planen Sie erneut.",

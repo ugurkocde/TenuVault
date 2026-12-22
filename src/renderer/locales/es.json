@@ -7760,6 +7760,7 @@
       "selectPoliciesToPromote": "Seleccione las directivas que quiera promover.",
       "sourceAndDestinationMustBe": "El origen y el destino deben ser inquilinos distintos.",
       "sourceAssignmentsCouldNotBe": "No se pudieron leer las asignaciones de origen. Compruebe la directiva de origen antes de copiar sus asignaciones.",
+      "theAssignmentFilterIsFor": "El filtro de asignación \"{{1}}\" es para otra plataforma u otro tipo de administración que \"{{2}}\". Asigne un filtro del mismo tipo.",
       "theChosenDestinationObjectDoes": "El objeto de destino elegido no existe en el inquilino de destino.",
       "theDestinationCouldNotBe": "No se pudo volver a comprobar el destino: {{message1}}",
       "theDestinationObjectsReliedOn": "Los objetos de destino de los que dependía \"{{1}}\" se planificaron antes de que existieran las comprobaciones de directivas de destino. Vuelva a planificar.",

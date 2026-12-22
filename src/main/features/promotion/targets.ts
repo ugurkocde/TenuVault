@@ -97,6 +97,19 @@ async function names(graph: GraphCall, kind: Exclude<ReferenceKind, "group">, me
   }
 }
 
+/** Findings for mapped filters of another platform or management type than the source's: Intune refuses them after the settings are written. */
+async function filterKindFindings(source: GraphCall, target: GraphCall, references: ReferenceResolution[], listings: TargetListings): Promise<DependencyFinding[]> {
+  const mapped = references.filter((reference) => reference.kind === "filter" && reference.state === "mapped")
+  if (!mapped.length) return []
+  const kinds = async (graph: GraphCall, memo: ListingMemo) => new Map((await listAll(graph, `${LISTS.filter.path}?$select=id,platform,assignmentFilterManagementType`, memo)).map((item) => [String(item.id).toLowerCase(), `${item.platform}/${item.assignmentFilterManagementType ?? "devices"}`]))
+  const [from, to] = await Promise.all([kinds(source, listings.source).catch(() => new Map<string, string>()), kinds(target, listings.target)])
+  return mapped.flatMap((reference): DependencyFinding[] => {
+    const wanted = from.get(reference.sourceId.toLowerCase())
+    if (!wanted || wanted === to.get(reference.targetId!.toLowerCase())) return []
+    return [{ code: "rejected-mapping", severity: "blocking", message: `The assignment filter "${reference.targetName ?? reference.targetId}" is for another platform or management type than "${reference.sourceName ?? reference.sourceId}". Map a filter of the same kind.` }]
+  })
+}
+
 /** Names of the groups and filters these assignments use, by lower-case ID. An ID that cannot be read has none. */
 export async function assignmentNames(graph: GraphCall, assignments: Item[], known: ReferenceResolution[]): Promise<Record<string, string>> {
   const found = new Map(known.flatMap((reference) => reference.targetId && reference.targetName ? [[reference.targetId.toLowerCase(), reference.targetName] as const] : []))
@@ -247,6 +260,7 @@ export async function resolveTarget(deps: FeatureDeps, destinationTenantId: stri
   }
   findings.push(...referenceFindings(resolutions.filter((reference) => input.verifyAssignments || reference.kind !== "scopeTag" || reference.state === "mapped-unverified"), input.verifyAssignments))
   if (input.verifyAssignments) {
+    findings.push(...await read("Assignment filters", () => filterKindFindings(sourceGraph, targetGraph, resolutions, { source: sourceListings, target: targetListings })))
     if (assignmentsUnread(type, sourceSnapshot) || !Array.isArray(sourceSnapshot.assignments)) {
       findings.push({ code: "unsupported-target", severity: "blocking", message: "Source assignments could not be read. Check the source policy before copying its assignments." })
     }
