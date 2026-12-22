@@ -2806,13 +2806,13 @@ function ConvertTo-TvCef {
     return & $build $state.Title $state.Summary
 }
 
-# The exact body and content type of one webhook post. A generic webhook keeps the content
-# type this runbook always sent. Elastic Agent compares the whole value, so the presets send
-# the desktop app's.
+# The exact body and content type of one webhook post. A webhook without any of the newer
+# settings keeps the content type this runbook always sent. Every other one sends the desktop
+# app's: a receiver such as Elastic Agent compares the whole value.
 function Get-TvWebhookBody {
-    param([Parameter(Mandatory)][object]$Envelope, [string]$Format, [string]$Preset, [string]$DeviceVersion)
+    param([Parameter(Mandatory)][object]$Envelope, [string]$Format, [string]$Preset, [string]$DeviceVersion, [string]$HeaderName)
     $chosen = Get-TvWebhookFormat -Format $Format -Preset $Preset
-    $json = if ($chosen.preset -eq "generic") { "application/json; charset=utf-8" } else { "application/json" }
+    $json = if (-not $Format -and -not $Preset -and -not $HeaderName) { "application/json; charset=utf-8" } else { "application/json" }
     switch ($chosen.format) {
         "cef" { return [pscustomobject]@{ body = ConvertTo-TvCef -Envelope $Envelope -DeviceVersion $DeviceVersion; contentType = "text/plain; charset=utf-8" } }
         "flat-json" {
@@ -2878,7 +2878,7 @@ function Get-TvWebhookHeaders {
 function Send-TvWebhook {
     param([object]$Envelope, [string]$Url, [string]$Secret, [string]$Format, [string]$Preset, [string]$HeaderName, [string]$DeviceVersion)
     if (-not $Url) { return }
-    $built = Get-TvWebhookBody -Envelope $Envelope -Format $Format -Preset $Preset -DeviceVersion $DeviceVersion
+    $built = Get-TvWebhookBody -Envelope $Envelope -Format $Format -Preset $Preset -DeviceVersion $DeviceVersion -HeaderName $HeaderName
     $headers = Get-TvWebhookHeaders -Envelope $Envelope -Body $built.body -Secret $Secret -Preset (Get-TvWebhookFormat -Format $Format -Preset $Preset).preset `
         -HeaderName $HeaderName -Timestamp ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())
     # Redirects are not followed for signed deliveries. A redirect answer therefore
@@ -2893,7 +2893,7 @@ function Send-TvWebhook {
         # the credential for Sumo Logic, in its answer. The status and Retry-After are kept.
         $status = Get-TvHttpStatus $_.Exception
         if ($status) { throw (New-TvHttpError "Webhook delivery failed with HTTP $status." $status $_.Exception.Response) }
-        if ($Secret -and $_.Exception.Message.Contains($Secret)) {
+        if ($Secret -and -not $headers.Contains("X-TenuVault-Signature") -and $_.Exception.Message.Contains($Secret)) {
             throw (New-TvHttpError $script:TvSecretDoesNotFit 400 $null)
         }
         # Names of .NET error codes and types only, such as NameResolutionError or TrustFailure.
