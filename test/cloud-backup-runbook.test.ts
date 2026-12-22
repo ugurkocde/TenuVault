@@ -19,7 +19,7 @@ import { comparisonCoverage } from "../src/shared/intune/backup-read-coverage"
 import { comparableSnapshot } from "../src/shared/intune/compare"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
 import { COMPLIANCE_SETTING_KEYS, COMPLIANCE_SETTINGS_ID } from "../src/shared/intune/compliance-settings"
-import { PLAIN_CLOUD_RUNBOOK, cloudRunbookNeedsUpgrade, cloudStatusBlobName, parseCloudSetup, parseCloudStatus } from "../src/shared/cloud-backup"
+import { PLAIN_CLOUD_RUNBOOK, cloudCopyStatusBlobName, cloudRunbookNeedsUpgrade, cloudStatusBlobName, parseCloudSetup, parseCloudStatus, parseSecondaryCopy } from "../src/shared/cloud-backup"
 import { cloudOutcomeEvent, parseCloudOutcome } from "../src/shared/notifications/cloud-outcome"
 import { resolveBackupOwnership } from "../src/shared/backup-ownership"
 import { BACKUP_OWNER_FILE } from "../src/shared/constants"
@@ -1075,7 +1075,7 @@ describe("Secondary cloud backup copies", () => {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/plain-run.ps1", import.meta.url))
     const runs = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-SecondaryCopyTests"], { encoding: "utf8", timeout: 60_000 })
       .trim().split(/\r?\n/).map((line) => JSON.parse(line) as Run & { scenario: string; copyAttempts: number })
-    expect(runs.map((run) => run.scenario)).toEqual(["verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "off"])
+    expect(runs.map((run) => run.scenario)).toEqual(["verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "off"])
     // A lost answer for the claim or the manifest does not turn a complete copy into a failed one.
     for (const name of ["manifest-retry", "owner-retry"]) {
       const run = runs.find((entry) => entry.scenario === name)!
@@ -1083,7 +1083,8 @@ describe("Secondary cloud backup copies", () => {
       expect(run.output!.join("\n")).toContain("Secondary backup copy verified.")
     }
     for (const run of runs.filter((entry) => !["manifest-retry", "owner-retry"].includes(entry.scenario))) {
-      const verified = run.scenario === "verified" || run.scenario === "data-retry"
+      const profile = run.scenario === "profile"
+      const verified = run.scenario === "verified" || run.scenario === "data-retry" || profile
       const primaryWarnings = run.scenario === "primary-warnings"
       const malformed = run.scenario === "malformed"
       const off = run.scenario === "off"
@@ -1091,21 +1092,24 @@ describe("Secondary cloud backup copies", () => {
       const skipped = primaryWarnings || malformed || noTime
       const copy = verified ? "Verified" : primaryWarnings ? "Skipped" : off ? undefined : "Failed"
       const statusName = primaryWarnings || copy === "Failed" ? "CompletedWithWarnings" : "Success"
-      expect(run.copyAttempts).toBe(run.scenario === "data-retry" ? 2 : 0)
+      const slowRetry = run.scenario === "slow-retry"
+      expect(run.copyAttempts).toBe(run.scenario === "data-retry" ? 2 : slowRetry ? 1 : 0)
       expect(run.error).toBeNull()
       const manifest = run.calls.find((call) => call.uri.startsWith(BACKUP_CONTAINER_URL) && call.uri.endsWith("/metadata.json"))!
       expect(JSON.parse(manifest.body!)).toMatchObject({ Status: primaryWarnings ? "CompletedWithWarnings" : "Success" })
-      const status = run.calls.find((call) => call.uri.endsWith(cloudStatusBlobName(TENANT)) && call.method === "Put")!
+      const status = run.calls.find((call) => call.uri.endsWith(cloudStatusBlobName(TENANT, profile ? "daily" : undefined)) && call.method === "Put")!
       const rawStatus = JSON.parse(status.body!)
       const parsedStatus = parseCloudStatus(rawStatus, TENANT)!
       expect(parsedStatus.lastStatus).toBe(statusName)
-      expect(parsedStatus.secondaryCopy).toBe(copy)
+      // Regular and profile runs share one blob for the last copy, so neither hides the other's result.
+      const copyWrites = run.calls.filter((call) => call.uri.endsWith(cloudCopyStatusBlobName(TENANT)) && call.method === "Put")
+      expect(copyWrites).toHaveLength(off ? 0 : 1)
+      const lastCopy = off ? null : parseSecondaryCopy(JSON.parse(copyWrites[0]!.body!), TENANT)
       if (off || malformed) {
-        expect(rawStatus).not.toHaveProperty("SecondaryStorageAccount")
-        expect(rawStatus).not.toHaveProperty("SecondaryContainer")
+        expect(lastCopy).toBeNull()
         expect(run.output!.join("\n").includes("must name a container in a separate storage account")).toBe(malformed)
       } else {
-        expect(parsedStatus).toMatchObject({ secondaryStorageAccount: "stcontosorecovery", secondaryContainer: "backup-copies" })
+        expect(lastCopy).toMatchObject({ storageAccount: "stcontosorecovery", container: "backup-copies", result: copy, lastRunAt: rawStatus.LastRunAt })
       }
       const note = run.calls.find((call) => call.uri.includes("/cloud-backup-outcomes/"))!
       const outcome = parseCloudOutcome(JSON.parse(note.body!), TENANT)!
@@ -1115,7 +1119,7 @@ describe("Secondary cloud backup copies", () => {
       if (copy === "Failed") {
         expect(outcome.failures).toBe(0)
         expect(alert.summary).toContain("secondary copy could not be verified")
-        expect(run.output!.join("\n")).toContain(run.scenario === "wrong-size" ? "blob names or sizes differ" : malformed ? "separate storage account" : noTime ? "the second copy was stopped" : "HTTP 403")
+        expect(run.output!.join("\n")).toContain(run.scenario === "wrong-size" ? "blob names or sizes differ" : malformed ? "separate storage account" : noTime || slowRetry ? "the second copy was stopped" : "HTTP 403")
       }
       const secondary = run.calls.filter((call) => call.uri.includes("stcontosorecovery.blob.core.windows.net"))
       const copies = secondary.filter((call) => call.method === "Put")
@@ -1136,7 +1140,7 @@ describe("Secondary cloud backup copies", () => {
 
   it.runIf(Boolean(pwsh))("validates the target and assigns the same managed identity to the secondary container across subscriptions", () => {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/setup-upgrade.ps1", import.meta.url))
-    type Setup = { scenario: string; error: string | null; actions: string[]; assignment: object | null; subscriptionAfter: string; saved: string; writes: string[]; output: string[]; assignmentAttempts: number; secondaryPrincipals: string[]; copyRole: { id: string; roleName: string; assignableScopes: string[]; permissions: Array<{ actions: string[]; dataActions: string[] }> } | null }
+    type Setup = { scenario: string; error: string | null; actions: string[]; assignment: object | null; subscriptionAfter: string; primary: string; saved: string; writes: string[]; output: string[]; assignmentAttempts: number; secondaryPrincipals: string[]; copyRole: { id: string; roleName: string; assignableScopes: string[]; permissions: Array<{ actions: string[]; dataActions: string[] }> } | null }
     const rows = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-SecondaryCopyTests"], { encoding: "utf8", timeout: 60_000 })
       .trim().split(/\r?\n/).map((line) => JSON.parse(line) as Setup)
     const run = (name: string) => rows.find((row) => row.scenario === name)!
@@ -1198,6 +1202,14 @@ describe("Secondary cloud backup copies", () => {
     expect(run("saved-data-lake")).toMatchObject({ error: expect.stringContaining("primary storage account has a hierarchical namespace"), actions: [] })
     expect(run("data-lake").error).toContain("secondary storage account has a hierarchical namespace")
     expect(run("off-data-lake")).toMatchObject({ error: null, saved: "off" })
+    expect(run("saved-copy-data-lake")).toMatchObject({ error: expect.stringContaining("storage account of the second copy has a hierarchical namespace"), actions: [] })
+    // An unreadable account does not hide that the container is public.
+    expect(run("saved-account-forbidden")).toMatchObject({ error: expect.stringContaining("allows anonymous access"), actions: [] })
+    // A refused new second copy leaves the primary account as it is, or it would be its own second copy.
+    expect(run("move")).toMatchObject({ error: null, primary: "stcontoso", saved: expect.stringContaining("/stcontosorecovery/") })
+    expect(run("move").writes.indexOf("TenuVaultSecondaryStorage-11111111")).toBeLessThan(run("move").writes.indexOf("TenuVaultStorageAccount-11111111"))
+    expect(run("move-denied")).toMatchObject({ error: expect.any(String), primary: "stcontosoold", saved: expect.stringContaining("/stcontoso/") })
+    expect(run("move-off")).toMatchObject({ error: null, primary: "stcontoso", saved: "off" })
     // A profile can be removed whatever became of the second copy.
     expect(run("remove-profile-public")).toMatchObject({ error: null })
     for (const name of ["profile-target", "profile-off"]) expect(run(name)).toMatchObject({ error: expect.stringContaining("without -Profile"), actions: [], writes: [] })
