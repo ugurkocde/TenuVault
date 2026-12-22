@@ -364,6 +364,11 @@ if (upgradeProfile) {
       }
     }
   })
+  // backup-upgrade-profile.cjs looks for this value after the app has exited, with the method released versions read with.
+  await check("The upgraded app saves a setting next to the historical keyring", async () => {
+    const saved = await evaluate(`window.tenuvault.preferences.set({ retentionDays: 3210 })`)
+    assert(saved?.retentionDays === 3210, "The app did not save the setting")
+  })
   await finish()
 }
 

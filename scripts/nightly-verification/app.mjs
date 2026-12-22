@@ -10,8 +10,8 @@ import { maskedCapture } from "./secrets.mjs"
 
 export const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms))
 
-/** The text an installed app logs when the OS credential store cannot encrypt (src/main/index.ts). */
-export const NO_ENCRYPTION = "OS encryption is not available"
+/** The text an installed app logs when the OS credential store cannot encrypt (LockedStoreError in src/main/storage/secure-store.ts). */
+export const NO_ENCRYPTION = "did not give TenuVault access"
 
 export function assert(condition, message) {
   if (!condition) throw new Error(message)
