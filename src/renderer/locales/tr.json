@@ -9820,7 +9820,7 @@
     "serviceOnlyTheFirstRead": "{{service}}: yalnızca ilk {{read}} denetim olayı okundu; önizlemede daha eski olaylar eksik olabilir.",
     "servicesWhileTenuvaultIsRunning": "Hizmetler, TenuVault çalışırken",
     "setActorVisibilityForEach": "Değişikliği yapanların görünürlüğünü her masaüstü hedefi için Kanallar sekmesinde ayarlayın. Bu ayar, Azure izleyicisi kurulumu ve kiracı tercihini hâlâ devralan eski kanallar tarafından kullanılır.",
-    "setTheWebhookWithTheScript": "İzleyici kurulum betiğini bu parametrelerle yeniden çalıştırın, ardından onaylayın. PowerShell adresi ve gizli değeri sorar. Parametreler kayıtlı webhook'un tamamının yerini alır, bu nedenle hiçbirini atlamayın.",
+    "setTheWebhookWithTheScript": "İzleyici kurulum betiğini bu parametrelerle yeniden çalıştırın, ardından onaylayın. PowerShell adresi ve kanalda varsa gizli değerini sorar. Parametreler kayıtlı webhook'un tamamının yerini alır, bu nedenle hiçbirini atlamayın.",
     "setUpAlerts": "Uyarıları kur",
     "setUpAlertsInAbout": "Uyarıları yaklaşık bir dakikada kurun",
     "setUpTheAzureWatcher": "Azure izleyicisini kur",

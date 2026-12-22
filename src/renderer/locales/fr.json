@@ -9820,7 +9820,7 @@
     "serviceOnlyTheFirstRead": "{{service}} : seuls les {{read}} premiers événements d'audit ont été lus ; il peut en manquer de plus anciens dans l'aperçu.",
     "servicesWhileTenuvaultIsRunning": "Services, lorsque TenuVault est en cours d'exécution",
     "setActorVisibilityForEach": "Définissez la visibilité des auteurs pour chaque destination de bureau dans l'onglet Canaux. Ce paramètre est utilisé par la configuration initiale du watcher Azure et par les anciens canaux qui héritent encore de la préférence du locataire.",
-    "setTheWebhookWithTheScript": "Exécutez à nouveau le script de configuration de l'observateur en ajoutant ces paramètres, puis confirmez. PowerShell demande l'adresse et le secret. Ils remplacent entièrement le webhook enregistré, n'en omettez donc aucun.",
+    "setTheWebhookWithTheScript": "Exécutez à nouveau le script de configuration de l'observateur en ajoutant ces paramètres, puis confirmez. PowerShell demande l'adresse et, si le canal en a un, son secret. Ils remplacent entièrement le webhook enregistré, n'en omettez donc aucun.",
     "setUpAlerts": "Configurer les alertes",
     "setUpAlertsInAbout": "Configurer les alertes en une minute environ",
     "setUpTheAzureWatcher": "Configurer le watcher Azure",
