@@ -998,9 +998,9 @@ export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, optio
   /** Alerts that also send to a syslog collector, which only this computer can reach. */
   const desktopOnlySyslog: string[] = []
   const paused = options.paused ?? watch?.watcherAlertsSync?.paused ?? false
-  // A watcher before the mass change alert refuses the whole file when it names that event. A new setup requires the newer runbook instead.
-  const runbook = watch?.externalWatcher && options.requireOwnership !== false ? watch.watcherCheck?.runbookVersion : null
-  const olderRunbook = Boolean(runbook && !versionAtLeast(runbook, MASS_CHANGE_RUNBOOK_VERSION))
+  // A watcher before the mass change alert, or one not heard from yet, may refuse the whole file when it names that event. A new setup requires the newer runbook instead.
+  const runbook = watch?.externalWatcher && options.requireOwnership !== false ? watch.watcherCheck?.runbookVersion ?? "0" : null
+  const olderRunbook = runbook !== null && !versionAtLeast(runbook, MASS_CHANGE_RUNBOOK_VERSION)
   for (const rule of rulesOf(deps, tenantId)) {
     if (!rule.enabled || paused) continue
     const eventTypes = rule.eventTypes.filter((type) => type !== "test" && !(type === MASS_CHANGE_EVENT && olderRunbook))
@@ -1084,6 +1084,11 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
     if (heartbeat.status === "error") return fail(heartbeat.message, 502)
     if (heartbeat.status !== "ok" || !heartbeat.supportsAlertsV2) {
       return fail("Run the current watcher setup script to update the Azure runbook, then run it once before updating or pausing alerts.", 409)
+    }
+    // The alerts are written for the runbook that runs now, not for the one of the last check.
+    const check = auditWatchOf(deps, tenantId)?.watcherCheck
+    if ((heartbeat.runbookVersion ?? null) !== (check?.runbookVersion ?? null)) {
+      saveAuditWatch(deps, tenantId, { watcherCheck: { ...(check ?? { checkedAt: deps.now().toISOString(), lastRunAt: heartbeat.runAt, stale: false, error: null }), runbookVersion: heartbeat.runbookVersion ?? null, supportsAlertsV2: heartbeat.supportsAlertsV2 } }, { actor: null, reason: "Azure watcher runbook version read" })
     }
   }
   const bindings = options.bindings ?? watcherBindings(deps, tenantId)

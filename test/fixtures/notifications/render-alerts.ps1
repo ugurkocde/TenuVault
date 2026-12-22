@@ -89,6 +89,12 @@ $outcome = ConvertFrom-TenuVaultBackupOutcome $note $fixture.tenantId
 $backupPlan = @(Get-TvBackupMassChangePlan $outcome $alerts $fixture.tenantId $fixture.tenantName $true)
 Write-Output (ConvertTo-TenuVaultCanonicalJson $backupPlan)
 
+# Two alerts that count the same policies: one of them also counts creations, of which there are none.
+$counting = foreach ($types in @("updated"), @("updated", "created")) {
+    [pscustomobject]@{ id = "mass-$($types.Count)"; eventTypes = @("intune.massChange"); minSeverity = "info"; massChange = @{ deleted = $null; changed = 1; changeTypes = $types } }
+}
+$overlapping = @(Get-TvBackupMassChangePlan $outcome @($counting) $fixture.tenantId $fixture.tenantName $true)
+
 # Audit pages can return the newest event before older events.
 $updatedThenDeleted = $intune[1] | Select-Object *
 $updatedThenDeleted.auditId = "updated-before-deletion"
@@ -104,3 +110,4 @@ Write-Output (ConvertTo-TenuVaultCanonicalJson $unsortedMass)
 
 # A destination that does not show who made a change.
 Write-Output (ConvertTo-TenuVaultCanonicalJson (Remove-TvAlertActor $mass))
+Write-Output (ConvertTo-TenuVaultCanonicalJson @($overlapping | ForEach-Object { $_.envelope.eventId }))

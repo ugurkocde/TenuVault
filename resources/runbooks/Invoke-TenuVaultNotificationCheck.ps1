@@ -1285,7 +1285,8 @@ function Get-TvBackupMassChangePlan {
             if (-not $settings.changed -or $settings.changeTypes -cnotcontains $type) { continue }
             $changed.count += $comparison[$type].count
             $changed.items += $comparison[$type].items
-            $type
+            # Only the kinds that contributed, so alerts that count the same policies send one event.
+            if ($comparison[$type].count -gt 0) { $type }
         })
         if (-not (Test-TvMassThreshold $settings $deleted.count $changed.count)) { continue }
         if (-not $IncludeActor) {

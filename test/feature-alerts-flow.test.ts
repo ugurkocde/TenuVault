@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { routes } from "../src/main/features/notifications"
 import { DOMAINS } from "../src/main/features/domains"
-import { checkWatcher, outboxOf, saveAuditWatch, syncWatcherAlerts, watcherAlertsDocument } from "../src/main/features/notifications/service"
+import { auditWatchOf, checkWatcher, outboxOf, saveAuditWatch, syncWatcherAlerts, watcherAlertsDocument } from "../src/main/features/notifications/service"
 import { ConnectionCapabilities } from "../src/main/auth/connection-capabilities"
 import { createBridgedFetch } from "../src/main/api/fetch-bridge"
 import { executionMetadata } from "../src/main/api/execution-metadata"
@@ -389,7 +389,16 @@ describe("updating the Azure watcher's alerts from the app", () => {
     const rule = (title: string, body: Record<string, unknown>) => call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title, channelIds: [id], ...body })
     await rule("Compliance", { eventTypes: ["intune.change"] })
     await rule("Mass", { eventTypes: ["intune.massChange"], minSeverity: "critical", massChange: { deleted: 5, changed: null, changeTypes: [] } })
-    watched(w)
+    const writes = watched(w)
+    // Not heard from yet: the alert stays out, and an update asks the watcher which runbook runs.
+    expect(watcherAlertsDocument(w.deps, TENANT_A).skipped).toEqual(["Mass"])
+    w.deps.watcherHeartbeat = async () => ({ status: "ok", runAt: NOW.toISOString(), lastError: null, alertsHash: "none", runbookVersion: "1.8.0", supportsAlertsV2: true })
+    expect((await call(w.api, PATH, { tenantId: TENANT_A, action: "push-watcher-alerts" })).status).toBe(200)
+    expect(JSON.parse(writes.at(-1)!).alerts.map((alert: { title: string }) => alert.title)).toEqual(["Compliance"])
+    // The last check saw a newer runbook than the one that runs now.
+    saveAuditWatch(w.deps, TENANT_A, { watcherCheck: { ...auditWatchOf(w.deps, TENANT_A)!.watcherCheck!, runbookVersion: "1.9.0" } }, { actor: null, reason: "test" })
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "push-watcher-alerts" })
+    expect(writes.at(-1)).not.toContain("intune.massChange")
     const runs = (runbookVersion: string) => { w.deps.watcherHeartbeat = async () => ({ status: "ok", runAt: NOW.toISOString(), lastError: null, alertsHash: "none", runbookVersion }); return checkWatcher(w.deps, TENANT_A) }
     await runs("1.8.0")
     expect(watcherAlertsDocument(w.deps, TENANT_A)).toMatchObject({ skipped: ["Mass"], document: { state: "active", alerts: [expect.objectContaining({ title: "Compliance" })] } })

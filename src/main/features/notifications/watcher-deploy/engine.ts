@@ -17,6 +17,7 @@ import {
   versionAtLeast,
   watcherGrantSnippet,
   watcherRunbookUpgradeMessage,
+  minimumWatcherRunbookVersion,
   WATCHER_DEPLOY_STEPS,
   type WatcherDeployAck,
   type WatcherDeployPlanInput,
@@ -634,10 +635,11 @@ async function advanceAlerts(deps: FeatureDeps, tenant: string, record: Stored<W
     const stopped = cancelRequested(deps, tenant, record)
     if (stopped) return stopped
     if (heartbeat.status === "error") return block(deps, tenant, record, actor, "heartbeat-read", heartbeat.message)
+    const mass = needsMassChange(rulesOf(deps, tenant))
     const supportsRequiredRunbook = heartbeat.status === "ok" && heartbeat.supportsAlertsV2
-      && Boolean(heartbeat.runbookVersion && versionAtLeast(heartbeat.runbookVersion, MIN_WATCHER_RUNBOOK_VERSION))
+      && Boolean(heartbeat.runbookVersion && versionAtLeast(heartbeat.runbookVersion, minimumWatcherRunbookVersion(mass)))
     if (!supportsRequiredRunbook) {
-      return block(deps, tenant, record, actor, "runbook-version", "Run the current watcher setup script to update the Azure runbook, then run it once before continuing.")
+      return block(deps, tenant, record, actor, "runbook-version", mass ? watcherRunbookUpgradeMessage(heartbeat.status === "ok" ? heartbeat.runbookVersion ?? null : null, mass) : "Run the current watcher setup script to update the Azure runbook, then run it once before continuing.")
     }
   }
   const written = await writeWatcherAlerts(deps, tenant, actor, options)

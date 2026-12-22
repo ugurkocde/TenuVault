@@ -444,7 +444,8 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
 
     // The alerts and channel bindings as the Azure watcher reads them (setup -AlertRulesPath).
     "export-watcher-alerts": ({ tenantId, deps }) => {
-      const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId)
+      // For a run of the setup script, which brings the current runbook.
+      const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId, { requireOwnership: false })
       // Events the watcher produces that no copied alert takes stop reaching any destination.
       const uncovered = uncoveredWatcherEvents(document)
       return { document, json: JSON.stringify(document, null, 2), skipped, uncovered, desktopOnlySyslog }

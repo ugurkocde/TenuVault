@@ -344,6 +344,16 @@ describe("watcher deployment preflight", () => {
     expect((await check()).body.findings.map((finding: { code: string }) => finding.code)).not.toContain("runbook-version")
   })
 
+  it("writes no mass change alert to an older watcher whose last run is too old for the setup check", async () => {
+    const w = await world({ graph: graphVerified() })
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "Mass Intune change", eventTypes: ["intune.massChange"], channelIds: [w.channel.id], massChange: { deleted: 5, changed: null, changeTypes: [] } })
+    w.arm.runbookVersion = "1.8.0"
+    w.heartbeat.current = { runAt: "2026-10-01T00:00:00.000Z", lastError: null, alertsHash: "old" }
+    await startDeploy(w, { destinationConfirmed: true, copyDestinationKinds: [], grantRoles: false, rolesConfirmed: true })
+    expect(await drive(w)).toMatchObject({ state: "blocked", blockedReason: "runbook-version", error: expect.stringContaining("1.9.0") })
+    expect(w.arm.order).not.toContain("alerts")
+  })
+
   it("keeps watcher email creation on the script path", async () => {
     const w = await world({ accountExists: false })
     const result = await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody, destinationKinds: ["mail"] })
