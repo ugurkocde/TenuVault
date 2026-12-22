@@ -1,5 +1,6 @@
 import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE } from "../../shared/constants"
 import { hasCompleteMembership, parseAssignedGroupsFile } from "../../shared/intune/assigned-groups"
+import { AUDIT_ARCHIVE_FILE, auditArchive } from "../../shared/intune/audit-archive"
 import { largeIndexes, type LargeEntry } from "../../shared/large-backup"
 import { typeForFolder, type Item } from "../../shared/intune/registry"
 import { backupTypeUse } from "../../shared/services/backup-use"
@@ -71,6 +72,13 @@ export async function verifyHalf(storage: BlobWriter, prefix: string, manifest: 
       if (!parsed || Object.keys(parsed.groups).length !== entry.count) return mismatch(BACKUP_ASSIGNED_GROUPS_FILE)
       completeGroups = Object.values(parsed.groups).filter(hasCompleteMembership).map(group => group.id)
     }
+  }
+  if (manifest?.AuditArchive !== undefined) {
+    const entry = manifest.AuditArchive as { sha256?: unknown } | null
+    if (typeof entry?.sha256 !== "string") return mismatch(AUDIT_ARCHIVE_FILE)
+    const data = await read(AUDIT_ARCHIVE_FILE)
+    authenticate(AUDIT_ARCHIVE_FILE, entry.sha256)
+    try { auditArchive(data, entry) } catch { mismatch(AUDIT_ARCHIVE_FILE) }
   }
   const counts = new Map<string, number>()
   for (const [key, entry] of Object.entries(manifest?.Items ?? {})) {
@@ -147,6 +155,8 @@ export async function verifyHalf(storage: BlobWriter, prefix: string, manifest: 
     const value = await read(name)
     if (name === BACKUP_OWNER_FILE || name === BACKUP_RUN_RECORD_FILE) {
       if (Array.isArray(value)) reject(name)
+    } else if (name === AUDIT_ARCHIVE_FILE && manifest?.AuditArchiveWarning === true) {
+      // A write without an answer left a file the manifest never named. The backup itself does not need it.
     } else {
       authenticate(name)
       if (name === BACKUP_ASSIGNED_GROUPS_FILE) continue

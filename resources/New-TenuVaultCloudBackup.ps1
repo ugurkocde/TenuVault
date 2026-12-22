@@ -127,6 +127,10 @@
     name, at most 200 characters. A rerun without it keeps the name an earlier setup saved;
     pass -TenantName '' to name the tenant by its id again. Without any, reports use the id.
 
+.PARAMETER ArchiveIntuneAudit
+    Enables Intune audit archiving. Omit to keep the previous choice (off if unset).
+    Pass -ArchiveIntuneAudit:$false to turn it off.
+
 .PARAMETER ChangeReport
     Off (default), Names or Full. With Names or Full, every complete backup is compared with the
     previous complete plain backup of the tenant, and a change report (what changed, setting by
@@ -195,6 +199,7 @@ param(
     [string]$TenantName,
     [ValidateSet("Off", "Names", "Full")][string]$ChangeReport = "Off",
     [switch]$ChangeReportWithoutActors,
+    [switch]$ArchiveIntuneAudit,
     [string]$AlertEmail,
     [switch]$NoFailureAlert,
     [switch]$IncludeDeviceCategories,
@@ -303,7 +308,7 @@ $appOnlyExcluded = if ($IncludeDeviceCategories) { "" } else { "DeviceCategories
 $variableNames = @(
     "TenuVaultTenantId-$tenantKey", "TenuVaultStorageAccount-$tenantKey",
     "TenuVaultScope-$tenantKey", "TenuVaultExcludedFolders-$tenantKey", "TenuVaultAppOnlyExcluded-$tenantKey",
-    "TenuVaultChangeReport-$tenantKey", "TenuVaultChangeReportActors-$tenantKey", "TenuVaultTenantName-$tenantKey",
+    "TenuVaultChangeReport-$tenantKey", "TenuVaultChangeReportActors-$tenantKey", "TenuVaultTenantName-$tenantKey", "TenuVaultArchiveIntuneAudit-$tenantKey",
     $secondaryVariable
 )
 # Setups before runbook 1.2.0 also wrote the Key Vault that held the recovery key. The runbook
@@ -1365,6 +1370,10 @@ if ($HybridWorkerGroup) {
     Set-TenuVaultAutomationVariable -Name "TenuVaultHybridWorkerGroup-$tenantKey" -Value $HybridWorkerGroup
     Write-Host "The backup worker needs PowerShell 7.2 and network access to the Blob private endpoint, login.microsoftonline.com and graph.microsoft.com."
     Write-Host "The runbook uses IDENTITY_ENDPOINT when provided, otherwise the worker's managed identity endpoint (IMDS). Grant the Graph roles and storage roles to the identity that supplies the token. Use -GrantToPrincipalId for the worker identity when it supplies the token."
+}
+if ($PSBoundParameters.ContainsKey("ArchiveIntuneAudit")) {
+    $archiveEnabled = if ($ArchiveIntuneAudit) { "true" } else { "false" }
+    Set-TenuVaultAutomationVariable -Name "TenuVaultArchiveIntuneAudit-$tenantKey" -Value $archiveEnabled
 }
 if ($changeReportPassed) { Set-TenuVaultAutomationVariable -Name "TenuVaultChangeReport-$tenantKey" -Value $ChangeReport.ToLowerInvariant() }
 if ($tenantNamePassed) {

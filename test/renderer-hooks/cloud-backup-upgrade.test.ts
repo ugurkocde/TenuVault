@@ -20,7 +20,7 @@ it("asks for a runbook update until Azure reports version 1.11.0 or later", asyn
   const node = document.createElement("div")
   const root = createRoot(node)
   const render = (runbookVersion: string) => act(async () => root.render(createElement(CloudBackupSettings, {
-    tenant: undefined, community: false,
+    tenant: undefined, plan: "pro",
     cloud: { config, status: { ...status, runbookVersion }, statusError: null, refresh: vi.fn(), save: vi.fn(), clear: vi.fn() },
   })))
   try {
@@ -49,7 +49,7 @@ it("only offers a PowerShell setup command for Azure storage", async () => {
   const root = createRoot(node)
   const cloud = { config: null, status: null, statusError: null, refresh: vi.fn(), save: vi.fn(), clear: vi.fn() }
   const render = (storageAccountName: string) => act(async () => root.render(createElement(CloudBackupSettings, {
-    tenant: { credentials: { tenantId: "tenant" }, resources: { storageAccountName } } as Tenant, community: false, cloud,
+    tenant: { credentials: { tenantId: "tenant" }, resources: { storageAccountName } } as Tenant, plan: "pro", cloud,
   })))
   try {
     await render("azurestorage")

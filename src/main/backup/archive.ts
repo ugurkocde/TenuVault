@@ -3,6 +3,7 @@ import type { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
 import { typeForFolder } from '../../shared/intune/registry'
 import { comparableSnapshot } from '../../shared/intune/compare'
+import { AUDIT_ARCHIVE_FILE, auditArchive } from '../../shared/intune/audit-archive'
 const snapshotHash = (value: Record<string, any>) => createHash('sha256').update(JSON.stringify(comparableSnapshot(value))).digest('base64').slice(0, 22)
 import { BlobQuarantinedError, type LocalBlobStore } from '../storage/local-blob-store'
 import { BACKUP_ASSIGNED_GROUPS_FILE, MAX_BACKUP_ARCHIVE_BYTES, MAX_BACKUP_ARCHIVE_FILES, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from '../../shared/constants'
@@ -90,7 +91,15 @@ export async function reviewArchive(raw: Buffer): Promise<ReviewedArchive> {
       throw new Error('Assigned groups do not match the backup manifest')
     }
   }
-  if (files.size !== expected.size + 2 + Number(assignedGroups !== undefined) || metadata.ItemCounts.TotalPolicies !== policyTotal(counts) || Object.entries(metadata.ItemCounts).some(([folder, count]) => folder !== 'TotalPolicies' && count !== (counts[folder] ?? 0))) throw new Error('Backup archive is incomplete or contains extra files')
+  const auditEntry = metadata.AuditArchive
+  if (auditEntry !== undefined) {
+    if (!object(auditEntry) || createHash('sha256').update(files.get(AUDIT_ARCHIVE_FILE) ?? '').digest('hex') !== auditEntry.sha256) throw new Error('The Intune audit archive does not match the backup manifest')
+    auditArchive(parse(AUDIT_ARCHIVE_FILE), auditEntry)
+  } else if (metadata.AuditArchiveWarning === true) {
+    // A write with no acknowledgement can leave a file that the manifest never named.
+    files.delete(AUDIT_ARCHIVE_FILE)
+  }
+  if (files.size !== expected.size + 2 + Number(assignedGroups !== undefined) + Number(auditEntry !== undefined) || metadata.ItemCounts.TotalPolicies !== policyTotal(counts) || Object.entries(metadata.ItemCounts).some(([folder, count]) => folder !== 'TotalPolicies' && count !== (counts[folder] ?? 0))) throw new Error('Backup archive is incomplete or contains extra files')
   files.delete('tenuvault-manifest.json')
   return { tenantId: manifest.sourceTenantId.toLowerCase(), backupId: manifest.backupId, digest: createHash('sha256').update(raw).digest('hex'), files, count: expected.size }
 }

@@ -54,6 +54,8 @@ import { settingsHref } from "@desktop/lib/settings-section"
 
 import { BACKUP_SERVICES, BACKUP_SERVICE_AREAS, matchesBackupService, parseBackupService, type BackupServiceFilter } from "@desktop/lib/backup-service"
 import { LEGACY_FOLDERS } from "../../../../shared/intune/scope"
+import { AUDIT_ARCHIVE_WARNING } from "../../../../shared/intune/audit-archive"
+import { Notice, useSaveNotice } from "@desktop/components/oib/notices"
 
 import { TENUVAULT_CLIENT_ID } from "../../../../shared/tenant-connection"
 import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
@@ -607,6 +609,7 @@ export default function BackupRestorePage() {
               onDownloadOrdinary={offerOrdinary ? () => void download(selected, true) : undefined}
               onExportDevices={() => void exportDevices(selected)}
               onRestore={() => restore(selected)}
+              auditTenant={plan && allows(plan, "auditLog") ? tenant : null}
             />
           )}
         </div>
@@ -737,11 +740,12 @@ interface BackupDetailsProps {
   onDownloadOrdinary?: () => void
   onExportDevices: () => void
   onRestore: () => void
+  auditTenant: BackupTenant | null
   ref: React.Ref<HTMLDivElement>
 }
 
 /** Everything known about one backup, from its metadata and file listing. */
-function BackupDetails({ credentials, service, backup, first, storageAccountName, downloading, exportingDevices, onChanges, onDownload, onDownloadOrdinary, onExportDevices, onRestore, ref }: BackupDetailsProps) {
+function BackupDetails({ credentials, service, backup, first, storageAccountName, downloading, exportingDevices, onChanges, onDownload, onDownloadOrdinary, onExportDevices, onRestore, auditTenant, ref }: BackupDetailsProps) {
   const ui = useUiText()
   const kind = statusKind(backup.status)
   // Damaged or unreadable files of this backup on this device: nothing can be read from it.
@@ -907,6 +911,11 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
         <div>
           <h3 className="mb-3 text-xs font-medium text-gray-500">{ui("backup.contents")}</h3>
           <div className="space-y-4">
+            {auditTenant && backup.auditArchive && <AuditArchiveDetails key={`${auditTenant.credentials.tenantId}/${backup.id}`} backup={backup} tenant={auditTenant} />}
+            {auditTenant && backup.auditArchive && backup.auditArchivePartial && (
+              <p className="rounded-xl bg-gray-50 px-3 py-2.5 text-sm text-gray-700">{ui("backup.auditLogArchivedUpTo", { to: backupDate(backup.auditArchive.to) })}</p>
+            )}
+            {auditTenant && backup.auditArchiveWarning && <p className="rounded-xl bg-amber-50 px-3 py-2.5 text-sm text-amber-900">{uiKnown(AUDIT_ARCHIVE_WARNING)}</p>}
             {groups.map(group => (
               <section key={group.id} aria-label={uiKnown(group.label)}>
                 <h4 className="mb-2 text-sm font-medium text-gray-900">{uiKnown(group.label)}</h4>
@@ -968,6 +977,37 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
           </dl>
         </div>
       </div>
+    </div>
+  )
+}
+
+function AuditArchiveDetails({ backup, tenant }: { backup: BackupSummary; tenant: BackupTenant }) {
+  const ui = useUiText()
+  const notice = useSaveNotice()
+  const window = backup.auditArchive!
+  const exportAudit = (format: "csv" | "json") => void notice.save(async () => {
+    const response = await fetch("/api/download-backup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...tenant.credentials, storageAccountName: tenant.storageAccountName, backupId: backup.id, auditArchiveFormat: format }),
+    })
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || ui("backup.archivedAuditLogNotRead"))
+    const result = await response.json() as { saved: boolean; fileName: string; path?: string }
+    return { ...result, fileName: result.path?.split(/[\\/]/).pop() ?? result.fileName }
+  })
+
+  return (
+    <div className="rounded-xl bg-gray-50 px-3 py-2.5 text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-medium text-gray-900">{ui("backup.intuneAuditLog")}</span>
+        <span className="text-gray-700">{ui("backup.countAuditEvents", { count: window.count })}</span>
+      </div>
+      <p className="mt-1 text-xs text-gray-600">{ui("backup.auditLogWindow", { from: backupDate(window.from), to: backupDate(window.to) })}</p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button variant="outline" size="sm" disabled={notice.saving} onClick={() => exportAudit("json")}>{ui("backup.exportAuditLogJson")}</Button>
+        <Button variant="outline" size="sm" disabled={notice.saving} onClick={() => exportAudit("csv")}>{ui("common.exportCsv")}</Button>
+      </div>
+      <Notice result={notice.result} onDismiss={notice.clear} className="mt-2" />
     </div>
   )
 }

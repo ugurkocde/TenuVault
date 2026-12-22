@@ -1,3 +1,4 @@
+import { AUDIT_ARCHIVE_FILE, auditArchiveWindow } from "../../../../shared/intune/audit-archive"
 import { executionMetadata } from "../../../../main/api/execution-metadata"
 import { maskedItemsNeedingRestoreAccess } from "../../../../shared/intune/scope"
 import { isBearerToken } from "../../../../shared/security"
@@ -184,6 +185,8 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
   const policyCount = Object.entries(counts).reduce((sum, [folder, value]) => (typeForFolder(folder) && !backupTypeUse(typeForFolder(folder)!).policyCount ? sum : sum + value), 0)
   const excluded: string[] = Array.isArray(metadata?.Scope?.Excluded) ? metadata.Scope.Excluded : []
   const included = recordedBackupTypes(metadata)
+  const auditWindow = auditArchiveWindow(metadata?.AuditArchive)
+  const hasAuditFile = filesText.includes(`<Name>${name}/${AUDIT_ARCHIVE_FILE}</Name>`)
 
   const maskedItems = maskedItemsNeedingRestoreAccess(metadata?.MaskedSecretItems)
   return {
@@ -223,6 +226,9 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
     ...manifestCoverage(metadata),
     maskedItems,
     readableTypes: [...backupReadCoverage(metadata).readable],
+    auditArchive: owner.kind === "owned" && hasAuditFile ? auditWindow : undefined,
+    auditArchivePartial: metadata?.AuditArchivePartial === true || undefined,
+    auditArchiveWarning: metadata?.AuditArchiveWarning === true || (metadata?.AuditArchive !== undefined && (!hasAuditFile || !auditWindow)) || undefined,
     size,
     ownSize: size,
     remnant: false,
