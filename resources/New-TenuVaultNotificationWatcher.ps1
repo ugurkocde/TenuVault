@@ -335,6 +335,9 @@ if ($WebhookUrl) {
     } elseif ($WebhookPreset -in @("splunk-raw", "datadog") -and -not $WebhookSecret) {
         throw "-WebhookPreset $WebhookPreset needs -WebhookSecret."
     }
+    if (($WebhookHeaderName -or $WebhookPreset -in @("splunk-raw", "datadog", "elastic-agent")) -and $WebhookSecret -cmatch '[^\x20-\x7e]') {
+        throw "-WebhookSecret is sent in a header, which takes only letters without accents, digits and common symbols. Check that it was copied completely."
+    }
     # ValidateSet ignores case, so the names are stored as the runbook compares them.
     $webhookSettings = [ordered]@{ url = $WebhookUrl; secret = "$WebhookSecret"; format = "$WebhookFormat".ToLowerInvariant(); preset = "$WebhookPreset".ToLowerInvariant(); headerName = "$WebhookHeaderName" }
 } elseif ($WebhookSecret -or $WebhookFormat -or $WebhookPreset -or $WebhookHeaderName) {

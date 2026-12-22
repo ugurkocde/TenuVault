@@ -228,6 +228,16 @@ describe("webhook presets and formats", () => {
     expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: old.id, format: "cef" })).status).toBe(200)
   })
 
+  it("takes no new header secret with characters a header cannot carry, but keeps a stored one and any signing key", async () => {
+    const w = world()
+    const add = (body: Record<string, unknown>) => call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/x", ...body })
+    expect((await add({ preset: "elastic-agent", headerValue: "t\u00e9st" })).body.error).toMatch(/sent in a header/)
+    expect((await add({ headerValue: "k\u00e9y", signRequests: true })).status).toBe(200)
+    const channel = (await add({ headerName: "X-Key", headerValue: "plain" })).body.channel
+    w.deps.records.update<any>(DOMAINS.notificationChannels, TENANT_A, channel.id, (value) => ({ ...value, headerValue: "\u00e4lter" }), { actor: null, reason: "older version" })
+    expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, format: "cef" })).status).toBe(200)
+  })
+
   it("never turns a stored signing key into a header value", async () => {
     const w = world()
     const created = await addChannel(w, { headerName: "X-Key", headerValue: "signing-key", signRequests: true })
