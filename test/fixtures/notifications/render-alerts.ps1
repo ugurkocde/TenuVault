@@ -114,7 +114,7 @@ Write-Output (ConvertTo-TenuVaultCanonicalJson @($overlapping | ForEach-Object {
 
 # Two policies assigned and then updated in one check. One alert also counts assignments, and both show the updates.
 $edits = foreach ($policy in "first", "second") {
-    foreach ($step in @("assigned", $intune[1].at), @("updated", $intune[0].at)) {
+    foreach ($step in @("assigned", $intune[0].at), @("updated", $intune[1].at)) {
         $edit = $intune[1] | Select-Object *
         $edit.auditId = "$policy-$($step[0])"
         $edit.resourceId = "$policy-policy"

@@ -251,7 +251,7 @@ describe("watcher parity", () => {
     expect(eventIds).toHaveLength(2)
     expect(eventIds[0]).toBe(eventIds[1])
     // Assigned and then updated: the update stands for each policy, whether or not assignments count.
-    const edits = ["first", "second"].flatMap((policy) => ([["assigned", intune[1]!.at], ["updated", intune[0]!.at]] as const).map(([changeType, at]): AuditChange => ({ ...intune[1]!, auditId: `${policy}-${changeType}`, resourceId: `${policy}-policy`, changeType, at })))
+    const edits = ["first", "second"].flatMap((policy) => ([["assigned", intune[0]!.at], ["updated", intune[1]!.at]] as const).map(([changeType, at]): AuditChange => ({ ...intune[1]!, auditId: `${policy}-${changeType}`, resourceId: `${policy}-policy`, changeType, at })))
     const editIds = [["updated"], ["updated", "assigned"]].map((changeTypes) => auditMassChangeEnvelope(edits, { deleted: null, changed: 2, changeTypes: changeTypes as MassChangeType[] }, { ...context, includeActor: true })!.eventId)
     expect(editIds[0]).toBe(editIds[1])
     expect(JSON.parse(auditOverlap!)).toEqual(editIds)
