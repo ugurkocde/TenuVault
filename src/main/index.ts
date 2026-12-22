@@ -183,7 +183,7 @@ import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisBenchmarksP
 import { setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl, setCisContentFetch } from "./frameworks/cis-content"
 import { setNativeFrameworkStore, setNativeFrameworkAuthorization, setNativeFrameworkNotifier } from "./frameworks/native"
 import { allows, effectiveRetentionDays, PlanRequired } from "../shared/plans"
-import { isEncryptedStore, LateResultError, osCipher } from "./storage/os-cipher"
+import { hasEncryptedStores, LateResultError, osCipher } from "./storage/os-cipher"
 import { APP_STATE_START_OVER_BUTTON, APP_STATE_START_OVER_DETAIL, LockedStoreError, SecureStore, UnreadableStoreError, type Cipher } from "./storage/secure-store"
 import { Preferences } from "./preferences"
 import { AppTray } from "./tray"
@@ -307,15 +307,18 @@ async function storeCipher(): Promise<{ cipher: Cipher; encrypted: boolean }> {
     return { cipher: await osCipher(safeStorage, linux ? "v10" : undefined), encrypted: true }
   } catch (error) {
     // Without encryption, an encrypted profile would look unreadable and the app would offer to start over.
-    if (app.isPackaged || error instanceof LateResultError || isEncryptedStore(join(app.getPath("userData"), "app-state.bin"))) throw error
+    if (app.isPackaged || error instanceof LateResultError || hasEncryptedStores(app.getPath("userData"))) throw error
     console.warn("[storage] OS encryption unavailable, storing data unencrypted (development only).", error)
     return { cipher: { encrypt: (text) => Buffer.from(text, "utf8"), decrypt: (data) => data.toString("utf8") }, encrypted: false }
   }
 }
 
-/** Tells a waiting user why TenuVault closes when the credential store refused access. */
+/**
+ * Tells a waiting user why TenuVault closes when the credential store refused access. Not after a start
+ * in the background: the message would keep the app running, and scheduled runs would leave it to that app.
+ */
 function reportLockedStore(error: unknown): void {
-  if (error instanceof LockedStoreError && (!headless || openRequested)) dialog.showErrorBox("TenuVault cannot unlock its saved data.", error.message)
+  if (error instanceof LockedStoreError && (!startedHidden || openRequested)) dialog.showErrorBox("TenuVault cannot unlock its saved data.", error.message)
 }
 
 /**

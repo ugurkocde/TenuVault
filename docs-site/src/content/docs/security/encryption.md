@@ -136,7 +136,7 @@ The **Download** button on a backup creates a ZIP file with the backup's content
 
 ## If TenuVault cannot unlock its data
 
-If the operating system refuses access, for example because a macOS Keychain prompt was denied, TenuVault shows **TenuVault cannot unlock its saved data.** and closes. Nothing is changed. Allow access, then start TenuVault again.
+If the operating system refuses access, for example because a macOS Keychain prompt was denied, TenuVault shows **TenuVault cannot unlock its saved data.** and closes. Nothing is changed. Allow access, then start TenuVault again. When TenuVault was started in the background, at sign-in or for a scheduled backup, it closes without this message.
 
 If the operating system gives access but the saved data cannot be decrypted, for example because another Windows or macOS user created it or the macOS Keychain was replaced, the same message offers two choices:
 

@@ -2,7 +2,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { isEncryptedStore, LateResultError, osCipher, settled, type AsyncSafeStorage } from "../src/main/storage/os-cipher"
+import { hasEncryptedStores, LateResultError, osCipher, settled, type AsyncSafeStorage } from "../src/main/storage/os-cipher"
+import { DirectoryRestoreStore } from "../src/main/storage/directory-restore-store"
 import { LockedStoreError, SecureStore, UnreadableStoreError, type Cipher } from "../src/main/storage/secure-store"
 
 /** What `encryptString` and `decryptString` did in earlier versions, on the same format as the asynchronous methods. */
@@ -122,12 +123,18 @@ describe("osCipher", () => {
   })
 })
 
-it("tells an encrypted store from a plain one", () => {
-  expect(isEncryptedStore(file)).toBe(false)
-  new SecureStore(file, { encrypt: (text) => Buffer.from(text), decrypt: (data) => data.toString() }).set("a", "1")
-  expect(isEncryptedStore(file)).toBe(false)
-  new SecureStore(join(root, "encrypted.bin"), earlier).set("a", "1")
-  expect(isEncryptedStore(join(root, "encrypted.bin"))).toBe(true)
+it.each(["app-state.bin", "token-cache.bin", "workspace.bin", "drift-results.bin", "directory-restore"])("finds encrypted data in %s of a profile", (name) => {
+  const plain: Cipher = { encrypt: (text) => Buffer.from(text), decrypt: (data) => data.toString() }
+  const save = (cipher: Cipher) => name === "directory-restore"
+    ? new DirectoryRestoreStore(join(root, name), cipher).set("restore.directory.a", "1")
+    : new SecureStore(join(root, name), cipher).set("a", "1")
+  expect(hasEncryptedStores(root)).toBe(false)
+  save(plain)
+  expect(hasEncryptedStores(root)).toBe(false)
+  rmSync(join(root, name), { recursive: true })
+  save(earlier)
+  // Another store that is plain or missing does not hide it.
+  expect(hasEncryptedStores(root)).toBe(true)
 })
 
 describe("settled", () => {
