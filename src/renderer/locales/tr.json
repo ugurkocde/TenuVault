@@ -3771,6 +3771,7 @@
       "microsoftGraphDidNotRespond": "Microsoft Graph bu hizmetin art arda {{1}} isteğine yanıt vermediğinden hizmetin geri kalanı okunmadı.",
       "microsoftGraphRefusedAccessTo": "Microsoft Graph, başvurulan Entra gruplarına erişimi reddetti. Atanan tüm grupların anlık görüntülerini yakalamak için GroupMember.Read.All (veya Group.Read.All) iznini ekleyin.",
       "microsoftGraphRefusedAccessToIntune": "Microsoft Graph, Intune tarafından yönetilen cihazlara erişimi reddetti. Entra cihazları donanım anahtarları olmadan yedeklendi: bunları yakalamak için DeviceManagementManagedDevices.Read.All iznini ekleyin.",
+      "microsoftGraphRefusedAccessToMembers": "Microsoft Graph, başvurulan Entra gruplarının üyelerine erişimi reddetti. Grup üyeliklerini yakalamak için GroupMember.Read.All (veya Group.Read.All) iznini ekleyin.",
       "microsoftGraphRefusedThisRead": "Microsoft Graph bu okumayı reddetti (HTTP 403). TenuVault bu istek için izinleri doğrulayamadı.",
       "microsoftGraphRequestFailedHttp": "Microsoft Graph isteği başarısız oldu (HTTP {{1}}).",
       "microsoftGraphReturnedACollection": "Microsoft Graph, şu değeri içermeyen bir koleksiyon girdisi döndürdü: {{1}}",

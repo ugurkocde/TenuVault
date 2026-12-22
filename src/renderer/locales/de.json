@@ -3771,6 +3771,7 @@
       "microsoftGraphDidNotRespond": "Microsoft Graph hat auf {{1}} aufeinanderfolgende Anforderungen dieses Dienstes nicht geantwortet, daher wurde der Rest des Dienstes nicht gelesen.",
       "microsoftGraphRefusedAccessTo": "Microsoft Graph hat den Zugriff auf referenzierte Entra-Gruppen verweigert. Fügen Sie GroupMember.Read.All (oder Group.Read.All) hinzu, um alle Momentaufnahmen zugewiesener Gruppen zu erfassen.",
       "microsoftGraphRefusedAccessToIntune": "Microsoft Graph hat den Zugriff auf die von Intune verwalteten Geräte verweigert. Entra-Geräte wurden ohne Hardwareschlüssel gesichert: Fügen Sie DeviceManagementManagedDevices.Read.All hinzu, um diese zu erfassen.",
+      "microsoftGraphRefusedAccessToMembers": "Microsoft Graph hat den Zugriff auf Mitglieder referenzierter Entra-Gruppen verweigert. Fügen Sie GroupMember.Read.All (oder Group.Read.All) hinzu, um die Gruppenmitgliedschaften zu erfassen.",
       "microsoftGraphRefusedThisRead": "Microsoft Graph hat diesen Lesevorgang abgelehnt (HTTP 403). TenuVault konnte die Berechtigungen für diese Anforderung nicht überprüfen.",
       "microsoftGraphRequestFailedHttp": "Microsoft Graph-Anforderung fehlgeschlagen (HTTP {{1}}).",
       "microsoftGraphReturnedACollection": "Microsoft Graph hat einen Sammlungseintrag ohne {{1}} zurückgegeben",
