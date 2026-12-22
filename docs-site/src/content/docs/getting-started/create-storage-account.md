@@ -87,7 +87,7 @@ If you cannot run PowerShell, create the same account in the [Azure portal](http
 2. Choose the subscription, a resource group (a dedicated one such as `rg-tenuvault-backups`) and the region your backup data must stay in.
 3. Enter a storage account name. **Performance:** Standard. **Redundancy:** locally redundant storage, or geo-redundant storage when these backups are the only copy.
 4. On **Advanced**: **Require secure transfer** on, **Minimum TLS version** 1.2, **Allow storage account key access** off, **Allow Blob anonymous access** off, **Default access tier** Hot. Leave hierarchical namespace off.
-5. On **Data protection**, turn on soft delete for blobs and for containers, 7 days each. For immutable backups, turn on blob versioning, then enable version-level immutability when creating the backup container and configure its default policy. [Microsoft's setup steps](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-policy-configure-version-scope)
+5. On **Data protection**, turn on soft delete for blobs and for containers, 7 days each. For immutable backups, also turn on blob versioning. Then, before the first backup, create both backup containers, `intune-backups` and `intune-backups-large`, with version-level immutability enabled and configure the default policy of each. TenuVault creates a missing container without a policy, so its backups would be unprotected. [Microsoft's setup steps](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-policy-configure-version-scope)
 6. Review and create the account.
 
 ### 2. Grant access to your Intune admins

@@ -70,6 +70,8 @@ export interface BlobProtection {
   immutableUntil: number
   /** A policy whose end Azure did not return in a readable form. */
   unknownExpiry: boolean
+  /** The files Azure reported on. Undefined for an account that does not know the listing options. */
+  files?: Set<string>
 }
 
 /** Writes blobs to Azure or, for local accounts, to the encrypted store via the fetch bridge. */
@@ -171,9 +173,13 @@ export class BlobWriter {
       const query = new URLSearchParams({ restype: "container", comp: "list", prefix: physicalPrefix ? prefix : backupBlobName(prefix), ...(delimiter ? { delimiter } : {}), ...(protection ? { include: "immutabilitypolicy,legalhold" } : {}), ...(marker ? { marker } : {}) })
       const xml = await this.request(`${container}?${query.toString()}`, { method: "GET" }, async (response) => {
         if (response.status === 404) return null
-        // An account without support for these options has no version-level protection to report.
-        // Container policies still refuse the delete itself.
-        if (protection && response.status === 400) return null
+        // Only Azure's own refusal of the options, on the first page, means an account without version-level
+        // protection. Any other error leaves the protection unknown.
+        if (protection && !marker && response.status === 400
+          && ["InvalidQueryParameterValue", "UnsupportedQueryParameter"].includes(response.headers.get("x-ms-error-code") ?? "")) {
+          delete protection.files
+          return null
+        }
         if (!response.ok) throw await storageFailure(response, this.account)
         return response.text()
       })
@@ -190,7 +196,8 @@ export class BlobWriter {
             const until = Date.parse(policy[1] ?? "")
             if (Number.isFinite(until)) protection.immutableUntil = Math.max(protection.immutableUntil, until)
             else protection.unknownExpiry = true
-          }
+          } else if (/<ImmutabilityPolicyMode>/.test(properties)) protection.unknownExpiry = true
+          protection.files?.add(name)
         }
         blobs.push(name)
         const size = /<Content-Length>(\d+)<\/Content-Length>/.exec(properties)?.[1]
@@ -228,7 +235,7 @@ export class BlobWriter {
    * previous version, so the refusal of a delete is no evidence that nothing was protected.
    */
   async folderProtection(prefix: string): Promise<BlobProtection> {
-    const protection: BlobProtection = { legalHold: false, immutableUntil: 0, unknownExpiry: false }
+    const protection: BlobProtection = { legalHold: false, immutableUntil: 0, unknownExpiry: false, files: new Set() }
     await this.list(prefix, "", undefined, false, protection)
     if (backupContainer(prefix) === LARGE_BACKUP_CONTAINER) await this.list(prefix, "", LARGE_BACKUP_CONTAINER, true, protection)
     return protection

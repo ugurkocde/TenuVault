@@ -58,6 +58,8 @@ function setupAzure(options: {
   serverTime?: () => Date | null
   graphTime?: () => Date | null
   override?: (url: URL, request: Request) => Response | Promise<Response> | undefined
+  /** Properties Azure adds for a file when a listing asks for immutability policies and legal holds. */
+  protection?: (name: string) => string
 } = {}) {
   vi.useFakeTimers()
   vi.setSystemTime(NOW)
@@ -102,7 +104,7 @@ function setupAzure(options: {
           }))].map(stored => stored.endsWith(delimiter)
             ? `<BlobPrefix><Name>${stored}</Name></BlobPrefix>`
             : `<Blob><Name>${stored}</Name><Properties><Etag>${etagOf(`${container}/${stored}`)}</Etag></Properties></Blob>`)
-        : names.map(stored => `<Blob><Name>${stored}</Name><Properties><Content-Length>${saved.get(`${container}/${stored}`)!.byteLength}</Content-Length><Etag>${etagOf(`${container}/${stored}`)}</Etag></Properties></Blob>`)
+        : names.map(stored => `<Blob><Name>${stored}</Name><Properties><Content-Length>${saved.get(`${container}/${stored}`)!.byteLength}</Content-Length><Etag>${etagOf(`${container}/${stored}`)}</Etag>${url.searchParams.get("include") === "immutabilitypolicy,legalhold" ? options.protection?.(stored) ?? "" : ""}</Properties></Blob>`)
       return new Response(`<Blobs>${entries.join("")}</Blobs>`)
     }
     if (sent.method === "PUT") {
@@ -836,14 +838,10 @@ describe("retention of assigned groups in Azure backups", () => {
   describe("version-level immutability", () => {
     const old = "backup-2026-08-01-020000/", newer = "backup-2026-10-01-020000/"
     /** Azure as documented: a delete of a protected current version succeeds, only the listing reports the protection. */
-    const protectedAzure = (properties: string, listing?: () => Response) => {
+    const protectedAzure = (properties: string, listing?: (url: URL) => Response | undefined) => {
       const azure = setupAzure({
-        override: (url, request) => {
-          if (request.method !== "GET" || url.searchParams.get("include") !== "immutabilitypolicy,legalhold") return
-          if (listing) return listing()
-          const prefix = url.searchParams.get("prefix")!
-          return new Response(`<Blobs><Blob><Name>${prefix}metadata.json</Name><Properties><Etag>"a"</Etag></Properties></Blob><Blob><Name>${prefix}DeviceConfigurations/Old.json</Name><Properties><Etag>"b"</Etag>${properties}</Properties></Blob></Blobs>`)
-        },
+        protection: name => name.endsWith("Old.json") ? properties : "",
+        override: url => url.searchParams.has("include") ? listing?.(url) : undefined,
       })
       for (const prefix of [old, newer]) {
         azure.folder(prefix)
@@ -853,10 +851,13 @@ describe("retention of assigned groups in Azure backups", () => {
     }
     const deletes = (azure: ReturnType<typeof setupAzure>) => azure.calls.filter(call => call.request.method === "DELETE" && call.name.startsWith(old))
 
+    const refusal = (code?: string, status = 400) => new Response(null, { status, headers: code ? { "x-ms-error-code": code } : {} })
+
     it.each([
       ["an active policy", "<ImmutabilityPolicyUntilDate>Fri, 01 Jan 2100 00:00:00 GMT</ImmutabilityPolicyUntilDate><ImmutabilityPolicyMode>unlocked</ImmutabilityPolicyMode>", "ends on 2100-01-01"],
       ["a legal hold", "<LegalHold>true</LegalHold>", "protected by the storage account's immutability policy or legal hold"],
-      ["an unreadable policy end", "<ImmutabilityPolicyUntilDate />", "without a readable end date"],
+      ["an unreadable policy end", "<ImmutabilityPolicyUntilDate />", "in a readable form"],
+      ["a policy without an end", "<ImmutabilityPolicyMode>locked</ImmutabilityPolicyMode>", "in a readable form"],
     ])("keeps the whole backup when one file has %s", async (_name, properties, message) => {
       const azure = protectedAzure(properties)
       const job = await runBackup(azure.createEngine())
@@ -868,7 +869,7 @@ describe("retention of assigned groups in Azure backups", () => {
 
     it.each([
       ["an expired policy", "<ImmutabilityPolicyUntilDate>Wed, 01 Jan 2020 00:00:00 GMT</ImmutabilityPolicyUntilDate><LegalHold>false</LegalHold>", undefined],
-      ["an account that does not support the listing options", "", () => new Response(null, { status: 400, headers: { "x-ms-error-code": "InvalidQueryParameterValue" } })],
+      ["an account that does not know the listing options", "", () => refusal("InvalidQueryParameterValue")],
     ])("removes the expired backup with %s", async (_name, properties, listing) => {
       const azure = protectedAzure(properties, listing)
       const job = await runBackup(azure.createEngine())
@@ -876,8 +877,15 @@ describe("retention of assigned groups in Azure backups", () => {
       expect(azure.has(`${newer}metadata.json`)).toBe(true)
     })
 
-    it("deletes nothing when the protection cannot be read", async () => {
-      const azure = protectedAzure("", () => new Response(null, { status: 403, headers: { "x-ms-error-code": "AuthorizationPermissionMismatch" } }))
+    it.each([
+      ["is refused", () => refusal("AuthorizationPermissionMismatch", 403)],
+      ["fails without a reason from Azure", () => refusal()],
+      ["is refused on a later page", (url: URL) => url.searchParams.has("marker") ? refusal("InvalidQueryParameterValue")
+        : new Response(`<Blobs><Blob><Name>${old}metadata.json</Name><Properties /></Blob></Blobs><NextMarker>page-2</NextMarker>`)],
+      ["leaves out a file", () => new Response(`<Blobs><Blob><Name>${old}metadata.json</Name><Properties /></Blob></Blobs>`)],
+      ["is no listing", () => new Response("<html>Sign in to the network</html>")],
+    ])("deletes nothing when the answer about the protection %s", async (_name, listing) => {
+      const azure = protectedAzure("", listing)
       const job = await runBackup(azure.createEngine())
       expect(deletes(azure)).toEqual([])
       expect(job.status).toBe("Completed")
@@ -1216,9 +1224,11 @@ describe("replacement protection, deletion journal, cursor safety, and per-backu
       }
       let failSecondItem = true
       let mutateLargeReplacement = false
+      let held = false
       let currentLargeFolder = () => ""
       const { fetch, has, seed, keys } = setupAzure({
         progress,
+        protection: name => held && name.endsWith(`${item2.id}.json`) ? "<LegalHold>true</LegalHold>" : "",
         override: (url, req) => {
           if (url.hostname === "graph.microsoft.com") {
             return Response.json({ value: [] })
@@ -1260,6 +1270,19 @@ describe("replacement protection, deletion journal, cursor safety, and per-backu
       expect(job1.log.join("\n")).toContain("Retention partly removed")
       expect(has(`${target}AuthorizationPolicy/${item2.id}.json`)).toBe(true)
       expect(has(`${target}metadata.json`)).toBe(true)
+
+      // A legal hold on the remaining payload also stops a resumed deletion of a large backup.
+      failSecondItem = false
+      held = true
+      await vi.advanceTimersByTimeAsync(1_000)
+      const engHeld = createLargeEngine()
+      const jobHeld = engHeld.start({ tenantId: TENANT, clientId: "client", storageAccountName: "contoso", scope: largeScope })
+      await engHeld.waitForJob(jobHeld)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(jobHeld.log.join("\n")).toContain("Kept 1 older backup protected by")
+      expect(has(`${target}AuthorizationPolicy/${item2.id}.json`)).toBe(true)
+      expect(has(`${target}metadata.json`)).toBe(true)
+      held = false
 
       // Run 2 mutates the replacing large backup before cleanup commits -> must stop deleting and keep target.
       failSecondItem = false

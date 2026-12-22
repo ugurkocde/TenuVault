@@ -16,7 +16,7 @@ export { ProtectedBlobError, isImmutabilityRefusal } from "./request"
 import { createHash, randomUUID } from "node:crypto"
 import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_FORMAT_VERSION, BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
 import { resolveBackupOwnership, type OwnershipFile } from "../../shared/backup-ownership"
-import { BlobLeaseError, BlobWriter, ReplacementChangedError, wasDeleteConfirmedUnchanged, type ExpectedReplacement } from "./blob-writer"
+import { BlobLeaseError, BlobWriter, type BlobProtection, ReplacementChangedError, wasDeleteConfirmedUnchanged, type ExpectedReplacement } from "./blob-writer"
 import { createRetentionLeaseManager, hardLinksUnsupportedWarning, LEASE_DURATION_MS, LEASE_DURATION_SECONDS, leaseFailureKey, PERMANENT_LEASE_FAILURE_RUNS, permanentLeaseFailureWarning } from "./retention-lease"
 import { RetentionBudget, RetentionBudgetError, RETENTION_LIMITS, type RetentionLimits } from "./retention-budget"
 import { readRetentionProgress, retentionIdentity, type DeletionJournalEntry, type FreshVerificationProgress, type RetentionProgressStore } from "./retention-progress"
@@ -2370,7 +2370,7 @@ export class BackupEngine {
     let unowned = 0
     let protectedKept = 0
     let protectedUntil = 0
-    let unknownExpiry = false
+    let unknownProtection = false
     let unverified = unreadable.size + newestCompanionWarnings
     let replacementChangedDuringRun: string | undefined
     const plan: Array<{
@@ -3074,14 +3074,16 @@ export class BackupEngine {
         if (!localStorage) {
           // Checked for the whole backup before its first delete: one protected file keeps all of it.
           const checker = metered()
-          const protections = []
+          const protections: BlobProtection[] = []
           for (const prefix of unit.prefixes) protections.push(await checker.folderProtection(prefix))
-          const active = protections.filter(({ legalHold, immutableUntil, unknownExpiry }) => legalHold || unknownExpiry || immutableUntil > now)
-          if (active.length) {
-            for (const protection of active) {
+          // An answer that leaves out a file says nothing about the protection of that file.
+          const reported = protections.every(protection => protection.files)
+          const missing = reported && unit.halves.some(half => [...half.blobs.keys()].some(name => !protections.some(protection => protection.files!.has(name))))
+          if (missing || protections.some(protection => protection.legalHold || protection.unknownExpiry || protection.immutableUntil > now)) {
+            for (const protection of protections) {
               if (protection.immutableUntil > now) protectedUntil = Math.max(protectedUntil, protection.immutableUntil)
-              unknownExpiry ||= protection.unknownExpiry
             }
+            if (missing || protections.some(protection => protection.unknownExpiry)) unknownProtection = true
             if (unit.remnant) {
               remnants.kept++
               remnants.keptBytes += unit.halves.reduce((sum, half) => sum + [...half.blobs.keys()].reduce((total, name) => total + (half.listing.sizes.get(name) ?? 0), 0), 0)
@@ -3323,8 +3325,8 @@ export class BackupEngine {
         this.write(job, `Kept ${protectedKept} older backup${protectedKept === 1 ? "" : "s"} protected by the storage account's immutability policy or legal hold.`, "info")
       }
       if (protectedUntil > 0) this.write(job, `The latest immutability policy of these backups ends on ${new Date(protectedUntil).toISOString().slice(0, 10)}.`, "info")
-      if (unknownExpiry) {
-        this.write(job, "Azure returned an immutability policy without a readable end date, so TenuVault kept the backup.", "info")
+      if (unknownProtection) {
+        this.write(job, "TenuVault kept backups because Azure did not report the protection of every file in a readable form.", "info")
       }
       if (unowned > 0) this.write(job, `Kept ${unowned} older backup${unowned === 1 ? "" : "s"} not recorded as this tenant's (another tenant's, without readable metadata, or from an earlier version in a container another tenant also uses).`, "info")
       return warnings
