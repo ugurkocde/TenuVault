@@ -306,7 +306,8 @@ async function storeCipher(): Promise<{ cipher: Cipher; encrypted: boolean }> {
     if (linux && safeStorage.getSelectedStorageBackend() === "basic_text") throw new LockedStoreError()
     return { cipher: await osCipher(safeStorage, linux ? "v10" : undefined), encrypted: true }
   } catch (error) {
-    if (app.isPackaged) throw error
+    // Only a missing credential store: any other failure must not make an encrypted profile look unreadable.
+    if (app.isPackaged || !(error instanceof LockedStoreError)) throw error
     console.warn("[storage] OS encryption unavailable, storing data unencrypted (development only).", error)
     return { cipher: { encrypt: (text) => Buffer.from(text, "utf8"), decrypt: (data) => data.toString("utf8") }, encrypted: false }
   }

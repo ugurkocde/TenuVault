@@ -2,7 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { osCipher, settled, type AsyncSafeStorage } from "../src/main/storage/os-cipher"
+import { LateResultError, osCipher, settled, type AsyncSafeStorage } from "../src/main/storage/os-cipher"
 import { LockedStoreError, SecureStore, UnreadableStoreError, type Cipher } from "../src/main/storage/secure-store"
 
 /** What `encryptString` and `decryptString` did in earlier versions, on the same format as the asynchronous methods. */
@@ -85,7 +85,7 @@ describe("osCipher", () => {
     const store = new SecureStore(file, cipher)
     store.set("a", "1")
     for (mode of ["fails", "late"] as const) {
-      expect(() => store.set("a", "2")).toThrow(LockedStoreError)
+      expect(() => store.set("a", "2")).toThrow(mode === "fails" ? LockedStoreError : LateResultError)
       expect(store.get("a")).toBe("1")
       expect(new SecureStore(file, earlier).get("a")).toBe("1")
       expect(readdirSync(root)).toEqual(["app-state.bin"])
@@ -98,7 +98,7 @@ describe("osCipher", () => {
     await expect(osCipher(electron({ decrypt: refuse }))).rejects.toThrow(LockedStoreError)
     await expect(osCipher(electron({ decrypt: () => "something else" }))).rejects.toThrow(LockedStoreError)
     // An Electron whose promises settle later than today's.
-    await expect(osCipher({ ...electron(), encryptStringAsync: async (text) => { await Promise.resolve(); return earlier.encrypt(text) } })).rejects.toThrow(LockedStoreError)
+    await expect(osCipher({ ...electron(), encryptStringAsync: async (text) => { await Promise.resolve(); return earlier.encrypt(text) } })).rejects.toThrow(LateResultError)
   })
 
   it("refuses the fixed key Electron falls back to on Linux", async () => {
@@ -108,6 +108,19 @@ describe("osCipher", () => {
 })
 
 describe("settled", () => {
+  it("never answers a call with the late result of an earlier one", async () => {
+    let resolve!: (value: string) => void, reject!: (error: Error) => void
+    const value = new Promise<string>((done) => { resolve = done }), error = new Promise<string>((_done, fail) => { reject = fail })
+    expect(settled(value)).toBeNull()
+    expect(settled(error)).toBeNull()
+    resolve("earlier save")
+    reject(new Error("earlier failure"))
+    await Promise.resolve()
+    // The callbacks of both earlier calls run during this one.
+    expect(settled(new Promise(() => {}))).toBeNull()
+    expect(settled(Promise.resolve("this save"))).toEqual({ value: "this save" })
+  })
+
   it("returns the outcome without running anything else that is waiting", async () => {
     const order: string[] = []
     void Promise.resolve().then(() => order.push("other work"))

@@ -7,28 +7,37 @@ export interface AsyncSafeStorage {
   decryptStringAsync: (data: Buffer) => Promise<{ result: string }>
 }
 
+/** This Electron answers later than the stores need. The credential store itself may be fine. */
+export class LateResultError extends Error {
+  constructor() {
+    super("safeStorage did not finish its work before it returned")
+    this.name = "LateResultError"
+  }
+}
+
 type Outcome<T> = { value: T } | { error: unknown } | null
 
 // A context with its own microtask queue, which Node empties before `runInContext` returns
 // (`microtaskMode`, see the Node documentation of `vm`). Nothing else ever runs in it.
-const context = createContext({ promise: null, outcome: null }, { microtaskMode: "afterEvaluate" })
-const settle = new Script("promise.then(value => { outcome = { value } }, error => { outcome = { error } })")
+const context = createContext({ call: null }, { microtaskMode: "afterEvaluate" })
+const settle = new Script("(call => { call.promise.then(value => { call.outcome = { value } }, error => { call.outcome = { error } }) })(call)")
 
 /** What a promise has already settled to, or null while it is still pending. */
 export function settled<T>(promise: Promise<T>): Outcome<T> {
-  context.promise = promise
-  context.outcome = null
+  // An object for this call only: a promise that settles later must not answer a later call.
+  const call: { promise: Promise<T>; outcome: Outcome<T> } = { promise, outcome: null }
+  context.call = call
   try {
     settle.runInContext(context)
-    return context.outcome as Outcome<T>
+    return call.outcome
   } finally {
-    context.promise = context.outcome = null
+    context.call = null
   }
 }
 
 function now<T>(promise: Promise<T>): T {
   const outcome = settled(promise)
-  if (!outcome) throw new LockedStoreError()
+  if (!outcome) throw new LateResultError()
   if ("error" in outcome) throw outcome.error
   return outcome.value
 }
@@ -40,7 +49,7 @@ function now<T>(promise: Promise<T>): T {
  * A save must be on disk when it returns, because the restore journals rely on that, so the stores need
  * a synchronous cipher. The methods Electron 46 keeps return promises, but once the credential store has
  * answered the first call, they do all their work before they return, and the promise is settled already.
- * If that ever changes, this function throws at startup and nothing is read or written.
+ * If that ever changes, this function throws LateResultError at startup and nothing is read or written.
  *
  * Throws LockedStoreError when encryption does not work. `isAsyncEncryptionAvailable` cannot tell: it says
  * yes even after a refused Keychain prompt. `refusedPrefix` marks data encrypted with a key that protects nothing.
@@ -51,7 +60,7 @@ export async function osCipher(storage: AsyncSafeStorage, refusedPrefix?: string
       try {
         return now(storage.encryptStringAsync(text))
       } catch (error) {
-        throw error instanceof LockedStoreError ? error : new LockedStoreError(error)
+        throw error instanceof LateResultError ? error : new LockedStoreError(error)
       }
     },
     decrypt: (data) => {
@@ -72,7 +81,7 @@ export async function osCipher(storage: AsyncSafeStorage, refusedPrefix?: string
     const refused = refusedPrefix !== undefined && data.subarray(0, refusedPrefix.length).toString("latin1") === refusedPrefix
     if (!refused && cipher.decrypt(data) === probe) return cipher
   } catch (error) {
-    throw error instanceof LockedStoreError ? error : new LockedStoreError(error)
+    throw error instanceof LockedStoreError || error instanceof LateResultError ? error : new LockedStoreError(error)
   }
   throw new LockedStoreError()
 }
