@@ -219,7 +219,7 @@ describe("webhook presets and formats", () => {
 
   it("does not take a header name TenuVault sends itself, but keeps a channel that has one", async () => {
     const w = world()
-    for (const headerName of ["X-TenuVault-Event-Id", "x-tenuvault-signature", "X-Splunk-Request-Channel"]) {
+    for (const headerName of ["X-TenuVault-Event-Id", "x-tenuvault-signature", "X-Splunk-Request-Channel", "Range", "date"]) {
       const refused = await addChannel(w, { headerName, headerValue: "v" })
       expect(refused.status).toBe(400)
       expect(refused.body.error).toContain("Pick another header name")

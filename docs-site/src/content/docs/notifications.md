@@ -60,6 +60,8 @@ Webhook and Teams Workflows URLs must use public HTTPS addresses in the desktop 
 | Sumo Logic | The address of an HTTP Logs and Metrics Source | None: the address is the credential, so keep it private | Flat JSON (default), CEF, Standard JSON |
 | Elastic Agent | The address of the Custom HTTP Endpoint Logs integration | A secret header, `X-Elastic-Secret` by default. Set the same name and value in the integration | Flat JSON (default), Standard JSON |
 
+A secret needs a header name that nothing else uses. TenuVault refuses `X-Splunk-Request-Channel`, every name that starts with `X-TenuVault-`, and standard names such as `Host`, `Range` or `Date`.
+
 Datadog gets each event as a log with `ddsource` and `service` set to `tenuvault`, `ddtags` with the tenant id and event type, the title as `message`, and `source` renamed to `eventSource`, because Datadog reserves `source`.
 
 **Body format** decides what the request body is:
