@@ -97,15 +97,22 @@ async function names(graph: GraphCall, kind: Exclude<ReferenceKind, "group">, me
   }
 }
 
-/** Findings for mapped filters of another platform or management type than the source's: Intune refuses them after the settings are written. */
+/**
+ * Findings for mapped filters of another platform or management type than the source's: Intune refuses
+ * them after the settings are written. A source filter that cannot be read cannot be compared, so it blocks too.
+ */
 async function filterKindFindings(source: GraphCall, target: GraphCall, references: ReferenceResolution[], listings: TargetListings): Promise<DependencyFinding[]> {
   const mapped = references.filter((reference) => reference.kind === "filter" && reference.state === "mapped")
   if (!mapped.length) return []
   const kinds = async (graph: GraphCall, memo: ListingMemo) => new Map((await listAll(graph, `${LISTS.filter.path}?$select=id,platform,assignmentFilterManagementType`, memo)).map((item) => [String(item.id).toLowerCase(), `${item.platform}/${item.assignmentFilterManagementType ?? "devices"}`]))
-  const [from, to] = await Promise.all([kinds(source, listings.source).catch(() => new Map<string, string>()), kinds(target, listings.target)])
+  const [from, to] = await Promise.all([kinds(source, listings.source).catch((error: unknown) => {
+    if (error instanceof GraphReadError && (error.status === 401 || error.status === 403)) return new Map<string, string>()
+    throw error
+  }), kinds(target, listings.target)])
   return mapped.flatMap((reference): DependencyFinding[] => {
     const wanted = from.get(reference.sourceId.toLowerCase())
-    if (!wanted || wanted === to.get(reference.targetId!.toLowerCase())) return []
+    if (!wanted) return [{ code: "rejected-mapping", severity: "blocking", message: `The assignment filter "${reference.sourceName ?? reference.sourceId}" could not be read in the source tenant, so its mapping cannot be checked.` }]
+    if (wanted === to.get(reference.targetId!.toLowerCase())) return []
     return [{ code: "rejected-mapping", severity: "blocking", message: `The assignment filter "${reference.targetName ?? reference.targetId}" is for another platform or management type than "${reference.sourceName ?? reference.sourceId}". Map a filter of the same kind.` }]
   })
 }

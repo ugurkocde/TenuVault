@@ -1584,6 +1584,7 @@ describe("Copy to Tenants assignment option", () => {
     target.assignments = existing
     const writes = destination.writeCount()
     context.source.groupsForbidden = true
+    context.source.filters = [{ id: filterId, displayName: "Corporate devices" }]
     destination.groupsForbidden = true
     destination.filters = [{ id: newFilter, displayName: "Corporate devices" }]
     context.policy.assignments = [assignment]
@@ -1616,6 +1617,7 @@ describe("Copy to Tenants assignment option", () => {
     context.policy.assignments = [assignment]
     context.policy.roleScopeTagIds = ["2"]
     context.source.groups.set(groupId, { id: groupId, displayName: "Windows pilot" })
+    context.source.filters = [{ id: filterId, displayName: "Corporate devices" }]
     const destination = context.targets[TENANT_B]!
     destination.groups.set(newGroup, { id: newGroup, displayName: "Windows pilot", securityEnabled: true, groupTypes: [] })
     destination.filters = [{ id: newFilter, displayName: "Corporate devices" }]
@@ -1660,7 +1662,19 @@ describe("Copy to Tenants assignment option", () => {
       expect(blocked.items[0].findings).toContainEqual({ code: "rejected-mapping", severity: "blocking", message: 'The assignment filter "Corporate" is for another platform or management type than "Corporate devices". Map a filter of the same kind.' })
     }
     expect(destination.writeCount()).toBe(0)
-    expect((await planned({ platform: "windows10AndLater", assignmentFilterManagementType: "devices" })).status).toBe("in-review")
+    const same = { platform: "windows10AndLater", assignmentFilterManagementType: "devices" }
+    expect((await planned(same)).status).toBe("in-review")
+    // A filter the source no longer has, or refuses to show, cannot be compared.
+    const unread = expect.objectContaining({ code: "rejected-mapping", severity: "blocking", message: expect.stringContaining("could not be read in the source tenant") })
+    context.source.filters = []
+    expect((await planned(same)).items[0].findings).toContainEqual(unread)
+    const graph = context.deps.graph
+    context.deps.graph = async (tenantId) => {
+      const reader = await graph(tenantId)
+      return (method, path, body, options) => tenantId === TENANT_A && path.startsWith("deviceManagement/assignmentFilters") ? Promise.resolve({ status: 403, body: {} }) : reader(method, path, body, options)
+    }
+    expect((await planned(same)).items[0].findings).toContainEqual(unread)
+    expect(destination.writeCount()).toBe(0)
   })
 
   it("writes one assignment for two groups mapped to one, and blocks two different ones", async () => {

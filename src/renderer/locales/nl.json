@@ -7760,6 +7760,7 @@
       "selectPoliciesToPromote": "Selecteer beleidsregels om te promoveren.",
       "sourceAndDestinationMustBe": "Bron en bestemming moeten verschillende tenants zijn.",
       "sourceAssignmentsCouldNotBe": "De toewijzingen van de bron konden niet worden gelezen. Controleer het bronbeleid voordat u de toewijzingen kopieert.",
+      "theAssignmentFilterCouldNot": "Het toewijzingsfilter \"{{1}}\" kon niet worden gelezen in de brontenant, dus de koppeling kan niet worden gecontroleerd.",
       "theAssignmentFilterIsFor": "Het toewijzingsfilter \"{{1}}\" is voor een ander platform of beheertype dan \"{{2}}\". Koppel een filter van dezelfde soort.",
       "theChosenDestinationObjectDoes": "Het gekozen doelobject bestaat niet in de doeltenant.",
       "theDestinationCouldNotBe": "De bestemming kan niet opnieuw worden gecontroleerd: {{message1}}",

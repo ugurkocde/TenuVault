@@ -7760,6 +7760,7 @@
       "selectPoliciesToPromote": "Sélectionnez les stratégies à promouvoir.",
       "sourceAndDestinationMustBe": "La source et la destination doivent être des locataires différents.",
       "sourceAssignmentsCouldNotBe": "Les affectations de la source n'ont pas pu être lues. Vérifiez la stratégie source avant de copier ses affectations.",
+      "theAssignmentFilterCouldNot": "Le filtre d'affectation \"{{1}}\" n'a pas pu être lu dans le locataire source. Son association ne peut donc pas être vérifiée.",
       "theAssignmentFilterIsFor": "Le filtre d'affectation \"{{1}}\" concerne une autre plateforme ou un autre type de gestion que \"{{2}}\". Associez un filtre du même type.",
       "theChosenDestinationObjectDoes": "L'objet de destination choisi n'existe pas dans le locataire de destination.",
       "theDestinationCouldNotBe": "La destination n'a pas pu être revérifiée : {{message1}}",
