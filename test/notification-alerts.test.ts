@@ -217,7 +217,7 @@ describe("rendering changed settings", () => {
 describe("watcher parity", () => {
   it.runIf(Boolean(pwsh))("PowerShell maps, plans and renders alerts exactly like TypeScript", () => {
     const script = fileURLToPath(new URL("./fixtures/notifications/render-alerts.ps1", import.meta.url))
-    const [mappedIntune, mappedEntra, intunePlan, entraPlan, teams, mail, routing, taking, teamsWithoutActor, massTeams, massMail, backupPlan, unsortedMass, massWithoutActor, overlapping, auditOverlap] = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }).trim().split(/\r?\n/)
+    const [mappedIntune, mappedEntra, intunePlan, entraPlan, teams, mail, routing, taking, teamsWithoutActor, massTeams, massMail, backupPlan, unsortedMass, massWithoutActor, overlapping, auditOverlap, nameless] = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }).trim().split(/\r?\n/)
     expect(mappedIntune).toBe(canonicalJson(intune))
     expect(mappedEntra).toBe(canonicalJson(entra))
     const planJson = (service: "intune" | "conditionalAccess", changes: AuditChange[]) => canonicalJson(planChangeAlerts(service, changes, matchers, context).map((entry) => ({
@@ -255,6 +255,14 @@ describe("watcher parity", () => {
     const editIds = [["updated"], ["updated", "assigned"]].map((changeTypes) => auditMassChangeEnvelope(edits, { deleted: null, changed: 2, changeTypes: changeTypes as MassChangeType[] }, { ...context, includeActor: true })!.eventId)
     expect(editIds[0]).toBe(editIds[1])
     expect(JSON.parse(auditOverlap!)).toEqual(editIds)
+    // An assignment is never a policy: without a name its policy counts once, and alone it does not count.
+    const policy = { type: "Windows10CustomConfiguration", resourceId: "policy" }
+    const assignment = (group: number) => ({ type: "DeviceConfigurationAssignment", resourceId: `policy_group-${group}` })
+    const unnamed = [[policy, assignment(1)], [assignment(2), policy], [assignment(3)]].map((resources, index) => mapAuditEvent({ id: `nameless-${index + 1}`, activityDateTime: `2026-11-06T12:0${index + 1}:00Z`, activityType: "Create DeviceConfigurationAssignment", activityOperationType: "Create", resources })!)
+    expect(unnamed.map((entry) => entry.resourceId)).toEqual(["policy", "policy", "policy_group-3"])
+    const counted = (changed: number) => auditMassChangeEnvelope(unnamed, { deleted: null, changed, changeTypes: ["assigned"] }, { ...context, includeActor: true })
+    expect([counted(1)?.details[1]?.value, counted(2)]).toEqual(["1", null])
+    expect(JSON.parse(nameless!)).toEqual({ ids: ["policy", "policy", "policy_group-3"], count: 1 })
     const backupEnvelope = backupMassChangeEnvelope({
       deleted: { count: 1, items: [{ title: "Contoso removed profile", detail: "deleted" }] },
       updated: { count: 2, items: [{ title: "Contoso encryption", detail: "updated", actor: "Contoso automation" }] },

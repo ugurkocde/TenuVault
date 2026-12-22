@@ -67,6 +67,22 @@ $global:TvRunCreateHeaders = [System.Collections.Generic.List[string]]::new()
 $global:TvRunRace = $Scenario -eq "race"
 $stateKey = "tenuvault-notification-state/state.json"
 if ($Scenario -eq "quiet") { $global:TvRunAudit = @() }
+# An alert with a name waits for its next attempt while the configuration is cleared and names are turned off.
+if ($Scenario -eq "names-turned-off") {
+    $global:TvRunAudit = @()
+    $global:TvRunVariables["TenuVaultIncludeActor"] = "false"
+    $global:TvRunBlobs[$stateKey] = ConvertTo-Json -Depth 8 -Compress @{
+        watermark = [DateTime]::UtcNow.ToString("o")
+        pendingEnvelopes = @(@{
+            attempts = 1; deliveredChannels = @(); deadChannels = @(); intendedChannels = @("webhook", "teams")
+            envelope = [ordered]@{
+                schema = "tenuvault.notification/v1"; eventId = "a" * 64; type = "intune.massChange"; severity = "critical"
+                tenant = @{ id = $fixture.tenantId; name = "Contoso" }; occurredAt = [DateTime]::UtcNow.ToString("o"); title = "2 policies deleted"; summary = "2 policies deleted."
+                details = @(); items = @(@{ name = "WiFi"; type = "Policy"; change = "deleted"; actor = "megan@contoso.example" }); moreCount = 1; source = "azure-watcher"
+            }
+        })
+    }
+}
 if ($Scenario -eq "only-webhook") { $global:TvRunVariables.Remove("TenuVaultTeamsWebhookUrl") }
 if ($Scenario -eq "corrupt") {
     $global:TvRunBlobs[$stateKey] = "{damaged"

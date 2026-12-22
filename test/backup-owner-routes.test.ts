@@ -247,4 +247,15 @@ it("exports an owned audit archive as JSON and spreadsheet-safe CSV", async () =
   stubStorage(blobs)
   expect((await send("json")).status).toBe(500)
   expect(save).not.toHaveBeenCalled()
+  // The same holds for a ZIP of the whole backup, which the import would refuse.
+  const zip = () => downloadBackup(request("/api/download-backup", base))
+  expect((await zip()).status).toBe(502)
+  delete blobs[`${backupId}/AuditEvents/auditEvents.json`]
+  stubStorage(blobs)
+  const missing = await zip()
+  expect(missing.status).toBe(502)
+  expect((await missing.json()).error).toContain("Intune audit events are missing or were changed")
+  blobs[`${backupId}/AuditEvents/auditEvents.json`] = archive
+  stubStorage(blobs)
+  expect((await zip()).status).toBe(200)
 })

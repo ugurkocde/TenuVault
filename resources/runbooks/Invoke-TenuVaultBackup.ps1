@@ -79,6 +79,8 @@ $script:RunbookVersion = "1.14.0"
 $script:TvMintedTokens = @{}
 $script:TvReplacedTokens = @{}
 $script:AuditArchiveFile = "AuditEvents/auditEvents.json"
+$script:AuditArchiveMaxBytes = 16MB
+$script:AuditArchiveSearchSeconds = 45
 $script:AuditArchiveWarning = "Intune audit log not archived. The next backup will retry from the last saved archive."
 $script:GraphBeta = "https://graph.microsoft.com/beta"
 $script:Container = "intune-backups"
@@ -665,10 +667,12 @@ function Set-TvBlob {
     param(
         [Parameter(Mandatory)][string]$Account,
         [Parameter(Mandatory)][string]$BlobName,
-        [Parameter(Mandatory)][string]$Body,
+        [string]$Body,
         [Parameter(Mandatory)][string]$Token,
         [switch]$CreateOnly,
-        [int]$BudgetMs = 0
+        [int]$BudgetMs = 0,
+        # The body as bytes, for a file too large to hold twice.
+        [byte[]]$BodyBytes
     )
     $target = Get-TvBlobTarget $Account $BlobName
     $headers = @{
@@ -677,7 +681,8 @@ function Set-TvBlob {
         "x-ms-date"      = [DateTime]::UtcNow.ToString("R", [Globalization.CultureInfo]::InvariantCulture)
     }
     if ($CreateOnly) { $headers["If-None-Match"] = "*" }
-    [void](Invoke-TvHttp -Uri $target.Uri -Token $Token -Method "Put" -Headers $headers -BodyBytes ([Text.Encoding]::UTF8.GetBytes($Body)) -ContentType "application/json" -BudgetMs $BudgetMs)
+    if (-not $BodyBytes) { $BodyBytes = [Text.Encoding]::UTF8.GetBytes($Body) }
+    [void](Invoke-TvHttp -Uri $target.Uri -Token $Token -Method "Put" -Headers $headers -BodyBytes $BodyBytes -ContentType "application/json" -BudgetMs $BudgetMs)
 }
 
 function Get-TvSecondaryTarget {
@@ -771,12 +776,14 @@ function Copy-TvBackupBlob {
 }
 
 function Copy-TvBackupToSecondary {
-    param([hashtable]$Context, [hashtable]$Target, [string]$Folder, [int]$Saved)
+    param([hashtable]$Context, [hashtable]$Target, [string]$Folder, [int]$Saved, [AllowNull()][object]$AuditArchive)
+    $audit = "$Folder/$script:AuditArchiveFile"
     $prefix = "$Folder/"
     $manifest = "$Folder/metadata.json"
     $owner = "$Folder/.tenuvault-owner.json"
     $source = Get-TvCopyFolderBlobs $Context.StorageAccount $script:Container $prefix $Context.StorageToken
-    if ($source.Count -lt ($Saved + 2) -or -not $source.ContainsKey($manifest) -or -not $source.ContainsKey($owner)) {
+    if ($source.Count -lt ($Saved + 2) -or -not $source.ContainsKey($manifest) -or -not $source.ContainsKey($owner) -or
+        ($AuditArchive -and -not $source.ContainsKey($audit))) {
         throw "The primary backup listing does not match the completed backup."
     }
     # Claim the destination folder first. Publish the manifest only after all its data verifies.
@@ -795,6 +802,13 @@ function Copy-TvBackupToSecondary {
         if ($name -ceq $manifest -or -not $source.ContainsKey($name) -or $copied[$name].Length -ne $source[$name].Length) {
             throw "Secondary copy verification failed: blob names or sizes differ."
         }
+    }
+    if ($AuditArchive) {
+        # The manifest names this file with its hash, so the copy is checked against it.
+        $blob = Get-TvBlobTarget $Target.Account $audit $Target.Container
+        $budgetMs = Get-TvCopyTimeLeft
+        $copiedAudit = Invoke-TvHttp -Uri $blob.Uri -Token $Context.StorageToken -Headers @{ "x-ms-version" = "2021-12-02" } -MaxBytes $script:MaxBlobBytes -BytesOnly -BudgetMs $(if ($budgetMs) { $budgetMs } else { 300000 })
+        if ((Get-TvSha256Hex $copiedAudit.Bytes) -cne [string]$AuditArchive.sha256) { throw "Secondary copy verification failed: the Intune audit archive differs." }
     }
     # The final, conditional synchronous copy guarantees the full source manifest was written.
     if (Copy-TvBackupBlob $Context $Target $manifest $source[$manifest].ETag -VerifyExisting) {
@@ -3382,6 +3396,14 @@ function ConvertFrom-TvAuditEvent {
     }
     $resource = $null
     foreach ($entry in $resources) { if (Get-TvAuditText (Get-TvProp $entry "displayName")) { $resource = $entry; break } }
+    if (-not $resource) {
+        # Without any name, the policy says more than the assignment listed with it, as in the watcher.
+        foreach ($entry in $resources) {
+            $entryType = Get-TvAuditText (Get-TvProp $entry "type")
+            if (-not $entryType) { $entryType = Get-TvAuditText (Get-TvProp $entry "auditResourceType") }
+            if ($entryType -notmatch 'assignment(?!filter)') { $resource = $entry; break }
+        }
+    }
     if (-not $resource -and $resources.Count -gt 0) { $resource = $resources[0] }
     $resourceName = if ($resource) { Get-TvAuditText (Get-TvProp $resource "displayName") } else { $null }
     if ($resourceName -and $resourceName.Length -gt 200) { $resourceName = $resourceName.Substring(0, 200) }
@@ -3705,7 +3727,7 @@ function Get-TvArchiveFailure {
         if ($Error.Status -eq 403) { return "Microsoft Graph returned 403 for the Intune audit log. The cloud backup identity needs DeviceManagementApps.Read.All." }
         if ($Error.Status) { return "HTTP $($Error.Status)." }
     }
-    if ($Error -is [TvOversizedError]) { return "The Intune audit archive reached the backup file size limit." }
+    if ($Error -is [TvOversizedError]) { return "The Intune audit archive reached its size limit." }
     if ($Error -is [TvAuditArchiveError]) { return $Error.Message }
     return "The Intune audit archive could not be read or saved."
 }
@@ -3722,12 +3744,18 @@ function Save-TvIntuneAuditArchive {
     $start = $historyStart
     $checkpoint = $null
     $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $searchEnd = [DateTime]::UtcNow.AddSeconds($script:AuditArchiveSearchSeconds)
     foreach ($name in @(Get-TvBackupFolders $Context -Deadline $Deadline | Sort-Object -Descending -CaseSensitive -Unique)) {
         if ($name -eq $Folder) { continue }
         $date = [DateTimeOffset]::MinValue
         if (-not [DateTimeOffset]::TryParse((Get-TvBackupTimestamp $name), [ref]$date)) { continue }
         $time = $date.ToUnixTimeMilliseconds()
         if ($time + 999 -lt $start) { break }
+        # Saving some events again is better than never getting past a long history without an archive.
+        if ($null -eq $checkpoint -and [DateTime]::UtcNow -ge $searchEnd) {
+            $Notes.Add("Stopped looking for an earlier Intune audit archive at $name. The archive starts with the whole history.")
+            break
+        }
         $budgetMs = Get-TvArchiveBudgetMs $Deadline
         $metadata = $null
         try { $metadata = Read-TvPlainJson $Context "$name/metadata.json" -BudgetMs $budgetMs }
@@ -3783,7 +3811,9 @@ function Save-TvIntuneAuditArchive {
         }
     }
 
-    $events = [System.Collections.Generic.List[string]]::new()
+    # The events are written as bytes right away: a worker in Azure has 400 MB for everything.
+    $events = [IO.MemoryStream]::new()
+    $count = 0
     $bytes = 256 # Reserve space for the JSON envelope and its window.
     $cursor = $start
     $sliceMs = $dayMs
@@ -3792,39 +3822,41 @@ function Save-TvIntuneAuditArchive {
         $upper = if ($sliceEnd -eq $end) { "le" } else { "lt" }
         $filter = [uri]::EscapeDataString("activityDateTime ge $(ConvertTo-TvArchiveTime $cursor) and activityDateTime $upper $(ConvertTo-TvArchiveTime $sliceEnd)")
         $next = "$script:GraphBeta/deviceManagement/auditEvents?`$filter=$filter&`$top=200"
+        $first = [uri]$next
         $links = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        [void]$links.Add($first.AbsoluteUri)
         $sliceIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-        $sliceCount = $events.Count
+        $sliceCount = $count
+        $sliceStart = $events.Length
         $sliceBytes = 0
         try {
             while ($next) {
-                if ($links.Count -ge 10000 -or -not $links.Add($next)) { throw [TvAuditArchiveError]::new("Intune audit listing did not finish.") }
-                $uri = [uri]$next
-                if ($uri.Scheme -ne "https" -or $uri.Authority -ne "graph.microsoft.com" -or -not $uri.AbsolutePath.StartsWith("/beta/")) {
-                    throw [TvAuditArchiveError]::new("Invalid Graph continuation link.")
-                }
+                if ($links.Count -gt 10000) { throw [TvAuditArchiveError]::new("Intune audit listing did not finish.") }
                 $page = Invoke-TvGraphGet $next $GraphToken -BudgetMs (Get-TvArchiveBudgetMs $Deadline)
-                $value = $page["value"]
-                if ($value -isnot [array]) { throw [TvAuditArchiveError]::new("Graph returned an invalid Intune audit collection.") }
-                foreach ($event in $value) {
+                # A page that is not a full answer never counts as the end of the listing.
+                try { $next = Test-TvGraphListPage $page $first $links }
+                catch { throw [TvAuditArchiveError]::new("Graph returned an invalid Intune audit collection.") }
+                foreach ($event in $page["value"]) {
                     $date = [DateTimeOffset]::MinValue
                     if ($event.id -isnot [string] -or -not $event.id -or $event.activityDateTime -isnot [string] -or
                         -not [DateTimeOffset]::TryParse($event.activityDateTime, [ref]$date)) { throw [TvAuditArchiveError]::new("Invalid Intune audit event.") }
                     $time = $date.ToUnixTimeMilliseconds()
                     if ($time -lt $cursor -or $time -gt $sliceEnd -or ($upper -eq "lt" -and $time -eq $sliceEnd) -or
                         $seen.Contains($event.id) -or -not $sliceIds.Add($event.id)) { continue }
-                    $json = ConvertTo-Json -InputObject $event -Depth 100 -Compress
-                    $sliceBytes += [Text.Encoding]::UTF8.GetByteCount($json) + 1
-                    if ($bytes + $sliceBytes -gt $script:MaxBlobBytes) { throw [TvOversizedError]::new("The Intune audit archive reached the backup file size limit.") }
-                    $events.Add($json)
+                    $json = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $event -Depth 100 -Compress))
+                    $sliceBytes += $json.Length + 1
+                    if ($bytes + $sliceBytes -gt $script:AuditArchiveMaxBytes) { throw [TvOversizedError]::new("The Intune audit archive reached its size limit.") }
+                    if ($events.Length) { $events.WriteByte(44) }
+                    $events.Write($json, 0, $json.Length)
+                    $count++
                 }
-                $next = Get-TvProp $page "@odata.nextLink"
             }
             $null = Get-TvArchiveBudgetMs $Deadline
         } catch {
             $size = $_.Exception -is [TvOversizedError]
             if (-not $size -and $_.Exception -isnot [TvAuditBudgetError]) { throw }
-            $events.RemoveRange($sliceCount, $events.Count - $sliceCount)
+            $events.SetLength($sliceStart)
+            $count = $sliceCount
             if ($cursor -gt [Math]::Max($start, [long]$checkpoint)) { break }
             if (-not $size -or $sliceEnd - $cursor -le 1000) { throw }
             $sliceMs = [Math]::Max(1000L, [long][Math]::Floor(($sliceEnd - $cursor) / 2))
@@ -3834,16 +3866,23 @@ function Save-TvIntuneAuditArchive {
         $bytes += $sliceBytes
         $cursor = $sliceEnd
     }
-    $window = [ordered]@{ from = (ConvertTo-TvArchiveTime $start); to = (ConvertTo-TvArchiveTime $cursor); count = $events.Count }
-    $body = '{"window":' + (ConvertTo-Json -InputObject $window -Compress) + ',"value":[' + ($events -join ',') + ']}'
+    $window = [ordered]@{ from = (ConvertTo-TvArchiveTime $start); to = (ConvertTo-TvArchiveTime $cursor); count = $count }
+    $head = [Text.Encoding]::UTF8.GetBytes('{"window":' + (ConvertTo-Json -InputObject $window -Compress) + ',"value":[')
+    $length = [int]$events.Length
+    $body = [byte[]]::new($head.Length + $length + 2)
+    $head.CopyTo($body, 0)
+    [Array]::Copy($events.GetBuffer(), 0, $body, $head.Length, $length)
+    $events.Dispose()
+    $body[$head.Length + $length] = 93
+    $body[$head.Length + $length + 1] = 125
     try {
-        Set-TvBlob $Context.StorageAccount "$Folder/$script:AuditArchiveFile" $body $Context.StorageToken -BudgetMs 10000
+        Set-TvBlob $Context.StorageAccount "$Folder/$script:AuditArchiveFile" -BodyBytes $body -Token $Context.StorageToken -BudgetMs 90000
     } catch [TvHttpError] {
         $detail = if ($_.Exception.Status) { " HTTP $($_.Exception.Status)." } else { "" }
         throw [TvAuditArchiveError]::new("Could not save the Intune audit archive to backup storage.$detail")
     }
     # The manifest names the file with its hash, like the desktop engine, so retention and copies can check it.
-    $window.sha256 = Get-TvSha256Hex ([Text.Encoding]::UTF8.GetBytes($body))
+    $window.sha256 = Get-TvSha256Hex $body
     return $window
 }
 
@@ -4381,7 +4420,7 @@ function Invoke-TvBackup {
                 $context.SecondaryCopy = "Skipped"
                 if ($status -eq "Success") {
                     $script:CopyDeadline = $started.AddMinutes($script:CopyLimitMinutes)
-                    Copy-TvBackupToSecondary $context $context.SecondaryTarget $backupFolder $saved
+                    Copy-TvBackupToSecondary $context $context.SecondaryTarget $backupFolder $saved $metadata.AuditArchive
                     $context.SecondaryCopy = "Verified"
                     Write-Output "Secondary backup copy verified."
                 }

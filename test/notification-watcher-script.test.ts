@@ -463,6 +463,12 @@ describe("Azure notification watcher scripts", () => {
     expect(result.leaseActions).toContain("renew")
   }, 60_000)
 
+  it.runIf(Boolean(pwsh))("leaves names out of a waiting alert once they are turned off", () => {
+    const result = runWatcher(null, "", false, undefined, ["-Scenario", "names-turned-off"])
+    expect(result.posts.filter((post) => post.body.includes("2 policies deleted")).map((post) => post.host)).toEqual(["hooks.example.test", "contoso.webhook.office.com"])
+    expect(JSON.stringify(result.posts)).not.toContain("megan@contoso.example")
+  })
+
   it.runIf(Boolean(pwsh)).each([true, false])("preserves fallback and delivery errors on every heartbeat (one destination %s)", (one) => {
     const cached = one ? { ...watcherDocument, alerts: [{ ...watcherDocument.alerts[0]!, destinations: ["webhook-id"] }] } : watcherDocument
     const result = runWatcher(one ? null : "invalid", "", false, JSON.stringify(cached), ["-WebhookStatus", "410"])

@@ -368,6 +368,8 @@ export async function POST(request: NextRequest) {
     // missing or understated, and the archive is built in memory.
     let fetchedBytes = 0
     let oversized = false
+    let zippedMetadata: string | undefined
+    let zippedAudit: Buffer | undefined
 
     for (const batch of batches) {
       const batchPromises = batch.map(async (filePath) => {
@@ -400,6 +402,8 @@ export async function POST(request: NextRequest) {
               return { success: false, path: filePath }
             }
             zip.file(zipPath, entry, { createFolders: false })
+            if (zipPath === "metadata.json") zippedMetadata = Buffer.from(entry).toString("utf8")
+            if (zipPath === AUDIT_ARCHIVE_FILE) zippedAudit = Buffer.from(entry)
 
             processedFiles++
             if (processedFiles % 10 === 0 || processedFiles === filePaths.length) {
@@ -441,6 +445,16 @@ export async function POST(request: NextRequest) {
 
     if (failedCount > 0) {
       return NextResponse.json({ error: `Download failed: ${failedCount} backup files could not be read. Retry to download a complete archive.` }, { status: 502 })
+    }
+
+    // The audit archive is evidence, so a download never carries one that is not the one the backup saved.
+    const audit = (JSON.parse(zippedMetadata ?? "{}") as { AuditArchive?: unknown }).AuditArchive
+    if (audit !== undefined) {
+      try {
+        verifiedAuditArchive(zippedAudit, audit)
+      } catch {
+        return NextResponse.json({ error: "Download failed: the saved Intune audit events are missing or were changed after the backup. Restore the policies from Backup Details instead of downloading them." }, { status: 502 })
+      }
     }
 
     const exportManifest = JSON.stringify({ version: 1, sourceTenantId: tenantId, backupId })

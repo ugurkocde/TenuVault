@@ -295,12 +295,12 @@ export function versionAtLeast(version: string, minimum: string): boolean {
   return true
 }
 
-export function minimumWatcherRunbookVersion(needsMassChange: boolean): string {
-  return needsMassChange ? MASS_CHANGE_RUNBOOK_VERSION : MIN_WATCHER_RUNBOOK_VERSION
+export function minimumWatcherRunbookVersion(needsMassChange: boolean, copiedWebhookSettings = false): string {
+  return needsMassChange ? MASS_CHANGE_RUNBOOK_VERSION : copiedWebhookSettings ? WEBHOOK_SETTINGS_RUNBOOK_VERSION : MIN_WATCHER_RUNBOOK_VERSION
 }
 
-export function watcherRunbookUpgradeMessage(version: string | null, needsMassChange: boolean): string {
-  const minimum = minimumWatcherRunbookVersion(needsMassChange)
+export function watcherRunbookUpgradeMessage(version: string | null, needsMassChange: boolean, copiedWebhookSettings = false): string {
+  const minimum = minimumWatcherRunbookVersion(needsMassChange, copiedWebhookSettings)
   return version
     ? `The watcher runs runbook ${version}. These alerts need ${minimum} or later. Run the current setup script to upgrade it, then continue here.`
     : `The watcher runs an older runbook. These alerts need ${minimum} or later. Run the current setup script to upgrade it, then continue here.`
@@ -319,7 +319,7 @@ export function handoverGate(evidence: WatcherHandoverEvidence): { ok: boolean; 
   if (!evidence.accountExists) missing.push("account")
   if (evidence.identityTenantMatches !== true) missing.push("identity-tenant")
   if (evidence.runbookPublished !== true) missing.push("runbook")
-  const required = evidence.needsMassChange ? MASS_CHANGE_RUNBOOK_VERSION : evidence.copiedWebhookSettings ? WEBHOOK_SETTINGS_RUNBOOK_VERSION : MIN_WATCHER_RUNBOOK_VERSION
+  const required = minimumWatcherRunbookVersion(Boolean(evidence.needsMassChange), Boolean(evidence.copiedWebhookSettings))
   if (!evidence.runbookVersion || !versionAtLeast(evidence.runbookVersion, required)) missing.push("runbook-version")
   if (evidence.scheduleLinked !== true) missing.push("schedule")
   if (!evidence.failureAlertOk) missing.push("failure-alert")

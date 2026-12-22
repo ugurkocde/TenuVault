@@ -1,5 +1,5 @@
-import { AUDIT_ARCHIVE_FILE, AUDIT_ARCHIVE_HISTORY_MS, AUDIT_ARCHIVE_OVERLAP_MS, auditArchive, auditArchiveWindow, type AuditArchive, type AuditArchiveEntry } from "../../shared/intune/audit-archive"
-import { BACKUP_OWNER_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
+import { AUDIT_ARCHIVE_FILE, AUDIT_ARCHIVE_HISTORY_MS, AUDIT_ARCHIVE_MAX_BYTES, AUDIT_ARCHIVE_OVERLAP_MS, AUDIT_ARCHIVE_SEARCH_MS, auditArchive, auditArchiveWindow, type AuditArchive, type AuditArchiveEntry } from "../../shared/intune/audit-archive"
+import { BACKUP_OWNER_FILE } from "../../shared/constants"
 import { parseBackupName } from "../../shared/intune/backup-names"
 import { createHash } from "node:crypto"
 import type { BlobListing, BlobWriter } from "./blob-writer"
@@ -12,7 +12,7 @@ const timestamp = (time: number) => new Date(time).toISOString()
 
 class ArchiveError extends Error {}
 class ArchiveSizeError extends ArchiveError {
-  constructor() { super("The Intune audit archive reached the backup file size limit.") }
+  constructor() { super("The Intune audit archive reached its size limit.") }
 }
 
 /** The archive a manifest names, or an error when the file is missing, changed or invalid. */
@@ -39,16 +39,18 @@ export async function archiveIntuneAudit(
   tenantId: string,
   folder: string,
   started: Date,
-  options: { signal?: AbortSignal; maxBytes?: number; note?: (message: string) => void } = {},
+  options: { signal?: AbortSignal; maxBytes?: number; searchMs?: number; note?: (message: string) => void } = {},
 ): Promise<AuditArchiveEntry | undefined> {
-  const { signal, maxBytes = MAX_BACKUP_ARCHIVE_BYTES, note = () => {} } = options
+  const { signal, maxBytes = AUDIT_ARCHIVE_MAX_BYTES, searchMs = AUDIT_ARCHIVE_SEARCH_MS, note = () => {} } = options
   const end = started.getTime()
   const historyStart = end - AUDIT_ARCHIVE_HISTORY_MS
   let start = historyStart
   let checkpoint: number | undefined
   const seen = new Set<string>()
   const { prefixes } = await storage.list("backup-")
-  const candidates = [...new Set(prefixes)].sort().reverse()
+  // Ordinary backups only, as in the runbook: item retries never hold an archive, and their names do not sort by time.
+  const candidates = [...new Set(prefixes)].filter(prefix => /^backup-\d/.test(prefix)).sort().reverse()
+  const searchEnd = Date.now() + searchMs
   for (const prefix of candidates) {
     const name = prefix.replace(/\/$/, "")
     if (name === folder) continue
@@ -56,6 +58,11 @@ export async function archiveIntuneAudit(
     if (!Number.isFinite(time)) continue
     if (time + 999 < start) break
     signal?.throwIfAborted()
+    // Saving some events again is better than never getting past a long history without an archive.
+    if (checkpoint === undefined && Date.now() >= searchEnd) {
+      note(`Stopped looking for an earlier Intune audit archive at ${name}. The archive starts with the whole history.`)
+      break
+    }
 
     let metadata: Record<string, unknown> | null
     try {

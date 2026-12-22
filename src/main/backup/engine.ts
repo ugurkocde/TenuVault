@@ -27,7 +27,7 @@ import { selectTierCopies, type TierCopies } from "./retention-tiers"
 import { RetentionManifestMismatch, verifyHalf, type VerifiedHalf } from "./retention-verification"
 import { GraphSession, type GraphItem, type ReadControl } from "./graph-session"
 import { ReadBudgetError, typeReadBudget, withReadBudget } from "./read-budget"
-import { GRAPH, BlobClaimError, DeleteConditionError, ImmutableBlobError, GraphError, GraphUnansweredError, InventoryDamagedError, ProtectedBlobError, RequestTimeoutError, RetryableStorageError, StorageError, StorageResponseError, LargeStorageError, TokenError, isUnreachable, providerErrorCode, providerStatus, requestFailure, withAbort, withRequestTimeout } from "./request"
+import { GRAPH, REQUEST_TIMEOUT_MS, BlobClaimError, DeleteConditionError, ImmutableBlobError, GraphError, GraphUnansweredError, InventoryDamagedError, ProtectedBlobError, RequestTimeoutError, RetryableStorageError, StorageError, StorageResponseError, LargeStorageError, TokenError, isUnreachable, providerErrorCode, providerStatus, requestFailure, withAbort, withRequestTimeout } from "./request"
 import { RetryDelayError, sleep } from "../graph-retry"
 import { isLocalAccount } from "../storage/blob-emulator"
 import { releaseLocalRetentionGuard } from "../storage/local-blob-store"
@@ -611,8 +611,9 @@ export class BackupEngine {
       timer = setTimeout(() => controller.abort(jobDeadlineError(duration)), duration)
       timer.unref?.()
       // The existing phase keeps its original deadline even in a mixed backup.
+      const ordinaryDeadline = deadline - duration + JOB_DEADLINE_MS
       if (large) { legacyTimer = setTimeout(() => controller.abort(jobDeadlineError()), JOB_DEADLINE_MS); legacyTimer.unref?.() }
-      await this.run(job, request, tokens, controller.signal, deadline, outcome, stopped, () => { if (legacyTimer) clearTimeout(legacyTimer); releaseTurn() }, failedItems, retry)
+      await this.run(job, request, tokens, controller.signal, deadline, outcome, stopped, () => { if (legacyTimer) clearTimeout(legacyTimer); releaseTurn() }, failedItems, retry, ordinaryDeadline)
     }
     // A queued backup cancelled before its turn settles at once instead of holding its tenant
     // until every backup ahead of it has finished. Its place in the chain still waits for those
@@ -706,7 +707,7 @@ export class BackupEngine {
     if (job.results) job.results.coverage = outcomes.coverage
   }
 
-  private async run(job: BackupJob, request: BackupRequest, tokens: RunTokens, signal: AbortSignal, deadline: number, outcome: RunOutcome, stopped: StoppedRun, releaseTurn: () => void, failedItems: FailedItems, retry?: BackupRetry): Promise<void> {
+  private async run(job: BackupJob, request: BackupRequest, tokens: RunTokens, signal: AbortSignal, deadline: number, outcome: RunOutcome, stopped: StoppedRun, releaseTurn: () => void, failedItems: FailedItems, retry?: BackupRetry, ordinaryDeadline = deadline): Promise<void> {
     const started = this.now()
     const startedTick = performance.now()
     const readVersion = (type: IntuneType) => graphVersion(type)
@@ -1474,8 +1475,9 @@ export class BackupEngine {
 
     // Optional, and before the first manifest names it. It has its own circuit and time limit, so a slow
     // or refused audit log never costs the backup.
-    if (!retry && !isLargeBackup(backupFolder) && (failures === 0 || Object.values(counts).some(count => count > 0)) && this.deps.archiveIntuneAudit?.(request.tenantId)) {
-      const archiveDeadline = Math.min(deadline - 15_000, Date.now() + 120_000)
+    if (!retry && !isLargeBackup(backupFolder) && selection.services.includes("intune") && (failures === 0 || Object.values(counts).some(count => count > 0)) && this.deps.archiveIntuneAudit?.(request.tenantId)) {
+      // Leaves time for the last write and the manifest.
+      const archiveDeadline = Math.min(ordinaryDeadline - 30_000, Date.now() + 120_000)
       try {
         const archiveSignal = AbortSignal.any([network.signal, AbortSignal.timeout(Math.max(0, archiveDeadline - Date.now()))])
         const archiveNetwork = new NetworkCircuit(3 * concurrency, archiveSignal)
@@ -1486,7 +1488,8 @@ export class BackupEngine {
             readJson: name => reader.readJson(name),
             readHashed: name => reader.readForRetention(name),
             put: (name, body) => {
-              const writeSignal = AbortSignal.any([network.signal, AbortSignal.timeout(10_000)])
+              // As long as any upload may take, within what the ordinary half has left for it.
+              const writeSignal = AbortSignal.any([network.signal, AbortSignal.timeout(Math.max(0, Math.min(REQUEST_TIMEOUT_MS, ordinaryDeadline - 10_000 - Date.now())))])
               return new BlobWriter(fetchImpl, request.storageAccountName, storageToken, new NetworkCircuit(3 * concurrency, writeSignal)).put(name, body)
             },
           },
@@ -1496,8 +1499,8 @@ export class BackupEngine {
         )
         if (auditEntry && auditEntry.to !== started.toISOString()) this.write(job, auditArchivePartialMessage(auditEntry.to), "info")
       } catch (error) {
+        // Every policy is saved by now: only a stopped run ends here. An expired sign-in costs the archive alone.
         network.signal.throwIfAborted()
-        if (signInEnded(error)) throw error
         archiveWarning = `${AUDIT_ARCHIVE_WARNING} ${auditArchiveFailure(error)}`
         this.write(job, archiveWarning, "warning")
       }

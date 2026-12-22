@@ -29,7 +29,7 @@ With every service and opt-in area selected, TenuVault backs up 69 types. To loo
 
 ## Intune audit events
 
-Each Pro or MSP desktop or cloud configuration backup includes an [Intune audit archive](/audit-log/#archived-intune-audit-events) when Microsoft Graph returns the events. The configured backup scope applies to policies and inventory. The audit archive covers tenant-wide events within its recorded window and can be exported from **Backup Details**. The Backup Reader and cloud managed identity already use the application permission required to read these events, `DeviceManagementApps.Read.All`.
+Each Pro or MSP desktop or cloud configuration backup that includes Intune also saves an [Intune audit archive](/audit-log/#archived-intune-audit-events) when Microsoft Graph returns the events. Backups made by the [shared Windows service](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) do not include it. The configured backup scope applies to policies and inventory. The audit archive covers tenant-wide events within its recorded window and can be exported from **Backup Details**. The Backup Reader and cloud managed identity already use the application permission required to read these events, `DeviceManagementApps.Read.All`.
 
 ## How to read the tables
 

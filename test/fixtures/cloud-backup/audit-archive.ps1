@@ -2,10 +2,12 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "../../../resources/runbooks/Invoke-TenuVaultBackup.ps1") -LibraryOnly
 
 $fixture = ConvertFrom-TvJson ([Console]::In.ReadToEnd())
-if ($fixture.maxBytes) { $script:MaxBlobBytes = $fixture.maxBytes }
+if ($fixture.maxBytes) { $script:AuditArchiveMaxBytes = $fixture.maxBytes }
+if ($null -ne $fixture.searchSeconds) { $script:AuditArchiveSearchSeconds = $fixture.searchSeconds }
 $script:notes = [System.Collections.Generic.List[string]]::new()
 $script:reads = [System.Collections.Generic.List[string]]::new()
-function Get-TvBackupFolders { return $fixture.folders }
+# Lists ordinary backups only, like the runbook.
+function Get-TvBackupFolders { return @($fixture.folders | Where-Object { $_ -match '^backup-\d' }) }
 function Read-TvPlainJson {
     param($Context, $BlobName)
     $data = $fixture.files[$BlobName]
@@ -30,9 +32,10 @@ function Invoke-TvGraphGet {
     return $page
 }
 function Set-TvBlob {
-    param($Account, $BlobName, $Body, $Token)
-    $sha = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Body))
-    $script:written = @{ name = $BlobName; body = ConvertFrom-TvJson $Body; sha256 = [Convert]::ToHexString($sha).ToLowerInvariant() }
+    param($Account, $BlobName, [byte[]]$BodyBytes, $Token, $BudgetMs)
+    if ($BudgetMs -lt 90000) { throw "Expected the time of a normal upload." }
+    $sha = [Security.Cryptography.SHA256]::HashData($BodyBytes)
+    $script:written = @{ name = $BlobName; body = ConvertFrom-TvJson ([Text.Encoding]::UTF8.GetString($BodyBytes)); sha256 = [Convert]::ToHexString($sha).ToLowerInvariant() }
 }
 
 $window = Save-TvIntuneAuditArchive @{ TenantId = $fixture.tenant; StorageAccount = "stcontoso"; StorageToken = "storage" } $fixture.current ([DateTime]::Parse($fixture.started).ToUniversalTime()) "graph" -Notes $script:notes
