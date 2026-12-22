@@ -155,6 +155,12 @@ The **TenuVault Backup Writer** role can overwrite existing blobs in `intune-bac
 
 If an earlier Lab build used the stable backup folder, Lab can still browse it. Backups, archive imports and retention use a separate folder. Choose a destination outside the stable backup folder for downloads and exports. Archive saves require a new filename. In **Settings > Storage and recovery**, choose **Use the TenuVault Lab Backups folder**. If the profile has a Lab-created recovery key that only Lab used to save backups, you can choose **Copy verified Lab backups**. Lab checks the copied files and leaves the originals where they are. Unreadable files and conflicting copies are reported.
 
+### Restore from a secondary cloud copy
+
+When [a second cloud copy](/backups/cloud/#copy-future-backups-to-a-second-storage-account) is in `intune-backups`, use **Change storage** to select the secondary account. Confirm access, save, then open Backup History and select the backup to restore. You need access to the account even if it is in another subscription. When both accounts are available, switch back to the primary after recovery to resume desktop backups and see the cloud schedule status there.
+
+If setup used a custom container, first [copy the complete backup folder](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azcopy-blobs-copy), including its ownership marker and `metadata.json`, into `intune-backups` in the recovery account. Keep the folder name and its paths intact. Then select that account with **Change storage** and restore from Backup History.
+
 ## Retention
 
 TenuVault deletes old backups automatically so storage does not grow without limit.
