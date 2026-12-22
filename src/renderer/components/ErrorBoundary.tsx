@@ -1,3 +1,4 @@
+import { uiKnown, uiText } from "@desktop/lib/i18n"
 import { Component, type ErrorInfo, type ReactNode } from "react"
 import { Button } from "~/components/ui/button"
 
@@ -27,9 +28,9 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
   render() {
     if (this.state.error) {
       return (
-        <ErrorPanel title="This screen could not be loaded" message={this.state.error.message}>
-          <Button type="button" onClick={() => this.setState({ error: null })}>Try again</Button>
-          <Button type="button" variant="outline" onClick={() => window.location.reload()}>Reload</Button>
+        <ErrorPanel title={uiText("shell.thisScreenCouldNotBe")} message={uiKnown(this.state.error.message)}>
+          <Button type="button" onClick={() => this.setState({ error: null })}>{uiText("common.tryAgain")}</Button>
+          <Button type="button" variant="outline" onClick={() => window.location.reload()}>{uiText("shell.reload")}</Button>
         </ErrorPanel>
       )
     }

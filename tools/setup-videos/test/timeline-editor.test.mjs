@@ -15,7 +15,6 @@ import { badgeFilters, badgeOverlap, buildEditTimeline, buildStep, buildStepSegm
 const spec = {
   id: "FV-04", slug: "policy-list", title: "Policy list", mode: "fixture", theme: "app-charcoal-coral",
   fixture: "policy-list", sourceAnchors: ["tools/setup-videos/lib/timeline-editor.mjs"], targetSeconds: [60, 120],
-  disclosure: { badgeText: "Simulated data", transcriptLine: "This video shows simulated results." },
   intro: { eyebrow: "TenuVault", title: "Policy list: 100% complete", subtitleLines: ["Review parent (A), child [B] & C \\ D."], durationSeconds: 0.1 },
   outro: { eyebrow: "Next", title: "Review policy details", subtitleLines: [], durationSeconds: 0.1 },
   steps: [{
@@ -50,10 +49,9 @@ function captureManifest() {
   }
 }
 
-test("scenario and capture gates require provenance, disclosures, readiness and in-frame masks", () => {
+test("scenario and capture gates require provenance, readiness and in-frame masks and forbid demo disclosures", () => {
   const valid = validateScenarioContract(spec)
   assert.equal(valid.ok, true, valid.errors.join("\n"))
-  assert.equal(valid.requiresSimulatedDisclosure, true)
   const internalVertical = { ...spec, id: "FV-03", verticalCut: { ...spec.verticalCut, internalOnly: true } }
   assert.equal(validateScenarioContract(internalVertical).ok, true)
   assert.match(validateScenarioContract({ ...internalVertical, id: "FV-18" }).errors.join("\n"), /eligible internal fixture/)
@@ -61,12 +59,16 @@ test("scenario and capture gates require provenance, disclosures, readiness and 
   assert.match(validateScenarioContract({ ...internalVertical, verticalCut: { ...internalVertical.verticalCut, internalOnly: "yes" } }).errors.join("\n"), /internalOnly must be a boolean/)
   assert.match(validateScenarioContract({ ...spec, mode: "live" }).errors.join("\n"), /fixture result in live mode/)
   assert.match(validateScenarioContract({ ...spec, id: "FV-06" }).errors.join("\n"), /live-required policy/)
-  assert.match(validateScenarioContract({ ...spec, disclosure: undefined }).errors.join("\n"), /transcript disclosure/)
+  assert.match(validateScenarioContract({ ...spec, disclosure: { badgeText: "Desktop demo", transcriptLine: "Uses demo data." } }).errors.join("\n"), /no demo disclosure/)
+  for (const text of ["Desktop demo walkthrough", "Start the simulated backup", "This is a simulation"]) {
+    assert.match(validateScenarioContract({ ...spec, steps: [{ ...spec.steps[0], caption: text }] }).errors.join("\n"), /simulated or a desktop demo/, text)
+  }
+  assert.match(validateScenarioContract({ ...spec, outro: { ...spec.outro, subtitleLines: ["Simulated results"] } }).errors.join("\n"), /simulated or a desktop demo/)
   const capture = captureManifest()
   capture.stepCaptures[0].masks[0].rect.x = 1919
   assert.match(validateCaptureManifest(spec, capture).errors.join("\n"), /required mask/)
   assert.throws(() => resolveMasksForCanvas(capture.stepCaptures[0].masks, capture), MissingMandatoryMaskError)
-  assert.equal(scanTextForLeaks("Contoso Demo, operator@contoso.example, 00000000-0000-0000-0000-000000000000").ok, true)
+  assert.equal(scanTextForLeaks("Contoso, operator@contoso.example, 00000000-0000-0000-0000-000000000000").ok, true)
   assert.deepEqual(scanTextForLeaks("sig=secret Fabrikam Inc lab-vm client@example.org", { denylist: ["Fabrikam Inc"] }).findings.map(f => f.kind), [
     "email", "secret", "metadata",
   ])
@@ -169,7 +171,7 @@ test("both exports use the trimmed frame clock, paint the poster mask, and clean
       const result = await renderTimeline(timeline, options)
       assert.equal(result.totalFrames, 16)
       assert.match(await readFile(join(outputDir, "policy.vtt"), "utf8"), /00:00:00\.100 --> 00:00:00\.433/)
-      assert.match(await readFile(join(outputDir, "policy-transcript.md"), "utf8"), /simulated results/)
+      assert.match(await readFile(join(outputDir, "policy-transcript.md"), "utf8"), /^# Policy list\n\n\*\*[\d:.]+\*\* Review the policy list\./)
       assert.deepEqual(await readdir(join(outputDir, "boundaries")), [
         "policy-cut-01-after.png", "policy-cut-01-before.png", "policy-cut-02-after.png", "policy-cut-02-before.png",
       ])
@@ -222,7 +224,7 @@ function badgeBox(filters) {
 
 test("the disclosure badge never overlaps content, masks, or the focus region", () => {
   const theme = getTheme(spec.theme)
-  const label = spec.disclosure?.badgeText ?? ""
+  const label = "Example badge"
   assert.equal(badgeOverlap({ x: 0, y: 0, width: 10, height: 10 }, [{ x: 9, y: 9, width: 5, height: 5 }])?.x, 9)
   assert.equal(badgeOverlap({ x: 0, y: 0, width: 10, height: 10 }, [{ x: 10, y: 0, width: 5, height: 5 }]), undefined)
   const content = { x: 57, y: 64, width: 1806, height: 1016 }

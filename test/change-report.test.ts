@@ -131,6 +131,14 @@ describe("change report model", () => {
     expect(buildChangeReportDocument(report).html).toContain(`<p class="more">${overflow} older ${events} not listed.</p>`)
   })
 
+  it("counts older events of an item in the language of the document", async () => {
+    const { documentLanguage } = await import("../src/main/language")
+    const changes = Array.from({ length: 53 }, (_, index) => auditEvent(`a-${index}`, new Date(Date.UTC(2026, 10, 5, 10, index)).toISOString(), "p-1", "Defender"))
+    const report = buildChangeReport(result(drifts), { changes }, options)
+    const inGerman = await documentLanguage("de")
+    expect(inGerman(() => buildChangeReportDocument(report).html)).toContain('<p class="more">3 \u00e4ltere Ereignisse sind nicht aufgef\u00fchrt.</p>')
+  })
+
   for (const resourceId of [null, "shared-id"]) it(`attributes matching IDs and names only within the type's audit service (${resourceId ?? "name"})`, () => {
     const intune = auditEvent("intune", "2026-11-05T10:00:00Z", resourceId, "Finance")
     const conditionalAccess = { ...intune, auditId: "ca", source: "Conditional Access", actorUpn: "ca-admin@contoso.test" }

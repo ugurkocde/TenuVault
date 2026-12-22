@@ -1,3 +1,4 @@
+import { identityRestoreBlocker } from "~/lib/policies/identity-order"
 import { backupOnlyRestoreMessage } from "../../../../shared/intune/restore-availability"
 import { APPLICATION_REVIEW_FOLDERS, DEVICE_REVIEW_FOLDER, DIRECTORY_REVIEW_FOLDERS, PRIVILEGED_REVIEW_FOLDERS } from "../../../../shared/intune/directory-review-folders"
 import { PlanRequired } from "../../../../shared/plans"
@@ -36,6 +37,10 @@ export async function POST(request: NextRequest) {
   if (backupOnly) return NextResponse.json({ error: backupOnly }, { status: 422 })
   const type = typeForFolder(folder)
   if (!type || !DIRECTORY_REVIEW_FOLDERS.includes(type.folder) || (type.folder !== DEVICE_REVIEW_FOLDER && !APPLICATION_REVIEW_FOLDERS.includes(type.folder) && !PRIVILEGED_REVIEW_FOLDERS.includes(type.folder) && ["none", "metadata"].includes(restoreCapability(type)))) return NextResponse.json({ error: "This type remains backup-only." }, { status: 409 })
+  if (folder === "Groups" && action === "restore") {
+    const blocker = await identityRestoreBlocker(tenantId)
+    if (blocker) return NextResponse.json({ error: blocker }, { status: 409 })
+  }
   const perform = async (signal?: AbortSignal) => {
     signal?.throwIfAborted()
     const storageToken = await token(tenantId, appId, clientSecret, "https://storage.azure.com/.default")

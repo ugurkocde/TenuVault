@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { validateCisCatalog, validateCisPack } from "../src/shared/frameworks/cis-content"
 import { assessPolicySet, handleFramework, setCisEntitlementProvider, setInternalCisBenchmarksEnabled } from "../src/main/frameworks/service"
 import { parsePolicies } from "../src/shared/frameworks/policies"
-import { cisContentBaseUrl, setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl } from "../src/main/frameworks/cis-content"
+import { cisContentBaseUrl, setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl, setCisContentFetch } from "../src/main/frameworks/cis-content"
 import { loadWorkspace, saveWorkspace, setFrameworkStore } from "../src/main/frameworks/workspaces"
 import { kitLevelForPolicy } from "../src/shared/frameworks/cis-flow"
 import { applicableRecommendationList, levelCheckSummary, readinessFor } from "../src/shared/frameworks/cis-readiness"
@@ -408,6 +408,31 @@ describe("CIS content delivery service", () => {
   it("rejects an oversized streamed body even without a large Content-Length", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("x".repeat(1_000_001), { status: 200, headers: { "Content-Type": "application/json", "Content-Length": "10" } })))
     await expect(handleFramework({ action: "cis-catalog", tenantId, frameworkId: "cis-benchmarks" })).rejects.toThrow("exceeds")
+  })
+
+  it("sends delivery requests through the injected fetch, keeping redirects refused", async () => {
+    const injected = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json(validCatalog))
+    const global = vi.fn(async () => { throw new Error("global fetch must not be used") })
+    vi.stubGlobal("fetch", global)
+    setCisContentFetch(injected as typeof fetch)
+    try {
+      await handleFramework({ action: "cis-catalog", tenantId, frameworkId: "cis-benchmarks" })
+    } finally {
+      setCisContentFetch((input, init) => fetch(input, init))
+    }
+    expect(global).not.toHaveBeenCalled()
+    expect(injected).toHaveBeenCalledTimes(1)
+    expect(injected.mock.calls[0]?.[0]).toBe("https://content.example.test/cis/v1/catalog")
+    expect(injected.mock.calls[0]?.[1]?.redirect).toBe("error")
+  })
+
+  it("names the cause and what to check when the service could not be reached", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("net::ERR_PROXY_CONNECTION_FAILED") }))
+    await expect(handleFramework({ action: "cis-catalog", tenantId, frameworkId: "cis-benchmarks" }))
+      .rejects.toThrow("could not be reached. Check this device's proxy settings and ask IT to allow HTTPS requests to content.example.test. (ERR_PROXY_CONNECTION_FAILED)")
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("fetch failed", { cause: { code: "UNABLE_TO_GET_ISSUER_CERT_LOCALLY" } }) }))
+    await expect(handleFramework({ action: "cis-catalog", tenantId, frameworkId: "cis-benchmarks" }))
+      .rejects.toThrow("trusted certificates and HTTPS inspection for content.example.test. (UNABLE_TO_GET_ISSUER_CERT_LOCALLY)")
   })
 
   it("reports a timeout as a reachability problem, not an invalid response", async () => {

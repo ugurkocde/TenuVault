@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rm, symlink, writeFile, readFile, mkdir } from "node:
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { afterEach, expect, it } from "vitest"
-import { copyLabBackups, guardLabBackupWrites, isStableBackupFolder, LAB_FOLDER_ERROR } from "../src/main/backup/lab-folder"
+import { copyVerifiedBackups, copyLabBackups, guardLabBackupWrites, isStableBackupFolder, LAB_FOLDER_ERROR } from "../src/main/backup/lab-folder"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { BACKUP_CONTAINER, localStorageAccountName } from "../src/shared/constants"
 import { backupBlobName, LARGE_BACKUP_CONTAINER } from "../src/shared/backup-storage"
@@ -93,4 +93,19 @@ it("does not copy a manifest when a source policy cannot be authenticated", asyn
   expect(await copyLabBackups(stable, lab, keys, guard)).toEqual({ copied: 0, skipped: 1 })
   expect(await new LocalBlobStore(lab, keys).list(account, BACKUP_CONTAINER)).toEqual([])
   expect(await readFile(path)).toEqual(raw)
+})
+
+it("limits shared history to the selected account and keeps the encrypted source read-only", async () => {
+  const { root, stable, store } = await setup()
+  const other = localStorageAccountName("22222222-2222-2222-2222-222222222222")
+  const target = join(root, "profile")
+  const name = ordinary + "/metadata.json"
+  await store.createContainer(other, BACKUP_CONTAINER)
+  await store.put(other, BACKUP_CONTAINER, name, content, "application/json")
+  const original = await store.get(account, BACKUP_CONTAINER, name)
+  expect(await copyVerifiedBackups(stable, target, keys, guardLabBackupWrites(stable), account)).toEqual({ copied: 1, skipped: 0 })
+  const copy = new LocalBlobStore(target, keys)
+  expect((await copy.get(account, BACKUP_CONTAINER, name)).data).toEqual(content)
+  expect(await copy.containerExists(other, BACKUP_CONTAINER)).toBe(false)
+  expect((await store.get(account, BACKUP_CONTAINER, name)).blob.etag).toBe(original.blob.etag)
 })

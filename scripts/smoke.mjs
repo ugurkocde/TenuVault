@@ -115,6 +115,8 @@ function historicalProfile(mode) {
   // macOS is a different Keychain client from the packaged app. Linux development smoke uses the frozen profile.
   if (packagedApp && process.platform === "darwin") throw new Error("Run the signed macOS upgrade check in RELEASING.md")
   const flags = process.platform === "linux" ? ["--no-sandbox", "--ozone-platform=x11", ...(!packagedApp ? ["--password-store=basic"] : [])] : []
+  // Seed and verify with the same keychain as the development app that opens the profile.
+  if (args.includes("--use-mock-keychain")) flags.push("--use-mock-keychain")
   execFileSync(require("electron"), [...flags, join(desktopDir, "scripts", "backup-upgrade-profile.cjs")], {
     env: { ...env, TV_SMOKE_UPGRADE_MODE: mode, TV_SMOKE_UPGRADE_PROFILE: profile, TV_SMOKE_UPGRADE_FIXTURE: process.env.TENUVAULT_SMOKE_UPGRADE_FIXTURE ?? join(desktopDir, "test", "fixtures", "backup-upgrade") },
     stdio: "inherit", timeout: 30_000,
@@ -370,8 +372,8 @@ await check("first run shows the welcome screen", async () => {
   await disableAnimations()
   assert(!(await evaluate(`document.body.innerText.includes("Backup & Restore")`)), "welcome screen missing, app shown instead")
   assert(await waitForText("Connect your tenant"), "setup call to action missing")
-  const settled = await waitForTrialHealth()
-  if (!settled.tenantTrialsEnabled) assert(await waitForText("Try Pro free for 30 days, no card"), "trial link missing")
+  await waitForTrialHealth()
+  assert(!await evaluate(`document.body.innerText.includes("Try Pro free for 30 days")`), "retired trial link visible")
   assert(await waitForText("I have a license key"), "license key link missing")
   assert(await waitForText("What TenuVault sends"), "data flows link missing")
   assert(!(await evaluate(`Boolean(document.getElementById("setup-diagnostics-title"))`)), "setup diagnostics are visible before the first backup")
@@ -675,18 +677,19 @@ await check("platform sign-in support", async () => {
   assert(info.trayIconLoaded, "tray icon image did not load")
 })
 
-await check("license page asks for a license and offers the free trial", async () => {
+await check("license page explains the first tenant plan without offering emailed trial keys", async () => {
   const settled = await waitForTrialHealth()
-  console.log(`     trial switch: ${settled.tenantTrialsEnabled ? "enabled, tenant trial UI" : "disabled, emailed trial UI"}`)
-  await go("#/license", "Add your license")
+  console.log(`     trial switch: ${settled.tenantTrialsEnabled ? "enabled, tenant trial UI" : "disabled"}`)
+  await go("#/license", "Already bought a license?")
+  assert(await waitForText("No license key is needed."), "first tenant guidance missing")
   assert(await waitForText("Official TenuVault builds are licensed under the license agreement"), "license agreement link missing on the license page")
   if (settled.tenantTrialsEnabled) {
     assert(await waitForText("Tenant trials store a keyed hash of the tenant ID."), "tenant trial explanation missing")
     assert(await waitForCondition(`Boolean(document.querySelector('input[name="license-key"]')) && [...document.querySelectorAll('a')].some(link => link.textContent.trim() === 'Sign in to your tenant')`), "tenant sign-in or license key entry missing")
     assert(await evaluate(`!document.querySelector('#trial, input[type="email"]') && ![...document.querySelectorAll('button, a')].some(item => ['Start free trial', 'Start 30 day free trial'].includes(item.textContent.trim()))`), "emailed trial controls visible with tenant trials enabled")
   } else {
-    assert(await waitForText("Try Pro free for 30 days, no card needed."), "trial call to action missing")
-    assert(await waitForText("Start free trial"), "trial button missing")
+    assert(await waitForText("Buy now"), "purchase action missing")
+    assert(await evaluate(`!document.querySelector('input[type="email"]')`), "emailed trial offered while disabled")
   }
   const status = await evaluate(`window.tenuvault.license.status()`)
   assert(!status.hasKey && status.tenants.length === 0, `unexpected license state ${JSON.stringify(status)}`)
@@ -1137,14 +1140,24 @@ await check("several tenants get the overview, switcher and schedule tab", async
   await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.trim() === "Schedule")?.click()`)
   assert(await waitForText("Automatic backups"), "schedule panel missing")
   await screenshot("09-schedule")
-  await evaluate(`[...document.querySelectorAll("h2")].find(h => h.textContent === "Automatic backups")?.scrollIntoView({ block: "start" })`)
+  await evaluate(`[...document.querySelectorAll("h2")].find(h => h.textContent === "3 · Automatic backups")?.scrollIntoView({ block: "start" })`)
   await sleep(300)
   await screenshot("09-schedule-runner")
   await evaluate(`[...document.querySelectorAll('[role="radio"]')].find(b => b.textContent.includes("In Azure"))?.click()`)
   assert(await waitForText("Deploy to Azure"), "cloud backup setup missing")
-  await evaluate(`[...document.querySelectorAll("h2")].find(h => h.textContent === "Automatic backups")?.scrollIntoView({ block: "start" })`)
+  await evaluate(`[...document.querySelectorAll("h2")].find(h => h.textContent === "3 · Automatic backups")?.scrollIntoView({ block: "start" })`)
   await sleep(300)
   await screenshot("09-schedule-cloud")
+})
+
+await check("secondary copies expose offline recovery and AWS destination settings", async () => {
+  await go("#/portal/settings?section=storage", "Storage and recovery")
+  await evaluate(`[...document.querySelectorAll('nav[aria-label="Settings sections"] a')].find(a => a.textContent.trim() === "Storage and recovery").click()`)
+  assert(await waitForText("Open encrypted copy"), "offline recovery missing")
+  await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.trim() === "Amazon S3").click()`)
+  assert(await waitForText("AWS account ID") && await waitForText("Review S3 destination"), "S3 configuration missing")
+  await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.includes("Recover from Amazon S3")).click()`)
+  assert(await waitForText("Review and import from S3") && await waitForText("Read-only recovery"), "read-only recovery missing")
 })
 
 await check("App Backup keeps stored access independent of sign-in and exposes guarded capture", async () => {
@@ -1225,9 +1238,8 @@ await check("Community is a neutral plan state and its Overview notice remembers
   assert(await waitForCondition(`!${banner}`), "Community notice could not be dismissed again")
 })
 
-await check("Community trial is requested in the app, Buy now opens the checkout and the invoice and nonprofit links use the external bridge", async () => {
+await check("Community trial options follow the service, Buy now opens the checkout and the invoice and nonprofit links use the external bridge", async () => {
   const settled = await waitForTrialHealth()
-  console.log(`     trial switch: ${settled.tenantTrialsEnabled ? "enabled, emailed trial request unavailable; legacy purchase and link controls use a disabled renderer fixture" : "disabled, emailed trial request exercised"}`)
   try {
     await evaluate(`(() => {
       window.__communityTrial = { opened: [], docs: [], trials: [], status: window.__smokeTrialStatus }
@@ -1267,34 +1279,19 @@ await check("Community trial is requested in the app, Buy now opens the checkout
       assert(await waitForCondition(`${body}.innerText.includes('No card, no email. Starts right away, for this tenant.') && [...${body}.querySelectorAll('button')].some(button => button.textContent.trim() === 'Try Pro free') && [...${body}.querySelectorAll('button')].some(button => button.textContent.trim() === 'Buy Pro')`), "tenant trial and Buy Pro controls missing")
       assert(await evaluate(`!${body}.querySelector('#trial, input[type="email"]') && ![...${body}.querySelectorAll('button, a')].some(item => ['Start free trial', 'Start 30 day free trial'].includes(item.textContent.trim()))`), "emailed trial controls visible with tenant trials enabled")
       assert(await evaluate(`window.__communityTrial.trials.length === 0`), "enabled tenant trials requested an emailed key")
-      // These controls belong to the legacy block, hidden by the enabled switch.
-      // Keep testing their real handlers with an explicit renderer-only disabled fixture.
       await evaluate(`(() => {
         window.__communityTrial.status = { ...window.__communityTrial.status, tenantTrialsEnabled: false, tenants: [] }
         window.__communityTrial.changed(window.__communityTrial.status)
       })()`)
-      assert(await waitForCondition(`${body}.innerText.includes('Try Pro free for 30 days, no card needed.')`), "legacy purchase fixture did not render")
-    } else {
-      assert(await waitForCondition(`${body}.innerText.includes("Try Pro free for 30 days, no card needed.")`), "Community trial form missing")
-      await evaluate(`(() => {
-        const input = ${body}.querySelector('input[type="email"]')
-        Object.getOwnPropertyDescriptor(window.__communityTrialFrame.contentWindow.HTMLInputElement.prototype, "value").set.call(input, "admin@contoso.com")
-        input.dispatchEvent(new window.__communityTrialFrame.contentWindow.Event("input", { bubbles: true }))
-      })()`)
-      assert(await waitForCondition(`!![...${body}.querySelectorAll('button')].find(button => button.textContent.trim() === 'Start free trial' && !button.disabled)`), "trial button did not enable")
-      await evaluate(`[...${body}.querySelectorAll('button')].find(button => button.textContent.trim() === 'Start free trial').click()`)
-      assert(await waitForCondition(`${body}.innerText.includes("Check your inbox at admin@contoso.com")`), "trial confirmation missing")
-      assert(await waitForCondition(`${body}.innerText.includes("Copy the key from your email and return to TenuVault: it activates by itself.")`), "trial key hint missing")
-      assert(await evaluate(`window.__communityTrial.trials.length === 1 && window.__communityTrial.trials[0].email === "admin@contoso.com" && window.__communityTrial.trials[0].context?.source === "license-page"`), "trial was not requested with the license-page source")
-      assert(await evaluate(`window.__communityTrial.opened.length === 0`), "the trial opened a browser page")
     }
-    assert(await evaluate(`window.__communityTrial.opened.length === 0`), "the trial opened a browser page")
+    assert(await waitForCondition(`${body}.innerText.includes('You are on Community, the free plan.') && !${body}.querySelector('input[type="email"]')`), "Community offered an emailed trial")
+    assert(await evaluate(`window.__communityTrial.trials.length === 0 && window.__communityTrial.opened.length === 0`), "unexpected trial request or browser launch")
     assert(await waitForCondition(`[...${body}.querySelectorAll('button')].some(button => button.textContent.trim() === 'Buy now')`), "Buy now missing")
     await evaluate(`[...${body}.querySelectorAll('button')].find(button => button.textContent.trim() === 'Buy now').click()`)
     assert(await evaluate(`window.__communityTrial.opened.length === 1 && window.__communityTrial.opened[0].destination === "checkout" && window.__communityTrial.opened[0].context?.source === "license-page"`), "Buy now did not open the checkout with the license-page source")
     assert(await evaluate(`${body}.innerText.includes("Need an invoice instead of a card?") && ${body}.innerText.includes("support@tenuvault.com") && !${body}.innerText.includes("on request") && ${body}.innerText.includes("Eligible nonprofits can use Pro at no cost.")`), "invoice or nonprofit copy missing")
-    await evaluate(`${body}.querySelectorAll('a[href="https://docs.tenuvault.com/licensing/"], a[href^="mailto:support@tenuvault.com"]').forEach(link => link.click())`)
-    assert(await evaluate(`window.__communityTrial.docs.length === 2 && window.__communityTrial.docs.includes("https://docs.tenuvault.com/licensing/") && window.__communityTrial.docs.some(url => url.startsWith("mailto:support@tenuvault.com?subject="))`), "docs and invoice links did not use the external bridge")
+    await evaluate(`${body}.querySelectorAll('a[href="https://www.tenuvault.com/nonprofits"], a[href^="mailto:support@tenuvault.com"]').forEach(link => link.click())`)
+    assert(await evaluate(`window.__communityTrial.docs.length === 2 && window.__communityTrial.docs.includes("https://www.tenuvault.com/nonprofits") && window.__communityTrial.docs.some(url => url.startsWith("mailto:support@tenuvault.com?subject="))`), "nonprofit and invoice links did not use the external bridge")
     await screenshot("08-community-trial-key")
   } finally {
     await evaluate("window.__communityTrialFrame?.remove(); delete window.__communityTrialFrame; delete window.__communityTrial")
@@ -2102,7 +2099,7 @@ await check("scheduled backups of a second tenant without a license fail with th
     refusals.length === 1 && refusals[0].trigger === "scheduled" && refusals[0].tenantName === "Contoso 1" && /Community covers one tenant/i.test(refusals[0].reason),
     `refusal not logged: ${JSON.stringify(refusals)}`,
   )
-  assert(await waitForText("Not backed up because of the license"), "refusal missing from the schedule panel")
+  assert(await waitForText("Backups that did not run"), "refusal missing from the schedule panel")
   await screenshot("10-refused-backup")
   await evaluate(`window.tenuvault.schedules.remove("${tenantId}")`)
 })
@@ -2215,6 +2212,22 @@ await check("correlated restore audit row expands and exports its item details",
   } finally {
     await evaluate(`${frame}?.remove(); delete window.__auditSmokeFrame; delete window.__auditSmokeExport`)
   }
+})
+
+await check("Local MCP explains cloud processing and refuses activation on Community", async () => {
+  const links = await evaluate(`[...document.querySelectorAll("aside.tv-sidebar a")].map(link => link.getAttribute("href"))`)
+  const position = links.indexOf("#/portal/mcp")
+  assert(position >= 0 && links[position + 1]?.startsWith("#/portal/settings"), "MCP is not directly above Settings")
+  await go("#/portal/mcp", "Connect AI clients on this computer")
+  assert(await waitForCondition(`document.querySelector("main h1")?.textContent === "Local MCP"`), "Local MCP title missing")
+  assert(await waitForCondition(`document.querySelector("main")?.innerText.includes("outside your Microsoft tenant")`), "Local MCP cloud disclosure missing")
+  assert(await waitForCondition(`document.querySelector("main")?.innerText.includes("Ask a local AI client")`), "MCP upgrade preview missing")
+  assert(!await evaluate(`Boolean(document.querySelector('button[aria-label="Enable local MCP server"]'))`), "Community rendered MCP controls")
+  const state = await evaluate(`window.tenuvault.mcp.status()`)
+  assert(!state.enabled && !state.serverRunning && state.mode === "read-only" && state.pendingCount === 0, "MCP was not off and read-only by default")
+  const refused = await evaluate(`window.tenuvault.mcp.setSettings({ enabled: true }).then(() => false, () => true)`)
+  assert(refused && !await evaluate(`window.tenuvault.mcp.status().then(value => value.enabled || value.serverRunning)`), "Community could start MCP")
+  await screenshot("12-mcp-community")
 })
 
 await check("paid roadmap screens explain their plan and the server refuses Community", async () => {

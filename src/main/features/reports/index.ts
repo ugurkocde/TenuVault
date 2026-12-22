@@ -22,13 +22,15 @@ import {
   type ReportAudit,
 } from "../../../shared/reports/change-report"
 import { buildChangeReportDocument } from "../../../shared/reports/change-report-html"
+import { inEnglish } from "../../../shared/localize"
 import type { FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
 import type { Stored } from "../records"
 import { recordGovernanceAudit } from "../governance-audit"
 import { featureRoute, FeatureError, type Body } from "../route"
 import { parseRecipients, type EmailRecipient } from "../notifications/model"
-import { brief, graphError, nextPath, resolveRecipients } from "../notifications/service"
+import { brief, graphError, resolveRecipients } from "../notifications/service"
+import { auditEvents, nextAuditPath } from "../notifications/audit-page"
 
 /** Reports kept per tenant; the oldest are dropped first. */
 export const MAX_REPORTS = 12
@@ -177,7 +179,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const name = reportFileName(record.report)
       if (format === "json") return { fileName: `${name}.json`, data: changeReportJson(record.report), encoding: "utf8" }
       if (format === "markdown") return { fileName: `${name}.md`, data: changeReportMarkdown(record.report), encoding: "utf8" }
-      const pdf = await printReport(deps, tenantId, record.report)
+      const pdf = await printReport(deps, tenantId, record.report, "interface")
       return { fileName: `${name}.pdf`, data: Buffer.from(pdf).toString("base64"), encoding: "base64" }
     },
 
@@ -279,22 +281,24 @@ async function composeReport(
   }
   const settings = currentSettings(deps, tenant)
   const audit = await readAudit(deps, tenant, body)
-  return buildChangeReport(body, audit, {
+  const inventory = await compareReportInventories(deps, tenant, body)
+  // Stored, and printed later in whatever language the interface has then.
+  return inEnglish(() => buildChangeReport(body, audit, {
     tenantId: tenant,
     tenantName: profile.name,
     generatedAt: deps.now().toISOString(),
     trigger: input.trigger,
     includeValues: settings.includeValues,
     includeActors: settings.includeActors,
-  }, await compareReportInventories(deps, tenant, body))
+  }, inventory))
 }
 
 function storeReport(deps: FeatureDeps, tenantId: string, report: ChangeReport, input: { trigger: ChangeReport["trigger"]; actor: string | null }): Stored<ReportRecord> {
   const tenant = tenantId.toLowerCase()
   const created = deps.records.create<ReportRecord>(DOMAINS.changeReports, tenant, {
-    title: reportTitle(report),
+    title: inEnglish(() => reportTitle(report)),
     status: "ready",
-    summary: summaryLine(report),
+    summary: inEnglish(() => summaryLine(report)),
     report,
     sends: [],
   }, { actor: input.actor, reason: `Change report generated (${input.trigger})` })
@@ -345,7 +349,7 @@ const CONDITIONAL_ACCESS_TYPES = /conditional access|named location|authenticati
  * only when the report holds Conditional Access items, since it needs the optional AuditLog.Read.All.
  * A failed Intune read leaves the whole report without actors; a failed Entra read only those items.
  */
-export async function readAudit(deps: FeatureDeps, tenantId: string, drift: Pick<DriftResult, "baseline" | "comparison" | "drifts">): Promise<ReportAudit> {
+export async function readAudit(deps: Pick<FeatureDeps, "graph">, tenantId: string, drift: Pick<DriftResult, "baseline" | "comparison" | "drifts">): Promise<ReportAudit> {
   const from = new Date(drift.drifts.reduce((oldest, entry) => {
     const timestamp = Date.parse(entry.fromBackupTimestamp ?? "")
     return Number.isFinite(timestamp) ? Math.min(oldest, timestamp) : oldest
@@ -430,6 +434,7 @@ async function readLog(
   denied: string,
 ): Promise<{ changes: Array<AuditChange & { source: string }>; incomplete: "pages" | { failure: string } | null } | { error: string }> {
   const changes: Array<AuditChange & { source: string }> = []
+  const pagesSeen = new Set<string>()
   let path: string | null = first
   let pages = 0
   let failure: string | null = null
@@ -439,11 +444,11 @@ async function readLog(
       const response: { status: number; body: Record<string, unknown> } = await graph("GET", path)
       if (response.status === 403) { failure = denied; break }
       if (response.status !== 200) { failure = auditFailure(source, response.status, response.body); break }
-      for (const raw of Array.isArray(response.body.value) ? (response.body.value as Array<Record<string, unknown>>) : []) {
+      for (const raw of auditEvents(response.body)) {
         const change = map(raw)
         if (change) changes.push({ ...change, source })
       }
-      path = nextPath(response.body)
+      path = nextAuditPath(response.body, first, pagesSeen)
     }
   } catch (error) {
     failure = `The ${source} audit log could not be read: ${brief((error instanceof Error ? error.message : String(error)).replace(/https?:\/\/\S+/g, ""))}`
@@ -454,17 +459,23 @@ async function readLog(
   return { changes, incomplete: path ? "pages" : null }
 }
 
-async function printReport(deps: FeatureDeps, tenantId: string, report: ChangeReport): Promise<Uint8Array> {
+/** A PDF the admin exports follows the interface language; one sent by email is English, like the email. */
+async function printReport(deps: FeatureDeps, tenantId: string, report: ChangeReport, language: "interface" | "english"): Promise<Uint8Array> {
   if (!deps.printPdf) throw new FeatureError("PDF reports cannot be printed here.", 501)
   const branding = await deps.pdfBranding?.(tenantId)
-  const document = buildChangeReportDocument(report, { branding })
+  const build = () => buildChangeReportDocument(report, { branding })
+  const document = language === "english" ? inEnglish(build) : build()
   const pdf = await deps.printPdf(document.html, document.print)
   if (Buffer.from(pdf).subarray(0, 5).toString("latin1") !== "%PDF-") throw new FeatureError("The PDF report could not be printed.", 500)
   return pdf
 }
 
-/** The email: a summary with the first changes, in the design of notification email, and the report attached. */
+/** The email: a summary with the first changes, in the design of notification email, and the report attached. Always in English. */
 export function reportEmail(record: Pick<ReportRecord, "report">, attachmentNote: string | null, source: "desktop" | "azure-watcher" = "desktop") {
+  return inEnglish(() => buildReportEmail(record, attachmentNote, source))
+}
+
+function buildReportEmail(record: Pick<ReportRecord, "report">, attachmentNote: string | null, source: "desktop" | "azure-watcher") {
   const { report } = record
   const severity = report.summary.deleted > 0 || report.summary.critical > 0 ? "warning" as const : "info" as const
   const verbs = { added: "Created", modified: "Changed", deleted: "Deleted" } as const
@@ -526,13 +537,13 @@ export async function sendReport(
   const pdfAvailable = Boolean(deps.printPdf)
   let result: SendResult
   try {
-    const graph = await deps.graph(tenantId)
+    const graph = await deps.graph(tenantId, { person: true })
     const resolved = await resolveRecipients(graph, { recipients })
     if ("error" in resolved) {
       result = { at, ok: false, recipients: 0, attachment: null, error: resolved.error, automatic: options.automatic }
     } else {
       const candidates: Array<{ format: AttachmentFormat; file: () => Promise<{ name: string; type: string; bytes: Buffer }> }> = [
-        ...(preferred === "pdf" && pdfAvailable ? [{ format: "pdf" as const, file: async () => ({ name: `${name}.pdf`, type: "application/pdf", bytes: Buffer.from(await printReport(deps, tenantId, outgoing)) }) }] : []),
+        ...(preferred === "pdf" && pdfAvailable ? [{ format: "pdf" as const, file: async () => ({ name: `${name}.pdf`, type: "application/pdf", bytes: Buffer.from(await printReport(deps, tenantId, outgoing, "english")) }) }] : []),
         { format: "markdown" as const, file: async () => ({ name: `${name}.md`, type: "text/markdown", bytes: Buffer.from(changeReportMarkdown(outgoing), "utf8") }) },
       ]
       let attachment: { format: AttachmentFormat; name: string; type: string; bytes: Buffer } | null = null

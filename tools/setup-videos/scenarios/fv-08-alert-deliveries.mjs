@@ -49,10 +49,6 @@ export const scenario = {
     "src/renderer/features/notifications/api.ts",
     "docs-site/src/content/docs/notifications.md",
   ],
-  disclosure: {
-    badgeText: "Desktop demo · Simulated alert history",
-    transcriptLine: "Silent walkthrough. The alert delivery history, statuses, and event previews shown use simulated demo data.",
-  },
   intro: {
     eyebrow: "TenuVault Desktop", title: "Review alert deliveries",
     subtitleLines: ["See what was sent, what failed, and what is waiting to retry."], durationSeconds: 4,

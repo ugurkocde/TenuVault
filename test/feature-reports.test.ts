@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest"
 import { afterScheduledBackup, MAX_AUDIT_PAGES, MAX_REPORTS, readAudit, retentionStart, routes } from "../src/main/features/reports"
 import { DOMAINS } from "../src/main/features/domains"
 import type { Drift, DriftResult } from "../src/shared/intune/drift"
+import { fillText, setSpeaker } from "../src/shared/localize"
 import { call, fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
 
 const PATH = "/api/reports"
@@ -73,6 +74,30 @@ async function generate(w: ReturnType<typeof world>, body: Record<string, unknow
 }
 
 describe("change reports route", () => {
+  it("exports the PDF in the interface language and stores and emails the report in English", async () => {
+    const w = world()
+    const printed: string[] = []
+    w.deps.printPdf = async (html) => { printed.push(html); return new Uint8Array(PDF) }
+    setSpeaker((text, values) => `[${fillText(text, values)}]`, "de")
+    try {
+      const { id } = await generate(w)
+      const stored = w.deps.records.list<{ title: string; summary: string }>(DOMAINS.changeReports, TENANT_A)[0]!
+      expect(stored.title).toMatch(/^Changes in .+, 5 Nov 2026 to 6 Nov 2026$/)
+      expect(stored.summary).toBe("1 changed; 1 of 1 with matching audit events.")
+      expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-export", reportId: id, format: "pdf" })).status).toBe(200)
+      expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "send", reportId: id, recipients: [{ type: "address", address: "team@contoso.test" }] })).status).toBe(200)
+      expect(printed[0]).toContain('<html lang="de">')
+      expect(printed[0]).toContain("[Change report]")
+      expect(printed[1]).toContain('<html lang="en">')
+      expect(printed[1]).not.toContain("[Change report]")
+      const mail = w.graphCalls.find((entry) => entry.path === "me/sendMail")!.body.message
+      expect(mail.subject).toContain("5 Nov 2026 to 6 Nov 2026")
+      expect(mail.body.content).not.toContain("[")
+    } finally {
+      setSpeaker(null)
+    }
+  })
+
   it("compares the backups with documented items, reads the audit window and stores the report", async () => {
     const w = world()
     const report = await generate(w, { baseline: "backup-2026-11-05-020000", comparison: "backup-2026-11-06-020000" })

@@ -1,3 +1,4 @@
+import { uiKnown, uiLocale, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useRef, useState, type RefObject } from "react"
 import { returnFocusTo } from "../lib/return-focus"
 import { ExternalLink } from "lucide-react"
@@ -11,7 +12,7 @@ const RELEASES_URL = "https://github.com/ugurkocde/TenuVault/releases"
 
 const day = (iso: string) => {
   const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString(uiLocale(), { year: "numeric", month: "short", day: "numeric" })
 }
 
 function ChangeLine({ change }: { change: WhatsNewChange }) {
@@ -39,6 +40,7 @@ function ChangeLine({ change }: { change: WhatsNewChange }) {
 
 /** The changes of one release, also shown for a pending update in the update settings. */
 export function WhatsNewEntryNotes({ entry }: { entry: WhatsNewEntry }) {
+  const ui = useUiText()
   const groups: { name?: string; changes: WhatsNewChange[] }[] = []
   for (const change of entry.changes) {
     const previous = groups.at(-1)
@@ -47,27 +49,27 @@ export function WhatsNewEntryNotes({ entry }: { entry: WhatsNewEntry }) {
   }
 
   return (
-    <section aria-label={`TenuVault ${entry.version}`} className="space-y-2">
+    <section aria-label={ui("common.tenuvaultVersion", { version: entry.version })} className="space-y-2">
       <h3 className="flex flex-wrap items-baseline gap-x-2 text-sm font-semibold text-gray-900">
-        Version {entry.version}
-        {entry.channel === "nightly" && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">Nightly</span>}
-        {entry.unseen && <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">New</span>}
+        {ui("whatsNewDialog.versionVersion", { version: entry.version })}
+        {entry.channel === "nightly" && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">{ui("whatsNewDialog.nightly")}</span>}
+        {entry.unseen && <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">{ui("common.new")}</span>}
         {entry.publishedAt && <span className="text-xs font-normal text-gray-500">{day(entry.publishedAt)}</span>}
       </h3>
       {groups.map(({ name, changes }, index) => (
         <div key={index} className="space-y-2">
-          {name && <h4 className="pt-1 text-xs font-semibold uppercase tracking-wide text-gray-500">{name}</h4>}
+          {name && <h4 className="pt-1 text-xs font-semibold uppercase tracking-wide text-gray-500">{uiKnown(name)}</h4>}
           <ul className="space-y-1.5 text-sm text-gray-700">
             {changes.map((change, index) => <ChangeLine key={index} change={change} />)}
           </ul>
         </div>
       ))}
       {groups.length === 0 && (
-        <p className="text-sm text-gray-500">No customer-facing changes in this build.</p>
+        <p className="text-sm text-gray-500">{ui("whatsNewDialog.noCustomerFacingChangesIn")}</p>
       )}
       {entry.issues.length > 0 && (
         <>
-          <h4 className="pt-1 text-xs font-semibold uppercase tracking-wide text-gray-500">Issues resolved</h4>
+          <h4 className="pt-1 text-xs font-semibold uppercase tracking-wide text-gray-500">{ui("whatsNewDialog.issuesResolved")}</h4>
           <ul className="space-y-1.5 text-sm text-gray-700">
             {entry.issues.map((change, index) => <ChangeLine key={index} change={change} />)}
           </ul>
@@ -79,11 +81,12 @@ export function WhatsNewEntryNotes({ entry }: { entry: WhatsNewEntry }) {
 
 /** The notes of the recent releases of this build's channel, newest first. */
 export function WhatsNewEntries({ state }: { state: WhatsNewState }) {
+  const ui = useUiText()
   if (state.error) {
-    return <p role="alert" className="text-sm text-gray-700">{state.error}</p>
+    return <p role="alert" className="text-sm text-gray-700">{uiKnown(state.error)}</p>
   }
   const installed = state.entries.filter((entry) => entry.installed)
-  if (!installed.length) return <p className="text-sm text-gray-500">No releases were found.</p>
+  if (!installed.length) return <p className="text-sm text-gray-500">{ui("whatsNewDialog.noReleasesWereFound")}</p>
   return (
     <div className="max-h-[55vh] space-y-5 overflow-y-auto pr-1">
       {installed.map((entry) => <WhatsNewEntryNotes key={entry.version} entry={entry} />)}
@@ -96,6 +99,7 @@ export function WhatsNewEntries({ state }: { state: WhatsNewState }) {
  * neither the dialog nor the sidebar dot comes back until a later update.
  */
 export function WhatsNewDialog({ open, onOpenChange, returnFocus }: { open: boolean; onOpenChange: (open: boolean) => void; returnFocus?: RefObject<HTMLElement | null> }) {
+  const ui = useUiText()
   const { state, markSeen, refresh } = useWhatsNew()
   useEffect(() => { if (open) void refresh() }, [open, refresh])
   const close = (next: boolean) => {
@@ -109,17 +113,17 @@ export function WhatsNewDialog({ open, onOpenChange, returnFocus }: { open: bool
       {/* No entrance animation: the dialog announces an update, it should simply be there. */}
       <DialogContent className="max-w-2xl" disableAnimation onCloseAutoFocus={returnFocusTo(returnFocus)}>
         <DialogHeader>
-          <DialogTitle>What&apos;s new</DialogTitle>
+          <DialogTitle>{ui("common.whatsNew")}</DialogTitle>
           <DialogDescription>
-            What changed in recent TenuVault releases.{state ? ` You're on version ${state.currentVersion}.` : ""}
+            {ui("whatsNewDialog.whatChangedInRecentTenuvault")}{state && <>{" "}{ui("whatsNewDialog.youreOnVersionVersion", { version: state.currentVersion })}</>}
           </DialogDescription>
         </DialogHeader>
-        {state ? <WhatsNewEntries state={state} /> : <p className="text-sm text-gray-500">Loading the release notes...</p>}
+        {state ? <WhatsNewEntries state={state} /> : <p className="text-sm text-gray-500">{ui("whatsNewDialog.loadingTheReleaseNotes")}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={() => void bridge.app.openExternal(RELEASES_URL)}>
-            <ExternalLink className="mr-2 h-4 w-4" /> All releases on GitHub
+            <ExternalLink className="mr-2 h-4 w-4" /> {ui("whatsNewDialog.allReleasesOnGithub")}
           </Button>
-          <Button onClick={() => close(false)}>Done</Button>
+          <Button onClick={() => close(false)}>{ui("common.done")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

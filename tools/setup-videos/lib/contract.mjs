@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
 import { isAbsolute, relative, resolve, sep } from "node:path"
+import { isGuardedPrompt } from "./capture-state.mjs"
 import { isInsideCanvas, isOpaqueFill, isRect, MissingMandatoryMaskError, scanTextForLeaks } from "./redaction.mjs"
 import { escapeDrawtext } from "./theme-tokens.mjs"
 
@@ -15,7 +16,7 @@ export const LIVE_REQUIRED_SCENARIO_IDS = new Set([
 export const FLAGSHIP_VERTICAL_IDS = new Set([
   "FV-01", "FV-02", "FV-04", "FV-06", "FV-07", "FV-08", "FV-09", "FV-11", "FV-16", "FV-17", "FV-19",
 ])
-const INTERNAL_VERTICAL_IDS = new Set(["FV-03", "FV-05", "FV-12", "FV-13", "FV-38", "FV-40"])
+const INTERNAL_VERTICAL_IDS = new Set(["FV-03", "FV-05", "FV-12", "FV-13", "FV-20", "FV-21", "FV-22", "FV-23", "FV-26", "FV-27", "FV-28", "FV-36", "FV-37", "FV-38", "FV-40"])
 
 /** @param {string} id @param {unknown} mode @param {unknown} internalOnly */
 export function allowsVerticalCut(id, mode, internalOnly) {
@@ -97,13 +98,15 @@ function checkPrivacy(value, options, errors) {
   visit(value)
 }
 
+export const FORBIDDEN_ON_SCREEN = /\bsimulat(?:e|ed|es|ing|ion)\b|\bdesktop demo\b/i
+
 /** @param {unknown} spec @param {ContractOptions} [options] */
 export function validateScenarioContract(spec, options = {}) {
   /** @type {string[]} */
   const errors = []
   /** @type {string[]} */
   const warnings = []
-  if (!record(spec)) return { ok: false, errors: ["Scenario must be an object."], warnings, requiresSimulatedDisclosure: false }
+  if (!record(spec)) return { ok: false, errors: ["Scenario must be an object."], warnings }
 
   if (!nonempty(spec.id) || !/^FV-\d{2}$/.test(spec.id)) errors.push("Scenario id must have the form FV-XX.")
   if (!nonempty(spec.slug) || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(spec.slug)) errors.push("Scenario slug must be lowercase kebab case.")
@@ -111,6 +114,10 @@ export function validateScenarioContract(spec, options = {}) {
   if (spec.mode !== "fixture" && spec.mode !== "live" && spec.mode !== "hybrid") errors.push("Scenario mode must be fixture, live, or hybrid.")
   if (spec.expectedDialogs !== undefined && (!Array.isArray(spec.expectedDialogs)
       || !spec.expectedDialogs.every(nonempty))) errors.push("Expected dialogs must be an array of nonempty titles.")
+  if (spec.expectedPrompts !== undefined && (!Array.isArray(spec.expectedPrompts)
+      || !spec.expectedPrompts.every(phrase => nonempty(phrase) && isGuardedPrompt(phrase)))) {
+    errors.push("Expected prompts must be an array of exact phrases the capture guard refuses.")
+  }
   if (spec.liveRequired !== undefined && typeof spec.liveRequired !== "boolean") {
     errors.push("liveRequired must be a boolean when supplied.")
   }
@@ -119,7 +126,6 @@ export function validateScenarioContract(spec, options = {}) {
   }
 
   const liveRequired = (typeof spec.id === "string" && LIVE_REQUIRED_SCENARIO_IDS.has(spec.id)) || spec.liveRequired === true
-  let requiresSimulatedDisclosure = spec.mode === "fixture"
   if (liveRequired && spec.mode === "fixture") errors.push("The live-required policy forbids fixture capture mode.")
   if (spec.mode === "fixture" && !nonempty(spec.fixture)) errors.push("A fixture scenario must declare a fixture key.")
   if (spec.liveAdapter !== undefined && (spec.mode === "fixture" || !nonempty(spec.liveAdapter))) {
@@ -143,7 +149,6 @@ export function validateScenarioContract(spec, options = {}) {
     if (spec.mode === "fixture" && step.resultProvenance !== "fixture") errors.push(label + " cannot declare a live result in fixture mode.")
     if (step.resultProvenance === "fixture") {
       if (spec.mode === "live") errors.push(label + " cannot declare a fixture result in live mode.")
-      requiresSimulatedDisclosure = true
       if (liveRequired) errors.push(label + " violates the live-required policy by declaring a fixture result.")
     }
     const ready = step.ready
@@ -177,11 +182,13 @@ export function validateScenarioContract(spec, options = {}) {
     }
     validateMasks(step.masks, label + " masks", errors)
   }
-  const disclosure = spec.disclosure
-  if (requiresSimulatedDisclosure && (!record(disclosure) || !drawtextSafe(disclosure.badgeText)
-      || !/\b(?:simulated|demo)\b/i.test(String(disclosure.badgeText)) || !drawtextSafe(disclosure.transcriptLine)
-      || !/\b(?:simulat(?:ed|ion)|fixtures?|synthetic|fictional|demo (?:data|results?))\b/i.test(String(disclosure.transcriptLine)))) {
-    errors.push("Fixture results require a simulated/demo badge and a transcript disclosure of the simulated data or result.")
+  // The owner decided on Dec 13, 2026 that published walkthroughs carry no demo badge or disclosure
+  // and never call their content simulated or a desktop demo.
+  if (spec.disclosure !== undefined) errors.push("Walkthroughs carry no demo disclosure. Remove the disclosure field.")
+  const onScreen = [spec.title, ...(Array.isArray(spec.steps) ? spec.steps.flatMap(step => record(step) ? [step.caption, step.chapter] : []) : []),
+    ...[spec.intro, spec.outro].flatMap(card => record(card) ? [card.eyebrow, card.title, ...(Array.isArray(card.subtitleLines) ? card.subtitleLines : [])] : [])]
+  for (const text of onScreen) {
+    if (typeof text === "string" && FORBIDDEN_ON_SCREEN.test(text)) errors.push("On-screen text must not call the walkthrough simulated or a desktop demo: " + text)
   }
 
   for (const [label, card] of Object.entries({ intro: spec.intro, outro: spec.outro })) {
@@ -229,7 +236,7 @@ export function validateScenarioContract(spec, options = {}) {
     }
   }
   checkPrivacy(spec, options, errors)
-  return { ok: errors.length === 0, errors, warnings, requiresSimulatedDisclosure }
+  return { ok: errors.length === 0, errors, warnings }
 }
 
 /** @param {unknown} spec @param {ContractOptions} [options] @returns {asserts spec is ScenarioSpec} */

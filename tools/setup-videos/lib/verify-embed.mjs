@@ -152,11 +152,16 @@ async function seek(page, seconds) {
   await paint(page)
 }
 
-/** @param {import("playwright").Locator} embed */
-export async function assertWalkthroughHeaderClear(embed) {
-  const overlap = await embed.evaluate(element => {
+/**
+ * The docs header, menu button and mobile table of contents are fixed. After the jump link the
+ * video and controls must land below them. After seeking or fullscreen only the controls must
+ * stay clear, since the top of a tall video may scroll under the fixed header like any content.
+ * @param {import("playwright").Locator} embed @param {{ controlsOnly?: boolean }} [options]
+ */
+export async function assertWalkthroughHeaderClear(embed, { controlsOnly = false } = {}) {
+  const overlap = await embed.evaluate((element, selector) => {
     const chrome = [...(element.closest(".page")?.querySelectorAll(".page > .header, mobile-starlight-toc > nav, .sl-menu-button") ?? [])]
-    return [...element.querySelectorAll("video, .tv-walkthrough-controls")].some(target => {
+    return [...element.querySelectorAll(selector)].some(target => {
       const box = target.getBoundingClientRect()
       return chrome.some(header => {
         const head = header.getBoundingClientRect()
@@ -165,8 +170,8 @@ export async function assertWalkthroughHeaderClear(embed) {
           && Math.max(head.left, box.left, 0) < Math.min(head.right, box.right, innerWidth)
       })
     })
-  })
-  if (overlap) throw new Error("The docs header overlaps the video or playback controls.")
+  }, controlsOnly ? ".tv-walkthrough-controls" : "video, .tv-walkthrough-controls")
+  if (overlap) throw new Error(controlsOnly ? "The docs header overlaps the playback controls." : "The docs header overlaps the video or playback controls.")
 }
 
 /** @param {Page} page @param {string | undefined} stillPath */
@@ -356,7 +361,7 @@ async function verifyViewport(browser, origin, name, options, seconds, expected)
       const video = document.querySelector("video")
       return video && !video.seeking && video.currentTime >= video.duration - 0.02
     })
-    await assertWalkthroughHeaderClear(embed)
+    await assertWalkthroughHeaderClear(embed, { controlsOnly: true })
     const captionBar = page.locator("#walkthrough-caption-bar")
     const cuesDir = name === "desktop" ? options.desktopCuesDir : options.mobileCuesDir
     const cueStillPaths = []
@@ -365,7 +370,7 @@ async function verifyViewport(browser, origin, name, options, seconds, expected)
     for (const [index, cue] of options.timeline.cues.entries()) {
       try {
         await seek(page, (cue.startFrame + cue.endFrame) / (2 * options.timeline.fps))
-        await assertWalkthroughHeaderClear(embed)
+        await assertWalkthroughHeaderClear(embed, { controlsOnly: true })
         await checkCaptionsOn(page, cue)
         if (cuesDir) {
           if (/[\\/]/.test(cue.stepId)) throw new Error("Cue step ID cannot contain a path separator.")
@@ -400,9 +405,9 @@ async function verifyViewport(browser, origin, name, options, seconds, expected)
     const stillPath = name === "desktop" ? options.desktopStillPath : options.mobileStillPath
     if (stillPath) await mkdir(dirname(stillPath), { recursive: true })
     const still = await embed.screenshot({ path: stillPath })
-    await assertWalkthroughHeaderClear(embed)
+    await assertWalkthroughHeaderClear(embed, { controlsOnly: true })
     await checkFullscreen(page, stillPath)
-    await assertWalkthroughHeaderClear(embed)
+    await assertWalkthroughHeaderClear(embed, { controlsOnly: true })
     return {
       width: metrics.width, height: metrics.height, duration: metrics.duration,
       cueCount: metrics.cueCount, activeCueCount, verifiedCueCount: cuePixelChanges.length, playbackVerified: true,

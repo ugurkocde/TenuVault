@@ -2,7 +2,7 @@
 
 export const tenantId = "11111111-2222-4333-8444-555555555551"
 export const clientId = "11111111-2222-4333-8444-555555555552"
-export const storageAccountName = "tvlocal-contoso-demo"
+export const storageAccountName = "tvlocal-contoso"
 export const clockSeed = "2026-12-09T10:00:00.000Z"
 
 // Serialized into Electron. The arguments bind only the synthetic IDs and seed.
@@ -10,13 +10,12 @@ export const clockSeed = "2026-12-09T10:00:00.000Z"
 export function installManualBackup() {
   const tenantId = "11111111-2222-4333-8444-555555555551"
   const clientId = "11111111-2222-4333-8444-555555555552"
-  const storageAccountName = "tvlocal-contoso-demo"
+  const storageAccountName = "tvlocal-contoso"
   const clockSeed = "2026-12-09T10:00:00.000Z"
-  const account = { tenantId, clientId, username: "admin@contoso.example", name: "Demo Admin" }
+  const account = { tenantId, clientId, username: "admin@contoso.example", name: "Contoso Admin" }
   const tenant = {
-    id: 1, name: "Contoso Demo", domain: "contoso.example", status: "healthy", tags: [], configCount: 34,
+    id: 1, name: "Contoso", domain: "contoso.example", status: "healthy", tags: [], configCount: 34,
     users: 0, devices: 0, policies: { compliance: 0, configuration: 34, apps: 0 },
-    // Not a credential: the app's DELEGATED_CLIENT_SECRET marker for delegated sign-in (src/shared/constants.ts).
     credentials: { tenantId, appId: clientId, clientSecret: "tenuvault-desktop-delegated-auth" },
     resources: { subscriptionId: "local", resourceGroupName: "local", storageAccountName, automationAccountName: "" },
   }
@@ -44,6 +43,8 @@ export function installManualBackup() {
     "auth:connection": () => ({ ...account, graphScopes: [] }),
     "auth:tenuvaultAppAvailable": () => true,
     "license:status": () => license,
+    "mcp:pendingAction": () => [],
+    "mcp:status": () => ({ enabled: false, serverRunning: false, pendingCount: 0, mode: "read-only" }),
     "services:status": () => ({ tenantId, modules, needsAccess: [], checkedAt: clockSeed }),
     "health:check": () => health,
     "health:report": () => health,
@@ -55,7 +56,7 @@ export function installManualBackup() {
     "schedules:refusals": () => [],
     "backgroundLaunch:status": () => ({ supported: false, installed: false, active: false }),
     "backups:inventoryProblem": () => null,
-    "backups:settings": () => ({ localFolder: "TenuVault Backups", keyFingerprint: "DEMO-BACKUP-KEY", recoveryExported: true, hasLocalBackups: true }),
+    "backups:settings": () => ({ localFolder: "TenuVault Backups", keyFingerprint: "XXXX-XXXX-XXXX-XXXX", recoveryExported: true, hasLocalBackups: true }),
     "backups:scope": () => ({ scope, selection, saved: true }),
     "backups:setScope": (_tenantId, value) => {
       if (_tenantId !== tenantId || !value || typeof value !== "object" || !("excluded" in value)
@@ -109,12 +110,12 @@ export function installManualBackup() {
     changes: { added: 1, modified: 2, removed: 1 }, comparedWith: previous[0].id,
   }
   const changes = [
-    { folder: settings, id: "demo-bitlocker", change: "added", name: "WIN - BitLocker Encryption Baseline", typeLabel: "Settings catalog" },
-    { folder: conditional, id: "demo-admin-mfa", change: "modified", name: "CA - Require MFA for Admins", typeLabel: "Conditional Access policy",
+    { folder: settings, id: "bitlocker", change: "added", name: "WIN - BitLocker Encryption Baseline", typeLabel: "Settings catalog" },
+    { folder: conditional, id: "admin-mfa", change: "modified", name: "CA - Require MFA for Admins", typeLabel: "Conditional Access policy",
       fields: [{ field: "state", oldValue: "Report-only", newValue: "On" }] },
-    { folder: settings, id: "demo-defender", change: "modified", name: "WIN - Defender Baseline", typeLabel: "Settings catalog",
+    { folder: settings, id: "defender", change: "modified", name: "WIN - Defender Baseline", typeLabel: "Settings catalog",
       fields: [{ field: "Cloud protection", oldValue: "Not configured", newValue: "Enabled" }] },
-    { folder: profiles, id: "demo-legacy-wifi", change: "removed", name: "Legacy Wi-Fi Profile (Deprecated)", typeLabel: "Device configuration" },
+    { folder: profiles, id: "legacy-wifi", change: "removed", name: "Legacy Wi-Fi Profile (Deprecated)", typeLabel: "Device configuration" },
   ]
   const results = {
     totalPolicies: 34, warnings: 1, coverage: "incomplete",
@@ -183,7 +184,7 @@ export function installManualBackup() {
       if (postBody(request).backupId !== jobId || polls < 3) throw new Error("Unknown completed demo backup.")
       return { changes, unknownTypes: [unread] }
     },
-    "/api/fetch-tenant-details": () => ({ organization: { id: tenantId, displayName: "Contoso Demo" } }),
+    "/api/fetch-tenant-details": () => ({ organization: { id: tenantId, displayName: "Contoso" } }),
   }
   return { ipcHandlers, apiRoutes, storage }
 }
@@ -192,6 +193,6 @@ export function installManualBackup() {
 export function loadManualBackupFixture() {
   return {
     clockSeed, hash: "/portal/backup?tab=backup", install: installManualBackup,
-    replacements: { tenantId, tenantName: "Contoso Demo", userEmail: "admin@contoso.example", userDisplayName: "Demo Admin", verifiedDomains: ["contoso.example"] },
+    replacements: { tenantId, tenantName: "Contoso", userEmail: "admin@contoso.example", userDisplayName: "Contoso Admin", verifiedDomains: ["contoso.example"] },
   }
 }

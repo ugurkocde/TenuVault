@@ -41,10 +41,6 @@ export const scenario = {
     "src/renderer/pages/SettingsPage.tsx",
     "src/shared/plans.ts",
   ],
-  disclosure: {
-    badgeText: "Desktop demo · Simulated schedule and runner",
-    transcriptLine: "Silent walkthrough using a simulated Pro schedule, Windows runner status, and retention setting. The daily recurrence is an unsaved draft. The demo installs no runner and changes no settings.",
-  },
   intro: {
     eyebrow: "TenuVault Desktop", title: "Schedule local backups",
     subtitleLines: ["Review recurrence, closed-app backups, and retention."], durationSeconds: 4,
@@ -68,7 +64,7 @@ export const scenario = {
     {
       id: "inspect-weekly-schedule", chapter: "Weekly recurrence",
       caption: "This example runs on Mondays at 9:00. Community supports one weekly run.",
-      action: "Inspect the simulated saved weekly schedule.",
+      action: "Inspect the saved weekly schedule.",
       ready: ready('#schedule-frequency-weekly[aria-checked="true"]'), focus: focus("weekly-recurrence", scheduleFields),
       holdSeconds: 2, resultProvenance: "fixture",
     },
@@ -88,8 +84,8 @@ export const scenario = {
     },
     {
       id: "inspect-closed-app-runner", chapter: "Closed-app runner",
-      caption: "Background backups shows a simulated active Windows runner. The computer must be awake and you must be signed in.",
-      action: "Follow the Settings link and inspect the simulated Task Scheduler status.",
+      caption: "Background backups shows an active Windows runner. The computer must be awake and you must be signed in.",
+      action: "Follow the Settings link and inspect the Task Scheduler status.",
       ready: ready(closedApp + ' [role="status"]:has-text("Active: Windows Task Scheduler")'),
       focus: focus("closed-app-status", closedApp),
       holdSeconds: 2, verticalHoldSeconds: 1, resultProvenance: "fixture",
@@ -149,7 +145,7 @@ export async function runSteps({ page, step, click }) {
   })
 
   await step("inspect-retention", () => scrollTo(retentionSelect), async () => {
-    if (await retentionSelect.inputValue() !== "90") throw new Error("Expected the simulated 90-day retention setting.")
+    if (await retentionSelect.inputValue() !== "90") throw new Error("Expected the 90-day retention setting.")
     await delay(8000)
   })
 }

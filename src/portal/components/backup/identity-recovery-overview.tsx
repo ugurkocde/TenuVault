@@ -1,3 +1,4 @@
+// i18n-ignore-file: lab builds only
 "use client"
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react"

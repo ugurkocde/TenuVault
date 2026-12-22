@@ -44,10 +44,6 @@ export const scenario = {
     "src/portal/components/dashboard/tiles.tsx",
     "src/portal/app/portal/backup/page.tsx",
   ],
-  disclosure: {
-    badgeText: "Desktop demo · Simulated dashboard metrics",
-    transcriptLine: "Silent walkthrough. The tenant, backup metrics, and baseline score shown use simulated demo data on Pro.",
-  },
   intro: {
     eyebrow: "TenuVault Desktop", title: "Read your tenant dashboard",
     subtitleLines: ["Review backup health, what was protected, and what to do next."], durationSeconds: 4,

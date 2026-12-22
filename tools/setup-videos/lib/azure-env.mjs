@@ -145,8 +145,8 @@ export async function provisionDemoContext(ctx) {
   ctx.groupId = group.id
 
   if (!username) {
-    const userPrincipalName = `tv-video-demo-${randomBytes(8).toString("hex")}@${ctx.initialDomain}`
-    const displayName = "TenuVault Demo Admin"
+    const userPrincipalName = `tv-video-user-${randomBytes(8).toString("hex")}@${ctx.initialDomain}`
+    const displayName = "TenuVault Contoso Admin"
     const generatedPassword = `Aa1!${randomBytes(36).toString("base64url")}`
     user = await graph(ctx, "Create the temporary recorder user", "post", "/users", { body: {
       accountEnabled: true, userPrincipalName, displayName, mailNickname: userPrincipalName.split("@")[0],

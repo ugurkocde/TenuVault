@@ -17,6 +17,7 @@ vi.mock("../../src/portal/contexts/TenantContext", () => ({
   useTenants: () => [{ id: 1, name: "Contoso", domain: "contoso.onmicrosoft.com", credentials: { tenantId: TENANT, appId: "client" } }],
 }))
 
+import { setLanguage } from "../../src/renderer/lib/i18n"
 import { ImportDialog, missingPermissions } from "../../src/renderer/components/SettingsTransfer"
 
 const PREVIEW: TransferPreview = {
@@ -49,13 +50,13 @@ async function flush(): Promise<void> {
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
 }
 
-function render(onApplied = vi.fn()) {
+function render(onApplied = vi.fn(), preview = PREVIEW) {
   const container = document.createElement("div")
   document.body.appendChild(container)
   const root = createRoot(container)
   roots.push(root)
   const client = new QueryClient()
-  act(() => root.render(createElement(QueryClientProvider, { client }, createElement(MemoryRouter, null, createElement(ImportDialog, { preview: PREVIEW, onClose: vi.fn(), onApplied, onExportFirst: vi.fn() })))))
+  act(() => root.render(createElement(QueryClientProvider, { client }, createElement(MemoryRouter, null, createElement(ImportDialog, { preview, onClose: vi.fn(), onApplied, onExportFirst: vi.fn() })))))
   return { onApplied }
 }
 
@@ -63,6 +64,22 @@ const checkbox = (label: string) => document.querySelector<HTMLButtonElement>(`b
 const button = (text: string) => [...document.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === text)
 
 describe("settings import preview", () => {
+  it("never translates tenant and company names", () => {
+    setLanguage("de")
+    try {
+      const [app, tenant] = PREVIEW.groups
+      render(vi.fn(), { ...PREVIEW, groups: [
+        { ...app!, items: [{ id: "app:pdfBranding", label: "PDF branding", current: "TenuVault design", next: "Security", named: ["Security"], status: "change", selected: true }] },
+        { ...tenant!, title: "This computer", detail: "Security" },
+      ] })
+      expect([...document.querySelectorAll("h3")].map((heading) => heading.textContent)).toEqual(["Dieser Computer", "This computer"])
+      expect(document.body.textContent).toContain("Security")
+      expect(document.body.textContent).not.toMatch(/Sicherheit|TenuVault design/)
+    } finally {
+      setLanguage("en")
+    }
+  })
+
   it("selects plain changes, leaves warned items unticked, blocks the rest and hides what is the same", () => {
     render()
     expect(checkbox("Keep backups for")?.getAttribute("data-state")).toBe("checked")

@@ -13,6 +13,7 @@ export interface StoredTenantTrial {
   lastAttemptAt?: number
   stopped?: boolean
   refusalReason?: string
+  organizationLimitAt?: number
   refusalAt?: number
   refusalVersion?: string
   trialEndsAt?: number
@@ -39,7 +40,7 @@ export function readTenantTrials(store: KeyValueStore, existing: string[]): Reco
       /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(id) && record && typeof record === "object" && !Array.isArray(record),
     ).map(([id, record]) => {
       const clean: Record<string, unknown> = {}
-      for (const field of ["trialFirstSeenAt", "dayNoticeEnd", "endedNoticeEnd", "firstConnectedAt", "lastAttemptAt", "endedAt", "trialEndsAt", "refusalAt"]) if (typeof record[field] === "number" && Number.isFinite(record[field])) clean[field] = record[field]
+      for (const field of ["trialFirstSeenAt", "dayNoticeEnd", "endedNoticeEnd", "firstConnectedAt", "lastAttemptAt", "endedAt", "trialEndsAt", "refusalAt", "organizationLimitAt"]) if (typeof record[field] === "number" && Number.isFinite(record[field])) clean[field] = record[field]
       for (const field of ["stopped", "canEnd", "extended", "acknowledged", "endedAcknowledged", "resumeUnavailable"]) if (typeof record[field] === "boolean") clean[field] = record[field]
       for (const field of ["refusal", "refusalReason", "refusalVersion", "activationId", "token", "email"]) if (typeof record[field] === "string") clean[field] = record[field]
       if (record.tally && typeof record.tally === "object" && !Array.isArray(record.tally)) {

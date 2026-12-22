@@ -12,7 +12,8 @@ describe("license refresh wiring", () => {
     const main = read("../src/main/index.ts")
     const invoked = preload.match(/refresh: \(\) => invoke\("([^"]+)"\)/)?.[1]
     expect(invoked).toBe("license:refresh")
-    expect(main).toContain(`handleTrusted("${invoked}", () => withStatus(() => license.refreshAll()))`)
+    expect(main).toContain(`handleTrusted("${invoked}", () => withStatus(refreshAndRenew))`)
+    expect(main).toContain("const refreshAndRenew = () => license.refreshAll().finally(() => { void renewManaged() })")
   })
 
   it("declares the method on the shared bridge type", () => {
