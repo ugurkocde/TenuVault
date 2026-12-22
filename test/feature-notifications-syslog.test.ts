@@ -340,6 +340,23 @@ describe("Azure watcher and syslog channels", () => {
     expect(outboxOf(w.deps, TENANT_A).some((entry) => entry.id === waiting[1] && entry.state === "pending")).toBe(true)
   })
 
+  it("lets go of the backlog of a removed collector in one write", async () => {
+    const w = world()
+    const syslog = (await addSyslog(w)).body.channel
+    const local = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "local" })).body.channel
+    pileUp(w, syslog, 500)
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "revoke-channel", channelId: syslog.id })
+    let updates = 0
+    const save = (w.deps.records as any).store.set.bind((w.deps.records as any).store)
+    ;(w.deps.records as any).store.set = (...args: unknown[]) => { updates++; return save(...args) }
+    const notified: string[] = []
+    w.deps.notify = (title) => void notified.push(title)
+    await emit(w.deps, TENANT_A, backupFailed("now"), { channelIds: [local.id] })
+    expect(notified).toHaveLength(1)
+    expect(updates).toBeLessThan(10)
+    expect(outboxOf(w.deps, TENANT_A).some((entry) => entry.state === "pending")).toBe(false)
+  })
+
   it("counts a manual retry and never sends an event that was given up", async () => {
     const w = world()
     let release: (result: SyslogSendResult) => void = () => undefined

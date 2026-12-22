@@ -9854,7 +9854,7 @@
     "removeNameNotAnIntune": "Remove {{name}}, not an Intune audit category",
     "removeRecipientIndex": "Remove recipient {{index}}",
     "removeTheStoredSecretAlso": "Remove the stored secret (also turns request signing off)",
-    "removeThemAndTrustOnly": "Remove them and trust only this computer's certificate store",
+    "removeThemAndTrustOnly": "Remove them. This computer's certificate store and the built-in public certificate authorities stay trusted.",
     "removedChannel": "Removed channel",
     "removedChannelsAreDroppedFrom": "Removed channels are dropped from this alert when you save.",
     "replaceTheCaCertificate": "Replace the CA certificate (optional)",
