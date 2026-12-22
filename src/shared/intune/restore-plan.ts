@@ -1,5 +1,6 @@
 import { cleanAssignment, COMMON_READ_ONLY, itemName, restoreCapability, type IntuneType, type Item, type Json, type Step } from "./registry"
 import { isGraphId } from "../security"
+import { DRILL_PREFIX } from "./drill"
 
 /**
  * Turns a backed-up snapshot into the Graph requests that recreate it.
@@ -20,6 +21,26 @@ export interface PlanOptions {
   /** Prepended to the name so a copy is recognisable, for example "[Restored]". */
   prefix?: string
   includeAssignments?: boolean
+}
+
+/** The name prefix of a copy restored in the same tenant, unless the admin chooses another. */
+export const RESTORED_COPY_PREFIX = "[Restored]"
+export const MAX_COPY_PREFIX_LENGTH = 40
+
+/**
+ * Why a copy name prefix the admin typed cannot be used, or null when it can. A prefix is required
+ * so a copy stays recognisable next to the object it was restored from.
+ */
+export function copyPrefixProblem(prefix: unknown): string | null {
+  // Blank characters alone would leave the copy looking like the original. Some of them count as letters or symbols.
+  if (typeof prefix !== "string" || !/[\p{L}\p{N}\p{P}\p{S}]/u.test(prefix.replace(/[\u115f\u1160\u2800\u3164\uffa0]/g, ""))) return "Enter a prefix so the copies can be told apart from the current items."
+  if (prefix !== prefix.trim()) return "Remove the spaces at the start or end of the prefix."
+  if (prefix.length > MAX_COPY_PREFIX_LENGTH) return `Use at most ${MAX_COPY_PREFIX_LENGTH} characters for the prefix.`
+  // Copies of a drill are deleted afterwards, so no other copy may look like one.
+  if (prefix.replace(/[\p{C}\p{Z}]/gu, "").toLowerCase().startsWith(DRILL_PREFIX.toLowerCase())) return "This prefix is reserved for recovery drills. Choose another one."
+  // Format characters include text direction overrides, which garble the name.
+  if (/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(prefix)) return "The prefix cannot contain line breaks or control characters."
+  return null
 }
 
 export class NotRestorableError extends Error {}
@@ -114,6 +135,11 @@ export function buildRestorePlan(type: IntuneType, snapshot: Item, options: Plan
   const payload = cleanPayload(type, snapshot)
   // An inventory record is identified by what its name holds, such as a device identifier: a copy keeps it.
   if (options.prefix && !type.inventory) {
+    // The name is cut at the end. A prefix that takes most of it would make copies of different items look the same.
+    const longest = type.maxNameLength ? Math.floor(type.maxNameLength / 2) : undefined
+    if (longest !== undefined && options.prefix.length > longest) {
+      throw new NotRestorableError(`Use a prefix of at most ${longest} characters for this item type, because its names are limited to ${type.maxNameLength} characters.`)
+    }
     const key = type.nameKey in payload ? type.nameKey : "displayName"
     payload[key] = `${options.prefix} ${itemName(type, snapshot)}`
   }

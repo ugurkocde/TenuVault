@@ -13,7 +13,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { restoreCapability, typeForFolder, type GraphVersion, type IntuneType, type Item, type Json, type Step } from "../../../shared/intune/registry"
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-import { buildRestorePlan, buildUpdatePlan, NotRestorableError, resolveStep, restoreBlocker, writeBlocker, type WriteOperation } from "../../../shared/intune/restore-plan"
+import { buildRestorePlan, buildUpdatePlan, NotRestorableError, RESTORED_COPY_PREFIX, resolveStep, restoreBlocker, writeBlocker, type WriteOperation } from "../../../shared/intune/restore-plan"
 import { assignmentsUnread, detailPath, graphVersion, listPath, locateObject, readObject, type GraphReader } from "../../../shared/intune/read"
 import { comparableSnapshot, sameSnapshot } from "../../../shared/intune/compare"
 import { savedPolicyId, saveWrite, removeWrite, writeKey, writeRecords } from "../../../main/storage/restore-journal"
@@ -471,7 +471,7 @@ export class Restorer {
 
   private async create(type: IntuneType, path: string, source: Item, snapshot: Item, assignments: boolean): Promise<RestoreOutcome> {
     const plan = buildRestorePlan(type, source, {
-      prefix: this.options.mode === "copy" ? (this.options.prefix ?? "[Restored]") : undefined,
+      prefix: this.options.mode === "copy" ? (this.options.prefix ?? RESTORED_COPY_PREFIX) : undefined,
       includeAssignments: assignments,
     })
     const bodies = [plan.create, ...plan.steps, ...plan.assignments]
@@ -774,7 +774,9 @@ export class Restorer {
     if ((action === "updated" || objectId) && !baseline && signal.kind !== "pending") return { ...base, error: `${base.error} The live object could not be fingerprinted. Review it before submitting.` }
     // A delete carries no body: the approved request must be the same bodiless DELETE.
     const exact = (entry: Step): ApprovalStep => ({ method: entry.method, path: entry.path, kind: entry.kind, body: entry.body && entry.method !== "DELETE" ? JSON.stringify(entry.body) : undefined })
-    const name = source[type.nameKey] ?? source.displayName ?? source.name
+    // A new copy is listed by the name it gets, not by the name in the backup.
+    const created = action === "created" && !objectId && step.method !== "DELETE" ? step.body : undefined
+    const name = created?.[type.nameKey] ?? created?.displayName ?? source[type.nameKey] ?? source.displayName ?? source.name
     const link = this.link
     const record: RestoreApproval = { id: signal.kind === "pending" ? signal.code : randomUUID(), tenantId: context.tenantId, requesterId: context.requesterId, requesterName: context.requesterName, origin: link ? "oib" : "restore", ...(link ? { oib: link } : {}), operationId, auditPlanned, backupPath: path, snapshotId, repairScope: this.options.repairScope,
       label: typeof name === "string" ? name : type.label, folder: type.folder, operation: step.kind === "assignments" ? "assign" : step.method === "DELETE" ? "delete" : action === "created" && !objectId ? "create" : "update",
@@ -912,7 +914,11 @@ export class Restorer {
     // A completed delete leaves nothing to read back.
     const baseline = record.action === "updated" && record.operation !== "delete" ? await this.current(type, id) : undefined
     next.link = record.oib
-    const outcome = await next.complete(type, record.backupPath, id, record.source, record.action, steps, baseline, record.stepNumber, { priorChanges: confirmed, approvedStep })
+    // Later steps and the result name a new object as it was created, for example with the prefix of a copy.
+    const sent = record.action === "created" && !record.objectId && record.step.body ? JSON.parse(record.step.body) as Item : undefined
+    const sentName = sent?.[type.nameKey]
+    const source = typeof sentName === "string" ? { ...record.source, [type.nameKey]: sentName } : record.source
+    const outcome = await next.complete(type, record.backupPath, id, source, record.action, steps, baseline, record.stepNumber, { priorChanges: confirmed, approvedStep })
     this.options.auditApprovalCompleted?.({ ...outcome, auditApprover: approval })
     saveRestoreApproval({ ...record, objectId: id, status: "completed", continuationPending: false,
       continuationIncomplete: !outcome.success || outcome.partial || !!outcome.approvalId || undefined })
