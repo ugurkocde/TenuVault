@@ -54,7 +54,7 @@
       "type": "securestring",
       "defaultValue": "",
       "metadata": {
-        "description": "Optional secret for webhook posts. Without webhookHeaderName it is the HMAC signing key: each post then carries X-TenuVault-Timestamp and X-TenuVault-Signature headers. With webhookHeaderName it is sent in that header (a Splunk HEC token, a Datadog API key). Stored as an encrypted Automation variable."
+        "description": "Optional secret for webhook posts. The presets splunk-raw, datadog and elastic-agent always send it in their own header, sumo does not use it. A generic webhook sends it in webhookHeaderName, or, when that is empty, never sends it and uses it as the HMAC signing key: each post then carries X-TenuVault-Timestamp and X-TenuVault-Signature headers. Stored as an encrypted Automation variable."
       }
     },
     "webhookFormat": {
@@ -78,7 +78,7 @@
       "defaultValue": "",
       "maxLength": 64,
       "metadata": {
-        "description": "Optional header that carries webhookSecret, for example Authorization for Splunk HEC or DD-API-KEY for Datadog. Leave empty to use the secret as the HMAC signing key."
+        "description": "Optional header that carries webhookSecret for a generic webhook or an Elastic Agent. splunk-raw and datadog always use their own header, and Elastic Agent uses X-Elastic-Secret when this is empty. Only a generic webhook without a header name signs with the secret instead of sending it."
       }
     },
     "mailSender": {

@@ -91,17 +91,17 @@
     need. Without -WebhookUrl, the saved webhook stays as it is.
 
 .PARAMETER WebhookSecret
-    Optional shared secret. Without -WebhookHeaderName, deliveries carry an HMAC
-    SHA256 signature in the X-TenuVault-Signature header with the signing time in
-    X-TenuVault-Timestamp. With -WebhookHeaderName, the secret is sent in that
-    header instead (a Splunk HEC token or a Datadog API key). Required for the
-    presets splunk-raw and datadog, removed for sumo. Stored as an encrypted
-    Automation variable.
+    Optional secret of the webhook. A log platform preset sends it in its own header
+    (a Splunk HEC token, a Datadog API key). A generic webhook sends it in
+    -WebhookHeaderName, or, without that, never sends it: it is then the key of the
+    HMAC SHA256 signature in X-TenuVault-Signature, with the signing time in
+    X-TenuVault-Timestamp. Required for the presets splunk-raw and datadog, not used
+    for sumo. Stored as an encrypted Automation variable.
 
 .PARAMETER WebhookFormat
     Optional webhook body format: envelope-v1 (Standard JSON, the default),
     flat-json (one flat object per event) or cef (one ArcSight CEF line). Use the
-    format of the TenuVault webhook channel. It can also be changed alone.
+    format of the TenuVault webhook channel. Needs -WebhookUrl.
 
 .PARAMETER WebhookPreset
     Optional destination preset of the TenuVault webhook channel: generic,
@@ -263,14 +263,15 @@ $resultsContainer = "tenuvault-backup-results"
 $backupContainer = "intune-backups"
 $runbookPath = Join-Path $PSScriptRoot "runbooks/Invoke-TenuVaultNotificationCheck.ps1"
 
+# Written by earlier setups and the deployment template, the address first.
+$webhookLegacyNames = @("TenuVaultWebhookUrl", "TenuVaultWebhookSecret", "TenuVaultWebhookFormat", "TenuVaultWebhookPreset", "TenuVaultWebhookHeaderName")
 $automationVariableNames = @(
     "TenuVaultTenantId", "TenuVaultTenantName", "TenuVaultStorageAccount",
-    "TenuVaultWebhookUrl", "TenuVaultWebhookSecret", "TenuVaultTeamsWebhookUrl",
-    "TenuVaultWebhookFormat", "TenuVaultWebhookPreset", "TenuVaultWebhookHeaderName",
+    "TenuVaultWebhook", "TenuVaultTeamsWebhookUrl",
     "TenuVaultMailSender", "TenuVaultMailRecipients", "TenuVaultReportRecipients", "TenuVaultMailProbeMailbox",
     "TenuVaultMissedBackupHours", "TenuVaultIncludeActor", "TenuVaultConfigVersion",
     "TenuVaultWatchConditionalAccess", "TenuVaultTeamsCardLayout", "TenuVaultAlertRules"
-)
+) + $webhookLegacyNames
 
 $graphRoleNames = @("DeviceManagementApps.Read.All")
 if ($IncludeConditionalAccess) { $graphRoleNames += "AuditLog.Read.All" }
@@ -322,13 +323,9 @@ $presetFormats = @{ "splunk-raw" = @("flat-json", "cef", "envelope-v1"); "datado
 if ($WebhookPreset -and $WebhookFormat -and $presetFormats.ContainsKey($WebhookPreset) -and $presetFormats[$WebhookPreset] -notcontains $WebhookFormat) {
     throw "-WebhookPreset $WebhookPreset takes -WebhookFormat $($presetFormats[$WebhookPreset] -join ', ')."
 }
-# -WebhookUrl describes the webhook as a whole: what is not passed with it is cleared, and the
-# secret has to be named. A stored secret or header can so never reach another address, and
-# nothing has to be read back. Only the body format may change on its own.
-$webhookSettings = @{}
-# ValidateSet ignores case, the runbook compares exactly.
-$WebhookFormat = "$WebhookFormat".ToLowerInvariant()
-$WebhookPreset = "$WebhookPreset".ToLowerInvariant()
+# The webhook is one setting: -WebhookUrl replaces all of it, and the secret has to be named. A
+# stored secret can so never reach another address, and nothing has to be read back.
+$webhookSettings = $null
 if ($WebhookUrl) {
     if ($WebhookPreset -eq "sumo") {
         if ($WebhookSecret) { throw "-WebhookPreset sumo takes no -WebhookSecret: the address is the credential." }
@@ -337,11 +334,10 @@ if ($WebhookUrl) {
     } elseif ($WebhookPreset -in @("splunk-raw", "datadog") -and -not $WebhookSecret) {
         throw "-WebhookPreset $WebhookPreset needs -WebhookSecret."
     }
-    $webhookSettings = @{ WebhookUrl = $WebhookUrl; WebhookSecret = $WebhookSecret; WebhookFormat = $WebhookFormat; WebhookPreset = $WebhookPreset; WebhookHeaderName = $WebhookHeaderName }
-} elseif ($WebhookSecret -or $WebhookPreset -or $WebhookHeaderName) {
-    throw "-WebhookSecret, -WebhookPreset and -WebhookHeaderName belong to the address in -WebhookUrl. Pass it with them."
-} elseif ($PSBoundParameters.ContainsKey("WebhookFormat")) {
-    $webhookSettings = @{ WebhookFormat = $WebhookFormat }
+    # ValidateSet ignores case, so the names are stored as the runbook compares them.
+    $webhookSettings = [ordered]@{ url = $WebhookUrl; secret = "$WebhookSecret"; format = "$WebhookFormat".ToLowerInvariant(); preset = "$WebhookPreset".ToLowerInvariant(); headerName = "$WebhookHeaderName" }
+} elseif ($WebhookSecret -or $WebhookFormat -or $WebhookPreset -or $WebhookHeaderName) {
+    throw "-WebhookSecret, -WebhookFormat, -WebhookPreset and -WebhookHeaderName belong to the address in -WebhookUrl. Pass it with them."
 }
 if ($MailSender -and $MailSender -notmatch "^[^@\s]+@[^@\s]+$") {
     throw "-MailSender '$MailSender' is not an email address or user principal name."
@@ -379,7 +375,7 @@ if ((-not $Remove) -and -not (Test-Path $runbookPath)) {
 }
 # Validate the alerts file before making any changes in Azure.
 $alertRulesJson = ""
-if (-not $Remove -and ($PSBoundParameters.ContainsKey("AlertRulesPath") -or $webhookSettings.Count)) {
+if (-not $Remove -and $PSBoundParameters.ContainsKey("AlertRulesPath")) {
     . $runbookPath -LibraryOnly
 }
 if (-not $Remove -and $AlertRulesPath) {
@@ -460,7 +456,7 @@ function Set-TenuVaultAutomationVariable {
 # Use the connected account's Az.Storage client. The runbook locks this same blob
 # before reading alerts.json and updating its last validated copy.
 function Enter-TvWatcherStateLease {
-    param($Client, [string]$Unchanged = "Saved alerts were not changed.")
+    param($Client)
     if (-not $Client) { throw "Update Az.Storage to a version that provides BlobContainerClient and retry setup." }
     $stateBlob = $Client.GetBlobClient("state.json")
     if (-not $stateBlob.Exists().Value) {
@@ -478,7 +474,7 @@ function Enter-TvWatcherStateLease {
         $lease.Acquire([TimeSpan]::FromSeconds(60), $null, [Threading.CancellationToken]::None) | Out-Null
     } catch {
         if ($_.Exception.GetBaseException().ErrorCode -eq "LeaseAlreadyPresent") {
-            throw "Another watcher job or setup holds the state lease. $Unchanged Retry after it finishes."
+            throw "Another watcher job or setup holds the state lease. Saved alerts were not changed. Retry after it finishes."
         }
         throw "Could not acquire the watcher state lease. Check Storage Blob Data Contributor access and retry. $(Get-TvSafeError $_.Exception.Message)"
     }
@@ -532,28 +528,18 @@ function Update-TvWatcherAlerts {
     }
 }
 
-# Changes the webhook as one step: a watcher run reads these variables under the same lease.
-# The old address is cleared first and the new one written last, so a run after an
-# interrupted change sends nothing instead of a credential to the wrong address.
+# Address, secret, format, preset and header name are one encrypted variable, so a watcher run,
+# an interrupted setup or two setups at once can never pair an address with another one's secret.
 function Update-TvWatcherWebhook {
-    param($Client, [System.Collections.IDictionary]$Settings)
-    $lease = Enter-TvWatcherStateLease -Client $Client -Unchanged "The webhook settings were not changed."
-    try {
-        $write = {
-            param([string]$Name, [string]$Value, [bool]$Encrypted)
-            Invoke-TvLeasedAlertChange $lease { Set-TenuVaultAutomationVariable -Name $Name -Value $Value -Encrypted $Encrypted -Confirm:$false }
+    param([System.Collections.IDictionary]$Settings)
+    Set-TenuVaultAutomationVariable -Name "TenuVaultWebhook" -Value ($Settings | ConvertTo-Json -Compress) -Encrypted $true -Confirm:$false
+    # The runbook no longer reads the separate variables of earlier setups.
+    foreach ($name in $webhookLegacyNames) {
+        $common = @{ ResourceGroupName = $ResourceGroupName; AutomationAccountName = $AutomationAccountName; Name = $name }
+        if (Get-AzAutomationVariable @common -ErrorAction SilentlyContinue) {
+            try { Remove-AzAutomationVariable @common -ErrorAction Stop | Out-Null }
+            catch { Write-Warning "The Automation variable '$name' is no longer used and could not be removed. Remove it in the portal: $($_.Exception.Message)" }
         }
-        if ($Settings.Contains("WebhookUrl")) { & $write "TenuVaultWebhookUrl" "" $true }
-        foreach ($name in @("WebhookSecret", "WebhookFormat", "WebhookPreset", "WebhookHeaderName")) {
-            if ($Settings.Contains($name)) { & $write "TenuVault$name" $Settings[$name] ($name -eq "WebhookSecret") }
-        }
-        if ($Settings.Contains("WebhookUrl")) { & $write "TenuVaultWebhookUrl" $Settings["WebhookUrl"] $true }
-    } catch {
-        if ($Settings.Contains("WebhookUrl")) { Write-Warning "The webhook change did not finish. The watcher may have no webhook until you run this setup again with the same webhook parameters." }
-        throw
-    } finally {
-        try { $lease.Release() | Out-Null }
-        catch { Write-Warning "Could not release the watcher state lease. It expires on its own within 60 seconds." }
     }
 }
 
@@ -794,9 +780,7 @@ Set-TenuVaultAutomationVariable -Name "TenuVaultTenantId" -Value $TenantId
 if ($TenantName) { Set-TenuVaultAutomationVariable -Name "TenuVaultTenantName" -Value $TenantName }
 Set-TenuVaultAutomationVariable -Name "TenuVaultStorageAccount" -Value $StorageAccountName
 if ($TeamsWebhookUrl) { Set-TenuVaultAutomationVariable -Name "TenuVaultTeamsWebhookUrl" -Value $TeamsWebhookUrl -Encrypted $true }
-if ($webhookSettings.Count -and $PSCmdlet.ShouldProcess("Automation variables of the webhook", "Write webhook settings")) {
-    Update-TvWatcherWebhook -Client $container.BlobContainerClient -Settings $webhookSettings
-}
+if ($webhookSettings -and $PSCmdlet.ShouldProcess("TenuVaultWebhook", "Write webhook settings")) { Update-TvWatcherWebhook $webhookSettings }
 if ($MailSender) { Set-TenuVaultAutomationVariable -Name "TenuVaultMailSender" -Value $MailSender }
 if ($MailRecipients) { Set-TenuVaultAutomationVariable -Name "TenuVaultMailRecipients" -Value ($MailRecipients -join ",") }
 if ($ReportRecipients) { Set-TenuVaultAutomationVariable -Name "TenuVaultReportRecipients" -Value ($ReportRecipients -join ",") }

@@ -61,7 +61,8 @@ describe("the watcher Deploy to Azure template", () => {
     const read = [...new Set([...runbook.matchAll(/Get-TvAutomationVariable\s+"(TenuVault[A-Za-z]+)"/g)].map((match) => match[1]))]
     expect(read.length).toBeGreaterThanOrEqual(14)
     const written = JSON.stringify(template.resources.filter((resource) => resource.type === "Microsoft.Automation/automationAccounts/variables")) + JSON.stringify(template.variables)
-    for (const name of read) expect(written, name).toContain(name)
+    // The template keeps one variable per webhook setting; the runbook reads both forms.
+    for (const name of [...read.filter((name) => name !== "TenuVaultWebhook"), ...["Url", "Secret", "Format", "Preset", "HeaderName"].map((name) => `TenuVaultWebhook${name}`)]) expect(written, name).toContain(name)
     for (const secret of ["webhookUrl", "webhookSecret", "teamsWebhookUrl"]) expect(template.parameters[secret]?.type, secret).toBe("securestring")
     const encrypted = template.resources.filter((resource) => resource.type === "Microsoft.Automation/automationAccounts/variables" && resource.properties.isEncrypted === true)
     expect(encrypted.length).toBe(3)

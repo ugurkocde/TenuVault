@@ -619,7 +619,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
   const fixedHeader = Boolean(presetInfo.headerName) && !presetInfo.headerEditable
   const usesSecret = kind !== "webhook" || presetInfo.usesSecret
   // Log platforms check their own header, so only a generic webhook can be signed.
-  const signs = signRequests && preset === "generic"
+  const signs = kind === "webhook" && signRequests && preset === "generic"
   const clearDrafts = () => { setUrl(""); setHeaderValue("") }
   // Taking back "Remove the stored secret" also restores how the stored secret is used.
   const keepStoredSecret = () => { setClearSecret(false); setSignRequests(channel?.signRequests ?? false) }

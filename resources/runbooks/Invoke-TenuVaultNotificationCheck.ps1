@@ -2167,6 +2167,23 @@ function Get-TvAutomationVariable {
     return $null
 }
 
+# The webhook: address, secret, body format, preset and header name. The setup script writes
+# them as one encrypted variable, so an address is never paired with another one's secret.
+# Older setups and the deployment template use one variable each.
+function Get-TvWebhookSettings {
+    $names = @("url", "secret", "format", "preset", "headerName")
+    $settings = @{}
+    $value = Get-TvAutomationVariable "TenuVaultWebhook"
+    if ($value) {
+        try { $parsed = $value | ConvertFrom-Json -ErrorAction Stop }
+        catch { throw "TenuVaultWebhook is not readable. Run the setup script again with -WebhookUrl." }
+        foreach ($name in $names) { $settings[$name] = [string](Get-TvProp $parsed $name) }
+        return $settings
+    }
+    foreach ($name in $names) { $settings[$name] = Get-TvAutomationVariable "TenuVaultWebhook$($name.Substring(0, 1).ToUpperInvariant())$($name.Substring(1))" }
+    return $settings
+}
+
 function Invoke-TvStorageRequest {
     param(
         [Parameter(Mandatory)][string]$Uri,
@@ -2817,7 +2834,7 @@ function Get-TvWebhookHeaders {
     # Splunk asks for a channel on raw requests, any fixed GUID. The tenant id is one.
     if ($Preset -eq "splunk-raw") { $headers["X-Splunk-Request-Channel"] = [string](Get-TvProp (Get-TvProp $Envelope "tenant") "id") }
     if ($Preset -in @("splunk-raw", "datadog")) {
-        if (-not $Secret) { throw (New-TvHttpError "The webhook preset $Preset needs TenuVaultWebhookSecret. Run the setup script again with -WebhookSecret." 401 $null) }
+        if (-not $Secret) { throw (New-TvHttpError "The webhook preset $Preset needs a secret. Run the setup script again with -WebhookUrl and -WebhookSecret." 401 $null) }
         $HeaderName = $script:TvWebhookPresetHeaders[$Preset]
     } elseif ($Preset -eq "elastic-agent" -and -not $HeaderName) {
         $HeaderName = $script:TvWebhookPresetHeaders[$Preset]
@@ -2855,7 +2872,7 @@ function Send-TvWebhook {
     } catch {
         # PowerShell 7 quotes a header value it cannot parse. The error text is saved and logged.
         if ($Secret -and $_.Exception.Message.Contains($Secret)) {
-            throw (New-TvHttpError "The webhook secret does not fit the header it is sent in. Check TenuVaultWebhookSecret and the header name." 400 $null)
+            throw (New-TvHttpError "The webhook secret does not fit the header it is sent in. Run the setup script again with the right -WebhookSecret and header name." 400 $null)
         }
         throw
     }
@@ -3481,6 +3498,12 @@ try {
     $tenantId = Get-TvAutomationVariable "TenuVaultTenantId"
     $tenantName = Get-TvAutomationVariable "TenuVaultTenantName"
     $storageAccount = Get-TvAutomationVariable "TenuVaultStorageAccount"
+    $webhook = Get-TvWebhookSettings
+    $webhookUrl = $webhook.url
+    $webhookSecret = $webhook.secret
+    $webhookFormat = $webhook.format
+    $webhookPreset = $webhook.preset
+    $webhookHeaderName = $webhook.headerName
     $teamsWebhookUrl = Get-TvAutomationVariable "TenuVaultTeamsWebhookUrl"
     $mailSender = Get-TvAutomationVariable "TenuVaultMailSender"
     $mailRecipients = Get-TvAutomationVariable "TenuVaultMailRecipients"
@@ -3596,15 +3619,6 @@ try {
         }
         throw
     }
-
-    # Read under the lease, which the setup script also holds while it changes them, so a run
-    # never pairs a new address with the credential of the previous one. Body format, preset
-    # and secret header are optional: without them the webhook gets signed Standard JSON.
-    $webhookUrl = Get-TvAutomationVariable "TenuVaultWebhookUrl"
-    $webhookSecret = Get-TvAutomationVariable "TenuVaultWebhookSecret"
-    $webhookFormat = Get-TvAutomationVariable "TenuVaultWebhookFormat"
-    $webhookPreset = Get-TvAutomationVariable "TenuVaultWebhookPreset"
-    $webhookHeaderName = Get-TvAutomationVariable "TenuVaultWebhookHeaderName"
 
     $stateText = Get-TvBlobText -Uri $stateBlobUri -Token $storageToken
     $state = $null
