@@ -9891,7 +9891,7 @@
     "theCommandCarriesNoSecret": "La commande ne contient aucun secret ; son paramètre de destination est donc un espace réservé entre guillemets : remplacez le texte entre les guillemets par la même URL Workflows de Teams avant de l'exécuter, en conservant les guillemets.",
     "theCommandCarriesNoSecretSo": "La commande ne contient aucun secret ; son paramètre de destination est donc un espace réservé entre guillemets : remplacez le texte entre les guillemets par la même destination avant de l'exécuter, en conservant les guillemets.",
     "theCommandCarriesNoSecretSoIts": "La commande ne contient aucun secret ; son paramètre de destination est donc un espace réservé entre guillemets : remplacez le texte entre les guillemets par la même boîte aux lettres d'expédition (et conservez le destinataire) avant de l'exécuter, en conservant les guillemets.",
-    "theCommandCarriesNoSecretSoItsDestination": "La commande ne contient aucun secret. À l'exécution, PowerShell demande l'URL du webhook et, si le canal en a un, son secret : saisissez les mêmes valeurs qu'ici, sans guillemets.",
+    "theCommandCarriesNoSecretSoItsDestination": "La commande ne contient aucun secret. À l'exécution, PowerShell demande l'URL du webhook et, si le canal en a un, son secret : saisissez les mêmes valeurs qu'ici, sans guillemets. La saisie est masquée.",
     "theDeliveryCouldNotBe": "La remise n'a pas pu être chargée.",
     "theIntuneAuditLogConfiguration": "Le journal d'audit Intune : configuration, conformité, applications, scripts, inscription et rôles.",
     "theLastConditionalAccessCheck": "La dernière vérification de Conditional Access a échoué : {{lastError}}",

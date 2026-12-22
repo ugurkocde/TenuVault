@@ -279,9 +279,9 @@ describe("the Alerts page", () => {
     const needsWebhook = job({ blockedReason: "needs-destination", plan: { ...plan, destinationKinds: ["webhook"] } })
     const webhook = renderDeploy(needsWebhook, { headerName: "X-Api-Key", format: "cef", hasSecret: true })
     // Every parameter of this channel, because the script replaces the webhook as a whole.
-    expect(webhook.querySelector("pre")!.textContent).toBe("-WebhookUrl (Read-Host 'Webhook URL') -WebhookSecret (Read-Host 'Webhook secret') -WebhookFormat cef -WebhookHeaderName 'X-Api-Key'")
-    expect(renderDeploy(needsWebhook, { hasSecret: true, signRequests: true }).querySelector("pre")!.textContent).toBe("-WebhookUrl (Read-Host 'Webhook URL') -WebhookSecret (Read-Host 'Webhook secret')")
-    expect(renderDeploy(needsWebhook, { preset: "sumo", format: "flat-json", hasSecret: false }).querySelector("pre")!.textContent).toBe("-WebhookUrl (Read-Host 'Webhook URL') -WebhookPreset sumo -WebhookFormat flat-json")
+    expect(webhook.querySelector("pre")!.textContent).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookSecret ([Net.NetworkCredential]::new('', (Read-Host 'Webhook secret' -AsSecureString)).Password) -WebhookFormat cef -WebhookHeaderName 'X-Api-Key'")
+    expect(renderDeploy(needsWebhook, { hasSecret: true, signRequests: true }).querySelector("pre")!.textContent).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookSecret ([Net.NetworkCredential]::new('', (Read-Host 'Webhook secret' -AsSecureString)).Password)")
+    expect(renderDeploy(needsWebhook, { preset: "sumo", format: "flat-json", hasSecret: false }).querySelector("pre")!.textContent).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookPreset sumo -WebhookFormat flat-json")
     expect(webhook.textContent).not.toMatch(/TenuVaultWebhook|on the Automation account then confirm/)
     const reserved = renderDeploy(needsWebhook, { headerName: "X-TenuVault-Event-Id", hasSecret: true })
     expect(reserved.querySelector("pre")).toBeNull()

@@ -9891,7 +9891,7 @@
     "theCommandCarriesNoSecret": "De opdracht bevat geen geheim. De bestemmingsparameter is daarom een tijdelijke aanduiding tussen aanhalingstekens: vervang de tekst tussen de aanhalingstekens door dezelfde Teams Workflows-URL voordat u de opdracht uitvoert, en laat de aanhalingstekens staan.",
     "theCommandCarriesNoSecretSo": "De opdracht bevat geen geheim. De bestemmingsparameter is daarom een tijdelijke aanduiding tussen aanhalingstekens: vervang de tekst tussen de aanhalingstekens door dezelfde bestemming voordat u de opdracht uitvoert, en laat de aanhalingstekens staan.",
     "theCommandCarriesNoSecretSoIts": "De opdracht bevat geen geheim. De bestemmingsparameter is daarom een tijdelijke aanduiding tussen aanhalingstekens: vervang de tekst tussen de aanhalingstekens door hetzelfde afzenderpostvak (en behoud de ontvanger) voordat u de opdracht uitvoert, en laat de aanhalingstekens staan.",
-    "theCommandCarriesNoSecretSoItsDestination": "De opdracht bevat geen geheim. Bij het uitvoeren vraagt PowerShell om de webhook-URL en, als het kanaal er een heeft, om het geheim: voer dezelfde waarden in als hier, zonder aanhalingstekens.",
+    "theCommandCarriesNoSecretSoItsDestination": "De opdracht bevat geen geheim. Bij het uitvoeren vraagt PowerShell om de webhook-URL en, als het kanaal er een heeft, om het geheim: voer dezelfde waarden in als hier, zonder aanhalingstekens. Wat u typt, wordt niet weergegeven.",
     "theDeliveryCouldNotBe": "De bezorging kan niet worden geladen.",
     "theIntuneAuditLogConfiguration": "Het Intune-auditlogboek: configuratie, naleving, apps, scripts, inschrijving en rollen.",
     "theLastConditionalAccessCheck": "De laatste Conditional Access-controle is mislukt: {{lastError}}",
