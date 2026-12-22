@@ -109,6 +109,11 @@ export function itemsText(items: NotificationItem[], moreCount: number, max: num
   return text ? `${text} ${suffix}` : suffix
 }
 
+/** Whether itemsText leaves out or cuts one of the given items, not counting those the envelope already left out. */
+export function itemsShortened(items: NotificationItem[], moreCount: number, max: number): boolean {
+  return !itemsText(items, moreCount, max).startsWith(items.map(itemLine).join("; "))
+}
+
 /** One flat object per event. Nested envelope parts become prefixed keys and one items string. */
 export function toFlatJson(envelope: NotificationEnvelope): FlatEvent {
   const flat: FlatEvent = {
@@ -261,7 +266,8 @@ function cefLine(envelope: NotificationEnvelope, deviceVersion: string, parts: C
   if (details.length) extension.push(["cs4Label", "Details"], ["cs4", detailsText(details)])
   const omittedItems = envelope.items.length - parts.items
   if (envelope.items.length) extension.push(["cs5Label", "Items"], ["cs5", itemsText(envelope.items.slice(0, parts.items), envelope.moreCount + omittedItems, MAX_FLAT_ITEMS_TEXT)])
-  const flags = [...(envelope.test ? ["test"] : []), ...(parts.truncated ? ["truncated"] : [])]
+  const truncated = parts.truncated || itemsShortened(envelope.items, envelope.moreCount, MAX_FLAT_ITEMS_TEXT)
+  const flags = [...(envelope.test ? ["test"] : []), ...(truncated ? ["truncated"] : [])]
   if (flags.length) extension.push(["cs6Label", "Flags"], ["cs6", flags.join(",")])
   return `${header}|${CEF_SEVERITY[envelope.severity]}|${extension.map(([key, value]) => `${key}=${escapeCefValue(value)}`).join(" ")}`
 }
@@ -411,7 +417,7 @@ function leefLine(envelope: NotificationEnvelope, options: LeefOptions, parts: C
   const omittedItems = envelope.items.length - parts.items
   if (envelope.items.length) attributes.push(["items", itemsText(envelope.items.slice(0, parts.items), envelope.moreCount + omittedItems, MAX_FLAT_ITEMS_TEXT)])
   if (envelope.test) attributes.push(["test", "true"])
-  if (parts.truncated) attributes.push(["truncated", "true"])
+  if (parts.truncated || itemsShortened(envelope.items, envelope.moreCount, MAX_FLAT_ITEMS_TEXT)) attributes.push(["truncated", "true"])
   return `${header.join("|")}|${attributes.map(([key, value]) => `${key}=${escapeLeefValue(value, delimiter)}`).join(delimiter)}`
 }
 

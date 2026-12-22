@@ -7278,6 +7278,7 @@
       "tenuvaultCannotTellWhetherA": "{{1}} TenuVault kann nicht feststellen, ob bereits ein Watcher vorhanden ist, und wird daher keinen erstellen und nichts an einen Watcher übergeben.",
       "tenuvaultClosedDuringTheSetup": "TenuVault wurde während der Einrichtung geschlossen. Es wurde nichts übergeben.",
       "tenuvaultDesktop": "TenuVault Desktop",
+      "tenuvaultUsesThatHeaderItself": "TenuVault verwendet diesen Header selbst. Wählen Sie einen anderen Headernamen.",
       "thatAutomationAccountAlreadyWatches": "Dieses Automation account überwacht bereits einen anderen Mandanten. Wählen Sie einen anderen Namen für das Automation account.",
       "thatFacilityIsNotOffered": "Diese Facility wird nicht angeboten. Wählen Sie local0 bis local7, user oder log audit.",
       "thatIsNotAValid": "Das ist kein gültiger Hostname und keine gültige IP-Adresse.",

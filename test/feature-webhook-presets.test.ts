@@ -217,6 +217,17 @@ describe("webhook presets and formats", () => {
     expect(stored()).toMatchObject({ url: "https://third.example.test/hook", headerValue: null, headerName: null })
   })
 
+  it("does not take a header name TenuVault sends itself, but keeps a channel that has one", async () => {
+    const w = world()
+    for (const headerName of ["X-TenuVault-Event-Id", "x-tenuvault-signature", "X-Splunk-Request-Channel"]) {
+      const refused = await addChannel(w, { headerName, headerValue: "v" })
+      expect(refused.status).toBe(400)
+      expect(refused.body.error).toContain("Pick another header name")
+    }
+    const old = w.deps.records.create<ChannelRecord>(DOMAINS.notificationChannels, TENANT_A, { kind: "webhook", title: "Old", status: "enabled", summary: "", enabled: true, url: SECRET_URL, headerName: "X-TenuVault-Key", headerValue: "v", signRequests: false, recipients: [], lastDelivery: null, deliveries: [] }, { actor: null, reason: "seed" })
+    expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: old.id, format: "cef" })).status).toBe(200)
+  })
+
   it("never turns a stored signing key into a header value", async () => {
     const w = world()
     const created = await addChannel(w, { headerName: "X-Key", headerValue: "signing-key", signRequests: true })

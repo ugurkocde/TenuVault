@@ -7278,6 +7278,7 @@
       "tenuvaultCannotTellWhetherA": "{{1}} TenuVault orada zaten bir izleyici olup olmadığını belirleyemiyor; bu nedenle izleyici oluşturmayacak veya bir izleyiciye devretmeyecek.",
       "tenuvaultClosedDuringTheSetup": "TenuVault kurulum sırasında kapandı. Hiçbir şey devredilmedi.",
       "tenuvaultDesktop": "TenuVault masaüstü",
+      "tenuvaultUsesThatHeaderItself": "Bu üst bilgiyi TenuVault kendisi kullanır. Başka bir üst bilgi adı seçin.",
       "thatAutomationAccountAlreadyWatches": "Bu Automation account zaten başka bir kiracıyı izliyor. Başka bir Automation account adı seçin.",
       "thatFacilityIsNotOffered": "Bu facility sunulmuyor. local0 ile local7 arasını, user veya log audit seçin.",
       "thatIsNotAValid": "Bu geçerli bir ana bilgisayar adı veya IP adresi değil.",
