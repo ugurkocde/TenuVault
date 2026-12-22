@@ -747,7 +747,8 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
           {(kind === "webhook" || kind === "teams") && (
             <label className="block text-sm text-gray-700">
               {kind === "teams" ? ui("notifications.workflowsUrl") : ui("common.httpsUrl")}
-              <Input className="mt-1" type="url" required={needsUrl} maxLength={2000} placeholder={!needsUrl ? ui("notifications.leaveEmptyToKeepThe", { host: channel?.urlHost ?? ui("notifications.stored") }) : kind === "webhook" ? presetInfo.urlPlaceholder : "https://"} value={url} aria-describedby={kind === "webhook" ? "webhook-url-hint" : undefined} onChange={(event) => setUrl(event.target.value)} />
+              {/* Sumo Logic's address is its credential, so it is hidden like a secret. */}
+              <Input className="mt-1" type={kind === "webhook" && preset === "sumo" ? "password" : "url"} autoComplete="off" required={needsUrl} maxLength={2000} placeholder={!needsUrl ? ui("notifications.leaveEmptyToKeepThe", { host: channel?.urlHost ?? ui("notifications.stored") }) : kind === "webhook" ? presetInfo.urlPlaceholder : "https://"} value={url} aria-describedby={kind === "webhook" ? "webhook-url-hint" : undefined} onChange={(event) => setUrl(event.target.value)} />
               {editing && kind === "teams" && <span className="mt-1 block text-xs text-gray-500">{ui("notifications.pasteANewWorkflowsUrl")}</span>}
               {kind === "webhook" && <span id="webhook-url-hint" className="mt-1 block text-xs text-gray-500">{uiKnown(presetInfo.hint)}</span>}
             </label>

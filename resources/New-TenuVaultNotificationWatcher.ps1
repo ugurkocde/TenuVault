@@ -338,8 +338,8 @@ if ($WebhookUrl) {
     } elseif ($WebhookHeaderName -and -not $WebhookSecret) {
         throw "-WebhookHeaderName needs -WebhookSecret: the header carries the secret. Leave out -WebhookHeaderName to send without one."
     }
-    if (($WebhookHeaderName -or $WebhookPreset -in @("splunk-raw", "datadog", "elastic-agent")) -and $WebhookSecret -cmatch '[^\x20-\x7e]') {
-        throw "-WebhookSecret is sent in a header, which takes only letters without accents, digits and common symbols. Check that it was copied completely."
+    if (($WebhookHeaderName -or $WebhookPreset -in @("splunk-raw", "datadog", "elastic-agent")) -and $WebhookSecret -cmatch '[^\x20-\x7e]|^ | \z') {
+        throw "-WebhookSecret is sent in a header, which takes only letters without accents, digits and common symbols, and no space at the start or the end. Check that it was copied completely."
     }
     # ValidateSet ignores case, so the names are stored as the runbook compares them.
     $sentWith = if ($WebhookPreset -eq "sumo") { "no secret, because the address is the credential" }
