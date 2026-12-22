@@ -7,18 +7,15 @@ export interface AsyncSafeStorage {
   decryptStringAsync: (data: Buffer) => Promise<{ result: string }>
 }
 
-/** This Electron answers later than the stores need. The credential store itself may be fine. */
-export class LateResultError extends Error {
-  constructor() {
-    super("safeStorage did not finish its work before it returned")
-    this.name = "LateResultError"
-  }
+/** The credential store answered later than the stores need. Like every LockedStoreError it says nothing about the saved data. */
+export class LateResultError extends LockedStoreError {
+  override readonly name = "LateResultError"
 }
 
 type Outcome<T> = { value: T } | { error: unknown } | null
 
 // A context with its own microtask queue, which Node empties before `runInContext` returns
-// (`microtaskMode`, see the Node documentation of `vm`). Nothing else ever runs in it.
+// (`microtaskMode`, see the Node documentation of `vm`). Only the two callbacks below ever run in it.
 const context = createContext({ call: null }, { microtaskMode: "afterEvaluate" })
 const settle = new Script("(call => { call.promise.then(value => { call.outcome = { value } }, error => { call.outcome = { error } }) })(call)")
 
@@ -49,7 +46,8 @@ function now<T>(promise: Promise<T>): T {
  * A save must be on disk when it returns, because the restore journals rely on that, so the stores need
  * a synchronous cipher. The methods Electron 46 keeps return promises, but once the credential store has
  * answered the first call, they do all their work before they return, and the promise is settled already.
- * If that ever changes, this function throws LateResultError at startup and nothing is read or written.
+ * If that ever changes, LateResultError is thrown, by this function at startup or by the single save or
+ * read that got no answer, and the saved data stays as it was.
  *
  * Throws LockedStoreError when encryption does not work. `isAsyncEncryptionAvailable` cannot tell: it says
  * yes even after a refused Keychain prompt. `refusedPrefix` marks data encrypted with a key that protects nothing.
@@ -60,7 +58,7 @@ export async function osCipher(storage: AsyncSafeStorage, refusedPrefix?: string
       try {
         return now(storage.encryptStringAsync(text))
       } catch (error) {
-        throw error instanceof LateResultError ? error : new LockedStoreError(error)
+        throw error instanceof LockedStoreError ? error : new LockedStoreError(error)
       }
     },
     decrypt: (data) => {
@@ -81,7 +79,7 @@ export async function osCipher(storage: AsyncSafeStorage, refusedPrefix?: string
     const refused = refusedPrefix !== undefined && data.subarray(0, refusedPrefix.length).toString("latin1") === refusedPrefix
     if (!refused && cipher.decrypt(data) === probe) return cipher
   } catch (error) {
-    throw error instanceof LockedStoreError || error instanceof LateResultError ? error : new LockedStoreError(error)
+    throw error instanceof LockedStoreError ? error : new LockedStoreError(error)
   }
   throw new LockedStoreError()
 }

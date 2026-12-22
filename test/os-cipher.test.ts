@@ -92,6 +92,21 @@ describe("osCipher", () => {
     }
   })
 
+  it("does not call saved data unreadable when the result is late", async () => {
+    new SecureStore(file, earlier).set("a", "1")
+    let late = false
+    const storage = electron()
+    const cipher = await osCipher({
+      ...storage,
+      decryptStringAsync: (data) => late ? new Promise((resolve) => setTimeout(() => resolve({ result: "{}" }), 1)) : storage.decryptStringAsync(data),
+    })
+    late = true
+    const store = new SecureStore(file, cipher)
+    expect(() => store.open()).toThrow(LateResultError)
+    expect(() => store.set("a", "2")).toThrow(LateResultError)
+    expect(new SecureStore(file, earlier).get("a")).toBe("1")
+  })
+
   it("does not start with encryption that does not work", async () => {
     const refuse = () => { throw new Error("refused") }
     await expect(osCipher(electron({ encrypt: refuse }))).rejects.toThrow(LockedStoreError)

@@ -55,7 +55,7 @@ TenuVault keeps its settings, sign-ins and license in a file encrypted with your
 
 If it has access but cannot decrypt that file, the same message offers two choices:
 
-* **Quit:** nothing is lost. On Windows, the data may belong to another Windows user. Start TenuVault as that user.
+* **Quit:** nothing is lost. The data may belong to another Windows or macOS user, or to a macOS Keychain that was replaced or reset. Start TenuVault as that user, or restore that Keychain.
 * **Delete backup key and start over:** TenuVault keeps the unreadable data as a backup file and starts fresh. This deletes the backup encryption key from the active app state, along with your sign-ins and license. You sign in to your tenants and activate your license again.
 
 Backups on this device become unreadable unless you exported their [recovery key](/security/encryption/), and so do Azure backups that an earlier TenuVault version encrypted with it. Azure backups made by this version stay readable. Starting over leaves the backup files in your backup folder or storage account. To export the key first, choose **Quit**, restore access to the saved data, then select **Settings** > **Storage and recovery** > **Save recovery key**. If you already exported it, use **Import a recovery key** in the same Settings section after starting over.

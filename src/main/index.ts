@@ -183,7 +183,7 @@ import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisBenchmarksP
 import { setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl, setCisContentFetch } from "./frameworks/cis-content"
 import { setNativeFrameworkStore, setNativeFrameworkAuthorization, setNativeFrameworkNotifier } from "./frameworks/native"
 import { allows, effectiveRetentionDays, PlanRequired } from "../shared/plans"
-import { osCipher } from "./storage/os-cipher"
+import { LateResultError, osCipher } from "./storage/os-cipher"
 import { APP_STATE_START_OVER_BUTTON, APP_STATE_START_OVER_DETAIL, LockedStoreError, SecureStore, UnreadableStoreError, type Cipher } from "./storage/secure-store"
 import { Preferences } from "./preferences"
 import { AppTray } from "./tray"
@@ -306,8 +306,8 @@ async function storeCipher(): Promise<{ cipher: Cipher; encrypted: boolean }> {
     if (linux && safeStorage.getSelectedStorageBackend() === "basic_text") throw new LockedStoreError()
     return { cipher: await osCipher(safeStorage, linux ? "v10" : undefined), encrypted: true }
   } catch (error) {
-    // Only a missing credential store: any other failure must not make an encrypted profile look unreadable.
-    if (app.isPackaged || !(error instanceof LockedStoreError)) throw error
+    // With a late result the credential store works, and an encrypted profile would look unreadable without it.
+    if (app.isPackaged || error instanceof LateResultError) throw error
     console.warn("[storage] OS encryption unavailable, storing data unencrypted (development only).", error)
     return { cipher: { encrypt: (text) => Buffer.from(text, "utf8"), decrypt: (data) => data.toString("utf8") }, encrypted: false }
   }

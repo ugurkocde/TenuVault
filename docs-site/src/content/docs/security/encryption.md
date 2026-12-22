@@ -138,7 +138,7 @@ The **Download** button on a backup creates a ZIP file with the backup's content
 
 If the operating system refuses access, for example because a macOS Keychain prompt was denied, TenuVault shows **TenuVault cannot unlock its saved data.** and closes. Nothing is changed. Allow access, then start TenuVault again.
 
-If the operating system gives access but the saved data cannot be decrypted, for example because another Windows user created it, the same message offers two choices:
+If the operating system gives access but the saved data cannot be decrypted, for example because another Windows or macOS user created it or the macOS Keychain was replaced, the same message offers two choices:
 
 * **Quit:** nothing is changed. Fix the cause, for example by starting TenuVault as the user who created the data, and start again.
 * **Delete backup key and start over:** the unreadable data is kept aside as a backup file and TenuVault starts empty. This deletes the backup encryption key from the active app state, along with your sign-ins and license. Backups on this device become unreadable unless you exported their recovery key, and so do Azure backups that an earlier TenuVault version encrypted with it. Azure backups made by this version stay readable. You sign in to your tenants and activate your license again.
