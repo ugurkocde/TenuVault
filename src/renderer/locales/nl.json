@@ -3238,6 +3238,7 @@
       "theWindowsCaptureHelperDisconnected": "De verbinding met het Windows-hulpprogramma voor vastlegging is verbroken.",
       "theWindowsCaptureHelperReturned": "Het Windows-hulpprogramma voor vastlegging heeft een ongeldig antwoord geretourneerd. Er is geen back-up gemaakt.",
       "theWindowsCaptureHelperReturnedAn": "Het Windows-hulpprogramma voor vastlegging heeft een te groot antwoord geretourneerd.",
+      "theWindowsUserWasNot": "De Windows-gebruiker is niet gevonden in deze tenant. In plaats daarvan is de Intune-gebruiker van dit apparaat gecontroleerd, als die er is.",
       "thisAppHasNoCommitted": "Deze app heeft geen doorgevoerde inhoud van een installatieprogramma in Intune. Kies een app met een geüpload installatieprogramma.",
       "thisAppHasNoRestorable": "Deze app heeft geen herstelbare Win32-inhoudsversie.",
       "thisAppUsesIntuneHosted": "Deze app gebruikt installatie- of verwijderingsscripts die door Intune worden gehost. Het herstellen van die scriptverwijzingen wordt nog niet ondersteund.",

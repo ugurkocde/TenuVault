@@ -3238,6 +3238,7 @@
       "theWindowsCaptureHelperDisconnected": "The Windows capture helper disconnected.",
       "theWindowsCaptureHelperReturned": "The Windows capture helper returned an invalid response. No backup was created.",
       "theWindowsCaptureHelperReturnedAn": "The Windows capture helper returned an oversized response.",
+      "theWindowsUserWasNot": "The Windows user was not found in this tenant. The Intune user of this device was checked instead, if there is one.",
       "thisAppHasNoCommitted": "This app has no committed installer content in Intune. Choose an app with an uploaded installer.",
       "thisAppHasNoRestorable": "This app has no restorable Win32 content version.",
       "thisAppUsesIntuneHosted": "This app uses Intune-hosted install or uninstall scripts. Restoring those script references is not supported yet.",

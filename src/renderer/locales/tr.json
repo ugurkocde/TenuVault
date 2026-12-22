@@ -3238,6 +3238,7 @@
       "theWindowsCaptureHelperDisconnected": "Windows yakalama yardımcısının bağlantısı kesildi.",
       "theWindowsCaptureHelperReturned": "Windows yakalama yardımcısı geçersiz bir yanıt döndürdü. Yedek oluşturulmadı.",
       "theWindowsCaptureHelperReturnedAn": "Windows yakalama yardımcısı çok büyük bir yanıt döndürdü.",
+      "theWindowsUserWasNot": "Windows kullanıcısı bu kiracıda bulunamadı. Varsa bunun yerine bu cihazın Intune kullanıcısı denetlendi.",
       "thisAppHasNoCommitted": "Bu uygulamanın Intune'da kaydedilmiş yükleyici içeriği yok. Yükleyicisi karşıya yüklenmiş bir uygulama seçin.",
       "thisAppHasNoRestorable": "Bu uygulamanın geri yüklenebilir bir Win32 içerik sürümü yok.",
       "thisAppUsesIntuneHosted": "Bu uygulama, Intune'da barındırılan yükleme veya kaldırma betikleri kullanıyor. Bu betik başvurularının geri yüklenmesi henüz desteklenmiyor.",

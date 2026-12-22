@@ -53,6 +53,14 @@ describe("assignment PC context", () => {
     })
   }
 
+  function graphWithMissingUser(rows: ReturnType<typeof raw>[], ...objectIds: string[]) {
+    const fetch = graph(rows)
+    const respond = fetch.getMockImplementation()!
+    const missingPaths = objectIds.map(userPath)
+    return fetch.mockImplementation(input => missingPaths.includes(new URL(String(input)).pathname)
+      ? Promise.resolve(new Response(null, { status: 404 })) : respond(input))
+  }
+
   it("decodes four Windows SID subauthorities using GUID byte order", () => {
     expect(assignmentUserIdFromSid("S-1-12-1-1122867-1719092309-3148519816-4293844428")).toBe(user)
     expect(assignmentUserIdFromSid("S-1-12-1-4294967295-4294967295-4294967295-4294967295")).toBe("ffffffff-ffff-ffff-ffff-ffffffffffff")
@@ -109,6 +117,38 @@ describe("assignment PC context", () => {
     expect(fetch.mock.calls.some(([url]) => String(url).includes(admin))).toBe(false)
   })
 
+  it("falls back to the Intune primary user when the detected Windows user is missing", async () => {
+    const fetch = graphWithMissingUser([userGroup], user)
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch })
+    expect(output.userContext?.label).toBe("Morgan")
+    expect(output.summary).toBe("No assignment matched the checked context.")
+    expect(output.warnings).not.toContain("The selected user could not be found in this tenant. User targeting was not checked.")
+    expect(fetch.mock.calls.filter(([url]) => new URL(String(url)).pathname === userPath(primary))).toHaveLength(1)
+  })
+
+  it("does not report All users for a Windows user who no longer exists", async () => {
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: graphWithMissingUser([allUsers], user) })
+    expect(output.summary).toBe("Assigned to Morgan on this PC. Backup will work.")
+    expect(output.warnings).toContain("The Windows user was not found in this tenant. The Intune user of this device was checked instead, if there is one.")
+    const nobody = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: graphWithMissingUser([allUsers], user, primary) })
+    expect(nobody.userContext).toBeNull()
+    expect(nobody.status).toBe("review")
+  })
+
+  it("does not ask for a permission that an app assigned to All users does not need", async () => {
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: graph([allUsers], true) })
+    expect(output.status).toBe("user-targeted")
+    expect(output.warnings.join()).not.toContain("denied user-group membership")
+  })
+
+  it("stops after one retry when both the Windows user and Intune primary user are missing", async () => {
+    const fetch = graphWithMissingUser([userGroup], user, primary)
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch })
+    expect(output.userContext).toBeNull()
+    expect(output.warnings).toContain("The selected user could not be found in this tenant. User targeting was not checked.")
+    expect(fetch.mock.calls.filter(([url]) => new URL(String(url)).pathname === userPath(primary))).toHaveLength(1)
+  })
+
   it("defaults to the associated primary user when the navigation returns another user first", async () => {
     const fetch = graph([allUsers])
     const respond = fetch.getMockImplementation()!
@@ -141,6 +181,14 @@ describe("assignment PC context", () => {
     expect(device).not.toHaveBeenCalled()
     expect(user).not.toHaveBeenCalled()
     expect(fetch.mock.calls.some(([url]) => String(url).includes("/beta/devices"))).toBe(false)
+  })
+
+  it("clears the Mac user context when the selected Intune user is missing", async () => {
+    const fetch = graphWithMissingUser([userGroup], primary)
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, platform: "darwin", macSerial: async () => macSerial, fetch })
+    expect(output.userContext).toBeNull()
+    expect(output.warnings).toContain("The selected user could not be found in this tenant. User targeting was not checked.")
+    expect(output.warnings).toContain("User targeting was not checked. An Intune user could not be confirmed for this device.")
   })
 
   it("keeps user group targeting uncertain when delegated membership reads are denied", async () => {
