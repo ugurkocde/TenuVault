@@ -3618,7 +3618,6 @@
     "backup": {
       "aBackupWithTheBackup": "Une sauvegarde avec le Backup Reader est en cours pour ce locataire. Attendez qu'elle se termine, puis réessayez.",
       "aDifferentBackupIsAlready": "Une autre sauvegarde est déjà en cours pour ce locataire. Attendez qu'elle se termine, puis réessayez.",
-      "aNewerBackupAlreadyArchived": "Une sauvegarde plus récente a déjà archivé le journal d'audit Intune.",
       "aSubCollectionDefinitionIs": "Une définition de sous-collection est incomplète ou dépasse 8 Kio",
       "aTenuvaultExportManifestWith": "Un manifeste d'exportation TenuVault avec l'identité du locataire source est requis",
       "accessDeniedByMicrosoftGraph": "Accès refusé par Microsoft Graph (HTTP 403). Vérifiez que votre compte dispose d'un rôle Intune et que l'inscription d'application possède les autorisations Intune.",

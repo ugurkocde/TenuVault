@@ -3,7 +3,8 @@ import type { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
 import { typeForFolder } from '../../shared/intune/registry'
 import { comparableSnapshot } from '../../shared/intune/compare'
-import { AUDIT_ARCHIVE_FILE, auditArchive } from '../../shared/intune/audit-archive'
+import { AUDIT_ARCHIVE_FILE } from '../../shared/intune/audit-archive'
+import { verifiedAuditArchive } from './audit-archive'
 const snapshotHash = (value: Record<string, any>) => createHash('sha256').update(JSON.stringify(comparableSnapshot(value))).digest('base64').slice(0, 22)
 import { BlobQuarantinedError, type LocalBlobStore } from '../storage/local-blob-store'
 import { BACKUP_ASSIGNED_GROUPS_FILE, MAX_BACKUP_ARCHIVE_BYTES, MAX_BACKUP_ARCHIVE_FILES, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from '../../shared/constants'
@@ -93,8 +94,7 @@ export async function reviewArchive(raw: Buffer): Promise<ReviewedArchive> {
   }
   const auditEntry = metadata.AuditArchive
   if (auditEntry !== undefined) {
-    if (!object(auditEntry) || createHash('sha256').update(files.get(AUDIT_ARCHIVE_FILE) ?? '').digest('hex') !== auditEntry.sha256) throw new Error('The Intune audit archive does not match the backup manifest')
-    auditArchive(parse(AUDIT_ARCHIVE_FILE), auditEntry)
+    verifiedAuditArchive(files.get(AUDIT_ARCHIVE_FILE), auditEntry)
   } else if (metadata.AuditArchiveWarning === true) {
     // A write with no acknowledgement can leave a file that the manifest never named.
     files.delete(AUDIT_ARCHIVE_FILE)

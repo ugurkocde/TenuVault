@@ -3618,7 +3618,6 @@
     "backup": {
       "aBackupWithTheBackup": "Bu kiracı için Backup Reader ile bir yedekleme çalışıyor. Tamamlanmasını bekleyip yeniden deneyin.",
       "aDifferentBackupIsAlready": "Bu kiracı için başka bir yedekleme zaten çalışıyor. Tamamlanmasını bekleyip yeniden deneyin.",
-      "aNewerBackupAlreadyArchived": "Daha yeni bir yedekleme Intune denetim günlüğünü zaten arşivledi.",
       "aSubCollectionDefinitionIs": "Bir alt koleksiyon tanımı eksik veya 8 KiB sınırını aşıyor",
       "aTenuvaultExportManifestWith": "Kaynak kiracı kimliğini içeren bir TenuVault dışarı aktarma manifesti gerekiyor",
       "accessDeniedByMicrosoftGraph": "Erişim Microsoft Graph tarafından reddedildi (HTTP 403). Hesabınızın bir Intune rolüne, uygulama kaydının da Intune izinlerine sahip olduğunu denetleyin.",

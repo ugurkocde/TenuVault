@@ -3618,7 +3618,6 @@
     "backup": {
       "aBackupWithTheBackup": "A backup with the Backup Reader is running for this tenant. Wait for it to finish, then try again.",
       "aDifferentBackupIsAlready": "A different backup is already running for this tenant. Wait for it to finish, then try again.",
-      "aNewerBackupAlreadyArchived": "A newer backup already archived the Intune audit log.",
       "aSubCollectionDefinitionIs": "A sub-collection definition is incomplete or exceeds 8 KiB",
       "aTenuvaultExportManifestWith": "A TenuVault export manifest with source tenant identity is required",
       "accessDeniedByMicrosoftGraph": "Access denied by Microsoft Graph (HTTP 403). Check that your account has an Intune role and the app registration has the Intune permissions.",
@@ -3855,6 +3854,7 @@
       "skippedForTheIntuneAuditCheckpoint": "Skipped {{1}} for the Intune audit checkpoint: its backup metadata is missing.",
       "skippedForTheIntuneAuditCheckpointIts": "Skipped {{1}} for the Intune audit checkpoint: its archive window is invalid.",
       "skippedForTheIntuneAuditCheckpointItsArchive": "Skipped {{1}} for the Intune audit checkpoint: its archive is missing or unreadable.",
+      "skippedForTheIntuneAuditCheckpointItsArchiveWindow": "Skipped {{1}} for the Intune audit checkpoint: its archive window ends after this backup started.",
       "someDirectoryRelationshipsCouldNot": "Some directory relationships could not be read in full.",
       "statusAnUnknownNumberOf": "status {{1}}, an unknown number of failures",
       "statusFailureS": "status {{1}}, {{2}} failure(s)",
@@ -3928,6 +3928,7 @@
       "theResultOfThePre": "The result of the pre-change backup {{1}} could not be read, so nothing was written.",
       "theRetentionReviewReachedIts": "The retention review reached its storage budget.",
       "theRetentionSettingsChangedDuring": "The retention settings changed during cleanup",
+      "theSavedIntuneAuditArchive": "The saved Intune audit archive was changed.",
       "theScheduleChangedWhileThis": "The schedule changed while this slot was being checked.",
       "theSecondaryCopyCouldNot": "The secondary copy could not be queued. Check Storage and recovery.",
       "theSelectedFileChangedDuring": "The selected file changed during export. Choose a destination again.",

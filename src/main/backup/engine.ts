@@ -1484,6 +1484,7 @@ export class BackupEngine {
           {
             list: prefix => reader.list(prefix, "/"),
             readJson: name => reader.readJson(name),
+            readHashed: name => reader.readForRetention(name),
             put: (name, body) => {
               const writeSignal = AbortSignal.any([network.signal, AbortSignal.timeout(10_000)])
               return new BlobWriter(fetchImpl, request.storageAccountName, storageToken, new NetworkCircuit(3 * concurrency, writeSignal)).put(name, body)

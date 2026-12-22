@@ -3618,7 +3618,6 @@
     "backup": {
       "aBackupWithTheBackup": "Se está ejecutando una copia de seguridad con Backup Reader para este inquilino. Espere a que finalice e inténtelo de nuevo.",
       "aDifferentBackupIsAlready": "Ya hay otra copia de seguridad en ejecución para este inquilino. Espere a que finalice e inténtelo de nuevo.",
-      "aNewerBackupAlreadyArchived": "Una copia de seguridad más reciente ya archivó el registro de auditoría de Intune.",
       "aSubCollectionDefinitionIs": "Una definición de subcolección está incompleta o supera 8 KiB",
       "aTenuvaultExportManifestWith": "Se requiere un manifiesto de exportación de TenuVault con la identidad del inquilino de origen",
       "accessDeniedByMicrosoftGraph": "Microsoft Graph denegó el acceso (HTTP 403). Compruebe que su cuenta tenga un rol de Intune y que el registro de aplicación tenga los permisos de Intune.",

@@ -3618,7 +3618,6 @@
     "backup": {
       "aBackupWithTheBackup": "Für diesen Mandanten wird gerade eine Sicherung mit dem Backup Reader ausgeführt. Warten Sie, bis sie abgeschlossen ist, und versuchen Sie es dann erneut.",
       "aDifferentBackupIsAlready": "Für diesen Mandanten wird bereits eine andere Sicherung ausgeführt. Warten Sie, bis sie abgeschlossen ist, und versuchen Sie es dann erneut.",
-      "aNewerBackupAlreadyArchived": "Eine neuere Sicherung hat das Intune-Überwachungsprotokoll bereits archiviert.",
       "aSubCollectionDefinitionIs": "Eine Untersammlungsdefinition ist unvollständig oder überschreitet 8 KiB",
       "aTenuvaultExportManifestWith": "Ein TenuVault-Exportmanifest mit der Identität des Quellmandanten ist erforderlich",
       "accessDeniedByMicrosoftGraph": "Zugriff von Microsoft Graph verweigert (HTTP 403). Prüfen Sie, ob Ihr Konto eine Intune-Rolle hat und die App-Registrierung über die Intune-Berechtigungen verfügt.",

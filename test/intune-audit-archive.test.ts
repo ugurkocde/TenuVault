@@ -50,7 +50,19 @@ const query = (url: string) => {
 }
 const fixture: Fixture = { started, tenant, current, folders, files, pages }
 
-function runCloud(input: Fixture) {
+const sha256Of = (text: string) => createHash("sha256").update(text).digest("hex")
+/** Names each saved archive in its manifest with the hash of its bytes, as a backup does. */
+function hashed(input: Fixture): Fixture {
+  const files = Object.fromEntries(Object.entries(input.files).map(([name, data]) => {
+    const archive = input.files[name.replace("metadata.json", AUDIT_ARCHIVE_FILE)]
+    if (!name.endsWith("/metadata.json") || typeof data === "string" || !data.AuditArchive || !archive) return [name, data]
+    return [name, { ...data, AuditArchive: { sha256: sha256Of(JSON.stringify(archive)), ...data.AuditArchive } }]
+  }))
+  return { ...input, files }
+}
+
+function runCloud(fixture: Fixture) {
+  const input = { ...hashed(fixture), raw: Object.fromEntries(Object.entries(fixture.files).map(([name, data]) => [name, JSON.stringify(data)])) }
   const script = fileURLToPath(new URL("./fixtures/cloud-backup/audit-archive.ps1", import.meta.url))
   const output = execFileSync(pwsh!, ["-NoProfile", "-File", script], { input: JSON.stringify(input), encoding: "utf8", timeout: 15_000 })
   const { window, ...rest } = JSON.parse(output)
@@ -61,7 +73,8 @@ function runCloud(input: Fixture) {
   return { ...rest, window: saved, archive }
 }
 
-async function runDesktop(retry: boolean, input = fixture) {
+async function runDesktop(retry: boolean, source = fixture) {
+  const input = hashed(source)
   const reads: string[] = []
   const attempts: string[] = []
   const notes: string[] = []
@@ -82,6 +95,11 @@ async function runDesktop(retry: boolean, input = fixture) {
       const data = input.files[name]
       if (data === "unreadable") throw new Error("Unreadable")
       return data ?? null
+    },
+    readHashed: async (name) => {
+      const data = input.files[name]
+      if (!data || data === "unreadable") throw new Error("Unreadable")
+      return { value: data, sha256: sha256Of(JSON.stringify(data)) }
     },
     put,
   }, graph, input.tenant, input.current, new Date(input.started), { signal: deadline.signal, maxBytes: input.maxBytes, note: message => notes.push(message) })
@@ -131,6 +149,18 @@ describe("Intune audit checkpoint recovery", () => {
     expect(result.window).toEqual({ from: "2026-11-23T11:28:00.000Z", to: started, count: 2 })
     expect(result.archive.body.value).toEqual([late, fresh])
     if (problem !== "deleted") expect(result.notes).toEqual([expect.stringContaining(`Skipped ${previous}`)])
+    assertParity(result, input)
+  }, 25_000)
+
+  it.each([
+    ["an imported backup", { Import: { sha256: "zip" } }, null],
+    ["a changed archive", { AuditArchive: { from: "2026-11-23T11:48:00.000Z", to: "2026-11-23T11:59:00.000Z", count: 0, sha256: "0".repeat(64) } }, "missing or unreadable"],
+    ["a window that ends in the future", { AuditArchive: { from: "2026-11-23T11:48:00.000Z", to: "2027-01-01T00:00:00.000Z", count: 0 } }, "ends after this backup started"],
+  ])("never lets %s decide which events are saved", async (_name, extra, note) => {
+    const input = { ...fixture, files: { ...fixture.files, [`${previous}/metadata.json`]: { ...fixture.files[`${previous}/metadata.json`] as Record<string, unknown>, ...extra } } }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: "2026-11-23T11:28:00.000Z", to: started, count: 2 })
+    expect(result.notes).toEqual(note ? [expect.stringContaining(note)] : [])
     assertParity(result, input)
   }, 25_000)
 

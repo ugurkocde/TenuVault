@@ -18,7 +18,7 @@ function Invoke-TvHttp {
     $name = ([uri]$Uri).AbsolutePath.Substring("/intune-backups/".Length)
     $data = $fixture.files[$name]
     if (-not $data) { throw [TvHttpError]::new(404, "missing") }
-    return @{ Bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $data -Compress -Depth 100)) }
+    return @{ Bytes = [Text.Encoding]::UTF8.GetBytes($fixture.raw[$name]) }
 }
 function Invoke-TvGraphGet {
     param($Path, $Token, $BudgetMs)

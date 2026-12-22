@@ -3650,7 +3650,14 @@ function Read-TvArchiveOverlap {
     param([hashtable]$Context, [string]$Name, $Window, [long]$From, [long]$To, [DateTime]$Deadline)
     $target = Get-TvBlobTarget $Context.StorageAccount "$Name/$script:AuditArchiveFile"
     $result = Invoke-TvHttp -Uri $target.Uri -Token $Context.StorageToken -Headers @{ "x-ms-version" = "2021-12-02" } -MaxBytes $script:MaxBlobBytes -BytesOnly -BudgetMs (Get-TvArchiveBudgetMs $Deadline)
+    if ((Get-TvSha256Hex $result.Bytes) -cne [string]$Window.sha256) { throw [TvAuditArchiveError]::new("The saved Intune audit archive was changed.") }
     return , [TvAuditOverlapReader]::Read($result.Bytes, $Window.from, $Window.to, $Window.count, $From, $To)
+}
+
+function Get-TvSha256Hex {
+    param([byte[]]$Bytes)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { return [BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace("-", "").ToLowerInvariant() } finally { $sha.Dispose() }
 }
 
 function Get-TvArchiveBudgetMs {
@@ -3726,7 +3733,8 @@ function Save-TvIntuneAuditArchive {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its backup metadata is missing.")
             continue
         }
-        if ([string]$metadata.TenantId -ne $Context.TenantId -or -not $metadata.Contains("AuditArchive")) { continue }
+        # An imported backup comes from a file somebody chose, so it never decides which events count as saved.
+        if ([string]$metadata.TenantId -ne $Context.TenantId -or -not $metadata.Contains("AuditArchive") -or $metadata.Contains("Import")) { continue }
         $previous = $metadata.AuditArchive
         $previousFrom = $previousTo = [DateTimeOffset]::MinValue
         if ($previous.from -isnot [string] -or $previous.to -isnot [string] -or
@@ -3738,6 +3746,10 @@ function Save-TvIntuneAuditArchive {
         }
         $to = $previousTo.ToUnixTimeMilliseconds()
         if ($to -lt $start) { continue }
+        if ($to -ge $end) {
+            $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive window ends after this backup started.")
+            continue
+        }
         $overlapStart = if ($null -eq $checkpoint) { [Math]::Max($historyStart, $to - 30 * 60000) } else { $start }
         Initialize-TvArchiveOverlapReader
         try { $seen.UnionWith((Read-TvArchiveOverlap $Context $name $previous $overlapStart $to $Deadline)) }
@@ -3746,7 +3758,6 @@ function Save-TvIntuneAuditArchive {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive is missing or unreadable.")
             continue
         }
-        if ($to -ge $end) { throw [TvAuditArchiveError]::new("A newer backup already archived the Intune audit log.") }
         if ($null -eq $checkpoint) {
             $checkpoint = $to
             $start = $overlapStart
@@ -3813,8 +3824,7 @@ function Save-TvIntuneAuditArchive {
         throw [TvAuditArchiveError]::new("Could not save the Intune audit archive to backup storage.$detail")
     }
     # The manifest names the file with its hash, like the desktop engine, so retention and copies can check it.
-    $sha = [Security.Cryptography.SHA256]::Create()
-    try { $window.sha256 = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($body))).Replace("-", "").ToLowerInvariant() } finally { $sha.Dispose() }
+    $window.sha256 = Get-TvSha256Hex ([Text.Encoding]::UTF8.GetBytes($body))
     return $window
 }
 

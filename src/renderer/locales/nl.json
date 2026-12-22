@@ -3618,7 +3618,6 @@
     "backup": {
       "aBackupWithTheBackup": "Er wordt een back-up met de Backup Reader uitgevoerd voor deze tenant. Wacht tot deze is voltooid en probeer het opnieuw.",
       "aDifferentBackupIsAlready": "Er wordt al een andere back-up voor deze tenant uitgevoerd. Wacht tot deze is voltooid en probeer het opnieuw.",
-      "aNewerBackupAlreadyArchived": "Een nieuwere back-up heeft het Intune-auditlogboek al gearchiveerd.",
       "aSubCollectionDefinitionIs": "Een definitie van een subverzameling is onvolledig of groter dan 8 KiB",
       "aTenuvaultExportManifestWith": "Een TenuVault-exportmanifest met de identiteit van de brontenant is vereist",
       "accessDeniedByMicrosoftGraph": "Toegang geweigerd door Microsoft Graph (HTTP 403). Controleer of uw account een Intune-rol heeft en of de app-registratie de Intune-machtigingen heeft.",

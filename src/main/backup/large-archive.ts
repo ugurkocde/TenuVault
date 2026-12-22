@@ -7,7 +7,8 @@ import type { SaveDownload } from "./lab-download"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { createWriteStream } from "node:fs"
-import { AUDIT_ARCHIVE_FILE, auditArchive } from "../../shared/intune/audit-archive"
+import { AUDIT_ARCHIVE_FILE } from "../../shared/intune/audit-archive"
+import { verifiedAuditArchive } from "./audit-archive"
 import { largeIndexes } from "../../shared/large-backup"
 import { checkedLargeInventory, largeFiles, LARGE_ENTRY_MAX as ENTRY_MAX, type JsonFileReader } from "./large-files"
 import type { LocalBlobStore } from "../storage/local-blob-store"
@@ -23,9 +24,8 @@ function verifyAssignedGroupsEntry(value: { file?: unknown; sha256?: unknown } |
   return bytes
 }
 function verifyAuditArchiveEntry(entry: { sha256?: unknown } | null, bytes: Buffer | null): Buffer {
-  if (!bytes || createHash("sha256").update(bytes).digest("hex") !== entry?.sha256) throw new Error("The Intune audit archive does not match the backup manifest")
-  auditArchive(JSON.parse(bytes.toString("utf8")), entry)
-  return bytes
+  verifiedAuditArchive(bytes, entry)
+  return bytes!
 }
 
 const identity = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i

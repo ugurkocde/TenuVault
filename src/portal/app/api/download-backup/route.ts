@@ -2,6 +2,7 @@ import { completeHalf, largeRunProblems, matchingCompanions, ordinaryOnlyManifes
 import { backupStoragePath, isLargeBackup } from "../../../../shared/backup-storage"
 import { maskBackupAccountIdentifiers } from "../../../../shared/backup-log"
 import { manifestStatus } from "../../../../shared/intune/backup-status"
+import { verifiedAuditArchive } from "../../../../main/backup/audit-archive"
 import { importedZipMetadata } from "../../../../main/backup/archive"
 import { exportLargeArchive, exportMixedArchive } from "../../../../main/backup/large-archive"
 import { Readable } from "node:stream"
@@ -9,7 +10,7 @@ import { decodeXml } from "~/lib/storage/list"
 import { csvCell, isSafeArchivePath } from "../../../../shared/security"
 import { isBackupName } from "../../../../shared/intune/backup-names"
 import { BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, LOCAL_STORAGE_PREFIX, MAX_BACKUP_ARCHIVE_BYTES, MAX_BACKUP_ARCHIVE_FILES, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from "../../../../shared/constants"
-import { AUDIT_ARCHIVE_FILE, auditArchive, auditArchiveWindow } from "../../../../shared/intune/audit-archive"
+import { AUDIT_ARCHIVE_FILE, auditArchiveWindow } from "../../../../shared/intune/audit-archive"
 import { readBytesCapped, readJsonCapped } from "../../../../shared/capped-body"
 import { type NextRequest, NextResponse } from "next/server"
 import { readOwnedBackup, type BackupOwnerRead } from "~/lib/policies/backup-owner"
@@ -131,11 +132,10 @@ export async function POST(request: NextRequest) {
       if (!window) return NextResponse.json({ error: "This backup has no archived Intune audit log." }, { status: 404 })
       const response = await readFile(`${backupId}/${AUDIT_ARCHIVE_FILE}`)
       if (!response.ok) return NextResponse.json({ error: "The archived Intune audit log could not be read." }, { status: response.status })
-      const body = await readJsonCapped(response, MAX_BACKUP_ARCHIVE_BYTES)
-      if (body.kind !== "json") {
-        return NextResponse.json({ error: "The archived Intune audit log could not be read." }, { status: body.kind === "oversized" ? 413 : 502 })
-      }
-      const archive = auditArchive(body.value as Record<string, unknown>, window)
+      const bytes = await readBytesCapped(response, MAX_BACKUP_ARCHIVE_BYTES)
+      if (!bytes) return NextResponse.json({ error: "The archived Intune audit log could not be read." }, { status: 413 })
+      // An export can serve as evidence, so a file changed after the backup is refused.
+      const archive = verifiedAuditArchive(Buffer.from(bytes), owned.metadata?.AuditArchive)
       const fileName = `${backupId}-intune-audit.${auditArchiveFormat}`
       if (auditArchiveFormat === "json") return NextResponse.json({ fileName, ...await saveAuditArchive(JSON.stringify(archive), fileName) })
       const rows = [["Window from (UTC)", "Window to (UTC)", "Event ID", "Timestamp", "Activity", "Operation", "Result", "Actor", "Resources (JSON)"]]
