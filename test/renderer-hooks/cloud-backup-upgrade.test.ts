@@ -51,11 +51,14 @@ it("shows the last second copy of the saved target, also without a regular run",
   }
   const node = document.createElement("div")
   const root = createRoot(node)
-  const render = (storageAccount: string, result: "Verified" | "Failed") => act(async () => root.render(createElement(CloudBackupSettings, {
+  const show = (secondaryCopy: Parameters<typeof CloudBackupSettings>[0]["cloud"]["secondaryCopy"]) => act(async () => root.render(createElement(CloudBackupSettings, {
     tenant: undefined, community: false,
-    cloud: { config, status: null, secondaryCopy: { lastRunAt: "2026-12-22T01:00:00Z", storageAccount, container: "intune-backups", result }, statusError: null, refresh: vi.fn(), save: vi.fn(), clear: vi.fn() },
+    cloud: { config, status: null, secondaryCopy, statusError: null, refresh: vi.fn(), save: vi.fn(), clear: vi.fn() },
   })))
+  const render = (storageAccount: string, result: "Verified" | "Failed") => show({ lastRunAt: "2026-12-22T01:00:00Z", storageAccount, container: "intune-backups", result })
   try {
+    await show("unavailable")
+    expect(node.textContent).toContain("The result of the last copy could not be read.")
     await render("copystore", "Failed")
     expect(node.textContent).toContain("could not be verified")
     await render("copystore", "Verified")

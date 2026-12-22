@@ -133,6 +133,8 @@ describe("the webhook channel dialog", () => {
     expect(labelled("Secret header")).toBeUndefined()
     expect(dialog().textContent).toContain("needs no secret")
     setValue(formatSelect(), "cef")
+    // The address is the credential here, so it is hidden like a secret.
+    expect(labelled("https URL").type).toBe("password")
     setValue(labelled("https URL"), "https://endpoint1.collection.sumologic.com/receiver/v1/http/abc")
     await submit()
     expect(state.added).toEqual([{ kind: "webhook", url: "https://endpoint1.collection.sumologic.com/receiver/v1/http/abc", preset: "sumo", format: "cef", includeActor: false }])
@@ -200,6 +202,16 @@ describe("the webhook channel dialog", () => {
     act(() => preset("datadog").click())
     expect(labelled("API key").value).toBe("")
     expect(button(dialog(), "Add channel").disabled).toBe(true)
+  })
+
+  it("offers no removal of the secret for a platform that needs one", async () => {
+    for (const [preset, offered] of [["datadog", false], ["elastic-agent", true]] as const) {
+      state.status = { ...empty, channels: [{ ...legacyWebhook, preset, format: "flat-json", signRequests: false }] }
+      const container = await render(ChannelsTab)
+      act(() => button(container, "Edit").click())
+      expect(dialog().textContent!.includes("Remove the stored secret"), preset).toBe(offered)
+      for (const root of roots.splice(0)) act(() => root.unmount())
+    }
   })
 
   it("never saves a stored signing key as a header value", async () => {

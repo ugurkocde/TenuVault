@@ -51,8 +51,13 @@ describe("cloud-backup-status route", () => {
     expect(await (await answer(Response.json(statusBody(TENANT)), Response.json(copy))).json()).toMatchObject({ cloudStatus: { lastStatus: "Success" }, secondaryCopy: lastCopy })
     expect(await (await answer(new Response(null, { status: 404 }), Response.json(copy))).json()).toEqual({ cloudStatus: null, secondaryCopy: lastCopy })
     expect((await (await answer(Response.json(statusBody(TENANT)), Response.json({ ...copy, TenantId: OTHER }))).json()).secondaryCopy).toBeNull()
-    // A result that cannot be read is an error, never "no copy yet".
-    expect((await answer(Response.json(statusBody(TENANT)), new Response(null, { status: 403 }))).status).toBe(502)
+    // A result that cannot be read never hides the run's own status, and is not "no copy yet".
+    for (const second of [new Response(null, { status: 403 }), new Response("not JSON")]) {
+      const { cloudStatus, ...copyState } = await (await answer(Response.json(statusBody(TENANT)), second)).json()
+      expect(cloudStatus).toMatchObject({ lastStatus: "Success" })
+      expect(copyState).toEqual({ secondaryCopyUnavailable: true })
+    }
+    expect((await answer(new Response(null, { status: 403 }), Response.json(copy))).status).toBe(502)
   })
 
   it("reports audit health only for the run in Schedule status", async () => {
