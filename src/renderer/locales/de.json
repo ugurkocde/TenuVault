@@ -7266,6 +7266,7 @@
       "thatWatcherReadsStorageAccount": "Dieser Watcher liest das Speicherkonto {{1}}, nicht das dieses Mandanten ({{2}}).",
       "thatWebhookSecretIsNeither": "Dieses Webhook-Geheimnis ist hier weder ein Header noch ein Signaturschlüssel, daher gibt es nichts, was sicher kopiert werden kann.",
       "theAddressChangedSoEnter": "Die Adresse hat sich geändert. Geben Sie das Geheimnis erneut ein oder entfernen Sie es. TenuVault sendet ein gespeichertes Geheimnis nie an eine neue Adresse.",
+      "theAddressOfTheChannel": "Die Adresse des {{1}}-Kanals ist länger als die 2.000 Zeichen, die der Watcher annimmt. Geben Sie eine kürzere ein, und fahren Sie dann fort.",
       "theAddressOfYourCollector": "Die Adresse Ihres Kollektors mit dem Pfad /services/collector/raw. Nennen Sie in der Adresse einen Quelltyp (source type), der das Inhaltsformat liest, wie auf der SIEM-Seite der Dokumentation gezeigt. Deaktivieren Sie die Indexer-Bestätigung für dieses Token.",
       "theAlertsAreLargerThan": "Die Warnungen sind größer als 500 KB. Kürzen Sie ihre Bedingungen.",
       "theAlertsChangedSinceThis": "Die Warnungen haben sich geändert, seit diese Einrichtung bestätigt wurde. Sehen Sie sich die Prüfung an, und starten Sie erneut.",

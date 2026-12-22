@@ -7266,6 +7266,7 @@
       "thatWatcherReadsStorageAccount": "That watcher reads storage account {{1}}, not this tenant's {{2}}.",
       "thatWebhookSecretIsNeither": "That webhook secret is neither a header nor a signing key here, so there is nothing safe to copy.",
       "theAddressChangedSoEnter": "The address changed, so enter the secret again or remove it. TenuVault never sends a stored secret to a new address.",
+      "theAddressOfTheChannel": "The address of the {{1}} channel is longer than the 2,000 characters the watcher takes. Enter a shorter one, then continue.",
       "theAddressOfYourCollector": "The address of your collector with the path /services/collector/raw. Name a source type that reads the body format in the address, as the SIEM page of the documentation shows. Turn indexer acknowledgment off for this token.",
       "theAlertsAreLargerThan": "The alerts are larger than 500 KB. Shorten their conditions.",
       "theAlertsChangedSinceThis": "The alerts changed since this setup was confirmed. Review the check and start again.",

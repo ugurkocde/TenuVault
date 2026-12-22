@@ -7266,6 +7266,7 @@
       "thatWatcherReadsStorageAccount": "Ce watcher lit le compte de stockage {{1}}, et non celui de ce locataire, {{2}}.",
       "thatWebhookSecretIsNeither": "Ici, ce secret de Webhook n'est ni un en-tête ni une clé de signature ; il n'y a donc rien qui puisse être copié en toute sécurité.",
       "theAddressChangedSoEnter": "L'adresse a changé : saisissez à nouveau le secret ou supprimez-le. TenuVault n'envoie jamais un secret stocké à une nouvelle adresse.",
+      "theAddressOfTheChannel": "L'adresse du canal {{1}} dépasse les 2 000 caractères acceptés par l'observateur. Saisissez une adresse plus courte, puis continuez.",
       "theAddressOfYourCollector": "L'adresse de votre collecteur avec le chemin /services/collector/raw. Indiquez dans l'adresse un type de source qui lit le format du corps, comme le montre la page SIEM de la documentation. Désactivez l'accusé de réception de l'indexeur pour ce jeton.",
       "theAlertsAreLargerThan": "Les alertes dépassent 500 Ko. Raccourcissez leurs conditions.",
       "theAlertsChangedSinceThis": "Les alertes ont changé depuis la confirmation de cette configuration initiale. Examinez la vérification et recommencez.",

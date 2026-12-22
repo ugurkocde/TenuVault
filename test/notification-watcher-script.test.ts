@@ -617,6 +617,7 @@ describe("Azure notification watcher scripts", () => {
     expect(run.posts).toEqual([])
     expect(run.heartbeat.lastError).toContain("The webhook preset datadog needs a secret")
     expect(runDeliveryHarness(["-Scenario", "quiet"])[0].heartbeat.lastError).toBeNull()
+    expect(runDeliveryHarness(["-Scenario", "quiet", "-WebhookUrl", `https://hooks.example.test/${"a".repeat(2_000)}`])[0].heartbeat.lastError).toMatch(/^webhook: /)
   }, 60_000)
 
   it.runIf(Boolean(pwsh)).each([400, 404])("fails the watcher job and ends delivery retries immediately after HTTP %s", (status) => {
