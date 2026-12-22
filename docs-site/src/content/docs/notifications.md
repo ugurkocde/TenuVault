@@ -167,7 +167,7 @@ It only works from this computer. TenuVault sends while it runs here, and only t
 
 To add one, open **Channels**, choose **Add channel** and pick **Syslog over TLS (SIEM collector)**:
 
-* **Host** and **Port**: the collector's DNS name or IP address, and its TLS syslog port, 6514 by default. Use the name in the collector's certificate.
+* **Host** and **Port**: the collector's DNS name or IP address, and its TLS syslog port, 6514 by default. Use the name in the collector's certificate. If the name has several addresses, TenuVault connects to the first one it gets, IPv4 before IPv6, and does not try the others.
 * **Format**: CEF (ArcSight and most SIEMs), LEEF 1.0 or LEEF 2.0 (QRadar).
 * **Facility**: local0 (16) by default. The syslog severity follows the event: info is 6, warning is 4, critical is 2.
 * **App name**: `TenuVault` by default, sent as the APP-NAME of every message so the collector can filter on it.
@@ -302,7 +302,7 @@ For Intune, a digest lists what was created, updated, deleted, assigned or unass
 * Changes made through TenuVault itself are ignored by default, so your own restores do not alert you.
 * Repeated edits of the same policy by the same admin collapse into one line with a count, and a digest shows at most 20 lines plus a remainder count, so a bulk edit does not flood a channel.
 * The watcher reads a fixed list of audit fields (ids, times, category, operation type, actor, resource names and ids, and for updates the changed properties). Changed property values are only compared to [name the settings that changed](#changed-settings) and are never kept or sent. Audit request bodies are never read.
-* Actor names are personal data. New Teams, email and local channels include them by default. New webhooks leave them off. Edit each channel to change its setting. Older channels keep the saved tenant preference until you give them their own setting. The Azure watcher uses its existing tenant-wide setting.
+* Actor names are personal data. New Teams, email and local channels include them by default. New webhooks leave them off. Edit each channel to change its setting. Older channels keep the saved tenant preference until you give them their own setting. An Azure watcher that runs the alerts from the app follows the setting of each destination. A watcher without alerts from the app uses one setting for all destinations, `-IncludeActor` in the setup script or `includeActor` in the template.
 * When the [Azure watcher](#alerts-while-this-computer-is-off-the-azure-watcher) sends change alerts for a tenant, turn on **An Azure watcher owns change alerts for this tenant**. Desktop polling then stands down for that tenant, for Intune and Conditional Access alike, so each change is reported once instead of by both. If you watch Conditional Access on the desktop, set the watcher up with `-IncludeConditionalAccess` first; otherwise handing over stops Conditional Access alerts while the watcher's heartbeat still looks healthy. While it is on, TenuVault reads the watcher's `heartbeat.json` from the backup storage account every 30 minutes (with your sign-in) and sends a **Watcher stale** alert when the last run is more than 3 hours old or no heartbeat exists. The card shows when the watcher last ran, with **Check now**. A watcher whose runs fail still writes a heartbeat; those failures reach you through the Azure Monitor alert described below.
 
 ### Conditional Access changes

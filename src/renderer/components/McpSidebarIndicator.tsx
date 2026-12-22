@@ -3,7 +3,7 @@ import { useEffect, useState } from "react"
 import type { McpSidebarStatus } from "../../shared/ipc"
 import { bridge } from "../lib/bridge"
 
-export function McpSidebarIndicator() {
+export function McpSidebarIndicator({ pendingOnly = false }: { pendingOnly?: boolean }) {
   const ui = useUiText()
   const [status, setStatus] = useState<McpSidebarStatus>()
   useEffect(() => {
@@ -16,6 +16,7 @@ export function McpSidebarIndicator() {
     return () => { current = false; unsubscribe() }
   }, [])
 
+  if (pendingOnly && !status?.pendingCount) return null
   const label = status?.serverRunning ? ui("mcpSidebarIndicator.localMcpServerRunning") : status?.enabled ? ui("mcpSidebarIndicator.localMcpServerStopped") : ui("mcpSidebarIndicator.localMcpServerOff")
   return (
     <span className="ml-auto flex items-center gap-2">
@@ -24,7 +25,7 @@ export function McpSidebarIndicator() {
           {status.pendingCount}
         </span>
       )}
-      <span role="img" aria-label={label} title={label} className={`size-2 rounded-full ${status?.serverRunning ? "bg-emerald-500" : "bg-gray-400"}`} />
+      {!pendingOnly && <span role="img" aria-label={label} title={label} className={`size-2 rounded-full ${status?.serverRunning ? "bg-emerald-500" : "bg-gray-400"}`} />}
     </span>
   )
 }

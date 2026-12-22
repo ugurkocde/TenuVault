@@ -127,6 +127,9 @@ describe("LEEF", () => {
     expect(toLeef(one, { version: "1.0", deviceVersion: "1" })).toContain("\tusrName=admin@contoso.test\t")
     const two = envelope({ items: [{ title: "A", actor: "admin@contoso.test" }, { title: "B", actor: "other@contoso.test" }] })
     expect(toLeef(two, { version: "1.0", deviceVersion: "1" })).not.toContain("usrName=")
+    // A change without an actor in the audit log must not become a user in the SIEM.
+    const unknown = envelope({ items: [{ title: "A", actor: "unknown app" }] })
+    expect(toLeef(unknown, { version: "1.0", deviceVersion: "1" })).not.toContain("usrName=")
     expect(toLeef(two, { version: "1.0", deviceVersion: "1" })).not.toContain("identSrc=")
   })
 

@@ -12,6 +12,7 @@ param(
     [string]$UrlsJson,
     [int]$WebhookStatus,
     [string]$WebhookPreset,
+    [string]$WebhookHeaderName,
     [string]$WebhookUrl,
     [string]$RetryAfter
 )
@@ -36,6 +37,7 @@ $global:TvRunVariables = @{
 }
 if ($WebhookUrl) { $global:TvRunVariables["TenuVaultWebhookUrl"] = $WebhookUrl }
 if ($WebhookPreset) { $global:TvRunVariables["TenuVaultWebhookPreset"] = $WebhookPreset }
+if ($WebhookHeaderName) { $global:TvRunVariables["TenuVaultWebhookHeaderName"] = $WebhookHeaderName }
 $variableText = Get-Content -LiteralPath $AlertsVariablePath -Raw
 if ($variableText) { $global:TvRunVariables["TenuVaultAlertRules"] = $variableText.Trim() }
 $global:TvRunBlobs = @{}
