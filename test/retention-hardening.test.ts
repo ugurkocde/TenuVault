@@ -964,6 +964,26 @@ describe("retention of assigned groups in Azure backups", () => {
         expect(azure.has(`${old}DeviceConfigurations/Old.json`)).toBe(outcome === "keeps")
       })
 
+      it("ends with the job when the lookup of the length never answers", async () => {
+        let asked!: () => void
+        const waiting = new Promise<void>(resolve => { asked = resolve })
+        const azure = setupAzure({
+          container: name => ({ timePolicy: name === BACKUP_CONTAINER }),
+          policyDays: () => { asked(); return new Promise(() => {}) },
+        })
+        for (const prefix of [old, newer]) {
+          azure.folder(prefix)
+          azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+        }
+        const engine = azure.createEngine()
+        const job = engine.start({ tenantId: TENANT, clientId: "client", storageAccountName: "contoso", scope: DEVICE_CONFIG_SCOPE })
+        await waiting
+        engine.cancel(job.id)
+        await engine.waitForJob(job)
+        expect(job.endTime).toBeDefined()
+        expect(deletes(azure)).toEqual([])
+      })
+
       it("sees a hold placed while it asks for the length of the policy", async () => {
         let asked = 0
         const long = "Wed, 01 Jan 2020 00:00:00 GMT"
@@ -1029,6 +1049,21 @@ describe("retention of assigned groups in Azure backups", () => {
       const job = await runBackup(azure.createEngine())
       expect(deletes(azure), job.log.join("\n")).toEqual([])
       expect(job.log.join("\n")).toContain("did not report the protection of every file")
+    })
+
+    it("still removes other backups when the listing of one is too large to review", async () => {
+      const other = "backup-2026-08-02-020000/"
+      const azure = setupAzure({
+        limits: { candidates: 32, requests: 1_000, bytes: 200_000 },
+        override: url => url.searchParams.has("include") && url.searchParams.get("prefix") === other ? new Response("x".repeat(300_000)) : undefined,
+      })
+      for (const prefix of [old, other, newer]) {
+        azure.folder(prefix)
+        azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+      }
+      const job = await runBackup(azure.createEngine())
+      expect(azure.calls.filter(call => call.request.method === "DELETE" && call.name.startsWith(other))).toEqual([])
+      expect(azure.has(`${old}metadata.json`), job.log.join("\n")).toBe(false)
     })
 
     it("keeps the whole backup while a file has a snapshot", async () => {

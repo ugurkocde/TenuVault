@@ -42,6 +42,9 @@ import { grantedPermissions } from "../../shared/services/token"
 import { MAX_ITEM_ERRORS, type BackupNotice, type BackupResults, type BackupTypeResult } from "../../shared/backup-results"
 import { classifyAnswer, coverageOf, recordedCoverage, manifestOutcomes, nothingRead, nothingReadReason, signInRefused, skipReason, type Coverage, type RunOutcomes, type SkipCause, type TypeOutcome } from "../../shared/backup-outcomes"
 
+/** Longest wait for the length of a container policy, with sign-in and the search for a moved account. */
+const POLICY_LOOKUP_TIMEOUT_MS = 60_000
+
 class RetentionClockError extends Error {
   constructor(message: string, readonly untrustedSource = false) {
     super(message)
@@ -3087,7 +3090,8 @@ export class BackupEngine {
       } catch (error) {
         signal.throwIfAborted()
         const cause = error instanceof LargeStorageError ? error.cause : error
-        const unanswered = cause instanceof RetryableStorageError || requestFailure(cause) === "network"
+        // Every lookup has its own budget, so an exhausted one concerns this backup only.
+        const unanswered = cause instanceof RetryableStorageError || cause instanceof RetentionBudgetError || requestFailure(cause) === "network"
         const refused = cause instanceof StorageResponseError && cause.code !== "AuthenticationFailed" && cause.code !== "AuthorizationFailure"
         if (!unanswered && !refused) throw error
         return undefined
@@ -3098,7 +3102,10 @@ export class BackupEngine {
     const containerRules = new Map<string, ContainerProtection>()
     const policyDays = new Map<string, number>()
     const readPolicyDays = async (container: string): Promise<number | undefined> => {
-      const days = await this.deps.containerPolicyDays?.(job.tenantId, job.storageAccountName, container, signal).catch(() => undefined)
+      const lookup = this.deps.containerPolicyDays
+      // The whole lookup is bounded, sign-in and search included, so it cannot hold a finished backup open.
+      const bounded = AbortSignal.any([signal, AbortSignal.timeout(POLICY_LOOKUP_TIMEOUT_MS)])
+      const days = await withAbort(async () => lookup?.(job.tenantId, job.storageAccountName, container, bounded), bounded).catch(() => undefined)
       signal.throwIfAborted()
       if (days === undefined) policyDays.delete(container)
       else policyDays.set(container, days)
@@ -3445,7 +3452,7 @@ export class BackupEngine {
         writeOnce("TenuVault kept backups because Azure did not report the protection of every file in a readable form.")
       }
       if (keptForSnapshots) {
-        writeOnce("TenuVault kept backups because Azure snapshots of their files exist, and Azure deletes no file that has one. Delete the snapshots in Azure if nobody needs them.")
+        writeOnce("TenuVault kept backups because Azure snapshots of their files exist, and TenuVault never deletes snapshots. Delete them in Azure if nobody needs them.")
       }
       if (unknownContainerPolicy) {
         writeOnce("TenuVault kept backups because a backup container has a time-based retention policy whose length could not be read. Check that the admin group has the Reader role on the storage account, then run another backup.")

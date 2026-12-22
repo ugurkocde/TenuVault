@@ -3846,7 +3846,7 @@
       "tenuvaultExecutableSha256": "TenuVault yürütülebilir dosyasının SHA-256 değeri: ",
       "tenuvaultKeptBackupsBecauseA": "TenuVault yedekleri sakladı çünkü bir yedek kapsayıcısında süresi okunamayan, zamana dayalı bir saklama ilkesi var. Yönetici grubunun depolama hesabında Okuyucu rolüne sahip olduğunu denetleyin, ardından bir yedekleme daha çalıştırın.",
       "tenuvaultKeptBackupsBecauseAzure": "Azure her dosyanın korumasını okunabilir biçimde bildirmediği için TenuVault yedekleri korudu.",
-      "tenuvaultKeptBackupsBecauseAzureSnapshots": "TenuVault yedekleri sakladı çünkü dosyalarının Azure anlık görüntüleri var ve Azure, anlık görüntüsü olan dosyaları silmez. Kimsenin ihtiyacı yoksa anlık görüntüleri Azure'da silin.",
+      "tenuvaultKeptBackupsBecauseAzureSnapshots": "TenuVault yedekleri sakladı çünkü dosyalarının Azure anlık görüntüleri var ve TenuVault anlık görüntüleri hiçbir zaman silmez. Kimsenin ihtiyacı yoksa bunları Azure'da silin.",
       "theArchiveChangedSinceReview": "Arşiv incelemeden sonra değişti",
       "theArchiveDownloadHasNo": "Arşiv indirmesinin içeriği yok",
       "theAssignedGroupsFileChanged": "Atanan gruplar dosyası saklama sırasında değişti.",

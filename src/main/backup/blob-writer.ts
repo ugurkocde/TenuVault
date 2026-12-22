@@ -221,7 +221,7 @@ export class BlobWriter {
       for (const m of xml.matchAll(/<Blob><Name>([^<]*)<\/Name>([\s\S]*?)<\/Blob>/g)) {
         const name = logicalBackupName(decode(m[1]!))
         const properties = m[2]!
-        // Azure does not delete a file while a snapshot of it exists, whatever protects the file itself.
+        // Azure refuses to delete a file with snapshots unless they are deleted too, which TenuVault never does.
         if (protection && /<Snapshot>/.test(properties)) {
           protection.snapshots = true
           continue

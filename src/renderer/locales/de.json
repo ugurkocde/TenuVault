@@ -3846,7 +3846,7 @@
       "tenuvaultExecutableSha256": "SHA-256 der ausführbaren TenuVault-Datei: ",
       "tenuvaultKeptBackupsBecauseA": "TenuVault hat Sicherungen beibehalten, weil ein Sicherungscontainer eine zeitbasierte Aufbewahrungsrichtlinie hat, deren Dauer nicht gelesen werden konnte. Prüfen Sie, ob die Administratorgruppe die Rolle Leser für das Speicherkonto hat, und führen Sie dann eine weitere Sicherung aus.",
       "tenuvaultKeptBackupsBecauseAzure": "TenuVault hat Sicherungen behalten, weil Azure den Schutz nicht für jede Datei in lesbarer Form gemeldet hat.",
-      "tenuvaultKeptBackupsBecauseAzureSnapshots": "TenuVault hat Sicherungen beibehalten, weil Azure-Momentaufnahmen ihrer Dateien vorhanden sind und Azure keine Datei löscht, die eine hat. Löschen Sie die Momentaufnahmen in Azure, wenn sie niemand mehr braucht.",
+      "tenuvaultKeptBackupsBecauseAzureSnapshots": "TenuVault hat Sicherungen beibehalten, weil Azure-Momentaufnahmen ihrer Dateien vorhanden sind und TenuVault niemals Momentaufnahmen löscht. Löschen Sie sie in Azure, wenn sie niemand mehr braucht.",
       "theArchiveChangedSinceReview": "Das Archiv wurde seit der Prüfung geändert",
       "theArchiveDownloadHasNo": "Der Archivdownload hat keinen Inhalt",
       "theAssignedGroupsFileChanged": "Die Datei der zugewiesenen Gruppen hat sich während der Aufbewahrung geändert.",

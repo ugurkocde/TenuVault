@@ -3846,7 +3846,7 @@
       "tenuvaultExecutableSha256": "SHA-256 del ejecutable de TenuVault: ",
       "tenuvaultKeptBackupsBecauseA": "TenuVault conservó copias de seguridad porque un contenedor de copias tiene una directiva de retención basada en el tiempo cuya duración no se pudo leer. Compruebe que el grupo de administradores tiene el rol Lector en la cuenta de almacenamiento y, después, ejecute otra copia de seguridad.",
       "tenuvaultKeptBackupsBecauseAzure": "TenuVault conservó copias de seguridad porque Azure no informó de la protección de todos los archivos en un formato legible.",
-      "tenuvaultKeptBackupsBecauseAzureSnapshots": "TenuVault conservó copias de seguridad porque existen instantáneas de Azure de sus archivos y Azure no elimina ningún archivo que tenga una. Elimine las instantáneas en Azure si nadie las necesita.",
+      "tenuvaultKeptBackupsBecauseAzureSnapshots": "TenuVault conservó copias de seguridad porque existen instantáneas de Azure de sus archivos y TenuVault nunca elimina instantáneas. Elimínelas en Azure si nadie las necesita.",
       "theArchiveChangedSinceReview": "El archivo comprimido ha cambiado desde la revisión",
       "theArchiveDownloadHasNo": "La descarga del archivo comprimido no tiene contenido",
       "theAssignedGroupsFileChanged": "El archivo de grupos asignados cambió durante la retención.",

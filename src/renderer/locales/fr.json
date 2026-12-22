@@ -3846,7 +3846,7 @@
       "tenuvaultExecutableSha256": "SHA-256 de l'exécutable TenuVault : ",
       "tenuvaultKeptBackupsBecauseA": "TenuVault a conservé des sauvegardes, car un conteneur de sauvegarde possède une stratégie de rétention limitée dans le temps dont la durée n'a pas pu être lue. Vérifiez que le groupe d'administrateurs a le rôle Lecteur sur le compte de stockage, puis lancez une autre sauvegarde.",
       "tenuvaultKeptBackupsBecauseAzure": "TenuVault a conservé des sauvegardes, car Azure n'a pas indiqué la protection de chaque fichier sous une forme lisible.",
-      "tenuvaultKeptBackupsBecauseAzureSnapshots": "TenuVault a conservé des sauvegardes, car des instantanés Azure de leurs fichiers existent et Azure ne supprime aucun fichier qui en possède un. Supprimez ces instantanés dans Azure si personne n'en a besoin.",
+      "tenuvaultKeptBackupsBecauseAzureSnapshots": "TenuVault a conservé des sauvegardes, car des instantanés Azure de leurs fichiers existent et TenuVault ne supprime jamais d'instantanés. Supprimez-les dans Azure si personne n'en a besoin.",
       "theArchiveChangedSinceReview": "L'archive a changé depuis l'examen",
       "theArchiveDownloadHasNo": "Le téléchargement de l'archive ne contient aucune donnée",
       "theAssignedGroupsFileChanged": "Le fichier des groupes affectés a changé pendant l'application de la conservation.",

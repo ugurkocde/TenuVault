@@ -3846,7 +3846,7 @@
       "tenuvaultExecutableSha256": "SHA-256 van uitvoerbaar TenuVault-bestand: ",
       "tenuvaultKeptBackupsBecauseA": "TenuVault heeft back-ups behouden omdat een back-upcontainer een op tijd gebaseerd bewaarbeleid heeft waarvan de duur niet kon worden gelezen. Controleer of de beheerdersgroep de rol Lezer voor het opslagaccount heeft en voer daarna nog een back-up uit.",
       "tenuvaultKeptBackupsBecauseAzure": "TenuVault heeft back-ups behouden omdat Azure de bescherming niet voor elk bestand in leesbare vorm heeft gemeld.",
-      "tenuvaultKeptBackupsBecauseAzureSnapshots": "TenuVault heeft back-ups behouden omdat er Azure-momentopnamen van de bestanden bestaan en Azure geen bestand verwijdert dat er een heeft. Verwijder de momentopnamen in Azure als niemand ze nodig heeft.",
+      "tenuvaultKeptBackupsBecauseAzureSnapshots": "TenuVault heeft back-ups behouden omdat er Azure-momentopnamen van de bestanden bestaan en TenuVault nooit momentopnamen verwijdert. Verwijder ze in Azure als niemand ze nodig heeft.",
       "theArchiveChangedSinceReview": "Het archief is sinds de controle gewijzigd",
       "theArchiveDownloadHasNo": "De archiefdownload heeft geen inhoud",
       "theAssignedGroupsFileChanged": "Het bestand met toegewezen groepen is gewijzigd tijdens de opschoning volgens de bewaarperiode.",
