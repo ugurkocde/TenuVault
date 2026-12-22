@@ -73,7 +73,8 @@ export interface RunOutcomes {
 
 export function coverageOf(types: readonly TypeOutcome[]): Coverage {
   return types.every(type => type.outcome === "saved" || type.outcome === "notConfigured"
-    || (type.outcome === "skipped" && type.cause === "license" && typeForFolder(type.folder)?.optionalAvailabilityReason)) ? "complete" : "incomplete"
+    // What only a signed-in admin can read of an optional product is a documented exception, as in the cloud backup.
+    || (type.outcome === "skipped" && (type.cause === "license" || type.cause === "signedIn") && typeForFolder(type.folder)?.optionalAvailabilityReason)) ? "complete" : "incomplete"
 }
 
 /**

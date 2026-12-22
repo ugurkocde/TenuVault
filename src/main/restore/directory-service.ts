@@ -101,7 +101,7 @@ export class DirectoryRestoreService {
     }, this.fetchImpl, (mappings, signal) => {
       const granted = restorePermissions(connection.token, connection.authorization?.scopes)
       // Unrelated policy reads are advisory and never add a permission to directory restore.
-      const types = referenceScanTypes(this.settings?.selection?.(tenant))
+      const types = referenceScanTypes(this.settings?.selection?.(tenant), folder => !!granted && canBackUp(folder, granted))
       if (!granted || types.some(type => !canBackUp(type.folder, granted))) throw new Error("Reference scan read access is unavailable")
       return referenceMatches(connection.token, mappings, async (input, init) => {
         const response = await this.fetchImpl(input, init)

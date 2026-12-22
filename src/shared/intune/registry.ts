@@ -134,6 +134,8 @@ export interface IntuneType {
    * `extras` read is stored next to the kept properties, and `neverStored` is removed from them too.
    */
   keep?: string[]
+  /** Why a type that always exists is only restored in place, when that is not because it is a tenant-wide setting. */
+  inPlaceOnly?: string
   /** The list GET returns every property `keep` names, so backups store the list entry and skip the detail GET. */
   listOnly?: true
   /** Documented alternative to a bare entity, scoped to the version used for the detail GET. */
@@ -535,9 +537,18 @@ const cloudPcWarnings = (snapshot: Item): string[] => {
   const references = cloudPcReferences(snapshot)
   return references.length ? [`This policy refers to ${references.join(", ")} by ID. They must exist in this tenant with the same ID, or Windows 365 cannot provision Cloud PCs with it.`] : []
 }
+/** What Microsoft documents as changeable on an existing provisioning policy. License type, experience, naming and local admin are fixed at creation. */
+const PROVISIONING_POLICY_CHANGEABLE = [
+  "autopatch", "autopilotConfiguration", "description", "displayName", "domainJoinConfigurations", "enableSingleSignOn", "imageDisplayName", "imageId", "imageType",
+  "microsoftManagedDesktop", "snapshotResetMode", "userSettingsPersistenceConfiguration", "windowsSetting",
+]
+/** Graph names a value it does not explain with this placeholder, which cannot be written back. */
+const hasUnknownEnum = (value: Json): boolean => JSON.stringify(value)?.includes('"unknownFutureValue"') ?? false
 /** Settings TenuVault restores on existing Windows 365 alert rules. */
 const ALERT_RULE_CHANGEABLE = ["enabled", "notificationChannels", "severity", "threshold", "conditions"]
 const CLOUD_PC_AVAILABILITY = {
+  // Without it Graph returns newer values, such as the license types of Frontline and Reserve, as a placeholder.
+  headers: { Prefer: "include-unknown-enum-members" },
   unavailable: [{ status: 403, code: "accessDenied", message: "Access is denied to the requested resource." }],
   optionalAvailabilityReason: "Windows 365 is not available. The tenant may have no Windows 365 license, or the role may not include Windows 365.",
 }
@@ -1180,6 +1191,8 @@ export const INTUNE_TYPES: IntuneType[] = [
     assign: { key: "assignments" },
     // Read-only or derived values, and the deprecated forms of domainJoinConfigurations and windowsSetting.
     readOnly: ["alternateResourceUrl", "cloudPcGroupDisplayName", "createdBy", "lastModifiedBy", "gracePeriodInHours", "scopeIds", "domainJoinConfiguration", "onPremisesConnectionId", "windowsSettings"],
+    restorable: (item) => (hasUnknownEnum(item) ? "This backup does not hold every value of the policy, because Microsoft Graph did not name one of them. Create the policy again in Intune." : undefined),
+    update: (payload) => [patch(Object.fromEntries(PROVISIONING_POLICY_CHANGEABLE.filter((key) => key in payload && !hasUnknownEnum(payload[key]!)).map((key) => [key, payload[key] ?? null])) as Item)],
     warnings: (snapshot) => cloudPcWarnings(snapshot),
   },
   {
@@ -1207,7 +1220,8 @@ export const INTUNE_TYPES: IntuneType[] = [
     nameKey: "displayName",
     // Restore updates existing system and custom alert rules in place.
     restore: "singleton",
-    prepare: (payload) => Object.fromEntries(ALERT_RULE_CHANGEABLE.filter((key) => key in payload).map((key) => [key, payload[key] ?? null])) as Item,
+    inPlaceOnly: "TenuVault restores Windows 365 alert rules in place in the same tenant. A deleted custom rule cannot be created again from a backup, and rules cannot be copied to another tenant. Create the rule again in Intune.",
+    prepare: (payload) => Object.fromEntries(ALERT_RULE_CHANGEABLE.filter((key) => key in payload && !hasUnknownEnum(payload[key]!)).map((key) => [key, payload[key] ?? null])) as Item,
   },
   {
     folder: "CloudPcNetworkConnections",
@@ -1223,7 +1237,7 @@ export const INTUNE_TYPES: IntuneType[] = [
     // Never the domain join password (write-only in Graph anyway); health checks change on their own.
     keep: [
       "displayName", "type", "connectionType", "managedBy", "subscriptionId", "subscriptionName", "resourceGroupId", "virtualNetworkId", "virtualNetworkLocation", "subnetId",
-      "adDomainName", "adDomainUsername", "organizationalUnit", "scopeIds",
+      "adDomainName", "adDomainUsername", "domainJoinCredential.domainUserPrincipalName", "organizationalUnit", "scopeIds",
     ],
   },
 

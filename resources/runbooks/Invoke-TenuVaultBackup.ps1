@@ -1298,7 +1298,10 @@ function Get-TvGraphUrl {
 
 function Invoke-TvGraphGet {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Token)
-    $result = Invoke-TvHttp -Uri (Get-TvGraphUrl $Path) -Token $Token -Method "Get" -Headers @{ Accept = "application/json" }
+    $headers = @{ Accept = "application/json" }
+    # Without it Graph returns newer Windows 365 values, such as the license types of Frontline and Reserve, as a placeholder.
+    if ($Path.Contains("/virtualEndpoint/")) { $headers.Prefer = "include-unknown-enum-members" }
+    $result = Invoke-TvHttp -Uri (Get-TvGraphUrl $Path) -Token $Token -Method "Get" -Headers $headers
     # Preserve a root array so the collection validator can reject it as an invalid envelope.
     return ,(ConvertFrom-TvJson $result.Text)
 }
@@ -1450,8 +1453,12 @@ function Get-TvKeptSnapshot {
     param([Parameter(Mandatory)][hashtable]$Type, [Parameter(Mandatory)][object]$Detail)
     $snapshot = [ordered]@{ id = Get-TvProp $Detail "id" }
     foreach ($key in $Type.Keep) {
-        $value = Get-TvProp $Detail $key
-        $snapshot[$key] = if ($null -eq $value) { "" } else { $value }
+        # "parent.child" keeps one value of a nested object and nothing else of it.
+        $parent, $child = $key.Split(".")
+        $value = Get-TvProp $Detail $parent
+        if ($child) { $value = Get-TvProp $value $child }
+        if ($null -eq $value) { $value = "" }
+        $snapshot[$parent] = if ($child) { [ordered]@{ $child = $value } } else { $value }
     }
     return $snapshot
 }
@@ -1630,7 +1637,7 @@ function Get-TvTypes {
     @{ Windows365 = $true; Folder = 'CloudPcProvisioningPolicies'; DetailValueObject = $true; Label = 'Windows 365 provisioning policies'; Path = 'deviceManagement/virtualEndpoint/provisioningPolicies'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Windows365 = $true; Folder = 'CloudPcUserSettings'; DetailValueObject = $true; Label = 'Windows 365 user settings'; Path = 'deviceManagement/virtualEndpoint/userSettings'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Windows365 = $true; SignedInOnly = $true; Folder = 'CloudPcAlertRules'; DetailValueObject = $true; Label = 'Windows 365 alert rules'; Path = 'deviceManagement/monitoring/alertRules'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Windows365 = $true; Folder = 'CloudPcNetworkConnections'; DetailValueObject = $true; Label = 'Windows 365 Azure network connections'; Path = 'deviceManagement/virtualEndpoint/onPremisesConnections'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Inventory = $true; Keep = @('displayName','type','connectionType','managedBy','subscriptionId','subscriptionName','resourceGroupId','virtualNetworkId','virtualNetworkLocation','subnetId','adDomainName','adDomainUsername','organizationalUnit','scopeIds') }
+    @{ Windows365 = $true; Folder = 'CloudPcNetworkConnections'; DetailValueObject = $true; Label = 'Windows 365 Azure network connections'; Path = 'deviceManagement/virtualEndpoint/onPremisesConnections'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Inventory = $true; Keep = @('displayName','type','connectionType','managedBy','subscriptionId','subscriptionName','resourceGroupId','virtualNetworkId','virtualNetworkLocation','subnetId','adDomainName','adDomainUsername','domainJoinCredential.domainUserPrincipalName','organizationalUnit','scopeIds') }
     @{ Folder = 'EnrollmentConfigurations'; DetailValueObject = $true; Label = 'enrollment configurations'; Path = 'deviceManagement/deviceEnrollmentConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'AutopilotProfiles'; DetailValueObject = $true; Label = 'Windows Autopilot deployment profiles'; Path = 'deviceManagement/windowsAutopilotDeploymentProfiles'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'AutopilotDevices'; Label = 'Windows Autopilot devices'; Path = 'deviceManagement/windowsAutopilotDeviceIdentities'; NameKey = 'serialNumber'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); ListOnly = $true; Inventory = $true; Keep = @('serialNumber','manufacturer','model','systemFamily','skuNumber','groupTag','purchaseOrderIdentifier','userPrincipalName','addressableUserName','displayName','resourceName','deviceAccountUpn','deviceFriendlyName') }

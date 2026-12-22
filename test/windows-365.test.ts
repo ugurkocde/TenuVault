@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { manifestCoverage } from "../src/shared/backup-outcomes"
 import { INTUNE_TYPES, typeForFolder } from "../src/shared/intune/registry"
-import { buildRestorePlan, buildUpdatePlan, writeBlocker } from "../src/shared/intune/restore-plan"
+import { unresolvedDependencies } from "../src/shared/intune/dependencies"
+import { buildRestorePlan, buildUpdatePlan, restoreBlocker, writeBlocker } from "../src/shared/intune/restore-plan"
 import { DEFAULT_SELECTION, type ServiceSelection } from "../src/shared/services/modules"
 import { fixture, jwt, refusal, scriptedGraph, type GraphRoute } from "./helpers/backup-fixture"
 
@@ -47,12 +48,12 @@ describe("Windows 365 backups", () => {
       services: () => enabled,
       unattendedTokens: () => ({ mode: "app-only", graph: async () => reader, storage: async () => reader }),
     })
-    const job = await run.run({ scope: { excluded: [...scope.excluded, "CloudPcAlertRules"] }, trigger: "scheduled" })
+    const job = await run.run({ scope, trigger: "scheduled" })
     expect(run.requests.map(request => request.path).sort()).toEqual([...attemptedPaths, "/beta/deviceManagement/deviceConfigurations"].sort())
     const manifest = await run.manifest(job)
-    expect(manifest).toMatchObject({ Status: "Success", Failures: 0, Coverage: "Complete", SkippedTypes: attempted.map(type => type.folder) })
+    expect(manifest).toMatchObject({ Status: "Success", Failures: 0, Coverage: "Complete", SkippedTypes: expect.arrayContaining(attempted.map(type => type.folder)) })
     const details = manifestCoverage(manifest)
-    expect(details.notReadCauses).toEqual(Object.fromEntries(attempted.map(type => [type.folder, "license"])))
+    expect(details.notReadCauses).toMatchObject(Object.fromEntries(attempted.map(type => [type.folder, "license"])))
     expect(job.results?.notices.filter(notice => notice.message.includes("Windows 365 is not available"))).toHaveLength(1)
   })
 
@@ -67,12 +68,13 @@ describe("Windows 365 backups", () => {
     })
   })
 
-  it("keeps a delegated role refusal visible when all Windows 365 lists are refused", async () => {
+  it("records Windows 365 as not available when all lists are refused to a signed-in admin", async () => {
     const run = backup(enabled, Object.fromEntries(paths.map(path => [path, accessDenied])), "CloudPC.Read.All")
     const job = await run.run({ scope })
     const manifest = await run.manifest(job)
-    expect(manifest).toMatchObject({ Status: "Success", Failures: 0, Coverage: "Incomplete", SkippedTypes: types.map(type => type.folder) })
-    expect(manifestCoverage(manifest).notReadCauses).toEqual(Object.fromEntries(types.map(type => [type.folder, "role"])))
+    expect(manifest).toMatchObject({ Status: "Success", Failures: 0, Coverage: "Complete", SkippedTypes: types.map(type => type.folder) })
+    expect(manifestCoverage(manifest).notReadCauses).toEqual(Object.fromEntries(types.map(type => [type.folder, "license"])))
+    expect(job.results?.notices.filter(notice => notice.message.includes("Windows 365 is not available"))).toHaveLength(1)
   })
 
   it.each([{ excludedTypes: undefined }, { excludedTypes: ["CloudPcAlertRules"] }])("skips alert rules for the Backup Reader (%j)", async ({ excludedTypes }) => {
@@ -107,7 +109,7 @@ describe("Windows 365 backups", () => {
       const path = paths[index]!
       const item = { id: "sample", displayName: "Example" }
       const detail = type.expand ? { ...item, assignments: [{ id: "assignment", target: { groupId: "group" } }] }
-        : type.inventory ? { ...item, adDomainPassword: "write-only", subscriptionId: "subscription" } : { ...item, enabled: true }
+        : type.inventory ? { ...item, adDomainPassword: "write-only", domainJoinCredential: { domainUserPrincipalName: "join@contoso.example", password: "write-only", keyVaultSecretUri: "secret" }, subscriptionId: "subscription" } : { ...item, enabled: true }
       return [[path, { value: [item] }], [`${path}/sample${type.expand ? "?$expand=assignments" : ""}`, detail]]
     }))
     const run = backup(enabled, responses, "CloudPC.Read.All")
@@ -119,8 +121,11 @@ describe("Windows 365 backups", () => {
     expect(await run.file(job, "CloudPcAlertRules/Example.json")).toMatchObject({ enabled: true })
     const connection = await run.file(job, "CloudPcNetworkConnections/Example.json")
     expect(connection).toMatchObject({ id: "sample", displayName: "Example", subscriptionId: "subscription" })
-    expect(Object.keys(connection!).sort()).toEqual(["id", ...types[3]!.keep!.filter(key => key !== "id")].sort())
+    expect(Object.keys(connection!).sort()).toEqual(["id", ...types[3]!.keep!.map(key => key.split(".")[0])].sort())
     expect(connection).not.toHaveProperty("adDomainPassword")
+    expect(connection!.domainJoinCredential).toEqual({ domainUserPrincipalName: "join@contoso.example" })
+    // Newer values, such as the license types of Frontline, only come by name when they are asked for.
+    for (const request of run.requests.filter(request => request.path !== "/beta/deviceManagement/deviceConfigurations")) expect(request.headers.get("prefer"), request.path).toBe("include-unknown-enum-members")
   })
 })
 
@@ -150,6 +155,22 @@ describe("Windows 365 restore plans", () => {
     })
     expect(type.warnings?.(source, {})).toEqual([expect.stringMatching(/Azure network connections \(connection\).*custom image image.*Autopatch group.*Autopilot device preparation policy.*same ID/)])
     expect(type.warnings?.(snapshot, {})).toEqual([])
+  })
+
+  it("changes only what Microsoft lets change on an existing provisioning policy", () => {
+    const type = types[0]!
+    const changeable = { displayName: "Example", description: null, imageType: "gallery", imageId: "image", enableSingleSignOn: true, snapshotResetMode: "enabled" }
+    const source = { ...snapshot, ...changeable, provisioningType: "sharedByEntraGroup", userExperienceType: "cloudPc", managedBy: "windows365", localAdminEnabled: true, cloudPcNamingTemplate: "CPC-%RAND:5%" }
+    expect(buildUpdatePlan(type, source, "current")).toEqual([{ method: "PATCH", path: `${type.path}/current`, body: changeable, kind: "content" }])
+    expect(buildRestorePlan(type, source).create.body).toMatchObject({ provisioningType: "sharedByEntraGroup", userExperienceType: "cloudPc" })
+    // A placeholder of Graph is never written.
+    expect(restoreBlocker(type, { ...source, provisioningType: "unknownFutureValue" })).toContain("does not hold every value")
+    expect(buildUpdatePlan(type, { ...source, provisioningType: "unknownFutureValue", snapshotResetMode: "unknownFutureValue" }, "current")[0]!.body).not.toHaveProperty("snapshotResetMode")
+  })
+
+  it("takes a gallery image as known in every tenant, and a custom one as a reference", () => {
+    expect(unresolvedDependencies({ imageType: "gallery", imageId: "microsoftwindowsdesktop_windows-ent-cpc" }, new Set())).toEqual([])
+    expect(unresolvedDependencies({ imageType: "custom", imageId: "image" }, new Set())).toEqual(["snapshot.imageId"])
   })
 
   it("restores user settings and warns about the disaster recovery connection", () => {

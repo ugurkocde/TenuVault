@@ -875,7 +875,7 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
             {backup.legacyReadFailure && <p>{uiKnown(LEGACY_COMPARISON_NOTICE)}</p>}
           </> : undefined}
         />}
-        {optionalNotices.map(reason => <NoticeCard key={reason} summary={reason} />)}
+        {optionalNotices.map(reason => <NoticeCard key={reason} summary={uiKnown(reason)} />)}
         {(coverageSummary || (service === "all" && backup.coverage === "incomplete" && optionalNotices.length === 0)) && <NoticeCard
           summary={coverageSummary || ui("backup.backupCoverageIsIncomplete")}
           tone={failures || failedTypes ? "error" : "neutral"}

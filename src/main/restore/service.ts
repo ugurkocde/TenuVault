@@ -33,7 +33,7 @@ export class IdentityRestoreService {
     const io = guardedGraphIO(connection.token, actor, (step, current, desired) => resolveSafetyReferences(reader, step, current, desired), this.fetchImpl, (mappings, signal) => {
       const granted = restorePermissions(connection.token, connection.authorization?.scopes)
       // Reference reporting is advisory. Do not probe unrelated services outside the token's scopes.
-      const types = referenceScanTypes(this.selection?.(tenant))
+      const types = referenceScanTypes(this.selection?.(tenant), folder => !!granted && canBackUp(folder, granted))
       if (!granted || types.some(type => !canBackUp(type.folder, granted))) throw new Error("Reference scan read access is unavailable")
       return referenceMatches(connection.token, mappings, this.fetchImpl, { signal, types })
     }, connection.authorization)

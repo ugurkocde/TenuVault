@@ -1179,8 +1179,8 @@ export class BackupEngine {
     for (const type of windows365Types) {
       const error = windows365Refusals.get(type.folder)
       if (!error) continue
-      const roleDenied = tokens.mode === "delegated" && grantedReadDenied(type, error)
-      endType(type, error, true, true, allWindows365Refused && !roleDenied)
+      // Refused everywhere, the tenant has no license or the role leaves Windows 365 out: the one notice names both.
+      endType(type, error, true, true, allWindows365Refused)
     }
 
     // Claim the folder before writing any policy, even when retention currently keeps everything.

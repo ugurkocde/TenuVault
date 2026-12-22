@@ -7,7 +7,7 @@ import { RecoveryAccounts, resolveRestoreActor, resolveSafetyReferences } from "
 import { GuardedRunJournal, executeGuardedRun, restoreFingerprint, type GuardedStep, type GuardedRun, type GuardedIO } from "../src/main/restore/guarded-run"
 import { IdentityRestoreService } from "../src/main/restore/service"
 import { restoreSafetyRoutes } from "../src/main/restore/routes"
-import { referenceMatches, REFERENCE_SCAN_EXCLUDED } from "../src/main/restore/reference-scanner"
+import { referenceMatches, referenceScanTypes, REFERENCE_SCAN_EXCLUDED } from "../src/main/restore/reference-scanner"
 import { bindRestoreConnection, confirmIdentityRestore, dispatchIdentityRestore, previewIdentityRestore, setIdentityRestoreDispatch, setIdentityRestorePreviews } from "../src/main/restore/dispatch"
 import { Restorer, type GraphCall } from "../src/portal/lib/policies/graph-restore"
 import { INTUNE_TYPES, typeForFolder, type Item } from "../src/shared/intune/registry"
@@ -113,6 +113,12 @@ describe("production restore safety reads", () => {
       expect(calls.some(path => path.endsWith(`/${type.path}`)), type.folder).toBe(type.area !== "Windows 365")
     }
     await expect(referenceMatches(token, [], async () => new Response("", { status: 403 }))).rejects.toThrow()
+    // Windows 365 turned on without a license or a permission never costs the rest of the scan.
+    const selection = { services: ["intune" as const], areas: { intune: ["windows365"] } }
+    const refused = vi.fn(async (input: RequestInfo | URL) => /virtualEndpoint|alertRules/.test(String(input)) ? new Response("", { status: 403 }) : Response.json({ value: [] }))
+    await expect(referenceMatches(token, [], refused, { types: referenceScanTypes(selection) })).resolves.toEqual([])
+    expect(refused.mock.calls.some(([input]) => String(input).includes("virtualEndpoint"))).toBe(true)
+    expect(referenceScanTypes(selection, folder => !folder.startsWith("CloudPc")).some(type => type.area === "Windows 365")).toBe(false)
   })
   it("bounds every reference request and rejects cancellation, time and size limits", async () => {
     const fetcher = vi.fn(async () => Response.json({ value: [] }))
