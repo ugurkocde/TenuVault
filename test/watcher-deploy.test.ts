@@ -392,6 +392,24 @@ describe("watcher deployment engine", () => {
     }
   })
 
+  it.each(["finishes", "is cancelled"])("keeps the administrator signed in until the background setup %s", async how => {
+    const w = await world()
+    let held = 0
+    w.deps.holdAdministrator = tenant => { expect(tenant.toLowerCase()).toBe(TENANT_A.toLowerCase()); held++; return () => { held-- } }
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const started = await startDeploy(w, { destinationConfirmed: true, copyDestinationKinds: [], grantRoles: false, rolesConfirmed: true })
+      expect(started.status).toBe(200)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(watcherDeployOf(w.deps, TENANT_A)?.state).toBe("running")
+      expect(held).toBe(1)
+      if (how === "is cancelled") await call(w.api, PATH, { tenantId: TENANT_A, action: "revoke-watcher-deploy", jobId: started.body.job.id })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(watcherDeployOf(w.deps, TENANT_A)?.state).toBe(how === "finishes" ? "complete" : "cancelled")
+      expect(held).toBe(0)
+    } finally { vi.useRealTimers() }
+  })
+
   it("adopts after alerts, one test job and a clean heartbeat; never deploys over an existing watcher", async () => {
     const w = await world()
     const preflight = (await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody })).body

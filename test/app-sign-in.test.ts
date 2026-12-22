@@ -12,13 +12,14 @@ function setup(initial: Record<string, string> = {}) {
   let now = 0
   let ready = true
   const signOut = vi.fn(async (tenant: string) => { signedIn.delete(tenant) })
+  const changed = vi.fn()
   const appSignIn = new AppSignIn({
     store: { get: (key) => values.get(key) ?? null, set: (key, value) => { values.set(key, value) }, delete: (key) => { values.delete(key) }, keys: () => [...values.keys()] },
-    ready: () => ready, account: (tenant) => signedIn.get(tenant) ?? null, signOut, now: () => now,
+    ready: () => ready, account: (tenant) => signedIn.get(tenant) ?? null, signOut, changed, now: () => now,
   })
-  return { appSignIn, signedIn, signOut, values, pass: (minutes: number) => { now += minutes * MINUTE }, setReady: (value: boolean) => { ready = value } }
+  return { appSignIn, signedIn, signOut, changed, values, pass: (minutes: number) => { now += minutes * MINUTE }, setReady: (value: boolean) => { ready = value } }
 }
-const admin = { username: "admin@contoso.com" }
+const admin = { username: "admin@contoso.test" }
 
 describe("app sign-in", () => {
   it("ends the admin's session when it is turned on", async () => {
@@ -77,6 +78,44 @@ describe("app sign-in", () => {
     expect(signOut).toHaveBeenCalledOnce()
   })
 
+  it("does not end the administrator's sign-in while a change runs", async () => {
+    const { appSignIn, signedIn, signOut, changed } = setup()
+    await appSignIn.enable(A)
+    signedIn.set(A, admin)
+    changed.mockClear()
+    const release = appSignIn.hold([A])
+    expect(changed).toHaveBeenCalledExactlyOnceWith(A)
+    await appSignIn.end(A)
+    expect(signOut).not.toHaveBeenCalled()
+    expect(changed).toHaveBeenCalledOnce()
+    expect(appSignIn.state(A).changing).toBe(true)
+    appSignIn.disable(A)
+    await appSignIn.enable(A)
+    expect(signOut).not.toHaveBeenCalled()
+    changed.mockClear()
+    release()
+    expect(changed).toHaveBeenCalledExactlyOnceWith(A)
+    expect(appSignIn.state(A).changing).toBe(false)
+    await appSignIn.end(A)
+    expect(signOut).toHaveBeenCalledExactlyOnceWith(A)
+  })
+
+  it("never keeps a hold when the window cannot be told about it", async () => {
+    const { appSignIn, signedIn, signOut, changed } = setup()
+    await appSignIn.enable(A)
+    signedIn.set(A, admin)
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    changed.mockImplementation(() => { throw new Error("window closed") })
+    const release = appSignIn.hold([A])
+    expect(() => release()).not.toThrow()
+    expect(warn).toHaveBeenCalledTimes(2)
+    warn.mockRestore()
+    changed.mockReset()
+    expect(appSignIn.changing(A)).toBe(false)
+    await appSignIn.end(A)
+    expect(signOut).toHaveBeenCalledExactlyOnceWith(A)
+  })
+
   it("ends a sign-in left by a closed TenuVault at the start, and leaves other tenants alone", async () => {
     const { appSignIn, signedIn, signOut } = setup({ [`auth.appSignIn.${A}`]: "on" })
     signedIn.set(A, admin)
@@ -107,8 +146,13 @@ describe("what needs an administrator", () => {
     ["/api/oib", { tenantId: A, action: "oib-deploy" }, [A]],
     ["/api/audit/cleanup", { tenantId: A }, [A]],
     ["/api/notifications", { tenantId: A, action: "watcher-deploy-start" }, [A]],
+    ["/api/notifications", { tenantId: A, action: "push-watcher-alerts" }, [A]],
     ["/api/notifications", { tenantId: A, action: "revoke-pause-watcher" }, [A]],
+    ["/api/notifications", { tenantId: A, action: "update-audit-watch" }, [A]],
+    ["/api/notifications", { tenantId: A, action: "revoke-audit-watch" }, [A]],
     ["/api/notifications", { tenantId: A, action: "get-watcher-deploy" }, []],
+    ["/api/notifications", { tenantId: A, action: "list-watcher-alerts" }, []],
+    ["/api/notifications", { tenantId: A, action: "export-watcher-alerts" }, []],
     ["/api/notifications", { tenantId: A, action: "list" }, []],
     ["/api/backup/start", { tenantId: A }, []],
     ["/api/detect-drifts", { tenantId: A }, []],

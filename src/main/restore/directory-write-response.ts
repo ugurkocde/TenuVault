@@ -1,7 +1,7 @@
 import type { Item } from "../../shared/intune/registry"
 import { RestoreSafetyError, RestoreWriteRefusedError } from "../../shared/intune/restore-guards"
 import { isGuid } from "../../shared/security"
-import { DirectoryAuthenticationDeferredError, DirectoryReadDeferredError, DirectoryReplicationDeferredError, DirectoryRoleDeferredError } from "./directory-retry"
+import { DirectoryAuthenticationDeferredError, DirectoryReadDeferredError, DirectoryReadRefusedError, DirectoryReplicationDeferredError, DirectoryRoleDeferredError } from "./directory-retry"
 
 const object = (value: unknown): value is Item => !!value && typeof value === "object" && !Array.isArray(value)
 const jsonContent = (response: Response) => /^application\/(?:[\w.+-]+\+)?json(?:\s*;|$)/i.test(response.headers.get("Content-Type") ?? "")
@@ -34,7 +34,7 @@ export async function directoryWriteAuthorization(response: Response, read = fal
   if (!object(value) || !object(value.error) || typeof value.error.code !== "string" || !value.error.code.trim()) return
   // A claims challenge needs a new sign-in on reads too. Classify it before generic read denials.
   if (value.error.code.toLowerCase() === "insufficient_claims" || claimsChallenge(challenge)) throw new DirectoryAuthenticationDeferredError("Sign in again and satisfy the Conditional Access requirement, then resume with a fresh connection to repeat permission, approval and safety checks.")
-  if (read) throw new DirectoryReadDeferredError()
+  if (read) throw response.status === 403 ? new DirectoryReadRefusedError() : new DirectoryReadDeferredError()
   if (response.status === 401) throw new DirectoryAuthenticationDeferredError()
   if (["authorization_requestdenied", "accessdenied"].includes(value.error.code.toLowerCase())) throw new DirectoryRoleDeferredError()
 }

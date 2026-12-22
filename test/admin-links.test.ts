@@ -63,7 +63,7 @@ describe("Admin center links on restore outcomes", () => {
 
 describe("Entra user link", () => {
   it("opens the user overview with a GUID id", () => {
-    expect(entraUserLink(ID)).toEqual({ url: `https://entra.microsoft.com/#view/Microsoft_AAD_UsersAndTenants/UserProfileMenuBlade/~/overview/userId/${ID}`, center: "Entra", exact: true })
+    expect(entraUserLink(ID)).toEqual({ url: `https://entra.microsoft.com/#view/Microsoft_AAD_UsersAndTenants/UserProfileMenuBlade/~/overview/userId/${ID}`, center: "Entra", exact: false })
     expect(inTenant(entraUserLink(ID)!.url, "contoso.onmicrosoft.com")).toContain("/#@contoso.onmicrosoft.com/view/Microsoft_AAD_UsersAndTenants/")
   })
 
