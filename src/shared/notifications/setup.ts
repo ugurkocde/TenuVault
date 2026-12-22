@@ -6,6 +6,8 @@
  * creates Azure resources: like cloud backups, an Azure administrator runs the command
  * and the app records the result.
  */
+import type { WebhookFormat } from "./formats"
+import { channelFormat, WEBHOOK_PRESET_INFO, type WebhookPreset } from "./webhook-presets"
 import type { AlertConditions, AlertDelivery } from "./alerts"
 import { EMPTY_CONDITIONS } from "./alerts"
 import type { NotificationEventType, NotificationSeverity } from "./envelope"
@@ -180,6 +182,8 @@ export function watcherSetupCommand(options: {
   mailRecipient?: string
   includeConditionalAccess: boolean
   destination?: WatcherSetupDestination
+  /** The webhook channel the watcher sends like: its settings go on the command, its address and secret never. */
+  webhook?: { preset?: WebhookPreset; format?: WebhookFormat; headerName?: string | null; hasSecret?: boolean; signRequests?: boolean }
 }): string {
   const parts = [
     "./New-TenuVaultNotificationWatcher.ps1",
@@ -195,7 +199,14 @@ export function watcherSetupCommand(options: {
   // in its query, say) stays one literal instead of starting a second command.
   parts.push(`-AlertEmail ${COMMAND_EMAIL.test(alertEmail) ? psValue(alertEmail) : "'<failure-alert-email>'"}`)
   if (options.destination === "teams") parts.push("-TeamsWebhookUrl '<teams-workflows-url>'")
-  if (options.destination === "webhook") parts.push("-WebhookUrl '<webhook-url>'", "-WebhookSecret '<webhook-secret-or-empty>'")
+  if (options.destination === "webhook") {
+    const { preset, format } = channelFormat(options.webhook ?? {})
+    parts.push("-WebhookUrl '<webhook-url>'")
+    if (WEBHOOK_PRESET_INFO[preset].usesSecret) parts.push(options.webhook?.hasSecret === false ? "-WebhookSecret ''" : "-WebhookSecret '<webhook-secret>'")
+    if (preset !== "generic") parts.push(`-WebhookPreset ${psValue(preset)}`)
+    if (preset !== "generic" || format !== "envelope-v1") parts.push(`-WebhookFormat ${psValue(format)}`)
+    if (options.webhook?.hasSecret && options.webhook.headerName && !options.webhook.signRequests && WEBHOOK_PRESET_INFO[preset].headerEditable) parts.push(`-WebhookHeaderName ${psValue(options.webhook.headerName)}`)
+  }
   if (options.destination === "email") parts.push("-IncludeMailSend", "-MailSender '<sender-mailbox>'", `-MailRecipients ${COMMAND_EMAIL.test(mailRecipient) ? psValue(mailRecipient) : "'<recipient-email>'"}`)
   parts.push("-GrantGraphRoles")
   if (options.includeConditionalAccess) parts.push("-IncludeConditionalAccess")

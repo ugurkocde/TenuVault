@@ -9867,7 +9867,7 @@
     "theCommandCarriesNoSecret": "The command carries no secret, so its destination parameter is a quoted placeholder: replace the text between the quotes with the same Teams Workflows URL before running it, keeping the quotes.",
     "theCommandCarriesNoSecretSo": "The command carries no secret, so its destination parameter is a quoted placeholder: replace the text between the quotes with the same destination before running it, keeping the quotes.",
     "theCommandCarriesNoSecretSoIts": "The command carries no secret, so its destination parameter is a quoted placeholder: replace the text between the quotes with the same sender mailbox (and keep the recipient) before running it, keeping the quotes.",
-    "theCommandCarriesNoSecretSoItsDestination": "The command carries no secret, so its destination parameter is a quoted placeholder: replace the text between the quotes with the same webhook URL before running it, keeping the quotes.",
+    "theCommandCarriesNoSecretSoItsDestination": "The command carries no secret, so the webhook URL and, if the channel has one, its secret are quoted placeholders: replace the text between the quotes with the same values before running it, keeping the quotes.",
     "theDeliveryCouldNotBe": "The delivery could not be loaded.",
     "theIntuneAuditLogConfiguration": "The Intune audit log: configuration, compliance, apps, scripts, enrollment and roles.",
     "theLastConditionalAccessCheck": "The last Conditional Access check failed: {{lastError}}",

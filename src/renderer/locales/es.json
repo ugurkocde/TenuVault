@@ -9867,7 +9867,7 @@
     "theCommandCarriesNoSecret": "El comando no contiene ningún secreto, por lo que su parámetro de destino es un marcador de posición entre comillas: antes de ejecutarlo, reemplace el texto entre las comillas por la misma URL de Flujos de trabajo de Teams y conserve las comillas.",
     "theCommandCarriesNoSecretSo": "El comando no contiene ningún secreto, por lo que su parámetro de destino es un marcador de posición entre comillas: antes de ejecutarlo, reemplace el texto entre las comillas por el mismo destino y conserve las comillas.",
     "theCommandCarriesNoSecretSoIts": "El comando no contiene ningún secreto, por lo que su parámetro de destino es un marcador de posición entre comillas: antes de ejecutarlo, reemplace el texto entre las comillas por el mismo buzón de remitente (y mantenga el destinatario) y conserve las comillas.",
-    "theCommandCarriesNoSecretSoItsDestination": "El comando no contiene ningún secreto, por lo que su parámetro de destino es un marcador de posición entre comillas: antes de ejecutarlo, reemplace el texto entre las comillas por la misma URL de webhook y conserve las comillas.",
+    "theCommandCarriesNoSecretSoItsDestination": "El comando no contiene ningún secreto, por lo que la URL del webhook y, si el canal tiene uno, su secreto son marcadores de posición entre comillas: antes de ejecutarlo, reemplace el texto entre las comillas por los mismos valores y conserve las comillas.",
     "theDeliveryCouldNotBe": "No se pudo cargar la entrega.",
     "theIntuneAuditLogConfiguration": "El registro de auditoría de Intune: configuración, cumplimiento, aplicaciones, scripts, inscripción y roles.",
     "theLastConditionalAccessCheck": "Error en la última comprobación de Conditional Access: {{lastError}}",

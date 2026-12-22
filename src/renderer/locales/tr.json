@@ -9867,7 +9867,7 @@
     "theCommandCarriesNoSecret": "Komut gizli dizi içermez, bu nedenle hedef parametresi tırnak içinde bir yer tutucudur: çalıştırmadan önce tırnakların arasındaki metni aynı Teams Workflows URL'siyle değiştirin ve tırnakları koruyun.",
     "theCommandCarriesNoSecretSo": "Komut gizli dizi içermez, bu nedenle hedef parametresi tırnak içinde bir yer tutucudur: çalıştırmadan önce tırnakların arasındaki metni aynı hedefle değiştirin ve tırnakları koruyun.",
     "theCommandCarriesNoSecretSoIts": "Komut gizli dizi içermez, bu nedenle hedef parametresi tırnak içinde bir yer tutucudur: çalıştırmadan önce tırnakların arasındaki metni aynı gönderen posta kutusuyla değiştirin (alıcıyı koruyun) ve tırnakları koruyun.",
-    "theCommandCarriesNoSecretSoItsDestination": "Komut gizli dizi içermez, bu nedenle hedef parametresi tırnak içinde bir yer tutucudur: çalıştırmadan önce tırnakların arasındaki metni aynı webhook URL'siyle değiştirin ve tırnakları koruyun.",
+    "theCommandCarriesNoSecretSoItsDestination": "Komut gizli dizi içermez, bu nedenle webhook URL'si ve kanalda varsa gizli değeri tırnak içinde yer tutuculardır: çalıştırmadan önce tırnakların arasındaki metni aynı değerlerle değiştirin ve tırnakları koruyun.",
     "theDeliveryCouldNotBe": "Teslim yüklenemedi.",
     "theIntuneAuditLogConfiguration": "Intune denetim günlüğü: yapılandırma, uyumluluk, uygulamalar, betikler, kayıt ve roller.",
     "theLastConditionalAccessCheck": "Son Conditional Access denetimi başarısız oldu: {{lastError}}",
