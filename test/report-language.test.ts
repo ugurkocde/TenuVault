@@ -87,6 +87,18 @@ describe("OpenIntuneBaseline report payloads", () => {
   const validated = () => validationReport(validation, TENANT_ID, "Contoso Ltd", "OIB v3.8", "2026-10-14T09:02:00.000Z")
   const compared = () => comparisonReport(loaded, TENANT_ID, "Contoso Ltd")
 
+  it("translates the note about an unread name, but not a policy with that name", () => {
+    const note = "Name not read (the policy could not be opened)"
+    setLanguage("de")
+    try {
+      const rows = (nameUnread?: boolean) => JSON.stringify(validationReport([{ ...validation[1]!, tenantPolicyName: note, nameUnread }], TENANT_ID, "Contoso Ltd", "ref", "2026-10-14T08:45:00.000Z").sections)
+      expect(rows()).toContain(note)
+      expect(rows(true)).not.toContain(note)
+    } finally {
+      setLanguage("en")
+    }
+  })
+
   it("writes the same comparison CSV in every language", () => {
     const english = comparisonCsv(loaded)
     expect(english).toBe([

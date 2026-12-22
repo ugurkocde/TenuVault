@@ -128,6 +128,16 @@ describe("setup script help", () => {
     expect(saved).not.toContain("Creates the app registration the TenuVault desktop app signs in with.")
   })
 
+  it.each(["BackupReader", "CloudBackup", "DesktopApp", "NotificationWatcher", "Storage"])("translates New-TenuVault%s.ps1 the same way with Windows line endings", async (name) => {
+    // Git checks the scripts out with CRLF on Windows, and the build takes them as they are.
+    const unix = readFileSync(`resources/New-TenuVault${name}.ps1`, "utf8").replaceAll("\r\n", "\n")
+    const windows = unix.replaceAll("\n", "\r\n")
+    for (const language of ["en", "de", "fr", "es", "nl", "tr"] as const) {
+      await setMainLanguage(language)
+      expect(setupScriptFile(windows)).toBe(setupScriptFile(unix).replaceAll("\n", "\r\n"))
+    }
+  })
+
   it("keeps every line of the header in the parsed parts", () => {
     const header = script.slice(0, script.indexOf("#>") + 2)
     const words = (text: string) => text.split(/\s+/).filter(Boolean).join(" ")

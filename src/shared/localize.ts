@@ -194,7 +194,7 @@ export function helpParts(header: string): HelpPart[] {
   const parts: HelpPart[] = []
   let current: { text: string; first: string; rest: string } | null = null
   let example = false
-  for (const line of header.split("\n")) {
+  for (const line of header.split(/\r?\n/)) {
     const keyword = /^\s*\.([A-Z]+)\b/.exec(line)
     if (keyword) example = keyword[1] === "EXAMPLE"
     if (keyword || example || !line.trim() || /^<#|#>$/.test(line.trim())) {
@@ -230,5 +230,6 @@ export function localizedScript(script: string): string {
     }
     return [...wrapped, line]
   })
-  return lines.join("\n") + script.slice(header.length)
+  // A Windows build has the scripts with CRLF.
+  return lines.join(header.includes("\r\n") ? "\r\n" : "\n") + script.slice(header.length)
 }

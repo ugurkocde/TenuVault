@@ -33,7 +33,8 @@ import { AcceptanceDialog } from "./AcceptanceDialog"
 import { ConflictNotice } from "./ConflictNotice"
 
 type Row = ReturnType<typeof joinRows>[number]
-type Shown = Validation & { platform: OibPlatform }
+/** nameUnread: tenantPolicyName is the note that the policy could not be read, not a name. */
+type Shown = Validation & { platform: OibPlatform; nameUnread?: boolean }
 type Step = "platforms" | "results" | "fix" | "saved"
 /** What a Validate all job keeps, so its results can be shown again after leaving the page. */
 interface ValidateAll { platforms: OibPlatform[]; runs: ValidationRun[] }
@@ -65,10 +66,12 @@ const validatedText = (results: Validation[]) => {
 
 /** The tenant policy's name; the service stores the object ID when it could not read the policy. */
 const unreadName = () => uiEnglish("oib.nameNotReadThePolicy")
-const tenantName = (r: Validation, names?: Map<string, string>) =>
-  r.tenantPolicyName && !GUID.test(r.tenantPolicyName) && r.tenantPolicyName !== r.tenantPolicyId ? r.tenantPolicyName : names?.get(r.tenantPolicyId) ?? unreadName()
+const withTenantName = <T extends Validation>(r: T, names?: Map<string, string>): T & { nameUnread?: boolean } => {
+  const name = r.tenantPolicyName && !GUID.test(r.tenantPolicyName) && r.tenantPolicyName !== r.tenantPolicyId ? r.tenantPolicyName : names?.get(r.tenantPolicyId)
+  return name === undefined ? { ...r, tenantPolicyName: unreadName(), nameUnread: true } : { ...r, tenantPolicyName: name }
+}
 /** Exports keep the English placeholder; the lists show it in the interface language. */
-const shownName = (name: string) => name === unreadName() ? uiText("oib.nameNotReadThePolicy") : name
+const shownName = (r: Shown) => r.nameUnread ? uiText("oib.nameNotReadThePolicy") : r.tenantPolicyName
 
 function csvOf(results: Shown[]): string {
   const rows = [["Platform", "OIB policy", "Tenant policy", "Status", "Deviation", "Setting", "OIB value", "Tenant value", "Acceptance"]] // i18n-ignore: CSV export
@@ -116,11 +119,11 @@ export function validationReport(results: Shown[], tenantId: string, tenantName:
     summaryTones: summary.map(([, , tone]) => tone),
     sections: [
       { heading: uiText("common.summary"), columns: [uiText("common.platform"), uiText("oib.reportOibPolicy"), uiText("oib.reportTenantPolicy"), uiText("common.status"), uiText("oib.reportSettingsMatched")],
-        rows: results.map(r => [OIB_PLATFORMS[r.platform].label, r.name, shownName(r.tenantPolicyName), uiText(STATUS[r.status].label), r.result ? uiText("oib.reportMatchedOfTotal", { matched: r.result.matched, total: r.result.totalOib }) : ""]),
+        rows: results.map(r => [OIB_PLATFORMS[r.platform].label, r.name, shownName(r), uiText(STATUS[r.status].label), r.result ? uiText("oib.reportMatchedOfTotal", { matched: r.result.matched, total: r.result.totalOib }) : ""]),
         status: { column: 3, tones: results.map(r => REPORT_TONES[r.status]) } },
       ...results.filter(r => r.status === "drifted" || r.status === "accepted" || r.status === "error").map(r => {
         const deviations = reportDeviations(r)
-        return { heading: r.name, note: uiText("oib.tenantPolicyTenantPolicyName", { tenantPolicyName: shownName(r.tenantPolicyName) }), columns: [uiText("standards.deviation"), uiText("common.setting"), uiText("oib.oibValue"), uiText("oib.tenantValue"), uiText("oib.reportAcceptance")],
+        return { heading: r.name, note: uiText("oib.tenantPolicyTenantPolicyName", { tenantPolicyName: shownName(r) }), columns: [uiText("standards.deviation"), uiText("common.setting"), uiText("oib.oibValue"), uiText("oib.tenantValue"), uiText("oib.reportAcceptance")],
           rows: deviations.map(d => d.row), status: { column: 0, tones: deviations.map(d => d.tone) } }
       }),
     ],
@@ -187,7 +190,7 @@ function DiffTable({ title, items, kind, actions, names }: { title: string; item
 const RESULT_FILTERS: Array<{ value: ValidationResultFilter; label: UiKey }> = [
   { value: "all", label: uiSource("common.all") }, { value: "compliant", label: uiSource("oib.matches") }, { value: "accepted", label: uiSource("oib.accepted") }, { value: "drifted", label: uiSource("common.drift") }, { value: "error", label: uiSource("oib.errors") }, { value: "other", label: uiSource("oib.notValidated") },
 ]
-const describeShown = (r: Shown): ValidationFilterItem => ({ text: [r.name, shownName(r.tenantPolicyName), OIB_PLATFORMS[r.platform].label], platform: r.platform, status: r.status })
+const describeShown = (r: Shown): ValidationFilterItem => ({ text: [r.name, shownName(r), OIB_PLATFORMS[r.platform].label], platform: r.platform, status: r.status })
 
 /** Search, result and platform for a validation list; the list renders `view.shown`. */
 function ValidationFilterBar({ view, total, filter, onChange }: { view: ReturnType<typeof validationFilterView<unknown>>; total: number; filter: ValidationFilter; onChange: (filter: ValidationFilter) => void }) {
@@ -266,7 +269,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
   const runs = [...(job?.result?.runs ?? []), ...singles].sort((a, b) => a.validatedAt.localeCompare(b.validatedAt))
   const results = new Map<string, Validation>()
   for (const run of runs) for (const r of run.results) results.set(key(run.platform, r.source), r)
-  const current: Shown[] = [...results.entries()].map(([k, r]) => ({ ...r, platform: k.split("\n")[0] as OibPlatform, tenantPolicyName: tenantName(r, names) }))
+  const current: Shown[] = [...results.entries()].map(([k, r]) => withTenantName({ ...r, platform: k.split("\n")[0] as OibPlatform }, names))
   const validatedAt = runs.at(-1)?.validatedAt ?? ""
   const reference = loader.loaded.map(l => l.catalog.reference).join("; ")
   const canFix = can("driftRevert")
@@ -398,7 +401,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
   const loading = loader.busy && !loader.loaded.length && !jobShown
   const failedOnly = !loader.busy && !loader.loaded.length && loader.failed.length > 0 && !jobShown
   const saved = viewing?.run
-  const savedResults: Shown[] = saved ? saved.results.map(r => ({ ...r, platform: saved.platform, tenantPolicyName: tenantName(r, names) })) : []
+  const savedResults: Shown[] = saved ? saved.results.map(r => withTenantName({ ...r, platform: saved.platform }, names)) : []
   // The list narrows by search, result and platform; exports and the counts above it keep every policy.
   const rowView = validationFilterView(matched, filter, row => ({ text: [row.policy.name, row.match.tenant!.name, OIB_PLATFORMS[row.platform].label], platform: row.platform, status: results.get(key(row.platform, row.policy.source))?.status }))
   const currentView = validationFilterView(current, filter, describeShown)
@@ -481,7 +484,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
             <div className="flex flex-wrap items-start gap-3">
               <div className="min-w-0 flex-1">
                 <p className="text-gray-900 text-pretty">{r.name}<span className="ml-2 text-xs text-gray-500">{OIB_PLATFORMS[r.platform].label}</span></p>
-                <p className="mt-1 text-xs text-gray-600 text-pretty">{ui("oib.tenantPolicyTenantPolicyName", { tenantPolicyName: shownName(r.tenantPolicyName) })}</p>
+                <p className="mt-1 text-xs text-gray-600 text-pretty">{ui("oib.tenantPolicyTenantPolicyName", { tenantPolicyName: shownName(r) })}</p>
                 <span className={cn("mt-1 inline-block rounded-full px-2 py-0.5 text-xs", STATUS[r.status].tone)}>{ui(STATUS[r.status].label)}</span>
               </div>
               {r.status !== "unsupported" && <button type="button" className={button} aria-expanded={expanded.has(k)} onClick={() => setExpanded(s => { const next = new Set(s); next.has(k) ? next.delete(k) : next.add(k); return next })}>{expanded.has(k) ? ui("oib.hide") : ui("common.details")}</button>}
@@ -519,7 +522,7 @@ export function PolicyValidation({ selections }: { selections: Selections }) {
         </div>
         {savedResults.length > 0 && <ValidationFilterBar view={savedView} total={savedResults.length} filter={filter} onChange={setFilter} />}
         <ul className="mt-4 divide-y divide-gray-100 overflow-hidden rounded-2xl bg-gray-50">{savedResults.length > 0 && !savedView.shown.length && noMatch}{savedView.shown.map(r => <li key={r.source} className="p-3 text-sm">
-          <p className="text-gray-900 text-pretty">{r.name}</p><p className="mt-1 text-xs text-gray-600 text-pretty">{ui("oib.tenantPolicyTenantPolicyName", { tenantPolicyName: shownName(r.tenantPolicyName) })}</p>
+          <p className="text-gray-900 text-pretty">{r.name}</p><p className="mt-1 text-xs text-gray-600 text-pretty">{ui("oib.tenantPolicyTenantPolicyName", { tenantPolicyName: shownName(r) })}</p>
           <span className={cn("mt-1 inline-block rounded-full px-2 py-0.5 text-xs", STATUS[r.status].tone)}>{ui(STATUS[r.status].label)}</span>
           <ResultDetails result={r} />
         </li>)}</ul>
