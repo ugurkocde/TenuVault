@@ -1174,6 +1174,7 @@ describe("Secondary cloud backup copies", () => {
     expect(run("propagation")).toMatchObject({ error: null, assignmentAttempts: 3 })
     expect(run("propagation").actions.filter((action) => action.startsWith("retry"))).toEqual(["retry after 2s", "retry after 4s"])
     expect(run("missing-role-definition-write")).toMatchObject({ error: expect.stringContaining("Missing: Microsoft.Authorization/roleDefinitions/write"), assignment: null, actions: [] })
+    expect(run("missing-role-definition-write").error).toContain("TenuVault Copy Writer role")
     expect(run("container-forbidden")).toMatchObject({ error: "Forbidden reading secondary container", assignment: null })
     expect(run("container-forbidden").actions).not.toContain("create intune-backups with access None")
     expect(run("unexpected")).toMatchObject({ error: "The TenuVault Copy Writer role could not be created (Azure status 500).", assignment: null })

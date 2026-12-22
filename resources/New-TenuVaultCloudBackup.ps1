@@ -876,7 +876,8 @@ function Remove-TenuVaultCloudBackupSetup {
 function Assert-TenuVaultAuthorizationActions {
     param(
         [Parameter(Mandatory)][string]$Scope,
-        [Parameter(Mandatory)][string[]]$RequiredActions
+        [Parameter(Mandatory)][string[]]$RequiredActions,
+        [string]$RoleName = "TenuVault Backup Writer"
     )
     if (-not (Get-Command Invoke-AzRestMethod -ErrorAction SilentlyContinue)) {
         throw "Invoke-AzRestMethod is not available, so setup cannot verify role-management access in the storage resource group. Install or update Az.Accounts. Nothing was written."
@@ -894,7 +895,7 @@ function Assert-TenuVaultAuthorizationActions {
         if (-not $allowed) { $missing += $requiredAction }
     }
     if ($missing) {
-        throw "The signed-in account cannot manage the TenuVault Backup Writer role in the storage resource group ($Scope). Missing: $($missing -join ', '). Use Owner, or Contributor plus User Access Administrator, on that resource group as well as on the Automation resource group. Nothing was written."
+        throw "The signed-in account cannot manage the $RoleName role in the storage resource group ($Scope). Missing: $($missing -join ', '). Use Owner, or Contributor plus User Access Administrator, on that resource group as well as on the Automation resource group. Nothing was written."
     }
 }
 
@@ -1053,7 +1054,7 @@ if ($secondaryTarget) {
         if (-not $AllowSecondaryDeleteRole -and -not (Get-AzRoleDefinition -Name (Get-TenuVaultCopyRoleName $secondaryTarget.GroupScope) -ErrorAction SilentlyContinue)) {
             $requiredSecondaryActions += "Microsoft.Authorization/roleDefinitions/write"
         }
-        Assert-TenuVaultAuthorizationActions -Scope $secondaryTarget.GroupScope -RequiredActions $requiredSecondaryActions
+        Assert-TenuVaultAuthorizationActions -Scope $secondaryTarget.GroupScope -RequiredActions $requiredSecondaryActions -RoleName "TenuVault Copy Writer"
     }
 }
 
