@@ -6,7 +6,7 @@ import { ownedRemnant, REMNANT_RECOVERY_DAYS, completeHalf, largeRunProblems, ma
 import { backupStoragePath, isLargeBackup, LARGE_BACKUP_CONTAINER, LARGE_STORAGE_UNAVAILABLE, untrustedTimeFolder } from "../../../../shared/backup-storage"
 import { backupTypeUse } from "../../../../shared/services/backup-use"
 import { BlobListError, decodeXml, listBlobPages, listLargeBackupPages } from "~/lib/storage/list"
-import { retentionQuality, runRetentionQuality } from "../../../../shared/backup-retention"
+import { datedInFuture, retentionBackupTime, retentionQuality, runRetentionQuality } from "../../../../shared/backup-retention"
 import { typeForFolder } from "../../../../shared/intune/registry"
 import { backupReadCoverage, recordedBackupTypes } from "../../../../shared/intune/backup-read-coverage"
 import { describeScope } from "../../../../shared/intune/scope"
@@ -462,7 +462,10 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
       (requireOwner ? backup.ownerKind === 'owned' : backup.ownerKind !== 'other')))
     // Cleanup keeps the month and year of a backup it cannot read. The history leaves such folders out, so name them.
     const listed = new Set(backups)
-    const unread = described.filter((backup) => !listed.has(backup) && backup.ownerKind !== 'other' && !backup.failedItemsOnly && (backup.unresolved || backup.error || backup.foreign)).map((backup) => backup.id)
+    // The large half of a mixed run follows its ordinary half, which names it.
+    const followsOrdinary = (backup: (typeof described)[number]) => isLargeBackup(backup.id) && (backup.fingerprint as { CompanionBackup?: unknown } | undefined)?.CompanionBackup !== undefined
+    const inFuture = (id: string) => datedInFuture(retentionBackupTime(id) ?? 0, Date.now(), untrustedDates.has(id))
+    const unread = described.filter((backup) => !listed.has(backup) && !followsOrdinary(backup) && !inFuture(backup.id) && backup.ownerKind !== 'other' && !backup.failedItemsOnly && (backup.unresolved || backup.error || backup.foreign)).map((backup) => backup.id)
 
     // Resolve only linked manifests. Existing descriptions are reused, including their cached reads.
     // Successful discovery is authoritative. A failed or partial discovery has a fixed lookup budget.
@@ -695,7 +698,7 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
     const sharedStorage = described.some(backup => backup.ownerKind === "other" || backup.ownerKind === "unreadable" || backup.error || backup.foreign || backup.sealed)
     const otherTenant = described.some(backup => backup.ownerKind === "other")
     for (const backup of backups) {
-      if (untrustedDates.has(backup.id) || backup.failedItemsOnly) backup.retentionQuality = null
+      if (inFuture(backup.id) || backup.failedItemsOnly) backup.retentionQuality = null
       // One that could not be read stays unknown and holds its month and year.
       else if (sharedStorage && backup.ownerKind === "untagged" && backup.retentionQuality && !backup.error) backup.retentionQuality = otherTenant ? null : "unknown"
       delete backup.ownSize

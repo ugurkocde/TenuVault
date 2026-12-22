@@ -125,6 +125,23 @@ afterAll(() => { undo(); if (zone === undefined) delete process.env.TZ; else pro
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 const logOf = (job: { log: string[] }) => job.log.join("\n")
 
+/** The copies Backup History labels, from its real list route. */
+async function labelled(f: ReturnType<typeof azure>, now: Date, days: number, policy: RetentionPolicy) {
+  registerStorageToken("token", TENANT)
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    if (new URL(String(input)).hostname === "login.microsoftonline.com") return Promise.resolve(Response.json({ access_token: "token" }))
+    return f.fetch(input, init)
+  })
+  const response = await listBackups(new NextRequest("http://tenuvault.internal/api/list-backups", {
+    method: "POST",
+    body: JSON.stringify({ tenantId: TENANT, appId: "app", clientSecret: "placeholder", subscriptionId: "sub", resourceGroupName: "rg", storageAccountName: "contoso", summary: true }),
+  }))
+  expect(response.ok).toBe(true)
+  const data = await response.json()
+  const entries = [...data.backups, ...(data.unread ?? []).map((id: string) => ({ id, retentionQuality: "unknown" }))]
+  return selectRetentionTiers(entries.flatMap((b) => b.retentionQuality && retentionBackupTime(b.id) !== null ? [{ id: b.id, time: retentionBackupTime(b.id)!, quality: b.retentionQuality }] : []), now, days, policy).tiers
+}
+
 describe("monthly and yearly copies", () => {
   it.each(["ordinary", "large", "mixed"] as const)("end up as exactly the daily window plus the copies after three years of %s backups", async kind => {
     const f = azure({ tiers: { retentionMonths: 6, retentionYears: 2 }, limits: { candidates: 4, requests: 5_000, bytes: 10_000_000 } })
@@ -478,19 +495,18 @@ describe("monthly and yearly copies", () => {
     const job = await f.run(now, [FOLDERS[0]!])
     expect(logOf(job)).toContain("Could not read 1 backup. Every backup from the same month or year was kept.")
     expect(f.files(older.ordinary)).toBe(2)
-    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-      if (new URL(String(input)).hostname === "login.microsoftonline.com") return Promise.resolve(Response.json({ access_token: "token" }))
-      return f.fetch(input, init)
-    })
-    const response = await listBackups(new NextRequest("http://tenuvault.internal/api/list-backups", {
-      method: "POST",
-      body: JSON.stringify({ tenantId: TENANT, appId: "app", clientSecret: "placeholder", subscriptionId: "sub", resourceGroupName: "rg", storageAccountName: "contoso", summary: true }),
-    }))
-    expect(response.ok).toBe(true)
-    const data = await response.json()
-    const entries = [...data.backups, ...(data.unread ?? []).map((id: string) => ({ id, retentionQuality: "unknown" }))]
-    const selection = selectRetentionTiers(entries.flatMap((b) => b.retentionQuality ? [{ id: b.id, time: retentionBackupTime(b.id)!, quality: b.retentionQuality }] : []), now, 30, { retentionMonths: 1 })
-    expect(selection.tiers.get(older.ordinary)).toBeUndefined()
+    expect((await labelled(f, now, 30, { retentionMonths: 1 })).get(older.ordinary)).toBeUndefined()
+  })
+
+  it("labels the copy cleanup keeps next to an export without large data and a backup dated in the future", async () => {
+    const f = azure({ days: 7, tiers: { retentionMonths: 2 } })
+    const now = new Date("2026-11-20T12:00:00Z")
+    vi.setSystemTime(now)
+    const whole = f.seed("2026-07-05T12:00:00Z", "mixed"), november = f.seed("2026-11-05T12:00:00Z"), future = f.seed("2026-11-25T12:00:00Z")
+    const exported = f.seed("2026-07-25T12:00:00Z", "ordinary", { Export: { kind: "ordinary-only", reason: "An ordinary-only copy was requested.", omittedLargeTypes: [{ folder: "AuthorizationPolicy", reason: "Not included in this ordinary-only copy." }] } })
+    expect([...(await labelled(f, now, 7, { retentionMonths: 2 })).keys()].sort()).toEqual([whole.ordinary, november.ordinary])
+    await f.run(now)
+    expect([whole, november, future, exported].map(backup => f.files(backup.ordinary))).toEqual([2, 2, 2, 0])
   })
 
   it("keeps an older copy while unread ownership leaves open whether a backup without a tenant counts", async () => {

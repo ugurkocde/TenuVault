@@ -15,7 +15,7 @@ export { assertStorageAccountName } from "../../shared/storage-account"
 export { ProtectedBlobError, isImmutabilityRefusal } from "./request"
 import { createHash, randomUUID } from "node:crypto"
 import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_FORMAT_VERSION, BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
-import type { RetentionPolicy } from "../../shared/backup-retention"
+import { datedInFuture, type RetentionPolicy } from "../../shared/backup-retention"
 import { resolveBackupOwnership, type OwnershipFile } from "../../shared/backup-ownership"
 import { BlobLeaseError, BlobWriter, type BlobProtection, type ContainerProtection, ReplacementChangedError, wasDeleteConfirmedUnchanged, type ExpectedReplacement } from "./blob-writer"
 import { createRetentionLeaseManager, hardLinksUnsupportedWarning, LEASE_DURATION_MS, LEASE_DURATION_SECONDS, leaseFailureKey, PERMANENT_LEASE_FAILURE_RUNS, permanentLeaseFailureWarning } from "./retention-lease"
@@ -1866,7 +1866,7 @@ export class BackupEngine {
       const parsed = parseBackupName(folder)
       if (!parsed || written.has(folder)) continue
       const time = Date.parse(parsed.timestamp)
-      if (time > now + HOUR_MS || (marked.has(folder) && time > now)) undated.push(folder)
+      if (datedInFuture(time, now, marked.has(folder))) undated.push(folder)
       else folders.push(folder)
     }
     const started = new Set<string>()

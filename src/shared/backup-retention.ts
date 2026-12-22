@@ -31,6 +31,9 @@ export function retentionBackupTime(folder: string): number | null {
   return Number.isFinite(time) && new Date(time).toISOString() === timestamp ? time : null
 }
 
+/** A backup dated in the future is never a copy. An hour is allowed for clocks that differ, unless the date was already found to be wrong. */
+export const datedInFuture = (time: number, now: number, untrusted: boolean): boolean => time > (untrusted ? now : now + 60 * 60 * 1000)
+
 export function completeForRetention(metadata: Record<string, unknown> | null): boolean {
   const status = String(metadata?.Status ?? "").toLowerCase()
   return metadata !== null && (status === "success" || status === "succeeded") && (metadata.Failures === undefined || metadata.Failures === 0)
@@ -46,6 +49,8 @@ const RANK = { full: 3, partial: 2, half: 1 }
 export function retentionQuality(metadata: Record<string, unknown> | null | undefined): RetentionQuality | null {
   if (!metadata || !completeForRetention(metadata)) return null
   if (Object.values(metadata.LargeItems ?? {}).some((index) => index?.complete !== true)) return null
+  // An export without the large data of its run says so instead of naming the large half.
+  if ((metadata.Export as { kind?: unknown } | undefined)?.kind === "ordinary-only") return "half"
   const scope = metadata.Scope as { Excluded?: unknown } | undefined
   return metadata.Coverage === "Incomplete" || [metadata.MaskedSecretItems, metadata.AppOnlyExcludedTypes, metadata.SkippedTypes, scope?.Excluded]
     .some((items) => Array.isArray(items) && items.length > 0) ? "partial" : "full"
@@ -54,8 +59,6 @@ export function retentionQuality(metadata: Record<string, unknown> | null | unde
 /** The quality of a whole run. Without its large half, a run only stands in while no whole backup exists. */
 export function runRetentionQuality(id: string, metadata: Record<string, unknown> | null | undefined, companion?: Record<string, unknown> | null): RetentionQuality | null {
   const own = retentionQuality(metadata)
-  // An export without the large data of its run says so instead of naming the large half.
-  if (own && (metadata?.Export as { kind?: unknown } | undefined)?.kind === "ordinary-only") return "half"
   if (!own || !metadata || (metadata.CompanionBackup === undefined && metadata.LargeBackupOutcomes === undefined)) return own
   const other = matchingCompanions(id, metadata, metadata.CompanionBackup, companion) ? retentionQuality(companion) : null
   if (!other || !companion) return "half"
