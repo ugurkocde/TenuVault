@@ -21,7 +21,7 @@ Every phase is one pull request. Phase 2 reuses the Phase 1 formatter and adds L
 
 ## What TenuVault already sends
 
-* Webhook channel with the `tenuvault.notification/v1` event, optional static header, optional HMAC signing, at least once delivery with retries and a stable `eventId`. Code: `src/shared/notifications/envelope.ts`, `src/main/features/notifications/service.ts`.
+* Webhook channel with the `tenuvault.notification/v1` event, optional static header, optional HMAC signing, up to five attempts per alert and a stable `eventId` to remove duplicates. Code: `src/shared/notifications/envelope.ts`, `src/main/features/notifications/service.ts`.
 * The same event format from the Azure watcher while the computer is off, for Intune and Conditional Access changes, cloud backup results and missed backups.
 * Audit log (TenuVault's own history), drift results, JSON and CSV exports, Teams cards and email.
 
@@ -46,7 +46,7 @@ Notes that drive the design:
 
 * QRadar enforces a maximum payload length per log source protocol (the HTTP Receiver default is 8,192 bytes, and a review of the IBM documentation puts the syslog default at 4,096 bytes). Formatted events stay under 4,096 bytes.
 * No documented ArcSight HTTP push receiver fits this channel, so CEF over syslog is the path.
-* The legacy Azure HTTP Data Collector API is retired, so anything for Sentinel uses a data collection rule.
+* Microsoft no longer supports the legacy Azure HTTP Data Collector API since September 14, 2026, although it still takes data. Anything for Sentinel uses a data collection rule.
 * Microsoft's own diagnostic settings already cover raw Intune audit logs. The gap TenuVault fills is its own events: backup, restore, drift and alerts.
 
 ## Sentinel lab spike (read only, nothing built)

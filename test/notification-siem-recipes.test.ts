@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest"
 import { routes } from "../src/main/features/notifications"
+import type { AuditChange } from "../src/shared/notifications/audit"
 import { buildEnvelope, canonicalJson } from "../src/shared/notifications/envelope"
 import { validateHeader, validateWebhookUrl } from "../src/main/features/health-review/rules"
-import { emit, signBody } from "../src/main/features/notifications/service"
+import { emitChangeAlerts, signBody } from "../src/main/features/notifications/service"
 import { call, fakeDeps, TENANT_A } from "./feature-helpers"
 
 /**
@@ -38,25 +39,22 @@ const request = ({ url, init }: { url: string; init: RequestInit }) => ({
 })
 
 // The bytes a receiver gets, written out. A renamed, missing or added field fails here and has to be documented.
-const ALERT_ID = "8cce66c33407a3f5a86abbd266586f01818a0dedb1138f41022ac5be541d1e51"
-const ALERT_BODY = '{"details":[{"label":"Changes","value":"1"}],"eventId":"8cce66c33407a3f5a86abbd266586f01818a0dedb1138f41022ac5be541d1e51","items":[{"at":"2026-11-30T12:00:00.000Z","change":{"auditId":"audit-1","category":"DeviceConfiguration","changeType":"updated","resourceId":"policy-1","resourceName":"Baseline \\"A\\"","resourceType":"DeviceConfiguration","settings":["passwordRequired"]},"detail":"Updated","title":"Baseline \\"A\\""}],"moreCount":0,"occurredAt":"2026-11-30T12:00:00.000Z","schema":"tenuvault.notification/v1","severity":"warning","source":"desktop","summary":"One policy was updated.","tenant":{"id":"11111111-1111-1111-1111-111111111111","name":"Contoso"},"title":"1 Intune change","type":"intune.change"}'
+const ALERT_ID = "32cef8c542673f07479283e5c6198cecca445683a060290a8a3c0b1f99ff4bc5"
+const ALERT_BODY = '{"details":[{"label":"Changes","value":"1"}],"eventId":"32cef8c542673f07479283e5c6198cecca445683a060290a8a3c0b1f99ff4bc5","items":[{"at":"2026-11-30T12:00:00.000Z","change":{"auditId":"audit-1","category":"DeviceConfiguration","changeType":"updated","resourceId":"policy-1","resourceName":"Baseline \\"A\\"","resourceType":"Windows10GeneralConfiguration","settings":["passwordRequired"]},"detail":"Windows10GeneralConfiguration","title":"Updated: Baseline \\"A\\""}],"moreCount":0,"occurredAt":"2026-11-30T12:00:00.000Z","schema":"tenuvault.notification/v1","severity":"info","source":"desktop","summary":"1 change in Intune (1 updated).","tenant":{"id":"11111111-1111-1111-1111-111111111111","name":"Tenant 1111"},"title":"Intune changes: Tenant 1111","type":"intune.change"}'
 const TEST_ID = "481d324b7ddcfa58a17df29f36dd5a6a3c9f6a90b5c11157f2afff1913bf6867"
 const TEST_BODY = '{"details":[{"label":"Channel","value":"SIEM"}],"eventId":"481d324b7ddcfa58a17df29f36dd5a6a3c9f6a90b5c11157f2afff1913bf6867","items":[],"moreCount":0,"occurredAt":"2026-11-30T12:00:00.000Z","schema":"tenuvault.notification/v1","severity":"info","source":"desktop","summary":"This is a test of the \\"SIEM\\" notification channel. No backup or policy needs attention.","tenant":{"id":"11111111-1111-1111-1111-111111111111","name":"Tenant 1111"},"test":true,"title":"TenuVault test notification","type":"test"}'
 
-/** The channel of a recipe, its test request and a real alert delivered through the outbox. */
+/** The channel of a recipe, its test request and a change alert as the app sends it. */
 async function send(extra: Record<string, unknown>) {
   const w = world()
   const created = await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", title: "SIEM", ...extra })
   expect(created.status).toBe(200)
   const tested = await call(w.routes, PATH, { tenantId: TENANT_A, action: "test-channel", channelId: created.body.channel.id })
   expect(tested.body.delivery.ok).toBe(true)
-  const alert = buildEnvelope({
-    type: "intune.change", severity: "warning", tenantId: TENANT_A, tenantName: "Contoso", occurredAt: NOW.toISOString(), naturalKey: "recipes",
-    title: "1 Intune change", summary: "One policy was updated.", details: [{ label: "Changes", value: "1" }],
-    items: [{ title: "Baseline \"A\"", detail: "Updated", at: NOW.toISOString(), change: { auditId: "audit-1", changeType: "updated", category: "DeviceConfiguration", resourceId: "policy-1", resourceName: "Baseline \"A\"", resourceType: "DeviceConfiguration", settings: ["passwordRequired"], settingsMore: 0 } }],
-    source: "desktop",
-  })
-  expect(await emit(w.deps, TENANT_A, alert, { channelIds: [created.body.channel.id] })).toBe(1)
+  // The whole way of a change alert: an alert in the app, a change from the audit log, the outbox.
+  await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-rule", eventTypes: ["intune.change"], minSeverity: "info", channelIds: [created.body.channel.id] })
+  const change: AuditChange = { auditId: "audit-1", at: NOW.toISOString(), category: "DeviceConfiguration", changeType: "updated", resourceName: "Baseline \"A\"", resourceType: "Windows10GeneralConfiguration", resourceId: "policy-1", actorUpn: "admin@contoso.example", actorAppId: null, actorAppName: null, activity: "Patch DeviceConfiguration", settings: ["passwordRequired"] }
+  expect(await emitChangeAlerts(w.deps, TENANT_A, "intune", [change], {})).toBe(1)
   expect(w.posts).toHaveLength(2)
   return { channel: created.body.channel, test: request(w.posts[0]!), alert: request(w.posts[1]!) }
 }
@@ -68,7 +66,7 @@ const expected = (url: string, headers: Record<string, string>, id: string, body
 
 describe("SIEM recipes on the existing webhook channel", () => {
   it.each([
-    ["Splunk HEC raw endpoint", "https://splunk.example.com:8088/services/collector/raw?channel=11111111-2222-4333-8444-555555555555&sourcetype=_json", "Authorization", "Splunk 00000000-0000-4000-8000-000000000000"],
+    ["Splunk HEC raw endpoint", "https://splunk.example.com:8088/services/collector/raw?channel=11111111-2222-4333-8444-555555555555&sourcetype=tenuvault", "Authorization", "Splunk 00000000-0000-4000-8000-000000000000"],
     ["Sumo Logic presigned URL", "https://collectors.us2.sumologic.com/receiver/v1/http/EXAMPLETOKENEXAMPLETOKEN", undefined, undefined],
     ["Elastic Agent custom HTTP endpoint", "https://elastic-agent.example.com:8080/tenuvault", "X-Elastic-Secret", "shared-secret"],
   ])("%s: the exact request of a test and of an alert", async (_name, url, headerName, headerValue) => {

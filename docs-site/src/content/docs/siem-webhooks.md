@@ -22,16 +22,22 @@ These recipes were checked against each product's documentation and against the 
 
 Use the raw endpoint, which takes the whole body as one event. The default JSON endpoint expects a different wrapper and does not fit this body.
 
-1. In Splunk, create an HTTP Event Collector token. Note the URL Splunk shows for your deployment.
-2. In TenuVault, set **https URL** to the collector URL with the path `/services/collector/raw`, a channel and a source type, for example `https://splunk.example.com:8088/services/collector/raw?channel=<GUID>&sourcetype=_json`. Splunk asks for a channel on raw requests: use any GUID you generate once and keep. `sourcetype=_json` makes Splunk extract the JSON fields at search time.
-3. Set **Secret header name** to `Authorization` and **Secret value** to `Splunk ` followed by the token, for example `Splunk 12345678-1234-1234-1234-123456789012`.
-4. Leave **Sign requests with the secret value (HMAC)** off. Splunk checks the token, not a signature.
+1. In Splunk, create a source type for these events, for example `tenuvault`, with these settings. On Splunk Enterprise, put them into `props.conf`. On Splunk Cloud, add them under **Settings** > **Source types** in Splunk Web.
 
-Turn indexer acknowledgment off for this token. TenuVault does not ask Splunk later whether an event was indexed.
+   ```ini
+   [tenuvault]
+   KV_MODE = json
+   SHOULD_LINEMERGE = false
+   TRUNCATE = 1000000
+   ```
 
-Splunk cuts long events, by default after 10,000 bytes, and a cut event is no longer valid JSON. An alert with twenty changes can be longer. Raise `TRUNCATE` for the source type in `props.conf`, for example to `1000000`. That covers every event TenuVault can send.
+   `KV_MODE = json` makes the fields searchable. Without `TRUNCATE`, Splunk cuts events after 10,000 bytes by default, and an alert with twenty changes can be longer. The value covers every event TenuVault can send.
+2. Create an HTTP Event Collector token and note the URL Splunk shows for your deployment. Leave indexer acknowledgment off: TenuVault does not ask Splunk later whether an event was indexed.
+3. In TenuVault, set **https URL** to the collector URL with the path `/services/collector/raw`, a channel and the source type, for example `https://splunk.example.com:8088/services/collector/raw?channel=<GUID>&sourcetype=tenuvault`. Splunk asks for a channel on raw requests: use any GUID you generate once and keep.
+4. Set **Secret header name** to `Authorization` and **Secret value** to `Splunk ` followed by the token, for example `Splunk 12345678-1234-1234-1234-123456789012`.
+5. Leave **Sign requests with the secret value (HMAC)** off. Splunk checks the token, not a signature.
 
-Splunk does not remove duplicates by itself. Delivery from TenuVault is at least once, so search on `eventId` and keep one row per value.
+Splunk does not remove duplicates by itself. TenuVault can send an alert again when it did not get the answer, so search on `eventId` and keep one row per value.
 
 ## Sumo Logic HTTP source
 
@@ -42,14 +48,14 @@ The URL is the credential. Anyone who has it can write to the source, so keep it
 
 Remove duplicates by `eventId` in your searches. Unless you have a field extraction rule, read the field first: `| json "eventId" as eventId`.
 
-If you use Sumo Logic Cloud SIEM, turn on **Forward to SIEM** on the source and check that the test event arrives there as well.
+This sends the events to Sumo Logic as logs. For records in Cloud SIEM, Sumo Logic also needs forwarding on the source and an [ingest mapping](https://www.sumologic.com/help/docs/cse/ingestion/sumo-logic-ingest-mapping/), which this page does not cover.
 
 ## Elastic Agent
 
 The Elastic Agent **Custom HTTP Endpoint Logs** integration accepts a JSON post and stores it as a document.
 
-1. Add the integration to an agent policy. By default it listens on `localhost`, port `8080` and path `/` without TLS. Choose a listen address and port that the computer with TenuVault can reach, and turn on TLS with a certificate that this computer trusts.
-2. Set the integration's secret header and secret value, for example `X-Elastic-Secret` and a long random value.
+1. Add the integration to an agent policy. By default it listens on `localhost`, port `8080` and path `/` without TLS. Choose a listen address and port that the computer with TenuVault can reach, and set the **URL** field to the path you want, for example `/tenuvault`. Under the advanced options, turn on TLS with a certificate that this computer trusts.
+2. Under the advanced options, set the integration's secret header and secret value, for example `X-Elastic-Secret` and a long random value.
 3. In TenuVault, set **https URL** to the integration's address with port and path, for example `https://elastic-agent.example.com:8080/tenuvault`. Set **Secret header name** and **Secret value** to the same two values.
 
 Do not turn on the integration's own HMAC option. TenuVault signs the timestamp and the body together into fixed header names, so the signature does not match what the integration checks.
