@@ -1,3 +1,5 @@
+export const DAMAGED_BACKUP_FILES_URL = "https://docs.tenuvault.com/backups/storage/#damaged-backup-files"
+
 /**
  * Why files in a tenant's local backup folder cannot be used, decided by the local store where it
  * finds each file. key: no key on this device opens the file; most often it was made with another

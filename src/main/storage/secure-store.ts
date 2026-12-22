@@ -50,6 +50,14 @@ export interface KeyValueStore {
   setMany?: (values: Record<string, string>) => void
 }
 
+/** The credential store refused or did not answer. The saved data may be fine, so starting over is never offered. */
+export class LockedStoreError extends Error {
+  constructor(cause?: unknown) {
+    super("The credential store of the operating system (the Keychain on macOS) did not give TenuVault access. Your saved data was not changed. Allow access, then start TenuVault again.", { cause })
+    this.name = "LockedStoreError"
+  }
+}
+
 /** The store file exists but cannot be decrypted or parsed. */
 export class UnreadableStoreError extends Error {
   constructor(
@@ -64,21 +72,26 @@ export class UnreadableStoreError extends Error {
 /**
  * Small key/value store persisted as a single encrypted file.
  *
- * In the app the cipher is Electron `safeStorage` (DPAPI on Windows, Keychain on macOS),
+ * In the app the cipher is Electron `safeStorage` (os-cipher.ts: DPAPI on Windows, Keychain on macOS),
  * so tenant profiles, license state and MSAL token caches are bound to the signed-in OS user.
  * Values live in memory after the first read, so `get` is synchronous.
  *
- * A file that cannot be decrypted (for example after a denied Keychain prompt) is never
+ * A file that cannot be decrypted (for example because another user saved it) is never
  * overwritten: reads throw UnreadableStoreError until the caller decides, via
  * `moveAside`, to start over.
  */
 export class SecureStore {
   private values: Record<string, string> | null = null
+  private changeListener?: (keys: readonly string[]) => void
 
   constructor(
     private readonly filePath: string,
     private readonly cipher: Cipher,
   ) {}
+
+  onChanged(listener: (keys: readonly string[]) => void): void {
+    this.changeListener = listener
+  }
 
   get(key: string): string | null {
     return this.load()[key] ?? null
@@ -88,6 +101,7 @@ export class SecureStore {
     const values = { ...this.load(), [key]: value }
     this.flush(values)
     this.values = values
+    this.changeListener?.([key])
   }
 
   /** Publishes a group of values with one encryption, sync and atomic rename. */
@@ -97,6 +111,7 @@ export class SecureStore {
     for (const key of removed) delete values[key]
     this.flush(values)
     this.values = values
+    this.changeListener?.([...Object.keys(changes), ...removed])
   }
 
   delete(key: string): void {
@@ -105,6 +120,7 @@ export class SecureStore {
     const { [key]: _removed, ...values } = current
     this.flush(values)
     this.values = values
+    this.changeListener?.([key])
   }
 
   keys(): string[] {
@@ -139,6 +155,7 @@ export class SecureStore {
       if (!parsed || typeof parsed !== "object") throw new Error("unexpected content")
       this.values = parsed as Record<string, string>
     } catch (error) {
+      if (error instanceof LockedStoreError) throw error
       throw new UnreadableStoreError(this.filePath, error)
     }
     return this.values

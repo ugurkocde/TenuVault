@@ -1,8 +1,7 @@
-import { createHmac } from "node:crypto"
 import { describe, expect, it } from "vitest"
 import { routes } from "../src/main/features/notifications"
 import { DOMAINS } from "../src/main/features/domains"
-import { deliverToChannel, outboxOf, signBody } from "../src/main/features/notifications/service"
+import { deliverToChannel, emit, outboxOf, signBody } from "../src/main/features/notifications/service"
 import { emitBackupOutcome } from "../src/main/features/notifications/producers"
 import type { ChannelRecord } from "../src/main/features/notifications/model"
 import { backupEvent, canonicalJson } from "../src/shared/notifications/envelope"
@@ -18,7 +17,7 @@ function world() {
   const deps = fakeDeps({
     plans: { [TENANT_A]: "pro", [TENANT_B]: "community" },
     now: () => NOW,
-    appVersion: "0.6.0",
+    appVersion: () => "0.6.0",
     externalFetch: (async (url: string, init: RequestInit) => {
       posts.push({ url, init })
       return new Response(null, { status: 202 })
@@ -53,7 +52,7 @@ describe("webhook presets and formats", () => {
     const timestamp = Math.floor(NOW.getTime() / 1000)
     const body = canonicalJson(envelope)
     // The request as the code before formats built it, key order included.
-    const before = { "content-type": "application/json", "x-tenuvault-event-id": envelope.eventId, "X-Key": "legacy-secret", "x-tenuvault-timestamp": String(timestamp), "x-tenuvault-signature": signBody("legacy-secret", timestamp, body) }
+    const before = { "content-type": "application/json", "x-tenuvault-event-id": envelope.eventId, "x-tenuvault-timestamp": String(timestamp), "x-tenuvault-signature": signBody("legacy-secret", timestamp, body) }
     const post = w.posts[0]!
     expect(post.url).toBe(SECRET_URL)
     expect(post.init.body).toBe(body)
@@ -82,8 +81,8 @@ describe("webhook presets and formats", () => {
     expect(created.status).toBe(200)
     expect(created.body.channel).toMatchObject({ preset: "splunk-raw", format: "flat-json", headerName: "Authorization", hasSecret: true })
     const { body, headers } = await sendBackupFailure(w, created.body.channel.id)
-    expect(headers).toMatchObject({ "content-type": "application/json", Authorization: "Splunk hec-token" })
-    expect(headers["X-Other"]).toBeUndefined()
+    // Splunk asks for a channel on raw requests; the tenant id is a fixed GUID.
+    expect(headers).toEqual({ "content-type": "application/json", Authorization: "Splunk hec-token", "x-splunk-request-channel": TENANT_A, "x-tenuvault-event-id": expect.any(String) })
     const event = outboxOf(w.deps, TENANT_A)[0]!.envelope
     expect(body).toBe(flatJsonBody(event))
     expect(headers["x-tenuvault-event-id"]).toBe(event.eventId)
@@ -114,17 +113,16 @@ describe("webhook presets and formats", () => {
     expect(body.startsWith("CEF:0|UgurLabs|TenuVault|0.6.0|backup.failed|")).toBe(true)
   })
 
-  it("Elastic Agent: the suggested secret header, and HMAC over the final flat body", async () => {
+  it("Elastic Agent: the suggested secret header, and no signing for a log platform", async () => {
     const w = world()
-    const created = await addChannel(w, { preset: "elastic-agent", headerValue: "shared-secret" })
+    const created = await addChannel(w, { preset: "elastic-agent", headerValue: "shared-secret", signRequests: true })
     expect(created.status).toBe(200)
-    expect(created.body.channel).toMatchObject({ headerName: "X-Elastic-Secret", format: "flat-json" })
+    expect(created.body.channel).toMatchObject({ headerName: "X-Elastic-Secret", format: "flat-json", signRequests: false })
     const signed = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: created.body.channel.id, signRequests: true })
-    expect(signed.status).toBe(200)
+    expect(signed.body.channel.signRequests).toBe(false)
     const { body, headers } = await sendBackupFailure(w, created.body.channel.id)
     expect(headers["X-Elastic-Secret"]).toBe("shared-secret")
-    const timestamp = Number(headers["x-tenuvault-timestamp"])
-    expect(headers["x-tenuvault-signature"]).toBe(createHmac("sha256", "shared-secret").update(`${timestamp}.${body}`).digest("hex"))
+    expect(Object.keys(headers).some((name) => name.includes("signature"))).toBe(false)
     expect(JSON.parse(body).schema).toBe("tenuvault.notification.flat/v1")
   })
 
@@ -148,15 +146,22 @@ describe("webhook presets and formats", () => {
     const w = world()
     const created = await addChannel(w, { headerName: "X-Key", headerValue: "generic-secret" })
     const id = created.body.channel.id
-    const needsKey = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: id, preset: "datadog", headerValue: "" })
-    expect(needsKey.status).toBe(200)
-    // The stored secret is reused as the API key when no new one is given.
-    expect(needsKey.body.channel).toMatchObject({ preset: "datadog", format: "flat-json", headerName: "DD-API-KEY", hasSecret: true })
-    const sumo = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: id, preset: "sumo" })
+    // The stored secret was entered for another destination, so it never goes to Datadog.
+    const needsKey = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: id, preset: "datadog", headerValue: "", url: "https://dd.example.test/api/v2/logs" })
+    expect(needsKey.status).toBe(400)
+    const generic = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-status" })
+    expect(generic.body.channels[0]).toMatchObject({ preset: "generic", headerName: "X-Key", hasSecret: true })
+    const datadog = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: id, preset: "datadog", headerValue: "dd-key", url: "https://dd.example.test/api/v2/logs" })
+    expect(datadog.body.channel).toMatchObject({ preset: "datadog", format: "flat-json", headerName: "DD-API-KEY", hasSecret: true })
+    const sumo = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: id, preset: "sumo", url: "https://sumo.example.test/receiver/abc" })
     expect(sumo.status).toBe(200)
     expect(sumo.body.channel).toMatchObject({ preset: "sumo", hasSecret: false, headerName: null })
-    const splunk = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: id, preset: "splunk-raw" })
+    const splunk = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: id, preset: "splunk-raw", url: "https://splunk.example.test/services/collector/raw" })
     expect(splunk.status).toBe(400)
+    // Another platform always needs its own address too.
+    const noAddress = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: id, preset: "splunk-raw", headerValue: "hec" })
+    expect(noAddress.status).toBe(400)
+    expect(noAddress.body.error).toContain("address of Splunk HEC (raw)")
     const format = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: id, format: "cef" })
     expect(format.status).toBe(200)
     expect(format.body.channel).toMatchObject({ preset: "sumo", format: "cef" })
@@ -168,9 +173,10 @@ describe("webhook presets and formats", () => {
     const created = await addChannel(w, { preset: "splunk-raw", format: "cef", headerValue: "hec-token-value" })
     const { body } = await sendBackupFailure(w, created.body.channel.id)
     const entry = outboxOf(w.deps, TENANT_A)[0]!
-    expect(entry.sentAs).toEqual({ format: "cef", preset: "splunk-raw", deviceVersion: "0.6.0" })
-    // A later format change does not rewrite what the view shows for this delivery.
-    await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: created.body.channel.id, format: "flat-json" })
+    expect(entry.sentAs).toEqual({ format: "cef", preset: "splunk-raw", deviceVersion: "0.6.0", host: "hooks.example.test", headerName: "Authorization", signed: false, actor: false })
+    // A later change of the channel does not rewrite what the view shows for this delivery.
+    const changed = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: created.body.channel.id, preset: "datadog", url: "https://dd.example.test/api/v2/logs", headerValue: "dd-key" })
+    expect(changed.status).toBe(200)
     const detail = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-delivery", deliveryId: entry.id })
     expect(detail.status).toBe(200)
     expect(detail.body.request.body).toBe(body)
@@ -180,6 +186,81 @@ describe("webhook presets and formats", () => {
     expect(text).not.toContain("hec-token-value")
     expect(text).not.toContain("secret-path")
     expect(text).not.toContain("url-credential")
+  })
+
+  it("the Deliveries view keeps the port and says when a delivery predates formats", async () => {
+    const w = world()
+    const created = await addChannel(w, { url: "https://splunk.example.test:8088/services/collector/raw", preset: "splunk-raw", headerValue: "tok" })
+    await sendBackupFailure(w, created.body.channel.id)
+    const entry = outboxOf(w.deps, TENANT_A)[0]!
+    const fresh = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-delivery", deliveryId: entry.id })
+    expect(fresh.body.request).toMatchObject({ url: "https://splunk.example.test:8088/[hidden]", rebuilt: false })
+    // An outbox entry written before formats were recorded has no sentAs.
+    w.deps.records.update(DOMAINS.notificationOutbox, TENANT_A, entry.id, (value: Record<string, unknown>) => { const { sentAs: _sentAs, ...rest } = value; return rest }, { actor: null, reason: "test" })
+    const older = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-delivery", deliveryId: entry.id })
+    expect(older.body.request.rebuilt).toBe(true)
+  })
+
+  it("a new address needs the secret again and never gets the stored one", async () => {
+    const w = world()
+    const created = await addChannel(w, { headerName: "X-Key", headerValue: "stored" })
+    const change = (extra: Record<string, unknown>) => call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: created.body.channel.id, ...extra })
+    const refused = await change({ url: "https://other.example.test/hook" })
+    expect(refused.status).toBe(400)
+    expect(refused.body.error).toContain("enter the secret again or remove it")
+    const stored = () => w.deps.records.get<ChannelRecord>(DOMAINS.notificationChannels, TENANT_A, created.body.channel.id)!
+    expect(stored()).toMatchObject({ url: SECRET_URL, headerValue: "stored" })
+    expect((await change({ url: SECRET_URL, title: "Same address" })).status).toBe(200)
+    expect((await change({ url: "https://other.example.test/hook", headerValue: "fresh" })).status).toBe(200)
+    expect(stored()).toMatchObject({ url: "https://other.example.test/hook", headerValue: "fresh" })
+    expect((await change({ url: "https://third.example.test/hook", clearSecret: true })).status).toBe(200)
+    expect(stored()).toMatchObject({ url: "https://third.example.test/hook", headerValue: null, headerName: null })
+  })
+
+  it("never turns a stored signing key into a header value", async () => {
+    const w = world()
+    const created = await addChannel(w, { headerName: "X-Key", headerValue: "signing-key", signRequests: true })
+    const change = (extra: Record<string, unknown>) => call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: created.body.channel.id, ...extra })
+    const refused = await change({ signRequests: false })
+    expect(refused.status).toBe(400)
+    expect(refused.body.error).toContain("signing key")
+    expect((await change({ signRequests: false, headerValue: "header-secret" })).status).toBe(200)
+    // The other way is fine: a header secret that signs is no longer sent.
+    expect((await change({ signRequests: true })).status).toBe(200)
+    expect((await change({ clearSecret: true })).body.channel).toMatchObject({ hasSecret: false, signRequests: false })
+  })
+
+  it("a throttled attempt records its request too", async () => {
+    const w = world()
+    w.deps.externalFetch = (async () => new Response(null, { status: 429 })) as unknown as typeof fetch
+    const created = await addChannel(w, { preset: "datadog", headerValue: "dd-key" })
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-rule", title: "Failed", eventTypes: ["backup.failed"], minSeverity: "info", channelIds: [created.body.channel.id] })
+    await emitBackupOutcome(w.deps, TENANT_A, { status: "Failed", backupFolder: "backup-2026-10-17-010000", finishedAt: NOW.toISOString(), failures: 1, trigger: "scheduled" })
+    expect(outboxOf(w.deps, TENANT_A)[0]).toMatchObject({ state: "pending", lastStatus: 429, sentAs: { preset: "datadog", host: "hooks.example.test", headerName: "DD-API-KEY" } })
+  })
+
+  it("shows a queued delivery as not sent yet", async () => {
+    const w = world()
+    const created = await addChannel(w, { preset: "datadog", headerValue: "dd-key" })
+    await emit(w.deps, TENANT_A, sampleEnvelope(), { channelIds: [created.body.channel.id], deferFlush: true })
+    const detail = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-delivery", deliveryId: outboxOf(w.deps, TENANT_A)[0]!.id })
+    expect(detail.body.request).toMatchObject({ queued: true, rebuilt: false, preset: "datadog" })
+  })
+
+  it("says when the names that were sent are left out of the view", async () => {
+    const w = world()
+    const created = await addChannel(w, { includeActor: true })
+    const channelId = created.body.channel.id
+    const envelope = { ...sampleEnvelope(), type: "intune.change" as const, items: [{ title: "Policy changed", actor: "admin@contoso.com" }] }
+    await emit(w.deps, TENANT_A, envelope, { channelIds: [channelId] })
+    const body = String(w.posts[0]!.init.body)
+    expect(body).toContain("admin@contoso.com")
+    const view = async () => (await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-delivery", deliveryId: outboxOf(w.deps, TENANT_A)[0]!.id })).body.request
+    expect(await view()).toMatchObject({ body, redacted: false })
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId, includeActor: false })
+    const later = await view()
+    expect(later.redacted).toBe(true)
+    expect(later.body).not.toContain("admin@contoso.com")
   })
 
   it("previews the test event in the channel's format", async () => {

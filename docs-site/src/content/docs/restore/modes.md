@@ -15,7 +15,7 @@ Every restore uses one of two methods: **Create copies** or **Replace in place**
 | Existing items | Never changed | Put back to the backed-up version |
 | Deleted items | A copy is created | Recreated under the original name |
 | Items that already match | A copy is still created | Left alone |
-| Name | Prefixed with **[Restored]** | Original name |
+| Name | Prefixed with **[Restored]** or a prefix you choose | Original name |
 | Reads the tenant before restoring | No | Yes, every selected item |
 | Confirmation checkbox | No | Yes, when anything is overwritten or recreated |
 | Plan | All plans | Pro and MSP |
@@ -29,11 +29,13 @@ Every restore uses one of two methods: **Create copies** or **Replace in place**
 
 ## Create copies
 
-"Each item is created next to the current one with a [Restored] name. Nothing existing changes."
+"Each item is created next to the current one, with a prefix in front of its name. Nothing existing changes."
 
 Use copies when you want to inspect an old configuration next to the current one, or when you are not sure the backed-up version is what you want. Copies are the safest option: TenuVault only creates new objects.
 
 * The copy's name is the original name with a `[Restored]` prefix, for example `[Restored] Contoso Defender Antivirus`.
+* To use another prefix, change **Copy name prefix** under **Create copies**, for example to `[Restore 2026-12]` or a change ticket number. The prefix is required, can be up to 40 characters and cannot start or end with a space. `[Drill]` is reserved for recovery drills. Authentication strengths have short names, so their prefix can have at most 15 characters. TenuVault adds a space between the prefix and the name. When the combined name is longer than an item type allows, it is shortened at the end.
+* Copies sent to other tenants keep their original names, so the prefix field is hidden when you choose **Copy to**.
 * Without **Restore assignments**, copies are created unassigned, so they do not reach any device until you assign them in Intune.
 * With **Restore assignments** (Pro and MSP), copies get the same groups and filters as in the backup. The review step then warns: "Assigned copies reach devices at their next check-in."
 * Some objects cannot be copied, only updated in place. Examples are the tenant default enrollment configuration ("This is the tenant default. Restore updates it in place."), the default Company Portal branding ("This is the default branding. Restore updates it in place.") and the tenant-wide compliance policy settings. Use **Replace in place** for those.
@@ -89,6 +91,26 @@ TenuVault also takes care of these details:
 * Assignments an item inherited from a policy set are not restored as direct assignments. They come back when you restore the policy set.
 * Enrollment configurations and terms and conditions do not accept exclusion assignments, so exclusions are left out for those types.
 * When the settings match but only the assignments differ, the item is labelled **Skip** with assignments off, and **Overwrite the current version** with assignments on.
+
+### Missing assigned groups
+
+With **Restore assignments** on, the review step checks every Entra group that the selected items assign or exclude, and lists them under **Assigned Entra groups**. This works only when you restore into the backup's tenant, not with **Copy to other tenants instead**. It is separate from the [**Groups** area](/restore/identity/#groups), which restores group objects one at a time.
+
+Each group gets one status:
+
+* **Exists**: the group is still in the tenant and keeps its ID.
+* **To remap**: the group is gone, but another group has the same name. The assignment can point to that group.
+* **To recreate**: the group is gone and the backup holds a snapshot that can be recreated.
+* **Cannot recreate**: the group is gone and the snapshot cannot be recreated. Groups synced from on-premises, distribution groups and mail-enabled security groups cannot be created through Microsoft Graph.
+* **Missing without snapshot**: the group is gone and the backup has no snapshot, for example because it was made before this feature or without group read access. The assignment keeps its original ID.
+
+For **To remap** and **To recreate**, choose **Remap to** a same-name group, **Recreate from backup snapshot** or **Leave original ID as-is (skip)**. A same-name match is preselected for remap. Recreate is preselected when the app registration can write groups, otherwise skip. Select the confirmation checkbox before you restore. TenuVault creates or remaps the groups first, then writes the assignments with the new IDs.
+
+A recreated group gets a new ID, the saved name, description, type and alias, and, for a dynamic group, its saved membership rule with processing paused only if it was paused. Static members are added back when they still exist. The review shows how many saved members exist, for example **2 of 5 members exist**, and how many are back under a new ID. A member that was recreated under a new ID, for example in an earlier restore, is added under its current ID. If TenuVault cannot check the members, the review says **Members could not be pre-checked** and no member it could not verify is added. A new group can take several seconds to replicate in Microsoft Entra, so TenuVault retries a member add that fails for that reason for up to 15 seconds. Members still missing after that are listed, and running the restore again retries them. An incomplete snapshot is flagged. Dynamic group members follow the rule, and owners are not restored. If the alias is taken, TenuVault retries once with a suffix. A retried restore reuses the group an earlier run created.
+
+Before adding members, TenuVault checks Conditional Access with `Policy.Read.All`. This check includes the destination group and its parent groups. An exclusion or an unreadable result blocks membership and policy writes. For a group that a policy includes, review the destination group ID and approve the membership change separately. When several groups are missing, TenuVault resolves their new IDs before restoring nested membership. If a selected child group cannot be resolved, TenuVault stops membership changes for its parent.
+
+Recreating groups needs the delegated `Group.ReadWrite.All` permission, which the setup script adds with `-IncludeGroupRestore`, or when you choose Entra ID restore access with the **Groups** area. See the [setup script parameters](/getting-started/app-registration/#parameters) and [permissions](/security/permissions/). Without it, **Recreate from backup snapshot** is unavailable and remapping still works. Without group read access, the groups cannot be checked and assignments keep their original IDs.
 
 ### Types that need assignments reconciled in Intune
 
@@ -161,7 +183,7 @@ On the **Review** step, **Overwrite the current version** lists each property th
 
 ## Where restored items go
 
-By default, items are restored to the tenant selected at the top of **Backup & Restore**. On MSP, **Copy to other tenants instead** sends copies to other connected tenants. Copies to other tenants always use **Create copies**, keep their original names, get the Default scope tag and are never assigned. See [Restore to another tenant](/restore/cross-tenant/).
+By default, items are restored to the tenant selected at the top of **Backup & Restore**. On Pro, **Copy to** *the other tenant of your license* sends copies there. On MSP, **Copy to other tenants instead** sends copies to any connected tenants. Copies to other tenants always use **Create copies**, keep their original names, get the Default scope tag and are never assigned. See [Restore to another tenant](/restore/cross-tenant/).
 
 ## Related pages
 

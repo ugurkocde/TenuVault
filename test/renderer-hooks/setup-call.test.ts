@@ -220,7 +220,7 @@ async function failedSignIn(message: string) {
 
 /** The guided setup on its First backup step, for a tenant that was signed in and saved just now. */
 async function firstBackupStep() {
-  state.store.set("tenuvault.onboarding.draft", JSON.stringify({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "Contoso", account: ACCOUNT, signedInAt: Date.now() }))
+  state.store.set("tenuvault.onboarding.draft", JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "Contoso", account: ACCOUNT, signedInAt: Date.now() }))
   state.accounts.mockResolvedValue([ACCOUNT])
   const container = await render(createElement(OnboardingPage))
   await act(async () => { button(container, "Start first backup")!.click() })
@@ -231,7 +231,7 @@ async function firstBackupStep() {
 
 /** The guided setup back on its Sign in step, after the license check refused the tenant on Continue. */
 async function refusedAfterContinue() {
-  state.store.set("tenuvault.onboarding.draft", JSON.stringify({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "Contoso", account: ACCOUNT, signedInAt: Date.now() }))
+  state.store.set("tenuvault.onboarding.draft", JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "Contoso", account: ACCOUNT, signedInAt: Date.now() }))
   state.accounts.mockResolvedValue([ACCOUNT])
   state.checkNewTenant.mockRejectedValueOnce(new Error("This license does not cover another tenant."))
   const container = await render(createElement(OnboardingPage))
@@ -244,7 +244,7 @@ async function refusedAfterContinue() {
 /** The advisory result before storage, including missing permissions and an unavailable check. */
 async function permissionProblem(result: { missing: string[]; error?: string }) {
   state.checkPermissions.mockResolvedValue(result)
-  state.store.set("tenuvault.onboarding.draft", JSON.stringify({ step: 4, tenant: TENANT, clientId: CLIENT, account: ACCOUNT, signedInAt: Date.now() }))
+  state.store.set("tenuvault.onboarding.draft", JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 4, tenant: TENANT, clientId: CLIENT, account: ACCOUNT, signedInAt: Date.now() }))
   state.accounts.mockResolvedValue([ACCOUNT])
   return render(createElement(OnboardingPage))
 }
@@ -619,7 +619,7 @@ describe("errors the Sign in step shows after a later step sent the admin back",
 
   it("discards a wizard draft for a tenant that is already connected without a support prompt", async () => {
     state.tenants = [{ id: 1, name: "Contoso", credentials: { tenantId: TENANT } }]
-    state.store.set("tenuvault.onboarding.draft", JSON.stringify({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "Contoso", account: ACCOUNT, signedInAt: Date.now() }))
+    state.store.set("tenuvault.onboarding.draft", JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "Contoso", account: ACCOUNT, signedInAt: Date.now() }))
     const container = await render(createElement(OnboardingPage))
     expect(container.textContent).toContain("How do you want to connect?")
     expect(container.querySelector('[role="alert"]')).toBeNull()
@@ -628,7 +628,7 @@ describe("errors the Sign in step shows after a later step sent the admin back",
   })
 
   it("leaves the plain error line of the Storage step as it is, also when Previous shows it on the Sign in step", async () => {
-    state.store.set("tenuvault.onboarding.draft", JSON.stringify({ step: 2, tenant: TENANT, clientId: CLIENT, displayName: "Contoso", account: ACCOUNT, signedInAt: Date.now() }))
+    state.store.set("tenuvault.onboarding.draft", JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "Contoso", account: ACCOUNT, signedInAt: Date.now() }))
     state.accounts.mockResolvedValue([ACCOUNT])
     // The plan changed between the storage choice and the check: the page stays on Storage.
     state.storageChoice = { kind: "azure", storageAccountName: "contosobackups", subscriptionId: "sub", resourceGroupName: "rg", location: "westeurope" }
@@ -661,7 +661,7 @@ describe("0.6 setup steps", () => {
 
   it("offers nothing while the permission check is running", async () => {
     state.checkPermissions.mockImplementation(() => new Promise(() => undefined))
-    state.store.set("tenuvault.onboarding.draft", JSON.stringify({ step: 2, tenant: TENANT, clientId: CLIENT, account: ACCOUNT, signedInAt: Date.now() }))
+    state.store.set("tenuvault.onboarding.draft", JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, account: ACCOUNT, signedInAt: Date.now() }))
     state.accounts.mockResolvedValue([ACCOUNT])
     const container = await render(createElement(OnboardingPage))
     expect(container.textContent).toContain("Checking permissions")

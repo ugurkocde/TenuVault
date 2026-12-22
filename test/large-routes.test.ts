@@ -6,6 +6,7 @@ import { saveArchiveResponse } from "../src/main/backup/large-archive"
 import { POST as contents } from "../src/portal/app/api/list-backup-contents/route"
 import { POST as compare } from "../src/portal/app/api/large-backup-page/route"
 import { POST as download } from "../src/portal/app/api/download-backup/route"
+import { POST as preview } from "../src/portal/app/api/restore-preview/route"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
 const tenant = "11111111-1111-1111-1111-111111111111", backup = "backup-large-2026-11-16-000000", before = "backup-large-2026-11-15-000000"
 const snapshot = { id: "one" }, entry = { id: "one", file: "one.json", hash: snapshotHash(snapshot) }
@@ -35,6 +36,17 @@ it("serves one contents page without requesting a blob listing or snapshots", as
     `/intune-backups-large/${backup}/metadata.json`,
     `/intune-backups-large/payload/${backup}/_index/DeviceConfigurations/000000.json`,
   ])
+})
+it("keeps listed directory names when previewing large inventory without reading snapshots", async () => {
+  const reads = install()
+  const paths = [`${backup}/Groups/one.json`, `${backup}/EntraDevices/one.json`]
+  const response = await preview(request({ paths }))
+  expect(response.status).toBe(200)
+  const { items } = await response.json()
+  expect(items).toMatchObject(paths.map(path => ({ path, blocker: expect.any(String) })))
+  expect(items[0].blocker).toBe("Groups are restored one at a time in a review step.")
+  for (const item of items) expect(item).not.toHaveProperty("name")
+  expect(reads.some(path => path.endsWith("one.json"))).toBe(false)
 })
 it("compares a bounded inventory page after verifying ownership of both backups", async () => {
   const reads = install()

@@ -36,7 +36,7 @@ export interface SetupAlert {
  * find them noise within a week. Titles are stable, so re-running the setup recognizes
  * the alerts it already made instead of adding them again.
  */
-export function buildSetupAlerts(choices: SetupChoices): SetupAlert[] {
+export function buildSetupAlerts(choices: SetupChoices, deployAzureWatcher = false): SetupAlert[] {
   const alerts: SetupAlert[] = []
   if (choices.backups) {
     alerts.push({
@@ -64,6 +64,10 @@ export function buildSetupAlerts(choices: SetupChoices): SetupAlert[] {
       delivery: "each",
       conditions: null,
     })
+  }
+  alerts.push({ title: "Expiring credentials", eventTypes: ["credential.expiring"], minSeverity: "info", delivery: "digest", conditions: null })
+  if (deployAzureWatcher) {
+    alerts.push({ title: "Azure watcher stopped checking in", eventTypes: ["watcher.stale"], minSeverity: "info", delivery: "digest", conditions: null })
   }
   return alerts
 }
@@ -191,7 +195,7 @@ export function watcherSetupCommand(options: {
   // in its query, say) stays one literal instead of starting a second command.
   parts.push(`-AlertEmail ${COMMAND_EMAIL.test(alertEmail) ? psValue(alertEmail) : "'<failure-alert-email>'"}`)
   if (options.destination === "teams") parts.push("-TeamsWebhookUrl '<teams-workflows-url>'")
-  if (options.destination === "webhook") parts.push("-WebhookUrl '<webhook-url>'")
+  if (options.destination === "webhook") parts.push("-WebhookUrl '<webhook-url>'", "-WebhookSecret '<webhook-secret-or-empty>'")
   if (options.destination === "email") parts.push("-IncludeMailSend", "-MailSender '<sender-mailbox>'", `-MailRecipients ${COMMAND_EMAIL.test(mailRecipient) ? psValue(mailRecipient) : "'<recipient-email>'"}`)
   parts.push("-GrantGraphRoles")
   if (options.includeConditionalAccess) parts.push("-IncludeConditionalAccess")

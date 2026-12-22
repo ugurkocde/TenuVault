@@ -1,23 +1,14 @@
+import { durationText, elapsedText } from "@desktop/lib/duration"
+import { uiKnown, uiLocale, uiText } from "@desktop/lib/i18n"
 import type { BackupResults, BackupTypeResult } from "../../shared/backup-results"
 
 export interface BackupJobDisplay {
   status: string
   progress: number
   progressMessage: string
-  startTime?: string
-  endTime?: string
-  exception?: string
-  output?: string
-  results?: BackupResults
-  isComplete: boolean
-  isSuccessful: boolean
-  pollError?: string
-}
-
-interface BackupJobLike {
-  status: string
-  progress: number
-  progressMessage: string
+  throttleRetryInSeconds?: number
+  canRetryFailed?: boolean
+  retryOf?: string
   startTime?: string
   endTime?: string
   exception?: string
@@ -29,11 +20,14 @@ interface BackupJobLike {
 }
 
 /** Converts a tracked backup job to the status shape progress views display. */
-export function toBackupJobDisplay(job: BackupJobLike): BackupJobDisplay {
+export function toBackupJobDisplay(job: BackupJobDisplay): BackupJobDisplay {
   return {
     status: job.status,
     progress: job.progress,
     progressMessage: job.progressMessage,
+    throttleRetryInSeconds: job.throttleRetryInSeconds,
+    canRetryFailed: job.canRetryFailed,
+    retryOf: job.retryOf,
     startTime: job.startTime,
     endTime: job.endTime,
     exception: job.exception,
@@ -64,9 +58,9 @@ export function resolveBackupJobDisplay(
  * (for example a backup started elsewhere) the button only knows a backup is under way.
  */
 export function backupButtonLabel(job: { status: string; progress: number } | undefined): string {
-  if (!job) return "Backup running..."
-  if (job.status === "Queued") return "Backup queued..."
-  return `Backing up... ${job.progress}%`
+  if (!job) return uiText("backupJobDisplay.backupRunning")
+  if (job.status === "Queued") return uiText("backupJobDisplay.backupQueued")
+  return uiText("backupJobDisplay.backingUpProgress", { progress: job.progress })
 }
 
 export type BackupJobPhase = "running" | "queued" | "completed" | "failed" | "cancelled"
@@ -93,10 +87,10 @@ export function backupActivitySummary(jobs: readonly { status: string; progress:
   const queued = phases.filter((phase) => phase === "queued").length
   const failed = phases.filter((phase) => phase === "failed").length
   const parts: string[] = []
-  if (running > 0) parts.push(`${running} running`)
-  if (queued > 0) parts.push(`${queued} queued`)
-  if (failed > 0) parts.push(`${failed} failed`)
-  return parts.length > 0 ? parts.join(" · ") : "Done"
+  if (running > 0) parts.push(uiText("common.countRunning", { count: running }))
+  if (queued > 0) parts.push(uiText("backupJobDisplay.countQueued", { count: queued }))
+  if (failed > 0) parts.push(uiText("common.countFailed", { count: failed }))
+  return parts.length > 0 ? parts.join(" · ") : uiText("common.done")
 }
 
 /** A backup job is polled only while it is incomplete and has no recorded poll error. */
@@ -164,6 +158,19 @@ export function summarizeBackupResults(results: BackupResults, finished = false)
   }
 }
 
+/** Keep inventory separate from policy counts, but don't show two zeroes for a successful inventory backup. */
+export function backupDisplayTotals(summary: BackupResultsSummary) {
+  const inventoryOnly = summary.policies === 0 && summary.inventory.length > 0
+  const single = inventoryOnly && summary.inventory.length === 1 ? summary.inventory[0] : undefined
+  const saved = inventoryOnly ? summary.inventory.reduce((sum, entry) => sum + entry.count, 0) : summary.policies
+  return {
+    label: single ? uiText("backupJobDisplay.typeSaved", { type: typeHeading(uiKnown(single.label)) }) : inventoryOnly ? uiText("backupJobDisplay.itemsSaved") : uiText("backupJobDisplay.policiesSaved"),
+    saved,
+    types: inventoryOnly ? summary.inventory.length : summary.typesBackedUp,
+    inventoryOnly,
+  }
+}
+
 /** A completed backup with warnings: the engine's count, or its message for a job without results. */
 export function completedWithWarnings(job: { isComplete: boolean; isSuccessful: boolean; progressMessage: string; results?: BackupResults }): boolean {
   if (!job.isComplete || !job.isSuccessful) return false
@@ -180,9 +187,25 @@ export function typeHeading(label: string): string {
   return label.charAt(0).toUpperCase() + label.slice(1)
 }
 
+/** When a backup ran, in the interface language. */
+export function backupDate(iso: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return uiText("backupJobDisplay.dateTimeNotRecorded", { date: new Date(`${iso}T12:00:00`).toLocaleDateString(uiLocale(), { month: "short", day: "numeric", year: "numeric" }) })
+  return new Date(iso).toLocaleString(uiLocale(), { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" })
+}
+
 /** "5s", "2m 5s"; empty when the job has not started. */
 export function formatBackupDuration(startTime?: string, endTime?: string, now = Date.now()): string {
   if (!startTime) return ""
   const seconds = Math.max(0, Math.round(((endTime ? new Date(endTime).getTime() : now) - new Date(startTime).getTime()) / 1000))
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+  return elapsedText(seconds)
+}
+
+/** Recorded duration of a backup. Older backups saved it as text. */
+export function backupDuration(value: number | string | null | undefined): string {
+  if (value === null || value === undefined || value === "") return uiText("backup.notRecorded")
+  if (typeof value === "string") return value
+  const hours = Math.floor(value / 3600)
+  const minutes = Math.floor((value % 3600) / 60)
+  const seconds = value % 60
+  return durationText({ hour: hours || undefined, minute: minutes || undefined, second: seconds || (!hours && !minutes) ? seconds : undefined })
 }

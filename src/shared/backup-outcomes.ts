@@ -1,3 +1,4 @@
+import { maskedItemsNeedingRestoreAccess } from "./intune/scope"
 import { LARGE_STORAGE_UNAVAILABLE } from "./backup-storage"
 /**
  * How each type a backup was asked to cover ended, and whether the run covered all of them.
@@ -101,8 +102,14 @@ export function manifestOutcomes(types: readonly TypeOutcome[]): Array<Record<st
  * What a backup's manifest says about its coverage: null for a backup of a version that did not
  * record it, and the folders of the selected types that were not read in full.
  */
-export function manifestCoverage(metadata: { Coverage?: unknown; Outcomes?: unknown } | null | undefined): { coverage: Coverage | null; notRead: string[]; notReadReasons?: Record<string, string>; notReadCauses?: Record<string, BackupCoverageIssue>; emptyTypes?: string[] } {
-  const coverage = metadata?.Coverage === "Complete" ? "complete" : metadata?.Coverage === "Incomplete" ? "incomplete" : null
+/** Older manifests can record complete coverage alongside profiles that still need restore access. */
+export function recordedCoverage(metadata: { Coverage?: unknown; MaskedSecretItems?: unknown } | null | undefined): unknown {
+  return maskedItemsNeedingRestoreAccess(metadata?.MaskedSecretItems).length ? "Incomplete" : metadata?.Coverage
+}
+
+export function manifestCoverage(metadata: { Coverage?: unknown; Outcomes?: unknown; MaskedSecretItems?: unknown } | null | undefined): { coverage: Coverage | null; notRead: string[]; notReadReasons?: Record<string, string>; notReadCauses?: Record<string, BackupCoverageIssue>; emptyTypes?: string[] } {
+  const recorded = recordedCoverage(metadata)
+  const coverage = recorded === "Complete" ? "complete" : recorded === "Incomplete" ? "incomplete" : null
   const entries = Array.isArray(metadata?.Outcomes) ? metadata.Outcomes : []
   const notRead: string[] = []
   const reasons: Array<[string, string]> = []
@@ -228,7 +235,7 @@ export function nothingReadReason(types: readonly TypeOutcome[], context: Pick<R
 
 /** Why a type was left out, for the backup result. */
 export function skipReason(cause: SkipCause, context: ReasonContext): string {
-  const who = context.mode === "app-only" ? "Backup Reader" : "TenuVault app registration"
+  const refusedApp = context.mode === "app-only" ? "Backup Reader" : "TenuVault app registration"
   switch (cause) {
     case "storage": return LARGE_STORAGE_UNAVAILABLE
     case "appOnly":
@@ -240,6 +247,6 @@ export function skipReason(cause: SkipCause, context: ReasonContext): string {
     case "role":
       return `Microsoft refused the read although the permission is granted. Your account may not have a role that can read ${context.service}${context.roles ? ` (${context.roles.split(";")[0]})` : ""}.`
     case "permission":
-      return `Microsoft refused the read. The ${who} may lack ${context.permission ? `${context.permission}, or admin consent for one of them` : "the permission or admin consent for it"}. ${context.settingsPage} in Settings shows what is missing.`
+      return `Microsoft refused the read. The ${refusedApp} may lack ${context.permission ? `${context.permission}, or admin consent for one of them` : "the permission or admin consent for it"}. ${context.settingsPage} in Settings shows what is missing.`
   }
 }

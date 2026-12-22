@@ -12,6 +12,9 @@ import { ENTRA_TYPES } from "./entra"
 import { COMPLIANCE_SETTING_KEYS, COMPLIANCE_SETTINGS_ID, complianceSettingChanges, complianceSettingsUpdate } from "./compliance-settings"
 import { createState, isMicrosoftManaged, MICROSOFT_MANAGED, policyBody, policyChanges, policyWarnings, replaceState, strengthBody, strengthUpdate } from "./conditional-access"
 import { AUTOPILOT_DEVICE_DELAY, AUTOPILOT_DEVICE_PROPERTIES, AUTOPILOT_DEVICE_REIMPORT, autopilotDeviceChanges, autopilotDeviceUpdate } from "./autopilot-devices"
+import { provisioningProfileWarning } from "./apple-expiry"
+import { BUILT_IN_ROLE_CREATE, BUILT_IN_ROLE_PREVIEW, BUILT_IN_ROLE_PROPERTIES, builtInRoleChanges, builtInRoleUpdate } from "./builtin-roles"
+import { CORPORATE_IDENTIFIER_IMPORT, CORPORATE_IDENTIFIER_PROPERTIES, corporateIdentifierChanges, corporateIdentifierCreate, corporateIdentifierCreated, corporateIdentifierId, corporateIdentifierUpdate } from "./corporate-identifiers"
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 export type Item = { [key: string]: Json }
@@ -55,10 +58,12 @@ export interface Extra {
   /**
    * Stores the collection as the sorted IDs of its entries instead of the entries, for relationships
    * such as members or owners: the order Graph returns them in is not stable, and the objects have
-   * their own backup. The path asks for IDs only ($select=id). A page that cannot be read fails the
-   * object, so a list of IDs is never shorter than the collection.
+   * their own backup. Use $select=id when the endpoint supports it. A page that cannot be read
+   * never produces a partial list of IDs.
    */
   ids?: true
+  /** When false, skip this collection read and store an empty list. */
+  readWhen?: (parent: Item) => boolean
   /** An unread sub-read may keep the parent, only when the caller records incomplete coverage. */
   optional?: readonly AnswerPattern[]
   /** A sub-collection that does not exist before customization is stored as an empty list. */
@@ -118,7 +123,9 @@ export interface IntuneType {
    */
   singleton?: { id: string; name: string; properties?: string[]; collection?: true }
   /** Property holding the object's name. */
-  nameKey: "displayName" | "name" | "profileName" | "tokenName" | "serialNumber"
+  nameKey: "displayName" | "name" | "profileName" | "tokenName" | "serialNumber" | "importedDeviceIdentifier" | "fileName"
+  /** The name of an object whose own properties name it only sometimes, such as a partner connector known by its ID. */
+  displayName?: (item: Item) => string | undefined
   /**
    * Keeps only these properties (and `id`) of every read, for objects whose other properties change on
    * their own or hold secrets. A kept value Graph leaves out or returns as null is stored as "", because
@@ -166,6 +173,8 @@ export interface IntuneType {
   readBudget?: { durationMs: number; maxRequests: number }
   /** Graph uses this key instead of id for partners. The stored identity is still id. */
   idKey?: "tenantId"
+  /** The stored ID of a list entry, for a type whose lists return IDs in another form than its single reads. */
+  entryId?: (id: string) => string
   /** A mode not supported by the type, even when the service offers that mode. */
   backupMode?: "application"
   /**
@@ -214,6 +223,8 @@ export interface IntuneType {
   limitation?: string
   /** Shown when restoring this type with its assignments has side effects beyond the object itself. */
   assignmentWarning?: string
+  /** Shown in the restore review before an item is written, for what restore cannot carry over or what it changes. */
+  previewWarning?: (snapshot: Item) => string | undefined
   /** Decides per item when some items of a type can be restored and others cannot. */
   restorable?: (item: Item) => string | undefined
   /** Assignment action: the key of the /assign body, or "post" to create each assignment separately. */
@@ -227,6 +238,11 @@ export interface IntuneType {
   readOnly?: string[]
   /** Where to POST a new object when it is not the collection itself. */
   createPath?: (snapshot: Item) => string
+  /**
+   * The created object in the answer to the create request, for a type created through an action that
+   * answers with a list of results. Throws when the answer says the object was not created.
+   */
+  created?: (response: Item) => Item
   /** Builds the create body from the cleaned snapshot. */
   prepare?: (payload: Item, snapshot: Item) => Item
   /** Requests to run after the object exists, with `{id}` replaced by the new object's ID. */
@@ -301,12 +317,51 @@ export function cleanAssignment(assignment: Item): Item {
   return copy
 }
 
+const INSTALLER_NEEDED = "Intune does not let apps download installer files. Upload the installer again to restore this app."
+const MANAGED_GOOGLE_PLAY_APP =
+  "Managed Google Play apps are added by approving them in Managed Google Play, not through Microsoft Graph. In a tenant bound to Managed Google Play, approve the app and sync, then restore it in place to put back its settings and assignments."
+const VPP_APP =
+  "Apple volume purchase apps are synced from Apple Business Manager with a VPP token, not created through Microsoft Graph. Add the location token in Intune and sync it, then restore the app in place to put back its settings and assignments."
+
+/** Why an app type cannot be created from a backup, for the types that need more than an installer. */
+const APP_CREATE_BLOCKERS: Record<string, string> = {
+  androidManagedStoreApp: MANAGED_GOOGLE_PLAY_APP,
+  androidManagedStoreWebApp: MANAGED_GOOGLE_PLAY_APP,
+  macOsVppApp: VPP_APP,
+}
+
+/** Why an app cannot be created from its backup, or undefined when Intune can recreate it. */
+export function appRestoreBlocker(app: Item): string | undefined {
+  const type = APP_TYPE(app)
+  if (APPS_WITHOUT_CONTENT.has(type)) return undefined
+  return APP_CREATE_BLOCKERS[type] ?? INSTALLER_NEEDED
+}
+
+/**
+ * Windows Autopilot device preparation policies are settings catalog policies of the enrollment template family.
+ * Their device group is set with assignJustInTimeConfiguration, which Microsoft Graph answers with NotSupported for
+ * app-only and is not part of a backup (lab, 2026-11-29); settings and user group assignments restore as usual.
+ */
+const isDevicePreparation = (snapshot: Item) => {
+  const template = (snapshot.templateReference ?? {}) as Item
+  return str(template.templateFamily) === "enrollmentConfiguration" && str(snapshot.platforms) === "windows10"
+}
+const DEVICE_PREPARATION_GROUP =
+  "This is a Windows Autopilot device preparation policy. Its settings and user group assignments are restored; its device group is not part of the backup. Select the device group again in Intune after the restore."
+
+const IMPORTED_ADMX_LIMITATION =
+  "Microsoft Graph does not return the content of imported ADMX and ADML files, so they cannot be restored. The backup lists each file with its namespace, revision and languages: import the same files again in Intune (Devices > Configuration > Import ADMX)."
+const IMPORTED_ADMX_TEMPLATE =
+  "This administrative template may use settings from imported ADMX files. Microsoft Graph does not return their content, so restore works only while the same files are still imported in the tenant. A file imported again gets new setting IDs: recreate the template in Intune then. The backup lists the files under Imported ADMX files."
+
 const BRANDING_IMAGES = ["themeColorLogo", "lightBackgroundLogo", "landingPageCustomizedImage"]
 
 const APP_TYPE = (item: Item) => str(item["@odata.type"]).replace("#microsoft.graph.", "")
 
 /** App types Intune can recreate without an installer file. */
 export const APPS_WITHOUT_CONTENT = new Set([
+  // Microsoft Store app (legacy): a link to the Store. Graph still creates it (verified in the lab on 2026-11-29).
+  "windowsStoreApp",
   "webApp",
   "windowsWebApp",
   "iosStoreApp",
@@ -392,7 +447,7 @@ const CATEGORY_REF = (categoryId: string) => `https://graph.microsoft.com/beta/d
 /** The only properties Graph lets a PATCH change on AOSP profiles; null is rejected for them. */
 const AOSP_PATCHABLE = ["displayName", "description", "wifiSsid", "wifiPassword", "wifiSecurityType", "wifiHidden", "deviceNameTemplate"]
 
-const MASKED_SECRET = "This backup holds a masked OMA-URI value (****). Create a new manual backup to restore it; restoring would send **** to devices."
+const MASKED_SECRET = "This backup holds a masked OMA-URI value (****). Run a new manual backup with Intune restore access to capture the value before restoring."
 const hasMaskedSecret = (item: Item) => collection(item.omaSettings).some((setting) => setting.isEncrypted === true && setting.value === "****")
 
 /** Dependencies and superseded apps an app points to, in the shape updateRelationships expects. */
@@ -418,6 +473,43 @@ const sortedJson = (value: Json | undefined): string =>
     entry && typeof entry === "object" && !Array.isArray(entry) ? Object.fromEntries(Object.keys(entry).sort().map((key) => [key, (entry as Item)[key]])) : entry,
   )
 const patch = (body: Item): Step => ({ method: "PATCH", path: "{collection}/{id}", body, kind: "content" })
+
+/**
+ * The AppLocker file lists of an MDM Windows Information Protection policy. Graph returns only their names and
+ * hashes (the file itself as null), so a policy that uses them is backed up for reference but never restored:
+ * restoring it without its AppLocker rules would change which apps may open protected data.
+ */
+const APP_LOCKER_LISTS = ["protectedAppLockerFiles", "exemptAppLockerFiles"] as const
+const WIP_APP_LOCKER = "This policy uses AppLocker files, or its backup does not record whether it does. Microsoft Graph does not return their content, so restoring the policy could leave out its AppLocker rules. Recreate the policy in Intune with the original AppLocker files."
+/** A snapshot that does not record both lists, such as an imported or edited one, counts as using AppLocker files. */
+const usesAppLocker = (item: Item) => APP_LOCKER_LISTS.some((list) => !Array.isArray(item[list]) || collection(item[list]).length > 0)
+
+const DERIVED_CREDENTIAL_TYPE = "#microsoft.graph.deviceManagementDerivedCredentialSettings"
+const DERIVED_CREDENTIAL_LIMIT = "Intune keeps one derived credential setting per tenant and does not let it be changed. To restore it, delete the current setting in Intune first, then restore this one as new."
+/**
+ * Connectors and tokens are bound to Apple, Google, a partner service or an on-premises server: they are
+ * backed up as a record of what was set up, and restore never writes them. Each keeps only an allowlist of
+ * properties, so tokens, enrollment codes and certificates never reach a backup, and heartbeats and sync
+ * times, which change on their own, never show as drift.
+ */
+const CONNECTOR_LIMIT = (what: string) => `${what} is bound to a service outside Intune, so it is backed up as a record only. Set it up again in Intune, using the backed-up values as a reference.`
+const connector = (folder: string, label: string, path: string, what: string): Pick<IntuneType, "folder" | "label" | "area" | "path" | "restore" | "limitation" | "detailEnvelope" | "inventory"> => ({
+  folder,
+  label,
+  area: "Tenant administration",
+  path,
+  // A record of what is connected, not a policy: not counted as one, and never part of baselines, Sync or hygiene checks.
+  inventory: true,
+  restore: "metadata",
+  limitation: CONNECTOR_LIMIT(what),
+})
+/** Collections accept the documented value wrapper on their detail reads, like the other Intune collections. */
+const connectorCollection = (folder: string, label: string, path: string, what: string) => ({ ...connector(folder, label, path, what), detailEnvelope: { beta: "valueObject" as const } })
+/** Partner entries Intune lists for every tenant, whether or not anyone set them up. */
+const unusedPartner = (item: Item) => (item.partnerState === "unknown" || item.partnerState === "unavailable" || item.partnerState === undefined) && !item.isConfigured
+  && !["macOsOnboarded", "linuxOnboarded", "androidOnboarded", "iosOnboarded"].some((key) => item[key] === true)
+/** Mobile Threat Defense connectors are named by their partner; Graph names only some of them. */
+const MTD_PARTNERS: Record<string, string> = { "fc780465-2017-40d4-a0c5-307022471b92": "Microsoft Defender for Endpoint" }
 
 export const INTUNE_TYPES: IntuneType[] = [
   // Device configuration
@@ -468,6 +560,7 @@ export const INTUNE_TYPES: IntuneType[] = [
     assignmentsFormerlyExpanded: true,
     restore: "create",
     assign: { key: "assignments" },
+    previewWarning: (snapshot) => (isDevicePreparation(snapshot) ? DEVICE_PREPARATION_GROUP : undefined),
     prepare: (payload) => {
       delete payload["@odata.type"]
       for (const setting of collection(payload.settings)) delete setting.id
@@ -498,6 +591,8 @@ export const INTUNE_TYPES: IntuneType[] = [
     ],
     restore: "create",
     assign: { key: "assignments" },
+    // Intune marks templates with only built-in settings "builtIn"; one with imported settings read "unknown" in the lab (2026-11-29), not "custom".
+    previewWarning: (snapshot) => (["custom", "mixed", "unknown"].includes(str(snapshot.policyConfigurationIngestionType)) ? IMPORTED_ADMX_TEMPLATE : undefined),
     readOnly: ["definitionValues", "policyConfigurationIngestionType"],
     after: (snapshot) => {
       const added = collection(snapshot.definitionValues).map(groupPolicyValue)
@@ -518,6 +613,18 @@ export const INTUNE_TYPES: IntuneType[] = [
         ...(added.length ? [{ method: "POST", path: "{collection}/{id}/updateDefinitionValues", body: { added, updated: [], deletedIds: [] }, kind: "content" } as Step] : []),
       ]
     },
+  },
+  {
+    folder: "ImportedAdmxFiles",
+    label: "imported ADMX files",
+    area: "Device configuration",
+    path: "deviceManagement/groupPolicyUploadedDefinitionFiles",
+    nameKey: "fileName",
+    // The list holds every property; Graph returns the file content as null on the list and on single reads.
+    keep: ["fileName", "targetNamespace", "targetPrefix", "revision", "defaultLanguageCode", "languageCodes", "status"],
+    listOnly: true,
+    restore: "metadata",
+    limitation: IMPORTED_ADMX_LIMITATION,
   },
   {
     folder: "ReusablePolicySettings",
@@ -811,8 +918,7 @@ export const INTUNE_TYPES: IntuneType[] = [
     expand: "assignments,categories",
     extras: [{ property: "relationships", path: (id) => `deviceAppManagement/mobileApps/${id}/relationships` }],
     restore: "create",
-    restorable: (item) =>
-      APPS_WITHOUT_CONTENT.has(APP_TYPE(item)) ? undefined : "Intune does not let apps download installer files. Upload the installer again to restore this app.",
+    restorable: appRestoreBlocker,
     assign: { key: "mobileAppAssignments" },
     readOnly: [
       "uploadState",
@@ -860,6 +966,19 @@ export const INTUNE_TYPES: IntuneType[] = [
         ...present.filter((id) => !wanted.includes(id)).map((id): Step => ({ method: "DELETE", path: `{collection}/{id}/categories/${id}/$ref`, body: {}, kind: "content" })),
       ]
     },
+  },
+  {
+    folder: "IosProvisioningProfiles",
+    detailEnvelope: { beta: "valueObject" },
+    label: "iOS app provisioning profiles",
+    area: "Apps",
+    path: "deviceAppManagement/iosLobAppProvisioningConfigurations",
+    nameKey: "displayName",
+    expand: "assignments",
+    restore: "create",
+    assign: { key: "iOSLobAppProvisioningConfigAssignments" },
+    readOnly: ["groupAssignments", "deviceStatuses", "userStatuses"],
+    previewWarning: provisioningProfileWarning,
   },
   {
     folder: "AppConfigurationPolicies",
@@ -933,6 +1052,26 @@ export const INTUNE_TYPES: IntuneType[] = [
     },
   },
   {
+    folder: "WindowsInformationProtectionMdm",
+    detailEnvelope: { beta: "valueObject" },
+    label: "Windows Information Protection policies for enrolled devices",
+    area: "App protection and configuration",
+    path: "deviceAppManagement/mdmWindowsInformationProtectionPolicies",
+    nameKey: "displayName",
+    expand: "assignments,protectedAppLockerFiles,exemptAppLockerFiles",
+    // Graph answers the AppLocker file lists only through $expand, with an empty ID on every entry, so they are
+    // stored as returned. Completing them like other collections would reject the whole policy for those IDs.
+    expandedCollections: ["assignments"],
+    restore: "create",
+    assign: { key: "assignments" },
+    readOnly: ["protectedAppLockerFiles", "exemptAppLockerFiles", "isAssigned"],
+    restorable: (item) => (usesAppLocker(item) ? WIP_APP_LOCKER : undefined),
+    update: (payload, snapshot, current) => {
+      if (usesAppLocker(snapshot) || usesAppLocker(current)) throw new Error(WIP_APP_LOCKER)
+      return [patch(payload)]
+    },
+  },
+  {
     folder: "PolicySets",
     detailEnvelope: { beta: "valueObject" },
     label: "policy sets",
@@ -980,6 +1119,20 @@ export const INTUNE_TYPES: IntuneType[] = [
     after: (snapshot) => [
       { method: "POST", path: "{collection}/{id}/update", body: { assignments: collection(snapshot.assignments).map(cleanAssignment) }, kind: "assignments", replacesAll: true },
     ],
+  },
+
+  {
+    folder: "SModeSupplementalPolicies",
+    detailEnvelope: { beta: "valueObject" },
+    label: "Windows S mode supplemental policies",
+    area: "Apps",
+    path: "deviceAppManagement/wdacSupplementalPolicies",
+    nameKey: "displayName",
+    expand: "assignments",
+    // Microsoft no longer documents this resource and answers a tenant without the feature with a 401 that holds a
+    // Forbidden error from the Intune service, also when the token has the permission (lab, 2026-11-29). Any other 401 still ends the backup.
+    notConfigured: [{ status: 401, message: '"ErrorCode":"Forbidden"' }],
+    limitation: "TenuVault backs up and compares S mode supplemental policies. Restore is not available yet: Microsoft no longer documents how to write them. Upload the policy again in Intune.",
   },
 
   // Enrollment
@@ -1034,6 +1187,24 @@ export const INTUNE_TYPES: IntuneType[] = [
     update: (_payload, snapshot, current) => autopilotDeviceUpdate(snapshot, current),
     review: autopilotDeviceChanges,
     warnings: () => [AUTOPILOT_DEVICE_DELAY],
+  },
+  {
+    folder: "CorporateDeviceIdentifiers",
+    label: "corporate device identifiers",
+    area: "Enrollment",
+    path: "deviceManagement/importedDeviceIdentities",
+    nameKey: "importedDeviceIdentifier",
+    keep: CORPORATE_IDENTIFIER_PROPERTIES,
+    listOnly: true,
+    entryId: corporateIdentifierId,
+    inventory: true,
+    restore: "create",
+    // Single creates and updates have no route; the import action does both. See corporate-identifiers.
+    createPath: () => CORPORATE_IDENTIFIER_IMPORT,
+    prepare: (_payload, snapshot) => corporateIdentifierCreate(snapshot),
+    created: corporateIdentifierCreated,
+    update: (_payload, snapshot, current) => corporateIdentifierUpdate(snapshot, current),
+    review: corporateIdentifierChanges,
   },
   {
     folder: "AppleEnrollmentProfiles",
@@ -1176,6 +1347,30 @@ export const INTUNE_TYPES: IntuneType[] = [
       }),
   },
   {
+    folder: "BuiltInRoleAssignments",
+    detailEnvelope: { beta: "valueObject" },
+    label: "built-in Intune roles",
+    area: "Tenant administration",
+    path: "deviceManagement/roleDefinitions",
+    listQuery: "$filter=isBuiltIn%20eq%20true",
+    nameKey: "displayName",
+    // Microsoft changes the permissions of built-in roles, so only the name is kept with the assignments.
+    keep: BUILT_IN_ROLE_PROPERTIES,
+    extras: [
+      {
+        property: "roleAssignments",
+        path: (id) => `deviceManagement/roleDefinitions/${id}/roleAssignments`,
+        each: { path: (_id, assignmentId) => `deviceManagement/roleAssignments/${assignmentId}` },
+      },
+    ],
+    skip: (item) => (item.isBuiltIn === true ? undefined : "Custom role"),
+    restore: "create",
+    restorable: () => BUILT_IN_ROLE_CREATE,
+    previewWarning: () => BUILT_IN_ROLE_PREVIEW,
+    update: (_payload, snapshot, current) => builtInRoleUpdate(snapshot, current),
+    review: builtInRoleChanges,
+  },
+  {
     folder: "NotificationTemplates",
     detailEnvelope: { beta: "valueObject" },
     label: "compliance notification templates",
@@ -1253,6 +1448,91 @@ export const INTUNE_TYPES: IntuneType[] = [
     nameKey: "displayName",
     restore: "create",
   },
+  {
+    folder: "DerivedCredentials",
+    detailEnvelope: { beta: "valueObject" },
+    label: "derived credential settings",
+    area: "Tenant administration",
+    path: "deviceManagement/derivedCredentials",
+    nameKey: "displayName",
+    restore: "create",
+    // Intune keeps one derived credential setting per tenant and refuses any change to it (403 on PATCH, 500 on a second create).
+    limitation: DERIVED_CREDENTIAL_LIMIT,
+    // Graph leaves the type out of reads but refuses a create without it.
+    prepare: (payload) => ({ "@odata.type": DERIVED_CREDENTIAL_TYPE, ...payload }),
+    update: () => {
+      throw new Error(DERIVED_CREDENTIAL_LIMIT)
+    },
+    warnings: () => ["Profiles that use derived credentials refer to this setting by its ID. When the restore creates a new copy, point those profiles to it. Changing the issuer can require users to enroll for a derived credential again."],
+  },
+  // Connectors and tokens: a record of what the tenant set up, never restored.
+  {
+    ...connector("ApplePushCertificate", "Apple MDM push certificate", "deviceManagement/applePushNotificationCertificate", "The Apple MDM push certificate"),
+    nameKey: "displayName",
+    // The certificate itself is never kept; the Apple ID and topic are what renewing it needs.
+    singleton: { id: "ApplePushCertificate", name: "Apple MDM push certificate", properties: ["appleIdentifier", "topicIdentifier", "certificateSerialNumber", "expirationDateTime", "lastModifiedDateTime"] },
+    notConfigured: [{ status: 404 }],
+  },
+  {
+    ...connectorCollection("VppTokens", "Apple VPP tokens", "deviceAppManagement/vppTokens", "An Apple VPP token"),
+    nameKey: "displayName",
+    displayName: (item) => str(item.displayName) || str(item.organizationName) || undefined,
+    // Never the token; state and sync results change on their own.
+    keep: ["displayName", "organizationName", "appleId", "vppTokenAccountType", "expirationDateTime", "automaticallyUpdateApps", "countryOrRegion", "locationName", "dataSharingConsentGranted", "roleScopeTagIds"],
+  },
+  {
+    ...connectorCollection("CertificateConnectors", "certificate connectors", "deviceManagement/ndesConnectors", "A certificate connector"),
+    nameKey: "displayName",
+    displayName: (item) => str(item.displayName) || str(item.machineName) || undefined,
+    keep: ["displayName", "machineName", "enrolledDateTime", "roleScopeTagIds"],
+  },
+  {
+    ...connectorCollection("MobileThreatDefenseConnectors", "Mobile Threat Defense connectors", "deviceManagement/mobileThreatDefenseConnectors", "A Mobile Threat Defense connector"),
+    nameKey: "displayName",
+    displayName: (item) => str(item.partnerDisplayName) || MTD_PARTNERS[str(item.id).toLowerCase()] || undefined,
+    keep: [
+      "partnerDisplayName", "androidEnabled", "iosEnabled", "windowsEnabled", "macEnabled",
+      "androidMobileApplicationManagementEnabled", "iosMobileApplicationManagementEnabled", "windowsMobileApplicationManagementEnabled",
+      "androidDeviceBlockedOnMissingPartnerData", "iosDeviceBlockedOnMissingPartnerData", "windowsDeviceBlockedOnMissingPartnerData", "macDeviceBlockedOnMissingPartnerData",
+      "partnerUnsupportedOsVersionBlocked", "partnerUnresponsivenessThresholdInDays",
+      "allowPartnerToCollectIOSApplicationMetadata", "allowPartnerToCollectIOSPersonalApplicationMetadata",
+      "allowPartnerToCollectIosCertificateMetadata", "allowPartnerToCollectIosPersonalCertificateMetadata",
+      "microsoftDefenderForEndpointAttachEnabled", "grantMobileThreatDefensePartnerRole", "launchMobileThreatDefensePartnerOnSetupEnabled",
+    ],
+  },
+  {
+    ...connectorCollection("DeviceManagementPartners", "device management partners", "deviceManagement/deviceManagementPartners", "A device management partner"),
+    nameKey: "displayName",
+    skip: (item) => (unusedPartner(item) ? "Partner not set up" : undefined),
+    // Not the dates devices are marked noncompliant or removed: Graph moves them with every partner heartbeat.
+    keep: ["displayName", "partnerAppType", "singleTenantAppId", "isConfigured", "groupsRequiringPartnerEnrollment"],
+  },
+  {
+    ...connectorCollection("ComplianceManagementPartners", "compliance partners", "deviceManagement/complianceManagementPartners", "A compliance partner"),
+    nameKey: "displayName",
+    skip: (item) => (unusedPartner(item) ? "Partner not set up" : undefined),
+    keep: [
+      "displayName", "macOsOnboarded", "linuxOnboarded", "androidOnboarded", "iosOnboarded",
+      "macOsEnrollmentAssignments", "linuxEnrollmentAssignments", "androidEnrollmentAssignments", "iosEnrollmentAssignments",
+    ],
+  },
+  {
+    ...connectorCollection("RemoteAssistancePartners", "remote assistance partners", "deviceManagement/remoteAssistancePartners", "A remote assistance partner"),
+    nameKey: "displayName",
+    skip: (item) => (item.onboardingStatus === "notOnboarded" ? "Partner not set up" : undefined),
+    keep: ["displayName", "onboardingUrl", "onboardingStatus"],
+  },
+  {
+    ...connector("ManagedGooglePlay", "Managed Google Play", "deviceManagement/androidManagedStoreAccountEnterpriseSettings", "The Managed Google Play connection"),
+    nameKey: "displayName",
+    skip: (item) => (item.bindStatus === "notBound" ? "Managed Google Play is not connected" : undefined),
+    // Never the enrollment company codes (they hold enrollment tokens); app sync times change on their own.
+    singleton: {
+      id: "ManagedGooglePlay",
+      name: "Managed Google Play",
+      properties: ["bindStatus", "managedGooglePlayEnterpriseType", "ownerUserPrincipalName", "ownerOrganizationName", "enrollmentTarget", "targetGroupIds", "deviceOwnerManagementEnabled", "androidDeviceOwnerFullyManagedEnrollmentEnabled", "managedGooglePlayInitialScopeTagIds"],
+    },
+  },
   // Conditional Access (Entra ID). An opt-in service module: see shared/services/modules.
   {
     folder: "NamedLocations",
@@ -1322,6 +1602,8 @@ export function typeForFolder(folder: string): IntuneType | undefined {
 
 export function itemName(type: IntuneType, item: Item): string {
   if (type.singleton) return type.singleton.name
+  const named = type.displayName?.(item)
+  if (named) return named
   return String(item[type.nameKey] ?? item.displayName ?? item.name ?? item.id ?? "unnamed")
 }
 

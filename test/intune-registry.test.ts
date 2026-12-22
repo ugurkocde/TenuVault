@@ -9,7 +9,12 @@ const type = (folder: string) => typeForFolder(folder)!
 describe("Intune type registry", () => {
   it("has unique folders and Graph paths", () => {
     expect(new Set(INTUNE_TYPES.map((t) => t.folder.toLowerCase())).size).toBe(INTUNE_TYPES.length)
-    expect(new Set(INTUNE_TYPES.map((t) => t.path)).size).toBe(INTUNE_TYPES.length)
+    // Intune roles and built-in role assignments split one collection: custom roles and built-in roles.
+    const shared = INTUNE_TYPES.filter((t) => t.folder !== "BuiltInRoleAssignments")
+    expect(new Set(shared.map((t) => t.path)).size).toBe(shared.length)
+    expect(type("BuiltInRoleAssignments").path).toBe(type("RoleDefinitions").path)
+    expect(type("BuiltInRoleAssignments").skip?.({ isBuiltIn: false })).toBeTruthy()
+    expect(type("BuiltInRoleAssignments").skip?.({ isBuiltIn: true })).toBeUndefined()
     for (const t of INTUNE_TYPES.filter(type => ["intune", "conditionalAccess"].includes(moduleForFolder(type.folder)!.module.id))) expect(t.path).toMatch(/^(device(Management|AppManagement)\/[A-Za-z]+|identity\/conditionalAccess\/(namedLocations|policies|authenticationStrength\/policies))$/)
   })
 

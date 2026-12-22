@@ -124,17 +124,18 @@ describe("Sign-in banner", () => {
     expect(container.querySelector("[data-where]")!.textContent).toBe(`/portal/settings?section=signin#sign-in-${TENANT}`)
   })
 
-  it("keeps later prompts after signing in to the first tenant", async () => {
+  it("keeps prompts that arrive while signing in to the first tenant", async () => {
     vi.useFakeTimers()
     const reload = vi.fn()
     vi.stubGlobal("location", { ...window.location, reload })
     const container = mount()
-    act(() => {
-      state.listener!(event("tenant-a"))
-      state.listener!(event("tenant-b"))
-    })
+    let finishSignIn!: (account: { username: string }) => void
+    state.reauthenticate.mockImplementationOnce(() => new Promise(resolve => { finishSignIn = resolve }))
+    act(() => state.listener!(event("tenant-a")))
     const signIn = () => [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Sign in"))!
     await act(async () => { signIn().click() })
+    act(() => state.listener!(event("tenant-b")))
+    await act(async () => finishSignIn({ username: "Administrator" }))
     await act(async () => { vi.advanceTimersByTime(1000) })
     expect(reload).not.toHaveBeenCalled()
     expect(container.textContent).toContain("Fabrikam")

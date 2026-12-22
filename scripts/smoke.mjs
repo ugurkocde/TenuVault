@@ -7,7 +7,8 @@ import { checkIdentityRestoreSafety } from "./identity-restore-safety-smoke.mjs"
  *   node scripts/smoke.mjs [screenshot-dir] [license-key-file]
  *
  * Set TENUVAULT_SMOKE_APP to a packaged executable to test an installer build instead
- * of the development build.
+ * of the development build. For a lab build (`npm run dist:lab`) also set TENUVAULT_SMOKE_LAB=1, so
+ * the smoke answers the license health route on the lab origin.
  *
  * Launches Electron with a throwaway profile, drives it over the Chrome DevTools
  * Protocol and checks the first-run welcome screen, the shell, the portal pages, the
@@ -17,6 +18,7 @@ import { checkIdentityRestoreSafety } from "./identity-restore-safety-smoke.mjs"
 import { deepStrictEqual } from "node:assert"
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createServer } from "node:http"
 import { createRequire } from "node:module"
 import { availableParallelism, tmpdir, uptime } from "node:os"
 import { join, resolve } from "node:path"
@@ -113,10 +115,41 @@ function historicalProfile(mode) {
   // macOS is a different Keychain client from the packaged app. Linux development smoke uses the frozen profile.
   if (packagedApp && process.platform === "darwin") throw new Error("Run the signed macOS upgrade check in RELEASING.md")
   const flags = process.platform === "linux" ? ["--no-sandbox", "--ozone-platform=x11", ...(!packagedApp ? ["--password-store=basic"] : [])] : []
+  // Seed and verify with the same keychain as the development app that opens the profile.
+  if (args.includes("--use-mock-keychain")) flags.push("--use-mock-keychain")
   execFileSync(require("electron"), [...flags, join(desktopDir, "scripts", "backup-upgrade-profile.cjs")], {
     env: { ...env, TV_SMOKE_UPGRADE_MODE: mode, TV_SMOKE_UPGRADE_PROFILE: profile, TV_SMOKE_UPGRADE_FIXTURE: process.env.TENUVAULT_SMOKE_UPGRADE_FIXTURE ?? join(desktopDir, "test", "fixtures", "backup-upgrade") },
     stdio: "inherit", timeout: 30_000,
   })
+}
+
+let labHealthRequests = 0
+// A lab build (TENUVAULT_SMOKE_LAB=1) reads the license health from its own loopback origin, where
+// nothing listens in a smoke run, so the trial policy never settles. Production builds reach the real
+// service instead. This answers the health route as that service does (shape from the sign-in stand-in).
+// The smoke run asserts that the app read health from this stub.
+if (process.env.TENUVAULT_SMOKE_LAB === "1") {
+  const labOrigin = new URL(process.env.TENUVAULT_LAB_LICENSE_ORIGIN ?? "http://127.0.0.1:3000")
+  const health = {
+    ok: true, missing: [],
+    organizationLicenses: { ok: true, missing: [] },
+    tenantTrials: { days: 14, extensionDays: 14, extensionWindowDays: 5, extensionGraceDays: 14, enabled: true, ok: true, missing: [] },
+    desktopFeedback: { ok: true, missing: [] },
+  }
+  const licenseStub = createServer((request, response) => {
+    const found = request.method === "GET" && new URL(request.url ?? "/", labOrigin).pathname === "/api/desktop-license/health"
+    if (found) labHealthRequests++
+    response.writeHead(found ? 200 : 404, { "content-type": "application/json" })
+    response.end(JSON.stringify(found ? health : { error: "not_found" }))
+  })
+  await new Promise((resolveListen, rejectListen) => {
+    licenseStub.once("error", (error) => rejectListen(new Error(error.code === "EADDRINUSE"
+      ? `Lab license stub port ${labOrigin.port} is already in use; stop the other process or set TENUVAULT_LAB_LICENSE_ORIGIN.`
+      : `Lab license stub could not listen on ${labOrigin.origin}: ${error.message}`, { cause: error })))
+    licenseStub.listen(Number(labOrigin.port), labOrigin.hostname.replace(/^\[|\]$/g, ""), resolveListen)
+  })
+  licenseStub.unref()
+  console.log(`Lab license health stub listening on ${labOrigin.origin}`)
 }
 
 if (upgradeProfile) historicalProfile("seed")
@@ -137,7 +170,7 @@ let failures = 0
 async function connect() {
   for (let i = 0; i < 60; i++) {
     try {
-      const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
+      const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2000) })).json()
       const page = targets.find((t) => t.type === "page")
       if (page) return page.webSocketDebuggerUrl
     } catch {
@@ -149,7 +182,11 @@ async function connect() {
 }
 
 const ws = new WebSocket(await connect())
-await new Promise((r) => ws.addEventListener("open", r, { once: true }))
+// A blocked app (a modal before the window loads) must fail the run instead of hanging it.
+await new Promise((r, rejectOpen) => {
+  const timer = setTimeout(() => rejectOpen(new Error(`DevTools connection did not open. App log:\n${appLog.slice(-4000)}`)), 30000)
+  ws.addEventListener("open", () => { clearTimeout(timer); r() }, { once: true })
+})
 let nextId = 1
 let renderFailures = 0
 // Render failures the error-boundary check provokes on purpose; any beyond
@@ -186,7 +223,9 @@ const send = (method, params = {}) =>
   })
 
 async function evaluate(expression) {
-  const { result } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })
+  const { result, error } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })
+  // Chromium answers without a result when the page reloads during the evaluation, or when it crashed.
+  if (error) throw Object.assign(new Error(error.message), { reloading: /navigated or closed|context was destroyed|cannot find (default execution )?context/i.test(error.message) })
   if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? "evaluation failed")
   return result.result.value
 }
@@ -194,7 +233,12 @@ async function evaluate(expression) {
 async function waitForCondition(expression, timeout = 20000) {
   const start = Date.now()
   while (Date.now() - start < timeout) {
-    if (await evaluate(expression)) return true
+    try {
+      if (await evaluate(expression)) return true
+    } catch (error) {
+      // A page that is reloading gets asked again.
+      if (!error.reloading) throw error
+    }
     await sleep(250)
   }
   return false
@@ -209,6 +253,7 @@ async function waitForTrialHealth() {
     window.__smokeTrialStatus = status
     return true
   })()`), "license health did not settle with a trial policy")
+  if (process.env.TENUVAULT_SMOKE_LAB === "1") assert(labHealthRequests > 0, "lab build did not read license health from the lab origin stub")
   return evaluate(`window.__smokeTrialStatus`)
 }
 
@@ -326,6 +371,11 @@ if (upgradeProfile) {
       }
     }
   })
+  // backup-upgrade-profile.cjs looks for this value after the app has exited, with the method released versions read with.
+  await check("The upgraded app saves a setting next to the historical keyring", async () => {
+    const saved = await evaluate(`window.tenuvault.preferences.set({ retentionDays: 3210 })`)
+    assert(saved?.retentionDays === 3210, "The app did not save the setting")
+  })
   await finish()
 }
 
@@ -334,8 +384,8 @@ await check("first run shows the welcome screen", async () => {
   await disableAnimations()
   assert(!(await evaluate(`document.body.innerText.includes("Backup & Restore")`)), "welcome screen missing, app shown instead")
   assert(await waitForText("Connect your tenant"), "setup call to action missing")
-  const settled = await waitForTrialHealth()
-  if (!settled.tenantTrialsEnabled) assert(await waitForText("Try Pro free for 30 days, no card"), "trial link missing")
+  await waitForTrialHealth()
+  assert(!await evaluate(`document.body.innerText.includes("Try Pro free for 30 days")`), "retired trial link visible")
   assert(await waitForText("I have a license key"), "license key link missing")
   assert(await waitForText("What TenuVault sends"), "data flows link missing")
   assert(!(await evaluate(`Boolean(document.getElementById("setup-diagnostics-title"))`)), "setup diagnostics are visible before the first backup")
@@ -639,18 +689,19 @@ await check("platform sign-in support", async () => {
   assert(info.trayIconLoaded, "tray icon image did not load")
 })
 
-await check("license page asks for a license and offers the free trial", async () => {
+await check("license page explains the first tenant plan without offering emailed trial keys", async () => {
   const settled = await waitForTrialHealth()
-  console.log(`     trial switch: ${settled.tenantTrialsEnabled ? "enabled, tenant trial UI" : "disabled, emailed trial UI"}`)
-  await go("#/license", "Add your license")
+  console.log(`     trial switch: ${settled.tenantTrialsEnabled ? "enabled, tenant trial UI" : "disabled"}`)
+  await go("#/license", "Already bought a license?")
+  assert(await waitForText("No license key is needed."), "first tenant guidance missing")
   assert(await waitForText("Official TenuVault builds are licensed under the license agreement"), "license agreement link missing on the license page")
   if (settled.tenantTrialsEnabled) {
     assert(await waitForText("Tenant trials store a keyed hash of the tenant ID."), "tenant trial explanation missing")
     assert(await waitForCondition(`Boolean(document.querySelector('input[name="license-key"]')) && [...document.querySelectorAll('a')].some(link => link.textContent.trim() === 'Sign in to your tenant')`), "tenant sign-in or license key entry missing")
     assert(await evaluate(`!document.querySelector('#trial, input[type="email"]') && ![...document.querySelectorAll('button, a')].some(item => ['Start free trial', 'Start 30 day free trial'].includes(item.textContent.trim()))`), "emailed trial controls visible with tenant trials enabled")
   } else {
-    assert(await waitForText("Try Pro free for 30 days, no card needed."), "trial call to action missing")
-    assert(await waitForText("Start free trial"), "trial button missing")
+    assert(await waitForText("Buy now"), "purchase action missing")
+    assert(await evaluate(`!document.querySelector('input[type="email"]')`), "emailed trial offered while disabled")
   }
   const status = await evaluate(`window.tenuvault.license.status()`)
   assert(!status.hasKey && status.tenants.length === 0, `unexpected license state ${JSON.stringify(status)}`)
@@ -816,11 +867,11 @@ await check("settings sidebar switches sections and names the section in the URL
   const nav = `document.querySelector('nav[aria-label="Settings sections"]')`
   assert(await waitForCondition(`${nav}?.querySelectorAll("a").length === 10`), "settings sidebar does not list ten sections")
   assert(await evaluate(`document.getElementById("settings-storage").hidden === true`), "storage section visible on the default sign-in section")
-  await evaluate(`[...${nav}.querySelectorAll("a")].find(a => a.textContent.trim() === "Background runner").click()`)
+  await evaluate(`[...${nav}.querySelectorAll("a")].find(a => a.textContent.trim() === "Background backups").click()`)
   assert(await waitForText("Keep backups for"), "background section did not appear after clicking its sidebar entry")
   assert(await evaluate(`location.hash === "#/portal/settings?section=background"`), "section not named in the URL")
   assert(await evaluate(`document.getElementById("settings-signin").hidden === true && !document.body.innerText.includes("Backups on this device")`), "only the clicked section should be visible")
-  assert(await evaluate(`${nav}.querySelector('[aria-current="page"]')?.textContent.trim() === "Background runner"`), "active sidebar entry not marked")
+  assert(await evaluate(`${nav}.querySelector('[aria-current="page"]')?.textContent.trim() === "Background backups"`), "active sidebar entry not marked")
   await evaluate(`[...${nav}.querySelectorAll("a")].find(a => a.textContent.trim() === "Sign-in").click()`)
   assert(await waitForCondition(`document.getElementById("settings-signin").hidden === false && location.hash === "#/portal/settings?section=signin"`), "sign-in section did not come back")
   // Unsaved input in a panel survives switching away and back.
@@ -981,9 +1032,11 @@ await check("policy pack frameworks keep the coverage notice collapsed", async (
 })
 
 await check("settings show background backups, retention and updates", async () => {
-  await go("#/portal/settings?section=background", "Background runner")
+  await go("#/portal/settings?section=background", "Background backups")
   assert(await waitForText("Keep backups for"), "retention setting missing")
-  assert(await evaluate(`document.body.innerText.includes("or a verified Backup Reader for scheduled backups")`), "background runner copy still claims a sign-in is always required")
+  const background = `document.getElementById("settings-background")`
+  assert(await waitForCondition(`!${background}.hidden && ${background}.querySelector('[role="status"]')?.textContent !== "Checking..." && Boolean(${background}.querySelector('[role="status"]')?.textContent)`), "background backup status did not load")
+  assert(await waitForText("Run scheduled backups when TenuVault is closed"), "closed-app backup setting missing")
   await go("#/portal/settings?section=updates", "Download and install updates automatically")
   assert(await waitForText("Get nightly builds"), "nightly update setting missing")
   const prefs = await evaluate(`window.tenuvault.preferences.set({ nightlyUpdates: true })`)
@@ -991,12 +1044,15 @@ await check("settings show background backups, retention and updates", async () 
   await evaluate(`window.tenuvault.preferences.set({ nightlyUpdates: false })`)
 })
 
-for (const [platform, installed] of [["darwin", false], ["win32", true]]) {
-  await check(`background runner status recovery and progress on ${platform}`, async () => {
+for (const [platform, scheduler] of [["darwin", "a LaunchAgent"], ["win32", "Windows Task Scheduler"]]) {
+  await check(`background backup status recovery and progress on ${platform}`, async () => {
     try {
       await evaluate(`(async () => {
         const status = await window.tenuvault.license.status()
-        window.__runner = { calls: 0, installCalls: 0, removeCalls: 0 }
+        const prefs = { ...await window.tenuvault.preferences.get(), closedAppBackups: true }
+        window.__runner = { statusCalls: 0, retryCalls: 0, preferenceChanges: [] }
+        const failed = { supported: true, installed: false, active: false, error: "Could not register background backups." }
+        const ready = () => ({ supported: true, installed: prefs.closedAppBackups, active: prefs.closedAppBackups })
         const frame = document.createElement("iframe")
         frame.style.cssText = "position: fixed; inset: 0; width: 100%; height: 100%; border: 0; z-index: 9999;"
         document.body.appendChild(frame)
@@ -1009,18 +1065,21 @@ for (const [platform, installed] of [["darwin", false], ["win32", true]]) {
           ...window.tenuvault,
           app: { ...window.tenuvault.app, info: () => Promise.resolve({ version: "0.2.0", platform: ${JSON.stringify(platform)}, trayIconLoaded: true }) },
           license: { ...window.tenuvault.license, status: () => Promise.resolve({ ...status, hasKey: true }) },
+          preferences: {
+            ...window.tenuvault.preferences,
+            get: async () => ({ ...prefs }),
+            set: async changes => {
+              window.__runner.preferenceChanges.push(changes)
+              return { ...Object.assign(prefs, changes) }
+            },
+          },
           backgroundLaunch: {
-            status: () => {
-              if (++window.__runner.calls <= 2) return Promise.reject(new Error("Smoke runner status failure"))
-              return new Promise(resolve => { window.__runner.resolveStatus = () => resolve({ supported: true, installed: ${installed} }) })
-            },
-            install: () => {
-              window.__runner.installCalls++
-              return new Promise(resolve => { window.__runner.resolveChange = () => resolve({ supported: true, installed: true }) })
-            },
-            remove: () => {
-              window.__runner.removeCalls++
-              return new Promise(resolve => { window.__runner.resolveChange = () => resolve({ supported: true, installed: false }) })
+            status: async () => ++window.__runner.statusCalls === 1 ? failed : ready(),
+            retry: () => {
+              const attempt = ++window.__runner.retryCalls
+              return new Promise(resolve => {
+                window.__runner.resolveRetry = () => resolve(attempt === 1 ? failed : ready())
+              })
             },
           },
         }
@@ -1031,42 +1090,35 @@ for (const [platform, installed] of [["darwin", false], ["win32", true]]) {
         frame.contentDocument.head.appendChild(script)
       })()`)
       const section = `window.__runnerFrame.contentDocument.getElementById("settings-background")`
-      const message = "Could not check background startup. Try again."
-      const button = label => `[...${section}.querySelectorAll("button")].find(b => b.textContent.trim() === ${JSON.stringify(label)})`
+      const message = "Could not register background backups."
+      const retry = `[...${section}.querySelectorAll("button")].find(b => b.textContent.trim() === "Retry")`
+      const toggle = `[...${section}.querySelectorAll("label")].find(l => l.textContent.trim() === "Run scheduled backups when TenuVault is closed")?.querySelector('input[type="checkbox"]')`
       const state = text => `${section}?.querySelector('[role="status"]')?.textContent === ${JSON.stringify(text)}`
-      assert(await waitForCondition(`${state("Unable to check")} && ${section}.innerText.includes(${JSON.stringify(message)})`), "persistent status error missing")
+      const hasError = `${section}?.querySelector('[role="alert"]')?.textContent === ${JSON.stringify(message)}`
+      assert(await waitForCondition(`${hasError} && ${retry}?.disabled === false`), "launcher status error and Retry did not appear")
+      assert(await evaluate(`${toggle}?.checked === true`), "closed-app backup preference did not load")
       await evaluate(`${section}.scrollIntoView({ block: "start" })`)
-      assert(await evaluate(`${button("Install background launch")}.disabled && !${button("Retry check")}.disabled`), "error did not disable installation or offer Retry check")
-      await evaluate(`(() => { const retry = ${button("Retry check")}; retry.click(); retry.click() })()`)
-      assert(await evaluate("window.__runner.calls === 2"), "repeated Retry check clicks submitted overlapping status requests")
-      assert(await waitForCondition(`window.__runner.calls === 2 && ${state("Unable to check")}`), "Retry check did not re-request status or preserve a repeated failure")
       await screenshot(`runner-status-error-${platform}`)
-      await evaluate(`(() => { const retry = ${button("Retry check")}; retry.click(); retry.click() })()`)
-      assert(await evaluate("window.__runner.calls === 3"), "repeated Retry check clicks submitted overlapping status requests")
-      assert(await waitForCondition(`window.__runner.calls === 3 && ${state("Checking...")}`), "pending retry did not show checking state")
-      assert(await evaluate(`${section}.innerText.includes(${JSON.stringify(message)}) && ${button("Retry check")}.disabled && ${button("Install background launch")}.disabled`), "retry lost the persistent error or enabled installation before success")
-      await evaluate("window.__runner.resolveStatus()")
-      assert(await waitForCondition(state(installed ? "Installed" : "Not installed")), "successful retry did not show the explicit runner state")
-      assert(await evaluate("window.__runner.calls === 3"), "repeated Retry check clicks submitted overlapping status requests")
-      assert(await evaluate(`!${section}.innerText.includes(${JSON.stringify(message)}) && !${button("Retry check")}`), "successful retry did not replace the error and Retry check")
+      const active = `Active: ${scheduler} checks for due backups every 15 minutes while you are signed in.`
+      for (const attempt of [1, 2]) {
+        await evaluate(`${retry}.click()`)
+        assert(await waitForCondition(`${state("Checking...")} && ${toggle}?.disabled === true && !${retry}`), "pending retry did not show progress and prevent overlapping actions")
+        assert(await evaluate(`window.__runner.retryCalls === ${attempt} && window.__runner.statusCalls === 1`), "Retry did not call the launcher retry operation once")
+        await evaluate("window.__runner.resolveRetry()")
+        if (attempt === 1) {
+          assert(await waitForCondition(`${hasError} && ${retry}?.disabled === false`), "failed retry did not restore the error and Retry")
+        }
+      }
+      assert(await waitForCondition(`${state(active)} && ${toggle}?.disabled === false && !${section}.querySelector('[role="alert"]') && !${retry}`), "successful retry did not clear the error and show the active scheduler")
       await screenshot(`runner-status-success-${platform}`)
       const location = platform === "darwin" ? "menu bar" : "tray"
-      const artifact = platform === "darwin" ? "Adds a LaunchAgent for your user account" : "Adds a scheduled task for your user account"
-      assert(await evaluate(`${section}.innerText.includes(${JSON.stringify(artifact)}) && ${section}.innerText.includes(${JSON.stringify(`Keep running in the ${location} when I close the window`)}) && ${section}.innerText.includes(${JSON.stringify(`Start TenuVault in the ${location} when I sign in to this computer`)})`), "platform artifact or icon wording missing")
-      assert(await evaluate(`${section}.innerText.includes("Backups need an awake computer and a signed in session. Locking the screen does not sign you out; closing a laptop lid may put it to sleep.")`), "power and session explanation missing")
-      for (const removing of [installed, !installed]) {
-        const label = removing ? "Remove background launch" : "Install background launch"
-        const progress = removing ? "Removing..." : "Installing..."
-        await evaluate(`(() => { const change = ${button(label)}; change.click(); change.click() })()`)
-        assert(await waitForCondition(`Boolean(${button(progress)}?.disabled)`), `${progress} did not appear on a disabled button`)
-        const calls = removing ? "removeCalls" : "installCalls"
-        assert(await evaluate(`window.__runner.${calls} === 1`), `repeated ${label} clicks submitted overlapping requests`)
-        await screenshot(`runner-${removing ? "removing" : "installing"}-${platform}`)
-        await evaluate("window.__runner.resolveChange()")
-        assert(await waitForCondition(`${state(removing ? "Not installed" : "Installed")} && ${button(removing ? "Install background launch" : "Remove background launch")}?.disabled === false`), "completed change did not update the state and re-enable the button")
-        assert(await evaluate(`window.__runner.${calls} === 1`), "completed change left an overlapping request pending")
+      assert(await evaluate(`${section}.innerText.includes(${JSON.stringify(`Keep running in the ${location} when I close the window`)}) && ${section}.innerText.includes(${JSON.stringify(`Start TenuVault in the ${location} when I sign in to this computer`)})`), "platform icon wording missing")
+      assert(await evaluate(`${section}.innerText.includes("Backups need an awake computer and you signed in to Windows or macOS. Locking the screen is fine.")`), "power and session explanation missing")
+      for (const enabled of [false, true]) {
+        await evaluate(`${toggle}.click()`)
+        assert(await waitForCondition(`${state(enabled ? active : "Off")} && ${toggle}?.checked === ${enabled} && ${toggle}?.disabled === false`), "checkbox change did not refresh the displayed scheduler state")
       }
-      assert(await evaluate("window.__runner.installCalls === 1 && window.__runner.removeCalls === 1"), "change controls did not call the matching operation once")
+      assert(await evaluate(`JSON.stringify(window.__runner.preferenceChanges) === '[{"closedAppBackups":false},{"closedAppBackups":true}]' && window.__runner.statusCalls === 3 && window.__runner.retryCalls === 2`), "checkbox changes did not each save the preference and refresh launcher status once")
     } finally {
       await evaluate("window.__runnerFrame?.remove(); delete window.__runnerFrame; delete window.__runner")
     }
@@ -1100,14 +1152,24 @@ await check("several tenants get the overview, switcher and schedule tab", async
   await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.trim() === "Schedule")?.click()`)
   assert(await waitForText("Automatic backups"), "schedule panel missing")
   await screenshot("09-schedule")
-  await evaluate(`[...document.querySelectorAll("h2")].find(h => h.textContent === "Automatic backups")?.scrollIntoView({ block: "start" })`)
+  await evaluate(`[...document.querySelectorAll("h2")].find(h => h.textContent === "3 · Automatic backups")?.scrollIntoView({ block: "start" })`)
   await sleep(300)
   await screenshot("09-schedule-runner")
   await evaluate(`[...document.querySelectorAll('[role="radio"]')].find(b => b.textContent.includes("In Azure"))?.click()`)
   assert(await waitForText("Deploy to Azure"), "cloud backup setup missing")
-  await evaluate(`[...document.querySelectorAll("h2")].find(h => h.textContent === "Automatic backups")?.scrollIntoView({ block: "start" })`)
+  await evaluate(`[...document.querySelectorAll("h2")].find(h => h.textContent === "3 · Automatic backups")?.scrollIntoView({ block: "start" })`)
   await sleep(300)
   await screenshot("09-schedule-cloud")
+})
+
+await check("secondary copies expose offline recovery and AWS destination settings", async () => {
+  await go("#/portal/settings?section=storage", "Storage and recovery")
+  await evaluate(`[...document.querySelectorAll('nav[aria-label="Settings sections"] a')].find(a => a.textContent.trim() === "Storage and recovery").click()`)
+  assert(await waitForText("Open encrypted copy"), "offline recovery missing")
+  await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.trim() === "Amazon S3").click()`)
+  assert(await waitForText("AWS account ID") && await waitForText("Review S3 destination"), "S3 configuration missing")
+  await evaluate(`[...document.querySelectorAll("button")].find(b => b.innerText.includes("Recover from Amazon S3")).click()`)
+  assert(await waitForText("Review and import from S3") && await waitForText("Read-only recovery"), "read-only recovery missing")
 })
 
 await check("App Backup keeps stored access independent of sign-in and exposes guarded capture", async () => {
@@ -1188,9 +1250,8 @@ await check("Community is a neutral plan state and its Overview notice remembers
   assert(await waitForCondition(`!${banner}`), "Community notice could not be dismissed again")
 })
 
-await check("Community trial is requested in the app, Buy now opens the checkout and the invoice and nonprofit links use the external bridge", async () => {
+await check("Community trial options follow the service, Buy now opens the checkout and the invoice and nonprofit links use the external bridge", async () => {
   const settled = await waitForTrialHealth()
-  console.log(`     trial switch: ${settled.tenantTrialsEnabled ? "enabled, emailed trial request unavailable; legacy purchase and link controls use a disabled renderer fixture" : "disabled, emailed trial request exercised"}`)
   try {
     await evaluate(`(() => {
       window.__communityTrial = { opened: [], docs: [], trials: [], status: window.__smokeTrialStatus }
@@ -1230,34 +1291,19 @@ await check("Community trial is requested in the app, Buy now opens the checkout
       assert(await waitForCondition(`${body}.innerText.includes('No card, no email. Starts right away, for this tenant.') && [...${body}.querySelectorAll('button')].some(button => button.textContent.trim() === 'Try Pro free') && [...${body}.querySelectorAll('button')].some(button => button.textContent.trim() === 'Buy Pro')`), "tenant trial and Buy Pro controls missing")
       assert(await evaluate(`!${body}.querySelector('#trial, input[type="email"]') && ![...${body}.querySelectorAll('button, a')].some(item => ['Start free trial', 'Start 30 day free trial'].includes(item.textContent.trim()))`), "emailed trial controls visible with tenant trials enabled")
       assert(await evaluate(`window.__communityTrial.trials.length === 0`), "enabled tenant trials requested an emailed key")
-      // These controls belong to the legacy block, hidden by the enabled switch.
-      // Keep testing their real handlers with an explicit renderer-only disabled fixture.
       await evaluate(`(() => {
         window.__communityTrial.status = { ...window.__communityTrial.status, tenantTrialsEnabled: false, tenants: [] }
         window.__communityTrial.changed(window.__communityTrial.status)
       })()`)
-      assert(await waitForCondition(`${body}.innerText.includes('Try Pro free for 30 days, no card needed.')`), "legacy purchase fixture did not render")
-    } else {
-      assert(await waitForCondition(`${body}.innerText.includes("Try Pro free for 30 days, no card needed.")`), "Community trial form missing")
-      await evaluate(`(() => {
-        const input = ${body}.querySelector('input[type="email"]')
-        Object.getOwnPropertyDescriptor(window.__communityTrialFrame.contentWindow.HTMLInputElement.prototype, "value").set.call(input, "admin@contoso.com")
-        input.dispatchEvent(new window.__communityTrialFrame.contentWindow.Event("input", { bubbles: true }))
-      })()`)
-      assert(await waitForCondition(`!![...${body}.querySelectorAll('button')].find(button => button.textContent.trim() === 'Start free trial' && !button.disabled)`), "trial button did not enable")
-      await evaluate(`[...${body}.querySelectorAll('button')].find(button => button.textContent.trim() === 'Start free trial').click()`)
-      assert(await waitForCondition(`${body}.innerText.includes("Check your inbox at admin@contoso.com")`), "trial confirmation missing")
-      assert(await waitForCondition(`${body}.innerText.includes("Copy the key from your email and return to TenuVault: it activates by itself.")`), "trial key hint missing")
-      assert(await evaluate(`window.__communityTrial.trials.length === 1 && window.__communityTrial.trials[0].email === "admin@contoso.com" && window.__communityTrial.trials[0].context?.source === "license-page"`), "trial was not requested with the license-page source")
-      assert(await evaluate(`window.__communityTrial.opened.length === 0`), "the trial opened a browser page")
     }
-    assert(await evaluate(`window.__communityTrial.opened.length === 0`), "the trial opened a browser page")
+    assert(await waitForCondition(`${body}.innerText.includes('You are on Community, the free plan.') && !${body}.querySelector('input[type="email"]')`), "Community offered an emailed trial")
+    assert(await evaluate(`window.__communityTrial.trials.length === 0 && window.__communityTrial.opened.length === 0`), "unexpected trial request or browser launch")
     assert(await waitForCondition(`[...${body}.querySelectorAll('button')].some(button => button.textContent.trim() === 'Buy now')`), "Buy now missing")
     await evaluate(`[...${body}.querySelectorAll('button')].find(button => button.textContent.trim() === 'Buy now').click()`)
     assert(await evaluate(`window.__communityTrial.opened.length === 1 && window.__communityTrial.opened[0].destination === "checkout" && window.__communityTrial.opened[0].context?.source === "license-page"`), "Buy now did not open the checkout with the license-page source")
     assert(await evaluate(`${body}.innerText.includes("Need an invoice instead of a card?") && ${body}.innerText.includes("support@tenuvault.com") && !${body}.innerText.includes("on request") && ${body}.innerText.includes("Eligible nonprofits can use Pro at no cost.")`), "invoice or nonprofit copy missing")
-    await evaluate(`${body}.querySelectorAll('a[href="https://docs.tenuvault.com/licensing/"], a[href^="mailto:support@tenuvault.com"]').forEach(link => link.click())`)
-    assert(await evaluate(`window.__communityTrial.docs.length === 2 && window.__communityTrial.docs.includes("https://docs.tenuvault.com/licensing/") && window.__communityTrial.docs.some(url => url.startsWith("mailto:support@tenuvault.com?subject="))`), "docs and invoice links did not use the external bridge")
+    await evaluate(`${body}.querySelectorAll('a[href="https://www.tenuvault.com/nonprofits"], a[href^="mailto:support@tenuvault.com"]').forEach(link => link.click())`)
+    assert(await evaluate(`window.__communityTrial.docs.length === 2 && window.__communityTrial.docs.includes("https://www.tenuvault.com/nonprofits") && window.__communityTrial.docs.some(url => url.startsWith("mailto:support@tenuvault.com?subject="))`), "nonprofit and invoice links did not use the external bridge")
     await screenshot("08-community-trial-key")
   } finally {
     await evaluate("window.__communityTrialFrame?.remove(); delete window.__communityTrialFrame; delete window.__communityTrial")
@@ -1794,9 +1840,20 @@ await check("local recovery key notices link to the export action", async () => 
 // Network independent: the landing page renders before the OIB source is read from GitHub.
 await check("OpenIntuneBaseline has its own section and left the framework catalog", async () => {
   assert(await evaluate(`[...document.querySelectorAll("nav a")].some(a => a.getAttribute("href") === "#/portal/oib")`), "sidebar item missing")
-  await go("#/portal/oib", "Existing Deployment")
-  assert(await waitForText("New Deployment") && await waitForText("Policy Validation"), "workflow cards missing")
+  await go("#/portal/oib", "Deployment history")
+  const screens = ["deploy", "manage/existing", "validate", "customise"]
+  assert(await evaluate(`${JSON.stringify(screens)}.every(screen => [...document.querySelectorAll("nav a")].some(a => a.getAttribute("href") === "#/portal/oib/" + screen))`), "sidebar sub-menu missing")
+  const overviewSections = ["Platforms", "Policy conflicts", "Custom baselines", "Deployment history"]
+  assert(await evaluate(`${JSON.stringify(overviewSections)}.every(label => [...document.querySelectorAll("main h3")].some(heading => heading.textContent === label))`), "overview status sections missing")
+  assert(await evaluate(`Boolean(document.querySelector('main button[data-testid="oib-overview-refresh"]'))`), "overview refresh action missing")
+  assert(await evaluate(`["#/portal/oib/manage/existing", "#/portal/oib/manage/assignments", "#/portal/oib/validate", "#/portal/oib/deploy"].every(href => [...document.querySelectorAll("main a")].some(link => link.getAttribute("href") === href))`), "overview workflow links missing")
   await screenshot("10-oib")
+  for (const [old, current] of [["new", "deploy"], ["existing", "manage/existing"], ["assign", "manage/assignments"], ["manage", "manage/existing"]]) {
+    await evaluate(`location.hash = "#/portal/oib/${old}"`)
+    assert(await waitForCondition(`location.hash === "#/portal/oib/${current}"`), `oib/${old} did not redirect to oib/${current}`)
+  }
+  await go("#/portal/oib/customise", "OpenIntuneBaseline overview")
+  assert(await waitForText("Your own baseline"), "Customise screen missing")
   await evaluate(`location.hash = "#/portal/frameworks/oib"`)
   assert(await waitForCondition(`location.hash === "#/portal/oib"`), "frameworks/oib did not redirect")
   await go("#/portal/frameworks", "Frameworks")
@@ -2054,7 +2111,7 @@ await check("scheduled backups of a second tenant without a license fail with th
     refusals.length === 1 && refusals[0].trigger === "scheduled" && refusals[0].tenantName === "Contoso 1" && /Community covers one tenant/i.test(refusals[0].reason),
     `refusal not logged: ${JSON.stringify(refusals)}`,
   )
-  assert(await waitForText("Not backed up because of the license"), "refusal missing from the schedule panel")
+  assert(await waitForText("Backups that did not run"), "refusal missing from the schedule panel")
   await screenshot("10-refused-backup")
   await evaluate(`window.tenuvault.schedules.remove("${tenantId}")`)
 })
@@ -2167,6 +2224,22 @@ await check("correlated restore audit row expands and exports its item details",
   } finally {
     await evaluate(`${frame}?.remove(); delete window.__auditSmokeFrame; delete window.__auditSmokeExport`)
   }
+})
+
+await check("Local MCP explains cloud processing and refuses activation on Community", async () => {
+  const links = await evaluate(`[...document.querySelectorAll("aside.tv-sidebar a")].map(link => link.getAttribute("href"))`)
+  const position = links.indexOf("#/portal/mcp")
+  assert(position >= 0 && links[position + 1]?.startsWith("#/portal/settings"), "MCP is not directly above Settings")
+  await go("#/portal/mcp", "Connect AI clients on this computer")
+  assert(await waitForCondition(`document.querySelector("main h1")?.textContent === "Local MCP"`), "Local MCP title missing")
+  assert(await waitForCondition(`document.querySelector("main")?.innerText.includes("outside your Microsoft tenant")`), "Local MCP cloud disclosure missing")
+  assert(await waitForCondition(`document.querySelector("main")?.innerText.includes("Ask a local AI client")`), "MCP upgrade preview missing")
+  assert(!await evaluate(`Boolean(document.querySelector('button[aria-label="Enable local MCP server"]'))`), "Community rendered MCP controls")
+  const state = await evaluate(`window.tenuvault.mcp.status()`)
+  assert(!state.enabled && !state.serverRunning && state.mode === "read-only" && state.pendingCount === 0, "MCP was not off and read-only by default")
+  const refused = await evaluate(`window.tenuvault.mcp.setSettings({ enabled: true }).then(() => false, () => true)`)
+  assert(refused && !await evaluate(`window.tenuvault.mcp.status().then(value => value.enabled || value.serverRunning)`), "Community could start MCP")
+  await screenshot("12-mcp-community")
 })
 
 await check("paid roadmap screens explain their plan and the server refuses Community", async () => {

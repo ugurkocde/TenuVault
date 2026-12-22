@@ -10,6 +10,9 @@ import { MAX_LIST_PAGES, REQUEST_ATTEMPTS, GraphError, GraphPauseError, GraphUna
 
 export type GraphItem = Record<string, unknown> & { id: string }
 
+const THROTTLE_ATTEMPTS = 6
+const MAX_GRAPH_RETRY_WAIT_MS = 10 * 60_000
+
 export interface GraphSessionOptions {
   /** The service the session reads for. Its auth failures are counted apart from other services'. */
   service?: string
@@ -24,6 +27,8 @@ export interface GraphSessionOptions {
   isolated?: boolean
   requireGrantEvidence?: boolean
   grantForToken?: (token: string) => GrantedPermissions | undefined
+  /** The service's next attempt time while any reader is waiting on a shared pause. */
+  onThrottle?: (retryAt: number | undefined) => void
 }
 
 export interface ReadControl {
@@ -50,6 +55,7 @@ export interface ListOptions extends ReadControl {
  */
 export class GraphSession {
   private resumeAt = 0
+  private waiting = 0
   private throttleError: Error | undefined
   /** A service that isolates its failures: its requests in a row without an answer, and the error once they stopped it. */
   private unanswered = 0
@@ -97,10 +103,16 @@ export class GraphSession {
     // Set when the request is asked once more with a new token (see the 401 below).
     let confirming = false
     let fresh: string | undefined
+    let remainingWait = MAX_GRAPH_RETRY_WAIT_MS
+    const wait = async (ms: number, error?: unknown) => {
+      if (ms > remainingWait) throw error ?? new GraphError("Microsoft Graph throttled the request (HTTP 429). The retry wait limit was reached.", 429, {})
+      remainingWait -= ms
+      await sleep(ms, signal)
+    }
     for (let attempt = 0; ; attempt++) {
       signal.throwIfAborted()
       if (this.stopped) throw this.stopped
-      while (this.resumeAt > Date.now() && !this.throttleError) await sleep(this.resumeAt - Date.now(), signal)
+      if (this.resumeAt > Date.now() && !this.throttleError) await this.waitForThrottle(wait)
       if (this.throttleError) throw this.throttleError
       let response: Response | undefined
       let attempted = false
@@ -148,23 +160,47 @@ export class GraphSession {
           continue
         }
         if (error instanceof FetchApplicationError || error instanceof TokenError || (error instanceof GraphError && !retryableStatus(error.status))) throw error
+        const throttled = response?.status === 429
+        const lastAttempt = attempt >= (throttled ? THROTTLE_ATTEMPTS : REQUEST_ATTEMPTS) - 1
         let delay: number
         try {
           delay = retryDelay(response, attempt)
         } catch (delayError) {
           // A pause beyond our bound stops readers instead of sending requests before Graph permits them.
-          if (response?.status === 429 && delayError instanceof Error && !this.options.isolated) this.throttleError = delayError
+          if (throttled && delayError instanceof Error && !this.options.isolated) {
+            this.throttleError = delayError
+            this.options.onThrottle?.(undefined)
+          }
           throw delayError
         }
-        if (response?.status === 429) this.resumeAt = Math.max(this.resumeAt, Date.now() + delay)
-        if (attempt >= REQUEST_ATTEMPTS - 1) {
+        if (throttled && delay > 0) {
+          const retryAt = Date.now() + delay
+          if (retryAt > this.resumeAt) {
+            this.resumeAt = retryAt
+            if (this.waiting) this.options.onThrottle?.(retryAt)
+          }
+        }
+        if (lastAttempt) {
           if (!attempted && error instanceof RequestTimeoutError) throw new TokenError(error.message, { cause: error })
-          // Named, so the backup ends the type this request belongs to instead of asking for each of its objects in vain.
+          // Name the failure so the backup can stop this type when the service never answers.
           if (this.options.isolated && unanswered) throw new GraphUnansweredError(error instanceof Error ? error.message : String(error), { cause: error })
           throw error
         }
-        await sleep(delay, signal)
+        if (!throttled && delay > 0) await wait(delay, error)
       }
+    }
+  }
+
+  private async waitForThrottle(wait: (ms: number) => Promise<void>): Promise<void> {
+    if (++this.waiting === 1) this.options.onThrottle?.(this.resumeAt)
+    try {
+      let delay = this.resumeAt - Date.now()
+      while (delay > 0 && !this.throttleError) {
+        await wait(delay)
+        delay = this.resumeAt - Date.now()
+      }
+    } finally {
+      if (--this.waiting === 0) this.options.onThrottle?.(undefined)
     }
   }
 

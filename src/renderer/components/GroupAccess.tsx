@@ -1,3 +1,4 @@
+import { uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { useState } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { DOCS_HOME_URL } from "../../shared/constants"
@@ -8,28 +9,29 @@ import { servicesStatusKey, useOptionalPermission, type PermissionTenant } from 
 
 type GroupTenant = PermissionTenant & { name: string }
 
-export const ASSIGNMENT_ACCESS_CONTEXT = "Assignments cannot be changed until TenuVault can read groups."
+export const ASSIGNMENT_ACCESS_CONTEXT = uiSource("groupAccess.assignmentsCannotBeChangedUntil")
 
 export const groupAccessMissing = (readable: boolean | null, granted: boolean | null | undefined) => readable === false || granted === false
 
 export function groupRecheckResult(result?: Pick<ServicesStatus, "optional" | "error">) {
   const granted = result?.error ? null : result?.optional?.find(entry => entry.id === "groupRead")?.granted
   if (granted === true) return { granted, message: "" }
-  if (granted === false) return { granted, message: "Still not granted. Admin consent can take a few minutes to reach TenuVault. Try again shortly." }
-  return { granted: null, message: "The permission could not be checked. Try again shortly." }
+  if (granted === false) return { granted, message: uiText("groupAccess.stillNotGrantedAdminConsent") }
+  return { granted: null, message: uiText("groupAccess.thePermissionCouldNotBe") }
 }
 
 export function useGroupAccessMissing(tenant: PermissionTenant | null, readable: boolean | null) {
   return groupAccessMissing(readable, useOptionalPermission(tenant, "groupRead")?.granted)
 }
 
-export function GroupAccessCard({ tenant, context, onRecheck }: { tenant: GroupTenant; context?: string; onRecheck?: () => void }) {
+export function GroupAccessCard({ tenant, context, verifyingSelection, onRecheck }: { tenant: GroupTenant; context?: string; verifyingSelection?: boolean; onRecheck?: () => void }) {
+  const ui = useUiText()
   const client = useQueryClient()
   const [checking, setChecking] = useState(false)
   const [status, setStatus] = useState("")
   const check = async () => {
     setChecking(true)
-    setStatus("Checking the permission…")
+    setStatus(ui("groupAccess.checkingThePermission"))
     const key = servicesStatusKey(tenant.tenantId, tenant.appId)
     try {
       await client.cancelQueries({ queryKey: key, exact: true })
@@ -46,14 +48,16 @@ export function GroupAccessCard({ tenant, context, onRecheck }: { tenant: GroupT
   }
   return <div className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
     <div role="alert" className="space-y-2">
-      <h4 className="font-semibold" tabIndex={-1}>Group access is needed to choose groups</h4>
-      <p>TenuVault cannot read groups in {tenant.name}, so it cannot show group names or check that a group exists. Intune accepts an assignment to a group that does not exist, so TenuVault only assigns groups it can check. Add the delegated GroupMember.Read.All permission to this app registration in Entra and grant admin consent, then select Check again. You do not need to sign in again.</p>
-      {context && <p>{context}</p>}
+      <h4 className="font-semibold" tabIndex={-1}>{verifyingSelection ? ui("groupAccess.groupAccessIsNeededToVerify") : ui("groupAccess.groupAccessIsNeededTo")}</h4>
+      <p>{verifyingSelection
+        ? ui("groupAccess.tenuvaultCannotReadGroupsInTenant", { tenantName: tenant.name })
+        : ui("groupAccess.tenuvaultCannotReadGroupsIn", { tenantName: tenant.name })}</p>
+      {context && <p>{uiKnown(context)}</p>}
     </div>
     <div className="flex flex-wrap items-center gap-3">
-      <a className="underline underline-offset-2" href={entraApiPermissionsUrl(tenant.appId)} target="_blank" rel="noreferrer">Open in Entra</a>
-      <button type="button" className="rounded-full border border-current px-3 py-1 disabled:opacity-60" disabled={checking} onClick={() => void check()}>Check again</button>
-      <a className="underline underline-offset-2" href={`${DOCS_HOME_URL}security/permissions/#group-read-groupmemberreadall`} target="_blank" rel="noreferrer">How to add it</a>
+      <a className="underline underline-offset-2" href={entraApiPermissionsUrl(tenant.appId)} target="_blank" rel="noreferrer">{ui("common.openInEntra")}</a>
+      <button type="button" className="rounded-full border border-current px-3 py-1 disabled:opacity-60" disabled={checking} onClick={() => void check()}>{ui("common.checkAgain")}</button>
+      <a className="underline underline-offset-2" href={`${DOCS_HOME_URL}security/permissions/#group-read-groupmemberreadall`} target="_blank" rel="noreferrer">{ui("groupAccess.howToAddIt")}</a>
     </div>
     <div role="status">{status}</div>
   </div>

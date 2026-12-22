@@ -19,8 +19,8 @@ export interface WebhookPresetInfo {
   label: string
   /** One line under the picker. */
   description: string
-  /** The address to paste, as a pattern. */
-  urlHint: string
+  /** The address to paste. */
+  hint: string
   urlPlaceholder: string
   /**
    * The header that carries the secret. Null for a generic webhook (the admin names it) and
@@ -29,12 +29,10 @@ export interface WebhookPresetInfo {
   headerName: string | null
   /** Whether the admin may rename the header. */
   headerEditable: boolean
-  /** Put in front of the stored secret when it is sent, so the admin pastes the bare token. */
-  secretPrefix: string
-  /** Label of the secret field. */
-  secretLabel: string
-  /** One line under the secret field, when the preset needs one. */
-  secretHelp?: string
+  /** The authorization scheme in front of the stored secret, so the admin pastes the bare token. */
+  scheme?: string
+  /** The secret field: its label and, when the preset needs one, a line under it. */
+  secret: { label: string; help?: string }
   /** Whether the preset takes a secret at all. */
   usesSecret: boolean
   /** Body formats the destination accepts, the first is the default. */
@@ -46,12 +44,11 @@ export const WEBHOOK_PRESET_INFO: Record<WebhookPreset, WebhookPresetInfo> = {
     id: "generic",
     label: "Generic webhook",
     description: "Any https endpoint, with an optional secret header or HMAC signing.",
-    urlHint: "Any public https address that accepts a POST.",
+    hint: "Any public https address that accepts a POST.",
     urlPlaceholder: "https://example.com/hooks/tenuvault",
     headerName: null,
     headerEditable: true,
-    secretPrefix: "",
-    secretLabel: "Secret value",
+    secret: { label: "Secret value" },
     usesSecret: true,
     formats: [...WEBHOOK_FORMATS],
   },
@@ -59,13 +56,12 @@ export const WEBHOOK_PRESET_INFO: Record<WebhookPreset, WebhookPresetInfo> = {
     id: "splunk-raw",
     label: "Splunk HEC (raw)",
     description: "HTTP Event Collector, raw endpoint. Paste the bare HEC token.",
-    urlHint: "https://<host>:8088/services/collector/raw, or on Splunk Cloud https://http-inputs-<stack>.splunkcloud.com/services/collector/raw. With a JSON format, add ?sourcetype=_json so Splunk extracts the fields. Turn indexer acknowledgment off for this token.",
+    hint: "The address of your collector with the path /services/collector/raw. Name a source type that reads the body format in the address, as the SIEM page of the documentation shows. Turn indexer acknowledgment off for this token.",
     urlPlaceholder: "https://splunk.example.com:8088/services/collector/raw",
     headerName: "Authorization",
     headerEditable: false,
-    secretPrefix: "Splunk ",
-    secretLabel: "HEC token",
-    secretHelp: "Paste the token alone. TenuVault sends it as \"Splunk <token>\".",
+    scheme: "Splunk",
+    secret: { label: "HEC token", help: "Paste the token alone. TenuVault adds the word Splunk in front of it." },
     usesSecret: true,
     formats: ["flat-json", "cef", "envelope-v1"],
   },
@@ -73,12 +69,11 @@ export const WEBHOOK_PRESET_INFO: Record<WebhookPreset, WebhookPresetInfo> = {
     id: "datadog",
     label: "Datadog",
     description: "Logs intake API v2, one log per event, source tenuvault.",
-    urlHint: "https://http-intake.logs.<site>/api/v2/logs, where <site> is your Datadog site, for example datadoghq.com, us3.datadoghq.com or datadoghq.eu.",
+    hint: "The logs intake address of your Datadog site, for example datadoghq.com, us3.datadoghq.com or datadoghq.eu.",
     urlPlaceholder: "https://http-intake.logs.datadoghq.com/api/v2/logs",
     headerName: "DD-API-KEY",
     headerEditable: false,
-    secretPrefix: "",
-    secretLabel: "API key",
+    secret: { label: "API key" },
     usesSecret: true,
     formats: ["flat-json"],
   },
@@ -86,12 +81,11 @@ export const WEBHOOK_PRESET_INFO: Record<WebhookPreset, WebhookPresetInfo> = {
     id: "sumo",
     label: "Sumo Logic",
     description: "HTTP Logs and Metrics Source. The address is the credential.",
-    urlHint: "The address of an HTTP Logs and Metrics Source. Anyone with this address can send data to it: treat it like a password.",
+    hint: "The presigned URL of an HTTP Logs and Metrics Source. Anyone with this address can send data to it: treat it like a password.",
     urlPlaceholder: "https://endpoint1.collection.sumologic.com/receiver/v1/http/...",
     headerName: null,
     headerEditable: false,
-    secretPrefix: "",
-    secretLabel: "Secret value",
+    secret: { label: "Secret value" },
     usesSecret: false,
     formats: ["flat-json", "cef", "envelope-v1"],
   },
@@ -99,13 +93,11 @@ export const WEBHOOK_PRESET_INFO: Record<WebhookPreset, WebhookPresetInfo> = {
     id: "elastic-agent",
     label: "Elastic Agent",
     description: "Custom HTTP Endpoint Logs integration with a secret header.",
-    urlHint: "The public https address in front of the Elastic Agent that runs the Custom HTTP Endpoint Logs integration, including its URL path.",
+    hint: "The https address of the Elastic Agent that runs the Custom HTTP Endpoint Logs integration, with port and URL path.",
     urlPlaceholder: "https://elastic-agent.example.com/tenuvault",
     headerName: "X-Elastic-Secret",
     headerEditable: true,
-    secretPrefix: "",
-    secretLabel: "Secret value",
-    secretHelp: "Enter the same header name and value in the integration's secret settings.",
+    secret: { label: "Secret value", help: "Enter the same header name and value in the integration's secret settings." },
     usesSecret: true,
     formats: ["flat-json", "envelope-v1"],
   },
@@ -121,8 +113,8 @@ export function channelFormat(channel: { format?: unknown; preset?: unknown }): 
 
 /** The value a secret header carries: the preset's scheme, then the stored secret. */
 export function secretHeaderValue(preset: WebhookPreset, secret: string): string {
-  const prefix = WEBHOOK_PRESET_INFO[preset].secretPrefix
-  return prefix && !secret.startsWith(prefix) ? `${prefix}${secret}` : secret
+  const { scheme } = WEBHOOK_PRESET_INFO[preset]
+  return scheme && !secret.startsWith(`${scheme} `) ? `${scheme} ${secret}` : secret
 }
 
 export const WEBHOOK_FORMAT_INFO: Record<WebhookFormat, { label: string; description: string }> = {

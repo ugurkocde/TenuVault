@@ -1,7 +1,9 @@
+import { type UiKey, uiKnown, uiLanguage, uiLocale, uiSource, uiText } from "@desktop/lib/i18n"
 import type { Tenant } from "~/contexts/TenantContext"
 import { featureCall } from "../../lib/feature-api"
 import type { NotificationEnvelope, NotificationEventType, NotificationSeverity } from "../../../shared/notifications/envelope"
 import type { CardLayout } from "../../../shared/notifications/layout"
+import type { ChannelKind } from "../../../shared/notifications/actors"
 import type { WebhookFormat } from "../../../shared/notifications/formats"
 import type { WebhookPreset } from "../../../shared/notifications/webhook-presets"
 import type { AlertConditions, AlertDelivery, WatcherAlerts } from "../../../shared/notifications/alerts"
@@ -10,7 +12,7 @@ import type { PublicSyslogSettings, SyslogFormat } from "../../../shared/notific
 
 export type { WatcherDeployAck, WatcherDeployPlanInput, WatcherDeployView, WatcherPreflight }
 
-export type ChannelKind = "local" | "webhook" | "teams" | "email" | "syslog"
+export type { ChannelKind } from "../../../shared/notifications/actors"
 
 export type EmailRecipient =
   | { type: "address"; address: string }
@@ -29,6 +31,8 @@ export interface DeliveryResult {
 export interface PublicChannel {
   id: string
   kind: ChannelKind
+  /** Effective visibility, including any inherited tenant preference. */
+  includeActor?: boolean
   title: string
   enabled: boolean
   urlHost: string | null
@@ -53,6 +57,12 @@ export interface WebhookRequestView {
   contentType: string
   headers: Array<{ name: string; value: string }>
   body: string
+  /** True for a delivery from before formats were recorded: built with the channel's settings now. */
+  rebuilt?: boolean
+  /** True when no attempt was made yet: this is what the channel would send now. */
+  queued?: boolean
+  /** True when the names that were sent are left out, because the channel may not show them any more. */
+  redacted?: boolean
 }
 
 export interface NotificationRule {
@@ -77,7 +87,7 @@ export interface ConditionalAccessWatchView {
 
 export interface AuditWatch {
   conditionalAccess: ConditionalAccessWatchView
-  watcherCheck?: { checkedAt: string; lastRunAt: string | null; stale: boolean; error: string | null; alertsHash?: string | null; runbookVersion?: string | null; alertsSource?: string | null }
+  watcherCheck?: { checkedAt: string; lastRunAt: string | null; stale: boolean; error: string | null; alertsHash?: string | null; runbookVersion?: string | null; alertsSource?: string | null; alertsState?: "active" | "paused" | null }
   enabled: boolean
   intervalMinutes: number
   categories: string[]
@@ -110,6 +120,10 @@ export interface WatcherAlertsStatus {
   runbookVersion: string | null
   /** Whether the watcher's runbook reads alerts.json; null while unknown. */
   readsAlertsFile: boolean | null
+  supportsAlertsV2?: boolean | null
+  paused?: boolean
+  reportedState?: "active" | "paused" | null
+  lastError?: string | null
   auto: boolean
   pushedAt: string | null
   pushedHash: string | null
@@ -122,6 +136,8 @@ export interface NotificationsStatus {
   rules: NotificationRule[]
   auditWatch: AuditWatch | null
   deliveries: DeliveryView[]
+  /** Applies to the entire queue, even though only recent deliveries are listed. */
+  deliveryQueueFull?: boolean
   licensed: boolean
   runtimeNote: string
   /** Why syslog channels only send while this computer runs TenuVault. */
@@ -182,6 +198,7 @@ export interface GroupResult {
 
 export interface AddChannelBody extends Omit<SyslogChannelBody, "format"> {
   kind: ChannelKind
+  includeActor?: boolean
   title?: string
   url?: string
   headerName?: string
@@ -207,6 +224,7 @@ export interface SyslogChannelBody {
 }
 
 export interface UpdateChannelBody extends Omit<SyslogChannelBody, "format"> {
+  includeActor?: boolean
   enabled?: boolean
   title?: string
   /** Replaces the stored URL; omit to keep it. */
@@ -271,7 +289,8 @@ export const notificationsApi = {
   /** Turning change watching off stays free on every plan. */
   revokeAuditWatch: (tenant: Tenant) => featureCall<{ auditWatch: AuditWatch }>(PATH, tenant, "revoke-audit-watch"),
   /** Writes the alerts to the watcher's alerts.json; auto turns updating on every change on or off. */
-  pushWatcherAlerts: (tenant: Tenant, body: { auto?: boolean; write?: boolean } = {}) => featureCall<{ watcherAlerts: WatcherAlertsStatus; alerts?: number; skipped?: string[]; uncovered?: NotificationEventType[]; desktopOnlySyslog?: string[] }>(PATH, tenant, "push-watcher-alerts", body),
+  pushWatcherAlerts: (tenant: Tenant, body: { auto?: boolean; write?: boolean } = {}) => featureCall<{ watcherAlerts: WatcherAlertsStatus; alerts?: number; skipped?: string[]; uncovered?: NotificationEventType[] }>(PATH, tenant, "push-watcher-alerts", body),
+  pauseWatcher: (tenant: Tenant) => featureCall<{ watcherAlerts: WatcherAlertsStatus }>(PATH, tenant, "revoke-pause-watcher"),
   /** Read-only Azure check before an in-app watcher setup. */
   watcherPreflight: (tenant: Tenant, body: WatcherDeployPlanInput) => featureCall<WatcherPreflight>(PATH, tenant, "watcher-preflight", { ...body }),
   watcherDeployStart: (tenant: Tenant, body: WatcherDeployPlanInput & { planHash?: string; ack: WatcherDeployAck }) => featureCall<{ job: WatcherDeployView }>(PATH, tenant, "watcher-deploy-start", { ...body }),
@@ -293,48 +312,56 @@ export const notificationsApi = {
 }
 
 /** Category names whose split form reads badly. */
-const CATEGORY_LABELS: Record<string, string> = {
-  EBookManagement: "eBook management",
-  EndpointPrivilegeMgmt: "Endpoint privilege management",
-  OnPremiseAccess: "On-premises access",
+const CATEGORY_LABELS: Record<string, UiKey> = {
+  EBookManagement: uiSource("notifications.ebookManagement"),
+  EndpointPrivilegeMgmt: uiSource("notifications.endpointPrivilegeManagement"),
+  OnPremiseAccess: uiSource("notifications.onPremisesAccess"),
 }
 
 /** "DeviceConfiguration" as "Device configuration" for display; the stored value stays the Graph name. */
 export function categoryLabel(category: string): string {
   const special = CATEGORY_LABELS[category]
-  if (special) return special
+  if (special) return uiText(special)
   const words = category.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").split(" ")
-  return words.map((word, index) => (index === 0 || /^[A-Z]{2,}$/.test(word) ? word : word.toLowerCase())).join(" ")
+  return uiKnown(words.map((word, index) => (index === 0 || /^[A-Z]{2,}$/.test(word) ? word : word.toLowerCase())).join(" "))
 }
 
-export function formatTime(value: string | null | undefined, fallback = "Never"): string {
+export function formatTime(value: string | null | undefined, fallback = uiText("common.never")): string {
   if (!value) return fallback
   const date = new Date(value)
-  return Number.isFinite(date.getTime()) ? date.toLocaleString() : fallback
+  return Number.isFinite(date.getTime()) ? date.toLocaleString(uiLocale()) : fallback
 }
 
 /** Plain labels for the event types a rule can match. */
-export const EVENT_TYPE_LABELS: Record<NotificationEventType, string> = {
-  "backup.failed": "Backup failed",
-  "backup.warning": "Backup completed with warnings",
-  "backup.succeeded": "Backup succeeded",
-  "backup.missed": "Backup missed",
-  "restore.completed": "Restore completed",
-  "restore.partial": "Restore partially completed",
-  "restore.failed": "Restore failed",
-  "drift.detected": "Drift detected",
-  "health.finding": "Health review finding",
-  "intune.change": "Intune change (audit watch)",
-  "entra.change": "Conditional Access change (audit watch)",
-  "credential.expiring": "Backup Reader certificate expiring",
-  "watcher.stale": "Watcher stale",
-  test: "Test notification",
+export const EVENT_TYPE_LABELS: Record<NotificationEventType, UiKey> = {
+  "backup.failed": uiSource("common.backupFailed"),
+  "backup.warning": uiSource("notifications.backupCompletedWithWarnings"),
+  "backup.succeeded": uiSource("notifications.backupSucceeded"),
+  "backup.missed": uiSource("notifications.backupMissed"),
+  "restore.completed": uiSource("notifications.restoreCompleted"),
+  "restore.partial": uiSource("notifications.restorePartiallyCompleted"),
+  "restore.failed": uiSource("notifications.restoreFailed"),
+  "drift.detected": uiSource("common.driftDetected"),
+  "health.finding": uiSource("notifications.healthReviewFinding"),
+  "intune.change": uiSource("notifications.intuneChangeAuditWatch"),
+  "entra.change": uiSource("notifications.conditionalAccessChangeAuditWatch"),
+  "credential.expiring": uiSource("notifications.certificateTokenOrProfileExpiring"),
+  "watcher.stale": uiSource("notifications.watcherStale"),
+  test: uiSource("notifications.testNotification"),
 }
 
-export const CHANNEL_KIND_LABELS: Record<ChannelKind, string> = {
-  local: "This computer",
-  webhook: "Webhook",
-  teams: "Teams",
-  email: "Email",
-  syslog: "Syslog over TLS",
+export const CHANNEL_KIND_LABELS: Record<ChannelKind, UiKey> = {
+  local: uiSource("common.thisComputer"),
+  webhook: uiSource("notifications.webhook"),
+  teams: uiSource("notifications.teams"),
+  email: uiSource("notifications.email"),
+  syslog: uiSource("notifications.syslogOverTls"),
+}
+
+const SERVICE_NAMES = { intune: "Intune", conditionalAccess: uiSource("common.conditionalAccess") } as const
+export type WatchedService = keyof typeof SERVICE_NAMES
+
+/** "Intune and Conditional Access", in the interface language. */
+export function serviceList(services: WatchedService[], type: "conjunction" | "disjunction" = "conjunction"): string {
+  return new Intl.ListFormat(uiLanguage(), { type }).format(services.map((service) => uiText(SERVICE_NAMES[service])))
 }

@@ -102,11 +102,22 @@ describe("the webhook channel dialog", () => {
     expect(formatSelect().value).toBe("flat-json")
     setValue(labelled("https URL"), "https://splunk.contoso.example:8088/services/collector/raw")
     expect(button(dialog(), "Add channel").disabled).toBe(true)
-    expect(dialog().textContent).toContain("Splunk HEC (raw) needs the HEC token.")
+    expect(dialog().textContent).toContain("Splunk HEC (raw) needs this value: HEC token.")
     setValue(labelled("HEC token"), "hec-token")
     expect(button(dialog(), "Add channel").disabled).toBe(false)
     await submit()
-    expect(state.added).toEqual([{ kind: "webhook", url: "https://splunk.contoso.example:8088/services/collector/raw", preset: "splunk-raw", format: "flat-json", headerName: "Authorization", headerValue: "hec-token", signRequests: false }])
+    expect(state.added).toEqual([{ kind: "webhook", url: "https://splunk.contoso.example:8088/services/collector/raw", preset: "splunk-raw", format: "flat-json", headerName: "Authorization", headerValue: "hec-token", signRequests: false, includeActor: false }])
+  })
+
+  it("keeps a picked format and signing when switching presets away and back", async () => {
+    await openAddWebhook()
+    setValue(formatSelect(), "cef")
+    const sign = () => [...dialog().querySelectorAll('input[type="checkbox"]')].find((input) => input.parentElement?.textContent?.startsWith("Sign requests")) as HTMLInputElement
+    act(() => sign().click())
+    act(() => preset("sumo").click())
+    act(() => preset("generic").click())
+    expect(formatSelect().value).toBe("cef")
+    expect(sign().checked).toBe(true)
   })
 
   it("Datadog takes only flat JSON", async () => {
@@ -124,7 +135,7 @@ describe("the webhook channel dialog", () => {
     setValue(formatSelect(), "cef")
     setValue(labelled("https URL"), "https://endpoint1.collection.sumologic.com/receiver/v1/http/abc")
     await submit()
-    expect(state.added).toEqual([{ kind: "webhook", url: "https://endpoint1.collection.sumologic.com/receiver/v1/http/abc", preset: "sumo", format: "cef" }])
+    expect(state.added).toEqual([{ kind: "webhook", url: "https://endpoint1.collection.sumologic.com/receiver/v1/http/abc", preset: "sumo", format: "cef", includeActor: false }])
   })
 
   it("editing a channel saved before presets sends only what changed", async () => {
@@ -138,6 +149,93 @@ describe("the webhook channel dialog", () => {
     await act(async () => { button(dialog(), "Save channel").click() })
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
     expect(state.updated).toEqual([{ channelId: "w1", body: { format: "cef" } }])
+  })
+
+  it("asks for a new secret when the destination changes, and offers signing only for a generic webhook", async () => {
+    state.status = { ...empty, channels: [legacyWebhook] }
+    const container = await render(ChannelsTab)
+    act(() => button(container, "Edit").click())
+    const sign = () => [...dialog().querySelectorAll('input[type="checkbox"]')].find((input) => input.parentElement?.textContent?.startsWith("Sign requests"))
+    expect(sign()).toBeDefined()
+    act(() => preset("datadog").click())
+    expect(sign()).toBeUndefined()
+    expect(button(dialog(), "Save channel").disabled).toBe(true)
+    expect(dialog().textContent).toContain("Saving removes the secret stored for the previous destination.")
+    setValue(labelled("API key"), "dd-key")
+    // The stored address belongs to the previous destination.
+    expect(button(dialog(), "Save channel").disabled).toBe(true)
+    setValue(labelled("https URL"), "https://http-intake.logs.datadoghq.com/api/v2/logs")
+    expect(button(dialog(), "Save channel").disabled).toBe(false)
+    // A key typed for one platform is not kept for the next one.
+    act(() => preset("splunk-raw").click())
+    expect(labelled("HEC token").value).toBe("")
+    setValue(labelled("HEC token"), "hec")
+    // Nor is its address.
+    expect(labelled("https URL").value).toBe("")
+    expect(button(dialog(), "Save channel").disabled).toBe(true)
+    setValue(labelled("https URL"), "https://splunk.example:8088/services/collector/raw")
+    // The original format is sent too, because the preset has another default.
+    setValue(formatSelect(), "envelope-v1")
+    await act(async () => { button(dialog(), "Save channel").click() })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expect(state.updated).toEqual([{ channelId: "w1", body: { url: "https://splunk.example:8088/services/collector/raw", preset: "splunk-raw", format: "envelope-v1", headerValue: "hec" } }])
+  })
+
+  it("keeps no address or secret when the kind of channel changes", async () => {
+    await openAddWebhook()
+    act(() => preset("datadog").click())
+    setValue(labelled("https URL"), "https://http-intake.logs.datadoghq.com/api/v2/logs")
+    setValue(labelled("API key"), "dd-key")
+    const kind = (value: string) => setValue(dialog().querySelector("select") as HTMLSelectElement, value)
+    kind("teams")
+    expect((dialog().querySelector('input[type="url"]') as HTMLInputElement).value).toBe("")
+    kind("webhook")
+    expect(labelled("API key").value).toBe("")
+    expect(button(dialog(), "Add channel").disabled).toBe(true)
+  })
+
+  it("never saves a stored signing key as a header value", async () => {
+    state.status = { ...empty, channels: [{ ...legacyWebhook, signRequests: true }] }
+    const container = await render(ChannelsTab)
+    act(() => button(container, "Edit").click())
+    const box = (text: string) => [...dialog().querySelectorAll('input[type="checkbox"]')].find((input) => input.parentElement?.textContent?.startsWith(text)) as HTMLInputElement
+    act(() => box("Remove the stored secret").click())
+    act(() => preset("datadog").click())
+    act(() => preset("generic").click())
+    // Coming back restores the stored secret together with its use.
+    expect(box("Sign requests").checked).toBe(true)
+    act(() => box("Sign requests").click())
+    expect(button(dialog(), "Save channel").disabled).toBe(true)
+    expect(dialog().textContent).toContain("The stored secret is a signing key")
+    setValue(labelled("Secret value"), "header-secret")
+    expect(button(dialog(), "Save channel").disabled).toBe(false)
+  })
+
+  it("keeps the own header name of an Elastic channel when coming back to it", async () => {
+    state.status = { ...empty, channels: [{ ...legacyWebhook, preset: "elastic-agent", format: "flat-json", headerName: "X-Own" }] }
+    const container = await render(ChannelsTab)
+    act(() => button(container, "Edit").click())
+    act(() => preset("sumo").click())
+    act(() => preset("elastic-agent").click())
+    expect(labelled("Secret header name").value).toBe("X-Own")
+  })
+
+  it("asks for the secret again when only the address changes", async () => {
+    state.status = { ...empty, channels: [legacyWebhook] }
+    const container = await render(ChannelsTab)
+    act(() => button(container, "Edit").click())
+    // Removing the stored secret is a choice for this platform only.
+    const remove = () => [...dialog().querySelectorAll('input[type="checkbox"]')].find((input) => input.parentElement?.textContent?.startsWith("Remove the stored secret")) as HTMLInputElement
+    act(() => remove().click())
+    act(() => preset("elastic-agent").click())
+    expect(labelled("Secret value").disabled).toBe(false)
+    act(() => preset("generic").click())
+    expect(remove().checked).toBe(false)
+    setValue(labelled("https URL"), "https://other.example/hook")
+    expect(dialog().textContent).toContain("A new address needs the secret again.")
+    expect(button(dialog(), "Save channel").disabled).toBe(true)
+    setValue(labelled("Secret value"), "fresh")
+    expect(button(dialog(), "Save channel").disabled).toBe(false)
   })
 
   it("the delivery view shows the webhook request as sent", async () => {

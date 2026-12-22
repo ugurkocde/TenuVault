@@ -1,3 +1,4 @@
+import { luminance, parseHexColor } from "../../src/shared/pdf/theme"
 import { readFileSync } from "node:fs"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
@@ -22,6 +23,7 @@ const discardCapture = vi.hoisted(() => vi.fn(async (_id: string) => undefined))
 
 vi.mock("../../src/renderer/lib/bridge", () => ({
   bridge: {
+    mcp: { status: async () => ({ enabled: true, serverRunning: true, pendingCount: 2, mode: "guarded-actions" }), onStatusChanged: () => () => undefined },
     app: { info: async () => ({}) },
     auth: { accounts: async () => [], packConsentPlan: async () => null },
     schedules: { list: async () => [] },
@@ -62,6 +64,9 @@ vi.mock("../../src/renderer/lib/appearance", () => ({ getAppearance: () => "ligh
 import { DesktopLayout } from "../../src/renderer/components/DesktopLayout"
 import { feedbackPageLabel } from "../../src/shared/feedback"
 import { FrameworkNavigation } from "../../src/renderer/components/FrameworkNavigation"
+import { OibNavigation } from "../../src/renderer/components/OibNavigation"
+import { jobRoute, type OibJob } from "../../src/renderer/components/oib/jobs"
+import { OIB_LEGACY_REDIRECTS, type OibFlow } from "../../src/renderer/components/oib/routes"
 import { CustomizeCard } from "../../src/renderer/pages/OibPage"
 import { SettingsSectionNav } from "../../src/renderer/pages/SettingsPage"
 import { ViewAllActivityButton } from "../../src/portal/app/portal/dashboard/page"
@@ -131,10 +136,11 @@ describe("sidebar plan badges for paid screens", () => {
   })
 
   it("badges each hub by all of its tabs, and the audit log and Sync by their feature", () => {
+    expect(NAV_PLAN_FEATURES["/portal/mcp"]).toEqual(["mcpServer"])
     expect(NAV_PLAN_FEATURES["/portal/audit"]).toEqual(["auditLog"])
     expect(NAV_PLAN_FEATURES["/portal/sync"]).toEqual(["sync"])
     for (const hub of HUBS) expect(NAV_PLAN_FEATURES[`/portal/${hub.id}`]).toEqual(hub.tabs.map((tab) => tab.feature))
-    expect(Object.keys(NAV_PLAN_FEATURES).sort()).toEqual(["/portal/alerts", "/portal/audit", "/portal/changes", "/portal/governance", "/portal/operations", "/portal/reports", "/portal/sync"])
+    expect(Object.keys(NAV_PLAN_FEATURES).sort()).toEqual(["/portal/alerts", "/portal/audit", "/portal/changes", "/portal/governance", "/portal/mcp", "/portal/operations", "/portal/reports", "/portal/sync"])
   })
 
   it("lists Sync directly under Drift Detection, with its hint", async () => {
@@ -249,6 +255,41 @@ describe("sidebar plan badges for paid screens", () => {
     expect((await myBaselines()).textContent).toBe("My baselines")
     licenseStatus.current = null
     expect((await myBaselines()).textContent).toBe("My baselines")
+  })
+})
+
+describe("OpenIntuneBaseline sub-menu", () => {
+  const links = async (route: string) => {
+    selectTenant()
+    licenseStatus.current = statusFor("community")
+    return [...(await render(createElement(OibNavigation), route)).querySelectorAll("a")]
+  }
+
+  it("opens the overview from the entry and lists Deploy, Manage, Validate and Customise beneath it", async () => {
+    expect((await links("/portal/dashboard")).map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["OpenIntuneBaseline", "/portal/oib"],
+      ["Deploy", "/portal/oib/deploy"],
+      ["Manage", "/portal/oib/manage/existing"],
+      ["Validate", "/portal/oib/validate"],
+      ["CustomisePro", "/portal/oib/customise"],
+    ])
+  })
+
+  it("fills one entry for the open screen, and Manage on both of its tabs", async () => {
+    const filled = async (route: string) => (await links(route)).filter((link) => link.getAttribute("aria-current") === "page" || link.className.includes("bg-primary")).map((link) => link.getAttribute("href"))
+    expect(await filled("/portal/dashboard")).toEqual([])
+    expect(await filled("/portal/oib")).toEqual(["/portal/oib"])
+    expect(await filled("/portal/oib/deploy")).toEqual(["/portal/oib/deploy"])
+    expect(await filled("/portal/oib/manage/existing")).toEqual(["/portal/oib/manage/existing"])
+    expect(await filled("/portal/oib/manage/assignments")).toEqual(["/portal/oib/manage/existing"])
+    expect(await filled("/portal/oib/customise")).toEqual(["/portal/oib/customise"])
+  })
+
+  it("sends the old routes to the screen that a job of the same workflow returns to", () => {
+    const job = (flow: OibFlow) => ({ flow }) as OibJob
+    expect(OIB_LEGACY_REDIRECTS).toEqual({ new: jobRoute(job("new")), existing: jobRoute(job("existing")), assign: jobRoute(job("assign")), manage: jobRoute(job("existing")) })
+    expect(jobRoute(job("validate"))).toBe("/portal/oib/validate")
+    expect(jobRoute({} as OibJob)).toBe("/portal/oib")
   })
 })
 
@@ -451,6 +492,17 @@ describe("sidebar groups and Help", () => {
     expect(hrefs(groupOf(container, "Protect"))).toEqual(["/portal/backup", "/portal/app-backup", "/portal/drift", "/portal/sync", "/portal/alerts"])
     expect(hrefs(groupOf(container, "Baselines"))).toEqual(expect.arrayContaining(["/portal/oib", "/portal/frameworks/cis-benchmarks", "/portal/frameworks"]))
     expect(hrefs(groupOf(container, "Oversight"))).toEqual(["/portal/reports", "/portal/audit", "/portal/governance", "/portal/changes", "/portal/operations"])
+  })
+
+  it("keeps MCP above Settings and shows the listener, approvals and upgrade badge", async () => {
+    licenseStatus.current = statusFor("community")
+    selectTenant()
+    const container = await render(createElement(DesktopLayout))
+    const link = container.querySelector('aside a[href="/portal/mcp"]')!
+    expect(link.nextElementSibling?.getAttribute("href")).toBe("/portal/settings")
+    expect(link.textContent).toContain("Pro")
+    expect(link.querySelector('[aria-label="2 pending approvals"]')).not.toBeNull()
+    expect(link.querySelector('[aria-label="Local MCP server running"]')).not.toBeNull()
   })
 
   it("keeps Settings and License in the footer and moves What's new, Share feedback and Support into Help", async () => {
@@ -742,6 +794,9 @@ describe("folding sidebar groups", () => {
     licenseStatus.current = statusFor("pro")
     selectTenant()
     const container = await render(createElement(DesktopLayout), "/portal/reports")
+    for (const group of ["Protect", "Baselines", "Oversight"]) {
+      expect(head(container, group).classList.contains("min-h-6")).toBe(true)
+    }
     const oversight = head(container, "Oversight")
     expect(oversight.getAttribute("aria-expanded")).toBe("true")
     await act(async () => oversight.click())
@@ -758,6 +813,12 @@ describe("folding sidebar groups", () => {
     expect(head(again, "Oversight").textContent).toBe("Oversight")
     expect(head(again, "Protect").getAttribute("aria-expanded")).toBe("true")
     localStorage.removeItem("tenuvault.sidebar.folded")
+  })
+
+  it("keeps muted text readable on the light gray background", () => {
+    const css = readFileSync("src/renderer/desktop.css", "utf8")
+    const gray = (shade: number) => luminance(parseHexColor(css.split(`--color-gray-${shade}: `)[1]?.split(";")[0])!)
+    expect((gray(50) + 0.05) / (gray(500) + 0.05)).toBeGreaterThanOrEqual(4.5)
   })
 
   it("rings the keyboard-focused row of the sidebar menus, whose fill alone is too soft to see", () => {
@@ -787,4 +848,21 @@ describe("folding sidebar groups", () => {
     // No row fades its fill or label: the open page's white label never passes through its background's shade.
     for (const row of container.querySelectorAll("[data-nav-row]")) expect(row.className, row.textContent ?? "").not.toMatch(/\btransition(-colors|-all)?\b/)
   })
+})
+
+it("leaves Settings Explorer open and marks both existing-policy actions as Pro for Community", async () => {
+  const { ExistingPolicyActionSelect } = await import("../../src/renderer/components/oib/ExistingPolicyActionSelect")
+  selectTenant()
+  licenseStatus.current = statusFor("community")
+  const community = await render(createElement(DesktopLayout))
+  expect(sidebarLink(community, "/portal/settings-explorer").textContent).toBe("Settings Explorer")
+  const selectAction = (plan: "community" | "pro" | null) => createElement(ExistingPolicyActionSelect, {
+    value: "new-unassigned", onChange: () => undefined, feature: "replaceRestore", plan,
+  })
+  const locked = await render(selectAction("community"))
+  expect(locked.querySelectorAll("label")[0]?.textContent?.trim()).toBe("Create a new, unassigned policy")
+  expect(locked.querySelectorAll("label")[1]?.textContent?.trim()).toBe("Replace the existing policy")
+  expect(locked.querySelector("legend")?.textContent?.trim()).toBe("Existing policies Pro")
+  expect((await render(selectAction("pro"))).textContent).not.toContain("Pro")
+  expect((await render(selectAction(null))).textContent).not.toContain("Pro")
 })

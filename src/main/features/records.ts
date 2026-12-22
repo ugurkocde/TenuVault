@@ -221,14 +221,14 @@ export class TenantRecords {
   }
 
   /**
-   * Retention: removes the oldest records (by last update) that `removable` allows until at
-   * most `keep` records of the domain remain, in one write. Records `removable` refuses are
-   * always kept, even above `keep`. Returns how many were removed.
+   * Retention: removes the oldest records (by last update, or by creation with `by`) that
+   * `removable` allows until at most `keep` records of the domain remain, in one write. Records
+   * `removable` refuses are always kept, even above `keep`. Returns how many were removed.
    */
-  prune<T>(domain: string, tenantId: string, keep: number, removable: (record: Stored<T>) => boolean): number {
+  prune<T>(domain: string, tenantId: string, keep: number, removable: (record: Stored<T>) => boolean, by: "updatedAt" | "createdAt" = "updatedAt"): number {
     const records = this.readRecords<T>(domain, tenantId)
     if (records.length <= keep) return 0
-    const candidates = records.filter((record) => removable(record)).sort((a, b) => a.updatedAt.localeCompare(b.updatedAt))
+    const candidates = records.filter((record) => removable(record)).sort((a, b) => a[by].localeCompare(b[by]))
     const drop = new Set(candidates.slice(0, records.length - keep).map((record) => record.id))
     if (!drop.size) return 0
     this.save(domain, tenantId, records.filter((record) => !drop.has(record.id)))

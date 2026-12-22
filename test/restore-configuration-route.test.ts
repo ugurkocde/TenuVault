@@ -1,12 +1,14 @@
 vi.hoisted(() => vi.stubGlobal("__TV_LAB_EXPANDED_ENTRA__", true))
 
 import { afterEach, expect, it, vi } from "vitest"
-import { DEFERRED_RESTORE_MESSAGE, DIRECTORY_REVIEW_FOLDERS } from "../src/shared/intune/directory-review-folders"
+import { deferredPrivilegedRestore, DEFERRED_RESTORE_MESSAGE, DIRECTORY_REVIEW_FOLDERS } from "../src/shared/intune/directory-review-folders"
 import { INTUNE_TYPES, restoreCapability } from "../src/shared/intune/registry"
 import { moduleForFolder } from "../src/shared/services/modules"
 import { POST as restorePreview } from "../src/portal/app/api/restore-preview/route"
 import { POST as restoreDirectory } from "../src/portal/app/api/restore-directory/route"
 import { POST } from "../src/portal/app/api/restore-configuration/route"
+import { setDirectoryRestoreService } from "../src/main/restore/directory-dispatch"
+import type { DirectoryRestoreService } from "../src/main/restore/directory-service"
 import { setIdentityRestoreDispatch, setIdentityRestorePreviews } from "../src/main/restore/dispatch"
 import type { IdentityRestoreService } from "../src/main/restore/service"
 import { requiredFeatures } from "../src/main/api/plan-gates"
@@ -19,6 +21,7 @@ const base = { tenantId: tenant, appId: "app", clientSecret: "placeholder", stor
 const request = (body: object) => new Request("http://localhost/api/restore-configuration", { method: "POST", body: JSON.stringify(body) }) as Parameters<typeof POST>[0]
 afterEach(() => vi.unstubAllGlobals())
 function world(owner = tenant) {
+  setDirectoryRestoreService({ unfinished: async () => ({ pages: [] }) } as unknown as DirectoryRestoreService)
   const prepare = vi.fn(async () => ({ id: "run" })), review = vi.fn(async () => ({ fingerprint: "reviewed", kind: "authentication", changes: [] })), confirm = vi.fn(async () => {})
   setIdentityRestorePreviews({ prepare, review, confirm } as unknown as IdentityRestoreService)
   const restore = vi.fn(async () => ({ path, success: true }))
@@ -70,7 +73,11 @@ it("makes backup-only Intune and Entra types unavailable in either preview mode 
   const folders = backupOnlyTypes.map(type => type.folder)
   expect(folders).toEqual(expect.arrayContaining(["DeviceRegistrationPolicy", "MdmEnrollmentPolicies", "MamEnrollmentPolicies", "Organization"]))
   expect(backupOnlyTypes.some(type => restoreCapability(type) === "metadata")).toBe(true)
-  const paths = folders.map(folder => `backup/${folder}/fixture.json`)
+  const blockers = new Map(backupOnlyTypes.map(type => [
+    `backup/${type.folder}/fixture.json`,
+    !deferredPrivilegedRestore(type.folder) && restoreCapability(type) === "metadata" ? type.limitation ?? DEFERRED_RESTORE_MESSAGE : DEFERRED_RESTORE_MESSAGE,
+  ]))
+  const paths = [...blockers.keys()]
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (url.includes("oauth2") && String(init?.body).includes("storage.azure.com")) return Response.json({ access_token: "test-token" })
@@ -86,7 +93,7 @@ it("makes backup-only Intune and Entra types unavailable in either preview mode 
     const { items } = await response.json()
     expect(items).toHaveLength(paths.length)
     for (const item of items) {
-      expect(item).toMatchObject({ blocker: DEFERRED_RESTORE_MESSAGE, replaceBlocker: DEFERRED_RESTORE_MESSAGE })
+      expect(item).toMatchObject({ blocker: blockers.get(item.path), replaceBlocker: blockers.get(item.path) })
       expect(item.live).toBeUndefined()
     }
   }
@@ -97,8 +104,17 @@ it("makes backup-only Intune and Entra types unavailable in either preview mode 
     const directory = await restoreDirectory(request({ ...base, path, stage: "object" }))
     for (const response of [configuration, directory]) {
       expect(response.status).toBe(422)
-      expect(await response.json()).toEqual({ error: DEFERRED_RESTORE_MESSAGE })
+      expect(await response.json()).toEqual({ error: blockers.get(path) })
     }
   }
   expect(fetcher).not.toHaveBeenCalled()
+})
+
+it("blocks desktop configuration confirmation during an unfinished identity restore", async () => {
+  const state = world()
+  setDirectoryRestoreService({ unfinished: async () => ({ pages: [{ path: "backup/Users/one.json" }] }) } as unknown as DirectoryRestoreService)
+  const result = await POST(request({ ...base, action: "restore", runId: "run", fingerprint: "reviewed" }))
+  expect(result.status).toBe(409)
+  expect(state.confirm).not.toHaveBeenCalled()
+  expect(state.restore).not.toHaveBeenCalled()
 })

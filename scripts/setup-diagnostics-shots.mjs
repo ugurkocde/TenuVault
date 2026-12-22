@@ -206,7 +206,7 @@ try {
   await diagnosticsStatus({ state: "unasked", policy: false, reminder: { setup: false, signin: true } })
   await evaluate(`Promise.all([
     window.tenuvault.storage.setItem("tenuvault_tenants", "[]"),
-    window.tenuvault.storage.setItem("tenuvault.onboarding.draft", ${JSON.stringify(JSON.stringify({ step: 1, tenant: "contoso.onmicrosoft.com", clientId: CLIENT_ID, displayName: "Contoso", account: null, signedInAt: NOW }))}),
+    window.tenuvault.storage.setItem("tenuvault.onboarding.draft", ${JSON.stringify(JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: "contoso.onmicrosoft.com", clientId: CLIENT_ID, displayName: "Contoso", account: null, signedInAt: NOW }))}),
   ])`)
   await setTheme("light")
   await evaluate(`location.hash = "#/portal/onboarding"; location.reload()`)

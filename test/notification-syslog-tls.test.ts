@@ -1,15 +1,12 @@
-import { readFileSync } from "node:fs"
 import { createServer as createNetServer, type AddressInfo, type Server as NetServer, type Socket } from "node:net"
-import { join } from "node:path"
 import { createServer as createTlsServer, type Server as TlsServer } from "node:tls"
 import { afterEach, describe, expect, it } from "vitest"
 import { sendSyslog, type SyslogLookup } from "../src/main/features/notifications/syslog"
 import { octetFrame } from "../src/shared/notifications/syslog"
+import { hasOpenssl, makeSyslogCertificates } from "./syslog-certificates"
 
-const fixture = (name: string) => readFileSync(join(__dirname, "fixtures", "syslog", name), "utf8")
-const CA = fixture("ca.pem")
-const SERVER = { cert: fixture("server.pem"), key: fixture("server-key.pem") }
-const UNTRUSTED = { cert: fixture("untrusted.pem"), key: fixture("untrusted-key.pem") }
+// Without openssl these tests are skipped on a developer's computer, never in CI.
+const { ca: CA, server: SERVER, untrusted: UNTRUSTED } = hasOpenssl || process.env.CI ? makeSyslogCertificates() : { ca: "", server: { cert: "", key: "" }, untrusted: { cert: "", key: "" } }
 
 /** Every name resolves to loopback, where the test server listens. */
 const loopback: SyslogLookup = async () => [{ address: "127.0.0.1", family: 4 }]
@@ -48,7 +45,7 @@ async function rawServer(onConnection: (socket: Socket) => void) {
 
 const frame = octetFrame("<134>1 2026-11-30T10:00:00.000Z host TenuVault - test - CEF:0|UgurLabs|TenuVault|1.0|test|Grüße ✓|3|msg=ok")
 
-describe("syslog over TLS transport", () => {
+describe.runIf(CA)("syslog over TLS transport", () => {
   it("writes one octet counted frame to a collector its CA certificate trusts", async () => {
     const server = await collector()
     const arrived = server.nextMessage()

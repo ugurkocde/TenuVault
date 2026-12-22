@@ -3,7 +3,102 @@ title: "Work with other admins in one tenant"
 description: Let several Microsoft tenant admins share one TenuVault setup for a tenant, with one app registration, one Azure storage account and the same backups, policies and restores for everyone.
 ---
 
+<!-- nightly-0.7 -->
+
 Several admins can use TenuVault for the same tenant, each on their own computer and with their own sign-in. When the tenant's backups are in an Azure storage account, every admin sees, compares and restores the same backups, with no key to hand over. This page lists what the admins share and what stays on each computer.
+
+## Share a schedule on one Windows computer
+
+Pro and MSP operators can manage one tenant schedule from separate Windows profiles. The optional service runs while everyone is signed out. Each operator signs in personally for manual actions and restores.
+
+:::caution[Choose a dedicated operator group]
+Operators can export the service recovery key and change the schedule. Create a dedicated local or domain group and add only trusted administrators. The installer accepts groups with a relative ID of 1000 or higher and the built-in Administrators group.
+:::
+
+### 1. Check prerequisites
+
+Install TenuVault for all users under `Program Files`. Reserve **512 MiB per tenant** for the private app copy and **512 MiB extra per machine** to stage one update at a time. Allow additional space for backups, queued copies and logs.
+
+The release installer script is signed. If your organization enforces AllSigned, trust the publisher for both the installing administrator and SYSTEM. Application control must allow the signed script to run in Full Language mode. Constrained Language Mode blocks the Windows access control and file operations it uses.
+
+### 2. Install the tenant service
+
+In elevated Windows PowerShell, open the installation's `resources\managed` directory. Enter the tenant ID and the name of your dedicated Windows group. Choose one installation command below.
+
+```powershell
+$tenant = Read-Host 'Tenant ID'
+$group = Read-Host 'Windows operator group'
+```
+
+**Local storage with an optional secondary folder**
+
+```powershell
+.\Install-TenuVaultService.ps1 -TenantId $tenant `
+  -OperatorGroup $group -SecondaryFolder 'E:\Offsite'
+```
+
+Use an existing folder. Omit `-SecondaryFolder` to skip secondary copies.
+
+**Amazon S3 secondary copies**
+
+```powershell
+.\Install-TenuVaultService.ps1 -TenantId $tenant `
+  -OperatorGroup $group -S3Bucket 'example-archive' `
+  -S3Region 'eu-west-1' -S3AccountId '123456789012' -S3Prefix "daily/$tenant"
+```
+
+Replace the example bucket, region, account ID and prefix. Optional parameters are `-S3KmsKey`, `-AwsProfile` and `-AwsConfigFile`. Use an existing config file under Program Files. Administrators or Windows must control the file and its parent folders.
+
+**Azure primary storage**
+
+```powershell
+.\Install-TenuVaultService.ps1 -TenantId $tenant `
+  -OperatorGroup $group -AzureStorageAccount 'examplestorage'
+```
+
+Replace the example account with the same account used in each desktop profile to share live history. You can add the folder or S3 options above.
+
+### 3. Grant storage access
+
+* **Folder**. Grant `NT SERVICE\TenuVaultBackup-<tenant-guid>` read and modify rights to the secondary folder. For a UNC share, grant share and file permissions to the domain computer account. Mapped user drives are unavailable when signed out.
+* **S3**. Give the service credentials, such as a workload role, with read and write access to the prefix. An interactive user's AWS profile is separate. See [Secondary copies](/settings/#secondary-copies).
+* **Azure**. Provision the containers and grant the application's Backup Reader access to read and create blobs. The service cannot prune Azure backups.
+
+### 4. Enroll the first operator
+
+1. Open **Settings** > **Storage and recovery** > **Shared administration** and connect. Save a paused policy with the intended workloads and scope. This publishes the desktop app registration for other operators. For Azure, use a profile configured for the service’s storage account the first time. Later saves from other profiles keep those storage details. Save again after changing the registration or tenant name.
+2. Save the service recovery key separately from the backups. Save the public certificate, upload it to the read-only Backup Reader registration and verify its client ID with Microsoft. The service keeps its own private key.
+3. Pause personal schedules in each profile and check Azure Automation for duplicate runs. Set the time, time zone and retention. Enable the approved destination if desired. Saving with copies enabled writes and reads back a small `.check` file. Enable the shared schedule and save.
+
+### 5. Verify the schedule and hand off
+
+Reload shared settings. If another request is keeping the service busy, wait a moment and select **Retry connection**. Check the service licence expiry and, after the first scheduled run, **Last successful backup**. A recent service check alone does not confirm a backup. Open a licensed, connected desktop periodically to renew the licence. Review **Recent service operations** for changes by Windows SID. After an interrupted run, check storage before starting a replacement. Later scheduled slots continue automatically.
+
+The next operator selects **Join this computer’s shared setup**, enters the tenant ID and signs in. Reload shared settings before editing. A stale revision cannot overwrite a colleague's changes.
+
+**Local history**. Without Azure, service backups live under `%ProgramData%\TenuVaultBackup-<tenant-guid>\Backups`. Operators can read the encrypted files. Save the desktop's own recovery key before importing the service recovery key. Choose **Copy service history** to verify and copy the backups into this profile. Repeat to pick up later runs.
+
+**Retention**. Connected desktops keep the longer of the personal and shared Azure retention periods. Either setting can keep all backups. Cleanup waits during a temporary service outage, a run or a pending read from any copy destination. After 24 unsuccessful source reads, automatic retries stop and retention stays paused. Check access, then retry or explicitly discard unfinished copies. Removing the service or losing operator access disconnects this profile on the next check. Use **Disconnect** to stop checking shared retention and schedule conflicts in this profile. The shared schedule keeps running. Align retention separately on desktops that have never connected to the service.
+
+### Keep a recovery index
+
+After a verified copy, choose **Save service recovery index** in **Shared administration** or **Save recovery index** in **Secondary copies** for desktop backups. Save a fresh index after new copies and before changing or disabling a destination. Each JSON file lists the current destination and its verified backup IDs, UTC capture dates and exact `.tvc` catalog names. It contains no recovery key.
+
+If Windows cannot restrict the key or index to your account, select **Choose another location**. Use **Save here anyway** only if you control access to the destination. Anyone with access can read the file.
+
+Include both files in your recovery plan. Store the index off the computer in a protected location separate from the key and backups. On a replacement computer, import the matching recovery key. For S3, choose **Recover from Amazon S3**, enter the destination details from the index and paste the catalog name for the capture you want. Check the capture date before importing. No bucket listing permission is needed.
+
+### Upgrade or remove
+
+Windows keeps the service host, app and license verification keys up to date from the machine-wide TenuVault installation. One **TenuVault Backup Service Updates** task runs as SYSTEM at startup and every four hours. The all-users setup installer also requests an immediate check. MSI and background updates can take until the next check. Keep the desktop installed in the same location.
+
+The task installs only newer versions from the same verified publisher. It compares the full version, including the nightly build number. For example, a newer 0.7.0 nightly replaces an older one, and stable 0.7.0 replaces any 0.7.0 nightly. The task skips equal versions and downgrades.
+
+Each tenant service restarts separately. Windows keeps the previous copy until the new worker answers a health check and restores it if startup fails. Open **Shared administration** and reload settings to see the running version and the time, target version and result of the last update attempt.
+
+To retry immediately, run the task in Task Scheduler. For a manual repair, a deliberate downgrade or a move to a new installation directory, open the trusted installation's `resources\managed` directory in elevated Windows PowerShell and run `.\Install-TenuVaultService.ps1 -TenantId $tenant -Update`. This replaces the tenant's service even when the version is the same or older and registers the task at that location. A later check can upgrade the service again.
+
+Before uninstalling the desktop, run `.\Install-TenuVaultService.ps1 -TenantId $tenant -Remove` for each tenant. Removal keeps encrypted state and backup data. Removing the last service deletes the update task. Finish or explicitly discard outstanding copies before changing destinations. Reinstall with the new options and save the revised policy. A change of primary storage pauses the schedule. Save the service recovery key again before resuming local backups or secondary copies.
 
 ## What the admins share
 
@@ -17,7 +112,9 @@ Several admins can use TenuVault for the same tenant, each on their own computer
 
 ## Set up a second admin
 
-The quickest way is a setup file. An admin who already uses TenuVault for the tenant opens **Settings** > **Import and export**, selects **Export settings**, ticks the tenant and **Include connection details**, and sends the file. The file holds the tenant ID, the client ID, the storage account and settings such as the services that are on and what is backed up. It holds no secret or sign-in. See [Import and export](/settings/#import-and-export).
+[Hosted settings sync](/settings/#hosted-settings-sync) is **optional and off by default for each tenant**. Once an eligible admin turns it on, admins with an active **Global Administrator** or **Intune Administrator** role who sign in to the same tenant receive the shared settings automatically, including on a new device, unless their profile opts out. The app registration must [include directory roles in the ID token](/getting-started/app-registration/#enable-directory-roles-for-hosted-settings). Each admin still needs their own Azure access.
+
+To share settings yourself, open **Settings** > **Import and export**, select **Export settings**, tick the tenant and **Include connection details**, and send the file. The file holds the tenant ID, the client ID, the storage account and settings such as the services that are on and what is backed up. It holds no secret or sign-in. See [Import and export](/settings/#import-and-export).
 
 1. Make sure the admin is in the admin group with the roles above, and, if sign-in is restricted, in the group that may sign in. See [Restrict who can sign in](/deploy/#restrict-who-can-sign-in).
 2. The admin installs TenuVault, selects **Connect your tenant**. On **How do you want to connect?**, the admin selects **Another admin sent you a setup file?**. See [Set up from a file](/getting-started/connect-tenant/#set-up-from-a-file).
@@ -29,7 +126,7 @@ To set up the second admin by hand instead:
 
 1. Make sure the admin is in the admin group with the roles above, and, if sign-in is restricted, in the group that may sign in. See [Restrict who can sign in](/deploy/#restrict-who-can-sign-in).
 2. The admin installs TenuVault and selects **Connect your tenant**. See [Start TenuVault for the first time](/getting-started/first-launch/).
-3. They choose **Your own app registration** and open **Can’t sign in as an admin here?**. Then they select **I already have an app registration**. They enter the tenant ID and the client ID of the existing app registration and sign in with their own account. An admin who can grant admin consent can select **Set up with Microsoft sign-in** instead: TenuVault finds the existing app registration and uses it. See [Sign in to your tenant](/getting-started/connect-tenant/).
+3. They choose **Your own app registration**, then select **I already have an app registration**. They enter the tenant ID and the client ID of the existing app registration and sign in with their own account. An admin who can grant admin consent can select **Set up with Microsoft sign-in** instead: TenuVault finds the existing app registration and uses it. See [Sign in to your tenant](/getting-started/connect-tenant/).
 4. On the **Storage** step, they select **Your Azure storage account**, choose the same storage account and wait for **Access confirmed**. Then they select **Start first backup**. No recovery key is needed.
 5. The existing backups appear in **Backup & Restore** right away.
 
@@ -44,9 +141,9 @@ Treat write access to backup containers as privileged. An admin may restore conf
 
 | | What it means |
 | --- | --- |
-| Settings | Appearance, notifications, PDF branding, updates and the other entries in [Settings](/settings/) apply to that computer only. To give another admin the same settings, send them a file from [Import and export](/settings/#import-and-export): they review each setting before it applies. |
-| Schedules | Each computer runs its own [schedule](/backups/schedules/) while TenuVault runs there. Two admins with a daily schedule make two backups a day. Usually one computer, or [cloud backups](/backups/cloud/), runs the schedule and the others back up by hand. |
-| Retention | Every computer applies its own **Keep backups for** setting to all of the tenant's backups in the storage account, so the shortest setting among the admins wins. Agree on one value. See [Retention](/backups/storage/#retention). |
+| Settings | Profiles can use their own settings, receive [hosted settings](/settings/#hosted-settings-sync), or review and apply a file from [Import and export](/settings/#import-and-export). |
+| Schedules | One participating installation runs the synced desktop schedule. Independent [schedules](/backups/schedules/) can still run when admins configure them separately. |
+| Retention | **Keep backups for** is shared by hosted sync. Independently configured profiles may apply different retention to the same Azure backups. See [Retention](/backups/storage/#retention). |
 | Backup Reader | A Backup Reader certificate belongs to one computer. See [Backup Reader for scheduled backups](/backups/backup-reader/). |
 | Sign-in | Each admin's sign-in and token cache stay on their computer. |
 | Recovery key | Only for backups kept on that computer, and for older Azure backups that an earlier TenuVault version encrypted. Azure backups made by this version do not need it. See [Encryption and recovery key](/security/encryption/). |

@@ -62,6 +62,8 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
       ] },
       { id:other.tenantId, title:'Litware Dev', connected:false, notice:'This tenant is not connected on this computer, so its settings are skipped.', items:[], setup:other },
     ] }
+    // The service check that tells the wizard and Settings whether the TenuVault app can be used.
+    handle('auth:tenuvaultAppAvailable', () => true)
     handle('setup:checkPermissions', () => ({missing:[]}))
     handle('setup:clipboardIds', () => null)
     handle('settings:import', () => transferPreview)
@@ -74,6 +76,7 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
     await sleep(1000)
     await scrollAll(0)
     await evaluate('document.fonts.ready.then(() => true)')
+    if (name === 'license' && await evaluate("document.body.innerText.includes('Your saved key is not active')")) throw new Error("Active license fixture shows an inactive key")
     await screenshot(name)
   }
   const captureCloud = async () => {
@@ -91,6 +94,133 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
     await evaluate('location.reload()')
     await sleep(1500)
     await send('Emulation.setDeviceMetricsOverride', {width:1440, height:1000, deviceScaleFactor:Number(process.env.MARKETING_SCALE ?? 2), mobile:false})
+  }
+  if (process.env.DOCS_SHOTS_ONLY === 'schedule') {
+    const route = '#/portal/backup?tab=schedule'
+    const metrics = (width, height) => send('Emulation.setDeviceMetricsOverride', {
+      width, height, deviceScaleFactor: Number(process.env.MARKETING_SCALE ?? 2), mobile: false,
+    })
+    const setValue = (id, value) => evaluate(`(() => {
+      const field = document.getElementById(${JSON.stringify(id)})
+      const prototype = field instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype
+      Object.getOwnPropertyDescriptor(prototype, 'value').set.call(field, ${JSON.stringify(value)})
+      field.dispatchEvent(new Event(field instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true }))
+    })()`)
+    const radio = frequency => evaluate(`document.getElementById('schedule-frequency-${frequency}').click()`)
+    const [earlyTime, lateTime] = await evaluate(`['02:00', '14:00'].map(time =>
+      new Date('2000-01-01T' + time + ':00Z').toLocaleTimeString(undefined, {hour:'2-digit', minute:'2-digit', timeZone:'UTC'}))`)
+    const shot = async name => {
+      await scrollAll(0)
+      await screenshot(name)
+    }
+    await send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]})
+
+    await main.evaluate(`(() => {
+      const req = process.getBuiltinModule('module').createRequire(process.cwd() + '/docs-shots.cjs')
+      const { ipcMain } = req('electron')
+      const handle = (channel, fn) => { ipcMain.removeHandler(channel); ipcMain.handle(channel, (_event, ...args) => fn(...args)) }
+      const M = globalThis.__marketingMock
+      M.preferences.closedAppBackups = true
+      handle('backgroundLaunch:status', () => ({supported:true, active:true}))
+      handle('backgroundLaunch:retry', () => ({supported:true, active:true}))
+      const appInfo = ipcMain._invokeHandlers.get('app:info')
+      ipcMain.removeHandler('app:info')
+      ipcMain.handle('app:info', async (event, ...args) => ({...await appInfo(event, ...args), platform:'win32'}))
+      handle('schedules:set', () => { throw new Error('Screenshot fixture must not save a schedule') })
+    })()`)
+
+    await metrics(1440, 1720)
+    await capture('backup-schedule', route, 'Next runs')
+
+    await evaluate(`(() => {
+      const daily = document.getElementById('schedule-frequency-daily')
+      daily.focus()
+      daily.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true}))
+    })()`)
+    if (!await evaluate(`document.activeElement?.id === 'schedule-frequency-weekly'
+      && document.activeElement?.getAttribute('aria-checked') === 'true'`)) throw new Error('Arrow key did not select and focus Weekly')
+    for (const day of ['Monday', 'Wednesday', 'Friday', 'Sunday']) {
+      await evaluate(`document.querySelector('#schedule-weekdays-label + div button[aria-label="${day}"]').click()`)
+    }
+    await click('Add time')
+    await assertText(`Mon, Wed, Fri at ${earlyTime} and ${lateTime}`)
+    const timeRowsAligned = await evaluate(`(() => {
+      const first = document.getElementById('schedule-time').getBoundingClientRect()
+      const second = document.getElementById('schedule-time-2').getBoundingClientRect()
+      return first.left === second.left && first.right === second.right
+    })()`)
+    if (!timeRowsAligned) throw new Error('Schedule time inputs are different widths')
+    await shot('backup-schedule-weekly')
+
+    await metrics(900, 1100)
+    const narrow = await evaluate(`(() => {
+      const group = document.getElementById('schedule-frequency')
+      const times = document.getElementById('schedule-time')
+      const days = document.getElementById('schedule-weekdays-label')
+      return innerWidth === 900 && days.getBoundingClientRect().top > times.getBoundingClientRect().bottom
+        && group.scrollWidth <= group.clientWidth && [...group.querySelectorAll('button')].every(button => button.scrollWidth <= button.clientWidth)
+        && document.documentElement.scrollWidth <= innerWidth
+    })()`)
+    if (!narrow) throw new Error('Schedule fields overflow or do not stack at 900px')
+    console.log('Schedule layout verified at 900px')
+    await metrics(1440, 1720)
+
+    await radio('interval')
+    await setValue('schedule-interval', '6')
+    await assertText(`Every 6 hours from ${earlyTime}`)
+    await shot('backup-schedule-interval')
+
+    await radio('monthly')
+    await setValue('schedule-month-day', '-1')
+    await click('More options')
+    await setValue('schedule-zone', 'America/New_York')
+    await evaluate("document.getElementById('schedule-blackout').click()")
+    await assertText('Monthly on the last day')
+    await metrics(1440, 1900)
+    await shot('backup-schedule-monthly-options')
+
+    await click('In Azure, no computer needed')
+    await assertText('Setup method')
+    if (await evaluate(`[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add time')`))
+      throw new Error('Azure template offered another time')
+    await setValue('cloud-setup-method', 'script')
+    await click('Add time')
+    await assertText("-Frequency Daily -Times '02:00','14:00'")
+    await setValue('cloud-setup-method', 'template')
+    if (await evaluate("!!document.getElementById('cloud-time-2')")) throw new Error('Azure template retained an extra time')
+    console.log('Azure template and script time limits verified')
+
+    await main.evaluate(`(() => {
+      const M = globalThis.__marketingMock
+      const tenantId = M.accounts[0].tenantId
+      M.accounts = M.accounts.filter(account => account.tenantId === tenantId)
+      M.license = { ...M.license, hasKey:false, plan:'community', tenantLimit:1, communityTenantId:tenantId,
+        tenants:M.license.tenants.map(tenant => tenant.tenantId === tenantId
+          ? {...tenant, plan:'community', source:'community', tenants:1, expiresAt:null, shared:false}
+          : {...tenant, plan:null, entitled:false}) }
+      M.schedules = M.schedules.map(schedule => {
+        if (schedule.tenantId !== tenantId) return schedule
+        const nextRun = new Date(schedule.nextRunAt)
+        nextRun.setDate(nextRun.getDate() + (8 - nextRun.getDay()) % 7)
+        return {...schedule, frequency:'weekly', weekday:1, nextRunAt:nextRun.toISOString()}
+      })
+    })()`)
+    await evaluate('location.reload()')
+    await sleep(1500)
+    await assertText('Multiple days')
+    const weeklyWarning = 'A weekly schedule can leave up to six days of changes unprotected.'
+    await assertText(weeklyWarning)
+    await radio('daily')
+    await evaluate(`[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Save'
+      && button.closest('div.rounded-3xl')?.querySelector('h2')?.textContent === '3 · Automatic backups').click()`)
+    await assertText('Daily and flexible backup schedules')
+    if (await evaluate(`document.body.innerText.includes(${JSON.stringify(weeklyWarning)})`))
+      throw new Error('Community weekly warning is visible alongside the upgrade note')
+    await shot('backup-schedule-community')
+
+    await metrics(1440, 1400)
+    await capture('settings-background', '#/portal/settings?section=background', 'Run scheduled backups when TenuVault is closed')
+    return
   }
   if (process.env.DOCS_SHOTS_CLOUD_ONLY === '1') return captureCloud()
   await capture('tenants-overview', '#/portal/overview', 'All tenants')
@@ -113,13 +243,40 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
   await click('Review')
   await assertText('Restore 1 item')
   await screenshot('restore-review')
+  // Recovery drill: fictional Contoso items and a timed run from the drill demo; nothing is restored or deleted.
+  await main.evaluate(`(() => { const M = globalThis.__marketingMock; M.drillDemo = true; M.stepMs = 200; return true })()`)
+  await go('#/portal/backup?tab=drill', 'Backup and target')
+  await click('Choose items')
+  await assertText('Conditional Access policies')
+  for (const name of ['WIN - Defender Antivirus - Baseline', 'WIN - BitLocker - Baseline', 'WIN - Windows Hello for Business', 'WIN - Compliance - Device Health', 'WIN - Compliance - Password', 'WIN - Wi-Fi - Contoso Corp', 'WIN - Update Ring - Broad', 'IOS - Restrictions']) {
+    await evaluate(`[...document.querySelectorAll('label')].find(l => l.innerText.includes(${JSON.stringify(name)}))?.querySelector('[role="checkbox"]')?.click()`)
+  }
+  const scrollTo = (text) => evaluate(`[...document.querySelectorAll('h2, h3')].find(e => e.innerText.trim() === ${JSON.stringify(text)})?.scrollIntoView({block:'start'})`)
+  await scrollTo('Recovery drill')
+  await screenshot('recovery-drill-items')
+  await click('Start timed drill')
+  await assertText('What this drill does not prove', 30000)
+  await evaluate(`[...document.querySelectorAll('button[aria-expanded]')].find(b => b.innerText.includes('WIN - Wi-Fi - Contoso Corp'))?.click()`)
+  await scrollTo('Timed restore')
+  await screenshot('recovery-drill-result')
+  await main.evaluate(`globalThis.__marketingMock.drillDemo = false`)
   await capture('drift-results', '#/portal/drift', 'WIN - Defender Antivirus - Baseline')
   await capture('audit-log', '#/portal/audit', 'Audit Log')
-  await go('#/portal/onboarding', 'Which services do you want to connect?')
-  await click('Continue with Intune')
-  await capture('setup-connect', '#/portal/onboarding', 'Connect your tenant')
+  // The 0.6 wizard has four steps: Connect, Check, Storage and First backup. Connect starts with the
+  // sign-in method; the own app registration path opens "Create your TenuVault app registration".
+  const draft = value => evaluate(`window.tenuvault.storage.setItem('tenuvault.onboarding.draft', JSON.stringify(${JSON.stringify({ method: "ownApp", savedAt: Date.now(), ...value })}))`)
+  // These actions sit under "Can't sign in as an admin here?", which starts closed.
+  const openAdminHelp = () => evaluate(`[...document.querySelectorAll('[data-tenant-connect] details')].find(d => d.querySelector('summary')?.innerText.includes('admin here')).open = true`)
+  // The wizard images keep the docs-site size of 1440 by 900 pixels; the other captures are twice that.
+  const wizardSize = () => send('Emulation.setDeviceMetricsOverride', {width:1440, height:900, deviceScaleFactor:1, mobile:false})
+  const pageSize = () => send('Emulation.setDeviceMetricsOverride', {width:1440, height:1000, deviceScaleFactor:Number(process.env.MARKETING_SCALE ?? 2), mobile:false})
+  const connectDraft = {step:0, tenant:'', clientId:'', displayName:'', account:null, services:{intune:{access:'restore'}}}
+  await draft(connectDraft)
+  await wizardSize()
+  await capture('setup-connect', '#/portal/onboarding', 'Create your TenuVault app registration')
+  await pageSize()
   await capture('license', '#/license', 'License')
-  for (const [section, text] of [['signin','Sign-in'], ['storage','Encryption key'], ['background','Background runner'], ['appearance','Appearance'], ['branding','PDF branding'], ['transfer','Import settings']]) {
+  for (const [section, text] of [['signin','Sign-in'], ['storage','Encryption key'], ['background','Run scheduled backups when TenuVault is closed'], ['appearance','Appearance'], ['branding','PDF branding'], ['transfer','Import settings']]) {
     await capture('settings-' + section, '#/portal/settings?section=' + section, text)
   }
   // Taller window so each dialog shows all of its rows.
@@ -144,14 +301,26 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
   await capture('custom-baselines', '#/portal/baselines', 'My baselines')
   await capture('sync', '#/portal/sync', 'Copy to Tenants')
   await captureCloud()
-  await evaluate(`window.tenuvault.storage.setItem('tenuvault.onboarding.draft', JSON.stringify({step:0,tenant:'',clientId:'',displayName:'',account:null,services:{intune:{access:'restore'}}}))`)
-  await go('#/portal/onboarding', 'Connect your tenant')
+  await draft(connectDraft)
+  await wizardSize()
+  await go('#/portal/onboarding', 'Create your TenuVault app registration')
+  await openAdminHelp()
   await click('I already have an app registration')
   await assertText('Sign in to your tenant')
   await screenshot('setup-signin')
   await go('#/portal/dashboard', 'Policies protected')
-  await evaluate(`window.tenuvault.storage.setItem('tenuvault.onboarding.draft', JSON.stringify({step:2,services:{intune:{access:'restore'}},tenant:'contoso.onmicrosoft.com',clientId:'5c3b8e21-7a4f-4d19-9c6e-2f81d0a4b7e3',displayName:'Contoso Ltd',account:{tenantId:'8c6f2b1e-4d3a-4f7b-9e21-6a5d0c3b7f14',clientId:'5c3b8e21-7a4f-4d19-9c6e-2f81d0a4b7e3',username:'admin@contoso.onmicrosoft.com',name:'Megan Bowen'},signedInAt:Date.now()}))`)
-  await capture('setup-storage', '#/portal/onboarding', 'Choose where backups are stored')
+  // The Storage step resumes a sign-in of a tenant that is not saved yet, so it uses the fictional
+  // Litware Dev tenant. A saved tenant such as Contoso would end the draft and start over.
+  const litware = {tenantId:'6b2e9d41-5c7a-4f3e-9a8d-2c1f7e4b9a35', clientId:'3d7a1f9c-2e5b-4c8d-a6f4-9b0e1c7d2a58', username:'admin@litwaredev.onmicrosoft.com', name:'Megan Bowen'}
+  await main.evaluate(`globalThis.__marketingMock.accounts.push(${JSON.stringify(litware)})`)
+  await draft({step:2, services:{intune:{access:'restore'}}, tenant:'litwaredev.onmicrosoft.com', clientId:litware.clientId, displayName:'Litware Dev', account:litware, signedInAt:Date.now()})
+  await go('#/portal/onboarding', 'Where should backups go?')
+  await sleep(4000)
+  await scrollAll(0)
+  await evaluate('document.fonts.ready.then(() => true)')
+  await screenshot('setup-storage')
+  await pageSize()
+  await main.evaluate(`globalThis.__marketingMock.accounts.pop()`)
   await capture('app-backup-apps', '#/portal/app-backup', 'PowerShell')
   await capture('app-backup-installers', '#/portal/app-backup/versions', 'PowerShell')
   await click('Restore to tenant…')
@@ -160,10 +329,14 @@ export async function captureDocs({ main, send, evaluate, go, click, assertText,
   await send('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27})
   await send('Input.dispatchKeyEvent', {type:'keyUp', key:'Escape', code:'Escape', windowsVirtualKeyCode:27})
   // A new admin sets up from a file another admin exported with its connection details.
-  await evaluate(`window.tenuvault.storage.setItem('tenuvault.onboarding.draft', JSON.stringify({step:0,tenant:'',clientId:'',displayName:'',account:null,services:{intune:{access:'restore'}}}))`)
-  await go('#/portal/onboarding', 'Connect your tenant')
-  await click('Set up from a file')
+  await draft(connectDraft)
+  await wizardSize()
+  await go('#/portal/onboarding', 'Create your TenuVault app registration')
+  await openAdminHelp()
+  await click('Another admin sent you a setup file?')
   await assertText('From a setup file')
+  // Show the tenant, app registration and storage account the notice names.
+  await evaluate(`document.querySelectorAll('[role="note"] details').forEach(d => { d.open = true })`)
   await sleep(600)
   await scrollAll(0)
   await screenshot('setup-from-file')

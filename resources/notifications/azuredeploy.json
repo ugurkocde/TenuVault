@@ -6,6 +6,7 @@
     "author": "Ugur Koc"
   },
   "parameters": {
+    "hybridWorkerGroup": { "type": "string", "defaultValue": "" },
     "tenantName": {
       "type": "string",
       "defaultValue": "",
@@ -75,15 +76,9 @@
     "webhookHeaderName": {
       "type": "string",
       "defaultValue": "",
+      "maxLength": 64,
       "metadata": {
         "description": "Optional header that carries webhookSecret, for example Authorization for Splunk HEC or DD-API-KEY for Datadog. Leave empty to use the secret as the HMAC signing key."
-      }
-    },
-    "webhookSignRequests": {
-      "type": "bool",
-      "defaultValue": false,
-      "metadata": {
-        "description": "With webhookHeaderName set: also sign each post with HMAC, using webhookSecret as the key."
       }
     },
     "mailSender": {
@@ -177,14 +172,14 @@
       "type": "string",
       "defaultValue": "",
       "metadata": {
-        "description": "Optional Teams card layout JSON exported from the desktop app (Alerts > Channels > How Teams cards look). Leave empty for the standard layout. The desktop app also keeps it updated when the alerts are pushed."
+        "description": "Optional Teams card layout JSON exported from the desktop app (Alerts > Channels > How Teams cards look). Leave empty for the standard layout. Used until the desktop app writes an alerts.json configuration with its own layout."
       }
     },
     "runbookUri": {
       "type": "string",
-      "defaultValue": "https://raw.githubusercontent.com/ugurkocde/TenuVault/main/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1",
+      "defaultValue": "https://raw.githubusercontent.com/ugurkocde/TenuVault/4cc35ce8aba7abd7b1b4351f6e329e4f7e6a6586/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1",
       "metadata": {
-        "description": "Where the published runbook is loaded from. Pin a release tag or your own copy if you prefer."
+        "description": "The default URL pins the same runbook as the desktop installer to a GitHub commit. You can supply your own copy."
       }
     }
   },
@@ -258,10 +253,6 @@
       {
         "name": "TenuVaultWebhookHeaderName",
         "value": "[parameters('webhookHeaderName')]"
-      },
-      {
-        "name": "TenuVaultWebhookSignRequests",
-        "value": "[if(parameters('webhookSignRequests'), 'true', 'false')]"
       },
       {
         "name": "TenuVaultAlertRules",
@@ -466,7 +457,8 @@
         "schedule": {
           "name": "[if(equals(copyIndex(), 0), variables('scheduleName'), concat(variables('scheduleName'), '-', add(copyIndex(), 1)))]"
         },
-        "parameters": {}
+        "parameters": {},
+        "runOn": "[if(empty(parameters('hybridWorkerGroup')), json('null'), parameters('hybridWorkerGroup'))]"
       }
     },
     {

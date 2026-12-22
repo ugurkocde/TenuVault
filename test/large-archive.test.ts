@@ -208,3 +208,26 @@ it("refuses a declared inventory beyond the global file cap before reading snaps
   }
   await expect(exportLargeArchive(tenant, backup, metadata, async () => { throw new Error("Snapshots must not be read") }).next()).rejects.toThrow("Archive file count exceeds the inventory allowance")
 })
+
+it("preserves an archive changed by another writer during export", async () => {
+  const root = await mkdtemp(join(tmpdir(), "tv-tar-test-")); roots.push(root)
+  const path = join(root, "backup.tar")
+  await writeFile(path, "old")
+  const stream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      await writeFile(path, "external change")
+      controller.enqueue(Buffer.from("replacement"))
+      controller.close()
+    },
+  }, { highWaterMark: 0 })
+  await expect(saveLargeDownload(stream, path)).rejects.toThrow("changed during export")
+  expect(await readFile(path, "utf8")).toBe("external change")
+})
+
+it("replaces a selected regular file only after the archive stream completes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "tv-tar-test-")); roots.push(root)
+  const path = join(root, "backup.tar")
+  await writeFile(path, "old")
+  await saveLargeDownload(new Response("replacement").body!, path)
+  expect(await readFile(path, "utf8")).toBe("replacement")
+})

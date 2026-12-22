@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { getCACertificates, rootCertificates } from "node:tls"
 import { describe, expect, it } from "vitest"
 import { buildEnvelope, type NotificationEnvelope } from "../src/shared/notifications/envelope"
 import { escapeLeefValue, leefTime, toCef, toLeef, utf8Length } from "../src/shared/notifications/formats"
@@ -14,7 +15,7 @@ import {
   syslogHeader,
   syslogPri,
 } from "../src/shared/notifications/syslog"
-import { parseCaPem, resolveSyslogTarget, validateSyslogSettings, type SyslogLookup } from "../src/main/features/notifications/syslog"
+import { describeTlsError, parseCaPem, resolveSyslogTarget, trustStore, validateSyslogSettings, type SyslogLookup } from "../src/main/features/notifications/syslog"
 
 const CA = readFileSync(join(__dirname, "fixtures", "syslog", "ca.pem"), "utf8")
 
@@ -242,6 +243,18 @@ describe("syslog settings on save", () => {
     expect(kept.ok && kept.settings.caPem).toContain("BEGIN CERTIFICATE")
     const cleared = await validateSyslogSettings({ clearCa: true }, kept.ok ? kept.settings : null, { now })
     expect(cleared).toMatchObject({ ok: true, settings: { caPem: null, caCertificates: [] } })
+  })
+
+  it("trusts this computer's certificate store with and without a CA certificate of the channel", () => {
+    const system = getCACertificates("system")
+    expect(trustStore(null)).toEqual(expect.arrayContaining([...rootCertificates.slice(0, 3), ...system]))
+    expect(trustStore(CA)).toEqual([...trustStore(null), CA])
+  })
+
+  it("explains a missing client certificate with the error names of Electron and of Node", () => {
+    for (const code of ["ERR_SSL_TLSV1_ALERT_CERTIFICATE_REQUIRED", "ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED"]) {
+      expect(describeTlsError(Object.assign(new Error("alert"), { code }), { host: "siem.example", port: 6514, hasCa: false })).toMatchObject({ retryable: false, error: expect.stringMatching(/client certificate/) })
+    }
   })
 
   it("accepts CA certificates in PEM only and never a private key", () => {

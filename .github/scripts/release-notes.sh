@@ -20,8 +20,8 @@ if [ "$channel" = "nightly" ]; then
 else
   filter='select(.isPrerelease | not)'
 fi
-previous=$(gh release list --repo "$repo" --limit 200 --json tagName,isPrerelease \
-  --jq "[.[] | $filter | .tagName] as \$tags | (\$tags | index(\"$tag\")) as \$at | if \$at == null then \$tags[0] else \$tags[\$at + 1] end // \"\"")
+previous=$(gh release list --repo "$repo" --limit 200 --json tagName,isDraft,isPrerelease \
+  --jq "[.[] | select(.isDraft | not) | $filter | .tagName] as \$tags | (\$tags | index(\"$tag\")) as \$at | if \$at == null then \$tags[0] else \$tags[\$at + 1] end // \"\"")
 
 # main's own history: a squash merge ends in "(#123)", a merge commit names the pull request
 # and carries its title in the body. Commits pushed without a pull request are listed as they are.
@@ -42,6 +42,10 @@ while IFS=$'\t' read -r hash subject; do
     changes+="- $subject ([${hash:0:7}](https://github.com/$repo/commit/$hash))"$'\n'
   fi
 done < <(git log --first-parent --format='%H%x09%s' "${range[@]}")
+if [ "$channel" = "stable" ] && [ -f ".github/release-notes/$tag.md" ]; then
+  cat ".github/release-notes/$tag.md"
+  printf '\n'
+fi
 if [ -n "$changes" ]; then
   if [ -z "$previous" ] && [ -f .github/initial-release-notes.md ]; then
     cat .github/initial-release-notes.md

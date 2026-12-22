@@ -5,7 +5,7 @@ import { type PermissionChoice } from "../../shared/services/manifest"
 import { chosenBackupCoverage, delegatedBackupCoverage, needsBackupAccess } from "../../shared/services/backup-coverage"
 import { missingPackScopes } from "../../shared/services/permission-packs"
 import { isGuid } from "../../shared/security"
-import { TENUVAULT_APP_UNAVAILABLE, TENUVAULT_CLIENT_ID, type BackupScopeCoverage, type WizardSignInMethod, type WizardSignInResponse } from "../../shared/tenant-connection"
+import { TENUVAULT_APP_UNAVAILABLE, TENUVAULT_CLIENT_ID, type BackupScopeCoverage, type WizardSignInMethod, type WizardSignInResponse, type WizardSignInResult } from "../../shared/tenant-connection"
 import { sharedTokenScopes } from "./token-identity"
 import type { StagedSignIn } from "./tenant-connections"
 import { ConnectionSwitchError } from "./switch-failure"
@@ -155,11 +155,34 @@ export class WizardSignIn {
     }
   }
 
-  azureStorageSignIn(id: unknown, tenant: string): StagedSignIn | undefined {
+  pendingPackSignIn(tenant: string): StagedSignIn | undefined {
     const pending = this.pending
-    if (pending && pending.id === id && pending.method === "tenuvaultApp" && pending.staged.account.tenantId === tenant && !this.host.connected(tenant)) {
+    if (pending?.method === "tenuvaultApp" && pending.staged.account.tenantId === tenant && !this.host.connected(tenant)) {
       return pending.staged
     }
+  }
+
+  azureStorageSignIn(id: unknown, tenant: string): StagedSignIn | undefined {
+    if (this.pending?.id === id) return this.pendingPackSignIn(tenant)
+  }
+
+  async refreshPackSignIn(staged: StagedSignIn, choice: PermissionChoice, verifiedScopes: readonly string[], cacheWrites: () => Record<string, string>): Promise<WizardSignInResult | undefined> {
+    const pending = this.pending
+    if (!pending || this.pendingPackSignIn(staged.account.tenantId) !== staged) return
+    const coverage = delegatedBackupCoverage(new Set(verifiedScopes))
+    const trialEligible = canFinishWithCoverage(chosenBackupCoverage(coverage, choice))
+    if (trialEligible && !pending.trialEligible) await this.host.startTrial(staged)
+    if (this.pending !== pending || pending.staged !== staged || this.host.connected(staged.account.tenantId)) return
+    const previous = staged.cacheWrites
+    pending.staged = {
+      ...staged, graphScopes: [...verifiedScopes], missingOnboardingScopes: [],
+      cacheWrites: () => { previous?.(); return cacheWrites() },
+    }
+    pending.coverage = coverage
+    pending.choice = choice
+    pending.trialEligible = trialEligible
+    const { homeAccountId: _, ...account } = staged.account
+    return { id: pending.id, account, coverage, missing: [], verifiedScopes: [...verifiedScopes] }
   }
 
   trialContactProof(tenant: string): string | undefined {

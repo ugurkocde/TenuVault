@@ -86,11 +86,10 @@ export async function resolveSyslogTarget(target: Pick<SyslogSettings, "host" | 
   return { ok: true, address, addresses }
 }
 
-/** The trust store for one channel: the bundled roots, the system store where Node can read it, and the channel's CA certificates. */
-function trustStore(caPem: string | null): string[] | undefined {
-  if (!caPem) return undefined
+/** The trust store for one channel: the bundled roots, this computer's store, which Node does not use by itself, and the channel's CA certificates. */
+export function trustStore(caPem: string | null): string[] {
   const system = typeof tls.getCACertificates === "function" ? safeCertificates(() => tls.getCACertificates("system")) : []
-  return [...tls.rootCertificates, ...system, caPem]
+  return [...tls.rootCertificates, ...system, ...(caPem ? [caPem] : [])]
 }
 
 function safeCertificates(read: () => string[]): string[] {
@@ -128,7 +127,7 @@ interface Connection {
   port: number
   servername: string | null
   identity: string
-  ca: string[] | undefined
+  ca: string[]
 }
 
 function writeFrame(connection: Connection, frame: string, options: SyslogTransportOptions): Promise<void> {
@@ -142,7 +141,7 @@ function writeFrame(connection: Connection, frame: string, options: SyslogTransp
       host: connection.address,
       port: connection.port,
       ...(connection.servername ? { servername: connection.servername } : {}),
-      ...(connection.ca ? { ca: connection.ca } : {}),
+      ca: connection.ca,
       minVersion: "TLSv1.2",
       rejectUnauthorized: true,
       // The socket goes to the checked address; the certificate must still name the host.
@@ -198,6 +197,8 @@ function errorCode(error: unknown): string | null {
 
 const UNTRUSTED = new Set(["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "SELF_SIGNED_CERT_IN_CHAIN", "DEPTH_ZERO_SELF_SIGNED_CERT", "CERT_UNTRUSTED", "CERT_CHAIN_TOO_LONG", "INVALID_CA", "CERT_SIGNATURE_FAILURE"])
 const NOT_TLS = new Set(["ERR_SSL_WRONG_VERSION_NUMBER", "ERR_SSL_PACKET_LENGTH_TOO_LONG", "ERR_SSL_HTTP_REQUEST", "ERR_SSL_RECORD_LAYER_FAILURE"])
+// Electron (BoringSSL) and Node (OpenSSL) name the first one differently.
+const CLIENT_REFUSED = new Set(["ERR_SSL_TLSV1_ALERT_CERTIFICATE_REQUIRED", "ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED", "ERR_SSL_SSLV3_ALERT_BAD_CERTIFICATE", "ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE"])
 const OLD_TLS = new Set(["ERR_SSL_UNSUPPORTED_PROTOCOL", "ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION", "ERR_SSL_NO_PROTOCOLS_AVAILABLE", "ERR_SSL_VERSION_TOO_LOW"])
 
 /**
@@ -225,7 +226,7 @@ export function describeTlsError(error: unknown, context: { host: string; port: 
   if (OLD_TLS.has(code)) {
     return { code, retryable: false, error: `${where} does not offer TLS 1.2 or later (${code}). Turn on TLS 1.2 or 1.3 on the collector.` }
   }
-  if (code === "ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED" || code === "ERR_SSL_SSLV3_ALERT_BAD_CERTIFICATE" || code === "ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE") {
+  if (CLIENT_REFUSED.has(code)) {
     return { code, retryable: false, error: `${where} refused the TLS handshake (${code}). It may require a client certificate, which TenuVault does not send: allow this source without client certificate authentication, or check the collector's TLS settings.` }
   }
   if (code.startsWith("ERR_SSL_") || code.startsWith("ERR_TLS_") || code.startsWith("ERR_OSSL_")) {

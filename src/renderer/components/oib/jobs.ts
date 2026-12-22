@@ -1,10 +1,12 @@
+import { type UiKey, uiKnown, uiSource, uiText } from "@desktop/lib/i18n"
 import { useEffect, useRef, useSyncExternalStore } from "react"
 import type { OibProgress } from "../../../shared/oib/types"
 import { createJobPoller } from "../../lib/job-store"
 import { errorText, oibRequest } from "./common"
 import type { Progress } from "./FlowShell"
+import { OIB_ROOT, OIB_ROUTES, type OibFlow } from "./routes"
 
-export type OibFlow = "new" | "existing" | "validate" | "assign"
+export type { OibFlow }
 export type OibJobKind = "deploy" | "fix" | "undo" | "validate" | "assign"
 
 /** A deployment, drift fix, undo or validation that keeps running when its page unmounts. */
@@ -17,7 +19,7 @@ export interface OibJob<T = unknown> {
   flow?: OibFlow
   /** "Deploying to Contoso" */
   label: string
-  stage: string
+  stage: string | UiKey
   /** Names the tenant and platform of the current step, for example "Contoso, Windows". */
   detail?: string
   done: number
@@ -87,11 +89,11 @@ export function blockingJob(tenantId: string, kind: OibJobKind): OibJob | undefi
  * Throws at once when a job of the same lane is already running for the tenant.
  * Finished jobs of the same tenant and kind (and flow, for deploy and fix) are replaced.
  */
-export function startJob<T>(spec: { tenantId: string; tenantName: string; kind: OibJobKind; flow?: OibFlow; label: string; stage?: string }, work: (context: JobContext<T>) => Promise<T>): Promise<OibJob<T>> {
+export function startJob<T>(spec: { tenantId: string; tenantName: string; kind: OibJobKind; flow?: OibFlow; label: string; stage?: string | UiKey }, work: (context: JobContext<T>) => Promise<T>): Promise<OibJob<T>> {
   const blocking = blockingJob(spec.tenantId, spec.kind)
-  if (blocking) throw new Error(`${blocking.label} is still running. Wait for it to finish first.`)
+  if (blocking) throw new Error(uiText("oib.jobIsStillRunningWait", { job: blocking.label }))
   const id = `${spec.tenantId}:${spec.kind}:${Date.now()}`
-  const job: OibJob = { id, tenantId: spec.tenantId, tenantName: spec.tenantName, kind: spec.kind, flow: spec.flow, label: spec.label, stage: spec.stage ?? "Starting", done: 0, total: 0, startedAt: new Date().toISOString() }
+  const job: OibJob = { id, tenantId: spec.tenantId, tenantName: spec.tenantName, kind: spec.kind, flow: spec.flow, label: spec.label, stage: spec.stage ?? uiSource("oib.starting"), done: 0, total: 0, startedAt: new Date().toISOString() }
   // Only the finished job this one supersedes goes; an undo keeps a deploy result on screen and the other way round.
   jobs = [job, ...jobs.filter(j => !(j.tenantId === spec.tenantId && j.kind === spec.kind && (spec.kind === "undo" || spec.kind === "validate" || j.flow === spec.flow)))]
   polls.set(id, { tenantId: spec.tenantId, ...(spec.kind === "validate" ? { scope: "validate" as const } : {}) })
@@ -100,7 +102,7 @@ export function startJob<T>(spec: { tenantId: string; tenantName: string; kind: 
   const context: JobContext<T> = {
     update: changes => patch(id, changes),
     setResult: result => patch(id, { result }),
-    poll: tenantId => { polls.set(id, { ...polls.get(id)!, tenantId }); patch(id, { stage: "Starting", done: 0, total: 0, percent: undefined }) },
+    poll: tenantId => { polls.set(id, { ...polls.get(id)!, tenantId }); patch(id, { stage: uiSource("oib.starting"), done: 0, total: 0, percent: undefined }) },
   }
   return work(context).then(result => ({ result }), (error: unknown) => ({ error: errorText(error) })).then(outcome => {
     polls.delete(id)
@@ -174,13 +176,19 @@ export function useJobFinished<T>(job: OibJob<T> | undefined, callback: ((job: O
 /** The job's live line for ActionBar, prefixed with its tenant and platform when set; null once finished. */
 export function jobProgress(job: OibJob | undefined): Progress | null {
   if (!job || job.finishedAt) return null
-  return { stage: job.detail ? `${job.detail}: ${job.stage}` : job.stage, done: job.done, total: job.total, percent: job.percent }
+  return { stage: job.detail ? `${job.detail}: ${uiKnown(job.stage)}` : job.stage, done: job.done, total: job.total, percent: job.percent }
 }
 
-const DONE: Record<OibJobKind, string> = { deploy: "Deployment", fix: "Drift fix", undo: "Undo", validate: "Validation", assign: "Assignment change" }
+const DONE: Record<OibJobKind, { finished: UiKey; failed: UiKey }> = {
+  deploy: { finished: uiSource("oib.deploymentFinishedInTenant"), failed: uiSource("oib.deploymentFailedInTenant") },
+  fix: { finished: uiSource("oib.driftFixFinishedInTenant"), failed: uiSource("oib.driftFixFailedInTenant") },
+  undo: { finished: uiSource("oib.undoFinishedInTenant"), failed: uiSource("oib.undoFailedInTenant") },
+  validate: { finished: uiSource("oib.validationFinishedInTenant"), failed: uiSource("oib.validationFailedInTenant") },
+  assign: { finished: uiSource("oib.assignmentChangeFinishedInTenant"), failed: uiSource("oib.assignmentChangeFailedInTenant") },
+}
 
 /** "Deploying to Contoso" while running, then "Deployment finished in Contoso" or "Deployment failed in Contoso". */
-export const jobTitle = (job: OibJob) => job.finishedAt ? `${DONE[job.kind]} ${job.error ? "failed" : "finished"} in ${job.tenantName}` : job.label
+export const jobTitle = (job: OibJob) => job.finishedAt ? uiText(DONE[job.kind][job.error ? "failed" : "finished"], { tenant: job.tenantName }) : job.label
 
 /** The route of the workflow that started the job. */
-export const jobRoute = (job: OibJob) => job.flow ? `/portal/oib/${job.flow}` : "/portal/oib"
+export const jobRoute = (job: OibJob) => job.flow ? OIB_ROUTES[job.flow] : OIB_ROOT

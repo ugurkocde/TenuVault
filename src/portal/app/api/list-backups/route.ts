@@ -1,3 +1,5 @@
+import { executionMetadata } from "../../../../main/api/execution-metadata"
+import { maskedItemsNeedingRestoreAccess } from "../../../../shared/intune/scope"
 import { isBearerToken } from "../../../../shared/security"
 import { signInLogCode } from "../../../../shared/sign-in-errors"
 import { ownedRemnant, REMNANT_RECOVERY_DAYS, completeHalf, largeRunProblems, matchingCompanions, withRunRecord } from "../../../../shared/backup-companion"
@@ -5,15 +7,15 @@ import { backupStoragePath, isLargeBackup, LARGE_BACKUP_CONTAINER, LARGE_STORAGE
 import { backupTypeUse } from "../../../../shared/services/backup-use"
 import { BlobListError, decodeXml, listBlobPages, listLargeBackupPages } from "~/lib/storage/list"
 import { typeForFolder } from "../../../../shared/intune/registry"
-import { backupReadCoverage, comparisonCoverage, recordedBackupTypes } from "../../../../shared/intune/backup-read-coverage"
+import { backupReadCoverage, recordedBackupTypes } from "../../../../shared/intune/backup-read-coverage"
 import { describeScope } from "../../../../shared/intune/scope"
-import { comparable, compareBackups, summarize, type BackupFingerprint, type ChangeSummary } from "../../../../shared/intune/backup-changes"
+import { backupChangeSearch, comparable, summarize, type BackupFingerprint, type ChangeSummary } from "../../../../shared/intune/backup-changes"
 import { BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, LOCAL_STORAGE_PREFIX, MAX_BACKUP_ARCHIVE_BYTES } from "../../../../shared/constants"
 import { mapLimit } from "../../../../shared/map-limit"
 import { MetadataCache } from "~/lib/storage/metadata-cache"
 import { manifestStatus } from "../../../../shared/intune/backup-status"
 import { manifestCoverage } from "../../../../shared/backup-outcomes"
-import { backupFoldersIn, parseBackupName } from "../../../../shared/intune/backup-names"
+import { backupFoldersIn, isFailedItemBackup, parseBackupName } from "../../../../shared/intune/backup-names"
 import { isLegacyOtherTenantError, isLegacySealedError } from "../../../../shared/legacy-sealed"
 import { oversizedOwnershipFile, resolveBackupOwnership, type OwnershipFile } from "../../../../shared/backup-ownership"
 import { readJsonCapped } from "../../../../shared/capped-body"
@@ -142,6 +144,7 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
   // until it can be. A missing sign-in on this device leaves the marker unreadable until it is fixed.
   // Metadata the resolver could not use (it records an invalid tenant) is shown as unreadable, as it is for every other caller.
   const metadata = listedMetadata && manifest.kind === 'found' ? listedMetadata : null
+  const failedItemsOnly = isFailedItemBackup(name, metadata)
   const metadataError = readError ?? (listedMetadata && manifest.kind === 'unreadable' && manifest.error instanceof Error ? manifest.error.message : undefined)
   const markerFailure = owner.kind === 'unreadable' ? owner.error : null
   const foreignMarker = markerFailure instanceof Error && markerFailure.name === 'FetchApplicationError'
@@ -181,6 +184,7 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
   const excluded: string[] = Array.isArray(metadata?.Scope?.Excluded) ? metadata.Scope.Excluded : []
   const included = recordedBackupTypes(metadata)
 
+  const maskedItems = maskedItemsNeedingRestoreAccess(metadata?.MaskedSecretItems)
   return {
     id: name,
     name,
@@ -188,10 +192,12 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
     timestampPrecision: timestamp === date ? "day" : "second",
     lastModified: timestamp,
     folder: `${name}/`,
+    ...(failedItemsOnly && { failedItemsOnly }),
     // Backups made before the trigger was recorded do not say how they started.
     type: typeof metadata?.Trigger === 'string' ? metadata.Trigger : typeof metadata?.trigger === 'string' ? metadata.trigger : null,
     // metadata.json is written last. Without it the backup is still running, or it stopped (for example
     // when the app quit) and holds only part of the tenant.
+    ...(typeof metadata?.Profile === "string" && metadata.Profile ? { profile: metadata.Profile } : {}),
     status: unavailable ? 'unavailable' : metadataError ? 'unknown' : metadata ? String(manifestStatus(metadata) ?? 'unknown') : legacy ? 'unknown' : Date.now() - Date.parse(timestamp) < 6 * 3600_000 ? 'running' : 'incomplete',
     configs: files,
     policyCount,
@@ -207,12 +213,13 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
       appProtectionPolicies: count('AppProtectionIOS', 'AppProtectionAndroid', 'AppProtectionWindows', 'AppProtectionPolicies'),
       conditionalAccess: count('ConditionalAccess'),
     },
-    scope: metadata ? { excluded, included, description: describeScope({ excluded }) } : null,
+    scope: metadata || failedItemsOnly ? { excluded, included, description: failedItemsOnly ? "Failed items only" : describeScope({ excluded }) } : null,
     failures: typeof metadata?.Failures === 'number' ? metadata.Failures : 0,
     skippedTypes: Array.isArray(metadata?.SkippedTypes) ? metadata.SkippedTypes : [],
     failedTypes: Array.isArray(metadata?.FailedTypes) ? metadata.FailedTypes : [],
     // Whether the backup holds every type it was asked to cover; null for backups made before this was recorded.
     ...manifestCoverage(metadata),
+    maskedItems,
     readableTypes: [...backupReadCoverage(metadata).readable],
     size,
     ownSize: size,
@@ -221,6 +228,7 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
     duration: typeof metadata?.DurationSeconds === 'number' ? metadata.DurationSeconds : metadata?.Duration ?? metadata?.duration ?? null,
     changes: null as ChangeSummary | null,
     comparedWith: null as string | null,
+    baselineByFolder: undefined as Record<string, string> | undefined,
     unknownTypes: undefined as string[] | undefined,
     legacyReadFailure: undefined as boolean | undefined,
     fingerprint: metadata as BackupFingerprint | null | undefined,
@@ -378,6 +386,7 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
     // Backups on this device: the store says how many files in the folder could not be read, so
     // the list can say that some backups may be missing from it or unavailable.
     let damagedFiles = 0
+    let damageCheckIncomplete = false
     let damagedFileNames: string[] = []
     // Why they cannot be used, by kind, so the list can say what to do about them.
     let damagedKinds: DamagedFileKinds | null = null
@@ -387,7 +396,14 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
       let knownKinds = true
       for (const container of containers) {
         const properties = await fetch(`https://${storageAccountName}.blob.core.windows.net/${container}?restype=container`, { headers: storageHeaders(accessToken) }).catch(() => null)
-        const count = Number(properties?.headers.get('x-tenuvault-unreadable-files') ?? 0) || 0
+        // A missing optional container is normal. A failed properties read cannot prove zero damage.
+        if (properties?.status === 404) continue
+        const reported = properties?.headers.get('x-tenuvault-unreadable-files') ?? ''
+        if (!properties?.ok || !/^\d+$/.test(reported) || !Number.isSafeInteger(Number(reported))) {
+          damageCheckIncomplete = true
+          continue
+        }
+        const count = Number(reported)
         damagedFiles += count
         const names = (properties?.headers.get('x-tenuvault-unreadable-file-names') ?? '').split(',')
         damagedFileNames.push(...names.filter((name) => /^(?:\.retired-[a-z0-9]+\/)?[0-9a-f]{1,64}\.tvb$/i.test(name)))
@@ -431,7 +447,7 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
       const warning = local ? localLargeStorageWarning : LARGE_STORAGE_UNAVAILABLE
       if (!warnings.includes(warning)) warnings.push(warning)
     }
-    const unresolved = described.filter((backup) => backup.unresolved).length
+    const unresolved = described.filter((backup) => !backup.failedItemsOnly && backup.unresolved).length
     // Folders sealed by an earlier version that this device cannot open, for the backups page's offer
     // to import a recovery key. Without the key nobody can tell whose such a folder is, so it counts
     // only when a readable record names this tenant, or when nothing in the container shows another
@@ -439,7 +455,9 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
     // Filtering and attribution use only the shared resolver's outcome, never a raw manifest field.
     const otherTenantSeen = described.some((backup) => backup.ownerKind === 'other' || (backup.foreign && !backup.sealed))
     const sealed = described.filter((backup) => backup.sealed && (backup.ownerKind === 'owned' || (backup.ownerKind !== 'other' && !otherTenantSeen))).length
-    backups.push(...described.filter((backup) => !omittedLarge.includes(backup) && !backup.foreign && !backup.unresolved && backup.ownerKind !== 'other'))
+    const requireOwner = executionMetadata.getStore()?.trigger === "mcp" && !local
+    backups.push(...described.filter((backup) => !omittedLarge.includes(backup) && !backup.foreign && !backup.unresolved &&
+      (requireOwner ? backup.ownerKind === 'owned' : backup.ownerKind !== 'other')))
 
     // Resolve only linked manifests. Existing descriptions are reused, including their cached reads.
     // Successful discovery is authoritative. A failed or partial discovery has a fixed lookup budget.
@@ -638,17 +656,30 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
     // Sort by timestamp descending
     backups.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
     
-    // Each backup is compared with the newest older backup that can be compared.
-    for (let i = 0; i < backups.length; i++) {
-      const current = backups[i]!
-      if (!current.fingerprint || !comparable(current.fingerprint)) continue
-      const previous = backups.slice(i + 1).find((backup) => isLargeBackup(backup.id) === isLargeBackup(current.id) && backup.fingerprint && comparable(backup.fingerprint))
-      if (!previous) continue
-      current.changes = summarize(compareBackups(previous.fingerprint, current.fingerprint))
-      current.comparedWith = previous.id
-      const { unknown, legacyReadFailure } = comparisonCoverage(previous.fingerprint ?? null, current.fingerprint)
-      if (unknown.length) current.unknownTypes = unknown
-      if (legacyReadFailure) current.legacyReadFailure = true
+    // History can open item-only captures. Consumers of the ordinary list use it as tenant evidence.
+    const captures = backups.filter(backup => !backup.failedItemsOnly)
+    const retryBackups = backups.filter(backup => backup.failedItemsOnly)
+    // Build the two comparable histories once. Each search only visits the same storage class.
+    const comparableCaptures = captures.flatMap(backup => {
+      const metadata = backup.fingerprint
+      return metadata && comparable(metadata) ? [{ backup, metadata }] : []
+    })
+    for (const large of [false, true]) {
+      const history = comparableCaptures.filter(({ backup }) => isLargeBackup(backup.id) === large)
+      for (const [index, { backup: current, metadata }] of history.entries()) {
+        const search = backupChangeSearch(metadata)
+        for (let older = index + 1; older < history.length; older++) {
+          const previous = history[older]!
+          if (search.add({ id: previous.backup.id, metadata: previous.metadata })) break
+        }
+        const result = search.result()
+        if (!result.comparedWith) continue
+        current.changes = summarize(result.changes)
+        current.comparedWith = result.comparedWith
+        current.baselineByFolder = result.baselineByFolder
+        if (result.unknownTypes.length) current.unknownTypes = result.unknownTypes
+        if (result.legacyReadFailure) current.legacyReadFailure = true
+      }
     }
     for (const backup of backups) {
       delete backup.ownSize
@@ -665,7 +696,7 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
     }
 
     for (const backup of backups) if (untrustedDates.has(backup.id)) backup.untrustedDate = true
-    return NextResponse.json({ backups, unresolved, sealed, ...(warnings.length ? { warnings } : {}), ...(damagedFiles ? { damagedFiles, damagedFileNames, ...(damagedKinds ? { damagedKinds } : {}) } : {}) })
+    return NextResponse.json({ backups: captures, ...(retryBackups.length ? { retryBackups } : {}), unresolved, sealed, ...(warnings.length ? { warnings } : {}), ...(damageCheckIncomplete && { damageCheckIncomplete }), ...(damagedFiles ? { damagedFiles, damagedFileNames, ...(damagedKinds ? { damagedKinds } : {}) } : {}) })
   } catch (error) {
     console.error("List backups error:", error)
     return NextResponse.json(

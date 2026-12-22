@@ -1,5 +1,6 @@
 import { disabledFolders, type ServiceSelection } from "../services/modules"
 import { INTUNE_TYPES, type Area, type IntuneType } from "./registry"
+import { isFailedItemBackup } from "./backup-names"
 
 /**
  * What a backup covers. Stored as the types left out, so types added in later versions are
@@ -59,18 +60,26 @@ export function describeScope(scope: BackupScope): string {
   const preset = presetOf(scope)
   if (preset === "everything") return "Everything"
   if (preset === "policies") return "Everything except apps"
-  return `${INTUNE_TYPES.length - scope.excluded.length} of ${INTUNE_TYPES.length} types`
+  return `${includedTypes(normalizeScope(scope)).length} of ${INTUNE_TYPES.length} types`
 }
 
 export interface ScopeMetadata {
+  BackupFolder?: unknown
   /** Included lists the type folders the backup attempted; absent on backups made before it was recorded. */
   Scope?: { Excluded?: unknown; Included?: unknown }
+  /** Source run of a backup limited to individual failed items. */
+  RetryOf?: unknown
   SkippedTypes?: unknown
   FailedTypes?: unknown
   /** Types a Backup Reader backup left out because the reader has no permission for them by design. */
   AppOnlyExcludedTypes?: unknown
   /** Objects saved with encrypted values masked (****), as { Folder, Id, Name }. */
   MaskedSecretItems?: unknown
+}
+
+export function maskedItemsNeedingRestoreAccess(value: unknown): Array<{ Folder: string; Id: string; Name: string }> {
+  return Array.isArray(value) ? value.filter(item => item?.NeedsRestoreAccess === true &&
+    typeof item.Folder === "string" && typeof item.Id === "string" && typeof item.Name === "string") : []
 }
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [])
@@ -96,6 +105,7 @@ export const LEGACY_FOLDERS: readonly string[] = [
  * as covered by them.
  */
 export function coveredFolders(metadata: ScopeMetadata | null | undefined): Set<string> {
+  if (isFailedItemBackup(metadata?.BackupFolder, metadata)) return new Set()
   const recorded = metadata?.Scope?.Included
   const attempted = new Set(Array.isArray(recorded) ? strings(recorded) : LEGACY_FOLDERS)
   const missing = new Set([...strings(metadata?.Scope?.Excluded), ...strings(metadata?.SkippedTypes), ...strings(metadata?.FailedTypes), ...strings(metadata?.AppOnlyExcludedTypes)])

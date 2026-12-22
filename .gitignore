@@ -1,6 +1,13 @@
 node_modules/
 out/
 dist/
+/resources/mcp/tenuvault-mcp
+/resources/mcp/tenuvault-mcp.exe
+/resources/mcp/*/tenuvault-mcp
+/resources/mcp/*/tenuvault-mcp.exe
+/resources/mcp/*/tenuvault-verify
+/resources/mcp/*/tenuvault-verify.exe
+/resources/mcp/*/tenuvault-verify.obj
 coverage/
 .vscode/
 *.lic
@@ -16,3 +23,9 @@ tasks/proxy-harness/
 .vercel
 /out-lab/
 /dist-lab/
+
+# Video tooling stays on the local machine, with its plan, skill and runs
+/tools/setup-videos/
+/.claude/skills/setup-videos/
+/docs/feature-videos/
+/.video-runs/

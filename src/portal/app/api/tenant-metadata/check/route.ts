@@ -42,12 +42,11 @@ export async function POST(request: NextRequest) {
 
     if (!tokenResponse.ok) {
       // Don't treat auth failure as metadata not existing
-      // Return exists: false to allow normal flow
       console.error("Azure auth failed during metadata check")
       return NextResponse.json({ 
         exists: false,
         error: "Authentication failed"
-      })
+      }, { status: 401 })
     }
 
     const tokenData = await tokenResponse.json()
@@ -83,20 +82,19 @@ export async function POST(request: NextRequest) {
         message: "No metadata found for this tenant"
       })
     } else {
-      // Some other error - treat as not existing to allow normal flow
+      // Some other error: not proof that the metadata is missing
       console.error("Error checking metadata existence:", checkResponse.status)
       return NextResponse.json({ 
         exists: false,
         error: "Could not verify metadata existence"
-      })
+      }, { status: 502 })
     }
 
   } catch (error) {
     console.error("Error checking tenant metadata:", error)
-    // Don't block the flow - return exists: false
     return NextResponse.json({ 
       exists: false,
       error: "Internal server error"
-    })
+    }, { status: 500 })
   }
 }

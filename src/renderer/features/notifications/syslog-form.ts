@@ -1,3 +1,4 @@
+import { uiKnown, uiText } from "@desktop/lib/i18n"
 import { useState } from "react"
 import { classifyAddress, isAppName, isLocalName, parseSyslogHost, SYSLOG_DEFAULT_APP_NAME, SYSLOG_DEFAULT_FACILITY, SYSLOG_DEFAULT_PORT, type SyslogFormat } from "../../../shared/notifications/syslog"
 import type { NotificationRule, PublicChannel, SyslogChannelBody } from "./api"
@@ -44,17 +45,17 @@ export function syslogFormIssues(state: SyslogFormState): Partial<Record<SyslogF
     else if (host.ip) {
       const verdict = classifyAddress(host.host)
       if (verdict.kind === "refused") issues.host = verdict.reason
-      else if (verdict.kind === "private" && !state.allowPrivate) issues.allowPrivate = `${host.host} is on ${verdict.label}. Turn on "Allow a private network address" to send there.`
+      else if (verdict.kind === "private" && !state.allowPrivate) issues.allowPrivate = uiText("notifications.hostIsOnLabelTurn", { host: host.host, label: uiKnown(verdict.label) })
     } else if (isLocalName(host.host) && !state.allowPrivate) {
-      issues.allowPrivate = `${host.host} is this computer. Turn on "Allow a private network address" to send there.`
+      issues.allowPrivate = uiText("notifications.hostIsThisComputerTurn", { host: host.host })
     }
   }
   const port = Number(state.port)
-  if (!/^\d+$/.test(state.port.trim()) || port < 1 || port > 65535) issues.port = "Enter a port from 1 to 65535. TLS syslog normally uses 6514."
-  if (state.appName.trim() && !isAppName(state.appName.trim())) issues.appName = "Use 1 to 48 plain ASCII characters without spaces."
+  if (!/^\d+$/.test(state.port.trim()) || port < 1 || port > 65535) issues.port = uiText("notifications.enterAPortFrom1")
+  if (state.appName.trim() && !isAppName(state.appName.trim())) issues.appName = uiText("notifications.use1To48Plain")
   if (state.caPem.trim()) {
-    if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(state.caPem)) issues.caPem = "This contains a private key. Paste only the CA certificate, and keep the key secret."
-    else if (!state.caPem.includes("-----BEGIN CERTIFICATE-----")) issues.caPem = "Paste the CA certificate in PEM form, starting with -----BEGIN CERTIFICATE-----."
+    if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(state.caPem)) issues.caPem = uiText("notifications.thisContainsAPrivateKey")
+    else if (!state.caPem.includes("-----BEGIN CERTIFICATE-----")) issues.caPem = uiText("notifications.pasteTheCaCertificateIn")
   }
   return issues
 }
@@ -104,7 +105,7 @@ export function useSyslogForm(channel?: PublicChannel) {
     /** Places a failed save: 409 is the private address confirmation, anything else is shown on the form. */
     fail: (error: unknown) => {
       const status = (error as { status?: number } | null)?.status
-      const message = error instanceof Error ? error.message : "The channel could not be saved."
+      const message = error instanceof Error ? error.message : uiText("notifications.theChannelCouldNotBe")
       setServerError({ field: status === 409 ? "allowPrivate" : /certificate|PEM|private key/i.test(message) ? "caPem" : /\bport\b/i.test(message) ? "port" : /app name/i.test(message) ? "appName" : status === 400 && /host|resolve|address|IPv4|IPv6/i.test(message) ? "host" : null, message })
     },
   }
@@ -120,6 +121,6 @@ export function syslogNoteFor(rule: Pick<NotificationRule, "channelIds">, channe
   const used = channels.filter((channel) => channel.enabled && rule.channelIds.includes(channel.id))
   if (!used.some((channel) => channel.kind === "syslog")) return null
   return used.every((channel) => channel.kind === "syslog" || channel.kind === "local")
-    ? "This alert sends only to channels on this computer: syslog sends only while this computer is on and TenuVault runs."
-    : "This alert also sends to a syslog channel that only works while this computer is on."
+    ? uiText("notifications.thisAlertSendsOnlyTo")
+    : uiText("notifications.thisAlertAlsoSendsTo")
 }

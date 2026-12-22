@@ -65,6 +65,8 @@ TenuVault reads the audit events between the times the two backups started and m
 * Intune changes come from the Intune audit log, which TenuVault can already read with its standard permissions. Your account needs an Intune role that can read audit logs.
 * Conditional Access changes come from the Entra audit log, which needs the optional delegated `AuditLog.Read.All` permission. It is only read when the report contains Conditional Access policies, named locations or authentication strengths. Without the permission, those changes have no actors and the report says why. See [Permissions](/security/permissions/).
 * Entra and Intune keep audit events for a limited time, so reports of older backups can have fewer matching events.
+* Reports made in the app list the newest 50 matching audit events per item. An item with more says how many older ones are not listed. [Cloud backup reports](/backups/cloud/#change-reports-by-email) list all of them.
+* When a page of the audit log cannot be read, the events read before it are kept and the report says that the log was read only in part. An item without events then says "No matching audit event in the part of the audit log that could be read" instead of implying that nobody changed it.
 * A change made during a backup can appear in the audit events of one report and in the item changes of the next.
 
 When the audit log cannot be read at all, the report is still made and says that who made the changes is unknown, and why. In the app, a throttled read (429) suggests generating the report again in a few minutes. [Cloud backup reports](/backups/cloud/#change-reports-by-email) arrive by email instead, so they only name the reason, for example "Microsoft Graph throttled the Intune audit log request."
@@ -77,7 +79,7 @@ Open a report and click **PDF**, **Markdown** or **JSON**:
 * **Markdown**: for a wiki, a Git repository or another tool. Text from the tenant is escaped, so policy names cannot add links or HTML.
 * **JSON**: the full report as stored, for automation.
 
-The newest 12 reports per tenant are kept on this computer, encrypted with the other app data. **Remove** deletes one.
+The newest 12 reports per tenant are kept on this computer, encrypted with the other app data. The oldest by creation date is dropped first, so sending a report again does not keep an old one. **Remove** deletes one and is available on every plan, including after a downgrade and in read-only mode.
 
 ## Send reports by email
 
@@ -94,22 +96,22 @@ The message shows the summary and the first 20 changes, with the report attached
 * **Show setting values**: turn this off to list which settings changed without their values, for example for recipients outside your organization.
 * **Name who made each change**: turn this off to leave admin names out. Names are personal data; send them only where your policies allow.
 
-Both apply to reports generated after you change them.
+Both apply to reports generated after you change them. Sending also uses the current choice: turning an option off hides it in the email, PDF or Markdown attachment of a report that was generated earlier, but turning it on does not add what a report was generated without.
 
 ## A report after every scheduled backup
 
-Turn on **Make a report after every scheduled backup and send it**. After each scheduled backup that completes, TenuVault compares it with the backup before it, saves the report and sends it to the recipients.
+Turn on **Make a report after every scheduled backup and send it**. After each scheduled backup that completes, TenuVault compares each category with the newest earlier complete backup that read it, saves the report and sends it to the recipients. Categories without a readable baseline appear under **Types not compared**.
 
-* With **Send nothing when nothing changed** on (the default), a report with no changes is saved but not sent.
+* With **Send nothing when nothing changed** on (the default), a report with no changes is neither saved nor sent, so it does not count toward the 12 kept reports.
 * A backup that completed with warnings is not compared, so it gets no report.
 * Without recipients, reports are saved but not sent.
 * The outcome of the last automatic report shows under **Email and automation**.
 
-Like the scheduled backups themselves, this runs only while TenuVault is running on this computer, and it needs your sign-in to the tenant: a backup made with the [Backup Reader](/backups/backup-reader/) still gets a report only while you are signed in.
+The report runs after the scheduled backup and needs your Microsoft sign-in to the tenant, including when a [Backup Reader](/backups/backup-reader/) runs the backup. When TenuVault is closed, email reports use a Markdown attachment, and the email says that PDF rendering is not available in headless runs.
 
 ## Reports for cloud backups
 
-[Cloud backups](/backups/cloud/) that run in Azure can produce the same report with no computer on: the backup runbook builds it and the [Azure watcher](/notifications/#alerts-while-this-computer-is-off-the-azure-watcher) emails it, with the report attached as HTML and Markdown. The content is the same as in the app, apart from the wording of the audit log note described above. Those reports are emailed only; they do not appear in the **Reports** list. See [Change reports by email](/backups/cloud/#change-reports-by-email) for how to turn them on and what to know first.
+[Cloud backups](/backups/cloud/) that run in Azure can produce the same report with no computer on: the backup runbook compares each category with its newest readable baseline and the [Azure watcher](/notifications/#alerts-while-this-computer-is-off-the-azure-watcher) emails it, with the report attached as HTML and Markdown. The content is the same as in the app, apart from the wording of the audit log note described above. Those reports are emailed only; they do not appear in the **Reports** list. See [Change reports by email](/backups/cloud/#change-reports-by-email) for how to turn them on and what to know first.
 
 ## Related pages
 

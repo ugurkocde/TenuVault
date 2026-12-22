@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest"
 import { policyGate, typeGate } from "../src/shared/oib/licensing"
 import type { MatchStatus, OibCatalog, OibComparison, OibPlatform, OibPolicy } from "../src/shared/oib/types"
+import { selectionConflictPairs } from "../src/shared/oib/conflicts"
 import { addShown, availableTypes, buildRows, defaultSelection, needsLicensing, NEUTRAL_PROFILE, pruneSelection, rowCounts, rowKey, shownRows } from "../src/renderer/components/oib/NewDeploymentRows"
 
 const policy = (name: string, extra: Partial<OibPolicy> = {}): OibPolicy => ({
-  source: `${name}.json`, name, folder: "configurationPolicies", policyType: "SettingsCatalog", previousVersions: [], replacements: [],
+  source: `${name}.json`, name, folder: "configurationPolicies", policyType: "SettingsCatalog", previousVersions: [], replacements: [], conflicts: [],
   skuRequirements: "", licenseRequirements: "", status: "active", ...extra,
 })
 
@@ -68,5 +69,15 @@ describe("New Deployment rows", () => {
 
   it("orders policy types like the type list", () => {
     expect(availableTypes([byod, windows, macos])).toEqual(["SettingsCatalog", "CompliancePolicies", "UpdatePolicies", "AppProtection"])
+  })
+
+  it("flags selected conflicts with another selected policy or one already in the tenant", () => {
+    const a = policy("A", { oibId: "11111111-1111-1111-1111-111111111111", conflicts: [{ oibId: "22222222-2222-2222-2222-222222222222", name: "B" }] })
+    const b = policy("B", { oibId: "22222222-2222-2222-2222-222222222222" })
+    const c = policy("C", { oibId: "33333333-3333-3333-3333-333333333333" })
+    const pairs = selectionConflictPairs([a, b, c], new Set([a.oibId!]), new Set([b.oibId!]))
+    expect(pairs).toEqual([{ first: { oibId: a.oibId!, name: "A" }, second: { oibId: b.oibId!, name: "B" } }])
+    expect(selectionConflictPairs([a, b, c], new Set(), new Set([a.oibId!, b.oibId!]))).toEqual([])
+    expect(selectionConflictPairs([a, b, c], new Set([a.oibId!]), new Set())).toEqual([])
   })
 })

@@ -12,6 +12,8 @@ import { watcherAlertsHash } from "../../../../shared/notifications/alerts"
 import {
   graphRolesFor,
   handoverGate,
+  MIN_WATCHER_RUNBOOK_VERSION,
+  versionAtLeast,
   watcherGrantSnippet,
   WATCHER_DEPLOY_STEPS,
   type WatcherDeployAck,
@@ -28,6 +30,7 @@ import {
   layoutOf,
   rulesOf,
   watcherAlertsDocument,
+  watcherBindings,
   writeWatcherAlerts,
 } from "../service"
 import type { WatcherDeployRecord } from "../model"
@@ -187,7 +190,9 @@ export function kickWatcherDeploy(deps: FeatureDeps, tenantId: string, actor: st
     }
   })
   map.set(key, { controller, promise })
-  void promise.catch(() => undefined)
+  // The request that started the setup has answered long before the setup ends.
+  const release = deps.holdAdministrator?.(tenantId)
+  void promise.catch(() => undefined).finally(() => release?.())
 }
 
 export async function startWatcherDeploy(
@@ -311,7 +316,7 @@ function refuseCancelPending(record: WatcherDeployRecord): void {
 
 function prepareResumePatch(record: WatcherDeployRecord): Partial<WatcherDeployRecord> {
   const patch: Partial<WatcherDeployRecord> = { state: "running", blockedReason: null, error: null, nextAttemptAt: null, cancelRequestedAt: null }
-  if (record.blockedReason === "roles-not-effective" || record.blockedReason === "test-failed" || record.blockedReason === "runbook-version") {
+  if (record.blockedReason === "roles-not-effective" || record.blockedReason === "test-failed" || (record.blockedReason === "runbook-version" && record.phase !== "alerts")) {
     patch.phase = "test-run"
     patch.automationJobId = null
     patch.jobSubmittedAt = null
@@ -483,7 +488,6 @@ async function advanceDeploy(deps: FeatureDeps, tenant: string, record: Stored<W
   let webhookFormat = ""
   let webhookPreset = ""
   let webhookHeaderName = ""
-  let webhookSignRequests = false
   const copied: WatcherDeployRecord["copiedChannels"] = []
   for (const kind of ["teams", "webhook"] as const) {
     if (!record.ack.copyDestinationKinds.includes(kind) || !record.plan.destinationKinds.includes(kind)) continue
@@ -493,15 +497,15 @@ async function advanceDeploy(deps: FeatureDeps, tenant: string, record: Stored<W
     if (!channel.url) return block(deps, tenant, record, actor, "copy-destination", `The ${kind} channel has no URL to copy.`)
     if (kind === "teams") teamsWebhookUrl = channel.url
     if (kind === "webhook") {
-      // Runbook 1.6.0 sends a secret header and the channel's body format like the desktop app.
+      // Runbook 1.7.0 sends a secret header and the channel's body format like the desktop app.
       if (channel.headerValue && !channel.headerName && !channel.signRequests) return block(deps, tenant, record, actor, "copy-destination", "That webhook secret is neither a header nor a signing key here, so there is nothing safe to copy.")
       const { format, preset } = channelFormat(channel)
       webhookUrl = channel.url
       webhookSecret = channel.headerValue ?? ""
-      webhookFormat = format === "envelope-v1" ? "" : format
+      // Empty only for the default pair: the runbook reads an empty format as the preset's default.
+      webhookFormat = format === "envelope-v1" && preset === "generic" ? "" : format
       webhookPreset = preset === "generic" ? "" : preset
-      webhookHeaderName = channel.headerValue ? channel.headerName ?? "" : ""
-      webhookSignRequests = Boolean(channel.headerName) && channel.signRequests
+      webhookHeaderName = channel.headerValue && !channel.signRequests ? channel.headerName ?? "" : ""
     }
     copied.push({ channelId: channel.id, kind, fingerprint: channelFingerprint(channel) })
   }
@@ -522,7 +526,6 @@ async function advanceDeploy(deps: FeatureDeps, tenant: string, record: Stored<W
     webhookFormat,
     webhookPreset,
     webhookHeaderName,
-    webhookSignRequests,
     teamsCardLayout: isDefaultLayout(layout) ? "" : JSON.stringify(layout),
   })
   const validated = await arm(tenant, { method: "POST", path: deploymentPath(record, name).replace("?api-version=", "/validate?api-version="), body })
@@ -597,9 +600,14 @@ async function advanceGraphRoles(deps: FeatureDeps, tenant: string, record: Stor
   return block(deps, tenant, checked, actor, "needs-admin", `${check.detail ?? "The Graph roles could not be checked."} A Global Administrator can assign ${roles.join(", ")} with the commands below, then confirm here.`)
 }
 
+function deploymentAlertOptions(deps: FeatureDeps, tenant: string, record: WatcherDeployRecord) {
+  return { requireOwnership: false, paused: false, bindings: watcherBindings(deps, tenant, record), conditionalAccessEnabled: record.plan.needsConditionalAccess }
+}
+
 async function advanceAlerts(deps: FeatureDeps, tenant: string, record: Stored<WatcherDeployRecord>, actor: string | null): Promise<WatcherDeployView> {
-  const { document } = watcherAlertsDocument(deps, tenant)
-  const kinds = [...new Set(document.alerts.flatMap((alert) => alert.destinations))]
+  const options = deploymentAlertOptions(deps, tenant, record)
+  const { document } = watcherAlertsDocument(deps, tenant, options)
+  const kinds = Object.values(document.destinations).map((destination) => destination.kind)
   const sameKinds = kinds.length === record.plan.destinationKinds.length && kinds.every((kind) => record.plan.destinationKinds.includes(kind))
   const needsCa = document.alerts.some((alert) => alert.eventTypes.includes("entra.change"))
   if (!sameKinds || needsCa !== record.plan.needsConditionalAccess) {
@@ -616,7 +624,18 @@ async function advanceAlerts(deps: FeatureDeps, tenant: string, record: Stored<W
   if (record.alertsHash === currentHash && record.alertsWrittenAt) {
     return progress(deps, tenant, record, actor, { phase: nextAfterAlerts, steps: stepsWith(record, "alerts", "done", "Already with the watcher") }, "Watcher alerts already written")
   }
-  const written = await writeWatcherAlerts(deps, tenant, actor, { requireOwnership: false })
+  if (record.mode === "adopt") {
+    const heartbeat = await readHeartbeat(deps, tenant)
+    const stopped = cancelRequested(deps, tenant, record)
+    if (stopped) return stopped
+    if (heartbeat.status === "error") return block(deps, tenant, record, actor, "heartbeat-read", heartbeat.message)
+    const supportsRequiredRunbook = heartbeat.status === "ok" && heartbeat.supportsAlertsV2
+      && Boolean(heartbeat.runbookVersion && versionAtLeast(heartbeat.runbookVersion, MIN_WATCHER_RUNBOOK_VERSION))
+    if (!supportsRequiredRunbook) {
+      return block(deps, tenant, record, actor, "runbook-version", "Run the current watcher setup script to update the Azure runbook, then run it once before continuing.")
+    }
+  }
+  const written = await writeWatcherAlerts(deps, tenant, actor, options)
   const stopped = cancelRequested(deps, tenant, record)
   if (stopped) return stopped
   if (!written.ok) return block(deps, tenant, record, actor, "alerts-write", written.error)
@@ -664,7 +683,7 @@ async function advanceTestRun(deps: FeatureDeps, tenant: string, record: Stored<
   const submitted = saveDeploy(deps, tenant, record, { automationJobId: jobId, jobSubmittedAt: deps.now().toISOString(), jobStatus: "Submitting", steps: stepsWith(record, "test-run", "running", "Starting") }, actor, "Watcher test run submitting")
   let response: Awaited<ReturnType<typeof arm>>
   try {
-    response = await arm(tenant, { method: "PUT", path: `${accountBase(record)}/jobs/${enc(jobId)}?api-version=2023-11-01`, body: { properties: { runbook: { name: RUNBOOK }, parameters: {} } } })
+    response = await arm(tenant, { method: "PUT", path: `${accountBase(record)}/jobs/${enc(jobId)}?api-version=2023-11-01`, body: { properties: { runbook: { name: RUNBOOK }, parameters: {}, ...(record.plan.hybridWorkerGroup ? { runOn: record.plan.hybridWorkerGroup } : {}) } } })
   } catch (error) {
     if (error instanceof FetchPreconditionError) {
       const saved = saveDeploy(deps, tenant, submitted, { automationJobId: null, jobSubmittedAt: null, jobStatus: null }, actor, "Watcher test run was not sent")
@@ -695,7 +714,7 @@ async function advanceTestRun(deps: FeatureDeps, tenant: string, record: Stored<
   return progress(deps, tenant, submitted, actor, { jobStatus: typeof status === "string" ? status : "Running" }, "Watcher test run accepted")
 }
 
-function gateFor(deps: FeatureDeps, tenant: string, record: WatcherDeployRecord, existing: WatcherDeployRecord["existing"], heartbeat: { runAt: string | null; lastError: string | null; alertsHash: string | null; runbookVersion: string | null; identityPrincipalId?: string | null; jobId?: string | null } | null) {
+function gateFor(deps: FeatureDeps, tenant: string, record: WatcherDeployRecord, existing: WatcherDeployRecord["existing"], heartbeat: { runAt: string | null; lastError: string | null; alertsHash: string | null; runbookVersion: string | null; supportsAlertsV2?: boolean; identityPrincipalId?: string | null; jobId?: string | null } | null) {
   const channels = channelsOf(deps, tenant)
   const copiedKinds = new Set(record.copiedChannels
     .filter((entry) => {
@@ -711,10 +730,14 @@ function gateFor(deps: FeatureDeps, tenant: string, record: WatcherDeployRecord,
     checkedAt: deps.now().toISOString(),
     identityTenantMatches: existing.identityTenantMatches,
     runbookPublished: existing.runbookPublished,
-    runbookVersion: heartbeat?.runbookVersion ?? null,
+    runbookVersion: heartbeat?.supportsAlertsV2 ? heartbeat.runbookVersion : null,
     scheduleLinked: existing.scheduleLinked,
     failureAlertOk: existing.failureAlert === true || record.plan.noFailureAlert,
     destinationOk,
+    copiedWebhookSettings: record.copiedChannels.some((entry) => {
+      const channel = channels.find((candidate) => candidate.id === entry.channelId)
+      return channel?.kind === "webhook" && (Boolean(channel.headerName) || channelFormat(channel).format !== "envelope-v1" || channelFormat(channel).preset !== "generic")
+    }),
     needsConditionalAccess: record.plan.needsConditionalAccess,
     watchConditionalAccess: existing.watchConditionalAccess,
     alertsHash: record.alertsHash,
@@ -744,7 +767,7 @@ async function advanceVerify(deps: FeatureDeps, tenant: string, record: Stored<W
   const stopped = cancelRequested(deps, tenant, record)
   if (stopped) return stopped
   if (heartbeat.status === "error") return block(deps, tenant, record, actor, "heartbeat-read", heartbeat.message, true)
-  const gate = gateFor(deps, tenant, record, record.existing, heartbeat.status === "ok" ? { runAt: heartbeat.runAt, lastError: heartbeat.lastError, alertsHash: heartbeat.alertsHash ?? null, runbookVersion: heartbeat.runbookVersion ?? null, identityPrincipalId: heartbeat.identityPrincipalId ?? null, jobId: heartbeat.jobId ?? null } : null)
+  const gate = gateFor(deps, tenant, record, record.existing, heartbeat.status === "ok" ? { runAt: heartbeat.runAt, lastError: heartbeat.lastError, alertsHash: heartbeat.alertsHash ?? null, runbookVersion: heartbeat.runbookVersion ?? null, supportsAlertsV2: heartbeat.supportsAlertsV2, identityPrincipalId: heartbeat.identityPrincipalId ?? null, jobId: heartbeat.jobId ?? null } : null)
   const checked = saveDeploy(deps, tenant, record, { heartbeatRunAt: heartbeat.status === "ok" ? heartbeat.runAt : record.heartbeatRunAt }, actor, "Watcher run checked")
   if (gate.ok) {
     return progress(deps, tenant, checked, actor, { phase: "hand-over", pendingHandover: false, steps: stepsWith(checked, "verify", "done", "Clean run of these alerts") }, "Watcher run verified")
@@ -754,7 +777,7 @@ async function advanceVerify(deps: FeatureDeps, tenant: string, record: Stored<W
     return block(deps, tenant, checked, actor, "needs-destination", "The watcher has not been shown a destination for every kind these alerts send to. Set its Teams, webhook or mail variables in Azure, then confirm here.")
   }
   if (gate.missing.includes("runbook-version") && heartbeat.status === "ok" && heartbeat.runbookVersion) {
-    return block(deps, tenant, checked, actor, "runbook-version", `The watcher runbook is ${heartbeat.runbookVersion}; this setup cannot attribute its runs to the selected watcher and job. Run the current setup script once to upgrade it, then continue here.`)
+    return block(deps, tenant, checked, actor, "runbook-version", `The watcher runbook is ${heartbeat.runbookVersion}; it must support the current alerts configuration and identify its runs. Run the current setup script to upgrade it, then continue here.`)
   }
   if (lastError && /\b(401|403)\b|forbidden|unauthorized|insufficient privileges|authorization_requestdenied/i.test(lastError)) {
     const scheduled = moveToScheduledVerification(deps, tenant, checked, actor)
@@ -776,7 +799,7 @@ async function advanceVerify(deps: FeatureDeps, tenant: string, record: Stored<W
 }
 
 async function advanceHandOver(deps: FeatureDeps, tenant: string, record: Stored<WatcherDeployRecord>, actor: string | null): Promise<WatcherDeployView> {
-  const currentHash = watcherAlertsHash(watcherAlertsDocument(deps, tenant).document)
+  const currentHash = watcherAlertsHash(watcherAlertsDocument(deps, tenant, deploymentAlertOptions(deps, tenant, record)).document)
   if (currentHash !== record.alertsHash) {
     return progress(deps, tenant, record, actor, { phase: "alerts", automationJobId: null, jobSubmittedAt: null, jobStatus: null, steps: stepsWith(record, "hand-over", "pending", "Alerts changed; sending them again") }, "Alerts changed during setup")
   }
@@ -809,7 +832,7 @@ async function advanceHandOver(deps: FeatureDeps, tenant: string, record: Stored
   const stoppedAfterHeartbeat = cancelRequested(deps, tenant, rechecked)
   if (stoppedAfterHeartbeat) return stoppedAfterHeartbeat
   if (heartbeat.status === "error") return block(deps, tenant, rechecked, actor, "heartbeat-read", heartbeat.message, true)
-  const gate = gateFor(deps, tenant, rechecked, preflight.existing, heartbeat.status === "ok" ? { runAt: heartbeat.runAt, lastError: heartbeat.lastError, alertsHash: heartbeat.alertsHash ?? null, runbookVersion: heartbeat.runbookVersion ?? null, identityPrincipalId: heartbeat.identityPrincipalId ?? null, jobId: heartbeat.jobId ?? null } : null)
+  const gate = gateFor(deps, tenant, rechecked, preflight.existing, heartbeat.status === "ok" ? { runAt: heartbeat.runAt, lastError: heartbeat.lastError, alertsHash: heartbeat.alertsHash ?? null, runbookVersion: heartbeat.runbookVersion ?? null, supportsAlertsV2: heartbeat.supportsAlertsV2, identityPrincipalId: heartbeat.identityPrincipalId ?? null, jobId: heartbeat.jobId ?? null } : null)
   if (!gate.ok) {
     return progress(deps, tenant, rechecked, actor, { phase: "verify", pendingHandover: true, steps: stepsWith(rechecked, "verify", "running", "Waiting for a clean run") }, "Watcher evidence changed before hand-over")
   }
@@ -817,10 +840,10 @@ async function advanceHandOver(deps: FeatureDeps, tenant: string, record: Stored
   if (stoppedBeforeHandOver) return stoppedBeforeHandOver
   // No await between this last hash check and the ownership flip: an edit made while
   // Azure or the heartbeat was being read must be sent and proved, not handed over old.
-  if (watcherAlertsHash(watcherAlertsDocument(deps, tenant).document) !== record.alertsHash) {
+  if (watcherAlertsHash(watcherAlertsDocument(deps, tenant, deploymentAlertOptions(deps, tenant, record)).document) !== record.alertsHash) {
     return progress(deps, tenant, rechecked, actor, { phase: "alerts", automationJobId: null, jobSubmittedAt: null, jobStatus: null, steps: stepsWith(rechecked, "hand-over", "pending", "Alerts changed; sending them again") }, "Alerts changed during final hand-over check")
   }
-  handOverToWatcher(deps, tenant, actor, heartbeat.status === "ok" ? { runAt: heartbeat.runAt, alertsHash: heartbeat.alertsHash ?? null, runbookVersion: heartbeat.runbookVersion ?? null, alertsSource: heartbeat.alertsSource ?? null } : undefined)
+  handOverToWatcher(deps, tenant, actor, heartbeat.status === "ok" ? heartbeat : undefined, record.plan.needsConditionalAccess)
   const current = watcherDeployOf(deps, tenant, record.id) ?? rechecked
   const steps = current.steps.map((step) => step.status === "skipped" ? step : { ...step, status: "done" as const, error: null })
   const saved = saveDeploy(deps, tenant, current, { state: "complete", phase: "hand-over", pendingHandover: false, blockedReason: null, error: null, steps }, actor, "Azure watcher verified and handed over")

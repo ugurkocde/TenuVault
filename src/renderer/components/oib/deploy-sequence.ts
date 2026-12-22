@@ -1,3 +1,4 @@
+import { uiText } from "@desktop/lib/i18n"
 import { oibScope, type OibScope } from "../../../shared/oib/assignments"
 import type { DeployItem, OibBackupChoice, OibCatalog, OibPlatform, OibRun } from "../../../shared/oib/types"
 
@@ -55,7 +56,7 @@ export function batchFolders(batches: DeployBatch[]): string[] {
 }
 
 /** The item as the main process takes it. */
-export const deployItem = ({ source, mode, targetId }: DeployEntry): DeployItem => mode === "update" ? { source, mode, targetId } : { source, mode }
+export const deployItem = ({ source, mode, targetId, fixSetting, mergeReview }: DeployEntry): DeployItem => mode === "update" ? { source, mode, targetId, ...(fixSetting && { fixSetting }), ...(mergeReview && { mergeReview }) } : { source, mode }
 
 /**
  * Deploys the batches (one per platform) to one tenant, in order. With "reuse" every batch uses
@@ -73,16 +74,16 @@ export async function deployToTenant(
 ): Promise<BatchOutcome[]> {
   const outcomes: BatchOutcome[] = []
   const made: Array<{ folder: string; covers: Set<string> }> = []
-  let stopped: string | null = null
-  let stoppedByBackup = false
+  // Whether the rest is skipped is decided by this object, never by the text in it.
+  let stopped: { error: string; byBackup: boolean } | null = null
   for (const batch of batches) {
     if (stopped) {
-      outcomes.push({ platform: batch.platform, error: stopped, ...(stoppedByBackup ? { backupFailed: true } : {}) })
+      outcomes.push({ platform: batch.platform, error: stopped.error, ...(stopped.byBackup ? { backupFailed: true } : {}) })
       continue
     }
     if (options.backup.mode !== "none" && !options.storage) {
-      stopped = "Skipped: no backup storage is chosen for this tenant in Settings."
-      outcomes.push({ platform: batch.platform, error: stopped })
+      stopped = { error: uiText("oib.skippedNoBackupStorageIs"), byBackup: false }
+      outcomes.push({ platform: batch.platform, error: stopped.error })
       continue
     }
     const folders = batchFolders([batch])
@@ -93,16 +94,16 @@ export async function deployToTenant(
       outcomes.push({ platform: batch.platform, run, backup })
       if (backup.mode === "new") {
         if (run.backupFolder) made.push({ folder: run.backupFolder, covers: new Set(folders) })
-        else { stopped = "Skipped: the backup before the first deployment was not confirmed."; stoppedByBackup = true }
+        else stopped = { error: uiText("oib.skippedTheBackupBeforeThe"), byBackup: true }
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "The request failed."
+      const message = error instanceof Error ? error.message : uiText("common.theRequestFailed")
       // The main process marks a failed backup with code "backup"; a refused group or filter changed nothing and stops only its own platform.
       const backupError = (error as { code?: unknown } | null)?.code === "backup"
       // No answer at all (the request itself failed): whether the backup ran is unknown, so stop as for a failed backup.
       const unanswered = typeof (error as { status?: unknown } | null)?.status !== "number"
       outcomes.push({ platform: batch.platform, error: message, backup, ...(backupError || (unanswered && backup.mode !== "none") ? { backupFailed: true } : {}) })
-      if (backup.mode !== "none" && (backupError || unanswered)) { stopped = unanswered && !backupError ? "Skipped: the earlier request got no answer, so whether its backup ran is unknown and nothing else was changed." : "Skipped: the backup of this tenant could not be used, so nothing else was changed."; stoppedByBackup = true }
+      if (backup.mode !== "none" && (backupError || unanswered)) stopped = { error: unanswered && !backupError ? uiText("oib.skippedTheEarlierRequestGot") : uiText("oib.skippedTheBackupOfThis"), byBackup: true }
     }
   }
   return outcomes

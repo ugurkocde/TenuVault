@@ -102,7 +102,11 @@ const allEntraAreas: readonly PermissionArea[] = [
     part(["GroupLifecyclePolicies"], [["Directory.Read.All", "Directory.ReadWrite.All"]], [["Directory.Read.All"]], "unsupported"),
     part(["OwnerlessGroupPolicy"], [["Group.Read.All", "Group.ReadWrite.All"]], "unsupported", "unsupported"),
   ]),
-  area({ id: "usersAndDevices", label: "Users and devices", optIn: true, personalData: true }, [
+  area({
+    id: "usersAndDevices", label: "Users and devices", optIn: true, personalData: true,
+    // Recycle review reads directory roles and PIM eligibility of the deleted user.
+    ...(expandedEntraScope && { restoreReview: [["RoleManagement.Read.Directory", "RoleManagement.ReadWrite.Directory", "Directory.Read.All", "Directory.ReadWrite.All"]] }),
+  }, [
     part(["Users"], [["User.Read.All", "User.ReadWrite.All", "Directory.Read.All", "Directory.ReadWrite.All"]], [["User.Read.All"]], [["User.Create"], ["User.ReadUpdate.All"], ["User.ReadWrite.All"], ...admittedDirectoryPermissions("Users", "recycle").map(scope => [scope]), ["Application.Read.All"]]),
     // Never restored: a device object is created by registration.
     part(["EntraDevices"], [["Device.Read.All", "Directory.Read.All", "Directory.ReadWrite.All"]], [["Device.Read.All"]], "unsupported"),

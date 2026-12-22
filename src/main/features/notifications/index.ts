@@ -1,3 +1,4 @@
+import { resolveIncludeActor } from "../../../shared/notifications/actors"
 import { backupTypeUse } from "../../../shared/services/backup-use"
 import type { RouteModule } from "../../api/host"
 import { allows } from "../../../shared/plans"
@@ -8,11 +9,11 @@ import { describeConditions, hasConditions, isChangeEventType, parseConditions, 
 import { DEFAULT_CARD_LAYOUT, isDefaultLayout, parseCardLayout, styleIssues } from "../../../shared/notifications/layout"
 import { isWebhookFormat, WEBHOOK_FORMATS, webhookBody } from "../../../shared/notifications/formats"
 import { channelFormat, isWebhookPreset, WEBHOOK_FORMAT_INFO, WEBHOOK_PRESET_INFO } from "../../../shared/notifications/webhook-presets"
-import type { FeatureDeps } from "../deps"
+import { canRead, type FeatureDeps } from "../deps"
 import { normalizeBackupStatus } from "../../../portal/lib/backup-health"
 import type { BackupSummary } from "../../../portal/components/backup/types"
 import { DOMAINS } from "../domains"
-import type { Stored } from "../records"
+import { MAX_RECORDS, type Stored } from "../records"
 import { featureRoute, FeatureError, optionalText, text, type ActionHandler, type Body } from "../route"
 import { validateHeader, validateWebhookUrl } from "../health-review/rules"
 import {
@@ -45,6 +46,7 @@ import {
   channelLogEntry,
   copyRulesToTenants,
   defaultAuditWatch,
+  envelopeForChannel,
   previewChangeAlert,
   retryDelivery,
   defaultConditionalAccessWatch,
@@ -62,6 +64,7 @@ import {
   tick,
   uncoveredWatcherEvents,
   watcherAlertsDocument,
+  writeWatcherAlerts,
   type AuditWatchChange,
 } from "./service"
 
@@ -82,6 +85,25 @@ export const SYSLOG_RUNTIME_NOTE =
 export const RUNTIME_NOTE =
   "Desktop alerts and change watching run only while TenuVault is running on this computer and you are signed in to the tenant. For alerts while this computer is off, set up the Azure watcher runbook and copy your alerts to it. Undelivered notifications stay queued and retry on the next launch."
 
+function deliveryStatus(deps: FeatureDeps, tenantId: string) {
+  const outbox = outboxOf(deps, tenantId)
+  return {
+    // Sent and failed entries can be reclaimed. Only pending work can block new alerts.
+    deliveryQueueFull: outbox.filter(entry => entry.state === "pending").length >= MAX_RECORDS,
+    deliveries: outbox.slice(-50).reverse().map((entry) => ({
+      id: entry.id,
+      eventId: entry.eventId,
+      eventType: entry.envelope.type,
+      title: entry.envelope.title,
+      channelTitle: entry.channelTitle,
+      state: entry.state,
+      attempts: entry.attempts,
+      lastError: entry.lastError,
+      at: entry.sentAt ?? entry.createdAt,
+    })),
+  }
+}
+
 /** /api/notifications. Channels, rules, audit watching, test sends and delivery state per tenant. */
 export function routes(deps: FeatureDeps): Record<string, RouteModule> {
   const handlers: Record<string, ActionHandler> = {
@@ -89,24 +111,14 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       licensed: allows(plan, "notifications"),
       runtimeNote: RUNTIME_NOTE,
       syslogNote: SYSLOG_RUNTIME_NOTE,
-      channels: channelsOf(deps, tenantId).map(publicChannel),
+      channels: channelsOf(deps, tenantId).map((channel) => publicChannel(channel, auditWatchOf(deps, tenantId)?.includeActor)),
       rules: rulesOf(deps, tenantId).map(publicRule),
       auditWatch: publicAuditWatch(auditWatchOf(deps, tenantId)),
       // Whether the Azure watcher runs these alerts: the hash its heartbeat reported, against now.
       watcherAlerts: watcherAlertsStatus(deps, tenantId),
       watcherDeploy: (() => { const deploy = watcherDeployOf(deps, tenantId); return deploy ? publicWatcherDeploy(deploy, tenantId) : null })(),
-      signedIn: Boolean(deps.actor(tenantId)),
-      deliveries: outboxOf(deps, tenantId).slice(-50).reverse().map((entry) => ({
-        id: entry.id,
-        eventId: entry.eventId,
-        eventType: entry.envelope.type,
-        title: entry.envelope.title,
-        channelTitle: entry.channelTitle,
-        state: entry.state,
-        attempts: entry.attempts,
-        lastError: entry.lastError,
-        at: entry.sentAt ?? entry.createdAt,
-      })),
+      signedIn: canRead(deps, tenantId),
+      ...deliveryStatus(deps, tenantId),
     }),
 
     "add-channel": async ({ tenantId, body, deps, actor }) => {
@@ -142,6 +154,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const fallbackTitle = kind === "local" ? "This computer" : kind === "email" ? "Email" : kind === "teams" ? "Teams channel" : kind === "syslog" ? syslog!.host : new URL(url!).hostname
       const value: ChannelRecord = {
         kind,
+        includeActor: resolveIncludeActor({ kind, includeActor: bool(body, "includeActor") }),
         title: optionalText(body, "title", 120) ?? fallbackTitle,
         status: "enabled",
         summary: kind === "syslog" ? summaryFor(kind, url, undefined, syslog) : summaryFor(kind, url, { format, preset }),
@@ -164,6 +177,11 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const channel = requireChannel(deps, tenantId, body)
       const changes: Partial<ChannelRecord> = {}
       const notes: string[] = []
+      const includeActor = bool(body, "includeActor")
+      if (includeActor !== undefined) {
+        changes.includeActor = includeActor
+        if (includeActor !== resolveIncludeActor(channel, auditWatchOf(deps, tenantId)?.includeActor)) notes.push(includeActor ? "actor names on" : "actor names off")
+      }
       const enabled = bool(body, "enabled")
       if (enabled !== undefined) { changes.enabled = enabled; changes.status = enabled ? "enabled" : "disabled"; notes.push(enabled ? "enabled" : "disabled") }
       const title = optionalText(body, "title", 120)
@@ -173,6 +191,10 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if ((channel.kind === "webhook" || channel.kind === "teams") && typeof body.url === "string" && body.url.trim()) {
         const checked = validateWebhookUrl(text(body, "url", 2000))
         if (!checked.ok) throw new FeatureError(checked.error)
+        // A stored secret was entered for the stored address and never follows to another one.
+        if (channel.kind === "webhook" && channel.headerValue && checked.url !== channel.url && bool(body, "clearSecret") !== true && !optionalText(body, "headerValue", 2000) && !(isWebhookPreset(body.preset) && !WEBHOOK_PRESET_INFO[body.preset].usesSecret)) {
+          throw new FeatureError("The address changed, so enter the secret again or remove it. TenuVault never sends a stored secret to a new address.")
+        }
         changes.url = checked.url
         changes.summary = summaryFor(channel.kind, checked.url, channel)
         notes.push("URL replaced")
@@ -193,13 +215,16 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if (signRequests !== undefined && channel.kind === "webhook") {
         const secret = changes.headerValue !== undefined ? changes.headerValue : channel.headerValue
         if (signRequests && !secret) throw new FeatureError("Request signing needs a secret value.")
+        // A signing key never left this computer, so it does not become a header value.
+        if (!signRequests && channel.signRequests && channel.headerValue && !optionalText(body, "headerValue", 2000)) throw new FeatureError("The stored secret is a signing key and is never sent. To turn signing off, enter a new secret for the header or remove the stored one.")
         changes.signRequests = signRequests
         notes.push(signRequests ? "signing on" : "signing off")
       }
       // A preset fixes or defaults the header and allows some formats; every webhook change is
       // checked against the preset it ends up with.
-      if (channel.kind === "webhook" && (body.preset !== undefined || body.format !== undefined || body.headerName !== undefined || body.headerValue !== undefined || clearSecret)) {
+      if (channel.kind === "webhook" && (body.preset !== undefined || body.format !== undefined || body.headerName !== undefined || body.headerValue !== undefined || body.signRequests !== undefined || clearSecret)) {
         const before = channelFormat(channel)
+        if (isWebhookPreset(body.preset) && body.preset !== before.preset && !changes.url) throw new FeatureError(`Enter the address of ${WEBHOOK_PRESET_INFO[body.preset].label} too. The stored address belongs to the previous destination.`)
         const settings = webhookSettings({ ...channel, ...changes }, body, false)
         checkWebhookHeader(settings)
         if (channel.headerValue && !settings.headerValue && !clearSecret) notes.push("secret removed")
@@ -221,14 +246,14 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         notes.push("recipients changed")
       }
       const updated = deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channel.id, (value) => ({ ...value, ...changes }), { actor, reason: notes.length ? `Channel ${notes.join(", ")}` : "Channel saved" })
-      return { channel: publicChannel(updated!) }
+      return { channel: publicChannel(updated!, auditWatchOf(deps, tenantId)?.includeActor) }
     },
 
     // Turning a channel off stays free on every plan, like revoking it.
     "revoke-disable-channel": ({ tenantId, body, deps, actor }) => {
       const channel = requireChannel(deps, tenantId, body)
       const updated = deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channel.id, (value) => ({ ...value, enabled: false, status: "disabled" as const }), { actor, reason: "Channel turned off" })
-      return { channel: publicChannel(updated!) }
+      return { channel: publicChannel(updated!, auditWatchOf(deps, tenantId)?.includeActor) }
     },
 
     // Free like every revoke: removing a channel may also take it out of the rules that use it.
@@ -261,14 +286,14 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if (layout && styleIssues(layout.base).length) throw new FeatureError(styleIssues(layout.base)[0]!.message)
       const delivery = channelLogEntry(await deliverToChannel(deps, tenantId, channel, envelope, layout))
       const updated = deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channel.id, (value) => ({ ...value, lastDelivery: delivery, deliveries: [...value.deliveries, delivery].slice(-20) }), { actor, reason: delivery.ok ? "Test delivery succeeded" : `Test delivery failed: ${delivery.error ?? "unknown error"}` })
-      return { delivery, channel: publicChannel(updated!) }
+      return { delivery, channel: publicChannel(updated!, auditWatchOf(deps, tenantId)?.includeActor) }
     },
 
     "preview-event": ({ tenantId, body, deps }) => {
       const channel = typeof body.channelId === "string" ? requireChannel(deps, tenantId, body) : null
       const envelope = testEvent({ tenantId, tenantName: deps.tenant(tenantId)?.name ?? null, occurredAt: deps.now().toISOString(), channelTitle: channel?.title ?? "Preview", source: "desktop" })
       if (channel?.kind === "webhook") {
-        const sentAs = sentAsFor(deps, channel)
+        const sentAs = sentAsFor(deps, tenantId, channel)
         const built = webhookBody(envelope, { format: sentAs.format, datadog: sentAs.preset === "datadog", deviceVersion: sentAs.deviceVersion })
         return { body: built.contentType === "application/json" ? JSON.stringify(JSON.parse(built.body), null, 2) : built.body, envelope, format: sentAs.format }
       }
@@ -344,6 +369,12 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       return { ...result, watcherAlerts: watcherAlertsStatus(deps, tenantId) }
     },
 
+    "revoke-pause-watcher": async ({ tenantId, deps, actor }) => {
+      const result = await writeWatcherAlerts(deps, tenantId, actor, { paused: true })
+      if (!result.ok) throw new FeatureError(result.error, result.status)
+      return { ...result, watcherAlerts: watcherAlertsStatus(deps, tenantId) }
+    },
+
     // Read-only Azure check for the in-app watcher setup: what exists, what this sign-in may
     // do, and the exact plan a later start must still match.
     "watcher-preflight": async ({ tenantId, body, deps }) => watcherPreflight(deps, tenantId, watcherPlanInput(body)),
@@ -393,8 +424,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       }
     },
 
-    // The alerts as the Azure watcher reads them (setup -AlertRulesPath). Channels become kinds
-    // of destinations, because the watcher has its own webhook, Teams URL and mail settings.
+    // The alerts and channel bindings as the Azure watcher reads them (setup -AlertRulesPath).
     "export-watcher-alerts": ({ tenantId, deps }) => {
       const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId)
       // Events the watcher produces that no copied alert takes stop reaching any destination.
@@ -450,7 +480,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
     "preview-rule": async ({ tenantId, body, deps }) => {
       const types = eventTypes(body.eventTypes)
       if (!types.some(isChangeEventType)) throw new FeatureError("A preview reads the audit logs, so the alert needs Intune change or Conditional Access change.")
-      if (!deps.actor(tenantId)) throw new FeatureError("Sign in to this tenant to read its audit logs.")
+      if (!canRead(deps, tenantId)) throw new FeatureError("Sign in to this tenant to read its audit logs.")
       const days = Math.min(30, Math.max(1, Math.round(Number(body.days ?? 7)) || 7))
       return previewChangeAlert(deps, tenantId, { id: "preview", enabled: true, eventTypes: types, minSeverity: severity(body.minSeverity), conditions: conditions(body.conditions), delivery: delivery(body.delivery) }, days)
     },
@@ -460,11 +490,16 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const entry = outboxOf(deps, tenantId).find((candidate) => candidate.id === text(body, "deliveryId", 100))
       if (!entry) throw new FeatureError("Delivery not found", 404)
       const channel = channelsOf(deps, tenantId).find((candidate) => candidate.id === entry.channelId)
-      // A webhook delivery shows the body exactly as it was built, with secrets and the address path hidden.
-      const request = channel?.kind === "webhook" ? describeWebhookRequest(channel, entry.envelope, entry.sentAs ?? sentAsFor(deps, channel)) : null
-      // The message of the last attempt as sent; one not yet attempted is built from the channel as it is now.
-      const syslog = entry.syslogSent ?? (channel?.kind === "syslog" ? syslogMessageOf(deps, channel, entry.envelope) : null)
-      return { id: entry.id, state: entry.state, attempts: entry.attempts, lastError: entry.lastError, sentAt: entry.sentAt, channelTitle: entry.channelTitle, channelKind: channel?.kind ?? null, envelope: entry.envelope, request, ...(syslog ? { syslogLine: syslog.message, syslogBytes: syslog.bytes, syslogRebuilt: !entry.syslogSent } : {}) }
+      const envelope = envelopeForChannel(entry.envelope, channel ?? null, auditWatchOf(deps, tenantId)?.includeActor)
+      // A webhook delivery shows the request as it was built, with secrets and the address path hidden.
+      const sentAs = entry.sentAs ?? (channel?.kind === "webhook" ? sentAsFor(deps, tenantId, channel) : null)
+      const actorAllowed = Boolean(channel && resolveIncludeActor(channel, auditWatchOf(deps, tenantId)?.includeActor))
+      const queued = entry.attempts === 0 && entry.lastStatus === null
+      const request = sentAs ? { ...describeWebhookRequest(entry.envelope, sentAs, actorAllowed, !entry.sentAs && !queued), queued } : null
+      // The message of the last attempt as sent, unless it names who made a change and the channel no longer does.
+      const sent = entry.syslogSent && (envelope === entry.envelope || !entry.syslogSent.actor) ? entry.syslogSent : null
+      const syslog = sent ?? (channel?.kind === "syslog" ? syslogMessageOf(deps, channel, envelope) : null)
+      return { id: entry.id, state: entry.state, attempts: entry.attempts, lastError: entry.lastError, sentAt: entry.sentAt, channelTitle: entry.channelTitle, channelKind: channel?.kind ?? null, envelope, request, ...(syslog ? { syslogLine: syslog.message, syslogBytes: syslog.bytes, syslogRebuilt: !sent } : {}) }
     },
 
     "retry-delivery": async ({ tenantId, body, deps, actor }) => {
@@ -619,7 +654,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
   }
   // Changes to alerts or channels change what the watcher should run; with automatic updates on,
   // the new alerts go to it right after the change is saved.
-  for (const action of WATCHER_SYNC_ACTIONS) handlers[action] = withWatcherSync(handlers[action]!)
+  for (const action of WATCHER_SYNC_ACTIONS) handlers[action] = withWatcherSync(handlers[action]!, action.startsWith("revoke-"))
   // Copied alerts change the target tenants, each checked for the same plan by the portfolio guard.
   const copyRules = handlers["portfolio-copy-rules"]!
   handlers["portfolio-copy-rules"] = async (context) => {
@@ -631,12 +666,15 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
 }
 
 /** Actions after which the watcher's alerts can differ. */
-const WATCHER_SYNC_ACTIONS = ["add-rule", "update-rule", "revoke-rule", "update-channel", "revoke-disable-channel", "revoke-channel"] as const
+const WATCHER_SYNC_ACTIONS = ["add-rule", "update-rule", "revoke-rule", "update-channel", "revoke-disable-channel", "revoke-channel", "update-audit-watch", "revoke-audit-watch", "save-card-layout", "revoke-card-layout"] as const
 
-function withWatcherSync(handler: ActionHandler): ActionHandler {
+function withWatcherSync(handler: ActionHandler, revoke: boolean): ActionHandler {
   return async (context) => {
+    const wasActive = auditWatchOf(context.deps, context.tenantId)?.externalWatcher &&
+      watcherAlertsDocument(context.deps, context.tenantId).document.state === "active"
     const result = await handler(context)
-    const sync = await syncWatcherAlerts(context.deps, context.tenantId, context.actor, allows(context.plan, "notifications"))
+    const licensed = allows(context.plan, "notifications")
+    const sync = await syncWatcherAlerts(context.deps, context.tenantId, context.actor, licensed, Boolean(wasActive && (revoke || licensed)))
     return sync && result && typeof result === "object" ? { ...result, watcherSync: sync } : result
   }
 }
@@ -661,6 +699,10 @@ function watcherAlertsStatus(deps: FeatureDeps, tenantId: string) {
     // Null while the heartbeat has not said which runbook runs.
     readsAlertsFile: runbookVersion === null ? null : versionAtLeast(runbookVersion, WATCHER_ALERTS_FILE_RUNBOOK),
     auto: sync?.auto ?? false,
+    paused: sync?.paused ?? false,
+    supportsAlertsV2: watch?.watcherCheck?.supportsAlertsV2 ?? null,
+    reportedState: watch?.watcherCheck?.alertsState ?? null,
+    lastError: watch?.watcherCheck?.lastError ?? null,
     pushedAt: sync?.pushedAt ?? null,
     pushedHash: sync?.pushedHash ?? null,
     error: sync?.error ?? null,
@@ -740,14 +782,20 @@ function webhookSettings(current: Pick<ChannelRecord, "headerName" | "headerValu
     format = !creating && preset === stored.preset ? stored.format : preset === "generic" ? "envelope-v1" : info.formats[0]!
   }
   let { headerName, headerValue, signRequests } = current
+  // A stored secret belongs to the platform it was entered for and never goes to another one.
+  if (!creating && preset !== stored.preset && !optionalText(body, "headerValue", 2000)) {
+    headerName = optionalText(body, "headerName", 64)
+    headerValue = null
+  }
+  // A log platform checks its own header, never a TenuVault signature, and signing keeps the secret out of the request.
+  if (preset !== "generic") signRequests = false
   if (!info.usesSecret) {
     headerName = null
     headerValue = null
-    signRequests = false
   } else if (info.headerName && !info.headerEditable) {
     headerName = info.headerName
-    if (!headerValue) throw new FeatureError(`${info.label} needs the ${info.secretLabel}.`)
-  } else if (info.headerName && !headerName && headerValue && !signRequests) {
+    if (!headerValue) throw new FeatureError(`${info.label} needs the ${info.secret.label}.`)
+  } else if (info.headerName && !headerName && headerValue) {
     headerName = info.headerName
   }
   return { headerName, headerValue, signRequests, format, preset }
@@ -759,7 +807,7 @@ function checkWebhookHeader(settings: WebhookSettings): void {
   if (!header.ok && !(settings.signRequests && !settings.headerName && settings.headerValue)) throw new FeatureError(header.error)
 }
 
-function ruleSummary(rule: RuleRecord): string {
+export function ruleSummary(rule: RuleRecord): string {
   const narrowed = describeConditions(parseConditions(rule.conditions))
   const each = parseDelivery(rule.delivery) === "each" && rule.eventTypes.some(isChangeEventType) ? " One alert per change." : ""
   const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
@@ -796,7 +844,7 @@ function sampleAlertEnvelope(deps: FeatureDeps, tenantId: string, rule: Stored<R
   const envelope = changeEvent(service, {
     tenantId,
     tenantName: deps.tenant(tenantId)?.name ?? null,
-    includeActor: false,
+    includeActor: true,
     source: "desktop",
     change: {
       auditId: `test-${deps.now().toISOString()}`,
@@ -806,7 +854,7 @@ function sampleAlertEnvelope(deps: FeatureDeps, tenantId: string, rule: Stored<R
       resourceName: c?.policyNames[0] ? (c.policyNameMatch === "exact" ? c.policyNames[0] : `${c.policyNames[0]} (sample)`) : service === "intune" ? "Sample compliance policy" : "Sample Conditional Access policy",
       resourceType: service === "intune" ? "Windows10CompliancePolicy" : "Conditional Access policy",
       resourceId: "00000000-0000-0000-0000-000000000000",
-      actorUpn: null,
+      actorUpn: "admin@contoso.example",
       actorAppId: null,
       actorAppName: null,
       activity: "Sample change",
@@ -849,6 +897,7 @@ function watcherPlanInput(body: Body): WatcherDeployPlanInput {
     subscriptionId: optionalText(body, "subscriptionId", 100) ?? undefined,
     resourceGroupName: optionalText(body, "resourceGroupName", 120) ?? undefined,
     automationAccountName: optionalText(body, "automationAccountName", 120) ?? undefined,
+    hybridWorkerGroup: optionalText(body, "hybridWorkerGroup", 120) ?? undefined,
     location: optionalText(body, "location", 80) ?? undefined,
     alertEmail: optionalText(body, "alertEmail", 320) ?? undefined,
     noFailureAlert: bool(body, "noFailureAlert"),
@@ -891,13 +940,14 @@ function requireRule(deps: FeatureDeps, tenantId: string, body: Body): Stored<Ru
 }
 
 /** A channel as the renderer may see it: an explicit field list, so stored fields stay private by default. */
-export function publicChannel(channel: Stored<ChannelRecord>) {
+export function publicChannel(channel: Stored<ChannelRecord>, legacyPreference?: boolean) {
   return {
     id: channel.id,
     tenantId: channel.tenantId,
     createdAt: channel.createdAt,
     updatedAt: channel.updatedAt,
     kind: channel.kind,
+    includeActor: resolveIncludeActor(channel, legacyPreference),
     title: channel.title,
     status: channel.status,
     summary: channel.summary,
@@ -924,7 +974,7 @@ export function publicAuditWatch(watch: Stored<AuditWatchRecord> | null) {
   const value = watch ?? { ...defaultAuditWatch(), id: null, createdAt: null, updatedAt: null, history: [] }
   const { history, recent: _recent, conditionalAccess, ...rest } = value as Stored<AuditWatchRecord>
   const { recent: _caRecent, continuation: _caContinuation, ...ca } = conditionalAccess ?? defaultConditionalAccessWatch()
-  return { ...rest, conditionalAccess: ca, history: (history ?? []).map(({ at, actor, reason }) => ({ at, actor, reason })) }
+  return { ...rest, includeActor: value.includeActor ?? false, conditionalAccess: ca, history: (history ?? []).map(({ at, actor, reason }) => ({ at, actor, reason })) }
 }
 
 // The emit export is part of the module surface for producers in the main process.
