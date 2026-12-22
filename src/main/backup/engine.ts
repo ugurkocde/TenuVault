@@ -2386,6 +2386,7 @@ export class BackupEngine {
     let protectedUntil = 0
     let unknownProtection = false
     let unknownContainerPolicy = false
+    let keptForSnapshots = false
     let unverified = unreadable.size + newestCompanionWarnings
     let replacementChangedDuringRun: string | undefined
     const plan: Array<{
@@ -3162,9 +3163,11 @@ export class BackupEngine {
       // file that no answer names is not known to be unprotected.
       const unsupported = !refused && !this.reportsProtection.has(job.storageAccountName) && protections.every(protection => !protection.files)
       const missing = refused || !unsupported && (protections.some(protection => !protection.files) || unit.halves.some(half => [...half.blobs.keys()].some(name => !protections.some(protection => protection.files?.has(name)))))
-      const held = unknownPolicyLength || protections.some(protection => protection.legalHold || protection.unknownExpiry || protection.immutableUntil > now)
+      const snapshots = protections.some(protection => protection.snapshots)
+      const held = unknownPolicyLength || snapshots || protections.some(protection => protection.legalHold || protection.unknownExpiry || protection.immutableUntil > now)
       if (!missing && !held) return false
       if (unknownPolicyLength) unknownContainerPolicy = true
+      if (snapshots) keptForSnapshots = true
       for (const protection of protections) {
         if (protection.immutableUntil > now) protectedUntil = Math.max(protectedUntil, protection.immutableUntil)
       }
@@ -3440,6 +3443,9 @@ export class BackupEngine {
       if (protectedUntil > 0) this.latestPolicyEnd.set(job, Math.max(this.latestPolicyEnd.get(job) ?? 0, protectedUntil))
       if (unknownProtection) {
         writeOnce("TenuVault kept backups because Azure did not report the protection of every file in a readable form.")
+      }
+      if (keptForSnapshots) {
+        writeOnce("TenuVault kept backups because Azure snapshots of their files exist, and Azure deletes no file that has one. Delete the snapshots in Azure if nobody needs them.")
       }
       if (unknownContainerPolicy) {
         writeOnce("TenuVault kept backups because a backup container has a time-based retention policy whose length could not be read. Check that the admin group has the Reader role on the storage account, then run another backup.")

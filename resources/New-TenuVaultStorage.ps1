@@ -66,7 +66,8 @@
       * creates the custom role "TenuVault Backup Writer" (read and write blobs, no delete)
         and assigns it to the Backup Reader on that container only
       * turns on blob versioning, so a blob the reader overwrites keeps its previous version,
-        and adds a lifecycle rule that removes previous versions after -VersionRetentionDays
+        and without -Immutable adds a lifecycle rule that removes previous versions after
+        -VersionRetentionDays, unless one already exists
     The reader never deletes backups. Retention runs on the next backup made with an admin's
     sign-in. This needs Owner, or Contributor plus User Access Administrator, on the resource
     group: User Access Administrator covers the custom role and its assignment, Contributor
@@ -579,8 +580,8 @@ if ($BackupReaderAppId -and -not $Immutable) {
             $versionRuleText = "the lifecycle rule for previous backup versions was customized and left as it is"
             Write-Warning "The lifecycle rule '$ruleName' was customized and was left as it is. Check in Azure that it covers previous versions in intune-backups and intune-backups-large."
         } else {
-            # Someone can have chosen a longer period before. Only an explicit -VersionRetentionDays shortens it.
-            if (-not $PSBoundParameters.ContainsKey("VersionRetentionDays")) { $previousVersionDays = [Math]::Max($previousVersionDays, [int]$delete.DaysAfterCreationGreaterThan) }
+            # Only an explicit -VersionRetentionDays changes the period of an existing rule.
+            if (-not $PSBoundParameters.ContainsKey("VersionRetentionDays")) { $previousVersionDays = $delete.DaysAfterCreationGreaterThan }
             $versionRuleText = "lifecycle rule for previous backup versions older than $previousVersionDays days"
             # A rule for the first container alone comes from an earlier version of this script or from an administrator who
             # wants to keep the versions of large backups, so its scope is not widened here.

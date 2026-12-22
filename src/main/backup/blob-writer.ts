@@ -70,6 +70,8 @@ export interface BlobProtection {
   immutableUntil: number
   /** A policy whose end Azure did not return in a readable form. */
   unknownExpiry: boolean
+  /** Someone took a snapshot of a file. TenuVault never does. */
+  snapshots?: boolean
   /** When the newest file was written, in milliseconds. NaN when Azure did not return it for every file. */
   newestFile: number
   /** The files Azure reported on. Undefined for an account that does not know the listing options. */
@@ -187,7 +189,7 @@ export class BlobWriter {
     const seen = new Set<string>()
     do {
       if (seen.size >= MAX_LIST_PAGES) throw protection ? unreadableProtection() : new Error(`Storage listing did not finish after ${MAX_LIST_PAGES} pages`)
-      const query = new URLSearchParams({ restype: "container", comp: "list", prefix: physicalPrefix ? prefix : backupBlobName(prefix), ...(delimiter ? { delimiter } : {}), ...(protection && !protection.datesOnly ? { include: "immutabilitypolicy,legalhold" } : {}), ...(marker ? { marker } : {}) })
+      const query = new URLSearchParams({ restype: "container", comp: "list", prefix: physicalPrefix ? prefix : backupBlobName(prefix), ...(delimiter ? { delimiter } : {}), ...(protection && !protection.datesOnly ? { include: "snapshots,immutabilitypolicy,legalhold" } : {}), ...(marker ? { marker } : {}) })
       const xml = await this.request(`${container}?${query.toString()}`, { method: "GET" }, async (response) => {
         if (response.status === 404) {
           // Only Azure's own answer to the first page says that the container is gone. A later one, or one from a
@@ -219,6 +221,11 @@ export class BlobWriter {
       for (const m of xml.matchAll(/<Blob><Name>([^<]*)<\/Name>([\s\S]*?)<\/Blob>/g)) {
         const name = logicalBackupName(decode(m[1]!))
         const properties = m[2]!
+        // Azure does not delete a file while a snapshot of it exists, whatever protects the file itself.
+        if (protection && /<Snapshot>/.test(properties)) {
+          protection.snapshots = true
+          continue
+        }
         if (protection) {
           const hold = /<LegalHold(?:\s*\/>|>([^<]*)<)/i.exec(properties)
           if (hold && hold[1]?.trim().toLowerCase() === "true") protection.legalHold = true
@@ -229,7 +236,8 @@ export class BlobWriter {
             if (Number.isFinite(until)) protection.immutableUntil = Math.max(protection.immutableUntil, until)
             else protection.unknownExpiry = true
           } else if (/<ImmutabilityPolicyMode>/.test(properties)) protection.unknownExpiry = true
-          // Azure counts a container's policy from the creation of a file. The last change is never earlier.
+          // Azure counts a container's policy from the creation of a file, or from its last change where the policy allows
+          // appending. The later one is always safe.
           const written = ["Creation-Time", "Last-Modified"].map(field => Date.parse(new RegExp(`<${field}>([^<]+)</${field}>`).exec(properties)?.[1] ?? ""))
           protection.newestFile = Math.max(protection.newestFile, ...written)
           protection.files?.add(name)

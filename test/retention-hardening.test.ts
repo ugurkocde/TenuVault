@@ -1031,6 +1031,15 @@ describe("retention of assigned groups in Azure backups", () => {
       expect(job.log.join("\n")).toContain("did not report the protection of every file")
     })
 
+    it("keeps the whole backup while a file has a snapshot", async () => {
+      const azure = protectedAzure("", url => url.searchParams.get("prefix") === old && url.searchParams.get("include")!.includes("snapshots")
+        ? new Response(`<EnumerationResults><Blobs>${["metadata.json", "DeviceConfigurations/Old.json", BACKUP_OWNER_FILE].map(name => `<Blob><Name>${old}${name}</Name><Properties /></Blob>`).join("")}<Blob><Name>${old}metadata.json</Name><Snapshot>2026-09-01T00:00:00.0000000Z</Snapshot><Properties><LegalHold>true</LegalHold></Properties></Blob></Blobs></EnumerationResults>`) : undefined)
+      const job = await runBackup(azure.createEngine())
+      expect(deletes(azure)).toEqual([])
+      expect(job.log.join("\n")).toContain("because Azure snapshots of their files exist")
+      expect(job.log.join("\n")).not.toContain("did not report the protection")
+    })
+
     it("asks for the length of a policy again after a failed answer", async () => {
       const other = "backup-2026-08-02-020000/", long = "Wed, 01 Jan 2020 00:00:00 GMT"
       let asked = 0
