@@ -232,7 +232,9 @@ try {
   await evaluate(`Promise.all([window.tenuvault.storage.setItem("tenuvault_tenants", ${JSON.stringify(JSON.stringify([tenant]))}), window.tenuvault.storage.setItem("tenuvault_selected_tenant", "1")])`)
   await resize(1240, 1100)
   await evaluate(`location.hash = "#/portal/mcp"; location.reload()`)
-  if (!await waitFor(`document.querySelector("main")?.innerText.includes("Test local server")`)) throw new Error("MCP page did not load")
+  if (!await waitFor(`document.querySelector("main")?.innerText.includes("Test local server")`)) {
+    throw new Error(`MCP page did not load. ${await evaluate("`${location.hash}: ${document.body?.innerText.slice(0, 500)}`").catch((error) => error.message)}`)
+  }
   await disableAnimations()
   const checkWidth = async () => {
     if (await evaluate(`document.documentElement.scrollWidth > innerWidth`)) throw new Error("MCP page overflowed the window")
