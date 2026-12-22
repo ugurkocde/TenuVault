@@ -91,7 +91,7 @@ Alerts from the desktop app are listed under **Deliveries** with their attempts 
 
 Alerts from the Azure watcher are not listed there. Its status on the **Alerts** page and the job output in Azure Automation show failed deliveries.
 
-* `400` from Splunk: check that the URL has `channel=<GUID>`. Splunk calls this error `Data channel is missing`; TenuVault shows only the status.
+* `400` from Splunk: the channel is missing from the URL or not a GUID, the token is disabled or invalid, or it may not write to the index. TenuVault shows only the status. Splunk's [error codes](https://help.splunk.com/en/splunk-enterprise/get-data-in/get-started-with-getting-data-in/10.0/get-data-with-http-event-collector/troubleshoot-http-event-collector#possible-error-codes) and the log of the collector name the exact cause.
 * `401` or `403` from Splunk: the token is wrong, disabled, or the **Secret value** is missing the `Splunk ` prefix.
 * `404` from Splunk: the path is wrong. It must end in `/services/collector/raw`.
 * A certificate error: the receiver's certificate must be valid for the host name you entered and issued by an authority the sender trusts. The desktop app uses the certificates of the operating system. The Azure watcher needs a publicly trusted certificate.
