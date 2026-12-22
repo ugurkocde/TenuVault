@@ -120,6 +120,23 @@ describe("device backup", () => {
     expect(setup.requests.filter(request => request.path.includes("managedDevices"))).toHaveLength(1)
     expect(warnings).toHaveLength(0)
   })
+  it("counts managed-device continuations against the Entra device request budget", async () => {
+    const next = `${managedRoute}&$skiptoken=next`
+    const setup = fixture(scriptedGraph({
+      [route]: listed,
+      [managedRoute]: { value: [managed(deviceId, "S1")], "@odata.nextLink": `https://graph.microsoft.com${next}` },
+      [next]: { value: [] },
+    }), entra)
+    const original = devices.readBudget
+    try {
+      devices.readBudget = { durationMs: 120_000, maxRequests: 1 }
+      const job = await setup.run({ scope: only("EntraDevices") })
+      expect(setup.requests.filter(request => request.path.includes("managedDevices")).map(request => request.path)).toEqual([managedRoute])
+      expect(job.log.join("\n")).toContain("Intune managed devices could not be read.")
+    } finally {
+      devices.readBudget = original
+    }
+  })
   it("succeeds with one warning and no intuneKeys when managed devices are refused", async () => {
     const { job, file, warnings } = await run(refusal(403, "Forbidden", "Contoso refused"))
     expect(job.status).not.toBe("Failed")

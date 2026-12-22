@@ -43,6 +43,8 @@ export interface AppSignInState {
   active: boolean
   /** The Backup Reader is verified and the plan includes it, so app sign-in can be turned on. */
   ready: boolean
+  /** A change is running with the administrator's sign-in, so it cannot be ended now. */
+  changing: boolean
   /** The admin signed in for a change, and when that sign-in ends. */
   administrator: { username: string; until: string } | null
 }
@@ -56,7 +58,7 @@ const CHANGE_ROUTES = new Set(["/api/restore-directory", "/api/identity-recovery
 /** Previews and checks before a restore. They only read, so the app can answer, but an admin's sign-in sees more. */
 const PREVIEW_ROUTES = new Set(["/api/restore-preview", "/api/restore-validate"])
 /** Alert actions that set up, change or check the Azure watcher, which needs the admin's Azure and Entra roles. */
-const WATCHER_ACTION = /^(?!get-|list-).*watcher/
+const WATCHER_ACTION = /^(?!get-|list-|export-)(?:.*watcher|(?:update|revoke)-audit-watch$)/
 
 /**
  * The tenants a request needs an admin for while app sign-in is on: those it changes, and those

@@ -30,6 +30,7 @@ const approvalLabel: Record<string, string | UiKey> = {
   "recycle-relationships": uiSource("directoryRestore.approveRecoveredRelationshipsAndAccount"), "exact-group": uiSource("directoryRestore.approveThisRemovalForThis"),
   "ca-referenced-group": uiSource("directoryRestore.approveAddingThisMemberTo"),
   "privileged-relationship": "Approve this privileged relationship", "exact-unit": "Approve this removal for this administrative unit", // i18n-ignore: lab builds only
+  "restored-directory-role": "Approve restoring a user who held a directory role", // i18n-ignore: lab builds only
   "device-match": "Confirm this is the same device", "device-name-only": "I checked this device myself; it matched by name only", // i18n-ignore: lab builds only
 }
 const deviceDay = (value: string | null) => value?.slice(0, 10) ?? "unknown date"

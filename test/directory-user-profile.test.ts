@@ -27,7 +27,7 @@ const snapshot: Item = {
 }
 const expected: Item = {
   givenName: "Avery", surname: "Chen", jobTitle: "Analyst", department: "Finance", companyName: "Contoso", officeLocation: "Berlin", businessPhones: ["+49 30 555 0100"], mobilePhone: "+49 151 555 0100",
-  streetAddress: "1 Main St", city: "Berlin", state: "BE", postalCode: "10115", country: "Germany", usageLocation: "DE", preferredLanguage: "en-US", otherMails: ["avery@example.test"],
+  streetAddress: "1 Main St", city: "Berlin", state: "BE", postalCode: "10115", country: "Germany", usageLocation: "DE", preferredLanguage: "en-US",
   employeeId: "E-1001", employeeType: "Employee", employeeHireDate: "2024-03-01T00:00:00Z", employeeOrgData: { division: "Finance", costCenter: "CC-42" },
   onPremisesExtensionAttributes: { extensionAttribute1: "alpha", extensionAttribute3: "gamma" },
 }
@@ -104,11 +104,15 @@ describe("profile step of a recreated user", () => {
   it("validates types", () => {
     expect(() => profilePayload({ ...snapshot, jobTitle: 7 })).toThrow("unsupported value")
     expect(() => profilePayload({ ...snapshot, businessPhones: ["1", 2] })).toThrow("only text")
-    expect(() => profilePayload({ ...snapshot, otherMails: "a@b.test" })).toThrow("only text")
+    expect(() => profilePayload({ ...snapshot, businessPhones: "123" })).toThrow("only text")
     expect(() => profilePayload({ ...snapshot, onPremisesExtensionAttributes: { extensionAttribute1: 5 } })).toThrow("unsupported value")
     expect(() => profilePayload({ ...snapshot, employeeOrgData: "Finance" })).toThrow("unsupported value")
     expect(() => profilePayload({ ...snapshot, userType: "Guest" })).toThrow("invitation")
     expect(profilePayload({ id: source, displayName: "Only Name" })).toEqual({})
+  })
+
+  it("omits otherMails from the profile payload", () => {
+    expect(profilePayload(snapshot)).not.toHaveProperty("otherMails")
   })
 
   it.each([[{ onPremisesSyncEnabled: true }], [{ onPremisesSyncEnabled: false }], [{ onPremisesImmutableId: "abc" }], [{ onPremisesLastSyncDateTime: "2026-12-01T00:00:00Z" }]])("refuses a synced user (%j)", async synced => {
