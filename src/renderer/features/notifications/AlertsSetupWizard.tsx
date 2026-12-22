@@ -206,6 +206,8 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
     return destination === "email" && channel.kind === "email" && channel.recipients.some((recipient) =>
       recipient.type === "address" && recipient.address.toLowerCase() === email.trim().toLowerCase())
   })
+  // The channel the main process copies or asks for: the enabled webhook an alert sends to.
+  const watcherWebhook = data.channels.find((channel) => channel.kind === "webhook" && channel.enabled && data.rules.some((rule) => rule.enabled && rule.channelIds.includes(channel.id)))
   const destKind = destination === "existing" ? reusedChannel?.kind : destination
   const actorChoiceKey = reusedChannel?.id ?? destination
   const includeActor = actorChoices[actorChoiceKey] ?? resolveIncludeActor(reusedChannel ?? { kind: destKind ?? "local" })
@@ -774,7 +776,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
               </ul>
             )}
             {testWarning && <p className="flex gap-2 text-sm text-amber-800 dark:text-amber-200" role="status"><TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" /><span>{testWarning}</span></p>}
-            {deployJob && <WatcherDeployProgress tenant={tenant} job={deployJob} onJob={setDeployJob} onChanged={onChanged} />}
+            {deployJob && <WatcherDeployProgress tenant={tenant} job={deployJob} webhook={watcherWebhook} onJob={setDeployJob} onChanged={onChanged} />}
             {!deployJob && azure === "advanced" && (
               <p className="text-sm text-gray-700">{ui("notifications.theAzurePartIsStill")}</p>
             )}

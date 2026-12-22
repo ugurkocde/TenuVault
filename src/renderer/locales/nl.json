@@ -9904,7 +9904,7 @@
     "serviceOnlyTheFirstRead": "{{service}}: alleen de eerste {{read}} auditgebeurtenissen zijn gelezen; oudere gebeurtenissen kunnen in het voorbeeld ontbreken.",
     "servicesWhileTenuvaultIsRunning": "Services, terwijl TenuVault wordt uitgevoerd",
     "setActorVisibilityForEach": "Stel op het tabblad Kanalen voor elke bureaubladbestemming in of actoren zichtbaar zijn. Deze instelling wordt gebruikt door de configuratie van de Azure-watcher en door oudere kanalen die de voorkeur van de tenant nog overnemen.",
-    "setTheWebhookWithTheScript": "Stel de webhook in door het installatiescript van de watcher opnieuw uit te voeren met -WebhookUrl en -WebhookSecret, en voor een logplatform met -WebhookPreset, -WebhookFormat en -WebhookHeaderName, en bevestig daarna. Het vervangt de opgeslagen webhook volledig.",
+    "setTheWebhookWithTheScript": "Voer het installatiescript van de watcher opnieuw uit met deze parameters, met het adres en het geheim ingevuld, en bevestig daarna. Ze vervangen de opgeslagen webhook volledig, dus laat er geen weg.",
     "setUpAlerts": "Waarschuwingen configureren",
     "setUpAlertsInAbout": "Waarschuwingen configureren in ongeveer een minuut",
     "setUpTheAzureWatcher": "De Azure-watcher configureren",
