@@ -11999,6 +11999,10 @@
     "showTechnicalDetails": "Technische details weergeven"
   },
   "settings": {
+    "sidebarDensity": "Dichtheid van zijbalk",
+    "densityCompact": "Compact",
+    "densityBalanced": "Gebalanceerd",
+    "densityRoomy": "Ruim",
     "1BackupStorage": "1 · Back-upopslag",
     "2WhatToBackUp": "2 · Waarvan een back-up maken",
     "3AutomaticBackups": "3 · Automatische back-ups",
@@ -12958,6 +12962,13 @@
     "writing": "wordt geschreven"
   },
   "shell": {
+    "findPage": "Pagina zoeken",
+    "pinned": "Vastgemaakt",
+    "pinPage": "{{page}} vastmaken",
+    "unpinPage": "{{page}} losmaken",
+    "pinLimit": "Maak eerst een pagina los. Je kunt maximaal vier pagina’s vastmaken.",
+    "noMatchingPages": "Geen overeenkomende pagina’s",
+    "more": "Meer",
     "activeTenant": "Actieve tenant",
     "addAnotherTenantWithThe": "Nog een tenant toevoegen met de begeleide configuratie",
     "assessmentComplete": "Beoordeling voltooid",

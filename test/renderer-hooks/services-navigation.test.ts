@@ -29,7 +29,7 @@ vi.mock("@desktop/components/ServiceBackupNotice", () => ({ ServiceBackupNotice:
 vi.mock("~/components/tenants/backup-progress-modal", () => ({ BackupProgressModal: () => null }))
 vi.mock("~/components/backup/backup-changes-dialog", () => ({ BackupChangesDialog: () => null }))
 vi.mock("~/components/backup/restore-wizard", () => ({ RestoreWizard: () => null }))
-import { ServicesNavigation } from "../../src/renderer/components/ServicesNavigation"
+import { useServicePages } from "../../src/renderer/components/ServicesNavigation"
 import BackupRestorePage from "../../src/portal/app/portal/backup/page"
 import { matchesBackupService } from "../../src/renderer/lib/backup-service"
 
@@ -45,7 +45,11 @@ beforeEach(() => {
   root = createRoot(container)
 })
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals() })
-const sidebar = () => createElement(ServicesNavigation, { linkClass: (active: boolean) => active ? "active" : "inactive" })
+function ServiceLinks() {
+  const pages = useServicePages(active => active ? "active" : "inactive")
+  return createElement("section", { "aria-label": "Services" }, pages.map(page => page.link))
+}
+const sidebar = () => createElement(ServiceLinks)
 function Frame() { return createElement("div", null, sidebar(), createElement(Outlet)) }
 async function render(url = "/portal/backup", content: ReactNode = null) {
   const router = createMemoryRouter([{ element: createElement(Frame), children: [{ path: "/portal/backup", element: content }, { path: "/portal/settings", element: createElement("p", null, "Services and permissions") }] }], { initialEntries: [url] })

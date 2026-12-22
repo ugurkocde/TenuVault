@@ -11999,6 +11999,10 @@
     "showTechnicalDetails": "Afficher les détails techniques"
   },
   "settings": {
+    "sidebarDensity": "Densité de la barre latérale",
+    "densityCompact": "Compacte",
+    "densityBalanced": "Équilibrée",
+    "densityRoomy": "Aérée",
     "1BackupStorage": "1 · Stockage des sauvegardes",
     "2WhatToBackUp": "2 · Éléments à sauvegarder",
     "3AutomaticBackups": "3 · Sauvegardes automatiques",
@@ -12958,6 +12962,13 @@
     "writing": "écriture en cours"
   },
   "shell": {
+    "findPage": "Rechercher une page",
+    "pinned": "Pages épinglées",
+    "pinPage": "Épingler {{page}}",
+    "unpinPage": "Désépingler {{page}}",
+    "pinLimit": "Désépinglez d’abord une page. Vous pouvez épingler jusqu’à quatre pages.",
+    "noMatchingPages": "Aucune page correspondante",
+    "more": "Plus",
     "activeTenant": "Locataire actif",
     "addAnotherTenantWithThe": "Ajouter un autre locataire avec la configuration initiale guidée",
     "assessmentComplete": "Évaluation terminée",
