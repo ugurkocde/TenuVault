@@ -32,7 +32,7 @@ const ready: WatcherHandoverEvidence = {
   checkedAt: "2026-11-07T10:05:00.000Z",
   identityTenantMatches: true,
   runbookPublished: true,
-  runbookVersion: "1.3.0",
+  runbookVersion: "1.6.0",
   scheduleLinked: true,
   failureAlertOk: true,
   destinationOk: true,
@@ -86,16 +86,16 @@ describe("watcher hand-over gate", () => {
     expect(handoverGate(ready)).toEqual({ ok: true, missing: [] })
   })
 
-  it("requires runbook 1.6.0 to hand over mass change alerts even when the heartbeat hash matches", () => {
-    expect(handoverGate({ ...ready, needsMassChange: true, runbookVersion: "1.5.9" }).missing).toEqual(["runbook-version"])
-    expect(handoverGate({ ...ready, needsMassChange: true, runbookVersion: "1.6.0" }).ok).toBe(true)
+  it("requires runbook 1.9.0 to hand over mass change alerts even when the heartbeat hash matches", () => {
+    expect(handoverGate({ ...ready, needsMassChange: true, runbookVersion: "1.8.0" }).missing).toEqual(["runbook-version"])
+    expect(handoverGate({ ...ready, needsMassChange: true, runbookVersion: "1.9.0" }).ok).toBe(true)
   })
 
   it.each([
     ["no account", { accountExists: false }, "account"],
     ["identity in another tenant", { identityTenantMatches: false }, "identity-tenant"],
     ["runbook not published", { runbookPublished: false }, "runbook"],
-    ["old runbook", { runbookVersion: "1.2.0" }, "runbook-version"],
+    ["old runbook", { runbookVersion: "1.5.0" }, "runbook-version"],
     ["no schedule link", { scheduleLinked: false }, "schedule"],
     ["no failure alert", { failureAlertOk: false }, "failure-alert"],
     ["destination not proven", { destinationOk: false }, "destination"],

@@ -1,3 +1,4 @@
+import { type UiKey, uiKnown, uiLanguage, uiSource, uiText } from "@desktop/lib/i18n"
 import { adminCenterLink, adminCenterListLink, inTenant } from "../../../shared/intune/admin-links"
 import type { ChangeSet } from "../shared/change-set"
 import { copyMessage } from "../../../shared/sync-wording"
@@ -8,8 +9,6 @@ import type { SyncBackup, SyncPreview, SyncStatusEntry, SyncTarget } from "./api
  * shows per policy and whether a target can be approved, the state of each target in the result
  * flowchart (always read from its stored change set), and the geometry of the flowchart links.
  */
-
-export const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 
 export type Tone = "neutral" | "success" | "warning" | "danger" | "coral"
 
@@ -28,17 +27,17 @@ export function initials(name: string): string {
  * in. Not linked anywhere: not copied yet. Otherwise the state that needs attention first. A
  * target whose status could not be read (`unread`) leaves the policy's state there unknown.
  */
-export function policyStatus(links: Array<{ tenantName: string; entry: SyncStatusEntry }>, unread: Array<{ tenantName: string; error: string }> = [], sourceName = "the source"): { label: string; tone: Tone; title?: string } {
-  if (!links.length && !unread.length) return { label: "Not copied yet", tone: "neutral" }
-  const title = [...links.map(({ tenantName, entry }) => `${tenantName}: ${STATE_WORDS[entry.state]}${entry.changedIn ? ` (${CHANGED_WORDS[entry.changedIn]})` : ""}${entry.error ? `. ${entry.error}` : ""}`), ...unread.map(({ tenantName, error }) => `${tenantName}: ${error}`)].join("\n")
-  if (links.some(({ entry }) => entry.state === "missing-in-target")) return { label: "Missing in target", tone: "warning", title }
+export function policyStatus(links: Array<{ tenantName: string; entry: SyncStatusEntry }>, unread: Array<{ tenantName: string; error: string }> = [], sourceName = uiText("sync.theSource")): { label: string; tone: Tone; title?: string } {
+  if (!links.length && !unread.length) return { label: uiText("sync.notCopiedYet"), tone: "neutral" }
+  const title = [...links.map(({ tenantName, entry }) => `${tenantName}: ${uiText(STATE_WORDS[entry.state])}${entry.changedIn ? ` (${uiText(CHANGED_WORDS[entry.changedIn])})` : ""}${entry.error ? `. ${uiKnown(entry.error)}` : ""}`), ...unread.map(({ tenantName, error }) => `${tenantName}: ${uiKnown(error)}`)].join("\n")
+  if (links.some(({ entry }) => entry.state === "missing-in-target")) return { label: uiText("sync.missingInTarget"), tone: "warning", title }
   const changed = links.filter(({ entry }) => entry.state === "changed")
   if (changed.length) return { label: changedLabel(changed, sourceName), tone: "warning", title }
-  if (unread.length || links.some(({ entry }) => entry.state !== "in-sync")) return { label: "Unknown", tone: "neutral", title }
-  return { label: links.length === 1 ? `Up to date in ${links[0]!.tenantName}` : `Up to date in ${links.length} tenants`, tone: "success", title }
+  if (unread.length || links.some(({ entry }) => entry.state !== "in-sync")) return { label: uiText("common.unknown"), tone: "neutral", title }
+  return { label: links.length === 1 ? uiText("sync.upToDateInTenant", { tenantName: links[0]!.tenantName }) : uiText("sync.upToDateInLinks", { linksCount: links.length }), tone: "success", title }
 }
 
-const CHANGED_WORDS: Record<NonNullable<SyncStatusEntry["changedIn"]>, string> = { source: "edited in the source", target: "edited in this tenant", both: "edited on both sides" }
+const CHANGED_WORDS: Record<NonNullable<SyncStatusEntry["changedIn"]>, UiKey> = { source: uiSource("sync.editedInTheSource"), target: uiSource("sync.editedInThisTenant"), both: uiSource("sync.editedOnBothSides") }
 
 /**
  * Where a changed policy was edited since its last sync, from the status's `changedIn`: the
@@ -46,20 +45,20 @@ const CHANGED_WORDS: Record<NonNullable<SyncStatusEntry["changedIn"]>, string> =
  */
 function changedLabel(changed: Array<{ tenantName: string; entry: SyncStatusEntry }>, sourceName: string): string {
   const sides = changed.map(({ entry }) => entry.changedIn)
-  if (sides.some((side) => side === null)) return "Changed since last copy"
+  if (sides.some((side) => side === null)) return uiText("sync.changedSinceLastCopy")
   const inSource = sides.some((side) => side === "source" || side === "both")
   const inTargets = changed.filter(({ entry }) => entry.changedIn === "target" || entry.changedIn === "both")
-  if (inSource && inTargets.length) return "Changed in both"
-  if (inSource) return `Changed in ${sourceName}`
-  return inTargets.length === 1 ? `Changed in ${inTargets[0]!.tenantName}` : `Changed in ${inTargets.length} targets`
+  if (inSource && inTargets.length) return uiText("sync.changedInBoth")
+  if (inSource) return uiText("sync.changedInSourceName", { sourceName })
+  return inTargets.length === 1 ? uiText("sync.changedInTenantName", { tenantName: inTargets[0]!.tenantName }) : uiText("sync.changedInInTargetsCount", { inTargetsCount: inTargets.length })
 }
 
-const STATE_WORDS: Record<SyncStatusEntry["state"], string> = {
-  "in-sync": "up to date",
-  changed: "changed since the last copy",
-  "missing-in-target": "the copied policy is missing",
-  "missing-in-source": "the source policy is missing",
-  unknown: "unknown",
+const STATE_WORDS: Record<SyncStatusEntry["state"], UiKey> = {
+  "in-sync": uiSource("sync.upToDate"),
+  changed: uiSource("sync.changedSinceTheLastCopy"),
+  "missing-in-target": uiSource("sync.theCopiedPolicyIsMissing"),
+  "missing-in-source": uiSource("sync.theSourcePolicyIsMissing"),
+  unknown: uiSource("common.unknownInline"),
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -72,12 +71,12 @@ export interface ReviewRow {
   notes: Array<{ tone: "danger" | "warning" | "neutral"; message: string }>
 }
 
-export const ROW_LABEL: Record<ReviewRow["kind"], { label: string; tone: Tone }> = {
-  create: { label: "Create", tone: "coral" },
-  update: { label: "Update", tone: "warning" },
-  same: { label: "No change", tone: "neutral" },
-  skip: { label: "Skip: already up to date", tone: "success" },
-  blocked: { label: "Blocked", tone: "danger" },
+export const ROW_LABEL: Record<ReviewRow["kind"], { label: UiKey; tone: Tone }> = {
+  create: { label: uiSource("common.create"), tone: "coral" },
+  update: { label: uiSource("common.update"), tone: "warning" },
+  same: { label: uiSource("common.noChange"), tone: "neutral" },
+  skip: { label: uiSource("sync.skipAlreadyUpToDate"), tone: "success" },
+  blocked: { label: uiSource("common.blocked"), tone: "danger" },
 }
 
 /**
@@ -126,13 +125,13 @@ export interface ReviewState { preview: SyncPreview | null; error: string | null
 export function readiness(target: SyncTarget, review: ReviewState | undefined, backup: SyncBackup, hasStorage: boolean): { state: "ready" | "checking" | "excluded" | "in-sync"; reason: string | null } {
   if (target.error) return { state: "excluded", reason: target.error }
   if (allInSync(target)) return { state: "in-sync", reason: null }
-  if (!target.promotion) return { state: "excluded", reason: "This tenant could not be planned." }
-  if (target.promotion.status === "blocked" || !target.changeSet) return { state: "excluded", reason: "Blocked by the findings below. Nothing is written to this tenant." }
+  if (!target.promotion) return { state: "excluded", reason: uiText("sync.thisTenantCouldNotBe") }
+  if (target.promotion.status === "blocked" || !target.changeSet) return { state: "excluded", reason: uiText("sync.blockedByTheFindingsBelow") }
   if (!review) return { state: "checking", reason: null }
   if (review.error) return { state: "excluded", reason: review.error }
   if (!review.preview) return { state: "checking", reason: null }
-  if (review.preview.changeSet.blockers.length) return { state: "excluded", reason: review.preview.changeSet.blockers.join(" ") }
-  if (backup === "new" && !hasStorage) return { state: "excluded", reason: "This tenant has no backup storage, so no backup can be taken. It is left out unless you choose Skip the backup." }
+  if (review.preview.changeSet.blockers.length) return { state: "excluded", reason: review.preview.changeSet.blockers.map((blocker) => uiKnown(blocker)).join(" ") }
+  if (backup === "new" && !hasStorage) return { state: "excluded", reason: uiText("sync.thisTenantHasNoBackup") }
   return { state: "ready", reason: null }
 }
 
@@ -204,17 +203,17 @@ export function failedItems(changeSet: ChangeSet | null): Array<{ name: string; 
   return changeSet.operations.flatMap((operation) => {
     const result = changeSet.results[operation.key]
     if (result?.status !== "failed" && result?.status !== "uncertain") return []
-    return [{ name: operation.name, message: result.message ?? (result.status === "uncertain" ? "The outcome could not be confirmed." : "The write failed.") }]
+    return [{ name: operation.name, message: result.message ?? (result.status === "uncertain" ? uiText("sync.theOutcomeCouldNotBe") : uiText("sync.theWriteFailed")) }]
   })
 }
 
 /** Why a target that was not synced was left out, from its stored records alone. */
 export function excludedReason(target: SyncTarget): string {
   if (target.error) return target.error
-  if (!target.promotion || target.promotion.status === "blocked" || !target.changeSet) return "Blocked by findings in the review."
-  if (target.changeSet.status === "stale") return "The review is out of date. Start a new copy."
-  if (target.changeSet.status === "rejected") return "Rejected in the review."
-  return "Reviewed but not approved."
+  if (!target.promotion || target.promotion.status === "blocked" || !target.changeSet) return uiText("sync.blockedByFindingsInThe")
+  if (target.changeSet.status === "stale") return uiText("sync.theReviewIsOutOf")
+  if (target.changeSet.status === "rejected") return uiText("sync.rejectedInTheReview")
+  return uiText("sync.reviewedButNotApproved")
 }
 
 /**
@@ -272,12 +271,12 @@ export function applyStage(target: SyncTarget, active: boolean): ApplyStage | nu
   const changeSet = target.changeSet
   if (!changeSet || !(active || changeSet.status === "applying")) return null
   const skip = backupOf(target) === "none"
-  const steps: ApplyStage["steps"] = ["Approve", skip ? "Save" : "Back up", "Write and verify"]
+  const steps: ApplyStage["steps"] = [uiText("common.approve"), skip ? uiText("common.save") : uiText("sync.backUp"), uiText("sync.writeAndVerify")]
   const total = changeSet.operations.length
   const verified = verifiedCount(changeSet)
-  if (changeSet.status === "in-review") return { step: 0, label: "Approving", steps, verified, total }
-  if (!changeSet.preChange) return { step: 1, label: skip ? "Saving current versions" : "Backing up", steps, verified, total }
-  return { step: 2, label: `Writing and verifying ${verified} of ${total}`, steps, verified, total }
+  if (changeSet.status === "in-review") return { step: 0, label: uiText("sync.approving"), steps, verified, total }
+  if (!changeSet.preChange) return { step: 1, label: skip ? uiText("sync.savingCurrentVersions") : uiText("sync.backingUp"), steps, verified, total }
+  return { step: 2, label: uiText("sync.writingAndVerifyingVerifiedOf", { verified, total }), steps, verified, total }
 }
 
 /** What a target's sync did per operation: created and updated (verified), skipped as in sync, failed or unconfirmed. */
@@ -314,24 +313,24 @@ export function runOutcome(run: { outcome?: RunOutcome; applied?: boolean; inSyn
   return run.outcome ?? (run.inSync ? "in-sync" : run.applied ? "applied" : "not-applied")
 }
 
-export const OUTCOME_CHIP: Record<RunOutcome, { label: string; tone: Tone }> = {
-  applied: { label: "Applied", tone: "success" },
-  partial: { label: "Partly applied", tone: "warning" },
-  failed: { label: "Failed", tone: "danger" },
-  applying: { label: "Copying", tone: "coral" },
-  "rolled-back": { label: "Rolled back", tone: "neutral" },
-  "not-applied": { label: "Not applied", tone: "warning" },
-  "in-sync": { label: "Already up to date", tone: "success" },
+export const OUTCOME_CHIP: Record<RunOutcome, { label: UiKey; tone: Tone }> = {
+  applied: { label: uiSource("sync.applied"), tone: "success" },
+  partial: { label: uiSource("sync.partlyApplied"), tone: "warning" },
+  failed: { label: uiSource("common.failed"), tone: "danger" },
+  applying: { label: uiSource("common.copying"), tone: "coral" },
+  "rolled-back": { label: uiSource("sync.rolledBack"), tone: "neutral" },
+  "not-applied": { label: uiSource("sync.notApplied"), tone: "warning" },
+  "in-sync": { label: uiSource("sync.alreadyUpToDate"), tone: "success" },
 }
 
 const UNITS: Array<[Intl.RelativeTimeFormatUnit, number]> = [["minute", 60], ["hour", 60], ["day", 24], ["week", 7], ["month", 4.35], ["year", 12]]
 
-/** "2 hours ago", "yesterday", "just now": how long ago an ISO time was, in English. */
+/** "2 hours ago", "yesterday", "just now": how long ago an ISO time was. */
 export function relativeTime(iso: string, now = Date.now()): string {
   let value = (Date.parse(iso) - now) / 60_000
   if (!Number.isFinite(value)) return ""
-  if (Math.abs(value) < 1) return "just now"
-  const format = new Intl.RelativeTimeFormat("en", { numeric: "auto" })
+  if (Math.abs(value) < 1) return uiText("common.justNowInline")
+  const format = new Intl.RelativeTimeFormat(uiLanguage(), { numeric: "auto" })
   for (let index = 0; index < UNITS.length; index++) {
     const [unit] = UNITS[index]!
     const next = UNITS[index + 1]

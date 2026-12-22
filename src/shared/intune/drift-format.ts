@@ -44,7 +44,7 @@ inbound install installation interval key keyboard kiosk language length level l
 microsoft minimum minutes mode monitor monitoring network new notification notifications number of office on outbound password
 passwords path personal phone policy power prevent preview print printer privacy private profile prompt protection proxy public
 quick real recovery reduction remote removable remove report reporting require required requirement restart restrict restricted
-retention rule rules run safe sample samples save scan scans schedule scheduled screen script scripts search secure security sending
+retention rule rules run safe sample samples save scan scans scanning schedule scheduled screen script scripts search secure security sending
 sensitive service services session setting settings share sharing shell sign signature size smart software source standard start
 startup state storage store submit surface sync system tamper telemetry time timeout to type update updates upload usage user users
 value version web window windows wipe with work workplace

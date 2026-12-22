@@ -1,3 +1,4 @@
+import { uiKnown, uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useId, useRef, useState, type ChangeEvent } from "react"
 import { ImagePlus, Loader2, Palette, RotateCcw, Save, Trash2 } from "lucide-react"
 import { Button } from "~/components/ui/button"
@@ -48,39 +49,41 @@ const toBranding = (form: Form): PdfBranding => ({
 
 /** Reads a PNG or JPEG of at most 1 MB as a data URL; rejects with a message for anything else. */
 export function readLogo(file: File): Promise<string> {
-  if (file.type !== "image/png" && file.type !== "image/jpeg") return Promise.reject(new Error("Choose a PNG or JPEG image."))
-  if (file.size > LOGO_LIMIT) return Promise.reject(new Error("The logo can be at most 1 MB."))
+  if (file.type !== "image/png" && file.type !== "image/jpeg") return Promise.reject(new Error(uiText("settings.chooseAPngOrJpeg")))
+  if (file.size > LOGO_LIMIT) return Promise.reject(new Error(uiText("settings.theLogoCanBeAt")))
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
-    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("The logo could not be read."))
-    reader.onerror = () => reject(new Error("The logo could not be read."))
+    reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error(uiText("settings.theLogoCouldNotBe")))
+    reader.onerror = () => reject(new Error(uiText("settings.theLogoCouldNotBe")))
     reader.readAsDataURL(file)
   })
 }
 
 function ColorField({ label, value, disabled, onChange }: { label: string; value: string; disabled: boolean; onChange: (value: string) => void }) {
+  const ui = useUiText()
   const id = useId()
   const valid = HEX.test(value)
   return (
     <div className="space-y-1.5">
       <label htmlFor={id} className="text-xs font-medium text-gray-500">{label}</label>
       <div className="flex items-center gap-2">
-        <input type="color" aria-label={`${label} picker`} className="h-10 w-12 shrink-0 cursor-pointer rounded-full border border-gray-200 bg-white p-1 disabled:cursor-not-allowed" value={valid ? value.toLowerCase() : "#000000"} disabled={disabled} onChange={event => onChange(event.target.value.toUpperCase())} />
+        <input type="color" aria-label={ui("settings.labelPicker", { label })} className="h-10 w-12 shrink-0 cursor-pointer rounded-full border border-gray-200 bg-white p-1 disabled:cursor-not-allowed" value={valid ? value.toLowerCase() : "#000000"} disabled={disabled} onChange={event => onChange(event.target.value.toUpperCase())} />
         <Input id={id} value={value} maxLength={7} spellCheck={false} disabled={disabled} aria-invalid={!valid} className="font-mono uppercase" onChange={event => onChange(event.target.value.trim())} />
       </div>
-      {!valid && <p role="alert" className="text-xs text-red-700">Enter a color as #RRGGBB.</p>}
+      {!valid && <p role="alert" className="text-xs text-red-700">{ui("settings.enterAColorAsRrggbb")}</p>}
     </div>
   )
 }
 
 /** A small HTML mock of the report cover in the chosen colors, so admins see the result before exporting. */
 function CoverPreview({ form }: { form: Form }) {
+  const ui = useUiText()
   const primary = parseHexColor(form.primary) ?? parseHexColor(DEFAULT_PRIMARY)!
   const accent = HEX.test(form.accent) ? form.accent : DEFAULT_ACCENT
   const onBand = luminance(primary) > 0.5 ? "#161514" : "#FFFFFF"
-  const name = form.companyName.trim() || "Your company"
+  const name = form.companyName.trim() || ui("settings.yourCompany")
   return (
-    <figure aria-label="Report cover preview" className="w-full max-w-[240px] shrink-0">
+    <figure aria-label={ui("settings.reportCoverPreview")} className="w-full max-w-[240px] shrink-0">
       <div className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
         <div className="relative min-h-[150px] overflow-hidden px-4 py-3" style={{ background: HEX.test(form.primary) ? form.primary : DEFAULT_PRIMARY, color: onBand }}>
           <svg aria-hidden="true" viewBox="0 0 100 100" className="absolute -right-10 -top-8 h-36 w-36 opacity-40">
@@ -88,13 +91,13 @@ function CoverPreview({ form }: { form: Form }) {
             <circle cx="50" cy="50" r="48" fill="none" stroke={onBand} strokeOpacity="0.2" strokeWidth="0.8" />
           </svg>
           {form.logo
-            ? <img src={form.logo} alt="Logo" className="relative max-h-6 max-w-[110px] rounded-sm bg-white/90 object-contain p-0.5" />
+            ? <img src={form.logo} alt={ui("settings.logo")} className="relative max-h-6 max-w-[110px] rounded-sm bg-white/90 object-contain p-0.5" />
             : <p className="relative truncate text-[11px] font-semibold">{name}</p>}
           <div className="relative mt-7 h-1 w-6 rounded-full" style={{ background: accent }} />
-          <p className="relative mt-1.5 text-[7px] font-semibold uppercase tracking-wider" style={{ color: accent }}>Configuration comparison</p>
-          <p className="relative mt-0.5 text-[15px] font-semibold leading-tight">NIST SP 800-53</p>
-          <p className="relative mt-3 text-[7px] uppercase tracking-wider opacity-70">Tenant</p>
-          <p className="relative text-[10px] font-semibold">Contoso Ltd</p>
+          <p className="relative mt-1.5 text-[7px] font-semibold uppercase tracking-wider" style={{ color: accent }}>{ui("settings.configurationComparison")}</p>
+          <p className="relative mt-0.5 text-[15px] font-semibold leading-tight">{ui("settings.nistSp80053")}</p>
+          <p className="relative mt-3 text-[7px] uppercase tracking-wider opacity-70">{ui("common.tenant")}</p>
+          <p className="relative text-[10px] font-semibold">{ui("settings.contosoLtd")}</p>
         </div>
         <div className="flex items-center gap-3 px-4 py-3">
           <svg aria-hidden="true" viewBox="0 0 36 36" className="h-10 w-10 shrink-0">
@@ -106,16 +109,17 @@ function CoverPreview({ form }: { form: Form }) {
           </div>
         </div>
         <div className="flex justify-between gap-2 border-t border-gray-100 px-4 py-1.5 text-[7px] text-gray-500">
-          <span className="truncate">{form.footerText.trim() || name}</span><span className="shrink-0">Page 1 of 12</span>
+          <span className="truncate">{form.footerText.trim() || name}</span><span className="shrink-0">{ui("settings.page1Of12")}</span>
         </div>
       </div>
-      <figcaption className="mt-2 text-xs text-gray-500">Preview of the cover. Branded reports carry no TenuVault branding.</figcaption>
+      <figcaption className="mt-2 text-xs text-gray-500">{ui("settings.previewOfTheCoverBranded")}</figcaption>
     </figure>
   )
 }
 
 /** Settings > PDF branding: the customer name, logo, colors and labels of every PDF export, on Pro and MSP. */
 export function PdfBrandingSettings() {
+  const ui = useUiText()
   const { status } = useLicense()
   const available = !!status?.tenants.some(tenant => {
     const plan = tenantPlan(tenant)
@@ -149,14 +153,14 @@ export function PdfBrandingSettings() {
     }
   }
   const save = async () => {
-    if (!form.companyName.trim()) return setError("Enter a company name; branded reports carry it instead of TenuVault.")
-    if (!HEX.test(form.primary) || !HEX.test(form.accent)) return setError("Enter both colors as #RRGGBB.")
+    if (!form.companyName.trim()) return setError(ui("settings.enterACompanyNameBranded"))
+    if (!HEX.test(form.primary) || !HEX.test(form.accent)) return setError(ui("settings.enterBothColorsAsRrggbb"))
     setBusy("save")
     try {
       const state = await bridge.pdfBranding.set(toBranding(form))
       setSaved(state.branding)
       setForm(toForm(state.branding))
-      toast("PDF branding saved. New PDF exports of Pro and MSP tenants use it.", "success")
+      toast(ui("settings.pdfBrandingSavedNewPdf"), "success")
     } catch (failure) {
       if (!showFeaturePlanError(failure)) setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
@@ -169,7 +173,7 @@ export function PdfBrandingSettings() {
       const state = await bridge.pdfBranding.clear()
       setSaved(state.branding)
       setForm(toForm(null))
-      toast("PDF reports use the TenuVault design again.", "success")
+      toast(ui("settings.pdfReportsUseTheTenuvault"), "success")
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
@@ -181,11 +185,11 @@ export function PdfBrandingSettings() {
     <Card>
       <CardHeader className="p-7 pb-4">
         <CardTitle className="flex items-center gap-3 text-xl font-medium">
-          <span className="flex size-10 items-center justify-center rounded-full bg-secondary" aria-hidden="true"><Palette className="h-[18px] w-[18px]" /></span> PDF branding
+          <span className="flex size-10 items-center justify-center rounded-full bg-secondary" aria-hidden="true"><Palette className="h-[18px] w-[18px]" /></span> {ui("settings.pdfBranding")}
           {!available && <PlanBadge feature="pdfBranding" />}
         </CardTitle>
         <CardDescription>
-          Your company name, logo and colors on every PDF report: framework comparisons, policy pack assessments, CIS readiness and OpenIntuneBaseline reports.
+          {ui("settings.yourCompanyNameLogoAnd")}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5 px-7 pb-7 text-sm text-gray-700">
@@ -193,55 +197,53 @@ export function PdfBrandingSettings() {
         <div className="flex flex-col gap-6 lg:flex-row">
           <div className="min-w-0 flex-1 space-y-4">
             <div className="space-y-1.5">
-              <label htmlFor={ids.company} className="text-xs font-medium text-gray-500">Company name</label>
-              <Input id={ids.company} value={form.companyName} maxLength={120} disabled={disabled} placeholder="Fabrikam Security Services" onChange={event => set({ companyName: event.target.value })} />
+              <label htmlFor={ids.company} className="text-xs font-medium text-gray-500">{ui("settings.companyName")}</label>
+              <Input id={ids.company} value={form.companyName} maxLength={120} disabled={disabled} placeholder={ui("settings.fabrikamSecurityServices")} onChange={event => set({ companyName: event.target.value })} />
             </div>
             <div className="space-y-1.5">
-              <p id={ids.logo} className="text-xs font-medium text-gray-500">Logo</p>
+              <p id={ids.logo} className="text-xs font-medium text-gray-500">{ui("settings.logo")}</p>
               <div className="flex flex-wrap items-center gap-3">
-                {form.logo && <img src={form.logo} alt="Current logo" className="h-10 max-w-[140px] rounded-lg border border-gray-200 bg-white object-contain p-1" />}
+                {form.logo && <img src={form.logo} alt={ui("settings.currentLogo")} className="h-10 max-w-[140px] rounded-lg border border-gray-200 bg-white object-contain p-1" />}
                 <input ref={fileInput} type="file" accept="image/png,image/jpeg" className="hidden" aria-labelledby={ids.logo} disabled={disabled} onChange={event => void chooseLogo(event)} />
-                <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => fileInput.current?.click()}><ImagePlus className="mr-2 h-4 w-4" />{form.logo ? "Replace logo" : "Upload logo"}</Button>
-                {form.logo && <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => set({ logo: undefined })}><Trash2 className="mr-2 h-4 w-4" />Remove logo</Button>}
+                <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => fileInput.current?.click()}><ImagePlus className="mr-2 h-4 w-4" />{form.logo ? ui("settings.replaceLogo") : ui("settings.uploadLogo")}</Button>
+                {form.logo && <Button type="button" variant="ghost" size="sm" disabled={disabled} onClick={() => set({ logo: undefined })}><Trash2 className="mr-2 h-4 w-4" />{ui("settings.removeLogo")}</Button>}
               </div>
-              <p className="text-xs text-gray-500">PNG or JPEG, up to 1 MB and 2048 by 2048 pixels. Shown top left on the cover; a wide logo on a transparent background works best.</p>
+              <p className="text-xs text-gray-500">{ui("settings.pngOrJpegUpTo")}</p>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
-              <ColorField label="Primary color" value={form.primary} disabled={disabled} onChange={primary => set({ primary })} />
-              <ColorField label="Accent color" value={form.accent} disabled={disabled} onChange={accent => set({ accent })} />
+              <ColorField label={ui("settings.primaryColor")} value={form.primary} disabled={disabled} onChange={primary => set({ primary })} />
+              <ColorField label={ui("settings.accentColor")} value={form.accent} disabled={disabled} onChange={accent => set({ accent })} />
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <label htmlFor={ids.preparedBy} className="text-xs font-medium text-gray-500">Prepared by</label>
-                <Input id={ids.preparedBy} value={form.preparedBy} maxLength={120} disabled={disabled} placeholder="Name or team" onChange={event => set({ preparedBy: event.target.value })} />
+                <label htmlFor={ids.preparedBy} className="text-xs font-medium text-gray-500">{ui("settings.preparedBy")}</label>
+                <Input id={ids.preparedBy} value={form.preparedBy} maxLength={120} disabled={disabled} placeholder={ui("settings.nameOrTeam")} onChange={event => set({ preparedBy: event.target.value })} />
               </div>
               <div className="space-y-1.5">
-                <label htmlFor={ids.classification} className="text-xs font-medium text-gray-500">Classification</label>
-                <Input id={ids.classification} value={form.classification} maxLength={120} disabled={disabled} placeholder="Confidential" onChange={event => set({ classification: event.target.value })} />
+                <label htmlFor={ids.classification} className="text-xs font-medium text-gray-500">{ui("common.classification")}</label>
+                <Input id={ids.classification} value={form.classification} maxLength={120} disabled={disabled} placeholder={ui("settings.confidential")} onChange={event => set({ classification: event.target.value })} />
               </div>
             </div>
             <div className="space-y-1.5">
-              <label htmlFor={ids.footer} className="text-xs font-medium text-gray-500">Footer text</label>
-              <Input id={ids.footer} value={form.footerText} maxLength={120} disabled={disabled} placeholder="Defaults to the company name" onChange={event => set({ footerText: event.target.value })} />
+              <label htmlFor={ids.footer} className="text-xs font-medium text-gray-500">{ui("settings.footerText")}</label>
+              <Input id={ids.footer} value={form.footerText} maxLength={120} disabled={disabled} placeholder={ui("settings.defaultsToTheCompanyName")} onChange={event => set({ footerText: event.target.value })} />
             </div>
           </div>
           <CoverPreview form={form} />
         </div>
         <p className="text-xs text-gray-500">
-          Branding applies to PDF reports of tenants on Pro or MSP; reports of Community tenants keep the TenuVault design.
-          Branded reports carry no TenuVault name or logo. License and attribution text of framework publishers and
-          OpenIntuneBaseline is printed as published.
+          {ui("settings.brandingAppliesToPdfReports")}
         </p>
-        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+        {error && <p role="alert" className="text-sm text-red-700">{uiKnown(error)}</p>}
         <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" disabled={disabled || !form.companyName.trim()} onClick={() => void save()}>
-            {busy === "save" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}Save branding
+            {busy === "save" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}{ui("settings.saveBranding")}
           </Button>
           <Button type="button" variant="outline" size="sm" disabled={busy !== null || !saved} onClick={() => void reset()}>
-            {busy === "reset" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RotateCcw className="mr-2 h-4 w-4" />}Reset to TenuVault design
+            {busy === "reset" ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RotateCcw className="mr-2 h-4 w-4" />}{ui("settings.resetToTenuvaultDesign")}
           </Button>
         </div>
-        {saved && !available && <p role="note" className="text-xs text-gray-700">Saved branding for {saved.companyName} is kept but not applied until a tenant is on Pro or MSP.</p>}
+        {saved && !available && <p role="note" className="text-xs text-gray-700">{ui("settings.savedBrandingForCompanyName", { companyName: saved.companyName })}</p>}
       </CardContent>
     </Card>
   )

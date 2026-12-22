@@ -1,3 +1,5 @@
+export const DAMAGED_BACKUP_FILES_URL = "https://docs.tenuvault.com/backups/storage/#damaged-backup-files"
+
 /**
  * Why files in a tenant's local backup folder cannot be used, decided by the local store where it
  * finds each file. key: no key on this device opens the file; most often it was made with another
@@ -20,7 +22,7 @@ export interface DamagedFileKinds {
 /** Container property header with the JSON of DamagedFileKinds. */
 export const DAMAGE_KINDS_HEADER = "x-tenuvault-unreadable-file-kinds"
 
-const FILE_NAME = /^[0-9a-f]{1,64}\.tvb$/i
+const FILE_NAME = /^(?:\.retired-[a-z0-9]+\/)?[0-9a-f]{1,64}\.tvb$/i
 const OS_CODE = /^E[A-Z]+$/
 
 /**

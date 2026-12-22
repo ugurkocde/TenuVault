@@ -1,3 +1,4 @@
+import { LICENSE_INSTALL_LIMIT, ORGANIZATION_LICENSE_MESSAGE } from "../../src/shared/constants"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter } from "react-router-dom"
@@ -15,6 +16,7 @@ const saved = vi.hoisted(() => ({ current: {} as Record<string, unknown> }))
 
 vi.mock("../../src/renderer/lib/bridge", () => ({
   bridge: {
+    mcp: { status: async () => ({ enabled: false, serverRunning: false, pendingCount: 0, mode: "read-only" }), onStatusChanged: () => () => undefined },
     app: { info: async () => ({}) },
     auth: { accounts: async () => [] },
     schedules: { list: async () => [] },
@@ -72,12 +74,30 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-function community(trialsEnabled: boolean) {
-  licenseStatus.current = { hasKey: false, keyState: "none", keyMessage: null, keyHint: null, persisted: true, offline: false, message: null, plan: null, tenantLimit: null, validUntil: null, communityTenantId: "t-1", tenantTrialsEnabled: trialsEnabled, tenants: [{ tenantId: "t-1", signedIn: true, activated: false, entitled: false, source: null, plan: "community", tenants: null, expiresAt: null, validUntil: null, trialEndsAt: null, shared: null, shareNeedsSignIn: false, displayKey: null, message: null }] }
+function community(trialsEnabled: boolean, overrides = {}) {
+  licenseStatus.current = { hasKey: false, keyState: "none", keyMessage: null, keyHint: null, persisted: true, offline: false, message: null, plan: null, tenantLimit: null, validUntil: null, communityTenantId: "t-1", tenantTrialsEnabled: trialsEnabled, tenants: [{ tenantId: "t-1", signedIn: true, activated: false, entitled: false, source: null, plan: "community", tenants: null, expiresAt: null, validUntil: null, trialEndsAt: null, shared: null, shareNeedsSignIn: false, displayKey: null, message: null, ...overrides }] }
   selectedTenantState.current = { id: 1, name: "Contoso", credentials: { tenantId: "t-1", appId: "app-1", clientSecret: "" } }
 }
 
 describe("Community banner next to the dashboard trial card", () => {
+  it.each([
+    [{ trialRefusal: ORGANIZATION_LICENSE_MESSAGE, message: LICENSE_INSTALL_LIMIT }, LICENSE_INSTALL_LIMIT],
+    [{ trialRefusal: ORGANIZATION_LICENSE_MESSAGE }, "this sign-in cannot use"],
+    [{ trialRefusalPermanent: true, trialRefusal: "The trial for this tenant has ended." }, "The trial for this tenant has ended."],
+  ] as const)("shows the tenant's refusal on the dashboard for %o", async (overrides, notice) => {
+    community(true, overrides)
+    const container = await render("/portal/dashboard")
+    expect(container.textContent).toContain(notice)
+    expect(container.textContent).not.toContain("Try Pro free")
+    if (notice === LICENSE_INSTALL_LIMIT) expect(container.textContent).not.toContain("this sign-in cannot use")
+  })
+
+  it("stays hidden before a tenant is connected", async () => {
+    community(false)
+    selectedTenantState.current = null
+    expect((await render("/portal/dashboard")).textContent).not.toContain(BANNER)
+  })
+
   it("stays away from the dashboard while the card is offered for the selected tenant", async () => {
     community(true)
     expect((await render("/portal/dashboard")).textContent).not.toContain(BANNER)

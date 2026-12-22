@@ -1,10 +1,20 @@
+import type { RetentionPolicy } from "./backup-retention"
+import type { Language, LanguagePreference } from "./localize"
+import type { HostedSettingsBridge } from "./hosted-settings"
+import type { AzureStorageAccount } from "./azure-discovery"
+import type { PackConsentAction, PackConsentPlan, PackConsentResult } from "./pack-consent"
+import type { AppSignInState, ReaderCredentialChoice, ReaderCredentialKind, WindowsCertificate, WindowsCertificateStore } from "./app-sign-in"
+import type { ConnectionSwitchResponse, ConnectionTarget, TenantConnection, BackupScopeCoverage, WizardSignInMethod, WizardSignInResponse, WizardFinishResponse } from "./tenant-connection"
+import type { PermissionAdditionPreview, PermissionAdditionResult } from "./registration-additions"
 import type { AppSourcesBridge } from "./app-sources/types"
 import type { OptionalPermissionStatus } from "./services/optional-permissions"
 import type { PlanIpcError } from "./plan-errors"
 import type { BackupScope } from "./intune/scope"
 import type { ReportPayload } from "./oib/report"
 import type { PdfBranding } from "./pdf/theme"
-import type { ModuleCheck, ModuleId } from "./services/modules"
+import type { AccessLevel, ModuleCheck, ModuleId, ServiceSelection } from "./services/modules"
+import type { ConnectionHealthReport } from "./connection-health/model"
+import type { PermissionChoice } from "./services/manifest"
 import type { FeedbackInput, FeedbackSendResult, FeedbackSnapshot } from "./feedback"
 import type { AppearanceSetting, SettingsExportOptions, TransferApplyResult, TransferPreview } from "./settings-transfer"
 
@@ -33,6 +43,16 @@ export interface BackupReaderStatus {
   /** The Backup Reader app registration's application (client) ID; empty until verified. */
   clientId: string
   state: "pending" | "verified"
+  /** How the reader proves itself. The certificate fields are empty for a managed identity. */
+  credential: ReaderCredentialKind
+  /** Where Windows keeps the certificate; only for one of the Windows certificate store. */
+  store?: WindowsCertificateStore
+  /** The certificate's key is held by the TPM. */
+  hardware?: boolean
+  /** The managed identity's object ID, which its permissions are assigned to. */
+  principalId?: string
+  /** The managed identity is a user-assigned one, not the computer's own. */
+  userAssigned?: boolean
   /** The certificate to upload (pending or renewal) or in use (verified). */
   certificatePem: string
   thumbprintSha256: string
@@ -50,8 +70,13 @@ export interface BackupReaderStatus {
   lastTest: BackupReaderTestResult | null
   /** The last scheduled backup that actually ran with the reader. */
   lastRun: { at: string; status: string } | null
-  /** Types scheduled backups leave out because the reader has no permission for them. */
+  /** Types the tenant backs up that scheduled backups leave out because the reader cannot read them. */
   excludedTypes: string[]
+  /**
+   * How the reader's Microsoft Graph permissions differ from the verified ones, as the last token
+   * showed. Scheduled backups keep using only what was verified until the admin verifies again.
+   */
+  roleChange: { added: string[]; removed: string[]; at: string } | null
   /** A renewal certificate is waiting to be uploaded and verified. */
   renewalPending: boolean
 }
@@ -61,7 +86,18 @@ export interface BackupReaderState {
   supported: boolean
   /** The tenant's plan includes the Backup Reader. */
   available: boolean
+  /** Whether this computer offers its certificate store and a managed identity as credentials. */
+  windowsCredentials: boolean
+  /** App sign-in is on, so every backup and read uses the reader, not only scheduled backups. */
+  appSignIn?: true
   reader: BackupReaderStatus | null
+  /** The services configured for scheduled backups for the selected tenant. */
+  services: ServiceSelection["services"]
+  /**
+   * The setup script parameters for the first setup of this tenant's reader, with a leading space:
+   * the services it backs up. Empty for a tenant that backs up Intune, as before.
+   */
+  setupArguments: string
   auditPending?: number | null
   auditStuck?: number
   auditSetupRequired?: boolean
@@ -113,10 +149,17 @@ export interface SignedInAccount {
   clientId: string
   username: string
   name?: string
+  /** The tenant reads with its app and no admin is signed in. Anything that changes the tenant needs a sign-in. */
+  app?: true
+  /** App sign-in is on, so this admin's sign-in ends by itself at this time unless it is used again. */
+  until?: string
 }
 
 /** License state of one tenant on this machine. */
 export interface TenantLicenseStatus {
+  organizationRenewalPending?: true
+  /** The signed trial plan for notices, even after coverage ends. */
+  trialPlan?: "pro" | "msp"
   trialEndsAt?: string | null
   canEnd?: boolean
   trialRefusalPermanent?: boolean
@@ -157,6 +200,8 @@ export interface TenantLicenseStatus {
   shareNeedsSignIn: boolean
   /** Organization licenses: the masked key, such as ****ABCDEF. */
   displayKey: string | null
+  /** Key and organization licenses: an opaque value equal for tenants licensed by the same key; never the key or its id. */
+  licenseGroup?: string
   /** Why the last activation or refresh for this tenant failed. */
   message: string | null
 }
@@ -164,6 +209,8 @@ export interface TenantLicenseStatus {
 export interface LicenseStatus {
   tenantTrialPolicy?: { days?: number; extensionDays?: number; extensionWindowDays?: number; extensionGraceDays?: number }
   tenantTrialsEnabled?: boolean
+  /** The last health check failed. A disabled trial programme is a successful check. */
+  trialHealthUnavailable?: boolean
   /** The trial service refused a tenant trial on this installation because it has started all trials it may. */
   tenantTrialInstallLimit?: boolean
   hasKey: boolean
@@ -189,6 +236,7 @@ export interface LicenseStatus {
   trialEndsAt?: string | null
   /** When this machine's saved trial key ended, while no other key of this machine is active. */
   trialEndedAt?: string | null
+  trialEndedPlan?: "pro" | "msp"
   /** The one tenant the free Community plan covers, once a tenant has used it. */
   communityChoiceTenantIds?: string[]
   communityChoicePendingTenantIds?: string[]
@@ -237,6 +285,8 @@ export interface ProxyCredentialSummary {
 export interface BackupSettings {
   /** Folder that holds encrypted backups for tenants that store backups on this device. */
   localFolder: string
+  labFolderReadOnly?: boolean
+  canCopyLabBackups?: boolean
   /** Non-secret identifier of the current backup encryption key. */
   keyFingerprint: string
   /** The current key fingerprint matches the recorded recovery key export. */
@@ -247,6 +297,8 @@ export interface BackupSettings {
 
 /** What a tenant backs up. `saved` is false while the tenant uses the default. */
 export interface BackupScopeSetting {
+  /** Current service choices, returned with the scope but never persisted in it. */
+  selection?: ServiceSelection
   scope: BackupScope
   saved: boolean
 }
@@ -254,11 +306,18 @@ export interface BackupScopeSetting {
 export interface ScheduleInput {
   tenantId: string
   enabled: boolean
-  frequency: "daily" | "weekly"
-  /** Local time, "HH:MM". */
+  frequency: "interval" | "daily" | "weekly" | "monthly"
+  /** "HH:MM", the first run time or the anchor for an interval. */
   time: string
-  /** 0 = Sunday. Required for weekly schedules. */
+  times?: string[]
+  /** 0 = Sunday. Legacy single weekday. */
   weekday?: number
+  weekdays?: number[]
+  intervalHours?: 1 | 2 | 3 | 4 | 6 | 8 | 12
+  /** -1 is the last day of the month. */
+  monthDay?: number
+  timeZone?: string
+  blackout?: { start: string; end: string }
 }
 
 export interface BackupSchedule extends ScheduleInput {
@@ -267,7 +326,10 @@ export interface BackupSchedule extends ScheduleInput {
   fallbackNoticeFor?: string
   azurePauseNotified?: boolean
   choicePauseNotified?: boolean
+  signInMethodPauseNotified?: boolean
   pausedReason?: string
+  /** Latest gate refusal, separate from the attempt budget so a later check can recover. */
+  lastSkipped?: { slot: string; reason: string; retryAt?: string; retryDelayMs?: number }
   /** When the schedule was last changed; slots before it are not caught up. */
   since: string
   /** The last successful automatic backup. */
@@ -283,14 +345,15 @@ export interface BackupSchedule extends ScheduleInput {
   nextRunAt: string | null
 }
 
-/** A backup TenuVault did not run because the license did not cover the tenant. */
+/** A backup TenuVault did not run because of licensing or a schedule check. */
 export interface BackupRefusal {
   at: string
   tenantId: string
   tenantName: string
   /** Started by the tenant's schedule, or by "Back up all tenants now" in the tray. */
   trigger: "scheduled" | "tray"
-  /** Why the license check refused the tenant. */
+  /** The due slot when a schedule check refused the backup. */
+  slot?: string
   reason: string
 }
 
@@ -330,18 +393,36 @@ export type RendererSetupEvent =
   | { name: "script_saved" }
   | { name: "storage"; props: { kind: "local" | "azure" } }
 
+export interface BackgroundLaunchStatus {
+  supported: boolean
+  installed: boolean
+  active: boolean
+  error?: string
+}
+
+/** The rule cleanup applies: all backups for `days` (0 keeps everything), then the monthly and yearly copies. */
+export interface BackupRetention extends RetentionPolicy {
+  days: number
+}
+
 export interface AppPreferences {
+  /** Check for scheduled backups even after quitting TenuVault. */
+  closedAppBackups: boolean
   /** Start TenuVault (hidden, in the tray) when the admin signs in to the computer. */
   startAtLogin: boolean
   /** Keep running in the tray when the window closes, so schedules keep working. */
   keepRunningInTray: boolean
   /** Delete backups older than this many days after each backup. 0 keeps everything. */
   retentionDays: number
+  retentionMonths?: number
+  retentionYears?: number
   /** Whether the one-time successful backup note has been shown on this machine. */
   firstBackupNoteSeen: boolean
   autoUpdate: boolean
   /** Follow nightly prereleases instead of stable releases. Defaults to on for nightly builds. */
   nightlyUpdates: boolean
+  /** Language of dialogs, notifications, the tray and reports. The window keeps its own copy to start in it. */
+  language?: LanguagePreference
   /** ISO timestamp of the last dismissal of the Community notice on this machine. */
   communityBannerDismissedAt?: string
   /** ISO timestamp of the last dismissal of a trial reminder on this machine. */
@@ -350,6 +431,8 @@ export interface AppPreferences {
   trialOfferHiddenTenantIds?: string[]
   /** Set when an administrator turned automatic updates off by policy. */
   autoUpdateManaged: boolean
+  /** The language "system" stands for. Resolved in the main process, so that the window and dialogs agree. */
+  systemLanguage: Language
 }
 
 export type UpdateStatus =
@@ -361,6 +444,7 @@ export type UpdateStatus =
 /** One line of a release's notes, with its pull request or issue link when it has one. */
 export interface WhatsNewChange {
   text: string
+  group?: string
   url: string | null
   /** The link label as written in the notes, such as "#123". */
   reference: string | null
@@ -413,9 +497,11 @@ export interface ServiceModuleStatus {
   id: ModuleId
   label: string
   description: string
-  /** Opt-in modules start off for every tenant; the others are always on. */
-  optIn: boolean
+  /** The admin can turn the service on or off for the tenant. */
+  switchable: boolean
   enabled: boolean
+  /** What TenuVault asks for at setup: restore permissions are expected only for a service set to restore. */
+  access: AccessLevel
   roles: string
   /** Restore permissions this module adds on top of the default setup, and the setup switch for new app registrations. */
   restoreAccess?: { permissions: Array<{ name: string; id: string }>; newSetupSwitch: string }
@@ -426,6 +512,8 @@ export interface ServiceModuleStatus {
 export interface ServicesStatus {
   tenantId: string
   modules: ServiceModuleStatus[]
+  /** Enabled services with no readable backup types from the sign-in or the scheduled Backup Reader. */
+  needsAccess?: BackupScopeCoverage["service"][]
   /** Optional delegated permissions and whether the token carries them; absent from older answers. */
   optional?: OptionalPermissionStatus[]
   /** When the token behind the check was issued; consent changes made later show after "Check again". */
@@ -434,14 +522,191 @@ export interface ServicesStatus {
   error?: string
 }
 
+/** A guarded MCP action waiting for the admin, as the confirmation modal shows it. */
+export interface McpPendingActionView {
+  actionId: string
+  kind: "restore" | "backup"
+  planHash?: string
+  clientName: string
+  reason?: string
+  tenantId: string
+  tenantName: string
+  targetTenantId?: string
+  targetTenantName?: string
+  backupId?: string
+  planNote?: string
+  mode?: "copy" | "replace"
+  includeAssignments?: boolean
+  items: Array<{ folder: string; itemId: string; displayName: string; predicted: string; blocker?: string; diffSummary: string[] }>
+  excludedFolders?: string[]
+  retryOf?: string
+  disclaimerRequired: boolean
+  missingScopes: string[]
+  requiresUserAction?: "disclaimer_required" | "consent_scopes" | "sign_in"
+  expiresAt: string
+  createdAt: string
+  status: string
+}
+
+/** A local AI client the MCP screen can detect and set up. */
+export type McpClientId = "claude-desktop" | "claude-code" | "codex" | "copilot-cli" | "vscode" | "cursor" | "devin" | "windsurf" | "windows-odr" | "other"
+
+export type McpClientStatus = "not_detected" | "detected" | "connected" | "needs_repair"
+
+/** One client card on the MCP screen, as detected in the main process. */
+export interface McpClientCard {
+  id: McpClientId
+  label: string
+  status: McpClientStatus
+  /** False for a client that cannot run on this OS (the card stays hidden). */
+  availableOnPlatform: boolean
+  /** Windows ODR only: shown with an Experimental badge. */
+  experimental?: boolean
+  /** The config file TenuVault reads or writes for this client, when it has one. */
+  configPath: string | null
+  /** The bridge command currently in the client config, when an entry exists. */
+  installedCommand: string | null
+  /** The client config exists but cannot be parsed; TenuVault will not overwrite it. */
+  configParseError: boolean
+  /** Best-effort "the client app is running" signal; null when unknown. */
+  clientRunning: boolean | null
+  canInstall: boolean
+  canUninstall: boolean
+  detail: string
+  /** Copyable config snippet for manual setup. Never contains a token. */
+  copySnippet: string
+  /** Copyable CLI command for manual setup, when the client has one. */
+  copyCommand: string | null
+}
+
+export interface McpInstallResult {
+  clientId: McpClientId
+  ok: boolean
+  method: "config" | "cli" | "deeplink" | "snippet" | "odr" | "none"
+  message: string
+  configPath?: string
+  backupPath?: string | null
+  /** Manual-setup snippet, set when the config file could not be edited safely. */
+  snippet?: string
+  /** The client is running and needs a full quit and restart (Claude Desktop). */
+  restartNeeded?: boolean
+  /** The client needs its MCP list refreshed (Windsurf). */
+  refreshNeeded?: boolean
+}
+
+export interface McpSelfTestResult {
+  ok: boolean
+  latencyMs: number | null
+  error: string | null
+}
+
+/** MCP screen settings and live server state. Never includes the Advanced HTTP token. */
+export interface McpSettingsView {
+  enabled: boolean
+  disabledByPolicy: boolean
+  /** Shared by all local clients. Changing the sidebar selection does not change this list. */
+  allowedTenantIds: string[]
+  mode: "read-only" | "guarded-actions"
+  autoAllowStartBackup: boolean
+  autoLaunch: boolean
+  advancedHttpEnabled: boolean
+  /** Effective preferred port (the saved choice, or the channel default). */
+  advancedHttpPort: number
+  hasAdvancedHttpToken: boolean
+  /** At least one connected tenant is covered by Pro or MSP. */
+  entitled: boolean
+  serverRunning: boolean
+  /** The port the running server actually bound, when running. */
+  serverPort: number | null
+  /** Direct local HTTP endpoint, when Advanced HTTP is on and the server runs. */
+  httpEndpoint: string | null
+  pendingCount: number
+  serverName: string
+  bridgePath: string
+  /** macOS: TenuVault runs translocated or from a read-only image, so config writes are blocked. */
+  translocationBlocked: boolean
+  translocationMessage: string | null
+}
+
+export interface McpSettingsPatch {
+  enabled?: boolean
+  allowedTenantIds?: string[]
+  mode?: "read-only" | "guarded-actions"
+  autoAllowStartBackup?: boolean
+  autoLaunch?: boolean
+  advancedHttpEnabled?: boolean
+  advancedHttpPort?: number
+}
+
+/** One MCP Activity Feed row. `clientName` is self-reported by the client and unverified. */
+export interface McpActivityView {
+  id: string
+  timestamp: string
+  clientName: string
+  tool: string
+  tenantId?: string
+  status: string
+  summary: string
+}
+
+export interface McpScreenState {
+  settings: McpSettingsView
+  eligibleTenantIds: string[]
+  clients: McpClientCard[]
+  /** Clients whose installed entry points at a stale bridge path. */
+  repairNeeded: McpClientId[]
+  activity: McpActivityView[]
+  pendingActions: McpPendingActionView[]
+  otherSnippets: { stdio: string; http: string | null }
+}
+
+/** Compact MCP state for the sidebar status dot. */
+export interface McpSidebarStatus {
+  enabled: boolean
+  serverRunning: boolean
+  pendingCount: number
+  mode: "read-only" | "guarded-actions"
+}
+
+export type WindowChromeKind = "mac" | "windows" | "native"
+export type WindowChromeTheme = "light" | "dark"
+
 /** API exposed to the renderer on `window.tenuvault` by the preload script. */
 export interface TenuVaultBridge {
+  windowChrome: {
+    kind: WindowChromeKind
+    setTheme: (theme: WindowChromeTheme) => Promise<void>
+    onFullscreenChanged: (listener: (fullscreen: boolean) => void) => () => void
+  }
   appSources: AppSourcesBridge
   api: (request: ApiRequest) => Promise<ApiResponse>
   auth: {
-    signIn: (tenant: string, clientId: string, options?: { loginHint?: string }) => Promise<SignedInAccount>
+    signIn: (tenant: string, clientId: string, options?: { loginHint?: string; wizard?: boolean; expectedTenant?: string }) => Promise<SignedInAccount>
     signOut: (tenantId: string) => Promise<void>
     accounts: () => Promise<SignedInAccount[]>
+    connection: (tenantId: string) => Promise<TenantConnection | null>
+    /** Whether the tenant reads with its app, and the admin who signed in for a change. */
+    appSignIn: (tenantId: string) => Promise<AppSignInState>
+    /** Turns app sign-in on, which ends the admin's sign-in, or off. */
+    setAppSignIn: (tenantId: string, enabled: boolean) => Promise<AppSignInState>
+    /** Ends the admin's sign-in now instead of after its time. */
+    endAdministratorSignIn: (tenantId: string) => Promise<AppSignInState>
+    tenuvaultAppAvailable: () => Promise<boolean>
+    wizardStage: (tenantId: string, method: WizardSignInMethod, choice?: PermissionChoice) => Promise<WizardSignInResponse>
+    wizardFinish: (id: string, profile: string, choice: PermissionChoice) => Promise<WizardFinishResponse>
+    wizardDiscard: (id: string) => Promise<void>
+    wizardPackConsent: (tenantId: string, choice: PermissionChoice, packId: string, action: PackConsentAction) => Promise<PackConsentResult>
+    packConsentPlan: (tenantId: string) => Promise<PackConsentPlan | null>
+    packConsent: (tenantId: string, packId: string, action: PackConsentAction) => Promise<PackConsentResult>
+    azureStoragePackConsent: (tenantId: string, packId: string, action: PackConsentAction, wizardId?: string) => Promise<PackConsentResult>
+    refreshRestoreAccess: (tenantId: string) => Promise<void>
+    restorePackConsent: (tenantId: string, service: import("./services/modules").ModuleId, action: PackConsentAction) => Promise<PackConsentResult>
+    switchConnection: (tenantId: string, target: ConnectionTarget) => Promise<ConnectionSwitchResponse>
+    onAppMetadataRemovalChanged: (cb: (tenantId: string) => void) => () => void
+    appMetadataRemoval: (tenantId: string, retry?: boolean) => Promise<import("./app-metadata-removal").AppMetadataRemoval | undefined>
+    savedDirectoryRestores: (tenantId: string) => Promise<{ owner: string; pages: Array<{ runId: string; path: string }> }>
+    /** Called after an account is saved or removed, before any old verification is reused. */
+    onAccountsChanged: (listener: (tenantId: string) => void) => () => void
     /** Signs in again to an existing tenant profile, for `scope` (Microsoft Graph when omitted). */
     reauthenticate: (tenantId: string, clientId: string, scope?: string) => Promise<SignedInAccount>
     /** Called when a background request needs the admin to sign in again. Returns an unsubscribe function. */
@@ -462,6 +727,7 @@ export interface TenuVaultBridge {
      * (`setup`) opened to the clipboard. Returns whether there was one; the address itself stays in
      * the main process.
      */
+    reopenSignIn: (kind: "signin" | "setup" | "consent") => Promise<boolean>
     copySignInLink: (kind: "signin" | "setup") => Promise<boolean>
   }
   /** Sign-in for a proxy that requires authentication. */
@@ -485,7 +751,11 @@ export interface TenuVaultBridge {
      * registration through Microsoft Graph, or finds the one TenuVault made earlier. The token
      * stays in the main process, in memory only. `tenant` is for guest and partner admins.
      */
-    createRegistration: (options?: { tenant?: string }) => Promise<RegistrationResult>
+    /** `choice` names the services, areas and access levels to ask permissions for; without it, what a setup always asked for. */
+    checkPermissions: (tenantId: string, clientId: string, choice: PermissionChoice) => Promise<{ missing: string[]; error?: string; coverage?: BackupScopeCoverage[] }>
+    enrollOwnApp: (tenantId: string, clientId: string, profile: string, choice: PermissionChoice, importId?: string) => Promise<WizardFinishResponse>
+    saveServices: (tenantId: string, clientId: string, choice: PermissionChoice) => Promise<void>
+    createRegistration: (options?: { tenant?: string; choice?: PermissionChoice }) => Promise<RegistrationResult>
     /** Stops waiting for the setup sign-in in the browser. */
     cancelCreateRegistration: () => Promise<void>
     /** Stops only a setup sign-in that still waits for the browser. Resolves with whether one was. */
@@ -503,15 +773,19 @@ export interface TenuVaultBridge {
   backups: {
     cancel: (jobId: string) => Promise<void>
     importArchive: () => Promise<{ imported: boolean; tenantId?: string; backupId?: string }>
+    disconnectManaged: (tenant: string) => Promise<void>
+    managed: (tenant: string, action: import("./managed-backup").ManagedAction) => Promise<import("./managed-backup").ManagedStatus>
+    copies: (tenant: string, action: import("./managed-backup").CopyAction) => Promise<import("./managed-backup").CopyStatus>
     settings: () => Promise<BackupSettings>
-    /**
-     * Why a backup of the tenant to the local folder would fail, such as backups made with a key
-     * this device does not have or damaged files; null when it would not. Reads the tenant's
-     * backup inventory in the folder, exactly as a backup does.
-     */
+    /** How long cleanup keeps this tenant's backups in the storage it uses now. */
+    retention: (tenantId: string) => Promise<BackupRetention>
+    /** Issues with existing local backups that may pause cleanup. New backups can still be saved. */
     inventoryProblem: (tenantId: string) => Promise<string | null>
+    /** Saves the tenant's complete list of affected local files through a native dialog. */
+    exportDamagedFiles: (tenantId: string) => Promise<{ saved: boolean; count: number }>
     /** Lets the admin pick a new folder. Existing backups stay where they are. */
     chooseFolder: () => Promise<BackupSettings>
+    useLabFolder: (copy: boolean) => Promise<BackupSettings>
     /** Opens the backup folder, or the tenant's own folder in it when one is given and it exists. */
     openFolder: (tenantId?: string) => Promise<void>
     /** Saves the recovery key to a file the admin chooses. */
@@ -519,7 +793,8 @@ export interface TenuVaultBridge {
     /** Null when the admin cancels the confirmation. */
     importRecoveryKey: (recoveryKey: string) => Promise<BackupSettings | null>
     /** Throws with an actionable message when the admin cannot write backups to the account. */
-    verifyAzureStorage: (tenantId: string, clientId: string, storageAccountName: string) => Promise<void>
+    discoverAzureStorage: (tenantId: string, wizardId?: string) => Promise<AzureStorageAccount[]>
+    verifyAzureStorage: (tenantId: string, clientId: string, storageAccountName: string, wizardId?: string) => Promise<void>
     /** What the tenant backs up on schedule and by default. */
     scope: (tenantId: string) => Promise<BackupScopeSetting>
     setScope: (tenantId: string, scope: BackupScope) => Promise<BackupScopeSetting>
@@ -527,12 +802,48 @@ export interface TenuVaultBridge {
     failedAttempts: (tenantId: string) => Promise<FailedBackupAttempt[]>
     /** Run ids of the tenant's backups still running in this app, manual, scheduled or from the tray. */
     liveRuns: (tenantId: string) => Promise<string[]>
+    onFinished: (listener: (run: { tenantId: string; storageAccountName: string }) => void) => () => void
   }
   services: {
-    /** The tenant's service modules and what its app registration may do with each. `refresh` gets a new token, so recent consent changes show. */
+    /** `restoring` marks a request from a restore, which may also add the restore permissions of the enabled services. */
+    previewAddition: (tenantId: string, missing: readonly string[], restoring?: boolean) => Promise<PermissionAdditionPreview>
+    confirmAddition: (tenantId: string, previewId: string) => Promise<PermissionAdditionResult>
+    cancelAddition: (tenantId: string) => Promise<void>
+    /** Requests a new token for a change Microsoft had not applied yet. Reads only. */
+    recheckAddition: (tenantId: string) => Promise<PermissionAdditionResult>
+    /** The tenant whose change was saved and now waits for Microsoft to apply it. */
+    onAdditionWaiting: (listener: (tenantId: string) => void) => () => void
+    /** The tenant's service modules that have types to back up, and what its app registration may do with each. `refresh` gets a new token, so recent consent changes show. */
     status: (tenantId: string, clientId: string, refresh?: boolean) => Promise<ServicesStatus>
-    /** Turns an opt-in service module on or off for the tenant's backups. */
-    setEnabled: (tenantId: string, clientId: string, id: ModuleId, enabled: boolean) => Promise<ServicesStatus>
+    /** Turns a service module on or off for the tenant's backups. */
+    setEnabled: (tenantId: string, clientId: string, id: ModuleId, enabled: boolean, confirmation?: { confirmed: true }) => Promise<ServicesStatus>
+    /**
+     * Sets what TenuVault asks for at setup for a service of the tenant: read access for backups, or
+     * read and write access so it can also restore. Answers with the tenant's connection health,
+     * which names the permissions the choice still needs.
+     */
+    setAccess: (tenantId: string, id: ModuleId, access: AccessLevel) => Promise<ConnectionHealthReport>
+    /** Turns an opt-in area of a service on or off for the tenant's backups. Answers with the tenant's connection health. */
+    setArea: (tenantId: string, id: ModuleId, area: string, enabled: boolean) => Promise<ConnectionHealthReport>
+  }
+  /**
+   * Connection health of a connected tenant: the state of the admin's sign-in, of the Backup Reader
+   * and of the storage sign-in, what each service and area may do and whether the last backup
+   * proved it, and what changed. See shared/connection-health/model.
+   */
+  health: {
+    /** What is known now, from what was observed so far. Asks Microsoft nothing. */
+    report: (tenantId: string) => Promise<ConnectionHealthReport>
+    /**
+     * Checks the connection without any sign-in window. A page that opens gets the answer of a
+     * check made within the last minute; `again` is the admin asking to check again, which always
+     * asks Microsoft, also for the Backup Reader.
+     */
+    check: (tenantId: string, again?: boolean) => Promise<ConnectionHealthReport>
+    /** Acknowledge exactly the changes of the displayed report, using its acknowledgement receipt. */
+    acknowledge: (tenantId: string, receipt: string) => Promise<ConnectionHealthReport>
+    /** Called with a tenant ID when what is known about that tenant changed. Returns an unsubscribe function. */
+    onChanged: (listener: (tenantId: string) => void) => () => void
   }
   license: {
     trialWorkflowsConfigured: (tenantId: string) => Promise<boolean>
@@ -541,6 +852,7 @@ export interface TenuVaultBridge {
     tenantTrialAction: (tenantId: string, action: "extend_trial" | "end_trial" | "resume_trial" | "trial_contact" | "acknowledge", email?: string) => Promise<LicenseStatus>
     chooseCommunity: (tenantId: string) => Promise<LicenseStatus>
     status: () => Promise<LicenseStatus>
+    retryTrialHealth: () => Promise<void>
     /** Refreshes every cached activation with the licensing service, so a plan or tenant quantity change shows without waiting for the next periodic check. */
     refresh: () => Promise<LicenseStatus>
     /** Saves the key and activates it for every signed-in tenant that is not licensed yet. */
@@ -593,9 +905,8 @@ export interface TenuVaultBridge {
     onRefusalsChanged: (listener: () => void) => () => void
   }
   backgroundLaunch: {
-    status: () => Promise<{ supported: boolean; installed: boolean }>
-    install: () => Promise<{ supported: boolean; installed: boolean }>
-    remove: () => Promise<{ supported: boolean; installed: boolean }>
+    status: () => Promise<BackgroundLaunchStatus>
+    retry: () => Promise<BackgroundLaunchStatus>
   }
   preferences: {
     get: () => Promise<AppPreferences>
@@ -610,7 +921,9 @@ export interface TenuVaultBridge {
     clear: () => Promise<PdfBrandingState>
   }
   /** Settings files: a copy of the app's settings to keep, or to set up another admin's TenuVault. */
+  hostedSettings: HostedSettingsBridge
   settingsTransfer: {
+    joinManaged: (tenant: string, appearance: AppearanceSetting) => Promise<TransferPreview>
     /** Builds the file in the main process and asks where to save it. */
     export: (options: SettingsExportOptions) => Promise<{ saved: boolean; path?: string }>
     /** Asks for a settings file and returns its preview, or null when no file was chosen. Rejects for a file that cannot be used. */
@@ -624,8 +937,13 @@ export interface TenuVaultBridge {
   backupReader: {
     status: (tenantId: string) => Promise<BackupReaderState>
     deliverAudit: (tenantId: string) => Promise<BackupReaderState>
-    /** Creates the certificate to upload (setup or renewal). Rejects with a plan error without Pro or MSP. */
-    prepare: (tenantId: string) => Promise<BackupReaderState>
+    /**
+     * Creates the certificate to upload (setup or renewal), or uses the chosen Windows certificate
+     * or managed identity. Rejects with a plan error without Pro or MSP.
+     */
+    prepare: (tenantId: string, choice?: ReaderCredentialChoice) => Promise<BackupReaderState>
+    /** The certificates of this user and computer that can sign for an app registration. */
+    windowsCertificates: () => Promise<WindowsCertificate[]>
     /** Saves the public certificate for the setup script. */
     exportCertificate: (tenantId: string) => Promise<{ saved: boolean; fileName?: string }>
     /** Saves the setup script itself, so it can be sent to the Entra administrator as a file. */
@@ -694,6 +1012,35 @@ export interface TenuVaultBridge {
     /** Records that the admin accepted the current disclaimer for these tenants. */
     accept: (tenantIds: string[]) => Promise<void>
   }
+  /** Guarded MCP actions waiting for the admin's in-app confirmation, plus MCP screen setup. */
+  mcp: {
+    pendingActions: () => Promise<McpPendingActionView[]>
+    resolveAction: (actionId: string, decision: "approve" | "deny", planHash?: string) => Promise<void>
+    /** Re-checks disclaimer and Graph scopes for one pending action in main. */
+    refreshActionGates: (actionId: string) => Promise<McpPendingActionView[]>
+    onPendingAction: (listener: (actions: McpPendingActionView[]) => void) => () => void
+    /** Everything the MCP screen renders: settings, client cards, repair list, activity, pending approvals. */
+    getScreenState: () => Promise<McpScreenState>
+    /** Applies a settings patch in main (Pro-gated when enabling) and returns the fresh screen state. */
+    setSettings: (patch: McpSettingsPatch) => Promise<McpScreenState>
+    /** One-click client setup. Only the client id crosses IPC; main pins the bridge path and any deeplink. */
+    installClient: (clientId: McpClientId) => Promise<McpInstallResult>
+    uninstallClient: (clientId: McpClientId) => Promise<McpInstallResult>
+    /** Rewrites every drifted client entry to the current bridge path. */
+    repairClients: () => Promise<McpInstallResult[]>
+    /** Saves a Claude Desktop `.mcpb` bundle for this OS and architecture where the admin chooses. */
+    exportMcpb: () => Promise<{ saved: boolean; path?: string }>
+    /** Runs the bridge `--self-test` end-to-end check. */
+    selfTest: () => Promise<McpSelfTestResult>
+    /** Copies the Advanced HTTP token in main. The token itself never crosses IPC. */
+    copyAdvancedHttpToken: () => Promise<boolean>
+    /** Replaces the Advanced HTTP token and returns the fresh screen state (without the token). */
+    rotateAdvancedHttpToken: () => Promise<McpScreenState>
+    /** Compact state for the sidebar status dot. */
+    status: () => Promise<McpSidebarStatus>
+    onActivity: (listener: (entry: McpActivityView) => void) => () => void
+    onStatusChanged: (listener: (status: McpSidebarStatus) => void) => () => void
+  }
 }
 
 /** Plan failures cross the preload boundary as data, then become renderer errors. */
@@ -702,7 +1049,7 @@ export type TenuVaultPreloadBridge = Omit<TenuVaultBridge, "auth" | "license" | 
     restore: (...args: Parameters<TenuVaultBridge["appSources"]["restore"]>) => Promise<Awaited<ReturnType<TenuVaultBridge["appSources"]["restore"]>> | PlanIpcError>
   }
   backupReader: Omit<TenuVaultBridge["backupReader"], "prepare" | "verify" | "test"> & {
-    prepare: (tenantId: string) => Promise<BackupReaderState | PlanIpcError>
+    prepare: (tenantId: string, choice?: ReaderCredentialChoice) => Promise<BackupReaderState | PlanIpcError>
     verify: (tenantId: string, clientId: string, renewal?: boolean) => Promise<BackupReaderState | PlanIpcError>
     test: (tenantId: string) => Promise<BackupReaderState | PlanIpcError>
   }
@@ -710,7 +1057,7 @@ export type TenuVaultPreloadBridge = Omit<TenuVaultBridge, "auth" | "license" | 
     set: (branding: PdfBranding) => Promise<PdfBrandingState | PlanIpcError>
   }
   auth: Omit<TenuVaultBridge["auth"], "signIn"> & {
-    signIn: (tenant: string, clientId: string, options?: { loginHint?: string }) => Promise<SignedInAccount | PlanIpcError>
+    signIn: (tenant: string, clientId: string, options?: { loginHint?: string; wizard?: boolean; expectedTenant?: string }) => Promise<SignedInAccount | PlanIpcError>
   }
   license: Omit<TenuVaultBridge["license"], "checkNewTenant"> & {
     checkNewTenant: (tenantId: string) => Promise<LicenseStatus | PlanIpcError>

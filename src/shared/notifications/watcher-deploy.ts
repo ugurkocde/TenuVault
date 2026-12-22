@@ -35,6 +35,7 @@ export const WATCHER_DEPLOY_STEPS: Array<{ id: WatcherDeployStepId; label: strin
 export interface WatcherDeployPlanInput {
   subscriptionId?: string
   resourceGroupName?: string
+  hybridWorkerGroup?: string
   automationAccountName?: string
   location?: string
   alertEmail?: string
@@ -48,6 +49,7 @@ export interface WatcherDeployPlan {
   subscriptionId: string
   resourceGroupName: string
   automationAccountName: string
+  hybridWorkerGroup?: string
   storageAccountName: string
   location: string
   alertEmail: string
@@ -269,6 +271,8 @@ export interface WatcherHandoverEvidence {
   needsConditionalAccess: boolean
   needsMassChange: boolean
   watchConditionalAccess: boolean | null
+  /** The copied webhook uses a secret header, a preset or another body format. */
+  copiedWebhookSettings?: boolean
   alertsHash: string | null
   alertsWrittenAt: string | null
   /** Set when this setup started a job: only that job, completed, can supply the proof. */
@@ -277,6 +281,10 @@ export interface WatcherHandoverEvidence {
   jobSubmittedAt?: string | null
   heartbeat: { runAt: string | null; lastError: string | null; alertsHash: string | null; identityPrincipalId?: string | null; jobId?: string | null } | null
 }
+
+export const MIN_WATCHER_RUNBOOK_VERSION = "1.6.0"
+/** The first runbook that sends a secret header, a preset or another body format. */
+export const WEBHOOK_SETTINGS_RUNBOOK_VERSION = "1.7.0"
 
 export function versionAtLeast(version: string, minimum: string): boolean {
   const parts = (value: string) => value.split(".").map((part) => Number.parseInt(part, 10) || 0)
@@ -288,14 +296,14 @@ export function versionAtLeast(version: string, minimum: string): boolean {
 }
 
 export function minimumWatcherRunbookVersion(needsMassChange: boolean): string {
-  return needsMassChange ? MASS_CHANGE_RUNBOOK_VERSION : "1.3.0"
+  return needsMassChange ? MASS_CHANGE_RUNBOOK_VERSION : MIN_WATCHER_RUNBOOK_VERSION
 }
 
-export function watcherRunbookUpgradeMessage(version: string, needsMassChange: boolean): string {
-  const reason = needsMassChange
-    ? `mass Intune policy change alerts require ${MASS_CHANGE_RUNBOOK_VERSION} or later`
-    : "this setup cannot attribute its runs to the selected watcher and job"
-  return `The watcher runs version ${version}, and ${reason}. Run the current setup script to upgrade it.`
+export function watcherRunbookUpgradeMessage(version: string | null, needsMassChange: boolean): string {
+  const minimum = minimumWatcherRunbookVersion(needsMassChange)
+  return version
+    ? `The watcher runs runbook ${version}. These alerts need ${minimum} or later. Run the current setup script to upgrade it, then continue here.`
+    : `The watcher runs an older runbook. These alerts need ${minimum} or later. Run the current setup script to upgrade it, then continue here.`
 }
 
 /**
@@ -311,7 +319,8 @@ export function handoverGate(evidence: WatcherHandoverEvidence): { ok: boolean; 
   if (!evidence.accountExists) missing.push("account")
   if (evidence.identityTenantMatches !== true) missing.push("identity-tenant")
   if (evidence.runbookPublished !== true) missing.push("runbook")
-  if (!evidence.runbookVersion || !versionAtLeast(evidence.runbookVersion, minimumWatcherRunbookVersion(evidence.needsMassChange))) missing.push("runbook-version")
+  const required = evidence.needsMassChange ? MASS_CHANGE_RUNBOOK_VERSION : evidence.copiedWebhookSettings ? WEBHOOK_SETTINGS_RUNBOOK_VERSION : MIN_WATCHER_RUNBOOK_VERSION
+  if (!evidence.runbookVersion || !versionAtLeast(evidence.runbookVersion, required)) missing.push("runbook-version")
   if (evidence.scheduleLinked !== true) missing.push("schedule")
   if (!evidence.failureAlertOk) missing.push("failure-alert")
   if (!evidence.destinationOk) missing.push("destination")

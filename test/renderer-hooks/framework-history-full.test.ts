@@ -67,7 +67,7 @@ function render(frameworkId: string): HTMLDivElement {
   act(() => {
     const root = createRoot(container)
     roots.push(root)
-    root.render(createElement(MemoryRouter, { initialEntries: [`/portal/frameworks/${frameworkId}`] }, createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) }))))
+    root.render(createElement(MemoryRouter, { initialEntries: [`/portal/frameworks/${frameworkId}`] }, createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId?", element: createElement(FrameworksPage) }))))
   })
   return container
 }
@@ -84,6 +84,12 @@ afterEach(() => {
   confirmAnswer.current = true
   vi.unstubAllGlobals()
   vi.clearAllMocks()
+})
+
+it("underlines the OpenIntuneBaseline link within catalog text without hover", async () => {
+  const container = render("")
+  await flush()
+  expect(container.querySelector('p a[href="/portal/oib"]')?.classList.contains("underline")).toBe(true)
 })
 
 describe("CIS Benchmarks at the history cap", () => {

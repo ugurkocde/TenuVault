@@ -22,7 +22,7 @@ function Invoke-TvHttp {
             $script:syntheticPages++
             $page = if ($marker) { [int]$marker + 1 } else { 1 }
             $next = if ($page -lt 1400) { $page }
-            return @{ Text = "<EnumerationResults><Blobs /><NextMarker>$next</NextMarker></EnumerationResults>" }
+            return @{ Text = "$([char]0xFEFF)<EnumerationResults><Blobs /><NextMarker>$next</NextMarker></EnumerationResults>" }
         }
         $names = @($script:blobs.Keys | Where-Object { $_ -like "*/tenuvault-backup-results/*" } | ForEach-Object { ([uri]$_).AbsolutePath.Substring("/tenuvault-backup-results/".Length) } |
             Where-Object { $_.StartsWith($prefix, [StringComparison]::Ordinal) } | Sort-Object)
@@ -30,7 +30,7 @@ function Invoke-TvHttp {
         $limit = if ($Paged) { 2 } else { 20 }
         $next = if ($names.Count -gt $limit) { $names[$limit - 1] } else { "" }
         $xml = ($names | Select-Object -First $limit | ForEach-Object { "<Blob><Name>$_</Name></Blob>" }) -join ""
-        return @{ Text = "<EnumerationResults><Blobs>$xml</Blobs><NextMarker>$next</NextMarker></EnumerationResults>" }
+        return @{ Text = "$([char]0xFEFF)<EnumerationResults><Blobs>$xml</Blobs><NextMarker>$next</NextMarker></EnumerationResults>" }
     }
     if ($Method -eq "Put") {
         if ($Uri -like "*/audit-logs/*" -and $script:denied) { throw [TvHttpError]::new(403, "secretCanaryAclMessage") }

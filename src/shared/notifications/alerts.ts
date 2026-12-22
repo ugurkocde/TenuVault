@@ -9,6 +9,7 @@
  * both use it, so an alert sends the same events whoever watches the tenant.
  */
 import { changeDigest, changeEvent, SERVICE_DIGEST, type AuditChange, type AuditChangeType, type ChangeService } from "./audit"
+import type { CardLayout } from "./layout"
 import { canonicalJson, SEVERITY_RANK, sha256Hex, type NotificationEnvelope, type NotificationEventType, type NotificationSeverity } from "./envelope"
 
 import { auditMassChangeEnvelope, MASS_CHANGE_EVENT, type MassChangeThresholds } from "./mass-change"
@@ -210,16 +211,18 @@ export function describeConditions(conditions: AlertConditions | null | undefine
 /** The Azure watcher counts as stale when its last run is older than this. The desktop alerts on it and the Alerts page shows it. */
 export const WATCHER_STALE_HOURS = 3
 
-/** The Azure watcher's copy of the alerts: kinds of destinations instead of desktop channel ids. */
-export const WATCHER_ALERTS_SCHEMA = "tenuvault.watcher-alerts/v1"
+/** The Azure watcher's configuration. Destination keys refer to desktop channel IDs. */
+export const WATCHER_ALERTS_SCHEMA = "tenuvault.watcher-alerts/v2"
 export type WatcherDestination = "webhook" | "teams" | "mail"
+export type WatcherBindings = Partial<Record<WatcherDestination, string>>
+export type WatcherAlertsState = "active" | "paused"
 
 export interface WatcherAlert {
   id: string
   title: string
   eventTypes: string[]
   minSeverity: NotificationSeverity
-  destinations: WatcherDestination[]
+  destinations: string[]
   delivery: AlertDelivery
   massChange?: MassChangeThresholds
   conditions: AlertConditions | null
@@ -227,15 +230,14 @@ export interface WatcherAlert {
 
 export interface WatcherAlerts {
   schema: typeof WATCHER_ALERTS_SCHEMA
+  state: WatcherAlertsState
+  destinations: Record<string, { kind: WatcherDestination; includeActor: boolean }>
+  teamsCardLayout: CardLayout
+  watch: { categories: string[]; ignoreOwnChanges: boolean; ownAppIds: string[]; conditionalAccessEnabled: boolean }
   alerts: WatcherAlert[]
 }
 
-/**
- * The identity of a set of watcher alerts: SHA-256 of its canonical JSON, or "none" without
- * alerts. The runbook writes the same value (Get-TvWatcherAlertsHash) into its heartbeat, so
- * the desktop can tell whether the watcher runs the alerts it has now.
- */
+/** The runbook reports the canonical hash of the whole configuration in its heartbeat. */
 export function watcherAlertsHash(document: WatcherAlerts | null): string {
-  if (!document || document.alerts.length === 0) return "none"
-  return sha256Hex(canonicalJson(document))
+  return document ? sha256Hex(canonicalJson(document)) : "none"
 }

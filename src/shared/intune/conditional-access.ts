@@ -136,7 +136,12 @@ const KIND_LABEL: Record<ReferenceKind, string> = {
   termsOfUse: "terms of use",
 }
 
-export const referenceLabel = (reference: PolicyReference) => `${reference.exclude ? "excluded" : "included"} ${KIND_LABEL[reference.kind]} ${reference.id}`.replace(/^included (named location|authentication strength|terms of use)/, "$1")
+/** Only what decides who a policy applies to is called included. scripts/known-text.mjs collects referenceText. */
+export function referenceLabel({ exclude, kind, id }: PolicyReference): string {
+  const conditionText = kind === "namedLocation" ? `named location ${id}` : kind === "authenticationStrength" ? `authentication strength ${id}` : `terms of use ${id}`
+  const referenceText = exclude ? `excluded ${KIND_LABEL[kind]} ${id}` : `included ${KIND_LABEL[kind]} ${id}`
+  return !exclude && ["namedLocation", "authenticationStrength", "termsOfUse"].includes(kind) ? conditionText : referenceText
+}
 
 const KIND_PLURAL: Record<ReferenceKind, string> = {
   user: "users",
@@ -166,11 +171,10 @@ const ASSIGNEE_KINDS: ReadonlySet<ReferenceKind> = new Set(["user", "group", "se
 export function uncheckedReferencesWarning(cause: "forbidden" | "unanswered", references: PolicyReference[]): string | undefined {
   if (!references.length) return undefined
   const labels = listed(references.map(referenceLabel))
-  const verb = references.length === 1 ? "exists" : "exist"
   const kinds = listed([...new Set(references.map((reference) => KIND_PLURAL[reference.kind]))])
   const why = cause === "forbidden"
-    ? `The app registration has no permission to read ${kinds}, so TenuVault did not check that ${labels} still ${verb}.`
-    : `Microsoft did not answer when TenuVault checked that ${labels} still ${verb}.`
+    ? `The app registration has no permission to read ${kinds}, so TenuVault did not check that ${labels} still ${references.length === 1 ? "exists" : "exist"}.`
+    : `Microsoft did not answer when TenuVault checked that ${labels} still ${references.length === 1 ? "exists" : "exist"}.`
   const assignees = references.filter((reference) => ASSIGNEE_KINDS.has(reference.kind))
   const advice = [
     ...(assignees.some((reference) => reference.exclude)

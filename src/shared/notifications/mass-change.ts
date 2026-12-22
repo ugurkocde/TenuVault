@@ -2,7 +2,10 @@ import type { AuditChange, AuditChangeType } from "./audit"
 import { buildEnvelope, sha256Hex, type EnvelopeInput, type NotificationItem } from "./envelope"
 
 export const MASS_CHANGE_EVENT = "intune.massChange"
-export const MASS_CHANGE_RUNBOOK_VERSION = "1.6.0"
+/** The first watcher runbook that evaluates this alert. Older ones refuse an alerts file with it. */
+export const MASS_CHANGE_RUNBOOK_VERSION = "1.9.0"
+/** The first cloud backup runbook that leaves comparison counts for the watcher. */
+export const MASS_CHANGE_CLOUD_RUNBOOK_VERSION = "1.13.0"
 export const MASS_CHANGE_TYPES = ["updated", "assigned", "unassigned", "changed", "created"] as const
 export const MAX_MASS_CHANGE_THRESHOLD = 1_000_000
 export type MassChangeType = typeof MASS_CHANGE_TYPES[number]

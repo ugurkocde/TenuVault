@@ -1,7 +1,10 @@
 import { typeForFolder } from "../../../shared/intune/registry"
+
 export function validPolicyPath(path: unknown, backupId: string): path is string {
-  return typeof path === 'string' && !/[\\\u0000-\u001f]/.test(path) &&
-    path.split('/').length === 3 && path.split('/')[0] === backupId &&
-    (!!typeForFolder(path.split('/')[1] ?? '') || /^DeviceCompliancePolicies$/i.test(path.split('/')[1] ?? '')) &&
-    !!path.split('/')[2]?.endsWith('.json') && !path.split('/').some(part => part === '..' || part === '.')
+  if (typeof path !== "string") return false
+  for (const char of path) if (char === "\\" || char.charCodeAt(0) < 32) return false
+  const parts = path.split("/")
+  if (parts.length !== 3 || parts[0] !== backupId || parts.some(part => part === ".." || part === ".")) return false
+  const folder = parts[1]!
+  return (!!typeForFolder(folder) || /^DeviceCompliancePolicies$/i.test(folder)) && parts[2]!.endsWith(".json")
 }

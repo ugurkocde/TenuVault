@@ -1,8 +1,12 @@
+import { tokenIdentity } from "../auth/token-identity"
+import type { HostedSettingsIdentity } from "../hosted-settings/client"
+import { ORGANIZATION_RENEWAL_NOTICE, TENUVAULT_CLIENT_ID } from "../../shared/tenant-connection"
+import { organizationClientIds } from "./client-ids"
 import { readTenantTrials, TENANT_TRIAL_STATE_KEY, type StoredTenantTrial, type TrialTally } from "./tenant-trial-state"
 import { CommunityChoicePendingError, CommunityLimitError } from "../../shared/plan-errors"
 import { createHash, createPublicKey, randomUUID, verify, type KeyObject } from "node:crypto"
 import type { LicenseStatus, TenantLicenseStatus } from "../../shared/ipc"
-import { TRIAL_USED_MESSAGE } from "../../shared/constants"
+import { LICENSE_INSTALL_LIMIT, TRIAL_USED_MESSAGE } from "../../shared/constants"
 import { FEATURE_PLAN, type Feature, type Plan } from "../../shared/plans"
 import { networkFailure } from "../api/network-error"
 import type { KeyValueStore } from "../storage/secure-store"
@@ -57,6 +61,8 @@ interface StoredActivation {
   shareNeedsSignIn?: true
   // Tenant activations: the masked key, for display.
   displayKey?: string
+  // Tenant activations: the last client whose sign-in was accepted by the service.
+  organizationClientId?: string
   // Tenant activations: the Polar id of that key (never the key itself), so the
   // activation can be released after the tenant stops sharing it.
   licenseKeyId?: string
@@ -109,6 +115,7 @@ export interface LicenseServiceOptions {
   platform?: string
   idToken?: IdTokenProvider
   clientId?: ClientIdProvider
+  ownClientId?: ClientIdProvider
   /** Whether the tenant is still saved or has a new sign-in being added. */
   tenantPresent?: (tenantId: string) => boolean
   connectedTenantIds?: () => string[]
@@ -161,8 +168,10 @@ export const LICENSE_REQUIRED =
   "A TenuVault license is required for this tenant. Add your license key on the License page, or start a free trial."
 
 const TRIAL_RESUME_OVER = "This trial can no longer be resumed."
+const TRIAL_EXPIRED = "The trial for this tenant has ended."
+const TRIAL_ALREADY_USED = "This tenant already had a trial."
 const TRIAL_REASONS: Record<string, string> = {
-  used: "This tenant already had a Pro trial.",
+  used: TRIAL_ALREADY_USED,
   licensed: "This tenant already has an organization license.",
   install_limit: "This installation has already started its available tenant trials.",
   disabled: "Tenant trials are currently unavailable.",
@@ -180,8 +189,7 @@ const REASONS: Record<string, string> = {
   expired: "This license key has expired.",
   tenant_limit:
     "This license already covers its maximum number of tenants. Upgrade, or remove a tenant from TenuVault on the machine that uses it.",
-  install_limit:
-    "This tenant already has 5 active installations. Deactivate one in the app or the customer portal.",
+  install_limit: LICENSE_INSTALL_LIMIT,
   activation_limit:
     "This license has no activations left. Deactivate an installation in the customer portal.",
   activation_mismatch:
@@ -209,6 +217,9 @@ export const FAILURE_COOLDOWN_MS = 60_000
 // keeps its end-to-end activation work inside this budget, and a retry with the same
 // installation reuses an activation the server already created.
 export const LICENSE_REQUEST_TIMEOUT_MS = 45_000
+const LICENSE_HEALTH_TIMEOUT_MS = 10_000
+// A tenant proof can use the legacy payload when capability discovery is slow.
+const TENANT_HASH_HEALTH_WAIT_MS = 250
 
 // The licensing service limits requests per IP address. Several admins behind one corporate
 // NAT, or an MSP activating many tenants, can reach that limit, and the service then answers
@@ -232,6 +243,10 @@ const LEGACY_KEYS = ["license.key", "license.trialStartedAt", "license.lastSeenA
 
 const guidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
+function isPublicClient(clientId: string | null | undefined): boolean {
+  return clientId?.toLowerCase() === TENUVAULT_CLIENT_ID
+}
+
 // Time and status checks for a token whose signature already verified.
 export function entitlementCurrent(
   payload: Pick<Entitlement, "exp" | "status"> & Partial<Pick<Entitlement, "v" | "keyExp" | "trial">>,
@@ -249,7 +264,17 @@ export function entitlementCurrent(
   )
 }
 
-function decodeToken(token: string, publicKeys: readonly KeyObject[]): Entitlement | null {
+/**
+ * Equal for tenants licensed by the same license key, without revealing the key or its id. Pro
+ * restores a backup into the other tenant of its license only when both tenants share it.
+ */
+function licenseGroupOf(sub: unknown): string | undefined {
+  // No group without a usable key id: a tenant without one never pairs with another.
+  if (typeof sub !== "string" || !sub) return undefined
+  return createHash("sha256").update(`tenuvault-license-group:${sub}`).digest("hex").slice(0, 32)
+}
+
+export function decodeToken(token: string, publicKeys: readonly KeyObject[]): Entitlement | null {
   try {
     // Stored state is only shape-checked on load, so a token can in principle be a non-string
     // here; that must read as "not valid", never throw into a license check.
@@ -268,6 +293,7 @@ function decodeToken(token: string, publicKeys: readonly KeyObject[]): Entitleme
     )) return null
     if (payload.v === 2 && payload.trial !== undefined && payload.trial !== true) return null
     if (payload.v === 1) delete payload.trial
+    if (payload.trial && payload.plan !== "pro" && payload.plan !== "msp") return null
     if (payload.cis !== undefined && payload.cis !== "internal") return null
     return payload
   } catch {
@@ -324,6 +350,13 @@ function retryAfterMs(value: string | null): number | null {
 
 export const TRIAL_END_NOTICE_DAYS = 60
 
+type ConnectMethod = "tenuvaultApp"
+interface LicenseHealthResponse {
+  connectMethods?: Partial<Record<ConnectMethod, unknown>>
+  organizationLicenses?: { clientIdSets?: unknown; tenantIdHashes?: unknown }
+  tenantTrials?: Partial<Record<"ok" | "enabled" | "days" | "extensionDays" | "extensionWindowDays" | "extensionGraceDays", unknown>>
+}
+
 export class LicenseService {
   private state: StoredLicense | null = null
   private trialPolicy: NonNullable<LicenseStatus["tenantTrialPolicy"]> = {}
@@ -334,6 +367,9 @@ export class LicenseService {
   private healthCheck: Promise<void> | null = null
   private healthRetryAt = 0
   private healthFailures = 0
+  private connectMethodsHealth?: { expiresAt: number; enabled: Record<ConnectMethod, boolean> }
+  private healthFetch?: Promise<LicenseHealthResponse | null>
+  private organizationHealth?: { expiresAt: number; clientIdSets: boolean; tenantIdHashes: boolean }
   private trialRecords: Record<string, StoredTenantTrial> = {}
   private keyMutation: Promise<void> | null = null
   private readonly tenantMutations = new Map<string, Promise<void>>()
@@ -374,20 +410,19 @@ export class LicenseService {
     else this.options.store.delete(TENANT_TRIAL_STATE_KEY)
   }
 
-  async checkTrialHealth(): Promise<void> {
+  async checkTrialHealth(retry = false): Promise<void> {
     this.load()
     if (this.state?.key || Object.values(this.state?.activations ?? {}).some(entry => entry.source !== "trial")) return
     if (this.healthCheck) return this.healthCheck
-    if (Date.now() < this.healthRetryAt || (this.healthCheckedAt && Date.now() - this.healthCheckedAt < COMMUNITY_RECHECK_MS)) return
+    if ((Date.now() < this.healthRetryAt && !(retry && this.healthFailures)) || (this.healthCheckedAt && Date.now() - this.healthCheckedAt < COMMUNITY_RECHECK_MS)) return
     this.healthCheck = (async () => {
       try {
-        const response = await this.fetchImpl(`${this.options.apiBase}/api/desktop-license/health`, { signal: AbortSignal.timeout(10_000), redirect: "error" })
-        const data = await response.json()
-        if (!response.ok || data?.tenantTrials?.ok !== true || typeof data.tenantTrials.enabled !== "boolean") throw new Error("Trial health is unavailable.")
+        const data = await this.fetchHealth()
+        if (data?.tenantTrials?.ok !== true || typeof data.tenantTrials.enabled !== "boolean") throw new Error("Trial health is unavailable.")
         this.trialPolicy = {}
         for (const field of ["days", "extensionDays", "extensionWindowDays", "extensionGraceDays"] as const) {
           const value = data.tenantTrials[field]
-          if (Number.isInteger(value) && value > 0 && value <= 365) this.trialPolicy[field] = value
+          if (typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 365) this.trialPolicy[field] = value
         }
         this.trialsEnabled = data.tenantTrials.enabled === true
         this.healthCheckedAt = Date.now()
@@ -411,6 +446,13 @@ export class LicenseService {
         await this.mutate([tenant], true, () => this.tryAutomaticTrial(tenant)).catch(() => undefined)
       }
     }
+  }
+
+  private clearOrganizationLimit(tenant: string): void {
+    const record = this.trialRecords[tenant]
+    if (record?.organizationLimitAt === undefined) return
+    delete record.organizationLimitAt
+    this.saveTrials()
   }
 
   private clearTrialRefusal(tenant: string): void {
@@ -441,6 +483,15 @@ export class LicenseService {
       if (record.email && end !== undefined && Date.now() > end + 14 * 86400_000) { delete record.email; changed = true }
     }
     if (changed) this.saveTrials()
+  }
+
+  private trialPlan(tenant: string): Entitlement["plan"] | undefined {
+    const token = this.trialRecords[tenant]?.token
+    return token ? decodeToken(token, this.publicKeys)?.plan : undefined
+  }
+
+  private usedTrialMessage(tenant: string): string {
+    return this.trialPlan(tenant) === "pro" ? "This tenant already had a Pro trial." : TRIAL_ALREADY_USED
   }
 
   private trialEnd(tenant: string): string | null {
@@ -505,7 +556,7 @@ export class LicenseService {
       if (!this.trialsEnabled || this.state?.key || FEATURE_PLAN[feature] !== "pro" || this.state?.activations[tenant]?.source !== "trial" || !this.valid(tenant) || !this.tenantPresent(tenant)) return
       const record = this.trialRecords[tenant]
       if (!record) return
-      const fields: Partial<Record<Feature, keyof TrialTally>> = { dailySchedule: "dailyBackups", azureStorage: "azureBackups", fullRestore: "fullRestores", replaceRestore: "fullRestores", restoreAssignments: "fullRestores", driftRevert: "driftReverts" }
+      const fields: Partial<Record<Feature, keyof TrialTally>> = { dailySchedule: "dailyBackups", azureStorage: "azureBackups", fullRestore: "fullRestores", replaceRestore: "fullRestores", restoreAssignments: "fullRestores", directoryRestore: "fullRestores", driftRevert: "driftReverts" }
       const field = fields[feature]
       if (!field) return
       record.tally ??= {}
@@ -514,7 +565,7 @@ export class LicenseService {
     } catch { /* A tally never changes a completed action. */ }
   }
 
-  notifyTrials(notify: (tenantId: string, ended: boolean, end: number, canExtend: boolean) => boolean): void {
+  notifyTrials(notify: (tenantId: string, ended: boolean, end: number, canExtend: boolean, plan: Entitlement["plan"]) => boolean): void {
     this.load()
     if (!this.trialsEnabled || this.state?.key) return
     for (const [tenant, record] of Object.entries(this.trialRecords)) {
@@ -527,7 +578,8 @@ export class LicenseService {
       if (ended && Date.now() - end > TRIAL_END_NOTICE_DAYS * 86400_000) continue
       const field = ended ? "endedNoticeEnd" : "dayNoticeEnd"
       if (record[field] === end) continue
-      if (notify(tenant, ended, end, this.canExtendTrial(tenant))) {
+      const plan = this.trialPlan(tenant)
+      if (plan && notify(tenant, ended, end, this.canExtendTrial(tenant), plan)) {
         record[field] = end
         this.saveTrials()
       }
@@ -536,6 +588,11 @@ export class LicenseService {
 
   private rememberTrial(tenant: string, data: Record<string, unknown>): void {
     this.trialRecords[tenant] = { ...this.trialRecords[tenant], stopped: true, trialFirstSeenAt: this.trialRecords[tenant]?.trialFirstSeenAt ?? Date.now(), trialEndsAt: Number(data.keyExp) * 1000, activationId: String(data.activationId), token: String(data.token), canEnd: data.canEnd === true }
+    const record = this.trialRecords[tenant]
+    if (record.refusal === TRIAL_EXPIRED) {
+      delete record.refusal
+      delete record.refusalReason
+    }
     this.saveTrials()
     this.community.delete(tenant)
   }
@@ -575,6 +632,19 @@ export class LicenseService {
     return this.trialRecords[tenant]?.refusalReason ?? this.autoTrialSkips.get(tenant)
   }
 
+  /** Allows the Storage step to show the trial without claiming an organization license slot. */
+  async startOnboardingTrial(tenantId: string): Promise<void> {
+    this.load()
+    const tenant = tenantId.toLowerCase()
+    await this.checkTrialHealth()
+    if (!this.trialsEnabled) return
+    await this.mutate([tenant], true, async () => {
+      if (this.trialRecords[tenant]?.stopped || this.options.store.get(COMMUNITY_KEY) === tenant) return
+      // The trial action rejects organization-licensed tenants and reuses an active tenant trial.
+      await this.startTenantTrialCurrent(tenant, "auto")
+    })
+  }
+
   async startTenantTrial(tenantId: string): Promise<void> {
     this.load()
     const tenant = tenantId.toLowerCase()
@@ -595,13 +665,14 @@ export class LicenseService {
     try {
       const data = await this.tenantCall(tenant, "start_trial", current, undefined, undefined, { source })
       const payload = typeof data.token === "string" ? decodeToken(data.token, this.publicKeys) : null
-      if (!this.usableActivation(tenant, data) || data.source !== "trial" || data.trial !== true || typeof data.canEnd !== "boolean" || payload?.trial !== true || payload.plan !== "pro" || !payload.sub.startsWith("trial:") || payload.keyExp !== data.keyExp) {
-        throw new LicenseDenied("A Pro trial is unavailable for this tenant.", "unknown_action")
+      if (!this.usableActivation(tenant, data) || data.source !== "trial" || data.trial !== true || typeof data.canEnd !== "boolean" || payload?.trial !== true || !payload.sub.startsWith("trial:") || payload.keyExp !== data.keyExp) {
+        throw new LicenseDenied("A trial is unavailable for this tenant.", "unknown_action")
       }
       this.accept(tenant, data, "trial")
       this.rememberTrial(tenant, data)
     } catch (error) {
       if (error instanceof LicenseDenied) {
+        if (error.reason === "used") error.message = this.usedTrialMessage(tenant)
         this.trialRecords[tenant] = { ...this.trialRecords[tenant], stopped: ["used", "licensed", "install_limit"].includes(error.reason), refusal: error.message, refusalReason: error.reason, refusalAt: Date.now(), refusalVersion: this.options.appVersion }
         if (error.reason === "install_limit") {
           this.trialInstallLimit = true
@@ -620,7 +691,7 @@ export class LicenseService {
     }
   }
 
-  async tenantTrialAction(tenantId: string, action: "extend_trial" | "end_trial" | "resume_trial" | "trial_contact" | "acknowledge", email?: string): Promise<void> {
+  async tenantTrialAction(tenantId: string, action: "extend_trial" | "end_trial" | "resume_trial" | "trial_contact" | "acknowledge", email?: string, contactProof?: string): Promise<void> {
     this.load()
     const tenant = tenantId.toLowerCase()
     return this.mutate([tenant], true, async () => {
@@ -632,7 +703,7 @@ export class LicenseService {
       if (action === "resume_trial" && this.trialResumeUntil(tenant) === null) throw new Error(TRIAL_RESUME_OVER)
       const current = this.requestGuard(tenant)
       try {
-        const data = await this.tenantCall(tenant, action, current, { activationId: record.activationId }, undefined, email === undefined ? {} : { email })
+        const data = await this.tenantCall(tenant, action, current, { activationId: record.activationId }, action === "trial_contact" ? contactProof : undefined, email === undefined ? {} : { email })
         if (action === "extend_trial") {
           this.accept(tenant, data, "trial")
           this.rememberTrial(tenant, data)
@@ -685,14 +756,124 @@ export class LicenseService {
     return this.options.platform ?? process.platform
   }
 
-  // The proof of the tenant the service needs to share the license with it: the app
-  // registration and a fresh sign-in to it. Not needed to stop sharing. Without it the
-  // service still licenses this machine but leaves the sharing unchanged.
-  private async sharingFields(tenantId: string, share?: boolean): Promise<{ clientId?: string; idToken?: string }> {
+  /** Older cached activations need their original audience recorded before the account is replaced. */
+  rememberOrganizationClient(tenant: string, clientId: string): void {
+    this.load()
+    const entry = this.state?.activations[tenant]
+    if (entry?.source !== "tenant" || entry.organizationClientId) return
+    entry.organizationClientId = clientId.toLowerCase()
+    try { this.save() } catch (error) {
+      delete entry.organizationClientId
+      throw error
+    }
+  }
+
+  private organizationRenewalPending(tenant: string): boolean {
+    const entry = this.state?.activations[tenant]
+    return Boolean(entry && this.organizationClientChanged(entry, this.clientId(tenant)))
+  }
+
+  private organizationClientChanged(entry: StoredActivation, clientId: string | null): boolean {
+    return entry.source === "tenant" && Boolean(clientId && entry.organizationClientId && clientId.toLowerCase() !== entry.organizationClientId)
+  }
+
+  tenuvaultAppEnabled(fresh = false): Promise<boolean> {
+    return this.connectMethodEnabled("tenuvaultApp", fresh)
+  }
+
+  async connectMethodEnabled(method: ConnectMethod, fresh = false): Promise<boolean> {
+    if (!fresh && this.connectMethodsHealth && Date.now() < this.connectMethodsHealth.expiresAt) {
+      return this.connectMethodsHealth.enabled[method]
+    }
+    const data = await this.fetchHealth()
+    return data?.connectMethods?.[method] === true
+  }
+
+  /** Use the latest known availability immediately before dispatching a shared-client request. */
+  connectMethodEnabledNow(method: ConnectMethod): boolean {
+    return this.connectMethodsHealth?.enabled[method] === true
+  }
+
+  private fetchHealth(): Promise<LicenseHealthResponse | null> {
+    return this.healthFetch ??= (async () => {
+      let data: LicenseHealthResponse | null = null
+      try {
+        const response = await this.fetchImpl(`${this.options.apiBase}/api/desktop-license/health`, {
+          signal: AbortSignal.timeout(LICENSE_HEALTH_TIMEOUT_MS), redirect: "error", cache: "no-store",
+        })
+        if (response.ok) data = await response.json()
+      } catch { /* Shared sign-in requires positive health discovery. */ }
+      this.connectMethodsHealth = {
+        expiresAt: Date.now() + 2 * 60_000,
+        enabled: { tenuvaultApp: data?.connectMethods?.tenuvaultApp === true },
+      }
+      this.organizationHealth = {
+        expiresAt: this.connectMethodsHealth.expiresAt,
+        clientIdSets: data?.organizationLicenses?.clientIdSets === true,
+        tenantIdHashes: data?.organizationLicenses?.tenantIdHashes === true,
+      }
+      return data
+    })().finally(() => { this.healthFetch = undefined })
+  }
+
+  private async refreshOrganizationHealth(waitMs = LICENSE_HEALTH_TIMEOUT_MS): Promise<void> {
+    if (this.organizationHealth && Date.now() < this.organizationHealth.expiresAt) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, waitMs) })
+    try {
+      await Promise.race([this.fetchHealth(), deadline])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  private async supportsClientIdSets(): Promise<boolean> {
+    await this.refreshOrganizationHealth()
+    return this.organizationHealth?.clientIdSets === true && Date.now() < this.organizationHealth.expiresAt
+  }
+
+  private supportsTenantHashes(): boolean {
+    return this.organizationHealth?.tenantIdHashes === true && Date.now() < this.organizationHealth.expiresAt
+  }
+
+  private tenantHashFields(tenantId: string, proof: unknown): { tenantIdHash?: string } {
+    const normalized = tenantId.toLowerCase()
+    if (!proof || !guidPattern.test(normalized) || !this.supportsTenantHashes()) return {}
+    return { tenantIdHash: createHash("sha256").update(normalized, "utf8").digest("hex") }
+  }
+
+  private async keyTenantFields(tenantId: string, share?: boolean): Promise<Record<string, unknown>> {
+    const fields = await this.sharingFields(tenantId, share)
+    const hash = this.tenantHashFields(tenantId, fields.publicClientProof ?? fields.idToken)
+    return { ...fields, ...(hash.tenantIdHash ? hash : { tenantId }) }
+  }
+
+  private async sharingFields(tenantId: string, share?: boolean): Promise<Record<string, unknown>> {
     const clientId = this.clientId(tenantId)?.toLowerCase()
-    if (share === false || !clientId || !guidPattern.test(clientId)) return {}
+    const publicClient = isPublicClient(clientId)
+    const supported = (publicClient || this.options.ownClientId) && await this.supportsClientIdSets()
+    if (share === false) {
+      const choice = { shareWithTenant: false }
+      if (!this.supportsTenantHashes() || !clientId || !guidPattern.test(clientId)) return choice
+      const proof = await this.idToken(tenantId)
+      if (!proof || this.clientId(tenantId)?.toLowerCase() !== clientId) return choice
+      return publicClient ? { ...choice, publicClientProof: proof } : { ...choice, idToken: proof }
+    }
+    // The legacy server preserves the mapping when sharing is requested without proof.
+    // Explicit true also avoids the MSP default of removing an existing mapping.
+    const choice = publicClient ? { shareWithTenant: true } : share === undefined ? {} : { shareWithTenant: share }
+    if (!clientId || !guidPattern.test(clientId) || (publicClient && !supported)) return choice
     const idToken = await this.idToken(tenantId)
-    return idToken ? { clientId, idToken } : { clientId }
+    if (!idToken || this.clientId(tenantId)?.toLowerCase() !== clientId) return { ...choice, clientId }
+    if (!supported) return { ...choice, clientId, idToken }
+    const ownClientId = this.options.ownClientId ? this.options.ownClientId(tenantId) : clientId
+    return {
+      ...choice,
+      clientId,
+      // A legacy handler strips this field even if a capable server rolls back between requests.
+      ...(publicClient ? { publicClientProof: idToken } : { idToken }),
+      allowedClientIds: organizationClientIds(ownClientId),
+    }
   }
 
   private load(): void {
@@ -960,14 +1141,14 @@ export class LicenseService {
     }
     if (trialAction && response.status === 403 && result.error === "trial_unavailable") {
       const reason = typeof result.reason === "string" ? result.reason : "unavailable"
-      throw new LicenseDenied(TRIAL_REASONS[reason] ?? "A Pro trial is unavailable for this tenant.", reason, true)
+      throw new LicenseDenied(TRIAL_REASONS[reason] ?? "A trial is unavailable for this tenant.", reason, true)
     }
     const deactivating = action === "deactivate" || (action === "tenant" && ["deactivate", "end_trial", "trial_contact"].includes(String((body as Record<string, unknown>).action)))
     const validSuccess = deactivating
       ? result.success === true
       : typeof result.token === "string" && typeof result.activationId === "string"
     if (response.ok && !validSuccess) {
-      if (trialAction) throw new LicenseDenied("A Pro trial is unavailable for this tenant.", "unknown_action")
+      if (trialAction) throw new LicenseDenied("A trial is unavailable for this tenant.", "unknown_action")
       this.offline = true
       throw new Error("The licensing service returned an invalid response. Check for a firewall block or network sign-in page and retry.")
     }
@@ -1000,13 +1181,13 @@ export class LicenseService {
 
   // Stores the activation the service returned, after verifying its token. persist false leaves
   // writing the state to the caller, which saves several activations at once.
-  private accept(tenantId: string, data: Record<string, unknown>, source: "key" | "tenant" | "trial", persist = true): void {
+  private accept(tenantId: string, data: Record<string, unknown>, source: "key" | "tenant" | "trial", persist = true, clientId?: string | null): void {
     if (typeof data.token !== "string" || typeof data.activationId !== "string") {
       throw new Error("The licensing service returned an invalid response.")
     }
     if (source === "trial") {
       const payload = decodeToken(data.token, this.publicKeys)
-      if (data.source !== "trial" || data.trial !== true || typeof data.canEnd !== "boolean" || payload?.v !== 2 || payload.trial !== true || payload.plan !== "pro" || !payload.sub.startsWith("trial:") || payload.keyExp !== data.keyExp || !/^trial-[a-f0-9]{32}$/.test(data.activationId)) throw new Error("The licensing service returned an invalid trial response.")
+      if (data.source !== "trial" || data.trial !== true || typeof data.canEnd !== "boolean" || payload?.v !== 2 || payload.trial !== true || !payload.sub.startsWith("trial:") || payload.keyExp !== data.keyExp || !/^trial-[a-f0-9]{32}$/.test(data.activationId)) throw new Error("The licensing service returned an invalid trial response.")
     }
     const hadState = this.state !== null
     this.state ??= { activations: {} }
@@ -1035,6 +1216,7 @@ export class LicenseService {
       ...(source === "trial" ? { source, canEnd: data.canEnd === true } : source === "tenant"
         ? {
             source,
+            ...(clientId ? { organizationClientId: clientId.toLowerCase() } : {}),
             ...(typeof data.displayKey === "string" ? { displayKey: data.displayKey.slice(0, 20) } : {}),
             ...(typeof data.licenseKeyId === "string" && guidPattern.test(data.licenseKeyId)
               ? { licenseKeyId: data.licenseKeyId }
@@ -1056,12 +1238,13 @@ export class LicenseService {
     }
     this.message = null
     this.clearTrialRefusal(tenantId)
+    this.clearOrganizationLimit(tenantId)
     const previousTrial = this.trialRecords[tenantId]
     if (source !== "trial" && previousTrial?.activationId) {
       previousTrial.trialEndsAt ??= previousTrial.token ? (decodeToken(previousTrial.token, this.publicKeys)?.keyExp ?? 0) * 1000 : undefined
+      previousTrial.refusal = this.usedTrialMessage(tenantId)
       delete previousTrial.token
       delete previousTrial.activationId
-      previousTrial.refusal = TRIAL_REASONS.used
       previousTrial.refusalReason = "used"
       previousTrial.stopped = true
       this.saveTrials()
@@ -1099,16 +1282,38 @@ export class LicenseService {
     const data = await this.call("activate", {
       key,
       installId: this.installId,
-      tenantId,
       os: this.platform,
       appVersion: this.options.appVersion,
-      ...(await this.sharingFields(tenantId)),
+      ...(await this.keyTenantFields(tenantId)),
     }, current).catch((error: unknown) => {
       if (error instanceof LicenseDenied && error.reason === "trial_used" && current()) this.failures.set(tenantId, { error, until: Date.now() + FAILURE_COOLDOWN_MS, key })
       throw error
     })
     this.assertCurrent(current)
     this.accept(tenantId, data, "key")
+  }
+
+  /** Uses the same tenant proof and installation fields as organization licensing. */
+  async hostedSettingsIdentity(tenantId: string, current: () => boolean, staged?: { clientId: string; idToken: string }): Promise<HostedSettingsIdentity | null> {
+    this.load()
+    const activeClient = () => staged?.clientId ?? this.clientId(tenantId)
+    const clientId = activeClient()
+    if (!clientId || !current()) return null
+    const token = staged?.idToken ?? await this.idToken(tenantId)
+    if (!token || tokenIdentity(token).tenantId !== tenantId.toLowerCase() || !current() || activeClient() !== clientId) return null
+    await this.refreshOrganizationHealth(TENANT_HASH_HEALTH_WAIT_MS)
+    if (!current() || activeClient() !== clientId) return null
+    return this.tenantProofFields(tenantId, token, isPublicClient(clientId))
+  }
+
+  private tenantProofFields(tenantId: string, token: string, publicProof: boolean): HostedSettingsIdentity {
+    return {
+      ...(publicProof ? { publicClientProof: token } : { idToken: token }),
+      ...this.tenantHashFields(tenantId, token),
+      installId: this.installId,
+      os: this.platform,
+      appVersion: this.options.appVersion,
+    }
   }
 
   // A request to the organization license route. Throws when no ID token for the tenant
@@ -1120,15 +1325,15 @@ export class LicenseService {
     entry?: Pick<StoredActivation, "activationId" | "licenseKeyId">,
     token?: string,
     extra: Record<string, unknown> = {},
+    publicProof = false,
   ): Promise<Record<string, unknown>> {
     const idToken = token ?? (await this.idToken(tenantId))
     this.assertCurrent(current)
     if (!idToken) throw new NoIdToken()
+    await this.refreshOrganizationHealth(TENANT_HASH_HEALTH_WAIT_MS)
+    this.assertCurrent(current)
     return this.call("tenant", {
-      idToken,
-      installId: this.installId,
-      os: this.platform,
-      appVersion: this.options.appVersion,
+      ...this.tenantProofFields(tenantId, idToken, publicProof),
       action,
       ...extra,
       ...(entry ? { activationId: entry.activationId } : {}),
@@ -1138,9 +1343,13 @@ export class LicenseService {
 
   private async activateTenant(tenantId: string): Promise<void> {
     const current = this.requestGuard(tenantId)
-    const data = await this.tenantCall(tenantId, "activate", current)
+    const clientId = this.clientId(tenantId)
+    const idToken = await this.idToken(tenantId)
+    this.assertCurrent(() => current() && this.clientId(tenantId) === clientId)
+    if (!idToken) throw new NoIdToken()
+    const data = await this.tenantCall(tenantId, "activate", current, undefined, idToken, {}, false)
     this.assertCurrent(current)
-    this.accept(tenantId, data, "tenant")
+    this.accept(tenantId, data, "tenant", true, clientId)
   }
 
   // Activates with this machine's key, and falls back to the tenant's organization license
@@ -1194,20 +1403,34 @@ export class LicenseService {
     if (!this.state || !entry) return
     const current = this.requestGuard(tenantId)
     const key = this.state.key
+    const clientId = this.clientId(tenantId)
+    const organizationClientChanged = this.organizationClientChanged(entry, clientId)
+    if (organizationClientChanged && !isPublicClient(clientId)) {
+      // Legacy refresh releases the activation if the audience no longer matches the sharing
+      // registration. Activate checks the new sign-in without sending the old activation ID.
+      // Once the key holder shares this registration, the server reuses the existing slot.
+      await this.activateTenant(tenantId).catch((error: unknown) => {
+        if (!(error instanceof LicenseDenied) && !(error instanceof NoIdToken)) throw error
+      })
+      return
+    }
     try {
       if (entry.source === "trial" && await this.replaceTrialWithKey(tenantId)) return
       if (entry.source === "tenant" || entry.source === "trial") {
+        const publicProof = entry.source === "tenant" && isPublicClient(clientId)
+        if (publicProof && !await this.supportsClientIdSets()) return
         const idToken = await this.idToken(tenantId)
         this.assertCurrent(current)
-        if (!idToken) return
+        if (!idToken || (entry.source === "tenant" && this.clientId(tenantId) !== clientId)) return
         if (entry.source === "trial") {
           try { await this.activateTenant(tenantId); return } catch (error) {
             if (error instanceof StaleLicenseRequest) throw error
           }
         }
-        const data = await this.tenantCall(tenantId, "refresh", current, entry, idToken)
+        // An old handler rejects publicClientProof before looking up or releasing the activation.
+        const data = await this.tenantCall(tenantId, "refresh", current, entry, idToken, {}, publicProof)
         this.assertCurrent(current)
-        this.accept(tenantId, data, entry.source)
+        this.accept(tenantId, data, entry.source, true, clientId)
         if (entry.source === "trial") this.rememberTrial(tenantId, data)
         return
       }
@@ -1217,25 +1440,31 @@ export class LicenseService {
         key,
         activationId: entry.activationId,
         installId: this.installId,
-        tenantId,
         // Lets the service send version 2 tokens to apps that read them.
         appVersion: this.options.appVersion,
-        ...(await this.sharingFields(tenantId, shareWithTenant)),
-        ...(shareWithTenant === undefined ? {} : { shareWithTenant }),
+        ...(await this.keyTenantFields(tenantId, shareWithTenant)),
       }, current)
       this.assertCurrent(current)
       this.accept(tenantId, data, "key")
     } catch (error) {
       this.assertCurrent(current)
+      // Keep cached coverage while the key holder shares with the new sign-in client.
+      if (organizationClientChanged && (error instanceof LicenseDenied || error instanceof NoIdToken)) return
       if (error instanceof LicenseDenied && error.reason !== "trial_used") {
         if (LAPSED.has(error.reason)) this.confirmCommunity(tenantId)
         if (!entry.source) this.state.keyFailure = error.reason
         delete this.state.activations[tenantId]
         this.clearTrialRefusal(tenantId)
+        // The service can confirm expiry before the saved token's end. Community
+        // clears activation errors, so keep that confirmation with the trial.
+        if (entry.source === "trial" && error.reason === "expired") {
+          this.trialRecords[tenantId] = { ...this.trialRecords[tenantId], stopped: true, refusalReason: "used", refusal: TRIAL_EXPIRED }
+        }
         this.saveTrials()
         this.save()
       }
-      this.messages.set(tenantId, errorText(error))
+      this.messages.set(tenantId, entry.source === "trial" && error instanceof LicenseDenied && error.reason === "expired"
+        ? TRIAL_EXPIRED : errorText(error))
       throw error
     }
   }
@@ -1281,6 +1510,9 @@ export class LicenseService {
       }
       await this.refreshCurrent(tenant, share)
       if (share && this.state?.activations[tenant]?.shareNeedsSignIn) {
+        if (isPublicClient(this.clientId(tenant))) {
+          throw new Error("To start sharing, sign in with your own app registration in Settings > Sign-in. If this key already shares with the tenant, sign in again and retry.")
+        }
         throw new Error("Sign in to this tenant again to share the license with it.")
       }
       if (this.state?.activations[tenant]?.shared !== share) {
@@ -1652,6 +1884,14 @@ export class LicenseService {
     } catch (error) {
       this.assertCurrent(current)
       if (error instanceof LicenseDenied && error.reason === "trial_used" && this.options.store.get(COMMUNITY_KEY) === tenant) return "community"
+      // A full organization license cannot grant paid access on this computer.
+      // Keep the normal one-tenant Community choice and show how to free a slot.
+      if (error instanceof LicenseDenied && error.reason === "install_limit" && !this.state?.key && !this.state?.activations[tenant]) {
+        // This is a paid installation limit, independent of automatic trial limits.
+        ;(this.trialRecords[tenant] ??= {}).organizationLimitAt = Date.now()
+        this.saveTrials()
+        return this.useCommunity(tenant, error.message)
+      }
       if (error instanceof StaleLicenseRequest || !this.lapsedOrUnlicensed(tenant, error)) throw error
       this.confirmCommunity(tenant)
       return this.useCommunity(tenant)
@@ -1754,7 +1994,7 @@ export class LicenseService {
     this.options.onChange?.()
   }
 
-  private useCommunity(tenant: string): Plan {
+  private useCommunity(tenant: string, notice?: string): Plan {
     this.assertCurrent(() => this.tenantPresent(tenant))
     const owner = this.options.store.get(COMMUNITY_KEY)
     if (!owner && this.communityPendingTenants().length) throw new CommunityChoicePendingError()
@@ -1765,7 +2005,8 @@ export class LicenseService {
     if (owner !== tenant) this.options.store.set(COMMUNITY_KEY, tenant)
     const first = !this.community.has(tenant)
     this.community.set(tenant, Date.now() + COMMUNITY_RECHECK_MS)
-    this.messages.delete(tenant)
+    if (notice) this.messages.set(tenant, notice)
+    else this.messages.delete(tenant)
     this.failures.delete(tenant)
     if (first) this.options.onChange?.()
     return "community"
@@ -1802,9 +2043,10 @@ export class LicenseService {
       this.assertCurrent(current)
       if (!this.valid(tenant)) {
         throw new Error(
-          this.state?.activations[tenant]?.source === "tenant"
-            ? "Sign in to this tenant again to check your organization's license."
-            : "The license is not valid for this tenant.",
+          this.organizationRenewalPending(tenant) ? ORGANIZATION_RENEWAL_NOTICE :
+            this.state?.activations[tenant]?.source === "tenant"
+              ? "Sign in to this tenant again to check your organization's license."
+              : "The license is not valid for this tenant.",
         )
       }
     } catch (caught) {
@@ -1814,6 +2056,7 @@ export class LicenseService {
       // key, which the License page already asks for.
       const error =
         caught instanceof LicenseDenied && caught.reason === "tenant_not_licensed" ? new Error(LICENSE_REQUIRED) : caught
+      if (caught instanceof LicenseDenied && caught.reason === "tenant_not_licensed") this.clearOrganizationLimit(tenant)
       if (error === caught) this.messages.set(tenant, errorText(error))
       else this.messages.delete(tenant)
       this.failures.set(tenant, { error, until: Date.now() + FAILURE_COOLDOWN_MS, ...(error instanceof LicenseDenied && error.reason === "trial_used" ? { key } : {}) })
@@ -1963,10 +2206,10 @@ export class LicenseService {
     return this.newestTrialToken()?.token ?? null
   }
 
-  private newestTrialToken(): { token: string; keyExp: number } | null {
+  private newestTrialToken(): { token: string; keyExp: number; plan: Entitlement["plan"] } | null {
     this.load()
     if (!this.state) return null
-    let best: { token: string; iat: number; keyExp: number } | null = null
+    let best: { token: string; iat: number; keyExp: number; plan: Entitlement["plan"] } | null = null
     const candidates = [
       this.state.trialToken,
       ...Object.values(this.trialRecords).map(record => record.token),
@@ -1976,17 +2219,17 @@ export class LicenseService {
       if (!token) continue
       const payload = decodeToken(token, this.publicKeys)
       if (payload?.v !== 2 || payload.trial !== true || typeof payload.keyExp !== "number") continue
-      if (!best || payload.iat > best.iat) best = { token, iat: payload.iat, keyExp: payload.keyExp }
+      if (!best || payload.iat > best.iat) best = { token, iat: payload.iat, keyExp: payload.keyExp, plan: payload.plan }
     }
     return best
   }
 
   // When the saved trial key ended, while no license of any kind covers a tenant here.
-  private trialEndedAt(covered: boolean): string | null {
+  private endedTrial(covered: boolean) {
     if (covered) return null
-    const keyExp = this.newestTrialToken()?.keyExp
-    if (keyExp === undefined || keyExp * 1000 > Date.now()) return null
-    return new Date(keyExp * 1000).toISOString()
+    const trial = this.newestTrialToken()
+    if (!trial || trial.keyExp * 1000 > Date.now()) return null
+    return { end: new Date(trial.keyExp * 1000).toISOString(), plan: trial.plan }
   }
 
   /** Whether this is the saved license key, so a copied key is not offered again. */
@@ -2007,8 +2250,11 @@ export class LicenseService {
     const tenants = tenantIds.map((tenantId): TenantLicenseStatus => {
       const entry = this.state?.activations[tenantId]
       this.coverageEndedAt(tenantId)
-      const payload = this.valid(tenantId)
+      // Keep pending deactivations visible without counting them as paid coverage.
+      const payload = this.tenantPresent(tenantId) ? this.valid(tenantId) : null
       const resumeUntil = this.trialResumeUntil(tenantId)
+      const limitAt = this.trialRecords[tenantId]?.organizationLimitAt
+      const installationFull = !this.state?.key && limitAt !== undefined && Date.now() - limitAt < COMMUNITY_RECHECK_MS
       const source = payload && entry ? (entry.source ?? "key") : null
       if (payload && source === "key" && (!keyToken || payload.iat > keyToken.iat)) keyToken = payload
       const tenantValidUntil = payload?.v === 2 && typeof payload.keyExp === "number"
@@ -2032,10 +2278,11 @@ export class LicenseService {
         expiresAt: payload ? new Date(payload.exp * 1000).toISOString() : null,
         validUntil: tenantValidUntil,
         trial: tenantTrial,
+        trialPlan: tenantTrial ? payload.plan : !payload ? this.trialPlan(tenantId) : undefined,
         trialEndsAt: tenantTrial ? tenantValidUntil : !payload ? this.trialEnd(tenantId) : null,
         canEnd: entry?.source === "trial" && entry.canEnd === true,
         trialRefusalPermanent: ["used", "install_limit"].includes(this.trialRecords[tenantId]?.refusalReason ?? "") || Boolean(!payload && this.trialRecords[tenantId]?.activationId && Date.parse(this.trialEnd(tenantId) ?? "") <= Date.now()),
-        trialRefusal: this.trialRefusal(tenantId) ?? (!payload && this.trialRecords[tenantId]?.activationId && Date.parse(this.trialEnd(tenantId) ?? "") <= Date.now() ? TRIAL_REASONS.used : undefined),
+        trialRefusal: this.trialRefusal(tenantId) ?? (!payload && this.trialRecords[tenantId]?.activationId && Date.parse(this.trialEnd(tenantId) ?? "") <= Date.now() ? this.usedTrialMessage(tenantId) : undefined),
         trialAcknowledged: tenantTrial ? this.trialRecords[tenantId]?.acknowledged : this.trialRecords[tenantId]?.endedAcknowledged,
         trialEmail: this.trialRecords[tenantId]?.email,
         trialUsageRevision: Object.values(this.trialRecords[tenantId]?.tally ?? {}).reduce((sum, value) => sum + value, 0),
@@ -2048,16 +2295,19 @@ export class LicenseService {
         shared: source === "key" ? (entry?.shared ?? null) : null,
         shareNeedsSignIn: source === "key" && Boolean(entry?.shareNeedsSignIn),
         displayKey: source === "tenant" ? (entry?.displayKey ?? null) : null,
-        message: payload ? null : (this.messages.get(tenantId) ?? null),
+        ...(payload && source !== "trial" && payload.trial !== true && licenseGroupOf(payload.sub) ? { licenseGroup: licenseGroupOf(payload.sub) } : {}),
+        ...(this.organizationRenewalPending(tenantId) ? { organizationRenewalPending: true } : {}),
+        message: payload ? null : (this.messages.get(tenantId) ?? (installationFull ? LICENSE_INSTALL_LIMIT : null)),
       }
     })
     this.keepSeen()
     const key = this.state?.key
     const latest = (keyToken ?? tenants.filter(t => t.source === "trial").map(t => this.valid(t.tenantId)).sort((a, b) => (a?.keyExp ?? 0) - (b?.keyExp ?? 0))[0] ?? null) as Entitlement | null
+    const ended = this.endedTrial(latest !== null || tenants.some((tenant) => tenant.entitled))
     const latestTrial = latest?.v === 2 && latest.trial === true && typeof latest.keyExp === "number"
     // A saved key activation whose token was not signed by the trusted key says so (an app
     // update or a rewriting proxy is the fix, not a retry); otherwise it asks for a retry.
-    const keyEntry = Object.entries(this.state?.activations ?? {}).find(([, entry]) => !entry.source)
+    const keyEntry = Object.entries(this.state?.activations ?? {}).find(([id, entry]) => !entry.source && this.tenantPresent(id))
     const keyMessage = !key || keyToken ? null
       : this.state?.keyFailure ? (REASONS[this.state.keyFailure] ?? null)
         : keyEntry
@@ -2068,6 +2318,7 @@ export class LicenseService {
     return {
       tenantTrialPolicy: this.trialPolicy,
       tenantTrialsEnabled: this.trialsEnabled,
+      trialHealthUnavailable: this.healthFailures > 0,
       tenantTrialInstallLimit: this.trialInstallLimit || this.options.store.get(TRIAL_INSTALL_LIMIT_KEY) === this.installId,
       hasKey: Boolean(key),
       keyState,
@@ -2080,7 +2331,8 @@ export class LicenseService {
       tenantLimit: latest?.tenants ?? null,
       trial: latestTrial,
       trialEndsAt: latestTrial ? new Date(latest!.keyExp! * 1000).toISOString() : null,
-      trialEndedAt: this.trialEndedAt(latest !== null || tenants.some((tenant) => tenant.entitled)),
+      trialEndedAt: ended?.end ?? null,
+      trialEndedPlan: ended?.plan,
       validUntil,
       communityTenantId: communityTenant ?? null,
       communityChoiceTenantIds: this.communityChoices(),

@@ -46,6 +46,13 @@
                                  backup, leave a change report for the notification watcher.
       TenuVaultChangeReportActors "false" leaves out who made each change.
       TenuVaultTenantName        The tenant's name in change reports; the tenant id without it.
+      TenuVaultProfileFolders-<TenantKey>-<profile>
+                                 Required for BackupProfile. Comma separated folders to include.
+      TenuVaultProfileMaxGapHours-<TenantKey>-<profile>
+                                 Optional positive integer used by the notification watcher.
+    Omit the tenant key segment from the profile variables when TenantKey is empty.
+    BackupProfile uses lowercase letters, digits and hyphens, up to 24 characters.
+    It has its own cloud-backup-status-<tenant>-<profile>.json blob.
     TenuVaultKeyVault, set by setups before 1.2.0, is no longer read.
 
     Dot source the file with -LibraryOnly to load the library functions without running a backup.
@@ -57,6 +64,7 @@ param(
     # (TenuVaultTenantId-<key>), then plain. One account serves the Entra tenant its managed
     # identity belongs to; the suffix keeps that tenant's variable set distinctly named.
     [string]$TenantKey = "",
+    [string]$BackupProfile = "",
     # How the run started, recorded as the backup's Trigger and in its change report. The
     # schedule link does not pass it, so a run without it counts as scheduled. A run started by
     # hand passes "Manual" (TRIGGER in the portal's Start pane) to be recorded as manual.
@@ -64,7 +72,10 @@ param(
     [switch]$ReplayOlderAudit
 )
 
-$script:RunbookVersion = "1.6.0"
+$script:RunbookVersion = "1.13.0"
+# Managed identity tokens by value, so one that expires during a long run is replaced once.
+$script:TvMintedTokens = @{}
+$script:TvReplacedTokens = @{}
 $script:GraphBeta = "https://graph.microsoft.com/beta"
 $script:Container = "intune-backups"
 # One status blob per tenant, so status blobs never collide when tenants share tooling.
@@ -106,6 +117,8 @@ function Remove-TvProp {
 function Get-TvSafeError {
     param([object]$Value)
     $text = [string]$Value -replace "https?://\S+", "[url]"
+    # Use the desktop account identifier mask for email addresses and UPNs.
+    $text = $text -creplace '(?<![\p{L}\p{N}._%+!#$&*=^`{|}~-])(?<![\p{L}\p{N}]'')[\p{L}\p{N}_%+!#$&*=^`{|}~-]+(?:[.''][\p{L}\p{N}_%+!#$&*=^`{|}~-]+)*@[\p{L}\p{N}]+(?:[.-][\p{L}\p{N}]+)*', "[redacted]"
     $text = $text -replace "[\x00-\x1F\x7F]+", " "
     $text = ($text -replace "\s+", " ").Trim()
     if ($text.Length -gt 500) { $text = $text.Substring(0, 500) }
@@ -232,6 +245,32 @@ function Copy-TvDeep {
     return ConvertFrom-TvJson ($Value | ConvertTo-Json -Depth 100)
 }
 
+# Match the 0.5 cloud runbook's null and singleton strings to today's assignment arrays.
+function Get-TvRoleAssignmentSnapshot {
+    param([AllowNull()][object]$Snapshot, [switch]$Legacy)
+    if ($Snapshot -isnot [System.Collections.IDictionary] -or -not (Test-TvJsArray $Snapshot["roleAssignments"])) { return , $Snapshot }
+    $copy = $Snapshot
+    for ($i = 0; $i -lt $Snapshot["roleAssignments"].Count; $i++) {
+        $assignment = $Snapshot["roleAssignments"][$i]
+        if ($assignment -isnot [System.Collections.IDictionary]) { continue }
+        foreach ($key in @("members", "resourceScopes", "scopeMembers", "roleScopeTagIds")) {
+            if (-not $assignment.Contains($key)) { continue }
+            $value = $assignment[$key]
+            if ($Legacy) {
+                if (-not (Test-TvJsArray $value)) { continue }
+                if ($value.Count -eq 0) { $next = $null }
+                elseif ($value.Count -eq 1 -and $value[0] -is [string]) { $next = $value[0] }
+                else { continue }
+            } elseif ($null -eq $value) { $next = @() }
+            elseif ($value -is [string]) { $next = @($value) }
+            else { continue }
+            if ([object]::ReferenceEquals($copy, $Snapshot)) { $copy = Copy-TvDeep $Snapshot }
+            $copy["roleAssignments"][$i][$key] = $next
+        }
+    }
+    return , $copy
+}
+
 # ---------------------------------------------------------------------------
 # JSON parsing without PowerShell's date conversion. ConvertFrom-Json in the
 # Automation 7.2 runtime turns ISO strings into [DateTime] values, which both
@@ -270,7 +309,7 @@ function ConvertFrom-TvJsonElement {
 function ConvertFrom-TvJson {
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
     $document = [System.Text.Json.JsonDocument]::Parse($Text)
-    try { return ConvertFrom-TvJsonElement $document.RootElement } finally { $document.Dispose() }
+    try { return ,(ConvertFrom-TvJsonElement $document.RootElement) } finally { $document.Dispose() }
 }
 
 # The property names of a parsed object, in document order.
@@ -301,7 +340,9 @@ function Get-TvManagedIdentityToken {
         try {
             $response = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get -TimeoutSec 30
             if (-not $response.access_token) { throw "The identity endpoint returned no access token." }
-            return [string]$response.access_token
+            $token = [string]$response.access_token
+            $script:TvMintedTokens[$token] = @{ Resource = $Resource; At = [DateTime]::UtcNow }
+            return $token
         } catch {
             $lastError = $_
             if ($attempt -lt 3) { Start-Sleep -Seconds (2 * $attempt) }
@@ -311,19 +352,27 @@ function Get-TvManagedIdentityToken {
 }
 
 function Get-TvAutomationVariable {
-    param([Parameter(Mandatory)][string]$Name)
-    $names = if ($TenantKey) { @("$Name-$TenantKey", $Name) } else { @($Name) }
+    param([Parameter(Mandatory)][string]$Name, [switch]$ExactName, [ref]$LookupError)
+    $names = if ($TenantKey -and -not $ExactName) { @("$Name-$TenantKey", $Name) } else { @($Name) }
     foreach ($candidate in $names) {
         if (Get-Command Get-AutomationVariable -ErrorAction SilentlyContinue) {
             try {
                 $value = Get-AutomationVariable -Name $candidate -ErrorAction Stop
                 if ($null -ne $value -and "$value" -ne "") { return [string]$value }
-            } catch { }
+            } catch {
+                if ($LookupError -and -not $LookupError.Value) { $LookupError.Value = $_.Exception.Message }
+            }
         }
         $envValue = [Environment]::GetEnvironmentVariable($candidate)
         if ($envValue) { return $envValue }
     }
     return $null
+}
+
+function Get-TvProfileVariableName {
+    param([string]$Name)
+    if ($TenantKey) { return "$Name-$TenantKey-$BackupProfile" }
+    return "$Name-$BackupProfile"
 }
 
 # How this run started: @{ Trigger = "scheduled" | "manual"; Warning = a job output line or $null }.
@@ -342,8 +391,18 @@ function Get-TvRunTrigger {
 
 function Get-TvRequiredVariable {
     param([Parameter(Mandatory)][string]$Name)
-    $value = Get-TvAutomationVariable $Name
-    if (-not $value) { throw "Automation variable $Name is not set. Run New-TenuVaultCloudBackup.ps1 again." }
+    $lookupError = $null
+    $value = Get-TvAutomationVariable $Name -LookupError ([ref]$lookupError)
+    if (-not $value) {
+        # The Azure Automation sandbox for this runbook runs on Windows. The Linux worker
+        # can expose the variable cmdlet without being able to read its assets.
+        if ($IsLinux -and $Name -eq "TenuVaultTenantId") {
+            $message = "This runbook could not read its Automation variables on this Linux Hybrid Runbook Worker. Use a Windows Hybrid Runbook Worker for TenuVault cloud backups."
+            if ($lookupError) { $message += " Automation variable lookup failed: $(Get-TvSafeError $lookupError)" }
+            throw $message
+        }
+        throw "Automation variable $Name is not set. Run New-TenuVaultCloudBackup.ps1 again."
+    }
     return $value
 }
 
@@ -359,9 +418,11 @@ function Get-TvFolderList {
 
 $script:HttpClient = [System.Net.Http.HttpClient]::new()
 $script:HttpClient.Timeout = [TimeSpan]::FromSeconds(90)
+$script:CopyHttpClient = $null
 
 class TvHttpError : System.Exception {
     [int]$Status
+    [string]$StorageCode
     TvHttpError([int]$status, [string]$message) : base($message) { $this.Status = $status }
 }
 
@@ -435,12 +496,27 @@ function Invoke-TvHttp {
         [long]$MaxBytes = 0,
         [int]$BudgetMs = 0
     )
+    while ($script:TvReplacedTokens.ContainsKey($Token)) { $Token = $script:TvReplacedTokens[$Token] }
+    $client = $script:HttpClient
+    if ($Headers -and $Headers.ContainsKey("x-ms-copy-source-authorization")) {
+        if (-not $script:CopyHttpClient) {
+            # HttpClient strips Authorization on redirect but preserves the source bearer header.
+            $handler = [System.Net.Http.HttpClientHandler]::new()
+            $handler.AllowAutoRedirect = $false
+            $script:CopyHttpClient = [System.Net.Http.HttpClient]::new($handler)
+            $script:CopyHttpClient.Timeout = [TimeSpan]::FromMinutes(5)
+        }
+        $client = $script:CopyHttpClient
+    }
     $clock = if ($BudgetMs) { [System.Diagnostics.Stopwatch]::StartNew() }
     $attempts = if ($BudgetMs) { 1 } else { 3 }
     $lastError = $null
     foreach ($attempt in 1..$attempts) {
+        $copyMs = Get-TvCopyTimeLeft
         $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::new($Method), $Uri)
         $request.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new("Bearer", $Token)
+        # The copy source takes the same token, which can have been replaced during a long run.
+        if ($client -eq $script:CopyHttpClient -and $script:CopyHttpClient) { $Headers["x-ms-copy-source-authorization"] = "Bearer $Token" }
         if ($Headers) { foreach ($name in $Headers.Keys) { [void]$request.Headers.TryAddWithoutValidation($name, [string]$Headers[$name]) } }
         if ($null -ne $BodyBytes) {
             $content = [System.Net.Http.ByteArrayContent]::new($BodyBytes)
@@ -449,15 +525,15 @@ function Invoke-TvHttp {
         }
         $response = $null
         $completion = if ($MaxBytes -gt 0) { [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead } else { [System.Net.Http.HttpCompletionOption]::ResponseContentRead }
-        $cancel = if ($BudgetMs) { [System.Threading.CancellationTokenSource]::new([Math]::Max(1, $BudgetMs - [int]$clock.ElapsedMilliseconds)) }
+        $cancel = if ($BudgetMs) { [System.Threading.CancellationTokenSource]::new([Math]::Max(1, $BudgetMs - [int]$clock.ElapsedMilliseconds)) } elseif ($copyMs) { [System.Threading.CancellationTokenSource]::new($copyMs) }
         try {
-            $response = if ($cancel) { $script:HttpClient.SendAsync($request, $completion, $cancel.Token).GetAwaiter().GetResult() }
-                else { $script:HttpClient.SendAsync($request, $completion).GetAwaiter().GetResult() }
+            $response = if ($cancel) { $client.SendAsync($request, $completion, $cancel.Token).GetAwaiter().GetResult() }
+                else { $client.SendAsync($request, $completion).GetAwaiter().GetResult() }
         }
         catch {
             $lastError = $_
             if ($attempt -lt $attempts) { Start-Sleep -Seconds $attempt; continue }
-            if ($cancel -and $cancel.IsCancellationRequested) { throw [TvAuditBudgetError]::new() }
+            if ($BudgetMs -and $cancel.IsCancellationRequested) { throw [TvAuditBudgetError]::new() }
             throw [TvHttpError]::new(0, (Get-TvSafeError $_.Exception.Message))
         } finally {
             if ($cancel) {
@@ -466,6 +542,12 @@ function Invoke-TvHttp {
             }
         }
         $status = [int]$response.StatusCode
+        $storageForbidden = $status -eq 403 -and ([uri]$Uri).Host.EndsWith(".blob.core.windows.net")
+        $storageCode = $null
+        if ($storageForbidden) {
+            $codes = $null
+            if ($response.Headers.TryGetValues("x-ms-error-code", [ref]$codes)) { $storageCode = @($codes)[0] }
+        }
         $retryAfter = if ($response.Headers.RetryAfter -and $response.Headers.RetryAfter.Delta) { $response.Headers.RetryAfter.Delta } else { $null }
         $bodyMs = if ($BudgetMs) { [Math]::Max(1, $BudgetMs - [int]$clock.ElapsedMilliseconds) } else { $script:BodyReadSeconds * 1000 }
         try {
@@ -491,6 +573,18 @@ function Invoke-TvHttp {
         } finally {
             $response.Dispose()
         }
+        # A managed identity token that expired during a long run: take a new one and send again.
+        $minted = $script:TvMintedTokens[$Token]
+        if ($status -eq 401 -and $minted -and ([DateTime]::UtcNow - $minted.At).TotalMinutes -ge 5) {
+            # The identity endpoint caches tokens, so a 401 for another reason can return the same one.
+            # Only a token never seen before is retried, which also keeps the replacement chain acyclic.
+            $fresh = Get-TvManagedIdentityToken $minted.Resource
+            if ($fresh -cne $Token -and -not $script:TvReplacedTokens.ContainsKey($fresh)) {
+                $script:TvReplacedTokens[$Token] = $fresh
+                $PSBoundParameters["Token"] = $fresh
+                return Invoke-TvHttp @PSBoundParameters
+            }
+        }
         $retryable = $status -in @(429, 500, 502, 503, 504)
         $message = "HTTP $status"
         $bodyText = [Text.Encoding]::UTF8.GetString($bytes)
@@ -500,10 +594,23 @@ function Invoke-TvHttp {
             if ($detail) { $message = "HTTP $status $($detail)" }
         } catch {
             # Azure Storage answers errors as XML, not JSON.
-            $code = [regex]::Match($bodyText, "<Code>([^<]+)</Code>").Groups[1].Value
-            if ($code) { $message = "HTTP $status $code" }
+            $code = [regex]::Match($bodyText, '<Code>([A-Za-z][A-Za-z0-9_]{0,63})</Code>').Groups[1].Value
+            if ($code) {
+                $message = "HTTP $status $code"
+                if ($storageForbidden -and -not $storageCode) { $storageCode = $code }
+            }
+        }
+        switch -CaseSensitive ($storageCode) {
+            "AuthorizationFailure" {
+                $message = "The storage account refused this job's network location. If the account uses a firewall or private endpoint, run the backup on a Windows Hybrid Runbook Worker with access (New-TenuVaultCloudBackup.ps1 -HybridWorkerGroup), or allow the network. (HTTP 403, AuthorizationFailure)"
+            }
+            "AuthorizationPermissionMismatch" {
+                $message = "The cloud backup identity lacks permission for this storage operation. Run the cloud backup setup again to grant it. (HTTP 403, AuthorizationPermissionMismatch)"
+            }
+            default { $storageCode = $null }
         }
         $lastError = [TvHttpError]::new($status, (Get-TvSafeError $message))
+        $lastError.StorageCode = $storageCode
         if ($retryable -and $attempt -lt $attempts) {
             $delay = $attempt
             if ($retryAfter) { $delay = [Math]::Ceiling($retryAfter.TotalSeconds) }
@@ -522,9 +629,9 @@ function Invoke-TvHttp {
 # ---------------------------------------------------------------------------
 
 function Get-TvBlobTarget {
-    param([Parameter(Mandatory)][string]$Account, [Parameter(Mandatory)][string]$BlobName)
+    param([Parameter(Mandatory)][string]$Account, [Parameter(Mandatory)][string]$BlobName, [string]$Container = $script:Container)
     $encoded = ($BlobName -split "/" | ForEach-Object { [uri]::EscapeDataString($_) }) -join "/"
-    return @{ Uri = "https://$Account.blob.core.windows.net/$script:Container/$encoded" }
+    return @{ Uri = "https://$Account.blob.core.windows.net/$Container/$encoded" }
 }
 
 function Set-TvBlob {
@@ -543,6 +650,122 @@ function Set-TvBlob {
     }
     if ($CreateOnly) { $headers["If-None-Match"] = "*" }
     [void](Invoke-TvHttp -Uri $target.Uri -Token $Token -Method "Put" -Headers $headers -BodyBytes ([Text.Encoding]::UTF8.GetBytes($Body)) -ContentType "application/json")
+}
+
+function Get-TvSecondaryTarget {
+    param([string]$PrimaryAccount)
+    $value = Get-TvAutomationVariable "TenuVaultSecondaryStorage"
+    if (-not $value -or $value -eq "off") { return }
+    if ($value -notmatch '^/subscriptions/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/resourceGroups/[\w.()-]+/providers/Microsoft\.Storage/storageAccounts/([a-z0-9]{3,24})/blobServices/default/containers/((?-i:[a-z0-9](?:[a-z0-9]|-(?!-)){1,61}[a-z0-9]))\z' -or $Matches[1] -eq $PrimaryAccount) {
+        throw "TenuVaultSecondaryStorage must name a container in a separate storage account."
+    }
+    return @{ Account = $Matches[1].ToLowerInvariant(); Container = $Matches[2].ToLowerInvariant() }
+}
+
+# Azure Storage starts a listing with a byte order mark, which the XML cast does not accept.
+function ConvertFrom-TvBlobListing {
+    param([string]$Text)
+    return [xml]$Text.TrimStart([char]0xFEFF)
+}
+
+# Azure Automation stops a cloud job after three hours without running its error handling. The copy ends
+# before that, so the primary backup's result is always reported.
+$script:CopyLimitMinutes = 150
+$script:CopyDeadline = $null
+function Get-TvCopyTimeLeft {
+    if (-not $script:CopyDeadline) { return $null }
+    $left = ($script:CopyDeadline - [DateTime]::UtcNow).TotalMilliseconds
+    if ($left -le 0) { throw "The run took more than $script:CopyLimitMinutes minutes, so the second copy was stopped." }
+    return [int][Math]::Min(300000, [Math]::Max(1, $left))
+}
+
+function Get-TvCopyFolderBlobs {
+    param([string]$Account, [string]$Container, [string]$Prefix, [string]$Token)
+    $base = "https://$Account.blob.core.windows.net/$Container`?restype=container&comp=list&prefix=$([uri]::EscapeDataString($Prefix))"
+    $headers = @{ "x-ms-version" = "2021-12-02"; "x-ms-date" = [DateTime]::UtcNow.ToString("R") }
+    $blobs = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+    $markers = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $next = ""
+    do {
+        [void](Get-TvCopyTimeLeft)
+        $uri = if ($next) { "$base&marker=$([uri]::EscapeDataString($next))" } else { $base }
+        $page = ConvertFrom-TvBlobListing (Invoke-TvHttp -Uri $uri -Token $Token -Headers $headers -MaxBytes (16MB)).Text
+        foreach ($blob in $page.EnumerationResults.Blobs.Blob) {
+            if (-not $blob) { continue }
+            $name = [string]$blob.Name
+            $length = [long]0
+            if (-not $name.StartsWith($Prefix, [StringComparison]::Ordinal) -or
+                -not [long]::TryParse([string]$blob.Properties.'Content-Length', [ref]$length) -or $length -lt 0) {
+                throw "Azure returned an invalid backup blob listing."
+            }
+            $blobs.Add($name, @{ Length = $length; ETag = [string]$blob.Properties.Etag })
+        }
+        $next = [string]$page.EnumerationResults.NextMarker
+        if ($next -and -not $markers.Add($next)) { throw "Azure repeated a backup blob listing page." }
+    } while ($next)
+    return ,$blobs
+}
+
+function Copy-TvBackupBlob {
+    param([hashtable]$Context, [hashtable]$Target, [string]$Name, [string]$ETag, [switch]$VerifyExisting)
+    if (-not $ETag) { throw "Azure did not return a source blob ETag." }
+    [void](Get-TvCopyTimeLeft)
+    $source = Get-TvBlobTarget $Context.StorageAccount $Name
+    $destination = Get-TvBlobTarget $Target.Account $Name $Target.Container
+    # Put Blob From URL accepts the storage bearer token separately for source and destination.
+    $headers = @{
+        "x-ms-version" = "2021-12-02"
+        "x-ms-date" = [DateTime]::UtcNow.ToString("R")
+        "x-ms-blob-type" = "BlockBlob"
+        "x-ms-copy-source" = $source.Uri
+        "x-ms-copy-source-authorization" = "Bearer $($Context.StorageToken)"
+        "x-ms-source-if-match" = '"' + $ETag.Trim('"') + '"'
+        "If-None-Match" = "*"
+    }
+    try {
+        $response = Invoke-TvHttp -Uri $destination.Uri -Token $Context.StorageToken -Method Put -Headers $headers -BodyBytes ([byte[]]@())
+    } catch [TvHttpError] {
+        # A prior HTTP attempt can commit a data blob before its response is lost. The
+        # destination listing checks that the create-only write left a blob of the right size. An
+        # identity that may only create blobs gets 403 for one that is already there.
+        if ($VerifyExisting -and $_.Exception.Message -cin @("HTTP 409 BlobAlreadyExists", "HTTP 412 ConditionNotMet", "HTTP 403 UnauthorizedBlobOverwrite")) { return $true }
+        throw
+    }
+    if ($response.Status -ne 201) { throw "Azure did not confirm the synchronous blob copy." }
+}
+
+function Copy-TvBackupToSecondary {
+    param([hashtable]$Context, [hashtable]$Target, [string]$Folder, [int]$Saved)
+    $prefix = "$Folder/"
+    $manifest = "$Folder/metadata.json"
+    $owner = "$Folder/.tenuvault-owner.json"
+    $source = Get-TvCopyFolderBlobs $Context.StorageAccount $script:Container $prefix $Context.StorageToken
+    if ($source.Count -lt ($Saved + 2) -or -not $source.ContainsKey($manifest) -or -not $source.ContainsKey($owner)) {
+        throw "The primary backup listing does not match the completed backup."
+    }
+    # Claim the destination folder first. Publish the manifest only after all its data verifies.
+    if (Copy-TvBackupBlob $Context $Target $owner $source[$owner].ETag -VerifyExisting) {
+        $markers = foreach ($blob in (Get-TvBlobTarget $Context.StorageAccount $owner), (Get-TvBlobTarget $Target.Account $owner $Target.Container)) {
+            (Invoke-TvHttp -Uri $blob.Uri -Token $Context.StorageToken -Headers @{ "x-ms-version" = "2021-12-02" } -MaxBytes 65536).Text
+        }
+        if ($markers[0] -cne $markers[1]) { throw "The secondary container already holds another backup named $Folder." }
+    }
+    foreach ($name in $source.Keys) {
+        if ($name -cne $owner -and $name -cne $manifest) { [void](Copy-TvBackupBlob $Context $Target $name $source[$name].ETag -VerifyExisting) }
+    }
+    $copied = Get-TvCopyFolderBlobs $Target.Account $Target.Container $prefix $Context.StorageToken
+    if ($copied.Count -ne ($source.Count - 1)) { throw "Secondary copy verification failed: blob counts differ." }
+    foreach ($name in $copied.Keys) {
+        if ($name -ceq $manifest -or -not $source.ContainsKey($name) -or $copied[$name].Length -ne $source[$name].Length) {
+            throw "Secondary copy verification failed: blob names or sizes differ."
+        }
+    }
+    # The final, conditional synchronous copy guarantees the full source manifest was written.
+    if (Copy-TvBackupBlob $Context $Target $manifest $source[$manifest].ETag -VerifyExisting) {
+        # The answer of the first attempt was lost. Its size shows that it arrived.
+        $written = (Get-TvCopyFolderBlobs $Target.Account $Target.Container $manifest $Context.StorageToken)[$manifest]
+        if (-not $written -or $written.Length -ne $source[$manifest].Length) { throw "Secondary copy verification failed: the manifest differs." }
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -574,6 +797,7 @@ function Send-TvBackupOutcome {
         [string[]]$FailedTypes = @(),
         # How the run started (Get-TvRunTrigger), so the watcher's alert names a run started by hand.
         [ValidateSet("scheduled", "manual")][string]$Trigger = "scheduled",
+        [ValidateSet("Verified", "Failed", "Skipped")][string]$SecondaryCopy,
         [AllowNull()][object]$Comparison,
         [DateTime]$FinishedAt = [DateTime]::UtcNow
     )
@@ -592,6 +816,8 @@ function Send-TvBackupOutcome {
         failedTypes   = @($FailedTypes | Where-Object { $_ } | Select-Object -First 10 | ForEach-Object { [string]$_ })
         trigger       = $Trigger
     }
+    if ($BackupProfile) { $note.profile = $BackupProfile }
+    if ($SecondaryCopy) { $note.secondaryCopy = $SecondaryCopy }
     $name = if ($BackupFolder) { $BackupFolder } else { "run-$RunId" }
     $uri = "https://$Account.blob.core.windows.net/$script:OutcomeContainer/cloud-backup-outcomes/$([uri]::EscapeDataString($name)).json"
     $headers = @{
@@ -601,7 +827,8 @@ function Send-TvBackupOutcome {
         "If-None-Match"  = "*"
     }
     try {
-        if ($Status -eq "Success" -and $Comparison) { $note.comparison = $Comparison }
+        # Made only for a complete primary backup, also when its second copy failed.
+        if ($Comparison) { $note.comparison = $Comparison }
         $body = [Text.Encoding]::UTF8.GetBytes(($note | ConvertTo-Json -Compress -Depth 8))
         if ($body.Length -gt 4096 -and $Comparison) {
             foreach ($group in $Comparison.Values) { $group.items = @($group.items | Select-Object -First 1) }
@@ -612,7 +839,8 @@ function Send-TvBackupOutcome {
     } catch [TvHttpError] {
         $code = $_.Exception.Status
         if ($code -eq 404) { Write-Output "No $script:OutcomeContainer container in this storage account, so no backup alert is sent. Run the cloud backup setup again to create it." }
-        elseif ($code -eq 403) { Write-Output "The cloud backup identity cannot write to $script:OutcomeContainer, so no backup alert is sent. Run the cloud backup setup again to grant it." }
+        elseif ($_.Exception.StorageCode -eq "AuthorizationFailure") { Write-Output "No backup alert is sent. $($_.Exception.Message)" }
+        elseif ($_.Exception.StorageCode -eq "AuthorizationPermissionMismatch") { Write-Output "The cloud backup identity cannot write to $script:OutcomeContainer, so no backup alert is sent. Run the cloud backup setup again to grant it. (HTTP 403, AuthorizationPermissionMismatch)" }
         elseif ($code -in @(409, 412)) { Write-Output "The result for this backup was already left for the notification watcher." }
         else { Write-Output "Could not leave the result for the notification watcher: $(Get-TvSafeError $_.Exception.Message)" }
     } catch {
@@ -763,7 +991,7 @@ function Read-TvAuditRecord {
 function Read-TvAuditPage {
     param([hashtable]$Context, [string]$Prefix, [string]$Marker, [string]$BeforeDate = "")
     $query = "?restype=container&comp=list&maxresults=5&prefix=$([uri]::EscapeDataString($Prefix))&marker=$([uri]::EscapeDataString($Marker))"
-    [xml]$listing = (Invoke-TvAuditStorage $Context $script:OutcomeContainer $query).Text
+    $listing = ConvertFrom-TvBlobListing (Invoke-TvAuditStorage $Context $script:OutcomeContainer $query).Text
     if (-not $listing.EnumerationResults) { throw "Invalid cloud audit receipt listing." }
     $remaining = 0
     $reachedRecent = $false
@@ -845,7 +1073,7 @@ function Restore-TvAuditReceipts {
     $tenant = $Context.TenantId.ToLowerInvariant()
     $prefix = "audit-runs/$tenant/"
     $query = "?restype=container&comp=list&maxresults=5&prefix=$([uri]::EscapeDataString($prefix))&marker=$([uri]::EscapeDataString($Marker))"
-    [xml]$listing = (Invoke-TvAuditStorage $Context $script:OutcomeContainer $query).Text
+    $listing = ConvertFrom-TvBlobListing (Invoke-TvAuditStorage $Context $script:OutcomeContainer $query).Text
     if (-not $listing.EnumerationResults) { throw "Invalid cloud audit checkpoint listing." }
     foreach ($blob in @($listing.EnumerationResults.Blobs.Blob)) {
         $name = [string]$blob.Name
@@ -1190,7 +1418,7 @@ function Complete-TvAuditRun {
 
 function Get-TvGraphUrl {
     param([Parameter(Mandatory)][string]$Path)
-    if ($Path.StartsWith("https://")) {
+    if ($Path.StartsWith("https://", [StringComparison]::OrdinalIgnoreCase)) {
         if (-not ([uri]$Path).Host.Equals("graph.microsoft.com")) { throw "Invalid Graph continuation link" }
         return $Path
     }
@@ -1200,21 +1428,123 @@ function Get-TvGraphUrl {
 function Invoke-TvGraphGet {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Token)
     $result = Invoke-TvHttp -Uri (Get-TvGraphUrl $Path) -Token $Token -Method "Get" -Headers @{ Accept = "application/json" }
-    return ConvertFrom-TvJson $result.Text
+    # Preserve a root array so the collection validator can reject it as an invalid envelope.
+    return ,(ConvertFrom-TvJson $result.Text)
+}
+
+function Invoke-TvGraphDetail {
+    param([string]$Path, [string]$Token, [string]$Id, [switch]$ValueObject)
+    $detail = Invoke-TvGraphGet $Path $Token
+    if ($detail -isnot [System.Collections.IDictionary] -or $detail.psbase.Keys -ccontains "@odata.nextLink") {
+        throw "Microsoft Graph did not return a single policy object"
+    }
+    $matchesId = $Id -and $detail.psbase.Keys -ccontains "id" -and $detail["id"] -is [string] -and $detail["id"] -ceq $Id
+    $value = $detail["value"]
+    if ($ValueObject -and $value -is [System.Collections.IDictionary] -and (-not $matchesId -or $value.psbase.Keys -ccontains "id")) {
+        $detail = $value
+        $matchesId = $Id -and $detail.psbase.Keys -ccontains "id" -and $detail["id"] -is [string] -and $detail["id"] -ceq $Id
+    }
+    if ($detail.psbase.Keys -ccontains "@odata.nextLink" -or
+        ($detail["value"] -is [array] -and (-not $matchesId -or $detail.psbase.Keys -ccontains "@odata.count"))) {
+        throw "Microsoft Graph did not return a single policy object"
+    }
+    if ($Id -and -not $matchesId) {
+        throw "Microsoft Graph returned a policy without the requested id"
+    }
+    return $detail
+}
+
+function Get-TvGraphReadError {
+    param([Exception]$Exception)
+    if ($Exception -is [TvHttpError] -and $Exception.Status) { return "HTTP $($Exception.Status)" }
+    return Get-TvSafeError $Exception.Message
+}
+
+function Test-TvGraphListPage {
+    param([object]$Page, [uri]$Start, [System.Collections.Generic.HashSet[string]]$Seen)
+    if ($Page -isnot [System.Collections.IDictionary] -or $Page.psbase.Keys -cnotcontains "value" -or $Page["value"] -isnot [array]) {
+        throw "Graph returned an invalid policy collection"
+    }
+    foreach ($item in $Page["value"]) {
+        if ($item -isnot [System.Collections.IDictionary] -or $item.psbase.Keys -cnotcontains "id" -or
+            $item["id"] -isnot [string] -or [string]::IsNullOrWhiteSpace($item["id"])) {
+            throw "Microsoft Graph returned a collection entry without id"
+        }
+    }
+    if ($Page.psbase.Keys -cnotcontains "@odata.nextLink") { return }
+    $next = $Page["@odata.nextLink"]
+    $parsed = $null
+    if ($next -isnot [string] -or $next -notmatch '^https://[^/]' -or $next -cne $next.Trim() -or
+        ($next -split '\?', 2)[0] -match '[\s\\#]' -or $next -match '[\t\r\n\\#]' -or
+        -not [uri]::TryCreate($next, [UriKind]::Absolute, [ref]$parsed) -or
+        $parsed.Scheme -ne "https" -or $parsed.Authority -ne $Start.Authority -or $parsed.UserInfo -or
+        -not $parsed.AbsolutePath.Equals($Start.AbsolutePath, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Graph returned an invalid continuation link"
+    }
+    if (-not $Seen.Add($parsed.AbsoluteUri)) { throw "Graph returned a repeated continuation link" }
+    return $next
 }
 
 function Invoke-TvGraphList {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Token)
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Token, [object]$ExpandedPage)
     $items = [System.Collections.Generic.List[object]]::new()
     $next = Get-TvGraphUrl $Path
+    $start = [uri]$next
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    [void]$seen.Add($start.AbsoluteUri)
     $pages = 0
     while ($next) {
-        if (++$pages -gt 1000) { throw "Graph listing did not finish after 1000 pages: $Path" }
-        $page = Invoke-TvGraphGet $next $Token
-        foreach ($item in @(Get-TvProp $page "value")) { if ($null -ne $item) { $items.Add($item) } }
-        $next = Get-TvProp $page "@odata.nextLink"
+        if (++$pages -gt 1000) { throw "Graph listing did not finish after 1000 pages" }
+        $page = if ($pages -eq 1 -and $PSBoundParameters.ContainsKey("ExpandedPage")) { $ExpandedPage }
+            else { ,(Invoke-TvGraphGet $next $Token) }
+        $next = Test-TvGraphListPage $page $start $seen
+        $items.AddRange($page["value"])
     }
     return $items
+}
+
+function Complete-TvGraphExpansion {
+    param([object]$Value, [string]$Path, [string]$Token, [string[]]$Collections, [string[]]$NoExpansionFallback, [string]$Prefix = "")
+    if ($Value -is [array]) {
+        foreach ($entry in $Value) {
+            $id = Get-TvProp $entry "id"
+            $entryPath = if ($Path -and $id -is [string] -and $id) { "$Path/$([uri]::EscapeDataString($id))" } else { "" }
+            Complete-TvGraphExpansion $entry $entryPath $Token $Collections $NoExpansionFallback $Prefix
+        }
+        return
+    }
+    if ($Value -isnot [System.Collections.IDictionary]) { return }
+    $suffix = "@odata.nextLink"
+    $keys = @(Get-TvKeys $Value)
+    $expanded = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($property in $Collections) {
+        if (-not $property.Contains(".")) { [void]$expanded.Add($property) }
+    }
+    foreach ($key in $keys) {
+        if ($key.EndsWith($suffix, [StringComparison]::Ordinal)) { [void]$expanded.Add($key.Substring(0, $key.Length - $suffix.Length)) }
+    }
+    # Every collection requested through Expand in the registry returns entities keyed by id.
+    foreach ($property in $expanded) {
+        if (-not $Path) { throw "Graph returned an invalid expanded collection" }
+        $key = "$property$suffix"
+        if ($Collections -ccontains $property -and $keys -cnotcontains $property) {
+            if ($NoExpansionFallback -ccontains "$Prefix$property") { throw "Microsoft Graph did not return the expanded collection $Prefix$property" }
+            $Value[$property] = @(Invoke-TvGraphList "$Path/$property" $Token)
+        } else {
+            $page = [ordered]@{ value = $Value[$property] }
+            if ($keys -ccontains $key) { $page[$suffix] = $Value[$key] }
+            $Value[$property] = @(Invoke-TvGraphList "$Path/$property" $Token -ExpandedPage $page)
+        }
+        $Value.Remove($key)
+    }
+    foreach ($key in @(Get-TvKeys $Value)) {
+        $childPath = if ($Path) { "$Path/$key" } else { "" }
+        $prefixKey = "$key."
+        $nested = @(foreach ($property in $Collections) {
+            if ($property.StartsWith($prefixKey, [StringComparison]::Ordinal)) { $property.Substring($prefixKey.Length) }
+        })
+        Complete-TvGraphExpansion $Value[$key] $childPath $Token $nested $NoExpansionFallback "$Prefix$prefixKey"
+    }
 }
 
 function Get-TvDetailPath {
@@ -1266,8 +1596,10 @@ function Read-TvObject {
         [Parameter(Mandatory)][string]$Token,
         [Parameter(Mandatory)][hashtable]$Outcome
     )
-    $detail = Invoke-TvGraphGet (Get-TvDetailPath $Type $Id) $Token
-    if ($Type.Keep) { return Get-TvKeptSnapshot $Type $detail }
+    $path = Get-TvDetailPath $Type $Id
+    $detail = if ($Type.Singleton) { Invoke-TvGraphDetail $path $Token -ValueObject:($Type.DetailValueObject -eq $true) }
+        else { Invoke-TvGraphDetail $path $Token $Id -ValueObject:($Type.DetailValueObject -eq $true) }
+    if ($Type.Keep -and -not $Type.Extras.Count) { return Get-TvKeptSnapshot $Type $detail }
     if ($Type.Singleton) {
         $snapshot = [ordered]@{ id = $Type.Singleton.Id }
         foreach ($key in $Type.Singleton.Properties) {
@@ -1277,34 +1609,32 @@ function Read-TvObject {
         }
         return $snapshot
     }
-    # Large expanded collections page like lists.
-    foreach ($key in @(Get-TvKeys $detail)) {
-        $value = Get-TvProp $detail $key
-        if ($key.EndsWith("@odata.nextLink") -and $value -is [string]) {
-            $property = $key.Substring(0, $key.Length - "@odata.nextLink".Length)
-            $existing = @(Get-TvProp $detail $property)
-            $more = Invoke-TvGraphList $value $Token
-            Set-TvProp $detail $property @($existing + $more)
-            Remove-TvProp $detail $key
-        }
-    }
+    $collections = if ($Type.ExpandedCollections) { $Type.ExpandedCollections } elseif ($Type.Expand) { $Type.Expand -split ',' }
+    Complete-TvGraphExpansion $detail ($path -split '\?', 2)[0] $Token $collections $Type.NoExpansionFallback
+    # A type that keeps only some properties keeps them of the object itself; what its extras read is stored next to them.
+    if ($Type.Keep) { $detail = Get-TvKeptSnapshot $Type $detail }
     $encodedId = [uri]::EscapeDataString($Id)
     foreach ($extra in $Type.Extras) {
         $extraPath = ([string]$extra.Template).Replace("{id}", $encodedId)
         if ($extra.Single) {
-            $one = Invoke-TvGraphGet $extraPath $Token
+            $one = Invoke-TvGraphDetail $extraPath $Token $Id -ValueObject:($Type.DetailValueObject -eq $true)
             Set-TvProp $detail $extra.Property (Get-TvProp $one $extra.Property)
             continue
         }
-        $entries = Invoke-TvGraphList $extraPath $Token
+        $entries = @(Invoke-TvGraphList $extraPath $Token)
+        Complete-TvGraphExpansion $entries ($extraPath -split '\?', 2)[0] $Token $extra.ExpandedCollections $extra.NoExpansionFallback
         if ($extra.Each) {
             foreach ($entry in $entries) {
-                $entryPath = ([string]$extra.Each.Template).Replace("{id}", $encodedId).Replace("{entryId}", [uri]::EscapeDataString([string](Get-TvProp $entry "id")))
+                $entryId = [string](Get-TvProp $entry "id")
+                $entryPath = ([string]$extra.Each.Template).Replace("{id}", $encodedId).Replace("{entryId}", [uri]::EscapeDataString($entryId))
                 if ($extra.Each.Property) {
-                    Set-TvProp $entry $extra.Each.Property @(Invoke-TvGraphList $entryPath $Token)
+                    $nested = @(Invoke-TvGraphList $entryPath $Token)
+                    Complete-TvGraphExpansion $nested ($entryPath -split '\?', 2)[0] $Token
+                    Set-TvProp $entry $extra.Each.Property $nested
                 } else {
-                    $full = Invoke-TvGraphGet $entryPath $Token
-                    foreach ($k in @(Get-TvKeys $full)) { if ($k -ne "@odata.context") { Set-TvProp $entry $k (Get-TvProp $full $k) } }
+                    $full = Invoke-TvGraphDetail $entryPath $Token $entryId -ValueObject:($Type.DetailValueObject -eq $true)
+                    Complete-TvGraphExpansion $full ($entryPath -split '\?', 2)[0] $Token
+                    foreach ($k in $full.psbase.Keys) { if ($k -cne "@odata.context") { Set-TvProp $entry $k $full[$k] } }
                 }
             }
         }
@@ -1315,7 +1645,7 @@ function Read-TvObject {
             $reference = ([string](Get-TvProp $setting "secretReferenceValueId")).Replace("'", "''")
             $secretPath = "deviceManagement/deviceConfigurations/$encodedId/getOmaSettingPlainTextValue(secretReferenceValueId='$([uri]::EscapeDataString($reference))')"
             try {
-                $plain = Invoke-TvGraphGet $secretPath $Token
+                $plain = Invoke-TvGraphDetail $secretPath $Token
                 $value = Get-TvProp $plain "value"
                 if ($value -isnot [string]) { throw "Microsoft Graph did not return an encrypted setting's value" }
                 Set-TvProp $setting "value" $value
@@ -1340,6 +1670,16 @@ function Get-TvMaskedView {
     return $copy
 }
 
+# Partner entries Intune lists for every tenant whether or not anyone set them up, like unusedPartner in the registry.
+function Test-TvUnusedPartner {
+    param([Parameter(Mandatory)][object]$Item)
+    $state = Get-TvProp $Item "partnerState"
+    if (-not ($null -eq $state -or $state -in @("unknown", "unavailable"))) { return $false }
+    if ((Get-TvProp $Item "isConfigured") -eq $true) { return $false }
+    foreach ($key in @("macOsOnboarded", "linuxOnboarded", "androidOnboarded", "iosOnboarded")) { if ((Get-TvProp $Item $key) -eq $true) { return $false } }
+    return $true
+}
+
 # Built-in objects Intune recreates itself, like the registry skip functions.
 function Test-TvSkipped {
     param([Parameter(Mandatory)][hashtable]$Type, [Parameter(Mandatory)][object]$Item)
@@ -1348,7 +1688,11 @@ function Test-TvSkipped {
         "AppCategories" { return ([string](Get-TvProp $Item "lastModifiedDateTime")).StartsWith("0001-01-01") }
         "ScopeTags" { return (Get-TvProp $Item "isBuiltIn") -eq $true }
         "RoleDefinitions" { return (Get-TvProp $Item "isBuiltIn") -eq $true }
+        "BuiltInRoleAssignments" { return (Get-TvProp $Item "isBuiltIn") -ne $true }
         "AuthenticationStrengths" { return (Get-TvProp $Item "policyType") -eq "builtIn" }
+        { $_ -in @("DeviceManagementPartners", "ComplianceManagementPartners") } { return Test-TvUnusedPartner $Item }
+        "RemoteAssistancePartners" { return (Get-TvProp $Item "onboardingStatus") -eq "notOnboarded" }
+        "ManagedGooglePlay" { return (Get-TvProp $Item "bindStatus") -eq "notBound" }
         default { return $false }
     }
 }
@@ -1356,6 +1700,14 @@ function Test-TvSkipped {
 function Get-TvItemName {
     param([Parameter(Mandatory)][hashtable]$Type, [Parameter(Mandatory)][object]$Item)
     if ($Type.Singleton) { return [string]$Type.Singleton.Name }
+    # Like the displayName functions in the registry.
+    $named = switch ([string]$Type.Folder) {
+        "VppTokens" { @((Get-TvProp $Item "displayName"), (Get-TvProp $Item "organizationName")) }
+        "CertificateConnectors" { @((Get-TvProp $Item "displayName"), (Get-TvProp $Item "machineName")) }
+        "MobileThreatDefenseConnectors" { @((Get-TvProp $Item "partnerDisplayName"), $(if (([string](Get-TvProp $Item "id")).ToLowerInvariant() -eq "fc780465-2017-40d4-a0c5-307022471b92") { "Microsoft Defender for Endpoint" })) }
+        default { @() }
+    }
+    foreach ($value in $named) { if ($value) { return [string]$value } }
     foreach ($key in @([string]$Type.NameKey, "displayName", "name", "id")) {
         $value = Get-TvProp $Item $key
         if ($value) { return [string]$value }
@@ -1369,47 +1721,62 @@ function Get-TvItemName {
 
 function Get-TvTypes {
     return @(
-    @{ Folder = 'DeviceConfigurations'; Label = 'device configuration profiles'; Path = 'deviceManagement/deviceConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $true; Singleton = $null; Extras = @() }
-    @{ Folder = 'ConfigurationPolicies'; Label = 'settings catalog and endpoint security policies'; Path = 'deviceManagement/configurationPolicies'; NameKey = 'name'; Expand = 'settings'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $true; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'assignments'; Single = $false; Template = 'deviceManagement/configurationPolicies/{id}/assignments'; Each = $null }) }
-    @{ Folder = 'GroupPolicyConfigurations'; Label = 'administrative templates'; Path = 'deviceManagement/groupPolicyConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'definitionValues'; Single = $false; Template = 'deviceManagement/groupPolicyConfigurations/{id}/definitionValues?$expand=definition($select=id,displayName,classType,categoryPath)'; Each = @{ Property = 'presentationValues'; Template = 'deviceManagement/groupPolicyConfigurations/{id}/definitionValues/{entryId}/presentationValues?$expand=presentation($select=id,label)' } }) }
-    @{ Folder = 'ReusablePolicySettings'; Label = 'reusable settings'; Path = 'deviceManagement/reusablePolicySettings'; NameKey = 'displayName'; Expand = $null; Select = 'id,displayName,description,settingDefinitionId,settingInstance,createdDateTime,lastModifiedDateTime,version,referencingConfigurationPolicyCount'; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'HardwareConfigurations'; Label = 'BIOS configurations'; Path = 'deviceManagement/hardwareConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'CompliancePolicies'; Label = 'compliance policies'; Path = 'deviceManagement/deviceCompliancePolicies'; NameKey = 'displayName'; Expand = 'scheduledActionsForRule($expand=scheduledActionConfigurations),assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'ComplianceSettingsPolicies'; Label = 'settings catalog compliance policies'; Path = 'deviceManagement/compliancePolicies'; NameKey = 'name'; Expand = 'settings'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $true; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'scheduledActionsForRule'; Single = $false; Template = 'deviceManagement/compliancePolicies/{id}/scheduledActionsForRule?$expand=scheduledActionConfigurations'; Each = $null }; @{ Property = 'assignments'; Single = $false; Template = 'deviceManagement/compliancePolicies/{id}/assignments'; Each = $null }) }
-    @{ Folder = 'ComplianceScripts'; Label = 'compliance scripts'; Path = 'deviceManagement/deviceComplianceScripts'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'DeviceConfigurations'; DetailValueObject = $true; Label = 'device configuration profiles'; Path = 'deviceManagement/deviceConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $true; Singleton = $null; Extras = @() }
+    @{ Folder = 'ConfigurationPolicies'; DetailValueObject = $true; Label = 'settings catalog and endpoint security policies'; Path = 'deviceManagement/configurationPolicies'; NameKey = 'name'; Expand = 'settings'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $true; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'assignments'; Single = $false; Template = 'deviceManagement/configurationPolicies/{id}/assignments'; Each = $null }) }
+    @{ Folder = 'GroupPolicyConfigurations'; DetailValueObject = $true; Label = 'administrative templates'; Path = 'deviceManagement/groupPolicyConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'definitionValues'; Single = $false; Template = 'deviceManagement/groupPolicyConfigurations/{id}/definitionValues?$expand=definition($select=id,displayName,classType,categoryPath)'; Each = @{ Property = 'presentationValues'; Template = 'deviceManagement/groupPolicyConfigurations/{id}/definitionValues/{entryId}/presentationValues?$expand=presentation($select=id,label)' } }) }
+    @{ Folder = 'ImportedAdmxFiles'; Label = 'imported ADMX files'; Path = 'deviceManagement/groupPolicyUploadedDefinitionFiles'; NameKey = 'fileName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); ListOnly = $true; Keep = @('fileName','targetNamespace','targetPrefix','revision','defaultLanguageCode','languageCodes','status') }
+    @{ Folder = 'ReusablePolicySettings'; DetailValueObject = $true; Label = 'reusable settings'; Path = 'deviceManagement/reusablePolicySettings'; NameKey = 'displayName'; Expand = $null; Select = 'id,displayName,description,settingDefinitionId,settingInstance,createdDateTime,lastModifiedDateTime,version,referencingConfigurationPolicyCount'; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'HardwareConfigurations'; DetailValueObject = $true; Label = 'BIOS configurations'; Path = 'deviceManagement/hardwareConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'CompliancePolicies'; DetailValueObject = $true; Label = 'compliance policies'; Path = 'deviceManagement/deviceCompliancePolicies'; NameKey = 'displayName'; Expand = 'scheduledActionsForRule($expand=scheduledActionConfigurations),assignments'; ExpandedCollections = @('scheduledActionsForRule','scheduledActionsForRule.scheduledActionConfigurations','assignments'); NoExpansionFallback = @('scheduledActionsForRule','scheduledActionsForRule.scheduledActionConfigurations'); Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'ComplianceSettingsPolicies'; DetailValueObject = $true; Label = 'settings catalog compliance policies'; Path = 'deviceManagement/compliancePolicies'; NameKey = 'name'; Expand = 'settings'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $true; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'scheduledActionsForRule'; Single = $false; Template = 'deviceManagement/compliancePolicies/{id}/scheduledActionsForRule?$expand=scheduledActionConfigurations'; ExpandedCollections = @('scheduledActionConfigurations'); NoExpansionFallback = @('scheduledActionConfigurations'); Each = $null }; @{ Property = 'assignments'; Single = $false; Template = 'deviceManagement/compliancePolicies/{id}/assignments'; Each = $null }) }
+    @{ Folder = 'ComplianceScripts'; DetailValueObject = $true; Label = 'compliance scripts'; Path = 'deviceManagement/deviceComplianceScripts'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'CompliancePolicySettings'; Label = 'compliance policy settings'; Path = 'deviceManagement/settings'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = @{ Id = 'CompliancePolicySettings'; Name = 'Compliance policy settings'; Properties = @('secureByDefault','deviceComplianceCheckinThresholdDays','isScheduledActionEnabled','enhancedJailBreak') }; Extras = @() }
-    @{ Folder = 'EndpointSecurityIntents'; Label = 'security baselines and template profiles'; Path = 'deviceManagement/intents'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'settings'; Single = $false; Template = 'deviceManagement/intents/{id}/settings'; Each = $null }; @{ Property = 'assignments'; Single = $false; Template = 'deviceManagement/intents/{id}/assignments'; Each = $null }) }
-    @{ Folder = 'PowerShellScripts'; Label = 'Windows PowerShell scripts'; Path = 'deviceManagement/deviceManagementScripts'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'ShellScripts'; Label = 'macOS shell scripts'; Path = 'deviceManagement/deviceShellScripts'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'CustomAttributeScripts'; Label = 'macOS custom attributes'; Path = 'deviceManagement/deviceCustomAttributeShellScripts'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'Remediations'; Label = 'remediations'; Path = 'deviceManagement/deviceHealthScripts'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'FeatureUpdateProfiles'; Label = 'feature update profiles'; Path = 'deviceManagement/windowsFeatureUpdateProfiles'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'QualityUpdateProfiles'; Label = 'expedited quality update profiles'; Path = 'deviceManagement/windowsQualityUpdateProfiles'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'QualityUpdatePolicies'; Label = 'hotpatch quality update policies'; Path = 'deviceManagement/windowsQualityUpdatePolicies'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'DriverUpdateProfiles'; Label = 'driver update profiles'; Path = 'deviceManagement/windowsDriverUpdateProfiles'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'AppCategories'; Label = 'app categories'; Path = 'deviceAppManagement/mobileAppCategories'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'Apps'; Label = 'apps'; Path = 'deviceAppManagement/mobileApps'; NameKey = 'displayName'; Expand = 'assignments,categories'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'relationships'; Single = $false; Template = 'deviceAppManagement/mobileApps/{id}/relationships'; Each = $null }) }
-    @{ Folder = 'AppConfigurationPolicies'; Label = 'app configuration policies for managed devices'; Path = 'deviceAppManagement/mobileAppConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'ManagedAppConfigurations'; Label = 'app configuration policies for managed apps'; Path = 'deviceAppManagement/targetedManagedAppConfigurations'; NameKey = 'displayName'; Expand = 'apps,assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'AppProtectionIOS'; Label = 'iOS app protection policies'; Path = 'deviceAppManagement/iosManagedAppProtections'; NameKey = 'displayName'; Expand = 'apps,assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'AppProtectionAndroid'; Label = 'Android app protection policies'; Path = 'deviceAppManagement/androidManagedAppProtections'; NameKey = 'displayName'; Expand = 'apps,assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'AppProtectionWindows'; Label = 'Windows app protection policies'; Path = 'deviceAppManagement/windowsManagedAppProtections'; NameKey = 'displayName'; Expand = 'apps,assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'PolicySets'; Label = 'policy sets'; Path = 'deviceAppManagement/policySets'; NameKey = 'displayName'; Expand = 'items,assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'EnrollmentConfigurations'; Label = 'enrollment configurations'; Path = 'deviceManagement/deviceEnrollmentConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'AutopilotProfiles'; Label = 'Windows Autopilot deployment profiles'; Path = 'deviceManagement/windowsAutopilotDeploymentProfiles'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'EndpointSecurityIntents'; DetailValueObject = $true; Label = 'security baselines and template profiles'; Path = 'deviceManagement/intents'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'settings'; Single = $false; Template = 'deviceManagement/intents/{id}/settings'; Each = $null }; @{ Property = 'assignments'; Single = $false; Template = 'deviceManagement/intents/{id}/assignments'; Each = $null }) }
+    @{ Folder = 'PowerShellScripts'; DetailValueObject = $true; Label = 'Windows PowerShell scripts'; Path = 'deviceManagement/deviceManagementScripts'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'ShellScripts'; DetailValueObject = $true; Label = 'macOS shell scripts'; Path = 'deviceManagement/deviceShellScripts'; NameKey = 'displayName'; Expand = 'assignments'; NoExpansionFallback = @('assignments'); Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'CustomAttributeScripts'; DetailValueObject = $true; Label = 'macOS custom attributes'; Path = 'deviceManagement/deviceCustomAttributeShellScripts'; NameKey = 'displayName'; Expand = 'assignments'; NoExpansionFallback = @('assignments'); Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'Remediations'; DetailValueObject = $true; Label = 'remediations'; Path = 'deviceManagement/deviceHealthScripts'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'FeatureUpdateProfiles'; DetailValueObject = $true; Label = 'feature update profiles'; Path = 'deviceManagement/windowsFeatureUpdateProfiles'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'QualityUpdateProfiles'; DetailValueObject = $true; Label = 'expedited quality update profiles'; Path = 'deviceManagement/windowsQualityUpdateProfiles'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'QualityUpdatePolicies'; DetailValueObject = $true; Label = 'hotpatch quality update policies'; Path = 'deviceManagement/windowsQualityUpdatePolicies'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'DriverUpdateProfiles'; DetailValueObject = $true; Label = 'driver update profiles'; Path = 'deviceManagement/windowsDriverUpdateProfiles'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'AppCategories'; DetailValueObject = $true; Label = 'app categories'; Path = 'deviceAppManagement/mobileAppCategories'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'Apps'; DetailValueObject = $true; Label = 'apps'; Path = 'deviceAppManagement/mobileApps'; NameKey = 'displayName'; Expand = 'assignments,categories'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'relationships'; Single = $false; Template = 'deviceAppManagement/mobileApps/{id}/relationships'; Each = $null }) }
+    @{ Folder = 'IosProvisioningProfiles'; DetailValueObject = $true; Label = 'iOS app provisioning profiles'; Path = 'deviceAppManagement/iosLobAppProvisioningConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'AppConfigurationPolicies'; DetailValueObject = $true; Label = 'app configuration policies for managed devices'; Path = 'deviceAppManagement/mobileAppConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'ManagedAppConfigurations'; DetailValueObject = $true; Label = 'app configuration policies for managed apps'; Path = 'deviceAppManagement/targetedManagedAppConfigurations'; NameKey = 'displayName'; Expand = 'apps,assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'AppProtectionIOS'; DetailValueObject = $true; Label = 'iOS app protection policies'; Path = 'deviceAppManagement/iosManagedAppProtections'; NameKey = 'displayName'; Expand = 'apps,assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'AppProtectionAndroid'; DetailValueObject = $true; Label = 'Android app protection policies'; Path = 'deviceAppManagement/androidManagedAppProtections'; NameKey = 'displayName'; Expand = 'apps,assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'AppProtectionWindows'; DetailValueObject = $true; Label = 'Windows app protection policies'; Path = 'deviceAppManagement/windowsManagedAppProtections'; NameKey = 'displayName'; Expand = 'apps,assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'WindowsInformationProtectionMdm'; DetailValueObject = $true; Label = 'Windows Information Protection policies for enrolled devices'; Path = 'deviceAppManagement/mdmWindowsInformationProtectionPolicies'; NameKey = 'displayName'; Expand = 'assignments,protectedAppLockerFiles,exemptAppLockerFiles'; ExpandedCollections = @('assignments'); Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'PolicySets'; DetailValueObject = $true; Label = 'policy sets'; Path = 'deviceAppManagement/policySets'; NameKey = 'displayName'; Expand = 'items,assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'SModeSupplementalPolicies'; DetailValueObject = $true; Label = 'Windows S mode supplemental policies'; Path = 'deviceAppManagement/wdacSupplementalPolicies'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); NotConfigured = @(@{ Status = 401; Message = '"ErrorCode":"Forbidden"' }) }
+    @{ Folder = 'EnrollmentConfigurations'; DetailValueObject = $true; Label = 'enrollment configurations'; Path = 'deviceManagement/deviceEnrollmentConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'AutopilotProfiles'; DetailValueObject = $true; Label = 'Windows Autopilot deployment profiles'; Path = 'deviceManagement/windowsAutopilotDeploymentProfiles'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'AutopilotDevices'; Label = 'Windows Autopilot devices'; Path = 'deviceManagement/windowsAutopilotDeviceIdentities'; NameKey = 'serialNumber'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); ListOnly = $true; Inventory = $true; Keep = @('serialNumber','manufacturer','model','systemFamily','skuNumber','groupTag','purchaseOrderIdentifier','userPrincipalName','addressableUserName','displayName','resourceName','deviceAccountUpn','deviceFriendlyName') }
-    @{ Folder = 'AppleEnrollmentProfiles'; Label = 'Apple user enrollment profiles'; Path = 'deviceManagement/appleUserInitiatedEnrollmentProfiles'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'AppleAutomatedEnrollment'; Label = 'Apple automated device enrollment tokens and profiles'; Path = 'deviceManagement/depOnboardingSettings'; NameKey = 'tokenName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'enrollmentProfiles'; Single = $false; Template = 'deviceManagement/depOnboardingSettings/{id}/enrollmentProfiles'; Each = $null }) }
-    @{ Folder = 'AndroidEnrollmentProfiles'; Label = 'Android Enterprise enrollment profiles'; Path = 'deviceManagement/androidDeviceOwnerEnrollmentProfiles'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'DeviceCategories'; Label = 'device categories'; Path = 'deviceManagement/deviceCategories'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'TermsAndConditions'; Label = 'terms and conditions'; Path = 'deviceManagement/termsAndConditions'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'assignments'; Single = $false; Template = 'deviceManagement/termsAndConditions/{id}/assignments'; Each = $null }) }
-    @{ Folder = 'AssignmentFilters'; Label = 'assignment filters'; Path = 'deviceManagement/assignmentFilters'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'ScopeTags'; Label = 'scope tags'; Path = 'deviceManagement/roleScopeTags'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'assignments'; Single = $false; Template = 'deviceManagement/roleScopeTags/{id}/assignments'; Each = $null }) }
-    @{ Folder = 'RoleDefinitions'; Label = 'Intune roles'; Path = 'deviceManagement/roleDefinitions'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'roleAssignments'; Single = $false; Template = 'deviceManagement/roleDefinitions/{id}/roleAssignments'; Each = @{ Property = $null; Template = 'deviceManagement/roleAssignments/{entryId}' } }) }
-    @{ Folder = 'NotificationTemplates'; Label = 'compliance notification templates'; Path = 'deviceManagement/notificationMessageTemplates'; NameKey = 'displayName'; Expand = 'localizedNotificationMessages'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'Branding'; Label = 'Company Portal branding'; Path = 'deviceManagement/intuneBrandingProfiles'; NameKey = 'profileName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'themeColorLogo'; Single = $true; Template = 'deviceManagement/intuneBrandingProfiles/{id}?$select=themeColorLogo'; Each = $null }; @{ Property = 'lightBackgroundLogo'; Single = $true; Template = 'deviceManagement/intuneBrandingProfiles/{id}?$select=lightBackgroundLogo'; Each = $null }; @{ Property = 'landingPageCustomizedImage'; Single = $true; Template = 'deviceManagement/intuneBrandingProfiles/{id}?$select=landingPageCustomizedImage'; Each = $null }) }
-    @{ Folder = 'DeviceCleanupRules'; Label = 'device clean-up rules'; Path = 'deviceManagement/managedDeviceCleanupRules'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
-    @{ Folder = 'MultiAdminApprovalPolicies'; Label = 'multi admin approval policies'; Path = 'deviceManagement/operationApprovalPolicies'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'CorporateDeviceIdentifiers'; Label = 'corporate device identifiers'; Path = 'deviceManagement/importedDeviceIdentities'; NameKey = 'importedDeviceIdentifier'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); ListOnly = $true; Inventory = $true; Keep = @('importedDeviceIdentifier','importedDeviceIdentityType','description'); DecodeListIds = $true }
+    @{ Folder = 'AppleEnrollmentProfiles'; DetailValueObject = $true; Label = 'Apple user enrollment profiles'; Path = 'deviceManagement/appleUserInitiatedEnrollmentProfiles'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'AppleAutomatedEnrollment'; DetailValueObject = $true; Label = 'Apple automated device enrollment tokens and profiles'; Path = 'deviceManagement/depOnboardingSettings'; NameKey = 'tokenName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'enrollmentProfiles'; Single = $false; Template = 'deviceManagement/depOnboardingSettings/{id}/enrollmentProfiles'; Each = $null }) }
+    @{ Folder = 'AndroidEnrollmentProfiles'; DetailValueObject = $true; Label = 'Android Enterprise enrollment profiles'; Path = 'deviceManagement/androidDeviceOwnerEnrollmentProfiles'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'DeviceCategories'; DetailValueObject = $true; Label = 'device categories'; Path = 'deviceManagement/deviceCategories'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'TermsAndConditions'; DetailValueObject = $true; Label = 'terms and conditions'; Path = 'deviceManagement/termsAndConditions'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'assignments'; Single = $false; Template = 'deviceManagement/termsAndConditions/{id}/assignments'; Each = $null }) }
+    @{ Folder = 'AssignmentFilters'; DetailValueObject = $true; Label = 'assignment filters'; Path = 'deviceManagement/assignmentFilters'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'ScopeTags'; DetailValueObject = $true; Label = 'scope tags'; Path = 'deviceManagement/roleScopeTags'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'assignments'; Single = $false; Template = 'deviceManagement/roleScopeTags/{id}/assignments'; Each = $null }) }
+    @{ Folder = 'RoleDefinitions'; DetailValueObject = $true; Label = 'Intune roles'; Path = 'deviceManagement/roleDefinitions'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'roleAssignments'; Single = $false; Template = 'deviceManagement/roleDefinitions/{id}/roleAssignments'; Each = @{ Property = $null; Template = 'deviceManagement/roleAssignments/{entryId}' } }) }
+    @{ Folder = 'BuiltInRoleAssignments'; DetailValueObject = $true; Label = 'built-in Intune roles'; Path = 'deviceManagement/roleDefinitions'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = '$filter=isBuiltIn%20eq%20true'; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'roleAssignments'; Single = $false; Template = 'deviceManagement/roleDefinitions/{id}/roleAssignments'; Each = @{ Property = $null; Template = 'deviceManagement/roleAssignments/{entryId}' } }); Keep = @('displayName') }
+    @{ Folder = 'NotificationTemplates'; DetailValueObject = $true; Label = 'compliance notification templates'; Path = 'deviceManagement/notificationMessageTemplates'; NameKey = 'displayName'; Expand = 'localizedNotificationMessages'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'Branding'; DetailValueObject = $true; Label = 'Company Portal branding'; Path = 'deviceManagement/intuneBrandingProfiles'; NameKey = 'profileName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'themeColorLogo'; Single = $true; Template = 'deviceManagement/intuneBrandingProfiles/{id}?$select=id,themeColorLogo'; Each = $null }; @{ Property = 'lightBackgroundLogo'; Single = $true; Template = 'deviceManagement/intuneBrandingProfiles/{id}?$select=id,lightBackgroundLogo'; Each = $null }; @{ Property = 'landingPageCustomizedImage'; Single = $true; Template = 'deviceManagement/intuneBrandingProfiles/{id}?$select=id,landingPageCustomizedImage'; Each = $null }) }
+    @{ Folder = 'DeviceCleanupRules'; DetailValueObject = $true; Label = 'device clean-up rules'; Path = 'deviceManagement/managedDeviceCleanupRules'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'MultiAdminApprovalPolicies'; DetailValueObject = $true; Label = 'multi admin approval policies'; Path = 'deviceManagement/operationApprovalPolicies'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'DerivedCredentials'; DetailValueObject = $true; Label = 'derived credential settings'; Path = 'deviceManagement/derivedCredentials'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
+    @{ Folder = 'ApplePushCertificate'; Label = 'Apple MDM push certificate'; Path = 'deviceManagement/applePushNotificationCertificate'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = @{ Id = 'ApplePushCertificate'; Name = 'Apple MDM push certificate'; Properties = @('appleIdentifier','topicIdentifier','certificateSerialNumber','expirationDateTime','lastModifiedDateTime') }; Extras = @(); NotConfigured = @(404); Inventory = $true }
+    @{ Folder = 'VppTokens'; DetailValueObject = $true; Label = 'Apple VPP tokens'; Path = 'deviceAppManagement/vppTokens'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Keep = @('displayName','organizationName','appleId','vppTokenAccountType','expirationDateTime','automaticallyUpdateApps','countryOrRegion','locationName','dataSharingConsentGranted','roleScopeTagIds'); Inventory = $true }
+    @{ Folder = 'CertificateConnectors'; DetailValueObject = $true; Label = 'certificate connectors'; Path = 'deviceManagement/ndesConnectors'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Keep = @('displayName','machineName','enrolledDateTime','roleScopeTagIds'); Inventory = $true }
+    @{ Folder = 'MobileThreatDefenseConnectors'; DetailValueObject = $true; Label = 'Mobile Threat Defense connectors'; Path = 'deviceManagement/mobileThreatDefenseConnectors'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Keep = @('partnerDisplayName','androidEnabled','iosEnabled','windowsEnabled','macEnabled','androidMobileApplicationManagementEnabled','iosMobileApplicationManagementEnabled','windowsMobileApplicationManagementEnabled','androidDeviceBlockedOnMissingPartnerData','iosDeviceBlockedOnMissingPartnerData','windowsDeviceBlockedOnMissingPartnerData','macDeviceBlockedOnMissingPartnerData','partnerUnsupportedOsVersionBlocked','partnerUnresponsivenessThresholdInDays','allowPartnerToCollectIOSApplicationMetadata','allowPartnerToCollectIOSPersonalApplicationMetadata','allowPartnerToCollectIosCertificateMetadata','allowPartnerToCollectIosPersonalCertificateMetadata','microsoftDefenderForEndpointAttachEnabled','grantMobileThreatDefensePartnerRole','launchMobileThreatDefensePartnerOnSetupEnabled'); Inventory = $true }
+    @{ Folder = 'DeviceManagementPartners'; DetailValueObject = $true; Label = 'device management partners'; Path = 'deviceManagement/deviceManagementPartners'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Keep = @('displayName','partnerAppType','singleTenantAppId','isConfigured','groupsRequiringPartnerEnrollment'); Inventory = $true }
+    @{ Folder = 'ComplianceManagementPartners'; DetailValueObject = $true; Label = 'compliance partners'; Path = 'deviceManagement/complianceManagementPartners'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Keep = @('displayName','macOsOnboarded','linuxOnboarded','androidOnboarded','iosOnboarded','macOsEnrollmentAssignments','linuxEnrollmentAssignments','androidEnrollmentAssignments','iosEnrollmentAssignments'); Inventory = $true }
+    @{ Folder = 'RemoteAssistancePartners'; DetailValueObject = $true; Label = 'remote assistance partners'; Path = 'deviceManagement/remoteAssistancePartners'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Keep = @('displayName','onboardingUrl','onboardingStatus'); Inventory = $true }
+    @{ Folder = 'ManagedGooglePlay'; Label = 'Managed Google Play'; Path = 'deviceManagement/androidManagedStoreAccountEnterpriseSettings'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = @{ Id = 'ManagedGooglePlay'; Name = 'Managed Google Play'; Properties = @('bindStatus','managedGooglePlayEnterpriseType','ownerUserPrincipalName','ownerOrganizationName','enrollmentTarget','targetGroupIds','deviceOwnerManagementEnabled','androidDeviceOwnerFullyManagedEnrollmentEnabled','managedGooglePlayInitialScopeTagIds') }; Extras = @(); Inventory = $true }
     @{ Folder = 'NamedLocations'; Label = 'named locations'; Path = 'identity/conditionalAccess/namedLocations'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'AuthenticationStrengths'; Label = 'authentication strengths'; Path = 'identity/conditionalAccess/authenticationStrength/policies'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'ConditionalAccessPolicies'; Label = 'Conditional Access policies'; Path = 'identity/conditionalAccess/policies'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
@@ -1767,8 +2134,8 @@ function Get-TvEmptyLike {
 # Every setting of an added or deleted item, as changes from or to "not set".
 function Get-TvDocumentedRows {
     param([AllowNull()][object]$Content, [ValidateSet("added", "deleted")][string]$Change)
-    $redacted = Get-TvReportSafe $Content
-    $empty = Get-TvEmptyLike $redacted
+    $redacted = Get-TvReportSafe (Get-TvRoleAssignmentSnapshot $Content)
+    $empty = Get-TvRoleAssignmentSnapshot (Get-TvEmptyLike $redacted)
     $rows = [System.Collections.Generic.List[object]]::new()
     if ($Change -eq "added") { Compare-TvObjects $empty $redacted "" $null $rows } else { Compare-TvObjects $redacted $empty "" $null $rows }
     return , $rows
@@ -1777,6 +2144,8 @@ function Get-TvDocumentedRows {
 # The changes of a modified item with secrets redacted, plus one Secret values row when a secret changed.
 function Get-TvRedactedChangeRows {
     param([AllowNull()][object]$Older, [AllowNull()][object]$Newer)
+    $Older = Get-TvRoleAssignmentSnapshot $Older
+    $Newer = Get-TvRoleAssignmentSnapshot $Newer
     $rows = [System.Collections.Generic.List[object]]::new()
     Compare-TvObjects (Get-TvReportSafe $Older) (Get-TvReportSafe $Newer) "" $null $rows
     $shown = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -2170,22 +2539,60 @@ $script:LegacyFolders = @(
 $script:LegacyLabels = @{ DeviceConfigurations = "Device Configuration"; CompliancePolicies = "Compliance Policy"; DeviceCompliancePolicies = "Compliance Policy"; ConfigurationPolicies = "Configuration Policy" }
 $script:ConditionalAccessLabels = @("Conditional Access policies", "Named locations", "Authentication strengths")
 
-function Get-TvCoveredFolders {
-    param([AllowNull()][object]$Metadata, [Parameter(Mandatory)][string[]]$Known)
+# Mirror backupReadCoverage. Keep the 0.5.3 scope rule when the manifest only has a failure count.
+function Get-TvBackupReadCoverage {
+    param([Parameter(Mandatory)][object]$Metadata, [Parameter(Mandatory)][string[]]$Known)
     $scope = Get-TvProp $Metadata "Scope"
-    $recorded = Get-TvProp $scope "Included"
+    $recorded = Get-TvMember $scope "Included"
+    $outcomes = Get-TvMember $Metadata "Outcomes"
     $attempted = if (Test-TvJsArray $recorded) { @($recorded | Where-Object { $_ -is [string] }) } else { $script:LegacyFolders }
-    $missing = @()
-    foreach ($field in @("Excluded", "SkippedTypes", "FailedTypes", "AppOnlyExcludedTypes")) {
-        $source = if ($field -eq "Excluded") { Get-TvProp $scope "Excluded" } else { Get-TvProp $Metadata $field }
+    $excluded = Get-TvMember $scope "Excluded"
+    $excluded = if (Test-TvJsArray $excluded) { @($excluded | Where-Object { $_ -is [string] }) } else { @() }
+    $byFolder = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+    if (Test-TvJsArray $outcomes) {
+        foreach ($outcome in $outcomes) {
+            $folder = Get-TvProp $outcome "Folder"
+            if ($folder -isnot [string]) { continue }
+            $byFolder[$folder] = if ($byFolder.ContainsKey($folder)) { $null } else { Get-TvProp $outcome "Outcome" }
+        }
+    }
+    $selectedSources = if ((Test-TvJsArray $outcomes) -and -not (Test-TvJsArray $recorded)) { @($byFolder.Keys) } else { @($attempted) + @($byFolder.Keys) }
+    $selected = @($selectedSources | Where-Object { $excluded -cnotcontains $_ } | Select-Object -Unique)
+    $status = Get-TvProp $Metadata "Status"
+    if ($null -eq $status) { $status = Get-TvProp $Metadata "status" }
+    $needsOutcomes = -not (Test-TvUndef $outcomes) -or (Get-TvProp $Metadata "Coverage") -ceq "Incomplete"
+    $failed = Get-TvMember $Metadata "FailedTypes"
+    $failed = if (Test-TvJsArray $failed) { @($failed | Where-Object { $_ -is [string] }) } else { @() }
+    $failures = Get-TvProp $Metadata "Failures"
+    $assigned = @($failed | Where-Object { $selected -ccontains $_ } | Select-Object -Unique).Count
+    $legacyReadFailure = -not $needsOutcomes -and (Test-TvJsNumber $failures) -and $failures -gt $assigned
+    $missing = @($excluded) + @($failed)
+    foreach ($field in @("SkippedTypes", "AppOnlyExcludedTypes")) {
+        $source = Get-TvMember $Metadata $field
         if (Test-TvJsArray $source) { $missing += @($source | Where-Object { $_ -is [string] }) }
     }
-    return , @($Known | Where-Object { $attempted -ccontains $_ -and $missing -cnotcontains $_ })
+    $indexes = Get-TvMember $Metadata "LargeItems"
+    $readable = @()
+    if ([string]$status -notmatch 'fail|^\s*cancelled\s*$') {
+        $readable = @($Known | Where-Object {
+            $index = Get-TvProp $indexes $_
+            $selected -ccontains $_ -and $missing -cnotcontains $_ -and
+                (-not $needsOutcomes -or $byFolder[$_] -cin @("saved", "notConfigured")) -and
+                ($null -eq $index -or ($index.complete -is [bool] -and $index.complete))
+        })
+    }
+    # Match desktop registry order for known types and retain the declarations from other services.
+    $ordered = @($Known | Where-Object { $selected -ccontains $_ }) + @($selected | Where-Object { $Known -cnotcontains $_ })
+    return @{ Selected = $ordered; Readable = $readable; LegacyReadFailure = $legacyReadFailure }
 }
 
 function Test-TvSameItem {
     param([Parameter(Mandatory)][object]$Previous, [Parameter(Mandatory)][object]$Item)
     if ((Get-TvProp $Previous "hash") -ceq (Get-TvProp $Item "hash")) { return $true }
+    $previousLegacyRole = Get-TvProp $Previous "hashWithLegacyRoleAssignments"
+    $legacyRole = Get-TvProp $Item "hashWithLegacyRoleAssignments"
+    if ($null -eq $previousLegacyRole -and $null -ne $legacyRole -and $legacyRole -ceq (Get-TvProp $Previous "hash")) { return $true }
+    if ($null -eq $legacyRole -and $null -ne $previousLegacyRole -and $previousLegacyRole -ceq (Get-TvProp $Item "hash")) { return $true }
     $previousMasked = Get-TvProp $Previous "hashWithMaskedSecrets"
     if (((Get-TvProp $Previous "secretsMasked") -eq $true -or (Get-TvProp $Item "secretsMasked") -eq $true) -and $null -ne $previousMasked) { return $previousMasked -ceq (Get-TvProp $Item "hashWithMaskedSecrets") }
     return $null -eq (Get-TvProp $Previous "hashWithEmptyAssignments") -and $null -ne (Get-TvProp $Item "hashWithEmptyAssignments") -and (Get-TvProp $Previous "hash") -ceq (Get-TvProp $Item "hashWithEmptyAssignments")
@@ -2218,21 +2625,26 @@ function Get-TvBackupDrifts {
         [Parameter(Mandatory)][hashtable]$Older,
         [Parameter(Mandatory)][hashtable]$Newer,
         [Parameter(Mandatory)][object[]]$Types,
-        [Parameter(Mandatory)][scriptblock]$ReadItem
+        [Parameter(Mandatory)][scriptblock]$ReadItem,
+        [string[]]$Folders
     )
     $known = [string[]]@($Types | ForEach-Object { $_.Folder })
     $byFolder = @{}
     foreach ($type in $Types) { $byFolder[$type.Folder] = $type }
     $before = Get-TvProp $Older.Metadata "Items"
     $after = Get-TvProp $Newer.Metadata "Items"
-    $olderCovered = Get-TvCoveredFolders $Older.Metadata $known
-    $shared = @((Get-TvCoveredFolders $Newer.Metadata $known) | Where-Object { $olderCovered -ccontains $_ })
+    $beforeCoverage = Get-TvBackupReadCoverage $Older.Metadata $known
+    $afterCoverage = Get-TvBackupReadCoverage $Newer.Metadata $known
+    $shared = @($afterCoverage.Readable | Where-Object { $beforeCoverage.Readable -ccontains $_ })
+    $unknown = @($beforeCoverage.Selected + $afterCoverage.Selected | Where-Object { $shared -cnotcontains $_ } | Select-Object -Unique)
+    if ($PSBoundParameters.ContainsKey("Folders")) { $shared = @($shared | Where-Object { $Folders -ccontains $_ }) }
+    $ordinary = @($shared | Where-Object { $null -eq (Get-TvProp (Get-TvProp $Older.Metadata "LargeItems") $_) -and $null -eq (Get-TvProp (Get-TvProp $Newer.Metadata "LargeItems") $_) })
     $drifts = [System.Collections.Generic.List[object]]::new()
     $warnings = [System.Collections.Generic.List[string]]::new()
     $tasks = [System.Collections.Generic.List[object]]::new()
     foreach ($key in (Get-TvKeys $after)) {
         $folder = $key.Substring(0, $key.IndexOf("/"))
-        if ($shared -cnotcontains $folder) { continue }
+        if ($ordinary -cnotcontains $folder) { continue }
         $item = $after[$key]
         $previous = Get-TvProp $before $key
         if ($null -eq $previous) { $tasks.Add(@{ Change = "added"; Folder = $folder; Newer = $item }) }
@@ -2240,7 +2652,7 @@ function Get-TvBackupDrifts {
     }
     foreach ($key in (Get-TvKeys $before)) {
         $folder = $key.Substring(0, $key.IndexOf("/"))
-        if ($shared -ccontains $folder -and $null -eq (Get-TvProp $after $key)) { $tasks.Add(@{ Change = "deleted"; Folder = $folder; Older = $before[$key] }) }
+        if ($ordinary -ccontains $folder -and $null -eq (Get-TvProp $after $key)) { $tasks.Add(@{ Change = "deleted"; Folder = $folder; Older = $before[$key] }) }
     }
     foreach ($task in $tasks) {
         $type = $byFolder[$task.Folder]
@@ -2291,7 +2703,7 @@ function Get-TvBackupDrifts {
         }
         $drifts.Add($entry)
     }
-    return @{ Drifts = $drifts; Warnings = $warnings }
+    return @{ Drifts = $drifts; Warnings = $warnings; UnknownTypes = $unknown; LegacyReadFailure = $beforeCoverage.LegacyReadFailure -or $afterCoverage.LegacyReadFailure }
 }
 
 # ---------------------------------------------------------------------------
@@ -2341,11 +2753,33 @@ function Get-TvReportTitle {
     return "Changes in $($Report.tenantName), $range"
 }
 
+function Get-TvReadCoverageLines {
+    param([Parameter(Mandatory)][object]$Report)
+    if ($Report.comparison.legacyReadFailure) { "An older backup recorded a read failure without identifying the type. Some reported deletions may be policies that failed to read." }
+    if ($Report.comparison.unknownTypes.Count) {
+        $names = $Report.comparison.unknownTypes | ForEach-Object { $_ -creplace '([a-z0-9])([A-Z])', '$1 $2' -creplace '([A-Z])([A-Z][a-z])', '$1 $2' }
+        "Types not compared: $($names -join ', ')."
+    }
+}
+
+function Test-TvExportCoverage {
+    param([Parameter(Mandatory)][object]$Report)
+    return [bool]($Report.comparison.inventory.Count -or $Report.comparison.unknownTypes.Count -or $Report.comparison.legacyReadFailure)
+}
+
 function Get-TvSummaryLine {
     param([Parameter(Mandatory)][object]$Report, [switch]$Reason)
     $s = $Report.summary
     $total = $s.added + $s.modified + $s.deleted
-    if ($total -eq 0) { return "No changes between the two backups." }
+    $notes = @()
+    if (-not $Report.comparison) { $notes += "Comparison coverage was not recorded." }
+    elseif ($Report.comparison.ordinary -ne "complete") { $notes += "The ordinary comparison was incomplete." }
+    $notes += @(Get-TvReadCoverageLines $Report)
+    foreach ($entry in @($Report.comparison.inventory | Where-Object { $_ })) {
+        if ($entry.status -ne "complete") { $notes += "$($entry.folder): inventory comparison was not performed." }
+    }
+    $suffix = if ($notes.Count) { " " + ($notes -join " ") } else { "" }
+    if ($total -eq 0) { if ($notes.Count) { return $notes -join " " }; return "No changes between the two backups." }
     $parts = @()
     if ($s.modified) { $parts += "$($s.modified) changed" }
     if ($s.added) { $parts += "$($s.added) added" }
@@ -2353,10 +2787,21 @@ function Get-TvSummaryLine {
     $text = $parts -join ", "
     if ($Report.audit.status -ne "included") {
         $why = if ($Reason) { Get-TvPublicAuditNote $Report.audit.note } else { $null }
-        if ($why) { return "$text. Who made them is unknown. $why" }
-        return "$text. Who made them is unknown: the audit log could not be read."
+        if ($why) { return "$text. Who made them is unknown. $why$suffix" }
+        return "$text. Who made them is unknown: the audit log could not be read.$suffix"
     }
-    return "$text; $($s.attributed) of $total with matching audit events."
+    return "$text; $($s.attributed) of $total with matching audit events.$suffix"
+}
+
+function Get-TvInventoryLines {
+    param([Parameter(Mandatory)][object]$Report)
+    if (-not $Report.comparison) { return ,@("Comparison coverage was not recorded.") }
+    $lines = @(if (-not $Report.comparison.unknownTypes.Count -or $Report.comparison.ordinary -ne "complete") { "Ordinary comparison: $($Report.comparison.ordinary)." })
+    $lines += @(Get-TvReadCoverageLines $Report)
+    foreach ($entry in @($Report.comparison.inventory | Where-Object { $_ })) {
+        $lines += "$($entry.folder) inventory: comparison was not performed; 0 added, 0 changed, 0 deleted, 0 unchanged (0 examined)."
+    }
+    return ,$lines
 }
 
 function Get-TvReportFileName {
@@ -2367,6 +2812,8 @@ function Get-TvReportFileName {
     return $parts -join "-"
 }
 
+$script:NoMatchingEvent = "No matching audit event in this window"
+$script:NoMatchingEventPartial = "No matching audit event in the part of the audit log that could be read"
 $script:ChangeLabels = @{ added = "Added"; modified = "Changed"; deleted = "Deleted" }
 $script:ChangeOrder = @{ deleted = 0; modified = 1; added = 2 }
 $script:SeverityOrder = @{ critical = 0; warning = 1; info = 2 }
@@ -2409,7 +2856,9 @@ function New-TvChangeReport {
         if ($entry.configId) { [void]$ids.Add($entry.configId.ToLowerInvariant()) }
         $names = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($name in @($entry.configName, $(if ($entry.Contains("previousName")) { $entry.previousName } else { $null }))) { if ($name) { [void]$names.Add(([string]$name).ToLowerInvariant()) } }
+        $itemBaseline = if ($Drift.baselineByFolder) { Get-TvBackupTimestamp $entry.fromBackup } else { $null }
         $matching = @($events | Where-Object {
+            if ($itemBaseline -and $_.at -le $itemBaseline) { return $false }
             # A name match only when the event names no ID at all, so two items sharing a name are not mixed up.
             $byId = [bool]$_.resourceId -and $ids.Contains(([string]$_.resourceId).ToLowerInvariant())
             $byName = -not $_.resourceId -and $null -ne $_.resourceName -and $names.Contains(([string]$_.resourceName).ToLowerInvariant())
@@ -2475,6 +2924,10 @@ function New-TvChangeReport {
             critical = @($reportItems | Where-Object { $_.severity -eq "critical" }).Count
             attributed = @($reportItems | Where-Object { @($_.activity).Count -gt 0 }).Count
         }
+        comparison = [ordered]@{
+            ordinary = if (@($Drift.warnings).Count) { "incomplete" } else { "complete" }
+            inventory = @($Drift.largeFolders | Where-Object { $_ } | ForEach-Object { [ordered]@{ folder = $_; status = "not-performed"; added = 0; modified = 0; deleted = 0; unchanged = 0; examined = 0 } })
+        }
         items = $reportItems
         otherActivity = @($other | Select-Object -Last $script:MaxOtherActivity)
         moreActivity = [Math]::Max(0, $other.Count - $script:MaxOtherActivity)
@@ -2486,6 +2939,11 @@ function New-TvChangeReport {
         values = [bool]$Options.IncludeValues
         warnings = @($Drift.warnings | Select-Object -First 50)
     }
+    if ($hasAudit -and $Audit.Incomplete) { $report.audit.incomplete = $true }
+    if ($Drift.baselineByFolder) { $report.comparison.baselineByFolder = $Drift.baselineByFolder }
+    if ($BackupProfile) { $report.profile = $BackupProfile }
+    if ($Drift.unknownTypes.Count) { $report.comparison.unknownTypes = @($Drift.unknownTypes) }
+    if ($Drift.legacyReadFailure) { $report.comparison.legacyReadFailure = $true }
     return $report
 }
 
@@ -2512,6 +2970,7 @@ function ConvertTo-TvReportMarkdown {
     $md = { param($v) Get-TvMarkdownText $v }
     $lines.Add("# $(& $md (Get-TvReportTitle $Report))"); $lines.Add("")
     $lines.Add("- Tenant: $(& $md $Report.tenantName) ($($Report.tenantId))")
+    if ($Report.profile) { $lines.Add("- Backup profile: $(& $md $Report.profile)") }
     $lines.Add("- From backup: $($Report.from.id) ($(Get-TvReportTime $Report.from.timestamp))")
     $lines.Add("- To backup: $($Report.to.id) ($(Get-TvReportTime $Report.to.timestamp))")
     $lines.Add("- Generated: $(Get-TvReportTime $Report.generatedAt)$(if ($Report.trigger -eq 'scheduled') { ' after a scheduled backup' })")
@@ -2520,7 +2979,16 @@ function ConvertTo-TvReportMarkdown {
     if ($auditNote) { $lines.Add("- Audit log: $(& $md $auditNote)") }
     if (-not $Report.values) { $lines.Add("- Setting values are left out of this report.") }
     $lines.Add("")
-    if (@($Report.items).Count -eq 0) { $lines.Add("No items were added, changed or deleted between the two backups."); $lines.Add("") }
+    if (@($Report.comparison.baselineByFolder.Values | Sort-Object -Unique).Count -gt 1) {
+        $lines.Add("## Baselines by category"); $lines.Add("")
+        foreach ($folder in $Report.comparison.baselineByFolder.Keys) {
+            $lines.Add("- $(& $md $folder) from backup $($Report.comparison.baselineByFolder[$folder])")
+        }
+        $lines.Add("")
+    }
+    if (Test-TvExportCoverage $Report) {
+        $lines.Add("## Comparison coverage"); $lines.Add(""); foreach ($line in (Get-TvInventoryLines $Report)) { $lines.Add("- $(Get-TvMarkdownText $line)") }; $lines.Add("")
+    } elseif (-not @($Report.items).Count) { $lines.Add("No items were added, changed or deleted between the two backups."); $lines.Add("") }
     foreach ($change in @("deleted", "modified", "added")) {
         $items = @($Report.items | Where-Object { $_.change -eq $change })
         if (-not $items.Count) { continue }
@@ -2534,7 +3002,7 @@ function ConvertTo-TvReportMarkdown {
             if ($item.Contains("restoreFrom")) { $lines.Add("- Previous version in backup: $($item.restoreFrom)") }
             if ($item.Contains("likelyRestoredCopy")) { $lines.Add("- Likely a copy made by a restore") }
             foreach ($event in @($item.activity)) { $lines.Add("- $(& $md (Get-TvActivityLine $event))") }
-            if (-not @($item.activity).Count -and $Report.audit.status -eq "included") { $lines.Add("- No matching audit event in this window") }
+            if (-not @($item.activity).Count -and $Report.audit.status -eq "included") { $lines.Add("- $(if ($Report.audit.incomplete) { $script:NoMatchingEventPartial } else { $script:NoMatchingEvent })") }
             $lines.Add("")
             if (@($item.settings).Count) {
                 if (-not $Report.values) {
@@ -2677,7 +3145,7 @@ function ConvertTo-TvReportItemHtml {
     $activity = ""
     if (@($Item.activity).Count) {
         $activity = '<ul class="activity">' + ((@($Item.activity) | ForEach-Object { "<li>$(Get-TvHtmlText (Get-TvActivityLine $_))</li>" }) -join "") + '</ul>'
-    } elseif ($Report.audit.status -eq "included") { $activity = '<p class="activity unknown">No matching audit event in this window.</p>' }
+    } elseif ($Report.audit.status -eq "included") { $activity = "<p class=`"activity unknown`">$(if ($Report.audit.incomplete) { $script:NoMatchingEventPartial } else { $script:NoMatchingEvent }).</p>" }
     $cell = {
         param($value, $kind)
         if ($null -eq $value -or $value -ceq "Not set") { return '<td class="empty">Not set</td>' }
@@ -2704,6 +3172,7 @@ function ConvertTo-TvReportHtml {
     $title = Get-TvReportTitle $Report
     $footer = "TenuVault | Change report"
     $facts = @(@("Tenant", $Report.tenantName), @("Tenant ID", $Report.tenantId), @("Generated", (Get-TvReportTime $Report.generatedAt)))
+    if ($Report.profile) { $facts += ,@("Backup profile", $Report.profile) }
     $factsHtml = ($facts | ForEach-Object { "<div><span>$(Get-TvHtmlText $_[0])</span><b>$(Get-TvHtmlText $_[1])</b></div>" }) -join ""
     $header = "<header class=`"band`"><div class=`"brand`"><span class=`"brand-name`">TenuVault</span></div>`n<p class=`"eyebrow`">Change report</p><h1>$(Get-TvHtmlText $title)</h1>`n<p class=`"period`">From backup $(Get-TvHtmlText $Report.from.id) ($(Get-TvHtmlText (Get-TvReportTime $Report.from.timestamp))) to $(Get-TvHtmlText $Report.to.id) ($(Get-TvHtmlText (Get-TvReportTime $Report.to.timestamp)))</p>`n<div class=`"facts`">$factsHtml</div></header>"
     $s = $Report.summary
@@ -2723,7 +3192,13 @@ function ConvertTo-TvReportHtml {
         if (-not $items.Count) { continue }
         $sections += "<section><h2>$(Get-TvHtmlText $script:ChangeLabels[$change]) ($($items.Count))</h2>" + (($items | ForEach-Object { ConvertTo-TvReportItemHtml $_ $Report }) -join "") + "</section>"
     }
-    $empty = if (@($Report.items).Count) { "" } else { '<p class="none">No items were added, changed or deleted between the two backups.</p>' }
+    $empty = if (Test-TvExportCoverage $Report) { '<section><h2>Comparison coverage</h2><ul class="activity">' + (((Get-TvInventoryLines $Report) | ForEach-Object { "<li>$(Get-TvHtmlText $_)</li>" }) -join "") + '</ul></section>' } elseif (@($Report.items).Count) { "" } else { '<p class="none">No items were added, changed or deleted between the two backups.</p>' }
+    if (@($Report.comparison.baselineByFolder.Values | Sort-Object -Unique).Count -gt 1) {
+        $baselines = foreach ($folder in $Report.comparison.baselineByFolder.Keys) {
+            "<li>$(Get-TvHtmlText $folder) from backup $(Get-TvHtmlText $Report.comparison.baselineByFolder[$folder])</li>"
+        }
+        $empty += "<section><h2>Baselines by category</h2><ul class=`"activity`">$($baselines -join '')</ul></section>"
+    }
     $other = ""
     if (@($Report.otherActivity).Count) {
         $rows = (@($Report.otherActivity) | ForEach-Object {
@@ -2769,11 +3244,28 @@ function Get-TvReportEmail {
         $detail = $_.type
         if (@($_.settings).Count) { $detail += ", $count $(if ($_.change -eq 'modified') { 'changed ' })$(if ($count -eq 1) { 'setting' } else { 'settings' })" }
         $entry = [ordered]@{ title = Get-TvEmailText "$($verbs[$_.change]): $($_.name)" 600; detail = Get-TvEmailText $detail 600 }
-        $first = @($_.activity) | Select-Object -First 1
-        if ($first -and $first.who) { $entry.actor = Get-TvEmailText $first.who 600 }
-        if ($first) { $entry.at = $first.at }
+        $latest = @($_.activity) | Select-Object -Last 1
+        if ($latest -and $latest.who) { $entry.actor = Get-TvEmailText $latest.who 600 }
+        if ($latest) { $entry.at = $latest.at }
         $entry
     })
+    # The summary is capped by the watcher. Keep coverage in bounded facts as well.
+    $coverage = @(
+        if ($Report.comparison.legacyReadFailure) {
+            [ordered]@{ label = "Comparison coverage"; value = @(Get-TvReadCoverageLines $Report)[0] }
+        }
+        $folders = @($Report.comparison.unknownTypes) + @($Report.comparison.inventory | Where-Object { $_.status -ne "complete" } | ForEach-Object { $_.folder })
+        $line = ""
+        foreach ($folder in @($folders | Where-Object { $_ } | Select-Object -Unique)) {
+            $name = $folder -creplace '([a-z0-9])([A-Z])', '$1 $2' -creplace '([A-Z])([A-Z][a-z])', '$1 $2'
+            if ($line -and ($line.Length + $name.Length + 2) -gt 500) {
+                [ordered]@{ label = "Types not compared"; value = $line }
+                $line = ""
+            }
+            $line = if ($line) { "$line, $name" } else { $name }
+        }
+        if ($line) { [ordered]@{ label = "Types not compared"; value = $line } }
+    )
     return [ordered]@{
         severity = if ($s.deleted -gt 0 -or $s.critical -gt 0) { "warning" } else { "info" }
         title = Get-TvEmailText (Get-TvReportTitle $Report) 400
@@ -2782,12 +3274,13 @@ function Get-TvReportEmail {
         naturalKey = Get-TvEmailText "report:$($Report.from.id):$($Report.to.id):$($Report.generatedAt)" 300
         occurredAt = $Report.generatedAt
         details = @(
-            [ordered]@{ label = "From backup"; value = $Report.from.id },
-            [ordered]@{ label = "To backup"; value = $Report.to.id },
-            [ordered]@{ label = "Changed"; value = [string]$s.modified },
-            [ordered]@{ label = "Added"; value = [string]$s.added },
+            [ordered]@{ label = "From backup"; value = $Report.from.id }
+            [ordered]@{ label = "To backup"; value = $Report.to.id }
+            if ($Report.profile) { [ordered]@{ label = "Backup profile"; value = $Report.profile } }
+            [ordered]@{ label = "Changed"; value = [string]$s.modified }
+            [ordered]@{ label = "Added"; value = [string]$s.added }
             [ordered]@{ label = "Deleted"; value = [string]$s.deleted }
-        )
+        ) + $coverage
         items = $items
         moreCount = [Math]::Max(0, @($Report.items).Count - 20)
     }
@@ -2971,16 +3464,17 @@ function Get-TvBackupRef {
 
 # Bounds of the search for the previous backup. Ownership markers are tiny, so other tenants'
 # folders in a shared storage account are skipped by their marker without downloading their
-# manifest, and cannot crowd out this tenant's backups: up to 500 earlier folders are looked
-# at, and at most 30 manifests (each at most 32 MiB) are read.
+# manifest. Up to 500 earlier folders are examined. Owned profile manifests that do not
+# provide a baseline for any remaining folder do not count toward the 30-manifest limit.
 $script:MaxPredecessorFolders = 500
 $script:MaxPredecessorManifests = 30
 
-# The newest complete plain backup of this tenant older than $Current that records item
-# fingerprints. Sealed backups cannot be opened here: they are skipped and counted, and Notes
-# says why other folders were skipped or the search stopped, for the job output.
+# Find the newest complete plain backup for each readable folder.
 function Find-TvPreviousBackup {
-    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$Current)
+    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$Current, [string[]]$Known, [string[]]$CurrentFolders)
+    $remaining = @($CurrentFolders)
+    $first = $null
+    $groups = [System.Collections.Generic.List[object]]::new()
     $names = [System.Collections.Generic.List[string]]::new()
     $marker = $null
     do {
@@ -3012,11 +3506,20 @@ function Find-TvPreviousBackup {
         catch [TvReadTimeoutError] { $notes.Add("Skipped $($name): $($_.Exception.Message)"); continue }
         catch { continue }
         if (-not (Test-TvOwnedBackup $Context $metadata $owner)) { continue }
+        $profile = Get-TvProp $metadata "Profile"
+        if ($profile) { $manifests-- }
         if (-not (Test-TvCompleteBackup $metadata)) { continue }
         if ((Get-TvProp $metadata "Items") -isnot [System.Collections.IDictionary]) { continue }
-        return @{ Name = $name; Metadata = $metadata; Sealed = $sealed; Notes = $notes }
+        if (-not $first) { $first = @{ Name = $name; Metadata = $metadata } }
+        $coverage = Get-TvBackupReadCoverage $metadata $Known
+        $assigned = @($remaining | Where-Object { $coverage.Readable -ccontains $_ })
+        if (-not $assigned.Count) { continue }
+        if ($profile) { $manifests++ }
+        $groups.Add(@{ Name = $name; Metadata = $metadata; Folders = $assigned })
+        $remaining = @($remaining | Where-Object { $assigned -cnotcontains $_ })
+        if (-not $remaining.Count) { break }
     }
-    return @{ Name = $null; Sealed = $sealed; Notes = $notes }
+    return @{ First = $first; Groups = $groups; Sealed = $sealed; Notes = $notes }
 }
 
 # Setting definitions from Graph, one read each: the runbook only ever reads from Graph, so no
@@ -3043,26 +3546,36 @@ function Read-TvReportAudit {
     $select = "id,displayName,componentName,actor,activity,activityDateTime,activityType,activityOperationType,activityResult,category,resources"
     $filter = [uri]::EscapeDataString("activityDateTime gt $From and activityDateTime le $To and activityOperationType ne 'Get' and activityOperationType ne 'Search'")
     $next = "$script:GraphBeta/deviceManagement/auditEvents?`$select=$select&`$filter=$filter&`$top=200"
+    $start = [uri]$next
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    [void]$seen.Add($start.AbsoluteUri)
     $changes = [System.Collections.Generic.List[object]]::new()
     $pages = 0
+    $failure = $null
     try {
-        while ($next -and $pages -lt 200 -and $changes.Count -le 2000) {
+        while ($next -and $pages -lt 200) {
             $pages++
             $page = Invoke-TvGraphGet $next $GraphToken
-            foreach ($raw in @(Get-TvProp $page "value")) { $change = ConvertFrom-TvAuditEvent $raw; if ($change) { $changes.Add($change) } }
-            $next = Get-TvProp $page "@odata.nextLink"
+            $next = Test-TvGraphListPage $page $start $seen
+            foreach ($raw in $page["value"]) { $change = ConvertFrom-TvAuditEvent $raw; if ($change) { $changes.Add($change) } }
         }
-    } catch [TvHttpError] {
-        if ($_.Exception.Status -eq 403) { return @{ Error = "Microsoft Graph returned 403 for the Intune audit log. The cloud backup identity needs DeviceManagementApps.Read.All." } }
-        if ($_.Exception.Status -eq 429) { return @{ Error = $script:CloudThrottledNote } }
-        return @{ Error = "The Intune audit log could not be read: $(Get-TvSafeError $_.Exception.Message)" }
+    } catch {
+        $failure = "The Intune audit log could not be read: $(Get-TvSafeError $_.Exception.Message)"
+        if ($_.Exception -is [TvHttpError]) {
+            if ($_.Exception.Status -eq 403) { $failure = "Microsoft Graph returned 403 for the Intune audit log. The cloud backup identity needs DeviceManagementApps.Read.All." }
+            if ($_.Exception.Status -eq 429) { $failure = $script:CloudThrottledNote }
+        }
     }
-    $note = $null
-    if ($changes.Count -gt 2000) { $note = "More than 2000 Intune audit events in this window; not all of them were read, so some changes may have no actors." }
-    elseif ($next) { $note = "The Intune audit log was not read to the end of this window, so some changes may have no actors." }
-    # Unordered pages: the oldest events are kept, so the report still names who started the changes.
-    $kept = @($changes | Sort-Object -Property @{ Expression = { [string]$_.at } } -Stable | Select-Object -First 2000)
-    return @{ Changes = $kept; Note = $note }
+    # A page that fails after others were read keeps those events, so the report still names who it can.
+    if ($failure) {
+        if (-not $changes.Count) { return @{ Error = $failure } }
+        $punctuation = if ($failure -match '[.!?]$') { "" } else { "." }
+        return @{ Changes = @($changes); Note = "$failure$punctuation The events read before that are kept, but some changes may have no actors."; Incomplete = $true }
+    }
+    # Pages are unordered, so every event is kept: the report decides which ones belong to an item,
+    # and only its other activity is capped.
+    if ($next) { return @{ Changes = @($changes); Note = "The Intune audit log was not read to the end of this window, so some changes may have no actors."; Incomplete = $true } }
+    return @{ Changes = @($changes); Note = $null }
 }
 
 # After a successful backup: the report of what changed since the previous complete backup,
@@ -3072,6 +3585,29 @@ function Get-TvChangeReportLevel {
     $level = ([string](Get-TvAutomationVariable "TenuVaultChangeReport")).Trim().ToLowerInvariant()
     if ($level -in @("names", "full")) { return $level }
     return "off"
+}
+
+# Directory capture stays desktop-only. Declarations survive even when the large companion
+# is missing or unreadable, so an ordinary cloud comparison cannot claim it compared inventory.
+function Get-TvReportLargeFolders {
+    param([Parameter(Mandatory)][object[]]$Manifests)
+    $folders = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($metadata in $Manifests) {
+        $indexes = Get-TvProp $metadata "LargeItems"
+        if ($indexes -is [System.Collections.IDictionary]) {
+            foreach ($folder in $indexes.Keys) { if ($folder) { [void]$folders.Add([string]$folder) } }
+        }
+        foreach ($outcome in @(Get-TvProp $metadata "LargeBackupOutcomes")) {
+            $folder = Get-TvProp $outcome "Folder"
+            if ($folder -is [string] -and $folder) { [void]$folders.Add($folder) }
+        }
+    }
+    if (-not $folders.Count) {
+        foreach ($metadata in $Manifests) {
+            if (Get-TvProp $metadata "CompanionBackup") { [void]$folders.Add("Large inventory") }
+        }
+    }
+    return ,@($folders | Sort-Object)
 }
 
 # Counts and bounded samples only. The watcher applies the alert's thresholds on receipt.
@@ -3100,26 +3636,41 @@ function Invoke-TvChangeReport {
     $level = Get-TvChangeReportLevel
     if ($level -eq "off") { return }
     try {
-        $previous = Find-TvPreviousBackup $Context $BackupFolder
+        $known = [string[]]@($Types | ForEach-Object { $_.Folder })
+        $coverage = Get-TvBackupReadCoverage $Metadata $known
+        $previous = Find-TvPreviousBackup $Context $BackupFolder $known $coverage.Readable
         foreach ($line in $previous.Notes) { Write-Output $line }
-        if (-not $previous.Name) {
+        if (-not $previous.First) {
             $why = if ($previous.Sealed) { " ($($previous.Sealed) earlier backup(s) sealed before plain Azure backups were skipped: TenuVault in Azure cannot open them)" } else { "" }
             Write-Output "No earlier complete plain backup of this tenant to compare with$why, so no change report was made."
             return
         }
-        if ($previous.Sealed) { Write-Output "Skipped $($previous.Sealed) newer backup(s) sealed before plain Azure backups: TenuVault in Azure cannot open them. Comparing with $($previous.Name)." }
-        $older = @{ Name = $previous.Name; Metadata = $previous.Metadata }
+        if ($previous.Sealed) { Write-Output "Skipped $($previous.Sealed) earlier sealed backup(s)." }
         $newer = @{ Name = $BackupFolder; Metadata = $Metadata }
         $readItem = { param($backup, $file) Read-TvPlainJson $Context "$backup/$file" }
-        $compared = Get-TvBackupDrifts -Older $older -Newer $newer -Types $Types -ReadItem $readItem
+        $drifts = [System.Collections.Generic.List[object]]::new()
+        $warnings = [System.Collections.Generic.List[string]]::new()
+        $baselineByFolder = [ordered]@{}
+        $legacyReadFailure = $coverage.LegacyReadFailure
+        foreach ($group in $previous.Groups) {
+            $compared = Get-TvBackupDrifts -Older $group -Newer $newer -Types $Types -ReadItem $readItem -Folders $group.Folders
+            foreach ($entry in $compared.Drifts) { $drifts.Add($entry) }
+            foreach ($warning in $compared.Warnings) { $warnings.Add($warning) }
+            foreach ($folder in $group.Folders) { $baselineByFolder[$folder] = $group.Name }
+            $legacyReadFailure = $legacyReadFailure -or $compared.LegacyReadFailure
+        }
         $rows = [System.Collections.Generic.List[object]]::new()
-        foreach ($entry in $compared.Drifts) { foreach ($row in @($entry.changes | Where-Object { $null -ne $_ })) { $rows.Add($row) } }
+        foreach ($entry in $drifts) { foreach ($row in @($entry.changes | Where-Object { $null -ne $_ })) { $rows.Add($row) } }
         $ids = [string[]](Get-TvDefinitionIds $rows)
         $names = ConvertTo-TvSettingNames $ids $(if ($ids.Count) { Read-TvSettingDefinitions $ids $GraphToken } else { @{} })
-        $baseline = Get-TvBackupRef $older.Name $older.Metadata
+        $first = if ($previous.Groups.Count) { $previous.Groups[0] } else { $previous.First }
+        $last = if ($previous.Groups.Count) { $previous.Groups[$previous.Groups.Count - 1] } else { $first }
+        $baseline = Get-TvBackupRef $first.Name $first.Metadata
         $comparison = Get-TvBackupRef $newer.Name $newer.Metadata
-        $audit = Read-TvReportAudit $baseline.timestamp $comparison.timestamp $GraphToken
-        $drift = @{ drifts = $compared.Drifts; warnings = $compared.Warnings; settingNames = $names; baseline = $baseline; comparison = $comparison }
+        $audit = Read-TvReportAudit (Get-TvBackupTimestamp $last.Name) $comparison.timestamp $GraphToken
+        $unknown = @($coverage.Selected | Where-Object { -not $baselineByFolder.Contains($_) })
+        $manifests = @($Metadata, $first.Metadata) + @($previous.Groups | ForEach-Object { $_.Metadata })
+        $drift = @{ drifts = $drifts; warnings = $warnings; unknownTypes = $unknown; legacyReadFailure = $legacyReadFailure; settingNames = $names; baseline = $baseline; comparison = $comparison; baselineByFolder = $baselineByFolder; largeFolders = (Get-TvReportLargeFolders $manifests) }
         $tenantName = Get-TvAutomationVariable "TenuVaultTenantName"
         $options = @{
             TenantId = $Context.TenantId; TenantName = $(if ($tenantName) { [string]$tenantName } else { $Context.TenantId })
@@ -3143,6 +3694,8 @@ function Invoke-TvChangeReport {
                 [ordered]@{ name = "$fileName.md"; contentType = "text/markdown"; content = ConvertTo-TvReportMarkdown $report }
             )
         }
+        if ($BackupProfile) { $note.profile = $BackupProfile }
+        $note.baselineByFolder = $baselineByFolder
         $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-TvJsJson $note))
         if ($bytes.Length -gt 3500000) {
             # Too large for one mail: the HTML goes first, then the Markdown, so the summary still arrives.
@@ -3185,12 +3738,30 @@ function Set-TvCloudStatus {
         RunId          = $Context.RunId
         AuditCapability = $true
         AuditStatusInResults = $true
-    } | ConvertTo-Json
-    try { Set-TvBlob $Context.StorageAccount "$script:StatusBlobPrefix$($Context.TenantId.Substring(0, 8).ToLowerInvariant()).json" $body $Context.StorageToken }
-    catch { Write-Output "Could not record the cloud backup status: $(Get-TvSafeError $_.Exception.Message)" }
+    }
+    if ($Context.SecondaryCopy) { $body.SecondaryCopy = $Context.SecondaryCopy }
+    if ($Context.SecondaryTarget) {
+        $body.SecondaryStorageAccount = $Context.SecondaryTarget.Account
+        $body.SecondaryContainer = $Context.SecondaryTarget.Container
+    }
+    $prefix = "$script:StatusBlobPrefix$($Context.TenantId.Substring(0, 8).ToLowerInvariant())"
+    if ($BackupProfile) {
+        $body.Profile = $BackupProfile
+        $hours = 0
+        $value = Get-TvAutomationVariable (Get-TvProfileVariableName "TenuVaultProfileMaxGapHours") -ExactName
+        if ([int]::TryParse($value, [ref]$hours) -and $hours -gt 0) { $body.ExpectedEveryHours = $hours }
+        try { Set-TvBlob $Context.StorageAccount "$prefix-$BackupProfile.json" ($body | ConvertTo-Json) $Context.StorageToken }
+        catch { Write-Output "Could not record the backup profile status: $(Get-TvSafeError $_.Exception.Message)" }
+    } else {
+        try { Set-TvBlob $Context.StorageAccount "$prefix.json" ($body | ConvertTo-Json) $Context.StorageToken }
+        catch { Write-Output "Could not record the cloud backup status: $(Get-TvSafeError $_.Exception.Message)" }
+    }
 }
 
 function Invoke-TvBackup {
+    if ($BackupProfile -and $BackupProfile -cnotmatch '^[a-z0-9][a-z0-9-]{0,23}\z') {
+        throw "BackupProfile must be 1 to 24 lowercase letters, digits or hyphens and start with a letter or digit."
+    }
     $started = [DateTime]::UtcNow
     $runId = [guid]::NewGuid().ToString()
     $runInfo = Get-TvRunTrigger $Trigger
@@ -3201,8 +3772,8 @@ function Invoke-TvBackup {
     if ($storageAccount -notmatch '^[a-z0-9]{3,24}$') { throw "TenuVaultStorageAccount is not a storage account name." }
 
     $scope = Get-TvAutomationVariable "TenuVaultScope"
-    $excluded = Get-TvFolderList (Get-TvAutomationVariable "TenuVaultExcludedFolders")
-    if (-not $excluded.Count -and $scope -eq "policies") { $excluded = @("Apps") }
+    $excluded = if ($BackupProfile) { @() } else { Get-TvFolderList (Get-TvAutomationVariable "TenuVaultExcludedFolders") }
+    if (-not $BackupProfile -and -not $excluded.Count -and $scope -eq "policies") { $excluded = @("Apps") }
     if ([string](Get-TvAutomationVariable "TenuVaultIncludeConditionalAccess") -ne "true") { $excluded = @($excluded) + $script:ConditionalAccessFolders }
     $appOnlyExcluded = Get-TvFolderList (Get-TvAutomationVariable "TenuVaultAppOnlyExcluded")
 
@@ -3221,14 +3792,22 @@ function Invoke-TvBackup {
     }
     Write-TvAuditStart $context $started $runTrigger
     try {
-        $graphToken = Get-TvManagedIdentityToken "https://graph.microsoft.com/"
-
         $allTypes = Get-TvTypes
         $known = @($allTypes | ForEach-Object { $_.Folder })
+        if ($BackupProfile) {
+            $name = Get-TvProfileVariableName "TenuVaultProfileFolders"
+            $included = Get-TvFolderList (Get-TvAutomationVariable $name -ExactName)
+            if (-not $included.Count) { throw "Backup profile '$BackupProfile' requires a non-empty $name variable." }
+            foreach ($folder in $included) {
+                if ($known -cnotcontains $folder) { Write-Warning "Ignoring unknown backup folder '$folder' in profile '$BackupProfile'." }
+            }
+            $excluded = @($excluded) + @($known | Where-Object { $included -cnotcontains $_ })
+        }
         $excluded = @($known | Where-Object { $excluded -contains $_ })
         $notReadable = @($known | Where-Object { $appOnlyExcluded -contains $_ -and $excluded -notcontains $_ })
         $types = @($allTypes | Where-Object { $excluded -notcontains $_.Folder -and $appOnlyExcluded -notcontains $_.Folder })
         if (-not $types.Count) { throw "The configured scope leaves nothing to back up." }
+        $graphToken = Get-TvManagedIdentityToken "https://graph.microsoft.com/"
     } catch {
         Set-TvCloudStatus $context "Failed" (Get-TvSafeError $_.Exception.Message) $null
         Send-TvBackupOutcome -Account $storageAccount -Token $storageToken -TenantId $tenantId -RunId $runId -Status "Failed" -BackupFolder $null -TotalPolicies $null -Trigger $runTrigger
@@ -3245,6 +3824,10 @@ function Invoke-TvBackup {
     $counts = [ordered]@{}
     foreach ($type in $types) { $counts[$type.Folder] = 0 }
     $lists = @{}
+    $outcomes = [ordered]@{}
+    foreach ($type in $types) {
+        $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "failed"; Saved = 0; Error = "The backup stopped before this type was read in full." }
+    }
     $skippedTypes = [System.Collections.Generic.List[string]]::new()
     $failedTypes = [System.Collections.Generic.List[string]]::new()
     $failures = 0
@@ -3254,7 +3837,7 @@ function Invoke-TvBackup {
             $listPath = [string]$type.Path
             if ($type.ListQuery) { $listPath += "?" + $type.ListQuery }
             $all = if ($type.Singleton) {
-                $one = Invoke-TvGraphGet $listPath $graphToken
+                $one = Invoke-TvGraphDetail $listPath $graphToken -ValueObject:($type.DetailValueObject -eq $true)
                 Set-TvProp $one "id" $type.Singleton.Id
                 @($one)
             } else { @(Invoke-TvGraphList $listPath $graphToken) }
@@ -3263,6 +3846,8 @@ function Invoke-TvBackup {
             $skippedBuiltIn = 0
             foreach ($item in $all) {
                 if (Test-TvSkipped $type $item) { $skippedBuiltIn++; continue }
+                # Lists of this type return IDs URL-encoded, single reads decoded, like the registry entryId.
+                if ($type.DecodeListIds) { Set-TvProp $item "id" ([uri]::UnescapeDataString([string](Get-TvProp $item "id"))) }
                 $id = [string](Get-TvProp $item "id")
                 if (-not $seen.Add($id.ToLowerInvariant())) { continue }
                 $kept.Add($item)
@@ -3272,18 +3857,45 @@ function Invoke-TvBackup {
             $consecutiveAuth = 0
         } catch [TvHttpError] {
             $status = $_.Exception.Status
-            if ($status -eq 401) { throw }
+            $reason = Get-TvGraphReadError $_.Exception
+            # The answer the type declares for a tenant that never set it up, like the registry notConfigured.
+            $answer = [string]$_.Exception.Message
+            if (@($type.NotConfigured | Where-Object { $_ -and $_.Status -eq $status -and (-not $_.Message -or $answer.IndexOf([string]$_.Message, [StringComparison]::OrdinalIgnoreCase) -ge 0) }).Count) {
+                $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "notConfigured" }
+                Write-Output "$($type.Label.Substring(0, 1).ToUpper())$($type.Label.Substring(1)) is not set up in this tenant."
+                $consecutiveAuth = 0
+                continue
+            }
+            if ($status -eq 401) { throw [TvHttpError]::new($status, $reason) }
             if ($status -in @(401, 403)) {
                 if (++$consecutiveAuth -ge 5) { throw "Backup stopped: Microsoft Graph refused five reads in a row ($status). Check the managed identity's Graph application roles." }
             } else { $consecutiveAuth = 0 }
+            # A tenant that never set the object up, such as a push certificate nobody uploaded: not a failure.
+            if ($type.NotConfigured -and $status -in $type.NotConfigured) {
+                $lists[$type.Folder] = @{ Type = $type; Items = [System.Collections.Generic.List[object]]::new() }
+                $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "notConfigured" }
+                Write-Output "No $($type.Label) set up."
+                $consecutiveAuth = 0
+                continue
+            }
             if ($status -eq 403 -and $script:OriginalFolders -notcontains $type.Folder) {
                 $skippedTypes.Add([string]$type.Folder)
-                Write-Output "Skipped $($type.Label): access was denied. The managed identity may lack the permission or admin consent."
+                $reason = "Access was denied. The managed identity may lack the permission or admin consent."
+                $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "skipped"; Cause = "permission"; Reason = $reason; Status = $status }
+                Write-Output "Skipped $($type.Label): $reason"
             } else {
                 $failures++
                 $failedTypes.Add([string]$type.Folder)
-                Write-Output "Could not read $($type.Label): $(Get-TvSafeError $_.Exception.Message)"
+                $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "failed"; Saved = 0; Error = $reason; Status = $status }
+                Write-Output "Could not read $($type.Label): $reason"
             }
+        } catch {
+            $consecutiveAuth = 0
+            $failures++
+            $failedTypes.Add([string]$type.Folder)
+            $reason = Get-TvSafeError $_.Exception.Message
+            $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "failed"; Saved = 0; Error = $reason }
+            Write-Output "Could not read $($type.Label): $reason"
         }
     }
 
@@ -3308,6 +3920,7 @@ function Invoke-TvBackup {
 
     $items = [ordered]@{}
     $maskedItems = [System.Collections.Generic.List[object]]::new()
+    $metadataWritten = $false
     try {
         foreach ($type in $types) {
             $list = $lists[$type.Folder]
@@ -3317,13 +3930,22 @@ function Invoke-TvBackup {
                 $id = [string](Get-TvProp $item "id")
                 $displayName = Get-TvItemName $type $item
                 $fileName = Get-TvUniqueName (Get-TvSafeFileName $displayName) $id $used
+                $uploadFailed = $false
                 try {
                     $outcome = @{ Masked = $false }
                     # A list-only type's list entry already holds everything its snapshot keeps.
                     $detail = if ($type.ListOnly) { Get-TvListSnapshot $type $item } else { Read-TvObject $type $id $graphToken $outcome }
                     $body = $detail | ConvertTo-Json -Depth 100
-                    Set-TvBlob $storageAccount "$backupFolder/$($type.Folder)/$fileName.json" $body $storageToken
+                    # A storage refusal is not a Graph read refusal, so it stays out of the count below.
+                    try { Set-TvBlob $storageAccount "$backupFolder/$($type.Folder)/$fileName.json" $body $storageToken }
+                    catch { $uploadFailed = $true; throw }
                     $record = [ordered]@{ file = "$fileName.json"; hash = Get-TvSnapshotHash $detail }
+                    if ($type.Folder -ceq "RoleDefinitions") {
+                        $legacyRole = Get-TvRoleAssignmentSnapshot $detail -Legacy
+                        if (-not [object]::ReferenceEquals($legacyRole, $detail)) {
+                            $record.hashWithLegacyRoleAssignments = Get-TvSnapshotHash $legacyRole
+                        }
+                    }
                     if ($type.AssignmentsFormerlyExpanded) {
                         $without = Copy-TvDeep $detail
                         Set-TvProp $without "assignments" @()
@@ -3337,17 +3959,29 @@ function Invoke-TvBackup {
                     }
                     $items["$($type.Folder)/$id"] = $record
                     $counts[$type.Folder]++
-                } catch [TvHttpError] {
-                    if ($_.Exception.Status -eq 401) { throw }
-                    if ($_.Exception.Status -in @(401, 403)) {
-                        if (++$consecutiveAuth -ge 5) { throw "Backup stopped: Microsoft Graph refused five reads in a row. Earlier policies in this run were saved; the backup is incomplete." }
-                    } else { $consecutiveAuth = 0 }
-                    $failures++
-                    Write-Output "Could not back up `"$displayName`": $(Get-TvSafeError $_.Exception.Message)"
+                    $consecutiveAuth = 0
                 } catch {
+                    if ($_.Exception -is [TvHttpError] -and $_.Exception.StorageCode) { throw }
                     $failures++
-                    Write-Output "Could not back up `"$displayName`": $(Get-TvSafeError $_.Exception.Message)"
+                    $reason = Get-TvGraphReadError $_.Exception
+                    if (-not $failedTypes.Contains([string]$type.Folder)) {
+                        $failedTypes.Add([string]$type.Folder)
+                        $outcomes[$type.Folder].Error = $reason
+                        if ($_.Exception -is [TvHttpError]) { $outcomes[$type.Folder].Status = $_.Exception.Status }
+                    }
+                    if ($_.Exception -is [TvHttpError]) {
+                        if ($_.Exception.Status -eq 401) { throw [TvHttpError]::new(401, $reason) }
+                        if ($uploadFailed) { <# A storage error leaves the Graph refusal count as it is. #> }
+                        elseif ($_.Exception.Status -eq 403) {
+                            if (++$consecutiveAuth -ge 5) { throw "Backup stopped: Microsoft Graph refused five reads in a row. Earlier policies in this run were saved; the backup is incomplete." }
+                        } else { $consecutiveAuth = 0 }
+                    }
+                    Write-Output "Could not back up $($type.Label): $reason"
                 }
+                $outcomes[$type.Folder].Saved = $counts[$type.Folder]
+            }
+            if (-not $failedTypes.Contains([string]$type.Folder)) {
+                $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "saved"; Saved = $counts[$type.Folder] }
             }
             if ($list.Items.Count) { Write-Output "Backed up $($counts[$type.Folder]) $($type.Label)." }
         }
@@ -3387,56 +4021,87 @@ function Invoke-TvBackup {
             Failures       = $failures
             SkippedTypes   = @($skippedTypes)
             FailedTypes    = @($failedTypes)
+            Outcomes       = @($outcomes.Values)
+            Coverage       = if ($failedTypes.Count -or $skippedTypes.Count) { "Incomplete" } else { "Complete" }
             AuthMode       = "app-only"
         }
+        if ($BackupProfile) { $metadata.Profile = $BackupProfile }
         if ($notReadable.Count) { $metadata.AppOnlyExcludedTypes = $notReadable }
         if ($maskedItems.Count) { $metadata.MaskedSecretItems = @($maskedItems) }
         $metadata.Items = $sortedItems
         Set-TvBlob $storageAccount "$backupFolder/metadata.json" ($metadata | ConvertTo-Json -Depth 100) $storageToken
+        $metadataWritten = $true
         Write-Output "Backup completed: $totalPolicies policies in $($metadata.Duration) ($status). Older backups were kept: the cloud identity cannot delete. The next desktop backup made with an admin's sign-in applies retention."
-        Set-TvCloudStatus $context $status "Backup $status, $totalPolicies policies." $backupFolder
+        $reportedStatus = $status
+        try {
+            $context.SecondaryTarget = Get-TvSecondaryTarget $storageAccount
+            if ($context.SecondaryTarget) {
+                $context.SecondaryCopy = "Skipped"
+                if ($status -eq "Success") {
+                    $script:CopyDeadline = $started.AddMinutes($script:CopyLimitMinutes)
+                    Copy-TvBackupToSecondary $context $context.SecondaryTarget $backupFolder $saved
+                    $context.SecondaryCopy = "Verified"
+                    Write-Output "Secondary backup copy verified."
+                }
+            }
+        } catch {
+            # An unusable target counts as a failed copy too: a copy that stops must not look like success.
+            $context.SecondaryCopy = if ($status -eq "Success") { "Failed" } else { "Skipped" }
+            if ($status -eq "Success") { $reportedStatus = "CompletedWithWarnings" }
+            Write-Warning -WarningAction Continue "Secondary backup copy could not be verified: $(Get-TvSafeError $_.Exception.Message)"
+        } finally {
+            $script:CopyDeadline = $null
+        }
+        $message = if ($status -eq "Success" -and $reportedStatus -eq "CompletedWithWarnings") {
+            "Primary backup succeeded, $totalPolicies policies. Secondary copy could not be verified."
+        } else { "Backup $status, $totalPolicies policies." }
+        Set-TvCloudStatus $context $reportedStatus $message $backupFolder
         $comparison = $null
-        # Only a complete backup is compared, like the desktop app's report after a scheduled backup:
-        # items a backup with warnings could not read would show up as deleted.
+        # Automatic reports run after a successful backup, like scheduled desktop reports.
         # The report is optional: nothing it does may change the backup's result.
         if ($status -eq "Success") {
-            try { Invoke-TvChangeReport -Context $context -BackupFolder $backupFolder -Metadata $metadata -Types $types -GraphToken $graphToken -RunId $runId -RunTrigger $runTrigger -ComparisonResult ([ref]$comparison) }
+            try { Invoke-TvChangeReport -Context $context -BackupFolder $backupFolder -Metadata $metadata -Types $allTypes -GraphToken $graphToken -RunId $runId -RunTrigger $runTrigger -ComparisonResult ([ref]$comparison) }
             catch { Write-Output "No change report was made: $(Get-TvSafeError $_.Exception.Message)" }
         } else {
             try { if ((Get-TvChangeReportLevel) -ne "off") { Write-Output "No change report: the backup completed with warnings." } } catch { }
         }
-        # Write the outcome after the report so the watcher can read its comparison counts.
-        Send-TvBackupOutcome -Account $storageAccount -Token $storageToken -TenantId $tenantId -RunId $runId -Status $status -BackupFolder $backupFolder -TotalPolicies $totalPolicies -Failures $failures -FailedTypes @($failedTypes) -Trigger $runTrigger -Comparison $comparison -FinishedAt $ended
+        # The result goes out after the report, so the watcher can read its comparison counts.
+        $outcomeArgs = if ($context.SecondaryCopy) { @{ SecondaryCopy = $context.SecondaryCopy } } else { @{} }
+        Send-TvBackupOutcome -Account $storageAccount -Token $storageToken -TenantId $tenantId -RunId $runId -Status $reportedStatus -BackupFolder $backupFolder -TotalPolicies $totalPolicies -Failures $failures -FailedTypes @($failedTypes) -Trigger $runTrigger -Comparison $comparison -FinishedAt $ended @outcomeArgs
         if ($status -eq "Failed") { throw "The backup saved no policies. See the runbook output above." }
     } catch {
         $reason = Get-TvSafeError $_.Exception.Message
-        # Record the claimed folder as a failed backup, create-only, like the desktop engine.
-        try {
-            $ended = [DateTime]::UtcNow
-            $seconds = [int][Math]::Round(($ended - $started).TotalSeconds)
-            $itemCounts = [ordered]@{}
-            foreach ($key in $counts.Keys) { $itemCounts[$key] = $counts[$key] }
-            $totalPolicies = 0
-            foreach ($type in $types) { if (-not $type.Inventory) { $totalPolicies += [int]$counts[$type.Folder] } }
-            $itemCounts.TotalPolicies = $totalPolicies
-            $sortedItems = [ordered]@{}
-            foreach ($key in @($items.Keys | Sort-Object)) { $sortedItems[$key] = $items[$key] }
-            $failed = [ordered]@{
-                BackupDate = ConvertTo-TvFolderTimestamp $started; BackupFolder = $backupFolder
-                StartTime = ConvertTo-TvDisplayTime $started; EndTime = ConvertTo-TvDisplayTime $ended
-                Duration = if ($seconds -lt 60) { "${seconds}s" } else { "{0}m {1}s" -f [Math]::Floor($seconds / 60), ($seconds % 60) }
-                DurationSeconds = $seconds; ItemCounts = $itemCounts; Status = "Failed"
-                RunbookVersion = $script:RunbookVersion; BackupFormat = "Individual policy files with Intune-compatible JSON"
-                Source = "TenuVault Cloud Backup"; TenantId = $tenantId.ToLowerInvariant(); Trigger = $runTrigger; RunId = $runId
-                Scope = [ordered]@{ Excluded = $excluded; Included = @($types | ForEach-Object { $_.Folder }) }
-                Failures = [Math]::Max(1, $failures); SkippedTypes = @($skippedTypes); FailedTypes = @($failedTypes)
-                AuthMode = "app-only"; Items = $sortedItems; Error = $reason
-            }
-            if ($notReadable.Count) { $failed.AppOnlyExcludedTypes = $notReadable }
-            if ($maskedItems.Count) { $failed.MaskedSecretItems = @($maskedItems) }
-            Set-TvBlob $storageAccount "$backupFolder/metadata.json" ($failed | ConvertTo-Json -Depth 100) $storageToken -CreateOnly
-        } catch { Write-Output "Could not record this backup as Failed: $(Get-TvSafeError $_.Exception.Message). It is listed as incomplete." }
-        Set-TvCloudStatus $context "Failed" $reason $backupFolder
+        if (-not $metadataWritten) {
+            # Record the claimed folder as a failed backup, create-only, like the desktop engine.
+            try {
+                $ended = [DateTime]::UtcNow
+                $seconds = [int][Math]::Round(($ended - $started).TotalSeconds)
+                $itemCounts = [ordered]@{}
+                foreach ($key in $counts.Keys) { $itemCounts[$key] = $counts[$key] }
+                $totalPolicies = 0
+                foreach ($type in $types) { if (-not $type.Inventory) { $totalPolicies += [int]$counts[$type.Folder] } }
+                $itemCounts.TotalPolicies = $totalPolicies
+                $sortedItems = [ordered]@{}
+                foreach ($key in @($items.Keys | Sort-Object)) { $sortedItems[$key] = $items[$key] }
+                $failed = [ordered]@{
+                    BackupDate = ConvertTo-TvFolderTimestamp $started; BackupFolder = $backupFolder
+                    StartTime = ConvertTo-TvDisplayTime $started; EndTime = ConvertTo-TvDisplayTime $ended
+                    Duration = if ($seconds -lt 60) { "${seconds}s" } else { "{0}m {1}s" -f [Math]::Floor($seconds / 60), ($seconds % 60) }
+                    DurationSeconds = $seconds; ItemCounts = $itemCounts; Status = "Failed"
+                    RunbookVersion = $script:RunbookVersion; BackupFormat = "Individual policy files with Intune-compatible JSON"
+                    Source = "TenuVault Cloud Backup"; TenantId = $tenantId.ToLowerInvariant(); Trigger = $runTrigger; RunId = $runId
+                    Scope = [ordered]@{ Excluded = $excluded; Included = @($types | ForEach-Object { $_.Folder }) }
+                    Failures = [Math]::Max(1, $failures); SkippedTypes = @($skippedTypes); FailedTypes = @($failedTypes)
+                    Outcomes = @($outcomes.Values); Coverage = "Incomplete"
+                    AuthMode = "app-only"; Items = $sortedItems; Error = $reason
+                }
+                if ($BackupProfile) { $failed.Profile = $BackupProfile }
+                if ($notReadable.Count) { $failed.AppOnlyExcludedTypes = $notReadable }
+                if ($maskedItems.Count) { $failed.MaskedSecretItems = @($maskedItems) }
+                Set-TvBlob $storageAccount "$backupFolder/metadata.json" ($failed | ConvertTo-Json -Depth 100) $storageToken -CreateOnly
+            } catch { Write-Output "Could not record this backup as Failed: $(Get-TvSafeError $_.Exception.Message). It is listed as incomplete." }
+            Set-TvCloudStatus $context "Failed" $reason $backupFolder
+        }
         Send-TvBackupOutcome -Account $storageAccount -Token $storageToken -TenantId $tenantId -RunId $runId -Status "Failed" -BackupFolder $backupFolder -TotalPolicies $totalPolicies -Failures ([Math]::Max(1, $failures)) -FailedTypes @($failedTypes) -Trigger $runTrigger
         Complete-TvAuditRun $context "Failed" $backupFolder $totalPolicies ([Math]::Max(1, $failures)) $runTrigger "BACKUP_FAILED"
         throw

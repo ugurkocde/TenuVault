@@ -4,7 +4,7 @@
     and writes one JSON line per scenario with every HTTP call the run made.
 #>
 [CmdletBinding()]
-param([string]$RunbookPath)
+param([string]$RunbookPath, [switch]$ZeroSaved, [switch]$SecondaryCopyTests)
 
 $ErrorActionPreference = "Stop"
 if (-not $RunbookPath) {
@@ -12,6 +12,7 @@ if (-not $RunbookPath) {
     $RunbookPath = Join-Path $repoRoot "resources/runbooks/Invoke-TenuVaultBackup.ps1"
 }
 . $RunbookPath -LibraryOnly
+$invokeRunbookHttp = ${function:Invoke-TvHttp}
 
 [Environment]::SetEnvironmentVariable("TenuVaultTenantId", "11111111-2222-3333-4444-555555555555")
 [Environment]::SetEnvironmentVariable("TenuVaultStorageAccount", "stcontoso")
@@ -21,10 +22,17 @@ if (-not $RunbookPath) {
 $script:calls = [System.Collections.Generic.List[object]]::new()
 $script:failGraphToken = $false
 $script:failDetail = $false
+$script:timeoutDetail = $false
+$script:secondListPage = $null
+$script:listResponses = @{}
+$script:privateDetail = $false
+$script:relationshipStatus = $null
 $script:failReportList = $false
 $script:failCompliance = $false
 $script:maskOma = $false
 $script:failAuditReceipt = $false
+$expansions = Get-Content (Join-Path $PSScriptRoot "expanded-assignments.json") -Raw | ConvertFrom-Json -AsHashtable
+$script:baselineAssignments = ConvertTo-Json -InputObject $expansions.assignments -Compress -Depth 5
 $script:comparisonBlobs = $null
 $script:policyNumbers = @(1)
 $script:policyRevision = "before"
@@ -49,8 +57,68 @@ function Invoke-TvHttp {
     if ($script:failCompliance -and $Uri -like "https://graph.microsoft.com/beta/deviceManagement/deviceCompliancePolicies*") { throw [TvHttpError]::new(500, "HTTP 500") }
     $body = if ($null -ne $BodyBytes) { [Text.Encoding]::UTF8.GetString($BodyBytes) } else { $null }
     $script:calls.Add([pscustomobject]@{ uri = $Uri; method = $Method; contentType = $ContentType; ifNoneMatch = $Headers["If-None-Match"]; body = $body })
+    if ($ZeroSaved -and $Method -eq "Put") {
+        if ($Uri -like "*/intune-backups/backup-*/*/*.json") { throw [TvHttpError]::new(500, "Policy upload failed") }
+        if ($Uri -like "*/metadata.json" -and $Headers["If-None-Match"] -eq "*") { throw [TvHttpError]::new(409, "Metadata already exists") }
+    }
+    if ($SecondaryCopyTests -and $Uri -like "*.blob.core.windows.net/*") {
+        $targetUri = [uri]$Uri
+        if ($Method -eq "Put" -and $targetUri.AbsolutePath -match "/backup-") {
+            if ($Headers["x-ms-copy-source"]) {
+                if ($Token -ne "token" -or $Headers["x-ms-copy-source-authorization"] -ne "Bearer token" -or
+                    $Headers["x-ms-source-if-match"] -ne '"0x8D9126CC8255C5D"' -or $Headers["If-None-Match"] -ne "*" -or $BodyBytes.Length -ne 0) {
+                    throw "Unexpected copy authentication or conditions."
+                }
+                if ($script:copyScenario -eq "denied" -and $targetUri.AbsolutePath -like "*/Baseline*") {
+                    throw [TvHttpError]::new(403, "HTTP 403 AuthorizationPermissionMismatch")
+                }
+                if ($script:copyScenario -eq "manifest-denied" -and $targetUri.AbsolutePath -like "*/metadata.json") {
+                    throw [TvHttpError]::new(403, "HTTP 403 AuthorizationPermissionMismatch")
+                }
+                $length = $script:backupBlobs[$Headers["x-ms-copy-source"]]
+                if ($script:copyScenario -eq "wrong-size" -and $targetUri.AbsolutePath -like "*/Baseline*") { $length++ }
+                $script:backupBlobs[$Uri] = $length
+                if (($script:copyScenario -eq "data-retry" -and $targetUri.AbsolutePath -like "*/Baseline*") -or
+                    ($script:copyScenario -eq "manifest-retry" -and $targetUri.AbsolutePath -like "*/metadata.json") -or
+                    ($script:copyScenario -eq "owner-retry" -and $targetUri.AbsolutePath -like "*/.tenuvault-owner.json")) {
+                    # The service committed the blob before reporting a retryable error. Run the
+                    # real HTTP retry code, with Azure rejecting the retried create-only request.
+                    return & $invokeRunbookHttp @PSBoundParameters
+                }
+                return @{ Status = 201 }
+            }
+            $script:backupBlobs[$Uri] = $BodyBytes.Length
+        } elseif ($targetUri.Query -like "*comp=list&prefix=*") {
+            $container = $targetUri.GetLeftPart([UriPartial]::Path) + "/"
+            $prefix = [uri]::UnescapeDataString(($targetUri.Query -split "prefix=")[1].Split("&")[0])
+            $matching = @($script:backupBlobs.Keys | Where-Object { $_.StartsWith($container + $prefix) } | Sort-Object)
+            $next = ""
+            if ($targetUri.Query -like "*&marker=page%2B2*") {
+                $matching = @($matching | Select-Object -Skip 1)
+            } elseif ($matching.Count -gt 1) {
+                $matching = @($matching[0])
+                $next = "page+2"
+            }
+            $blobs = foreach ($key in $matching) {
+                $name = [Security.SecurityElement]::Escape([uri]::UnescapeDataString($key.Substring($container.Length)))
+                "<Blob><Name>$name</Name><Properties><Content-Length>$($script:backupBlobs[$key])</Content-Length><Etag>0x8D9126CC8255C5D</Etag></Properties></Blob>"
+            }
+            return @{ Status = 200; Text = "$([char]0xFEFF)<?xml version=`"1.0`" encoding=`"utf-8`"?><EnumerationResults><Blobs>$blobs</Blobs><NextMarker>$next</NextMarker></EnumerationResults>" }
+        }
+    }
     if ($script:failAuditReceipt -and $Uri -like "*/tenuvault-backup-results/audit-receipts/*") { throw [TvHttpError]::new(403, "Audit receipt denied") }
     $text = '{"value":[]}'
+    $graphPrefix = "https://graph.microsoft.com"
+    if ($Uri.StartsWith($graphPrefix)) {
+        $endpoint = $Uri.Substring($graphPrefix.Length)
+        if ($script:relationshipStatus -and $endpoint -eq "/beta/deviceManagement/deviceConfigurations/cfg-1/assignments") {
+            throw [TvHttpError]::new($script:relationshipStatus, "Relationship read refused")
+        }
+        if ($script:listResponses.Contains($endpoint)) {
+            $text = ConvertTo-Json -InputObject $script:listResponses[$endpoint] -Compress -Depth 16
+            return @{ Status = 200; Bytes = [Text.Encoding]::UTF8.GetBytes($text); Text = $text }
+        }
+    }
     if ($null -ne $script:comparisonBlobs -and $Uri -like "*/intune-backups/backup-*") {
         if ($Method -eq "Put") { $script:comparisonBlobs[$Uri] = $body }
         elseif ($script:comparisonBlobs.ContainsKey($Uri)) { $text = $script:comparisonBlobs[$Uri] }
@@ -58,33 +126,103 @@ function Invoke-TvHttp {
         return @{ Status = 200; Bytes = [Text.Encoding]::UTF8.GetBytes($text); Text = $text }
     }
     if ($Uri -like "*/tenuvault-backup-results?*comp=list*") {
-        $text = "<EnumerationResults><Blobs /><NextMarker /></EnumerationResults>"
+        $text = "$([char]0xFEFF)<EnumerationResults><Blobs /><NextMarker /></EnumerationResults>"
     } elseif ($Uri -like "*/intune-backups?*comp=list*" -and $null -ne $script:comparisonBlobs) {
-        $text = "<EnumerationResults><Blobs><BlobPrefix><Name>$script:previousFolder/</Name></BlobPrefix></Blobs><NextMarker /></EnumerationResults>"
+        $text = "$([char]0xFEFF)<EnumerationResults><Blobs><BlobPrefix><Name>$script:previousFolder/</Name></BlobPrefix></Blobs><NextMarker /></EnumerationResults>"
     } elseif (($Uri -like "*/tenuvault-backup-results/audit-*/*" -or $Uri -like "*/intune-backups/cloud-backup-status-*") -and $Method -eq "Get") {
         throw [TvHttpError]::new(404, "HTTP 404")
+    } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/applePushNotificationCertificate") {
+        # No push certificate was ever uploaded: recorded as not configured, not as a failure.
+        throw [TvHttpError]::new(404, "HTTP 404")
+    } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/androidManagedStoreAccountEnterpriseSettings") {
+        $text = '{"id":"androidManagedStoreAccountEnterpriseSettings","bindStatus":"notBound"}'
+    } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/settings") {
+        $text = '{"deviceComplianceCheckinThresholdDays":0,"isScheduledActionEnabled":true,"secureByDefault":false,"enhancedJailBreak":false}'
     } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations") {
-        $text = @{ value = @($script:policyNumbers | ForEach-Object { @{ id = "cfg-$_"; displayName = Get-FixturePolicyName $_ } }) } | ConvertTo-Json -Compress
+        $text = '{"value":[{"id":"cfg-1","displayName":"Baseline Wi-Fi"}]}'
+        if ($null -ne $script:comparisonBlobs) {
+            $text = @{ value = @($script:policyNumbers | ForEach-Object { @{ id = "cfg-$_"; displayName = Get-FixturePolicyName $_ } }) } | ConvertTo-Json -Compress
+        }
+        if ($script:privateDetail) { $text = '{"value":[{"id":"cfg-1","displayName":"Private Ada admin+lab@example.test"}]}' }
+        if ($null -ne $script:secondListPage) {
+            $text = '{"value":[],"@odata.nextLink":"https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations?page=2"}'
+        }
+    } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations?page=2") {
+        $text = $script:secondListPage
     } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/windowsAutopilotDeviceIdentities") {
         # A list-only type: the entry is the snapshot, with status fields and secrets left out.
         $text = '{"value":[{"id":"ap-1","serialNumber":"SN-0001","manufacturer":"Contoso","model":"Laptop 7","groupTag":"Sales","displayName":null,"userPrincipalName":"","lastContactedDateTime":"2026-11-01T10:00:00Z","enrollmentState":"enrolled","deviceAccountPassword":"secret","productKey":"PK-1","managedDeviceId":"md-1"}]}'
     } elseif ($Uri -like "*getOmaSettingPlainTextValue*") {
         throw [TvHttpError]::new(403, "No access to plaintext")
-    } elseif ($Uri -match '^https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations/cfg-(\d+)') {
+    } elseif ($null -ne $script:comparisonBlobs -and $Uri -match '^https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations/cfg-(\d+)') {
+        $number = [int]$Matches[1]
+        $text = @{ id = "cfg-$number"; displayName = Get-FixturePolicyName $number; passwordRequired = $script:policyRevision -eq "after"; assignments = @() } | ConvertTo-Json -Compress
+    } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations/cfg-1/assignments") {
+        $text = '{"value":[]}'
+    } elseif ($Uri -like "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations/cfg-2*") {
+        $text = '{"id":"cfg-2","displayName":"Second policy","assignments":[]}'
+    } elseif ($Uri -like "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations/cfg-1*") {
+        if ($script:privateDetail) { throw [TvHttpError]::new(400, "HTTP 400 for Private Ada guest_example.test#EXT#@tenant.onmicrosoft.com") }
+        if ($script:timeoutDetail) { throw [TimeoutException]::new("Detail call timed out for admin+lab@example.test") }
         if ($script:failDetail) { throw [TvHttpError]::new(401, "HTTP 401") }
-        $text = '{"@odata.context":"x","id":"cfg-1","displayName":"Baseline Wi-Fi","lastModifiedDateTime":"2026-11-01T10:00:00Z","assignments":[]}'
-        if ($null -ne $script:comparisonBlobs) {
-            $number = [int]$Matches[1]
-            $text = @{ id = "cfg-$number"; displayName = Get-FixturePolicyName $number; passwordRequired = $script:policyRevision -eq "after"; assignments = @() } | ConvertTo-Json -Compress
-        } elseif ($script:maskOma -and $Uri -match "/cfg-1(?:\?|$)") {
+        $text = '{"@odata.context":"x","id":"cfg-1","displayName":"Baseline Wi-Fi","lastModifiedDateTime":"2026-11-01T10:00:00Z","assignments":' + $script:baselineAssignments + '}'
+        if ($script:maskOma -and $Uri -match "/cfg-1(?:\?|$)") {
             $text = '{"id":"cfg-1","displayName":"Baseline Wi-Fi","omaSettings":[{"@odata.type":"#microsoft.graph.omaSettingString","isEncrypted":true,"value":"****","secretReferenceValueId":"sample"}],"assignments":[]}'
         }
     }
     return @{ Status = 200; Bytes = [Text.Encoding]::UTF8.GetBytes($text); Text = $text }
 }
 
+if ($ZeroSaved) {
+    $output = [System.Collections.Generic.List[string]]::new()
+    try { Invoke-TvBackup | ForEach-Object { $output.Add([string]$_) } } catch { $errorText = $_.Exception.Message }
+    Write-Output (@{ calls = $script:calls.ToArray(); output = $output.ToArray(); error = $errorText } | ConvertTo-Json -Compress -Depth 5)
+    return
+}
+
+if ($SecondaryCopyTests) {
+    $secondaryId = "/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy/providers/Microsoft.Storage/storageAccounts/stcontosorecovery/blobServices/default/containers/backup-copies"
+    $script:CopyHttpClient = [pscustomobject]@{ Attempts = 0 }
+    $script:CopyHttpClient | Add-Member -MemberType ScriptMethod -Name SendAsync -Value {
+        $this.Attempts++
+        # Azure answers 409 or 412 for a blob that exists, and 403 to an identity that may only create.
+        $exists = switch ($script:copyScenario) { "manifest-retry" { 409, "BlobAlreadyExists" } "owner-retry" { 403, "UnauthorizedBlobOverwrite" } default { 412, "ConditionNotMet" } }
+        $status = if ($this.Attempts -eq 1) { 503 } else { $exists[0] }
+        $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]$status)
+        if ($status -ne 503) {
+            $response.Content = [System.Net.Http.StringContent]::new("<Error><Code>$($exists[1])</Code></Error>")
+        }
+        $task = [System.Threading.Tasks.TaskCompletionSource[System.Net.Http.HttpResponseMessage]]::new()
+        $task.SetResult($response)
+        return $task.Task
+    }
+    foreach ($scenario in "verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "off") {
+        $script:CopyLimitMinutes = if ($scenario -eq "no-time") { -1 } else { 150 }
+        $target = switch ($scenario) {
+            "malformed" { $secondaryId.Replace("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", ("-" * 36)) }
+            "off" { "off" }
+            default { $secondaryId }
+        }
+        [Environment]::SetEnvironmentVariable("TenuVaultSecondaryStorage", $target)
+        $script:copyScenario = $scenario
+        $script:CopyHttpClient.Attempts = 0
+        $script:backupBlobs = @{}
+        $script:calls.Clear()
+        $script:OutcomeSent = $false
+        $script:failCompliance = $scenario -eq "primary-warnings"
+        $errorText = $null
+        $output = @()
+        try { $output = @(Invoke-TvBackup 3>&1) } catch { $errorText = $_.Exception.Message }
+        @{ scenario = $scenario; calls = @($script:calls.ToArray()); error = $errorText; copyAttempts = $script:CopyHttpClient.Attempts
+           output = @($output | ForEach-Object { [string]$_ }) } | ConvertTo-Json -Compress -Depth 5
+    }
+    return
+}
+
 # 1. A successful run.
 $output = @(Invoke-TvBackup)
+$baselineCalls = $script:calls.ToArray()
+$baselineManifestWrite = $baselineCalls | Where-Object { $_.method -eq "Put" -and $_.uri -like "*/metadata.json" }
 Write-Output (@{ calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
 
 # 2. The Graph token fails: the run still records its status and leaves a note.
@@ -162,7 +300,75 @@ $output = [System.Collections.Generic.List[string]]::new()
 try { Invoke-TvBackup 2>&1 | ForEach-Object { $output.Add([string]$_) } } catch { $errorText = $_.Exception.Message }
 Write-Output (@{ calls = @($script:calls.ToArray()); output = $output.ToArray(); error = $errorText } | ConvertTo-Json -Compress -Depth 5)
 
-# 10. Compare two complete cloud backups with five deletions, updates and creations each.
+# 10. A detail read times out. 11 through 15. Lists with malformed or empty final pages.
+# Compare the actual manifests from each capture.
+$script:failAuditReceipt = $false
+[Environment]::SetEnvironmentVariable("TenuVaultChangeReport", $null)
+$before = ConvertFrom-TvJson $baselineManifestWrite.body
+$older = @{ Name = "older"; Metadata = $before }
+$scenarios = @(foreach ($page in @($null, '{}', '{"value":null}', '{"value":{"id":"cfg-2"}}', '{"value":[],"@odata.nextLink":false}', '{"value":[]}')) {
+    @{ Page = $page; Timeout = $null -eq $page; Responses = @{} }
+})
+$parity = Get-Content (Join-Path $PSScriptRoot "list-pages.json") -Raw | ConvertFrom-Json -AsHashtable
+$scenarios += @($parity | ForEach-Object { @{ Responses = $_.responses } })
+$scenarios += @{ PrivateDetail = $true; Responses = @{} }
+$scenarios += @(foreach ($case in $expansions.cases) {
+    $responses = @{}
+    if ($case.Contains("list")) {
+        $responses["/beta/deviceManagement/deviceConfigurations"] = @{ value = $case.list }
+    }
+    if ($case.Contains("detail")) {
+        $responses['/beta/deviceManagement/deviceConfigurations/cfg-1?$expand=assignments'] = $case.detail
+    } elseif ($case.Contains("assignments") -or $case.relationshipPages -or $case.relationshipStatus) {
+        $detail = @{ id = "cfg-1"; displayName = "Baseline Wi-Fi" }
+        if ($case.Contains("assignments")) { $detail.assignments = $case.assignments }
+        $responses['/beta/deviceManagement/deviceConfigurations/cfg-1?$expand=assignments'] = $detail
+    }
+    $relationship = "/beta/deviceManagement/deviceConfigurations/cfg-1/assignments"
+    for ($index = 0; $index -lt $case.relationshipPages.Count; $index++) {
+        $page = @{ value = @(foreach ($assignment in $case.relationshipPages[$index]) {
+            if ($null -eq $assignment) { $null } else { $expansions.assignments[$assignment] }
+        }) }
+        if ($index + 1 -lt $case.relationshipPages.Count) { $page["@odata.nextLink"] = "https://graph.microsoft.com${relationship}?page=$($index + 2)" }
+        $key = if ($index -eq 0) { $relationship } else { "${relationship}?page=$($index + 1)" }
+        $responses[$key] = $page
+    }
+    @{ Responses = $responses; RelationshipStatus = $case.relationshipStatus }
+})
+$roleDetails = Get-Content (Join-Path $PSScriptRoot "role-details.json") -Raw | ConvertFrom-Json -AsHashtable
+$scenarios += @{ Name = "role-details"; Responses = $roleDetails }
+foreach ($scenario in $scenarios) {
+    $script:calls.Clear()
+    $script:OutcomeSent = $false
+    $script:timeoutDetail = $scenario.Timeout
+    $script:secondListPage = $scenario.Page
+    $script:listResponses = $scenario.Responses
+    $script:privateDetail = $scenario.PrivateDetail
+    $script:relationshipStatus = $scenario.RelationshipStatus
+    $output = [System.Collections.Generic.List[string]]::new()
+    $errorText = $null
+    try { Invoke-TvBackup 2>&1 | ForEach-Object { $output.Add([string]$_) } } catch { $errorText = $_.Exception.Message }
+    $newerWrite = $script:calls | Where-Object { $_.method -eq "Put" -and $_.uri -like "*/metadata.json" }
+    $newer = @{ Name = "newer"; Metadata = ConvertFrom-TvJson $newerWrite.body }
+    $compared = Get-TvBackupDrifts -Older $older -Newer $newer -Types (Get-TvTypes) -ReadItem {
+        param($backup, $file)
+        $root = if ($backup -eq "older") { $baselineManifestWrite.uri } else { $newerWrite.uri }
+        $escapedFile = ($file.Split('/') | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+        $uri = $root -replace 'metadata.json$', $escapedFile
+        $reads = if ($backup -eq "older") { $baselineCalls } else { $script:calls }
+        $write = $reads | Where-Object { $_.method -eq "Put" -and $_.uri -eq $uri }
+        if ($write) { return ConvertFrom-TvJson $write.body }
+        return $null
+    }
+    Write-Output (@{ scenario = $scenario.Name; calls = @($script:calls.ToArray()); output = $output.ToArray(); error = $errorText; compared = $compared } | ConvertTo-Json -Compress -Depth 10)
+}
+
+# Last: compare two complete cloud backups with five deletions, updates and creations each.
+$script:listResponses = @{}
+$script:timeoutDetail = $false
+$script:secondListPage = $null
+$script:privateDetail = $false
+$script:relationshipStatus = $null
 $script:calls.Clear()
 $script:OutcomeSent = $false
 $script:failAuditReceipt = $false

@@ -14,7 +14,7 @@ Open **Changes** in the sidebar, then choose a screen at the top of the page. Wi
 | Dev to Prod | No | Yes | Yes |
 | Baseline upgrades | No | Yes | Yes |
 
-On Pro, Dev to Prod runs between the two tenants of your license, or between two tenants that each run a Pro trial on this computer. When the selected tenant's plan includes none of these screens, the **Changes** entry in the sidebar shows a **Pro** badge. It still opens Changes. On a plan that does not include a screen, the tab shows a plan badge and a locked preview that describes what the screen does, with **See plans**. Promotions and upgrades that were already created and stored on an earlier plan stay readable after a downgrade; only creating new ones needs the plan. See [Plans and features](/licensing/).
+Dev to Prod runs between any two connected tenants with Pro, a Pro trial or MSP. Each tenant can have its own license. When the selected tenant's plan includes none of these screens, the **Changes** entry in the sidebar shows a **Pro** badge. It still opens Changes. On a plan that does not include a screen, the tab shows a plan badge and a locked preview that describes what the screen does, with **See plans**. Promotions and upgrades that were already created and stored on an earlier plan stay readable after a downgrade; only creating new ones needs the plan. See [Plans and features](/licensing/).
 
 Every approval, rejection, apply and rollback from this hub is recorded in the [audit log](/audit-log/): approvals and rejections with the reviewer and decision note, applies and rollbacks as applied or rolled back change sets.
 
@@ -36,7 +36,7 @@ To copy policies to several tenants, or to keep updating the same policies in a 
 
 ### Before you start
 
-* Connect both tenants and make sure one license covers both, or that each of them runs a Pro trial. On Pro the source must be the other tenant of the same license, or, during a trial, another tenant that also runs a Pro trial; the app enforces this. If no other tenant is connected, the screen says "Connect the development tenant covered by the same license to promote from it. Two tenants that each run a Pro trial also work."
+* Connect the development and production tenants. Each needs Pro, a Pro trial or MSP.
 * Supported types are Settings Catalog policies, compliance policies, endpoint security policies and device configuration profiles. Other policy types cannot be promoted and are blocked with an explicit finding when planned.
 
 ### Plan a promotion
@@ -63,7 +63,7 @@ You can plan at most 25 policies at once.
 ### Review and apply
 
 1. In **Promotions**, click the planned promotion. Each policy shows **ready** or **blocked**, whether it creates a new policy or updates an existing one, and its findings. Blocking findings must be resolved before the change set can be applied.
-2. When a plan is blocked, use **Dependency mappings** to map each tenant specific reference, such as a group, filter or scope tag, to its target in the destination, tick to confirm each mapping, then click **Plan again**.
+2. When a plan is blocked, use **Dependency mappings** to map each tenant-specific reference to its target in the destination. For groups, search by the start of the group name or paste an object ID to search for that group. Select the named result and review its kind and member counts. Tick **Confirmed** for each mapping, then click **Plan again**. Group mappings require [group read access](/security/permissions/#group-read-groupmemberreadall) in the destination.
 3. Work through the change set as described in [How change sets work](#how-change-sets-work): review against the live tenant, approve, then apply. Production is backed up and its current state is captured before anything is written.
 4. After an apply, use the **Rollback** change set on the same promotion to review, approve and apply the reverse change.
 

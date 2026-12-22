@@ -3,7 +3,7 @@ import { createCipheriv, createHash, createHmac, randomBytes, randomUUID } from 
 import { mkdtemp, readFile, rm, writeFile, readdir, mkdir } from "node:fs/promises"
 import { readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import JSZip from "jszip"
 import { build } from "esbuild"
 import { spawn } from "node:child_process"
@@ -21,6 +21,14 @@ import { ingestContent, type ContentEncryption } from "../src/main/app-backup/co
 import { appRestoreAuditItem, restoreAppWithAudit, restoreCapturedApp, type AppRestoreAuditObservation } from "../src/main/app-backup/restore"
 import { restoreGraph, putRestoreBlock, type RestoreGraph } from "../src/main/app-backup/restore-graph"
 import { assertRestoredSettings, readRestoreSnapshot, restoreBody, snapshotHash, type AppRestoreSnapshot } from "../src/main/app-backup/restore-snapshot"
+import { executionMetadata } from "../src/main/api/execution-metadata"
+import { createBridgedFetch } from "../src/main/api/fetch-bridge"
+import { FetchPreconditionError } from "../src/main/api/network-error"
+import { fetchPrecondition } from "../src/shared/fetch-precondition"
+import { RESOURCE_SCOPES } from "../src/shared/constants"
+import { ConnectionCapabilities } from "../src/main/auth/connection-capabilities"
+import { START_NOW_REMOVED_REASON, TENUVAULT_CLIENT_ID, type TenantConnection } from "../src/shared/tenant-connection"
+import { resourcePackScopes, tenantPermissionPacks } from "../src/shared/services/permission-packs"
 import { encryptRestoreContent, newRestoreSecrets } from "../src/main/app-backup/restore-encryption"
 
 const tenant = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", target = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff", appId = "33333333-3333-3333-3333-333333333333"
@@ -76,6 +84,186 @@ function destination() {
   return { graph, fetcher, calls, get app() { return app }, get wire() { return wire }, loseCreate: () => { failCreateResponse = true }, assign: () => { assigned = true } }
 }
 const options = (d: ReturnType<typeof destination>, signal = new AbortController().signal) => ({ graph: d.graph, fetch: d.fetcher as typeof fetch, signal, progress: vi.fn(), wait: async () => {} })
+
+it.each(["before block", "before block list", "read-only switch", "Intune downgrade before block", "Intune downgrade before block list"])("checks the admitted connection %s", async boundary => {
+  const f = await fixture(), d = destination()
+  const packOptions = { azure: false, audit: false }
+  let packs = tenantPermissionPacks({ intune: { access: "restore" }, entra: { access: "restore" } }, packOptions)
+  let enabled = true
+  let connection: TenantConnection = {
+    version: 1, method: "tenuvaultApp", clientId: TENUVAULT_CLIENT_ID, origin: "wizard", createdAt: "", updatedAt: "",
+    graphScopes: resourcePackScopes(packs, "graph"),
+  }
+  const caps = new ConnectionCapabilities(() => connection, () => packs, async () => enabled)
+  const progress = vi.fn((value: import("../src/shared/app-sources/types").AppRestoreProgress) => {
+    if (value.phase !== "uploading") return
+    if (boundary === "before block" || (boundary === "before block list" && value.uploadedBytes > 0)) enabled = false
+    if (boundary === "read-only switch") connection = { ...connection, method: null, clientId: "", needsSignInMethod: true }
+    if (boundary === "Intune downgrade before block" || (boundary === "Intune downgrade before block list" && value.uploadedBytes > 0)) {
+      packs = tenantPermissionPacks({ intune: { access: "backup" }, entra: { access: "restore" } }, packOptions)
+    }
+  })
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const url = new URL(String(input))
+    if (url.hostname.endsWith(".blob.core.windows.net")) return d.fetcher(input, init)
+    return Response.json(await d.graph(init?.method as "GET" | "POST" | "PATCH", url.href, init?.body ? JSON.parse(String(init.body)) : undefined))
+  })
+  await expect(restoreAppWithAudit(f.store, f.source, snapshot, target, "Restored", {
+    getGraphToken: async () => "fixture-token", fetch, signal: new AbortController().signal, progress, operationId: randomUUID(),
+    authorizeUpload: () => caps.requireAppRestoreWrite(target, TENUVAULT_CLIENT_ID),
+  })).rejects.toThrow(boundary === "read-only switch" ? START_NOW_REMOVED_REASON : boundary.startsWith("Intune") ? "This tenant has no restore access for this service yet. Choose Add access in the restore or deployment review, then try again." : "temporarily unavailable")
+  expect(d.fetcher).toHaveBeenCalledTimes(boundary.endsWith("before block list") ? 1 : 0)
+})
+
+it.each([
+  ["ownApp", appId, "ownApp", tenant, true],
+  ["ownApp", appId, "tenuvaultApp", TENUVAULT_CLIENT_ID, false],
+  ["tenuvaultApp", TENUVAULT_CLIENT_ID, "ownApp", tenant, false],
+] as const)("handles a switch from %s (%s) to %s (%s) between installer blocks", async (method, clientId, nextMethod, nextClient, completes) => {
+  const f = await fixture(snapshot, true), d = destination()
+  const packs = tenantPermissionPacks({ intune: { access: "restore" } }, { azure: false, audit: false })
+  let connection: TenantConnection = {
+    version: 1, method, clientId, origin: "wizard", createdAt: "", updatedAt: "",
+    graphScopes: resourcePackScopes(packs, "graph"),
+  }
+  const caps = new ConnectionCapabilities(() => connection, () => packs, async () => true)
+  const authorizeRestore = () => caps.requireAppRestoreWrite(target, clientId)
+  const graphClients: string[] = []
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const url = new URL(String(input))
+    if (url.hostname.endsWith(".blob.core.windows.net")) {
+      const response = await d.fetcher(input, init)
+      if (d.fetcher.mock.calls.length === 1) connection = { ...connection, method: nextMethod, clientId: nextClient }
+      return response
+    }
+    graphClients.push(new Headers(init?.headers).get("authorization")!.slice("Bearer ".length))
+    return Response.json(await d.graph(init?.method as "GET" | "POST" | "PATCH", url.href, init?.body ? JSON.parse(String(init.body)) : undefined))
+  })
+  const work = restoreAppWithAudit(f.store, f.source, snapshot, target, "Restored", {
+    getGraphToken: async () => {
+      const currentClient = connection.clientId
+      await authorizeRestore()
+      return currentClient
+    },
+    authorizeUpload: authorizeRestore,
+    fetch, signal: new AbortController().signal, progress: vi.fn(), operationId: randomUUID(),
+  })
+  if (completes) {
+    await work
+    expect(d.fetcher.mock.calls.length).toBeGreaterThan(2)
+    expect(graphClients[0]).toBe(clientId)
+    expect(graphClients.at(-1)).toBe(nextClient)
+  } else {
+    await expect(work).rejects.toThrow("sign-in method changed")
+    expect(d.fetcher).toHaveBeenCalledTimes(1)
+    expect(graphClients.every(client => client === clientId)).toBe(true)
+  }
+})
+
+it.each(["during preflight", "during token acquisition", "during bridge availability", "before app creation dispatch", "between uploads"] as const)("stops an installer restore when its source needs a sign-in method %s", async boundary => {
+  const f = await fixture(snapshot, boundary === "between uploads"), d = destination()
+  const own: TenantConnection = { version: 1, method: "ownApp", clientId: appId, origin: "wizard", createdAt: "", updatedAt: "", graphScopes: [] }
+  let sourceConnection = own
+  const switchSource = () => { sourceConnection = { ...own, method: null, clientId: "", needsSignInMethod: true } }
+  const beforeCreation = boundary === "before app creation dispatch"
+  const throughBridge = boundary === "during bridge availability" || beforeCreation
+  const packs = tenantPermissionPacks({ intune: { access: "restore" } }, { azure: false, audit: false })
+  const scopes = resourcePackScopes(packs, "graph")
+  const shared: TenantConnection = { ...own, method: "tenuvaultApp", clientId: TENUVAULT_CLIENT_ID, graphScopes: scopes }
+  let availabilityChecks = 0
+  const caps = new ConnectionCapabilities(id => id === tenant ? sourceConnection : throughBridge ? shared : own, () => packs, async () => {
+    if (++availabilityChecks === (beforeCreation ? 4 : 2)) {
+      await Promise.resolve()
+      switchSource()
+    }
+    return true
+  })
+  if (throughBridge) caps.requireIssuedToken(target, TENUVAULT_CLIENT_ID, RESOURCE_SCOPES.graph, "fixture-token", { grantedScopes: scopes })
+  const network = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+    const url = new URL(String(input))
+    if (url.hostname.endsWith(".blob.core.windows.net")) {
+      const response = await d.fetcher(input, init)
+      if (boundary === "between uploads" && d.fetcher.mock.calls.length === 1) switchSource()
+      return response
+    }
+    return Response.json(await d.graph(init?.method as "GET" | "POST" | "PATCH", url.href, init?.body ? JSON.parse(String(init.body)) : undefined))
+  })
+  const fetch = throughBridge ? createBridgedFetch({
+    dispatch: vi.fn(), getDelegatedToken: vi.fn(), fetch: network,
+    authorizeRequest: (url, input, init, tenant) => caps.authorizeRequest(url, input, init, tenant),
+  }) : network
+  const service = new AppSourceService({
+    restoreAuthorization: (source, destination) => caps.appRestoreAuthorization(source, destination),
+    restorePlan: async () => {
+      if (boundary === "during preflight") switchSource()
+      return "pro"
+    },
+    restore: (store, source, settings, destination, name, signal, progress, operationId, authorizeRestore) =>
+      restoreAppWithAudit(store, source, settings, destination, name, {
+        getGraphToken: async () => {
+          if (boundary === "during token acquisition") switchSource()
+          return "fixture-token"
+        },
+        authorizeDispatch: authorizeRestore,
+        authorizeUpload: authorizeRestore ?? (() => caps.requireAppRestoreWrite(destination, own.clientId)),
+        fetch, signal, progress, operationId,
+      }),
+    knownTenant: id => [tenant, target].includes(id), folder: () => f.root, keys: () => [f.master], setFolder: vi.fn(),
+    pickFolder: vi.fn(), pickExport: vi.fn(), openFolder: vi.fn(), confirmNewStore: vi.fn(), checkDevice: vi.fn(),
+    signIn: vi.fn(), details: vi.fn(), apps: vi.fn(), printDetails: vi.fn(), downloadScript: vi.fn(),
+  })
+  await expect(service.restore(tenant, randomUUID(), f.source.id, target, "Restored", snapshotHash(snapshot))).rejects.toThrow(START_NOW_REMOVED_REASON)
+  if (throughBridge) expect(availabilityChecks).toBe(beforeCreation ? 4 : 2)
+  expect(d.fetcher).toHaveBeenCalledTimes(boundary === "between uploads" ? 1 : 0)
+  if (beforeCreation) {
+    expect(network.mock.calls.map(([, init]) => init?.method)).toEqual(["GET"])
+    sourceConnection = own
+    await expect(service.restore(tenant, randomUUID(), f.source.id, target, "Restored", snapshotHash(snapshot))).resolves.toMatchObject({ sourceId: f.source.id })
+  } else {
+    if (boundary !== "between uploads") expect(network).not.toHaveBeenCalled()
+    expect(d.calls.some(([method, path]) => method === "PATCH" || path.endsWith("/commit"))).toBe(false)
+  }
+})
+
+it.each(["block", "blocklist"])("checks both installer participants before the bridge dispatches the %s upload", async upload => {
+  for (const reason of ["switch", "availability"] as const) {
+    const f = await fixture(), d = destination()
+    const own: TenantConnection = { version: 1, method: "ownApp", clientId: appId, origin: "wizard", createdAt: "", updatedAt: "" }
+    let source: TenantConnection = { ...own, method: "tenuvaultApp", clientId: TENUVAULT_CLIENT_ID }
+    let enabled = true
+    let attempted = false
+    const caps = new ConnectionCapabilities(id => id === tenant ? source : own, undefined, async () => true, () => enabled)
+    caps.requireIssuedToken(target, own.clientId, RESOURCE_SCOPES.graph, "fixture-token")
+    const fetch = createBridgedFetch({
+      dispatch: vi.fn(), getDelegatedToken: vi.fn(),
+      fetch: async (input, init) => {
+        const url = new URL(String(input))
+        if (url.hostname.endsWith(".blob.core.windows.net")) return d.fetcher(input, init)
+        return Response.json(await d.graph(init?.method as "GET" | "POST" | "PATCH", url.href, init?.body ? JSON.parse(String(init.body)) : undefined))
+      },
+      authorizeRequest: (url, input, init, tenant) => {
+        const authorization = caps.authorizeRequest(url, input, init, tenant)
+        if (url.searchParams.get("comp") === upload) {
+          attempted = true
+          queueMicrotask(() => {
+            if (reason === "switch") source = { ...own, method: null, clientId: "", needsSignInMethod: true }
+            else enabled = false
+          })
+        }
+        return authorization
+      },
+    })
+    const authorization = caps.appRestoreAuthorization(tenant, target)
+    await expect(executionMetadata.run({ connections: authorization.connections, appRestoreDestination: target }, () =>
+      restoreAppWithAudit(f.store, f.source, snapshot, target, "Restored", {
+        getGraphToken: async () => "fixture-token", fetch, signal: new AbortController().signal, operationId: randomUUID(), progress: vi.fn(),
+        authorizeDispatch: authorization.authorize, authorizeUpload: authorization.authorize,
+      })), reason).rejects.toThrow(reason === "switch" ? START_NOW_REMOVED_REASON : "temporarily unavailable")
+    expect(attempted).toBe(true)
+    expect(d.fetcher.mock.calls.map(([input]) => new URL(String(input)).searchParams.get("comp"))).toEqual(upload === "blocklist" ? ["block"] : [])
+    expect(d.calls.some(([method, path]) => method === "PATCH" || path.endsWith("/commit"))).toBe(false)
+  }
+})
 
 describe("app restore snapshots", () => {
   it("retains full scripts encrypted, survives key rotation and rejects cross-tenant reads and tampering", async () => {
@@ -294,12 +482,12 @@ it.each(["cancelled", "failed"] as const)("queues one %s preflight outcome witho
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
   try {
     const operation = restoreAppWithAudit(f.store, f.source, snapshot, target, "Restored", {
-      operationId, getGraphToken, fetch, signal: controller.signal, progress: vi.fn(),
+      operationId, getGraphToken, authorizeUpload: async () => {}, fetch, signal: controller.signal, progress: vi.fn(),
     })
     await signingIn
     if (status === "cancelled") controller.abort()
     release()
-    await expect(operation).rejects.toThrow(status === "cancelled" ? "aborted" : "destination request was interrupted")
+    await expect(operation).rejects.toThrow(status === "cancelled" ? "aborted" : "Microsoft sign-in for the destination failed before any change was sent.")
     expect(getGraphToken).toHaveBeenCalledOnce()
     expect(read).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
@@ -444,6 +632,60 @@ it("keeps destination tokens off storage and rejects foreign origins before fetc
   expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("/beta/"), expect.objectContaining({ headers: expect.objectContaining({ authorization: "Bearer destination-token" }), redirect: "error" }))
 })
 
+it("classifies sign-in and authorization failures before dispatch", async () => {
+  const fetcher = vi.fn<typeof fetch>()
+  const signal = new AbortController().signal
+  const url = "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps"
+  const authorizationFails = restoreGraph(async () => "destination-token", fetcher, signal,
+    vi.fn().mockRejectedValue(new Error("connection changed")))
+  const tokenFails = restoreGraph(vi.fn().mockRejectedValue(new Error("token failed")), fetcher, signal)
+
+  const authorizationResult = authorizationFails("POST", url, {})
+  await expect(authorizationResult).rejects.toBeInstanceOf(FetchPreconditionError)
+  await expect(authorizationResult).rejects.toThrow("connection changed")
+  await expect(tokenFails("POST", url, {})).rejects.toBeInstanceOf(FetchPreconditionError)
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it("classifies refused upload authorization before dispatch", async () => {
+  const fetcher = vi.fn<typeof fetch>()
+  const message = "connection changed"
+  const authorizeUpload = vi.fn().mockRejectedValue(new Error(message))
+  const result = putRestoreBlock("https://example.blob.core.windows.net/file?sig=test", { comp: "block" },
+    Buffer.from("test"), fetcher, new AbortController().signal, authorizeUpload)
+
+  await expect(result).rejects.toBeInstanceOf(FetchPreconditionError)
+  expect(fetchPrecondition(await result.catch((error: unknown) => error))).toEqual({ message })
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it("keeps an abort during upload authorization as the abort", async () => {
+  const fetcher = vi.fn<typeof fetch>()
+  const controller = new AbortController()
+  const authorizeUpload = vi.fn(async () => {
+    controller.abort()
+    throw new Error("connection changed")
+  })
+  const result = putRestoreBlock("https://example.blob.core.windows.net/file?sig=test", { comp: "block" },
+    Buffer.from("test"), fetcher, controller.signal, authorizeUpload)
+
+  await expect(result).rejects.toBe(controller.signal.reason)
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it("uses the precondition helper to wrap existing errors in src/main", async () => {
+  const root = join(import.meta.dirname, "../src/main")
+  const helper = join(root, "api/network-error.ts")
+  const directWrap = /\bnew\s+FetchPreconditionError\s*\(\s*[$\w]+\s*,?\s*\)/
+  const offenders: string[] = []
+  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith(".ts")) continue
+    const path = join(entry.parentPath, entry.name)
+    if (path !== helper && directWrap.test(await readFile(path, "utf8"))) offenders.push(relative(root, path))
+  }
+  expect(offenders.sort(), "Use asPrecondition(error) to wrap existing errors in src/main.").toEqual([])
+})
+
 it("uses fresh ProfileVersion1 keys and refuses altered content on the second encryption pass", async () => {
   const plain = Buffer.from("captured installer"), expected = { bytes: plain.length, sha256: createHash("sha256").update(plain).digest("hex") }, secrets = newRestoreSecrets(), result: { profile?: ContentEncryption } = {}
   for await (const _ of encryptRestoreContent(stream(plain), secrets, expected, result)) { /* First verification pass. */ }
@@ -544,4 +786,106 @@ it("records a resumed draft as created and a read-only refusal as failed for the
   expect(appRestoreAuditItem(original, audit.mock.lastCall?.[0])).toMatchObject({
     outcome: "created", targetId: d.app!.id, applied: [{ operation: "publish", field: "content" }],
   })
+})
+
+it.each([400, 403, 429, "lost response"] as const)(
+  "retries a rejected creation safely after %s",
+  async (status) => {
+    const f = await fixture(),
+      d = destination()
+    let attempts = 0
+    const send: typeof fetch = async (input, init) => {
+      const url = new URL(String(input))
+      const method = init!.method as "GET" | "POST" | "PATCH"
+      const create = method === "POST" && url.pathname.endsWith("/mobileApps")
+      if (create && ++attempts === 1 && typeof status === "number") {
+        return Response.json({ error: { code: "Rejected" } }, { status })
+      }
+      const result = await d.graph(method, url.href, init?.body ? JSON.parse(String(init.body)) : undefined)
+      if (create && attempts === 1 && status === "lost response") throw new Error("lost response")
+      return Response.json(result)
+    }
+    const run = () => {
+      const opts = options(d)
+      return restoreCapturedApp(
+        new AppSourceStore(f.root, () => [f.master]),
+        f.source,
+        snapshot,
+        target,
+        "Restored",
+        { ...opts, graph: restoreGraph(async () => "mock", send, opts.signal) },
+      )
+    }
+    await expect(run()).rejects.toThrow(typeof status === "number" ? "HTTP " + status : "interrupted")
+    expect(attempts).toBe(1)
+    expect(d.app === null).toBe(typeof status === "number")
+    await expect(run()).resolves.toMatchObject({ tenantId: target, contentVersion: "1" })
+    expect(attempts).toBe(status === "lost response" ? 1 : 2)
+    expect(d.calls.filter(([m, path]) => m === "POST" && path.endsWith("/mobileApps"))).toHaveLength(1)
+  },
+)
+
+it("allows retry after cancelling during token acquisition before the creation is dispatched", async () => {
+  const f = await fixture()
+  const d = destination()
+  const cancel = new AbortController()
+  let tokens = 0
+  const send: typeof fetch = async (input, init) => {
+    const method = init!.method as "GET" | "POST" | "PATCH"
+    const result = await d.graph(method, String(input), init?.body ? JSON.parse(String(init.body)) : undefined)
+    return Response.json(result)
+  }
+  const graph = restoreGraph(async () => {
+    // The first token is for the initial destination read. No create was sent yet.
+    if (++tokens === 2) cancel.abort()
+    return "mock"
+  }, send, cancel.signal)
+  await expect(restoreCapturedApp(f.store, f.source, snapshot, target, "Restored", {
+    ...options(d, cancel.signal), graph,
+  })).rejects.toMatchObject({name:"AbortError"})
+  expect(d.calls.map(([method]) => method)).toEqual(["GET"])
+  expect(d.app).toBeNull()
+  const reopened = new AppSourceStore(f.root, () => [f.master])
+  await expect(restoreCapturedApp(reopened, f.source, snapshot, target, "Restored", options(d))).resolves.toMatchObject({ tenantId: target, contentVersion: "1" })
+})
+
+it.each([408, 503, "cancel after dispatch"] as const)("keeps an ambiguous create pending after %s and requires explicit review", async failure => {
+  const f = await fixture(), d = destination(), controller = new AbortController()
+  const send: typeof fetch = async (_url, init) => {
+    if (init?.method === "GET") return Response.json({ value: [] })
+    if (failure === "cancel after dispatch") {
+      controller.abort()
+      throw controller.signal.reason
+    }
+    return new Response(null, { status: failure })
+  }
+  const opts = options(d, controller.signal)
+  const audit = vi.fn<(state: AppRestoreAuditObservation) => void>()
+  await expect(restoreCapturedApp(f.store, f.source, snapshot, target, "Restored", {
+    ...opts, graph: restoreGraph(async () => "token", send, controller.signal), audit,
+  })).rejects.toThrow()
+  expect(appRestoreAuditItem({ folder: "Apps", outcome: "unattempted" }, audit.mock.lastCall?.[0], true).outcome).toBe("uncertain")
+  const reopened = new AppSourceStore(f.root, () => [f.master])
+  const record = await reopened.readRestoreRecord<{ creationStarted: boolean; id: string }>(tenant, f.source.id, target)
+  expect(record?.creationStarted).toBe(true)
+  const confirm = vi.fn(async () => false)
+  const resume = () => restoreCapturedApp(reopened, f.source, snapshot, target, "Restored", { ...options(d), confirmMissingCreation: confirm })
+  await expect(resume()).rejects.toThrow("could not be confirmed")
+  expect(confirm).toHaveBeenCalledWith(`[TenuVault restore ${record!.id}]`)
+  expect(d.app).toBeNull()
+  confirm.mockResolvedValue(true)
+  await expect(resume()).resolves.toMatchObject({ tenantId: target })
+  expect(d.calls.filter(([method, path]) => method === "POST" && path.endsWith("/mobileApps"))).toHaveLength(1)
+})
+
+it("checks again for a delayed app after review and never recreates it", async () => {
+  const f = await fixture(), d = destination()
+  d.loseCreate()
+  await expect(restoreCapturedApp(f.store, f.source, snapshot, target, "Restored", options(d))).rejects.toThrow("Lost create")
+  let visible = false
+  const graph: RestoreGraph = (method, url, body) => !visible && url.includes("$select=id,notes")
+    ? Promise.resolve({ value: [] }) : d.graph(method, url, body)
+  const confirmMissingCreation = async () => { visible = true; return true }
+  await expect(restoreCapturedApp(f.store, f.source, snapshot, target, "Restored", { ...options(d), graph, confirmMissingCreation })).resolves.toMatchObject({ tenantId: target })
+  expect(d.calls.filter(([method, path]) => method === "POST" && path.endsWith("/mobileApps"))).toHaveLength(1)
 })

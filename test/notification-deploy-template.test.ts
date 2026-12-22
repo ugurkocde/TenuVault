@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { deployWatcherToAzureUrl, parseWatcherSetup } from "../src/shared/notifications/setup"
+import { MIN_WATCHER_RUNBOOK_VERSION, WEBHOOK_SETTINGS_RUNBOOK_VERSION, versionAtLeast } from "../src/shared/notifications/watcher-deploy"
 
 interface ArmResource {
   type: string
@@ -42,7 +44,17 @@ describe("the watcher Deploy to Azure template", () => {
     expect(setupScript).toContain("-Type PowerShell ")
     const runbookResource = template.resources.find((resource) => resource.type === "Microsoft.Automation/automationAccounts/runbooks")!
     expect(runbookResource.properties.runbookType).toBe("PowerShell")
-    expect(template.parameters.runbookUri?.defaultValue).toBe("https://raw.githubusercontent.com/ugurkocde/TenuVault/main/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1")
+  })
+
+  it("pins the default download to a commit with the bundled runbook", () => {
+    // Nightlies ship before the stable tag exists. Verify the raw download and
+    // update its commit and digest together whenever the bundled script changes.
+    expect(template.parameters.runbookUri?.defaultValue).toBe("https://raw.githubusercontent.com/ugurkocde/TenuVault/36206b4f90bc81a8e5ec8750f20b8bc55914948b/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1")
+    expect(createHash("sha256").update(runbook.replace(/\r\n/g, "\n")).digest("hex")).toBe("39c63ac213130d15a1533b86346fcc96f905d27cbaf47821b0889775748b2422")
+    const version = runbook.match(/^\$runbookVersion = "([^"]+)"$/m)?.[1]
+    expect(versionAtLeast(version ?? "", MIN_WATCHER_RUNBOOK_VERSION)).toBe(true)
+    // The app copies webhook presets, formats and headers only to a runbook that reads them.
+    expect(versionAtLeast(version ?? "", WEBHOOK_SETTINGS_RUNBOOK_VERSION)).toBe(true)
   })
 
   it("writes every Automation variable the runbook reads, secrets encrypted", () => {
@@ -50,12 +62,15 @@ describe("the watcher Deploy to Azure template", () => {
     expect(read.length).toBeGreaterThanOrEqual(14)
     const written = JSON.stringify(template.resources.filter((resource) => resource.type === "Microsoft.Automation/automationAccounts/variables")) + JSON.stringify(template.variables)
     for (const name of read) expect(written, name).toContain(name)
+    // One variable holds the whole webhook, so a run never reads only a part of it. The separate ones are not written.
+    for (const name of ["Secret", "Format", "Preset", "HeaderName"]) expect(written).not.toContain(`TenuVaultWebhook${name}`)
+    for (const [key, parameter] of [["url", "webhookUrl"], ["secret", "webhookSecret"], ["format", "webhookFormat"], ["preset", "webhookPreset"], ["headerName", "webhookHeaderName"]]) expect(written).toContain(`'${key}', parameters('${parameter}')`)
     for (const secret of ["webhookUrl", "webhookSecret", "teamsWebhookUrl"]) expect(template.parameters[secret]?.type, secret).toBe("securestring")
     const encrypted = template.resources.filter((resource) => resource.type === "Microsoft.Automation/automationAccounts/variables" && resource.properties.isEncrypted === true)
     expect(encrypted.length).toBe(3)
     expect(JSON.stringify(encrypted)).toContain("TenuVaultTeamsWebhookUrl")
     expect(JSON.stringify(encrypted)).toContain("TenuVaultWebhookUrl")
-    expect(JSON.stringify(encrypted)).toContain("TenuVaultWebhookSecret")
+    expect(JSON.stringify(encrypted)).toContain("/TenuVaultWebhook')")
     // Automation string variables are stored JSON encoded, not just wrapped in quotes: a
     // Teams card layout is itself JSON, and plain quoting would corrupt it at deploy time.
     const values = template.resources.filter((resource) => resource.type === "Microsoft.Automation/automationAccounts/variables").map((resource) => String(resource.properties.value))

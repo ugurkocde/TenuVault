@@ -3,9 +3,11 @@ title: "Audit log"
 description: See what TenuVault did for a tenant, who did it and whether it worked, and export the history.
 ---
 
-The audit log is TenuVault's own operation history. It is not a complete Microsoft tenant audit: it does not show changes made in the Intune admin center, by other tools or by other administrators. Use the Microsoft Entra and Intune audit logs for those.
+The audit log is TenuVault's own operation history. It is not a complete Microsoft tenant audit: it does not show changes made in Microsoft admin centers, through other tools or by other administrators. Use the Microsoft Entra and Intune audit logs for those.
 
 The audit log records the actions TenuVault performs for a tenant: backups, downloads, restores, reverts, baseline deployments and change set applies and rollbacks. Each job records what ran, which identity ran it and the result. The log is stored with the tenant’s backups, in your own storage.
+
+An operation started through the [Local MCP](/mcp/) uses the same audit trail. The MCP client receives an action ID for correlation. Client names and AI-provided reasons are unverified and stay out of the tenant audit entry. Read requests, denials and expired requests appear in **Local MCP → Recent activity** for this app session.
 
 ## What is recorded
 
@@ -21,7 +23,7 @@ The audit log records the actions TenuVault performs for a tenant: backups, down
 | Restore policy as an unassigned copy | POLICY RESTORED | **Restore as copy** or **Restore previous version as copy** on the Drift Detection page |
 | Create unassigned baseline policy | POLICY CREATED | A policy is created from [Framework coverage](/baselines/frameworks/), one entry per policy |
 | Deploy OpenIntuneBaseline policies | POLICY CREATED | An [OpenIntuneBaseline](/baselines/quick-start/) deployment ends, with the counts of created, updated, skipped and failed policies |
-| Reset OpenIntuneBaseline policy drift | POLICY RESTORED | **Fix drift** in OpenIntuneBaseline Policy Validation ends |
+| Reset OpenIntuneBaseline policy drift | POLICY RESTORED | **Fix drift** ends after a run to create an unassigned policy or replace an existing policy |
 | Undo OpenIntuneBaseline run | POLICY REVERTED | An OpenIntuneBaseline deployment or drift fix is undone |
 | Apply change set | CHANGE_SET_APPLIED | An apply of a reviewed change set ends in promotion, a baseline upgrade, a custom baseline deployment or standard adoption, with the counts of verified, failed, uncertain and not attempted operations |
 | Roll back change set | CHANGE_SET_ROLLED_BACK | An apply of a rollback change set ends, with the same operation counts |

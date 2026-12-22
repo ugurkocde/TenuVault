@@ -5,12 +5,19 @@ import { describe, expect, it, vi } from "vitest"
 import { BackupSchedulePanel } from "../src/renderer/components/BackupSchedulePanel"
 import type { BackupSchedule } from "../src/shared/ipc"
 
-const state = vi.hoisted(() => ({ schedules: [] as BackupSchedule[] }))
+const state = vi.hoisted(() => ({ warm: false, schedules: [] as BackupSchedule[] }))
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useEffect: () => undefined,
 }))
-vi.mock("@desktop/lib/bridge", () => ({ bridge: {} }))
+vi.mock("@desktop/lib/bridge", () => ({ bridge: { hostedSettings: {} } }))
+vi.mock("@desktop/components/SharedSetupNotice", async original => ({
+  ...await original<typeof import("../src/renderer/components/SharedSetupNotice")>(),
+  useHostedSetup: () => state.warm ? {
+    enabled: true, sharing: true, scheduleUsesValidatedStorage: true,
+    needsAccess: { storage: { missing: [], unconfirmed: ["Reader"] } },
+  } : undefined,
+}))
 vi.mock("@desktop/lib/schedules", async (original) => ({
   ...await original<typeof import("../src/renderer/lib/schedules")>(),
   useSchedules: () => ({ schedules: state.schedules, error: null, loading: false, reload: () => undefined }),
@@ -28,6 +35,17 @@ function lastAttempt(status: BackupSchedule["lastStatus"]): string {
 }
 
 describe("schedule panel last attempt", () => {
+  it("shows upcoming runs during a warm access timeout and keeps editing gated", () => {
+    state.schedules = [schedule]
+    state.warm = true
+    try {
+      const markup = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(BackupSchedulePanel, { tenantId: "tenant", tenantName: "Contoso" })))
+      expect(markup).toContain("Upcoming backups on this computer")
+      expect(markup).toContain("Confirm Azure access before editing")
+      expect(markup).not.toContain("paused in this profile")
+    } finally { state.warm = false }
+  })
+
   it.each([
     [undefined, "Last automatic backup<", "text-gray-500"],
     ["Cancelled", "Last automatic backup cancelled", "text-gray-500"],
@@ -39,4 +57,11 @@ describe("schedule panel last attempt", () => {
     expect(markup).toContain(icon)
     for (const other of ["text-gray-500", "text-red-600", "text-green-600"].filter((tone) => tone !== icon)) expect(markup).not.toContain(other)
   })
+})
+
+it("hides next run dates while Azure storage is paused", () => {
+  state.schedules = [{ ...schedule, pausedReason: "Paused: Azure storage needs Pro", nextRunAt: null }]
+  const markup = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(BackupSchedulePanel, { tenantId: "tenant", tenantName: "Contoso" })))
+  expect(markup).toContain("Paused: Azure storage needs Pro")
+  expect(markup).not.toContain("Next runs")
 })

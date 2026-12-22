@@ -1,14 +1,17 @@
-import { describe, expect, it } from "vitest"
+import { PACK_REQUIRED } from "../src/shared/services/modules"
+import { describe, expect, it, vi } from "vitest"
 import { applyChangeSet, approveChangeSet, CONTENT_DOMAIN, createChangeSet, KEPT_CHANGE_SETS, createRollbackChangeSet, getChangeSet, listChangeSets, previewChangeSet, previewRollback, rejectChangeSet, reviseChangeSet } from "../src/main/features/change-sets/engine"
 import type { FeatureDeps } from "../src/main/features/deps"
 import { FeatureError } from "../src/main/features/route"
-import { containsExpected, contentHashOf, diffConfigurations, REDACTED, sanitizeSnapshot, statusFromResults, type ChangeSetContent, type ChangeSetRecord } from "../src/main/features/change-sets/model"
+import { containsExpected, contentHashOf, diffConfigurations, matchesProposed, REDACTED, sanitizeSnapshot, statusFromResults, type ChangeSetContent, type ChangeSetRecord } from "../src/main/features/change-sets/model"
 import { typeForFolder, type Item } from "../src/shared/intune/registry"
 import { DOMAINS } from "../src/main/features/domains"
 import { MAX_RECORDS } from "../src/main/features/records"
+import { GROUP_CHECK_REQUIRED } from "../src/shared/group-access"
 import { fakeDeps, seedRecords, TENANT_A, TENANT_B } from "./feature-helpers"
 import { COMPLETE_BACKUP_METADATA, FakeTenant, setting, wire } from "./feature-change-sets-fakes"
 import { writeOperation } from "../src/main/features/change-sets/graph"
+import { graphCaller } from "../src/portal/lib/policies/graph-restore"
 
 const POLICIES = typeForFolder("ConfigurationPolicies")!
 
@@ -102,6 +105,12 @@ describe("change-set model", () => {
   it("treats null members as absent when comparing a read-back", () => {
     expect(containsExpected({ a: 1, b: null, c: [] }, { a: 1, d: 2 })).toBe(true)
     expect(containsExpected({ a: 1 }, { a: 2 })).toBe(false)
+  })
+
+  it("treats a setting left in Intune after its removal as a mismatch", () => {
+    const proposed = { name: "A", settings: [setting("a", "a_1")] }
+    expect(matchesProposed(POLICIES, proposed, { name: "A", settings: [setting("a", "a_1")] })).toBe(true)
+    expect(matchesProposed(POLICIES, proposed, { name: "A", settings: [setting("a", "a_1"), setting("b", "b_1")] })).toBe(false)
   })
 
   it("derives the change set status from per-operation outcomes", () => {
@@ -317,6 +326,30 @@ describe("change-set engine", () => {
     expect(context.tenant.writeCount()).toBe(0)
   })
 
+  it("saves a pre-dispatch refusal as failed and retries it after consent", async () => {
+    const context = setup()
+    const { record } = await threeOperations(context)
+    const preview = await approve(context, record.id)
+    const originalGraph = context.deps.graph
+    const refusal = Object.assign(new Error(PACK_REQUIRED), { name: "FetchPreconditionError" })
+    context.deps.graph = async (...options) => {
+      const graph = await originalGraph(...options)
+      return async (method, ...args) => {
+        if (method !== "GET") throw new Error("Write refused", { cause: refusal })
+        return graph(method, ...args)
+      }
+    }
+    const input = { id: record.id, contentHash: preview.contentHash, confirm: true }
+    const { body: first } = await context.post({ action: "apply", ...input })
+    expect(first.changeSet).toMatchObject({ status: "failed", results: {
+      "op-1": { status: "failed", message: `Not sent, nothing was changed. ${PACK_REQUIRED}` },
+    } })
+    expect(context.tenant.writeCount()).toBe(0)
+    context.deps.graph = originalGraph
+    const { body: retried } = await context.post({ action: "retry", ...input })
+    expect(retried.changeSet.status).toBe("applied")
+  })
+
   it("keeps interrupted writes uncertain and reconciles them on retry without repeating verified writes", async () => {
     const context = setup()
     const { record, existing } = await threeOperations(context)
@@ -363,7 +396,7 @@ describe("change-set engine", () => {
       const retried = (await context.post({ action: "retry", id: record.id, contentHash: preview.contentHash, confirm: true })).body.changeSet as ChangeSetRecord
       expect(retried.status).toBe("uncertain")
       expect(retried.results["op-1"]!.status).toBe("uncertain")
-      expect(retried.results["op-1"]!.message).toContain("may have written part of the update")
+      expect(retried.results["op-1"]!.message).toContain("The configuration matches the review, but the live assignments differ.")
       expect(retried.results["op-1"]!.message).not.toContain("Nothing was written")
     }
 
@@ -468,7 +501,187 @@ describe("change-set engine", () => {
   })
 })
 
+describe("rollback assignment checks across operations", () => {
+  async function setupRollback() {
+    const context = setup()
+    const groups = ["aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002"].map((id, index) => ({
+      id,
+      displayName: `Previous group ${index + 1}`,
+      securityEnabled: true,
+      groupTypes: [],
+    }))
+    const policies = groups.map((group, index) => {
+      context.tenant.groups.set(group.id, group)
+      return context.tenant.addPolicy({ name: `Policy ${index + 1}`, assignments: [{ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: group.id } }] })
+    })
+    const record = await createChangeSet(context.deps, TENANT_A, {
+      title: "Update two policies",
+      origin: { workflow: "standard-adoption" },
+      operations: policies.map((policy) => ({
+        folder: "ConfigurationPolicies",
+        action: "update",
+        targetId: policy.id as string,
+        proposed: { ...policy, description: "Updated" },
+        assignments: [],
+      })),
+    }, "Admin")
+    const review = await approve(context, record.id)
+    const applied = await context.post({ action: "apply", id: record.id, contentHash: review.contentHash, confirm: true })
+    expect(applied.body.changeSet.status).toBe("applied")
+    const rollback = await context.post({ action: "rollback-create", id: record.id })
+    expect(rollback.status).toBe(200)
+    return { ...context, groups, policies, originalId: record.id, rollbackId: rollback.body.changeSet.id as string }
+  }
+
+  it("identifies only the affected policy when one of two captured groups is deleted", async () => {
+    const context = await setupRollback()
+    const deleted = context.groups[1]!
+    context.tenant.groups.delete(deleted.id)
+    const preview = await context.post({ action: "rollback-preview", id: context.originalId })
+    expect(preview.body.operations).toMatchObject([
+      { name: "Policy 1", blocked: null },
+      { name: "Policy 2", blocked: expect.stringContaining(deleted.id) },
+    ])
+    const review = await context.post({ action: "preview", id: context.rollbackId })
+    expect(review.body.operations).toMatchObject([
+      { name: "Policy 1", blockers: [] },
+      { name: "Policy 2", blockers: [expect.stringContaining(deleted.id)] },
+    ])
+    expect(review.body.blockers).toHaveLength(1)
+
+    const revised = await context.post({ action: "revise", id: context.rollbackId, removeKeys: ["op-2"] })
+    expect(revised.status).toBe(200)
+    const approved = await approve(context, context.rollbackId)
+    const applied = await context.post({ action: "apply", id: context.rollbackId, contentHash: approved.contentHash, confirm: true })
+    expect(applied.body.changeSet.status).toBe("applied")
+    expect(context.tenant.policies.get(context.policies[0]!.id as string)?.description).toBe("")
+    expect(context.tenant.policies.get(context.policies[1]!.id as string)?.description).toBe("Updated")
+  })
+
+  it("shows the group permission blocker once in the overall review", async () => {
+    const context = await setupRollback()
+    context.tenant.groupsForbidden = true
+    const review = await context.post({ action: "preview", id: context.rollbackId })
+    expect(review.body.operations).toMatchObject([{ blockers: [GROUP_CHECK_REQUIRED] }, { blockers: [GROUP_CHECK_REQUIRED] }])
+    expect(review.body.blockers).toEqual([GROUP_CHECK_REQUIRED])
+  })
+
+  it.each(["update", "create"] as const)("finishes only the assignments after a rollback %s was blocked following its configuration write", async (action) => {
+    const context = setup()
+    const group = { id: "aaaaaaaa-0000-4000-8000-000000000001", displayName: "Previous group", securityEnabled: true, groupTypes: [] }
+    const assignments = [{ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: group.id } }]
+    context.tenant.groups.set(group.id, group)
+    const policy = context.tenant.addPolicy({ name: "Policy", assignments })
+    const folder = "ConfigurationPolicies"
+    const targetId = policy.id as string
+    const original = await createChangeSet(context.deps, TENANT_A, {
+      title: "Change policy",
+      operations: [action === "update"
+        ? { folder, action: "update", targetId, proposed: { ...policy, description: "Updated" }, assignments: [] }
+        : { folder, action: "delete", targetId }],
+    }, "Admin")
+    const review = await approve(context, original.id)
+    expect((await context.post({ action: "apply", id: original.id, contentHash: review.contentHash, confirm: true })).body.changeSet.status).toBe("applied")
+
+    // The rollback planner recreates deleted policies unassigned. Exercise the engine with a reviewed create that explicitly includes assignments.
+    const id = action === "update"
+      ? (await context.post({ action: "rollback-create", id: original.id })).body.changeSet.id as string
+      : (await createChangeSet(context.deps, TENANT_A, {
+        title: "Recreate policy with assignments",
+        kind: "rollback",
+        rollbackOf: original.id,
+        operations: [{ folder, action: "create", proposed: policy, assignments }],
+      }, "Admin")).id
+    const rollback = await approve(context, id)
+    const apply = (action: "apply" | "retry") => context.post({ action, id, contentHash: rollback.contentHash, confirm: true })
+    const configurationPath = action === "update" ? `${POLICIES.path}/${targetId}` : POLICIES.path
+    context.tenant.failWrite = (_method, path) => {
+      if (path === configurationPath) context.tenant.groups.delete(group.id)
+      return undefined
+    }
+    const writesBefore = context.tenant.writeCount()
+    const first = await apply("apply")
+    expect(first.body.changeSet).toMatchObject({ status: "uncertain", results: {
+      "op-1": { status: "uncertain", message: expect.stringContaining(group.id) },
+    } })
+    const objectId = first.body.changeSet.results["op-1"].objectId as string
+    expect(context.tenant.policies.get(objectId)).toMatchObject({ name: "Policy", description: "", assignments: [] })
+    expect(context.tenant.writeCount()).toBe(writesBefore + 1)
+    context.tenant.failWrite = undefined
+
+    const blocked = await apply("retry")
+    expect(blocked).toMatchObject({ status: 409, body: { error: expect.stringContaining("Restore any recoverable groups in Entra") } })
+    expect(context.tenant.writeCount()).toBe(writesBefore + 1)
+    context.tenant.groups.set(group.id, group)
+
+    const live = context.tenant.policies.get(objectId)!
+    live.assignments = [{ target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }]
+    const changed = await apply("retry")
+    expect(changed.body.changeSet.results["op-1"]).toMatchObject({ status: "uncertain", message: expect.stringContaining("Review the policy in Intune") })
+    expect(context.tenant.writeCount()).toBe(writesBefore + 1)
+    live.assignments = []
+
+    const callsBeforeRetry = context.tenant.calls.length
+    const retried = await apply("retry")
+    expect(retried.body.changeSet).toMatchObject({ status: "applied", results: {
+      "op-1": { status: "verified", objectId, readBack: "match" },
+    } })
+    expect(context.tenant.calls.slice(callsBeforeRetry).filter(call => call.method !== "GET")).toMatchObject([
+      { method: "POST", path: `${POLICIES.path}/${objectId}/assign`, journaled: true },
+    ])
+    expect(context.tenant.policies.get(objectId)?.assignments).toMatchObject(assignments)
+    expect(context.tenant.policies.size).toBe(1)
+  })
+
+  it("keeps a partial rollback retryable when a pending group's deletion blocks the retry", async () => {
+    const context = await setupRollback()
+    const id = context.rollbackId
+    const review = await approve(context, id)
+    const secondId = context.policies[1]!.id as string
+    context.tenant.failWrite = (_method, path) => path.endsWith(`/${secondId}`) ? 400 : undefined
+    const apply = (action: "apply" | "retry") => context.post({ action, id, contentHash: review.contentHash, confirm: true })
+    const first = await apply("apply")
+    expect(first.body.changeSet).toMatchObject({ status: "partial", results: { "op-1": { status: "verified" }, "op-2": { status: "failed" } } })
+
+    context.tenant.failWrite = undefined
+    context.tenant.groups.delete(context.groups[0]!.id)
+    const pendingGroup = context.groups[1]!
+    context.tenant.groups.delete(pendingGroup.id)
+    const writes = context.tenant.writeCount()
+    const blocked = await apply("retry")
+    expect(blocked.status).toBe(409)
+    expect(blocked.body.error).toContain(pendingGroup.id)
+    expect(blocked.body.error).toContain("Nothing was written in this attempt.")
+    expect(context.tenant.writeCount()).toBe(writes)
+    const stored = getChangeSet(context.deps, TENANT_A, id)
+    expect(stored.status).toBe("partial")
+    expect(stored.review).toEqual(first.body.changeSet.review)
+    expect(stored.results).toEqual(first.body.changeSet.results)
+
+    context.tenant.groups.set(pendingGroup.id, pendingGroup)
+    const retried = await apply("retry")
+    expect(retried.body.changeSet).toMatchObject({ status: "applied", attempts: 3, results: { "op-1": { status: "verified", attempts: 1 }, "op-2": { status: "verified", attempts: 2 } } })
+    expect(context.backups).toEqual([TENANT_A, TENANT_A])
+  })
+})
+
 describe("change-set Graph writes against recorded lab responses", () => {
+  it("does not retry a forbidden write after recent consent", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error: { message: "Forbidden" } }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ id: "00000000-0000-0000-0000-00000000e2e1" }, { status: 201 }))
+    const refreshToken = vi.fn(async () => "fresh-token")
+    const sleep = vi.fn(async () => {})
+    const graph = graphCaller("token", fetcher, { refreshToken, sleep, retryForbiddenWrite: () => true })
+    const outcome = await writeOperation(graph, POLICIES, {
+      action: "create", targetId: null, proposed: { name: "Example" }, assignments: null, current: null,
+    }, () => {})
+    expect(outcome).toMatchObject({ state: "rejected", message: "Forbidden" })
+    expect(fetcher).toHaveBeenCalledOnce()
+    expect(refreshToken).not.toHaveBeenCalled()
+    expect(sleep).not.toHaveBeenCalled()
+  })
+
   // Recorded in the lab (redacted): deleting a Settings Catalog policy that is already gone answers
   // 400 ResourceNotFound, not 404, like the detail read does.
   const alreadyDeleted = { status: 400, body: { error: { code: "ResourceNotFound", message: JSON.stringify({ _version: 3, Message: "An error has occurred - Operation ID (for customer support): 00000000-0000-0000-0000-000000000000 - Activity ID: redacted - Url: https://proxy.redacted/DeviceConfigV2/DCV2GraphService/redacted/deviceManagement/configurationPolicies('00000000-0000-0000-0000-00000000e2e1')?api-version=5026-05-26", CustomApiErrorPhrase: "", RetryAfter: null, ErrorSourceService: "", HttpHeaders: "{}" }) } } }
@@ -481,6 +694,13 @@ describe("change-set Graph writes against recorded lab responses", () => {
     }, POLICIES, { action: "delete", targetId: "00000000-0000-0000-0000-00000000e2e1", proposed: null, assignments: null, current: null }, () => {})
     expect(outcome).toEqual({ state: "written", objectId: "00000000-0000-0000-0000-00000000e2e1" })
     expect(calls).toEqual(["DELETE deviceManagement/configurationPolicies/00000000-0000-0000-0000-00000000e2e1"])
+  })
+
+  it("identifies a nested fetch precondition as a write that was never sent", async () => {
+    const refusal = Object.assign(new Error(PACK_REQUIRED), { name: "FetchPreconditionError" })
+    const outcome = await writeOperation(async () => { throw new Error("Request refused", { cause: refusal }) },
+      POLICIES, { action: "delete", targetId: "00000000-0000-0000-0000-00000000e2e1", proposed: null, assignments: null, current: null }, () => {})
+    expect(outcome).toMatchObject({ state: "rejected", notSent: true, message: PACK_REQUIRED })
   })
 
   it("still rejects other 400 answers to a delete", async () => {
