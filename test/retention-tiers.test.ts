@@ -3,7 +3,7 @@ import { afterEach, beforeAll, afterAll, describe, expect, it, vi } from "vitest
 import { NextRequest } from "next/server"
 import { BackupEngine } from "../src/main/backup/engine"
 import { POST as listBackups } from "../src/portal/app/api/list-backups/route"
-import { retentionBackupTime, selectRetentionTiers } from "../src/shared/backup-retention"
+import { retentionBackupTime, savedRetentionPolicy, selectRetentionTiers } from "../src/shared/backup-retention"
 import type { RetentionLimits } from "../src/main/backup/retention-budget"
 import { registerStorageToken } from "../src/main/storage/azure-seal"
 import { backupBlobName, backupContainer, isLargeBackup, LARGE_BACKUP_CONTAINER } from "../src/shared/backup-storage"
@@ -559,6 +559,17 @@ describe("monthly and yearly copies", () => {
     await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
     expect(reads).toBeGreaterThan(1)
     expect(f.files(september.ordinary)).toBe(2)
+  })
+
+  it.each([["months", { retentionMonths: 1 }], ["years", { retentionYears: 1 }]] as const)("gives up no copy by %s when the saved period becomes Forever but the plan allows 30 days", async (_name, numbers) => {
+    const f = azure({ tiers: { ...savedRetentionPolicy({ retentionDays: 90, ...numbers }) } })
+    const older = f.seed("retentionMonths" in numbers ? "2026-07-15T12:00:00Z" : "2024-07-15T12:00:00Z"), newer = f.seed("retentionMonths" in numbers ? "2026-10-15T12:00:00Z" : "2025-12-20T12:00:00Z")
+    const now = "retentionMonths" in numbers ? "2026-12-01T12:00:00Z" : "2026-02-01T12:00:00Z"
+    await f.run(now, [FOLDERS[0]!])
+    expect([older, newer].map(backup => f.files(backup.ordinary))).toEqual([2, 2])
+    f.settings.tiers = savedRetentionPolicy({ retentionDays: 0, ...numbers })
+    await f.run(new Date(Date.parse(now) + 3_600_000), [FOLDERS[0]!])
+    expect([older, newer].map(backup => f.files(backup.ordinary))).toEqual([2, 2])
   })
 
   it("removes expired item-only retries while copies are kept", async () => {

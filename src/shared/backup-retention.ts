@@ -8,6 +8,7 @@ export const RETENTION_TIER_LIMITS = {
 
 export type RetentionTierKey = keyof typeof RETENTION_TIER_LIMITS
 export type RetentionTiers = Partial<Record<RetentionTierKey, number>>
+/** tierDays is the saved daily window, which a plan can shorten; 0 is Forever. Without it, the window in effect counts. */
 export type RetentionPolicy = RetentionTiers & { tierDays?: number }
 export type RetentionTier = "Monthly" | "Yearly" | "Monthly and yearly"
 
@@ -16,7 +17,7 @@ export function validRetentionTier(key: RetentionTierKey, value: unknown): value
 }
 
 export function savedRetentionPolicy({ retentionDays, retentionMonths, retentionYears }: RetentionTiers & { retentionDays: number }): RetentionPolicy {
-  return { retentionMonths, retentionYears, tierDays: retentionDays || undefined }
+  return { retentionMonths, retentionYears, tierDays: retentionDays }
 }
 
 export const retentionCutoff = (now: Date, days: number): number => now.getTime() - days * 24 * 60 * 60 * 1000
@@ -111,7 +112,8 @@ export function selectRetentionTiers(backups: readonly RetentionBackup[], now: D
 
   const newestFirst = [...backups].sort((a, b) => b.time - a.time)
   const cutoff = retentionCutoff(now, days)
-  const tierCutoff = retentionCutoff(now, Math.max(days, tierDays))
+  // Under Forever no copy is ever old enough to use up a place, so nothing pushes out an older one.
+  const tierCutoff = tierDays === 0 ? -Infinity : retentionCutoff(now, Math.max(days, tierDays))
 
   function pick(sorted: RetentionBackup[], limit: number, tier: RetentionTier, periodOf: (time: number) => number): void {
     if (!limit) return
