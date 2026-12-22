@@ -7,7 +7,7 @@ import { NOTIFICATION_EVENT_TYPES, testEvent } from "../../../shared/notificatio
 import { changeEvent } from "../../../shared/notifications/audit"
 import { describeConditions, hasConditions, isChangeEventType, parseConditions, parseDelivery, watcherAlertsHash } from "../../../shared/notifications/alerts"
 import { DEFAULT_CARD_LAYOUT, isDefaultLayout, parseCardLayout, styleIssues } from "../../../shared/notifications/layout"
-import type { FeatureDeps } from "../deps"
+import { canRead, type FeatureDeps } from "../deps"
 import { normalizeBackupStatus } from "../../../portal/lib/backup-health"
 import type { BackupSummary } from "../../../portal/components/backup/types"
 import { DOMAINS } from "../domains"
@@ -104,7 +104,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       // Whether the Azure watcher runs these alerts: the hash its heartbeat reported, against now.
       watcherAlerts: watcherAlertsStatus(deps, tenantId),
       watcherDeploy: (() => { const deploy = watcherDeployOf(deps, tenantId); return deploy ? publicWatcherDeploy(deploy, tenantId) : null })(),
-      signedIn: Boolean(deps.actor(tenantId)),
+      signedIn: canRead(deps, tenantId),
       ...deliveryStatus(deps, tenantId),
     }),
 
@@ -436,7 +436,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
     "preview-rule": async ({ tenantId, body, deps }) => {
       const types = eventTypes(body.eventTypes)
       if (!types.some(isChangeEventType)) throw new FeatureError("A preview reads the audit logs, so the alert needs Intune change or Conditional Access change.")
-      if (!deps.actor(tenantId)) throw new FeatureError("Sign in to this tenant to read its audit logs.")
+      if (!canRead(deps, tenantId)) throw new FeatureError("Sign in to this tenant to read its audit logs.")
       const days = Math.min(30, Math.max(1, Math.round(Number(body.days ?? 7)) || 7))
       return previewChangeAlert(deps, tenantId, { id: "preview", enabled: true, eventTypes: types, minSeverity: severity(body.minSeverity), conditions: conditions(body.conditions), delivery: delivery(body.delivery) }, days)
     },

@@ -13,7 +13,8 @@ function global:Import-Module { param($Name, $RequiredVersion) }
 function global:Connect-MgGraph { param($Scopes, [switch]$NoWelcome, $TenantId) Add-TvCall 'connect' @($Scopes) }
 function global:Get-MgContext { [pscustomobject]@{ TenantId = '11111111-1111-4111-8111-111111111111' } }
 function global:Get-MgServicePrincipal {
-    param($Filter)
+    param($Filter, $ServicePrincipalId)
+    if ($ServicePrincipalId) { return [pscustomobject]@{ Id = $ServicePrincipalId; AppId = '55555555-5555-4555-8555-555555555555'; DisplayName = 'vm-tenuvault'; ServicePrincipalType = $global:tvState.principalType } }
     if ($Filter -like "*00000003-0000-0000-c000-000000000000*") {
         $roles = foreach ($name in $global:tvState.offered) { [pscustomobject]@{ Id = "role/$name"; Value = $name; AllowedMemberTypes = @('Application') } }
         return [pscustomobject]@{ Id = 'graph-sp'; AppRoles = @($roles) }

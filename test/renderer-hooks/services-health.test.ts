@@ -1,3 +1,4 @@
+import { uiText } from "../../src/renderer/lib/i18n"
 import { act, createElement, type ReactElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { createMemoryRouter, MemoryRouter, RouterProvider } from "react-router-dom"
@@ -63,7 +64,7 @@ for (const [state, text] of Object.entries(SIGN_IN_HEALTH_TEXT)) {
   it(`shows the Graph ${state} state and its next step`, async () => {
     mocks.check.mockResolvedValue(healthScene(`graph-${state}`))
     await render()
-    expect(container.textContent).toContain(text)
+    expect(container.textContent).toContain(uiText(text))
     expect(mocks.check).toHaveBeenCalledWith(HEALTH_TENANT)
     expect([...container.querySelectorAll("button")].some(button => button.textContent === "Check again")).toBe(true)
     if (!["healthy", "local"].includes(state)) expect(container.querySelector('a[href="/portal/settings?section=signin"]')).not.toBeNull()
@@ -74,7 +75,7 @@ for (const [state, text] of Object.entries(READER_HEALTH_TEXT)) {
   it(`shows the Backup Reader ${state} state and settings action`, async () => {
     mocks.check.mockResolvedValue(healthScene(`reader-${state}`))
     await render()
-    expect(container.textContent).toContain(text)
+    expect(container.textContent).toContain(uiText(text))
     expect(container.querySelector('a[href="/portal/settings?section=background"]')).not.toBeNull()
   })
 }
@@ -82,7 +83,7 @@ for (const [cause, text] of Object.entries(HEALTH_CAUSE_TEXT)) {
   it(`explains the ${cause} cause without inventing another diagnosis`, async () => {
     mocks.check.mockResolvedValue(healthScene(`cause-${cause}`))
     await render()
-    expect(container.textContent).toContain(text)
+    expect(container.textContent).toContain(uiText(text))
   })
 }
 it("keeps an admin's verification visible alongside the Backup Reader's loss", async () => {

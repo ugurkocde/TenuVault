@@ -1,3 +1,4 @@
+import { uiKnown, uiLocale, uiText, useUiText } from "@desktop/lib/i18n"
 import { trialName } from "../../shared/trial-notices"
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import type { LicenseStatus, TenantLicenseStatus } from "../../shared/ipc"
@@ -21,6 +22,7 @@ const LicenseContext = createContext<LicenseContextValue | null>(null)
 const LICENSE_STATUS_TIMEOUT_MS = 30 * 1000
 
 export function LicenseProvider({ children }: { children: ReactNode }) {
+  const ui = useUiText()
   const [status, setStatus] = useState<LicenseStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [signedInTenantIds, setSignedInTenantIds] = useState<ReadonlySet<string> | undefined>(undefined)
@@ -40,7 +42,7 @@ export function LicenseProvider({ children }: { children: ReactNode }) {
       const nextStatus = await Promise.race([
         bridge.license.status(),
         new Promise<LicenseStatus>((_, reject) => {
-          timer = setTimeout(() => reject(new Error("The license check did not respond. Try again.")), LICENSE_STATUS_TIMEOUT_MS)
+          timer = setTimeout(() => reject(new Error(ui("plans.theLicenseCheckDidNot"))), LICENSE_STATUS_TIMEOUT_MS)
         }),
       ])
       if (attempt.current === currentAttempt) {
@@ -99,11 +101,11 @@ export function useLicense(): LicenseContextValue {
 }
 
 export function planName(plan: Plan | null): string {
-  return planLabel(plan ?? "pro")
+  return uiKnown(planLabel(plan ?? "pro"))
 }
 
 export function tenantPlanName(tenant: TenantLicenseStatus): string {
-  return tenant.entitled && tenant.trial ? trialName(tenant.plan, true) : planName(tenant.plan)
+  return tenant.entitled && tenant.trial ? uiKnown(trialName(tenant.plan, true)) : planName(tenant.plan)
 }
 
 /** The plan a tenant works under right now: its license, Community, or null when it cannot be used. */
@@ -173,30 +175,30 @@ export function licenseChipState(status: LicenseStatus): { label: string; tone: 
   const trial = status.tenants.filter(t => t.entitled && (t.source === "trial" || t.trial === true)).sort((a, b) => Date.parse(a.trialEndsAt ?? a.validUntil ?? "") - Date.parse(b.trialEndsAt ?? b.validUntil ?? ""))[0]
   if (trial) {
     const days = trialDaysLeft({ trial: true, trialEndsAt: trial.trialEndsAt ?? trial.validUntil ?? status.trialEndsAt }) ?? 0
-    return { label: trialName(trial.plan, true), tone: "trial", daysLeft: days }
+    return { label: uiKnown(trialName(trial.plan, true)), tone: "trial", daysLeft: days }
   }
   if (status.plan) return { label: planName(status.plan), tone: "neutral" }
   if (status.tenants.some((tenant) => tenant.entitled && tenant.plan !== "community")) {
-    return { label: "Organization", tone: "neutral" }
+    return { label: uiText("plans.organization"), tone: "neutral" }
   }
   if (status.keyState === "failed" || unlicensedTenants(status).length > 0) {
-    return { label: "Inactive", tone: "inactive" }
+    return { label: uiText("plans.inactive"), tone: "inactive" }
   }
-  if (status.keyState === "pending") return { label: "Key saved", tone: "neutral" }
-  return { label: "Community", tone: "neutral" }
+  if (status.keyState === "pending") return { label: uiText("plans.keySaved"), tone: "neutral" }
+  return { label: uiText("common.community"), tone: "neutral" }
 }
 
 /** Active paid coverage takes precedence over the saved key's separate outcome. */
 export function licensePageTitle(status: LicenseStatus): string {
-  if (status.plan && status.trial) return `${trialName(status.plan, true)} active`
-  if (status.plan) return `${planName(status.plan)} plan active`
+  if (status.plan && status.trial) return uiText("plans.planActive", { plan: uiKnown(trialName(status.plan, true)) })
+  if (status.plan) return uiText("plans.planPlanActive", { plan: planName(status.plan) })
   if (status.tenants.some((tenant) => tenant.entitled && tenant.plan !== "community")) {
-    return "Licensed through your organization"
+    return uiText("common.licensedThroughYourOrganization")
   }
-  if (isUnlicensed(status)) return "Add your license"
-  if (status.keyState === "failed") return "License key inactive"
-  if (status.keyState === "pending") return "License key saved"
-  return "Organization license inactive"
+  if (isUnlicensed(status)) return uiText("plans.addYourLicense")
+  if (status.keyState === "failed") return uiText("plans.licenseKeyInactive")
+  if (status.keyState === "pending") return uiText("plans.licenseKeySaved")
+  return uiText("plans.organizationLicenseInactive")
 }
 
 /** A Community notice returns 30 days after it was dismissed on this machine. */
@@ -207,11 +209,11 @@ export function communityBannerVisible(dismissedAt: string | undefined, now = Da
 }
 
 export function formatDateTime(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
+  return new Date(iso).toLocaleString(uiLocale(), { dateStyle: "medium", timeStyle: "short" })
 }
 
 export function formatDate(iso: string): string {
-  return new Date(iso).toLocaleDateString(undefined, { dateStyle: "medium" })
+  return new Date(iso).toLocaleDateString(uiLocale(), { dateStyle: "medium" })
 }
 
 /**
@@ -321,6 +323,6 @@ export function trialEndedNotice(
 
 
 export function inactiveTenantNotice(tenants: TenantLicenseStatus[]): string {
-  if (!tenants.every((tenant) => tenant.coverageEnded)) return "Open License for details."
-  return tenants.length === 1 ? "Backups of this tenant are kept. Add a license to use it again." : "Backups of these tenants are kept. Add a license to use them again."
+  if (!tenants.every((tenant) => tenant.coverageEnded)) return uiText("plans.openLicenseForDetails")
+  return tenants.length === 1 ? uiText("plans.backupsOfThisTenantAre") : uiText("plans.backupsOfTheseTenantsAre")
 }

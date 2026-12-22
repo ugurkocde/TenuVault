@@ -1,5 +1,6 @@
 "use client"
 
+import { type UiKey, UiText, uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AlertTriangle, CheckCircle, ChevronDown, ChevronRight, FileDown, Loader2, Play, Search, Timer, Trash2, XCircle } from "lucide-react"
 import { Button } from "~/components/ui/button"
@@ -32,7 +33,8 @@ import {
   type DrillSummary,
   type DrillVerifyOutcome,
 } from "../../../shared/intune/drill"
-import { formatDate, type BackupSummary, type BackupTenant } from "./types"
+import { backupDate } from "~/lib/backup-job-display"
+import { type BackupSummary, type BackupTenant } from "./types"
 
 type Drill = DrillRecord & { id: string; summary: DrillSummary }
 type Listed = Pick<Drill, "id" | "status" | "startedAt" | "backupId" | "targetTenantId" | "sourceTenantId" | "restoreSeconds" | "verifySeconds" | "totalSeconds" | "error" | "summary">
@@ -41,11 +43,11 @@ interface Target { tenantId: string; appId: string; name: string }
 interface Candidate { path: string; folder: string; label: string; name: string; blocker?: string }
 
 type Step = "setup" | "items" | "run" | "result"
-const STEPS: Array<{ id: Step; title: string; hint: string }> = [
-  { id: "setup", title: "Backup and target", hint: "Choose the backup to recover from and where the copies go." },
-  { id: "items", title: "Items", hint: `Pick up to ${MAX_DRILL_ITEMS} Intune items. Each is restored as an unassigned copy named "${DRILL_PREFIX} ...".` },
-  { id: "run", title: "Timed restore", hint: "The app restores the copies, then reads each one back and compares it with the backup." },
-  { id: "result", title: "Result and evidence", hint: "Measured times, the comparison and the PDF log for your recovery plan." },
+const STEPS: Array<{ id: Step; title: UiKey; hint: UiKey }> = [
+  { id: "setup", title: uiSource("recoveryDrill.backupAndTarget"), hint: uiSource("recoveryDrill.chooseTheBackupToRecover") },
+  { id: "items", title: uiSource("common.items"), hint: uiSource("recoveryDrill.pickUpToMaxIntune") },
+  { id: "run", title: uiSource("recoveryDrill.timedRestore"), hint: uiSource("recoveryDrill.theAppRestoresTheCopies") },
+  { id: "result", title: uiSource("recoveryDrill.resultAndEvidence"), hint: uiSource("recoveryDrill.measuredTimesTheComparisonAnd") },
 ]
 
 const PREVIEW_CHUNK = 50
@@ -53,14 +55,14 @@ const PREVIEW_CHUNK = 50
 async function call<T>(body: Record<string, unknown>): Promise<T> {
   const response = await fetch("/api/recovery-drill", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
   const data = (await response.json().catch(() => ({}))) as { error?: string; upgrade?: Feature }
-  if (!response.ok) throw new FeatureApiError(data.error ?? `Request failed (${response.status})`, response.status, data.upgrade)
+  if (!response.ok) throw new FeatureApiError(data.error ?? uiText("common.requestFailedStatus", { status: response.status }), response.status, data.upgrade)
   return data as T
 }
 
 async function post<T>(path: string, body: unknown): Promise<T> {
   const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
   const data = (await response.json().catch(() => ({}))) as { error?: string }
-  if (!response.ok) throw new Error(data.error ?? `Request failed (${response.status})`)
+  if (!response.ok) throw new Error(data.error ?? uiText("common.requestFailedStatus", { status: response.status }))
   return data as T
 }
 
@@ -82,6 +84,7 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
   /** Other connected tenants a drill may restore into (MSP). */
   copyTargets: Target[]
 }) {
+  const ui = useUiText()
   const tenantId = tenant.credentials.tenantId
   const licensed = plan !== null && allows(plan, "recoveryDrill")
   const otherTenants = plan !== null && allows(plan, "bulkActions")
@@ -106,7 +109,7 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
   // Restore access is checked where the copies are written: this tenant, or the drill's other tenant.
   const access = useRestoreAccess(tenant.credentials, active && licensed && step === "items" && target === tenantId)
 
-  const tenantLabel = (id: string) => id === tenantId.toLowerCase() ? `${tenant.name} (same tenant)` : copyTargets.find((entry) => entry.tenantId.toLowerCase() === id)?.name
+  const tenantLabel = (id: string) => id === tenantId.toLowerCase() ? ui("recoveryDrill.tenantNameSameTenant", { tenantName: tenant.name }) : copyTargets.find((entry) => entry.tenantId.toLowerCase() === id)?.name
   const refresh = useCallback(async () => {
     try {
       const status = await call<{ drills: Listed[] }>({ tenantId, action: "get-status" })
@@ -199,7 +202,7 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
       const file = await call<{ fileName: string; data: string }>({ tenantId, action: "get-pdf", drillId: id })
       const result = await saveFile(file.data, file.fileName, "base64")
       if (result.error) setNotice(result.error)
-      else if (result.saved) setNotice(`Saved ${result.fileName}.`)
+      else if (result.saved) setNotice(ui("recoveryDrill.savedFileName", { fileName: result.fileName }))
     } catch (error) {
       setNotice(errorText(error))
     }
@@ -224,7 +227,7 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
       })
       if (drill?.id === answer.drill.id) setDrill(answer.drill)
       const left = pendingCopies(answer.drill.items).length
-      setNotice(left ? `${answer.drill.summary.deleted} copies deleted, ${left} kept. The drill record shows why.` : `${answer.drill.summary.deleted} drill copies deleted.`)
+      setNotice(left ? ui("recoveryDrill.deletedCopiesDeletedLeftKept", { deleted: answer.drill.summary.deleted, left }) : ui("recoveryDrill.deletedDrillCopiesDeleted", { deleted: answer.drill.summary.deleted }))
       setConfirming(null)
       void refresh()
     } catch (error) {
@@ -239,22 +242,22 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
       <Dialog open={!!confirming} onOpenChange={(value) => { if (!value && !deleting) setConfirming(null) }}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>Delete drill copies?</DialogTitle>
-            <DialogDescription>These objects were created by this drill. Only these IDs are deleted, and only while their name still starts with "{DRILL_PREFIX}". Nothing else in the tenant is touched.</DialogDescription>
+            <DialogTitle>{ui("recoveryDrill.deleteDrillCopies")}</DialogTitle>
+            <DialogDescription>{ui("recoveryDrill.theseObjectsWereCreatedBy", { prefix: DRILL_PREFIX })}</DialogDescription>
           </DialogHeader>
           <ul className="max-h-64 space-y-2 overflow-y-auto text-sm">
             {confirming && pendingCopies(confirming.items).map((item) => (
               <li key={item.path} className="rounded-xl bg-secondary/60 px-3 py-2">
                 <span className="block truncate text-gray-900">{item.copyName ?? `${DRILL_PREFIX} ${item.name}`}</span>
-                <span className="block truncate text-xs text-gray-500">{item.typeLabel} <span className="font-mono">{item.newId}</span></span>
+                <span className="block truncate text-xs text-gray-500">{uiKnown(item.typeLabel)} <span className="font-mono">{item.newId}</span></span>
               </li>
             ))}
           </ul>
           <DialogFooter>
-            <Button variant="outline" disabled={deleting} onClick={() => setConfirming(null)}>Cancel</Button>
+            <Button variant="outline" disabled={deleting} onClick={() => setConfirming(null)}>{ui("common.cancel")}</Button>
             <Button className="bg-red-600 text-white hover:bg-red-700" disabled={deleting || !confirming || !pendingCopies(confirming.items).length} onClick={() => void deleteCopies()}>
               {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-              {(() => { const count = confirming ? pendingCopies(confirming.items).length : 0; return `Delete ${count} ${count === 1 ? "copy" : "copies"}` })()}
+              {ui("recoveryDrill.deleteCountCopies", { count: confirming ? pendingCopies(confirming.items).length : 0 })}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -264,13 +267,13 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
   if (!licensed) {
     return (
       <div className="space-y-6">
-        <LockedPreview feature="recoveryDrill" summary="Rehearse an Intune recovery and keep the evidence. A drill restores chosen items as unassigned copies, times the restore, checks every copy against the backup and writes a PDF log." points={[
-          "Measured restore and check times for your recovery objectives.",
-          `Copies are named "${DRILL_PREFIX} ..." and never assigned, so devices are not affected.`,
-          "One confirmed action deletes exactly the copies the drill created.",
+        <LockedPreview feature="recoveryDrill" summary={ui("recoveryDrill.rehearseAnIntuneRecoveryAnd")} points={[
+          ui("recoveryDrill.measuredRestoreAndCheckTimes"),
+          ui("recoveryDrill.copiesAreNamedPrefixAnd", { prefix: DRILL_PREFIX }),
+          ui("recoveryDrill.oneConfirmedActionDeletesExactly"),
         ]} />
-        {drill && <section aria-label="Drill result" className="rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]"><Result drill={drill} targetName={tenantLabel(drill.targetTenantId)} onPdf={() => void savePdf(drill.id)} onDelete={() => setConfirming(drill)} /></section>}
-        {notice && <p role="status" className="text-sm text-gray-600">{notice}</p>}
+        {drill && <section aria-label={ui("recoveryDrill.drillResult")} className="rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]"><Result drill={drill} targetName={tenantLabel(drill.targetTenantId)} onPdf={() => void savePdf(drill.id)} onDelete={() => setConfirming(drill)} /></section>}
+        {notice && <p role="status" className="text-sm text-gray-600">{uiKnown(notice)}</p>}
         {drills && drills.length > 0 && <History drills={drills} onOpen={open} onPdf={savePdf} onDelete={(id) => void askDelete(id)} />}
         {confirmDialog}
       </div>
@@ -278,10 +281,10 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
   }
 
   const backup = usable.find((entry) => entry.id === backupId)
-  const shown = (candidates ?? []).filter((item) => !filter || `${item.name} ${item.label}`.toLowerCase().includes(filter.toLowerCase()))
+  const shown = (candidates ?? []).filter((item) => !filter || `${item.name} ${item.label} ${uiKnown(item.label)}`.toLowerCase().includes(filter.toLowerCase()))
   const groups = [...new Set(shown.map((item) => item.label))].map((label) => ({ label, items: shown.filter((item) => item.label === label) }))
   const blockedCount = (candidates ?? []).filter((item) => item.blocker).length
-  const targetName = target === tenantId ? `${tenant.name} (same tenant)` : copyTargets.find((entry) => entry.tenantId === target)?.name ?? target
+  const targetName = target === tenantId ? ui("recoveryDrill.tenantNameSameTenant", { tenantName: tenant.name }) : copyTargets.find((entry) => entry.tenantId === target)?.name ?? target
   const selectedFolders = [...selected].map((path) => path.split("/")[1] ?? "")
   const issues = target === tenantId ? access.issuesFor(selectedFolders) : []
   const otherTarget = target === tenantId ? undefined : copyTargets.find((entry) => entry.tenantId === target)
@@ -289,13 +292,13 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
 
   return (
     <div className="space-y-6">
-      <section aria-label="Recovery drill" className="rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
+      <section aria-label={ui("common.recoveryDrill")} className="rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-medium text-gray-900">Recovery drill</h2>
-            <p className="mt-1 max-w-2xl text-pretty text-sm text-gray-600">Rehearse a recovery from a backup. Copies are restored unassigned, timed and compared with the backup, and the result is kept as evidence.</p>
+            <h2 className="text-lg font-medium text-gray-900">{ui("common.recoveryDrill")}</h2>
+            <p className="mt-1 max-w-2xl text-pretty text-sm text-gray-600">{ui("recoveryDrill.rehearseARecoveryFromA")}</p>
           </div>
-          {step === "result" && !running && <Button variant="outline" onClick={() => { setDrill(null); setStep("setup") }}>New drill</Button>}
+          {step === "result" && !running && <Button variant="outline" onClick={() => { setDrill(null); setStep("setup") }}>{ui("recoveryDrill.newDrill")}</Button>}
         </div>
 
         <ol className="mt-6 border-t border-dashed border-gray-200">
@@ -308,58 +311,58 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
                   <span className={cn("w-5 shrink-0 text-sm tabular-nums", current ? "font-medium text-gray-900" : "text-gray-400")}>{position + 1}</span>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <h3 className={cn("text-balance text-base", current ? "font-medium text-gray-900" : done ? "text-gray-700" : "text-gray-400")}>{entry.title}</h3>
-                      {done && !running && entry.id !== "run" && <button type="button" className="text-sm text-gray-500 underline-offset-2 hover:text-gray-900 hover:underline" onClick={() => setStep(entry.id)}>Change</button>}
+                      <h3 className={cn("text-balance text-base", current ? "font-medium text-gray-900" : done ? "text-gray-700" : "text-gray-400")}>{ui(entry.title)}</h3>
+                      {done && !running && entry.id !== "run" && <button type="button" className="text-sm text-gray-500 underline-offset-2 hover:text-gray-900 hover:underline" onClick={() => setStep(entry.id)}>{ui("common.change")}</button>}
                     </div>
-                    {done && entry.id === "setup" && <p className="mt-1 text-sm text-gray-500">{backup ? formatDate(backup.timestamp) : backupId} into {targetName}</p>}
-                    {done && entry.id === "items" && <p className="mt-1 text-sm text-gray-500">{selected.size} {selected.size === 1 ? "item" : "items"}</p>}
-                    {current && <p className="mt-1 max-w-2xl text-pretty text-sm text-gray-600">{entry.hint}</p>}
+                    {done && entry.id === "setup" && <p className="mt-1 text-sm text-gray-500">{ui("recoveryDrill.backupIntoTarget", { backup: backup ? backupDate(backup.timestamp) : backupId, target: targetName })}</p>}
+                    {done && entry.id === "items" && <p className="mt-1 text-sm text-gray-500">{ui("recoveryDrill.countItems", { count: selected.size })}</p>}
+                    {current && <p className="mt-1 max-w-2xl text-pretty text-sm text-gray-600">{ui(entry.hint, { max: MAX_DRILL_ITEMS, prefix: DRILL_PREFIX })}</p>}
                     {current && entry.id === "setup" && (
                       <div className="mt-4 grid max-w-2xl gap-4 sm:grid-cols-2">
-                        <label className="text-sm font-medium text-gray-700">Backup
+                        <label className="text-sm font-medium text-gray-700">{ui("common.backup")}
                           <select value={backupId} onChange={(event) => setBackupId(event.target.value)} className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3 text-sm font-normal">
-                            {usable.length === 0 && <option value="">No usable backup yet</option>}
-                            {usable.map((entry) => <option key={entry.id} value={entry.id}>{formatDate(entry.timestamp)} ({drillBackupState(entry.status) === "warnings" ? "warnings, " : ""}{entry.totalPolicies} items)</option>)}
+                            {usable.length === 0 && <option value="">{ui("recoveryDrill.noUsableBackupYet")}</option>}
+                            {usable.map((entry) => <option key={entry.id} value={entry.id}>{drillBackupState(entry.status) === "warnings" ? ui("recoveryDrill.dateWarningsItemsItems", { date: backupDate(entry.timestamp), items: entry.totalPolicies }) : ui("recoveryDrill.dateItemsItems", { date: backupDate(entry.timestamp), items: entry.totalPolicies })}</option>)}
                           </select>
                         </label>
-                        <label className="text-sm font-medium text-gray-700">Restore into
+                        <label className="text-sm font-medium text-gray-700">{ui("recoveryDrill.restoreInto")}
                           <select value={target} onChange={(event) => setTarget(event.target.value)} className="mt-1.5 h-11 w-full rounded-xl border border-border bg-background px-3 text-sm font-normal">
-                            <option value={tenantId}>{tenant.name} (same tenant)</option>
+                            <option value={tenantId}>{ui("recoveryDrill.tenantNameSameTenant", { tenantName: tenant.name })}</option>
                             {otherTenants && copyTargets.map((entry) => <option key={entry.tenantId} value={entry.tenantId}>{entry.name}</option>)}
                           </select>
                         </label>
-                        {backup && drillBackupState(backup.status) === "warnings" && <NoticeCard className="sm:col-span-2" tone="neutral" summary={BACKUP_WARNINGS_NOTE} />}
-                        {!otherTenants && copyTargets.length > 0 && <UpgradeNote className="sm:col-span-2" feature="bulkActions" message="A drill into another tenant, such as a lab tenant, is included in TenuVault MSP. Pro drills run in the same tenant." tenantId={tenantId} />}
-                        <div className="sm:col-span-2"><Button disabled={!backupId} onClick={() => { setStep("items"); void loadItems() }}>Choose items</Button></div>
+                        {backup && drillBackupState(backup.status) === "warnings" && <NoticeCard className="sm:col-span-2" tone="neutral" summary={uiKnown(BACKUP_WARNINGS_NOTE)} />}
+                        {!otherTenants && copyTargets.length > 0 && <UpgradeNote className="sm:col-span-2" feature="bulkActions" message={ui("recoveryDrill.aDrillIntoAnotherTenant")} tenantId={tenantId} />}
+                        <div className="sm:col-span-2"><Button disabled={!backupId} onClick={() => { setStep("items"); void loadItems() }}>{ui("recoveryDrill.chooseItems")}</Button></div>
                       </div>
                     )}
                     {current && entry.id === "items" && (
                       <div className="mt-4 space-y-3">
-                        {runError && <p role="alert" className="flex items-start gap-2 rounded-xl bg-red-50 p-3 text-sm text-red-700"><XCircle className="mt-0.5 h-4 w-4 shrink-0" />{runError}</p>}
+                        {runError && <p role="alert" className="flex items-start gap-2 rounded-xl bg-red-50 p-3 text-sm text-red-700"><XCircle className="mt-0.5 h-4 w-4 shrink-0" />{uiKnown(runError)}</p>}
                         {issues.length > 0 && <RestoreAccess credentials={tenant.credentials} issues={issues} checking={access.checking} error={access.error} onCheck={() => access.refresh(true)} />}
                         {otherTarget && <RestoreTargetAccess key={otherTarget.tenantId} credentials={otherTarget} name={otherTarget.name} folders={selectedFolders} />}
-                        {candidates === null ? <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" />Reading the backup</p> : (
+                        {candidates === null ? <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" />{ui("common.readingTheBackup")}</p> : (
                           <>
-                            {itemsError && <p role="alert" className="text-sm text-red-700">{itemsError}</p>}
+                            {itemsError && <p role="alert" className="text-sm text-red-700">{uiKnown(itemsError)}</p>}
                             <div className="flex flex-wrap items-center gap-3">
                               <div className="relative w-full max-w-sm">
                                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" aria-hidden="true" />
-                                <input aria-label="Filter items" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter by name or type" className="h-10 w-full rounded-full border border-border bg-background pl-9 pr-4 text-sm" />
+                                <input aria-label={ui("recoveryDrill.filterItems")} value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={ui("recoveryDrill.filterByNameOrType")} className="h-10 w-full rounded-full border border-border bg-background pl-9 pr-4 text-sm" />
                               </div>
-                              <span className="text-sm text-gray-500">{selected.size} of {MAX_DRILL_ITEMS} selected{blockedCount ? `, ${blockedCount} items cannot be drilled` : ""}</span>
+                              <span className="text-sm text-gray-500">{ui("recoveryDrill.selectedOfMaxSelected", { selected: selected.size, max: MAX_DRILL_ITEMS })}{blockedCount ? `, ${ui("recoveryDrill.blockedItemsCannotBeDrilled", { blocked: blockedCount })}` : ""}</span>
                             </div>
                             <div className="max-h-[420px] overflow-y-auto rounded-2xl border border-border">
-                              {groups.length === 0 && <p className="p-4 text-sm text-gray-500">No items match.</p>}
+                              {groups.length === 0 && <p className="p-4 text-sm text-gray-500">{ui("recoveryDrill.noItemsMatch")}</p>}
                               {groups.map((group) => (
                                 <fieldset key={group.label} className="border-b border-border last:border-b-0">
-                                  <legend className="sr-only">{group.label}</legend>
-                                  <p className="bg-secondary/60 px-4 py-2 text-xs font-medium text-gray-600">{group.label}</p>
+                                  <legend className="sr-only">{uiKnown(group.label)}</legend>
+                                  <p className="bg-secondary/60 px-4 py-2 text-xs font-medium text-gray-600">{uiKnown(group.label)}</p>
                                   {group.items.map((item) => (
                                     <label key={item.path} className={cn("flex items-start gap-3 px-4 py-2.5 text-sm", item.blocker ? "text-gray-400" : "cursor-pointer hover:bg-gray-50")}>
                                       <Checkbox checked={selected.has(item.path)} disabled={!!item.blocker || (!selected.has(item.path) && selected.size >= MAX_DRILL_ITEMS)} onCheckedChange={() => toggle(item.path)} className="mt-0.5" />
                                       <span className="min-w-0">
                                         <span className="block truncate text-gray-900">{item.name}</span>
-                                        {item.blocker && <span className="block text-xs">{item.blocker}</span>}
+                                        {item.blocker && <span className="block text-xs">{uiKnown(item.blocker)}</span>}
                                       </span>
                                     </label>
                                   ))}
@@ -367,8 +370,8 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
                               ))}
                             </div>
                             <div className="flex flex-wrap items-center gap-3">
-                              <Button disabled={!selected.size || running} onClick={() => void run()}><Play className="h-4 w-4" />Start timed drill</Button>
-                              <span className="text-sm text-gray-500">Creates {selected.size || "the"} unassigned {selected.size === 1 ? "copy" : "copies"} in {targetName}.</span>
+                              <Button disabled={!selected.size || running} onClick={() => void run()}><Play className="h-4 w-4" />{ui("recoveryDrill.startTimedDrill")}</Button>
+                              <span className="text-sm text-gray-500">{selected.size ? ui("recoveryDrill.createsCountUnassignedCopiesIn", { count: selected.size, target: targetName }) : ui("recoveryDrill.createsTheUnassignedCopiesIn", { target: targetName })}</span>
                             </div>
                           </>
                         )}
@@ -378,12 +381,12 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
                       <div className="mt-4 max-w-2xl space-y-3">
                         <div className="flex items-center gap-3">
                           <Timer className="h-5 w-5 text-gray-500" aria-hidden="true" />
-                          <span className="text-3xl font-medium tabular-nums text-gray-900" role="timer" aria-label="Elapsed time">{formatSeconds(elapsed)}</span>
+                          <span className="text-3xl font-medium tabular-nums text-gray-900" role="timer" aria-label={ui("recoveryDrill.elapsedTime")}>{formatSeconds(elapsed)}</span>
                         </div>
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-gray-100" role="progressbar" aria-label="Restore progress" aria-valuemin={0} aria-valuemax={progress?.total || 1} aria-valuenow={progress?.done ?? 0}>
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-gray-100" role="progressbar" aria-label={ui("recoveryDrill.restoreProgress")} aria-valuemin={0} aria-valuemax={progress?.total || 1} aria-valuenow={progress?.done ?? 0}>
                           <div className="h-full rounded-full bg-primary transition-[width] duration-500" style={{ width: `${progress?.total ? Math.round((progress.done / progress.total) * 100) : 4}%` }} />
                         </div>
-                        <p className="text-sm text-gray-600" aria-live="polite">{progress && progress.done < progress.total ? `Restoring ${progress.done + 1} of ${progress.total}` : progress ? "Checking each copy against the backup" : "Starting the restore"}</p>
+                        <p className="text-sm text-gray-600" aria-live="polite">{progress && progress.done < progress.total ? ui("recoveryDrill.restoringDoneOfTotal", { done: progress.done + 1, total: progress.total }) : progress ? ui("recoveryDrill.checkingEachCopyAgainstThe") : ui("recoveryDrill.startingTheRestore")}</p>
                       </div>
                     )}
                     {current && entry.id === "result" && drill && <Result drill={drill} targetName={tenantLabel(drill.targetTenantId)} onPdf={() => void savePdf(drill.id)} onDelete={() => setConfirming(drill)} />}
@@ -393,10 +396,10 @@ export function RecoveryDrill({ tenant, backups, plan, active, copyTargets }: {
             )
           })}
         </ol>
-        {notice && <p role="status" className="mt-4 text-sm text-gray-600">{notice}</p>}
+        {notice && <p role="status" className="mt-4 text-sm text-gray-600">{uiKnown(notice)}</p>}
       </section>
 
-      {listError && <p role="alert" className="text-sm text-red-700">{listError}</p>}
+      {listError && <p role="alert" className="text-sm text-red-700">{uiKnown(listError)}</p>}
       {drills && drills.length > 0 && <History drills={drills} onOpen={open} onPdf={savePdf} onDelete={(id) => void askDelete(id)} />}
 
       {confirmDialog}
@@ -416,52 +419,56 @@ function Kpi({ label, value, caption }: { label: string; value: string; caption:
 
 /** What a drill covered, in one line: the items, the recovery point and the tenant the copies went to. */
 function scopeText(drill: Drill, targetName: string | undefined): string {
-  const count = `${drill.items.length} Intune ${drill.items.length === 1 ? "item" : "items"}`
-  const point = drill.backupTakenAt ? `from the backup of ${formatDate(drill.backupTakenAt)}` : `from backup ${drill.backupId}`
-  return `${count} ${point}, restored into ${targetName ?? drill.targetTenantId}`
+  const count = drill.items.length
+  const target = targetName ?? drill.targetTenantId
+  return drill.backupTakenAt
+    ? uiText("recoveryDrill.countIntuneItemsFromThe", { count, date: backupDate(drill.backupTakenAt), target })
+    : uiText("recoveryDrill.countIntuneItemsFromBackup", { count, backupId: drill.backupId, target })
 }
 
 function Result({ drill, targetName, onPdf, onDelete }: { drill: Drill; targetName?: string; onPdf: () => void; onDelete: () => void }) {
+  const ui = useUiText()
   const { summary } = drill
   const [openItem, setOpenItem] = useState<string | null>(null)
   const left = pendingCopies(drill.items).length
   return (
     <div className="mt-4 space-y-4">
-      {drill.status === "failed" && <p role="alert" className="flex items-start gap-2 rounded-xl bg-red-50 p-3 text-sm text-red-700"><XCircle className="mt-0.5 h-4 w-4 shrink-0" />The drill did not finish: {drill.error}</p>}
+      {drill.status === "failed" && <p role="alert" className="flex items-start gap-2 rounded-xl bg-red-50 p-3 text-sm text-red-700"><XCircle className="mt-0.5 h-4 w-4 shrink-0" />{ui("recoveryDrill.theDrillDidNotFinish", { error: uiKnown(drill.error) })}</p>}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Kpi label="Restore time" value={formatSeconds(drill.restoreSeconds)} caption={summary.itemsPerMinute ? `${summary.itemsPerMinute} copies per minute` : "no copies created"} />
-        <Kpi label="Check time" value={formatSeconds(drill.verifySeconds)} caption="reading every copy back" />
-        <Kpi label="Total" value={formatSeconds(drill.totalSeconds)} caption="measured in this drill" />
-        <Kpi label="Backup age" value={formatAge(summary.backupAgeHours)} caption="the recovery point used" />
+        <Kpi label={ui("recoveryDrill.restoreTime")} value={uiKnown(formatSeconds(drill.restoreSeconds))} caption={summary.itemsPerMinute ? ui("recoveryDrill.itemsPerMinuteCopiesPer", { itemsPerMinute: summary.itemsPerMinute }) : ui("recoveryDrill.noCopiesCreated")} />
+        <Kpi label={ui("recoveryDrill.checkTime")} value={uiKnown(formatSeconds(drill.verifySeconds))} caption={ui("recoveryDrill.readingEveryCopyBack")} />
+        <Kpi label={ui("recoveryDrill.total")} value={uiKnown(formatSeconds(drill.totalSeconds))} caption={ui("recoveryDrill.measuredInThisDrill")} />
+        <Kpi label={ui("recoveryDrill.backupAge")} value={uiKnown(formatAge(summary.backupAgeHours))} caption={ui("recoveryDrill.theRecoveryPointUsed")} />
       </div>
-      {drill.backupHadWarnings && <NoticeCard tone="neutral" summary={BACKUP_WARNINGS_NOTE} />}
+      {drill.backupHadWarnings && <NoticeCard tone="neutral" summary={uiKnown(BACKUP_WARNINGS_NOTE)} />}
       <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-700">
-        <span className="inline-flex items-center gap-1.5"><CheckCircle className="h-4 w-4 text-green-700" />{summary.matched} of {summary.items} match the backup</span>
-        {summary.differs > 0 && <span className="inline-flex items-center gap-1.5"><AlertTriangle className="h-4 w-4 text-amber-700" />{summary.differs} differ</span>}
-        {summary.failed > 0 && <span className="inline-flex items-center gap-1.5"><XCircle className="h-4 w-4 text-red-600" />{summary.failed} not restored</span>}
+        <span className="inline-flex items-center gap-1.5"><CheckCircle className="h-4 w-4 text-green-700" />{ui("recoveryDrill.matchedOfItemsMatchThe", { matched: summary.matched, items: summary.items })}</span>
+        {summary.differs > 0 && <span className="inline-flex items-center gap-1.5"><AlertTriangle className="h-4 w-4 text-amber-700" />{ui("recoveryDrill.differsDiffer", { differs: summary.differs })}</span>}
+        {summary.failed > 0 && <span className="inline-flex items-center gap-1.5"><XCircle className="h-4 w-4 text-red-600" />{ui("recoveryDrill.failedNotRestored", { failed: summary.failed })}</span>}
       </p>
       <div className="overflow-hidden rounded-2xl border border-border">
         <table className="w-full text-left text-sm">
-          <thead className="bg-secondary/60 text-xs text-gray-600"><tr><th className="px-4 py-2 font-medium">Item</th><th className="hidden px-4 py-2 font-medium md:table-cell">Copy ID</th><th className="px-4 py-2 font-medium">Restore</th><th className="px-4 py-2 font-medium">Check</th></tr></thead>
+          <thead className="bg-secondary/60 text-xs text-gray-600"><tr><th className="px-4 py-2 font-medium">{ui("recoveryDrill.item")}</th><th className="hidden px-4 py-2 font-medium md:table-cell">{ui("recoveryDrill.copyId")}</th><th className="px-4 py-2 font-medium">{ui("recoveryDrill.restoreColumn")}</th><th className="px-4 py-2 font-medium">{ui("recoveryDrill.checkColumn")}</th></tr></thead>
           <tbody>
             {drill.items.map((item) => <ItemRow key={item.path} item={item} open={openItem === item.path} onToggle={() => setOpenItem(openItem === item.path ? null : item.path)} />)}
           </tbody>
         </table>
       </div>
       <div className="rounded-2xl bg-amber-50 p-4 text-sm text-amber-900">
-        <p className="font-medium">What this drill does not prove</p>
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-pretty">{DRILL_LIMITS.map((line) => <li key={line}>{line}</li>)}</ul>
+        <p className="font-medium">{ui("recoveryDrill.whatThisDrillDoesNot")}</p>
+        <ul className="mt-2 list-disc space-y-1 pl-5 text-pretty">{DRILL_LIMITS.map((line) => <li key={line}>{uiKnown(line)}</li>)}</ul>
       </div>
-      <p className="border-t border-border pt-3 text-sm text-gray-700"><span className="mr-2 text-gray-500">Scope</span>{scopeText(drill, targetName)}</p>
+      <p className="border-t border-border pt-3 text-sm text-gray-700"><span className="mr-2 text-gray-500">{ui("recoveryDrill.scope")}</span>{scopeText(drill, targetName)}</p>
       <div className="flex flex-wrap gap-3">
-        <Button onClick={onPdf}><FileDown className="h-4 w-4" />Save PDF log</Button>
-        <Button variant="outline" disabled={!left} onClick={onDelete}><Trash2 className="h-4 w-4" />{left ? `Delete drill copies (${left})` : "No drill copies left"}</Button>
+        <Button onClick={onPdf}><FileDown className="h-4 w-4" />{ui("recoveryDrill.savePdfLog")}</Button>
+        <Button variant="outline" disabled={!left} onClick={onDelete}><Trash2 className="h-4 w-4" />{left ? ui("recoveryDrill.deleteDrillCopiesLeft", { left }) : ui("recoveryDrill.noDrillCopiesLeft")}</Button>
       </div>
     </div>
   )
 }
 
 function ItemRow({ item, open, onToggle }: { item: DrillItem; open: boolean; onToggle: () => void }) {
+  const ui = useUiText()
   const detail = item.restoreError || item.verifyError || item.differences.length > 0
   return (
     <>
@@ -469,21 +476,21 @@ function ItemRow({ item, open, onToggle }: { item: DrillItem; open: boolean; onT
         <td className="px-4 py-2.5">
           <button type="button" disabled={!detail} onClick={onToggle} className="flex items-start gap-1.5 text-left disabled:cursor-default" aria-expanded={detail ? open : undefined}>
             {detail ? (open ? <ChevronDown className="mt-0.5 h-4 w-4 shrink-0 text-gray-500" /> : <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-gray-500" />) : <span className="w-4 shrink-0" />}
-            <span className="min-w-0"><span className="block text-gray-900">{item.name}</span><span className="block text-xs text-gray-500">{item.typeLabel}</span></span>
+            <span className="min-w-0"><span className="block text-gray-900">{item.name}</span><span className="block text-xs text-gray-500">{uiKnown(item.typeLabel)}</span></span>
           </button>
         </td>
-        <td className="hidden px-4 py-2.5 font-mono text-xs text-gray-500 md:table-cell">{item.newId ?? "None"}{item.deleteOutcome && <span className="mt-0.5 block font-sans">{DELETE_LABELS[item.deleteOutcome]}</span>}</td>
-        <td className="px-4 py-2.5 text-gray-700">{RESTORE_LABELS[item.restoreOutcome]}</td>
-        <td className="px-4 py-2.5"><span className={cn("inline-flex rounded-full px-2 py-0.5 text-xs font-medium", VERIFY_TONE[item.verifyOutcome])}>{VERIFY_LABELS[item.verifyOutcome]}</span></td>
+        <td className="hidden px-4 py-2.5 font-mono text-xs text-gray-500 md:table-cell">{item.newId ?? ui("common.none")}{item.deleteOutcome && <span className="mt-0.5 block font-sans">{uiKnown(DELETE_LABELS[item.deleteOutcome])}</span>}</td>
+        <td className="px-4 py-2.5 text-gray-700">{uiKnown(RESTORE_LABELS[item.restoreOutcome])}</td>
+        <td className="px-4 py-2.5"><span className={cn("inline-flex rounded-full px-2 py-0.5 text-xs font-medium", VERIFY_TONE[item.verifyOutcome])}>{uiKnown(VERIFY_LABELS[item.verifyOutcome])}</span></td>
       </tr>
       {open && detail && (
         <tr className="bg-secondary/60"><td colSpan={4} className="px-4 py-3 text-sm text-gray-700">
-          {item.restoreError && <p>Restore: {item.restoreError}</p>}
-          {item.verifyError && <p>Check: {item.verifyError}</p>}
+          {item.restoreError && <p>{ui("recoveryDrill.restoreRestoreError", { restoreError: uiKnown(item.restoreError) })}</p>}
+          {item.verifyError && <p>{ui("recoveryDrill.checkVerifyError", { verifyError: uiKnown(item.verifyError) })}</p>}
           {item.differences.length > 0 && (
             <ul className="mt-1 space-y-1">
-              {item.differences.map((difference, position) => <li key={position} className="break-words"><span className="font-medium">{difference.field}</span>: backup <code className="text-xs">{difference.backup}</code>, copy <code className="text-xs">{difference.copy}</code></li>)}
-              {item.moreDifferences > 0 && <li className="text-gray-500">{item.moreDifferences} more differences not shown</li>}
+              {item.differences.map((difference, position) => <li key={position} className="break-words"><UiText id="recoveryDrill.fieldBackupBackupCopyCopy" values={{ field: difference.field, backup: difference.backup, copy: difference.copy }} components={{ span: <span className="font-medium" />, code: <code className="text-xs" />, code1: <code className="text-xs" /> }} /></li>)}
+              {item.moreDifferences > 0 && <li className="text-gray-500">{ui("recoveryDrill.moreDifferencesMoreDifferencesNot", { moreDifferences: item.moreDifferences })}</li>}
             </ul>
           )}
         </td></tr>
@@ -493,25 +500,26 @@ function ItemRow({ item, open, onToggle }: { item: DrillItem; open: boolean; onT
 }
 
 function History({ drills, onOpen, onPdf, onDelete }: { drills: Listed[]; onOpen: (id: string) => void; onPdf: (id: string) => void; onDelete: ((id: string) => void) | null }) {
+  const ui = useUiText()
   return (
-    <section aria-label="Drill history" className="rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
-      <h2 className="text-lg font-medium text-gray-900">Drill history</h2>
+    <section aria-label={ui("recoveryDrill.drillHistory")} className="rounded-3xl bg-card p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
+      <h2 className="text-lg font-medium text-gray-900">{ui("recoveryDrill.drillHistory")}</h2>
       <div className="mt-4 overflow-x-auto">
         <table className="w-full min-w-[640px] text-left text-sm">
-          <thead className="text-xs text-gray-500"><tr><th className="py-2 pr-4 font-medium">Run</th><th className="py-2 pr-4 font-medium">Items</th><th className="py-2 pr-4 font-medium">Match</th><th className="py-2 pr-4 font-medium">Restore</th><th className="py-2 pr-4 font-medium">Total</th><th className="py-2 pr-4 font-medium">Copies left</th><th className="py-2 font-medium"><span className="sr-only">Actions</span></th></tr></thead>
+          <thead className="text-xs text-gray-500"><tr><th className="py-2 pr-4 font-medium">{ui("recoveryDrill.run")}</th><th className="py-2 pr-4 font-medium">{ui("common.items")}</th><th className="py-2 pr-4 font-medium">{ui("recoveryDrill.match")}</th><th className="py-2 pr-4 font-medium">{ui("recoveryDrill.restoreColumn")}</th><th className="py-2 pr-4 font-medium">{ui("recoveryDrill.total")}</th><th className="py-2 pr-4 font-medium">{ui("recoveryDrill.copiesLeft")}</th><th className="py-2 font-medium"><span className="sr-only">{ui("common.actions")}</span></th></tr></thead>
           <tbody>
             {drills.map((drill) => (
               <tr key={drill.id} className="border-t border-border">
-                <td className="py-2.5 pr-4"><button type="button" className="text-left text-gray-900 hover:underline" onClick={() => onOpen(drill.id)}>{formatDate(drill.startedAt)}</button>{drill.status !== "completed" && <span className="ml-2 text-xs text-red-700">{drill.status === "running" ? "Running" : "Did not finish"}</span>}</td>
+                <td className="py-2.5 pr-4"><button type="button" className="text-left text-gray-900 hover:underline" onClick={() => onOpen(drill.id)}>{backupDate(drill.startedAt)}</button>{drill.status !== "completed" && <span className="ml-2 text-xs text-red-700">{drill.status === "running" ? ui("common.running") : ui("recoveryDrill.didNotFinish")}</span>}</td>
                 <td className="py-2.5 pr-4 tabular-nums">{drill.summary.items}</td>
                 <td className="py-2.5 pr-4 tabular-nums">{drill.summary.matched}</td>
-                <td className="whitespace-nowrap py-2.5 pr-4 tabular-nums">{formatSeconds(drill.restoreSeconds)}</td>
-                <td className="whitespace-nowrap py-2.5 pr-4 tabular-nums">{formatSeconds(drill.totalSeconds)}</td>
+                <td className="whitespace-nowrap py-2.5 pr-4 tabular-nums">{uiKnown(formatSeconds(drill.restoreSeconds))}</td>
+                <td className="whitespace-nowrap py-2.5 pr-4 tabular-nums">{uiKnown(formatSeconds(drill.totalSeconds))}</td>
                 <td className="py-2.5 pr-4 tabular-nums">{drill.summary.pendingCopies}</td>
                 <td className="py-2.5 text-right">
                   <div className="inline-flex gap-2">
-                    <Button size="sm" variant="outline" onClick={() => onPdf(drill.id)}><FileDown className="h-4 w-4" />PDF</Button>
-                    {onDelete && drill.summary.pendingCopies > 0 && drill.status !== "running" && <Button size="sm" variant="outline" onClick={() => onDelete(drill.id)}><Trash2 className="h-4 w-4" />Delete copies</Button>}
+                    <Button size="sm" variant="outline" onClick={() => onPdf(drill.id)}><FileDown className="h-4 w-4" />{ui("common.pdf")}</Button>
+                    {onDelete && drill.summary.pendingCopies > 0 && drill.status !== "running" && <Button size="sm" variant="outline" onClick={() => onDelete(drill.id)}><Trash2 className="h-4 w-4" />{ui("recoveryDrill.deleteCopies")}</Button>}
                   </div>
                 </td>
               </tr>

@@ -1,7 +1,7 @@
 import { PublicClientApplication } from "@azure/msal-node"
 import { fetchNetworkClient } from "./network-client"
 import { loopbackSignIn } from "./loopback-sign-in"
-import { ERROR_PAGE, page, SIGN_IN_TIMEOUT_MS } from "./msal"
+import { errorPage, page, SIGN_IN_TIMEOUT_MS } from "./msal"
 import { setupSignInError } from "./app-registration-setup"
 import { isGuid, isMicrosoftLoginUrl } from "../../shared/security"
 import { SETUP_HELPER_CLIENT_ID } from "../../shared/tenant-connection"
@@ -38,7 +38,7 @@ export async function signInForPermissionAddition(connection: AdditionConnection
   try {
     const result = await loopbackSignIn({ app, scopes: ["https://graph.microsoft.com/Application.ReadWrite.All", "https://graph.microsoft.com/DelegatedPermissionGrant.ReadWrite.All"], loginHint: connection.username, signal,
       openBrowser: url => { if (!isMicrosoftLoginUrl(url)) throw new Error("Microsoft returned an unexpected sign-in address."); return openBrowser(url) },
-      successPage: page("Go back to TenuVault", "Review the permission changes in TenuVault. You can close this tab."), errorPage: ERROR_PAGE,
+      successPage: page("Go back to TenuVault", "Review the permission changes in TenuVault. You can close this tab."), errorPage: errorPage(),
     })
     signal.throwIfAborted()
     if (!result.accessToken || result.account?.tenantId.toLowerCase() !== connection.tenantId.toLowerCase() || result.account?.username.toLowerCase() !== connection.username.toLowerCase() || result.account?.homeAccountId !== connection.homeAccountId) throw new Error("Sign in with the same tenant and account that is connected in TenuVault. Nothing was changed.")

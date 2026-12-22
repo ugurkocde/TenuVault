@@ -1,3 +1,4 @@
+// i18n-ignore-file: shown only in lab builds with privileged restore
 import { NoticeCard } from "./NoticeCard"
 
 export function ApplicationRestoreDisclosure() {
