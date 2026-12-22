@@ -3076,9 +3076,10 @@ export class BackupEngine {
           const checker = metered()
           const protections: BlobProtection[] = []
           for (const prefix of unit.prefixes) protections.push(await checker.folderProtection(prefix))
-          // An answer that leaves out a file says nothing about the protection of that file.
-          const reported = protections.every(protection => protection.files)
-          const missing = reported && unit.halves.some(half => [...half.blobs.keys()].some(name => !protections.some(protection => protection.files!.has(name))))
+          // Only an account that refused the options every time has no version-level protection. Otherwise a
+          // file that no answer names is not known to be unprotected.
+          const unsupported = protections.every(protection => !protection.files && !protection.answered)
+          const missing = !unsupported && unit.halves.some(half => [...half.blobs.keys()].some(name => !protections.some(protection => protection.files?.has(name))))
           if (missing || protections.some(protection => protection.legalHold || protection.unknownExpiry || protection.immutableUntil > now)) {
             for (const protection of protections) {
               if (protection.immutableUntil > now) protectedUntil = Math.max(protectedUntil, protection.immutableUntil)

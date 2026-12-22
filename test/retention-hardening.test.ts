@@ -883,6 +883,7 @@ describe("retention of assigned groups in Azure backups", () => {
       ["is refused on a later page", (url: URL) => url.searchParams.has("marker") ? refusal("InvalidQueryParameterValue")
         : new Response(`<Blobs><Blob><Name>${old}metadata.json</Name><Properties /></Blob></Blobs><NextMarker>page-2</NextMarker>`)],
       ["leaves out a file", () => new Response(`<Blobs><Blob><Name>${old}metadata.json</Name><Properties /></Blob></Blobs>`)],
+      ["is that nothing exists", () => new Response(null, { status: 404 })],
       ["is no listing", () => new Response("<html>Sign in to the network</html>")],
     ])("deletes nothing when the answer about the protection %s", async (_name, listing) => {
       const azure = protectedAzure("", listing)
@@ -1225,6 +1226,7 @@ describe("replacement protection, deletion journal, cursor safety, and per-backu
       let failSecondItem = true
       let mutateLargeReplacement = false
       let held = false
+      let refuseRoots = false
       let currentLargeFolder = () => ""
       const { fetch, has, seed, keys } = setupAzure({
         progress,
@@ -1232,6 +1234,9 @@ describe("replacement protection, deletion journal, cursor safety, and per-backu
         override: (url, req) => {
           if (url.hostname === "graph.microsoft.com") {
             return Response.json({ value: [] })
+          }
+          if (refuseRoots && url.searchParams.has("include") && url.searchParams.get("prefix") === target) {
+            return new Response(null, { status: 400, headers: { "x-ms-error-code": "InvalidQueryParameterValue" } })
           }
           if (failSecondItem && req.method === "DELETE" && url.pathname.endsWith(`${target}AuthorizationPolicy/${item2.id}.json`)) {
             return new Response(null, { status: 409, headers: { "x-ms-error-code": "BlobImmutableDueToPolicy" } })
@@ -1283,6 +1288,17 @@ describe("replacement protection, deletion journal, cursor safety, and per-backu
       expect(has(`${target}AuthorizationPolicy/${item2.id}.json`)).toBe(true)
       expect(has(`${target}metadata.json`)).toBe(true)
       held = false
+
+      // The account answers the options for the payload, so refusing them for the root records leaves those unknown.
+      refuseRoots = true
+      await vi.advanceTimersByTimeAsync(1_000)
+      const engRefused = createLargeEngine()
+      const jobRefused = engRefused.start({ tenantId: TENANT, clientId: "client", storageAccountName: "contoso", scope: largeScope })
+      await engRefused.waitForJob(jobRefused)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(has(`${target}AuthorizationPolicy/${item2.id}.json`)).toBe(true)
+      expect(has(`${target}metadata.json`)).toBe(true)
+      refuseRoots = false
 
       // Run 2 mutates the replacing large backup before cleanup commits -> must stop deleting and keep target.
       failSecondItem = false

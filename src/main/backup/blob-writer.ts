@@ -72,6 +72,8 @@ export interface BlobProtection {
   unknownExpiry: boolean
   /** The files Azure reported on. Undefined for an account that does not know the listing options. */
   files?: Set<string>
+  /** At least one listing with the options was answered, so the account knows them. */
+  answered?: boolean
 }
 
 /** Writes blobs to Azure or, for local accounts, to the encrypted store via the fetch bridge. */
@@ -173,14 +175,15 @@ export class BlobWriter {
       const query = new URLSearchParams({ restype: "container", comp: "list", prefix: physicalPrefix ? prefix : backupBlobName(prefix), ...(delimiter ? { delimiter } : {}), ...(protection ? { include: "immutabilitypolicy,legalhold" } : {}), ...(marker ? { marker } : {}) })
       const xml = await this.request(`${container}?${query.toString()}`, { method: "GET" }, async (response) => {
         if (response.status === 404) return null
-        // Only Azure's own refusal of the options, on the first page, means an account without version-level
-        // protection. Any other error leaves the protection unknown.
-        if (protection && !marker && response.status === 400
+        // Azure's own refusal of the options is reported without files: an account that never answers them has no
+        // version-level protection, one that answered them before leaves it unknown. Other errors are thrown.
+        if (protection && response.status === 400
           && ["InvalidQueryParameterValue", "UnsupportedQueryParameter"].includes(response.headers.get("x-ms-error-code") ?? "")) {
           delete protection.files
           return null
         }
         if (!response.ok) throw await storageFailure(response, this.account)
+        if (protection) protection.answered = true
         return response.text()
       })
       if (xml === null) break

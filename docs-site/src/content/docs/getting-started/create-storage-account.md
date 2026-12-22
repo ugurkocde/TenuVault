@@ -112,6 +112,7 @@ Backups store tenant configuration as JSON files, so most tenants store a modest
 
 ## Settings that conflict with TenuVault
 
+* **Container-level immutability policies and legal holds** also stop the cleanup of expired backups. TenuVault keeps those backups and says so in the backup log. Use the version-level policy described in [Immutable storage](#immutable-storage) instead.
 * **Lifecycle management rules** that move backup blobs to Cool, Cold or Archive, or that delete them, fight with TenuVault retention and can remove files a backup still lists. Let TenuVault decide what to delete.
 * A **CannotDelete** resource lock is compatible and recommended: it blocks deleting the storage account itself, while blob writes and deletes continue normally.
 * Backups are stored as plain JSON policies, protected by Azure encryption at rest and these role assignments, and audit log events are plain JSON too. Everyone who can read the containers can read the backups, including the plain-text values of secret OMA-URI settings, and everyone who can write to `intune-backups` is trusted like an Intune admin, because a restore writes what it finds there. Keep the roles above limited to the admin group. See [Backups in Azure](/security/encryption/#backups-in-azure).

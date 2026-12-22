@@ -516,6 +516,10 @@ if ($Immutable -or $BackupReaderAppId) {
     $ruleName = "tenuvault-previous-versions"
     $rules = @($policy.Rules | Where-Object { $_.Name -ne $ruleName })
     $current = $policy.Rules | Where-Object { $_.Name -eq $ruleName }
+    if ($Immutable -and $current) {
+        # An earlier run can have asked for a longer period. Only a run without -Immutable shortens it.
+        $previousVersionDays = [Math]::Max($previousVersionDays, [int]$current.Definition.Actions.Version.Delete.DaysAfterCreationGreaterThan)
+    }
     if ((-not $current -or ($Immutable -and -not $current.Enabled) -or $current.Definition.Actions.Version.Delete.DaysAfterCreationGreaterThan -ne $previousVersionDays -or
         $current.Definition.Filters.PrefixMatch -notcontains "intune-backups-large/") -and
         $PSCmdlet.ShouldProcess($StorageAccountName, "Make previous blob versions eligible for cleanup after $previousVersionDays days")) {
