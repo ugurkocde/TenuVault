@@ -227,9 +227,6 @@ param(
     [ValidateSet(15, 20, 30, 60)][int]$ScheduleIntervalMinutes = 60,
     [string]$WebhookUrl,
     [string]$WebhookSecret,
-    [ValidateSet("", "envelope-v1", "flat-json", "cef")][string]$WebhookFormat,
-    [ValidateSet("", "generic", "splunk-raw", "datadog", "sumo", "elastic-agent")][string]$WebhookPreset,
-    [string]$WebhookHeaderName,
     [string]$TeamsWebhookUrl,
     [string]$MailSender,
     [string[]]$MailRecipients,
@@ -244,7 +241,11 @@ param(
     [string]$AlertRulesPath,
     [switch]$GrantGraphRoles,
     [switch]$IncludeMailSend,
-    [switch]$Remove
+    [switch]$Remove,
+    # Last, so commands that pass values by position keep working.
+    [ValidateSet("", "envelope-v1", "flat-json", "cef")][string]$WebhookFormat,
+    [ValidateSet("", "generic", "splunk-raw", "datadog", "sumo", "elastic-agent")][string]$WebhookPreset,
+    [string]$WebhookHeaderName
 )
 
 $ErrorActionPreference = "Stop"

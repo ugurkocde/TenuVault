@@ -238,6 +238,14 @@ describe("Azure notification watcher scripts", () => {
     expect(conflict.error).toContain("contradict each other")
   }, 120_000)
 
+  it("keeps the positions of the setup parameters that existed before the webhook presets", () => {
+    const text = readFileSync(new URL("../resources/New-TenuVaultNotificationWatcher.ps1", import.meta.url), "utf8")
+    const block = text.slice(text.indexOf("param("), text.indexOf('$ErrorActionPreference = "Stop"'))
+    const names = [...block.matchAll(/\$([A-Z]\w+)(?: = [^,\n]*)?,?$/gm)].map((match) => match[1])
+    expect(names.slice(8, 14)).toEqual(["ScheduleIntervalHours", "ScheduleIntervalMinutes", "WebhookUrl", "WebhookSecret", "TeamsWebhookUrl", "MailSender"])
+    expect(names.slice(-3)).toEqual(["WebhookFormat", "WebhookPreset", "WebhookHeaderName"])
+  })
+
   it.runIf(Boolean(pwsh))("setup stores the webhook as one encrypted variable and never keeps a secret for another address", () => {
     const script = fileURLToPath(new URL("./fixtures/notifications/setup-harness.ps1", import.meta.url))
     const [untouched, first, rerun, ...rest] = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Scenario", "webhook"], { encoding: "utf8" }).trim().split(/\r?\n/).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line))
