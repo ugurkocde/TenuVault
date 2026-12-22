@@ -139,7 +139,12 @@ function Get-AzAutomationVariable {
     if ($script:variables.ContainsKey($Name)) { return [pscustomobject]@{ Name = $Name; Value = $script:variables[$Name] } }
     Write-MockError $PSCmdlet ([ResourceNotFoundException]::new("Variable $Name not found."))
 }
-function Set-AzAutomationVariable { param($ResourceGroupName, $AutomationAccountName, $Name, $Encrypted, $Value) $script:variableWrites.Add($Name); $script:variables[$Name] = $Value }
+function Set-AzAutomationVariable {
+    param($ResourceGroupName, $AutomationAccountName, $Name, $Encrypted, $Value)
+    # What a declined confirmation leaves behind.
+    if ($script:secondaryScenario -eq "move-declined" -and $Name -like "TenuVaultSecondaryStorage-*") { return }
+    if ($script:secondaryScenario -eq "move-unread" -and $Name -like "TenuVaultSecondaryStorage-*") { $script:failFirstList = $true }
+    $script:variableWrites.Add($Name); $script:variables[$Name] = $Value }
 function New-AzAutomationVariable { param($ResourceGroupName, $AutomationAccountName, $Name, $Encrypted, $Value) $script:variableWrites.Add($Name); $script:variables[$Name] = $Value }
 function Remove-AzAutomationVariable {
     [CmdletBinding(SupportsShouldProcess)]
@@ -368,7 +373,7 @@ if ($SecondaryCopyTests) {
         param($Seconds)
         $script:actions.Add("retry after ${Seconds}s")
     }
-    foreach ($scenario in "default", "custom", "rerun", "omitted", "disable", "denied", "fallback", "fallback-omitted", "fallback-rerun", "propagation", "missing-role-definition-write", "container-forbidden", "unexpected", "bad-id", "bad-container", "container-only", "same-account", "different-tenant", "two-identities", "public-container", "former-primary", "saved-is-primary", "saved-is-primary-unread", "data-lake", "saved-public", "saved-new-identity", "saved-data-lake", "off-data-lake", "profile-target", "profile-off", "remove-profile-public", "move", "move-denied", "move-off", "saved-copy-data-lake", "saved-account-forbidden") {
+    foreach ($scenario in "default", "custom", "rerun", "omitted", "disable", "denied", "fallback", "fallback-omitted", "fallback-rerun", "propagation", "missing-role-definition-write", "container-forbidden", "unexpected", "bad-id", "bad-container", "container-only", "same-account", "different-tenant", "two-identities", "public-container", "former-primary", "saved-is-primary", "saved-is-primary-unread", "data-lake", "saved-public", "saved-new-identity", "saved-data-lake", "off-data-lake", "profile-target", "profile-off", "remove-profile-public", "move", "move-denied", "move-off", "move-declined", "move-unread", "saved-copy-data-lake", "saved-account-forbidden") {
         if ($scenario -notin @("rerun", "omitted", "disable", "fallback-omitted", "fallback-rerun")) {
             Reset-OldSetup
             $script:secondaryAssignment = $null
@@ -391,7 +396,7 @@ if ($SecondaryCopyTests) {
         switch ($scenario) {
             { $_ -in @("custom", "rerun") } { $arguments.SecondaryContainerName = "backup-copies" }
             { $_ -in @("profile-target", "profile-off") } { $arguments.BackupProfile = "daily"; $arguments.ProfileFolders = @("CompliancePolicies") }
-            { $_ -in @("off-data-lake", "profile-off", "move-off") } { $arguments.SecondaryStorageAccountId = "" }
+            { $_ -in @("off-data-lake", "profile-off", "move-off", "move-declined") } { $arguments.SecondaryStorageAccountId = "" }
             # The former second account becomes the primary one, and another account the second one.
             { $_ -like "move*" } {
                 $script:variables["TenuVaultStorageAccount-$tenantKey"] = "stcontosoold"
