@@ -2853,6 +2853,9 @@ function Get-TvWebhookHeaders {
     if ($Preset -in @("splunk-raw", "datadog")) {
         if (-not $Secret) { throw (New-TvHttpError "The webhook preset $Preset needs a secret. Run the setup script again with -WebhookUrl and -WebhookSecret." 401 $null) }
         $HeaderName = $script:TvWebhookPresetHeaders[$Preset]
+    } elseif ($Preset -ne "sumo" -and $HeaderName -and -not $Secret) {
+        # Only the template can save this. Without an error, the receiver would refuse the first alert.
+        throw (New-TvHttpError "TenuVaultWebhookHeaderName is set, but there is no webhook secret to send in that header. Run the setup script again with -WebhookSecret, or without -WebhookHeaderName to send without a secret." 401 $null)
     } elseif ($Preset -eq "elastic-agent" -and -not $HeaderName) {
         $HeaderName = $script:TvWebhookPresetHeaders[$Preset]
     }

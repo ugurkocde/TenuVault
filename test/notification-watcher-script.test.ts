@@ -301,7 +301,7 @@ describe("Azure notification watcher scripts", () => {
       $envelope = [pscustomobject]@{ eventId = 'e1'; type = 'backup.failed'; severity = 'info'; title = 't'; summary = 's'; occurredAt = '2026-10-17T01:00:00Z'; source = 'azure-watcher'; tenant = [pscustomobject]@{ id = 't'; name = 'n' }; details = @(); items = @(); moreCount = 0 }
       foreach ($case in @(@(401, 'top-secret', 'denied for top-secret'), @(429, '429', 'HTTP 429'), @(0, 'top-secret', 'The format of value top-secret is invalid.'), @(500, 'top-secret', 'HTTP 500'), @(404, '', 'Not found: /receiver/v1/http/sumo-credential'), @(0, '', 'No route to /receiver/v1/http/sumo-credential'), @(200, "line\`nbreak", ''))) {
         function Invoke-WebRequest { $e = [InvalidOperationException]::new($case[2]); if ($case[0]) { $e | Add-Member Response ([pscustomobject]@{ StatusCode = $case[0]; Headers = @{ 'Retry-After' = '7' } }) }; throw $e }
-        try { Send-TvWebhook -Envelope $envelope -Url 'https://hooks.example.test/' -Secret $case[1] -Preset '' -HeaderName 'X-Key' -DeviceVersion '1' } catch { "$(Get-TvHttpStatus $_.Exception)|$(Get-TvRetryAfterSeconds $_.Exception 30)|$($_.Exception.Message)" }
+        try { Send-TvWebhook -Envelope $envelope -Url 'https://hooks.example.test/' -Secret $case[1] -Preset '' -HeaderName $(if ($case[1]) { 'X-Key' }) -DeviceVersion '1' } catch { "$(Get-TvHttpStatus $_.Exception)|$(Get-TvRetryAfterSeconds $_.Exception 30)|$($_.Exception.Message)" }
       }`
     expect(execFileSync(pwsh!, ["-NoProfile", "-Command", command], { encoding: "utf8" }).trim().split(/\r?\n/)).toEqual([
       "401|7|Webhook delivery failed with HTTP 401.",
@@ -626,6 +626,12 @@ describe("Azure notification watcher scripts", () => {
     const [run] = runDeliveryHarness(["-Scenario", "quiet", "-WebhookPreset", "datadog"])
     expect(run.posts).toEqual([])
     expect(run.heartbeat.lastError).toContain("The webhook preset datadog needs a secret")
+    // A header without the secret it should carry. Leaving out both stays allowed.
+    for (const preset of ["generic", "elastic-agent"]) {
+      const [header] = runDeliveryHarness(["-Scenario", "quiet", "-WebhookPreset", preset, "-WebhookHeaderName", "X-Key"])
+      expect(header.heartbeat.lastError).toContain("no webhook secret to send in that header")
+    }
+    expect(runDeliveryHarness(["-Scenario", "quiet", "-WebhookPreset", "elastic-agent"])[0].heartbeat.lastError).toBeNull()
     expect(runDeliveryHarness(["-Scenario", "quiet"])[0].heartbeat.lastError).toBeNull()
     expect(runDeliveryHarness(["-Scenario", "quiet", "-WebhookUrl", `https://hooks.example.test/${"a".repeat(2_000)}`])[0].heartbeat.lastError).toMatch(/^webhook: /)
   }, 60_000)
@@ -740,6 +746,9 @@ describe("Azure notification watcher scripts", () => {
     expect(results.elastic).toEqual({ "X-TenuVault-Event-Id": eventId, "X-Elastic-Secret": "shared" })
     expect(results.elasticNamed).toEqual({ "X-TenuVault-Event-Id": eventId, "X-Own": "shared" })
     expect(results.datadogEmpty?.error).toContain("needs a secret")
+    expect(results.headerEmpty?.error).toContain("no webhook secret to send in that header")
+    expect(results.elasticHeaderEmpty?.error).toContain("no webhook secret to send in that header")
+    expect(results.elasticNone).toEqual({ "X-TenuVault-Event-Id": eventId })
     expect(results.sumo).toEqual({ "X-TenuVault-Event-Id": eventId })
     expect(results.none).toEqual({ "X-TenuVault-Event-Id": eventId })
     expect(results.forbidden?.error).toContain("not an allowed header name")
