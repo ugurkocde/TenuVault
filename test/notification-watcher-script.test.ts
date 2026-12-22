@@ -258,7 +258,7 @@ describe("Azure notification watcher scripts", () => {
     expect(first.actions).toEqual(["write TenuVaultWebhook encrypted=True", "write TenuVaultWebhookUrl encrypted=True", "remove TenuVaultWebhookSecret", "remove TenuVaultWebhookFormat", "remove TenuVaultWebhookPreset", "remove TenuVaultWebhookHeaderName"])
     expect(first.webhookNames).toEqual(["TenuVaultWebhook", "TenuVaultWebhookUrl"])
     expect(rerun).toMatchObject({ webhook: first.webhook, actions: [] })
-    const refused = rest.slice(0, 14)
+    const refused = rest.slice(0, 15)
     expect(refused.map((run) => run.error)).toEqual([
       expect.stringContaining("-WebhookUrl needs -WebhookSecret"),
       ...Array.from({ length: 5 }, () => expect.stringContaining("belong to the address in -WebhookUrl")),
@@ -267,12 +267,13 @@ describe("Azure notification watcher scripts", () => {
       expect.stringContaining("-WebhookHeaderName needs -WebhookSecret"),
       expect.stringContaining("-WebhookSecret is sent in a header"),
       expect.stringContaining("-WebhookSecret is sent in a header"),
+      expect.stringContaining("no space at the start or the end"),
       expect.stringContaining("is not an allowed header name"),
       expect.stringContaining("is not an allowed header name"),
       expect.stringContaining("Azure refused"),
     ])
     for (const run of refused) expect(run).toMatchObject({ webhook: first.webhook, actions: [] })
-    const [signed, sumo, removed] = rest.slice(14)
+    const [signed, sumo, removed] = rest.slice(15)
     // Nothing of the previous preset is left, so a signing key is not sent in its header.
     expect(JSON.parse(signed.webhook)).toEqual({ url: "https://b.example.test/", secret: "signing-k\u00e9y", format: "", preset: "", headerName: "" })
     expect(JSON.parse(sumo.webhook)).toEqual({ url: "https://c.example.test/", secret: "", format: "", preset: "sumo", headerName: "" })
@@ -746,6 +747,9 @@ describe("Azure notification watcher scripts", () => {
     expect(results.elastic).toEqual({ "X-TenuVault-Event-Id": eventId, "X-Elastic-Secret": "shared" })
     expect(results.elasticNamed).toEqual({ "X-TenuVault-Event-Id": eventId, "X-Own": "shared" })
     expect(results.datadogEmpty?.error).toContain("needs a secret")
+    expect(results.datadogBlank?.error).toContain("does not fit the header")
+    // A signing key can be any text.
+    expect(results.blankKey).toHaveProperty("X-TenuVault-Signature")
     expect(results.headerEmpty?.error).toContain("no webhook secret to send in that header")
     expect(results.elasticHeaderEmpty?.error).toContain("no webhook secret to send in that header")
     expect(results.elasticNone).toEqual({ "X-TenuVault-Event-Id": eventId })
