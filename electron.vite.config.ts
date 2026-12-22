@@ -100,6 +100,9 @@ export default defineConfig(({ command, mode }) => {
     })
   }
 
+  /** Rolldown marks every module with a comment that names its source file. The package does not need those paths. */
+  const withoutSourcePaths = { attachDebugInfo: "none" as const }
+
   /** Resolves the `~/` import alias used by the portal UI and API code. */
   const webAlias = { find: /^~\//, replacement: `${webSrc}/` }
 
@@ -131,7 +134,7 @@ export default defineConfig(({ command, mode }) => {
       },
       build: {
         ...(labBuild && { outDir: resolve(desktopRoot, "out-lab/main") }),
-        rollupOptions: { input: resolve(desktopRoot, "src/main/index.ts") },
+        rollupOptions: { input: resolve(desktopRoot, "src/main/index.ts"), experimental: withoutSourcePaths },
       },
     },
     preload: {
@@ -139,6 +142,7 @@ export default defineConfig(({ command, mode }) => {
         ...(labBuild && { outDir: resolve(desktopRoot, "out-lab/preload") }),
         rollupOptions: {
           input: resolve(desktopRoot, "src/preload/index.ts"),
+          experimental: withoutSourcePaths,
           // Sandboxed preload scripts must be CommonJS.
           output: { format: "cjs", entryFileNames: "[name].cjs" },
         },
@@ -179,7 +183,7 @@ export default defineConfig(({ command, mode }) => {
       },
       build: {
         ...(labBuild && { outDir: resolve(desktopRoot, "out-lab/renderer") }),
-        rollupOptions: { input: resolve(renderer, "index.html") },
+        rollupOptions: { input: resolve(renderer, "index.html"), experimental: withoutSourcePaths },
       },
     },
   }

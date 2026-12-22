@@ -81,7 +81,7 @@ export async function checkSignInRequired(options) {
   await check("the real sign-in IPC delivers the personalized prompt to the renderer", async () => {
     const source = readFileSync(join(desktopDir, "out/main/index.js"), "utf8")
     // The bundler may rename it on the way out of tokenRouting: `tokenFor: tokenFor2`.
-    const routed = source.match(/^  const \{[^}]*?\btokenFor(?:: (tokenFor\w*))?[,\s}][^=]*= tokenRouting\(/m)
+    const routed = source.match(/^\s+const \{[^}]*?\btokenFor(?:: (tokenFor\w*))?[,\s}][^=]*= tokenRouting\(/m)
     assert(routed, "built background token handler was not found")
     const tokenFor = routed[1] ?? "tokenFor"
     const tenantId = "88888888-8888-8888-8888-888888888888"
