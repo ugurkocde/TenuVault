@@ -178,9 +178,6 @@
 param(
     [Parameter(Mandatory)][string]$TenantId,
     [Parameter(Mandatory)][string]$StorageAccountName,
-    [AllowEmptyString()][string]$SecondaryStorageAccountId,
-    [string]$SecondaryContainerName,
-    [switch]$AllowSecondaryDeleteRole,
     [string]$SubscriptionId,
     [string]$ResourceGroupName = "rg-tenuvault-backups",
     [string]$Location,
@@ -209,7 +206,11 @@ param(
     [string]$RemoveProfile,
     [string]$HybridWorkerGroup,
     [guid]$GrantToPrincipalId,
-    [switch]$Remove
+    [switch]$Remove,
+    # Last, so commands that pass values by position keep working.
+    [AllowEmptyString()][string]$SecondaryStorageAccountId,
+    [string]$SecondaryContainerName,
+    [switch]$AllowSecondaryDeleteRole
 )
 
 $ErrorActionPreference = "Stop"
@@ -1061,6 +1062,12 @@ if ($secondaryTarget) {
             $requiredSecondaryActions += "Microsoft.Authorization/roleDefinitions/write"
         }
         Assert-TenuVaultAuthorizationActions -Scope $secondaryTarget.GroupScope -RequiredActions $requiredSecondaryActions -RoleName "TenuVault Copy Writer"
+    }
+} elseif (-not $secondaryPassed -and -not $Remove -and -not $AuditRoleOnly) {
+    # The former secondary account can become the primary one after a loss. It cannot be its own second copy.
+    $savedSecondary = (Get-TenuVaultAutomationVariables).Variables[$secondaryVariable]
+    if ($savedSecondary -match "$storageIdPattern/blobServices/default/containers/" -and $Matches[4] -eq $StorageAccountName) {
+        throw "The saved second copy goes to '$StorageAccountName', which would now be the primary storage account. Pass -SecondaryStorageAccountId with another account, or -SecondaryStorageAccountId '' to turn the second copy off. Nothing was written."
     }
 }
 

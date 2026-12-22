@@ -363,7 +363,7 @@ if ($SecondaryCopyTests) {
         param($Seconds)
         $script:actions.Add("retry after ${Seconds}s")
     }
-    foreach ($scenario in "default", "custom", "rerun", "omitted", "disable", "denied", "fallback", "fallback-omitted", "fallback-rerun", "propagation", "missing-role-definition-write", "container-forbidden", "unexpected", "bad-id", "bad-container", "container-only", "same-account", "different-tenant", "two-identities", "public-container", "former-primary") {
+    foreach ($scenario in "default", "custom", "rerun", "omitted", "disable", "denied", "fallback", "fallback-omitted", "fallback-rerun", "propagation", "missing-role-definition-write", "container-forbidden", "unexpected", "bad-id", "bad-container", "container-only", "same-account", "different-tenant", "two-identities", "public-container", "former-primary", "saved-is-primary") {
         if ($scenario -notin @("rerun", "omitted", "disable", "fallback-omitted", "fallback-rerun")) {
             Reset-OldSetup
             $script:secondaryAssignment = $null
@@ -384,6 +384,10 @@ if ($SecondaryCopyTests) {
         $arguments = @{ TenantId = $TenantId; StorageAccountName = $StorageAccountName; GraphRolesGranted = $true; NoFailureAlert = $true; SecondaryStorageAccountId = $secondaryId }
         switch ($scenario) {
             { $_ -in @("custom", "rerun") } { $arguments.SecondaryContainerName = "backup-copies" }
+            "saved-is-primary" {
+                $arguments.Remove("SecondaryStorageAccountId")
+                $script:variables["TenuVaultSecondaryStorage-$tenantKey"] = "$($secondaryId.Replace("stcontosorecovery", $StorageAccountName))/blobServices/default/containers/intune-backups"
+            }
             { $_ -in @("omitted", "fallback-omitted") } { $arguments.Remove("SecondaryStorageAccountId") }
             "fallback" { $arguments.AllowSecondaryDeleteRole = $true }
             "disable" { $arguments.SecondaryStorageAccountId = "" }
