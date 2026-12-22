@@ -1,19 +1,21 @@
 /**
  * The result note a cloud backup run leaves for the Azure watcher, and the alert it becomes.
  *
- * The watcher never opens backups or their status: backups from runbooks before 1.2.0 are sealed
+ * The result watcher never opens policy content: backups from runbooks before 1.2.0 are sealed
  * with the recovery key, which the watcher never has, and policy content stays out of its reach.
  * So the cloud backup runbook (Invoke-TenuVaultBackup.ps1) writes, after every run, one small
  * note to its own container `tenuvault-backup-results` under `cloud-backup-outcomes/`.
  * A container of its own, because the backup identity may write there: in the watcher's state
  * container it could rewrite the watcher's state. It holds only what a backup alert shows anyway: status, folder
- * name, counts, failed type names and the time. Never policy content, names or messages.
+ * name, counts, failed type names and the time. With cloud change reports enabled, the note
+ * may also hold bounded policy and actor names for the mass change alert.
  *
  * The watcher (Invoke-TenuVaultNotificationCheck.ps1, ConvertFrom-TenuVaultBackupOutcome)
  * validates a note the same way as this module and turns it into the same backup event the
  * desktop sends; test/notification-watcher-script.test.ts compares both.
  */
 import { backupEvent, type NotificationEnvelope } from "./envelope"
+import type { SecondaryCopyResult } from "../cloud-backup"
 
 export const CLOUD_OUTCOME_SCHEMA = "tenuvault.cloud-backup-outcome/v1"
 export const CLOUD_OUTCOME_CONTAINER = "tenuvault-backup-results"
@@ -25,6 +27,7 @@ export interface CloudBackupOutcome {
   status: CloudOutcomeStatus
   runId: string
   backupFolder: string | null
+  profile?: string
   finishedAt: string
   totalPolicies: number | null
   failures: number
@@ -32,6 +35,7 @@ export interface CloudBackupOutcome {
   auditArchiveOnlyWarning: boolean
   /** How the run started. Notes from backup runbooks before 1.4.0 carry none and count as scheduled. */
   trigger: "scheduled" | "manual"
+  secondaryCopy?: SecondaryCopyResult
 }
 
 // ASCII only and anchored at the very end, the same as the runbook's \z patterns.
@@ -70,6 +74,7 @@ export const CLOUD_OUTCOME_SUMMARY: Record<CloudOutcomeStatus, string> = {
   CompletedWithWarnings: "The cloud backup in Azure saved policies, but some could not be read. Open TenuVault for the details.",
   Failed: "The cloud backup in Azure failed, so this backup is incomplete. Open the runbook job in the Automation account for the reason.",
 }
+const SECONDARY_COPY_WARNING = "The primary cloud backup completed, but the secondary copy could not be verified. Check the Azure Automation job for details."
 
 const AUDIT_ARCHIVE_WARNING_SUMMARY = "The cloud backup in Azure saved policies, but the Intune audit log could not be archived. Open TenuVault for the details."
 
@@ -96,12 +101,15 @@ export function parseCloudOutcome(value: unknown, tenantId: string): CloudBackup
     status: note.status,
     runId: note.runId,
     backupFolder: note.backupFolder,
+    ...(typeof note.profile === "string" && /^[a-z0-9][a-z0-9-]{0,23}$/.test(note.profile) ? { profile: note.profile } : {}),
     finishedAt: new Date(note.finishedAt).toISOString(),
     totalPolicies: count(note.totalPolicies, 1_000_000),
     failures: count(note.failures, 1_000_000) ?? 0,
     failedTypes,
     auditArchiveOnlyWarning: note.auditArchiveOnlyWarning === true,
     trigger: note.trigger === "manual" ? "manual" : "scheduled",
+    ...(note.secondaryCopy === "Verified" || note.secondaryCopy === "Failed" || note.secondaryCopy === "Skipped"
+      ? { secondaryCopy: note.secondaryCopy } : {}),
   }
 }
 
@@ -112,13 +120,15 @@ export function cloudOutcomeEvent(outcome: CloudBackupOutcome, tenantId: string,
     tenantName,
     status: outcome.status,
     backupFolder: outcome.backupFolder,
+    profile: outcome.profile,
     naturalKey: outcome.backupFolder ?? `run:${outcome.runId}`,
     occurredAt: outcome.finishedAt,
     totalPolicies: outcome.totalPolicies,
     failures: outcome.failures,
     failedTypes: outcome.failedTypes,
     trigger: CLOUD_OUTCOME_TRIGGER[outcome.trigger],
-    message: outcome.status === "CompletedWithWarnings" && outcome.auditArchiveOnlyWarning ? AUDIT_ARCHIVE_WARNING_SUMMARY : CLOUD_OUTCOME_SUMMARY[outcome.status],
+    message: outcome.status === "CompletedWithWarnings" && outcome.failures === 0 && outcome.secondaryCopy === "Failed" ? SECONDARY_COPY_WARNING
+      : outcome.status === "CompletedWithWarnings" && outcome.auditArchiveOnlyWarning ? AUDIT_ARCHIVE_WARNING_SUMMARY : CLOUD_OUTCOME_SUMMARY[outcome.status],
     source,
   })
 }

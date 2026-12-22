@@ -50,10 +50,10 @@ sleeping hardware. See [background scheduling](background-backups.md).
 ## OpenIntuneBaseline and frameworks
 
 The OpenIntuneBaseline section loads OIB packs from the resolved `main` commit, compares
-and validates them read-only, and deploys selected policies. Deployments back up first
-(optional for create-only runs, always enforced for in-place updates and drift fixes),
-create policies unassigned or for a pilot group, and update outdated policies in place
-without changing assignments. Runs retain created IDs and the previous version of updated
+and validates them read-only, and deploys selected policies. The update and drift fix
+reviews default to creating an unassigned policy. Replacing an existing policy keeps its
+assignments. Before applying changes, you can reuse a recent backup, take a new backup of
+the affected policy types, or skip the backup. Runs retain created IDs and the previous version of updated
 policies, so undo is scoped to what the run changed. It is distinct from Settings Catalog
 framework gap analysis.
 Frameworks report configuration and assignment evidence separately; device applicability,

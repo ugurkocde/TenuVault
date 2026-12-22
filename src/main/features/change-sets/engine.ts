@@ -1,3 +1,4 @@
+import { bindRestoreConnection } from "../../restore/dispatch"
 import { AuditEventType, AuditResult, AuditSeverity, type CreateAuditLogInput } from "../../../portal/lib/audit/types"
 import type { GraphCall } from "../../../portal/lib/policies/graph-restore"
 import { GROUP_CHECK_GUIDANCE, GROUP_CHECK_REQUIRED } from "../../../shared/group-access"
@@ -242,8 +243,8 @@ function recoveryScope(record: Pick<ChangeSetRecord, "kind" | "rollbackOf">): Re
 
 /** Checks the CIS Benchmarks plan immediately before every Graph attempt made through this caller. */
 function gatedGraph(graph: GraphCall, workflow: string, tenantId: string, recovery = false): GraphCall {
-  if (workflow !== "cis-remediation" || recovery) return graph
-  return async (method, path, body, callOptions) => {
+  if (workflow !== "cis-remediation" || recovery) return bindRestoreConnection(graph, tenantId)
+  return bindRestoreConnection(async (method, path, body, callOptions) => {
     requireCisChangeSetEnabled(workflow, tenantId)
     return graph(method, path, body, {
       ...callOptions,
@@ -252,7 +253,7 @@ function gatedGraph(graph: GraphCall, workflow: string, tenantId: string, recove
         requireCisChangeSetEnabled(workflow, tenantId)
       },
     })
-  }
+  }, tenantId)
 }
 
 /** Graph failures become plain 502 answers; plan and feature errors pass through. */
@@ -450,9 +451,9 @@ async function rollbackGroupBlockers(graph: GraphCall, tenant: string, assignmen
   if (groups.some((group) => group.state === "unknown")) blockers.push(permissionMessage)
   const missing = groups.filter((group) => group.state === "missing").map((group) => group.id)
   if (missing.length) {
-    const subject = missing.length === 1 ? "1 group" : `${missing.length} groups`
-    const verb = missing.length === 1 ? "exists" : "exist"
-    blockers.push(`${subject} this policy was assigned to before no longer ${verb} in ${tenant}: ${missing.join(", ")}. Restore any recoverable groups in Entra (eligible groups keep their ID for 30 days), or restore this policy and its assignments manually.`)
+    blockers.push(missing.length === 1
+      ? `1 group this policy was assigned to before no longer exists in ${tenant}: ${missing[0]}. Restore any recoverable groups in Entra (eligible groups keep their ID for 30 days), or restore this policy and its assignments manually.`
+      : `${missing.length} groups this policy was assigned to before no longer exist in ${tenant}: ${missing.join(", ")}. Restore any recoverable groups in Entra (eligible groups keep their ID for 30 days), or restore this policy and its assignments manually.`)
   }
   for (const group of groups) {
     if (group.state === "unassignable") blockers.push(`Intune cannot assign "${group.name ?? group.id}": it is a distribution list.`)
@@ -680,7 +681,7 @@ async function reconcile(graph: GraphCall, type: IntuneType, operation: ChangeOp
   const reconcileProposed = (id: string, live: Item, previousAssignments: Item[] | null): Reconciled | undefined => {
     if (!matchesProposed(type, entry.body ?? {}, live)) return
     if (entry.assignments === null || sameAssignments(entry.assignments, live.assignments)) return { decision: "verified", objectId: id, readBack: "match", readBackHash: snapshotHash(type, live) }
-    if (!recovery) return
+    if (!recovery) return { decision: "stop", status: "uncertain", message: "The configuration matches the review, but the live assignments differ. Review the assignments in Intune.", objectId: id }
     if (previousAssignments && Array.isArray(live.assignments) && sameAssignments(previousAssignments, live.assignments)) return { decision: "write", resumeAssignmentId: id }
     return { decision: "stop", status: "uncertain", message: "The configuration matches the review, but the live assignments could not be confirmed as unchanged. Review the policy in Intune and restore its assignments manually.", objectId: id }
   }
@@ -762,6 +763,11 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
     if (record.status === "applied") throw new FeatureError("This change set was already applied and verified.", 409)
     const review = record.review
     if (!review || review.decision !== "approved") throw new FeatureError("This change set is not approved.", 409)
+    // A change set approved before a type lost its restore capability is refused whole, before anything is claimed or written.
+    for (const operation of record.operations) {
+      const unsupported = unsupportedReason(operation.folder, operation.action)
+      if (unsupported) throw new FeatureError(unsupported, 409)
+    }
     if (input.contentHash !== record.contentHash || review.contentHash !== record.contentHash) markStale(deps, tenant, id, "The content changed after approval.", actor)
     const { entries, problem } = integrity(deps, tenant, record)
     if (problem) markStale(deps, tenant, id, problem, actor)
@@ -931,7 +937,7 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
         continue
       }
       if (outcome.state === "rejected") {
-        saveResult(deps, tenant, id, operation.key, { ...attempt, status: "failed", objectId: outcome.objectId, message: `Microsoft Graph rejected the write; nothing was changed. ${outcome.message}`, at: at() }, actor, `${operation.name} was rejected`)
+        saveResult(deps, tenant, id, operation.key, { ...attempt, status: "failed", objectId: outcome.objectId, message: outcome.notSent ? `Not sent, nothing was changed. ${outcome.message}` : `Microsoft Graph rejected the write; nothing was changed. ${outcome.message}`, at: at() }, actor, `${operation.name} was rejected`)
         continue
       }
       if (outcome.state === "unknown") {

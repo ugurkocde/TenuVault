@@ -1,7 +1,8 @@
-import { AUDIT_ARCHIVE_FILE, AUDIT_ARCHIVE_HISTORY_MS, AUDIT_ARCHIVE_OVERLAP_MS, auditArchive, auditArchiveWindow, type AuditArchiveWindow } from "../../shared/intune/audit-archive"
+import { AUDIT_ARCHIVE_FILE, AUDIT_ARCHIVE_HISTORY_MS, AUDIT_ARCHIVE_OVERLAP_MS, auditArchive, auditArchiveWindow, type AuditArchive, type AuditArchiveEntry } from "../../shared/intune/audit-archive"
 import { BACKUP_OWNER_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
 import { parseBackupName } from "../../shared/intune/backup-names"
-import type { BlobWriter } from "./blob-writer"
+import { createHash } from "node:crypto"
+import type { BlobListing, BlobWriter } from "./blob-writer"
 import type { GraphSession } from "./graph-session"
 import { GRAPH, GraphError, RequestTimeoutError, StorageError, TokenError } from "./request"
 
@@ -12,6 +13,12 @@ const timestamp = (time: number) => new Date(time).toISOString()
 class ArchiveError extends Error {}
 class ArchiveSizeError extends ArchiveError {
   constructor() { super("The Intune audit archive reached the backup file size limit.") }
+}
+
+/** The archive a manifest names, or an error when the file is missing, changed or invalid. */
+export function verifiedAuditArchive(bytes: Buffer | null | undefined, entry: unknown): AuditArchive {
+  if (!bytes || createHash("sha256").update(bytes).digest("hex") !== (entry as { sha256?: unknown } | null)?.sha256) throw new Error("The Intune audit archive does not match the backup manifest")
+  return auditArchive(JSON.parse(bytes.toString("utf8")), entry)
 }
 
 export function auditArchiveFailure(error: unknown): string {
@@ -27,20 +34,20 @@ export function auditArchiveFailure(error: unknown): string {
 }
 
 export async function archiveIntuneAudit(
-  storage: Pick<BlobWriter, "list" | "readJson" | "put">,
-  graph: Pick<GraphSession, "listPages">,
+  storage: Pick<BlobWriter, "readJson"> & { readHashed(name: string): Promise<{ value: unknown; sha256: string }>; list(prefix: string): Promise<Pick<BlobListing, "prefixes">>; put(name: string, body: string): Promise<void> },
+  graph: Pick<GraphSession, "pages">,
   tenantId: string,
   folder: string,
   started: Date,
   options: { signal?: AbortSignal; maxBytes?: number; note?: (message: string) => void } = {},
-): Promise<AuditArchiveWindow> {
+): Promise<AuditArchiveEntry | undefined> {
   const { signal, maxBytes = MAX_BACKUP_ARCHIVE_BYTES, note = () => {} } = options
   const end = started.getTime()
   const historyStart = end - AUDIT_ARCHIVE_HISTORY_MS
   let start = historyStart
   let checkpoint: number | undefined
   const seen = new Set<string>()
-  const { prefixes } = await storage.list("backup-", "/")
+  const { prefixes } = await storage.list("backup-")
   const candidates = [...new Set(prefixes)].sort().reverse()
   for (const prefix of candidates) {
     const name = prefix.replace(/\/$/, "")
@@ -61,12 +68,18 @@ export async function archiveIntuneAudit(
       // A recent claim from this tenant can still commit a competing checkpoint.
       if (time >= end - 6 * 60 * 60_000) {
         const owner = await storage.readJson(`${prefix}${BACKUP_OWNER_FILE}`).catch(() => null)
-        if (String(owner?.TenantId).toLowerCase() === tenantId.toLowerCase()) throw new ArchiveError("Another backup is still running.")
+        if (String(owner?.TenantId).toLowerCase() === tenantId.toLowerCase()) {
+          // Of two runs at the same time the one that started first keeps the audit log, so they never save it twice.
+          if (name > folder) continue
+          note("Another backup is still running, so this one leaves the Intune audit log to it.")
+          return undefined
+        }
       }
       note(`Skipped ${name} for the Intune audit checkpoint: its backup metadata is missing.`)
       continue
     }
-    if (String(metadata.TenantId).toLowerCase() !== tenantId.toLowerCase() || metadata.AuditArchive === undefined) continue
+    // An imported backup comes from a file somebody chose, so it never decides which events count as saved.
+    if (String(metadata.TenantId).toLowerCase() !== tenantId.toLowerCase() || metadata.AuditArchive === undefined || metadata.Import !== undefined) continue
     const previous = auditArchiveWindow(metadata.AuditArchive)
     if (!previous) {
       note(`Skipped ${name} for the Intune audit checkpoint: its archive window is invalid.`)
@@ -74,9 +87,15 @@ export async function archiveIntuneAudit(
     }
     const to = Date.parse(previous.to)
     if (to < start) continue
+    if (to >= end) {
+      note(`Skipped ${name} for the Intune audit checkpoint: its archive window ends after this backup started.`)
+      continue
+    }
     const overlapStart = checkpoint === undefined ? Math.max(historyStart, to - AUDIT_ARCHIVE_OVERLAP_MS) : start
     try {
-      const archive = auditArchive(await storage.readJson(`${prefix}${AUDIT_ARCHIVE_FILE}`), previous)
+      const saved = await storage.readHashed(`${prefix}${AUDIT_ARCHIVE_FILE}`)
+      if (saved.sha256 !== (metadata.AuditArchive as { sha256?: unknown }).sha256) throw new ArchiveError("The saved Intune audit archive was changed.")
+      const archive = auditArchive(saved.value, previous)
       const ids = []
       for (const event of archive.value) {
         const at = Date.parse(String(event.activityDateTime))
@@ -88,7 +107,6 @@ export async function archiveIntuneAudit(
       note(`Skipped ${name} for the Intune audit checkpoint: its archive is missing or unreadable.`)
       continue
     }
-    if (to >= end) throw new ArchiveError("A newer backup already archived the Intune audit log.")
     if (checkpoint === undefined) {
       checkpoint = to
       start = overlapStart
@@ -107,7 +125,7 @@ export async function archiveIntuneAudit(
     let sliceBytes = 0
     try {
       signal?.throwIfAborted()
-      for await (const page of graph.listPages(`${GRAPH}/beta/deviceManagement/auditEvents?$filter=${filter}&$top=200`)) {
+      for await (const page of graph.pages(`${GRAPH}/beta/deviceManagement/auditEvents?$filter=${filter}&$top=200`)) {
         signal?.throwIfAborted()
         for (const event of page) {
           const at = Date.parse(String(event?.activityDateTime))
@@ -139,6 +157,7 @@ export async function archiveIntuneAudit(
   }
 
   const window = { from: timestamp(start), to: timestamp(cursor), count: events.length }
-  await storage.put(`${folder}/${AUDIT_ARCHIVE_FILE}`, `{"window":${JSON.stringify(window)},"value":[${events.join(",")}]}`)
-  return window
+  const body = `{"window":${JSON.stringify(window)},"value":[${events.join(",")}]}`
+  await storage.put(`${folder}/${AUDIT_ARCHIVE_FILE}`, body)
+  return { ...window, sha256: createHash("sha256").update(body).digest("hex") }
 }

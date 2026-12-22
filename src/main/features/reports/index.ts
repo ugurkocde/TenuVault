@@ -1,11 +1,15 @@
+import { comparisonReadDetails } from "../../../shared/intune/backup-read-coverage"
 import type { RouteModule } from "../../api/host"
 import { allows } from "../../../shared/plans"
 import { AuditEventType } from "../../../portal/lib/audit/types"
 import { AUDIT_EVENT_SELECT, mapAuditEvent, type AuditChange, type AuditEventRaw } from "../../../shared/notifications/audit"
 import { ENTRA_AUDIT_FILTER, ENTRA_AUDIT_SELECT, mapEntraAuditEvent, type EntraAuditRaw } from "../../../shared/notifications/entra"
 import { buildEnvelope } from "../../../shared/notifications/envelope"
+import { resolveIncludeActor } from "../../../shared/notifications/actors"
+import { isIntunePolicyType, type BackupMassChange } from "../../../shared/notifications/mass-change"
 import { emailHtml, emailSubject } from "../../../shared/notifications/render"
 import type { DriftResult } from "../../../shared/intune/drift"
+import { ENTRA_TYPES } from "../../../shared/intune/entra"
 import { isBackupName } from "../../../shared/intune/backup-names"
 import {
   buildChangeReport,
@@ -14,22 +18,25 @@ import {
   reportFileName,
   reportTitle,
   summaryLine,
+  reportHasNoChanges,
+  limitReport,
+  type ReportInventory,
   type ChangeReport,
   type ReportAudit,
 } from "../../../shared/reports/change-report"
 import { buildChangeReportDocument } from "../../../shared/reports/change-report-html"
+import { inEnglish } from "../../../shared/localize"
 import type { FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
 import type { Stored } from "../records"
 import { recordGovernanceAudit } from "../governance-audit"
 import { featureRoute, FeatureError, type Body } from "../route"
 import { parseRecipients, type EmailRecipient } from "../notifications/model"
-import { brief, graphError, nextPath, resolveRecipients } from "../notifications/service"
+import { auditWatchOf, backupMassChangeRules, brief, channelsOf, emitBackupMassChange, graphError, resolveRecipients } from "../notifications/service"
+import { auditEvents, nextAuditPath } from "../notifications/audit-page"
 
 /** Reports kept per tenant; the oldest are dropped first. */
 export const MAX_REPORTS = 12
-/** Audit events read for one report, across both logs. */
-export const MAX_AUDIT_EVENTS = 2000
 /**
  * Largest attachment sent inline with Microsoft Graph sendMail, whose whole request is capped at
  * 4 MB; base64 adds a third. A larger PDF is replaced by the Markdown, or left out with a note.
@@ -131,6 +138,7 @@ function listed(record: Stored<ReportRecord>) {
     from: report.from,
     to: report.to,
     counts: report.summary,
+    unchanged: reportHasNoChanges(report),
     audit: report.audit.status,
     values: report.values,
     lastSend: record.sends[record.sends.length - 1] ?? null,
@@ -174,7 +182,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const name = reportFileName(record.report)
       if (format === "json") return { fileName: `${name}.json`, data: changeReportJson(record.report), encoding: "utf8" }
       if (format === "markdown") return { fileName: `${name}.md`, data: changeReportMarkdown(record.report), encoding: "utf8" }
-      const pdf = await printReport(deps, tenantId, record.report)
+      const pdf = await printReport(deps, tenantId, record.report, "interface")
       return { fileName: `${name}.pdf`, data: Buffer.from(pdf).toString("base64"), encoding: "base64" }
     },
 
@@ -253,37 +261,130 @@ export async function generateReport(
   /** Both backups, neither (the two newest complete ones), or only the comparison (it and the complete backup before it). */
   input: { baseline: string | null; comparison: string | null; trigger: ChangeReport["trigger"]; actor: string | null },
 ): Promise<Stored<ReportRecord>> {
+  return storeReport(deps, tenantId, await composeReport(deps, tenantId, input), input)
+}
+
+/** Builds the report without storing it, so a caller can drop one it does not want to keep. */
+async function composeReport(
+  deps: FeatureDeps,
+  tenantId: string,
+  input: { baseline: string | null; comparison: string | null; trigger: ChangeReport["trigger"] },
+): Promise<ChangeReport> {
   const tenant = tenantId.toLowerCase()
   const profile = deps.tenant(tenant)
   if (!profile) throw new FeatureError("This tenant is not connected.", 404)
-  const response = await deps.api("/api/detect-drifts", tenant, {
-    ...(input.baseline && input.comparison ? { baseline: input.baseline, comparison: input.comparison } : input.comparison ? { comparison: input.comparison } : {}),
-    documentItems: true,
-  })
-  const body = (await response.json().catch(() => null)) as (DriftResult & { error?: string; code?: string }) | null
-  if (!response.ok || !body || !Array.isArray(body.drifts)) {
-    const status = response.status === 404 || response.status === 409 ? response.status : 502
-    throw new FeatureError(body?.error ?? `The backups could not be compared (${response.status}).`, status)
-  }
+  const body = await compareBackups(deps, tenant, input.baseline, input.comparison, true)
   const settings = currentSettings(deps, tenant)
   const audit = await readAudit(deps, tenant, body)
-  const report = buildChangeReport(body, audit, {
+  const inventory = await compareReportInventories(deps, tenant, body)
+  // Stored, and printed later in whatever language the interface has then.
+  return inEnglish(() => buildChangeReport(body, audit, {
     tenantId: tenant,
     tenantName: profile.name,
     generatedAt: deps.now().toISOString(),
     trigger: input.trigger,
     includeValues: settings.includeValues,
     includeActors: settings.includeActors,
-  })
+  }, inventory))
+}
+
+function storeReport(deps: FeatureDeps, tenantId: string, report: ChangeReport, input: { trigger: ChangeReport["trigger"]; actor: string | null }): Stored<ReportRecord> {
+  const tenant = tenantId.toLowerCase()
   const created = deps.records.create<ReportRecord>(DOMAINS.changeReports, tenant, {
-    title: reportTitle(report),
+    title: inEnglish(() => reportTitle(report)),
     status: "ready",
-    summary: summaryLine(report),
+    summary: inEnglish(() => summaryLine(report)),
     report,
     sends: [],
   }, { actor: input.actor, reason: `Change report generated (${input.trigger})` })
-  deps.records.prune<ReportRecord>(DOMAINS.changeReports, tenant, MAX_REPORTS, (record) => record.id !== created.id)
+  // By age: sending a report updates it, which must not keep an old report past newer ones.
+  deps.records.prune<ReportRecord>(DOMAINS.changeReports, tenant, MAX_REPORTS, (record) => record.id !== created.id, "createdAt")
   return created
+}
+
+/** Consume bounded index pages and retain only counts, never object snapshots or a growing change list. */
+async function compareReportInventories(deps: FeatureDeps, tenant: string, drift: DriftResult): Promise<ReportInventory[]> {
+  const results: ReportInventory[] = []
+  for (const folder of drift.largeFolders ?? []) {
+    const result: ReportInventory = { folder, status: "not-performed", added: 0, modified: 0, deleted: 0, unchanged: 0, examined: 0 }
+    results.push(result)
+    const perFolder = drift.inventoryBackups?.baselineByFolder ?? (!drift.inventoryBackups ? drift.baselineByFolder : undefined)
+    if (perFolder && !Object.hasOwn(perFolder, folder)) continue
+    const baseline = perFolder?.[folder] ?? drift.inventoryBackups?.baseline ?? drift.baseline.id
+    let cursor: [number, number] = [0, 0]
+    try {
+      // At most a million entries across the pair, with at least 200 consumed per nonterminal page.
+      for (let page = 0; page <= 5000; page++) {
+        const response = await deps.api("/api/large-backup-page", tenant, {
+          baseline,
+          backupId: drift.inventoryBackups?.comparison ?? drift.comparison.id, folder, cursor,
+        })
+        if (!response.ok) break
+        const body = await response.json()
+        if (!Array.isArray(body.changes) || body.changes.length > 200 || !body.changes.every((entry: any) => ["added", "modified", "removed"].includes(entry.change))
+          || !Number.isSafeInteger(body.examined) || body.examined < 0 || body.examined > 1000 || !Number.isSafeInteger(body.unchanged) || body.unchanged < 0 || body.unchanged + body.changes.length !== body.examined) break
+        const next = body.next
+        if (next !== null && (!Array.isArray(next) || next.length !== 2 || !next.every((value: number, side: number) => Number.isSafeInteger(value) && value >= cursor[side]! && value <= 500000) || next[0] + next[1] <= cursor[0] + cursor[1])) break
+        result.status = "incomplete"
+        result.examined += body.examined
+        result.unchanged += body.unchanged
+        for (const entry of body.changes) result[entry.change === "removed" ? "deleted" : entry.change as "added" | "modified"]++
+        if (next === null) { result.status = "complete"; break }
+        cursor = next
+      }
+    } catch { /* The report keeps partial counts and states that comparison did not finish. */ }
+  }
+  return results
+}
+
+async function compareBackups(deps: FeatureDeps, tenant: string, baseline: string | null, comparison: string | null, documentItems: boolean): Promise<DriftResult> {
+  const response = await deps.api("/api/detect-drifts", tenant, {
+    ...(baseline && comparison ? { baseline: baseline, comparison: comparison } : comparison ? { comparison: comparison } : {}),
+    documentItems,
+  })
+  const body = (await response.json().catch(() => null)) as (DriftResult & { error?: string; code?: string }) | null
+  if (!response.ok || !body || !Array.isArray(body.drifts)) {
+    const status = response.status === 404 || response.status === 409 ? response.status : 502
+    throw new FeatureError(body?.error ?? `The backups could not be compared (${response.status}).`, status)
+  }
+  return body
+}
+
+/** Entra ID types, some of which are named policies too. They are not Intune policies. */
+const ENTRA_LABELS = new Set(ENTRA_TYPES.map((type) => type.label))
+
+/** Evaluate a successful backup even if no automatic change report was configured. */
+export async function alertOnBackupComparison(deps: FeatureDeps, tenantId: string, backup: string): Promise<void> {
+  const tenant = tenantId.toLowerCase()
+  const rules = backupMassChangeRules(deps, tenant)
+  if (!rules.length || !allows(await deps.plan(tenant), "notifications")) return
+  let drift: DriftResult
+  try {
+    drift = await compareBackups(deps, tenant, null, backup, false)
+  } catch (error) {
+    if (error instanceof FeatureError && (error.status === 404 || error.status === 409)) return
+    throw error
+  }
+  const drifts = drift.drifts.filter((item) => isIntunePolicyType(item.type) && !ENTRA_LABELS.has(item.type))
+  if (!drifts.length) return
+  // Names are read when a channel of these alerts shows them, and taken out for the others when sent.
+  const legacy = auditWatchOf(deps, tenant)?.includeActor
+  const includeActors = channelsOf(deps, tenant).some((channel) => channel.enabled && rules.some((rule) => rule.channelIds.includes(channel.id)) && resolveIncludeActor(channel, legacy))
+  const audit = includeActors ? await readAudit(deps, tenant, { ...drift, drifts }) : { changes: [], note: null }
+  const report = buildChangeReport({ ...drift, drifts }, audit, {
+    tenantId: tenant, tenantName: deps.tenant(tenant)?.name ?? tenant, generatedAt: deps.now().toISOString(),
+    trigger: "scheduled", includeValues: false, includeActors,
+  })
+  const comparison: BackupMassChange = {
+    deleted: { count: 0, items: [] }, updated: { count: 0, items: [] }, created: { count: 0, items: [] },
+  }
+  for (const item of report.items) {
+    const kind = item.change === "deleted" ? "deleted" : item.change === "modified" ? "updated" : "created"
+    const group = comparison[kind]
+    group.count++
+    if (group.items.length < 5) group.items.push({ title: item.name, detail: kind, actor: item.activity.find((entry) => entry.who)?.who ?? undefined })
+  }
+  await emitBackupMassChange(deps, tenant, comparison, backup, drift.comparison.timestamp)
 }
 
 const CONDITIONAL_ACCESS_TYPES = /conditional access|named location|authentication strength/i
@@ -293,8 +394,11 @@ const CONDITIONAL_ACCESS_TYPES = /conditional access|named location|authenticati
  * only when the report holds Conditional Access items, since it needs the optional AuditLog.Read.All.
  * A failed Intune read leaves the whole report without actors; a failed Entra read only those items.
  */
-export async function readAudit(deps: FeatureDeps, tenantId: string, drift: Pick<DriftResult, "baseline" | "comparison" | "drifts">): Promise<ReportAudit> {
-  const from = new Date(drift.baseline.timestamp).toISOString()
+export async function readAudit(deps: Pick<FeatureDeps, "graph">, tenantId: string, drift: Pick<DriftResult, "baseline" | "comparison" | "drifts">): Promise<ReportAudit> {
+  const from = new Date(drift.drifts.reduce((oldest, entry) => {
+    const timestamp = Date.parse(entry.fromBackupTimestamp ?? "")
+    return Number.isFinite(timestamp) ? Math.min(oldest, timestamp) : oldest
+  }, Date.parse(drift.baseline.timestamp))).toISOString()
   const to = new Date(drift.comparison.timestamp).toISOString()
   let graph: Awaited<ReturnType<FeatureDeps["graph"]>>
   try {
@@ -329,16 +433,16 @@ export async function readAudit(deps: FeatureDeps, tenantId: string, drift: Pick
       if (entra.incomplete) notes.push(incompleteNote("Conditional Access", entra.incomplete))
     }
   }
-  return { changes, note: notes.length ? notes.join(" ") : null }
+  // Every note means some events are missing, so an item without events cannot be called unchanged.
+  return { changes, note: notes.length ? notes.join(" ") : null, ...(notes.length ? { incomplete: true } : {}) }
 }
 
 /** Pages one audit log read follows; Graph can answer with empty pages while it moves through its partitions. */
 export const MAX_AUDIT_PAGES = 200
 
-function incompleteNote(source: string, reason: "events" | "pages"): string {
-  return reason === "events"
-    ? `More than ${MAX_AUDIT_EVENTS} ${source} audit events in this window; not all of them were read, so some changes may have no actors.`
-    : `The ${source} audit log was not read to the end of this window, so some changes may have no actors.`
+function incompleteNote(source: string, reason: "pages" | { failure: string }): string {
+  if (reason === "pages") return `The ${source} audit log was not read to the end of this window, so some changes may have no actors.`
+  return `${reason.failure}${/[.!?]$/.test(reason.failure) ? "" : "."} The events read before that are kept, but some changes may have no actors.`
 }
 
 /** The oldest start Entra accepts, from its "Minimum allowed time for activityDateTime is ..." refusal, as an ISO time. */
@@ -373,42 +477,50 @@ async function readLog(
   map: (raw: Record<string, unknown>) => AuditChange | null,
   source: string,
   denied: string,
-): Promise<{ changes: Array<AuditChange & { source: string }>; incomplete: "events" | "pages" | null } | { error: string }> {
+): Promise<{ changes: Array<AuditChange & { source: string }>; incomplete: "pages" | { failure: string } | null } | { error: string }> {
   const changes: Array<AuditChange & { source: string }> = []
+  const pagesSeen = new Set<string>()
   let path: string | null = first
   let pages = 0
+  let failure: string | null = null
   try {
-    while (path && pages < MAX_AUDIT_PAGES && changes.length <= MAX_AUDIT_EVENTS) {
+    while (path && pages < MAX_AUDIT_PAGES) {
       pages++
       const response: { status: number; body: Record<string, unknown> } = await graph("GET", path)
-      if (response.status === 403) return { error: denied }
-      if (response.status !== 200) return { error: auditFailure(source, response.status, response.body) }
-      for (const raw of Array.isArray(response.body.value) ? (response.body.value as Array<Record<string, unknown>>) : []) {
+      if (response.status === 403) { failure = denied; break }
+      if (response.status !== 200) { failure = auditFailure(source, response.status, response.body); break }
+      for (const raw of auditEvents(response.body)) {
         const change = map(raw)
         if (change) changes.push({ ...change, source })
       }
-      path = nextPath(response.body)
+      path = nextAuditPath(response.body, first, pagesSeen)
     }
   } catch (error) {
-    return { error: `The ${source} audit log could not be read: ${brief((error instanceof Error ? error.message : String(error)).replace(/https?:\/\/\S+/g, ""))}` }
+    failure = `The ${source} audit log could not be read: ${brief((error instanceof Error ? error.message : String(error)).replace(/https?:\/\/\S+/g, ""))}`
   }
-  const incomplete = changes.length > MAX_AUDIT_EVENTS ? "events" : path ? "pages" : null
-  // Unordered pages: the oldest events are kept, so the report still names who started the changes.
-  const kept = changes.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)).slice(0, MAX_AUDIT_EVENTS)
-  return { changes: kept, incomplete }
+  // Pages are unordered, so every event is kept: the report decides which ones belong to an item,
+  // and only its "Other activity" section is capped. A page that fails later keeps what was read.
+  if (failure) return changes.length ? { changes, incomplete: { failure } } : { error: failure }
+  return { changes, incomplete: path ? "pages" : null }
 }
 
-async function printReport(deps: FeatureDeps, tenantId: string, report: ChangeReport): Promise<Uint8Array> {
+/** A PDF the admin exports follows the interface language; one sent by email is English, like the email. */
+async function printReport(deps: FeatureDeps, tenantId: string, report: ChangeReport, language: "interface" | "english"): Promise<Uint8Array> {
   if (!deps.printPdf) throw new FeatureError("PDF reports cannot be printed here.", 501)
   const branding = await deps.pdfBranding?.(tenantId)
-  const document = buildChangeReportDocument(report, { branding })
+  const build = () => buildChangeReportDocument(report, { branding })
+  const document = language === "english" ? inEnglish(build) : build()
   const pdf = await deps.printPdf(document.html, document.print)
   if (Buffer.from(pdf).subarray(0, 5).toString("latin1") !== "%PDF-") throw new FeatureError("The PDF report could not be printed.", 500)
   return pdf
 }
 
-/** The email: a summary with the first changes, in the design of notification email, and the report attached. */
+/** The email: a summary with the first changes, in the design of notification email, and the report attached. Always in English. */
 export function reportEmail(record: Pick<ReportRecord, "report">, attachmentNote: string | null, source: "desktop" | "azure-watcher" = "desktop") {
+  return inEnglish(() => buildReportEmail(record, attachmentNote, source))
+}
+
+function buildReportEmail(record: Pick<ReportRecord, "report">, attachmentNote: string | null, source: "desktop" | "azure-watcher") {
   const { report } = record
   const severity = report.summary.deleted > 0 || report.summary.critical > 0 ? "warning" as const : "info" as const
   const verbs = { added: "Created", modified: "Changed", deleted: "Deleted" } as const
@@ -428,12 +540,20 @@ export function reportEmail(record: Pick<ReportRecord, "report">, attachmentNote
       { label: "Changed", value: String(report.summary.modified) },
       { label: "Added", value: String(report.summary.added) },
       { label: "Deleted", value: String(report.summary.deleted) },
+      ...comparisonReadDetails({
+        legacyReadFailure: report.comparison?.legacyReadFailure,
+        unknownTypes: [...new Set([
+          ...report.comparison?.unknownTypes ?? [],
+          ...report.comparison?.inventory.filter(entry => entry.status !== "complete").map(entry => entry.folder) ?? [],
+        ])],
+      }),
     ],
     items: report.items.slice(0, 20).map((item) => ({
       title: `${verbs[item.change]}: ${item.name}`,
       detail: `${item.type}${item.settings.length ? `, ${item.settings.length + item.moreSettings} ${item.change === "modified" ? "changed " : ""}${item.settings.length + item.moreSettings === 1 ? "setting" : "settings"}` : ""}`,
-      ...(item.activity[0]?.who ? { actor: item.activity[0].who } : {}),
-      ...(item.activity[0] ? { at: item.activity[0].at } : {}),
+      // Activity is oldest first: the email names who made the latest change.
+      ...(item.activity.at(-1)?.who ? { actor: item.activity.at(-1)!.who! } : {}),
+      ...(item.activity.at(-1) ? { at: item.activity.at(-1)!.at } : {}),
     })),
     moreCount: Math.max(0, report.items.length - 20),
     source,
@@ -456,16 +576,20 @@ export async function sendReport(
 ): Promise<SendResult> {
   const at = deps.now().toISOString()
   const name = reportFileName(record.report)
+  // The settings now decide what leaves the device, not the ones the report was generated under.
+  const outgoing = limitReport(record.report, currentSettings(deps, tenantId))
+  // Headless runs (no app window) have no PDF renderer; that is not a failure to print.
+  const pdfAvailable = Boolean(deps.printPdf)
   let result: SendResult
   try {
-    const graph = await deps.graph(tenantId)
+    const graph = await deps.graph(tenantId, { person: true })
     const resolved = await resolveRecipients(graph, { recipients })
     if ("error" in resolved) {
       result = { at, ok: false, recipients: 0, attachment: null, error: resolved.error, automatic: options.automatic }
     } else {
       const candidates: Array<{ format: AttachmentFormat; file: () => Promise<{ name: string; type: string; bytes: Buffer }> }> = [
-        ...(preferred === "pdf" ? [{ format: "pdf" as const, file: async () => ({ name: `${name}.pdf`, type: "application/pdf", bytes: Buffer.from(await printReport(deps, tenantId, record.report)) }) }] : []),
-        { format: "markdown" as const, file: async () => ({ name: `${name}.md`, type: "text/markdown", bytes: Buffer.from(changeReportMarkdown(record.report), "utf8") }) },
+        ...(preferred === "pdf" && pdfAvailable ? [{ format: "pdf" as const, file: async () => ({ name: `${name}.pdf`, type: "application/pdf", bytes: Buffer.from(await printReport(deps, tenantId, outgoing, "english")) }) }] : []),
+        { format: "markdown" as const, file: async () => ({ name: `${name}.md`, type: "text/markdown", bytes: Buffer.from(changeReportMarkdown(outgoing), "utf8") }) },
       ]
       let attachment: { format: AttachmentFormat; name: string; type: string; bytes: Buffer } | null = null
       let printError: string | null = null
@@ -484,10 +608,11 @@ export async function sendReport(
       if (printError) console.warn("[reports] The PDF report could not be printed for email:", printError)
       const note = attachment
         ? attachment.format !== preferred
-          ? printError ? "The PDF could not be created, so the report is attached as Markdown." : "The PDF was too large to attach, so the report is attached as Markdown."
+          ? !pdfAvailable ? "PDF rendering is not available in headless runs, so the report is attached as Markdown."
+            : printError ? "The PDF could not be created, so the report is attached as Markdown." : "The PDF was too large to attach, so the report is attached as Markdown."
           : null
         : "The report could not be attached; open it in TenuVault."
-      const email = reportEmail(record, note)
+      const email = reportEmail({ report: outgoing }, note)
       const message = {
         subject: email.subject,
         body: { contentType: "HTML", content: email.html },
@@ -544,17 +669,18 @@ export async function afterScheduledBackup(deps: FeatureDeps, tenantId: string, 
   }
   try {
     // This backup and the complete backup before it, even when another backup finished meanwhile.
-    let record: Stored<ReportRecord>
+    let report: ChangeReport
     try {
-      record = await generateReport(deps, tenant, { baseline: null, comparison: backupFolder, trigger: "scheduled", actor: null })
+      report = await composeReport(deps, tenant, { baseline: null, comparison: backupFolder, trigger: "scheduled" })
     } catch (error) {
       // Completed with warnings, the first backup, or removed by retention: nothing to compare, not a failure.
       if (error instanceof FeatureError && (error.status === 404 || error.status === 409)) return void remember("skipped", error.message, null)
       throw error
     }
-    const total = record.report.items.length
+    // An empty report is not stored: it would count toward MAX_REPORTS and push out a report with changes.
+    if (reportHasNoChanges(report) && settings.skipEmpty) return void remember("skipped", "Nothing changed, so no report was saved or sent.", null)
+    const record = storeReport(deps, tenant, report, { trigger: "scheduled", actor: null })
     if (!settings.recipients.length) return void remember("skipped", "The report was saved. No recipients are set, so it was not sent.", record.id)
-    if (total === 0 && settings.skipEmpty) return void remember("skipped", "Nothing changed, so no report was sent.", record.id)
     const sent = await sendReport(deps, tenant, record, settings.recipients, settings.attachment, { automatic: true, actor: null })
     remember(sent.ok ? "sent" : "failed", sent.ok ? `Sent to ${sent.recipients} ${sent.recipients === 1 ? "recipient" : "recipients"}.` : sent.error ?? "The report could not be sent.", record.id)
   } catch (error) {

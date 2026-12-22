@@ -3,9 +3,11 @@ title: "Audit log"
 description: See what TenuVault did for a tenant, who did it and whether it worked, and export the history.
 ---
 
-The audit log is TenuVault's own operation history. It is not a complete Microsoft tenant audit: it does not show changes made in the Intune admin center, by other tools or by other administrators. Use the Microsoft Entra and Intune audit logs for those.
+The audit log is TenuVault's own operation history. It is not a complete Microsoft tenant audit: it does not show changes made in Microsoft admin centers, through other tools or by other administrators. Use the Microsoft Entra and Intune audit logs for those.
 
 The audit log records the actions TenuVault performs for a tenant: backups, downloads, restores, reverts, baseline deployments and change set applies and rollbacks. Each job records what ran, which identity ran it and the result. The log is stored with the tenant’s backups, in your own storage.
+
+An operation started through the [Local MCP](/mcp/) uses the same audit trail. The MCP client receives an action ID for correlation. Client names and AI-provided reasons are unverified and stay out of the tenant audit entry. Read requests, denials and expired requests appear in **Local MCP → Recent activity** for this app session.
 
 ## What is recorded
 
@@ -21,7 +23,7 @@ The audit log records the actions TenuVault performs for a tenant: backups, down
 | Restore policy as an unassigned copy | POLICY RESTORED | **Restore as copy** or **Restore previous version as copy** on the Drift Detection page |
 | Create unassigned baseline policy | POLICY CREATED | A policy is created from [Framework coverage](/baselines/frameworks/), one entry per policy |
 | Deploy OpenIntuneBaseline policies | POLICY CREATED | An [OpenIntuneBaseline](/baselines/quick-start/) deployment ends, with the counts of created, updated, skipped and failed policies |
-| Reset OpenIntuneBaseline policy drift | POLICY RESTORED | **Fix drift** in OpenIntuneBaseline Policy Validation ends |
+| Reset OpenIntuneBaseline policy drift | POLICY RESTORED | **Fix drift** ends after a run to create an unassigned policy or replace an existing policy |
 | Undo OpenIntuneBaseline run | POLICY REVERTED | An OpenIntuneBaseline deployment or drift fix is undone |
 | Apply change set | CHANGE_SET_APPLIED | An apply of a reviewed change set ends in promotion, a baseline upgrade, a custom baseline deployment or standard adoption, with the counts of verified, failed, uncertain and not attempted operations |
 | Roll back change set | CHANGE_SET_ROLLED_BACK | An apply of a rollback change set ends, with the same operation counts |
@@ -137,6 +139,6 @@ On Community, the **Audit Log** entry in the sidebar and **View All Activity** o
 
 Pro and MSP configuration backups also save the tenant's Microsoft Intune audit events. Open **Backup & Restore**, select a backup in the timeline, and look under **Backup Details > Contents > Intune audit log**. The entry shows the time window queried and the number of events saved in that backup. Use **Export audit log (JSON)** for the complete archived records or **Export CSV** for a spreadsheet with the time, activity, result, actor and affected resources.
 
-The first backup with an archive asks Intune for up to 365 days of available history. Later backups start 10 minutes before the last saved archive ended to pick up late arrivals. Events already stored in overlapping backups are skipped, so keep the backups covering the dates you want to retain. If the audit read fails, the backup reports **Intune audit log not archived** and the next run picks up from the last saved window. Microsoft can only return the events it still retains.
+The first backup with an archive asks Intune for up to 365 days of available history. Later backups start 30 minutes before the last saved archive ended to pick up late arrivals. Events already stored in overlapping backups are skipped, so keep the backups covering the dates you want to retain. If the audit read fails, the backup reports **Intune audit log not archived** and the next run picks up from the last saved window. Microsoft can only return the events it still retains.
 
 Each backup stores the archive as `AuditEvents/auditEvents.json`. On-device backups encrypt it with the other files. Azure backups store it as JSON in the backup container. It can include actor identities and the values Microsoft recorded as changed, so access follows the backup's storage permissions. Backup retention applies to these archive files. The cleanup option on the **Audit Log** page manages TenuVault's operation history in the separate `audit-logs` container.

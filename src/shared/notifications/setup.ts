@@ -6,9 +6,12 @@
  * creates Azure resources: like cloud backups, an Azure administrator runs the command
  * and the app records the result.
  */
+import type { WebhookFormat } from "./formats"
+import { channelFormat, isReservedHeader, WEBHOOK_PRESET_INFO, type WebhookPreset } from "./webhook-presets"
 import type { AlertConditions, AlertDelivery } from "./alerts"
 import { EMPTY_CONDITIONS } from "./alerts"
 import type { NotificationEventType, NotificationSeverity } from "./envelope"
+import { MASS_CHANGE_EVENT } from "./mass-change"
 
 /** What a first setup can turn on, in plain-language groups instead of raw event types. */
 export interface SetupChoices {
@@ -36,7 +39,7 @@ export interface SetupAlert {
  * find them noise within a week. Titles are stable, so re-running the setup recognizes
  * the alerts it already made instead of adding them again.
  */
-export function buildSetupAlerts(choices: SetupChoices): SetupAlert[] {
+export function buildSetupAlerts(choices: SetupChoices, deployAzureWatcher = false): SetupAlert[] {
   const alerts: SetupAlert[] = []
   if (choices.backups) {
     alerts.push({
@@ -64,6 +67,10 @@ export function buildSetupAlerts(choices: SetupChoices): SetupAlert[] {
       delivery: "each",
       conditions: null,
     })
+  }
+  alerts.push({ title: "Expiring credentials", eventTypes: ["credential.expiring"], minSeverity: "info", delivery: "digest", conditions: null })
+  if (deployAzureWatcher) {
+    alerts.push({ title: "Azure watcher stopped checking in", eventTypes: ["watcher.stale"], minSeverity: "info", delivery: "digest", conditions: null })
   }
   return alerts
 }
@@ -116,7 +123,7 @@ export function setupState(input: { channels: readonly SetupChannelLike[]; rules
   const azureWatcher = Boolean(input.auditWatch?.externalWatcher)
   const needs = (type: string) => working.some((rule) => rule.eventTypes.includes(type))
   const watching = {
-    intune: needs("intune.change") ? azureWatcher || Boolean(input.auditWatch?.enabled) : null,
+    intune: needs("intune.change") || needs(MASS_CHANGE_EVENT) ? azureWatcher || Boolean(input.auditWatch?.enabled) : null,
     conditionalAccess: needs("entra.change") ? azureWatcher || Boolean(input.auditWatch?.conditionalAccess?.enabled) : null,
   }
   const missing: SetupMissing[] = []
@@ -152,8 +159,40 @@ function psValue(value: string): string {
   return `'${cleaned}'`
 }
 
+export interface WatcherSetupWebhook { preset?: WebhookPreset; format?: WebhookFormat; headerName?: string | null; hasSecret?: boolean; signRequests?: boolean }
+
 /** The kind of destination the Azure watcher must be given to send where the desktop sends. */
 export type WatcherSetupDestination = "teams" | "email" | "webhook"
+
+/** The template parameters that make a new watcher send like this webhook channel, besides its address and secret. */
+export function webhookTemplateValues(webhook: WatcherSetupWebhook = {}): string {
+  const { preset, format } = channelFormat(webhook)
+  const header = webhook.hasSecret && !webhook.signRequests && WEBHOOK_PRESET_INFO[preset].headerEditable ? webhook.headerName : null
+  return [`webhookPreset = ${preset}`, `webhookFormat = ${format}`, ...(header ? [`webhookHeaderName = ${header}`] : [])].join(", ")
+}
+
+/** Whether the channel sends its secret in a header name the watcher refuses. Only channels saved before the names were reserved can. */
+export function usesReservedHeader(webhook: WatcherSetupWebhook | undefined): boolean {
+  return Boolean(webhook?.hasSecret && !webhook.signRequests && isReservedHeader(webhook.headerName))
+}
+
+/** A masked prompt that gives the typed text unchanged, in Windows PowerShell 5.1 and PowerShell 7. */
+function askHidden(label: string): string {
+  return `([Net.NetworkCredential]::new('', (Read-Host '${label}' -AsSecureString)).Password)`
+}
+
+/** The setup script's parameters for this webhook channel. They replace the watcher's webhook as a whole, so none may be left out. */
+export function webhookSetupArguments(webhook: WatcherSetupWebhook = {}): string {
+  const { preset, format } = channelFormat(webhook)
+  // Asked for when the command runs, and hidden while typed: in a quoted placeholder an apostrophe would
+  // change the value, and the secret would stay in the command history.
+  const parts = [`-WebhookUrl ${askHidden("Webhook URL")}`]
+  if (WEBHOOK_PRESET_INFO[preset].usesSecret) parts.push(webhook.hasSecret === false ? "-WebhookSecret ''" : `-WebhookSecret ${askHidden("Webhook secret")}`)
+  if (preset !== "generic") parts.push(`-WebhookPreset ${psValue(preset)}`)
+  if (preset !== "generic" || format !== "envelope-v1") parts.push(`-WebhookFormat ${psValue(format)}`)
+  if (webhook.hasSecret && webhook.headerName && !webhook.signRequests && WEBHOOK_PRESET_INFO[preset].headerEditable) parts.push(`-WebhookHeaderName '${webhook.headerName.replace(/[^A-Za-z0-9-]/g, "")}'`)
+  return parts.join(" ")
+}
 
 /**
  * The watcher setup command with everything the app already knows filled in, for whoever
@@ -176,6 +215,8 @@ export function watcherSetupCommand(options: {
   mailRecipient?: string
   includeConditionalAccess: boolean
   destination?: WatcherSetupDestination
+  /** The webhook channel the watcher sends like: its settings go on the command, its address and secret never. */
+  webhook?: WatcherSetupWebhook
 }): string {
   const parts = [
     "./New-TenuVaultNotificationWatcher.ps1",
@@ -191,7 +232,7 @@ export function watcherSetupCommand(options: {
   // in its query, say) stays one literal instead of starting a second command.
   parts.push(`-AlertEmail ${COMMAND_EMAIL.test(alertEmail) ? psValue(alertEmail) : "'<failure-alert-email>'"}`)
   if (options.destination === "teams") parts.push("-TeamsWebhookUrl '<teams-workflows-url>'")
-  if (options.destination === "webhook") parts.push("-WebhookUrl '<webhook-url>'")
+  if (options.destination === "webhook") parts.push(webhookSetupArguments(options.webhook))
   if (options.destination === "email") parts.push("-IncludeMailSend", "-MailSender '<sender-mailbox>'", `-MailRecipients ${COMMAND_EMAIL.test(mailRecipient) ? psValue(mailRecipient) : "'<recipient-email>'"}`)
   parts.push("-GrantGraphRoles")
   if (options.includeConditionalAccess) parts.push("-IncludeConditionalAccess")

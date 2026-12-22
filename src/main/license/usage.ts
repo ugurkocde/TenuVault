@@ -21,7 +21,7 @@ export function trialUsageSummary(app: Pick<KeyValueStore, "get">, workspace: Pi
     if (FEATURE_PLAN[feature] === "pro" && count > 0) counts.push({ count, singular, plural })
   }
   try {
-    add("dailySchedule", tally.dailyBackups ?? 0, "daily backup", "daily backups")
+    add("dailySchedule", tally.dailyBackups ?? 0, "backup on a daily or flexible schedule", "backups on daily or flexible schedules")
     add("azureStorage", tally.azureBackups ?? 0, "backup to Azure storage", "backups to Azure storage")
     add("fullRestore", tally.fullRestores ?? 0, "full restore", "full restores")
     add("driftRevert", tally.driftReverts ?? 0, "drift revert", "drift reverts")

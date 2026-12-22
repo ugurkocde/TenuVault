@@ -1,0 +1,521 @@
+#Requires -RunAsAdministrator
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory, ParameterSetName='Tenant')][Guid]$TenantId,
+    [Parameter(Mandatory, ParameterSetName='Automatic')][switch]$UpdateAll,
+    [string]$OperatorGroup,
+    [string]$AzureStorageAccount,
+    [string]$SecondaryFolder,
+    [string]$S3Bucket,
+    [string]$S3Region,
+    [string]$S3Prefix,
+    [string]$S3AccountId,
+    [string]$S3KmsKey,
+    [string]$AwsProfile,
+    [string]$AwsConfigFile,
+    [Parameter(ParameterSetName='Tenant')][switch]$Update,
+    [Parameter(ParameterSetName='Tenant')][switch]$Remove
+)
+$ErrorActionPreference = 'Stop'
+# Load modules only from this PowerShell's own directory and the machine path. A PSModulePath inherited
+# from another PowerShell edition breaks built-in cmdlets, and user module folders must not load as SYSTEM.
+$env:PSModulePath = (Join-Path $PSHOME 'Modules') + ';' + [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
+if ($Update -and ($PSBoundParameters.Keys | Where-Object { $_ -notin (@('TenantId','Update') +
+        [System.Management.Automation.Cmdlet]::CommonParameters + [System.Management.Automation.Cmdlet]::OptionalCommonParameters) })) {
+    throw 'Update only replaces binaries. Remove and reinstall to change deployment options.'
+}
+
+$programFiles = [Environment]::GetFolderPath('ProgramFiles')
+$taskName = 'TenuVault Backup Service Updates'
+$source = Join-Path $PSScriptRoot 'TenuVault.Service.exe'
+$install = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+function Get-TenantServices {
+    Get-CimInstance Win32_Service -Filter "Name LIKE 'TenuVaultBackup-%'" | Where-Object {
+        $_.Name -match '^TenuVaultBackup-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$'
+    }
+}
+function Assert-ProtectedPath([string]$Path) {
+    $item = Get-Item -LiteralPath $Path -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link in the installation.' }
+    $acl = Get-Acl -LiteralPath $Path
+    # Administrators, LocalSystem and TrustedInstaller. Ignore inherit-only creator rules.
+    $trusted = @('S-1-5-32-544','S-1-5-18','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $write = [Security.AccessControl.FileSystemRights]'Write,Delete,DeleteSubdirectoriesAndFiles,ChangePermissions,TakeOwnership'
+    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) {
+        throw 'The installation must be owned by administrators or Windows.'
+    }
+    foreach ($rule in $acl.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+        if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights -band $write) -and
+            !($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) -and
+            $rule.IdentityReference.Value -notin $trusted) { throw 'The installation must be administrator-controlled.' }
+    }
+}
+function Reset-ServiceContents([string]$Path, [Security.Principal.SecurityIdentifier]$Owner) {
+    # Reset each child before descending. Existing files can have their own owner and explicit rules.
+    foreach ($item in Get-ChildItem -LiteralPath $Path -Force) {
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected link in the service data directory.' }
+        $access = Get-Acl -LiteralPath $item.FullName
+        $access.SetOwner($Owner)
+        $access.SetAccessRuleProtection($false, $false)
+        foreach ($rule in $access.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier])) {
+            $access.RemoveAccessRuleSpecific($rule)
+        }
+        Set-Acl -LiteralPath $item.FullName -AclObject $access
+        if ($item.PSIsContainer) { Reset-ServiceContents $item.FullName $Owner }
+    }
+}
+function Resolve-OperatorGroupSid([string]$Group) {
+    # English built-in names from setup instructions are localized on Windows.
+    $known = @{
+        'Administrators' = 'S-1-5-32-544'
+        'BUILTIN\Administrators' = 'S-1-5-32-544'
+        'Users' = 'S-1-5-32-545'
+        'BUILTIN\Users' = 'S-1-5-32-545'
+        'Everyone' = 'S-1-1-0'
+        'Authenticated Users' = 'S-1-5-11'
+        'NT AUTHORITY\Authenticated Users' = 'S-1-5-11'
+    }
+    if ($known.ContainsKey($Group)) { return $known[$Group] }
+    try {
+        return ([Security.Principal.NTAccount]$Group).Translate([Security.Principal.SecurityIdentifier]).Value
+    } catch {
+        throw "Windows could not resolve '$Group'. Enter the group name as Windows shows it, including the domain if needed."
+    }
+}
+function Assert-OperatorGroup([string]$Sid) {
+    if ($Sid -eq 'S-1-5-32-544') { return }
+    # Custom account SIDs also identify individual users. Require a group for the resolved SID.
+    if ($Sid -notmatch '^S-1-5-21-\d+-\d+-\d+-(\d+)$' -or [long]$Matches[1] -lt 1000 -or
+        !(Get-CimInstance Win32_Group -Filter "SID='$Sid'")) {
+        throw 'Choose a dedicated Windows operator group. Members can export the service recovery key.'
+    }
+}
+function Assert-InstallPath {
+    if (!$install.StartsWith($programFiles + '\', [StringComparison]::OrdinalIgnoreCase) -or
+        $install.Contains('%') -or $PSScriptRoot -ne (Join-Path $install 'resources\managed')) {
+        throw 'Run this script from the machine-wide TenuVault installation in Program Files.'
+    }
+    # The task runs this exact file as SYSTEM. Check each ancestor, including custom install directories.
+    for ($path = $PSCommandPath; $path -ne $programFiles; $path = Split-Path $path -Parent) {
+        Assert-ProtectedPath $path
+    }
+}
+function Register-UpdateTask {
+    $shell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+    # Windows client defaults to Restricted if no policy is configured. Preserve explicit machine policies.
+    $policy = if ((Get-ExecutionPolicy -Scope LocalMachine) -eq 'Undefined') { '-ExecutionPolicy RemoteSigned ' } else { '' }
+    $arguments = '-NoProfile -NonInteractive {0}-File "{1}" -UpdateAll' -f $policy,$PSCommandPath
+    $action = New-ScheduledTaskAction -Execute $shell -Argument $arguments
+    $boot = New-ScheduledTaskTrigger -AtStartup
+    $repeat = New-ScheduledTaskTrigger -Once -At (Get-Date).AddHours(4) -RepetitionInterval (New-TimeSpan -Hours 4)
+    $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskPath '\' -TaskName $taskName -User 'SYSTEM' -RunLevel Highest -Trigger @($boot,$repeat) `
+        -Action $action -Settings $settings -Force | Out-Null
+}
+function Get-AppCore([string]$Path) {
+    $info = [Diagnostics.FileVersionInfo]::GetVersionInfo($Path)
+    if (!$info.ProductVersion) { throw 'Missing app version.' }
+    return [version]::new($info.ProductMajorPart,$info.ProductMinorPart,$info.ProductBuildPart)
+}
+function Get-VersionParts([string]$Value) {
+    # Build metadata has no precedence. Numeric prerelease identifiers cannot have leading zeros.
+    if ($Value -cnotmatch '\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z') {
+        throw 'Invalid service version.'
+    }
+    $core = @($Matches[1],$Matches[2],$Matches[3])
+    $pre = @()
+    if ($Matches[4]) {
+        $pre = $Matches[4].Split('.')
+        if ($pre -match '^0[0-9]+$') { throw 'Invalid numeric prerelease identifier.' }
+    }
+    return @{ Core=$core; Pre=$pre }
+}
+function Compare-AppVersion([string]$Left, [string]$Right) {
+    $a = Get-VersionParts $Left
+    $b = Get-VersionParts $Right
+    $leftParts = $a.Core + $a.Pre
+    $rightParts = $b.Core + $b.Pre
+    for ($i = 0; $i -lt [Math]::Min($leftParts.Length,$rightParts.Length); $i++) {
+        $x = $leftParts[$i]
+        $y = $rightParts[$i]
+        $numericX = $x -match '^[0-9]+$'
+        $numericY = $y -match '^[0-9]+$'
+        if ($numericX -ne $numericY) { if ($numericX) { return -1 } else { return 1 } }
+        # Compare digit counts before ordinal text so even long nightly timestamps stay exact.
+        if ($numericX -and $x.Length -ne $y.Length) { return $x.Length - $y.Length }
+        $order = [string]::CompareOrdinal($x,$y)
+        if ($order) { return $order }
+    }
+    # Stable outranks every prerelease of its core. Otherwise a longer equal prefix wins.
+    if (!$a.Pre.Length -or !$b.Pre.Length) { return $b.Pre.Length - $a.Pre.Length }
+    return $a.Pre.Length - $b.Pre.Length
+}
+# Run the signature provider out of process so a stalled trust check can be stopped.
+function Get-UpdateSignature([string]$LiteralPath, [int]$TimeoutMs = 600000) {
+    $command = {
+        $ErrorActionPreference = 'Stop'
+        # A new SYSTEM profile may still need to retrieve signing certificates.
+        # Both attempts share the same process deadline.
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
+
+public static class UpdateTrust {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    class FileInfo {
+        public uint size = (uint)Marshal.SizeOf(typeof(FileInfo));
+        public string path;
+        public IntPtr handle, subject;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    class TrustData {
+        public uint size = (uint)Marshal.SizeOf(typeof(TrustData));
+        public IntPtr policy, client;
+        public uint ui = 2, revoke = 0, choice = 1; // NONE, REVOKE_NONE, CHOICE_FILE
+        public IntPtr file;
+        public uint action = 1; // WTD_STATEACTION_VERIFY
+        public IntPtr state, url;
+        public uint flags = 0x1000, context; // WTD_CACHE_ONLY_URL_RETRIEVAL
+        public IntPtr settings;
+    }
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    static extern int WinVerifyTrust(IntPtr window, ref Guid policy, [In, Out] TrustData data);
+    [DllImport("wintrust.dll")]
+    static extern IntPtr WTHelperProvDataFromStateData(IntPtr state);
+    [DllImport("wintrust.dll")]
+    static extern IntPtr WTHelperGetProvSignerFromChain(IntPtr data, uint index, bool counter, uint counterIndex);
+    [DllImport("wintrust.dll")]
+    static extern IntPtr WTHelperGetProvCertFromChain(IntPtr signer, uint index);
+
+    public static string Verify(string path, bool cacheOnly) {
+        Guid policy = new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
+        FileInfo file = new FileInfo { path = path };
+        TrustData data = new TrustData();
+        if (!cacheOnly) data.flags = 0x10; // WTD_REVOCATION_CHECK_NONE
+        data.file = Marshal.AllocHGlobal(Marshal.SizeOf(file));
+        Marshal.StructureToPtr(file, data.file, false);
+        try {
+            if (WinVerifyTrust(new IntPtr(-1), ref policy, data) != 0 || data.state == IntPtr.Zero) return null;
+            // Read the leaf from the verified chain, including for multi-signed files.
+            IntPtr provider = WTHelperProvDataFromStateData(data.state);
+            if (provider == IntPtr.Zero) return null;
+            IntPtr signer = WTHelperGetProvSignerFromChain(provider, 0, false, 0);
+            if (signer == IntPtr.Zero) return null;
+            IntPtr cert = WTHelperGetProvCertFromChain(signer, 0);
+            if (cert == IntPtr.Zero) return null;
+            // CRYPT_PROVIDER_CERT starts with cbStruct followed by the aligned pCert.
+            using (var leaf = new X509Certificate2(Marshal.ReadIntPtr(cert, IntPtr.Size))) return leaf.Subject;
+        } finally {
+            data.action = 2; // WTD_STATEACTION_CLOSE
+            WinVerifyTrust(new IntPtr(-1), ref policy, data);
+            Marshal.DestroyStructure(data.file, typeof(FileInfo));
+            Marshal.FreeHGlobal(data.file);
+        }
+    }
+}
+'@
+        $subject = [UpdateTrust]::Verify($env:TV_SIGNATURE_PATH, $true)
+        if (!$subject) { $subject = [UpdateTrust]::Verify($env:TV_SIGNATURE_PATH, $false) }
+        $result = if ($subject) { @{ Status='Valid'; SignerCertificate=@{ Subject=$subject } } }
+                  else { @{ Status='Invalid'; SignerCertificate=$null } }
+        [Console]::Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($result | ConvertTo-Json -Compress))))
+    }
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command.ToString()))
+    $shell = if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell.exe' } elseif ($IsWindows) { 'pwsh.exe' } else { 'pwsh' }
+    $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME $shell), "-NoProfile -NonInteractive -EncodedCommand $encoded")
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.EnvironmentVariables['TV_SIGNATURE_PATH'] = $LiteralPath
+    $check = [Diagnostics.Process]::Start($info)
+    try {
+        $output = $check.StandardOutput.ReadToEndAsync()
+        if (!$check.WaitForExit($TimeoutMs)) {
+            if (!$check.HasExited) { $check.Kill() }
+            throw [TimeoutException]::new('Service update signature check timed out. Retry the update.')
+        }
+        if ($check.ExitCode -ne 0) { throw 'Service update signature check failed.' }
+        return [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($output.Result)) | ConvertFrom-Json
+    } finally { $check.Dispose() }
+}
+function Get-AppVersion([string]$AppPath, [string]$ServicePath, $Publisher) {
+    Assert-ProtectedPath $ServicePath
+    Assert-SamePublisher $Publisher (Get-UpdateSignature -LiteralPath $ServicePath)
+    # Even the first nightlies embed the full version in the host's handshake constant.
+    # Loading bytes avoids locking the image during the swap or reusing an older assembly by name.
+    $assembly = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes($ServicePath))
+    $handshake = $assembly.GetType('BuildInfo',$true).GetField('Handshake').GetRawConstantValue()
+    if ($handshake -cnotmatch '\ATVS1 ([^ ]+) [0-9]+ [0-9]+\z') { throw 'Invalid service handshake.' }
+    $full = $Matches[1]
+    $parts = Get-VersionParts $full
+    if (($parts.Core -join '.') -cne [string](Get-AppCore $AppPath)) { throw 'Service and desktop versions disagree.' }
+    return $full
+}
+function Assert-SamePublisher($Current, $Candidate) {
+    # Timestamped releases can have different short-lived certificates for the same publisher.
+    if ($Current.Status -ne 'Valid' -or $Candidate.Status -ne 'Valid' -or
+        !$Current.SignerCertificate.Subject -or !$Candidate.SignerCertificate.Subject) {
+        throw 'The service update signature is invalid.'
+    }
+    if (![string]::Equals($Current.SignerCertificate.Subject,$Candidate.SignerCertificate.Subject,[StringComparison]::Ordinal)) {
+        throw 'The service update publisher does not match the installed publisher.'
+    }
+}
+function Write-UpdateResult([string]$Result, [string]$Reason) {
+    $record = @{ time=$attempt; version=[string]$version; result=$Result }
+    if ($Reason) { $record.reason = $Reason }
+    [IO.File]::WriteAllText((Join-Path $bin 'update.json'),($record | ConvertTo-Json -Compress))
+}
+function Get-ServiceDirectory {
+    # Keep the path outside the desktop installer's process path prefix.
+    $bin = Join-Path $programFiles "Managed $name"
+    $legacy = Join-Path $programFiles $name
+    if (($existing -and $existing.PathName.StartsWith(('"'+$legacy+'\'),[StringComparison]::OrdinalIgnoreCase)) -or
+        (!$existing -and $Remove -and !(Test-Path -LiteralPath $bin) -and (Test-Path -LiteralPath $legacy))) { $bin = $legacy }
+    $exe = Join-Path $bin 'TenuVault.Service.exe'
+    if ($existing -and !$existing.PathName.StartsWith(('"{0}" service {1} ' -f $exe,$TenantId),[StringComparison]::OrdinalIgnoreCase)) {throw 'Unexpected service image. Check the installed version.'}
+    if ((Test-Path -LiteralPath $bin) -and ((Get-Item -LiteralPath $bin -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected service directory.'
+    }
+    return $bin
+}
+function Remove-ServiceFiles {
+    if (!(Test-Path -LiteralPath $bin)) { return }
+    # Older workers can leave Chromium processes behind. Match only this tenant's image.
+    $image = Join-Path $bin 'app\TenuVault.exe'
+    foreach ($worker in Get-Process -Name TenuVault -ErrorAction SilentlyContinue) {
+        try {
+            if (![string]::Equals($worker.Path,$image,[StringComparison]::OrdinalIgnoreCase)) { continue }
+            if (!$worker.HasExited) { $worker.Kill() }
+            if (!$worker.WaitForExit(10000)) { throw 'Timed out stopping a service worker.' }
+        } catch [InvalidOperationException] {
+            if (!$worker.HasExited) { throw }
+        } finally { $worker.Dispose() }
+    }
+    foreach ($file in @('worker.cjs','TenuVault.Service.exe','app','update.json')) {
+        $path = Join-Path $bin $file
+        if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+    }
+    if (!(Get-ChildItem -LiteralPath $bin -Force)) { Remove-Item -LiteralPath $bin }
+}
+function Remove-Registration {
+    Stop-Service -Name $name
+    & sc.exe delete $name | Out-Null
+    if ($LASTEXITCODE) { throw 'Service removal failed.' }
+}
+function Copy-ServiceFiles([string]$Destination) {
+    if (!(Test-Path -LiteralPath (Join-Path $install 'TenuVault.exe') -PathType Leaf) -or
+        !(Test-Path -LiteralPath (Join-Path $install 'resources\app.asar') -PathType Leaf)) { throw 'Missing desktop application.' }
+    Assert-ProtectedPath $source
+    Copy-Item -LiteralPath $source -Destination $Destination
+    $app = Join-Path $Destination 'app'
+    [void](New-Item $app -ItemType Directory)
+    # Copy the installed, fused executable and its matching runtime, resources and integrity-bound archive.
+    Get-ChildItem -LiteralPath $install -File | Where-Object {
+        $_.Name -eq 'TenuVault.exe' -or $_.Extension -in @('.dll','.pak','.dat','.bin','.json')
+    } | ForEach-Object {
+        Assert-ProtectedPath $_.FullName
+        Copy-Item -LiteralPath $_.FullName -Destination $app
+    }
+    foreach ($directory in @('locales','resources')) {
+        $folder = Join-Path $install $directory
+        Assert-ProtectedPath $folder
+        Get-ChildItem -LiteralPath $folder -Recurse -Force | ForEach-Object { Assert-ProtectedPath $_.FullName }
+        Copy-Item -LiteralPath $folder -Destination $app -Recurse
+    }
+}
+function Start-CheckedService {
+    # OnStart returns only after the listener and Electron worker have passed the pipe handshake.
+    Start-Service -Name $name
+    (Get-Service -Name $name).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+}
+function Move-ServiceDirectory([string]$From, [string]$To) {
+    # SCM can report Stopped just before the worker releases its last file handle.
+    for ($retry = 0; ; $retry++) {
+        try { [IO.Directory]::Move($From,$To); return }
+        catch [IO.IOException], [UnauthorizedAccessException] {
+            if ($retry -ge 20) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
+function Update-ServiceFiles {
+    $stage = $bin + '.new-' + [Guid]::NewGuid()
+    $backup = $bin + '.old-' + [Guid]::NewGuid()
+    [void](New-Item $stage -ItemType Directory)
+    try {
+        Copy-ServiceFiles $stage
+        $staged = Join-Path $stage 'app\TenuVault.exe'
+        Assert-SamePublisher $publisher (Get-UpdateSignature -LiteralPath $staged)
+        foreach ($file in @((Join-Path $stage 'TenuVault.Service.exe'),(Join-Path $stage 'app\resources\managed\TenuVault.Service.exe'))) {
+            if ((Get-AppVersion $staged $file $publisher) -cne $version) { throw 'The desktop changed while staging.' }
+        }
+        Stop-Service -Name $name
+        try {
+            Move-ServiceDirectory $bin $backup
+            Move-ServiceDirectory $stage $bin
+            Start-CheckedService
+        } catch {
+            Stop-Service -Name $name
+            if (Test-Path $backup) {
+                if (Test-Path $bin) { Move-ServiceDirectory $bin $stage }
+                Move-ServiceDirectory $backup $bin
+            }
+            Start-CheckedService
+            throw
+        }
+        Remove-Item -LiteralPath $backup -Force -Recurse -ErrorAction Continue
+    } finally { if (Test-Path $stage) { Remove-Item -LiteralPath $stage -Recurse -Force } }
+}
+
+function Invoke-TenantUpdate([Guid]$TenantId) {
+    $name = "TenuVaultBackup-$TenantId"
+    $existing = Get-CimInstance Win32_Service -Filter "Name='$name'"
+    if (!$existing) { throw 'The service has not been installed.' }
+    $bin = Get-ServiceDirectory
+    Assert-ProtectedPath $bin
+    $attempt = [DateTime]::UtcNow.ToString('o')
+    $version = $null
+    try {
+        $candidate = Join-Path $install 'TenuVault.exe'
+        Assert-ProtectedPath $candidate
+        $publisher = Get-UpdateSignature -LiteralPath $candidate
+        if ($UpdateAll) {
+            $current = Join-Path $bin 'app\TenuVault.exe'
+            Assert-ProtectedPath (Join-Path $bin 'app')
+            Assert-ProtectedPath $current
+            $installedPublisher = Get-UpdateSignature -LiteralPath $current
+            Assert-SamePublisher $installedPublisher $publisher
+            $installed = Get-AppVersion $current (Join-Path $bin 'TenuVault.Service.exe') $installedPublisher
+        }
+        $version = Get-AppVersion $candidate $source $publisher
+        if ($UpdateAll -and (Compare-AppVersion $version $installed) -le 0) { return }
+        Update-ServiceFiles
+    } catch {
+        Write-UpdateResult 'failed' $_.Exception.Message
+        throw
+    }
+    Write-UpdateResult 'updated'
+}
+function Install-OrRemoveService {
+    $name = "TenuVaultBackup-$TenantId"
+    $root = Join-Path $env:ProgramData $name
+    $existing = Get-CimInstance Win32_Service -Filter "Name='$name'"
+    $bin = Get-ServiceDirectory
+    $exe = Join-Path $bin 'TenuVault.Service.exe'
+    if ($Remove) {
+        if ($existing) { Remove-Registration }
+        Remove-ServiceFiles
+        if (!(Get-TenantServices | Where-Object { $_.Name -ne $name }) -and (Get-ScheduledTask -TaskPath '\' -TaskName $taskName -ErrorAction SilentlyContinue)) {
+            Unregister-ScheduledTask -TaskPath '\' -TaskName $taskName -Confirm:$false
+        }
+        Write-Output "Kept encrypted data in $root."
+        return
+    }
+    if ($AwsConfigFile) { $AwsConfigFile = [IO.Path]::GetFullPath($AwsConfigFile) }
+    if (!$OperatorGroup) { throw 'Specify a trusted Windows operator group.' }
+    if ($AwsProfile -and $AwsProfile -notmatch '^[A-Za-z0-9._-]{1,128}$') { throw 'Invalid AWS profile.' }
+    if ($AwsConfigFile -and !$AwsConfigFile.StartsWith($programFiles + '\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Use an administrator-controlled AWS config file under Program Files.' }
+    if ($AwsConfigFile) {
+        if (!(Test-Path -LiteralPath $AwsConfigFile -PathType Leaf)) { throw 'Choose an existing AWS config file.' }
+        for ($path = $AwsConfigFile; $path -ne $programFiles; $path = Split-Path $path -Parent) {
+            Assert-ProtectedPath $path
+        }
+    }
+    if ($AzureStorageAccount -and $AzureStorageAccount -notmatch '^[a-z0-9]{3,24}$') { throw 'Invalid Azure account.' }
+    if ($SecondaryFolder -and $S3Bucket) { throw 'Choose only one secondary destination.' }
+    if ($SecondaryFolder -and $SecondaryFolder -notmatch '^(?:[A-Za-z]:\\|\\\\)') { throw 'Choose an absolute secondary folder.' }
+    if ($S3Bucket -and (!$S3Region -or !$S3Prefix -or !$S3AccountId)) { throw 'Specify the region, prefix and AWS account.' }
+    $sid = Resolve-OperatorGroupSid $OperatorGroup
+    Assert-OperatorGroup $sid
+    if (Get-Service -Name $name -ErrorAction SilentlyContinue) { throw 'Remove the existing service before changing its deployment settings.' }
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    $admin = [Security.Principal.SecurityIdentifier]'S-1-5-32-544'
+    $acl.SetOwner($admin)
+    foreach ($principal in @($admin, [Security.Principal.SecurityIdentifier]'S-1-5-18')) {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($principal,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+    }
+    if (Test-Path $root) {
+        $directory = Get-Item -LiteralPath $root -Force
+        if (!$directory.PSIsContainer -or ($directory.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            (Get-Acl -LiteralPath $root).GetOwner([Security.Principal.SecurityIdentifier]).Value -notin @('S-1-5-32-544','S-1-5-18')) { throw 'Refusing to reuse an untrusted service data directory.' }
+        Set-Acl -LiteralPath $root -AclObject $acl
+        Reset-ServiceContents $root $admin
+    } else {
+        if ($PSVersionTable.PSVersion.Major -ge 7) {
+            [IO.FileSystemAclExtensions]::Create([IO.DirectoryInfo]::new($root),$acl)
+        } else { [void][IO.Directory]::CreateDirectory($root,$acl) }
+    }
+    if (Test-Path -LiteralPath $bin) { throw 'The target service installation directory already exists.' }
+    [void](New-Item $bin -ItemType Directory)
+    $registered = $false
+    try {
+        Copy-ServiceFiles $bin
+        $line = '"{0}" service {1} {2}' -f $exe,$TenantId,$sid
+        # Omit the password for the virtual service account.
+        $created = Invoke-CimMethod -ClassName Win32_Service -MethodName Create -Arguments @{
+            Name=$name; DisplayName=$name; PathName=$line; ServiceType=[byte]16; ErrorControl=[byte]1
+            StartMode='Automatic'; DesktopInteract=$false; StartName="NT SERVICE\$name"
+        }
+        if ($created.ReturnValue -ne 0) { throw "Windows refused service creation ($($created.ReturnValue))." }
+        $registered = $true
+        & sc.exe sidtype $name unrestricted | Out-Null
+        if ($LASTEXITCODE) { throw 'Could not set service SID.' }
+        & icacls.exe $root /grant:r "NT SERVICE\${name}:(OI)(CI)M" | Out-Null
+        if ($LASTEXITCODE) { throw 'Cannot grant service storage access.' }
+        # Grant operators read access only to encrypted local backup files, never to service state.
+        $history = Join-Path $root 'Backups'
+        if (!(Test-Path -LiteralPath $history)) { [void](New-Item $history -ItemType Directory) }
+        if ((Get-Item -LiteralPath $history -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unexpected backup directory.' }
+        $historyAcl = Get-Acl -LiteralPath $history
+        foreach ($rule in $historyAcl.Access) {
+            if (!$rule.IsInherited) { $historyAcl.RemoveAccessRuleSpecific($rule) }
+        }
+        if (!$AzureStorageAccount) {
+            $historyAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.SecurityIdentifier]$sid,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'))
+        }
+        Set-Acl -LiteralPath $history -AclObject $historyAcl
+        $target = $null
+        if ($SecondaryFolder) { $target = @{ kind='folder'; root=$SecondaryFolder } }
+        if ($S3Bucket) { $target = @{ kind='s3'; region=$S3Region; bucket=$S3Bucket; prefix=$S3Prefix; owner=$S3AccountId; kmsKey=$S3KmsKey } }
+        $config = @{ account=$AzureStorageAccount; secondary=$target; awsProfile=$AwsProfile; awsConfigFile=$AwsConfigFile } | ConvertTo-Json -Compress
+        [IO.File]::WriteAllText((Join-Path $root 'deployment.json'),$config)
+        & sc.exe failure $name reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null
+        Start-CheckedService
+        Register-UpdateTask
+    } catch {
+        if ($registered) { Remove-Registration }
+        Remove-ServiceFiles
+        throw
+    }
+    Write-Output "Started $name. Open Storage and recovery in TenuVault to finish enrollment."
+}
+
+if (!$Remove) { Assert-InstallPath }
+# Serialize task, manual changes and last-service removal across Windows sessions.
+$lockPath = Join-Path $programFiles 'TenuVaultBackup.lock'
+# Windows refuses deletion while another installer holds the exclusive file handle.
+if (!$UpdateAll -and !$Update) { [IO.File]::Delete($lockPath) }
+$lock = [IO.FileStream]::new($lockPath, 'OpenOrCreate', 'ReadWrite', 'None', 1, 'DeleteOnClose')
+try {
+    if ($UpdateAll) {
+        $failed = $false
+        foreach ($service in Get-TenantServices) {
+            try { Invoke-TenantUpdate ([Guid]$service.Name.Substring('TenuVaultBackup-'.Length)) }
+            catch { $failed = $true; Write-Warning "Service update failed for $($service.Name). $($_.Exception.Message)" }
+        }
+        if ($failed) { throw 'One or more service updates failed.' }
+    } elseif ($Update) {
+        Invoke-TenantUpdate $TenantId
+        Register-UpdateTask
+    } else {
+        Install-OrRemoveService
+    }
+} finally {
+    $lock.Dispose()
+    # Delete-on-close can leave the file behind when another process briefly opened it. Another
+    # installer that holds the lock refuses the delete, so this never removes a lock in use.
+    try { [IO.File]::Delete($lockPath) } catch { }
+}

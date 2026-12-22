@@ -1,4 +1,4 @@
-import { ORGANIZATION_LICENSE_MESSAGE, ORGANIZATION_LICENSE_GUIDANCE, ORGANIZATION_LICENSE_SETUP_GUIDANCE } from "../../src/shared/constants"
+import { LICENSE_INSTALL_LIMIT, ORGANIZATION_LICENSE_MESSAGE, ORGANIZATION_LICENSE_GUIDANCE, ORGANIZATION_LICENSE_SETUP_GUIDANCE } from "../../src/shared/constants"
 import { TenantTrialOptions } from "../../src/renderer/components/TenantTrial"
 import { PlanContext, TrialOrKey } from "../../src/renderer/components/PlanChoice"
 import { act, createElement } from "react"
@@ -50,6 +50,15 @@ describe("plan prompt trial and purchase actions", () => {
       expect(state.open).toHaveBeenLastCalledWith(purchase!.textContent?.trim() === "See plans" ? "buy" : "checkout", expect.objectContaining({ source }))
     }
   })
+  it("shows the installation limit in Storage even when the trial reports a licensed tenant", async () => {
+    state.status = status("never")
+    Object.assign(state.status.tenants[0]!, { trialRefusal: ORGANIZATION_LICENSE_MESSAGE, message: LICENSE_INSTALL_LIMIT })
+    container = document.body.appendChild(document.createElement("div")); root = createRoot(container)
+    await act(async () => root!.render(createElement(MemoryRouter, null, createElement(PlanContext, { tenantId: "tenant" }))))
+    expect(container.textContent).toContain(LICENSE_INSTALL_LIMIT)
+    expect(container.textContent).not.toMatch(/app registration|Try Pro free/)
+  })
+
   it.each(["options", "storage", "choice"])("explains the organization refusal without a tenant trial in %s", async place => {
     state.status = status("never")
     Object.assign(state.status.tenants[0]!, { trialRefusal: ORGANIZATION_LICENSE_MESSAGE, trialRefusalPermanent: false })

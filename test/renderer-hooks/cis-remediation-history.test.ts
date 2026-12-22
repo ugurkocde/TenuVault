@@ -3,7 +3,10 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { CisRemediationHistory, deploymentState, deploymentTitle } from "../../src/renderer/features/cis-remediation/CisRemediationHistory"
 import { STATUS_TONE } from "../../src/renderer/features/shared/change-set"
+import { uiText } from "../../src/renderer/lib/i18n"
 import type { Tenant } from "../../src/portal/contexts/TenantContext"
+
+vi.mock("@desktop/lib/bridge", () => ({ bridge: {} }))
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -57,9 +60,15 @@ function render(focus: { id: string; at: number } | null = null) {
   return { container, rerender: (next: { id: string; at: number } | null) => act(() => root.render(createElement(CisRemediationHistory, { tenant, focus: next }))) }
 }
 
+/** The deployment state with its labels as the page shows them. */
+function shownState(deployment: Parameters<typeof deploymentState>[0]) {
+  const state = deploymentState(deployment)
+  return { ...state, label: uiText(state.label), rollback: state.rollback && { ...state.rollback, label: uiText(state.rollback.label) } }
+}
+
 describe("CIS remediation history", () => {
   it("labels the rollback of a deployment from its rollback status", () => {
-    const state = (rollbackStatus: string | null, rollbackChangeSetId: string | null = "rb") => deploymentState({ status: "applied", rollbackChangeSetId, rollbackStatus: rollbackStatus as never })
+    const state = (rollbackStatus: string | null, rollbackChangeSetId: string | null = "rb") => shownState({ status: "applied", rollbackChangeSetId, rollbackStatus: rollbackStatus as never })
     expect(state("applied")).toMatchObject({ label: "rolled back", rollback: null })
     expect(state("rejected")).toMatchObject({ label: "applied", rollback: { label: "rollback rejected" } })
     expect(state("failed")).toMatchObject({ label: "applied", rollback: { label: "rollback failed" } })
@@ -87,8 +96,8 @@ describe("CIS remediation history", () => {
 
   it("shows in review as pending, not in the error tone", () => {
     expect(STATUS_TONE["in-review"]).toBe("warning")
-    expect(deploymentState({ status: "in-review", rollbackChangeSetId: null, rollbackStatus: null })).toMatchObject({ label: "in review", tone: "warning" })
-    expect(deploymentState({ status: "applied", rollbackChangeSetId: "rb", rollbackStatus: "applied" })).toMatchObject({ label: "rolled back", tone: "neutral" })
+    expect(shownState({ status: "in-review", rollbackChangeSetId: null, rollbackStatus: null })).toMatchObject({ label: "in review", tone: "warning" })
+    expect(shownState({ status: "applied", rollbackChangeSetId: "rb", rollbackStatus: "applied" })).toMatchObject({ label: "rolled back", tone: "neutral" })
   })
 
   it("lists deployments newest first and opens the deployment and its rollback change sets", async () => {

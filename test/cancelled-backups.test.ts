@@ -78,6 +78,11 @@ describe("backups the user cancelled elsewhere in the app", () => {
     expect(comparable({ Status: "Success", Items: items })).toBe(true)
   })
 
+  it("treats the legacy Succeeded status as complete, as the dashboard does", () => {
+    expect(backupCompleteness("Succeeded")).toBe("complete")
+    expect(backupCompleteness("succeeded")).toBe("complete")
+  })
+
   it("never offers a cancelled backup to drift detection", async () => {
     expect(backupCompleteness("Cancelled")).toBe("incomplete")
     const list = [listed("newer", "2026-10-15T02:00:00Z", "Success"), listed("cancelled", "2026-10-14T02:00:00Z", "Cancelled"), listed("older", "2026-10-12T02:00:00Z", "Success")]

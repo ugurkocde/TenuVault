@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "../src/main/api/next-server-shim"
 import { POST as restoreBackup } from "../src/portal/app/api/restore-backup/route"
@@ -231,7 +232,7 @@ it("exports an owned audit archive as JSON and spreadsheet-safe CSV", async () =
   const archive = { window, value: [{ id: "event", activityDateTime: window.to, activity: "Change policy", actor: { userPrincipalName: "=Contoso" }, resources: [] }] }
   const save = vi.fn(async (_content: string, _filename: string) => ({ saved: true }))
   setAuditArchiveSaver(save)
-  const blobs = { [`${backupId}/metadata.json`]: { TenantId: OWN, AuditArchive: window }, [`${backupId}/AuditEvents/auditEvents.json`]: archive }
+  const blobs: Record<string, unknown> = { [`${backupId}/metadata.json`]: { TenantId: OWN, AuditArchive: { ...window, sha256: createHash("sha256").update(JSON.stringify(archive)).digest("hex") } }, [`${backupId}/AuditEvents/auditEvents.json`]: archive }
   stubStorage(blobs)
   const send = (format: string, tenantId = OWN) => downloadBackup(request("/api/download-backup", { ...base, tenantId, auditArchiveFormat: format }))
   expect((await send("json", OTHER)).status).toBe(403)
@@ -240,4 +241,10 @@ it("exports an owned audit archive as JSON and spreadsheet-safe CSV", async () =
   expect(save).toHaveBeenLastCalledWith(JSON.stringify(archive), `${backupId}-intune-audit.json`)
   expect((await send("csv")).status).toBe(200)
   expect(save).toHaveBeenLastCalledWith(expect.stringContaining("'=Contoso"), `${backupId}-intune-audit.csv`)
+  // An export can serve as evidence, so a file changed after the backup is refused.
+  save.mockClear()
+  blobs[`${backupId}/AuditEvents/auditEvents.json`] = { window, value: [{ ...archive.value[0]!, id: "other" }] }
+  stubStorage(blobs)
+  expect((await send("json")).status).toBe(500)
+  expect(save).not.toHaveBeenCalled()
 })

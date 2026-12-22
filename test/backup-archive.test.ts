@@ -24,7 +24,7 @@ it('reviews a complete archive, preserves source tenant and rejects a duplicate 
     const store = new LocalBlobStore(root, [Buffer.alloc(32, 4)]), reviewed = await reviewArchive(await archive())
     expect(reviewed).toMatchObject({ tenantId: tenant, backupId: id, count: 1 })
     await importArchive(store, reviewed)
-    expect(JSON.parse((await store.get(`tvlocal-${tenant}`, 'intune-backups', `${id}/metadata.json`)).data.toString())).toMatchObject({ SourceTenantId: tenant, Import: { sha256: reviewed.digest } })
+    expect(JSON.parse((await store.get(`tvlocal-${tenant}`, 'intune-backups', `${id}/metadata.json`)).data.toString())).toMatchObject({ TenantId: tenant, SourceTenantId: tenant, Import: { sha256: reviewed.digest } })
     await expect(importArchive(store, reviewed)).rejects.toThrow('already exists')
   } finally { await rm(root, { recursive: true, force: true }) }
 })
@@ -35,6 +35,9 @@ it('rejects missing provenance and missing or modified snapshots', async () => {
   await expect(reviewArchive(await archive(zip => { zip.remove('tenuvault-manifest.json') }))).rejects.toThrow('manifest')
   await expect(reviewArchive(await archive(zip => { zip.remove('DeviceConfigurations/policy.json') }))).rejects.toThrow('Missing')
   await expect(reviewArchive(await archive(zip => { zip.file('DeviceConfigurations/policy.json', '{"id":"policy","displayName":"Tampered"}') }))).rejects.toThrow('inventory')
+  const other = async (zip: JSZip) => { const metadata = JSON.parse(await zip.file('metadata.json')!.async('string')); zip.file('metadata.json', JSON.stringify({ ...metadata, TenantId: '22222222-2222-2222-2222-222222222222' })) }
+  const zip = await JSZip.loadAsync(await archive()); await other(zip)
+  await expect(reviewArchive(await zip.generateAsync({ type: 'nodebuffer' }))).rejects.toThrow('another tenant')
 })
 it('rejects an archive whose declared expansion exceeds the limit', async () => {
   const raw = await archive(); const offset = raw.indexOf(Buffer.from([0x50,0x4b,0x01,0x02])); raw.writeUInt32LE(129 * 1024 * 1024, offset + 24)
@@ -44,7 +47,7 @@ it('rejects an archive whose declared expansion exceeds the limit', async () => 
 it('attempts all rollback deletions and preserves the original write failure', async () => {
   let writes = 0
   const cleanup = vi.fn(async () => { throw new Error('cleanup failed') })
-  const store = { createContainer: async () => true, list: async () => [], put: async () => { if (++writes === 3) throw new Error('original failure') }, delete: cleanup } as unknown as LocalBlobStore
+  const store = { createContainer: async () => true, list: async () => [], put: async (_account: string, _container: string, name: string) => { if (++writes === 3) throw new Error('original failure'); return { name, etag: String(writes) } }, delete: cleanup } as unknown as LocalBlobStore
   const reviewed = await reviewArchive(await archive())
   reviewed.files.set('DeviceConfigurations/second.json', Buffer.from('{}'))
   await expect(importArchive(store, reviewed)).rejects.toThrow('original failure')
@@ -91,17 +94,27 @@ it('admits an archive file up to the backup download total and refuses a larger 
   expect(() => assertArchiveFileSize(MAX_BACKUP_ARCHIVE_TOTAL_BYTES + 1)).toThrow('Choose an archive smaller than 128 MiB')
 })
 
+it('imports metadata between 8 and 32 MiB', async () => {
+  const raw = await archive(zip => {
+    const backup = zip.file('metadata.json')!
+    // Pad the generated metadata without changing its inventory.
+    zip.file('metadata.json', backup.async('string').then(value => value + ' '.repeat(8 * 1024 * 1024)))
+  })
+  expect((await reviewArchive(raw)).count).toBe(1)
+})
+
 it('preserves an audit archive from a complete backup and rejects a missing audit file', async () => {
   const window = { from: '2026-09-25T12:00:00.000Z', to: '2026-09-26T12:00:00.000Z', count: 1 }
-  const withAudit = async (missing: boolean) => {
+  const withAudit = async (state: 'complete' | 'missing' | 'changed') => {
     const zip = await JSZip.loadAsync(await archive())
     const metadata = JSON.parse(await zip.file('metadata.json')!.async('string'))
-    zip.file('metadata.json', JSON.stringify({ ...metadata, AuditArchive: window }))
-    if (!missing) zip.file('AuditEvents/auditEvents.json', JSON.stringify({ window, value: [{ id: 'event', activityDateTime: window.to }] }))
+    const body = JSON.stringify({ window, value: [{ id: 'event', activityDateTime: window.to }] })
+    zip.file('metadata.json', JSON.stringify({ ...metadata, AuditArchive: { ...window, sha256: createHash('sha256').update(body).digest('hex') } }))
+    if (state !== 'missing') zip.file('AuditEvents/auditEvents.json', state === 'changed' ? body.replace('event', 'other') : body)
     return zip.generateAsync({ type: 'nodebuffer' })
   }
-  const reviewed = await reviewArchive(await withAudit(false))
+  const reviewed = await reviewArchive(await withAudit('complete'))
   expect(reviewed.count).toBe(1)
   expect(reviewed.files.has('AuditEvents/auditEvents.json')).toBe(true)
-  await expect(reviewArchive(await withAudit(true))).rejects.toThrow('auditEvents.json')
+  for (const state of ['missing', 'changed'] as const) await expect(reviewArchive(await withAudit(state))).rejects.toThrow('Intune audit archive does not match')
 })

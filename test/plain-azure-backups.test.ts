@@ -55,7 +55,7 @@ function install(keys: Buffer[], withB = true) {
     if (url.hostname === "login.microsoftonline.com") return Response.json({ access_token: tokenFor(url.pathname.split("/")[1]!) })
     if (url.hostname === "graph.microsoft.com") {
       graph.push(`${init?.method ?? "GET"} ${url.pathname}`)
-      return Response.json({ ...snapshot("Policy 1"), displayName: "Changed in the tenant" })
+      return Response.json({ ...snapshot("Policy 1"), id: url.pathname.split("/").at(-1), displayName: "Changed in the tenant" })
     }
     if (url.searchParams.get("comp") === "list") {
       const prefix = url.searchParams.get("prefix") ?? ""

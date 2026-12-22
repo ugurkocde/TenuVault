@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it, vi } from "vitest"
@@ -41,15 +42,39 @@ type Fixture = {
   pages: (Page | "timeout")[]
   maxBytes?: number
 }
+// The desktop puts the filter back on a continuation link that left it out; the runbook follows the link as it is.
+const query = (url: string) => {
+  const { searchParams } = new URL(url)
+  if (searchParams.has("$skiptoken")) searchParams.delete("$filter")
+  return searchParams.toString()
+}
 const fixture: Fixture = { started, tenant, current, folders, files, pages }
 
-function runCloud(input: Fixture) {
-  const script = fileURLToPath(new URL("./fixtures/cloud-backup/audit-archive.ps1", import.meta.url))
-  const output = execFileSync(pwsh!, ["-NoProfile", "-File", script], { input: JSON.stringify(input), encoding: "utf8", timeout: 15_000 })
-  return JSON.parse(output)
+const sha256Of = (text: string) => createHash("sha256").update(text).digest("hex")
+/** Names each saved archive in its manifest with the hash of its bytes, as a backup does. */
+function hashed(input: Fixture): Fixture {
+  const files = Object.fromEntries(Object.entries(input.files).map(([name, data]) => {
+    const archive = input.files[name.replace("metadata.json", AUDIT_ARCHIVE_FILE)]
+    if (!name.endsWith("/metadata.json") || typeof data === "string" || !data.AuditArchive || !archive) return [name, data]
+    return [name, { ...data, AuditArchive: { sha256: sha256Of(JSON.stringify(archive)), ...data.AuditArchive } }]
+  }))
+  return { ...input, files }
 }
 
-async function runDesktop(retry: boolean, input = fixture) {
+function runCloud(fixture: Fixture) {
+  const input = { ...hashed(fixture), raw: Object.fromEntries(Object.entries(fixture.files).map(([name, data]) => [name, JSON.stringify(data)])) }
+  const script = fileURLToPath(new URL("./fixtures/cloud-backup/audit-archive.ps1", import.meta.url))
+  const output = execFileSync(pwsh!, ["-NoProfile", "-File", script], { input: JSON.stringify(input), encoding: "utf8", timeout: 15_000 })
+  const { window, ...rest } = JSON.parse(output)
+  if (!window) return { window: null, ...rest }
+  const { sha256, ...saved } = window
+  expect(sha256).toBe(rest.archive.sha256)
+  const { sha256: _hash, ...archive } = rest.archive
+  return { ...rest, window: saved, archive }
+}
+
+async function runDesktop(retry: boolean, source = fixture) {
+  const input = hashed(source)
   const reads: string[] = []
   const attempts: string[] = []
   const notes: string[] = []
@@ -71,16 +96,25 @@ async function runDesktop(retry: boolean, input = fixture) {
       if (data === "unreadable") throw new Error("Unreadable")
       return data ?? null
     },
+    readHashed: async (name) => {
+      const data = input.files[name]
+      if (!data || data === "unreadable") throw new Error("Unreadable")
+      return { value: data, sha256: sha256Of(JSON.stringify(data)) }
+    },
     put,
   }, graph, input.tenant, input.current, new Date(input.started), { signal: deadline.signal, maxBytes: input.maxBytes, note: message => notes.push(message) })
+  if (!window) return { result: { window: null!, reads, notes, archive: null! }, attempts }
   const [name, body] = put.mock.calls[0]!
-  return { result: { window, reads, notes, archive: { name, body: JSON.parse(body) } }, attempts }
+  // Each runner writes its own JSON spacing, so the hash is checked here and left out of the comparison.
+  const { sha256, ...saved } = window
+  expect(sha256).toBe(createHash("sha256").update(body).digest("hex"))
+  return { result: { window: saved, reads, notes, archive: { name, body: JSON.parse(body) } }, attempts }
 }
 
 describe("Intune audit backup archive", () => {
   it("follows continuations, retries throttling and deduplicates within and across overlapping backups", async () => {
     const { result, attempts } = await runDesktop(true)
-    expect(attempts).toEqual([result.reads[0], result.reads[0], next])
+    expect(attempts.map(query)).toEqual([result.reads[0]!, result.reads[0]!, next].map(query))
     expect(new URL(result.reads[0]!).searchParams.get("$filter")).toBe(`activityDateTime ge ${from} and activityDateTime le ${started}`)
     const window = { from, to: started, count: 2 }
     expect(result).toMatchObject({ window, archive: { name: `${current}/${AUDIT_ARCHIVE_FILE}`, body: { window, value: [late, fresh] } } })
@@ -89,8 +123,7 @@ describe("Intune audit backup archive", () => {
   it.runIf(Boolean(pwsh))("writes the same archive file, window and raw events in PowerShell", async () => {
     const cloud = runCloud(fixture)
     const { result: desktop } = await runDesktop(false)
-    expect(new URL(cloud.reads[0]).searchParams.toString()).toBe(new URL(desktop.reads[0]!).searchParams.toString())
-    expect(cloud.reads.slice(1)).toEqual(desktop.reads.slice(1))
+    expect(cloud.reads.map(query)).toEqual(desktop.reads.map(query))
     expect(cloud.window).toEqual(desktop.window)
     expect(cloud.archive).toEqual(desktop.archive)
   }, 30_000)
@@ -103,7 +136,7 @@ describe("Intune audit checkpoint recovery", () => {
     expect(cloud.archive).toEqual(desktop.archive)
     expect(cloud.window).toEqual(desktop.window)
     expect(cloud.notes).toEqual(desktop.notes)
-    expect(cloud.reads.map((url: string) => new URL(url).searchParams.toString())).toEqual(desktop.reads.map(url => new URL(url).searchParams.toString()))
+    expect(cloud.reads.map(query)).toEqual(desktop.reads.map(query))
   }
 
   it.each(["deleted", "missing archive", "invalid window", "unreadable metadata"])("uses the earlier checkpoint when the latest backup has %s", async problem => {
@@ -118,6 +151,30 @@ describe("Intune audit checkpoint recovery", () => {
     if (problem !== "deleted") expect(result.notes).toEqual([expect.stringContaining(`Skipped ${previous}`)])
     assertParity(result, input)
   }, 25_000)
+
+  it.each([
+    ["an imported backup", { Import: { sha256: "zip" } }, null],
+    ["a changed archive", { AuditArchive: { from: "2026-11-23T11:48:00.000Z", to: "2026-11-23T11:59:00.000Z", count: 0, sha256: "0".repeat(64) } }, "missing or unreadable"],
+    ["a window that ends in the future", { AuditArchive: { from: "2026-11-23T11:48:00.000Z", to: "2027-01-01T00:00:00.000Z", count: 0 } }, "ends after this backup started"],
+  ])("never lets %s decide which events are saved", async (_name, extra, note) => {
+    const input = { ...fixture, files: { ...fixture.files, [`${previous}/metadata.json`]: { ...fixture.files[`${previous}/metadata.json`] as Record<string, unknown>, ...extra } } }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: "2026-11-23T11:28:00.000Z", to: started, count: 2 })
+    expect(result.notes).toEqual(note ? [expect.stringContaining(note)] : [])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("leaves the audit log to an unfinished backup that started earlier, and never waits for a later one", async () => {
+    const claimed = (folder: string): Fixture => ({ ...fixture, folders: [...fixture.folders, folder], files: { ...fixture.files, [`${folder}/.tenuvault-owner.json`]: { TenantId: tenant } } })
+    const later = claimed("backup-2026-11-23-120005")
+    const { result } = await runDesktop(false, later)
+    expect(result.window).toEqual({ from, to: started, count: 2 })
+    assertParity(result, later)
+    const before = claimed("backup-2026-11-23-115958")
+    const { result: skipped } = await runDesktop(false, before)
+    expect(skipped).toMatchObject({ window: null, reads: [], notes: [expect.stringContaining("Another backup is still running")] })
+    assertParity(skipped, before)
+  }, 30_000)
 
   it("commits completed slices across size and time limits and finishes on the third backup", async () => {
     const date = (day: number, time: string) => `2026-11-${day}T${time}:00.000Z`

@@ -13,6 +13,11 @@ export interface AuditArchiveWindow {
   count: number
 }
 
+/** The archive as the backup manifest names it, so retention and copies can check the file like any other. */
+export interface AuditArchiveEntry extends AuditArchiveWindow {
+  sha256: string
+}
+
 export interface AuditArchive {
   window: AuditArchiveWindow
   value: Record<string, unknown>[]
@@ -26,10 +31,12 @@ export function auditArchiveWindow(value: unknown): AuditArchiveWindow | undefin
   return { from, to, count }
 }
 
-export function auditArchive(value: Record<string, unknown> | null, expected: AuditArchiveWindow): AuditArchive {
-  const window = auditArchiveWindow(value?.window)
-  const events = value?.value
-  if (!window || window.from !== expected.from || window.to !== expected.to || window.count !== expected.count
+export function auditArchive(value: unknown, entry: unknown): AuditArchive {
+  const file = value as { window?: unknown; value?: unknown } | null
+  const expected = auditArchiveWindow(entry)
+  const window = auditArchiveWindow(file?.window)
+  const events = file?.value
+  if (!window || !expected || window.from !== expected.from || window.to !== expected.to || window.count !== expected.count
     || !Array.isArray(events) || events.length !== window.count
     || events.some((event) => !event || typeof event.id !== "string" || !event.id)) {
     throw new Error("The saved Intune audit archive is missing or invalid.")

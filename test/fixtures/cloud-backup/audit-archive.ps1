@@ -18,7 +18,7 @@ function Invoke-TvHttp {
     $name = ([uri]$Uri).AbsolutePath.Substring("/intune-backups/".Length)
     $data = $fixture.files[$name]
     if (-not $data) { throw [TvHttpError]::new(404, "missing") }
-    return @{ Bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $data -Compress -Depth 100)) }
+    return @{ Bytes = [Text.Encoding]::UTF8.GetBytes($fixture.raw[$name]) }
 }
 function Invoke-TvGraphGet {
     param($Path, $Token, $BudgetMs)
@@ -31,7 +31,8 @@ function Invoke-TvGraphGet {
 }
 function Set-TvBlob {
     param($Account, $BlobName, $Body, $Token)
-    $script:written = @{ name = $BlobName; body = ConvertFrom-TvJson $Body }
+    $sha = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($Body))
+    $script:written = @{ name = $BlobName; body = ConvertFrom-TvJson $Body; sha256 = [Convert]::ToHexString($sha).ToLowerInvariant() }
 }
 
 $window = Save-TvIntuneAuditArchive @{ TenantId = $fixture.tenant; StorageAccount = "stcontoso"; StorageToken = "storage" } $fixture.current ([DateTime]::Parse($fixture.started).ToUniversalTime()) "graph" -Notes $script:notes

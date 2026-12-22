@@ -3,29 +3,76 @@ title: "Network connections and data flows"
 description: Every outbound connection TenuVault makes, what it sends, and what happens if you block it.
 ---
 
-TenuVault connects to three groups of services: Microsoft (for your tenant and storage), tenuvault.com (for license checks, the capture check of App Backup, feedback you choose to send, setup diagnostics a new install chooses to share and, on Pro and MSP, CIS Benchmarks content) and GitHub (for updates and baseline content), plus any notification webhook you configure yourself. This page lists every destination and exactly what is sent to it, so you can review the data flows and configure your firewall or proxy.
+TenuVault connects to Microsoft for your tenant and storage, tenuvault.com for app services, GitHub for updates and baseline content, and notification destinations you configure. [Hosted settings sync](#hosted-settings-sync) is **optional and off by default for each tenant**. Use the destinations below to review the data flows and configure your firewall or proxy.
 
-All connections use HTTPS on TCP port 443. TenuVault opens no inbound ports. During browser sign-in, Microsoft redirects your browser to `http://localhost` on your own machine, where TenuVault receives the sign-in result.
+Remote services use HTTPS on TCP port 443. A [syslog over TLS](#syslog-over-tls-notifications-optional) alert channel you add uses TLS on the port you enter, 6514 by default. The optional [Local MCP server](#local-mcp-access) listens on the loopback interface of this computer only. During browser sign-in, Microsoft redirects your browser to `http://localhost` on your own machine, where TenuVault receives the sign-in result.
+
+## Optional destinations
+
+Each feature below is **off by default**.
+
+| Destination | What goes there |
+| --- | --- |
+| [Amazon S3 secondary copies](/settings/#secondary-copies) | The desktop app uses your profile's AWS credentials. The Windows service uses AWS credentials available to its service account. Each writes a small `.check` file to test its destination, then uploads encrypted backup parts (`.part`) and an encrypted catalog (`.tvc`) to the bucket and prefix you choose. |
+| [Shared Windows service](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) | On the same computer, the desktop sends the tenant connection details, backup scope, schedule and signed license entitlement over a local named pipe. The service uses its own Backup Reader certificate and saves backups locally or in your Azure storage account. You can configure a separate secondary copy for the service. |
+| [Local MCP client](#local-mcp-access) and its provider | TenuVault returns tool results to the client on this computer. If the client uses a cloud provider, it forwards those results outside your Microsoft tenant. Even read-only results can include policy settings, identifiers and assignments. |
 
 ## Summary
 
 | Destination | Purpose | Carries tenant data? |
 | --- | --- | --- |
-| `login.microsoftonline.com` | Microsoft sign-in and tokens | Your sign-in only. With the optional Backup Reader, also its certificate sign-in for scheduled backups (no tenant data) |
-| `graph.microsoft.com` | Read and write your Intune configuration | Yes, between your machine and Microsoft |
+| `login.microsoftonline.com` | Microsoft sign-in and tokens | Your sign-in only. With the optional Backup Reader, also its certificate sign-in (no tenant data) |
+| `graph.microsoft.com` | Read Entra ID and Intune configuration and write supported changes | Yes, between your machine and Microsoft |
 | `management.azure.com` | List subscriptions and storage accounts for the storage picker | No |
 | `<your account>.blob.core.windows.net` | Your own Azure storage account, when you store backups there | Yes, backups in your account, over HTTPS |
 | Hosts under `manage.microsoft.com`: one that the Intune agent on the PC discovered, one that Intune returns | [App Backup](#app-backup), only when you capture an installer on an enrolled Windows PC: Intune's device content service and the installer download | Yes, between your PC and Microsoft. The selected app's ID, version and name and this PC's Intune device identity go out, the encrypted installer comes back |
 | A storage account under `blob.core.windows.net` that Intune returns, not your own storage account | [App Backup](#app-backup), only for **Restore to tenant**: upload of the installer to the address Intune created for it | Yes, the installer, encrypted on your machine before the upload |
 | `www.tenuvault.com` | License checks and, on Pro and MSP, CIS Benchmarks content | No configuration or backups. Tenant ID, installation ID and license details only |
+| `www.tenuvault.com/api/desktop-settings` | [Hosted settings sync](#hosted-settings-sync) | Sign-in proof and installation details on lookup. Backup retention and tenant settings are uploaded only once an eligible admin enables sharing. |
 | `www.tenuvault.com/api/desktop-feedback` | Feedback, only when you click **Send feedback** | Your answers, an optional reply-to email, app version, operating system, plan and, when known, the page name. A screenshot of the window only if you tick it, which may show tenant, policy or user names |
 | `www.tenuvault.com/api/desktop-events` | [Setup diagnostics](#setup-diagnostics), only on a new install that chose to share them, for 30 days after you agree | No. Setup steps, Microsoft error codes, app version, operating system and a random ID that links the steps. The ID is deleted from your computer after 30 days, and the events are deleted from tenuvault.com after 180 days |
 | `www.tenuvault.com/api/app-backup/capture-policy` | [Capture check](#capture-check) of App Backup, on Windows, each time you start an installer capture | No. One random value made for that request. No Microsoft token, tenant ID, license key or installation ID |
 | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | App updates | No |
-| `api.github.com`, `raw.githubusercontent.com` | OpenIntuneBaseline content for the OpenIntuneBaseline section and My baselines | No |
+| `github.com`, `codeload.github.com`, `raw.githubusercontent.com` | OpenIntuneBaseline content for the OpenIntuneBaseline section and My baselines | No |
+| `api.github.com` | Release notes for What's new | No |
 | A webhook URL you configure (optional) | Health review notifications | Counts, severities, finding keys and timestamps only |
+| Webhook and Teams Workflows URLs you configure (optional) | [Alerts](#alerts-optional) from the desktop app or Azure watcher | Alert events to your webhook, as Standard JSON, flat JSON or one CEF line (also Splunk, Datadog, Sumo Logic and Elastic), Adaptive Cards to your Teams workflow |
+| A syslog collector you configure (optional) | [Syslog over TLS](#syslog-over-tls-notifications-optional) alert channel, from this computer only | The same allowlisted event content as the other alert channels: names, ids, counts, statuses, timestamps and changed setting names. Never setting values or secrets |
+| `graph.microsoft.com` (optional) | Alerts audit reads, email recipient lookup and mail delivery | Audit events, recipient addresses and alert content |
+| `management.azure.com`, Azure Automation and your Blob storage (optional) | Azure watcher setup and operation | Watcher configuration, alert rules, state, heartbeat and backup result notes |
 
-TenuVault contains no analytics or crash reporting. Apart from the destinations above, it sends nothing. Feedback goes to tenuvault.com only when you click **Send feedback**. Setup diagnostics are sent only when a new install chooses **Share setup diagnostics**, and only for 30 days after that.
+TenuVault contains no analytics or crash reporting. Feedback goes to tenuvault.com only when you click **Send feedback**. Setup diagnostics are sent only when a new install chooses **Share** after the first backup or enables sharing in Settings, and only for 30 days after that.
+
+## Local MCP access
+
+[Local MCP](/mcp/) is off by default. The server and AI client communicate on the same computer. **When your client uses a cloud model, it sends tool results outside your Microsoft tenant to its AI provider, including in read-only mode.** Only connect a client and model approved for this data. TenuVault does not send the whole backup archive to a model when you install a client.
+
+You choose the signed-in, eligible tenants to share. All clients have the same selection, independent of the sidebar. A newly connected tenant stays outside the selection. Turn off Local MCP before changing it. Both tenants must be shared for a cross-tenant copy. A client cannot select a different tenant by supplying its ID.
+
+Signing out of a tenant suspends access through Local MCP, including to its local backups. TenuVault cancels waiting requests involving that tenant and discards unused restore previews. An operation that already started can finish. Signing back in can resume sharing while the tenant remains selected. Turning off Local MCP clears the selection. Neither action removes earlier results from your AI client or its provider.
+
+When you enable Local MCP, TenuVault listens on `127.0.0.1` using an available local port, normally `47621`. You do not need an inbound firewall rule. The bundled bridge accepts requests from a local client over standard input and output and authenticates to this listener. TenuVault checks the host and bearer token and rejects browser-origin requests. It has no cloud relay for MCP.
+
+The bridge reads a short-lived connection credential from `mcp-runtime.json` in the desktop app's user data folder. The app creates a fresh credential on each start and removes the file when it stops normally. The file is restricted to the current user, plus SYSTEM on Windows. The separate [direct HTTP token](/mcp/clients/#direct-local-http) is optional and stored encrypted. Direct sessions end when you revoke or rotate the token. Idle sessions expire after 30 minutes.
+
+Any process running as the same operating system user can read the bridge credential and claim a client name. Treat this account as the trust boundary for reads. Run TenuVault under your own account, restrict which programs run there and turn off Local MCP when it is no longer needed.
+
+The [backup health tools](/mcp/#how-to-read-the-health-check) can return tenant-specific backup times and counts, coverage gaps, configured folders, schedule and retention, cached access checks, unreadable file counts by cause and whether this device recorded a recovery key export. These tools omit local paths, file names, raw error messages, credentials, key fingerprints and key material.
+
+Local MCP has no tools for clicks, screenshots, arbitrary files or shell commands. Independent computer use and file tools in a client can bypass the scope of Local MCP and may send screen or file contents to a provider. Disable those permissions in the client. [What to do if a client starts clicking](/mcp/clients/#when-a-client-starts-clicking-through-tenuvault).
+
+TenuVault asks the operating system to verify the device owner when enabling guarded actions, unattended backups or direct HTTP, when copying its token, and for each manual approval. The operating system handles the credential. Only the verification result returns to TenuVault. Requests for restores, retries and custom backup selections always require approval. An administrator can separately allow automatic starts using the saved backup scope.
+
+TenuVault keeps Microsoft credentials and backup decryption keys in the desktop app. Tool responses filter known secret fields, script bodies, certificate material and encrypted values. Other fields, including free text, policy names, identifiers, assignments and audit history, may contain sensitive information. A client can pass any of these results to its model provider or keep them in conversation history. Review that client's data retention, training and access policies. Disconnecting a client cannot delete results it already received.
+
+### Disable Local MCP by policy
+
+Administrators can prevent use of Local MCP on managed computers.
+
+* On Windows set the DWORD `DisableLocalMcp` to `1` under `HKLM\SOFTWARE\Policies\TenuVault` or `HKCU\SOFTWARE\Policies\TenuVault`.
+* On macOS deploy a configuration profile for `com.tenuvault.desktop` with the Boolean `DisableLocalMcp` set to `true`. Device and user profiles are supported.
+
+Fully quit and reopen TenuVault after changing the policy. When disabled, the app clears the sharing selection and direct HTTP credential, turns off background launch, skips client discovery and blocks setup. Existing client configuration files stay in place. After the policy is removed, restart TenuVault and explicitly enable sharing again. Neither revoking access nor removing a client removes copies of previous results from the provider.
 
 ## Microsoft
 
@@ -37,14 +84,20 @@ TenuVault signs you in with the Microsoft Authentication Library (MSAL) as a pub
 * **Received:** an access token for the requested resource, a refresh token and an ID token for your account.
 * **Stored:** tokens are kept in an encrypted token cache on your machine, protected by Windows DPAPI or the macOS Keychain.
 
-With the optional [Backup Reader](/backups/backup-reader/), scheduled backups sign in differently, to the same host: TenuVault requests an app-only token for the separate Backup Reader app registration and proves the app's identity with a short-lived assertion signed on your machine with the reader's certificate private key. No browser opens, no person signs in, and Microsoft returns only an access token (no refresh token and no ID token). The private key itself is never sent; it stays in the same encrypted store. Only scheduled backups use these tokens, for the Graph and Azure Storage calls below. Each token is checked for the right tenant, app, audience and app-only type before use. On top of that, Graph tokens must carry exactly the reader's verified read permissions; storage tokens carry no Graph roles, and Azure instead authorizes them through the container-scoped **TenuVault Backup Writer** role. No new destination is added, so the firewall allow list below does not change.
+TenuVault also asks Microsoft for a new token to check a tenant's connection: once when the app starts, for the tenant you have open, after you sign in, and when a backup of the tenant starts and ends. A check uses the sign-in that is already stored and never opens your browser. Each one shows as a non-interactive sign-in of your account in the Entra sign-in logs. What a check found stays in the encrypted store on your machine: the permission names in the token, or Microsoft's error code when the request was refused, and the time.
 
-### Intune: `graph.microsoft.com`
+With the optional [Backup Reader](/backups/backup-reader/), scheduled backups sign in differently, to the same host: TenuVault requests an app-only token for the separate Backup Reader app registration and proves the app's identity with a short-lived assertion signed on your machine with the reader's certificate private key. No browser opens, no person signs in, and Microsoft returns only an access token (no refresh token and no ID token). The private key itself is never sent; it stays in the same encrypted store. Scheduled backups use these tokens for the Graph and Azure Storage calls below. With [app sign-in](/getting-started/app-sign-in/) on, every other read of the tenant uses them too. A connection check also asks for a reader token, before a scheduled backup that runs with the reader and when you ask TenuVault to check the connection again; that token is only checked and is never used for a request. Each token is checked for the right tenant, app, audience and app-only type before use. On top of that, Graph tokens must carry exactly the reader's verified read permissions; storage tokens carry no Graph roles, and Azure instead authorizes them through the container-scoped **TenuVault Backup Writer** role. No new destination is added, so the firewall allow list below does not change.
 
-All Intune work goes directly from your machine to Microsoft Graph with your delegated token. The one exception is a scheduled backup of a tenant with a [Backup Reader](/backups/backup-reader/): it reads with the reader's app-only token instead, from the same machine to the same host. Writes never use it.
+With a certificate of the Windows certificate store, Windows or the TPM signs the assertion and TenuVault never reads the private key. With a managed identity, TenuVault asks the identity endpoint of the computer itself for the token: `169.254.169.254` on an Azure virtual machine, or `127.0.0.1:40342` on an Azure Arc server. These requests use HTTP, never leave the computer or its host, and never go through a proxy.
 
-* Backups read your Intune configuration, including assignments.
-* Restores, drift reverts, the OpenIntuneBaseline section and Framework coverage write the objects you choose to your tenant.
+### Microsoft Graph: `graph.microsoft.com`
+
+The app sends tenant requests for Entra ID and Intune directly from your machine to Microsoft Graph with your delegated token. The one exception is a scheduled backup of a tenant with a [Backup Reader](/backups/backup-reader/): it reads with the reader's app-only token instead, from the same machine to the same host. Writes never use it.
+
+* Backups read the configuration and inventories you enable. Conditional Access is an Entra ID backup area, and Intune policies keep assignment references where supported.
+* Supported restores and drift reverts write the objects you choose to your tenant. OpenIntuneBaseline and Framework coverage are Intune workflows.
+* **Scan tenant** in OpenIntuneBaseline's Policy conflicts card reads policy settings and assignments from Graph without changing them or requesting decrypted secret values. The latest comparison evidence is saved encrypted on this device, per tenant. Opening the card or selecting **Refresh** only loads the saved result; **Rescan tenant** reads Graph again. Unsupported settings and unreadable data are reported as gaps.
+* **Settings Explorer** searches the bundled catalog on this device. **Scan tenant** uses the same read-only policy and assignment requests as the OpenIntuneBaseline conflict scan. The shared encrypted scan also saves setting IDs, display-safe values and policy matches for Settings Catalog and modern Endpoint Security. Searching or opening a setting makes no tenant request.
 * The tenant overview reads your organization's name and verified domains, policy counts, and your managed device count and compliance rate.
 * [App Backup](#app-backup) reads the tenant's Win32 apps with their settings, scripts and assignments, and the tenant's Intune account ID. **Assignment check for this PC** also reads the groups this PC's Entra device belongs to, the names and visibility of the assigned groups, and the assignment filters. **Restore to tenant** creates a new Win32 app in the tenant you choose.
 
@@ -60,6 +113,7 @@ Used only when you store backups in your own Azure storage account. TenuVault us
 
 | Container | Contents | Encrypted by TenuVault |
 | --- | --- | --- |
+| `intune-backups-large` | Large backup claims and manifests under `backup-large-.../`; snapshots, indexes and relationships under `payload/backup-large-.../` | No. Plain JSON with Azure encryption at rest and your role assignments, like ordinary backups. |
 | `intune-backups` | Your backups | No. Stored as plain JSON, protected by Azure encryption at rest and your role assignments. Backups made by earlier TenuVault versions stay encrypted with the device key that made them. |
 | `audit-logs` | The TenuVault audit log for the tenant, including which admin started each action | No. Protected by your storage account's own encryption and access control. |
 | `tenant-metadata` | Tenant profile information TenuVault keeps for the tenant | No. Protected by your storage account's own encryption and access control. |
@@ -68,9 +122,13 @@ See [Encryption and recovery key](/security/encryption/) for how backups are pro
 
 When backups are stored on **This device, encrypted**, TenuVault makes no storage connection at all. Backups, the audit log and tenant metadata are all written encrypted to the folder you choose.
 
+Large-inventory preparation uses encrypted temporary merge files for sorted object indexes and sub-collections. Each sort has a random AES-256-GCM key held only in memory. The files are removed when the sort ends; after a process crash, any remaining ciphertext cannot be reopened because its key was not stored. Large captures use the separate `intune-backups-large` container on the same chosen storage account, or the same encrypted local store. History lists only its claim and manifest prefix, so opening history never enumerates large snapshots. This adds no outbound destination. Directory inventories remain off until their areas are enabled. A large backup export is an unencrypted tar archive in the destination you choose, written under a temporary `.partial` name until verification finishes. Protect exported archives like the configuration itself. See [Large tenants](/backups/storage/#large-tenants).
+
 ## tenuvault.com: license checks and CIS Benchmarks content
 
-The app talks to TenuVault services on `www.tenuvault.com`: the licensing service at `https://www.tenuvault.com/api/desktop-license/`, used to activate, refresh and release licenses, the trial service at `https://www.tenuvault.com/api/desktop-trial`, used only when you start the free trial, and on Pro and MSP the CIS Benchmarks content service at `https://www.tenuvault.com/cis/v1/` (see [CIS Benchmarks content](#cis-benchmarks-content) below). The app never contacts the payment provider directly.
+The app talks to TenuVault services on `www.tenuvault.com`: the licensing service at `https://www.tenuvault.com/api/desktop-license/`, used for license activation, refresh, release and tenant trials, the trial key service at `https://www.tenuvault.com/api/desktop-trial`, used when you request a trial key by email, and on Pro and MSP the CIS Benchmarks content service at `https://www.tenuvault.com/cis/v1/` (see [CIS Benchmarks content](#cis-benchmarks-content) below). The app never contacts the payment provider directly.
+
+The TenuVault app sign-in option checks availability at `https://www.tenuvault.com/api/desktop-license/health`. This request carries no tenant details or Microsoft tokens. The desktop app can reuse a successful availability result for up to two minutes.
 
 When you open the pricing page or the checkout (`https://www.tenuvault.com/api/desktop-checkout`) from the app, the link names the screen it was opened from (for example `src=app-license-page`) and carries no identifier.
 
@@ -87,17 +145,19 @@ The link to the free setup call page (`https://www.tenuvault.com/setup-call`) wo
 
 | Request | Fields sent |
 | --- | --- |
-| Activate a license key for a tenant | License key, installation ID, tenant ID, operating system, app version. When you are signed in to the tenant: the app registration's client ID and, when one can be obtained without prompting you, a Microsoft ID token. |
-| Refresh a license key activation | License key, activation ID, installation ID, tenant ID, app version. When sharing is on or not yet decided: the client ID and, when available, a Microsoft ID token. Your sharing choice, once one is set. |
+| Activate a license key for a tenant | License key, installation ID, tenant ID or its hash, operating system and app version. When the tenant has a valid app registration client ID, that client ID and, if available without a prompt, a Microsoft ID token. |
+| Refresh a license key activation | License key, activation ID, installation ID, tenant ID or its hash and app version. A Microsoft ID token is included when available for sharing or when the service supports tenant hashes. The sharing choice is included once set. |
 | Organization license (a license shared with your tenant) | Microsoft ID token, installation ID, operating system, app version, the action (activate, refresh or release) and, for refresh and release, the activation ID and the license's ID. The license key is not sent and never reaches your machine. |
 | Release (remove a tenant or deactivate the machine) | License key and activation ID. For an organization license, the fields in the row above. |
-| Start the free trial | The email address you enter and the screen you started it from, such as `app-license-page`. Nothing else, and only when you click **Start free trial**. The service emails the trial key to that address and keeps a record of the request (see the [privacy policy](https://tenuvault.com/privacy#free-trial)). |
+| Start a tenant trial | Microsoft ID token, installation ID, operating system, app version, action (`start_trial`) and source (`auto` for an automatic start or `opt-in` when you choose to start it). |
+| Update the optional tenant trial contact | Microsoft ID token, installation ID, operating system, app version, action (`trial_contact`) and trial activation ID. The email address is included only when you tap **Email me setup tips, trial reminders and how to keep Pro**. Removing the address sends the same action without an email address. |
+| Request a trial key by email | The email address you enter and, when provided, the screen you started it from, such as `app-license-page`. Nothing else, and only when you click **Start free trial**. The service emails the trial key to that address and keeps a record of the request (see the [privacy policy](https://tenuvault.com/privacy#free-trial)). |
 
 What each field is:
 
 * **License key:** the key from your purchase email. Community sends no key.
 * **Installation ID:** a random identifier generated on your machine and kept in its encrypted store. It identifies this installation, not you or your device.
-* **Tenant ID:** the ID of the tenant being licensed. Licenses are counted per tenant.
+* **Tenant ID:** key activation and refresh send a SHA-256 hash of the tenant ID when the service advertises tenant hash support and the request includes a recent Microsoft ID token as proof. If the service does not advertise support or the request has no proof, the app sends the original tenant ID as a separate field. Organization license and trial requests use the tenant claim in the ID token and can include the same hash. The ID token still contains the original tenant ID. Licenses are counted per tenant.
 * **Client ID:** the application (client) ID of your app registration. When you share a license with your tenant, only admins who sign in through this app registration are licensed by it.
 * **Operating system and app version:** `win32` or `darwin`, and the TenuVault version number.
 * **Microsoft ID token:** proof of which tenant and app registration you signed in to. It contains identity claims, such as your name and user principal name. The app only sends a token issued within the last few minutes, and never sends access tokens or refresh tokens.
@@ -113,11 +173,21 @@ As with any web request, the service also sees your public IP address. It uses i
 
 ### What is never sent
 
-Tenant configuration, backups, policy names, device or user records from your tenant, access tokens, refresh tokens and your backup recovery key are never sent to tenuvault.com, with one opt-in exception: feedback you choose to send, that is the text you write and, only if you tick it, a screenshot that may show tenant, policy or user names (see [Feedback](#feedback) below). This is separate from your own sign-in: license requests can carry a Microsoft ID token with your own name and user principal name, as described above, which the licensing service verifies and does not store.
+License requests exclude policy and backup contents, directory records, Microsoft access and refresh tokens, and backup recovery keys. A Microsoft ID token can include your own name and user principal name. Feedback you choose to send can include whatever you write or show in an attached screenshot. [Hosted settings sync](#hosted-settings-sync) has its own data flow.
+
+### Hosted settings sync
+
+**Optional and off by default for each tenant.** TenuVault calls `https://www.tenuvault.com/api/desktop-settings` when it checks at sign-in for an existing shared setup. The lookup can happen before anyone enables sharing. Upload starts only when an eligible admin enables sharing. After that, eligible admins who sign in to the same tenant automatically receive the settings, including the same admin on a new device, unless the profile has opted out.
+
+* **Requests.** Lookup, write and delete send Microsoft sign-in proof (a short-lived ID token, also used as public-client proof where applicable), a random installation ID, operating system and app version. A request can include the tenant ID hash. The ID token contains the tenant ID and app registration's client ID and can include identity and directory role claims. The service verifies the tenant and registered app against the tenant's shared license or trial and requires the verified directory roles (`wids`) to include Global Administrator or Intune Administrator. Writes also send the expected revision and the settings.
+* **Settings.** Appearance, PDF branding, automatic updates and the keep-running preference stay on each computer. Sync shares backup retention, enabled services, backup scope and schedule, alert rules, change-watcher options and Teams card layout. Alert rules can include names and filters entered by admins, such as policy, setting or actor names and destination labels and types. Destination addresses, webhooks and credentials are excluded.
+* **Azure details.** Storage account name, subscription ID, resource group and location. Runbook configuration can include the tenant and subscription IDs, resource group, Automation, storage and Key Vault names, and schedule details. These settings carry resource identifiers. Backup contents, local paths, Microsoft access and refresh tokens, keys and credentials are excluded.
+* **Stored.** TenuVault's Supabase database in Ireland (EU, AWS eu-west-1) holds the current settings document, keyed by tenant ID hash, with its revision, update time and last writer's installation ID. A shared desktop schedule can carry the owning installation ID and when it took ownership. The TenuVault service can read the stored settings.
+* **Stop.** Turning off the switch opts out the current profile. Confirming **Stop sharing for everyone…** deletes the live shared settings for the tenant. Both actions keep local copies.
 
 ### Feedback
 
-**Help** > **Share feedback** in the sidebar sends your feedback to `https://www.tenuvault.com/api/desktop-feedback`. Nothing is sent until you click **Send feedback**, and the dialog lists everything that goes with your answers before you send.
+**More** > **Share feedback** in the sidebar sends your feedback to `https://www.tenuvault.com/api/desktop-feedback`. Nothing is sent until you click **Send feedback**, and the dialog lists everything that goes with your answers before you send.
 
 * **Sent:** your answers to the two questions, the reply-to email if you enter one, the TenuVault version, the operating system and its version, your plan (Community, Pro, MSP or none) and, when TenuVault can tell, the name of the section you were on, such as Drift Detection. It leaves the section out when it does not match the screenshot for certain, for example if you switch pages while the window is captured. A random message ID, so a retry of the same draft is not counted twice.
 * **Only if you tick it:** a screenshot of the TenuVault window, taken when you open **Share feedback**. It may show tenant, policy or user names. It is unticked every time the dialog opens, and the app discards it when you close the dialog or the feedback is sent.
@@ -142,16 +212,15 @@ On Pro and MSP, the [CIS Benchmarks](/baselines/cis-benchmarks/) page downloads 
 
 ## Setup diagnostics
 
-A new install asks once, on the welcome screen, whether it may tell TenuVault which setup steps worked and which Microsoft error codes stopped them. This is how we find out where setups fail, for example on a Conditional Access policy or a blocked Microsoft app, and fix the guidance for setups like yours.
+After the first successful backup in guided setup, a new install asks whether it may tell TenuVault which setup steps worked and which Microsoft error codes stopped them. This is how we find out where setups fail, for example on a Conditional Access policy or a blocked Microsoft app, and fix the guidance for setups like yours.
 
 **When it is asked**
 
 * Only on a new install: the first launch of a version with setup diagnostics, with no saved TenuVault data on the device. Installs that existed before are never asked and send nothing.
-* On the welcome screen, below **Connect your tenant**, with two equal buttons: **Share setup diagnostics** and **Don't share**. Nothing is preselected and the setup works without an answer.
-* If you have not answered, the app may ask next to a setup error, at most once each time the app runs, and never again after you answer. This covers the setup sign-in, the app registration, an app registration without the admin consent TenuVault needs, and the first sign-in to your tenant, not a sign-in you cancelled. **Share** there sends that error and the steps after it, nothing from before.
-* **Don't share** is final: you are not asked again. You can still turn it on, or off, in **Settings** > **About** > **Share setup diagnostics**.
+* Choose **Share** or **No thanks** below the first-backup result. Both options leave the dashboard available.
+* **No thanks** dismisses the question. You can still turn sharing on or off in **Settings** > **About** > **Share setup diagnostics**.
 
-**Nothing before you agree.** Until you choose **Share setup diagnostics**, TenuVault stores only whether you answered. It stores no date and no ID, keeps no queue of events and sends nothing. While you have not answered, the last setup error is held in memory only, so the reminder next to it can offer to send it; it is never written to disk and is dropped when you answer or quit. The 30 days start when you agree.
+**Nothing before you agree.** Until you enable sharing, TenuVault stores only whether you answered. It stores no date or ID, keeps no queue of events and sends nothing. The 30 days start when you agree.
 
 **Sent to** `POST https://www.tenuvault.com/api/desktop-events`, in batches of up to 50 events, a few seconds after a step and at start. Every request carries:
 
@@ -272,12 +341,23 @@ If these hosts are blocked, update checks and downloads fail. The installed vers
 
 | Destination | What it is used for |
 | --- | --- |
-| `api.github.com` | Resolves the latest commit of the OpenIntuneBaseline `main` branch once per session and lists its repository files when the OpenIntuneBaseline section or My baselines loads a pack. |
-| `raw.githubusercontent.com` | Downloads the public policy files and `PolicyManifest.json` from that commit. |
+| `github.com` | Reads the public list of branches and release tags of the OpenIntuneBaseline repository, when the OpenIntuneBaseline section or My baselines needs it. A successful answer is reused for 10 minutes; after a failed request, Retry asks again at once. |
+| `raw.githubusercontent.com` | Downloads the public release list (`releases.json`) of that repository. |
+| `codeload.github.com` | Downloads the public archive of the selected version when a pack is loaded. TenuVault reads the policy files and `PolicyManifest.json` from it in memory. |
 
 These requests download public files from the OpenIntuneBaseline repository. They send no tenant data and no tokens. TenuVault only loads commits it resolved itself, never a URL supplied by the app's interface. Loading a pack and deploying it to your tenant are separate steps; the deployment itself goes to Microsoft Graph.
 
 If these hosts are blocked, packs that are not already loaded in the current session cannot load. Backups and restores are not affected.
+
+### Settings Catalog names
+
+TenuVault ships the Intune settings catalog with the app. It verifies the local file's size and
+SHA-256 before loading names, descriptions, categories and option labels. No catalog download is
+needed. The repository's weekly workflow proposes updates for future app releases.
+
+**Show settings** and **Show what changes** can look up definitions missing from the bundled
+catalog in Microsoft Graph. Policy Validation and My baselines derive names from the setting IDs
+when the catalog has no label.
 
 ## Health review notifications (optional)
 
@@ -289,7 +369,29 @@ Off by default. When you add a webhook under **Operations** > **Health review** 
 * **Secret header:** an optional header value you enter is sent only to your URL, stored encrypted on your machine and never shown again in the app.
 * **Retries:** up to 3 attempts for network errors, timeouts, HTTP 408, 429 and 5xx. Failures are shown on the endpoint and do not create further notifications.
 
-A local notification option shows a system notification on your machine and makes no network connection. Notifications are sent only while TenuVault runs and, for backup checks, while you are signed in. A closed or asleep computer sends nothing.
+A local notification option shows a system notification on your machine and makes no network connection. Scheduled backups can send notifications after you quit TenuVault when background backups are active. The computer must be awake and you must be signed in to Windows or macOS.
+
+## Alerts (optional)
+
+You choose which [alerts](/notifications/) go to each channel. **This computer** shows notifications locally. The desktop app and Azure watcher use the following network connections.
+
+* **Webhook:** the configured endpoint receives an HTTPS POST with an event ID, event type, tenant and policy names where available, object IDs, counts, statuses, timestamps and the names of changed settings. With signing enabled it receives the timestamp and HMAC signature. An optional desktop static secret header is sent only when signing is off.
+* **Teams:** the configured Workflows URL receives an Adaptive Card rendered from the alert. The URL grants access to the workflow and is stored as a secret.
+* **Desktop change watching:** when enabled, the app reads Intune or Conditional Access audit events from Microsoft Graph using your sign-in.
+* **Desktop email:** the app uses Microsoft Graph to resolve selected groups and send the alert through `sendMail` as the signed-in user. The mail request includes recipient addresses, a subject and an HTML body.
+* **Azure watcher setup** uses Azure Resource Manager to provision an Automation account, its managed identity, the runbook, schedules, storage permissions and optional Azure Monitor failure alerts in your subscription. The ARM template imports the bundled runbook from a pinned GitHub commit. Configured webhook URLs and the signing key are stored as encrypted Automation variables.
+* **Azure watcher storage:** `tenuvault-notification-state` stores alert rules in `alerts.json`, audit watermarks, deduplication IDs and queued envelopes in `state.json`, and the last run status in `heartbeat.json`. The watcher reads backup metadata from `intune-backups` and consumes cloud backup result and report notes from `tenuvault-backup-results`. The desktop app writes rules and reads the heartbeat using your sign-in.
+* **Azure watcher delivery:** the runbook uses its own managed identity to read Intune and, when enabled, Conditional Access audit events from Microsoft Graph. It posts to its configured webhook and Teams URLs and sends email through Graph as the verified sender mailbox when configured.
+
+## Syslog over TLS notifications (optional)
+
+Off until you add a **Syslog over TLS** channel under **Alerts** > **Channels**. TenuVault then opens a TLS connection from this computer to the collector host and port you entered, for each delivery and each **Send test**, writes one syslog message and closes the connection. The Azure watcher never connects to it.
+
+* **Connection:** TLS 1.2 or later, certificate and host name always checked against this computer's certificate store, the built-in public certificate authorities and the CA certificates you added to the channel. No plain TCP or UDP. Connect and write each time out after 10 seconds.
+* **Address checks:** the host is resolved for every delivery and every address is checked before connecting. Private, loopback and internal addresses need the channel's **Allow a private network address** confirmation. Link-local addresses, including the cloud metadata address `169.254.169.254`, and unspecified, multicast and broadcast addresses are always refused.
+* **Sent:** one RFC 5424 syslog message per event in CEF or LEEF, at most 4,096 bytes, with this computer's name as HOSTNAME. It carries the same allowlisted event content as the other alert channels: names, ids, counts, statuses, timestamps, the names of changed settings and, when you opted in, who made a change.
+* **Never sent:** policy content, setting values, tokens, credentials or your backup recovery key.
+* **Stored:** the collector settings and the CA certificates you added, on this computer with the other channel settings. A CA certificate is public, so nothing secret is stored for this channel.
 
 ## Links that open in your browser
 
@@ -297,7 +399,9 @@ Some buttons open a web page in your default browser instead of making a request
 
 ## Firewall allow list
 
-To use every feature, allow outbound HTTPS (TCP 443) to:
+For [Amazon S3 secondary copies](/settings/#secondary-copies), allow outbound HTTPS to the S3 endpoint for your bucket and region from the computer that writes the copies. If you connect a [Local MCP client](#local-mcp-access), review its provider’s network requirements separately.
+
+Allow outbound HTTPS (TCP 443) to the following hosts for the features listed above.
 
 ```
 login.microsoftonline.com
@@ -313,9 +417,10 @@ release-assets.githubusercontent.com
 objects.githubusercontent.com
 api.github.com
 raw.githubusercontent.com
+codeload.github.com
 ```
 
-`management.azure.com` and your storage account are needed only for backups in Azure. The GitHub hosts are needed only for updates and baseline packs. If you configure a health review webhook, also allow its host.
+`management.azure.com` and your storage account are needed only for backups in Azure. The GitHub hosts are needed only for updates and baseline packs. If you configure a health review or Alerts webhook or a Teams Workflows URL, also allow its host. The Azure watcher needs these connections from the Automation environment or its Hybrid Runbook Worker. A syslog over TLS channel needs TLS from this computer to the collector's host and port.
 
 `manage.microsoft.com`, `*.manage.microsoft.com` and `*.blob.core.windows.net` are needed only for [App Backup](#app-backup), and each for one action only:
 
@@ -334,3 +439,318 @@ Capturing an installer also needs the [capture check](#capture-check) at `https:
 * [Encryption and recovery key](/security/encryption/)
 * [App Backup: Intune installers](/apps/app-backup/)
 * [Requirements](/getting-started/requirements/)
+
+## Directory property allowlists
+
+The opt-in Groups and Devices areas store group properties, member and owner IDs, and device inventory in your chosen backup storage. [Directory inventory coverage](/backups/entra/#opt-in-directory-inventories) explains what is stored. Intune backups with group read access also store a snapshot of each group that an assignment targets, with its properties, its dynamic membership rule and the IDs and types of its static members, in `assigned-groups.json`. [Groups assigned in Intune](/backups/entra/#groups-assigned-in-intune) explains the limits.
+
+Each list below is closed at every depth. Dotted names describe allowed nested fields, and arrays use the same schema for every entry. No other Graph property is stored. Empty and null values are preserved, and unordered arrays are sorted. Password and key credentials retain metadata only. Public certificate bytes, private keys, secretText, passwords, authentication methods and sign-in activity are excluded.
+
+### Users
+
+```text
+id
+displayName
+userPrincipalName
+givenName
+surname
+mail
+otherMails
+proxyAddresses
+userType
+accountEnabled
+createdDateTime
+creationType
+jobTitle
+department
+companyName
+employeeId
+employeeType
+employeeHireDate
+officeLocation
+usageLocation
+businessPhones
+mobilePhone
+streetAddress
+city
+state
+postalCode
+country
+preferredLanguage
+onPremisesImmutableId
+onPremisesSyncEnabled
+onPremisesSamAccountName
+onPremisesDomainName
+onPremisesSecurityIdentifier
+identities.signInType
+identities.issuer
+identities.issuerAssignedId
+assignedLicenses.skuId
+assignedLicenses.disabledPlans
+assignedPlans.assignedDateTime
+assignedPlans.capabilityStatus
+assignedPlans.service
+assignedPlans.servicePlanId
+licenseAssignmentStates.skuId
+licenseAssignmentStates.disabledPlans
+licenseAssignmentStates.assignedByGroup
+licenseAssignmentStates.state
+licenseAssignmentStates.error
+licenseAssignmentStates.lastUpdatedDateTime
+manager.id
+```
+
+### Groups
+
+```text
+id
+displayName
+description
+mail
+mailNickname
+mailEnabled
+securityEnabled
+groupTypes
+visibility
+membershipRule
+membershipRuleProcessingState
+isAssignableToRole
+createdDateTime
+classification
+preferredDataLocation
+onPremisesSyncEnabled
+proxyAddresses
+assignedLicenses.skuId
+assignedLicenses.disabledPlans
+```
+
+### Applications
+
+```text
+id
+appId
+displayName
+description
+signInAudience
+identifierUris
+groupMembershipClaims
+isFallbackPublicClient
+tags
+notes
+createdDateTime
+publisherDomain
+web.homePageUrl
+web.logoutUrl
+web.redirectUris
+web.implicitGrantSettings.enableAccessTokenIssuance
+web.implicitGrantSettings.enableIdTokenIssuance
+web.redirectUriSettings.uri
+web.redirectUriSettings.index
+spa.redirectUris
+publicClient.redirectUris
+api.acceptMappedClaims
+api.requestedAccessTokenVersion
+api.knownClientApplications
+api.oauth2PermissionScopes.id
+api.oauth2PermissionScopes.adminConsentDescription
+api.oauth2PermissionScopes.adminConsentDisplayName
+api.oauth2PermissionScopes.isEnabled
+api.oauth2PermissionScopes.type
+api.oauth2PermissionScopes.userConsentDescription
+api.oauth2PermissionScopes.userConsentDisplayName
+api.oauth2PermissionScopes.value
+api.preAuthorizedApplications.appId
+api.preAuthorizedApplications.delegatedPermissionIds
+appRoles.id
+appRoles.allowedMemberTypes
+appRoles.description
+appRoles.displayName
+appRoles.isEnabled
+appRoles.origin
+appRoles.value
+requiredResourceAccess.resourceAppId
+requiredResourceAccess.resourceAccess.id
+requiredResourceAccess.resourceAccess.type
+optionalClaims.idToken.name
+optionalClaims.idToken.source
+optionalClaims.idToken.essential
+optionalClaims.idToken.additionalProperties
+optionalClaims.accessToken.name
+optionalClaims.accessToken.source
+optionalClaims.accessToken.essential
+optionalClaims.accessToken.additionalProperties
+optionalClaims.saml2Token.name
+optionalClaims.saml2Token.source
+optionalClaims.saml2Token.essential
+optionalClaims.saml2Token.additionalProperties
+verifiedPublisher.displayName
+verifiedPublisher.verifiedPublisherId
+verifiedPublisher.addedDateTime
+passwordCredentials.hint
+passwordCredentials.keyId
+passwordCredentials.displayName
+passwordCredentials.startDateTime
+passwordCredentials.endDateTime
+keyCredentials.customKeyIdentifier
+keyCredentials.keyId
+keyCredentials.displayName
+keyCredentials.startDateTime
+keyCredentials.endDateTime
+keyCredentials.type
+keyCredentials.usage
+```
+
+### ServicePrincipals
+
+```text
+id
+appId
+displayName
+description
+accountEnabled
+servicePrincipalType
+appOwnerOrganizationId
+appRoleAssignmentRequired
+servicePrincipalNames
+replyUrls
+homepage
+loginUrl
+logoutUrl
+preferredSingleSignOnMode
+tags
+notes
+notificationEmailAddresses
+samlSingleSignOnSettings.relayState
+appRoles.id
+appRoles.allowedMemberTypes
+appRoles.description
+appRoles.displayName
+appRoles.isEnabled
+appRoles.origin
+appRoles.value
+oauth2PermissionScopes.id
+oauth2PermissionScopes.adminConsentDescription
+oauth2PermissionScopes.adminConsentDisplayName
+oauth2PermissionScopes.isEnabled
+oauth2PermissionScopes.type
+oauth2PermissionScopes.userConsentDescription
+oauth2PermissionScopes.userConsentDisplayName
+oauth2PermissionScopes.value
+passwordCredentials.hint
+passwordCredentials.keyId
+passwordCredentials.displayName
+passwordCredentials.startDateTime
+passwordCredentials.endDateTime
+keyCredentials.customKeyIdentifier
+keyCredentials.keyId
+keyCredentials.displayName
+keyCredentials.startDateTime
+keyCredentials.endDateTime
+keyCredentials.type
+keyCredentials.usage
+```
+
+### OAuth2PermissionGrants
+
+```text
+id
+clientId
+consentType
+principalId
+resourceId
+scope
+```
+
+### EntraDevices
+
+```text
+id
+deviceId
+displayName
+accountEnabled
+operatingSystem
+operatingSystemVersion
+trustType
+profileType
+isManaged
+isCompliant
+deviceOwnership
+enrollmentType
+registrationDateTime
+onPremisesSyncEnabled
+```
+
+### OrgContacts
+
+```text
+id
+displayName
+givenName
+surname
+mail
+mailNickname
+companyName
+department
+jobTitle
+proxyAddresses
+onPremisesSyncEnabled
+phones.number
+phones.type
+addresses.city
+addresses.countryOrRegion
+addresses.officeLocation
+addresses.postalCode
+addresses.state
+addresses.street
+```
+
+### settings
+
+```text
+id
+displayName
+templateId
+values.name
+values.value
+```
+
+### federatedIdentityCredentials
+
+```text
+id
+name
+issuer
+subject
+audiences
+description
+```
+
+### extensionProperties
+
+```text
+id
+name
+dataType
+isSyncedFromOnPremises
+targetObjects
+```
+
+### appRoleAssignments
+
+```text
+id
+appRoleId
+principalId
+resourceId
+```
+
+### appRoleAssignedTo
+
+```text
+id
+appRoleId
+principalId
+resourceId
+```
+
+Users also store the manager object ID, or null when no manager is configured, with a completeness marker. Group members and owners, application owners, enterprise app owners and assigned policy references are sorted ID shards. Group settings, federated identity credential definitions, extension property definitions, appRoleAssignments and appRoleAssignedTo use sorted definition shards with only the fields above. Shard references contain format, count, shard count, a completeness marker and a fingerprint. A refused relationship stores only `complete: false`, never a partial ID list presented as complete.

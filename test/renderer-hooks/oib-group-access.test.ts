@@ -22,7 +22,7 @@ const data = newAssignment({
   excludeUserGroups: [excludedUsers],
   unmarked: "user",
 })
-const targets: AssignmentTargets = { device: 1, user: 0, unmarked: 0, filterPlatforms: [], unfiltered: {} }
+const targets: AssignmentTargets = { device: 1, user: 0, unmarked: 0, filterPlatforms: [], unfiltered: {}, noBuiltIn: { device: 0, user: 0, unmarked: 0 } }
 
 describe("effective OIB assignment choices", () => {
   it("keeps the selected scopes, including the scope chosen for unmarked policies", () => {

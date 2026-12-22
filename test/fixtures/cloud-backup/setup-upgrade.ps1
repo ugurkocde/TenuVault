@@ -5,7 +5,7 @@
     content, and writes one JSON line per scenario.
 #>
 [CmdletBinding(SupportsShouldProcess)]
-param([string]$SetupPath, [switch]$RbacQuota, [switch]$AuditRoleOnly)
+param([string]$SetupPath, [switch]$RbacQuota, [switch]$AuditRoleOnly, [switch]$FlexibleSchedules, [switch]$ProfileSchedules, [switch]$ProfileGaps, [switch]$SecondaryCopyTests)
 
 $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "../../..")).Path
@@ -30,6 +30,7 @@ $scheduleEnd = $text.IndexOf('# Summary and next steps.')
 $scheduleParameters = @'
 [CmdletBinding(SupportsShouldProcess)]
 param([string]$Time = "02:00", [switch]$GraphRolesGranted)
+$selectedTimes = @($Time)
 '@
 $scheduleStep = [scriptblock]::Create($scheduleParameters + "`n" + $text.Substring($scheduleStart, $scheduleEnd - $scheduleStart))
 
@@ -40,6 +41,8 @@ $runbookPath = Join-Path (Split-Path -Parent $SetupPath) "runbooks/Invoke-TenuVa
 $TenantId = "11111111-2222-3333-4444-555555555555"
 $tenantKey = "11111111"
 $scheduleName = "TenuVaultBackup-$tenantKey"
+$scheduleNames = @($scheduleName, "$scheduleName-2", "$scheduleName-3", "$scheduleName-4")
+$tz = [TimeZoneInfo]::Utc
 $StorageAccountName = "stcontoso"
 $Scope = "policies"
 $ExcludedFolders = ""
@@ -67,6 +70,7 @@ $storageGroupScope = "/subscriptions/demo/resourceGroups/$ResourceGroupName"
 $storageAccount = @{ Id = "$storageGroupScope/providers/Microsoft.Storage/storageAccounts/$StorageAccountName" }
 $storageContext = @{}
 $principalId = "00000000-0000-0000-0000-00000000aaaa"
+$backupPrincipalIds = @($principalId)
 $TimeZone = "UTC"
 $Frequency = "Daily"
 $WeekDay = [DayOfWeek]::Sunday
@@ -125,6 +129,7 @@ function Get-AzAutomationVariable {
     [CmdletBinding()]
     param($ResourceGroupName, $AutomationAccountName, $Name)
     if (-not $Name) {
+        if ($script:failFirstList) { $script:failFirstList = $false; Write-MockError $PSCmdlet (New-OutageException); return }
         if ($script:failLookups -or $script:failList) { Write-MockError $PSCmdlet (New-OutageException); return }
         return @($script:variables.Keys | Sort-Object | ForEach-Object { [pscustomobject]@{ Name = $_; Value = $script:variables[$_] } })
     }
@@ -134,7 +139,12 @@ function Get-AzAutomationVariable {
     if ($script:variables.ContainsKey($Name)) { return [pscustomobject]@{ Name = $Name; Value = $script:variables[$Name] } }
     Write-MockError $PSCmdlet ([ResourceNotFoundException]::new("Variable $Name not found."))
 }
-function Set-AzAutomationVariable { param($ResourceGroupName, $AutomationAccountName, $Name, $Encrypted, $Value) $script:variableWrites.Add($Name); $script:variables[$Name] = $Value }
+function Set-AzAutomationVariable {
+    param($ResourceGroupName, $AutomationAccountName, $Name, $Encrypted, $Value)
+    # What a declined confirmation leaves behind.
+    if ($script:secondaryScenario -eq "move-declined" -and $Name -like "TenuVaultSecondaryStorage-*") { return }
+    if ($script:secondaryScenario -eq "move-unread" -and $Name -like "TenuVaultSecondaryStorage-*") { $script:failFirstList = $true }
+    $script:variableWrites.Add($Name); $script:variables[$Name] = $Value }
 function New-AzAutomationVariable { param($ResourceGroupName, $AutomationAccountName, $Name, $Encrypted, $Value) $script:variableWrites.Add($Name); $script:variables[$Name] = $Value }
 function Remove-AzAutomationVariable {
     [CmdletBinding(SupportsShouldProcess)]
@@ -160,14 +170,15 @@ function Get-AzAutomationScheduledRunbook {
     [CmdletBinding()]
     param($ResourceGroupName, $AutomationAccountName, $RunbookName, $ScheduleName)
     if ($script:failLookups) { Write-MockError $PSCmdlet (New-OutageException); return }
-    if (-not $script:link) { Write-MockError $PSCmdlet ([ResourceNotFoundException]::new("Job schedule for $RunbookName and $ScheduleName not found.")); return }
+    if (-not $script:link -or $ScheduleName -ne $scheduleNames[0]) { Write-MockError $PSCmdlet ([ResourceNotFoundException]::new("Job schedule for $RunbookName and $ScheduleName not found.")); return }
     [pscustomobject]@{ RunbookName = $RunbookName; ScheduleName = $ScheduleName }
 }
 function Get-AzAutomationSchedule {
     [CmdletBinding()]
     param($ResourceGroupName, $AutomationAccountName, $Name)
     if ($script:failLookups) { Write-MockError $PSCmdlet (New-OutageException); return }
-    if ($script:schedule) {
+    if (-not $Name -and -not $script:schedule) { return }
+    if ($script:schedule -and (-not $Name -or $Name -eq $scheduleName)) {
         return $script:scheduleSettings
     }
     Write-MockError $PSCmdlet ([ResourceNotFoundException]::new("Schedule $Name not found."))
@@ -207,26 +218,61 @@ function New-AzStorageContainer {
 function Get-AzRoleDefinition {
     param($Name, $ErrorAction)
     if ($Name -eq $writerRoleName) {
-        return @{ Id = "existing-writer-role"; AssignableScopes = @($storageGroupScope); Actions = @(); DataActions = @(
+        $assignableScopes = [System.Collections.Generic.List[string]]::new()
+        $assignableScopes.Add($storageGroupScope)
+        return @{ Id = "existing-writer-role"; AssignableScopes = $assignableScopes; Actions = @(); DataActions = @(
             "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read",
             "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write",
             "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action"
         ) }
     }
+    if ($script:copyRole -and $Name -eq $script:copyRole.roleName) {
+        return @{ Id = $script:copyRole.id; Name = $Name; Actions = @(); DataActions = @($script:copyRole.permissions[0].dataActions) }
+    }
 }
-function Get-AzRoleAssignment { param($ObjectId, $RoleDefinitionId, $Scope, $ErrorAction) }
+function Get-AzRoleAssignment {
+    param($ObjectId, $RoleDefinitionId, $Scope, $ErrorAction)
+    if ($SecondaryCopyTests -and $script:secondaryScenario -eq "former-primary" -and $Scope -match '/stcontosorecovery/') {
+        @{ Scope = "/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy"; RoleDefinitionId = "inherited-role"; RoleDefinitionName = "Storage Blob Data Contributor"; ObjectId = $ObjectId }
+    }
+    if ($SecondaryCopyTests -and $script:secondaryAssignment -and $script:secondaryAssignment.Scope -eq $Scope -and $script:secondaryAssignment.ObjectId -eq $ObjectId) { $script:secondaryAssignment }
+}
 function Add-MockedRoleAssignment([string]$Container) {
     $script:actions.Add("grant $Container")
     if ($script:roleSlots -le 0) { throw "RoleAssignmentLimitExceeded" }
     $script:roleSlots--
 }
 function New-AzRoleAssignment {
-    param($ObjectId, $RoleDefinitionId, $Scope)
+    param($ObjectId, $RoleDefinitionId, $Scope, $ObjectType, $ErrorAction)
+    if ($SecondaryCopyTests -and $Scope -match '/storageAccounts/stcontosorecovery/') {
+        $script:secondaryAssignmentAttempts++
+        if ($script:secondaryScenario -eq "propagation") {
+            if ($script:secondaryAssignmentAttempts -eq 1) { throw "PrincipalNotFound" }
+            if ($script:secondaryAssignmentAttempts -eq 2) { throw "RoleDefinitionDoesNotExist" }
+        }
+        $script:secondaryAssignment = @{ Scope = $Scope; RoleDefinitionId = $RoleDefinitionId; ObjectId = $ObjectId; ObjectType = $ObjectType; Subscription = $script:activeSubscription }
+        $script:actions.Add("grant secondary")
+        $script:secondaryPrincipals += $ObjectId
+        return
+    }
     Add-MockedRoleAssignment (($Scope -split "/")[-1])
 }
 function Invoke-AzRestMethod {
     param($Method, $Path, $Payload)
+    if ($Method -eq "Get" -and $Path -like "*/resourceGroups/rg-copy/providers/Microsoft.Authorization/permissions*" -and
+        $script:secondaryScenario -in @("missing-role-definition-write", "rerun")) {
+        return @{ StatusCode = 200; Content = '{"value":[{"actions":["*"],"notActions":["Microsoft.Authorization/roleDefinitions/write"]}]}' }
+    }
     if ($Method -eq "Get") { return @{ StatusCode = 200; Content = '{"value":[{"actions":["*"],"notActions":[]}]}' } }
+    if ($SecondaryCopyTests -and $Method -eq "Put" -and $Path -match '/rg-copy/.*/roleDefinitions/([0-9a-f-]{36})') {
+        $id = $Matches[1]
+        if ($script:secondaryScenario -in @("denied", "fallback", "move-denied")) { return @{ StatusCode = 403 } }
+        if ($script:secondaryScenario -eq "unexpected") { return @{ StatusCode = 500 } }
+        $script:copyRole = ($Payload | ConvertFrom-Json).properties
+        $script:copyRole | Add-Member id $id
+        $script:actions.Add("create copy role")
+        return @{ StatusCode = 201 }
+    }
     if ($Path -match '/roleDefinitions/' -and $script:auditFailure -eq "role-definition") { return @{ StatusCode = 403 } }
     if ($Path -match '/roleAssignments/' -and $script:auditFailure -eq "role-assignment") { return @{ StatusCode = 403 } }
     if ($RbacQuota -and $Path -match '/audit-logs/.*/roleAssignments/') { Add-MockedRoleAssignment "audit-logs" }
@@ -287,19 +333,210 @@ function Write-Scenario {
     } | ConvertTo-Json -Compress -Depth 5)
 }
 
-if ($RbacQuota) {
-    # Run the full setup against a new tenant setup with just enough quota for main's grants.
+if ($SecondaryCopyTests) {
+    # The same numbers as Az.Storage: full anonymous access is 0.
+    enum MockedPublicAccess { Container; Blob; None }
+    $primarySubscription = "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee"
+    $secondarySubscription = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+    $secondaryId = "/subscriptions/$secondarySubscription/resourceGroups/rg-copy/providers/Microsoft.Storage/storageAccounts/stcontosorecovery"
+    function Get-Module { param([switch]$ListAvailable, $Name) $true }
+    function Get-AzContext { @{ Subscription = @{ Name = "Demo"; Id = $script:activeSubscription }; Tenant = @{ Id = $TenantId } } }
+    function Get-AzSubscription {
+        [CmdletBinding()]
+        param($SubscriptionId, $TenantId)
+        @{ Id = $SubscriptionId; TenantId = $(if ($script:secondaryScenario -eq "different-tenant") { "another-tenant" } else { $TenantId }) }
+    }
+    function Set-AzContext {
+        [CmdletBinding(SupportsShouldProcess)]
+        param($Subscription, $Tenant, $Scope, $Context)
+        $script:activeSubscription = if ($Context) { $Context.Subscription.Id } else { $Subscription }
+    }
+    function Get-AzResourceGroup { param($Name, $ErrorAction) @{ ResourceGroupName = $ResourceGroupName; Location = "westus" } }
+    function Get-AzStorageAccount {
+        param($ResourceGroupName, $Name, $ErrorAction)
+        if ($script:secondaryScenario -eq "saved-account-forbidden" -and $Name -eq "stcontosorecovery") { throw "Forbidden reading secondary account" }
+        @{ Id = "/subscriptions/$script:activeSubscription/resourceGroups/$ResourceGroupName/providers/Microsoft.Storage/storageAccounts/$Name"; EnableHierarchicalNamespace = ($script:secondaryScenario -in @("data-lake", "saved-copy-data-lake") -and $Name -eq "stcontosorecovery") -or ($script:secondaryScenario -in @("saved-data-lake", "off-data-lake") -and $Name -eq $StorageAccountName) }
+    }
+    function Get-AzStorageAccountManagementPolicy { return $null }
+    function New-AzStorageContext { param($StorageAccountName, [switch]$UseConnectedAccount) @{ Account = $StorageAccountName } }
+    function Get-AzRmStorageContainer {
+        param($ResourceGroupName, $StorageAccountName, $Name, $ErrorAction)
+        if ($script:secondaryScenario -eq "container-forbidden") { throw "Forbidden reading secondary container" }
+        if (-not $script:secondaryContainerCreated) { throw [ResourceNotFoundException]::new("Secondary container not found") }
+        return @{ Name = $Name; PublicAccess = $(if ($script:secondaryScenario -in @("public-container", "saved-public", "remove-profile-public", "saved-account-forbidden")) { [MockedPublicAccess]::Container } else { [MockedPublicAccess]::None }) }
+    }
+    function New-AzRmStorageContainer {
+        param($ResourceGroupName, $StorageAccountName, $Name, $PublicAccess, $ErrorAction)
+        $script:secondaryContainerCreated = $true
+        $script:actions.Add("create $Name with access $PublicAccess")
+    }
+    function Start-Sleep {
+        param($Seconds)
+        $script:actions.Add("retry after ${Seconds}s")
+    }
+    foreach ($scenario in "default", "custom", "rerun", "omitted", "disable", "denied", "fallback", "fallback-omitted", "fallback-rerun", "propagation", "missing-role-definition-write", "container-forbidden", "unexpected", "bad-id", "bad-container", "container-only", "same-account", "different-tenant", "two-identities", "public-container", "former-primary", "saved-is-primary", "saved-is-primary-unread", "data-lake", "saved-public", "saved-new-identity", "saved-data-lake", "off-data-lake", "profile-target", "profile-off", "remove-profile-public", "move", "move-denied", "move-off", "move-declined", "move-unread", "saved-copy-data-lake", "saved-account-forbidden") {
+        if ($scenario -notin @("rerun", "omitted", "disable", "fallback-omitted", "fallback-rerun")) {
+            Reset-OldSetup
+            $script:secondaryAssignment = $null
+            $script:copyRole = $null
+            if ($scenario -eq "former-primary") {
+                $script:secondaryAssignment = @{ Scope = "/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy/providers/Microsoft.Storage/storageAccounts/stcontosorecovery/blobServices/default/containers/intune-backups"
+                    RoleDefinitionId = "former-writer-role"; RoleDefinitionName = "TenuVault Backup Writer"; ObjectId = "00000000-0000-0000-0000-00000000aaaa" }
+            }
+            $script:secondaryContainerCreated = $scenario -in @("public-container", "saved-public", "saved-new-identity", "saved-data-lake", "remove-profile-public", "saved-copy-data-lake", "saved-account-forbidden")
+        }
+        $script:actions.Clear()
+        $script:variableWrites.Clear()
+        $script:secondaryPrincipals = @()
+        $script:roleSlots = 10
+        $script:secondaryAssignmentAttempts = 0
+        $script:activeSubscription = $primarySubscription
+        $script:secondaryScenario = $scenario
+        $script:failFirstList = $scenario -eq "saved-is-primary-unread"
+        $arguments = @{ TenantId = $TenantId; StorageAccountName = $StorageAccountName; GraphRolesGranted = $true; NoFailureAlert = $true; SecondaryStorageAccountId = $secondaryId }
+        switch ($scenario) {
+            { $_ -in @("custom", "rerun") } { $arguments.SecondaryContainerName = "backup-copies" }
+            { $_ -in @("profile-target", "profile-off") } { $arguments.BackupProfile = "daily"; $arguments.ProfileFolders = @("CompliancePolicies") }
+            { $_ -in @("off-data-lake", "profile-off", "move-off", "move-declined") } { $arguments.SecondaryStorageAccountId = "" }
+            # The former second account becomes the primary one, and another account the second one.
+            { $_ -like "move*" } {
+                $script:variables["TenuVaultStorageAccount-$tenantKey"] = "stcontosoold"
+                $script:variables["TenuVaultSecondaryStorage-$tenantKey"] = "$($secondaryId.Replace("stcontosorecovery", $StorageAccountName))/blobServices/default/containers/intune-backups"
+            }
+            "remove-profile-public" { $arguments.RemoveProfile = "daily"; $arguments.Remove("NoFailureAlert"); $arguments.Remove("GraphRolesGranted") }
+            { $_ -in @("saved-public", "saved-new-identity", "saved-data-lake", "remove-profile-public", "saved-copy-data-lake", "saved-account-forbidden") } {
+                $arguments.Remove("SecondaryStorageAccountId")
+                $script:variables["TenuVaultSecondaryStorage-$tenantKey"] = "$secondaryId/blobServices/default/containers/intune-backups"
+            }
+            "saved-new-identity" {
+                $arguments.GrantToPrincipalId = "00000000-0000-0000-0000-00000000bbbb"
+                $script:secondaryAssignment = @{ Scope = "$secondaryId/blobServices/default/containers/intune-backups"; RoleDefinitionId = "ba92f5b4-2d11-453d-a403-e96b0029c9fe"; ObjectId = "00000000-0000-0000-0000-00000000aaaa" }
+            }
+            { $_ -in @("saved-is-primary", "saved-is-primary-unread") } {
+                $arguments.Remove("SecondaryStorageAccountId")
+                $script:variables["TenuVaultSecondaryStorage-$tenantKey"] = "$($secondaryId.Replace("stcontosorecovery", $StorageAccountName))/blobServices/default/containers/intune-backups"
+            }
+            { $_ -in @("omitted", "fallback-omitted") } { $arguments.Remove("SecondaryStorageAccountId") }
+            "fallback" { $arguments.AllowSecondaryDeleteRole = $true }
+            "disable" { $arguments.SecondaryStorageAccountId = "" }
+            "bad-id" { $arguments.SecondaryStorageAccountId += "/blobServices/default" }
+            "bad-container" { $arguments.SecondaryContainerName = "bad--container" }
+            "two-identities" { $arguments.GrantToPrincipalId = "00000000-0000-0000-0000-00000000bbbb" }
+            "container-only" { $arguments.Remove("SecondaryStorageAccountId"); $arguments.SecondaryContainerName = "backup-copies" }
+            "same-account" { $arguments.SecondaryStorageAccountId = $secondaryId.Replace("stcontosorecovery", $StorageAccountName) }
+        }
+        $output = @()
+        $errorText = $null
+        try { $output = @(. $SetupPath @arguments 3>&1 6>&1) } catch { $errorText = $_.Exception.Message }
+        @{ scenario = $scenario; error = $errorText; assignment = $script:secondaryAssignment; secondaryPrincipals = @($script:secondaryPrincipals); copyRole = $script:copyRole
+           actions = @($script:actions); subscriptionAfter = $script:activeSubscription; assignmentAttempts = $script:secondaryAssignmentAttempts
+           primary = $script:variables["TenuVaultStorageAccount-$tenantKey"]
+           saved = $script:variables["TenuVaultSecondaryStorage-$tenantKey"]; writes = @($script:variableWrites)
+           output = @($output | ForEach-Object { [string]$_ }) } | ConvertTo-Json -Compress -Depth 5
+    }
+    return
+}
+
+if ($ProfileGaps) {
+    @(
+        Get-TenuVaultProfileMaxGapHours Hourly -Hours 6
+        Get-TenuVaultProfileMaxGapHours Daily -ClockTimes "04:00"
+        Get-TenuVaultProfileMaxGapHours Daily -ClockTimes @("02:00", "09:15")
+        Get-TenuVaultProfileMaxGapHours Daily -ClockTimes @("18:00", "06:00", "00:00", "11:30")
+        Get-TenuVaultProfileMaxGapHours Weekly -ClockTimes "02:00" -Days Sunday
+        Get-TenuVaultProfileMaxGapHours Weekly -ClockTimes @("02:00", "09:15") -Days @("Friday", "Monday")
+        Get-TenuVaultProfileMaxGapHours Monthly
+    ) | ConvertTo-Json -Compress
+    return
+}
+
+if ($RbacQuota -or $FlexibleSchedules -or $ProfileSchedules) {
+    # Run the full setup with mocked Azure commands.
     function Get-Module { param([switch]$ListAvailable, $Name) $true }
     function Get-AzContext { @{ Subscription = @{ Name = "Demo"; Id = "demo" }; Tenant = @{ Id = $TenantId } } }
-    function Get-AzResourceGroup { param($Name, $ErrorAction) @{ Location = "westus" } }
+    function Get-AzResourceGroup { param($ErrorAction) @{ ResourceGroupName = $ResourceGroupName; Location = "westus" } }
     function Get-AzStorageAccount {
         param($ResourceGroupName, $Name, $ErrorAction)
         @{ Id = "/subscriptions/demo/resourceGroups/$ResourceGroupName/providers/Microsoft.Storage/storageAccounts/$Name" }
     }
+    function Get-AzStorageAccountManagementPolicy { return $null }
     function New-AzStorageContext { param($StorageAccountName, [switch]$UseConnectedAccount) @{} }
     $script:roleSlots = 2
     $arguments = @{ TenantId = $TenantId; StorageAccountName = $StorageAccountName; GraphRolesGranted = $true; NoFailureAlert = $true }
     if ($AuditRoleOnly) { $arguments.AuditRoleOnly = $true }
+    if ($FlexibleSchedules -or $ProfileSchedules) {
+        $script:roleSlots = 20
+        $script:schedules = @{}
+        $script:links = @{}
+        function Get-AzAutomationSchedule {
+            [CmdletBinding()]
+            param($ResourceGroupName, $AutomationAccountName, $Name)
+            if (-not $Name) { return $script:schedules.Values }
+            if ($script:schedules.ContainsKey($Name)) { return $script:schedules[$Name] }
+            Write-MockError $PSCmdlet ([ResourceNotFoundException]::new("Schedule $Name not found."))
+        }
+        function New-AzAutomationSchedule {
+            param($ResourceGroupName, $AutomationAccountName, $Name, $StartTime, $TimeZone, $DayInterval, $WeekInterval,
+                $DaysOfWeek, $MonthInterval, $DaysOfMonth, $HourInterval)
+            $script:schedules[$Name] = @{ Name = $Name; time = $StartTime.ToString("HH:mm"); weekInterval = $WeekInterval
+                weekdays = @($DaysOfWeek | ForEach-Object { [string]$_ }); monthInterval = $MonthInterval
+                monthDays = $DaysOfMonth; hourInterval = $HourInterval }
+        }
+        function Register-AzAutomationScheduledRunbook {
+            param($ResourceGroupName, $AutomationAccountName, $RunbookName, $ScheduleName, $Parameters, $RunOn)
+            if ($script:links.ContainsKey($ScheduleName)) { throw "Unregister the existing link before registering $ScheduleName." }
+            $script:links[$ScheduleName] = $Parameters
+            if ($RunOn) { $script:links[$ScheduleName].RunOn = $RunOn }
+        }
+        function Get-AzAutomationScheduledRunbook {
+            [CmdletBinding()]
+            param($ResourceGroupName, $AutomationAccountName, $RunbookName, $ScheduleName)
+            $script:links[$ScheduleName]
+        }
+        function Unregister-AzAutomationScheduledRunbook {
+            [CmdletBinding(SupportsShouldProcess)]
+            param($ResourceGroupName, $AutomationAccountName, $RunbookName, $ScheduleName, [switch]$Force)
+            $script:links.Remove($ScheduleName)
+        }
+        function Remove-AzAutomationSchedule {
+            [CmdletBinding(SupportsShouldProcess)]
+            param($ResourceGroupName, $AutomationAccountName, $Name, [switch]$Force)
+            $script:schedules.Remove($Name)
+        }
+        $cases = @(
+            @{ Frequency = "Weekly"; Times = @("14:00", "02:00", "08:00", "20:00"); WeekDays = @("Friday", "Monday") }
+            @{ Frequency = "Monthly"; Time = "03:00"; MonthDay = -1 }
+            @{ Frequency = "Hourly"; Time = "07:20"; IntervalHours = 6 }
+        )
+        if ($ProfileSchedules) {
+            $otherTenant = "TenuVaultBackup-22222222-other"
+            $script:schedules[$otherTenant] = @{ Name = $otherTenant }
+            $script:links[$otherTenant] = @{ TenantKey = "22222222"; BackupProfile = "other" }
+            $script:variables["TenuVaultProfileFolders-22222222-other"] = "CompliancePolicies"
+            $script:statusDeletes = @()
+            function Remove-AzStorageBlob {
+                [CmdletBinding(SupportsShouldProcess)]
+                param($Container, $Blob, $Context)
+                $script:statusDeletes += $Blob
+            }
+            $commonProfile = @{ ProfileFolders = @("CompliancePolicies") }
+            $cases = @(
+                $cases[0]
+                ($cases[2] + $commonProfile + @{ Profile = "hourly"; HybridWorkerGroup = "test-worker" })
+                ($cases[0] + $commonProfile + @{ Profile = "scoped" })
+                ($cases[1] + $commonProfile + @{ Profile = "scoped"; HybridWorkerGroup = "test-worker" })
+                ($cases[0] + $commonProfile + @{ Profile = "scoped" })
+                @{ RemoveProfile = "scoped" }
+                @{ Remove = $true }
+            )
+        }
+        foreach ($case in $cases) {
+            $output = @(. $SetupPath @arguments @case 3>&1 6>&1)
+            @{ schedules = $script:schedules; links = $script:links; variables = $script:variables
+                statusDeletes = @($script:statusDeletes); output = @($output | ForEach-Object { [string]$_ }) } | ConvertTo-Json -Compress -Depth 6
+        }
+        return
+    }
     $output = @(. $SetupPath @arguments 3>&1 6>&1)
     @{ actions = @($script:actions); published = [bool]$script:published; schedule = $script:schedule; linked = $script:link
         output = @($output | ForEach-Object { [string]$_ }) } | ConvertTo-Json -Compress

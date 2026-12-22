@@ -1,3 +1,4 @@
+import { uiText } from "@desktop/lib/i18n"
 import { policyGate, POLICY_TYPES, type TenantProfile } from "../../../shared/oib/licensing"
 import type { MatchStatus, OibCatalog, OibComparison, OibPlatform, OibPolicy } from "../../../shared/oib/types"
 
@@ -20,10 +21,10 @@ export interface NewRow {
 export const rowKey = (platform: OibPlatform, source: string) => `${platform}\n${source}`
 
 /** Why a policy already in the tenant cannot be deployed as new. */
-export const inTenantReason = (status: MatchStatus) => status === "current" ? "Already in the tenant and up to date."
-  : status === "outdated" ? "An older version is in the tenant: update it with Existing Deployment."
-  : status === "newer" ? "A newer version is in the tenant."
-  : "Several tenant policies match it: review them with Existing Deployment."
+export const inTenantReason = (status: MatchStatus) => status === "current" ? uiText("oib.alreadyInTheTenantAnd")
+  : status === "outdated" ? uiText("oib.anOlderVersionIsIn")
+  : status === "newer" ? uiText("oib.aNewerVersionIsIn")
+  : uiText("oib.severalTenantPoliciesMatchIt")
 
 const typeOrder = Object.keys(POLICY_TYPES)
 
