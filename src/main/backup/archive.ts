@@ -44,11 +44,18 @@ async function bounded(entry: JSZip.JSZipObject, remaining: number): Promise<Buf
     const stream = entry.nodeStream('nodebuffer') as Readable
     stream.on('data', (chunk: Buffer) => {
       size += chunk.length
-      if (size > Math.min(entry.name === BACKUP_ASSIGNED_GROUPS_FILE ? MAX_BACKUP_ARCHIVE_BYTES : 8 * 1024 * 1024, remaining)) { stream.destroy(new Error('Archive expands beyond the import limit')); return }
+      if (size > Math.min(MAX_BACKUP_ARCHIVE_BYTES, remaining)) { stream.destroy(new Error('Archive expands beyond the import limit')); return }
       chunks.push(chunk)
     }).on('error', reject).on('end', () => resolve(Buffer.concat(chunks))).resume()
   })
 }
+/** Export and review measure the exact completion record import will write.
+ * A SHA-256 hex digest and an ISO timestamp have fixed lengths. */
+export function importedZipMetadata(metadata: Record<string, unknown>, tenantId: string, digest = "0".repeat(64)): Buffer {
+  return Buffer.from(JSON.stringify({ ...metadata, TenantId: tenantId, SourceTenantId: tenantId,
+    Import: { sha256: digest, reviewedAt: new Date().toISOString(), provenance: 'User-reviewed ZIP; source identity is not cryptographically verified' } }))
+}
+
 export async function reviewArchive(raw: Buffer): Promise<ReviewedArchive> {
   if (raw.length < 22 || raw.length > MAX) throw new Error('Choose a ZIP archive smaller than 128 MiB')
   inspectDirectory(raw)
@@ -65,6 +72,7 @@ export async function reviewArchive(raw: Buffer): Promise<ReviewedArchive> {
   if (!object(metadata) || metadata.BackupFolder !== manifest.backupId || metadata.Status !== 'Success' || metadata.Failures !== 0 || !object(metadata.Items) || !object(metadata.ItemCounts)) throw new Error('Only complete backups with item metadata can be imported')
   // Ownership is read from metadata.TenantId first, so it must name the manifest's tenant.
   if (metadata.TenantId !== undefined && (typeof metadata.TenantId !== 'string' || metadata.TenantId.toLowerCase() !== manifest.sourceTenantId.toLowerCase())) throw new Error('The backup metadata names another tenant than the export manifest')
+  if (importedZipMetadata(metadata, manifest.sourceTenantId).length > MAX_BACKUP_ARCHIVE_BYTES) throw new Error('Backup metadata including import details exceeds 32 MiB')
   const expected = new Set<string>(); const counts: Record<string, number> = {}
   for (const [identity, item] of Object.entries(metadata.Items)) {
     const [folder, id, ...rest] = identity.split('/')
@@ -94,7 +102,8 @@ export async function importArchive(store: LocalBlobStore, archive: ReviewedArch
   try {
     // Metadata is the completion marker and must be written last.
     for (const [name, content] of [...archive.files].sort(([a], [b]) => Number(a === 'metadata.json') - Number(b === 'metadata.json'))) {
-      const data = name === 'metadata.json' ? Buffer.from(JSON.stringify({ ...JSON.parse(content.toString()), TenantId: archive.tenantId, SourceTenantId: archive.tenantId, Import: { sha256: archive.digest, reviewedAt: new Date().toISOString(), provenance: 'User-reviewed ZIP; source identity is not cryptographically verified' } })) : content
+      const data = name === 'metadata.json' ? importedZipMetadata(JSON.parse(content.toString()), archive.tenantId, archive.digest) : content
+      if (data.length > MAX_BACKUP_ARCHIVE_BYTES) throw new Error('Imported backup file exceeds the 32 MiB read limit')
       const blob = await store.put(account, container, prefix + name, data, 'application/json', true)
       written.set(blob.name, blob.etag!)
     }

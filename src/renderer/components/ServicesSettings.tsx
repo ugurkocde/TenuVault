@@ -1,3 +1,4 @@
+import { UiText, uiKnown, uiLocale, useUiText } from "@desktop/lib/i18n"
 import { expandedEntraScope } from "../../shared/intune/entra-scope"
 import { privilegedRestoreEnabled } from "../../shared/intune/directory-review-folders"
 import { NoticeCard, noticeActionClass } from "./NoticeCard"
@@ -25,61 +26,57 @@ import { HEALTH_CAUSE_TEXT, READER_HEALTH_TEXT, SIGN_IN_HEALTH_TEXT, STORAGE_HEA
 import { bridge } from "../lib/bridge"
 import { settingsHref } from "../lib/settings-section"
 import { toast } from "../lib/toast"
+import { Switch } from "./Switch"
 
-async function copy(text: string, what: string) {
-  try { await navigator.clipboard.writeText(text); toast(`Copied ${what}.`, "success") }
-  catch { toast(`Could not copy ${what}.`, "error") }
-}
+export { Switch } from "./Switch"
 
-export function Switch({ checked, disabled, label, onChange, showLabel = false }: { checked: boolean; disabled: boolean; label: string; onChange: (enabled: boolean) => void; showLabel?: boolean }) {
-  return <label data-no-select className="inline-flex shrink-0 items-center gap-2 text-sm text-gray-700">
-    <input type="checkbox" role="switch" aria-label={label} checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} className="peer sr-only" />
-    <span aria-hidden="true" className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full peer-focus-visible:ring-2 peer-focus-visible:ring-blue-500 peer-disabled:opacity-50 ${checked ? "bg-blue-600" : "bg-gray-300 dark:bg-gray-600"}`}>
-      <span className={`absolute left-0.5 size-4 rounded-full bg-white shadow ${checked ? "translate-x-4" : ""}`} />
-    </span>
-    {showLabel ? label : checked ? "On" : "Off"}
-  </label>
+async function copy(text: string, copied: string, failed: string) {
+  try { await navigator.clipboard.writeText(text); toast(copied, "success") }
+  catch { toast(failed, "error") }
 }
 
 function PermissionState({ state }: { state: ServiceHealth["permissions"] }) {
-  return <span className="text-xs text-gray-600">{state === "present" ? "Permissions present" : state === "missing" ? "Permissions missing" : "Permissions not known"}</span>
+  const ui = useUiText()
+  return <span className="text-xs text-gray-600">{state === "present" ? ui("settings.permissionsPresent") : state === "missing" ? ui("settings.permissionsMissing") : ui("settings.permissionsNotKnown")}</span>
 }
 
 /** These routes change only the exact gaps reported for the selected service or area. */
 export function PermissionRoutes({ report, missing, inApp = false, restoring = false, compact = false }: { compact?: boolean; inApp?: boolean; restoring?: boolean; report: Pick<ConnectionHealthReport, "tenantId" | "clientId">; missing: readonly string[] }) {
+  const ui = useUiText()
   const fix = permissionRemediation(report, missing)
   if (!fix.names.length) return null
   if (report.clientId.toLowerCase() === TENUVAULT_CLIENT_ID) return (
-    <Link className="block text-sm text-blue-800 underline" to={settingsHref("signin", `sign-in-${report.tenantId}`)}>Review TenuVault app permission packs</Link>
+    <Link className="block text-sm text-blue-800 underline" to={settingsHref("signin", `sign-in-${report.tenantId}`)}>{ui("settings.reviewTenuvaultAppPermissionPacks")}</Link>
   )
   return <div data-permission-routes>
-    <NoticeCard summary={compact ? "Review missing permissions." : `Needs ${fix.names.length} more ${fix.names.length === 1 ? "permission" : "permissions"}.`}
+    <NoticeCard summary={compact ? ui("settings.reviewMissingPermissions") : ui("settings.needsCountMorePermissions", { count: fix.names.length })}
       details={<div className="space-y-3">
       <p className="break-words">{fix.names.join(", ")}</p>
-      <p>Add these as delegated Microsoft Graph permissions. The CLI grants tenant-wide consent for only these scopes, preserves existing tenant-wide scopes and stops if individual consent needs separate review. Other pending permissions are not consented.</p>
-      <details><summary className="cursor-pointer font-medium">Azure CLI commands</summary>
-        <p className="mt-2 text-xs">Run in Bash or zsh with Azure CLI installed. Sign in as an Application Administrator. Azure CLI needs delegated DelegatedPermissionGrant.ReadWrite.All access or a documented higher permission. These commands add permissions to this registration, update existing tenant-wide consent in place, or create consent only if none exists. They never delete grants. An earlier permission declaration can remain saved if a later step fails.</p>
+      <p>{ui("settings.addTheseAsDelegatedMicrosoft")}</p>
+      <details><summary className="cursor-pointer font-medium">{ui("settings.azureCliCommands")}</summary>
+        <p className="mt-2 text-xs">{ui("settings.runInBashOrZsh")}</p>
         <pre className="my-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-card p-3 text-xs">{fix.commands}</pre>
-        <Button variant="outline" size="sm" onClick={() => void copy(fix.commands, "the Azure CLI commands")}>Copy Azure CLI commands</Button>
+        <Button variant="outline" size="sm" onClick={() => void copy(fix.commands, ui("settings.copiedTheAzureCliCommands"), ui("settings.couldNotCopyTheAzure"))}>{ui("settings.copyAzureCliCommands")}</Button>
       </details>
-      <details><summary className="cursor-pointer font-medium">Registration in Entra</summary>
-        <p className="my-2 text-xs">API permissions, Add a permission, Microsoft Graph, Delegated permissions. Add exactly the names above. Use the CLI route to consent only these scopes. The portal’s Grant admin consent action also consents other pending permissions; review those with your administrator first.</p>
-        <a className="inline-flex items-center gap-1 underline" href={entraApiPermissionsUrl(report.clientId, report.tenantId)} target="_blank" rel="noreferrer">Open API permissions in Entra<ExternalLink aria-hidden="true" className="size-3" /></a>
+      <details><summary className="cursor-pointer font-medium">{ui("settings.registrationInEntra")}</summary>
+        <p className="my-2 text-xs">{ui("settings.apiPermissionsAddAPermission")}</p>
+        <a className="inline-flex items-center gap-1 underline" href={entraApiPermissionsUrl(report.clientId, report.tenantId)} target="_blank" rel="noreferrer">{ui("settings.openApiPermissionsInEntra")}<ExternalLink aria-hidden="true" className="size-3" /></a>
       </details>
-      <details><summary className="cursor-pointer font-medium">Text for your administrator</summary>
+      <details><summary className="cursor-pointer font-medium">{ui("settings.textForYourAdministrator")}</summary>
         <p className="my-2 break-words text-xs">{fix.request}</p>
-        <Button variant="outline" size="sm" onClick={() => void copy(fix.request, "the request for your administrator")}>Copy text for administrator</Button>
+        <Button variant="outline" size="sm" onClick={() => void copy(fix.request, ui("settings.copiedTheRequestForYour"), ui("settings.couldNotCopyTheRequest"))}>{ui("settings.copyTextForAdministrator")}</Button>
       </details>
       {inApp && <AddPermissions tenantId={report.tenantId} clientId={report.clientId} missing={fix.names} restoring={restoring} />}
-      <p className="text-xs">{restoring ? "Then select Check again to verify restore access." : "Then select Check again and run a backup to verify access."}</p>
+      <p className="text-xs">{restoring ? ui("settings.thenSelectCheckAgainTo") : ui("settings.thenSelectCheckAgainAnd")}</p>
       </div>} />
   </div>
 }
 
 function Verification({ value }: { value: AreaHealth["verified"] }) {
+  const ui = useUiText()
   return <div className="space-y-1 text-xs text-gray-600">
     <p>{verificationText(value)}</p>
-    {value.cause && <p>{HEALTH_CAUSE_TEXT[value.cause]}</p>}
+    {value.cause && <p>{ui(HEALTH_CAUSE_TEXT[value.cause])}</p>}
   </div>
 }
 
@@ -89,29 +86,33 @@ function deferredEntraArea(service: ServiceHealth, area: AreaHealth) {
 }
 
 function Area({ area, service, report, busy, run }: { area: AreaHealth; service: ServiceHealth; report: ConnectionHealthReport; busy: boolean; run: (action: () => Promise<ConnectionHealthReport>) => void }) {
+  const ui = useUiText()
   const deferred = deferredEntraArea(service, area)
   return <div className="space-y-2 border-t border-border py-3" data-area={area.id}>
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h4 className="text-sm font-medium text-gray-900">{area.label} <span className="text-xs font-normal text-gray-500">{area.enabled ? "On" : "Off"}</span></h4>
-      {area.optIn && area.hasTypes && <Switch checked={area.enabled} disabled={busy || !service.enabled} label={`Include ${area.label} in backups`} onChange={enabled => run(() => bridge.services.setArea(report.tenantId, service.id, area.id, enabled))} />}
+      <h4 className="text-sm font-medium text-gray-900">{uiKnown(area.label)} <span className="text-xs font-normal text-gray-500">{area.enabled ? ui("common.on") : ui("common.off")}</span></h4>
+      {area.optIn && area.hasTypes && <Switch checked={area.enabled} disabled={busy || !service.enabled} label={ui("settings.includeAreaLabelInBackups", { areaLabel: uiKnown(area.label) })} onChange={enabled => run(() => bridge.services.setArea(report.tenantId, service.id, area.id, enabled))} />}
     </div>
-    {service.id === "entra" && area.id === "externalIdentities" && area.hasTypes && <p className="text-xs text-gray-600">API connectors require the Backup Reader. Their delegated read permission has not been verified.</p>}
-    {service.id === "entra" && area.id === "governance" && area.hasTypes && <p className="text-xs text-gray-600">{expandedEntraScope ? "Access packages, review definitions, lifecycle workflows and terms of use. PDFs, review decisions and workflow history are excluded." : "Agreement settings and file metadata. PDFs and individual acceptances are excluded."}</p>}
+    {service.id === "entra" && area.id === "externalIdentities" && area.hasTypes && <p className="text-xs text-gray-600">{ui("settings.apiConnectorsRequireTheBackup")}</p>}
+    {service.id === "entra" && area.id === "governance" && area.hasTypes && <p className="text-xs text-gray-600">{/* i18n-ignore: lab builds only */ expandedEntraScope ? "Access packages, review definitions, lifecycle workflows and terms of use. PDFs, review decisions and workflow history are excluded." : ui("settings.agreementSettingsAndFileMetadata")}</p>}
     {privilegedRestoreEnabled && service.id === "entra" && area.id === "applications" && <ApplicationRestoreDisclosure />}
-    {area.personalData && <p className="text-xs text-gray-600">{PERSONAL_DATA[area.id] ?? "Stores personal data in backup files. Review who can access your backup storage before turning this area on."}</p>}
-    <p className="text-xs text-gray-600">Backup: <PermissionState state={area.permissions} />. Restore: {deferred ? "Available in a later version" : <PermissionState state={area.restore} />}.</p>
-    {!deferred && area.enabled && area.permissions === "present" && area.restore === "missing" && service.access === "restore" && <p className="text-xs text-gray-600">Backup permissions are present. Restore needs: {area.missing.join(", ")}. The Backup and restore access level asks for these permissions. Choose Backup under Areas and access to request only backup permissions.</p>}
-    {!area.hasTypes ? <p className="text-xs text-gray-500">Not verified: this version has no backup types for this area yet.</p> : area.enabled ? <Verification value={area.verified} /> : <p className="text-xs text-gray-500">Not included in backups.</p>}
-    {area.losses.length > 0 && <NoticeCard summary={`Backup access was lost for ${new Set(area.losses.map(loss => loss.folder)).size} types.`}
+    {area.personalData && <p className="text-xs text-gray-600">{uiKnown(PERSONAL_DATA[area.id]) ?? ui("settings.storesPersonalDataInBackup")}</p>}
+    <p className="text-xs text-gray-600"><UiText id="settings.backupBackupRestoreRestore" values={{ backup: <PermissionState state={area.permissions} />, restore: deferred ? ui("settings.availableInALaterVersion") : <PermissionState state={area.restore} /> }} /></p>
+    {!deferred && area.enabled && area.permissions === "present" && area.restore === "missing" && service.access === "restore" && <p className="text-xs text-gray-600">{ui("settings.backupPermissionsArePresentRestore", { missing: area.missing.join(", ") })}</p>}
+    {!area.hasTypes ? <p className="text-xs text-gray-500">{ui("settings.notVerifiedThisVersionHas")}</p> : area.enabled ? <Verification value={area.verified} /> : <p className="text-xs text-gray-500">{ui("settings.notIncludedInBackups")}</p>}
+    {area.losses.length > 0 && <NoticeCard summary={ui("settings.backupAccessWasLostFor", { count: new Set(area.losses.map(loss => loss.folder)).size })}
       details={<ul className="space-y-1">{area.losses.map(loss => <li key={`${loss.mode}/${loss.folder}`}>
-        {loss.mode === "app-only" ? "Scheduled backups with the Backup Reader cannot read" : "Backups with your sign-in cannot read"} {loss.folder}, since {healthDate(loss.since)}. {HEALTH_CAUSE_TEXT[loss.cause]}
+        {loss.mode === "app-only"
+          ? ui("settings.scheduledBackupsWithTheBackup", { folder: loss.folder, since: healthDate(loss.since) })
+          : ui("settings.backupsWithYourSignIn", { folder: loss.folder, since: healthDate(loss.since) })}{" "}{ui(HEALTH_CAUSE_TEXT[loss.cause])}
       </li>)}</ul>} />}
     {area.enabled && area.missing.length > 0 && <PermissionRoutes inApp report={report} missing={area.missing} />}
   </div>
 }
 
 function Service({ service, conditionalAccess, report, busy, toggle, run }: { service: ServiceHealth; conditionalAccess?: ServiceHealth; report: ConnectionHealthReport; busy: boolean; toggle: (service: ServiceHealth, enabled: boolean) => void; run: (action: () => Promise<ConnectionHealthReport>) => void }) {
-  const label = service.id === "conditionalAccess" ? "Conditional Access" : service.label
+  const ui = useUiText()
+  const label = service.id === "conditionalAccess" ? ui("common.conditionalAccess") : uiKnown(service.label)
   const losses = service.areas.flatMap(area => area.losses)
   const included = service.areas.filter(area => area.enabled && !deferredEntraArea(service, area))
   const restore = !included.length ? "unknown" : included.every(area => area.restore === "present") ? "present" : included.some(area => area.restore === "missing") ? "missing" : "unknown"
@@ -125,41 +126,41 @@ function Service({ service, conditionalAccess, report, busy, toggle, run }: { se
       <div className="flex flex-wrap items-center gap-2">
         {service.id === "entra" && <User className="h-[18px] w-[18px] shrink-0" aria-hidden="true" />}
         <h3 className="font-medium text-gray-900">{label}</h3>
-        {needsAccess && <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-gray-700">Needs access</span>}
+        {needsAccess && <span className="rounded-full bg-secondary px-2 py-0.5 text-xs font-medium text-gray-700">{ui("common.needsAccess")}</span>}
       </div>
-      {MODULE_BY_ID.get(service.id)?.switchable && <Switch checked={service.enabled} disabled={busy} label={`Include ${label} in backups`} onChange={enabled => toggle(service, enabled)} />}
+      {MODULE_BY_ID.get(service.id)?.switchable && <Switch checked={service.enabled} disabled={busy} label={ui("settings.includeLabelInBackups", { label })} onChange={enabled => toggle(service, enabled)} />}
     </div>
-    {readerOnly && <NoticeCard className="mt-3" summary="Only the Backup Reader can back up this service."
-      details="Scheduled backups can read this service with the Backup Reader. Your sign-in can't read it." />}
+    {readerOnly && <NoticeCard className="mt-3" summary={ui("settings.onlyTheBackupReaderCan")}
+      details={ui("settings.scheduledBackupsCanReadThis")} />}
     {needsAccess && coverage && <NoticeCard className="mt-3" summary={needsAccessText([label])}
       action={report.clientId.toLowerCase() === TENUVAULT_CLIENT_ID &&
-        <Link className={noticeActionClass} to={signInSettings}>Review sign-in options</Link>}
+        <Link className={noticeActionClass} to={signInSettings}>{ui("settings.reviewSignInOptions")}</Link>}
       details={<>
-        <p>Your choice is saved. Backups skip this service until it can be read.</p>
-        <p>Ask a Microsoft administrator to approve backup access.</p>
-        <p className="font-medium">Areas needing access</p>
-        <ul className="list-disc pl-4">{backupAreaCoverage(coverage).missing.map(area => <li key={area}>{area}</li>)}</ul>
+        <p>{ui("settings.yourChoiceIsSavedBackups")}</p>
+        <p>{ui("settings.askAMicrosoftAdministratorTo")}</p>
+        <p className="font-medium">{ui("common.areasNeedingAccess")}</p>
+        <ul className="list-disc pl-4">{backupAreaCoverage(coverage).missing.map(area => <li key={area}>{uiKnown(area)}</li>)}</ul>
       </>} />}
-    <p className="mt-1 text-xs text-gray-500">{MODULE_BY_ID.get(service.id)?.description}</p>
+    <p className="mt-1 text-xs text-gray-500">{uiKnown(MODULE_BY_ID.get(service.id)?.description)}</p>
     <div className="mt-3 space-y-1">
-      <p className="text-xs text-gray-600">Backup: <PermissionState state={service.permissions} />. Restore: <PermissionState state={restore} />.</p>
-      {service.enabled && service.permissions === "present" && service.access === "restore" && service.missing.length > 0 && <p className="text-sm text-gray-600">Backup permissions are present. Restore needs: {service.missing.join(", ")}. The Backup and restore access level asks for these permissions. Choose Backup under Areas and access to request only backup permissions.</p>}
-      {!service.enabled && <p className="text-sm text-gray-600">Off. New manual and scheduled backups leave out this service.</p>}
-      {!service.hasTypes ? <p className="text-sm text-gray-600">This version has no backup types for {service.label} yet. Turning it on saves your choice; it does not back up these areas yet.</p> : service.enabled ? <Verification value={service.verified} /> : null}
-      {losses.length > 0 && <p className="text-sm text-amber-800">{losses.some(loss => loss.mode === "app-only") ? "The Backup Reader lost access, even if your sign-in verified a backup." : "Your sign-in lost access."} See the affected areas below.</p>}
-      {conditionalAccess && <p className="text-xs text-gray-600">Conditional Access: {conditionalAccess.enabled ? "On" : "Off"}, managed under Areas and access.</p>}
+      <p className="text-xs text-gray-600"><UiText id="settings.backupBackupRestoreRestore" values={{ backup: <PermissionState state={service.permissions} />, restore: <PermissionState state={restore} /> }} /></p>
+      {service.enabled && service.permissions === "present" && service.access === "restore" && service.missing.length > 0 && <p className="text-sm text-gray-600">{ui("settings.backupPermissionsArePresentRestore", { missing: service.missing.join(", ") })}</p>}
+      {!service.enabled && <p className="text-sm text-gray-600">{ui("settings.offNewManualAndScheduled")}</p>}
+      {!service.hasTypes ? <p className="text-sm text-gray-600">{ui("settings.thisVersionHasNoBackup", { serviceLabel: uiKnown(service.label) })}</p> : service.enabled ? <Verification value={service.verified} /> : null}
+      {losses.length > 0 && <p className="text-sm text-amber-800">{losses.some(loss => loss.mode === "app-only") ? ui("settings.theBackupReaderLostAccess") : ui("settings.yourSignInLostAccess")}{" "}{ui("settings.seeTheAffectedAreasBelow")}</p>}
+      {conditionalAccess && <p className="text-xs text-gray-600">{conditionalAccess.enabled ? ui("settings.conditionalAccessOnManagedUnder") : ui("settings.conditionalAccessOffManagedUnder")}</p>}
     </div>
     {service.enabled && service.missing.length > 0 && <div className="mt-3"><PermissionRoutes inApp report={report} missing={service.missing} /></div>}
     <details className="mt-3" data-service-details>
-      <summary className="cursor-pointer text-sm font-medium text-gray-700">Areas and access ({service.areas.length}{conditionalAccess ? " + Conditional Access" : ""})</summary>
+      <summary className="cursor-pointer text-sm font-medium text-gray-700">{conditionalAccess ? ui("settings.areasAndAccessCountConditional", { count: service.areas.length }) : ui("settings.areasAndAccessCount", { count: service.areas.length })}</summary>
       <div data-no-select className="my-3 space-y-1 text-xs text-gray-600">
-        <label className="flex flex-wrap items-center gap-2">Access to request
-          <select aria-label={`${label} access to request`} className="rounded-lg border border-border bg-card p-2 text-foreground" disabled={busy} value={service.access} onChange={event => run(() => bridge.services.setAccess(report.tenantId, service.id, event.target.value as "backup" | "restore"))}>
-            <option value="backup">Backup</option><option value="restore">Backup and restore</option>
+        <label className="flex flex-wrap items-center gap-2">{ui("settings.accessToRequest")}
+          <select aria-label={ui("settings.labelAccessToRequest", { label })} className="rounded-lg border border-border bg-card p-2 text-foreground" disabled={busy} value={service.access} onChange={event => run(() => bridge.services.setAccess(report.tenantId, service.id, event.target.value as "backup" | "restore"))}>
+            <option value="backup">{ui("common.backup")}</option><option value="restore">{ui("settings.backupAndRestore")}</option>
           </select>
         </label>
-        <p>This choice names the permissions to request. It grants nothing and does not block a restore your sign-in allows.</p>
-        {!privilegedRestoreEnabled && service.id === "entra" && <p>Restore for app registrations, enterprise apps, directory roles, PIM and administrative units comes in a later version.</p>}
+        <p>{ui("settings.thisChoiceNamesThePermissions")}</p>
+        {!privilegedRestoreEnabled && service.id === "entra" && <p>{ui("settings.restoreForAppRegistrationsEnterprise")}</p>}
       </div>
       {conditionalAccess && <Service service={conditionalAccess} report={report} busy={busy} toggle={toggle} run={run} />}
       {service.areas.map(area => <Area key={area.id} area={area} service={service} report={report} busy={busy} run={run} />)}
@@ -168,17 +169,19 @@ function Service({ service, conditionalAccess, report, busy, toggle, run }: { se
 }
 
 function SignInState({ label, state, storage = false }: { label: string; state: SignInHealth; storage?: boolean }) {
+  const ui = useUiText()
   return <div className="min-w-0 rounded-xl bg-muted p-3">
     <h3 className="text-sm font-medium text-gray-900">{label}</h3>
-    <p className="mt-1 text-xs text-gray-600">{(storage ? STORAGE_HEALTH_TEXT : SIGN_IN_HEALTH_TEXT)[state.state]}</p>
-    {state.checkedAt && <p className="mt-1 text-xs text-gray-500">Checked {healthDate(state.checkedAt)}</p>}
-    {state.code && <p className="mt-1 break-words text-xs text-gray-600">{state.code}{state.link && <>: <a href={state.link} target="_blank" rel="noreferrer" className="underline">Microsoft's description</a></>}</p>}
-    {state.state !== "healthy" && state.state !== "local" && <Link className="mt-2 inline-block text-xs font-medium text-blue-700 underline" to={settingsHref(storage ? "storage" : "signin")}>{storage ? "Open storage settings" : "Open sign-in settings"}</Link>}
+    <p className="mt-1 text-xs text-gray-600">{ui((storage ? STORAGE_HEALTH_TEXT : SIGN_IN_HEALTH_TEXT)[state.state])}</p>
+    {state.checkedAt && <p className="mt-1 text-xs text-gray-500">{ui("common.checkedCheckedAt", { checkedAt: healthDate(state.checkedAt) })}</p>}
+    {state.code && <p className="mt-1 break-words text-xs text-gray-600">{state.code}{state.link && <>: <a href={state.link} target="_blank" rel="noreferrer" className="underline">{ui("settings.microsoftsDescription")}</a></>}</p>}
+    {state.state !== "healthy" && state.state !== "local" && <Link className="mt-2 inline-block text-xs font-medium text-blue-700 underline" to={settingsHref(storage ? "storage" : "signin")}>{storage ? ui("settings.openStorageSettings") : ui("common.openSignInSettings")}</Link>}
   </div>
 }
 
 /** Each mounted tenant owns every request, error and receipt, so late answers cannot cross tenants. */
 function TenantServices({ tenantId, clientId, name, active }: { tenantId: string; clientId: string; name: string; active: boolean }) {
+  const ui = useUiText()
   const { hash } = useLocation()
   const [report, setReport] = useState<ConnectionHealthReport | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -254,7 +257,8 @@ function TenantServices({ tenantId, clientId, name, active }: { tenantId: string
     const sent = generation.current
     let confirmed = false
     if (!enabled && MODULE_BY_ID.get(service.id)?.defaultOn) {
-      const ok = await confirm({ title: `Turn off ${service.label}?`, description: `${MODULE_BY_ID.get(service.id)?.description} New manual backups and scheduled backups will stop backing up ${service.label}. Existing backups stay available.`, confirmLabel: `Turn off ${service.label}`, destructive: true })
+      const serviceLabel = uiKnown(service.label)
+      const ok = await confirm({ title: ui("settings.turnOffServiceLabel2", { serviceLabel }), description: ui("settings.descriptionNewManualBackupsAnd", { description: uiKnown(MODULE_BY_ID.get(service.id)?.description), serviceLabel }), confirmLabel: ui("settings.turnOffServiceLabel", { serviceLabel }), destructive: true })
       if (!ok || !alive.current || sent !== generation.current) return
       confirmed = true
     }
@@ -264,25 +268,29 @@ function TenantServices({ tenantId, clientId, name, active }: { tenantId: string
     {confirmDialog}
     <div data-no-select className="flex flex-wrap items-center gap-3">
       <h3 className="text-sm font-medium text-gray-900">{name}</h3>
-      <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => bridge.health.check(tenantId, true), true)}><RefreshCw className="size-4" aria-hidden="true" />Check again</Button>
-      {report && <span className="text-xs text-gray-500">As of {new Date(report.evaluatedAt).toLocaleString()}</span>}
+      <Button variant="outline" size="sm" disabled={busy} onClick={() => void run(() => bridge.health.check(tenantId, true), true)}><RefreshCw className="size-4" aria-hidden="true" />{ui("common.checkAgain")}</Button>
+      {report && <span className="text-xs text-gray-500">{ui("settings.asOfEvaluatedAt", { evaluatedAt: new Date(report.evaluatedAt).toLocaleString(uiLocale()) })}</span>}
     </div>
-    {busy && <p role="status" className="flex items-center gap-2 text-sm text-gray-600"><Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />Checking connection health...</p>}
-    {error && <p role="alert" className="text-sm text-red-700">Connection health could not be checked: {error} Select Check again.</p>}
+    {busy && <p role="status" className="flex items-center gap-2 text-sm text-gray-600"><Loader2 className="size-4 animate-spin motion-reduce:animate-none" aria-hidden="true" />{ui("settings.checkingConnectionHealth")}</p>}
+    {error && <p role="alert" className="text-sm text-red-700">{ui("settings.connectionHealthCouldNotBe", { error: uiKnown(error) })}</p>}
     {report && active && <>
       <div className="grid gap-2 sm:grid-cols-3">
-        <SignInState label="Microsoft Graph sign-in" state={report.graph} />
-        <div className="min-w-0 rounded-xl bg-muted p-3"><h3 className="text-sm font-medium text-gray-900">Backup Reader</h3>
-          <p className="mt-1 text-xs text-gray-600">{READER_HEALTH_TEXT[report.reader.state]}</p>
-          {report.reader.notAfter && <p className="mt-1 text-xs text-gray-500">Certificate expires {healthDate(report.reader.notAfter)}{report.reader.daysLeft !== undefined ? ` (${report.reader.daysLeft} days left)` : ""}.</p>}
-          {report.reader.code && <p className="mt-1 text-xs text-gray-600">{report.reader.code}{report.reader.link && <>: <a className="underline" href={report.reader.link} target="_blank" rel="noreferrer">Microsoft's description</a></>}</p>}
-          {report.reader.roleChange && <p className="mt-1 break-words text-xs text-gray-600">Added: {report.reader.roleChange.added.join(", ") || "none"}. Removed: {report.reader.roleChange.removed.join(", ") || "none"}.</p>}
-          <Link className="mt-2 inline-block text-xs font-medium text-blue-700 underline" to={settingsHref("background")}>Open Backup Reader settings</Link>
+        {report.readsAsApp
+          ? <div className="min-w-0 rounded-xl bg-muted p-3"><h3 className="text-sm font-medium text-gray-900">{ui("settings.microsoftGraphSignIn")}</h3><p className="mt-1 text-xs text-gray-600">{ui("settings.appSignInIsOnThis")}</p></div>
+          : <SignInState label={ui("settings.microsoftGraphSignIn")} state={report.graph} />}
+        <div className="min-w-0 rounded-xl bg-muted p-3"><h3 className="text-sm font-medium text-gray-900">{ui("settings.backupReader")}</h3>
+          <p className="mt-1 text-xs text-gray-600">{ui(READER_HEALTH_TEXT[report.reader.state])}</p>
+          {report.reader.notAfter && !report.reader.notAfter.startsWith("9999") && <p className="mt-1 text-xs text-gray-500">{report.reader.daysLeft !== undefined
+            ? ui("settings.certificateExpiresNotAfterCount", { notAfter: healthDate(report.reader.notAfter), count: report.reader.daysLeft })
+            : ui("settings.certificateExpiresNotAfter", { notAfter: healthDate(report.reader.notAfter) })}</p>}
+          {report.reader.code && <p className="mt-1 text-xs text-gray-600">{report.reader.code}{report.reader.link && <>: <a className="underline" href={report.reader.link} target="_blank" rel="noreferrer">{ui("settings.microsoftsDescription")}</a></>}</p>}
+          {report.reader.roleChange && <p className="mt-1 break-words text-xs text-gray-600">{ui("settings.addedAddedRemovedRemoved", { added: report.reader.roleChange.added.join(", ") || ui("common.noneInline"), removed: report.reader.roleChange.removed.join(", ") || ui("common.noneInline") })}</p>}
+          <Link className="mt-2 inline-block text-xs font-medium text-blue-700 underline" to={settingsHref("background")}>{ui("settings.openBackupReaderSettings")}</Link>
         </div>
-        <SignInState label="Backup storage" state={report.storage} storage />
+        <SignInState label={ui("common.backupStorage")} state={report.storage} storage />
       </div>
       {report.changes.length > 0 && <NoticeCard
-        summary={`Connection health found ${report.changes.length} ${report.changes.length === 1 ? "change" : "changes"}.`}
+        summary={ui("settings.connectionHealthFoundCountChanges", { count: report.changes.length })}
         details={<ul className="list-disc space-y-2 pl-4">{report.changes.map((change, index) => <li key={index}>{changeText(change, report.since)}</li>)}</ul>} />}
       {BACKUP_SERVICES.map(({ id }) => {
         const service = report.services.find(entry => entry.id === id)
@@ -294,6 +302,7 @@ function TenantServices({ tenantId, clientId, name, active }: { tenantId: string
 }
 
 export function ServicesSettings({ active = true }: { active?: boolean }) {
+  const ui = useUiText()
   const tenants = useTenants().filter(tenant => tenant.credentials?.tenantId)
   const { selectedTenant } = useSelectedTenant()
   const activeTenantId = selectedTenant?.credentials?.tenantId ?? ""
@@ -306,10 +315,10 @@ export function ServicesSettings({ active = true }: { active?: boolean }) {
   const id = useId()
   const current = tenants.find(tenant => tenant.credentials?.tenantId?.toLowerCase() === selected.toLowerCase()) ?? tenants[0]
   return <Card id="services">
-    <CardHeader><CardTitle>Services and permissions</CardTitle><CardDescription>Choose what each tenant backs up. Permissions come from a token check; a backup verifies what can actually be read. Health checks never open a sign-in window or block a backup.</CardDescription></CardHeader>
+    <CardHeader><CardTitle>{ui("settings.servicesAndPermissions")}</CardTitle><CardDescription>{ui("settings.chooseWhatEachTenantBacks")}</CardDescription></CardHeader>
     <CardContent className="space-y-4">
-      {tenants.length > 1 && <label data-no-select htmlFor={id} className="flex items-center gap-3 text-sm text-gray-700">Tenant<select id={id} value={current?.credentials?.tenantId} onChange={event => setSelected(event.target.value)} className="rounded-lg border border-border bg-card p-2 text-foreground">{tenants.map(tenant => <option key={tenant.id} value={tenant.credentials!.tenantId}>{tenant.name}</option>)}</select></label>}
-      {current ? <TenantServices key={`${current.credentials!.tenantId}/${current.credentials!.appId}`} tenantId={current.credentials!.tenantId} clientId={current.credentials!.appId} name={current.name} active={active} /> : <p className="text-sm text-gray-600">Connect and sign in to a tenant to see its services and permissions.</p>}
+      {tenants.length > 1 && <label data-no-select htmlFor={id} className="flex items-center gap-3 text-sm text-gray-700">{ui("common.tenant")}<select id={id} value={current?.credentials?.tenantId} onChange={event => setSelected(event.target.value)} className="rounded-lg border border-border bg-card p-2 text-foreground">{tenants.map(tenant => <option key={tenant.id} value={tenant.credentials!.tenantId}>{tenant.name}</option>)}</select></label>}
+      {current ? <TenantServices key={`${current.credentials!.tenantId}/${current.credentials!.appId}`} tenantId={current.credentials!.tenantId} clientId={current.credentials!.appId} name={current.name} active={active} /> : <p className="text-sm text-gray-600">{ui("settings.connectAndSignInTo")}</p>}
     </CardContent>
   </Card>
 }
@@ -317,34 +326,34 @@ export function ServicesSettings({ active = true }: { active?: boolean }) {
  * Delegated permissions used by specific features.
  */
 function OptionalPermissions({ entries, clientId, tenantId, checking }: { entries: OptionalPermissionStatus[]; clientId: string; tenantId: string; checking: boolean }) {
+  const ui = useUiText()
   const shared = clientId.toLowerCase() === TENUVAULT_CLIENT_ID
   const displayed = shared ? entries.filter(entry => entry.id === "conditionalAccessWatching" || entry.id === "groupRead") : entries
   return (
     <section aria-labelledby="optional-permissions-heading" className="space-y-2 border-t border-gray-100 pt-4 dark:border-gray-800">
-      <h3 id="optional-permissions-heading" className="text-sm font-medium text-gray-900">Feature permissions</h3>
+      <h3 id="optional-permissions-heading" className="text-sm font-medium text-gray-900">{ui("settings.featurePermissions")}</h3>
       {/* The text switches to "Checking" while Check again runs, so every finished check is announced, also when the result is unchanged. */}
       <p role="status" aria-live="polite" className="sr-only">
-        {checking ? "Checking feature permissions." : displayed.some((entry) => entry.granted === null) ? "Feature permissions could not be checked." : `${displayed.filter((entry) => entry.granted).length} of ${displayed.length} feature permissions granted.`}
+        {checking ? ui("settings.checkingFeaturePermissions") : displayed.some((entry) => entry.granted === null) ? ui("settings.featurePermissionsCouldNotBe") : ui("settings.grantedOfTotalFeaturePermissions", { granted: displayed.filter((entry) => entry.granted).length, total: displayed.length })}
       </p>
       {shared ? (
-        <p className="text-xs text-gray-500">The Intune packs include group read. Turn on Conditional Access change watching to include the audit log pack. <Link className="font-medium text-blue-800 underline" to={settingsHref("signin", `sign-in-${tenantId}`)}>Review TenuVault app permission packs</Link></p>
+        <p className="text-xs text-gray-500"><UiText id="settings.theIntunePacksIncludeGroup" components={{ a: <Link className="font-medium text-blue-800 underline" to={settingsHref("signin", `sign-in-${tenantId}`)} /> }} /></p>
       ) : <p className="text-xs text-gray-500">
-        For feature permissions with a setup switch, use that switch when creating a new app registration. You can also add the delegated permission in Entra, grant admin consent, then check again.
-        {" "}<span className="font-mono">-IncludeNotifications</span> adds <span className="font-mono">Mail.Send</span> and <span className="font-mono">User.Read.All</span>.
+        <UiText id="settings.forFeaturePermissionsWithA" components={{ span: <span className="font-mono" />, span1: <span className="font-mono" />, span2: <span className="font-mono" /> }} />
       </p>}
       <ul className="divide-y divide-gray-100 dark:divide-gray-800">
         {displayed.map((entry) => (
           <li key={entry.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm">
             {entry.granted === true ? <CheckCircle2 className="h-4 w-4 text-green-600" aria-hidden="true" /> : entry.granted === false ? <MinusCircle className="h-4 w-4 text-gray-400" aria-hidden="true" /> : <AlertCircle className="h-4 w-4 text-gray-400" aria-hidden="true" />}
-            <span className="font-medium text-gray-900">{entry.label}</span>
+            <span className="font-medium text-gray-900">{uiKnown(entry.label)}</span>
             <span className="font-mono text-xs text-gray-600">{entry.permissions.join(", ")}</span>
-            <span className="text-xs text-gray-500">{entry.granted === true ? "Granted" : entry.granted === false ? `Not granted: ${entry.missing.join(", ")}` : "Could not be checked"}</span>
-            {entry.id === "groupRecipients" && <span className="text-xs text-gray-500">Also needs Group read.</span>}
-            {!shared && entry.id === "groupRead" && <span className="basis-full text-xs text-gray-500">Included in new app registrations. For an older registration, add the delegated GroupMember.Read.All permission in Entra and grant admin consent, then select Check again.</span>}
+            <span className="text-xs text-gray-500">{entry.granted === true ? ui("settings.granted") : entry.granted === false ? ui("settings.notGrantedMissing", { missing: entry.missing.join(", ") }) : ui("common.couldNotBeChecked")}</span>
+            {entry.id === "groupRecipients" && <span className="text-xs text-gray-500">{ui("settings.alsoNeedsGroupRead")}</span>}
+            {!shared && entry.id === "groupRead" && <span className="basis-full text-xs text-gray-500">{ui("settings.includedInNewAppRegistrations")}</span>}
             {!shared && entry.granted === false && (
               <span className="ml-auto flex flex-wrap items-center gap-2 text-xs text-gray-500">
-                {entry.setupSwitch && <span>New app registration: <span className="font-mono">{entry.setupSwitch}</span></span>}
-                <a href={entraApiPermissionsUrl(clientId, tenantId)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">Open in Entra<ExternalLink className="h-3 w-3" aria-hidden="true" /></a>
+                {entry.setupSwitch && <span><UiText id="settings.newAppRegistrationSetupSwitch" values={{ setupSwitch: entry.setupSwitch }} components={{ span: <span className="font-mono" /> }} /></span>}
+                <a href={entraApiPermissionsUrl(clientId, tenantId)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 underline underline-offset-2">{ui("common.openInEntra")}<ExternalLink className="h-3 w-3" aria-hidden="true" /></a>
               </span>
             )}
           </li>

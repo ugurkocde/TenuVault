@@ -56,6 +56,7 @@ export type GroupPreviewEntry = {
   status: GroupPreviewStatus
   displayName?: string
   liveDisplayName?: string
+  caReferencedGroupId?: string
   isDynamic?: boolean
   canRecreate?: boolean
   blocker?: string
@@ -79,7 +80,7 @@ export type GroupRestorePreview = {
 
 export type GroupResolutionDecision =
   | { sourceGroupId: string; action: "remap"; targetGroupId: string }
-  | { sourceGroupId: string; action: "recreate" }
+  | { sourceGroupId: string; action: "recreate"; approval?: { kind: "ca-referenced-group"; targetGroupId: string } }
   | { sourceGroupId: string; action: "skip" }
 
 export type GroupResolutionOutcome = {
@@ -106,6 +107,12 @@ const builtInTargets = new Set([
 
 export function isDynamicGroup(group: Pick<AssignedGroupSnapshot, "groupTypes">): boolean {
   return group.groupTypes.includes("DynamicMembership")
+}
+
+/** An empty assigned group is complete only if the members list was actually read. */
+export function hasCompleteMembership(group: AssignedGroupSnapshot): boolean {
+  if (group.membersIncomplete) return false
+  return isDynamicGroup(group) ? Boolean(group.membershipRule?.trim()) : Array.isArray(group.members)
 }
 
 export function memberTypeFromOData(odataType: unknown): AssignedGroupMemberType {
@@ -221,6 +228,10 @@ export function parseGroupResolutions(value: unknown): GroupResolutionDecision[]
     if (entry.action === "remap") {
       if (!isGuid(entry.targetGroupId)) throw new Error("A remap needs a valid target group ID.")
       return { sourceGroupId, action: "remap", targetGroupId: normalizeGuid(entry.targetGroupId) }
+    }
+    if (entry.action === "recreate" && entry.approval !== undefined) {
+      if (!isRecord(entry.approval) || entry.approval.kind !== "ca-referenced-group" || !isGuid(entry.approval.targetGroupId)) throw new Error("Review this group's Conditional Access usage.")
+      return { sourceGroupId, action: "recreate", approval: { kind: "ca-referenced-group", targetGroupId: normalizeGuid(entry.approval.targetGroupId) } }
     }
     if (entry.action === "recreate" || entry.action === "skip") return { sourceGroupId, action: entry.action }
     throw new Error("Choose remap, recreate or skip for each group resolution.")

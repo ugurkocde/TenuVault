@@ -1126,6 +1126,17 @@ describe("Azure watcher heartbeat", () => {
 })
 
 describe("missed scheduled slots", () => {
+  it("sends a single missed alert with the skip reason instead of a catch-up message", async () => {
+    const w = world()
+    const channel = await addWebhook(w)
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-rule", eventTypes: ["backup.missed"], minSeverity: "info", channelIds: [channel.id] })
+    const slot = "2026-10-17T02:00:00.000Z"
+    const skipReason = "Paused: another computer runs this tenant's schedule"
+    expect((await emitLateBackup(w.deps, TENANT_A, slot, { skipReason })).created).toBe(1)
+    expect((await emitLateBackup(w.deps, TENANT_A, slot)).created).toBe(0)
+    expect(JSON.parse(String(w.posts[0]!.init.body))).toMatchObject({ type: "backup.missed", summary: skipReason })
+  })
+
   it("sends one backup.missed per slot as a warning", async () => {
     const w = world()
     const channel = await addWebhook(w)

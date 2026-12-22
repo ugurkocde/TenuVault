@@ -1,3 +1,4 @@
+import { gitArchive, gitRefs } from "./oib-github"
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -61,16 +62,14 @@ function github(options: { main?: string; offline?: boolean; manifest?: unknown;
     requested.push(url)
     if (options.offline) throw new TypeError("fetch failed")
     if (url.endsWith("/releases.json")) return Response.json(options.manifest ?? MANIFEST)
-    const ref = /\/commits\/([^?]+)$/.exec(url)?.[1]
-    if (ref) {
-      const name = decodeURIComponent(ref)
-      if (options.brokenRefs?.includes(name)) return new Response("rate limited", { status: 403 })
-      const sha = name === "main" ? options.main ?? MAIN : COMMITS[name]
-      if (!sha) return new Response("Not Found", { status: 404 })
-      return Response.json({ sha, commit: { committer: { date: "2026-09-30T00:00:00Z" } } })
+    if (url.includes("/info/refs?")) {
+      const entries = Object.entries(COMMITS).filter(([name]) => !options.brokenRefs?.includes(name))
+      const refs = Object.fromEntries(entries.map(([name, sha]) => [`${name.endsWith("-beta") ? "heads" : "tags"}/${name}`, sha]))
+      return gitRefs(options.main ?? MAIN, { ...refs, "tags/windows-v4.0": "7".repeat(40), "tags/windows-v4.0^{}": V40 })
     }
-    if (url.includes("/git/trees/")) return Response.json({ truncated: false, tree: [{ type: "blob", path: WIN }, { type: "blob", path: MACOS }, { type: "blob", path: "README.md" }] })
-    if (url.startsWith("https://raw.githubusercontent.com/")) return Response.json({ name: url.includes("MACOS") ? "Mac - OIB - SC - Test" : "Win - OIB - SC - Test", settings: [] })
+    if (url.startsWith("https://codeload.github.com/")) return gitArchive(url.split("/").at(-1)!, {
+      [WIN]: { name: "Win - OIB - SC - Test", settings: [] }, [MACOS]: { name: "Mac - OIB - SC - Test", settings: [] }, "README.md": "README",
+    })
     throw new Error(`Unexpected source: ${url}`)
   })
   vi.stubGlobal("fetch", fetcher)
@@ -141,7 +140,7 @@ it("drops manifest releases whose tag or branch is not a release of that platfor
 it("resolves main and every manifest release, pinning each to its tag or beta branch commit", async () => {
   const { fetcher } = github()
   const versions = await oibVersions()
-  expect(versions.main).toEqual({ commit: MAIN, committedAt: "2026-09-30T00:00:00Z" })
+  expect(versions.main).toEqual({ commit: MAIN })
   expect(versions.platforms).toEqual([
     { platform: "windows", status: "available", changelog: "/WINDOWS/CHANGELOG.md" },
     { platform: "macos", status: "available" },
@@ -151,9 +150,9 @@ it("resolves main and every manifest release, pinning each to its tag or beta br
   ])
   // Newest first by release date: iOS v1.0 beta, Windows v4.0, Windows v3.8, macOS v2.0 beta, macOS v1.0.
   expect(versions.releases.map(r => `${r.tag}@${r.commit}`)).toEqual([`ios-v1.0-beta@${IOSBETA}`, `windows-v4.0@${V40}`, `windows-v3.8@${V38}`, `macos-v2.0-beta@${MACBETA}`, `macos-v1.0@${MAC}`])
-  // Manifest, main and five distinct release refs; a second read is cached.
+  // One advertisement and the pinned manifest, regardless of the number of releases.
   await oibVersions()
-  expect(fetcher).toHaveBeenCalledTimes(7)
+  expect(fetcher).toHaveBeenCalledTimes(2)
 })
 
 it("defaults to the newest non-prerelease release, and to the newest release when prereleases are allowed", async () => {
@@ -207,7 +206,7 @@ it("names a release commit after its release, and downloads it once for every la
   expect(untagged.catalog.reference).toContain("· windows-v4.0 @")
   expect(tagged.catalog.reference).toContain("· windows-v4.0 @")
   expect((await oibPack("windows", V40, "windows-v4.0")).reference).toContain("· windows-v4.0 @")
-  expect(requested.filter(url => url.includes(encodeURIComponent("Win - OIB - SC - Test.json")))).toHaveLength(1)
+  expect(requested.filter(url => url.startsWith("https://codeload.github.com/"))).toHaveLength(1)
   expect((await loadPack("macos", V40)).catalog.reference).toContain("macOS · main @")
 })
 
@@ -215,8 +214,8 @@ it("lists the repository once per commit and downloads a pack once for concurren
   const { requested } = github()
   await oibVersions()
   await Promise.all([loadPack("windows", MAIN), loadPack("windows", MAIN), loadPack("macos", MAIN)])
-  expect(requested.filter(url => url.includes("/git/trees/"))).toHaveLength(1)
-  expect(requested.filter(url => url.includes(encodeURIComponent("Win - OIB - SC - Test.json")))).toHaveLength(1)
+  expect(requested.some(url => url.startsWith("https://api.github.com/"))).toBe(false)
+  expect(requested.filter(url => url.startsWith("https://codeload.github.com/"))).toHaveLength(1)
   expect(oibDownloads()).toEqual([])
 })
 
@@ -251,7 +250,7 @@ it("downloads again when a cached pack is damaged", async () => {
   const { requested } = github()
   await oibVersions()
   expect((await loadPack("windows", MAIN)).catalog.policies).toHaveLength(1)
-  expect(requested.some(url => url.startsWith("https://raw.githubusercontent.com/"))).toBe(true)
+  expect(requested.some(url => url.startsWith("https://codeload.github.com/"))).toBe(true)
 })
 
 it("fails without GitHub and without stored versions, and retries on the next call", async () => {
@@ -366,4 +365,25 @@ it("reads versions stored before the manifest when offline", async () => {
   expect(versions.releases).toEqual([{ platform: "windows", version: "4.0", channel: "stable", prerelease: false, releaseDate: "2026-09-30T00:00:00Z", branch: "main", tag: "windows-v4.0", commit: V40 }])
   expect(versions.platforms).toEqual([{ platform: "windows", status: "available" }])
   expect(platformStatus(versions, "byod")).toBe("available")
+})
+
+it.each([403, 429])("explains a GitHub refusal (%s) and retries immediately on request", async status => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status, headers: { "Retry-After": "120" } })))
+  await expect(oibVersions()).rejects.toThrow("This network may have reached a request limit. Retry in 2 minutes.")
+  github()
+  expect((await oibVersions(true)).main.commit).toBe(MAIN)
+})
+
+it("rejects a truncated Git listing before loading any commit", async () => {
+  const text = await gitRefs(MAIN).text()
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(text.slice(0, -4))))
+  await expect(resolveMain()).rejects.toThrow("incomplete list")
+  await expect(loadPack("windows", MAIN)).rejects.toThrow("Reload")
+})
+
+it("caps expansion of compressed policies", async () => {
+  github()
+  await resolveMain()
+  vi.stubGlobal("fetch", vi.fn(() => gitArchive(MAIN, { [WIN]: "x".repeat(5_000_001) })))
+  await expect(loadPack("windows", MAIN)).rejects.toThrow("larger than expected")
 })

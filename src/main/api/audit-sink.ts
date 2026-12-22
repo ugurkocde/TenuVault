@@ -7,6 +7,7 @@ import { AuditEventType, AuditResult, AuditSeverity, type AuditJob, type AuditJo
 import { projectEntry, projectItem } from '~/lib/audit/projection'
 import { pendingEvents, queueEvent, queuedAccounts } from '~/lib/audit/outbox'
 import { AuditStorageService } from '~/lib/audit/storage'
+import { executionMetadata } from './execution-metadata'
 
 export interface AuditBinding {
   tenantId: string
@@ -125,11 +126,13 @@ export class AuditSink {
   }
 
   private entry(binding: AuditBinding, input: CreateAuditLogInput, stamp?: { id: string; timestamp: string }): AuditLogEntry {
+    const mcpMeta = executionMetadata.getStore()
+    const isMcp = mcpMeta?.trigger === 'mcp'
     return projectEntry({
       ...input, id: stamp?.id ?? randomUUID(), timestamp: stamp?.timestamp ?? new Date().toISOString(),
       result: input.result ?? AuditResult.SUCCESS, severity: input.severity ?? AuditSeverity.INFO,
       user: { ...binding.user, tenantId: binding.tenantId.toLowerCase() },
-      context: { ipAddress: 'unknown', userAgent: 'TenuVault Desktop', correlationId: input.job?.operationId },
+      context: { ipAddress: 'unknown', userAgent: isMcp ? 'TenuVault Desktop (MCP)' : 'TenuVault Desktop', correlationId: isMcp ? mcpMeta?.correlationId : input.job?.operationId },
     })
   }
 

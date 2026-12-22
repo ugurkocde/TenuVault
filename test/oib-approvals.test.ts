@@ -1,3 +1,4 @@
+import { gitArchive, gitRefs } from "./oib-github"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import fixtures from "./fixtures/maa/errors.json"
 import { handleOib, setOibStore } from "../src/main/oib/service"
@@ -49,12 +50,8 @@ function lab(state: Lab) {
     const url = String(input)
     const method = init?.method ?? "GET"
     const headers = new Headers(init?.headers)
-    if (url.endsWith("/commits/main")) return Response.json({ sha: commit, commit: { committer: { date: "2026-09-01T00:00:00Z" } } })
-    if (url.includes("/git/trees/")) return Response.json({ truncated: false, tree: [{ type: "blob", path: "WINDOWS/PolicyManifest.json" }, { type: "blob", path: SC }] })
-    if (url.startsWith("https://raw.githubusercontent.com/")) {
-      if (url.endsWith("PolicyManifest.json")) return Response.json(manifest)
-      return Response.json({ "@odata.type": "#microsoft.graph.deviceManagementConfigurationPolicy", id: "author", name: NAME, description: `OIBID:${OIB_A}`, platforms: "windows10", technologies: "mdm", settings: [setting(1)] })
-    }
+    if (url.includes("/info/refs?")) return gitRefs(commit)
+    if (url.startsWith("https://codeload.github.com/")) return gitArchive(commit, { "WINDOWS/PolicyManifest.json": manifest, [SC]: { "@odata.type": "#microsoft.graph.deviceManagementConfigurationPolicy", id: "author", name: NAME, description: `OIBID:${OIB_A}`, platforms: "windows10", technologies: "mdm", settings: [setting(1)] } })
     if (url.includes("oauth2")) return Response.json({ access_token: token(state.appOnly) })
     const path = url.replace("https://graph.microsoft.com/beta/", "")
     const request = /^deviceManagement\/operationApprovalRequests\/([^/?]+)$/.exec(path)

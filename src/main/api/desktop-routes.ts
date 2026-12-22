@@ -1,5 +1,6 @@
 import type { BackupEngine, BackupJob } from "../backup/engine"
 import { normalizeScope, type BackupScope } from "../../shared/intune/scope"
+import { executionMetadata } from "./execution-metadata"
 import type { RouteModule } from "./host"
 import type { NextRequest } from "./next-server-shim"
 
@@ -22,11 +23,16 @@ interface BackupBody {
  *
  * Without a scope, the tenant's saved scope applies.
  */
-export function backupRoutes(engine: BackupEngine, scopeFor: (tenantId: string) => BackupScope = () => ({ excluded: [] })): Record<string, RouteModule> {
+export function backupRoutes(engine: BackupEngine, scopeFor: (tenantId: string) => BackupScope = () => ({ excluded: [] }),
+  blocker?: (tenantId: string, storageAccount: string) => string | undefined): Record<string, RouteModule> {
   return {
     "/api/backup/start": {
       POST: async (request: NextRequest) => {
         const body = (await request.json().catch(() => ({}))) as BackupBody
+        if (typeof body?.tenantId === "string" && typeof body.storageAccountName === "string") {
+          const reason = blocker?.(body.tenantId, body.storageAccountName)
+          if (reason) return Response.json({ error: reason }, { status: 409 })
+        }
         if (body?.retryOf !== undefined) {
           const source = typeof body.retryOf === "string" ? engine.get(body.retryOf) : undefined
           if (!source || typeof body.tenantId !== "string" || typeof body.storageAccountName !== "string"
@@ -50,7 +56,14 @@ export function backupRoutes(engine: BackupEngine, scopeFor: (tenantId: string) 
       POST: async (request: NextRequest) => {
         const body = (await request.json().catch(() => ({}))) as BackupBody
         const job = body.jobId ? engine.get(body.jobId) : undefined
-        if (!job) return Response.json({ error: "This backup job is no longer available." }, { status: 404 })
+        const mcp = executionMetadata.getStore()?.trigger === "mcp"
+        if (!job || (mcp && (body.tenantId?.toLowerCase() !== job.tenantId.toLowerCase() ||
+          body.storageAccountName?.toLowerCase() !== job.storageAccountName.toLowerCase()))) return Response.json({ error: "This backup job is no longer available." }, { status: 404 })
+        if (mcp) {
+          // The desktop view also carries diagnostic output, exceptions and per-item data.
+          const { jobId, status, progress, startTime, endTime, isComplete, isSuccessful, canRetryFailed } = jobStatus(job)
+          return Response.json({ jobId, status, progress, startTime, endTime, isComplete, isSuccessful, canRetryFailed })
+        }
         return Response.json(jobStatus(job))
       },
     },

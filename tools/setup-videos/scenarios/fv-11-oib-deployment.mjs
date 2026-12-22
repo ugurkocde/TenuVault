@@ -40,10 +40,6 @@ export const scenario = {
     "src/renderer/components/oib/ReviewDeploy.tsx",
     "src/renderer/components/oib/AssignmentEditor.tsx",
   ],
-  disclosure: {
-    badgeText: "Desktop demo · Simulated baseline review",
-    transcriptLine: "Silent walkthrough using a simulated release, tenant comparison, and group directory. The walkthrough ends at review. No policies or assignments are deployed.",
-  },
   intro: {
     eyebrow: "TenuVault Desktop", title: "Review an OpenIntuneBaseline deployment",
     subtitleLines: ["Select a platform and policies, then review the pilot group."], durationSeconds: 4,

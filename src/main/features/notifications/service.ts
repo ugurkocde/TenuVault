@@ -7,9 +7,10 @@ import { hasConditions, isChangeEventType, parseConditions, parseDelivery, planC
 import { DEFAULT_CARD_LAYOUT, parseCardLayout, styleFor, type CardLayout } from "../../../shared/notifications/layout"
 import { ENTRA_AUDIT_FILTER, ENTRA_AUDIT_SELECT, mapEntraAuditEvent, type EntraAuditRaw } from "../../../shared/notifications/entra"
 import { allows } from "../../../shared/plans"
-import { withTenantConnection, type FeatureDeps } from "../deps"
+import { canRead, withTenantConnection, type FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
-import type { Stored } from "../records"
+import { MAX_RECORDS, type Stored } from "../records"
+import { auditEvents, nextAuditPath, resumeAuditPath } from "./audit-page"
 import { retryable } from "../health-review/rules"
 import {
   MAX_DELIVERY_LOG,
@@ -205,43 +206,43 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
   const selected = options.channelIds ?? matchingChannelIds(rulesOf(deps, tenant), channels, envelope)
   const existing = outboxOf(deps, tenant)
   const legacyPreference = auditWatchOf(deps, tenant)?.includeActor
-  let created = 0
-  const createdChannelIds: string[] = []
+  const toQueue: Stored<ChannelRecord>[] = []
   const coveredChannelIds: string[] = []
-  for (const channelId of selected) {
+  for (const channelId of new Set(selected)) {
     const channel = channels.find((entry) => entry.id === channelId)
     if (!channel || !channel.enabled) continue
-    // A pending or sent intent already covers this event; a failed one does not block a fresh emission.
-    if (existing.some((entry) => entry.channelId === channelId && entry.eventId === envelope.eventId && entry.state !== "failed")) {
-      coveredChannelIds.push(channelId)
-      continue
-    }
     coveredChannelIds.push(channelId)
-    deps.records.create<OutboxRecord>(DOMAINS.notificationOutbox, tenant, {
-      channelId,
-      channelTitle: channel.title,
-      eventId: envelope.eventId,
-      envelope: envelopeForChannel(envelope, channel, legacyPreference),
-      state: "pending",
-      attempts: 0,
-      nextAttemptAt: deps.now().toISOString(),
-      lastError: null,
-      lastStatus: null,
-      sentAt: null,
-    }, { actor: null, reason: `Queued ${envelope.type} for ${channel.title}` })
-    created++
-    createdChannelIds.push(channelId)
+    // Deduplicate before pruning sent history, including when the queue is at capacity.
+    if (!existing.some((entry) => entry.channelId === channelId && entry.eventId === envelope.eventId && entry.state !== "failed")) {
+      toQueue.push(channel)
+    }
   }
-  if (created > 0) pruneOutbox(deps, tenant)
+  if (toQueue.length) {
+    if (existing.filter((entry) => entry.state === "pending").length + toQueue.length > MAX_RECORDS) {
+      throw new Error("The notification queue is full. Check pending deliveries and retry after they clear.")
+    }
+    deps.records.batch(() => {
+      // Free completed slots before create checks capacity. Never discard pending deliveries.
+      const keep = Math.max(0, MAX_OUTBOX_KEPT - toQueue.length)
+      if (existing.length > keep) deps.records.prune<OutboxRecord>(DOMAINS.notificationOutbox, tenant, keep, (entry) => entry.state !== "pending", "createdAt")
+      for (const channel of toQueue) {
+        deps.records.create<OutboxRecord>(DOMAINS.notificationOutbox, tenant, {
+          channelId: channel.id,
+          channelTitle: channel.title,
+          eventId: envelope.eventId,
+          envelope: envelopeForChannel(envelope, channel, legacyPreference),
+          state: "pending",
+          attempts: 0,
+          nextAttemptAt: deps.now().toISOString(),
+          lastError: null,
+          lastStatus: null,
+          sentAt: null,
+        }, { actor: null, reason: `Queued ${envelope.type} for ${channel.title}` })
+      }
+    })
+  }
   if (!options.deferFlush) await flushOutbox(deps, tenant, options)
-  return { created, channelIds: createdChannelIds, coveredChannelIds }
-}
-
-function pruneOutbox(deps: FeatureDeps, tenantId: string): void {
-  const entries = outboxOf(deps, tenantId)
-  if (entries.length <= MAX_OUTBOX_KEPT) return
-  const removable = entries.filter((entry) => entry.state !== "pending")
-  for (const entry of removable.slice(0, entries.length - MAX_OUTBOX_KEPT)) deps.records.remove(DOMAINS.notificationOutbox, tenantId, entry.id)
+  return { created: toQueue.length, channelIds: toQueue.map((channel) => channel.id), coveredChannelIds }
 }
 
 const flushing = new WeakMap<FeatureDeps, Set<string>>()
@@ -380,7 +381,7 @@ async function attemptChannelDelivery(deps: FeatureDeps, tenantId: string, chann
 type GraphItem = Record<string, unknown>
 
 async function deliverEmail(deps: FeatureDeps, tenantId: string, channel: ChannelRecord, envelope: NotificationEnvelope, base: { at: string; test: boolean }, signal?: AbortSignal): Promise<ChannelDelivery> {
-  const graph = await deps.graph(tenantId)
+  const graph = await deps.graph(tenantId, { person: true })
   signal?.throwIfAborted()
   const recipients = await resolveRecipients(graph, channel, signal)
   signal?.throwIfAborted()
@@ -584,8 +585,10 @@ async function pollSource(deps: FeatureDeps, tenant: string, service: ChangeServ
     const seenNow: Array<{ id: string; at: string }> = []
     let newestSeenAt: string | null = null
     const freshPath = source.freshPath(since.toISOString())
-    let path: string | null = state.continuation ?? freshPath
-    let resumed = Boolean(state.continuation)
+    let first = resumeAuditPath(freshPath, state.continuation, state.watermark ? source.freshPath(state.watermark) : undefined)
+    let path: string | null = first
+    let resumed = first !== freshPath
+    const pagesSeen = new Set<string>()
     let pages = 0
     // Events read on the page the poll stopped inside. That page is stored as the
     // continuation and read again from the top, so its events stay deduped whatever their age.
@@ -600,7 +603,7 @@ async function pollSource(deps: FeatureDeps, tenant: string, service: ChangeServ
         // A stored continuation can expire; restart once from the overlap query.
         if (resumed && response.status === 400) {
           resumed = false
-          path = freshPath
+          first = path = freshPath
           continue
         }
         if (response.status === 403) throw new Error(source.denied)
@@ -608,8 +611,7 @@ async function pollSource(deps: FeatureDeps, tenant: string, service: ChangeServ
       }
       resumed = false
       pageSeen = []
-      const values = Array.isArray(response.body.value) ? (response.body.value as Array<Record<string, unknown>>) : []
-      for (const raw of values) {
+      for (const raw of auditEvents(response.body)) {
         const change = source.map(raw)
         if (!change) continue
         seenNow.push({ id: change.auditId, at: change.at })
@@ -621,11 +623,12 @@ async function pollSource(deps: FeatureDeps, tenant: string, service: ChangeServ
         }
         if (collected.length >= MAX_AUDIT_EVENTS_PER_POLL) break
       }
+      const next = nextAuditPath(response.body, first, pagesSeen)
       if (collected.length >= MAX_AUDIT_EVENTS_PER_POLL) {
         stoppedInPage = true
         break
       }
-      path = nextPath(response.body)
+      path = next
     }
     // The admin may have turned the service off, or off and on again (a fresh start), while
     // Graph was answering. Then this result is history: send nothing and keep nothing.
@@ -821,7 +824,7 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
     saveWatcherSync(deps, tenantId, { error, errorAt: deps.now().toISOString() }, actor, `Watcher alerts not updated: ${error}`)
     return { ok: false, error, status }
   }
-  if (options.requireOwnership !== false && !auditWatchOf(deps, tenantId)?.externalWatcher) return { ok: false, error: "No Azure watcher owns change alerts for this tenant. Turn on \"An Azure watcher handles change alerts\" in the Watching tab first.", status: 409 }
+  if (options.requireOwnership !== false && !auditWatchOf(deps, tenantId)?.externalWatcher) return { ok: false, error: "No Azure watcher owns change alerts for this tenant. Turn on \"An Azure watcher owns change alerts for this tenant\" under Change watching first.", status: 409 }
   if (!deps.watcherAlertsWrite) return fail("This version of TenuVault cannot write to the watcher's storage.", 501)
   if (options.requireOwnership !== false && deps.watcherHeartbeat) {
     const heartbeat = await deps.watcherHeartbeat(tenantId).catch((error: unknown) => ({
@@ -907,7 +910,7 @@ export async function tick(deps: FeatureDeps, options: NotificationOptions = {})
       }
       const services = enabledServices(watch)
       if (services.length === 0) continue
-      if (!deps.actor(tenantId)) continue
+      if (!canRead(deps, tenantId)) continue
       const interval = Math.max(5, watch.intervalMinutes) * 60_000
       const due = services.some((service) => {
         const lastPollAt = sourceStateOf(watch, service).lastPollAt

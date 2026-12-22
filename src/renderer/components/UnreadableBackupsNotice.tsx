@@ -1,10 +1,12 @@
+import { UiText, uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useState } from "react"
 import { Loader2, Upload } from "lucide-react"
 import { Button } from "~/components/ui/button"
+import { DAMAGED_BACKUP_FILES_URL } from "../../shared/damaged-files"
 import type { BackupSettings } from "../../shared/ipc"
 import { bridge } from "../lib/bridge"
 import { announceBackupSettings } from "../lib/local-inventory"
-import { NoticeCard } from "./NoticeCard"
+import { NoticeCard, noticeActionClass } from "./NoticeCard"
 import { RecoveryKeyImport } from "./RecoveryKeyImport"
 
 interface UnreadableBackupsNoticeProps {
@@ -13,6 +15,7 @@ interface UnreadableBackupsNoticeProps {
   affected: boolean
   /** The folder is being checked again, for example after one of the notice's actions. */
   checking: boolean
+  onRetry?: () => void
   onChange: (settings: BackupSettings) => void
 }
 
@@ -22,7 +25,8 @@ interface UnreadableBackupsNoticeProps {
  * and new backups are saved, but nothing in the folder is deleted until the admin imports that
  * recovery key or keeps this device's backups in another folder; the notice offers both.
  */
-export function UnreadableBackupsNotice({ settings, affected, checking, onChange }: UnreadableBackupsNoticeProps) {
+export function UnreadableBackupsNotice({ settings, affected, checking, onChange, onRetry }: UnreadableBackupsNoticeProps) {
+  const ui = useUiText()
   const [importing, setImporting] = useState(false)
   // One folder change or key import at a time: a slower answer must not replace a newer one.
   const [pending, setPending] = useState(false)
@@ -50,7 +54,7 @@ export function UnreadableBackupsNotice({ settings, affected, checking, onChange
       const next = await bridge.backups.chooseFolder()
       // A cancelled picker keeps the folder; there is nothing new to report.
       if (next.localFolder === settings.localFolder) return onChange(next)
-      update(next, "The folder you chose also has backups this device cannot read. Import their recovery key or choose an empty folder.")
+      update(next, ui("unreadableBackupsNotice.theFolderYouChoseAlso"))
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught))
     } finally {
@@ -60,35 +64,36 @@ export function UnreadableBackupsNotice({ settings, affected, checking, onChange
 
   return (
     <NoticeCard
-      summary="This folder has backups this device cannot read"
+      summary={ui("unreadableBackupsNotice.thisFolderHasBackupsThis")}
+      revealDetails={!!onRetry}
       details={
         <p>
-          Some backups in <span className="break-all font-mono text-xs">{settings.localFolder}</span> were made with a
-          different recovery key, for example by another device or an earlier installation, or are damaged or missing. Your other
-          backups still work and new backups are saved, but older backups are not deleted until you import that recovery
-          key or choose another folder.
-          <button type="button" className="ml-2 underline" disabled={checking || pending} onClick={() => void chooseFolder()}>Choose another folder</button>
+          <UiText id="unreadableBackupsNotice.someBackupsInFolderWere" values={{ folder: settings.localFolder }} components={{ span: <span className="break-all font-mono text-xs" /> }} />
+          <button type="button" className="ml-2 underline" disabled={checking || pending} onClick={() => void chooseFolder()}>{ui("unreadableBackupsNotice.chooseAnotherFolder")}</button>
+          {onRetry && <button type="button" className="ml-2 underline" disabled={checking || pending} onClick={onRetry}>{ui("common.retry")}</button>}
+          <a href={DAMAGED_BACKUP_FILES_URL} className={`ml-2 ${noticeActionClass}`}
+            onClick={(event) => { event.preventDefault(); void bridge.app.openExternal(DAMAGED_BACKUP_FILES_URL) }}>{ui("common.learnMore")}</a>
         </p>
       }
       action={<Button type="button" variant="outline" size="sm" className="bg-white" disabled={checking || pending} onClick={() => setImporting((value) => !value)}>
-        <Upload className="mr-2 h-4 w-4" /> Import recovery key
+        <Upload className="mr-2 h-4 w-4" /> {ui("common.importRecoveryKey")}
       </Button>}
     >
       {importing && (
         <RecoveryKeyImport
           onImported={(next) => {
             setImporting(false)
-            update(next, "This device still cannot read some of these backups. Import the recovery key that made them, or choose another folder.")
+            update(next, ui("unreadableBackupsNotice.thisDeviceStillCannotRead"))
           }}
           onError={setError}
           onBusyChange={setPending}
         />
       )}
       {checking && (
-        <p className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Checking the backups in the folder...</p>
+        <p className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> {ui("unreadableBackupsNotice.checkingTheBackupsInThe")}</p>
       )}
       {!checking && stillUnreadable && <p className="text-red-700">{stillUnreadable}</p>}
-      {error && <p className="text-red-700">{error}</p>}
+      {error && <p className="text-red-700">{uiKnown(error)}</p>}
     </NoticeCard>
   )
 }

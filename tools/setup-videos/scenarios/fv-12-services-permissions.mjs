@@ -45,10 +45,6 @@ export const scenario = {
     "src/renderer/components/AddPermissions.tsx",
     "src/shared/services/modules.ts",
   ],
-  disclosure: {
-    badgeText: "Desktop demo · Simulated access",
-    transcriptLine: "Silent walkthrough using simulated connection health, service selections, backup evidence, and missing permissions. The dialog previews make no changes and open no sign-in.",
-  },
   intro: {
     eyebrow: "TenuVault Desktop", title: "Check services and permissions",
     subtitleLines: ["See what is included in backups and where access needs attention."], durationSeconds: 4,
@@ -65,13 +61,13 @@ export const scenario = {
     {
       id: "inspect-connection", chapter: "Connection health",
       caption: "In Settings, open Services and permissions. Review sign-in, Backup Reader, and storage readiness.",
-      action: "Show the simulated signed-in connection with local backup storage.",
+      action: "Show the signed-in connection with local backup storage.",
       ready: ready(signIn), focus: focus("connection-health", health),
       holdSeconds: 2, verticalHoldSeconds: 1, resultProvenance: "fixture",
     },
     {
       id: "inspect-intune", chapter: "Intune backup readiness",
-      caption: "Intune is on. The simulated last backup verified read access for the types it selected.",
+      caption: "Intune is on. The last backup verified read access for the types it selected.",
       action: "Find the Intune toggle and separate permission and backup evidence.",
       ready: ready(intune + ' :text-matches("^Verified by the last backup")'),
       focus: focus("intune-readiness", intune), holdSeconds: 2, resultProvenance: "fixture",
@@ -92,7 +88,7 @@ export const scenario = {
     },
     {
       id: "find-missing-permission", chapter: "Identify the permission gap",
-      caption: "Conditional Access is on, but this simulated check reports a missing backup permission. Expand the details to review the available ways to address it.",
+      caption: "Conditional Access is on, but this check reports a missing backup permission. Expand the details to review the available ways to address it.",
       action: "Expand Areas and access and inspect the Conditional Access permission notice.",
       ready: ready(permissionRoutes + ' :text-is("Policy.Read.All")'),
       focus: focus("missing-backup-permission", permissionRoutes),
@@ -112,7 +108,7 @@ export const scenario = {
     {
       id: "recheck-connection", chapter: "Check again",
       caption: "After an administrator addresses a permission gap, use Check again. A backup verifies what the connection can read.",
-      action: "Close the dialog and refresh the same simulated health report without granting access.",
+      action: "Close the dialog and refresh the same health report without granting access.",
       ready: ready('#services button:not([disabled]):text-is("Check again")'),
       focus: focus("check-again", '#services div:has(> button:text-is("Check again"))'),
       holdSeconds: 2, resultProvenance: "fixture",
@@ -176,7 +172,7 @@ export async function runSteps({ page, step, click }) {
 
   await step("recheck-connection", async () => {
     await click(permissionHelp.getByRole("button", { name: "Close", exact: true }).last(), "Close without signing in")
-    await click(checkAgain, "Refresh the simulated access check")
+    await click(checkAgain, "Refresh the access check")
     await scrollTo(checkAgain)
   }, async () => {
     await delay(7000)

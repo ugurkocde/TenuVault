@@ -1,24 +1,20 @@
-import { recordedCoverage } from "../../shared/backup-outcomes"
-import { completeHalf, largeRunProblems, matchingCompanions } from "../../shared/backup-companion"
+import { completeHalf, copyableHalf, largeRunProblems, matchingCompanions, type RunManifest } from "../../shared/backup-companion"
 import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_CONTAINER, DOWNLOAD_CANCELLED_HEADER, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
 import { backupBlobName, backupContainer } from "../../shared/backup-storage"
 import { createHash, randomUUID } from "node:crypto"
-import { link, open, rm } from "node:fs/promises"
+import { link, lstat, open, rename, rm } from "node:fs/promises"
 import type { SaveDownload } from "./lab-download"
-import type { FileHandle } from "node:fs/promises"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { createWriteStream } from "node:fs"
 import { largeIndexes } from "../../shared/large-backup"
-import { typeForFolder } from "../../shared/intune/registry"
-import { largeFiles, type JsonFileReader } from "./large-files"
+import { checkedLargeInventory, largeFiles, LARGE_ENTRY_MAX as ENTRY_MAX, type JsonFileReader } from "./large-files"
 import type { LocalBlobStore } from "../storage/local-blob-store"
 
 const BLOCK = 512
 const FILES_MAX = 5_000_000
-const ENTRY_MAX = 8 * 1024 * 1024
 export const LARGE_ARCHIVE_MAX = 32 * 1024 * 1024 * 1024
-const entryLimit = (name: string) => name.endsWith(`/${BACKUP_ASSIGNED_GROUPS_FILE}`) ? MAX_BACKUP_ARCHIVE_BYTES : ENTRY_MAX
+const entryLimit = (name: string) => (name === "metadata.json" || name.endsWith("/metadata.json") || name.endsWith(`/${BACKUP_ASSIGNED_GROUPS_FILE}`)) ? MAX_BACKUP_ARCHIVE_BYTES : ENTRY_MAX
 function verifyAssignedGroupsEntry(value: { file?: unknown; sha256?: unknown } | null, bytes: Buffer | null): Buffer {
   if (!bytes || value?.file !== BACKUP_ASSIGNED_GROUPS_FILE || createHash("sha256").update(bytes).digest("hex") !== value.sha256) {
     throw new Error("Assigned groups do not match the backup manifest")
@@ -59,22 +55,19 @@ async function* record(name: string, value: unknown) {
   yield body
   if (body.length % BLOCK) yield Buffer.alloc(BLOCK - body.length % BLOCK)
 }
-function allowance(metadata: Record<string, any>, requireLarge = true) {
-  const indexes = largeIndexes(metadata)
-  if (!metadata.Items || typeof metadata.Items !== "object" || Array.isArray(metadata.Items) || !metadata.ItemCounts || typeof metadata.ItemCounts !== "object") throw new Error("Invalid backup inventory")
-  const legacy = Object.keys(metadata.Items).length
-  const counts: Record<string, number> = {}
-  for (const key of Object.keys(metadata.Items)) {
-    const folder = key.split("/")[0]!
-    if (!typeForFolder(folder) || typeForFolder(folder)?.volume === "large" || indexes[folder]) throw new Error("Invalid legacy inventory folder")
-    counts[folder] = (counts[folder] ?? 0) + 1
-  }
-  for (const [folder, index] of Object.entries(indexes)) counts[folder] = index.count
-  const policies = Object.entries(counts).reduce((sum, [folder, count]) => sum + (typeForFolder(folder)?.inventory ? 0 : count), 0)
-  if (metadata.ItemCounts.TotalPolicies !== policies || Object.entries(metadata.ItemCounts).some(([folder, count]) => folder !== "TotalPolicies" && count !== (counts[folder] ?? 0)) || Object.entries(counts).some(([folder, count]) => metadata.ItemCounts[folder] !== count)) throw new Error("Invalid backup counts")
-  if ((requireLarge && !Object.keys(indexes).length) || legacy > 60_000 || metadata.Status !== "Success" || metadata.Failures !== 0 || recordedCoverage(metadata) !== "Complete") throw new Error("Only complete large backups can be exported or imported")
-  for (const [folder, index] of Object.entries(indexes)) if (!index.complete || !typeForFolder(folder) || metadata.ItemCounts?.[folder] !== index.count) throw new Error("Invalid large backup counts")
-  const count = legacy + Object.values(indexes).reduce((sum, index) => sum + index.count, 0)
+type Purpose = "archive" | "secondary"
+
+function eligiblePair(id: string, ordinary: RunManifest, otherId: string, large: RunManifest, purpose: Purpose) {
+  if (!matchingCompanions(id, ordinary, otherId, large) || Object.keys(largeIndexes(ordinary)).length) return false
+  if (purpose === "archive") return completeHalf(ordinary) && completeHalf(large) && !largeRunProblems(ordinary).length
+  if (!copyableHalf(ordinary) || !copyableHalf(large)) return false
+  // The final ordinary record must agree with the companion about any excluded large types.
+  return !largeRunProblems(ordinary).length || (large.Coverage === "Incomplete" &&
+    JSON.stringify(ordinary.LargeBackupOutcomes) === JSON.stringify(large.Outcomes))
+}
+
+function allowance(metadata: Record<string, any>, requireLarge: boolean, purpose: Purpose) {
+  const { indexes, count } = checkedLargeInventory(metadata, requireLarge, purpose)
   const limits = { count, files: 2 + count + Object.values(indexes).reduce((sum, index) => sum + index.shards, 0), bytes: Math.min(LARGE_ARCHIVE_MAX, 128 * 1024 * 1024 + count * 65536) }
   if (limits.files > FILES_MAX) throw new Error("Archive file count exceeds the inventory allowance")
   return {
@@ -90,8 +83,8 @@ function allowance(metadata: Record<string, any>, requireLarge = true) {
 }
 
 /** Uncompressed POSIX ustar avoids ZIP's entry ceiling and compression bombs and streams to disk. */
-export async function* exportLargeArchive(tenantId: string, backupId: string, metadata: Record<string, any>, read: JsonFileReader): AsyncGenerator<Buffer> {
-  const { limits, relationship } = allowance(metadata)
+export async function* exportLargeArchive(tenantId: string, backupId: string, metadata: Record<string, any>, read: JsonFileReader, purpose: Purpose = "archive"): AsyncGenerator<Buffer> {
+  const { limits, relationship } = allowance(metadata, true, purpose)
   if (!identity.test(tenantId) || !/^backup-large-\d{4}-\d{2}-\d{2}-\d{6}$/.test(backupId) || metadata.BackupFolder !== backupId) throw new Error("Invalid archive identity")
   let bytes = 0, files = 1
   for await (const chunk of record("tenuvault-manifest.json", { version: 2, sourceTenantId: tenantId, backupId })) { bytes += chunk.length; yield chunk }
@@ -108,9 +101,9 @@ export async function* exportLargeArchive(tenantId: string, backupId: string, me
 }
 
 /** Version 3 keeps each half under its real folder, including both reciprocal manifests. */
-export async function* exportMixedArchive(tenantId: string, ordinaryId: string, ordinary: Record<string, any>, largeId: string, large: Record<string, any>, read: JsonFileReader, readBytes?: (name: string) => Promise<Buffer | null>): AsyncGenerator<Buffer> {
-  if (!identity.test(tenantId) || ordinary.TenantId?.toLowerCase() !== tenantId.toLowerCase() || !matchingCompanions(ordinaryId, ordinary, largeId, large) || !completeHalf(ordinary) || !completeHalf(large) || largeRunProblems(ordinary).length || Object.keys(largeIndexes(ordinary)).length) throw new Error("Only a verified complete mixed run can be exported")
-  const halves = [{ id: ordinaryId, metadata: ordinary, budget: allowance(ordinary, false) }, { id: largeId, metadata: large, budget: allowance(large) }]
+export async function* exportMixedArchive(tenantId: string, ordinaryId: string, ordinary: Record<string, any>, largeId: string, large: Record<string, any>, read: JsonFileReader, readBytes?: (name: string) => Promise<Buffer | null>, purpose: Purpose = "archive"): AsyncGenerator<Buffer> {
+  if (!identity.test(tenantId) || ordinary.TenantId?.toLowerCase() !== tenantId.toLowerCase() || !eligiblePair(ordinaryId, ordinary, largeId, large, purpose)) throw new Error("Only a verified complete mixed run can be exported")
+  const halves = [{ id: ordinaryId, metadata: ordinary, budget: allowance(ordinary, false, purpose) }, { id: largeId, metadata: large, budget: allowance(large, true, purpose) }]
   yield* record("tenuvault-manifest.json", { version: 3, sourceTenantId: tenantId, backupId: ordinaryId, companionId: largeId })
   let total = 0, totalFiles = 1
   for (const half of halves) {
@@ -164,16 +157,33 @@ export async function saveArchiveResponse(response: Response, choose: (name: str
 export async function saveLargeDownload(body: ReadableStream<Uint8Array>, destination: string): Promise<void> {
   const temporary = `${destination}.${randomUUID()}.partial`
   try {
+    const existing = await lstat(destination).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error
+      return null
+    })
+    if (existing && !existing.isFile()) throw new Error("Choose a regular file for this export.")
     await pipeline(Readable.fromWeb(body as never), createWriteStream(temporary, { flags: "wx", mode: 0o600 }))
-    await link(temporary, destination)
+    if (existing) {
+      const current = await lstat(destination)
+      if (!current.isFile() || existing.dev !== current.dev || existing.ino !== current.ino || existing.ctimeMs !== current.ctimeMs || existing.size !== current.size) {
+        throw new Error("The selected file changed during export. Choose a destination again.")
+      }
+      await rename(temporary, destination)
+    } else await link(temporary, destination)
   } finally { await rm(temporary, { force: true }) }
+}
+
+export interface ArchiveSource {
+  stat(): Promise<{ size: number }>
+  read(buffer: Buffer, offset: number, length: number, position: number): Promise<{ bytesRead: number }>
+  close(): Promise<void>
 }
 
 class TarReader {
   offset = 0
   files = 0
   readonly hash = createHash("sha256")
-  constructor(private readonly file: FileHandle, readonly size: number) {}
+  constructor(private readonly file: ArchiveSource, readonly size: number) {}
   async bytes(size: number): Promise<Buffer> {
     if (this.offset + size > this.size) throw new Error("Truncated archive")
     const buffer = Buffer.alloc(size)
@@ -221,9 +231,10 @@ class TarReader {
     return this.hash.digest("hex")
   }
 }
-export interface ReviewedLargeArchive { tenantId: string; backupId: string; digest: string; count: number; path: string; companionId?: string }
-async function visitArchive(path: string, visit?: (name: string, value: unknown) => Promise<void>): Promise<ReviewedLargeArchive> {
-  const file = await open(path, "r")
+export interface ReviewedLargeArchive { tenantId: string; backupId: string; digest: string; count: number; path: string; companionId?: string; source?: () => ArchiveSource }
+async function visitArchive(path: string, visit?: (name: string, value: unknown) => Promise<void>, source?: () => ArchiveSource): Promise<ReviewedLargeArchive> {
+  const purpose = source ? "secondary" : "archive"
+  const file: ArchiveSource = source ? source() : await open(path, "r")
   try {
     const size = (await file.stat()).size
     if (size > LARGE_ARCHIVE_MAX) throw new Error("Archive exceeds 32 GiB")
@@ -239,7 +250,7 @@ async function visitArchive(path: string, visit?: (name: string, value: unknown)
       const start = tar.offset
       const metadata = await tar.next(prefix + "metadata.json")
       if (metadata?.BackupFolder !== id || (metadata.TenantId && metadata.TenantId.toLowerCase() !== manifest.sourceTenantId.toLowerCase())) throw new Error("Archive source identity mismatch")
-      const { limits, relationship } = allowance(metadata, !mixed || index === 1)
+      const { limits, relationship } = allowance(metadata, !mixed || index === 1, purpose)
       const startFiles = tar.files
       const read: JsonFileReader = async name => {
         if (tar.files - startFiles + 2 >= limits.files) throw new Error("Archive file count exceeds the inventory allowance")
@@ -258,13 +269,16 @@ async function visitArchive(path: string, visit?: (name: string, value: unknown)
       allowedBytes += limits.bytes
       manifests.push(metadata)
     }
-    if (mixed && (!matchingCompanions(ids[0]!, manifests[0]!, ids[1], manifests[1]) || !completeHalf(manifests[0]) || !completeHalf(manifests[1]) || largeRunProblems(manifests[0]!).length || Object.keys(largeIndexes(manifests[0]!)).length)) throw new Error("Archive companion does not match")
+    if (mixed && !eligiblePair(ids[0]!, manifests[0]!, ids[1]!, manifests[1]!, purpose)) throw new Error("Archive companion does not match")
     const digest = await tar.end()
     if (size > Math.min(LARGE_ARCHIVE_MAX, allowedBytes)) throw new Error("Archive exceeds the inventory size allowance")
     // Both completion markers follow the digest and all referenced contents.
     for (const [index, id] of ids.entries()) await visit?.(`${id}/metadata.json`, manifests[index])
     return { tenantId: manifest.sourceTenantId.toLowerCase(), backupId: manifest.backupId, ...(mixed ? { companionId: manifest.companionId } : {}), digest, count, path }
   } finally { await file.close() }
+}
+export async function reviewEncryptedArchive(source: () => ArchiveSource): Promise<ReviewedLargeArchive> {
+  return { ...await visitArchive("", undefined, source), source }
 }
 export const reviewLargeArchive = (path: string) => visitArchive(path)
 export async function importLargeArchive(store: LocalBlobStore, archive: ReviewedLargeArchive): Promise<void> {
@@ -280,7 +294,9 @@ export async function importLargeArchive(store: LocalBlobStore, archive: Reviewe
   const put = async (id: string, name: string, value: unknown) => {
     const container = backupContainer(id)
     const previous = written.get(name)
-    const blob = await store.put(account, container, name, (Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value))), "application/json", !previous, undefined, previous?.etag)
+    const data = Buffer.isBuffer(value) ? value : Buffer.from(JSON.stringify(value))
+    if (data.length > MAX_BACKUP_ARCHIVE_BYTES) throw new Error("Imported backup file exceeds the 32 MiB read limit")
+    const blob = await store.put(account, container, name, data, "application/json", !previous, undefined, previous?.etag)
     written.set(name, { container, etag: blob.etag! })
   }
   const pending = new Set<Promise<void>>()
@@ -298,7 +314,7 @@ export async function importLargeArchive(store: LocalBlobStore, archive: Reviewe
       pending.add(task)
       if (pending.size >= 16) await Promise.race(pending)
       if (failure) throw failure
-    })
+    }, archive.source)
     await Promise.all(pending)
     if (failure) throw failure
     if (checked.digest !== archive.digest || checked.tenantId !== archive.tenantId || checked.backupId !== archive.backupId || checked.companionId !== archive.companionId) throw new Error("The archive changed since review")

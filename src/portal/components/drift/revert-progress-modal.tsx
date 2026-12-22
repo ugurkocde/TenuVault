@@ -1,5 +1,6 @@
 "use client"
 
+import { useUiText } from "@desktop/lib/i18n"
 import { useState } from "react"
 import { 
   CheckCircle2, 
@@ -53,36 +54,37 @@ export function RevertProgressModal({
   newPolicyId,
   folder
 }: RevertProgressModalProps) {
+  const ui = useUiText()
   const adminLink = isSuccess && folder && newPolicyId ? adminCenterLink(folder, newPolicyId, { displayName: policyName }) : undefined
 
   const steps: ProgressStep[] = [
     {
       id: "fetch",
-      label: "Fetching policy from backup",
+      label: ui("drift.fetchingPolicyFromBackup"),
       status: "pending",
       icon: <FileDown className="h-5 w-5" />
     },
     {
       id: "prepare",
-      label: "Preparing policy data",
+      label: ui("drift.preparingPolicyData"),
       status: "pending",
       icon: <Database className="h-5 w-5" />
     },
     {
       id: "apply",
-      label: action === "revert" ? "Applying changes to the tenant" : "Creating a policy in the tenant",
+      label: action === "revert" ? ui("drift.applyingChangesToTheTenant") : ui("drift.creatingAPolicyInThe"),
       status: "pending",
       icon: <Upload className="h-5 w-5" />
     },
     {
       id: "metadata",
-      label: "Updating metadata",
+      label: ui("drift.updatingMetadata"),
       status: "pending",
       icon: <GitBranch className="h-5 w-5" />
     },
     {
       id: "refresh",
-      label: "Refreshing drift detection",
+      label: ui("drift.refreshingDriftDetection"),
       status: "pending",
       icon: <RefreshCw className="h-5 w-5" />
     }
@@ -133,7 +135,7 @@ export function RevertProgressModal({
         {/* Header */}
         <div className="text-center mb-8">
           <DialogTitle className="text-2xl font-medium tracking-tight text-gray-900 mb-2">
-            {action === "revert" ? "Reverting Policy" : "Restoring Policy"}
+            {action === "revert" ? ui("drift.revertingPolicy") : ui("drift.restoringPolicy")}
           </DialogTitle>
           <DialogDescription className="break-words text-gray-600">
             {policyName}
@@ -164,7 +166,7 @@ export function RevertProgressModal({
                   {step.label}
                 </p>
                 {step.status === "active" && (
-                  <p className="text-xs text-blue-700 mt-1">Processing...</p>
+                  <p className="text-xs text-blue-700 mt-1">{ui("drift.processing")}</p>
                 )}
               </div>
             </div>
@@ -177,7 +179,7 @@ export function RevertProgressModal({
             <div className="flex items-start gap-3">
               <AlertCircle className="h-5 w-5 shrink-0 text-red-600 mt-0.5" />
               <div className="min-w-0">
-                <p className="font-medium text-red-800">Operation Failed</p>
+                <p className="font-medium text-red-800">{ui("drift.operationFailed")}</p>
                 <p className="break-words text-sm text-red-700 mt-1"><LinkedMessage text={error} /></p>
               </div>
             </div>
@@ -189,12 +191,12 @@ export function RevertProgressModal({
           <div className="text-center mb-6">
             <CheckCircle2 className="h-16 w-16 text-green-600 mx-auto mb-4 animate-in zoom-in duration-500" />
             <p className="text-lg font-medium tracking-tight text-gray-900">
-              {action === "revert" ? "Policy Reverted Successfully!" : "Policy Restored Successfully!"}
+              {action === "revert" ? ui("drift.policyRevertedSuccessfully") : ui("drift.policyRestoredSuccessfully")}
             </p>
             <p className="text-sm text-gray-600 mt-2">
               {action === "revert" 
-                ? "The policy has been reverted to its previous state."
-                : "A new policy has been created with the previous configuration."
+                ? ui("drift.thePolicyHasBeenReverted")
+                : ui("drift.aNewPolicyHasBeen")
               }
             </p>
           </div>
@@ -205,7 +207,7 @@ export function RevertProgressModal({
           {isComplete ? (
             <>
               {adminLink && <Button variant="outline" className="flex-1" asChild>
-                <a href={adminLink.url} target="_blank" rel="noopener noreferrer">View in {adminLink.center}</a>
+                <a href={adminLink.url} target="_blank" rel="noopener noreferrer">{ui("drift.viewInCenter", { center: adminLink.center })}</a>
               </Button>}
               <Button
                 className="flex-1 bg-coral-600 text-white hover:bg-coral-700"
@@ -214,7 +216,7 @@ export function RevertProgressModal({
                   if (onComplete) onComplete(isSuccess)
                 }}
               >
-                Done
+                {ui("common.done")}
               </Button>
             </>
           ) : (
@@ -227,7 +229,7 @@ export function RevertProgressModal({
                 if (onComplete) onComplete(false)
               }}
             >
-              {error ? "Close" : "Running..."}
+              {error ? ui("common.close") : ui("drift.running")}
             </Button>
           )}
         </div>

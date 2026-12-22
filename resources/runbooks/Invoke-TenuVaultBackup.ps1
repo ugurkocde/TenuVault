@@ -3576,8 +3576,6 @@ function Set-TvCloudStatus {
         AuditStatusInResults = $true
     }
     $prefix = "$script:StatusBlobPrefix$($Context.TenantId.Substring(0, 8).ToLowerInvariant())"
-    try { Set-TvBlob $Context.StorageAccount "$prefix.json" ($body | ConvertTo-Json) $Context.StorageToken }
-    catch { Write-Output "Could not record the cloud backup status: $(Get-TvSafeError $_.Exception.Message)" }
     if ($BackupProfile) {
         $body.Profile = $BackupProfile
         $hours = 0
@@ -3585,6 +3583,9 @@ function Set-TvCloudStatus {
         if ([int]::TryParse($value, [ref]$hours) -and $hours -gt 0) { $body.ExpectedEveryHours = $hours }
         try { Set-TvBlob $Context.StorageAccount "$prefix-$BackupProfile.json" ($body | ConvertTo-Json) $Context.StorageToken }
         catch { Write-Output "Could not record the backup profile status: $(Get-TvSafeError $_.Exception.Message)" }
+    } else {
+        try { Set-TvBlob $Context.StorageAccount "$prefix.json" ($body | ConvertTo-Json) $Context.StorageToken }
+        catch { Write-Output "Could not record the cloud backup status: $(Get-TvSafeError $_.Exception.Message)" }
     }
 }
 
@@ -3602,7 +3603,7 @@ function Invoke-TvBackup {
     if ($storageAccount -notmatch '^[a-z0-9]{3,24}$') { throw "TenuVaultStorageAccount is not a storage account name." }
 
     $scope = Get-TvAutomationVariable "TenuVaultScope"
-    $excluded = Get-TvFolderList (Get-TvAutomationVariable "TenuVaultExcludedFolders")
+    $excluded = if ($BackupProfile) { @() } else { Get-TvFolderList (Get-TvAutomationVariable "TenuVaultExcludedFolders") }
     if (-not $BackupProfile -and -not $excluded.Count -and $scope -eq "policies") { $excluded = @("Apps") }
     if ([string](Get-TvAutomationVariable "TenuVaultIncludeConditionalAccess") -ne "true") { $excluded = @($excluded) + $script:ConditionalAccessFolders }
     $appOnlyExcluded = Get-TvFolderList (Get-TvAutomationVariable "TenuVaultAppOnlyExcluded")
