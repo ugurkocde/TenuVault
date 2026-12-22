@@ -1,3 +1,4 @@
+import { uiText } from "@desktop/lib/i18n"
 import { useEffect, useRef, useState } from "react"
 import type { DriftAttribution } from "../../main/drift/attribution"
 
@@ -7,7 +8,7 @@ async function request<T>(body: object): Promise<T> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   })
-  if (!response.ok) throw new Error("Drift attribution request failed.")
+  if (!response.ok) throw new Error(uiText("driftAttribution.driftAttributionRequestFailed"))
   return response.json()
 }
 
@@ -35,7 +36,7 @@ export function useDriftAttribution(tenantId: string | undefined, jobId: string 
         if (!controller.signal.aborted) setSettings({ tenantId, includeActors })
       },
       () => {
-        if (!controller.signal.aborted) setSettings({ tenantId, includeActors: false, note: "The drift attribution preference could not be loaded." })
+        if (!controller.signal.aborted) setSettings({ tenantId, includeActors: false, note: uiText("driftAttribution.theDriftAttributionPreferenceCould") })
       },
     )
     return () => controller.abort()
@@ -50,7 +51,7 @@ export function useDriftAttribution(tenantId: string | undefined, jobId: string 
         if (!stale) setLookup({ ...result, tenantId, jobId })
       },
       () => {
-        if (!stale) setLookup({ items: [], note: "The audit log could not be read.", tenantId, jobId })
+        if (!stale) setLookup({ items: [], note: uiText("driftAttribution.theAuditLogCouldNot"), tenantId, jobId })
       },
     )
     return () => { stale = true }
@@ -64,7 +65,7 @@ export function useDriftAttribution(tenantId: string | undefined, jobId: string 
       const saved = await request<{ includeActors: boolean }>({ tenantId, action: "settings", includeActors })
       if (!signal.aborted) setSettings({ tenantId, includeActors: saved.includeActors })
     } catch {
-      if (!signal.aborted) setSettings({ tenantId, includeActors: current.includeActors, note: "The drift attribution preference could not be saved." })
+      if (!signal.aborted) setSettings({ tenantId, includeActors: current.includeActors, note: uiText("driftAttribution.theDriftAttributionPreferenceCouldNot") })
     }
   }
 

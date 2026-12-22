@@ -35,7 +35,8 @@ describe("FailedAttemptLog", () => {
     log.record({ tenantId: TENANT, runId: "desktop-conflict", trigger: "manual", message: "A different backup is already running for this tenant." })
     log.record({ tenantId: OTHER, trigger: "tray", message: "Not backed up: a license is required." })
 
-    const restarted = new FailedAttemptLog(store)
+    // The test's clock, not the real one: the attempts would otherwise age out of the retention window.
+    const restarted = new FailedAttemptLog(store, () => now)
     expect(restarted.list(TENANT)).toEqual([
       { at: "2026-10-17T02:00:00.000Z", tenantId: TENANT, runId: "desktop-conflict", trigger: "manual", message: "A different backup is already running for this tenant." },
       { at: "2026-10-16T02:00:00.000Z", tenantId: TENANT, runId: expect.stringMatching(/^refused-/), trigger: "scheduled", message: "Sign in again." },
@@ -86,9 +87,10 @@ describe("FailedAttemptLog", () => {
   const manual = { tenantId: TENANT, clientId: CLIENT, storageAccountName: "store", trigger: "manual" as const }
   const slot = (iso: string) => ({ ...manual, trigger: "scheduled" as const, slot: iso })
   const offline = job({ unreachable: true, exception: "Microsoft Graph could not be reached." })
+  const jobClock = () => new Date("2026-10-18T02:10:00Z")
 
   it("records every failed job with its run id, and no completed or cancelled job", () => {
-    const log = new FailedAttemptLog(memoryStore())
+    const log = new FailedAttemptLog(memoryStore(), jobClock)
     log.finished(job({ status: "Completed" }), manual)
     log.finished(job({ status: "Cancelled" }), manual)
     expect(log.list(TENANT)).toEqual([])
@@ -119,7 +121,7 @@ describe("FailedAttemptLog", () => {
   })
 
   it("counts every manual and tray failure, also repeated connection failures", () => {
-    const log = new FailedAttemptLog(memoryStore())
+    const log = new FailedAttemptLog(memoryStore(), jobClock)
     log.finished(offline, manual)
     log.finished(offline, manual)
     log.finished(offline, { ...manual, trigger: "tray" })
@@ -129,10 +131,10 @@ describe("FailedAttemptLog", () => {
 
   it("counts repeated connection failures of one scheduled slot once, also after a restart", () => {
     const store = memoryStore()
-    const first = new FailedAttemptLog(store)
+    const first = new FailedAttemptLog(store, jobClock)
     first.finished(offline, slot("2026-10-17T02:00:00.000Z"))
     first.finished({ ...offline, id: "desktop-retry" }, slot("2026-10-17T02:00:00.000Z"))
-    const restarted = new FailedAttemptLog(store)
+    const restarted = new FailedAttemptLog(store, jobClock)
     restarted.finished({ ...offline, id: "desktop-after-restart" }, slot("2026-10-17T02:00:00.000Z"))
     expect(restarted.list(TENANT)).toHaveLength(1)
     expect(restarted.list(TENANT)[0]).toMatchObject({ unreachable: true })
@@ -144,7 +146,7 @@ describe("FailedAttemptLog", () => {
   })
 
   it("records every other failed run of a slot, so a lost Success response cannot hide a later failure", () => {
-    const log = new FailedAttemptLog(memoryStore())
+    const log = new FailedAttemptLog(memoryStore(), jobClock)
     // Run A saved a Success manifest but lost the response, so its job failed; its folder counts it.
     log.finished(job({ id: "desktop-a", exception: "The storage did not answer in time." }), slot("2026-10-17T02:00:00.000Z"))
     // Retry B fails to sign in before it has a folder.
@@ -172,7 +174,7 @@ describe("FailedAttemptLog", () => {
     const log = new FailedAttemptLog({ ...store, set: (key: string, value: string) => {
       if (!writable) throw new Error("The store is not writable.")
       store.set(key, value)
-    } })
+    } }, jobClock)
     expect(() => log.finished(offline, slot("2026-10-17T02:00:00.000Z"))).toThrow("not writable")
     writable = true
     log.finished(offline, slot("2026-10-17T02:00:00.000Z"))

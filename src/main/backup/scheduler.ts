@@ -1,3 +1,4 @@
+import { OTHER_SCHEDULE_OWNER } from "../../shared/hosted-settings"
 import { CommunityChoicePendingError } from "../../shared/plan-errors"
 import type { Plan } from "../../shared/plans"
 import type { BackupSchedule, ScheduleInput } from "../../shared/ipc"
@@ -37,8 +38,9 @@ export function scheduledResult(job: BackupJob): ScheduledRunResult {
  * status, its failures and its warnings, never its coverage: a type the sign-in may not read is
  * left out of a backup that still completed.
  */
-export function notifiedStatus(job: Pick<BackupJob, "status" | "failures" | "progressMessage">): "Success" | "CompletedWithWarnings" | "Failed" {
-  return job.status === "Failed" ? "Failed" : job.failures || /completed with \d+ warnings?/i.test(job.progressMessage) ? "CompletedWithWarnings" : "Success"
+export function notifiedStatus(job: Pick<BackupJob, "status" | "failures" | "progressMessage" | "results">): "Success" | "CompletedWithWarnings" | "Failed" {
+  const warnings = job.results?.warnings ?? /completed with \d+ warnings?/i.test(job.progressMessage)
+  return job.status === "Failed" ? "Failed" : job.failures || warnings ? "CompletedWithWarnings" : "Success"
 }
 
 /**
@@ -80,6 +82,10 @@ export function reportsResult(afterFailure: boolean, result: ScheduledRunResult)
  * later without counting toward the three attempts: a sleeping Mac wakes for a few seconds at a
  * time for network upkeep, runs timers then, and its requests time out.
  */
+function sameDueSchedule(before: BackupSchedule, after: BackupSchedule | undefined): boolean {
+  return !!after?.enabled && !after.pausedReason && before.since === after.since && sameRecurrence(before, after)
+}
+
 export class BackupScheduler {
   private timer: NodeJS.Timeout | null = null
   private startupTimer: NodeJS.Timeout | null = null
@@ -102,6 +108,8 @@ export class BackupScheduler {
     private readonly onPaused: (tenantId: string, reason: "azure" | "choice" | "signInMethod") => void = () => undefined,
     /** Streaming tenants release the scheduler tick while their engine job yields between pages. */
     private readonly largeTenant: (tenantId: string) => boolean = () => false,
+    private readonly mayRun?: (tenantId: string, blocked: (reason: string) => void) => Promise<boolean>,
+    private readonly onSkipped?: (tenantId: string, slot: string, reason: string) => void,
   ) {}
 
   /** The saved schedules as stored, without reconciling plan fallbacks, so reading has no side effect. */
@@ -113,15 +121,21 @@ export class BackupScheduler {
     return Object.values(this.reconcile()).map((schedule) => ({ ...schedule, nextRunAt: this.nextRun(schedule)?.toISOString() ?? null }))
   }
 
-  set(input: ScheduleInput): BackupSchedule {
+  set(input: ScheduleInput, takeover?: { recoveredSince?: string }): BackupSchedule {
     const normalized = normalizeSchedule(input)
     const all = this.read()
     const id = normalized.tenantId.toLowerCase()
     const previous = all[id]
-    if (previous && previous.enabled !== normalized.enabled && sameRecurrence(previous, normalized)) {
-      this.write({ ...all, [id]: { ...previous, enabled: normalized.enabled } })
+    // A takeover starts a new ownership period even when only the enabled flag changes.
+    if (!takeover && previous && previous.enabled !== normalized.enabled && sameRecurrence(previous, normalized)) {
+      this.write({ ...all, [id]: { ...previous, enabled: normalized.enabled, lastSkipped: undefined } })
       return this.list().find(schedule => schedule.tenantId === id)!
     }
+    // Recovery may happen several slots after ownership moved. A newer local
+    // recurrence still starts from its own change time. owed() checks lastRunAt.
+    const since = takeover?.recoveredSince && previous && sameRecurrence(previous, normalized)
+      ? new Date(Math.max(Date.parse(previous.since), Date.parse(takeover.recoveredSince))).toISOString()
+      : this.now().toISOString()
     const keepFallback = !isCommunitySchedule(normalized)
     all[id] = {
       ...previous,
@@ -129,13 +143,20 @@ export class BackupScheduler {
       tenantId: id,
       fallbackWeekday: keepFallback ? previous?.fallbackWeekday : undefined,
       fallbackStartsAt: keepFallback ? previous?.fallbackStartsAt : undefined,
+      lastSkipped: undefined,
       // Changing a schedule does not trigger a catch-up run for slots before the change.
-      since: this.now().toISOString(),
+      since,
       attempts: 0,
       nextRunAt: null,
     }
     this.write(all)
     return this.list().find((s) => s.tenantId === id)!
+  }
+
+  clearSkipped(tenantId: string): void {
+    const all = this.read()
+    const current = all[tenantId]
+    if (current?.lastSkipped) this.write({ ...all, [tenantId]: { ...current, lastSkipped: undefined } })
   }
 
   remove(tenantId: string): void {
@@ -188,10 +209,39 @@ export class BackupScheduler {
       const reconciled = this.reconcile()
       if (this.reconciliationFailed) return
       for (const tenantId of Object.keys(reconciled)) {
-        const schedule = this.read()[tenantId]
-        if (!schedule || this.largeRuns.has(tenantId)) continue
+        const before = this.read()[tenantId]
+        if (!before || this.largeRuns.has(tenantId)) continue
+        let schedule = before
         const slot = this.dueSlot(schedule, this.now())
         if (!slot) continue
+        if (this.mayRun) {
+          let reason = "Paused: could not check the shared schedule."
+          const allowed = await this.mayRun(tenantId, message => { reason = message }).catch(() => false)
+          // Adoption can change or remove the schedule while the ownership check is in flight.
+          const all = this.read()
+          const current = all[tenantId]
+          const stillDue = current && this.dueSlot(current, this.now())?.getTime() === slot.getTime()
+          if (!allowed || !stillDue || !sameDueSchedule(schedule, current)) {
+            // A replacement schedule may still owe this very slot. Let its own check decide.
+            if (allowed && stillDue) continue
+            if (allowed) reason = "The schedule changed while this slot was being checked."
+            const previous = schedule.lastSkipped
+            const sameBlock = previous?.slot === slot.toISOString() && previous.reason === reason
+            const delay = sameBlock ? Math.min(60 * 60_000, (previous.retryDelayMs ?? RETRY_MS) * 2) : RETRY_MS
+            const skipped = {
+              slot: slot.toISOString(), reason, retryDelayMs: delay,
+              retryAt: new Date(this.now().getTime() + delay).toISOString(),
+            }
+            if (!allowed && stillDue && current && sameDueSchedule(schedule, current)) {
+              this.write({ ...all, [tenantId]: { ...current, lastSkipped: skipped } })
+            }
+            // While another computer keeps the schedule, report the first slot only, not every later one.
+            const sameOwnerBlock = reason === OTHER_SCHEDULE_OWNER && schedule.lastSkipped?.reason === reason
+            if (schedule.lastSkipped?.slot !== skipped.slot && !sameOwnerBlock) this.onSkipped?.(tenantId, skipped.slot, reason)
+            continue
+          }
+          schedule = current
+        }
         const attempts = this.slotAttempts(schedule, slot) + 1
         const afterFailure = this.attempted(schedule, slot) && schedule.lastStatus === "Failed"
         // A cancellation belongs to its finished slot, and so does any result of an earlier slot: neither
@@ -202,6 +252,7 @@ export class BackupScheduler {
           ...this.read(),
           [tenantId]: {
             ...schedule,
+            lastSkipped: undefined,
             lastAttemptAt: this.now().toISOString(),
             attemptSlot: slot.toISOString(),
             attempts,
@@ -260,12 +311,14 @@ export class BackupScheduler {
     const recurrence = effectiveSchedule(schedule)
     if (inBlackout(recurrence, now)) return null
     const slot = previousSlot(recurrence, now)
+    const skipped = schedule.lastSkipped
+    if (skipped?.retryAt && skipped.slot === slot?.toISOString() && Date.parse(skipped.retryAt) > now.getTime()) return null
     const ready = slot && this.readyAt(schedule, slot, now)
     return ready && ready <= now ? slot : null
   }
 
   nextRun(schedule: BackupSchedule): Date | null {
-    if (!schedule.enabled || schedule.pausedReason) return null
+    if (!schedule.enabled || schedule.pausedReason || schedule.lastSkipped) return null
     const now = this.now()
     const recurrence = effectiveSchedule(schedule)
     const slot = previousSlot(recurrence, now)
@@ -316,6 +369,11 @@ export class BackupScheduler {
     const notices: (() => void)[] = []
     let choiceNotified = Object.values(all).some((schedule) => schedule.choicePauseNotified)
     for (const schedule of Object.values(all)) {
+      // Earlier versions could leave a pause on a schedule disabled during adoption.
+      if (!schedule.enabled && schedule.lastSkipped) {
+        delete schedule.lastSkipped
+        changed = true
+      }
       const coverage = this.coverage?.(schedule.tenantId)
       if (!coverage) continue
       const before = JSON.stringify(schedule)
@@ -407,6 +465,12 @@ function parseSchedule(id: string, value: unknown): BackupSchedule | null {
     || (entry.azurePauseNotified !== undefined && typeof entry.azurePauseNotified !== "boolean")
     || (entry.choicePauseNotified !== undefined && typeof entry.choicePauseNotified !== "boolean")
     || (entry.signInMethodPauseNotified !== undefined && typeof entry.signInMethodPauseNotified !== "boolean")
+    || (entry.lastSkipped !== undefined && (!entry.lastSkipped || typeof entry.lastSkipped !== "object"
+      || !("slot" in entry.lastSkipped) || !validDate(entry.lastSkipped.slot)
+      || ("retryAt" in entry.lastSkipped && !validDate(entry.lastSkipped.retryAt))
+      || ("retryDelayMs" in entry.lastSkipped && (typeof entry.lastSkipped.retryDelayMs !== "number" ||
+        !Number.isFinite(entry.lastSkipped.retryDelayMs) || entry.lastSkipped.retryDelayMs < RETRY_MS))
+      || !("reason" in entry.lastSkipped) || typeof entry.lastSkipped.reason !== "string"))
     || (entry.pausedReason !== undefined && typeof entry.pausedReason !== "string")
     || (entry.weekday !== undefined && !validWeekday(entry.weekday))
     || (entry.lastRunAt !== undefined && !validDate(entry.lastRunAt))

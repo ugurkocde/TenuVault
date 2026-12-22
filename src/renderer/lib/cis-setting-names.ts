@@ -1,3 +1,4 @@
+import { uiText } from "@desktop/lib/i18n"
 import type { SettingNames } from "../../shared/intune/drift"
 import { definitionIds } from "../../shared/frameworks/cis-recommendations"
 import type { Json } from "../../shared/frameworks/policies"
@@ -33,7 +34,7 @@ async function lookup(tenant: { tenantId: string; appId: string }, ids: string[]
   try {
     const response = await fetch("/api/frameworks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "cis-setting-names", frameworkId: "cis-benchmarks", tenantId: tenant.tenantId, appId: tenant.appId, ids }) })
     const result = await response.json() as Partial<SettingNames> & { error?: string }
-    if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`)
+    if (!response.ok) throw new Error(result.error || uiText("common.requestFailedStatus2", { status: response.status }))
     Object.assign(names.settings, result.settings ?? {})
     Object.assign(names.options, result.options ?? {})
     // An id without a name (unknown to Graph, or a partly failed batch) may be asked again later, a bounded number of times.

@@ -1,5 +1,6 @@
 "use client"
 
+import { type UiKey, UiText, uiKnown, uiLocale, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { bridge } from "../../../renderer/lib/bridge"
 import { AppMetadataRemovalNotice } from "~/components/tenants/app-metadata-removal-notice"
@@ -24,9 +25,16 @@ type DirectoryOutcome = { key: string; state: string; reason?: string; targetId?
 type SavedAction = "reconcile" | "discard"
 
 interface Review { temporaryAccess?: { pack: PermissionPack; cleanup: { label: string; checked: boolean } }; options?: DirectoryOptions; runId: string; fingerprint: string; more: boolean; discarded?: boolean; unresolved?: boolean; selection?: string[]; rows: Array<{ key: string; review: DirectoryReview }> }
-const approvalLabel: Record<string, string> = { "directory-item": "Approve this individual change", "privileged-relationship": "Approve this privileged relationship", "security-response": "Approve undoing the apparent security response", "recycle-relationships": "Approve recovered relationships and account state", "restored-directory-role": "Approve restoring a user who held a directory role", "exact-group": "Approve this removal for this group", "exact-unit": "Approve this removal for this administrative unit", "device-match": "Confirm this is the same device", "device-name-only": "I checked this device myself; it matched by name only", "ca-referenced-group": "Approve adding this device to a group Conditional Access uses" }
+const approvalLabel: Record<string, string | UiKey> = {
+  "directory-item": uiSource("directoryRestore.approveThisIndividualChange"), "security-response": uiSource("directoryRestore.approveUndoingTheApparentSecurity"),
+  "recycle-relationships": uiSource("directoryRestore.approveRecoveredRelationshipsAndAccount"), "exact-group": uiSource("directoryRestore.approveThisRemovalForThis"),
+  "ca-referenced-group": uiSource("directoryRestore.approveAddingThisMemberTo"),
+  "privileged-relationship": "Approve this privileged relationship", "exact-unit": "Approve this removal for this administrative unit", // i18n-ignore: lab builds only
+  "restored-directory-role": "Approve restoring a user who held a directory role", // i18n-ignore: lab builds only
+  "device-match": "Confirm this is the same device", "device-name-only": "I checked this device myself; it matched by name only", // i18n-ignore: lab builds only
+}
 const deviceDay = (value: string | null) => value?.slice(0, 10) ?? "unknown date"
-const legacyPrivilegeBlocker = "This relationship is available for review. A live restore and cleanup round trip is required before execution."
+const legacyPrivilegeBlocker = "This relationship is available for review. A live restore and cleanup round trip is required before execution." // i18n-ignore: lab builds only
 
 function formatScheduleDate(value: unknown) {
   if (typeof value !== "string") return null
@@ -35,7 +43,7 @@ function formatScheduleDate(value: unknown) {
   const offset = -date.getTimezoneOffset(), minutes = Math.abs(offset)
   const hoursText = String(Math.floor(minutes / 60)).padStart(2, "0")
   const minutesText = String(minutes % 60).padStart(2, "0")
-  return `${date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} (UTC${offset < 0 ? "-" : "+"}${hoursText}:${minutesText})`
+  return `${date.toLocaleString(uiLocale(), { dateStyle: "medium", timeStyle: "short" })} (UTC${offset < 0 ? "-" : "+"}${hoursText}:${minutesText})`
 }
 
 function formatDirectorySchedule(value: unknown, eligibility: boolean, fallback: string): string {
@@ -46,18 +54,21 @@ function formatDirectorySchedule(value: unknown, eligibility: boolean, fallback:
     const start = formatScheduleDate(schedule.start), end = formatScheduleDate(schedule.end)
     if (start && end) return `${status} from ${start} to ${end}`
     if (end) return `${status} until ${end}`
-    if (schedule.end === "No expiration") return start ? `${status} from ${start}. No end date` : "No end date"
+    if (schedule.end === "No expiration") return start ? `${status} from ${start}. No end date` : "No end date" // i18n-ignore: lab builds only
     if (start) return `${status} from ${start}`
   }
   return typeof value === "string" ? value : fallback
 }
 
 function formatDirectoryValue(property: string, value: unknown, eligibility: boolean, side: "before" | "after") {
-  if (value == null) return "None"
+  if (value == null) return uiText("common.none")
   if (property === "Relationship" || property === "present") {
-    const when = side === "before" ? "now" : "after restore"
-    if (value === true || value === "Present") return `${eligibility ? "Eligible" : "Assigned"} ${when}`
-    if (value === false || value === "Absent") return `Not ${eligibility ? "eligible" : "assigned"} ${when}`
+    const present = value === true || value === "Present"
+    if (present || value === false || value === "Absent") {
+      if (eligibility) return `${present ? "Eligible" : "Not eligible"} ${side === "before" ? "now" : "after restore"}` // i18n-ignore: lab builds only
+      if (side === "before") return present ? uiText("directoryRestore.assignedNow") : uiText("directoryRestore.notAssignedNow")
+      return present ? uiText("directoryRestore.assignedAfterRestore") : uiText("directoryRestore.notAssignedAfterRestore")
+    }
   }
   return typeof value === "string" ? value : JSON.stringify(value)
 }
@@ -68,17 +79,17 @@ const CARD = "rounded-lg border border-gray-200 bg-white p-3 text-[13px] leading
 const PANEL_BUTTON = "text-[13px]", CARD_BUTTON = "h-7 px-3 text-xs"
 const MUTED = "text-pretty text-gray-600"
 const humanize = (property: string) => { const text = property.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase(); return text.charAt(0).toUpperCase() + text.slice(1) }
-const plain = (value: unknown): string => value == null ? "none" : typeof value === "boolean" ? (value ? "yes" : "no") : Array.isArray(value) ? value.join(", ") : typeof value === "object" ? JSON.stringify(value) : String(value)
+const plain = (value: unknown): string => value == null ? uiText("common.noneInline") : typeof value === "boolean" ? (value ? uiText("directoryRestore.yes") : uiText("directoryRestore.no")) : Array.isArray(value) ? value.join(", ") : typeof value === "object" ? JSON.stringify(value) : String(value)
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value)
 /** One compact line per property change. Relationship and schedule changes read better in the sentence and in Details. */
 function changeLine({ property, before, after }: DirectoryReview["changes"][number]): string | null {
   if (["present", "Relationship", "Schedule"].includes(property)) return null
-  if (property === "onPremisesExtensionAttributes" && isRecord(after)) return `Extension attributes: ${Object.keys(after).join(", ")}`
-  if (isRecord(after)) return `${humanize(property)}: ${Object.entries(after).map(([name, value]) => `${humanize(name)} ${plain(value)}`).join(", ")}`
-  return `${humanize(property)}: ${plain(before)} → ${plain(after)}`
+  if (property === "onPremisesExtensionAttributes" && isRecord(after)) return uiText("directoryRestore.extensionAttributesAfter", { after: Object.keys(after).join(", ") })
+  if (isRecord(after)) return `${uiKnown(humanize(property))}: ${Object.entries(after).map(([name, value]) => `${uiKnown(humanize(name))} ${plain(value)}`).join(", ")}`
+  return `${uiKnown(humanize(property))}: ${plain(before)} → ${plain(after)}`
 }
 /** The profile notice repeats the Changes list, so only its closing caveat stays. */
-const PROFILE_NOTICE = "Sets on the recreated user: "
+const PROFILE_NOTICE = "Sets on the recreated user: " // i18n-ignore: compared with the notice
 const rowNotices = (row: DirectoryReview) => row.notices.map(notice => {
   const tail = notice.startsWith(PROFILE_NOTICE) && row.changes.length ? notice.lastIndexOf(". Mail, aliases") : -1
   return tail >= 0 ? notice.slice(tail + 2) : notice
@@ -86,15 +97,26 @@ const rowNotices = (row: DirectoryReview) => row.notices.map(notice => {
 /** A plain sentence for what approving this row does. */
 function rowSentence(row: DirectoryReview): string {
   const { principal, resource, privilege } = row, removal = row.changes.some(change => change.property === "present" && change.after === false)
-  if (row.deviceMatch) return `Confirm ${resource.name} is the same device`
-  if (principal && privilege === "member") return `${removal ? "Remove" : "Add"} ${principal.name} ${removal ? "from" : "to"} ${resource.name}`
-  if (principal && privilege === "owner") return `${removal ? "Remove" : "Add"} ${principal.name} as an owner of ${resource.name}`
-  if (principal && privilege === "manager") return `Set ${principal.name} as the manager of ${resource.name}`
-  if (privilege === "create") return `Recreate ${resource.name}`
-  if (privilege === "recycle") return `Restore ${resource.name} from the recycle bin`
-  if (privilege === "profile") return `Set the profile of ${resource.name}`
-  if (privilege === "update") return `Update ${resource.name}`
-  return principal ? `${principal.name} (${principal.type}): ${privilege} on ${resource.name} (${resource.type})` : `${privilege} on ${resource.name} (${resource.type})`
+  if (row.deviceMatch) return `Confirm ${resource.name} is the same device` // i18n-ignore: lab builds only
+  if (principal && privilege === "member") return removal
+    ? uiText("directoryRestore.removePrincipalNameFromResource", { principalName: principal.name, resourceName: resource.name })
+    : uiText("directoryRestore.addPrincipalNameToResource", { principalName: principal.name, resourceName: resource.name })
+  if (principal && privilege === "owner") return removal
+    ? uiText("directoryRestore.removePrincipalNameAsAn", { principalName: principal.name, resourceName: resource.name })
+    : uiText("directoryRestore.addPrincipalNameAsAn", { principalName: principal.name, resourceName: resource.name })
+  if (principal && privilege === "manager") return uiText("directoryRestore.setPrincipalNameAsThe", { principalName: principal.name, resourceName: resource.name })
+  if (privilege === "create") return uiText("directoryRestore.recreateResourceName", { resourceName: resource.name })
+  if (privilege === "recycle") return uiText("directoryRestore.restoreResourceNameFromThe", { resourceName: resource.name })
+  if (privilege === "profile") return uiText("directoryRestore.setTheProfileOfResource", { resourceName: resource.name })
+  if (privilege === "update") return uiText("directoryRestore.updateResourceName", { resourceName: resource.name })
+  return privilegeText(row)
+}
+/** Who holds which privilege on what, for rows without a sentence of their own and for Details. */
+function privilegeText({ principal, resource, privilege }: DirectoryReview): string {
+  const values = { privilege: uiKnown(privilege), resourceName: resource.name, resourceType: uiKnown(resource.type) }
+  return principal
+    ? uiText("directoryRestore.principalNamePrincipalTypePrivilege", { ...values, principalName: principal.name, principalType: uiKnown(principal.type) })
+    : uiText("directoryRestore.privilegeOnResourceNameResource", values)
 }
 /** The object a page is about: the user, group or device, wherever the row names it. */
 function objectNameOf(rows: Array<{ review: DirectoryReview }>, folder: string): string {
@@ -105,64 +127,71 @@ function objectNameOf(rows: Array<{ review: DirectoryReview }>, folder: string):
   }
   return ""
 }
-const FOLDER_KIND: Record<string, string> = { Users: "user", Groups: "group", [DEVICE_REVIEW_FOLDER]: "device" }
-const stepNames = (folder: string, name: string): [string, string] => folder === DEVICE_REVIEW_FOLDER ? ["Confirm device", "Groups"] : folder === "Users" ? [`Bring back ${name || "this user"}`, "Group memberships"] : folder === "Groups" ? [`Bring back ${name || "this group"}`, "Members and owners"] : ["Directory object", "Relationships"]
+const savedRestoreName = (folder: string) => folder === "Users" ? uiText("directoryRestore.savedUserRestore") : folder === "Groups" ? uiText("directoryRestore.savedGroupRestore")
+  : folder === DEVICE_REVIEW_FOLDER ? "Saved device restore" // i18n-ignore: lab builds only
+  : uiText("directoryRestore.savedDirectoryObjectRestore")
+const stepNames = (folder: string, name: string): [string, string] => {
+  if (folder === "Users") return [name ? uiText("directoryRestore.bringBackName", { name }) : uiText("directoryRestore.bringBackThisUser"), uiText("directoryRestore.groupMemberships")]
+  if (folder === "Groups") return [name ? uiText("directoryRestore.bringBackName", { name }) : uiText("directoryRestore.bringBackThisGroup"), uiText("directoryRestore.membersAndOwners")]
+  return folder === DEVICE_REVIEW_FOLDER ? ["Confirm device", "Groups"] : ["Directory object", "Relationships"] // i18n-ignore: lab builds only
+}
 /** One line under each step title. Other folders keep the title alone. */
-const stepNotes = (folder: string): [string, string] | null => folder === DEVICE_REVIEW_FOLDER ? ["Confirm which live device it is now.", "Add it back to the groups it was in."] : folder === "Users" ? ["Restore it from the recycle bin or recreate it from this backup.", "Add it back to the groups it was in."] : folder === "Groups" ? ["Recreate it from this backup.", "Restore its members and owners."] : null
+const stepNotes = (folder: string): [string, string] | null => {
+  if (folder === "Users") return [uiText("directoryRestore.restoreItFromTheRecycle"), uiText("directoryRestore.addItBackToThe")]
+  if (folder === "Groups") return [uiText("directoryRestore.recreateItFromThisBackup"), uiText("directoryRestore.restoreItsMembersAndOwners")]
+  return folder === DEVICE_REVIEW_FOLDER ? ["Confirm which live device it is now.", "Add it back to the groups it was in."] : null // i18n-ignore: lab builds only
+}
 /** What this session learned about each saved page. The saved-page list itself carries only IDs and paths. */
 const savedMeta = new Map<string, { name: string; stage: string; steps: [string, string] }>()
 function directoryResultMessage({ status, warnings }: { status?: string; warnings?: string[] | null }) {
-  if (status === "nothing-sent") return "No directory changes were sent for this page. You can discard the saved restore."
-  if (status === "complete") return "Directory page completed. Preview again for remaining differences."
-  return `Directory restore is partial. Applied changes are retained. Review the results and warnings. Resume throttled steps after the retry time. Confirm uncertain results before continuing. ${(warnings ?? []).join(" ")}`
+  if (status === "nothing-sent") return uiText("directoryRestore.noDirectoryChangesWereSent")
+  if (status === "complete") return uiText("directoryRestore.directoryPageCompletedPreviewAgain")
+  return `${uiText("directoryRestore.directoryRestoreIsPartialApplied")} ${(warnings ?? []).map(warning => uiKnown(warning)).join(" ")}`
 }
 
 function directoryOutcomeStatus({ state, deferralCause, retryAt }: DirectoryOutcome) {
-  const retry = retryAt ? ` Earliest retry: ${new Date(retryAt).toLocaleString()}.` : ""
-  if (state === "uncertain") return `The result is being confirmed.${retry}`
-  if (state !== "deferred") return `${state}.`
-  if (deferralCause === "proxy") return `Proxy authentication required. Sign in to the proxy and resume.${retry}`
-  if (deferralCause === "throttle" && retryAt) return `Throttled by Microsoft Graph.${retry}`
+  const retry = retryAt ? ` ${uiText("directoryRestore.earliestRetryTime", { time: new Date(retryAt).toLocaleString(uiLocale()) })}` : ""
+  if (state === "uncertain") return `${uiText("directoryRestore.theResultIsBeingConfirmed")}${retry}`
+  if (state !== "deferred") return `${uiKnown(state)}.`
+  if (deferralCause === "proxy") return `${uiText("directoryRestore.proxyAuthenticationRequiredSignIn")}${retry}`
+  if (deferralCause === "throttle" && retryAt) return `${uiText("directoryRestore.throttledByMicrosoftGraph")}${retry}`
   if (deferralCause === "role" || deferralCause === "authentication" || deferralCause === "replication") return ""
-  return "Deferred before dispatch. Resume to continue."
+  return uiText("directoryRestore.deferredBeforeDispatchResumeTo")
 }
 
 function DirectoryOutcomeList({ outcomes, rows, tenantId }: { outcomes: DirectoryOutcome[]; rows?: Review["rows"]; tenantId: string }) {
-  return <div className="space-y-2" aria-label="Directory page results">{outcomes.map(outcome => {
+  const ui = useUiText()
+  return <div className="space-y-2" aria-label={ui("directoryRestore.directoryPageResults")}>{outcomes.map(outcome => {
     const row = rows?.find(entry => entry.key === outcome.key)?.review
     // A recreated user has no sign-in until an admin sets it up in Entra.
     const link = outcome.state === "applied" && row?.privilege === "create" && row.resource.type === "user" && outcome.targetId ? entraUserLink(outcome.targetId) : undefined
     return <p key={outcome.key} className="break-all">
-      {row?.privilege ?? "Change"}: {directoryOutcomeStatus(outcome)} {outcome.targetId && <>Target ID: {outcome.targetId}. </>}{outcome.reason}
-      {link && <> <a href={inTenant(link.url, tenantId)} onClick={event => { event.preventDefault(); void bridge.app.openExternal(inTenant(link.url, tenantId)) }} className="text-blue-800 underline">Reset sign-in in Microsoft Entra</a></>}
+      {uiKnown(row?.privilege) ?? ui("common.change")}: {directoryOutcomeStatus(outcome)} {outcome.targetId && <>{ui("directoryRestore.targetIdTargetId", { targetId: outcome.targetId })}{" "}</>}{uiKnown(outcome.reason)}
+      {link && <> <a href={inTenant(link.url, tenantId)} onClick={event => { event.preventDefault(); void bridge.app.openExternal(inTenant(link.url, tenantId)) }} className="text-blue-800 underline">{ui("directoryRestore.resetSignInInMicrosoft")}</a></>}
     </p>
   })}</div>
 }
 
-const directoryFolderLabels: Record<string, string> = {
-  Groups: "Group",
-  Users: "User",
-  Applications: "Application",
-  ServicePrincipals: "Enterprise application",
-  OAuth2PermissionGrants: "Delegated permission grant",
-  AdministrativeUnits: "Administrative unit",
-  EntraRoleAssignments: "Directory role assignment",
-  RoleEligibilitySchedules: "Role eligibility schedule",
-  RoleAssignmentSchedules: "Role assignment schedule",
-  PimGroupEligibilitySchedules: "Group eligibility schedule",
-  PimGroupAssignmentSchedules: "Group assignment schedule",
+const directoryFolderLabels: Record<string, string | UiKey> = {
+  Groups: uiSource("common.group"),
+  Users: uiSource("common.user"),
+  Applications: "Application", ServicePrincipals: "Enterprise application", OAuth2PermissionGrants: "Delegated permission grant", // i18n-ignore: lab builds only
+  AdministrativeUnits: "Administrative unit", EntraRoleAssignments: "Directory role assignment", // i18n-ignore: lab builds only
+  RoleEligibilitySchedules: "Role eligibility schedule", RoleAssignmentSchedules: "Role assignment schedule", // i18n-ignore: lab builds only
+  PimGroupEligibilitySchedules: "Group eligibility schedule", PimGroupAssignmentSchedules: "Group assignment schedule", // i18n-ignore: lab builds only
 }
 
 function savedDirectoryPageLabel(path: string) {
   const segments = path.split("/")
   const name = segments.at(-1)?.replace(/\.json$/i, "")
-  if (!name) return "Directory restore"
+  if (!name) return uiText("directoryRestore.directoryRestore")
   const folder = segments.at(-2)
   const label = folder && directoryFolderLabels[folder]
-  return label ? `${label} · ${name}` : name
+  return label ? `${uiKnown(label)} · ${name}` : name
 }
 
 export function PendingDirectoryRestores({ tenant, active = true }: { tenant: BackupTenant; active?: boolean }) {
+  const ui = useUiText()
   const { tenantId, appId } = tenant.credentials
   const [savedPages, setSavedPages] = useState<SavedDirectoryPage[]>([])
   const [discardable, setDiscardable] = useState<Record<string, boolean>>({})
@@ -188,7 +217,7 @@ export function PendingDirectoryRestores({ tenant, active = true }: { tenant: Ba
       if (listing === refresh.current && activeRef.current && result) setSavedPages(result.pages)
     } catch {
       if (listing === refresh.current && activeRef.current && !afterAction && noticeVisibleRef.current) {
-        setMessage(current => current || "Your saved restores could not be listed. Sign in to this tenant and reopen the Restore tab to try again.")
+        setMessage(current => current || ui("directoryRestore.yourSavedRestoresCouldNot"))
       }
     }
   }
@@ -257,7 +286,7 @@ export function PendingDirectoryRestores({ tenant, active = true }: { tenant: Ba
       })
       const data = await response.json()
       if (generation.current !== run) return
-      if (!response.ok) throw new Error(data.error ?? "Directory restore could not finish.")
+      if (!response.ok) throw new Error(data.error ?? ui("directoryRestore.directoryRestoreCouldNotFinish"))
       if (action === "discard") {
         setSavedPages(previous => previous.filter(page => page.runId !== runId))
         setDiscardable(previous => {
@@ -271,7 +300,7 @@ export function PendingDirectoryRestores({ tenant, active = true }: { tenant: Ba
           setOutcomeLabel("")
           setReviewRows([])
         }
-        setMessage("Saved restore discarded. This page can never send again.")
+        setMessage(ui("directoryRestore.savedRestoreDiscardedThisPage"))
       } else {
         setDiscardable(previous => ({ ...previous, [runId]: data.canDiscard === true }))
         setReviewRows(data.rows ?? [])
@@ -288,7 +317,7 @@ export function PendingDirectoryRestores({ tenant, active = true }: { tenant: Ba
           setOutcomeLabel("")
           setReviewRows([])
         }
-        setMessage(error instanceof Error ? error.message : "Directory restore could not finish.")
+        setMessage(error instanceof Error ? error.message : ui("directoryRestore.directoryRestoreCouldNotFinish"))
       }
     } finally {
       if (generation.current === run) {
@@ -308,11 +337,11 @@ export function PendingDirectoryRestores({ tenant, active = true }: { tenant: Ba
     <AppMetadataRemovalNotice tenantId={tenantId} />
     <NoticeCard
       tone={pending > 0 ? "warning" : "neutral"}
-      summary={pending === 1 ? "1 unfinished directory restore needs confirmation" : pending > 1 ? `${pending} unfinished directory restores need confirmation` : "Directory restore updated"}
-      details={pending > 0 ? "Confirmation only reads Microsoft Graph and works even if the backup was deleted or your plan changed. Discard is available after every uncertain result is resolved and never undoes applied changes." : undefined}
-      action={pending === 0 && <button type="button" className={noticeActionClass} onClick={() => { setOutcomes([]); setOutcomeRunId(null); setOutcomeLabel(""); setReviewRows([]); setMessage("") }}>Dismiss</button>}
+      summary={pending > 0 ? ui("directoryRestore.countUnfinishedDirectoryRestoresNeed", { count: pending }) : ui("directoryRestore.directoryRestoreUpdated")}
+      details={pending > 0 ? ui("directoryRestore.confirmationOnlyReadsMicrosoftGraph") : undefined}
+      action={pending === 0 && <button type="button" className={noticeActionClass} onClick={() => { setOutcomes([]); setOutcomeRunId(null); setOutcomeLabel(""); setReviewRows([]); setMessage("") }}>{ui("common.dismiss")}</button>}
     >
-      {pending > 0 && <ul className="space-y-2" aria-label="Unfinished directory restores">{savedPages.map(page => {
+      {pending > 0 && <ul className="space-y-2" aria-label={ui("directoryRestore.unfinishedDirectoryRestores")}>{savedPages.map(page => {
         const label = savedDirectoryPageLabel(page.path)
         const showShortId = !page.path || (pathCounts.get(page.path) ?? 0) > 1
         const accessibleName = showShortId ? `${label} (${page.runId.slice(0, 8)})` : label
@@ -322,8 +351,8 @@ export function PendingDirectoryRestores({ tenant, active = true }: { tenant: Ba
             {showShortId && <span className="ml-2 font-mono text-xs text-muted-foreground" title={page.runId}>{page.runId.slice(0, 8)}</span>}
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" disabled={busy} aria-label={`Confirm results for ${accessibleName}`} onClick={() => void sendSaved("reconcile", page.runId)}>{busy && activeAction?.runId === page.runId && activeAction.kind === "reconcile" ? "Confirming…" : "Confirm results"}</Button>
-            {discardable[page.runId] !== false && <Button size="sm" variant="ghost" disabled={busy} aria-label={`Discard ${accessibleName}`} onClick={() => void sendSaved("discard", page.runId)}>{busy && activeAction?.runId === page.runId && activeAction.kind === "discard" ? "Discarding…" : "Discard"}</Button>}
+            <Button size="sm" variant="outline" disabled={busy} aria-label={ui("directoryRestore.confirmResultsForAccessibleName", { accessibleName })} onClick={() => void sendSaved("reconcile", page.runId)}>{busy && activeAction?.runId === page.runId && activeAction.kind === "reconcile" ? ui("directoryRestore.confirming") : ui("directoryRestore.confirmResults")}</Button>
+            {discardable[page.runId] !== false && <Button size="sm" variant="ghost" disabled={busy} aria-label={ui("directoryRestore.discardAccessibleName", { accessibleName })} onClick={() => void sendSaved("discard", page.runId)}>{busy && activeAction?.runId === page.runId && activeAction.kind === "discard" ? ui("directoryRestore.discarding") : ui("common.discard")}</Button>}
           </div>
         </li>
       })}</ul>}
@@ -331,13 +360,14 @@ export function PendingDirectoryRestores({ tenant, active = true }: { tenant: Ba
         {outcomeLabel && <p className="mb-1 font-medium">{outcomeLabel}</p>}
         <DirectoryOutcomeList outcomes={outcomes} rows={reviewRows} tenantId={tenantId} />
       </div>}
-      {message && <p role="status" aria-live="polite" className="text-xs leading-relaxed">{message}</p>}
+      {message && <p role="status" aria-live="polite" className="text-xs leading-relaxed">{uiKnown(message)}</p>}
     </NoticeCard>
   </>
 }
 
 /** A bounded page of explicit approvals, outside restore all and row selection. */
 export function DirectoryRestore({ tenant, backupId, path, active = true, plan = "pro", autoOpen = false }: { tenant: BackupTenant; backupId: string; path: string; active?: boolean; plan?: Plan | null; autoOpen?: boolean }) {
+  const ui = useUiText()
   const gated = !canUse(plan, "directoryRestore")
   const [open, setOpen] = useState(autoOpen), [busy, setBusy] = useState(false)
   const [stage, setStage] = useState("object"), [exactMembers, setExactMembers] = useState(false), [exactOwners, setExactOwners] = useState(false), [candidateId, setCandidateId] = useState("")
@@ -370,7 +400,7 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
       savedOwner.current = result.owner
     } catch {
       // A refresh after an action keeps that action's result visible.
-      if (current === refresh.current && !afterAction) setMessage("Your saved restores could not be listed. Sign in to this tenant and reopen the review to try again.")
+      if (current === refresh.current && !afterAction) setMessage(ui("directoryRestore.yourSavedRestoresCouldNotBe"))
     }
   }
   useEffect(() => {
@@ -422,17 +452,17 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
       const response = await fetch("/api/restore-directory", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...tenant.credentials, storageAccountName: tenant.storageAccountName, backupId, path, action: action === "next" ? "preview" : action, ...(action === "next" ? { ...(review?.options ?? { stage, exactMembers, exactOwners }), previousRunId: review?.runId } : { stage, exactMembers, exactOwners }), approvals, ...(action === "confirm-device" ? { candidateId } : {}), runId: pageId, fingerprint: review?.fingerprint, mode: "replace", restoreType: "selective", selectedPolicies: [path] }) })
       const data = await response.json()
       if (generation.current !== run) return
-      if (!response.ok) throw new Error(data.error ?? "Directory restore could not finish.")
+      if (!response.ok) throw new Error(data.error ?? ui("directoryRestore.directoryRestoreCouldNotFinish"))
       if (action === "confirm-device") {
-        if (!gatedRef.current && stageNow === "object") { advance(); setMessage("Device match saved. Step 2 is next: preview the groups it was in. No device was changed.") }
-        else setMessage("Device match saved. Review its groups next. No device was changed.")
+        if (!gatedRef.current && stageNow === "object") { advance(); setMessage("Device match saved. Step 2 is next: preview the groups it was in. No device was changed.") } // i18n-ignore: lab builds only
+        else setMessage("Device match saved. Review its groups next. No device was changed.") // i18n-ignore: lab builds only
         return
       }
       if (data.removal) setRemoval(data.removal)
       if (data.cancelled === true && action !== "cancel") {
         if (pageId) { setResumeId(pageId); setInputCanDiscard(null) }
         setCanDiscard(null); setReview(null); setApprovals({}); setOutcomes([]); setReferences([])
-        setMessage("Directory restore cancelled. No further changes will be sent. Confirm any previously sent results before continuing.")
+        setMessage(ui("directoryRestore.directoryRestoreCancelledNoFurther"))
         return
       }
       if (data.rows && data.runId && (action !== "discard" || !review)) { setResumeId(data.runId); setInputCanDiscard(data.canDiscard === true) }
@@ -447,20 +477,20 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
         return { ...current, discarded, unresolved: discarded ? false : data.unresolved ?? directoryPageUnresolved(false, current.selection ?? (data.outcomes ?? []).map((row: { key: string }) => row.key), data.outcomes ?? []) }
       })
       if (!gatedRef.current && (action === "preview" || action === "resume" || action === "next")) {
-        setReview(data); setApprovals(action === "resume" ? Object.fromEntries((data.rows as Review["rows"]).filter(row => data.selection?.includes(row.key)).map(row => [row.key, row.review.approvals])) : {}); setOutcomes(action === "resume" ? data.outcomes ?? [] : []); setReferences([]); setFinishedRows([]); setMessage(data.rows.length ? "Review each row separately." : "No relationship differences remain in this page.")
+        setReview(data); setApprovals(action === "resume" ? Object.fromEntries((data.rows as Review["rows"]).filter(row => data.selection?.includes(row.key)).map(row => [row.key, row.review.approvals])) : {}); setOutcomes(action === "resume" ? data.outcomes ?? [] : []); setReferences([]); setFinishedRows([]); setMessage(data.rows.length ? ui("directoryRestore.reviewEachRowSeparately") : ui("directoryRestore.noRelationshipDifferencesRemainIn"))
         // An object that already matches needs no step 1. An object with differences is not done.
         if (action === "preview" && (data.options?.stage ?? stage) === "object") setObjectStep(previous => data.rows.length === 0 ? previous ?? "present" : null)
       }
-      else if (action === "cancel") setMessage(data.cancelled ? "Cancellation requested. In-flight results will be confirmed before continuing." : "No active restore was cancelled.")
-      else if (action === "discard") { setSavedPages(previous => previous.filter(page => page.runId !== pageId)); if (pageId === review?.runId) { setCanDiscard(false); setOutcomes([]) } setMessage("Saved restore discarded. This page can never send again.") }
+      else if (action === "cancel") setMessage(data.cancelled ? ui("directoryRestore.cancellationRequestedInFlightResults") : ui("directoryRestore.noActiveRestoreWasCancelled"))
+      else if (action === "discard") { setSavedPages(previous => previous.filter(page => page.runId !== pageId)); if (pageId === review?.runId) { setCanDiscard(false); setOutcomes([]) } setMessage(ui("directoryRestore.savedRestoreDiscardedThisPage")) }
       else {
         if (!gatedRef.current) { setOutcomes(data.outcomes ?? []); setReferences(data.replacedReferences ?? []) }
         setMessage(directoryResultMessage(data))
         if (!gatedRef.current && action === "restore" && data.status === "complete" && allApproved && !review?.more && !PRIVILEGED_REVIEW_FOLDERS.includes(folderName)) {
-          if (stageNow === "object") { advance(); setMessage("Directory page completed. Step 2 is next: preview it when you are ready.") } else if (stageNow === "relationships") setRelationshipsDone(true)
+          if (stageNow === "object") { advance(); setMessage(ui("directoryRestore.directoryPageCompletedStep2")) } else if (stageNow === "relationships") setRelationshipsDone(true)
         }
       }
-    } catch (error) { if (generation.current === run) setMessage(error instanceof Error ? error.message : "Directory restore could not finish.") }
+    } catch (error) { if (generation.current === run) setMessage(error instanceof Error ? error.message : ui("directoryRestore.directoryRestoreCouldNotFinish")) }
     finally {
       if (action !== "cancel" && generation.current === run) { setBusy(false); setActiveRestore(null); activeRestoreRef.current = null }
       // Saved-page actions change which pages remain unfinished.
@@ -468,30 +498,31 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
     }
   }
   /** Your unfinished saved restores, so nobody has to type an ID. */
-  const unfinished = savedPages.length > 0 && <div aria-label="Your unfinished saved restores" className="space-y-2">
-    <h3 className={SECTION}>Your unfinished saved restores</h3>
+  const unfinished = savedPages.length > 0 && <div aria-label={ui("directoryRestore.yourUnfinishedSavedRestores")} className="space-y-2">
+    <h3 className={SECTION}>{ui("directoryRestore.yourUnfinishedSavedRestores")}</h3>
     <ul className="space-y-2">{savedPages.map(page => {
-      const meta = savedMeta.get(page.runId), kind = FOLDER_KIND[page.path.split("/")[1] ?? ""] ?? "directory object"
+      const meta = savedMeta.get(page.runId), pageFolder = page.path.split("/")[1] ?? ""
       return <li key={page.runId} className={`${CARD} flex flex-wrap items-center justify-between gap-2`}>
-        <div className="min-w-0"><p className={ITEM}>{meta?.name ?? `Saved ${kind} restore`}</p><p className={MUTED}>{meta ? `Step ${meta.stage === "relationships" ? 2 : 1}: ${meta.steps[meta.stage === "relationships" ? 1 : 0]}` : "Resume it to see its step."}</p></div>
+        <div className="min-w-0"><p className={ITEM}>{meta?.name ?? savedRestoreName(pageFolder)}</p><p className={MUTED}>{meta ? ui("directoryRestore.stepNumberStep", { number: meta.stage === "relationships" ? 2 : 1, step: meta.steps[meta.stage === "relationships" ? 1 : 0] }) : ui("directoryRestore.resumeItToSeeIts")}</p></div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" className={CARD_BUTTON} disabled={busy} onClick={() => { invalidate(); setResumeId(page.runId); setInputCanDiscard(null); void send("resume", page.runId) }}>Resume</Button>
-          <Button size="sm" variant="outline" className={CARD_BUTTON} disabled={busy} onClick={() => void send("reconcile", page.runId)}>Confirm results</Button>
-          <Button size="sm" variant="outline" className={CARD_BUTTON} disabled={busy} onClick={() => void send("discard", page.runId)}>Discard</Button>
+          <Button size="sm" variant="outline" className={CARD_BUTTON} disabled={busy} onClick={() => { invalidate(); setResumeId(page.runId); setInputCanDiscard(null); void send("resume", page.runId) }}>{ui("directoryRestore.resume")}</Button>
+          <Button size="sm" variant="outline" className={CARD_BUTTON} disabled={busy} onClick={() => void send("reconcile", page.runId)}>{ui("directoryRestore.confirmResults")}</Button>
+          <Button size="sm" variant="outline" className={CARD_BUTTON} disabled={busy} onClick={() => void send("discard", page.runId)}>{ui("common.discard")}</Button>
         </div>
       </li>
     })}</ul>
   </div>
   /** Manual entry stays available behind a disclosure. A displayed page is confirmed from its own button, so Confirm appears here only without one. */
-  const manual = <details className="text-[13px] text-gray-600"><summary className="cursor-pointer">Enter a saved page ID</summary>
-    <div className="mt-2 flex flex-wrap items-end gap-2"><label className="min-w-0">Saved page ID<input className="block w-full rounded border bg-white p-1 text-gray-900" disabled={busy} value={resumeId} onChange={event => { setResumeId(event.target.value); setInputCanDiscard(null) }} /></label>
-      <Button size="sm" variant="outline" className={PANEL_BUTTON} disabled={busy || !resumeId} onClick={() => void send("resume")}>Resume saved page</Button>
-      {!review && <Button size="sm" variant="outline" className={PANEL_BUTTON} disabled={busy || !resumeId} onClick={() => void send("reconcile")}>Confirm this page's results</Button>}
-      {resumeId && inputCanDiscard !== false && <Button size="sm" variant="outline" className={PANEL_BUTTON} disabled={busy} onClick={() => void send("discard", resumeId)}>Discard entered page</Button>}</div>
+  const manual = <details className="text-[13px] text-gray-600"><summary className="cursor-pointer">{ui("directoryRestore.enterASavedPageId")}</summary>
+    <div className="mt-2 flex flex-wrap items-end gap-2"><label className="min-w-0">{ui("directoryRestore.savedPageId")}<input className="block w-full rounded border bg-white p-1 text-gray-900" disabled={busy} value={resumeId} onChange={event => { setResumeId(event.target.value); setInputCanDiscard(null) }} /></label>
+      <Button size="sm" variant="outline" className={PANEL_BUTTON} disabled={busy || !resumeId} onClick={() => void send("resume")}>{ui("directoryRestore.resumeSavedPage")}</Button>
+      {!review && <Button size="sm" variant="outline" className={PANEL_BUTTON} disabled={busy || !resumeId} onClick={() => void send("reconcile")}>{ui("directoryRestore.confirmThisPagesResults")}</Button>}
+      {resumeId && inputCanDiscard !== false && <Button size="sm" variant="outline" className={PANEL_BUTTON} disabled={busy} onClick={() => void send("discard", resumeId)}>{ui("directoryRestore.discardEnteredPage")}</Button>}</div>
   </details>
   const folder = path.split("/")[1]!
   const device = folder === DEVICE_REVIEW_FOLDER
-  const reviewLabel = folder === "Groups" ? "Review this group" : folder === "Users" ? "Review this user" : device ? "Review this device" : "Review directory restore"
+  const reviewLabel = folder === "Groups" ? ui("directoryRestore.reviewThisGroup") : folder === "Users" ? ui("directoryRestore.reviewThisUser")
+    : device ? "Review this device" : "Review directory restore" // i18n-ignore: lab builds only
   const applications = APPLICATION_REVIEW_FOLDERS.includes(folder)
   const privileged = PRIVILEGED_REVIEW_FOLDERS.includes(folder)
   const eligibility = folder === "RoleEligibilitySchedules" || folder === "PimGroupEligibilitySchedules"
@@ -504,7 +535,7 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
   for (const { review: row } of review?.rows ?? []) for (const notice of new Set(rowNotices(row))) noticeCounts.set(notice, (noticeCounts.get(notice) ?? 0) + 1)
   const sharedNotices = [...noticeCounts].filter(([, count]) => count > 1).map(([notice]) => notice)
   const steps = privileged ? null : stepNames(folder, knownName)
-  const stepState = [objectStep === "done" ? "Done" : objectStep === "present" ? "Already in the tenant" : "", relationshipsDone ? "Done" : ""]
+  const stepState = [objectStep === "done" ? ui("common.done") : objectStep === "present" ? ui("directoryRestore.alreadyInTheTenant") : "", relationshipsDone ? ui("common.done") : ""]
   const stageIndex = stage === "relationships" ? 1 : 0
   return <div className="px-4 pb-3 pl-11 text-sm" data-no-select>
     <div className="flex flex-wrap items-center gap-2">
@@ -513,89 +544,89 @@ export function DirectoryRestore({ tenant, backupId, path, active = true, plan =
       ) : (
         <Button size="sm" variant="outline" className={PANEL_BUTTON} disabled={busy} aria-expanded={open} onClick={() => { setOpen(!open); invalidate() }}>{reviewLabel}</Button>
       )}
-      {busy && activeRestore && (gated || !open) && <Button size="sm" variant="outline" className={PANEL_BUTTON} onClick={() => void send("cancel")}>Cancel directory restore</Button>}
+      {busy && activeRestore && (gated || !open) && <Button size="sm" variant="outline" className={PANEL_BUTTON} onClick={() => void send("cancel")}>{ui("directoryRestore.cancelDirectoryRestore")}</Button>}
     </div>
-    {(gated || !open) && message && <p role="status" aria-live="polite" className="mt-1">{message}</p>}
+    {(gated || !open) && message && <p role="status" aria-live="polite" className="mt-1">{uiKnown(message)}</p>}
     {!gated && open && <div className="mt-3 space-y-5 rounded-lg border border-blue-200 bg-blue-50 p-4 text-gray-900">
-      {steps && <ol aria-label="Recovery steps" className="grid grid-cols-2 gap-3">{steps.map((label, index) => <li key={label} className="min-w-0">
+      {steps && <ol aria-label={ui("directoryRestore.recoverySteps")} className="grid grid-cols-2 gap-3">{steps.map((label, index) => <li key={label} className="min-w-0">
         <button type="button" disabled={busy} aria-current={index === stageIndex ? "step" : undefined} onClick={() => { setStage(index ? "relationships" : "object"); invalidate() }} className={`block h-full w-full rounded-lg border px-4 py-3 text-left tracking-[-0.01em] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${index === stageIndex ? "border-foreground/25 bg-card" : "border-border bg-muted"}`}>
           <span className="block text-sm font-normal text-foreground"><span className="text-muted-foreground">{String(index + 1).padStart(2, "0")}</span> {label}{stepState[index] && <span className="text-muted-foreground"> {stepState[index]}</span>}</span>
           {stepNotes(folder) && <span className="mt-1 block text-[13px] font-normal text-muted-foreground">{stepNotes(folder)![index]}</span>}
         </button></li>)}</ol>}
       <div className="space-y-2">
-        {privileged ? <p className={MUTED}>Review the current principal, privilege and scope. For PIM schedules, compare the current and saved dates. {PRIVILEGED_RESTORE_BLOCKER}</p> : <>
-          <p className={MUTED}>Each change needs your approval. {!applications && !device && <>Recreated objects get a new ID.</>}</p>
-          {device ? <p className={MUTED}>Entra cannot recreate a device. If this device registered again under a new ID, confirm which live device it is now. TenuVault saves that match locally and never changes a device. Then review the groups it was in.</p>
-            : applications ? <p className={MUTED}>Only nonempty app registration name and description updates run. Everything else is blocked, including creation, enterprise app metadata, recycle recovery, owners, consent, app roles, policy bindings, SAML signing keys, provisioning secrets and all credentials.</p>
-            : folder === "Groups" && <p className={MUTED}>Exact member removal is blocked for Conditional Access targeted groups because it can affect policy enforcement. Remove those members in Microsoft Entra.</p>}
-          <details className="text-[13px] text-gray-600"><summary className="cursor-pointer">What isn't restored</summary>
-            <ul className="mt-2 list-disc space-y-1 pl-5">{Object.entries(NEVER_RESTORED).map(([name, reason]) => <li key={name}>{name}: {reason}</li>)}</ul></details>
+        {/* i18n-ignore: lab builds only */ privileged ? <p className={MUTED}>Review the current principal, privilege and scope. For PIM schedules, compare the current and saved dates. {PRIVILEGED_RESTORE_BLOCKER}</p> : <>
+          <p className={MUTED}>{ui("directoryRestore.eachChangeNeedsYourApproval")}{" "}{!applications && !device && <>{ui("directoryRestore.recreatedObjectsGetANew")}</>}</p>
+          {/* i18n-ignore: lab builds only */ device ? <p className={MUTED}>Entra cannot recreate a device. If this device registered again under a new ID, confirm which live device it is now. TenuVault saves that match locally and never changes a device. Then review the groups it was in.</p>
+            : applications ? <p className={MUTED}>{/* i18n-ignore: lab builds only */}Only nonempty app registration name and description updates run. Everything else is blocked, including creation, enterprise app metadata, recycle recovery, owners, consent, app roles, policy bindings, SAML signing keys, provisioning secrets and all credentials.</p>
+            : folder === "Groups" && <p className={MUTED}>{ui("directoryRestore.exactMemberRemovalIsBlocked")}</p>}
+          <details className="text-[13px] text-gray-600"><summary className="cursor-pointer">{ui("directoryRestore.whatIsntRestored")}</summary>
+            <ul className="mt-2 list-disc space-y-1 pl-5">{Object.entries(NEVER_RESTORED).map(([name, reason]) => <li key={name}>{uiKnown(name)}: {uiKnown(reason)}</li>)}</ul></details>
         </>}
       </div>
-      {unit && <label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={exactMembers} onChange={event => { setExactMembers(event.target.checked); invalidate() }} />Review exact membership for this administrative unit, including members absent from the backup</label>}
+      {unit && <label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={exactMembers} onChange={event => { setExactMembers(event.target.checked); invalidate() }} />{/* i18n-ignore: lab builds only */}Review exact membership for this administrative unit, including members absent from the backup</label>}
       {folder === "Groups" && stage === "relationships" && <div className="space-y-2">
-        <label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={exactMembers} onChange={event => { setExactMembers(event.target.checked); invalidate() }} />Exact membership for this group, remove members absent from the backup</label>
-        {groupOwnerRemovalAdmitted() && <label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={exactOwners} onChange={event => { setExactOwners(event.target.checked); invalidate() }} />Exact ownership for this group, remove owners absent from the backup</label>}
+        <label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={exactMembers} onChange={event => { setExactMembers(event.target.checked); invalidate() }} />{ui("directoryRestore.exactMembershipForThisGroup")}</label>
+        {groupOwnerRemovalAdmitted() && <label className="flex items-start gap-2"><input type="checkbox" disabled={busy} checked={exactOwners} onChange={event => { setExactOwners(event.target.checked); invalidate() }} />{ui("directoryRestore.exactOwnershipForThisGroup")}</label>}
       </div>}
-      <Button size="sm" variant="outline" className={PANEL_BUTTON} disabled={busy} onClick={() => void send("preview")}>Preview directory changes</Button>
+      <Button size="sm" variant="outline" className={PANEL_BUTTON} disabled={busy} onClick={() => void send("preview")}>{ui("directoryRestore.previewDirectoryChanges")}</Button>
       {unfinished}
       {manual}
-      {!review && resumeId && <p className={MUTED}>Saved page: <span className="break-all">{resumeId}</span>. Discard checks the saved owner and refuses any uncertain result locally.</p>}
+      {!review && resumeId && <p className={MUTED}><UiText id="directoryRestore.savedPageResumeIdDiscard" values={{ resumeId }} components={{ span: <span className="break-all" /> }} /></p>}
       {review && <>
-        <details className="text-[13px] text-gray-600"><summary className="cursor-pointer">Saved page details</summary><p className="mt-1 break-all">Saved page: <span>{review.runId}</span>. {privileged ? "Up to 50 relationships per page." : "Up to 50 changes per page, executed in batches of 20."}</p></details>
+        <details className="text-[13px] text-gray-600"><summary className="cursor-pointer">{ui("directoryRestore.savedPageDetails")}</summary><p className="mt-1 break-all"><UiText id="directoryRestore.savedPageRunId" values={{ runId: review.runId }} components={{ span: <span /> }} />{" "}{/* i18n-ignore: lab builds only */ privileged ? "Up to 50 relationships per page." : ui("directoryRestore.upTo50ChangesPer")}</p></details>
         <div className="flex flex-wrap gap-2">
-          {!privileged && <Button size="sm" variant="outline" className={PANEL_BUTTON} disabled={busy} onClick={() => void send("reconcile")}>Confirm this page's results</Button>}
-          {canDiscard !== false && <Button size="sm" variant="outline" className={PANEL_BUTTON} disabled={busy} onClick={() => void send("discard", review.runId)}>Discard saved restore</Button>}
+          {!privileged && <Button size="sm" variant="outline" className={PANEL_BUTTON} disabled={busy} onClick={() => void send("reconcile")}>{ui("directoryRestore.confirmThisPagesResults")}</Button>}
+          {canDiscard !== false && <Button size="sm" variant="outline" className={PANEL_BUTTON} disabled={busy} onClick={() => void send("discard", review.runId)}>{ui("directoryRestore.discardSavedRestore")}</Button>}
         </div>
-        {review.discarded && <p>Saved restore discarded. This page can never send again.</p>}
-        {sharedNotices.length > 0 && <div aria-label="Notices for this page" className={`${CARD} space-y-1`}>{sharedNotices.map(notice => <p key={notice} className={MUTED}>{notice}</p>)}</div>}
-        <div role="group" aria-label="Directory changes" className="space-y-3">{review.rows.map(({ key, review: row }) => {
+        {review.discarded && <p>{ui("directoryRestore.savedRestoreDiscardedThisPage")}</p>}
+        {sharedNotices.length > 0 && <div aria-label={ui("directoryRestore.noticesForThisPage")} className={`${CARD} space-y-1`}>{sharedNotices.map(notice => <p key={notice} className={MUTED}>{uiKnown(notice)}</p>)}</div>}
+        <div role="group" aria-label={ui("directoryRestore.directoryChanges")} className="space-y-3">{review.rows.map(({ key, review: row }) => {
           const lines = row.changes.map(changeLine).filter((line): line is string => !!line), notices = rowNotices(row).filter(notice => !sharedNotices.includes(notice))
           return <div key={key} className={`${CARD} space-y-3`}>
             <p className={ITEM}>{rowSentence(row)}</p>
             {row.deviceMatch && <div className="space-y-1">
-              {row.deviceMatch.status === "matched" && row.deviceMatch.candidates.map(candidate => <p key={candidate.id} className="break-words">Live device: {candidate.displayName}, {candidate.operatingSystem ?? "unknown OS"}, registered {deviceDay(candidate.registrationDateTime)}</p>)}
-              {row.deviceMatch.status === "suggested" && <label className="block">Which live device is it? <select className="ml-2 rounded border bg-white p-1 text-gray-900" disabled={busy} value={candidateId} onChange={event => setCandidateId(event.target.value)}><option value="">Choose a device</option>{row.deviceMatch.candidates.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.displayName}, {candidate.operatingSystem ?? "unknown OS"}, registered {deviceDay(candidate.registrationDateTime)}</option>)}</select></label>}
+              {row.deviceMatch.status === "matched" && row.deviceMatch.candidates.map(candidate => <p key={candidate.id} className="break-words">{/* i18n-ignore: lab builds only */}Live device: {candidate.displayName}, {candidate.operatingSystem ?? "unknown OS"}, registered {deviceDay(candidate.registrationDateTime)}</p>)}
+              {row.deviceMatch.status === "suggested" && <label className="block">{/* i18n-ignore: lab builds only */}Which live device is it? <select className="ml-2 rounded border bg-white p-1 text-gray-900" disabled={busy} value={candidateId} onChange={event => setCandidateId(event.target.value)}><option value="">Choose a device</option>{row.deviceMatch.candidates.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.displayName}, {candidate.operatingSystem ?? "unknown OS"}, registered {deviceDay(candidate.registrationDateTime)}</option>)}</select></label>}
             </div>}
-            {notices.map(notice => <p key={notice} className={MUTED}>{notice}</p>)}
-            {lines.length > 0 && <div><p className="text-gray-600">Changes</p><ul className="list-disc pl-5">{lines.map(line => <li key={line} className="break-words">{line}</li>)}</ul></div>}
-            {row.blocker ? <p role="status">Blocked: {row.blocker === legacyPrivilegeBlocker ? PRIVILEGED_RESTORE_BLOCKER : row.blocker}</p> : <div className="space-y-1">
-              <label className="flex items-center gap-2"><input type="checkbox" disabled={busy || review.discarded} checked={approved(key, row)} onChange={event => setApprovals(previous => { const next = { ...previous }; if (event.target.checked) next[key] = [...row.approvals]; else delete next[key]; return next })} />Approve</label>
-              <p className="text-gray-600">This approves:</p>
-              <ul className="list-disc pl-5">{row.approvals.map(kind => <li key={kind}>{approvalLabel[kind] ?? kind}</li>)}</ul>
+            {notices.map(notice => <p key={notice} className={MUTED}>{uiKnown(notice)}</p>)}
+            {lines.length > 0 && <div><p className="text-gray-600">{ui("common.changes")}</p><ul className="list-disc pl-5">{lines.map(line => <li key={line} className="break-words">{line}</li>)}</ul></div>}
+            {row.blocker ? <p role="status">{ui("directoryRestore.blocked")}{" "}{row.blocker === legacyPrivilegeBlocker ? PRIVILEGED_RESTORE_BLOCKER : uiKnown(row.blocker)}</p> : <div className="space-y-1">
+              <label className="flex items-center gap-2"><input type="checkbox" disabled={busy || review.discarded} checked={approved(key, row)} onChange={event => setApprovals(previous => { const next = { ...previous }; if (event.target.checked) next[key] = [...row.approvals]; else delete next[key]; return next })} />{ui("common.approve")}</label>
+              <p className="text-gray-600">{ui("directoryRestore.thisApproves")}</p>
+              <ul className="list-disc pl-5">{row.approvals.map(kind => <li key={kind}>{uiKnown(approvalLabel[kind] ?? kind)}</li>)}</ul>
             </div>}
-            <details className="text-xs text-gray-600"><summary className="cursor-pointer">Details</summary>
+            <details className="text-xs text-gray-600"><summary className="cursor-pointer">{ui("common.details")}</summary>
               <div className="mt-2 space-y-1 break-all">
-                <p>{row.principal ? `${row.principal.name} (${row.principal.type}): ${row.privilege} on ${row.resource.name} (${row.resource.type})` : `${row.privilege} on ${row.resource.name} (${row.resource.type})`}</p>
-                <p>Scope: {row.scope}</p>
-                {row.principal && <p>{humanize(row.principal.type)} ID: {row.principal.id}</p>}
-                <p>{humanize(row.resource.type)} ID: {row.resource.id}</p>
+                <p>{privilegeText(row)}</p>
+                <p>{ui("directoryRestore.scopeScope", { scope: row.scope })}</p>
+                {row.principal && <p>{ui("directoryRestore.typeIdPrincipalId", { type: uiKnown(humanize(row.principal.type)), principalId: row.principal.id })}</p>}
+                <p>{ui("directoryRestore.typeIdResourceId", { type: uiKnown(humanize(row.resource.type)), resourceId: row.resource.id })}</p>
                 {row.changes.map(change => {
                   if (change.property === "Schedule") {
                     // Older saved reviews used null for both an unread and an absent schedule.
                     const absent = row.changes.some(entry => entry.property === "Relationship" && entry.before === "Absent")
-                    return <div key={change.property} className="break-words"><span>Schedule</span><p>Current: {formatDirectorySchedule(change.before, eligibility, absent ? "None" : "Not read")}</p><p>Saved in backup: {formatDirectorySchedule(change.after, eligibility, "Not saved")}</p></div>
+                    return <div key={change.property} className="break-words"><span>{/* i18n-ignore: lab builds only */}Schedule</span><p>Current: {formatDirectorySchedule(change.before, eligibility, absent ? "None" : "Not read")}</p><p>Saved in backup: {formatDirectorySchedule(change.after, eligibility, "Not saved")}</p></div>
                   }
-                  return <div key={change.property} className="break-words"><span>{change.property}</span><p>Current: {formatDirectoryValue(change.property, change.before, eligibility, "before")}</p><p>Restore: {formatDirectoryValue(change.property, change.after, eligibility, "after")}</p></div>
+                  return <div key={change.property} className="break-words"><span>{uiKnown(change.property)}</span><p>{ui("directoryRestore.currentValue", { value: formatDirectoryValue(change.property, change.before, eligibility, "before") })}</p><p>{ui("directoryRestore.restoreValue", { value: formatDirectoryValue(change.property, change.after, eligibility, "after") })}</p></div>
                 })}
               </div>
             </details>
           </div>
         })}</div>
-        {review.more && <div className="space-y-2"><p className={MUTED}>{unresolved ? "Resolve or discard this saved page before previewing the next page. Unresolved changes keep their objects locked." : unit ? "More relationships remain to be checked." : "More changes remain. Completed differences are omitted. Blocked rows do not prevent reviewing the next page."}</p><Button size="sm" variant="outline" className={PANEL_BUTTON} disabled={busy || unresolved} onClick={() => void send("next")}>Preview next page</Button></div>}
+        {review.more && <div className="space-y-2"><p className={MUTED}>{/* i18n-ignore: one text is for lab builds only */ unresolved ? ui("directoryRestore.resolveOrDiscardThisSaved") : unit ? "More relationships remain to be checked." : ui("directoryRestore.moreChangesRemainCompletedDifferences")}</p><Button size="sm" variant="outline" className={PANEL_BUTTON} disabled={busy || unresolved} onClick={() => void send("next")}>{ui("directoryRestore.previewNextPage")}</Button></div>}
         {review.temporaryAccess && selected && !review.discarded && <div className={`${CARD} space-y-2`}>
-          <p className={ITEM}>Temporary permission for app metadata restore</p>
-          <p>Microsoft asks for <span>{review.temporaryAccess.pack.scopes.join(" and ")}</span> only if the required permissions are missing when you start the approved restore.</p>
-          <p>Run only one app metadata restore per tenant at a time, including across devices. Avoid granting permissions to the TenuVault app while the restore runs.</p>
-          <label className="flex items-start gap-2"><input type="checkbox" checked={review.temporaryAccess.cleanup.checked} disabled readOnly />Remove permissions added by this restore when it ends (required)</label>
+          <p className={ITEM}>{/* i18n-ignore: lab builds only */}Temporary permission for app metadata restore</p>
+          <p>{/* i18n-ignore: lab builds only */}Microsoft asks for <span>{review.temporaryAccess.pack.scopes.join(" and ")}</span> only if the required permissions are missing when you start the approved restore.</p>
+          <p>{/* i18n-ignore: lab builds only */}Run only one app metadata restore per tenant at a time, including across devices. Avoid granting permissions to the TenuVault app while the restore runs.</p>
+          <label className="flex items-start gap-2"><input type="checkbox" checked={review.temporaryAccess.cleanup.checked} disabled readOnly />{/* i18n-ignore: lab builds only */}Remove permissions added by this restore when it ends (required)</label>
         </div>}
-        {device && stage === "object" && <Button size="sm" className={PANEL_BUTTON} disabled={busy || review.discarded || !selected || review.rows.some(({ review: row }) => row.deviceMatch?.status === "suggested" && !row.deviceMatch.candidates.some(candidate => candidate.id === candidateId))} onClick={() => void send("confirm-device")}>Confirm device match</Button>}
-        {!privileged && !(device && stage === "object") && <div className="flex flex-wrap gap-2"><Button size="sm" className={PANEL_BUTTON} disabled={busy || review.discarded || !selected} onClick={() => void send("restore")}>Execute approved changes or resume page</Button>{busy && activeRestore === review.runId && <Button size="sm" variant="outline" className={PANEL_BUTTON} onClick={() => void send("cancel")}>Cancel directory restore</Button>}</div>}
+        {device && stage === "object" && <Button size="sm" className={PANEL_BUTTON} disabled={busy || review.discarded || !selected || review.rows.some(({ review: row }) => row.deviceMatch?.status === "suggested" && !row.deviceMatch.candidates.some(candidate => candidate.id === candidateId))} onClick={() => void send("confirm-device")}>{/* i18n-ignore: lab builds only */}Confirm device match</Button>}
+        {!privileged && !(device && stage === "object") && <div className="flex flex-wrap gap-2"><Button size="sm" className={PANEL_BUTTON} disabled={busy || review.discarded || !selected} onClick={() => void send("restore")}>{ui("directoryRestore.executeApprovedChangesOrResume")}</Button>{busy && activeRestore === review.runId && <Button size="sm" variant="outline" className={PANEL_BUTTON} onClick={() => void send("cancel")}>{ui("directoryRestore.cancelDirectoryRestore")}</Button>}</div>}
       </>}
       {outcomes.length > 0 && <DirectoryOutcomeList outcomes={outcomes} rows={review?.rows ?? finishedRows} tenantId={tenant.credentials.tenantId} />}
       {folder === "Applications" && <AppMetadataRemovalNotice tenantId={tenant.credentials.tenantId} result={removal} />}
-      {references.length > 0 && <div className="space-y-2"><p>Policies that still reference old IDs need review:</p>{references.map((reference, index) => <p className="break-all" key={index}>{reference.path}, {reference.property}. Old ID: {reference.mapping.source}. New ID: {reference.mapping.target}.</p>)}</div>}
-      <p role="status" aria-live="polite">{message}</p>
+      {references.length > 0 && <div className="space-y-2"><p>{ui("directoryRestore.policiesThatStillReferenceOld")}</p>{references.map((reference, index) => <p className="break-all" key={index}>{ui("directoryRestore.pathPropertyOldIdSource", { path: reference.path, property: reference.property, source: reference.mapping.source, target: reference.mapping.target })}</p>)}</div>}
+      <p role="status" aria-live="polite">{uiKnown(message)}</p>
     </div>}
   </div>
 }

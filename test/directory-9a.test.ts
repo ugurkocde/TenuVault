@@ -60,6 +60,7 @@ it("shows who gets what, blocks unresolved and protected principals, and binds d
   const review = directoryReview(step, { ...group, isAssignableToRole: true }, principal, actor, false)
   expect(review).toMatchObject({ principal: { name: "Member", type: "user" }, resource: { id: group.id, name: group.displayName }, privilege: "member", scope: `${actor.tenantId}/group/${group.id}` })
   expect(review.approvals).toEqual(["directory-item", "privileged-relationship", "security-response"])
+  expect(directoryReview(step, group, principal, actor, false, true).approvals).toContain("ca-referenced-group")
   expect(directoryReview(step, group, principal, actor, true).approvals).toContain("privileged-relationship")
   expect(directoryReview(step, group, null, actor, false).blocker).toContain("no longer resolves")
   for (const id of [actor.userId, actor.servicePrincipalId, ...actor.recoveryAccountIds]) expect(directoryReview(step, group, { ...principal, id }, actor, false).blocker).toContain("protected")

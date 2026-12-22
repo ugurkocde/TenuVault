@@ -4,6 +4,8 @@ Reviewed all 48 published documentation pages on 2026-11-14 against app version 
 
 The 0.6 captures showing the services sidebar, Setup, Settings, tenants and backup contents use the current built Electron app with fictional Contoso data. Services appear in the order Entra ID and Intune. Conditional Access appears under Entra ID. The historical update illustrations show the version named in their captions.
 
+The 0.7 Local MCP guides use `mcp-light.webp`, `mcp-consent-light.webp` and `mcp-confirm-replace-light.webp`. They show the built app with fictional clients, activity and a simulated approval. Run `npm run build` and `node scripts/mcp-shots.mjs --docs` from the repository root with the desktop and docs dependencies installed. This also captures both themes in `pr-assets/mcp/`.
+
 ## Capture provenance and accuracy
 
 - The new captures show the built Electron renderer, not generated artwork or recreated HTML. Tenant names, identities, histories and policy data are fictional fixtures. Captions distinguish initial workspaces, example results and simulated approval states.

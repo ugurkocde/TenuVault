@@ -10,8 +10,8 @@ const { smoothScrollTo } = /** @type {{
 }} */ (createRequire(import.meta.url)("../lib/overlay.mjs"))
 
 const installerSection = 'section[aria-labelledby="stored-sources-heading"]'
-const capturedName = "Demo Support Toolkit"
-const legacyName = "Demo Inventory Utility"
+const capturedName = "Contoso Support Toolkit"
+const legacyName = "Contoso Inventory Utility"
 const capturedRow = `${installerSection} li:has(> div > h3:text-is("${capturedName}"))`
 const legacyRow = `${installerSection} li:has(> div > h3:text-is("${legacyName}"))`
 
@@ -40,10 +40,6 @@ export const scenario = {
     "src/main/app-sources/service.ts",
     "src/main/index.ts",
   ],
-  disclosure: {
-    badgeText: "Desktop demo · Simulated installers",
-    transcriptLine: "Silent walkthrough with synthetic installer records, file details, and an unreadable-source warning. The export control is shown for reference. No file was exported.",
-  },
   intro: {
     eyebrow: "TenuVault Desktop", title: "Browse and export stored app installers",
     subtitleLines: ["Find a stored package, inspect its details, and locate its export control."], durationSeconds: 4,
@@ -92,7 +88,7 @@ export const scenario = {
     {
       id: "review-unreadable-source", chapter: "Check unreadable sources",
       caption: "If a stored source is unreadable, check its folder and the matching recovery key. The warning can appear alongside other readable packages.",
-      action: "Show the simulated unreadable-source warning above the list.",
+      action: "Show the unreadable-source warning above the list.",
       ready: { text: "A stored source could not be read. Check the source folder and recovery key.", timeoutMs: 12_000, dismissHover: true },
       focus: { id: "installer-recovery-warning", selector: `${installerSection} p[role="status"]:has-text("Check the source folder and recovery key")`, padding: 24 },
       holdSeconds: 2, resultProvenance: "fixture",
@@ -127,7 +123,7 @@ export async function runSteps({ page, step, click, observe }) {
   })
   await step("search-installer-backups", () => smoothScrollTo(page, search), async () => {
     await click(search, "Focus the installer search")
-    await search.fill("Demo-Support-Toolkit.zip")
+    await search.fill("Contoso-Support-Toolkit.zip")
     await legacy.waitFor({ state: "hidden" })
     await captured.waitFor()
     await observe()
@@ -142,7 +138,7 @@ export async function runSteps({ page, step, click, observe }) {
     await delay(7700)
   })
   await step("inspect-legacy-installer", async () => {
-    await search.fill("Demo-Inventory-Utility.intunewin")
+    await search.fill("Contoso-Inventory-Utility.intunewin")
     await captured.waitFor({ state: "hidden" })
     await click(legacy.locator("summary").filter({ hasText: "File details" }), "Open the legacy archive’s file details")
   }, async () => {

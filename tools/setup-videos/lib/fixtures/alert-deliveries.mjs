@@ -8,10 +8,10 @@ const tenantId = "00000000-0000-0000-0000-000000000000"
 export function installAlertDeliveries() {
   const tenantId = "00000000-0000-0000-0000-000000000000"
   const clockSeed = "2026-12-09T10:00:00.000Z"
-  const clientId = "app-contoso-demo"
-  const name = "Contoso Demo"
-  const storageAccountName = "tvlocal-contoso-demo"
-  const account = { tenantId, clientId, username: "admin@contoso.example", name: "Demo Admin" }
+  const clientId = "app-contoso"
+  const name = "Contoso"
+  const storageAccountName = "tvlocal-contoso"
+  const account = { tenantId, clientId, username: "admin@contoso.example", name: "Contoso Admin" }
   const tenant = {
     id: 1, name, domain: "contoso.example", status: "healthy", tags: [], configCount: 34,
     users: 0, devices: 0, policies: { compliance: 0, configuration: 34, apps: 0 },
@@ -41,6 +41,8 @@ export function installAlertDeliveries() {
     "auth:connection": () => ({ ...account, graphScopes: [] }),
     "auth:tenuvaultAppAvailable": () => true,
     "license:status": () => license,
+    "mcp:pendingAction": () => [],
+    "mcp:status": () => ({ enabled: false, serverRunning: false, pendingCount: 0, mode: "read-only" }),
     "services:status": () => ({ tenantId, modules, needsAccess: [], checkedAt: clockSeed }),
     "health:check": () => health,
     "health:report": () => health,
@@ -52,7 +54,7 @@ export function installAlertDeliveries() {
     "schedules:refusals": () => [],
     "backgroundLaunch:status": () => ({ supported: false, installed: false, active: false }),
     "backups:inventoryProblem": () => null,
-    "backups:settings": () => ({ localFolder: "TenuVault Backups", keyFingerprint: "DEMO-BACKUP-KEY", recoveryExported: true, hasLocalBackups: true }),
+    "backups:settings": () => ({ localFolder: "TenuVault Backups", keyFingerprint: "XXXX-XXXX-XXXX-XXXX", recoveryExported: true, hasLocalBackups: true }),
     "backups:scope": () => ({ scope: { excluded: [] }, selection, saved: true }),
     "backups:failedAttempts": () => [],
     "backups:liveRuns": () => [],
@@ -78,17 +80,17 @@ export function installAlertDeliveries() {
   const backupAt = "2026-12-09T09:21:00.000Z"
   const driftAt = "2026-12-09T09:05:00.000Z"
   const teams = {
-    ...sharedChannel, id: "channel-demo-teams", kind: "teams", title: "Security Operations Teams",
+    ...sharedChannel, id: "channel-teams", kind: "teams", title: "Security Operations Teams",
     urlHost: "workflows.contoso.example", recipients: [],
     lastDelivery: { at: caAt, ok: false, attempts: 3, status: 429, error: failedError, test: false },
   }
   const webhook = {
-    ...sharedChannel, id: "channel-demo-webhook", kind: "webhook", title: "SIEM Webhook",
+    ...sharedChannel, id: "channel-webhook", kind: "webhook", title: "SIEM Webhook",
     urlHost: "siem.contoso.example", recipients: [],
     lastDelivery: { at: intuneAt, ok: false, attempts: 2, status: null, error: waitingError, test: false },
   }
   const email = {
-    ...sharedChannel, id: "channel-demo-email", kind: "email", title: "Intune Admins Email",
+    ...sharedChannel, id: "channel-email", kind: "email", title: "Intune Admins Email",
     urlHost: null, recipients: [{ type: "address", address: "alerts@contoso.example" }],
     lastDelivery: { at: backupAt, ok: true, attempts: 1, status: 202, error: null, test: false },
   }
@@ -97,38 +99,38 @@ export function installAlertDeliveries() {
   const intunePolicy = "WIN - BitLocker Encryption Baseline"
   const events = [
     {
-      ...envelopeBase, eventId: "evt-demo-ca-change-01", type: "entra.change", severity: "warning", occurredAt: caAt,
+      ...envelopeBase, eventId: "evt-ca-change-01", type: "entra.change", severity: "warning", occurredAt: caAt,
       title: "Conditional Access change: " + caPolicy + " updated",
       summary: "Two settings changed on a policy covering administrator sign-ins.",
       details: [{ label: "Tenant", value: name }, { label: "Changes", value: "1 policy updated" }],
       items: [{
         title: "Updated: " + caPolicy, detail: "Conditional Access policy", actor: account.username, at: caAt,
-        change: { auditId: "audit-demo-001", changeType: "updated", category: "ConditionalAccess",
-          resourceId: "policy-demo-mfa", resourceName: caPolicy, resourceType: "Conditional Access policy",
+        change: { auditId: "audit-001", changeType: "updated", category: "ConditionalAccess",
+          resourceId: "policy-mfa", resourceName: caPolicy, resourceType: "Conditional Access policy",
           settings: ["state", "conditions.users.excludeGroups"] },
       }],
     },
     {
-      ...envelopeBase, eventId: "evt-demo-intune-change-01", type: "intune.change", severity: "warning", occurredAt: intuneAt,
+      ...envelopeBase, eventId: "evt-intune-change-01", type: "intune.change", severity: "warning", occurredAt: intuneAt,
       title: "Intune change: " + intunePolicy + " updated",
       summary: "A Windows encryption baseline was updated in Intune.",
       details: [{ label: "Tenant", value: name }, { label: "Changes", value: "1 policy updated" }],
       items: [{
         title: "Updated: " + intunePolicy, detail: "Settings catalog policy", actor: account.username, at: intuneAt,
-        change: { auditId: "audit-demo-002", changeType: "updated", category: "DeviceConfiguration",
-          resourceId: "policy-demo-bitlocker", resourceName: intunePolicy, resourceType: "Settings catalog policy",
+        change: { auditId: "audit-002", changeType: "updated", category: "DeviceConfiguration",
+          resourceId: "policy-bitlocker", resourceName: intunePolicy, resourceType: "Settings catalog policy",
           settings: ["Encryption method", "Recovery options"] },
       }],
     },
     {
-      ...envelopeBase, eventId: "evt-demo-backup-warning-01", type: "backup.warning", severity: "warning", occurredAt: backupAt,
+      ...envelopeBase, eventId: "evt-backup-warning-01", type: "backup.warning", severity: "warning", occurredAt: backupAt,
       title: "Backup completed with warnings: " + name,
       summary: "The scheduled backup saved 34 policies. One type could not be read.",
       details: [{ label: "Policies saved", value: "34" }, { label: "Types not read", value: "1" }],
       items: [{ title: "Terms and conditions", detail: "Unreadable in this backup" }],
     },
     {
-      ...envelopeBase, eventId: "evt-demo-drift-01", type: "drift.detected", severity: "warning", occurredAt: driftAt,
+      ...envelopeBase, eventId: "evt-drift-01", type: "drift.detected", severity: "warning", occurredAt: driftAt,
       title: "Drift detected: " + name,
       summary: "A configuration policy changed since the previous backup.",
       details: [{ label: "Changed items", value: "1" }],
@@ -145,11 +147,11 @@ export function installAlertDeliveries() {
     licensed: true, signedIn: true, channels: [teams, webhook, email],
     runtimeNote: "Desktop alerts run while TenuVault is open and signed in. Undelivered alerts stay queued for the next retry.",
     rules: [
-      { id: "rule-demo-policy-changes", title: "Policy changes", enabled: true, eventTypes: ["entra.change", "intune.change"],
+      { id: "rule-policy-changes", title: "Policy changes", enabled: true, eventTypes: ["entra.change", "intune.change"],
         minSeverity: "warning", channelIds: [teams.id, webhook.id], mode: "immediate", conditions: null, delivery: "each" },
-      { id: "rule-demo-backup-health", title: "Backup warnings", enabled: true, eventTypes: ["backup.warning"],
+      { id: "rule-backup-health", title: "Backup warnings", enabled: true, eventTypes: ["backup.warning"],
         minSeverity: "warning", channelIds: [email.id], mode: "immediate", conditions: null, delivery: "each" },
-      { id: "rule-demo-drift", title: "Configuration drift", enabled: true, eventTypes: ["drift.detected"],
+      { id: "rule-drift", title: "Configuration drift", enabled: true, eventTypes: ["drift.detected"],
         minSeverity: "warning", channelIds: [teams.id], mode: "immediate", conditions: null, delivery: "each" },
     ],
     auditWatch: {
@@ -215,6 +217,6 @@ export function installAlertDeliveries() {
 export function loadAlertDeliveriesFixture() {
   return {
     clockSeed, hash: "/portal/alerts/deliveries", install: installAlertDeliveries,
-    replacements: { tenantId, tenantName: "Contoso Demo", userEmail: "admin@contoso.example", userDisplayName: "Demo Admin", verifiedDomains: ["contoso.example"] },
+    replacements: { tenantId, tenantName: "Contoso", userEmail: "admin@contoso.example", userDisplayName: "Contoso Admin", verifiedDomains: ["contoso.example"] },
   }
 }

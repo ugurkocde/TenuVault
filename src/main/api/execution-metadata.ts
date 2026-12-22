@@ -4,8 +4,18 @@ import type { RestoreConnection } from "../restore/service"
 import type { AuditBinding } from "./audit-sink"
 
 export interface ExecutionMetadata {
+  trigger?: "mcp"
+  mcpGraphGrant?: (token: string) => import("../../shared/services/modules").GrantedPermissions | undefined
+  correlationId?: string
   /** Tenant client IDs captured when the operation is admitted. */
   connections?: ReadonlyMap<string, string | undefined>
+  /**
+   * With app sign-in on, the tenants this operation needs an admin's token for, because it changes
+   * them. Every other token it asks for is the app's.
+   */
+  administrator?: ReadonlySet<string>
+  /** A preview that uses the admin's sign-in when there is one, and the app otherwise. */
+  prefersAdministrator?: boolean
   /** Add validated participants loaded from a stored operation. */
   bindParticipants?: (tenantIds: readonly string[]) => void
   /** The temporary Graph acquisition used only while provisioning an own registration. */
@@ -34,6 +44,14 @@ export function captureTokenActor(actor: Pick<SignedInAccount, "username" | "nam
 }
 /** Main-process context only. Request bodies, headers and response JSON cannot set it. */
 export const executionMetadata = new AsyncLocalStorage<ExecutionMetadata>()
+/** Runs work that changes `tenantId` with the admin's sign-in, also where app sign-in is on. */
+export function asAdministrator<T>(tenantId: string, run: () => T): T {
+  const parent = executionMetadata.getStore()
+  return executionMetadata.run({ ...parent, administrator: new Set([...(parent?.administrator ?? []), tenantId.toLowerCase()]) }, run)
+}
+// Browser-safe audit code reads the current trigger through this registry instead of
+// importing node:async_hooks, which the renderer bundle cannot include.
+;(globalThis as Record<symbol, unknown>)[Symbol.for("tenuvault.executionMetadata")] = executionMetadata
 export function captureDirectoryExecutionActor(connection: RestoreConnection) {
   const metadata = executionMetadata.getStore()
   if (metadata) metadata.directoryActor = { username: connection.auditActor?.username ?? connection.userId, name: connection.auditActor?.name }

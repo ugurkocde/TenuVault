@@ -86,7 +86,7 @@ jobs:
           elif [ "$EVENT" = "workflow_dispatch" ] && [ "$DISPATCH_CHANNEL" = "stable" ]; then
             channel=stable
             # Promote the newest nightly: stable only ships a build nightly users already ran.
-            latest=$(gh release list --limit 100 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease and (.tagName | test("-nightly\\.")))][0].tagName // ""')
+            latest=$(gh release list --limit 100 --json tagName,isDraft,isPrerelease --jq '[.[] | select((.isDraft | not) and .isPrerelease and (.tagName | test("-nightly\\.")))][0].tagName // ""')
             if [ -z "$latest" ]; then echo "::error::There is no nightly to promote yet."; exit 1; fi
             previewed="${latest#v}"
             version="${DISPATCH_VERSION:-${previewed%%-nightly.*}}"
@@ -102,7 +102,7 @@ jobs:
             # by hand for a nightly anyway. Diffing against the last release (not the parent) keeps
             # code from a cancelled nightly.
             if [ "$EVENT" = "workflow_run" ] && base=$(git describe --tags --abbrev=0 --match 'v*' "$sha" 2>/dev/null); then
-              app_paths='^(src|resources|build|native)/|^(package\.json|package-lock\.json|electron-builder\.config\.cjs|electron\.vite\.config\.ts|tsconfig\.json|EULA\.txt)$|^scripts/(build-app-backup-helper\.mjs|sign-capture-helper\.cjs|license-public-key\.ts|check-framework-rights\.ts)$'
+              app_paths='^(src|resources|build|native)/|^(package\.json|package-lock\.json|electron-builder\.config\.cjs|electron\.vite\.config\.ts|tsconfig\.json|EULA\.txt)$|^scripts/(build-app-backup-helper\.mjs|build-certificate-helper\.mjs|build-mcp-bridge\.mjs|sign-capture-helper\.cjs|license-public-key\.ts|check-framework-rights\.ts)$'
               changed=$(git diff --name-only "$base" "$sha")
               if ! grep -qE "$app_paths" <<< "$changed"; then
                 echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -196,8 +196,22 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: native/mcp-bridge/go.mod
+          cache-dependency-path: native/mcp-bridge/go.mod
+
       - name: Install dependencies
         run: npm ci
+
+      - name: Vet and test the MCP bridge
+        working-directory: native/mcp-bridge
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Build the MCP bridge
+        run: node scripts/build-mcp-bridge.mjs --all-arches
 
       - name: Set the release version
         shell: bash
@@ -281,7 +295,7 @@ jobs:
           npm run build
           npx electron-builder --config electron-builder.config.cjs ${{ matrix.target }} --publish never
 
-      - name: Verify Windows app and capture helper signatures
+      - name: Verify Windows app, capture helper and MCP bridge signatures
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -304,6 +318,15 @@ jobs:
       - name: Test Windows capture helper
         if: runner.os == 'Windows'
         run: node scripts/test-app-backup-helper.mjs
+
+      - name: Test Windows certificate helper
+        if: runner.os == 'Windows'
+        run: node scripts/test-certificate-helper.mjs
+
+      - name: Exercise the packaged MCP bridge
+        env:
+          TENUVAULT_SMOKE_APP: ${{ github.workspace }}/${{ matrix.app }}
+        run: npm run smoke:mcp
 
       - name: Verify packaged security fuses
         run: node scripts/check-fuses.cjs "${{ matrix.app }}"
@@ -440,6 +463,24 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      # Cancelling an upload can leave a draft with no git tag.
+      - name: Remove orphan nightly drafts
+        if: needs.meta.outputs.channel == 'nightly'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release list --limit 200 --json tagName,isDraft,isPrerelease |
+            jq -r '.[] | select(.isDraft and .isPrerelease and (.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-nightly\\.[0-9]{14}$"))) | .tagName' |
+            while read -r tag; do
+              if [ "$tag" = "$TAG" ] || git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+                continue
+              fi
+              gh release delete "$tag" --yes
+              echo "::warning::Removed orphan nightly draft $tag"
+            done
+
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -484,7 +525,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release list --limit 200 --json tagName,isPrerelease --jq '[.[] | select(.isPrerelease and (.tagName | test("-nightly\\.")))] | .[20:] | .[].tagName' |
+          gh release list --limit 200 --json tagName,isDraft,isPrerelease --jq '[.[] | select((.isDraft | not) and .isPrerelease and (.tagName | test("-nightly\\.")))] | .[20:] | .[].tagName' |
             while read -r tag; do gh release delete "$tag" --cleanup-tag --yes; done
 
   # The Microsoft Store rejects GitHub asset URLs because they redirect. Stable Windows installers are

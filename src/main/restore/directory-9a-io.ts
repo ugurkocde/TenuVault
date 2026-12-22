@@ -9,7 +9,7 @@ import { privilegedRestoreEnabled } from "../../shared/intune/directory-review-f
 import { directoryContinuation } from "./directory-read-shape"
 import { DirectoryRequiredObjectAbsentError, directoryWriteAuthorization, directoryWriteReplication, directoryWriteResponse, directoryWriteNotFound } from "./directory-write-response"
 import { directoryPermissionBlocker } from "./directory-permissions"
-import { directoryReadAbsent, directoryReadShape, directoryWorkloadOnly } from "./directory-read-shape"
+import { conditionalAccessGroups, directoryReadAbsent, directoryReadShape, directoryWorkloadOnly } from "./directory-read-shape"
 import { requireRestoreActor, type RestoreAuthorization } from "./restore-actor"
 import { PROFILE_SELECT, directoryPayload, directoryReview, disabledUserBody, profilePayload, requireDirectoryApprovals, cloudObject, withoutProfileFields, DIRECTORY_9A_BLOCKER } from "./directory-9a"
 import { isRestorePersistenceError, guardedProtections, restoreFingerprint, type GuardedIO, type GuardedStep } from "./guarded-run"
@@ -276,11 +276,10 @@ export function directory9aIO(token: string, actor: RestoreActor, safety: Guarde
       if (["member", "owner"].includes(intent.action)) for await (const parent of list(`groups/${identity(step.targetId ?? step.sourceId)}/memberOf?$select=id`)) { if (parent) { inherited = true; break } }
       try {
         for await (const policy of list("identity/conditionalAccess/policies?$select=id,conditions")) {
-          if (directoryWorkloadOnly(policy)) continue
-          const users = (policy.conditions as Item | undefined)?.users as Item | undefined
-          if (!users || !Array.isArray(users.includeGroups) || !Array.isArray(users.excludeGroups) || [...users.includeGroups, ...users.excludeGroups].some(id => !isGuid(id))) throw new DirectoryReadDeferredError()
-          if (users.excludeGroups.some(id => String(id).toLowerCase() === (step.targetId ?? step.sourceId).toLowerCase())) excluded = true
-          if (users.includeGroups.some(id => String(id).toLowerCase() === (step.targetId ?? step.sourceId).toLowerCase())) included = true
+          const groups = conditionalAccessGroups(policy)
+          const target = (step.targetId ?? step.sourceId).toLowerCase()
+          if (groups.excluded.includes(target)) excluded = true
+          if (groups.included.includes(target)) included = true
         }
       } catch (error) {
         if (isRestorePersistenceError(error)) throw error
@@ -319,7 +318,7 @@ export function directory9aIO(token: string, actor: RestoreActor, safety: Guarde
       }
     }
     const compared = ["member", "owner", "manager", "license", "profile"].includes(intent.action) ? { ...resource, ...(preimage === undefined ? await read(step, step.targetId) : preimage) } : resource
-    const result = directoryReview(step, compared, principal, actor, excluded, deviceMember && (excluded || included))
+    const result = directoryReview(step, compared, principal, actor, excluded, excluded || included)
     if (step.folder === "Users" && intent.action === "recycle") await recycleSafety(result)
     // The optional flag is explicitly null on ordinary lab groups, and true on role-assignable fixtures.
     // An omitted or malformed selected field still fails closed.

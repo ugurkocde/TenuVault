@@ -1,6 +1,6 @@
 TENUVAULT DESKTOP END USER LICENSE AGREEMENT
 
-Version 1.2, 9 November 2026
+Version 1.3, 18 December 2026
 
 Ugurlabs UG (haftungsbeschraenkt), Duesseldorf, Germany ("Ugurlabs", "we", "us")
 
@@ -150,10 +150,15 @@ trademarks. All rights not expressly granted are reserved.
 
 Official Builds check licenses with our licensing service and download
 updates as described in the Terms of Use and the Privacy Policy at
-https://tenuvault.com/privacy. No tenant configuration data and no Microsoft
-access token is sent to us. License checks send the license key or a
-Microsoft ID token, the tenant ID and an installation ID, as described in the
-Privacy Policy.
+https://tenuvault.com/privacy. We receive neither the configuration backed up
+from your Microsoft tenant nor Microsoft access tokens. License checks send
+the license key or a Microsoft ID token, the tenant ID and an installation
+ID, as described in the Privacy Policy.
+
+Optional settings sync uses a Microsoft ID token to check for shared settings
+at sign-in. Only when an administrator enables sharing does it send us
+TenuVault preferences, PDF branding, service selections, backup scope and
+schedules, alert settings and Azure storage and runbook details.
 
 
 8. NO WARRANTY

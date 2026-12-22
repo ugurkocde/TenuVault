@@ -14,6 +14,9 @@ const clientId = "bbbbbbbb-1111-1111-1111-111111111111"
 const useLicense = vi.hoisted(() => vi.fn())
 const openExternal = vi.hoisted(() => vi.fn(async () => undefined))
 const auth = vi.hoisted(() => ({
+  // App sign-in has its own test; a tenant whose state cannot be read shows nothing about it.
+  appSignIn: async () => { throw new Error("not connected") },
+  onAccountsChanged: () => () => undefined,
   tenuvaultAppAvailable: vi.fn(async () => true),
   packConsentPlan: vi.fn(),
   packConsent: vi.fn(),

@@ -94,10 +94,13 @@ export interface ScenarioSpec {
   verticalCut?: VerticalCutSpec
   mandatoryMasks?: MaskAnchor[]
   expectedDialogs?: string[]
+  /** Exact on-screen phrases the capture guard would refuse but this walkthrough shows on purpose, such as a trial offer. */
+  expectedPrompts?: string[]
 }
 
 export interface ScenarioRegistryEntry {
   spec: ScenarioSpec
+  /** The docs page, with #heading-id to place the video under a section instead of the page title. */
   docsSurface: string
   appRoute?: string
   readOnly?: boolean

@@ -24,7 +24,6 @@ const ffmpeg = process.env.FFMPEG_PATH ?? "ffmpeg"
 const spec = {
   id: "FV-04", slug: "offline-backup", title: "Verify a backup", mode: "fixture", theme: "app-charcoal-coral",
   fixture: "offline-backup", sourceAnchors: ["tools/setup-videos/lib/timeline-editor.mjs"], targetSeconds: [60, 120],
-  disclosure: { badgeText: "Simulated data", transcriptLine: "This silent walkthrough uses simulated results." },
   intro: { eyebrow: "TenuVault", title: "Run a backup", subtitleLines: ["Review changes & scope"], durationSeconds: 0.1 },
   outro: { eyebrow: "TenuVault", title: "Review the backup", subtitleLines: [], durationSeconds: 0.1 },
   mandatoryMasks: [{ id: "identity", selector: ".identity", required: true, reason: "Cover identity." }],
@@ -55,7 +54,7 @@ function captureManifest() {
       rendererIndexSha256: "4".repeat(64), rendererAssetsSha256: "5".repeat(64),
     },
     sourceVideo: "source.mp4", sourceSha256: "1".repeat(64), totalFrames: 18,
-    capturedAt: "2025-01-01T00:00:00Z", toolVersions: {}, domAuditText: ["Contoso Demo"],
+    capturedAt: "2025-01-01T00:00:00Z", toolVersions: {}, domAuditText: ["Contoso"],
     markers: spec.steps.map((step, index) => ({
       type: "ready", stepId: step.id, frame: starts[index], timeSeconds: starts[index] / 30, readyOk: true, spinnerCount: 0,
     })),
@@ -112,7 +111,7 @@ test("strict capture fixture rejects unregistered IPC and API routes", () => {
   assert.throws(() => fixture.dispatchApi({ path: "/api/backup/unexpected" }), /Unexpected API route/)
 })
 
-test("the header check detects fixed Starlight chrome after an anchor jump", async () => {
+test("the jump link lands below the fixed Starlight chrome and the header check catches a missing offset", async () => {
   const browser = await chromium.launch()
   try {
     for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
@@ -121,7 +120,9 @@ test("the header check detects fixed Starlight chrome after an anchor jump", asy
       const embed = page.locator(".tv-walkthrough")
       await page.getByRole("link", { name: "Jump to walkthrough" }).click()
       await assertWalkthroughHeaderClear(embed)
-      await page.addStyleTag({ content: ".page > .header, mobile-starlight-toc > nav { position: fixed !important; }" })
+      await page.addStyleTag({ content: ".tv-walkthrough .tv-walkthrough-stage { scroll-margin-top: 0 !important; }" })
+      await page.evaluate(() => window.scrollTo(0, 0))
+      await page.getByRole("link", { name: "Jump to walkthrough" }).click()
       await assert.rejects(assertWalkthroughHeaderClear(embed), /header overlaps/)
       await page.close()
     }
@@ -254,7 +255,7 @@ test("offline export verification checks both aspect ratios and rejects damaged 
       assert.match(result.errors.join("\n"), /Docs evidence must be outside/)
       assert.ok(!(await readdir(outputDir)).includes("desktop.png"))
       await rejectsChangedText("-timeline.json", value => JSON.stringify({
-        ...JSON.parse(value), domAuditText: ["Contoso Demo"],
+        ...JSON.parse(value), domAuditText: ["Contoso"],
       }), /DOM audit key in publishable JSON/)
     })
     await t.test("batch MP4 verification detects an unmasked interior frame with intact stills", async () => {
@@ -318,9 +319,9 @@ test("offline export verification checks both aspect ratios and rejects damaged 
         await writeFile(captureManifestPath, JSON.stringify(capture))
       }
     })
-    await t.test("overlapping VTT cues and missing disclosure fail sync checks", async () => {
+    await t.test("overlapping VTT cues and a demo disclosure fail sync checks", async () => {
       await rejectsChangedText(".vtt", value => value.replace(/\n[\d:.]+ --> ([\d:.]+)\nReview/, "\n00:00:00.101 --> $1\nReview"), /overlaps, is out of order/)
-      await rejectsChangedText("-transcript.md", value => value.replace(spec.disclosure?.transcriptLine ?? "", ""), /missing the simulated disclosure line/)
+      await rejectsChangedText("-transcript.md", value => value + "\nThis walkthrough uses simulated results.\n", /must not call the walkthrough simulated/)
     })
     await t.test("MP4 metadata and moov after mdat are rejected", async () => {
       const mp4 = basePath + ".mp4"

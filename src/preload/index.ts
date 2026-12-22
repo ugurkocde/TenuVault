@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron"
-import type { BackupSchedule, LicenseStatus, ProxySignInPrompt, SignInRequiredEvent, TenuVaultPreloadBridge, UpdateStatus } from "../shared/ipc"
+import type { BackupSchedule, LicenseStatus, McpSidebarStatus, ProxySignInPrompt, SignInRequiredEvent, TenuVaultPreloadBridge, UpdateStatus } from "../shared/ipc"
 
 /** Strips Electron's "Error invoking remote method 'x': Error: " prefix from IPC errors. */
 async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
@@ -20,6 +20,11 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
 }
 
 const bridge: TenuVaultPreloadBridge = {
+  windowChrome: {
+    kind: process.platform === "darwin" ? "mac" : process.platform === "win32" ? "windows" : "native",
+    setTheme: theme => invoke("windowChrome:setTheme", theme),
+    onFullscreenChanged: listener => subscribe("windowChrome:fullscreenChanged", listener),
+  },
   appSources: {
     deviceSignIn: tenant => invoke("appSources:deviceSignIn", tenant),
     deviceSignInStatus: tenant => invoke("appSources:deviceSignInStatus", tenant),
@@ -49,6 +54,9 @@ const bridge: TenuVaultPreloadBridge = {
     signOut: (tenantId) => invoke("auth:signOut", tenantId),
     accounts: () => invoke("auth:accounts"),
     connection: tenantId => invoke("auth:connection", tenantId),
+    appSignIn: (tenantId) => invoke("auth:appSignIn", tenantId),
+    setAppSignIn: (tenantId, enabled) => invoke("auth:setAppSignIn", tenantId, enabled === true),
+    endAdministratorSignIn: (tenantId) => invoke("auth:endAdministratorSignIn", tenantId),
     tenuvaultAppAvailable: () => invoke("auth:tenuvaultAppAvailable"),
     wizardStage: (tenantId, method, choice) => invoke("auth:wizardStage", tenantId, method, choice),
     wizardFinish: (id, profile, choice) => invoke("auth:wizardFinish", id, profile, choice),
@@ -85,7 +93,7 @@ const bridge: TenuVaultPreloadBridge = {
   },
   setup: {
     checkPermissions: (tenantId, clientId, choice) => invoke("setup:checkPermissions", tenantId, clientId, choice),
-    enrollOwnApp: (tenantId, clientId, profile, choice) => invoke("setup:enrollOwnApp", tenantId, clientId, profile, choice),
+    enrollOwnApp: (tenantId, clientId, profile, choice, importId) => invoke("setup:enrollOwnApp", tenantId, clientId, profile, choice, importId),
     saveServices: (tenantId, clientId, choice) => invoke("setup:saveServices", tenantId, clientId, choice),
     createRegistration: (options) => invoke("setup:createRegistration", options),
     cancelCreateRegistration: () => invoke("setup:cancelCreateRegistration"),
@@ -97,8 +105,12 @@ const bridge: TenuVaultPreloadBridge = {
   backups: {
     cancel: (jobId) => invoke("backups:cancel", jobId),
     importArchive: () => invoke("backups:importArchive"),
+    disconnectManaged: tenant => invoke("backups:disconnectManaged", tenant),
+    managed: (tenant, action) => invoke("backups:managed", tenant, action),
+    copies: (tenant, action) => invoke("backups:copies", tenant, action),
     settings: () => invoke("backups:settings"),
     inventoryProblem: (tenantId) => invoke("backups:inventoryProblem", tenantId),
+    exportDamagedFiles: (tenantId) => invoke("backups:exportDamagedFiles", tenantId),
     chooseFolder: () => invoke("backups:chooseFolder"),
     useLabFolder: (copy) => invoke("backups:useLabFolder", copy),
     openFolder: (tenantId) => invoke("backups:openFolder", tenantId),
@@ -137,6 +149,7 @@ const bridge: TenuVaultPreloadBridge = {
     tenantTrialAction: (tenantId, action, email) => invoke("license:tenantTrialAction", tenantId, action, email),
     chooseCommunity: (tenantId) => invoke("license:chooseCommunity", tenantId),
     status: () => invoke("license:status"),
+    retryTrialHealth: () => invoke("license:retryTrialHealth"),
     refresh: () => invoke("license:refresh"),
     setKey: (key) => invoke("license:setKey", key),
     replaceKey: (key) => invoke("license:replaceKey", key),
@@ -174,7 +187,8 @@ const bridge: TenuVaultPreloadBridge = {
   backupReader: {
     status: (tenantId) => invoke("backupReader:status", tenantId),
     deliverAudit: (tenantId) => invoke("backupReader:deliverAudit", tenantId),
-    prepare: (tenantId) => invoke("backupReader:prepare", tenantId),
+    prepare: (tenantId, choice) => invoke("backupReader:prepare", tenantId, choice),
+    windowsCertificates: () => invoke("backupReader:windowsCertificates"),
     exportCertificate: (tenantId) => invoke("backupReader:exportCertificate", tenantId),
     exportScript: (tenantId) => invoke("backupReader:exportScript", tenantId),
     verify: (tenantId, clientId, renewal) => invoke("backupReader:verify", tenantId, clientId, renewal === true),
@@ -211,7 +225,24 @@ const bridge: TenuVaultPreloadBridge = {
     send: (openingId, input) => invoke("feedback:send", openingId, input),
     discardCapture: (openingId) => invoke("feedback:discardCapture", openingId),
   },
+  hostedSettings: {
+    ready: (appearance) => invoke("hostedSettings:ready", appearance),
+    state: (tenant) => invoke("hostedSettings:state", tenant),
+    setEnabled: (tenant, enabled) => invoke("hostedSettings:setEnabled", tenant, enabled),
+    sync: (tenant) => invoke("hostedSettings:sync", tenant),
+    retry: (tenant) => invoke("hostedSettings:retry", tenant),
+    useDifferentSetup: (tenant, confirm, onboarding) => invoke("hostedSettings:useDifferentSetup", tenant, confirm, onboarding),
+    useSharedSetup: (tenant) => invoke("hostedSettings:useSharedSetup", tenant),
+    onboarding: (tenant, wizardId) => invoke("hostedSettings:onboarding", tenant, wizardId),
+    resolveRetention: (tenant, review, decision) => invoke("hostedSettings:resolveRetention", tenant, review, decision),
+    refreshOwner: (tenant) => invoke("hostedSettings:refreshOwner", tenant),
+    claimSchedule: (tenant) => invoke("hostedSettings:claimSchedule", tenant, true),
+    stopSharing: (tenant) => invoke("hostedSettings:stopSharing", tenant, true),
+    onChanged: (listener) => subscribe("hostedSettings:changed", listener),
+    onApplied: (listener) => subscribe("hostedSettings:applied", listener),
+  },
   settingsTransfer: {
+    joinManaged: (tenant, appearance) => invoke("settings:joinManaged", tenant, appearance),
     export: (options) => invoke("settings:export", options),
     import: (appearance) => invoke("settings:import", appearance),
     preview: (importId, appearance) => invoke("settings:preview", importId, appearance),
@@ -223,6 +254,24 @@ const bridge: TenuVaultPreloadBridge = {
   },
   disclaimer: {
     accept: (tenantIds) => invoke("disclaimer:accept", tenantIds),
+  },
+  mcp: {
+    pendingActions: () => invoke("mcp:pendingAction"),
+    resolveAction: (actionId, decision, planHash) => invoke("mcp:resolveAction", actionId, decision, planHash),
+    refreshActionGates: (actionId) => invoke("mcp:refreshActionGates", actionId),
+    onPendingAction: (listener) => subscribe("mcp:pendingAction", listener),
+    getScreenState: () => invoke("mcp:getScreenState"),
+    setSettings: (patch) => invoke("mcp:setSettings", patch),
+    installClient: (clientId) => invoke("mcp:installClient", clientId),
+    uninstallClient: (clientId) => invoke("mcp:uninstallClient", clientId),
+    repairClients: () => invoke("mcp:repairClients"),
+    exportMcpb: () => invoke("mcp:exportMcpb"),
+    selfTest: () => invoke("mcp:selfTest"),
+    copyAdvancedHttpToken: () => invoke("mcp:copyAdvancedHttpToken"),
+    rotateAdvancedHttpToken: () => invoke("mcp:rotateAdvancedHttpToken"),
+    status: () => invoke("mcp:status"),
+    onActivity: (listener) => subscribe("mcp:activity", listener),
+    onStatusChanged: (listener) => subscribe<McpSidebarStatus>("mcp:statusChanged", listener),
   },
 }
 

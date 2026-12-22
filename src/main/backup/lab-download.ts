@@ -7,6 +7,8 @@ import { pipeline } from "node:stream/promises"
 
 export type SaveDownload = (destination: string, content: string | Uint8Array | ReadableStream<Uint8Array>, signal?: AbortSignal) => Promise<void>
 
+const existingDownload = () => Object.assign(new Error("Lab downloads require a new filename. Choose a file that does not already exist."), { code: "EEXIST" })
+
 /** Pin the selected directory's identity and publish with a create-only operation. */
 export function labDownloadDestination(destination: string, guard: (path: string) => void) {
   guard(destination)
@@ -27,6 +29,7 @@ export function labDownloadDestination(destination: string, guard: (path: string
   }
   return async (content: Parameters<SaveDownload>[1], signal?: AbortSignal) => {
     const { stage, temporary, fd } = within(() => {
+      if (lstatSync(name, { throwIfNoEntry: false })) throw existingDownload()
       const stage = mkdtempSync(".tenuvault-download-")
       const temporary = join(stage, "partial")
       try { return { stage, temporary, fd: openSync(temporary, "wx", 0o600) } }
@@ -42,7 +45,11 @@ export function labDownloadDestination(destination: string, guard: (path: string
       within(() => {
         const staged = lstatSync(temporary, { bigint: true, throwIfNoEntry: true })
         if (staged.dev !== opened.dev || staged.ino !== opened.ino) throw new Error("The staged download changed.")
-        linkSync(temporary, name)
+        try { linkSync(temporary, name) }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") throw existingDownload()
+          throw error
+        }
       })
     } finally {
       if (!output?.closed) closeSync(fd)

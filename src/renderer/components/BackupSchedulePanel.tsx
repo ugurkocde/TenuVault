@@ -1,3 +1,6 @@
+import { UiText, uiKnown, uiLanguage, uiText, useUiText } from "@desktop/lib/i18n"
+import { OTHER_SCHEDULE_OWNER, scheduleOwnerHelp, SHARED_ACCESS_PAUSE } from "../../shared/hosted-settings"
+import { useHostedSetup, waitingForSharedAccess } from "./SharedSetupNotice"
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { AlertCircle, CalendarClock, CheckCircle2, Cloud, Database, HardDrive, Info, Layers, Loader2, Monitor, ShieldAlert } from "lucide-react"
@@ -12,14 +15,14 @@ import { allows, COMMUNITY_RETENTION_DAYS } from "../../shared/plans"
 import { bridge } from "../lib/bridge"
 import { useCloudBackup } from "../lib/cloud-backup"
 import { tenantLicense, tenantPlan, useLicense } from "../lib/license"
-import { describeCloudSchedule, describeRecurrence, describeSchedule, formatWhen, useRefusals, useSchedules, WEEKDAYS } from "../lib/schedules"
+import { describeCloudSchedule, describeRecurrence, describeSchedule, formatWhen, useRefusals, useSchedules, weekdayName } from "../lib/schedules"
 import { retireFirstBackupHero } from "~/components/dashboard/first-backup-hero"
 import { requiresScheduleUpgrade, scheduleDraft, validateScheduleDraft } from "../lib/schedule-draft"
 import { settingsHref } from "../lib/settings-section"
 import { scheduledIdentity } from "../lib/backup-reader-view"
 import { showFeaturePlanError } from "../lib/plan-dialog"
 import { useConfirm } from "~/components/ConfirmDialog"
-import { savedAzureStorage, LOCAL_SWITCH_CONFIRMATION, type StorageChoice } from "../lib/storage"
+import { savedAzureStorage, localSwitchConfirmation, type StorageChoice } from "../lib/storage"
 import { toast } from "../lib/toast"
 import { weeklyScheduleNote } from "../lib/plan-notes"
 import { PlanBadge, UpgradeNote } from "./UpgradeNote"
@@ -29,13 +32,15 @@ import { NoticeCard, noticeActionClass } from "./NoticeCard"
 import { ScheduleFields } from "./ScheduleFields"
 import { CloudBackupSettings } from "./CloudBackupSettings"
 import { StorageChooser, type StorageChooserDraft } from "./StorageChooser"
+import { INTUNE_TYPES } from "../../shared/intune/registry"
 import { DEFAULT_SELECTION, type ServiceSelection } from "../../shared/services/modules"
-import { describeScope, includedTypes, normalizeScope, type BackupScope } from "../../shared/intune/scope"
+import { includedTypes, normalizeScope, presetOf, type BackupScope } from "../../shared/intune/scope"
 import { connectionNeedsMethod, type TenantConnection } from "../../shared/tenant-connection"
 
 const REFUSALS_SHOWN = 5
 
 interface BackupSchedulePanelProps {
+  openCloudSetup?: boolean
   tenantId: string
   tenantName: string
   /** The tenant profile, for its storage choice and cloud status reads. */
@@ -67,13 +72,17 @@ function ScheduleCaption({ text }: { text: string }) {
   </span>
 }
 
-function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageChange }: BackupSchedulePanelProps) {
+function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageChange, openCloudSetup }: BackupSchedulePanelProps) {
+  const ui = useUiText()
   const { confirm, confirmDialog } = useConfirm()
   const tenant = tenantProp ?? null
   const cloud = useCloudBackup(tenant, tenantId)
+  const sharedSetup = useHostedSetup(tenantId)
+  const waiting = waitingForSharedAccess(sharedSetup)
+  const ownedElsewhere = !sharedSetup?.alternate && !!sharedSetup?.otherScheduleOwnerSince
   const [scopeVersion, setScopeVersion] = useState(0)
   const [runnerChoice, setRunnerChoice] = useState<"computer" | "azure" | null>(null)
-  const runnerKind = runnerChoice ?? (cloud.config?.linked ? "azure" : "computer")
+  const runnerKind = runnerChoice ?? (openCloudSetup || cloud.config?.linked ? "azure" : "computer")
   const { schedules, error: schedulesError, loading: schedulesLoading, reload: reloadSchedules } = useSchedules()
   const { status } = useLicense()
   const license = tenantLicense(status, tenantId)
@@ -84,8 +93,11 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const current = schedules.find((s) => s.tenantId === tenantId.toLowerCase())
   const { refusals, error: refusalsError } = useRefusals(tenantId)
   const [edited, setEdited] = useState(() => drafts.get(tenantId))
-  const draft = useMemo(() => edited ?? current ?? scheduleDraft(tenantId, planKnown && !community ? "daily" : "weekly"),
-    [edited, current, tenantId, planKnown, community])
+  // Show the weekly fallback without rewriting the saved Pro recurrence on pause or resume.
+  const displayed = useMemo(() => community && current?.fallbackWeekday !== undefined
+    ? { tenantId, enabled: current.enabled, ...effectiveSchedule(current) } : current, [community, current, tenantId])
+  const draft = useMemo(() => edited ?? displayed ?? scheduleDraft(tenantId, planKnown && !community ? "daily" : "weekly"),
+    [edited, displayed, tenantId, planKnown, community])
   const { enabled } = draft
   const checked = useMemo(() => validateScheduleDraft(draft), [draft])
   const [saving, setSaving] = useState(false)
@@ -96,13 +108,12 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const [readerState, setReaderState] = useState<BackupReaderState | null>(null)
   const [connection, setConnection] = useState<TenantConnection | null>(null)
   const [attempted, setAttempted] = useState(false)
-  const [upgradeAttempted, setUpgradeAttempted] = useState(false)
-  const showUpgradeNote = upgradeAttempted && community
+  const keepSaved = current && (!enabled || (checked.schedule && displayed && sameRecurrence(checked.schedule, displayed)))
+  const showUpgradeNote = !keepSaved && requiresScheduleUpgrade(plan, draft)
   const updateDraft = (changes: Partial<ScheduleInput>) => {
     const next = { ...draft, ...changes }
     drafts.set(tenantId, next)
     setEdited(next)
-    setUpgradeAttempted(false)
   }
 
   const loadPrefs = () => {
@@ -134,26 +145,23 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
     return () => { active = false; unsubscribe?.() }
   }, [tenantId])
   const dirty = enabled !== (current?.enabled ?? false) ||
-    (enabled && (!checked.schedule || !current || !sameRecurrence(checked.schedule, current)))
+    (enabled && (!checked.schedule || !displayed || !sameRecurrence(checked.schedule, displayed)))
 
   const save = async () => {
-    const input = enabled || !current ? checked.schedule : { ...normalizeSchedule(current), enabled: false }
+    if (showUpgradeNote) return
+    const input = keepSaved ? { ...normalizeSchedule(current), enabled } : checked.schedule
     if (!input) {
       setAttempted(true)
       return
     }
     setAttempted(false)
-    if (requiresScheduleUpgrade(plan, input) && !(current && sameRecurrence(current, input))) {
-      setUpgradeAttempted(true)
-      return
-    }
     setSaving(true)
     try {
       await bridge.schedules.set(input)
       if (input.enabled) retireFirstBackupHero(tenantId)
       drafts.delete(tenantId)
       setEdited(undefined)
-      toast(enabled ? "Schedule saved" : "Automatic backups paused", "success")
+      toast(enabled ? ui("settings.scheduleSaved") : ui("settings.automaticBackupsPaused"), "success")
     } catch (error) {
       if (!showFeaturePlanError(error)) toast(error instanceof Error ? error.message : String(error), "error")
     } finally {
@@ -171,15 +179,24 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   }
 
   const weeklyMessage = weeklyScheduleNote(plan, !!(current?.enabled && isCommunitySchedule(current)) || (enabled && isCommunitySchedule(draft)))
-  const azurePaused = !!(current?.enabled && community && tenant?.resources?.storageAccountName && !tenant.resources.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX))
+  const azureBlocked = !!(community && tenant?.resources?.storageAccountName && !tenant.resources.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX))
+  const azurePaused = current?.enabled && azureBlocked
+  // i18n-ignore: compared with the reason the main process stores
   const needsMethod = connectionNeedsMethod(connection) || Boolean(current?.pausedReason?.includes("Choose a sign-in method"))
+  const sharedPause = waiting
+    ? sharedSetup?.scheduleUsesValidatedStorage ? undefined : SHARED_ACCESS_PAUSE
+    : ownedElsewhere ? OTHER_SCHEDULE_OWNER : current?.lastSkipped?.reason
+  const schedulePaused = !!sharedPause
   const otherPaused = !azurePaused && Boolean(current?.enabled && current.pausedReason)
-  const effective = useMemo(() => current?.enabled && !azurePaused && !otherPaused ? effectiveSchedule(current) : null, [current, azurePaused, otherPaused])
+  const effective = useMemo(() => current?.enabled && !azurePaused && !otherPaused && !schedulePaused ? effectiveSchedule(current) : null, [current, azurePaused, otherPaused, schedulePaused])
   const fallbackWeekday = community && effective ? current?.fallbackWeekday : undefined
   const nextComputerRuns = useMemo(() => effective ? upcomingSlots(effective, new Date(), 3) : [], [effective])
-  const draftRuns = useMemo(() => enabled && checked.schedule ? upcomingSlots(checked.schedule, new Date(), 3) : [], [enabled, checked.schedule])
+  const preview = dirty && enabled && planKnown && !azureBlocked && !otherPaused && !schedulePaused && !needsMethod &&
+    checked.schedule && !requiresScheduleUpgrade(plan, checked.schedule) ? checked.schedule : null
+  const draftRuns = useMemo(() => preview ? upcomingSlots(preview, new Date(), 3) : [], [preview])
+  const runs = dirty ? draftRuns : effective && !needsMethod ? nextComputerRuns : []
   const caption = enabled ? checked.schedule && describeRecurrence(checked.schedule) : current && describeRecurrence(current)
-  const bothRunners = !!(current?.enabled && cloud.config?.linked)
+  const bothRunners = !!(effective && cloud.config?.linked)
 
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -193,13 +210,10 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           <span className="flex size-8 flex-shrink-0 items-center justify-center rounded-full bg-coral-500 text-white" aria-hidden="true">
             <CalendarClock className="h-[18px] w-[18px]" />
           </span>
-          <div>
-            <p className="text-xs font-medium tracking-wide text-gray-400 uppercase">Step 3 · Where backups run</p>
-            <h2 className="text-2xl font-medium tracking-tight text-gray-900">Automatic backups</h2>
-          </div>
+          <h2 className="text-base font-medium text-gray-900">{ui("settings.3AutomaticBackups")}</h2>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Where automatic backups run">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="radiogroup" aria-label={ui("settings.whereAutomaticBackupsRun")}>
           <button
             type="button"
             role="radio"
@@ -209,10 +223,10 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           >
             <Monitor className="mt-0.5 h-5 w-5 flex-shrink-0" aria-hidden="true" />
             <span>
-              <span className="block font-medium text-gray-900">On this computer</span>
+              <span className="block font-medium text-gray-900">{ui("settings.onThisComputer")}</span>
               <span className="block text-xs text-gray-500">
-                TenuVault runs the backup itself, in the window or the tray, signed in as you.
-                {current?.enabled ? ` ${describeSchedule(current)}.` : ""}
+                {ui("settings.tenuvaultRunsTheBackupItself")}
+                {current?.enabled && !sharedPause ? ` ${describeSchedule(current)}.` : ""}
               </span>
             </span>
           </button>
@@ -225,114 +239,118 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           >
             <Cloud className="mt-0.5 h-5 w-5 flex-shrink-0" aria-hidden="true" />
             <span>
-              <span className="flex items-center gap-2 font-medium text-gray-900">In Azure, no computer needed{plan !== null && !allows(plan, "azureStorage") && <PlanBadge feature="azureStorage" />}</span>
+              <span className="flex items-center gap-2 font-medium text-gray-900">{ui("settings.inAzureNoComputerNeeded")}{plan !== null && !allows(plan, "azureStorage") && <PlanBadge feature="azureStorage" />}</span>
               <span className="block text-xs text-gray-500">
-                A runbook in your own Azure Automation account, with a read-only managed identity.
-                {cloud.config ? ` ${describeCloudSchedule(cloud.config)}.` : " Needs Pro or MSP and Azure storage."}
+                {ui("settings.aRunbookInYourOwn")}
+                {cloud.config ? ` ${describeCloudSchedule(cloud.config)}.` : <>{" "}{ui("settings.needsProOrMspAnd")}</>}
               </span>
             </span>
           </button>
         </div>
 
-        {bothRunners && <NoticeCard tone="warning" summary="Both backup runners are on."
-          details={`This computer (${describeSchedule(current!)}) and Azure${cloud.config ? ` (${describeCloudSchedule(cloud.config)})` : ""} make separate backups in the same storage. Pause either runner if you only need one.`} />}
+        {bothRunners && cloud.config && <NoticeCard tone="warning" summary={ui("settings.bothBackupRunnersAreOn")}
+          details={ui("settings.thisComputerComputerScheduleAnd", { computerSchedule: describeSchedule(current!), azureSchedule: describeCloudSchedule(cloud.config) })} />}
 
         {runnerKind === "azure" ? (
           <CloudBackupSettings tenant={tenant} community={community} cloud={cloud} scopeVersion={scopeVersion} />
-        ) : (
+        ) : waiting ? <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
+          {sharedSetup?.scheduleUsesValidatedStorage ? ui("settings.confirmAzureAccessBeforeEditing") : uiKnown(SHARED_ACCESS_PAUSE)}
+        </p> : (
         <>
 
-        {fallbackWeekday !== undefined && current && <NoticeCard summary={`Runs weekly on ${WEEKDAYS[fallbackWeekday]} at ${current.time} on Community. Your saved schedule returns with Pro.`} />}
+        {sharedPause && <NoticeCard tone="warning" summary={uiKnown(sharedPause)}
+          details={sharedPause === OTHER_SCHEDULE_OWNER ? uiKnown(scheduleOwnerHelp(!!sharedSetup?.enabled)) : undefined}
+          action={<Link to={`/portal/settings?section=transfer&tenant=${tenantId}`} className={noticeActionClass}>{ui("settings.reviewSharedSettings")}</Link>} />}
+        {fallbackWeekday !== undefined && current && <NoticeCard summary={ui("settings.runsWeeklyOnWeekdayAt", { weekday: weekdayName(fallbackWeekday), time: current.time })} />}
         {otherPaused && current?.pausedReason && (
           <NoticeCard
             tone="warning"
-            summary={current.pausedReason}
-            details="Your existing backups stay intact and readable. Scheduled backups will resume automatically once this is resolved."
+            summary={uiKnown(current.pausedReason)}
+            details={ui("settings.yourExistingBackupsStayIntact")}
             action={
               <Link to={settingsHref("signin", `sign-in-${tenantId.toLowerCase()}`)} className={noticeActionClass}>
-                Choose a sign-in method
+                {ui("common.chooseASignInMethod")}
               </Link>
             }
           />
         )}
         {current?.enabled && community && tenant?.resources?.storageAccountName && !tenant.resources.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX) && (
-          <NoticeCard summary="Paused: Azure storage needs Pro" action={<Button disabled={saving || !onStorageChange || !tenant?.credentials} onClick={async () => {
-              if (!tenant?.credentials || !onStorageChange || !await confirm(LOCAL_SWITCH_CONFIRMATION)) return
+          <NoticeCard summary={ui("settings.pausedAzureStorageNeedsPro")} action={<Button disabled={saving || !onStorageChange || !tenant?.credentials} onClick={async () => {
+              if (!tenant?.credentials || !onStorageChange || !await confirm(localSwitchConfirmation())) return
               setSaving(true)
               try {
                 onStorageChange(tenant, { kind: "local" })
                 drafts.delete(tenantId)
                 setEdited(undefined)
                 reloadSchedules()
-                toast("Weekly local backups enabled", "success")
+                toast(ui("settings.weeklyLocalBackupsEnabled"), "success")
               } catch (error) { toast(error instanceof Error ? error.message : String(error), "error") }
               finally { setSaving(false) }
-            }}>Switch to weekly local backups</Button>} />
+            }}>{ui("settings.switchToWeeklyLocalBackups")}</Button>} />
         )}
-        {schedulesError && <NoticeCard tone="error" summary="Could not load the saved schedule."
-          details={`${schedulesError} Saving is paused to protect the saved schedule.`}
-          action={<Button variant="outline" size="sm" onClick={reloadSchedules}>Try again</Button>} />}
+        {schedulesError && <NoticeCard tone="error" summary={ui("settings.couldNotLoadTheSaved")}
+          details={ui("settings.errorSavingIsPausedTo", { error: uiKnown(schedulesError) })}
+          action={<Button variant="outline" size="sm" onClick={reloadSchedules}>{ui("common.tryAgain")}</Button>} />}
 
         <label className="flex items-center gap-3 text-sm text-gray-800">
-          <input type="checkbox" className="h-4 w-4" checked={enabled} disabled={saving} onChange={event => updateDraft({ enabled: event.target.checked })} />
-          Back up {tenantName} automatically
+          <input type="checkbox" className="h-4 w-4" checked={enabled} disabled={saving || (ownedElsewhere && !enabled)} onChange={event => updateDraft({ enabled: event.target.checked })} />
+          {ui("settings.backUpTenantNameAutomatically", { tenantName })}
         </label>
 
         {enabled && <fieldset disabled={saving} className="min-w-0">
           <ScheduleFields id="schedule" draft={draft} onChange={updateDraft} community={community} allowBlackout attempted={attempted}
-            planMessage={!planKnown ? license ? "Plan not verified" : "Checking plan" : undefined} />
+            planMessage={!planKnown ? license ? ui("settings.planNotVerified") : ui("settings.checkingPlan") : undefined} />
         </fieldset>}
 
         <div className="space-y-2 border-t border-gray-100 pt-4">
           <div className="flex flex-wrap items-center gap-3">
-            <Button disabled={!dirty || saving || schedulesLoading || !!schedulesError || (enabled && !planKnown && !!checked.schedule && !isCommunitySchedule(checked.schedule))} onClick={() => void save()}>
+            <Button disabled={!dirty || showUpgradeNote || saving || (enabled && ownedElsewhere) || schedulesLoading || !!schedulesError || (enabled && !planKnown && !!checked.schedule && !isCommunitySchedule(checked.schedule))} onClick={() => void save()}>
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Save
+              {ui("common.save")}
             </Button>
             <ScheduleCaption text={caption ?? ""} />
-            {attempted && enabled && checked.error && <p id="schedule-validation" role="alert" className="text-sm text-red-600">{checked.error}</p>}
+            {attempted && enabled && checked.error && <p id="schedule-validation" role="alert" className="text-sm text-red-600">{uiKnown(checked.error)}</p>}
           </div>
           {showUpgradeNote && <UpgradeNote feature="dailySchedule" tenantId={tenantId} />}
-          {draftRuns.length > 0 && <div className="rounded-2xl bg-gray-50 px-4 py-3 text-xs text-gray-700">
-            <p className="font-medium text-gray-900">Next runs</p>
-            <RunTimes runs={draftRuns} timeZone={checked.schedule?.timeZone} />
+          {!showUpgradeNote && runs.length > 0 && <div className="rounded-2xl bg-gray-50 px-4 py-3 text-xs text-gray-700">
+            <p className="font-medium text-gray-900">{dirty ? ui("settings.nextRunsPreview") : ui("settings.nextRuns")}</p>
+            <RunTimes runs={runs} timeZone={(preview ?? effective)?.timeZone} />
           </div>}
-          {current?.enabled && runner && <p className="text-xs text-gray-500">{runner.active
-            ? "Runs on this computer, also when TenuVault is closed."
-            : "Runs while TenuVault is running. Manage background backups in Settings."}</p>}
+          {effective && runner && <p className="text-xs text-gray-500">{runner.active
+            ? ui("settings.runsOnThisComputerAlso")
+            : ui("settings.runsWhileTenuvaultIsRunning")}</p>}
         </div>
 
         {!showUpgradeNote && weeklyMessage && <p className="text-sm text-gray-500">{weeklyMessage}</p>}
 
-        {license && !tenantPlan(license) && <NoticeCard summary="Automatic backups need an active license."
-          action={<Link to="/license" className={noticeActionClass}>Open License</Link>} />}
+        {license && !tenantPlan(license) && <NoticeCard summary={ui("settings.automaticBackupsNeedAnActive")}
+          action={<Link to="/license" className={noticeActionClass}>{ui("settings.openLicense")}</Link>} />}
 
         <div className="flex gap-3 rounded-3xl bg-gray-50 px-5 py-4 text-sm text-gray-700">
           <Info className="mt-0.5 h-4 w-4 flex-shrink-0" />
           <p>
             {runner?.active
-              ? "On this computer, missed backups run at the next background check after the computer wakes or you sign in."
-              : "On this computer, missed backups run when TenuVault is running again, in the window or the tray."}{" "}
-            Schedules use the time zone selected above, or this computer’s time zone by default.
+              ? ui("settings.onThisComputerMissedBackups")
+              : ui("settings.onThisComputerMissedBackupsRun")}{" "}{ui("settings.schedulesUseTheTimeZone")}
           </p>
         </div>
         <div className="space-y-2 border-t border-gray-100 pt-5 text-sm text-gray-700">
-          <h3 className="font-medium text-gray-900">Sign-in at night</h3>
+          <h3 className="font-medium text-gray-900">{ui("settings.signInAtNight")}</h3>
           <p>
             {scheduledIdentity(readerState?.reader ?? null) === "reader"
-              ? "Scheduled backups on this computer use the read-only Backup Reader for the services it can read, so Conditional Access sign-in frequency cannot stop them. Manual backups, restores and every change still use your own sign-in."
-              : "Scheduled backups on this computer run as you. When a Conditional Access sign-in frequency policy ends your session at night, they stop until you sign in again. The optional Backup Reader (Pro and MSP) reads Intune for scheduled backups only, with its own read-only app registration and a certificate on this computer."}{" "}
-            <Link to={settingsHref("background")} className="font-medium underline">Backup Reader settings</Link>
+              ? ui("settings.scheduledBackupsOnThisComputerUse")
+              : ui("settings.scheduledBackupsOnThisComputer")}{" "}
+            <Link to={settingsHref("background")} className="font-medium underline">{ui("settings.backupReaderSettings")}</Link>
           </p>
         </div>
         <div className="space-y-2 border-t border-gray-100 pt-5 text-sm text-gray-700">
-          <h3 className="font-medium text-gray-900">Background backups</h3>
-          <Link to={settingsHref("background")} className="font-medium underline">Settings &gt; Background backups</Link>
+          <h3 className="font-medium text-gray-900">{ui("settings.backgroundBackups")}</h3>
+          <Link to={settingsHref("background")} className="font-medium underline">{ui("settings.settingsBackgroundBackups")}</Link>
           {prefs && <>
-            <p className="text-xs text-gray-500">Saved automatically for all tenants.</p>
+            <p className="text-xs text-gray-500">{ui("settings.savedAutomaticallyForAllTenants")}</p>
             <label className="flex items-center gap-3">
               <input type="checkbox" className="h-4 w-4" checked={prefs.startAtLogin} onChange={(e) => void setPreference({ startAtLogin: e.target.checked })} />
-              Start TenuVault in the tray when I sign in to this computer
+              {ui("settings.startTenuvaultInTheTray")}
             </label>
             <label className="flex items-center gap-3">
               <input
@@ -341,14 +359,14 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
                 checked={prefs.keepRunningInTray}
                 onChange={(e) => void setPreference({ keepRunningInTray: e.target.checked })}
               />
-              Keep running in the tray when I close the window
+              {ui("settings.keepRunningInTheTray")}
             </label>
-            {prefsSaveError && <p role="alert" className="text-xs text-red-600">Could not save the background backup setting: {prefsSaveError}</p>}
+            {prefsSaveError && <p role="alert" className="text-xs text-red-600">{ui("settings.couldNotSaveTheBackground", { error: uiKnown(prefsSaveError) })}</p>}
           </>}
           {prefsError && (
             <div className="flex flex-wrap items-center gap-3">
-              <p role="alert" className="text-xs text-red-600">Could not load the background backup settings: {prefsError}</p>
-              <Button variant="outline" size="sm" onClick={loadPrefs}>Try again</Button>
+              <p role="alert" className="text-xs text-red-600">{ui("settings.couldNotLoadTheBackground", { error: uiKnown(prefsError) })}</p>
+              <Button variant="outline" size="sm" onClick={loadPrefs}>{ui("common.tryAgain")}</Button>
             </div>
           )}
         </div>
@@ -358,45 +376,45 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
       </div>
 
       <div className="space-y-5 self-start rounded-3xl bg-white p-7 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
-        <h3 className="text-xl font-medium tracking-tight text-gray-900">Status</h3>
+        <h3 className="text-xl font-medium tracking-tight text-gray-900">{ui("common.status")}</h3>
         <dl className="space-y-4 text-sm">
           <div>
-            <dt className="text-xs text-gray-500">Scheduled backups run as</dt>
+            <dt className="text-xs text-gray-500">{ui("settings.scheduledBackupsRunAs")}</dt>
             <dd className="mt-0.5 text-base text-gray-900">
               {needsMethod ? (
                 <Link to={settingsHref("signin", `sign-in-${tenantId.toLowerCase()}`)} className="underline decoration-gray-400 underline-offset-4 hover:text-gray-700">
-                  Choose a sign-in method
+                  {ui("common.chooseASignInMethod")}
                 </Link>
               ) : scheduledIdentity(readerState?.reader ?? null) === "reader" ? (
                 <>
-                  Backup Reader (read-only)
+                  {ui("settings.backupReaderReadOnly")}
                   <span className="block text-xs text-gray-500">
                     {readerState?.reader?.lastRun
-                      ? `Last run with the reader: ${readerState.reader.lastRun.status.toLowerCase()}, ${formatWhen(readerState.reader.lastRun.at)}.`
-                      : `Certificate valid until ${formatWhen(readerState?.reader?.notAfter)}.`}{" "}
-                    <Link to={settingsHref("background")} className="font-medium underline">Backup Reader settings</Link>
+                      ? ui("settings.lastRunWithTheReader", { status: uiKnown(readerState.reader.lastRun.status).toLowerCase(), lastRunAt: formatWhen(readerState.reader.lastRun.at) })
+                      : ui("settings.certificateValidUntilNotAfter", { notAfter: formatWhen(readerState?.reader?.notAfter) })}{" "}
+                    <Link to={settingsHref("background")} className="font-medium underline">{ui("settings.backupReaderSettings")}</Link>
                   </span>
                 </>
               ) : scheduledIdentity(readerState?.reader ?? null) === "expired" ? (
                 <>
-                  You (your sign-in)
+                  {ui("settings.youYourSignIn")}
                   <span className="block text-xs text-gray-500">
-                    The Backup Reader certificate expired. <Link to={settingsHref("background")} className="font-medium underline">Renew it in Settings</Link>
+                    <UiText id="settings.theBackupReaderCertificateExpired" components={{ a: <Link to={settingsHref("background")} className="font-medium underline" /> }} />
                   </span>
                 </>
               ) : scheduledIdentity(readerState?.reader ?? null) === "waiting" ? (
                 <>
-                  You (your sign-in)
+                  {ui("settings.youYourSignIn")}
                   <span className="block text-xs text-gray-500">
-                    Backup Reader setup is waiting. <Link to={settingsHref("background")} className="font-medium underline">Finish it in Settings</Link>
+                    <UiText id="settings.backupReaderSetupIsWaiting" components={{ a: <Link to={settingsHref("background")} className="font-medium underline" /> }} />
                   </span>
                 </>
               ) : (
                 <>
-                  You (your sign-in)
+                  {ui("settings.youYourSignIn")}
                   {readerState?.available && (
                     <span className="block text-xs text-gray-500">
-                      If sign-in frequency ends your session at night, the <Link to={settingsHref("background")} className="font-medium underline">Backup Reader</Link> keeps these backups running.
+                      <UiText id="settings.ifSignInFrequencyEnds" components={{ a: <Link to={settingsHref("background")} className="font-medium underline" /> }} />
                     </span>
                   )}
                 </>
@@ -404,15 +422,19 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-gray-500">Next backup</dt>
-            <dd className="mt-0.5 text-base text-gray-900">{azurePaused ? "Paused: Azure storage needs Pro" : current?.pausedReason ?? formatWhen(current?.nextRunAt, effective?.timeZone)}</dd>
+            <dt className="text-xs text-gray-500">{ui("settings.nextBackup")}</dt>
+            <dd className="mt-0.5 text-base text-gray-900">{azurePaused ? ui("settings.pausedAzureStorageNeedsPro") : uiKnown(current?.pausedReason ?? sharedPause) ?? formatWhen(current?.nextRunAt, effective?.timeZone)}</dd>
           </div>
+          {current?.lastSkipped && <div>
+            <dt className="text-xs text-gray-500">{ui("settings.lastSkippedBackup")}</dt>
+            <dd className="mt-0.5 text-base text-gray-900">{formatWhen(current.lastSkipped.slot)}</dd>
+          </div>}
           {runnerKind === "computer" && nextComputerRuns.length > 0 && <div>
-            <dt className="text-xs text-gray-500">Upcoming backups on this computer</dt>
+            <dt className="text-xs text-gray-500">{ui("settings.upcomingBackupsOnThisComputer")}</dt>
             <dd><RunTimes runs={nextComputerRuns} timeZone={effective?.timeZone} /></dd>
           </div>}
           <div>
-            <dt className="text-xs text-gray-500">{current?.lastStatus === "Cancelled" ? "Last automatic backup cancelled" : current?.lastStatus === "Failed" ? "Last automatic backup attempt failed" : "Last automatic backup"}</dt>
+            <dt className="text-xs text-gray-500">{current?.lastStatus === "Cancelled" ? ui("settings.lastAutomaticBackupCancelled") : current?.lastStatus === "Failed" ? ui("common.lastAutomaticBackupAttemptFailed") : ui("settings.lastAutomaticBackup")}</dt>
             <dd className="mt-0.5 flex items-start gap-2 text-base text-gray-900">
               {current?.lastAttemptAt ? (
                 <>
@@ -423,64 +445,64 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
                   )}
                   <span>
                     {formatWhen(current.lastAttemptAt)}
-                    {current.lastMessage && <span className="block text-xs text-gray-500">{current.lastMessage}</span>}
+                    {current.lastMessage && <span className="block text-xs text-gray-500">{uiKnown(current.lastMessage)}</span>}
                   </span>
                 </>
               ) : (
-                "None yet"
+                ui("settings.noneYet")
               )}
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-gray-500">Backups are stored</dt>
-            <dd className="mt-0.5 text-base text-gray-900">{storageLabel(tenant?.resources?.storageAccountName)}</dd>
+            <dt className="text-xs text-gray-500">{ui("settings.backupsAreStored")}</dt>
+            <dd className="mt-0.5 text-base text-gray-900">{uiKnown(storageLabel(tenant?.resources?.storageAccountName))}</dd>
           </div>
           {cloud.config && (
             <div>
-              <dt className="text-xs text-gray-500">Cloud backups (Azure)</dt>
+              <dt className="text-xs text-gray-500">{ui("settings.cloudBackupsAzure")}</dt>
               <dd className="mt-0.5 text-base text-gray-900">
                 {describeCloudSchedule(cloud.config)}
                 <span className="block text-xs text-gray-500">
                   {tenant?.resources?.storageAccountName && cloud.config.storageAccount &&
                   tenant.resources.storageAccountName.toLowerCase() !== cloud.config.storageAccount.toLowerCase()
-                    ? `Writes to ${cloud.config.storageAccount}, not this tenant's current storage. Run cloud setup again for the new account.`
+                    ? ui("settings.writesToStorageAccountNot", { storageAccount: cloud.config.storageAccount })
                     : cloud.statusError
-                      ? "Last run could not be read from storage"
+                      ? ui("settings.lastRunCouldNotBe")
                       : cloud.status
-                        ? `Last run ${formatWhen(cloud.status.lastRunAt)}: ${cloud.status.lastMessage}`
-                        : "No cloud run reported yet"}
+                        ? ui("settings.lastRunLastRunAt", { lastRunAt: formatWhen(cloud.status.lastRunAt), lastMessage: uiKnown(cloud.status.lastMessage) })
+                        : ui("settings.noCloudRunReportedYet")}
                 </span>
               </dd>
             </div>
           )}
           {prefs && (
             <div>
-              <dt className="text-xs text-gray-500">Kept for</dt>
+              <dt className="text-xs text-gray-500">{ui("settings.keptFor")}</dt>
               <dd className="mt-0.5 text-base text-gray-900">
                 {community
-                  ? `${prefs.retentionDays === 0 ? COMMUNITY_RETENTION_DAYS : Math.min(prefs.retentionDays, COMMUNITY_RETENTION_DAYS)} days (Community)`
-                  : prefs.retentionDays === 0 ? "Forever" : `${prefs.retentionDays} days (change in Settings)`}
+                  ? ui("settings.countDaysCommunity", { count: prefs.retentionDays === 0 ? COMMUNITY_RETENTION_DAYS : Math.min(prefs.retentionDays, COMMUNITY_RETENTION_DAYS) })
+                  : prefs.retentionDays === 0 ? ui("settings.forever") : ui("settings.countDaysChangeInSettings", { count: prefs.retentionDays })}
               </dd>
             </div>
           )}
-          {refusalsError && <p role="alert" className="text-xs text-red-600">Could not load the refused backups: {refusalsError}</p>}
+          {refusalsError && <p role="alert" className="text-xs text-red-600">{ui("settings.couldNotLoadTheRefused", { error: uiKnown(refusalsError) })}</p>}
           {refusals.length > 0 && (
             <div>
-              <dt className="text-xs text-gray-500">Not backed up because of the license</dt>
+              <dt className="text-xs text-gray-500">{ui("settings.backupsThatDidNotRun")}</dt>
               <dd>
                 <ul className="mt-1 space-y-2">
                   {refusals.slice(0, REFUSALS_SHOWN).map((refusal) => (
                     <li key={`${refusal.at}-${refusal.trigger}`} className="flex items-start gap-2 text-gray-900">
                       <ShieldAlert className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600" />
                       <span>
-                        {formatWhen(refusal.at)}, {refusal.trigger === "tray" ? "from the tray" : "scheduled"}
-                        <span className="block text-xs text-gray-500">{refusal.reason}</span>
+                        {refusal.trigger === "tray" ? ui("settings.whenFromTheTray", { when: formatWhen(refusal.slot ?? refusal.at) }) : ui("settings.whenScheduled", { when: formatWhen(refusal.slot ?? refusal.at) })}
+                        <span className="block text-xs text-gray-500">{uiKnown(refusal.reason)}</span>
                       </span>
                     </li>
                   ))}
                 </ul>
                 {refusals.length > REFUSALS_SHOWN && (
-                  <p className="mt-1 text-xs text-gray-500">and {refusals.length - REFUSALS_SHOWN} earlier</p>
+                  <p className="mt-1 text-xs text-gray-500">{ui("settings.andCountEarlier", { count: refusals.length - REFUSALS_SHOWN })}</p>
                 )}
               </dd>
             </div>
@@ -491,8 +513,16 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   )
 }
 
+function scopeText(scope: BackupScope): string {
+  const preset = presetOf(scope)
+  if (preset === "everything") return uiText("settings.everything")
+  if (preset === "policies") return uiText("settings.everythingExceptApps")
+  return uiText("settings.chosenOfTotalTypes", { chosen: includedTypes(normalizeScope(scope)).length, total: INTUNE_TYPES.length })
+}
+
 /** What the tenant backs up automatically, and the starting point of manual backups. */
 function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: BackupSchedulePanelProps & { hasCloud?: boolean; onSaved?: () => void }) {
+  const ui = useUiText()
   const [saved, setSaved] = useState<BackupScope | null>(null)
   const [isSaved, setIsSaved] = useState(false)
   const [selection, setSelection] = useState<ServiceSelection>(DEFAULT_SELECTION)
@@ -516,10 +546,10 @@ function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: Backup
     if (!loadError) return null
     return (
       <div className="space-y-3 rounded-3xl bg-white px-6 py-4 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
-        <h2 className="text-base font-medium text-gray-900">2 · What to back up</h2>
+        <h2 className="text-base font-medium text-gray-900">{ui("settings.2WhatToBackUp")}</h2>
         <div className="flex flex-wrap items-center gap-3">
-          <p role="alert" className="text-sm text-red-600">Could not load what {tenantName} backs up: {loadError}</p>
-          <Button variant="outline" size="sm" onClick={load}>Try again</Button>
+          <p role="alert" className="text-sm text-red-600">{ui("settings.couldNotLoadWhatTenant", { tenantName, error: uiKnown(loadError) })}</p>
+          <Button variant="outline" size="sm" onClick={load}>{ui("common.tryAgain")}</Button>
         </div>
       </div>
     )
@@ -538,8 +568,8 @@ function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: Backup
       onSaved?.()
       toast(
         hasCloud
-          ? `${tenantName} now backs up on this computer: ${describeScope(setting.scope).toLowerCase()}. Cloud backups keep the scope from their Azure setup. Run cloud setup again to change theirs.`
-          : `${tenantName} now backs up: ${describeScope(setting.scope).toLowerCase()}.`,
+          ? ui("settings.tenantNameNowBacksUp", { tenantName, scope: scopeText(setting.scope).toLocaleLowerCase(uiLanguage()) })
+          : ui("settings.tenantNameNowBacksUpScope", { tenantName, scope: scopeText(setting.scope).toLocaleLowerCase(uiLanguage()) }),
         "success",
       )
     } catch (error) {
@@ -556,29 +586,30 @@ function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: Backup
           <Layers className="h-4 w-4" />
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="text-base font-medium text-gray-900">2 · What to back up</h2>
+          <h2 className="text-base font-medium text-gray-900">{ui("settings.2WhatToBackUp")}</h2>
           <p className="truncate text-sm text-gray-500">
-            {describeScope(saved)}{isSaved ? "" : " (default)"}, used by backups on this computer and "Back up all tenants now"
+            {isSaved
+              ? ui("settings.scopeUsedByBackupsOn", { scope: scopeText(saved) })
+              : ui("settings.scopeDefaultUsedByBackups", { scope: scopeText(saved) })}
           </p>
         </div>
         {!editingScope && (
-          <Button variant="outline" size="sm" onClick={() => setEditingScope(true)}>Edit</Button>
+          <Button variant="outline" size="sm" onClick={() => setEditingScope(true)}>{ui("common.edit")}</Button>
         )}
       </div>
       {editingScope && (
         <div className="mt-4 space-y-4 border-t border-gray-100 pt-4">
           <p className="text-sm text-gray-500">
-            Used by backups on this computer and "Back up all tenants now", preselected when you run a backup by hand, and
-            copied into cloud setup. Existing cloud backups keep the scope from their Azure setup: run cloud setup again after changing this.
+            {ui("settings.usedByBackupsOnThis")}
           </p>
           <BackupScopePicker selection={selection} value={scope} onChange={setScope} disabled={saving} />
           <div className="flex items-center gap-3">
             <Button disabled={!dirty || empty || saving} onClick={() => void save()}>
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Save
+              {ui("common.save")}
             </Button>
-            <Button variant="ghost" size="sm" disabled={saving} onClick={() => { setScope(saved); setEditingScope(false) }}>Done</Button>
-            {empty && <span className="text-sm text-red-600">Choose at least one type.</span>}
+            <Button variant="ghost" size="sm" disabled={saving} onClick={() => { setScope(saved); setEditingScope(false) }}>{ui("common.done")}</Button>
+            {empty && <span className="text-sm text-red-600">{ui("common.chooseAtLeastOneType")}</span>}
           </div>
         </div>
       )}
@@ -586,13 +617,47 @@ function BackupScopeSettings({ tenantId, tenantName, hasCloud, onSaved }: Backup
   )
 }
 
+function retentionText(retentionDays: number, community: boolean, nextDesktopBackup: boolean): string {
+  if (community) {
+    const count = retentionDays === 0 ? COMMUNITY_RETENTION_DAYS : Math.min(retentionDays, COMMUNITY_RETENTION_DAYS)
+    return nextDesktopBackup
+      ? uiText("settings.keptForCountDaysCommunity", { count })
+      : uiText("settings.keptForCountDaysCommunity2", { count })
+  }
+  if (retentionDays === 0) {
+    return nextDesktopBackup
+      ? uiText("settings.keptForForeverAppliedOn")
+      : uiText("settings.keptForForever")
+  }
+  return nextDesktopBackup
+    ? uiText("settings.keptForCountDaysApplied", { count: retentionDays })
+    : uiText("settings.keptForCountDays", { count: retentionDays })
+}
+
 /** The tenant's storage choice, edited here and in Settings through the same chooser. */
 function TenantStorageSettings({ tenant, tenantName, prefs, community, onStorageChange, cloudOnly }: { tenant: Tenant | null; tenantName: string; prefs: AppPreferences | null; community: boolean; onStorageChange?: (tenant: Tenant, choice: StorageChoice) => void; cloudOnly?: boolean }) {
+  const ui = useUiText()
+  const waiting = waitingForSharedAccess(useHostedSetup(tenant?.credentials?.tenantId))
   const { confirm, confirmDialog } = useConfirm()
   const [editing, setEditing] = useState(false)
   const [choice, setChoice] = useState<StorageChoice | null>(null)
   const [draft, setDraft] = useState<StorageChooserDraft | null>(null)
   const [settings, setSettings] = useState<BackupSettings | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const saveRecoveryKey = async () => {
+    setExporting(true)
+    try {
+      const result = await bridge.backups.exportRecoveryKey()
+      if (result.saved) {
+        setSettings(await bridge.backups.settings())
+        toast(ui("settings.recoveryKeySavedMoveIt"), "success")
+      }
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), "error")
+    } finally {
+      setExporting(false)
+    }
+  }
 
   useEffect(() => {
     void bridge.backups.settings().then(setSettings).catch(() => undefined)
@@ -614,9 +679,11 @@ function TenantStorageSettings({ tenant, tenantName, prefs, community, onStorage
 
   const save = async () => {
     if (!tenant?.credentials || !choice || !onStorageChange) return
-    if (choice.kind === "local" && !local && !await confirm(LOCAL_SWITCH_CONFIRMATION)) return
+    if (choice.kind === "local" && !local && !await confirm(localSwitchConfirmation())) return
     onStorageChange(tenant, choice)
-    toast(`Backups for ${tenantName} now go to ${choice.kind === "local" ? "this device" : choice.storageAccountName}.`, "success")
+    toast(choice.kind === "local"
+      ? ui("settings.backupsForTenantNameNow", { tenantName })
+      : ui("settings.backupsForTenantNameNowGo", { tenantName, storageAccountName: choice.storageAccountName }), "success")
     setDraft(null)
     setEditing(false)
   }
@@ -630,39 +697,47 @@ function TenantStorageSettings({ tenant, tenantName, prefs, community, onStorage
         </span>
         <div className="min-w-0 flex-1">
           <h2 className="flex items-center gap-2 text-base font-medium text-gray-900">
-            1 · Backup storage
+            {ui("settings.1BackupStorage")}
             <span className="flex items-center gap-1.5 text-sm font-normal text-gray-700">
               {local ? <HardDrive className="h-4 w-4 flex-shrink-0" aria-hidden="true" /> : <Cloud className="h-4 w-4 flex-shrink-0" aria-hidden="true" />}
-              {storageLabel(account || undefined)}
+              {uiKnown(storageLabel(account || undefined))}
             </span>
           </h2>
-          <p className="text-xs break-all text-gray-500">
-            {local
-              ? `Backups for ${tenantName} go to ${settings?.localFolder ?? "the backup folder on this device"}${settings ? `, recovery key ${settings.keyFingerprint}${settings.recoveryExported ? " saved" : " not saved yet"}` : ""}.`
-              : `Backups for ${tenantName} go to container intune-backups${tenant?.resources?.resourceGroupName ? `, ${tenant.resources.resourceGroupName}` : ""}.`}
-            {prefs ? ` Kept for ${community ? `${prefs.retentionDays === 0 ? COMMUNITY_RETENTION_DAYS : Math.min(prefs.retentionDays, COMMUNITY_RETENTION_DAYS)} days (Community)` : prefs.retentionDays === 0 ? "forever" : `${prefs.retentionDays} days`}${cloudOnly && !local ? ", applied on the next desktop backup with an admin's sign-in (the cloud runbook cannot delete, so cloud backups stay longer until then)" : ""}.` : ""}
-            {" "}Backups never go to a TenuVault server.
+          <p className="text-xs break-words text-gray-500">
+            {!local
+              ? tenant?.resources?.resourceGroupName
+                ? ui("settings.backupsForTenantNameGo", { tenantName, resourceGroup: tenant.resources.resourceGroupName })
+                : ui("settings.backupsForTenantNameGoTo", { tenantName })
+              : !settings
+                ? ui("settings.backupsForTenantNameGoToThe", { tenantName })
+                : settings.recoveryExported
+                  ? ui("settings.backupsForTenantNameGoToFolder", { tenantName, folder: settings.localFolder, fingerprint: settings.keyFingerprint })
+                  : ui("settings.backupsForTenantNameGoToFolder2", { tenantName, folder: settings.localFolder })}
+            {prefs && ` ${retentionText(prefs.retentionDays, community, !!cloudOnly && !local)}`}
+            {" "}{ui("settings.backupsNeverGoToA")}
           </p>
         </div>
         <div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-2">
-          {local && tenant && savedAzureStorage(tenant) && <Button variant="outline" size="sm" disabled={!onStorageChange} onClick={() => onStorageChange?.(tenant, savedAzureStorage(tenant)!)}>Switch back to saved Azure storage</Button>}
+          {!waiting && local && tenant && savedAzureStorage(tenant) && <Button variant="outline" size="sm" disabled={!onStorageChange} onClick={() => onStorageChange?.(tenant, savedAzureStorage(tenant)!)}>{ui("settings.switchBackToSavedAzure")}</Button>}
           <Button variant="outline" size="sm" disabled={!tenant?.credentials || !onStorageChange} onClick={() => { setChoice(null); setEditing(true) }}>
-            Change storage
+            {ui("settings.changeStorage")}
           </Button>
           <Link to={settingsHref("storage")} className="inline-flex items-center rounded-full px-2 py-1.5 text-xs font-medium underline">
-            Folder and recovery key
+            {ui("settings.folderAndRecoveryKey")}
           </Link>
         </div>
       </div>
+      {local && settings && !settings.recoveryExported && <NoticeCard className="mt-3" tone="warning"
+        summary={ui("settings.recoveryKeyKeyFingerprintHas", { keyFingerprint: settings.keyFingerprint })}
+        action={<Button variant="outline" size="sm" disabled={exporting} onClick={() => void saveRecoveryKey()}>{ui("settings.saveRecoveryKey")}</Button>} />}
       {community && local && <div className="mt-3"><UpgradeNote feature="azureStorage" /></div>}
 
       <Dialog open={editing} onOpenChange={(open) => { if (!open) { setDraft(null); setEditing(false) } }}>
         <DialogContent className="sm:max-w-[620px]">
           <DialogHeader>
-            <DialogTitle>Backup storage for {tenantName}</DialogTitle>
+            <DialogTitle>{ui("settings.backupStorageForTenantName", { tenantName })}</DialogTitle>
             <DialogDescription>
-              New backups go to the location you choose. Existing backups stay where they are and are only listed
-              while that location is selected.
+              {ui("settings.newBackupsGoToThe")}
             </DialogDescription>
           </DialogHeader>
           {tenant?.credentials && (
@@ -677,8 +752,8 @@ function TenantStorageSettings({ tenant, tenantName, prefs, community, onStorage
             />
           )}
           <DialogFooter>
-            <Button variant="outline" onClick={() => { setDraft(null); setEditing(false) }}>Cancel</Button>
-            <Button disabled={!choice} onClick={save}>Save</Button>
+            <Button variant="outline" onClick={() => { setDraft(null); setEditing(false) }}>{ui("common.cancel")}</Button>
+            <Button disabled={!choice} onClick={save}>{ui("common.save")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

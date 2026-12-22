@@ -49,15 +49,23 @@ export function guardLabBackupWrites(stable: string): (path: string) => void {
 
 /** Copy only backups whose full payload opens with the Lab profile's own key. */
 export async function copyLabBackups(source: string, target: string, keys: Buffer[], guard: (path: string) => void): Promise<{ copied: number; skipped: number }> {
-  guard(target)
   if (!keys.length) throw new Error("TenuVault Lab cannot identify its own key. You can continue browsing the original folder.")
-  const reader = new LocalBlobStore(source, keys, undefined, () => { throw new Error(LAB_FOLDER_ERROR) })
+  return copyVerifiedBackups(source, target, keys, guard)
+}
+
+/** A read-only source. The optional service account confines a handoff to one tenant. */
+export async function copyVerifiedBackups(source: string, target: string, keys: Buffer[], guard: (path: string) => void, accountFilter?: string) {
+  guard(target)
+  if (!keys.length) throw new Error("Import the recovery key before copying backups.")
+  const reader = new LocalBlobStore(source, keys, undefined, () => { throw new Error("The source backup folder is read-only.") })
   const writer = new LocalBlobStore(target, keys, undefined, guard)
   let copied = 0, skipped = 0
   for (const entry of await readdir(source, { withFileTypes: true })) {
     if (!entry.isDirectory() || !/^tvlocal-[a-f0-9-]+$/i.test(entry.name)) continue
     const account = entry.name
-    for (const container of [BACKUP_CONTAINER, LARGE_BACKUP_CONTAINER]) {
+    if (accountFilter && account !== accountFilter) continue
+    const verifiedLarge = new Set<string>()
+    for (const container of [LARGE_BACKUP_CONTAINER, BACKUP_CONTAINER]) {
       if (!await reader.containerExists(account, container)) continue
       const candidates = new Map<string, StoredBlob[]>()
       for (const blob of await reader.list(account, container)) {
@@ -83,6 +91,11 @@ export async function copyLabBackups(source: string, target: string, keys: Buffe
           }
           for (const file of files) await read(file)
           const manifest = files.find(file => file.name === `${id}/metadata.json`)
+          if (accountFilter && !manifest) throw new Error("Missing completion record")
+          if (accountFilter && manifest && container === BACKUP_CONTAINER) {
+            const metadata = JSON.parse((await read(manifest)).toString())
+            if (metadata.CompanionBackup && !verifiedLarge.has(metadata.CompanionBackup)) throw new Error("Missing large backup")
+          }
           const payload = files.filter(file => file !== manifest)
           const copy = async (file: StoredBlob) => {
             if (destination.has(file.name)) return
@@ -100,6 +113,7 @@ export async function copyLabBackups(source: string, target: string, keys: Buffe
             await copy(manifest)
             await verify(manifest)
           }
+          if (manifest && container === LARGE_BACKUP_CONTAINER) verifiedLarge.add(id)
           copied++
         } catch {
           skipped++

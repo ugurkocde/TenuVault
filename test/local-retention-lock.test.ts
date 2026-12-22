@@ -2348,8 +2348,8 @@ describe("round 9 findings", () => {
     expect(line).not.toMatch(/smaller than/i)
     expect(line).not.toMatch(/compare the two/i)
 
-    const pauseLines = doc.split("\n").filter(l => l.includes("Retention is paused"))
-    expect(pauseLines.length).toBeGreaterThanOrEqual(2)
+    const pauseLines = doc.split("\n").filter(l => l.includes("Retention cleanup is paused") || l.includes("logs why cleanup is paused"))
+    expect(pauseLines).toHaveLength(2)
     for (const pauseLine of pauseLines) {
       expect(pauseLine).toContain("recovery conflict after interrupted cleanup")
       expect(pauseLine).toContain("deletes that touch the conflicted backup are blocked")

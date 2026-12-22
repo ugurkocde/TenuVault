@@ -96,10 +96,10 @@ describe("object id map", () => {
     expect(result.get(GROUP)).toMatchObject({ targetId: GROUP_NEW, via: "journal" })
   })
 
-  it("does not filter the journal by tenant when the tenant is unknown", async () => {
+  it("does not use another tenant’s journal when the tenant is unknown", async () => {
     record(GROUP, GROUP_NEW, { tenant: OTHER_TENANT })
     const result = await resolveObjectIds(directory([GROUP_NEW]), undefined, [member(GROUP, "group")])
-    expect(result.get(GROUP)).toMatchObject({ targetId: GROUP_NEW, via: "journal" })
+    expect(result.get(GROUP)).toMatchObject({ unresolved: "missing" })
   })
 
   it("prefers a mapping store hit over the journal", async () => {
@@ -159,6 +159,8 @@ describe("object id map", () => {
   })
 
   it.each<[string, GraphCall]>([
+    ["an incomplete page", async () => ({ status: 200, body: { value: [], "@odata.nextLink": "next" } })],
+    ["a count mismatch", async () => ({ status: 200, body: { value: [], "@odata.count": 1 } })],
     ["403", async () => ({ status: 403, body: {} })],
     ["500", async () => ({ status: 500, body: {} })],
     ["a malformed body", async () => ({ status: 200, body: { value: "nope" } })],

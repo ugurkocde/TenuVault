@@ -3,16 +3,16 @@ title: "Backup Reader for scheduled backups"
 description: An optional read-only identity that keeps scheduled backups running when Conditional Access session controls end your sign-in.
 ---
 
-TenuVault normally works only as you, the signed-in admin. When a Conditional Access policy ends your session at night, for example with sign-in frequency, scheduled backups stop until you sign in again. The **Backup Reader** is an optional, read-only identity that only scheduled backups use, so they keep running.
+TenuVault normally works only as you, the signed-in admin. When a Conditional Access policy ends your session at night, for example with sign-in frequency, scheduled backups stop until you sign in again. The **Backup Reader** is an optional, read-only identity that scheduled backups use instead, so they keep running. With [app sign-in](/getting-started/app-sign-in/), everything else that only reads uses it too.
 
 Before you add it, check whether a policy change is simpler: see [Conditional Access and TenuVault](/security/conditional-access/). When the real problem is that no computer is reliably on at backup time, [cloud backups](/backups/cloud/) move the schedule into your own Azure Automation account instead: same read-only roles, no certificate to renew per computer, but Azure resources of its own to run.
 
 ## What it is
 
 * A **separate app registration** in your tenant, "TenuVault Backup Reader", created by a setup script. Your existing TenuVault app registration does not change.
-* A **certificate credential**. TenuVault creates the key pair on your computer. The private key stays in TenuVault's encrypted store (Windows DPAPI or the macOS Keychain) and is never shown or exported. Only the public certificate is uploaded.
+* A **certificate credential**. TenuVault creates the key pair on your computer. The private key stays in TenuVault's encrypted store (Windows DPAPI or the macOS Keychain) and is never shown or exported. Only the public certificate is uploaded. On Windows you can use [your own certificate](#use-your-own-windows-certificate) or a [managed identity](#use-a-managed-identity) instead.
 * **Read-only application permissions** for Microsoft Graph, and for Azure Storage a role that can write backups but not delete them.
-* Used **only by scheduled backups**. Backups you start yourself, backups from the tray, the backup before a change, restores, reverts and every other change use your own sign-in, MFA and Conditional Access.
+* Used **by scheduled backups**. Backups you start yourself and backups from the tray use your own sign-in, unless [app sign-in](/getting-started/app-sign-in/) is on. The backup before a change, restores, reverts and every other change always use your own sign-in, MFA and Conditional Access.
 
 ## What it can and cannot do
 
@@ -27,6 +27,8 @@ Before you add it, check whether a policy change is simpler: see [Conditional Ac
 | Bypass licensing | No. Scheduled backups still need a license that covers the tenant. |
 
 The **Backup Reader** card shows the services configured for the selected tenant.
+
+After granting a new permission, verify the reader again. For a shared Windows schedule, open **Shared administration** and select **Verify with Microsoft** again. The service uses the new permission only after verification.
 
 ### Permissions
 
@@ -68,6 +70,35 @@ For a tenant that backs up Entra ID, name the services with `-Services` when you
 * A reader with permissions for Entra ID is refused by TenuVault versions before 0.6, which know only the permissions for Intune and Conditional Access. Update TenuVault on every computer that uses the reader before you add a service to it.
 
 For Azure Storage, the custom role **TenuVault Backup Writer** allows reading and writing blobs, assigned on the `intune-backups` and `intune-backups-large` containers only. It has no delete permission and cannot create containers.
+
+## Use your own Windows certificate
+
+On Windows, select **Certificate from this PC** when you set up the Backup Reader or renew its certificate. TenuVault lists the certificates of your account and of the computer that:
+
+* have an RSA key of at least 2048 bits,
+* are valid now, and
+* have a private key your Windows account may use.
+
+TenuVault never reads or exports the private key. Windows signs with it, or the TPM when the key is held there (the list shows **TPM**). This works with keys that cannot be exported. The rest of the setup is the same: save the public certificate and send it to your Entra administrator.
+
+For a certificate in the computer store, an administrator of the PC gives your account read access to its private key in **certlm.msc** under **All Tasks** > **Manage Private Keys**. Renew the certificate the way your organization does, then select **Renew certificate** and choose the new one.
+
+Choose a certificate without a Windows password prompt for its key. Scheduled backups cannot answer one.
+
+## Use a managed identity
+
+On an Azure virtual machine or an Azure Arc server with Windows, the Backup Reader can use the computer's managed identity. There is no certificate and nothing to renew. The identity must belong to the tenant you back up.
+
+1. Turn on the identity: **Identity** on the virtual machine in the Azure portal. Azure Arc servers have one already. On Azure Arc, add the Windows account that runs TenuVault to the local group **Hybrid agent extension applications** and sign in to Windows again.
+2. In TenuVault, select **Managed identity** and **Set up the Backup Reader**. Enter a client ID only for a user-assigned identity.
+3. Send the command TenuVault shows to your Entra administrator. The script assigns the read permissions to the identity. It creates no app registration and removes nothing.
+4. For backups in Azure Storage, your Azure administrator also runs the storage script with the application ID TenuVault shows.
+5. Select **Verify**.
+
+* Azure keeps a managed identity's tokens for up to a day. After permissions change, verification can fail until the next day.
+* Every program that can use the computer's identity gets the same read permissions. Use a dedicated computer, or a user-assigned identity that only this computer has.
+* The script refuses an identity that already holds another Microsoft Graph permission, and TenuVault refuses it too.
+* Conditional Access for workload identities does not apply to managed identities.
 
 ## Connection health in Settings
 

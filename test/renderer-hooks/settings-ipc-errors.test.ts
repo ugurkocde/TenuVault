@@ -31,6 +31,7 @@ vi.mock("../../src/renderer/lib/bridge", () => ({
     app: { info: state.info, openExternal: state.openExternal },
     auth: {
       accounts: state.accounts,
+      onAccountsChanged: () => () => undefined,
       connection: async () => null,
       reauthenticate: state.reauthenticate,
       switchConnection: state.switchConnection,
