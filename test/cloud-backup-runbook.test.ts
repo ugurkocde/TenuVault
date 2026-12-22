@@ -1192,7 +1192,12 @@ describe("Secondary cloud backup copies", () => {
     expect(run("former-primary").output.join("\n")).toContain("Remove-AzRoleAssignment -ObjectId '00000000-0000-0000-0000-00000000aaaa' -RoleDefinitionId 'former-writer-role'")
     expect(run("default").output.join("\n")).not.toContain("Remove-AzRoleAssignment")
     expect(run("saved-is-primary")).toMatchObject({ error: expect.stringContaining("would now be the primary storage account"), actions: [] })
-    for (const name of ["bad-id", "bad-container", "container-only", "same-account", "different-tenant"]) {
+    // The first listing failed, so setup went on and says so at the end.
+    expect(run("saved-is-primary-unread").error).toBeNull()
+    expect(run("saved-is-primary-unread").output.join("\n")).toContain("so every second copy will fail")
+    // Declining the grant for one identity cannot be answered here, so the rule is read from the script.
+    expect(setup).toContain("$secondaryReady = $granted.Count -gt 0 -and $granted -notcontains $false")
+    for (const name of ["bad-id", "bad-container", "container-only", "same-account", "different-tenant", "data-lake"]) {
       expect(run(name)).toMatchObject({ error: expect.any(String), assignment: null, actions: [] })
     }
   }, 60_000)

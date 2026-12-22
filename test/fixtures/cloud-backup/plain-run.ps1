@@ -161,10 +161,12 @@ if ($SecondaryCopyTests) {
     $script:CopyHttpClient = [pscustomobject]@{ Attempts = 0 }
     $script:CopyHttpClient | Add-Member -MemberType ScriptMethod -Name SendAsync -Value {
         $this.Attempts++
-        $status = if ($this.Attempts -eq 1) { 503 } else { 412 }
+        # Azure answers 409 or 412 for a blob that exists, and 403 to an identity that may only create.
+        $exists = switch ($script:copyScenario) { "manifest-retry" { 409, "BlobAlreadyExists" } "owner-retry" { 403, "UnauthorizedBlobOverwrite" } default { 412, "ConditionNotMet" } }
+        $status = if ($this.Attempts -eq 1) { 503 } else { $exists[0] }
         $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]$status)
-        if ($status -eq 412) {
-            $response.Content = [System.Net.Http.StringContent]::new("<Error><Code>ConditionNotMet</Code></Error>")
+        if ($status -ne 503) {
+            $response.Content = [System.Net.Http.StringContent]::new("<Error><Code>$($exists[1])</Code></Error>")
         }
         $task = [System.Threading.Tasks.TaskCompletionSource[System.Net.Http.HttpResponseMessage]]::new()
         $task.SetResult($response)
