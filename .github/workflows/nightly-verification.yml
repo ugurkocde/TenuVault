@@ -47,6 +47,9 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
 
       - name: Resolve the tag and commit
         id: find
@@ -129,9 +132,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 26
 
       - name: Download the published installers
         shell: bash
@@ -243,9 +246,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
           cache-dependency-path: scripts/nightly-verification/package-lock.json
 
@@ -342,6 +345,9 @@ jobs:
           sparse-checkout: |
             .github/scripts
             scripts/nightly-verification
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
 
       # Which checks passed, failed or were cancelled, and whether this run may record and alert
       # (.github/scripts/nightly-verification-outcome.mjs has the rules).

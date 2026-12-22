@@ -4,6 +4,8 @@ Source for [docs.tenuvault.com](https://docs.tenuvault.com), built with [Astro](
 
 ## Run locally
 
+Needs Node.js 26 LTS, the version Vercel builds with (`engines.node` in `package.json`).
+
 ```sh
 cd docs-site
 npm ci
