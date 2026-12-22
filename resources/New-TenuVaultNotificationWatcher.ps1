@@ -316,7 +316,7 @@ foreach ($pair in @(@("WebhookUrl", $WebhookUrl), @("TeamsWebhookUrl", $TeamsWeb
     }
 }
 if ($WebhookHeaderName -and ($WebhookHeaderName -cnotmatch '^[A-Za-z0-9-]{1,64}\z' -or
-        @("host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect", "x-splunk-request-channel") -contains $WebhookHeaderName.ToLowerInvariant() -or $WebhookHeaderName -like "x-tenuvault-*")) {
+        @("host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect", "accept", "date", "if-modified-since", "range", "proxy-connection", "x-splunk-request-channel") -contains $WebhookHeaderName.ToLowerInvariant() -or $WebhookHeaderName -like "x-tenuvault-*")) {
     throw "-WebhookHeaderName '$WebhookHeaderName' is not an allowed header name."
 }
 # The formats each preset accepts, as in the desktop app.

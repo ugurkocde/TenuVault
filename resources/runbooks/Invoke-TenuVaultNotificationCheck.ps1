@@ -2982,9 +2982,10 @@ function Get-TvWebhookHeaders {
     if ($HeaderName) {
         # The same rule as the desktop app and the setup script, so a hand edited variable
         # fails with a clear message instead of an HTTP client error.
-        # The four last ones are sent by the watcher itself.
-        $forbidden = @("host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect", "x-tenuvault-event-id", "x-tenuvault-timestamp", "x-tenuvault-signature", "x-splunk-request-channel")
-        if ($HeaderName -cnotmatch '^[A-Za-z0-9-]{1,64}\z' -or $forbidden -contains $HeaderName.ToLowerInvariant()) {
+        # Windows PowerShell 5.1 sets accept to proxy-connection only through properties and fails on them here.
+        # The watcher keeps the last one and every X-TenuVault name for itself.
+        $forbidden = @("host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect", "accept", "date", "if-modified-since", "range", "proxy-connection", "x-splunk-request-channel")
+        if ($HeaderName -cnotmatch '^[A-Za-z0-9-]{1,64}\z' -or $forbidden -contains $HeaderName.ToLowerInvariant() -or $HeaderName -like "x-tenuvault-*") {
             throw "TenuVaultWebhookHeaderName '$(Get-TvClean $HeaderName 64)' is not an allowed header name."
         }
         if ($Secret -cmatch '[^\x20-\x7e]') { throw (New-TvHttpError $script:TvSecretDoesNotFit 400 $null) }

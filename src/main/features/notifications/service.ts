@@ -341,11 +341,14 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
     if (until <= now.getTime()) cooldown.delete(channelKey)
   }
   // One write for all of them, so a long backlog holds up nobody.
+  // The event being sent is left to its sender, and one that was given up before keeps its reason.
   const failRemoved = (entries: typeof due): number => {
-    if (entries.length) deps.records.batch(() => {
-      for (const entry of entries) deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "The channel was removed." }), { actor: null, reason: "Channel removed before delivery" })
+    const pending = new Set(entries.length ? outboxOf(deps, tenant).filter((entry) => entry.state === "pending" && !inFlight.has(entry.id)).map((entry) => entry.id) : [])
+    const waiting = entries.filter((entry) => pending.has(entry.id))
+    if (waiting.length) deps.records.batch(() => {
+      for (const entry of waiting) deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "The channel was removed." }), { actor: null, reason: "Channel removed before delivery" })
     })
-    return entries.length
+    return waiting.length
   }
   const deliver = async (entries: typeof due): Promise<FlushResult & { held: boolean }> => {
     const gone = new Set<string>()

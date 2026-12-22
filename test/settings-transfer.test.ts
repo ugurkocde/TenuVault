@@ -190,6 +190,8 @@ describe("settings file export", () => {
     const add = (title: string, channelIds: string[]) => notify(source, { action: "add-rule", title, channelIds, eventTypes: ["intune.change"], delivery: "each", conditions: { policyNames: ["Compliance"], policyNameMatch: "exact" } })
     expect((await add("Changes", [teams.id, signing.id, header.id])).status).toBe(200)
     expect((await add("Mail only", [mail.id])).status).toBe(200)
+    const massChange = { deleted: 3, changed: null, changeTypes: ["updated"] }
+    expect((await notify(source, { action: "add-rule", title: "Mass", channelIds: [teams.id], eventTypes: ["intune.massChange"], minSeverity: "critical", massChange })).status).toBe(200)
     await notify(source, { action: "update-audit-watch", enabled: true, conditionalAccessEnabled: true, intervalMinutes: 45, categories: ["Compliance"], ignoreOwnChanges: false, includeActor: true })
     await notify(source, { action: "save-card-layout", layout })
     saveAuditWatch(source.notifications, TENANT, { externalWatcher: true, watermark: "2026-01-02T03:04:05Z" }, { actor: null, reason: "test" })
@@ -204,13 +206,14 @@ describe("settings file export", () => {
     const preview = target.transfer.open(serialized, "system")
     const selected = everyItem(preview).filter(({ id }) => id.includes(":notification-"))
     const applied = target.transfer.apply(preview.importId, selected.map(({ id }) => id), "system")
-    expect(applied.items).toHaveLength(4)
+    expect(applied.items).toHaveLength(5)
     expect(applied.items.every(({ outcome }) => outcome === "applied")).toBe(true)
     expect(applied.items.find(({ label }) => label === "Alert: Changes")?.message).toContain("Signing (webhook)")
     expect(applied.items.find(({ label }) => label === "Alert: Mail only")?.message).toContain("Imported disabled")
     expect(rulesOf(target.notifications, TENANT)).toEqual(expect.arrayContaining([
       expect.objectContaining({ title: "Changes", enabled: true, channelIds: [mapped.id], delivery: "each", conditions: expect.objectContaining({ policyNameMatch: "exact" }) }),
       expect.objectContaining({ title: "Mail only", enabled: false, channelIds: [] }),
+      expect.objectContaining({ title: "Mass", enabled: true, channelIds: [mapped.id], massChange }),
     ]))
     expect(auditWatchOf(target.notifications, TENANT)).toMatchObject({
       enabled: true, externalWatcher: false, conditionalAccess: { enabled: true }, categories: ["Compliance"],

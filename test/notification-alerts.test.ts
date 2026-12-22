@@ -1,3 +1,4 @@
+import { redactAuditActor } from "../src/shared/notifications/actors"
 import { DEFAULT_CARD_LAYOUT } from "../src/shared/notifications/layout"
 import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
@@ -216,7 +217,7 @@ describe("rendering changed settings", () => {
 describe("watcher parity", () => {
   it.runIf(Boolean(pwsh))("PowerShell maps, plans and renders alerts exactly like TypeScript", () => {
     const script = fileURLToPath(new URL("./fixtures/notifications/render-alerts.ps1", import.meta.url))
-    const [mappedIntune, mappedEntra, intunePlan, entraPlan, teams, mail, routing, taking, teamsWithoutActor, massTeams, massMail, backupPlan, unsortedMass] = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }).trim().split(/\r?\n/)
+    const [mappedIntune, mappedEntra, intunePlan, entraPlan, teams, mail, routing, taking, teamsWithoutActor, massTeams, massMail, backupPlan, unsortedMass, massWithoutActor] = execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8" }).trim().split(/\r?\n/)
     expect(mappedIntune).toBe(canonicalJson(intune))
     expect(mappedEntra).toBe(canonicalJson(entra))
     const planJson = (service: "intune" | "conditionalAccess", changes: AuditChange[]) => canonicalJson(planChangeAlerts(service, changes, matchers, context).map((entry) => ({
@@ -241,6 +242,10 @@ describe("watcher parity", () => {
     expect(unsorted.occurredAt).toBe(intune[2]!.at)
     expect(unsorted.items.map((item) => item.at)).toEqual([intune[2]!.at, intune[1]!.at])
     expect(unsortedMass).toBe(canonicalJson(unsorted))
+    // A channel that does not show who made a change gets the counts and policies without the names.
+    expect(mass.envelope.items.some((item) => item.actor)).toBe(true)
+    expect(redactAuditActor(mass.envelope).items.some((item) => item.actor)).toBe(false)
+    expect(massWithoutActor).toBe(canonicalJson(redactAuditActor(mass.envelope)))
     const backupEnvelope = backupMassChangeEnvelope({
       deleted: { count: 1, items: [{ title: "Contoso removed profile", detail: "deleted" }] },
       updated: { count: 2, items: [{ title: "Contoso encryption", detail: "updated", actor: "Contoso automation" }] },

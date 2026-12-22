@@ -101,3 +101,6 @@ $deletion.at = $intune[1].at
 $unsortedPlan = Get-TvChangeAlertPlan -Service intune -Changes @($intune[2], $deletion, $intune[0], $intune[1], $updatedThenDeleted) -Alerts $alerts -TenantId $fixture.tenantId -TenantName $fixture.tenantName -IncludeActor $true
 $unsortedMass = @($unsortedPlan | Where-Object { $_.envelope.type -eq "intune.massChange" })[0].envelope
 Write-Output (ConvertTo-TenuVaultCanonicalJson $unsortedMass)
+
+# A destination that does not show who made a change.
+Write-Output (ConvertTo-TenuVaultCanonicalJson (Remove-TvAlertActor $mass))
