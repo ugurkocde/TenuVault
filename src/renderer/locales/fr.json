@@ -9854,7 +9854,7 @@
     "removeNameNotAnIntune": "Retirer {{name}}, qui n'est pas une catégorie d'audit Intune",
     "removeRecipientIndex": "Retirer le destinataire {{index}}",
     "removeTheStoredSecretAlso": "Retirer le secret stocké (désactive également la signature des requêtes)",
-    "removeThemAndTrustOnly": "Les supprimer et n'approuver que le magasin de certificats de cet ordinateur",
+    "removeThemAndTrustOnly": "Les supprimer. Le magasin de certificats de cet ordinateur et les autorités de certification publiques intégrées restent approuvés.",
     "removedChannel": "Canal retiré",
     "removedChannelsAreDroppedFrom": "Les canaux retirés sont supprimés de cette alerte lorsque vous enregistrez.",
     "replaceTheCaCertificate": "Remplacer le certificat d'autorité de certification (facultatif)",

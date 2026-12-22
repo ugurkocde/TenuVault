@@ -9854,7 +9854,7 @@
     "removeNameNotAnIntune": "{{name}} verwijderen, geen auditcategorie van Intune",
     "removeRecipientIndex": "Ontvanger {{index}} verwijderen",
     "removeTheStoredSecretAlso": "Het opgeslagen geheim verwijderen (schakelt ook ondertekening van aanvragen uit)",
-    "removeThemAndTrustOnly": "Verwijderen en alleen het certificaatarchief van deze computer vertrouwen",
+    "removeThemAndTrustOnly": "Verwijderen. Het certificaatarchief van deze computer en de ingebouwde openbare certificeringsinstanties blijven vertrouwd.",
     "removedChannel": "Verwijderd kanaal",
     "removedChannelsAreDroppedFrom": "Verwijderde kanalen vervallen uit deze waarschuwing wanneer u opslaat.",
     "replaceTheCaCertificate": "CA-certificaat vervangen (optioneel)",

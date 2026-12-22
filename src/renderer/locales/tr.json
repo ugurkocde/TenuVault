@@ -9854,7 +9854,7 @@
     "removeNameNotAnIntune": "Kaldır: {{name}}, Intune denetim kategorisi değil",
     "removeRecipientIndex": "Kaldır: alıcı {{index}}",
     "removeTheStoredSecretAlso": "Depolanan gizli diziyi kaldır (istek imzalamayı da kapatır)",
-    "removeThemAndTrustOnly": "Bunları kaldır ve yalnızca bu bilgisayarın sertifika deposuna güven",
+    "removeThemAndTrustOnly": "Bunları kaldır. Bu bilgisayarın sertifika deposuna ve yerleşik genel sertifika yetkililerine güvenilmeye devam edilir.",
     "removedChannel": "Kaldırılmış kanal",
     "removedChannelsAreDroppedFrom": "Kaldırılmış kanallar, kaydettiğinizde bu uyarıdan çıkarılır.",
     "replaceTheCaCertificate": "CA sertifikasını değiştir (isteğe bağlı)",
