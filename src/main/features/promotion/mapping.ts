@@ -3,7 +3,7 @@ import { usableReference, type Mapping, type ReferenceKind, type ReferenceResolu
 import type { IntuneType, Item, Json } from "../../../shared/intune/registry"
 import { cleanAssignment } from "../../../shared/intune/registry"
 import { isGraphId } from "../../../shared/security"
-import { containsRedaction, containsSecret } from "../change-sets/model"
+import { canonicalJson, containsRedaction, containsSecret } from "../change-sets/model"
 
 /**
  * Pure model of promotion target resolution (#145): which tenant-specific references a
@@ -212,7 +212,17 @@ export function translate(
         target.deviceAndAppManagementAssignmentFilterId = null
         target.deviceAndAppManagementAssignmentFilterType = "none"
       }
+      // Two source groups can be mapped to one: the same assignment is written once.
+      if (options.verifyReferences && assignments.some((known) => canonicalJson(known) === canonicalJson({ ...clean, target }))) continue
       assignments.push({ ...clean, target })
+    }
+    if (options.verifyReferences) {
+      const groups = assignments.flatMap((assignment) => str((assignment.target as Item).groupId)?.toLowerCase() ?? [])
+      for (const id of new Set(groups.filter((group, index) => groups.indexOf(group) !== index))) {
+        const name = references.find((reference) => reference.kind === "group" && reference.targetId?.toLowerCase() === id)?.targetName ?? id
+        findings.push({ code: "unsupported-target", severity: "blocking", message: `More than one assignment goes to the group "${name}". Map each source group to a different group.` })
+        unresolved = true
+      }
     }
   } else if (directAssignments(source).length) {
     findings.push({ code: "assignments-excluded", severity: "info", message: "Assignments are not copied. The object is created unassigned (or keeps its current assignments) until targeting is reviewed separately." })

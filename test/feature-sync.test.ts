@@ -1643,6 +1643,23 @@ describe("Copy to Tenants assignment option", () => {
     expect(destination.writeCount()).toBe(0)
   })
 
+  it("writes one assignment for two groups mapped to one, and blocks two different ones", async () => {
+    const context = setup()
+    const second = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    const include = (id: string) => ({ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: id } })
+    context.source.groups.set(groupId, { id: groupId, displayName: "Windows pilot" }).set(second, { id: second, displayName: "Windows ring 2" })
+    const destination = context.targets[TENANT_B]!
+    destination.groups.set(newGroup, { id: newGroup, displayName: "Windows", securityEnabled: true, groupTypes: [] })
+    const planned = async () => (await plan(context, [TENANT_B], { includeAssignments: true, mappings: { [TENANT_B]: [groupId, second].map((sourceId) => ({ kind: "group", sourceId, targetId: newGroup, confirmed: true })) } })).body.targets[0].promotion
+    context.policy.assignments = [include(groupId), { target: { "@odata.type": "#microsoft.graph.exclusionGroupAssignmentTarget", groupId: second } }]
+    const blocked = await planned()
+    expect(blocked.status).toBe("blocked")
+    expect(blocked.items[0].findings).toContainEqual({ code: "unsupported-target", severity: "blocking", message: "More than one assignment goes to the group \"Windows\". Map each source group to a different group." })
+    context.policy.assignments = [include(groupId), include(second)]
+    expect((await applied(context, TENANT_B, (await planned()).id)).body.changeSet.status).toBe("applied")
+    expect([...destination.policies.values()][0]!.assignments).toHaveLength(1)
+  })
+
   it("previews the assignments a linked policy has now and after the copy, by name", async () => {
     const context = setup()
     await synced(context)

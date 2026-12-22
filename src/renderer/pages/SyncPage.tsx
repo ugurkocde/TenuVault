@@ -306,20 +306,24 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
       setTargets(detail.run.targets.map((target) => target.targetTenantId))
       setAck(detail.run.options.acknowledgeRedacted)
       setIncludeAssignments(detail.run.options.includeAssignments === true)
-      // A mapping confirmed after this plan was made is not part of it, so the review has to run again.
-      let confirmedSince = false
-      setMappings(Object.fromEntries(detail.targets.map((target) => {
+      // A mapping changed after this plan was made is not part of it, so the review has to run again.
+      let changedSince = false
+      setMappings(!detail.run.options.includeAssignments ? {} : Object.fromEntries(detail.targets.map((target) => {
         const resolutions = target.promotion?.items.flatMap((item) => item.references ?? []) ?? []
         const remembered = new Map(sessionMappings(sourceId, target.targetTenantId).map((mapping) => [`${mapping.kind}:${mapping.sourceId.toLowerCase()}`, mapping]))
         for (const { kind, sourceId, targetId, state } of resolutions) {
           const key = `${kind}:${sourceId.toLowerCase()}`
           const mapping = remembered.get(key)
-          if (state === "mapped" && targetId) remembered.set(key, { kind, sourceId, targetId, confirmed: true })
-          else if (state !== "portable" && mapping?.confirmed && mapping.targetId.toLowerCase() !== targetId?.toLowerCase()) confirmedSince = true
+          const sameTarget = mapping?.targetId.toLowerCase() === targetId?.toLowerCase()
+          if (state === "mapped" && targetId) {
+            if (!mapping) remembered.set(key, { kind, sourceId, targetId, confirmed: true })
+            else if (!sameTarget || !mapping.confirmed) changedSince = true
+          } else if (state !== "portable" && mapping?.confirmed && !sameTarget) changedSince = true
         }
+        rememberMappings(sourceId, target.targetTenantId, [...remembered.values()])
         return [target.targetTenantId, [...remembered.values()]]
       })))
-      setMappingsDirty(confirmedSince)
+      setMappingsDirty(changedSince)
       setRunId(id)
       await checkTargets(detail, current)
     } catch (error) {
