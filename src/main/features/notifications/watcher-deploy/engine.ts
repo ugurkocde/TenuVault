@@ -781,7 +781,8 @@ async function advanceVerify(deps: FeatureDeps, tenant: string, record: Stored<W
   if (gate.missing.includes("runbook-version") && heartbeat.status === "ok" && heartbeat.runbookVersion) {
     return block(deps, tenant, checked, actor, "runbook-version", `The watcher runbook is ${heartbeat.runbookVersion}; it must support the current alerts configuration and identify its runs. Run the current setup script to upgrade it, then continue here.`)
   }
-  if (lastError && /\b(401|403)\b|forbidden|unauthorized|insufficient privileges|authorization_requestdenied/i.test(lastError)) {
+  // A destination that refuses its secret answers 401 or 403 too, which says nothing about Graph.
+  if (lastError && !/^(webhook|teams):/.test(lastError) && /\b(401|403)\b|forbidden|unauthorized|insufficient privileges|authorization_requestdenied/i.test(lastError)) {
     const scheduled = moveToScheduledVerification(deps, tenant, checked, actor)
     return block(deps, tenant, scheduled, actor, "roles-not-effective", "The watcher still cannot read Microsoft Graph. New role assignments can take minutes (rarely hours) to reach a managed identity. Check again later; nothing has been handed over.", true)
   }
