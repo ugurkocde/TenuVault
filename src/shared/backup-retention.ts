@@ -54,6 +54,8 @@ export function retentionQuality(metadata: Record<string, unknown> | null | unde
 /** The quality of a whole run. Without its large half, a run only stands in while no whole backup exists. */
 export function runRetentionQuality(id: string, metadata: Record<string, unknown> | null | undefined, companion?: Record<string, unknown> | null): RetentionQuality | null {
   const own = retentionQuality(metadata)
+  // An export without the large data of its run says so instead of naming the large half.
+  if (own && (metadata?.Export as { kind?: unknown } | undefined)?.kind === "ordinary-only") return "half"
   if (!own || !metadata || (metadata.CompanionBackup === undefined && metadata.LargeBackupOutcomes === undefined)) return own
   const other = matchingCompanions(id, metadata, metadata.CompanionBackup, companion) ? retentionQuality(companion) : null
   if (!other || !companion) return "half"

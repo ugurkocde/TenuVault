@@ -44,7 +44,7 @@ export interface TierSource {
 }
 
 /** All a selection needs of a manifest. The item lists of a long history do not fit in memory together. */
-const FIELDS = ["BackupFolder", "CompanionBackup", "LargeBackupOutcomes", "RunId", "TenantId", "Status", "Failures", "Coverage", "MaskedSecretItems", "AppOnlyExcludedTypes", "SkippedTypes", "Scope", "RetryOf", "LargeItems"]
+const FIELDS = ["BackupFolder", "CompanionBackup", "LargeBackupOutcomes", "RunId", "TenantId", "Status", "Failures", "Coverage", "MaskedSecretItems", "AppOnlyExcludedTypes", "SkippedTypes", "Scope", "RetryOf", "LargeItems", "Export"]
 type Manifest = Record<string, unknown>
 const summary = (manifest: Manifest): Manifest => Object.fromEntries(FIELDS.filter(field => manifest[field] !== undefined).map(field => [field, manifest[field]]))
 
@@ -83,21 +83,33 @@ export async function selectTierCopies(source: TierSource): Promise<TierCopies> 
   await source.each([...new Set(relevant.flatMap(({ id }) => linked(id) ?? []))], load)
   // Backups of earlier versions name no tenant. They count as this tenant's only if nothing says that others use the storage too.
   const sharedStorage = () => [...entries.values()].some(entry => entry.owner === "other" || entry.owner === "unread")
-  if (!sharedStorage() && [...entries.values()].some(entry => entry.owner === "untagged")) {
+  const otherTenant = () => [...entries.values()].some(entry => entry.owner === "other")
+  if (!otherTenant() && [...entries.values()].some(entry => entry.owner === "untagged")) {
     await source.each([...source.folders, ...source.undated], load)
   }
   const shared = sharedStorage()
+  // A backup that cannot be read may be another tenant's or not. Until that is known, those that name no tenant hold
+  // their month and year: counting them, or leaving them out, could each push out the copy of an older month.
+  const unsure = shared && !otherTenant()
+  const undecided = new Set<string>()
 
-  const qualityOf = (folder: string, { owner, manifest }: Entry): RetentionBackup["quality"] => {
+  const readQuality = (folder: string, { owner, manifest }: Entry): RetentionBackup["quality"] => {
     if (started.has(folder)) return null
     if (owner === "unread" || (owner === "this" && uncertain.has(folder))) return "unknown"
-    if ((owner === "untagged" && shared) || isFailedItemBackup(folder, manifest)) return null
+    if (isFailedItemBackup(folder, manifest)) return null
     const link = linked(folder)
     if (!link) return runRetentionQuality(folder, manifest)
     if (started.has(link)) return null
     const companion = entries.get(link)
     if (companion?.owner === "unread" && retentionQuality(manifest)) return "unknown"
     return runRetentionQuality(folder, manifest, companion?.manifest)
+  }
+  const qualityOf = (folder: string, entry: Entry): RetentionBackup["quality"] => {
+    const quality = readQuality(folder, entry)
+    if (!quality || !shared || entry.owner !== "untagged") return quality
+    if (!unsure) return null
+    if (quality !== "unknown") undecided.add(folder)
+    return "unknown"
   }
   const backups = relevant.flatMap(({ id, time }) => {
     const entry = entries.get(id)!
@@ -129,7 +141,7 @@ export async function selectTierCopies(source: TierSource): Promise<TierCopies> 
   }
   return {
     count: selection.tiers.size,
-    unread: backups.filter(backup => backup.quality === "unknown").length,
+    unread: backups.filter(backup => backup.quality === "unknown" && !undecided.has(backup.id)).length,
     started,
     selected: folder => kept.has(folder),
     // A backup imported or changed since would otherwise be judged by a selection that did not know it.

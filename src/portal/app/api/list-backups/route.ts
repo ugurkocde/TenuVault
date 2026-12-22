@@ -693,8 +693,11 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
     }
     // The same rule as cleanup: a backup that names no tenant can only be a copy while no other tenant uses the storage.
     const sharedStorage = described.some(backup => backup.ownerKind === "other" || backup.ownerKind === "unreadable" || backup.error || backup.foreign || backup.sealed)
+    const otherTenant = described.some(backup => backup.ownerKind === "other")
     for (const backup of backups) {
-      if (untrustedDates.has(backup.id) || backup.failedItemsOnly || (sharedStorage && backup.ownerKind === "untagged")) backup.retentionQuality = null
+      if (untrustedDates.has(backup.id) || backup.failedItemsOnly) backup.retentionQuality = null
+      // One that could not be read stays unknown and holds its month and year.
+      else if (sharedStorage && backup.ownerKind === "untagged" && backup.retentionQuality && !backup.error) backup.retentionQuality = otherTenant ? null : "unknown"
       delete backup.ownSize
       delete backup.remnant
       delete backup.loadClaim

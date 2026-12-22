@@ -467,9 +467,9 @@ describe("monthly and yearly copies", () => {
     expect(f.files(july.ordinary)).toBe(2)
   })
 
-  it("does not display a monthly label when an ordinary candidate's large half is unreadable", async () => {
+  it.each(["large", "ordinary"] as const)("shows no monthly label while the %s half of a newer backup cannot be read", async (half) => {
     const f = azure({ tiers: { retentionMonths: 1 }, override: (method, name) => {
-      if (method === "GET" && name === f.key(`${mixed.large}/metadata.json`)) return new Response("<Error><Code>AuthorizationPermissionMismatch</Code></Error>", { status: 403 })
+      if (method === "GET" && name === f.key(`${mixed[half]}/metadata.json`)) return new Response("<Error><Code>AuthorizationPermissionMismatch</Code></Error>", { status: 403 })
       return undefined
     } })
     const mixed = f.seed("2026-07-25T02:00:00Z", "mixed")
@@ -491,6 +491,32 @@ describe("monthly and yearly copies", () => {
     const entries = [...data.backups, ...(data.unread ?? []).map((id: string) => ({ id, retentionQuality: "unknown" }))]
     const selection = selectRetentionTiers(entries.flatMap((b) => b.retentionQuality ? [{ id: b.id, time: retentionBackupTime(b.id)!, quality: b.retentionQuality }] : []), now, 30, { retentionMonths: 1 })
     expect(selection.tiers.get(older.ordinary)).toBeUndefined()
+  })
+
+  it("keeps an older copy while unread ownership leaves open whether a backup without a tenant counts", async () => {
+    let denied = true
+    const f = azure({ tiers: { retentionMonths: 1 }, override: (method, name) => denied && method === "GET" && name === f.key(`${june.ordinary}/metadata.json`) ? new Response("<Error><Code>AuthorizationPermissionMismatch</Code></Error>", { status: 403 }) : undefined })
+    const june = f.seed("2026-06-05T12:00:00Z"), september = f.seed("2026-09-10T12:00:00Z")
+    f.seed("2026-10-05T12:00:00Z")
+    const untagged = f.seed("2026-10-30T12:00:00Z", "ordinary", {}, null)
+    const job = await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    expect(f.files(september.ordinary)).toBe(2)
+    expect(f.files(untagged.ordinary)).toBe(2)
+    expect(logOf(job)).toContain("Could not read 1 backup.")
+    denied = false
+    await f.run("2026-11-20T13:00:00Z", [FOLDERS[0]!])
+    expect(f.files(september.ordinary)).toBe(2)
+    expect(f.files(june.ordinary)).toBe(0)
+  })
+
+  it("does not let an imported copy without its large data replace a whole mixed backup", async () => {
+    const f = azure({ tiers: { retentionMonths: 1 } })
+    const whole = f.seed("2026-07-05T12:00:00Z", "mixed")
+    const exported = f.seed("2026-07-25T12:00:00Z", "ordinary", { Export: { kind: "ordinary-only", reason: "An ordinary-only copy was requested.", omittedLargeTypes: [{ folder: "AuthorizationPolicy", reason: "Not included in this ordinary-only copy." }] } })
+    await f.run("2026-11-20T12:00:00Z")
+    expect(f.files(whole.ordinary)).toBe(2)
+    expect(f.files(whole.large)).toBe(3)
+    expect(f.files(exported.ordinary)).toBe(0)
   })
 
   it("removes expired item-only retries while copies are kept", async () => {
