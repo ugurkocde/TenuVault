@@ -13033,7 +13033,8 @@
     "yourSavedChoiceIsSaved": "Votre choix enregistré est de {{savedDays}} jours. Avec Community, il s'applique comme {{effectiveDays}} jours jusqu'à ce qu'un locataire dispose de Pro ou MSP.",
     "yourSavedMonthlyAndYearly": "Vos copies mensuelles et annuelles enregistrées sont toujours conservées. Pro ou MSP est nécessaire pour les modifier.",
     "yourSignInHasThe": "Votre connexion dispose des autorisations nécessaires à ces services.",
-    "yourSignInLostAccess": "Votre connexion a perdu l'accès."
+    "yourSignInLostAccess": "Votre connexion a perdu l'accès.",
+    "lastCopyResultNotRead": "Le résultat de la dernière copie n'a pas pu être lu."
   },
   "settingsExplorer": {
     "allCategories": "Toutes les catégories",

@@ -13033,7 +13033,8 @@
     "yourSavedChoiceIsSaved": "Uw opgeslagen keuze is {{savedDays}} dagen. Met Community geldt in plaats daarvan {{effectiveDays}} dagen, totdat een tenant Pro of MSP heeft.",
     "yourSavedMonthlyAndYearly": "Uw ingestelde maand- en jaarkopieën worden nog steeds bewaard. Voor wijzigen is Pro of MSP nodig.",
     "yourSignInHasThe": "Uw aanmelding heeft de machtigingen die deze services nodig hebben.",
-    "yourSignInLostAccess": "Uw aanmelding heeft geen toegang meer."
+    "yourSignInLostAccess": "Uw aanmelding heeft geen toegang meer.",
+    "lastCopyResultNotRead": "Het resultaat van de laatste kopie kon niet worden gelezen."
   },
   "settingsExplorer": {
     "allCategories": "Alle categorieën",

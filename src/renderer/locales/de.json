@@ -13033,7 +13033,8 @@
     "yourSavedChoiceIsSaved": "Ihre gespeicherte Auswahl beträgt {{savedDays}} Tage. Mit Community gelten {{effectiveDays}} Tage, bis ein Mandant Pro oder MSP hat.",
     "yourSavedMonthlyAndYearly": "Ihre gespeicherten Monats- und Jahreskopien bleiben weiterhin erhalten. Zum Ändern benötigen Sie Pro oder MSP.",
     "yourSignInHasThe": "Ihre Anmeldung verfügt über die Berechtigungen, die diese Dienste benötigen.",
-    "yourSignInLostAccess": "Ihre Anmeldung hat den Zugriff verloren."
+    "yourSignInLostAccess": "Ihre Anmeldung hat den Zugriff verloren.",
+    "lastCopyResultNotRead": "Das Ergebnis der letzten Kopie konnte nicht gelesen werden."
   },
   "settingsExplorer": {
     "allCategories": "Alle Kategorien",

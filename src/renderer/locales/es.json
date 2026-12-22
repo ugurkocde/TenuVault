@@ -13033,7 +13033,8 @@
     "yourSavedChoiceIsSaved": "Su elección guardada es de {{savedDays}} días. En Community se aplica como {{effectiveDays}} días hasta que un inquilino tenga Pro o MSP.",
     "yourSavedMonthlyAndYearly": "Las copias mensuales y anuales que configuró se siguen conservando. Para cambiarlas se necesita Pro o MSP.",
     "yourSignInHasThe": "Su inicio de sesión tiene los permisos que necesitan estos servicios.",
-    "yourSignInLostAccess": "Su inicio de sesión ha perdido el acceso."
+    "yourSignInLostAccess": "Su inicio de sesión ha perdido el acceso.",
+    "lastCopyResultNotRead": "No se pudo leer el resultado de la última copia."
   },
   "settingsExplorer": {
     "allCategories": "Todas las categorías",

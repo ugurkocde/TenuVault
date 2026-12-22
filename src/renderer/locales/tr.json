@@ -13033,7 +13033,8 @@
     "yourSavedChoiceIsSaved": "Kayıtlı seçiminiz: {{savedDays}} gün. Bir kiracı Pro veya MSP planına geçene kadar Community planında {{effectiveDays}} gün olarak uygulanır.",
     "yourSavedMonthlyAndYearly": "Kaydettiğiniz aylık ve yıllık kopyalar tutulmaya devam eder. Değiştirmek için Pro veya MSP gerekir.",
     "yourSignInHasThe": "Oturumunuz bu hizmetlerin gerektirdiği izinlere sahip.",
-    "yourSignInLostAccess": "Oturumunuz erişimini kaybetti."
+    "yourSignInLostAccess": "Oturumunuz erişimini kaybetti.",
+    "lastCopyResultNotRead": "Son kopyanın sonucu okunamadı."
   },
   "settingsExplorer": {
     "allCategories": "Tüm kategoriler",

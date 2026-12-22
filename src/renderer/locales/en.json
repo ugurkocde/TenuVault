@@ -13033,7 +13033,8 @@
     "yourSavedChoiceIsSaved": "Your saved choice is {{savedDays}} days. On Community it takes effect as {{effectiveDays}} days until a tenant is on Pro or MSP.",
     "yourSavedMonthlyAndYearly": "Your saved monthly and yearly copies are still kept. Changing them needs Pro or MSP.",
     "yourSignInHasThe": "Your sign-in has the permissions these services need.",
-    "yourSignInLostAccess": "Your sign-in lost access."
+    "yourSignInLostAccess": "Your sign-in lost access.",
+    "lastCopyResultNotRead": "The result of the last copy could not be read."
   },
   "settingsExplorer": {
     "allCategories": "All categories",

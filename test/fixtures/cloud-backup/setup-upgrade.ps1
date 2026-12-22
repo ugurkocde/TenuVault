@@ -227,6 +227,9 @@ function Get-AzRoleDefinition {
 }
 function Get-AzRoleAssignment {
     param($ObjectId, $RoleDefinitionId, $Scope, $ErrorAction)
+    if ($SecondaryCopyTests -and $script:secondaryScenario -eq "former-primary" -and $Scope -match '/stcontosorecovery/') {
+        @{ Scope = "/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy"; RoleDefinitionId = "inherited-role"; RoleDefinitionName = "Storage Blob Data Contributor"; ObjectId = $ObjectId }
+    }
     if ($SecondaryCopyTests -and $script:secondaryAssignment -and $script:secondaryAssignment.Scope -eq $Scope -and $script:secondaryAssignment.ObjectId -eq $ObjectId) { $script:secondaryAssignment }
 }
 function Add-MockedRoleAssignment([string]$Container) {
