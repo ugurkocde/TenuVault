@@ -2550,6 +2550,8 @@ $script:TvWebhookPresetFormats = [ordered]@{
 
 function Get-TvWebhookFormat {
     param([string]$Format, [string]$Preset)
+    $Format = "$Format".Trim().ToLowerInvariant()
+    $Preset = "$Preset".Trim().ToLowerInvariant()
     $presetName = if ($Preset -and $script:TvWebhookPresetFormats.Contains($Preset)) { $Preset } else { "generic" }
     $allowed = $script:TvWebhookPresetFormats[$presetName]
     $formatName = if ($Format -and $allowed -ccontains $Format) { $Format } elseif ($presetName -eq "generic") { "envelope-v1" } else { $allowed[0] }

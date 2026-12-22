@@ -181,6 +181,45 @@ describe("the webhook channel dialog", () => {
     expect(state.updated).toEqual([{ channelId: "w1", body: { url: "https://splunk.example:8088/services/collector/raw", preset: "splunk-raw", format: "envelope-v1", headerValue: "hec" } }])
   })
 
+  it("keeps no address or secret when the kind of channel changes", async () => {
+    await openAddWebhook()
+    act(() => preset("datadog").click())
+    setValue(labelled("https URL"), "https://http-intake.logs.datadoghq.com/api/v2/logs")
+    setValue(labelled("API key"), "dd-key")
+    const kind = (value: string) => setValue(dialog().querySelector("select") as HTMLSelectElement, value)
+    kind("teams")
+    expect((dialog().querySelector('input[type="url"]') as HTMLInputElement).value).toBe("")
+    kind("webhook")
+    expect(labelled("API key").value).toBe("")
+    expect(button(dialog(), "Add channel").disabled).toBe(true)
+  })
+
+  it("never saves a stored signing key as a header value", async () => {
+    state.status = { ...empty, channels: [{ ...legacyWebhook, signRequests: true }] }
+    const container = await render(ChannelsTab)
+    act(() => button(container, "Edit").click())
+    const box = (text: string) => [...dialog().querySelectorAll('input[type="checkbox"]')].find((input) => input.parentElement?.textContent?.startsWith(text)) as HTMLInputElement
+    act(() => box("Remove the stored secret").click())
+    act(() => preset("datadog").click())
+    act(() => preset("generic").click())
+    // Coming back restores the stored secret together with its use.
+    expect(box("Sign requests").checked).toBe(true)
+    act(() => box("Sign requests").click())
+    expect(button(dialog(), "Save channel").disabled).toBe(true)
+    expect(dialog().textContent).toContain("The stored secret is a signing key")
+    setValue(labelled("Secret value"), "header-secret")
+    expect(button(dialog(), "Save channel").disabled).toBe(false)
+  })
+
+  it("keeps the own header name of an Elastic channel when coming back to it", async () => {
+    state.status = { ...empty, channels: [{ ...legacyWebhook, preset: "elastic-agent", format: "flat-json", headerName: "X-Own" }] }
+    const container = await render(ChannelsTab)
+    act(() => button(container, "Edit").click())
+    act(() => preset("sumo").click())
+    act(() => preset("elastic-agent").click())
+    expect(labelled("Secret header name").value).toBe("X-Own")
+  })
+
   it("asks for the secret again when only the address changes", async () => {
     state.status = { ...empty, channels: [legacyWebhook] }
     const container = await render(ChannelsTab)

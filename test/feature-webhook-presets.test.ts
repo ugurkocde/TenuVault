@@ -217,6 +217,19 @@ describe("webhook presets and formats", () => {
     expect(stored()).toMatchObject({ url: "https://third.example.test/hook", headerValue: null, headerName: null })
   })
 
+  it("never turns a stored signing key into a header value", async () => {
+    const w = world()
+    const created = await addChannel(w, { headerName: "X-Key", headerValue: "signing-key", signRequests: true })
+    const change = (extra: Record<string, unknown>) => call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: created.body.channel.id, ...extra })
+    const refused = await change({ signRequests: false })
+    expect(refused.status).toBe(400)
+    expect(refused.body.error).toContain("signing key")
+    expect((await change({ signRequests: false, headerValue: "header-secret" })).status).toBe(200)
+    // The other way is fine: a header secret that signs is no longer sent.
+    expect((await change({ signRequests: true })).status).toBe(200)
+    expect((await change({ clearSecret: true })).body.channel).toMatchObject({ hasSecret: false, signRequests: false })
+  })
+
   it("a throttled attempt records its request too", async () => {
     const w = world()
     w.deps.externalFetch = (async () => new Response(null, { status: 429 })) as unknown as typeof fetch

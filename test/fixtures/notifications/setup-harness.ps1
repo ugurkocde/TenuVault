@@ -210,7 +210,7 @@ try {
             $first = @{ WebhookUrl = "https://a.example.test/"; WebhookSecret = "one"; WebhookPreset = "datadog" }
             Invoke-Setup $first
             Invoke-Setup
-            Invoke-Setup @{ WebhookFormat = "flat-json" }
+            Invoke-Setup @{ WebhookFormat = "Flat-JSON" }
             Invoke-Failing @{ WebhookUrl = "https://b.example.test/" }
             Invoke-Failing @{ WebhookSecret = "two" }
             Invoke-Failing @{ WebhookPreset = "generic" }

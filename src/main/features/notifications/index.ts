@@ -203,6 +203,8 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if (signRequests !== undefined && channel.kind === "webhook") {
         const secret = changes.headerValue !== undefined ? changes.headerValue : channel.headerValue
         if (signRequests && !secret) throw new FeatureError("Request signing needs a secret value.")
+        // A signing key never left this computer, so it does not become a header value.
+        if (!signRequests && channel.signRequests && channel.headerValue && !optionalText(body, "headerValue", 2000)) throw new FeatureError("The stored secret is a signing key and is never sent. To turn signing off, enter a new secret for the header or remove the stored one.")
         changes.signRequests = signRequests
         notes.push(signRequests ? "signing on" : "signing off")
       }

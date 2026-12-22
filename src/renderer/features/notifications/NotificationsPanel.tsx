@@ -620,16 +620,18 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
   const usesSecret = kind !== "webhook" || presetInfo.usesSecret
   // Log platforms check their own header, so only a generic webhook can be signed.
   const signs = signRequests && preset === "generic"
+  const clearDrafts = () => { setUrl(""); setHeaderValue("") }
+  // Taking back "Remove the stored secret" also restores how the stored secret is used.
+  const keepStoredSecret = () => { setClearSecret(false); setSignRequests(channel?.signRequests ?? false) }
   // A preset brings its own header name and default format; the stored secret is never shown.
   const choosePreset = (next: WebhookPreset) => {
     const info = WEBHOOK_PRESET_INFO[next]
     setPreset(next)
     setFormat(picked[next] ?? (next === "generic" ? "envelope-v1" : info.formats[0]!))
-    setHeaderName(info.headerName ?? (next === stored.preset ? channel?.headerName ?? "" : ""))
+    setHeaderName((next === stored.preset && channel?.headerName) || info.headerName || "")
     // An address and a secret typed for one platform are never saved for another.
-    setUrl("")
-    setHeaderValue("")
-    setClearSecret(false)
+    clearDrafts()
+    if (clearSecret) keepStoredSecret()
     // Signing is left as it is: a preset without a secret hides it and the save leaves it out.
   }
   const [rows, setRows] = useState<RecipientRow[]>(
@@ -642,6 +644,8 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
   // It belongs to the stored address, so a new address or platform needs it again.
   const keptSecret = Boolean(channel?.hasSecret) && !clearSecret && preset === stored.preset && !url.trim()
   const hasSecretValue = Boolean(headerValue) || keptSecret
+  // A stored signing key was never sent, so it does not become a header value.
+  const signingKeyAsHeader = keptSecret && Boolean(channel?.signRequests) && !signs && !headerValue
   const needsPresetSecret = kind === "webhook" && fixedHeader && !hasSecretValue
   const headerPairIncomplete = kind === "webhook" && usesSecret && !clearSecret && !signs && Boolean(headerName.trim()) !== hasSecretValue
   const secretHint =
@@ -651,6 +655,8 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
         ? ui("notifications.labelNeedsTheSecret", { label: uiKnown(presetInfo.label), secret: uiKnown(presetInfo.secret.label) })
         : clearSecret
           ? null
+          : signingKeyAsHeader
+            ? ui("notifications.theStoredSecretIsASigningKey")
           : signs && !hasSecretValue
         ? ui("notifications.requestSigningNeedsASecret")
         : !signs && hasSecretValue && !headerName.trim()
@@ -659,7 +665,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
             ? ui("notifications.addTheSecretValueFor")
             : null
   const needsUrl = (kind === "webhook" || kind === "teams") && (!editing || preset !== stored.preset)
-  const valid = kind === "email" ? recipients.length > 0 : kind === "local" ? true : (!needsUrl || Boolean(url.trim())) && (!signs || hasSecretValue) && !headerPairIncomplete && !needsPresetSecret
+  const valid = kind === "email" ? recipients.length > 0 : kind === "local" ? true : (!needsUrl || Boolean(url.trim())) && (!signs || hasSecretValue) && !headerPairIncomplete && !needsPresetSecret && !(kind === "webhook" && signingKeyAsHeader)
   const save = useMutation({
     mutationFn: () => {
       if (!channel) {
@@ -718,7 +724,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
           ) : (
             <label className="flex items-center gap-2 text-sm text-gray-700">
               {ui("common.kind")}
-              <select className={selectClass} value={kind} onChange={(event) => setKind(event.target.value as ChannelKind)}>
+              <select className={selectClass} value={kind} onChange={(event) => { setKind(event.target.value as ChannelKind); clearDrafts() }}>
                 <option value="teams">{ui("notifications.teamsChannelWorkflows")}</option>
                 <option value="email">{ui("notifications.email")}</option>
                 <option value="webhook">{ui("notifications.webhookHttpsPost")}</option>
@@ -774,7 +780,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
               {presetInfo.secret.help && <p className="text-xs text-gray-500">{uiKnown(presetInfo.secret.help)}</p>}
               {channel?.hasSecret && preset === stored.preset && (
                 <label className="flex items-center gap-2 text-sm text-gray-700">
-                  <input type="checkbox" className="size-4 accent-coral-600" checked={clearSecret} onChange={(event) => { setClearSecret(event.target.checked); if (event.target.checked) setSignRequests(false) }} />
+                  <input type="checkbox" className="size-4 accent-coral-600" checked={clearSecret} onChange={(event) => { if (!event.target.checked) return keepStoredSecret(); setClearSecret(true); setSignRequests(false) }} />
                   {ui("notifications.removeTheStoredSecretAlso")}
                 </label>
               )}

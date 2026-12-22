@@ -326,6 +326,9 @@ if ($WebhookPreset -and $WebhookFormat -and $presetFormats.ContainsKey($WebhookP
 # secret has to be named. A stored secret or header can so never reach another address, and
 # nothing has to be read back. Only the body format may change on its own.
 $webhookSettings = @{}
+# ValidateSet ignores case, the runbook compares exactly.
+$WebhookFormat = "$WebhookFormat".ToLowerInvariant()
+$WebhookPreset = "$WebhookPreset".ToLowerInvariant()
 if ($WebhookUrl) {
     if ($WebhookPreset -eq "sumo") {
         if ($WebhookSecret) { throw "-WebhookPreset sumo takes no -WebhookSecret: the address is the credential." }
