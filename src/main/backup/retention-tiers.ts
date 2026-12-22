@@ -18,6 +18,8 @@ export interface TierCopies {
   keeps(folder: string, manifest: Record<string, unknown> | null): boolean
   /** Whether a manifest is still the one the selection was made with. */
   unchanged(folder: string, manifest: Record<string, unknown> | null): boolean
+  /** Whether the backup still belongs to whom the selection took it to belong to. A lost marker can leave it without a tenant. */
+  sameOwner(folder: string, owner: Entry["owner"]): boolean
   /** The folders that stand for this backup's month and year, which must be intact before it may expire. */
   copiesFor(folder: string): string[]
   /** The newer copies that leave no room for this backup's month or year. They must be intact as well. */
@@ -31,7 +33,7 @@ export interface TierSource {
   tenant: string
   /** The backup folders of both containers, without the current run and without those dated in the future. */
   folders: string[]
-  /** Folders dated in the future. They are never copies, but may belong to another tenant. */
+  /** Folders dated in the future and those of older runbooks. They are never copies, but may belong to another tenant. */
   undated: string[]
   /** The manifests the current run just committed. */
   written: Map<string, Record<string, unknown>>
@@ -147,6 +149,7 @@ export async function selectTierCopies(source: TierSource): Promise<TierCopies> 
     // A backup imported or changed since would otherwise be judged by a selection that did not know it.
     keeps: (folder, manifest) => kept.has(folder) || (eligible(folder) && !unchanged(folder, manifest)),
     unchanged,
+    sameOwner: (folder, owner) => written.has(folder) || entries.get(folder)?.owner === owner,
     copiesFor: folder => foldersOf(selection.copies, folder),
     displacing: folder => foldersOf(selection.displacedBy, folder),
   }

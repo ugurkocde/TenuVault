@@ -393,7 +393,7 @@ describe("monthly and yearly copies", () => {
     let discoveries = 0
     let importId = ""
     const f = azure({ tiers: { retentionMonths: 1 }, override: (_method, name, url) => {
-      if (name === "list backup-" && url.searchParams.has("delimiter") && ++discoveries === 2) {
+      if (name === "list backup-" && url.searchParams.has("delimiter") && ++discoveries === 1) {
         importId = f.seed("2026-07-25T02:00:00Z").ordinary
       }
       return undefined
@@ -406,7 +406,7 @@ describe("monthly and yearly copies", () => {
   it("keeps the older full backup if the selected copy changes to partial before verification", async () => {
     let discoveries = 0
     const f = azure({ tiers: { retentionMonths: 1 }, override: (_method, name, url) => {
-      if (name === "list backup-" && url.searchParams.has("delimiter") && ++discoveries === 2) {
+      if (name === "list backup-" && url.searchParams.has("delimiter") && ++discoveries === 1) {
         const path = `${copy.ordinary}/metadata.json`
         const metadata = JSON.parse(f.saved.get(f.key(path))!.toString())
         f.write(path, { ...metadata, Scope: { Included: ["DeviceCategories"], Excluded: ["DeviceCompliancePolicies"] } })
@@ -415,7 +415,7 @@ describe("monthly and yearly copies", () => {
     } })
     const older = f.seed("2026-07-05T02:00:00Z"), copy = f.seed("2026-07-25T02:00:00Z")
     await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
-    expect(discoveries).toBe(2)
+    expect(discoveries).toBe(1)
     expect(f.files(older.ordinary)).toBe(2)
   })
 
@@ -533,6 +533,32 @@ describe("monthly and yearly copies", () => {
     expect(f.files(whole.ordinary)).toBe(2)
     expect(f.files(whole.large)).toBe(3)
     expect(f.files(exported.ordinary)).toBe(0)
+  })
+
+  it("sees another tenant in a folder of an older runbook, like the history", async () => {
+    const f = azure({ tiers: { retentionMonths: 1 } })
+    const september = f.seed("2026-09-10T12:00:00Z")
+    f.seed("2026-10-10T12:00:00Z", "ordinary", {}, null)
+    f.write("2025-01-01_12-00-00/metadata.json", { TenantId: OTHER, Status: "Success" })
+    const now = new Date("2026-11-20T12:00:00Z")
+    vi.setSystemTime(now)
+    expect([...(await labelled(f, now, 30, { retentionMonths: 1 })).keys()]).toEqual([september.ordinary])
+    await f.run(now, [FOLDERS[0]!])
+    expect(f.files(september.ordinary)).toBe(2)
+  })
+
+  it("does not give up a copy for one that lost its ownership marker meanwhile", async () => {
+    let reads = 0
+    const f = azure({ tiers: { retentionMonths: 1 }, override: (method, name) => {
+      if (method === "GET" && name === f.key(`${october.ordinary}/${BACKUP_OWNER_FILE}`) && ++reads === 2) f.saved.delete(name)
+      return undefined
+    } })
+    const september = f.seed("2026-09-10T12:00:00Z"), october = f.seed("2026-10-10T12:00:00Z", "ordinary", {}, null)
+    f.write(`${october.ordinary}/${BACKUP_OWNER_FILE}`, { TenantId: TENANT })
+    f.seed("2026-08-03T02:00:00Z", "ordinary", {}, OTHER)
+    await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    expect(reads).toBeGreaterThan(1)
+    expect(f.files(september.ordinary)).toBe(2)
   })
 
   it("removes expired item-only retries while copies are kept", async () => {

@@ -15,7 +15,7 @@ export { assertStorageAccountName } from "../../shared/storage-account"
 export { ProtectedBlobError, isImmutabilityRefusal } from "./request"
 import { createHash, randomUUID } from "node:crypto"
 import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_FORMAT_VERSION, BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
-import { datedInFuture, type RetentionPolicy } from "../../shared/backup-retention"
+import { datedInFuture, retentionBackupTime, type RetentionPolicy } from "../../shared/backup-retention"
 import { resolveBackupOwnership, type OwnershipFile } from "../../shared/backup-ownership"
 import { BlobLeaseError, BlobWriter, type BlobProtection, type ContainerProtection, ReplacementChangedError, wasDeleteConfirmedUnchanged, type ExpectedReplacement } from "./blob-writer"
 import { createRetentionLeaseManager, hardLinksUnsupportedWarning, LEASE_DURATION_MS, LEASE_DURATION_SECONDS, leaseFailureKey, PERMANENT_LEASE_FAILURE_RUNS, permanentLeaseFailureWarning } from "./retention-lease"
@@ -1855,7 +1855,8 @@ export class BackupEngine {
   private async tierCopies(job: BackupJob, storage: BlobWriter, policy: RetentionPolicy | undefined, written: Map<string, Record<string, unknown>>, signal: AbortSignal, now: number, limits: RetentionLimits | undefined, days: number): Promise<TierCopies | undefined> {
     if (days <= 0 || !(policy?.retentionMonths || policy?.retentionYears)) return undefined
     const metered = () => limits ? storage.withBudget(new RetentionBudget(limits)) : storage
-    const ordinary = await metered().list("backup-", "/")
+    // Folders of older runbooks are never copies, but show whether another tenant uses the storage.
+    const ordinary = await metered().list("", "/")
     // Only a run with large types cleans up large backups, so unavailable large storage never stops the others.
     const large = [...written.keys()].some(isLargeBackup) ? await metered().list("backup-large-", "/", LARGE_BACKUP_CONTAINER, true) : { blobs: [], prefixes: [] }
     const marked = new Set([...ordinary.blobs, ...large.blobs].map(untrustedTimeFolder))
@@ -1866,7 +1867,7 @@ export class BackupEngine {
       const parsed = parseBackupName(folder)
       if (!parsed || written.has(folder)) continue
       const time = Date.parse(parsed.timestamp)
-      if (datedInFuture(time, now, marked.has(folder))) undated.push(folder)
+      if (datedInFuture(time, now, marked.has(folder)) || retentionBackupTime(folder) === null) undated.push(folder)
       else folders.push(folder)
     }
     const started = new Set<string>()
@@ -2529,7 +2530,7 @@ export class BackupEngine {
         }, tenant)
         if (manifest.kind === "unreadable") throw manifest.error
         if (owner.kind === "unreadable") throw owner.error
-        if (manifest.kind !== "found" || owner.kind === "other" || !tiers!.unchanged(folder, manifest.metadata)) throw new Error("its manifest changed during retention")
+        if (manifest.kind !== "found" || owner.kind === "other" || !tiers!.sameOwner(folder, owner.kind === "owned" ? "this" : owner.kind) || !tiers!.unchanged(folder, manifest.metadata)) throw new Error("its manifest changed during retention")
         return { prefix, blobs: (await verify(metered(), prefix, manifest.metadata, undefined, claim)).blobs }
       } catch (error) {
         keptForReview(prefix, error)
@@ -3150,7 +3151,7 @@ export class BackupEngine {
         ))
         const verified = await verify(writer, backup.prefix, metadata, undefined, entry.claim)
         const other = companion && await verify(metered(), `${companionId}/`, companion)
-        if (tiers?.unchanged(backup.prefix.slice(0, -1), metadata)) wholeCopies.set(backup.prefix.slice(0, -1), { prefix: backup.prefix, blobs: verified.blobs })
+        if (tiers?.unchanged(backup.prefix.slice(0, -1), metadata) && tiers.sameOwner(backup.prefix.slice(0, -1), entry.owner)) wholeCopies.set(backup.prefix.slice(0, -1), { prefix: backup.prefix, blobs: verified.blobs })
         if (other && tiers?.unchanged(String(companionId), companion)) wholeCopies.set(String(companionId), { prefix: `${companionId}/`, blobs: other.blobs })
         const coverage = providesCoverage.filter(folder => {
           const inventory = other && companion && restorableFolders(companion).has(folder) ? companion : metadata
