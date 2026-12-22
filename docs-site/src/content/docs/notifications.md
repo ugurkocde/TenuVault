@@ -47,6 +47,8 @@ Choose one optional protection:
 
 Webhook and Teams Workflows URLs must use public HTTPS addresses in the desktop app and Azure watcher. Both refuse embedded credentials, localhost and private network addresses. The check uses the literal hostname and does not resolve DNS.
 
+To send alerts to Splunk, Sumo Logic or an Elastic Agent, follow [Send alerts to a SIEM](/siem-webhooks/).
+
 ### Teams channel (Workflows)
 
 Teams notifications use a Workflows incoming webhook, the supported replacement for the retired Office 365 connectors:
