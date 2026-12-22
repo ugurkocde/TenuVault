@@ -104,7 +104,7 @@ async function names(graph: GraphCall, kind: Exclude<ReferenceKind, "group">, me
 async function filterKindFindings(source: GraphCall, target: GraphCall, references: ReferenceResolution[], listings: TargetListings): Promise<DependencyFinding[]> {
   const mapped = references.filter((reference) => reference.kind === "filter" && reference.state === "mapped")
   if (!mapped.length) return []
-  const kinds = async (graph: GraphCall, memo: ListingMemo) => new Map((await listAll(graph, `${LISTS.filter.path}?$select=id,platform,assignmentFilterManagementType`, memo)).map((item) => [String(item.id).toLowerCase(), `${item.platform}/${item.assignmentFilterManagementType ?? "devices"}`]))
+  const kinds = async (graph: GraphCall, memo: ListingMemo) => new Map((await listAll(graph, `${LISTS.filter.path}?$select=id,platform,assignmentFilterManagementType`, memo)).flatMap((item) => typeof item.platform === "string" ? [[String(item.id).toLowerCase(), `${item.platform}/${item.assignmentFilterManagementType === "apps" ? "apps" : "devices"}`] as const] : []))
   const [from, to] = await Promise.all([kinds(source, listings.source).catch((error: unknown) => {
     if (error instanceof GraphReadError && (error.status === 401 || error.status === 403)) return new Map<string, string>()
     throw error
@@ -131,7 +131,9 @@ export async function assignmentNames(graph: GraphCall, assignments: Item[], kno
   ])
   for (const id of groups) if (states.get(id)?.name) found.set(id, states.get(id)!.name!)
   for (const id of filters) if (filterNames?.get(id)) found.set(id, filterNames.get(id)!)
-  return Object.fromEntries(found)
+  // Two objects can share a name; then a part of the ID tells them apart.
+  const shared = [...found.values()].filter((name, index, all) => all.indexOf(name) !== index)
+  return Object.fromEntries([...found].map(([id, name]) => [id, shared.includes(name) ? `${name} (${id.slice(0, 8)})` : name]))
 }
 
 /** Whether the tenant can verify the group and whether Intune can assign it. */

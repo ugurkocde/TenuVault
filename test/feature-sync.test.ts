@@ -1584,9 +1584,9 @@ describe("Copy to Tenants assignment option", () => {
     target.assignments = existing
     const writes = destination.writeCount()
     context.source.groupsForbidden = true
-    context.source.filters = [{ id: filterId, displayName: "Corporate devices" }]
+    context.source.filters = [{ id: filterId, displayName: "Corporate devices", platform: "windows10AndLater" }]
     destination.groupsForbidden = true
-    destination.filters = [{ id: newFilter, displayName: "Corporate devices" }]
+    destination.filters = [{ id: newFilter, displayName: "Corporate devices", platform: "windows10AndLater" }]
     context.policy.assignments = [assignment]
     const planAssignments = () => plan(context, [TENANT_B], { includeAssignments: true, mappings: { [TENANT_B]: entries.slice(0, 2) } })
     const response = await planAssignments()
@@ -1617,10 +1617,10 @@ describe("Copy to Tenants assignment option", () => {
     context.policy.assignments = [assignment]
     context.policy.roleScopeTagIds = ["2"]
     context.source.groups.set(groupId, { id: groupId, displayName: "Windows pilot" })
-    context.source.filters = [{ id: filterId, displayName: "Corporate devices" }]
+    context.source.filters = [{ id: filterId, displayName: "Corporate devices", platform: "windows10AndLater" }]
     const destination = context.targets[TENANT_B]!
     destination.groups.set(newGroup, { id: newGroup, displayName: "Windows pilot", securityEnabled: true, groupTypes: [] })
-    destination.filters = [{ id: newFilter, displayName: "Corporate devices" }]
+    destination.filters = [{ id: newFilter, displayName: "Corporate devices", platform: "windows10AndLater" }]
     destination.scopeTags.push({ id: "7", displayName: "IT" })
     let refused = true
     const graph = context.deps.graph
@@ -1668,6 +1668,8 @@ describe("Copy to Tenants assignment option", () => {
     const unread = expect.objectContaining({ code: "rejected-mapping", severity: "blocking", message: expect.stringContaining("could not be read in the source tenant") })
     context.source.filters = []
     expect((await planned(same)).items[0].findings).toContainEqual(unread)
+    context.source.filters = [{ id: filterId, displayName: "Corporate devices" }]
+    expect((await planned(same)).items[0].findings).toContainEqual(unread)
     const graph = context.deps.graph
     context.deps.graph = async (tenantId) => {
       const reader = await graph(tenantId)
@@ -1710,6 +1712,11 @@ describe("Copy to Tenants assignment option", () => {
     const removal = await previewed()
     expect(removal.changeSet.operations[0]).toMatchObject({ action: "update", diff: [], assignments: { current: [old], proposed: [], same: false } })
     expect(removal.assignmentNames).toEqual({ [pilot]: "Old pilot" })
+    // Two groups of the same name are told apart.
+    const twin = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    destination.groups.set(twin, { id: twin, displayName: "Old pilot", securityEnabled: true, groupTypes: [] })
+    target.assignments = [old, { target: { ...old.target, groupId: twin } }]
+    expect((await previewed()).assignmentNames).toEqual({ [pilot]: "Old pilot (cccccccc)", [twin]: "Old pilot (dddddddd)" })
 
     context.policy.assignments = [{ target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }]
     target.assignments = [{ id: "live-id", source: "direct", target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget", deviceAndAppManagementAssignmentFilterId: null, deviceAndAppManagementAssignmentFilterType: "none" } }]
@@ -1721,11 +1728,11 @@ describe("Copy to Tenants assignment option", () => {
     context.policy.assignments = [assignment]
     context.policy.roleScopeTagIds = ["2"]
     context.source.groups.set(groupId, { id: groupId, displayName: "Windows pilot" })
-    context.source.filters = [{ id: filterId, displayName: "Corporate devices" }]
+    context.source.filters = [{ id: filterId, displayName: "Corporate devices", platform: "windows10AndLater" }]
     context.source.scopeTags.push({ id: "2", displayName: "IT" })
     for (const id of [TENANT_B, TENANT_C]) {
       context.targets[id]!.groups.set(newGroup, { id: newGroup, displayName: "Windows pilot", securityEnabled: true, groupTypes: [] })
-      context.targets[id]!.filters = [{ id: newFilter, displayName: "Corporate devices" }]
+      context.targets[id]!.filters = [{ id: newFilter, displayName: "Corporate devices", platform: "windows10AndLater" }]
       context.targets[id]!.scopeTags.push({ id: "7", displayName: "IT" })
     }
     const response = await plan(context, [TENANT_B, TENANT_C], {
