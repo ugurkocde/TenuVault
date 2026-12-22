@@ -119,10 +119,10 @@ export function selectRetentionTiers(backups: readonly RetentionBackup[], now: D
       const keeper = periods.get(period)
       if (!keeper || RANK[backup.quality] > RANK[keeper.quality as keyof typeof RANK]) periods.set(period, backup)
     }
-    // A stand-in for a backup that could not be read must not use up a place, and neither may a month or year
-    // that is not over yet: its copy can still change, while the one it pushes out would be gone.
+    // Only a whole copy of a past month or year uses up a place. A stand-in for a backup that could not be read, a
+    // run without its large half and the current period stay in addition: they must not push out an older copy.
     const current = periodOf(now.getTime())
-    const aged = [...periods].filter(([period, keeper]) => keeper.time < tierCutoff && period !== current && !unread.has(period))
+    const aged = [...periods].filter(([period, keeper]) => keeper.time < tierCutoff && keeper.quality !== "half" && period !== current && !unread.has(period))
     const beyond = new Set(aged.slice(limit).map(([period]) => period))
     const used = aged.slice(0, limit).map(([, keeper]) => keeper.id)
     for (const [period, keeper] of periods) {
@@ -130,10 +130,9 @@ export function selectRetentionTiers(backups: readonly RetentionBackup[], now: D
       // window. They can still enter the tiers later, and cannot displace the existing tier copies.
       if (keeper.time < cutoff && !beyond.has(period) && !unread.has(period)) selection.tiers.set(keeper.id, selection.tiers.has(keeper.id) ? "Monthly and yearly" : tier)
     }
-    // An unread backup may be its period's best copy, so nothing in a period the tier can still reach is given up.
-    for (const period of unread) if (aged.filter(([newer]) => newer > period).length >= limit) unread.delete(period)
     for (const backup of sorted) {
       const period = periodOf(backup.time)
+      // An unread backup may be its period's best copy, so nothing in that period is given up.
       if (unread.has(period)) selection.held.add(backup.id)
       const keeper = periods.get(period)
       if (beyond.has(period)) note(selection.displacedBy, backup.id, used)

@@ -84,6 +84,20 @@ describe("Backup Details", () => {
     vi.useRealTimers()
   })
 
+  it("uses the current shared days when Backup History refreshes a changed storage account", async () => {
+    downloadState.retention = { days: 30, retentionMonths: 1 }
+    const { container, render } = renderBackup({ retentionQuality: "full", id: "backup-2020-02-20-120000" })
+    vi.setSystemTime(new Date("2020-04-25T12:00:00Z"))
+    await act(async () => render())
+    expect(container.textContent).toContain("Monthly copy")
+    downloadState.storage = "anewstorageaccount"
+    downloadState.retention = { days: 90, retentionMonths: 1 }
+    downloadState.rows = [...downloadState.rows]
+    await act(async () => render())
+    expect(container.textContent).not.toContain("Monthly copy")
+    vi.useRealTimers()
+  })
+
   it("opens the exact backup requested from the Dashboard", () => {
     const { container, render } = renderBackup()
     downloadState.search = "backup=backup-2020-01-01-000000"

@@ -321,6 +321,28 @@ describe("hosted sync", () => {
     expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body)).settings.app).toEqual({ preferences: { retentionDays: 180, retentionMonths: 12, retentionYears: 2 } })
   })
 
+  it("republishes remembered tiers with the next change after restart and an older client write", async () => {
+    vi.useFakeTimers()
+    const settings = shared(90)
+    Object.assign(settings.app.preferences!, { retentionMonths: 12, retentionYears: 2 })
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockImplementationOnce(async () => read(settings, 2))
+      .mockImplementationOnce(async () => read(shared(120), 3))
+      .mockImplementation(async () => written(4))
+    const local = signedInProfile(fetch)
+    local.accounts.set(TENANT_A, "a-proof")
+    await local.sync.signedIn(TENANT_A)
+    const cold = coldStart(local, fetch)
+    await cold.signedIn(TENANT_A)
+    expect(local.preferences.get()).toMatchObject({ retentionDays: 120, retentionMonths: 12, retentionYears: 2 })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    local.preferences.set({ retentionDays: 180 })
+    cold.localChanged()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(JSON.parse(String(fetch.mock.calls[2]?.[1]?.body)).settings.app.preferences)
+      .toEqual({ retentionDays: 180, retentionMonths: 12, retentionYears: 2 })
+  })
+
   it("does not add monthly or yearly copies on Community", async () => {
     const local = profile()
     local.plan.mockReturnValue("community")

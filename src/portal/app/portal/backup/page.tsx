@@ -161,14 +161,16 @@ export default function BackupRestorePage() {
     ? [...captures, ...backupList.retryBackups].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
     : captures, [captures, backupList.retryBackups])
   const unavailableBackups = backups.filter(backup => backup.status.toLowerCase() === "unavailable")
-  const [retention, setRetention] = useState<{ tenantId: string; rule: BackupRetention } | null>(null)
+  const [retention, setRetention] = useState<{ storage: string; rule: BackupRetention } | null>(null)
+  // A tenant can move to another account, whose Windows service may keep backups for longer.
+  const storage = `${sharedTenant}/${selectedTenant?.resources?.storageAccountName ?? ""}`
   useEffect(() => {
     if (activeTab !== "backup" || !sharedTenant) return
     let active = true
-    void bridge.backups.retention(sharedTenant).then((rule) => { if (active) setRetention({ tenantId: sharedTenant, rule }) }).catch(() => {})
+    void bridge.backups.retention(sharedTenant).then((rule) => { if (active) setRetention({ storage, rule }) }).catch(() => {})
     return () => { active = false }
-  }, [activeTab, sharedTenant, plan])
-  const rule = retention?.tenantId === sharedTenant ? retention?.rule : undefined
+  }, [activeTab, sharedTenant, storage, plan, backupList.loading])
+  const rule = retention?.storage === storage ? retention.rule : undefined
   const keepsCopies = !!(rule?.retentionMonths || rule?.retentionYears)
   const tiers = useMemo(() => {
     if (!rule || !keepsCopies || rule.days === 0) return null

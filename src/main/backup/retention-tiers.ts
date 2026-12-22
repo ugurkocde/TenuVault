@@ -2,6 +2,7 @@ import { backupsInExpiredPeriods, retentionBackupTime, runRetentionQuality, rete
 import { resolveBackupOwnership, type OwnershipFile } from "../../shared/backup-ownership"
 import { isLargeBackup } from "../../shared/backup-storage"
 import { isBackupName, isFailedItemBackup } from "../../shared/intune/backup-names"
+import { retentionIdentity } from "./retention-progress"
 
 /** The monthly and yearly copies of one retention run. Folders are named without a trailing slash. */
 export interface TierCopies {
@@ -11,7 +12,12 @@ export interface TierCopies {
   unread: number
   /** Folders whose deletion already removed files. */
   started: ReadonlySet<string>
-  keeps(folder: string): boolean
+  /** Whether the selection keeps the folder: a copy, or one it could not judge. */
+  selected(folder: string): boolean
+  /** Whether the folder has to stay. True as well for one the selection did not see as it is now. */
+  keeps(folder: string, manifest: Record<string, unknown> | null): boolean
+  /** Whether a manifest is still the one the selection was made with. */
+  unchanged(folder: string, manifest: Record<string, unknown> | null): boolean
   /** The folders that stand for this backup's month and year, which must be intact before it may expire. */
   copiesFor(folder: string): string[]
   /** The newer copies that leave no room for this backup's month or year. They must be intact as well. */
@@ -42,7 +48,7 @@ const FIELDS = ["BackupFolder", "CompanionBackup", "LargeBackupOutcomes", "RunId
 type Manifest = Record<string, unknown>
 const summary = (manifest: Manifest): Manifest => Object.fromEntries(FIELDS.filter(field => manifest[field] !== undefined).map(field => [field, manifest[field]]))
 
-interface Entry { owner: "this" | "other" | "untagged" | "unread"; manifest: Manifest | null }
+interface Entry { owner: "this" | "other" | "untagged" | "unread"; manifest: Manifest | null; identity: string }
 
 /**
  * Picks the copies among all backups of the tenant, not only the ones this run reviews: a copy could
@@ -51,7 +57,7 @@ interface Entry { owner: "this" | "other" | "untagged" | "unread"; manifest: Man
 export async function selectTierCopies(source: TierSource): Promise<TierCopies> {
   const { policy, days, tenant, written, started, uncertain } = source
   const now = new Date(source.now)
-  const entries = new Map<string, Entry>([...written].map(([folder, manifest]) => [folder, { owner: "this", manifest: summary(manifest) }]))
+  const entries = new Map<string, Entry>([...written].map(([folder, manifest]) => [folder, { owner: "this", manifest: summary(manifest), identity: retentionIdentity(manifest) }]))
   const load = async (folder: string) => {
     if (entries.has(folder)) return
     const { manifest, owner } = await resolveBackupOwnership(file => source.read(folder, file), tenant)
@@ -59,6 +65,7 @@ export async function selectTierCopies(source: TierSource): Promise<TierCopies> 
     entries.set(folder, {
       owner: owner.kind === "other" ? "other" : unread ? "unread" : owner.kind === "owned" ? "this" : "untagged",
       manifest: manifest.kind === "found" ? summary(manifest.metadata) : null,
+      identity: retentionIdentity(manifest.kind === "found" ? manifest.metadata : null),
     })
   }
   const linked = (folder: string): string | undefined => {
@@ -109,6 +116,7 @@ export async function selectTierCopies(source: TierSource): Promise<TierCopies> 
     if (link && kept.has(folder) && !isLargeBackup(folder)) kept.add(link)
     if (link && kept.has(link) && isLargeBackup(folder)) kept.add(folder)
   }
+  const unchanged = (folder: string, manifest: Manifest | null) => entries.get(folder)?.identity === retentionIdentity(manifest)
   const foldersOf = (copies: Map<string, Set<string>>, folder: string) => {
     const run = isLargeBackup(folder) ? linked(folder) ?? folder : folder
     return [...copies.get(run) ?? []].flatMap(copy => {
@@ -121,7 +129,10 @@ export async function selectTierCopies(source: TierSource): Promise<TierCopies> 
     count: selection.tiers.size,
     unread: backups.filter(backup => backup.quality === "unknown").length,
     started,
-    keeps: folder => kept.has(folder),
+    selected: folder => kept.has(folder),
+    // A backup imported or changed since would otherwise be judged by a selection that did not know it.
+    keeps: (folder, manifest) => kept.has(folder) || !unchanged(folder, manifest),
+    unchanged,
     copiesFor: folder => foldersOf(selection.copies, folder),
     displacing: folder => foldersOf(selection.displacedBy, folder),
   }

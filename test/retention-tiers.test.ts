@@ -27,6 +27,7 @@ function azure(options: {
   days?: number
   tiers?: RetentionPolicy
   limits?: RetentionLimits
+  sharedRetention?: (days: number) => Promise<number>
   override?: (method: string, name: string, url: URL) => Response | undefined
 } = {}) {
   vi.useFakeTimers()
@@ -78,6 +79,7 @@ function azure(options: {
     services: () => ({ services: ["intune", "entra"] }),
     retentionDays: () => settings.days,
     retentionTiers: () => settings.tiers ?? {},
+    ...(options.sharedRetention && { sharedRetention: async (_tenant, _account, days) => options.sharedRetention!(days) }),
     retentionLimits: options.limits,
     retentionProgress: progress,
   })
@@ -325,6 +327,90 @@ describe("monthly and yearly copies", () => {
     expect(f.files(unread)).toBe(2)
     expect(f.files(early.ordinary)).toBe(0)
     expect(f.files(september.ordinary)).toBe(0)
+  })
+
+  it("deletes nothing when the settings change while the shared policy is looked up", async () => {
+    const f = azure({
+      days: 30,
+      tiers: { retentionMonths: 1 },
+      sharedRetention: async days => {
+        await Promise.resolve()
+        f.settings.days = 90
+        return days
+      },
+    })
+    const older = f.seed("2026-09-10T02:00:00Z")
+    f.seed("2026-09-25T02:00:00Z")
+    await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    expect(f.files(older.ordinary)).toBe(2)
+  })
+
+  it("keeps the previous complete month when the newer month has lost its large half", async () => {
+    const f = azure({ tiers: { retentionMonths: 1 } })
+    const june = f.seed("2026-06-25T02:00:00Z")
+    const july = f.seed("2026-07-25T02:00:00Z", "mixed")
+    for (const name of [...f.saved.keys()].filter(name => name.includes(july.large))) f.saved.delete(name)
+    await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    expect(f.files(june.ordinary)).toBe(2)
+  })
+
+  it("keeps an older month when a newer copy disappears during the final protection check", async () => {
+    let checks = 0
+    const f = azure({ tiers: { retentionMonths: 1 }, override: (_method, name, url) => {
+      if (name === `list ${june.ordinary}/` && url.searchParams.has("include") && ++checks === 3) {
+        f.saved.delete(f.key(`${july.ordinary}/DeviceCategories/one.json`))
+      }
+      return undefined
+    } })
+    const june = f.seed("2026-06-25T02:00:00Z"), july = f.seed("2026-07-25T02:00:00Z")
+    await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    expect(checks).toBe(3)
+    expect(f.files(july.ordinary)).toBe(1)
+    expect(f.files(june.ordinary)).toBe(2)
+  })
+
+  it("keeps an expired backup that appeared after tier selection", async () => {
+    let discoveries = 0
+    let importId = ""
+    const f = azure({ tiers: { retentionMonths: 1 }, override: (_method, name, url) => {
+      if (name === "list backup-" && url.searchParams.has("delimiter") && ++discoveries === 2) {
+        importId = f.seed("2026-07-25T02:00:00Z").ordinary
+      }
+      return undefined
+    } })
+    await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    expect(importId).toBe("backup-2026-07-25-020000")
+    expect(f.files(importId)).toBe(2)
+  })
+
+  it("keeps the older full backup if the selected copy changes to partial before verification", async () => {
+    let discoveries = 0
+    const f = azure({ tiers: { retentionMonths: 1 }, override: (_method, name, url) => {
+      if (name === "list backup-" && url.searchParams.has("delimiter") && ++discoveries === 2) {
+        const path = `${copy.ordinary}/metadata.json`
+        const metadata = JSON.parse(f.saved.get(f.key(path))!.toString())
+        f.write(path, { ...metadata, Scope: { Included: ["DeviceCategories"], Excluded: ["DeviceCompliancePolicies"] } })
+      }
+      return undefined
+    } })
+    const older = f.seed("2026-07-05T02:00:00Z"), copy = f.seed("2026-07-25T02:00:00Z")
+    await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    expect(discoveries).toBe(2)
+    expect(f.files(older.ordinary)).toBe(2)
+  })
+
+  it("keeps a transiently unreadable old copy when the newer copy is damaged", async () => {
+    let manifestReads = 0
+    const f = azure({ tiers: { retentionMonths: 1 }, override: (method, name) => {
+      if (method === "GET" && name === `${BACKUP_CONTAINER}/${june.ordinary}/metadata.json` && ++manifestReads === 1) {
+        return new Response("<Error><Code>AuthorizationPermissionMismatch</Code></Error>", { status: 403 })
+      }
+      return undefined
+    } })
+    const june = f.seed("2026-06-25T02:00:00Z"), july = f.seed("2026-07-25T02:00:00Z")
+    f.saved.delete(f.key(`${july.ordinary}/DeviceCategories/one.json`))
+    await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    expect(f.files(june.ordinary)).toBe(2)
   })
 
   it("leaves other tenants alone and does not count their backups or those that name no tenant", async () => {
