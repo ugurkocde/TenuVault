@@ -298,8 +298,14 @@ if (-not $containerSoftDeleteMatches -and $PSCmdlet.ShouldProcess($StorageAccoun
     Enable-AzStorageContainerDeleteRetentionPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -RetentionDays 7 | Out-Null
 }
 
+$inheritedPolicy = $null
 $immutablePolicies = [ordered]@{}
 if ($Immutable) {
+    # A container policy takes precedence over the default of the account, so writing one could shorten it.
+    $accountPolicy = $account.ImmutableStorageWithVersioning.ImmutabilityPolicy
+    if ($account.ImmutableStorageWithVersioning.Enabled -and $accountPolicy.State -ne "Disabled" -and $accountPolicy.ImmutabilityPeriodSinceCreationInDays -ge $ImmutableDays) {
+        $inheritedPolicy = $accountPolicy
+    }
     if (-not $blobService.IsVersioningEnabled -and $PSCmdlet.ShouldProcess($StorageAccountName, "Enable blob versioning")) {
         Write-Host "Turning on blob versioning..."
         Update-AzStorageBlobServiceProperty -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -IsVersioningEnabled $true | Out-Null
@@ -318,6 +324,8 @@ if ($Immutable) {
             if ($immutablePolicies[$container].ImmutabilityPeriodSinceCreationInDays -lt $ImmutableDays) {
                 throw "The existing Azure policy for '$container' is shorter than $ImmutableDays days. Review and extend it in Azure before rerunning this script."
             }
+        } elseif ($inheritedPolicy) {
+            Write-Host "'$container' inherits the $($inheritedPolicy.ImmutabilityPeriodSinceCreationInDays)-day policy of the storage account."
         } elseif ($PSCmdlet.ShouldProcess($StorageAccountName, "Set an unlocked $ImmutableDays-day policy on '$container'")) {
             $immutablePolicies[$container] = Set-AzRmStorageContainerImmutabilityPolicy -Container $backupContainer -ImmutabilityPeriod $ImmutableDays
         }
@@ -507,7 +515,7 @@ if ($Immutable -or $BackupReaderAppId) {
     $previousVersionDays = $VersionRetentionDays
     if ($Immutable) {
         $policyDays = $ImmutableDays
-        foreach ($immutablePolicy in $immutablePolicies.Values) {
+        foreach ($immutablePolicy in @($immutablePolicies.Values) + @($inheritedPolicy | Where-Object { $_ })) {
             $policyDays = [Math]::Max($policyDays, $immutablePolicy.ImmutabilityPeriodSinceCreationInDays)
         }
         $previousVersionDays = $policyDays
@@ -567,6 +575,12 @@ if (($Immutable -or $BackupReaderAppId) -and -not $WhatIfPreference) {
 foreach ($container in $immutablePolicies.Keys) {
     $immutablePolicy = $immutablePolicies[$container]
     Write-Host "  Immutable storage: $container, $($immutablePolicy.ImmutabilityPeriodSinceCreationInDays) days ($($immutablePolicy.State)) for new backup blob versions"
+}
+if ($inheritedPolicy) {
+    Write-Host "  Immutable storage: containers without their own policy use the storage account's $($inheritedPolicy.ImmutabilityPeriodSinceCreationInDays) days ($($inheritedPolicy.State))"
+    if ($inheritedPolicy.State -eq "Unlocked") {
+        Write-Host "  After testing, lock that policy on the storage account under Data protection in Azure."
+    }
 }
 if ($immutablePolicies.Count) {
     Write-Host "  Once locked, nobody can delete a protected blob version before it expires."

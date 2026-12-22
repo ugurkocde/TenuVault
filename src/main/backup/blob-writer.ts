@@ -11,7 +11,7 @@ import { retryDelay, retryableStatus, sleep } from "../graph-retry"
 import { FetchApplicationError } from "../api/network-error"
 import type { RetentionBudget } from "./retention-budget"
 import type { NetworkCircuit } from "./engine"
-import { MAX_LIST_PAGES, REQUEST_ATTEMPTS, BlobClaimError, DeleteConditionError, ImmutableBlobError, InventoryDamagedError, ProtectedBlobError, RequestTimeoutError, RetryableStorageError, StorageError, LargeStorageError, TokenError, isImmutabilityRefusal, requestFailure, storageError, storageFailure, withAbort, withRequestTimeout } from "./request"
+import { MAX_LIST_PAGES, REQUEST_ATTEMPTS, BlobClaimError, DeleteConditionError, ImmutableBlobError, InventoryDamagedError, ProtectedBlobError, RequestTimeoutError, RetryableStorageError, StorageError, StorageResponseError, LargeStorageError, TokenError, isImmutabilityRefusal, requestFailure, storageError, storageFailure, withAbort, withRequestTimeout } from "./request"
 
 const LEASE_RELEASE_TIMEOUT_MS = 15_000
 const deleteConfirmedUnchanged = new WeakSet<object>()
@@ -77,6 +77,9 @@ export interface BlobProtection {
   /** The container does not exist. */
   absent?: boolean
 }
+
+/** An answer about the protection of one backup that is not a complete listing. Its files count as possibly protected. */
+const unreadableProtection = () => new StorageResponseError("Azure Storage did not return a readable listing of immutability policies and legal holds.", undefined)
 
 /** Writes blobs to Azure or, for local accounts, to the encrypted store via the fetch bridge. */
 export class BlobWriter {
@@ -173,7 +176,7 @@ export class BlobWriter {
     let marker = ""
     const seen = new Set<string>()
     do {
-      if (seen.size >= MAX_LIST_PAGES) throw new Error(`Storage listing did not finish after ${MAX_LIST_PAGES} pages`)
+      if (seen.size >= MAX_LIST_PAGES) throw protection ? unreadableProtection() : new Error(`Storage listing did not finish after ${MAX_LIST_PAGES} pages`)
       const query = new URLSearchParams({ restype: "container", comp: "list", prefix: physicalPrefix ? prefix : backupBlobName(prefix), ...(delimiter ? { delimiter } : {}), ...(protection ? { include: "immutabilitypolicy,legalhold" } : {}), ...(marker ? { marker } : {}) })
       const xml = await this.request(`${container}?${query.toString()}`, { method: "GET" }, async (response) => {
         if (response.status === 404) {
@@ -188,8 +191,11 @@ export class BlobWriter {
           return null
         }
         if (!response.ok) throw await storageFailure(response, this.account)
+        const body = await response.text()
+        // A sign-in page of a proxy also arrives with 200. Without a listing nothing is known about the files.
+        if (protection && !/<Blobs(?:\s*\/)?>/.test(body)) throw unreadableProtection()
         if (protection) protection.answered = true
-        return response.text()
+        return body
       })
       if (xml === null) break
       const decode = (value: string) => value.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&")
@@ -218,7 +224,7 @@ export class BlobWriter {
       }
       // The marker is XML-escaped like the names; send back the name it stands for.
       marker = decode(/<NextMarker>([^<]+)<\/NextMarker>/.exec(xml)?.[1] ?? "")
-      if (marker && seen.has(marker)) throw new Error("Storage returned a repeated continuation marker")
+      if (marker && seen.has(marker)) throw protection ? unreadableProtection() : new Error("Storage returned a repeated continuation marker")
       seen.add(marker)
     } while (marker)
     return { blobs, prefixes, sizes, etags }

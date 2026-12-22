@@ -906,9 +906,13 @@ describe("retention of assigned groups in Azure backups", () => {
       expect(job.log.join("\n")).toContain("Kept 1 older backup protected by")
     })
 
-    it("still removes other backups when the lookup of one is refused", async () => {
+    it.each([
+      ["is refused", () => refusal("AuthorizationPermissionMismatch", 403)],
+      ["is a sign-in page", () => new Response("<html>Sign in to the network</html>")],
+      ["repeats a page", () => new Response("<Blobs></Blobs><NextMarker>same</NextMarker>")],
+    ])("still removes other backups when the lookup of one %s", async (_name, answer) => {
       const other = "backup-2026-08-02-020000/"
-      const azure = protectedAzure("", url => url.searchParams.get("prefix") === old ? refusal("AuthorizationPermissionMismatch", 403) : undefined)
+      const azure = protectedAzure("", url => url.searchParams.get("prefix") === old ? answer() : undefined)
       azure.folder(other)
       azure.seed(`${other}metadata.json`, COMPLETE_MANIFEST)
       const job = await runBackup(azure.createEngine())

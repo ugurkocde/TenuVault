@@ -69,6 +69,18 @@ Invoke-Step
       expect(result.changes.filter((change) => change.startsWith("policy"))).toEqual([])
     }, 30_000)
 
+    it.each([
+      ["keeps a longer default of the account", { Enabled: true, ImmutabilityPolicy: { ImmutabilityPeriodSinceCreationInDays: 365, State: "Unlocked" } }, [], "lifecycle 365"],
+      ["sets its own when the default of the account is shorter", { Enabled: true, ImmutabilityPolicy: { ImmutabilityPeriodSinceCreationInDays: 30, State: "Locked" } }, ["policy intune-backups 90", "policy intune-backups-large 90"], "lifecycle 90"],
+      ["sets its own when the default of the account is disabled", { Enabled: true, ImmutabilityPolicy: { ImmutabilityPeriodSinceCreationInDays: 365, State: "Disabled" } }, ["policy intune-backups 90", "policy intune-backups-large 90"], "lifecycle 90"],
+      ["sets its own when the account has version-level support without a default", { Enabled: true, ImmutabilityPolicy: null }, ["policy intune-backups 90", "policy intune-backups-large 90"], "lifecycle 90"],
+    ])("%s", (_name, ImmutableStorageWithVersioning, policies, lifecycle) => {
+      const result = run({ account: { ...account, ImmutableStorageWithVersioning } })
+      expect(result.error).toBeNull()
+      expect(result.changes.filter((change) => change.startsWith("policy"))).toEqual(policies)
+      expect(result.changes).toContain(lifecycle)
+    }, 30_000)
+
     it("changes nothing with -WhatIf", () => {
       expect(run({ account }, { WhatIf: true })).toEqual({ error: null, changes: [] })
     }, 30_000)
