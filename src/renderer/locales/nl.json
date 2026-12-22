@@ -7103,7 +7103,7 @@
       "aSelectedChannelNoLonger": "Een geselecteerd kanaal bestaat niet meer.",
       "aWatcherAlreadyRunsAgainst": "Er wordt al een watcher uitgevoerd voor dit opslagaccount, maar met deze aanmelding is het bijbehorende Automation account niet zichtbaar. Gebruik een account dat dit wel kan zien, zodat er geen tweede watcher wordt gemaakt.",
       "aWatcherInAzureCannot": "Een watcher in Azure kan een syslogcollector in uw netwerk niet bereiken. Zodra de watcher het overneemt, bewaakt alleen die wijzigingen in Intune en Voorwaardelijke toegang, dus syslogkanalen ontvangen er geen. Andere gebeurtenissen gaan daar nog steeds heen zolang TenuVault op deze computer draait. Meldingen met een syslogkanaal: {{1}}.",
-      "aWebhookChannelHereSends": "Een webhookkanaal verzendt hier een geheime header of een andere inhoudsindeling dan standaard-JSON. Een hier gemaakte watcher neemt beide over. Een eerder ingestelde watcher heeft daarvoor watcher-runbook 1.7.0 nodig, en het installatiescript moet opnieuw worden uitgevoerd met -WebhookUrl, -WebhookSecret, -WebhookPreset, -WebhookFormat en -WebhookHeaderName.",
+      "aWebhookChannelHereSends": "Een webhookkanaal verzendt hier een geheime header of een andere inhoudsindeling dan standaard-JSON. Een hier gemaakte watcher neemt beide over. Een eerder ingestelde watcher heeft daarvoor watcher-runbook 1.7.0 nodig, en het installatiescript moet opnieuw worden uitgevoerd met -WebhookUrl en de overige webhookparameters van dit kanaal.",
       "aWebhookChannelHereSendsIts": "Een webhookkanaal verstuurt hier het geheim in een headernaam die TenuVault of HTTP zelf gebruikt. Dat kanaal kan daarom niet naar een watcher worden gekopieerd. Geef de header eerst een andere naam in het kanaal en in het ontvangende systeem.",
       "adaptiveCardToATeams": "Adaptive Card naar een Teams Workflows-webhook.",
       "addAtLeastOneEmail": "Voeg ten minste één e-mailontvanger toe.",
@@ -7367,6 +7367,7 @@
       "theRecipientGroupsResolveTo": "De groepen met ontvangers bevatten samen meer dan {{1}} personen. Verzend in plaats daarvan naar het adres van een distributielijst.",
       "theResourceGroupOfThe": "De resourcegroep van de watcher is niet bekend. Voeg deze hierboven toe.",
       "theResourceProviderIsNot": "De resourceprovider {{1}} is nog niet geregistreerd in dit abonnement. Een eerste implementatie kan mislukken totdat een eigenaar deze registreert.",
+      "theSecretHasOnlySpaces": "Het geheim bestaat alleen uit spaties. Voer het opnieuw in.",
       "theSecretOfTheWebhook": "Het geheim van het webhookkanaal bevat een teken dat de watcher niet in een header kan versturen. Voer een nieuw geheim in het kanaal en in het ontvangende systeem in en ga daarna verder.",
       "theSetupChangedWhileIt": "De configuratie is gewijzigd terwijl deze werd gecontroleerd. Zet de configuratie voort om de huidige waarschuwingen te verzenden en te verifiëren.",
       "theSetupHasBeenRunning": "De configuratie wordt al 45 minuten uitgevoerd en is hier onderbroken. Zet de configuratie voort om Azure opnieuw te controleren.",
@@ -13059,7 +13060,8 @@
     "yourSavedChoiceIsSaved": "Uw opgeslagen keuze is {{savedDays}} dagen. Met Community geldt in plaats daarvan {{effectiveDays}} dagen, totdat een tenant Pro of MSP heeft.",
     "yourSavedMonthlyAndYearly": "Uw ingestelde maand- en jaarkopieën worden nog steeds bewaard. Voor wijzigen is Pro of MSP nodig.",
     "yourSignInHasThe": "Uw aanmelding heeft de machtigingen die deze services nodig hebben.",
-    "yourSignInLostAccess": "Uw aanmelding heeft geen toegang meer."
+    "yourSignInLostAccess": "Uw aanmelding heeft geen toegang meer.",
+    "lastCopyResultNotRead": "Het resultaat van de laatste kopie kon niet worden gelezen."
   },
   "settingsExplorer": {
     "allCategories": "Alle categorieën",

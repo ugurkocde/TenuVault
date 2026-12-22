@@ -1256,7 +1256,9 @@ describe("Secondary cloud backup copies", () => {
     // An account that was a primary target before keeps the overwriting role until an administrator removes it.
     expect(run("former-primary")).toMatchObject({ error: null, assignment: { RoleDefinitionId: copyRole.id } })
     expect(run("former-primary").output.join("\n")).toContain("Remove-AzRoleAssignment -ObjectId '00000000-0000-0000-0000-00000000aaaa' -RoleDefinitionId 'former-writer-role'")
+    expect(run("former-primary").output.join("\n")).toContain("also has 'Storage Blob Data Contributor' at /subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy")
     expect(run("default").output.join("\n")).not.toContain("Remove-AzRoleAssignment")
+    expect(run("default").output.join("\n")).not.toContain("also has")
     expect(run("saved-is-primary")).toMatchObject({ error: expect.stringContaining("would now be the primary storage account"), actions: [] })
     // A rerun without the secondary parameters checks the saved container and gives a new identity access.
     expect(run("saved-public")).toMatchObject({ error: expect.stringContaining("allows anonymous access"), actions: [] })
@@ -1270,6 +1272,9 @@ describe("Secondary cloud backup copies", () => {
     // A refused new second copy leaves the primary account as it is, or it would be its own second copy.
     expect(run("move")).toMatchObject({ error: null, primary: "stcontoso", saved: expect.stringContaining("/stcontosorecovery/") })
     expect(run("move").writes.indexOf("TenuVaultSecondaryStorage-11111111")).toBeLessThan(run("move").writes.indexOf("TenuVaultStorageAccount-11111111"))
+    // Nor does the backup identity get the role that overwrites on what is still the second copy.
+    expect(run("move-denied").actions.filter((action) => action.startsWith("grant") && action !== "grant audit-logs")).toEqual([])
+    expect(run("move").actions.indexOf("grant secondary")).toBeLessThan(run("move").actions.indexOf("grant intune-backups"))
     expect(run("move-denied")).toMatchObject({ error: expect.any(String), primary: "stcontosoold", saved: expect.stringContaining("/stcontoso/") })
     expect(run("move-off")).toMatchObject({ error: null, primary: "stcontoso", saved: "off" })
     // A profile can be removed whatever became of the second copy.

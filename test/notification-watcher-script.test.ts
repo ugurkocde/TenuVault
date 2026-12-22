@@ -5,7 +5,8 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import { intuneChangeDigest, mapAuditEvent, type AuditEventRaw } from "../src/shared/notifications/audit"
 import { canonicalJson, sha256Hex, type NotificationEnvelope } from "../src/shared/notifications/envelope"
-import { flatJsonBody, toCef } from "../src/shared/notifications/formats"
+import { flatJsonBody, toCef, webhookBody } from "../src/shared/notifications/formats"
+import { WEBHOOK_PRESET_INFO } from "../src/shared/notifications/webhook-presets"
 import formatsFixture from "./fixtures/notifications/formats.json"
 import { TEAMS_MESSAGE_BUDGET_BYTES, teamsPayloadBytes, teamsWorkflowsPayload } from "../src/shared/notifications/render"
 import { DEFAULT_CARD_LAYOUT, parseCardStyle } from "../src/shared/notifications/layout"
@@ -303,7 +304,10 @@ describe("Azure notification watcher scripts", () => {
       foreach ($case in @(@(401, 'top-secret', 'denied for top-secret'), @(429, '429', 'HTTP 429'), @(0, 'top-secret', 'The format of value top-secret is invalid.'), @(500, 'top-secret', 'HTTP 500'), @(404, '', 'Not found: /receiver/v1/http/sumo-credential'), @(0, '', 'No route to /receiver/v1/http/sumo-credential'), @(200, "line\`nbreak", ''))) {
         function Invoke-WebRequest { $e = [InvalidOperationException]::new($case[2]); if ($case[0]) { $e | Add-Member Response ([pscustomobject]@{ StatusCode = $case[0]; Headers = @{ 'Retry-After' = '7' } }) }; throw $e }
         try { Send-TvWebhook -Envelope $envelope -Url 'https://hooks.example.test/' -Secret $case[1] -Preset '' -HeaderName $(if ($case[1]) { 'X-Key' }) -DeviceVersion '1' } catch { "$(Get-TvHttpStatus $_.Exception)|$(Get-TvRetryAfterSeconds $_.Exception 30)|$($_.Exception.Message)" }
-      }`
+      }
+      # A signing key is not in a header, so a network error that repeats it is retried like any other.
+      function Invoke-WebRequest { throw [InvalidOperationException]::new('No such host: siem.contoso.invalid') }
+      try { Send-TvWebhook -Envelope $envelope -Url 'https://siem.contoso.invalid/' -Secret 'contoso' -Preset '' -DeviceVersion '1' } catch { "$(Get-TvHttpStatus $_.Exception)|$(Get-TvRetryAfterSeconds $_.Exception 30)|$($_.Exception.Message)" }`
     expect(execFileSync(pwsh!, ["-NoProfile", "-Command", command], { encoding: "utf8" }).trim().split(/\r?\n/)).toEqual([
       "401|7|Webhook delivery failed with HTTP 401.",
       "429|7|Webhook delivery failed with HTTP 429.",
@@ -313,6 +317,7 @@ describe("Azure notification watcher scripts", () => {
       "404|7|Webhook delivery failed with HTTP 404.",
       "0|30|Webhook delivery failed without a usable answer (InvalidOperationException).",
       expect.stringMatching(/^400\|\d+\|The webhook secret does not fit/),
+      "0|30|Webhook delivery failed without a usable answer (InvalidOperationException).",
     ])
   }, 60_000)
 
@@ -621,6 +626,24 @@ describe("Azure notification watcher scripts", () => {
     expect(run.state.pendingEnvelopes.every((entry: { attempts: number }) => entry.attempts === 0)).toBe(true)
     expect(run.state.destinationCooldowns.webhook).toBeTruthy()
     expect(run.state.deadEnvelopes).toEqual([])
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("sends the desktop app's content type with every newer webhook setting and keeps its own without any", () => {
+    const pairs = [
+      ...Object.entries(WEBHOOK_PRESET_INFO).flatMap(([preset, info]) => info.formats.map((format) => ({ preset, format, headerName: "" }))),
+      // A channel set up for an Elastic Agent before there were presets.
+      { preset: "", format: "" as const, headerName: "X-Elastic-Secret" },
+      { preset: "", format: "" as const, headerName: "" },
+    ]
+    const envelope = formatsFixture.cases[0]!.envelope as unknown as NotificationEnvelope
+    const command = `. '${runbookFile}' -LibraryOnly
+      $envelope = '${JSON.stringify(envelope).replace(/'/g, "''")}' | ConvertFrom-Json
+      foreach ($pair in ('${JSON.stringify(pairs)}' | ConvertFrom-Json)) { (Get-TvWebhookBody -Envelope $envelope -Format $pair.format -Preset $pair.preset -DeviceVersion '1' -HeaderName $pair.headerName).contentType }`
+    const sent = execFileSync(pwsh!, ["-NoProfile", "-Command", command], { encoding: "utf8" }).trim().split(/\r?\n/)
+    // Elastic Agent refuses anything but the exact value.
+    expect(sent.slice(0, -1)).toEqual(pairs.slice(0, -1).map(({ preset, format }) => webhookBody(envelope, { format: format || "envelope-v1", deviceVersion: "1", datadog: preset === "datadog" }).contentType))
+    expect(sent.at(-1)).toBe("application/json; charset=utf-8")
+    expect(sent[pairs.findIndex(({ preset }) => preset === "elastic-agent")]).toBe("application/json")
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("reports a missing webhook secret on a run without alerts", () => {

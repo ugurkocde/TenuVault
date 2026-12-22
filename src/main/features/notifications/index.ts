@@ -141,7 +141,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         url = checked.url
       }
       if (kind === "webhook") {
-        const settings = webhookSettings({ headerName: optionalText(body, "headerName", 64), headerValue: optionalText(body, "headerValue", 2000), signRequests: bool(body, "signRequests") ?? false }, body, true)
+        const settings = webhookSettings({ headerName: optionalText(body, "headerName", 64), headerValue: typedSecret(body), signRequests: bool(body, "signRequests") ?? false }, body, true)
         checkWebhookHeader(settings, null)
         ;({ headerName, headerValue, signRequests, format, preset } = settings)
       }
@@ -198,7 +198,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const checked = validateWebhookUrl(text(body, "url", 2000))
         if (!checked.ok) throw new FeatureError(checked.error)
         // A stored secret was entered for the stored address and never follows to another one.
-        if (channel.kind === "webhook" && channel.headerValue && checked.url !== channel.url && bool(body, "clearSecret") !== true && !optionalText(body, "headerValue", 2000) && !newPreset) {
+        if (channel.kind === "webhook" && channel.headerValue && checked.url !== channel.url && bool(body, "clearSecret") !== true && !typedSecret(body) && !newPreset) {
           throw new FeatureError("The address changed, so enter the secret again or remove it. TenuVault never sends a stored secret to a new address.")
         }
         changes.url = checked.url
@@ -206,10 +206,10 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         notes.push("URL replaced")
       }
       const clearSecret = bool(body, "clearSecret") === true
-      if (channel.kind === "webhook" && (body.headerName !== undefined || optionalText(body, "headerValue", 2000) !== null || clearSecret)) {
+      if (channel.kind === "webhook" && (body.headerName !== undefined || typedSecret(body) !== null || clearSecret)) {
         // Removing the secret also removes its header name: a name without a value is no header.
         const headerName = clearSecret ? null : body.headerName !== undefined ? optionalText(body, "headerName", 64) : channel.headerName
-        const replaced = optionalText(body, "headerValue", 2000)
+        const replaced = typedSecret(body)
         const headerValue = clearSecret ? null : replaced ?? channel.headerValue
         // Checked below against the preset the channel ends up with, which may fix the header name.
         changes.headerName = headerValue ? headerName : null
@@ -222,7 +222,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const secret = changes.headerValue !== undefined ? changes.headerValue : channel.headerValue
         if (signRequests && !secret) throw new FeatureError("Request signing needs a secret value.")
         // A signing key never left this computer, so it does not become a header value.
-        if (!signRequests && channel.signRequests && channel.headerValue && !newPreset && !optionalText(body, "headerValue", 2000)) throw new FeatureError("The stored secret is a signing key and is never sent. To turn signing off, enter a new secret for the header or remove the stored one.")
+        if (!signRequests && channel.signRequests && channel.headerValue && !newPreset && !typedSecret(body)) throw new FeatureError("The stored secret is a signing key and is never sent. To turn signing off, enter a new secret for the header or remove the stored one.")
         changes.signRequests = signRequests
         notes.push(signRequests ? "signing on" : "signing off")
       }
@@ -780,6 +780,13 @@ function summaryFor(kind: ChannelRecord["kind"], url: string | null, webhook?: P
   return `POST to ${urlHost(url) ?? "a webhook"} as ${WEBHOOK_FORMAT_INFO[format].label}${preset === "generic" ? "" : ` (${WEBHOOK_PRESET_INFO[preset].label})`}.`
 }
 
+/** The webhook secret typed in the dialog. One of only spaces would count as none and remove the stored secret. */
+function typedSecret(body: Body): string | null {
+  const secret = optionalText(body, "headerValue", 2000)
+  if (secret === "") throw new FeatureError("The secret has only spaces. Enter it again.")
+  return secret
+}
+
 type WebhookSettings = Pick<ChannelRecord, "headerName" | "headerValue" | "signRequests"> & { format: NonNullable<ChannelRecord["format"]>; preset: NonNullable<ChannelRecord["preset"]> }
 
 /**
@@ -803,7 +810,7 @@ function webhookSettings(current: Pick<ChannelRecord, "headerName" | "headerValu
   }
   let { headerName, headerValue, signRequests } = current
   // A stored secret belongs to the platform it was entered for and never goes to another one.
-  if (!creating && preset !== stored.preset && !optionalText(body, "headerValue", 2000)) {
+  if (!creating && preset !== stored.preset && !typedSecret(body)) {
     headerName = optionalText(body, "headerName", 64)
     headerValue = null
   }

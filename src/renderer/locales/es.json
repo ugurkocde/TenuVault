@@ -7103,7 +7103,7 @@
       "aSelectedChannelNoLonger": "Un canal seleccionado ya no existe.",
       "aWatcherAlreadyRunsAgainst": "Ya hay un watcher en ejecución para esta cuenta de almacenamiento, pero este inicio de sesión no puede ver su Automation account. Use una cuenta que sí pueda, para que no se cree un segundo watcher.",
       "aWatcherInAzureCannot": "Un monitor en Azure no puede llegar a un recopilador de syslog de su red. Cuando toma el relevo, solo él supervisa los cambios de Intune y de Acceso condicional, así que los canales de syslog no reciben ninguno. Los demás eventos siguen llegando allí mientras TenuVault se ejecuta en este equipo. Alertas con un canal de syslog: {{1}}.",
-      "aWebhookChannelHereSends": "Un canal de webhook envía aquí un encabezado secreto o un formato de cuerpo distinto de JSON estándar. Un monitor creado aquí copia ambos. Un monitor configurado antes necesita el runbook 1.7.0 y volver a ejecutar el script de configuración con -WebhookUrl, -WebhookSecret, -WebhookPreset, -WebhookFormat y -WebhookHeaderName para hacer lo mismo.",
+      "aWebhookChannelHereSends": "Un canal de webhook envía aquí un encabezado secreto o un formato de cuerpo distinto de JSON estándar. Un monitor creado aquí copia ambos. Un monitor configurado antes necesita el runbook 1.7.0 y volver a ejecutar el script de configuración con -WebhookUrl y los demás parámetros de webhook de este canal para hacer lo mismo.",
       "aWebhookChannelHereSendsIts": "Un canal webhook envía aquí su secreto en un nombre de encabezado que usa TenuVault o el propio HTTP, por lo que ese canal no se puede copiar en un watcher. Asigne primero otro nombre al encabezado en el canal y en el sistema receptor.",
       "adaptiveCardToATeams": "Tarjeta adaptable a un webhook de Flujos de trabajo de Teams.",
       "addAtLeastOneEmail": "Agregue al menos un destinatario de correo electrónico.",
@@ -7367,6 +7367,7 @@
       "theRecipientGroupsResolveTo": "Los grupos de destinatarios incluyen a más de {{1}} personas. Envíe en su lugar a la dirección de una lista de distribución.",
       "theResourceGroupOfThe": "Se desconoce el grupo de recursos del watcher. Agréguelo arriba.",
       "theResourceProviderIsNot": "El proveedor de recursos {{1}} todavía no está registrado en esta suscripción. Una primera implementación puede fallar hasta que un propietario lo registre.",
+      "theSecretHasOnlySpaces": "El secreto solo contiene espacios. Vuelva a introducirlo.",
       "theSecretOfTheWebhook": "El secreto del canal webhook contiene un carácter que el monitor no puede enviar en un encabezado. Introduzca un secreto nuevo en el canal y en el sistema receptor y, a continuación, continúe.",
       "theSetupChangedWhileIt": "La configuración inicial cambió mientras se comprobaba. Continúela para enviar y verificar las alertas actuales.",
       "theSetupHasBeenRunning": "La configuración inicial lleva 45 minutos en ejecución y se ha pausado aquí. Continúela para volver a comprobar Azure.",
@@ -13059,7 +13060,8 @@
     "yourSavedChoiceIsSaved": "Su elección guardada es de {{savedDays}} días. En Community se aplica como {{effectiveDays}} días hasta que un inquilino tenga Pro o MSP.",
     "yourSavedMonthlyAndYearly": "Las copias mensuales y anuales que configuró se siguen conservando. Para cambiarlas se necesita Pro o MSP.",
     "yourSignInHasThe": "Su inicio de sesión tiene los permisos que necesitan estos servicios.",
-    "yourSignInLostAccess": "Su inicio de sesión ha perdido el acceso."
+    "yourSignInLostAccess": "Su inicio de sesión ha perdido el acceso.",
+    "lastCopyResultNotRead": "No se pudo leer el resultado de la última copia."
   },
   "settingsExplorer": {
     "allCategories": "Todas las categorías",

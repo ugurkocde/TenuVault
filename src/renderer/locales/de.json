@@ -7103,7 +7103,7 @@
       "aSelectedChannelNoLonger": "Ein ausgewählter Kanal ist nicht mehr vorhanden.",
       "aWatcherAlreadyRunsAgainst": "Für dieses Speicherkonto läuft bereits ein Watcher, aber diese Anmeldung kann sein Automation account nicht sehen. Verwenden Sie ein Konto, das dies kann, damit kein zweiter Watcher erstellt wird.",
       "aWatcherInAzureCannot": "Ein Watcher in Azure kann einen Syslog-Kollektor in Ihrem Netzwerk nicht erreichen. Sobald er übernimmt, überwacht nur er Änderungen in Intune und Conditional Access, daher erhalten Syslog-Kanäle keine davon. Andere Ereignisse gehen weiterhin dorthin, solange TenuVault auf diesem Computer läuft. Benachrichtigungen mit einem Syslog-Kanal: {{1}}.",
-      "aWebhookChannelHereSends": "Ein Webhook-Kanal sendet hier einen geheimen Header oder ein anderes Inhaltsformat als Standard-JSON. Ein hier erstellter Watcher übernimmt beides. Ein früher eingerichteter Watcher benötigt dafür das Watcher-Runbook 1.7.0, und das Einrichtungsskript muss erneut mit -WebhookUrl, -WebhookSecret, -WebhookPreset, -WebhookFormat und -WebhookHeaderName ausgeführt werden.",
+      "aWebhookChannelHereSends": "Ein Webhook-Kanal sendet hier einen geheimen Header oder ein anderes Inhaltsformat als Standard-JSON. Ein hier erstellter Watcher übernimmt beides. Ein früher eingerichteter Watcher benötigt dafür das Watcher-Runbook 1.7.0, und das Einrichtungsskript muss erneut mit -WebhookUrl und den übrigen Webhook-Parametern dieses Kanals ausgeführt werden.",
       "aWebhookChannelHereSendsIts": "Ein Webhook-Kanal hier sendet sein Geheimnis in einem Headernamen, den TenuVault oder HTTP selbst verwendet. Dieser Kanal kann daher nicht in einen Watcher kopiert werden. Geben Sie dem Header zuerst im Kanal und im empfangenden System einen anderen Namen.",
       "adaptiveCardToATeams": "Adaptive Card an einen Teams Workflows-Webhook.",
       "addAtLeastOneEmail": "Fügen Sie mindestens einen E-Mail-Empfänger hinzu.",
@@ -7367,6 +7367,7 @@
       "theRecipientGroupsResolveTo": "Die Empfängergruppen umfassen mehr als {{1}} Personen. Senden Sie stattdessen an die Adresse einer Verteilerliste.",
       "theResourceGroupOfThe": "Die Ressourcengruppe des Watchers ist nicht bekannt. Geben Sie sie oben an.",
       "theResourceProviderIsNot": "Der Ressourcenanbieter {{1}} ist in diesem Abonnement noch nicht registriert. Eine erste Bereitstellung kann fehlschlagen, bis ein Besitzer ihn registriert.",
+      "theSecretHasOnlySpaces": "Das Geheimnis besteht nur aus Leerzeichen. Geben Sie es erneut ein.",
       "theSecretOfTheWebhook": "Das Geheimnis des Webhook-Kanals enthält ein Zeichen, das der Watcher nicht in einem Header senden kann. Geben Sie im Kanal und im empfangenden System ein neues Geheimnis ein, und fahren Sie dann fort.",
       "theSetupChangedWhileIt": "Die Einrichtung hat sich während der Prüfung geändert. Setzen Sie sie fort, um die aktuellen Warnungen zu senden und zu überprüfen.",
       "theSetupHasBeenRunning": "Die Einrichtung läuft seit 45 Minuten und wurde hier angehalten. Setzen Sie sie fort, um Azure erneut zu prüfen.",
@@ -13059,7 +13060,8 @@
     "yourSavedChoiceIsSaved": "Ihre gespeicherte Auswahl beträgt {{savedDays}} Tage. Mit Community gelten {{effectiveDays}} Tage, bis ein Mandant Pro oder MSP hat.",
     "yourSavedMonthlyAndYearly": "Ihre gespeicherten Monats- und Jahreskopien bleiben weiterhin erhalten. Zum Ändern benötigen Sie Pro oder MSP.",
     "yourSignInHasThe": "Ihre Anmeldung verfügt über die Berechtigungen, die diese Dienste benötigen.",
-    "yourSignInLostAccess": "Ihre Anmeldung hat den Zugriff verloren."
+    "yourSignInLostAccess": "Ihre Anmeldung hat den Zugriff verloren.",
+    "lastCopyResultNotRead": "Das Ergebnis der letzten Kopie konnte nicht gelesen werden."
   },
   "settingsExplorer": {
     "allCategories": "Alle Kategorien",

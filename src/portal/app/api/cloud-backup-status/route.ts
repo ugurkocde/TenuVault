@@ -44,22 +44,30 @@ export async function POST(request: NextRequest) {
     }
     const accessToken = (await tokenResponse.json()).access_token
 
-    const [response, copyResponse] = await Promise.all([cloudStatusBlobName(tenantId), cloudCopyStatusBlobName(tenantId)].map((blob) =>
-      fetch(`https://${storageAccountName}.blob.core.windows.net/${BACKUP_CONTAINER}/${blobPath(blob)}`, { headers: storageHeaders(accessToken) })))
-    const refused = [response!, copyResponse!].find((answer) => !answer.ok && answer.status !== 404)
-    if (refused) {
+    const read = (blob: string) => fetch(`https://${storageAccountName}.blob.core.windows.net/${BACKUP_CONTAINER}/${blobPath(blob)}`, { headers: storageHeaders(accessToken) })
+    // The run's status never depends on this second read. A copy result that cannot be read says so.
+    const readCopy = async () => {
+      try {
+        const answer = await read(cloudCopyStatusBlobName(tenantId))
+        if (answer.status === 404) return { secondaryCopy: null }
+        return answer.ok ? { secondaryCopy: parseSecondaryCopy(await answer.json(), tenantId) } : { secondaryCopyUnavailable: true }
+      } catch {
+        return { secondaryCopyUnavailable: true }
+      }
+    }
+    const [response, copy] = await Promise.all([read(cloudStatusBlobName(tenantId)), readCopy()])
+    if (response.status === 404) return NextResponse.json({ cloudStatus: null, ...copy })
+    if (!response.ok) {
       return NextResponse.json(
-        { error: `Cloud backup status is unavailable (${refused.status}). Check storage access and try again.` },
+        { error: `Cloud backup status is unavailable (${response.status}). Check storage access and try again.` },
         { status: 502 },
       )
     }
-    const secondaryCopy = copyResponse!.ok ? parseSecondaryCopy(await copyResponse!.json().catch(() => null), tenantId) : null
-    if (response!.status === 404) return NextResponse.json({ cloudStatus: null, secondaryCopy })
     let parsed: unknown
     try {
-      parsed = await response!.json()
+      parsed = await response.json()
     } catch {
-      return NextResponse.json({ cloudStatus: null, secondaryCopy })
+      return NextResponse.json({ cloudStatus: null, ...copy })
     }
     const auditBlob = cloudAuditStatusBlobName(parsed, tenantId)
     let auditStatus: unknown
@@ -74,7 +82,7 @@ export async function POST(request: NextRequest) {
         // Schedule status is still usable if the audit status cannot be read.
       }
     }
-    return NextResponse.json({ cloudStatus: parseCloudStatus(parsed, tenantId, auditStatus), secondaryCopy })
+    return NextResponse.json({ cloudStatus: parseCloudStatus(parsed, tenantId, auditStatus), ...copy })
   } catch (error) {
     if (error instanceof Error && (error.name === 'FetchApplicationError' || error.name === 'FetchPreconditionError')) {
       return NextResponse.json({ error: error.message }, { status: 502 })

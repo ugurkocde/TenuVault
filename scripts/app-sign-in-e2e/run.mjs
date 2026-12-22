@@ -70,6 +70,9 @@ class Session {
   async open() {
     this.app = await launch(this.executable, this.profile, shots, { start: this.target.start, updatesManaged: false })
     assert(await this.app.waitFor("Boolean(window.tenuvault?.auth)", 60_000), "The app has no window.")
+    // The page answers /api requests only once its own script ran, which is just before it draws anything.
+    // An earlier request goes to the browser's fetch and fails at once with "Failed to fetch".
+    assert(await this.app.waitFor(`Boolean(document.getElementById("root")?.childElementCount)`, 60_000), "The app did not start its page.")
     // The nightly under test stays the one that runs: launch() refuses another version.
     await this.bridge("preferences.set", { autoUpdate: false })
   }

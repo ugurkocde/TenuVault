@@ -7103,7 +7103,7 @@
       "aSelectedChannelNoLonger": "A selected channel no longer exists.",
       "aWatcherAlreadyRunsAgainst": "A watcher already runs against this storage account, but this sign-in cannot see its Automation account. Use an account that can, so a second watcher is not created.",
       "aWatcherInAzureCannot": "A watcher in Azure cannot reach a syslog collector inside your network. Once it takes over, it alone watches Intune and Conditional Access changes, so syslog channels get none of them. Other events still go there while TenuVault runs on this computer. Alerts with a syslog channel: {{1}}.",
-      "aWebhookChannelHereSends": "A webhook channel here sends a secret header or a body format other than Standard JSON. A watcher created here copies both. A watcher set up earlier needs watcher runbook 1.7.0 and the setup script run again with -WebhookUrl, -WebhookSecret, -WebhookPreset, -WebhookFormat and -WebhookHeaderName to do the same.",
+      "aWebhookChannelHereSends": "A webhook channel here sends a secret header or a body format other than Standard JSON. A watcher created here copies both. A watcher set up earlier needs watcher runbook 1.7.0 and the setup script run again with -WebhookUrl and the other webhook parameters of this channel to do the same.",
       "aWebhookChannelHereSendsIts": "A webhook channel here sends its secret in a header name that TenuVault or HTTP itself uses, so that channel cannot be copied into a watcher. Give the header another name in the channel and in the receiving system first.",
       "adaptiveCardToATeams": "Adaptive Card to a Teams Workflows webhook.",
       "addAtLeastOneEmail": "Add at least one email recipient.",
@@ -7367,6 +7367,7 @@
       "theRecipientGroupsResolveTo": "The recipient groups resolve to more than {{1}} people. Send to a distribution list address instead.",
       "theResourceGroupOfThe": "The resource group of the watcher is not known. Add it above.",
       "theResourceProviderIsNot": "The {{1}} resource provider is not registered in this subscription yet. A first deployment can fail until an owner registers it.",
+      "theSecretHasOnlySpaces": "The secret has only spaces. Enter it again.",
       "theSecretOfTheWebhook": "The secret of the webhook channel has a character that the watcher cannot send in a header. Enter a new secret in the channel and in the receiving system, then continue.",
       "theSetupChangedWhileIt": "The setup changed while it was being checked. Continue it to send and verify the current alerts.",
       "theSetupHasBeenRunning": "The setup has been running for 45 minutes and paused here. Continue it to check Azure again.",
@@ -13059,7 +13060,8 @@
     "yourSavedChoiceIsSaved": "Your saved choice is {{savedDays}} days. On Community it takes effect as {{effectiveDays}} days until a tenant is on Pro or MSP.",
     "yourSavedMonthlyAndYearly": "Your saved monthly and yearly copies are still kept. Changing them needs Pro or MSP.",
     "yourSignInHasThe": "Your sign-in has the permissions these services need.",
-    "yourSignInLostAccess": "Your sign-in lost access."
+    "yourSignInLostAccess": "Your sign-in lost access.",
+    "lastCopyResultNotRead": "The result of the last copy could not be read."
   },
   "settingsExplorer": {
     "allCategories": "All categories",

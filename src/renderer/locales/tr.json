@@ -7103,7 +7103,7 @@
       "aSelectedChannelNoLonger": "Seçili bir kanal artık mevcut değil.",
       "aWatcherAlreadyRunsAgainst": "Bu depolama hesabında zaten bir izleyici çalışıyor ancak bu oturum, izleyicinin Automation account kaynağını göremiyor. İkinci bir izleyici oluşturulmaması için bunu görebilen bir hesap kullanın.",
       "aWatcherInAzureCannot": "Azure'daki bir izleyici ağınızdaki bir syslog toplayıcısına ulaşamaz. Devraldığında Intune ve Koşullu Erişim değişikliklerini yalnızca o izler, bu nedenle syslog kanalları hiçbirini almaz. Diğer olaylar TenuVault bu bilgisayarda çalıştığı sürece oraya gitmeye devam eder. Syslog kanalı olan uyarılar: {{1}}.",
-      "aWebhookChannelHereSends": "Buradaki bir webhook kanalı gizli üst bilgi veya Standart JSON dışında bir gövde biçimi gönderiyor. Burada oluşturulan izleyici ikisini de kopyalar. Daha önce kurulan bir izleyicinin aynısını yapması için 1.7.0 izleyici runbook'u ve kurulum betiğinin -WebhookUrl, -WebhookSecret, -WebhookPreset, -WebhookFormat ve -WebhookHeaderName ile yeniden çalıştırılması gerekir.",
+      "aWebhookChannelHereSends": "Buradaki bir webhook kanalı gizli üst bilgi veya Standart JSON dışında bir gövde biçimi gönderiyor. Burada oluşturulan izleyici ikisini de kopyalar. Daha önce kurulan bir izleyicinin aynısını yapması için 1.7.0 izleyici runbook'u ve kurulum betiğinin -WebhookUrl ve bu kanalın diğer webhook parametreleriyle yeniden çalıştırılması gerekir.",
       "aWebhookChannelHereSendsIts": "Buradaki bir webhook kanalı gizli değerini TenuVault'un veya HTTP'nin kendisinin kullandığı bir üst bilgi adıyla gönderiyor, bu nedenle bu kanal bir izleyiciye kopyalanamaz. Önce üst bilgiye kanalda ve alıcı sistemde başka bir ad verin.",
       "adaptiveCardToATeams": "Bir Teams Workflows Webhook'una Uyarlamalı Kart.",
       "addAtLeastOneEmail": "En az bir e-posta alıcısı ekleyin.",
@@ -7367,6 +7367,7 @@
       "theRecipientGroupsResolveTo": "Alıcı grupları {{1}} kişiden fazlasını içeriyor. Bunun yerine bir dağıtım listesi adresine gönderin.",
       "theResourceGroupOfThe": "İzleyicinin kaynak grubu bilinmiyor. Yukarıda ekleyin.",
       "theResourceProviderIsNot": "{{1}} kaynak sağlayıcısı bu abonelikte henüz kayıtlı değil. Owner rolüne sahip biri onu kaydedene kadar ilk dağıtım başarısız olabilir.",
+      "theSecretHasOnlySpaces": "Gizli değer yalnızca boşluklardan oluşuyor. Yeniden girin.",
       "theSecretOfTheWebhook": "Webhook kanalının gizli değeri, izleyicinin bir başlıkta gönderemeyeceği bir karakter içeriyor. Kanalda ve alıcı sistemde yeni bir gizli değer girin, ardından devam edin.",
       "theSetupChangedWhileIt": "Kurulum denetlenirken değişti. Geçerli uyarıları gönderip doğrulamak için kuruluma devam edin.",
       "theSetupHasBeenRunning": "Kurulum 45 dakikadır çalışıyor ve burada duraklatıldı. Azure'u yeniden denetlemek için kuruluma devam edin.",
@@ -13059,7 +13060,8 @@
     "yourSavedChoiceIsSaved": "Kayıtlı seçiminiz: {{savedDays}} gün. Bir kiracı Pro veya MSP planına geçene kadar Community planında {{effectiveDays}} gün olarak uygulanır.",
     "yourSavedMonthlyAndYearly": "Kaydettiğiniz aylık ve yıllık kopyalar tutulmaya devam eder. Değiştirmek için Pro veya MSP gerekir.",
     "yourSignInHasThe": "Oturumunuz bu hizmetlerin gerektirdiği izinlere sahip.",
-    "yourSignInLostAccess": "Oturumunuz erişimini kaybetti."
+    "yourSignInLostAccess": "Oturumunuz erişimini kaybetti.",
+    "lastCopyResultNotRead": "Son kopyanın sonucu okunamadı."
   },
   "settingsExplorer": {
     "allCategories": "Tüm kategoriler",
