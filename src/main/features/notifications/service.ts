@@ -983,6 +983,12 @@ const WATCHER_EVENT_TYPES = ["intune.change", "entra.change", "backup.failed", "
 /** This computer and a syslog collector inside the network cannot be reached from Azure, so they have no watcher destination. */
 const watcherKind = (kind: ChannelRecord["kind"]): WatcherDestination | null => kind === "email" ? "mail" : kind === "local" || kind === "syslog" ? null : kind
 
+/** A watcher before the mass change alert, or one not heard from yet, may refuse the whole alerts file when it names that event. */
+function watcherLacksMassChange(deps: FeatureDeps, tenantId: string): boolean {
+  const watch = auditWatchOf(deps, tenantId)
+  return Boolean(watch?.externalWatcher) && !versionAtLeast(watch?.watcherCheck?.runbookVersion ?? "0", MASS_CHANGE_RUNBOOK_VERSION)
+}
+
 /** Use copied IDs when available. Legacy and manually configured destinations can be
  * associated only when exactly one enabled channel of that kind is used by alerts.
  * Persist that decision so removing a channel never transfers its Azure destination. */
@@ -991,12 +997,19 @@ export function watcherBindings(deps: FeatureDeps, tenantId: string, deployment?
   if (!deployment && watch?.watcherAlertsSync?.bindings) return watch.watcherAlertsSync.bindings
   const completed = deployment ?? deps.records.list<WatcherDeployRecord>(DOMAINS.notificationWatcherDeploy, tenantId)
     .filter((record) => record.state === "complete").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
-  const used = new Set(rulesOf(deps, tenantId).filter((rule) => rule.enabled).flatMap((rule) => rule.channelIds))
-  const channels = channelsOf(deps, tenantId).filter((channel) => channel.enabled && used.has(channel.id))
+  const rules = rulesOf(deps, tenantId).filter((rule) => rule.enabled)
+  const channelsUsedBy = (selected: typeof rules) => {
+    const used = new Set(selected.flatMap((rule) => rule.channelIds))
+    return channelsOf(deps, tenantId).filter((channel) => channel.enabled && used.has(channel.id))
+  }
+  // The other alerts decide first: a mass change alert on a second channel must not leave them without a destination.
+  const channels = channelsUsedBy(rules.filter((rule) => rule.eventTypes.some((type) => type !== "test" && type !== MASS_CHANGE_EVENT)))
+  const massChannels = deployment || !watcherLacksMassChange(deps, tenantId) ? channelsUsedBy(rules) : []
   const bindings: WatcherBindings = {}
   for (const kind of completed?.plan.destinationKinds ?? WATCHER_DESTINATIONS) {
     const copied = completed?.copiedChannels.find((channel) => channel.kind === kind)
-    const matching = channels.filter((channel) => watcherKind(channel.kind) === kind)
+    const ofKind = (list: typeof channels) => list.filter((channel) => watcherKind(channel.kind) === kind)
+    const matching = ofKind(channels).length ? ofKind(channels) : ofKind(massChannels)
     if (copied) bindings[kind] = copied.channelId
     else if (matching.length === 1) bindings[kind] = matching[0]!.id
   }
@@ -1015,9 +1028,8 @@ export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, optio
   /** Mass change alerts the watcher's runbook does not know yet. */
   const needsNewerRunbook: string[] = []
   const paused = options.paused ?? watch?.watcherAlertsSync?.paused ?? false
-  // A watcher before the mass change alert, or one not heard from yet, may refuse the whole file when it names that event. A new setup requires the newer runbook instead.
-  const runbook = watch?.externalWatcher && options.requireOwnership !== false ? watch.watcherCheck?.runbookVersion ?? "0" : null
-  const olderRunbook = runbook !== null && !versionAtLeast(runbook, MASS_CHANGE_RUNBOOK_VERSION)
+  // A new setup requires the newer runbook instead.
+  const olderRunbook = options.requireOwnership !== false && watcherLacksMassChange(deps, tenantId)
   for (const rule of rulesOf(deps, tenantId)) {
     if (!rule.enabled || paused) continue
     const eventTypes = rule.eventTypes.filter((type) => type !== "test" && !(type === MASS_CHANGE_EVENT && olderRunbook))
@@ -1224,6 +1236,12 @@ export async function previewChangeAlert(deps: FeatureDeps, tenantId: string, al
   for (const service of services) {
     const source = SOURCES[service]
     const collected: AuditChange[] = []
+    // Watching plans each check on its own, so the week is planned in check sized batches: one summary per
+    // batch, or each change on its own up to the limit of one check. A check takes a limited number of events,
+    // counted before any filter.
+    const windowMs = Math.max(5, watch.intervalMinutes) * 60_000
+    const inWindow = new Map<number, number>()
+    const batchOf = new Map<AuditChange, string>()
     let read = 0
     let pages = 0
     let path: string | null = source.freshPath(since)
@@ -1236,8 +1254,13 @@ export async function previewChangeAlert(deps: FeatureDeps, tenantId: string, al
         if (response.status !== 200) throw new Error(graphError(response.body, response.status))
         for (const raw of Array.isArray(response.body.value) ? (response.body.value as Array<Record<string, unknown>>) : []) {
           read++
+          const window = Math.floor(Date.parse(String(raw.activityDateTime)) / windowMs)
+          const before = inWindow.get(window) ?? 0
+          inWindow.set(window, before + 1)
           const change = source.map(raw)
-          if (change) collected.push(change)
+          if (!change) continue
+          collected.push(change)
+          batchOf.set(change, `${window}:${Math.floor(before / MAX_AUDIT_EVENTS_PER_POLL)}`)
         }
         path = nextPath(response.body)
       }
@@ -1247,15 +1270,14 @@ export async function previewChangeAlert(deps: FeatureDeps, tenantId: string, al
     const filtered = filterAuditChanges(collected, { categories: service === "intune" ? watch.categories : [], ownAppId: profile?.clientId ?? null, ignoreOwnChanges: watch.ignoreOwnChanges })
     filtered.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
     result.services.push({ service, read, changes: filtered.length, capped: Boolean(path), error })
-    // Watching plans each poll on its own, so the week is planned in poll sized windows: one
-    // summary per window, or each change on its own up to the per-check limit of each window.
-    const windowMs = Math.max(5, watch.intervalMinutes) * 60_000
-    const windows = new Map<number, AuditChange[]>()
+    const batches = new Map<string, AuditChange[]>()
     for (const change of filtered) {
-      const key = Math.floor(Date.parse(change.at) / windowMs)
-      windows.set(key, [...(windows.get(key) ?? []), change])
+      const key = batchOf.get(change)!
+      const batch = batches.get(key)
+      if (batch) batch.push(change)
+      else batches.set(key, [change])
     }
-    for (const changes of windows.values()) {
+    for (const changes of batches.values()) {
       for (const planned of planChangeAlerts(service, changes, [{ ...alert, enabled: true }], { tenantId: tenant, tenantName: profile?.name ?? null, includeActor: false, source: "desktop" })) envelopes.push(planned.envelope)
     }
   }

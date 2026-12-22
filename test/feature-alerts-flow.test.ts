@@ -51,6 +51,19 @@ describe("checking an alert against the last days", () => {
     expect(outboxOf(w.deps, TENANT_A)).toHaveLength(0)
   })
 
+  it("never shows a mass change alert that one check could not raise", async () => {
+    const edits = (count: number) => Array.from({ length: count }, (_, index) => ({ ...fixture.events[0]!, id: `edit-${index}`, activityDateTime: "2026-10-16T08:00:00Z", resources: [{ ...fixture.events[0]!.resources[0]!, resourceId: `policy-${index}` }] }))
+    const w = world()
+    const preview = async (count: number, changed: number) => {
+      const events = edits(count)
+      w.deps.graph = async () => (async () => ({ status: 200, body: { value: events } })) as never
+      return (await call(w.api, PATH, { tenantId: TENANT_A, action: "preview-rule", eventTypes: ["intune.massChange"], minSeverity: "critical", massChange: { deleted: null, changed, changeTypes: ["updated"] } })).body.total
+    }
+    expect(await preview(500, 500)).toBe(1)
+    // A check takes 500 events, so 501 changes are two checks.
+    expect(await preview(501, 501)).toBe(0)
+  })
+
   it("plans each check interval on its own, as watching does", async () => {
     const many = Array.from({ length: 30 }, (_, index) => ({ ...fixture.events[0]!, id: `bulk-${index}`, activityDateTime: new Date(Date.parse("2026-10-16T08:00:00Z") + index * 60 * 60_000).toISOString(), resources: [{ ...fixture.events[0]!.resources[0]!, displayName: `Policy ${index}`, resourceId: `id-${index}` }] }))
     const w = world()
@@ -381,6 +394,20 @@ describe("updating the Azure watcher's alerts from the app", () => {
     saveAuditWatch(w.deps, TENANT_A, { externalWatcher: false }, { actor: null, reason: "test" })
     expect((await call(w.api, PATH, { tenantId: TENANT_A, action: "push-watcher-alerts" })).status).toBe(409)
     expect((await call(w.api, PATH, { tenantId: TENANT_B, action: "push-watcher-alerts" })).status).toBe(402)
+  })
+
+  it("keeps the destination of the other alerts when a mass change alert uses a second channel", async () => {
+    const w = world()
+    const first = await webhook(w), second = await webhook(w)
+    const add = (title: string, body: Record<string, unknown>) => call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title, ...body })
+    await add("Compliance", { channelIds: [first], eventTypes: ["intune.change"] })
+    await add("Mass", { channelIds: [second], eventTypes: ["intune.massChange"], minSeverity: "critical", massChange: { deleted: 5, changed: null, changeTypes: [] } })
+    const check = (runbookVersion: string) => saveAuditWatch(w.deps, TENANT_A, { externalWatcher: true, watcherCheck: { checkedAt: NOW.toISOString(), lastRunAt: NOW.toISOString(), stale: false, error: null, runbookVersion } }, { actor: null, reason: "test" })
+    check("1.8.0")
+    expect(watcherAlertsDocument(w.deps, TENANT_A)).toMatchObject({ document: { state: "active", alerts: [{ title: "Compliance", destinations: [first] }] }, needsNewerRunbook: ["Mass"] })
+    // The watcher has one webhook. After an upgrade it stays the one of the other alerts, and the app says what is left out.
+    check("1.9.0")
+    expect(watcherAlertsDocument(w.deps, TENANT_A)).toMatchObject({ document: { state: "active", alerts: [{ title: "Compliance", destinations: [first] }] }, skipped: ["Mass"] })
   })
 
   it("hands change alerts to a watcher by hand only when it knows the mass change alert", async () => {
