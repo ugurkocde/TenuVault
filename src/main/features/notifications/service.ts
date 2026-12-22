@@ -40,6 +40,9 @@ import {
 const DELIVERY_TIMEOUT_MS = 10_000
 const MAX_ATTEMPTS = 5
 const MAX_COOLDOWN_MS = 3_600_000
+/** Half of the outbox, shared by the syslog channels of a tenant. */
+const MAX_SYSLOG_WAITING = MAX_RECORDS / 2
+const RETRY_WAIT_MS = 30_000
 const RETRY_BACKOFF_MS = [30_000, 120_000, 600_000, 1_800_000]
 const MAX_AUDIT_EVENTS_PER_POLL = 500
 const AUDIT_OVERLAP_MS = 30 * 60_000
@@ -223,13 +226,15 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
     }
   }
   if (toQueue.length) {
-    if (existing.filter((entry) => entry.state === "pending").length + toQueue.length > MAX_RECORDS) {
+    const crowdedOut = syslogOverflow(channelsOf(deps, tenant), existing, toQueue)
+    if (existing.filter((entry) => entry.state === "pending").length - crowdedOut.length + toQueue.length > MAX_RECORDS) {
       throw new Error("The notification queue is full. Check pending deliveries and retry after they clear.")
     }
     deps.records.batch(() => {
-      // Free completed slots before create checks capacity. Never discard pending deliveries.
+      // Free completed slots before create checks capacity. Never discard other pending deliveries.
       const keep = Math.max(0, MAX_OUTBOX_KEPT - toQueue.length)
       if (existing.length > keep) deps.records.prune<OutboxRecord>(DOMAINS.notificationOutbox, tenant, keep, (entry) => entry.state !== "pending", "createdAt")
+      for (const entry of crowdedOut) deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "Too many events are waiting for this collector, so the oldest were given up." }), { actor: null, reason: `Delivery to ${entry.channelTitle} gave up: too many events wait for the collector` })
       for (const channel of toQueue) {
         deps.records.create<OutboxRecord>(DOMAINS.notificationOutbox, tenant, {
           channelId: channel.id,
@@ -248,6 +253,18 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
   }
   if (!options.deferFlush) await flushOutbox(deps, tenant, { ...options, background: true })
   return { created: toQueue.length, channelIds: toQueue.map((channel) => channel.id), coveredChannelIds }
+}
+
+/**
+ * The oldest waiting syslog events that make room for new ones. Events for a collector that cannot be
+ * reached, such as from outside the network, may wait long, but never take the room of other channels.
+ */
+function syslogOverflow(channels: Stored<ChannelRecord>[], existing: Stored<OutboxRecord>[], toQueue: Stored<ChannelRecord>[]): Stored<OutboxRecord>[] {
+  const limit = Math.floor(MAX_SYSLOG_WAITING / Math.max(1, channels.filter((channel) => channel.kind === "syslog").length))
+  return toQueue.filter((channel) => channel.kind === "syslog").flatMap((channel) => {
+    const waiting = existing.filter((entry) => entry.state === "pending" && entry.channelId === channel.id).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    return waiting.slice(0, Math.max(0, waiting.length + 1 - limit))
+  })
 }
 
 type FlushResult = { sent: number; failed: number }
@@ -277,7 +294,7 @@ export async function flushNotificationOutboxes(deps: FeatureDeps, signal: Abort
  * its own queue. In the background nobody waits for those; otherwise this also waits for the ones
  * already running, until the signal ends the wait.
  */
-export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: NotificationOptions & { background?: boolean } = {}): Promise<FlushResult> {
+export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: NotificationOptions & { background?: boolean; onlyQueue?: string } = {}): Promise<FlushResult> {
   const tenant = tenantId.toLowerCase()
   const active = flushing.get(deps) ?? new Map<string, Promise<FlushResult>>()
   flushing.set(deps, active)
@@ -367,7 +384,7 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
   }
   const started: Array<Promise<FlushResult>> = []
   for (const [queue, entries] of queues) {
-    if (active.has(queue)) continue
+    if (active.has(queue) || (options.onlyQueue && queue !== options.onlyQueue)) continue
     const run: Promise<FlushResult> = queue === `${tenant}:` ? deliver(entries).finally(() => active.delete(queue)) : drainSyslog(queue, entries[0]!.channelId, entries)
     active.set(queue, run)
     if (queue === `${tenant}:` || !options.background) started.push(run)
@@ -1179,8 +1196,10 @@ export async function retryDelivery(deps: FeatureDeps, tenantId: string, outboxI
   const queue = `${tenant}:${channelsOf(deps, tenant).find((channel) => channel.id === entry.channelId)?.kind === "syslog" ? entry.channelId : ""}`
   for (let pass = 0; pass < 2; pass++) {
     const busy = flushing.get(deps)?.has(queue)
-    await flushOutbox(deps, tenant, { background: true })
-    await flushing.get(deps)?.get(queue)?.catch(() => undefined)
+    await flushOutbox(deps, tenant, { background: true, onlyQueue: queue })
+    const run = flushing.get(deps)?.get(queue)
+    // A long backlog goes on without the person who pressed Retry; the delivery then still says it is queued.
+    if (run) await untilAborted(run.catch(() => undefined), AbortSignal.timeout(RETRY_WAIT_MS))
     if (!busy) break
   }
   return outboxOf(deps, tenant).find((candidate) => candidate.id === outboxId) ?? null
