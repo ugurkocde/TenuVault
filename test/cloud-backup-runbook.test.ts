@@ -705,7 +705,7 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
     expect(runbook).toContain('    [string]$TenantKey = "",')
     expect(runbook).toContain('    [string]$Trigger = "",')
     expect(runbook).toContain("$runInfo = Get-TvRunTrigger $Trigger")
-    expect(runbook.match(/Trigger += \$runTrigger|Trigger = \$runTrigger/g)).toHaveLength(2)
+    expect(runbook.match(/Trigger += \$runTrigger|Trigger = \$runTrigger/g)).toHaveLength(3)
     expect(runbook).toContain("-RunTrigger $runTrigger")
     expect(runbook).not.toContain('Trigger        = "scheduled"')
     expect(runbook).not.toMatch(/startedBy"|TenuVaultAutomationAccountId|management\.azure\.com/)
