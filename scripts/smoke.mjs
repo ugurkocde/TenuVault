@@ -1211,11 +1211,25 @@ await check("restarting clears interrupted tenant backup and refresh flags", asy
 
 await checkBackupCancel({ check, evaluate, waitForCondition, screenshot, assert, desktopDir, inspectorPort: packagedApp ? undefined : inspectorPort })
 
+async function checkMoreMenu(condition, message) {
+  const trigger = `document.querySelector("aside .tv-footer button")`
+  assert(await waitForCondition(`Boolean(${trigger})`), "More button missing")
+  await evaluate(`${trigger}.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))`)
+  try {
+    assert(await waitForCondition(condition), message)
+  } finally {
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" })
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape" })
+    assert(await waitForCondition(`!document.querySelector('[role="menu"]')`), "More menu stayed open")
+  }
+}
+
+const licenseChip = `document.querySelector('[role="menu"] a[href="#/license"] span.ml-auto')`
+
 await check("Community is a neutral plan state and its Overview notice remembers dismissal for 30 days", async () => {
   const banner = `document.querySelector('a[href="#/license"].bg-gray-100')`
   const dismiss = `[...document.querySelectorAll('button')].find(button => button.textContent === 'Dismiss')`
-  const chip = `document.querySelector('aside a[href="#/license"] span.ml-auto')`
-  assert(await waitForCondition(`${chip}?.textContent === "Community" && ${chip}.classList.contains("bg-secondary")`), "healthy Community sidebar chip missing")
+  await checkMoreMenu(`${licenseChip}?.textContent === "Community" && ${licenseChip}.classList.contains("bg-secondary")`, "healthy Community sidebar chip missing")
   assert(await evaluate(`!${banner}`), "Community notice appeared on the tenants page")
   await go("#/portal/overview", "All tenants")
   assert(await waitForCondition(`Boolean(${banner})`), "neutral Community notice missing from Overview")
@@ -1232,7 +1246,7 @@ await check("Community is a neutral plan state and its Overview notice remembers
   await send("Page.reload")
   assert(await waitForText("All tenants"), "Overview did not reload")
   await disableAnimations()
-  assert(await waitForCondition(`${chip}?.textContent === "Community"`), "Community chip did not reload")
+  await checkMoreMenu(`${licenseChip}?.textContent === "Community"`, "Community chip did not reload")
   assert(await evaluate(`!${banner}`), "Community notice returned after reload within 30 days")
   await evaluate(`window.tenuvault.preferences.set({ communityBannerDismissedAt: new Date(Date.now() - 31 * 86400000).toISOString() })`)
   await send("Page.reload")
@@ -2220,9 +2234,8 @@ await check("correlated restore audit row expands and exports its item details",
 })
 
 await check("Local MCP explains cloud processing and refuses activation on Community", async () => {
-  const links = await evaluate(`[...document.querySelectorAll("aside.tv-sidebar a")].map(link => link.getAttribute("href"))`)
-  const position = links.indexOf("#/portal/mcp")
-  assert(position >= 0 && links[position + 1]?.startsWith("#/portal/settings"), "MCP is not directly above Settings")
+  assert(await evaluate(`Boolean(document.querySelector('aside .tv-footer a[href="#/portal/settings"]'))`), "Settings missing from footer")
+  await checkMoreMenu(`Boolean(document.querySelector('[role="menu"] a[href="#/portal/mcp"]'))`, "Local MCP missing from More")
   await go("#/portal/mcp", "Connect AI clients on this computer")
   assert(await waitForCondition(`document.querySelector("main h1")?.textContent === "Local MCP"`), "Local MCP title missing")
   assert(await waitForCondition(`document.querySelector("main")?.innerText.includes("outside your Microsoft tenant")`), "Local MCP cloud disclosure missing")
@@ -2289,19 +2302,18 @@ await check("tenant changes wait for the disclaimer, once per tenant", async () 
 await checkSchedulePanel({ check, evaluate, waitForCondition, waitForTrialHealth, screenshot, assert })
 
 await check("a saved key before tenant sign-in stays neutral with activation guidance", async () => {
-  const chip = `document.querySelector('aside a[href="#/license"] span.ml-auto')`
   try {
     const status = await evaluate(`window.tenuvault.license.setKey("SMOKE-LICENSE-KEY")`)
     assert(status.keyState === "pending" && status.keyMessage === null && status.message.includes("Sign in to a tenant"), "saving a key without tenants did not produce pending guidance")
     await go("#/license", "License key saved")
-    assert(await waitForCondition(`${chip}?.textContent === "Key saved" && ${chip}.classList.contains("bg-secondary")`), "saved key chip is not neutral")
+    await checkMoreMenu(`${licenseChip}?.textContent === "Key saved" && ${licenseChip}.classList.contains("bg-secondary")`, "saved key chip is not neutral")
     await send("Page.reload")
     assert(await waitForText("License key saved"), "saved key title changed after reload")
     await disableAnimations()
-    assert(await waitForCondition(`${chip}?.textContent === "Key saved"`), "saved key chip changed after reload")
+    await checkMoreMenu(`${licenseChip}?.textContent === "Key saved"`, "saved key chip changed after reload")
   } finally {
     await evaluate(`window.tenuvault.license.deactivate()`)
-    assert(await waitForCondition(`${chip}?.textContent === "Community"`), "deactivation did not restore Community")
+    await checkMoreMenu(`${licenseChip}?.textContent === "Community"`, "deactivation did not restore Community")
   }
 })
 
