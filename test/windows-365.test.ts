@@ -195,6 +195,12 @@ describe("Windows 365 restore plans", () => {
     const policy = { ...snapshot, domainJoinConfigurations: [{ ...join, regionGroup: "europeUnion", geographicLocationType: "europe" }] }
     expect(buildRestorePlan(types[0]!, policy).create.body).toMatchObject({ domainJoinConfigurations: [join] })
     expect(buildUpdatePlan(types[0]!, policy, "current")[0]!.body).toEqual({ displayName: "Example", domainJoinConfigurations: [join] })
+    // With an automatic region both are the admin's choice, such as for data residency.
+    const residency = { domainJoinType: "azureADJoin", regionName: "automatic", geographicLocationType: "asia", regionGroup: "japan" }
+    const limited = { ...snapshot, domainJoinConfigurations: [residency] }
+    expect(buildRestorePlan(types[0]!, limited).create.body).toMatchObject({ domainJoinConfigurations: [residency] })
+    expect(buildUpdatePlan(types[0]!, limited, "current")[0]!.body).toMatchObject({ domainJoinConfigurations: [residency] })
+    expect(types[2]!.warnings!({ conditions: [{ conditionCategory: "unknownFutureValue" }] }, {}, {})).toHaveLength(1)
     const setting = { ...snapshot, resetEnabled: true, provisioningSourceType: "unknownFutureValue", crossRegionDisasterRecoverySetting: { crossRegionDisasterRecoveryEnabled: true, disasterRecoveryType: "unknownFutureValue" } }
     expect(restoreBlocker(types[1]!, setting)).toContain("does not hold every value")
     expect(buildUpdatePlan(types[1]!, setting, "current")[0]!.body).toEqual({ displayName: "Example", resetEnabled: true })

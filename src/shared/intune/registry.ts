@@ -1207,9 +1207,14 @@ export const INTUNE_TYPES: IntuneType[] = [
     readOnly: ["alternateResourceUrl", "cloudPcGroupDisplayName", "createdBy", "lastModifiedBy", "gracePeriodInHours", "scopeIds", "domainJoinConfiguration", "onPremisesConnectionId", "windowsSettings"],
     restorable: cloudPcCreateBlocker,
     update: (payload) => [patch(Object.fromEntries(PROVISIONING_POLICY_CHANGEABLE.filter((key) => key in payload && !hasUnknownEnum(payload[key]!)).map((key) => [key, payload[key] ?? null])) as Item)],
-    // Graph derives both from the region.
+    // Graph derives the geography and region group of a named Azure region. With an automatic region they are the
+    // admin's own choice, such as for data residency, and the only record of it.
     prepare: (payload) => Array.isArray(payload.domainJoinConfigurations)
-      ? { ...payload, domainJoinConfigurations: collection(payload.domainJoinConfigurations).map(({ geographicLocationType: _location, regionGroup: _group, ...join }) => join) } : payload,
+      ? { ...payload, domainJoinConfigurations: collection(payload.domainJoinConfigurations).map((join) => {
+        if (!str(join.regionName) || str(join.regionName)!.toLowerCase() === "automatic") return join
+        const { geographicLocationType: _location, regionGroup: _group, ...named } = join
+        return named
+      }) } : payload,
     review: fixedPolicyChanges,
     warnings: (snapshot, _written, current) => [...cloudPcWarnings(snapshot), ...(current ? cloudPcLeftAsIs(snapshot, current) : [])],
   },
@@ -1241,6 +1246,7 @@ export const INTUNE_TYPES: IntuneType[] = [
     // Restore updates existing system and custom alert rules in place.
     restore: "singleton",
     inPlaceOnly: "TenuVault restores Windows 365 alert rules in place in the same tenant. A deleted custom rule cannot be created again from a backup, and rules cannot be copied to another tenant. Create the rule again in Intune.",
+    warnings: (snapshot, _written, current) => (current && hasUnknownEnum(snapshot) ? cloudPcLeftAsIs(snapshot, snapshot) : []),
     prepare: (payload) => Object.fromEntries(ALERT_RULE_CHANGEABLE.filter((key) => key in payload && !hasUnknownEnum(payload[key]!)).map((key) => [key, payload[key] ?? null])) as Item,
   },
   {
