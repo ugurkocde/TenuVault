@@ -206,6 +206,8 @@ New TenuVault app registrations include the delegated `GroupMember.Read.All` per
 
 * [OpenIntuneBaseline assignments](/baselines/quick-start/#find-groups) uses it to search for groups, show names and member counts, and check every selected group before writing an assignment.
 * [Dev to Prod](/changes/#dev-to-prod) uses it to find and verify destination groups when assignments are included in a promotion.
+* [Copy to Tenants](/copy-to-tenants/#map-assignments-and-scope-tags) uses it in the source to name the assigned groups, and in each target to find and verify the mapped groups when **Include assignments** is on.
+* Restore uses it to check the assigned groups of a backup and to find a replacement for a missing one.
 * [Conflicts and hygiene](/governance/#conflicts-and-hygiene) uses it to check whether groups referenced in assignments still exist.
 
 If group access is missing, OpenIntuneBaseline deploys new policies unassigned. The Assignments workflow and group mappings are unavailable, and hygiene reports unresolved groups as unknown.

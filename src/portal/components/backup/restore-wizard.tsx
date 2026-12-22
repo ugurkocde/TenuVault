@@ -6,6 +6,9 @@ import {
   type GroupResolutionDecision, type GroupResolutionOutcome, type GroupRestorePreview,
 } from "../../../shared/intune/assigned-groups"
 import { NoticeCard } from "@desktop/components/NoticeCard"
+import { GroupSearch, type GroupDirectory } from "@desktop/components/GroupSearch"
+import { oibRequest } from "@desktop/components/oib/common"
+import type { GroupCounts, GroupSearchResult, TenantGroup } from "../../../shared/group-access"
 import { matchesBackupService, type BackupServiceFilter } from "@desktop/lib/backup-service"
 import { DIRECTORY_REVIEW_FOLDERS } from "../../../shared/intune/directory-review-folders"
 import { backupOnlyRestoreMessage } from "../../../shared/intune/restore-availability"
@@ -1409,7 +1412,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
               </ul>
               <ShowMore total={plans.length} shown={shown[REVIEW] ?? LIST_PAGE} onMore={() => setShown((current) => ({ ...current, [REVIEW]: (current[REVIEW] ?? LIST_PAGE) + LIST_PAGE * 5 }))} />
 
-              {assignments && !copying && groupPreview && <AssignedGroupReview preview={groupPreview} choices={groupChoices} onChoice={choice => {
+              {assignments && !copying && groupPreview && <AssignedGroupReview tenant={tenant.credentials} preview={groupPreview} choices={groupChoices} onChoice={choice => {
                 setGroupChoices(current => ({ ...current, [choice.sourceGroupId]: choice }))
                 setConfirmed(false)
               }} />}
@@ -1680,12 +1683,23 @@ function IdentityFirstCallout({ preview }: { preview: GroupRestorePreview }) {
   )
 }
 
-function AssignedGroupReview({ preview, choices, onChoice }: {
+function AssignedGroupReview({ tenant, preview, choices, onChoice }: {
+  tenant: { tenantId: string; appId: string }
   preview: GroupRestorePreview
   choices: Record<string, GroupResolutionDecision>
   onChoice: (choice: GroupResolutionDecision) => void
 }) {
   const ui = useUiText()
+  const [picked, setPicked] = useState<Record<string, TenantGroup>>({})
+  const [searchRefused, setSearchRefused] = useState(false)
+  const credentials = { tenantId: tenant.tenantId, appId: tenant.appId }
+  const directory: GroupDirectory = {
+    tenantKey: `${tenant.tenantId}:${tenant.appId}`,
+    enabled: !searchRefused && preview.canReadGroups,
+    search: query => oibRequest<GroupSearchResult>({ ...credentials, action: "oib-groups", query }),
+    counts: ids => oibRequest<{ counts: Record<string, GroupCounts> }>({ ...credentials, action: "oib-group-counts", ids }),
+    onRefused: () => setSearchRefused(true),
+  }
   if (!preview.groups.length && !preview.readPermissionWarning && !preview.writePermissionWarning) return null
   return (
     <section className="mt-5 space-y-3 rounded-2xl border border-border p-4 text-sm">
@@ -1704,6 +1718,7 @@ function AssignedGroupReview({ preview, choices, onChoice }: {
           const { sourceGroupId, snapshot, status } = entry
           const choice = choices[sourceGroupId]
           const name = entry.displayName || sourceGroupId
+          const other = choice?.action === "remap" && !entry.matches?.some(match => match.id === choice.targetGroupId) ? picked[sourceGroupId] : undefined
           return (
             <li key={sourceGroupId} className="space-y-2 py-3 last:pb-0">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1731,22 +1746,28 @@ function AssignedGroupReview({ preview, choices, onChoice }: {
               )}
               {!!entry.missingMembers?.length && <MissingGroupMembers members={entry.missingMembers} />}
               {entry.blocker && <p className="text-amber-900 dark:text-amber-200">{uiKnown(entry.blocker)}</p>}
-              {status === "missing-no-snapshot" && <p className="text-amber-900 dark:text-amber-200">{ui("restoreWizard.thisGroupIsMissingAnd")}</p>}
-              {(status === "remap" || status === "recreate") && (
+              {status === "missing-no-snapshot" && <p className="text-amber-900 dark:text-amber-200">{ui("restoreWizard.thisGroupIsMissingAnd")}{choice?.action !== "remap" && ` ${ui("restoreWizard.theAssignmentKeepsItsOriginal")}`}</p>}
+              {(status === "remap" || status === "recreate" || other) && (
                 <select aria-label={ui("restoreWizard.resolutionForName", { name })} className="max-w-full rounded-lg border border-border bg-background px-2 py-1.5 text-foreground"
                   value={choice?.action === "remap" ? choice.targetGroupId : choice?.action ?? "skip"}
                   onChange={event => {
                     const value = event.target.value
                     const match = entry.matches?.find(candidate => candidate.id === value)
                     if (match) onChoice({ sourceGroupId, action: "remap", targetGroupId: match.id })
+                    else if (value === other?.id) return
                     else if (value === "recreate" && entry.canRecreate && preview.canWriteGroups) onChoice({ sourceGroupId, action: "recreate" })
                     else onChoice({ sourceGroupId, action: "skip" })
                   }}>
                   {entry.matches?.map(match => <option key={match.id} value={match.id}>{ui("restoreWizard.remapToMatchDisplayName", { matchDisplayName: match.displayName, matchId: match.id.slice(0, 8) })}</option>)}
+                  {other && <option value={other.id}>{ui("restoreWizard.remapToMatchDisplayName", { matchDisplayName: other.displayName, matchId: other.id.slice(0, 8) })}</option>}
                   <option value="recreate" disabled={!entry.canRecreate || !preview.canWriteGroups}>{ui("restoreWizard.recreateFromBackupSnapshot")}</option>
                   <option value="skip">{ui("restoreWizard.leaveOriginalIdAsIs")}</option>
                 </select>
               )}
+              {status !== "exists" && directory.enabled && <GroupSearch directory={directory} label={ui("restoreWizard.anotherGroupForName", { name })} onPick={group => {
+                setPicked(current => ({ ...current, [sourceGroupId]: group }))
+                onChoice({ sourceGroupId, action: "remap", targetGroupId: group.id })
+              }} />}
             </li>
           )
         })}

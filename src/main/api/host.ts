@@ -79,7 +79,7 @@ export class ApiHost {
         // These routes validate the named tenants before using them. Capture their clients
         // before awaiting the guards so a mid-request switch cannot move the operation.
         if (isFeatureRoute(path) || BULK_TENANT_ROUTES.has(path)) participants = targets
-        if (path === "/api/sync" && "action" in input && input.action === "target-objects" &&
+        if (path === "/api/sync" && "action" in input && ["target-objects", "target-groups", "target-group-counts"].includes(String(input.action)) &&
           "targetTenantId" in input && isGuid(input.targetTenantId)) participants = [input.targetTenantId.toLowerCase()]
         if (path === "/api/restore-backup" && targets.length) metadata.copyTenants = { source, destinations: targets }
       }

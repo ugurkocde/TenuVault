@@ -2,6 +2,9 @@ import { uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { TenantPrompt } from "../components/TenantPrompt"
 import { RestoreTargetAccess } from "../components/RestoreAccess"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { ReferenceMappings } from "../features/promotion/MappingEditor"
+import { rememberMappings, sessionMappings } from "../features/promotion/session-mappings"
+import type { Mapping } from "../features/promotion/api"
 import { AlertTriangle, ArrowRight, CheckCircle2, Clock, Loader2, Undo2, XCircle } from "lucide-react"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useSelectedTenant, useTenants, type Tenant } from "~/contexts/TenantContext"
@@ -19,6 +22,9 @@ import {
   listSyncRuns,
   MAX_SYNC_POLICIES,
   planSync,
+  syncTargetObjects,
+  syncTargetGroups,
+  syncTargetGroupCounts,
   previewSyncTarget,
   retrySyncTarget,
   syncPolicies,
@@ -101,6 +107,9 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
   const [planError, setPlanError] = useState<string | null>(null)
   const [backup, setBackup] = useState<SyncBackup>("new")
   const [ack, setAck] = useState(false)
+  const [includeAssignments, setIncludeAssignments] = useState(false)
+  const [mappings, setMappings] = useState<Record<string, Mapping[]>>({})
+  const [mappingsDirty, setMappingsDirty] = useState(false)
   // Requests of this screen, keyed `${runId}:${promotionId}`, so a pending apply or a late error
   // of one run never shows in another run.
   const [active, setActive] = useState<ReadonlySet<string>>(new Set())
@@ -252,9 +261,11 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
     setStep(3)
     try {
       const items = Object.values(chosen)
-      const planned = await planSync(source, { title: `Copy ${items.length} ${items.length === 1 ? "policy" : "policies"} from ${source.name}`.slice(0, 200) /* i18n-ignore: stored title */, targets, items: items.map(({ folder: type, sourceId: id }) => ({ folder: type, sourceId: id })), acknowledgeRedacted })
+      const assignmentsByTarget = Object.fromEntries(targets.map((id) => [id, (mappings[id] ?? sessionMappings(sourceId, id)).filter((mapping) => mapping.confirmed)]))
+      const planned = await planSync(source, { title: `Copy ${items.length} ${items.length === 1 ? "policy" : "policies"} from ${source.name}`.slice(0, 200) /* i18n-ignore: stored title */, targets, items: items.map(({ folder: type, sourceId: id }) => ({ folder: type, sourceId: id })), acknowledgeRedacted, includeAssignments, mappings: assignmentsByTarget })
       void runs.refetch()
       if (!current()) return
+      setMappingsDirty(false)
       setRunId(planned.run.id)
       const detail = await fetchRun(planned.run.id)
       if (!current()) return
@@ -294,6 +305,25 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
       })))
       setTargets(detail.run.targets.map((target) => target.targetTenantId))
       setAck(detail.run.options.acknowledgeRedacted)
+      setIncludeAssignments(detail.run.options.includeAssignments === true)
+      // A mapping changed after this plan was made is not part of it, so the review has to run again.
+      let changedSince = false
+      setMappings(!detail.run.options.includeAssignments ? {} : Object.fromEntries(detail.targets.map((target) => {
+        const resolutions = target.promotion?.items.flatMap((item) => item.references ?? []) ?? []
+        const remembered = new Map(sessionMappings(sourceId, target.targetTenantId).map((mapping) => [`${mapping.kind}:${mapping.sourceId.toLowerCase()}`, mapping]))
+        for (const { kind, sourceId, targetId, state } of resolutions) {
+          const key = `${kind}:${sourceId.toLowerCase()}`
+          const mapping = remembered.get(key)
+          const sameTarget = mapping?.targetId.toLowerCase() === targetId?.toLowerCase()
+          if (state === "mapped" && targetId) {
+            if (!mapping) remembered.set(key, { kind, sourceId, targetId, confirmed: true })
+            else if (!sameTarget || !mapping.confirmed) changedSince = true
+          } else if (state !== "portable" && mapping?.confirmed && !sameTarget) changedSince = true
+        }
+        rememberMappings(sourceId, target.targetTenantId, [...remembered.values()])
+        return [target.targetTenantId, [...remembered.values()]]
+      })))
+      setMappingsDirty(changedSince)
       setRunId(id)
       await checkTargets(detail, current)
     } catch (error) {
@@ -395,6 +425,9 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
     setNotes({})
     setErrors({})
     setAck(false)
+    setIncludeAssignments(false)
+    setMappings({})
+    setMappingsDirty(false)
     setPlanError(null)
     setDiscarding({ busy: false, error: null })
     refreshStatus()
@@ -422,7 +455,7 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
         <ChooseSettings
           sources={sources}
           sourceId={sourceId}
-          onSource={(id) => { setSourceId(id.toLowerCase()); setChosen({}); setTargets([]) }}
+          onSource={(id) => { setSourceId(id.toLowerCase()); setChosen({}); setTargets([]); setMappings({}); setMappingsDirty(false); setIncludeAssignments(false) }}
           folder={folder}
           onFolder={setFolder}
           policies={policies.data?.source ?? []}
@@ -448,6 +481,8 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
           onBack={() => setStep(1)}
           onNext={() => { setAck(false); void review(false) }}
           planning={planning}
+          includeAssignments={includeAssignments}
+          onAssignments={setIncludeAssignments}
         />
       )}
 
@@ -474,6 +509,30 @@ function SyncWorkspace({ selected }: { selected: Tenant }) {
             // Secrets block a plan until they are acknowledged, so the acknowledgement plans again.
             if (checked && run.data?.run.options.acknowledgeRedacted !== true) void review(true)
           }}
+          mappingsDirty={mappingsDirty}
+          mappingPanel={includeAssignments ? (target) => {
+            const id = target.targetTenantId
+            const destination = tenantOf(id)
+            const references = target.promotion?.items.flatMap((item) => item.references ?? []) ?? []
+            if (!destination || !references.some((reference) => reference.state !== "portable")) return null
+            return <div className="space-y-3 border-t border-gray-200 px-4 py-3">
+              <h3 className="text-sm font-medium text-gray-900">{ui("sync.assignmentMappings")}</h3>
+              <fieldset disabled={planning || pending(runId)}>
+                <ReferenceMappings help={ui("sync.onlyConfirmedMappingsAreUsed")} tenant={destination} source={`sync:${sourceId}`} references={references}
+                  loadObjects={(kind) => syncTargetObjects(source, id, kind)}
+                  search={(query) => syncTargetGroups(source, id, query)}
+                  counts={(ids) => syncTargetGroupCounts(source, id, ids)}
+                  onRecheck={() => setMappingsDirty(true)}
+                  mappings={mappings[id] ?? sessionMappings(sourceId, id)}
+                  onChange={(next) => {
+                    setMappings((previous) => ({ ...previous, [id]: next }))
+                    rememberMappings(sourceId, id, next)
+                    setMappingsDirty(true)
+                  }} />
+              </fieldset>
+              <button type="button" disabled={planning || pending(runId) || !mappingsDirty} className="text-sm font-medium text-blue-700 underline disabled:text-gray-500" onClick={() => void review(ack)}>{ui("sync.reviewUpdatedMappings")}</button>
+            </div>
+          } : undefined}
           onBack={() => { abandonPlan(); setStep(2) }}
           onApprove={approveAndSync}
           restoreAccessBlocked={restoreAccessBlocked}
