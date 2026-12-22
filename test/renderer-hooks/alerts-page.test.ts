@@ -347,6 +347,19 @@ describe("the Alerts page", () => {
     expect(state.watchUpdates).toEqual([{ enabled: true }])
   })
 
+  it("warns before an Azure watcher takes changes away from a syslog channel", async () => {
+    const siem: PublicChannel = { ...teams, id: "siem", kind: "syslog", title: "SIEM" }
+    const rule: NotificationRule = { id: "r1", title: "Changes to SIEM", enabled: true, eventTypes: ["intune.change"], minSeverity: "info", channelIds: ["siem"], mode: "immediate", conditions: null, delivery: "each" }
+    const watch = { enabled: true, intervalMinutes: 15, categories: [], ignoreOwnChanges: true, includeActor: false, externalWatcher: false, lastPollAt: null, lastError: null, watermark: null, conditionalAccess: { enabled: false, watermark: null, lastPollAt: null, lastError: null } }
+    state.status = { ...empty, channels: [siem], rules: [rule], signedIn: true, auditWatch: watch }
+    const container = await render(WatchingTab, true)
+    const own = [...container.querySelectorAll("label")].find((label) => label.textContent?.includes("An Azure watcher owns change alerts"))!.querySelector("input")!
+    expect(container.textContent).not.toContain("Changes to SIEM")
+    act(() => own.click())
+    expect(container.textContent).toContain("Syslog channels get no Intune or Conditional Access changes")
+    expect(container.textContent).toContain("Changes to SIEM")
+  })
+
   it("starts a new alert from a template, and opens one prefilled for a policy from elsewhere in the app", async () => {
     state.status = { ...empty, channels: [teams], signedIn: true }
     const container = await render(AlertsTab, true)

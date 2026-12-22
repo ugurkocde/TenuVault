@@ -250,18 +250,21 @@ describe("Azure notification watcher scripts", () => {
     expect(first.actions).toEqual(["write TenuVaultWebhook encrypted=True", "write TenuVaultWebhookUrl encrypted=True", "remove TenuVaultWebhookSecret", "remove TenuVaultWebhookFormat", "remove TenuVaultWebhookPreset", "remove TenuVaultWebhookHeaderName"])
     expect(first.webhookNames).toEqual(["TenuVaultWebhook", "TenuVaultWebhookUrl"])
     expect(rerun).toMatchObject({ webhook: first.webhook, actions: [] })
-    const refused = rest.slice(0, 8)
+    const refused = rest.slice(0, 12)
     expect(refused.map((run) => run.error)).toEqual([
       expect.stringContaining("-WebhookUrl needs -WebhookSecret"),
-      ...Array.from({ length: 4 }, () => expect.stringContaining("belong to the address in -WebhookUrl")),
+      ...Array.from({ length: 5 }, () => expect.stringContaining("belong to the address in -WebhookUrl")),
       expect.stringContaining("datadog needs -WebhookSecret"),
       expect.stringContaining("sumo takes no -WebhookSecret"),
+      expect.stringContaining("-WebhookSecret is sent in a header"),
+      expect.stringContaining("-WebhookSecret is sent in a header"),
+      expect.stringContaining("is not an allowed header name"),
       expect.stringContaining("Azure refused"),
     ])
     for (const run of refused) expect(run).toMatchObject({ webhook: first.webhook, actions: [] })
-    const [signed, sumo, removed] = rest.slice(8)
+    const [signed, sumo, removed] = rest.slice(12)
     // Nothing of the previous preset is left, so a signing key is not sent in its header.
-    expect(JSON.parse(signed.webhook)).toEqual({ url: "https://b.example.test/", secret: "signing-key", format: "", preset: "", headerName: "" })
+    expect(JSON.parse(signed.webhook)).toEqual({ url: "https://b.example.test/", secret: "signing-k\u00e9y", format: "", preset: "", headerName: "" })
     expect(JSON.parse(sumo.webhook)).toEqual({ url: "https://c.example.test/", secret: "", format: "", preset: "sumo", headerName: "" })
     expect(removed.webhookNames).toEqual([])
   }, 120_000)
@@ -614,6 +617,7 @@ describe("Azure notification watcher scripts", () => {
     expect(run.posts).toEqual([])
     expect(run.heartbeat.lastError).toContain("The webhook preset datadog needs a secret")
     expect(runDeliveryHarness(["-Scenario", "quiet"])[0].heartbeat.lastError).toBeNull()
+    expect(runDeliveryHarness(["-Scenario", "quiet", "-WebhookUrl", `https://hooks.example.test/${"a".repeat(2_000)}`])[0].heartbeat.lastError).toMatch(/^webhook: /)
   }, 60_000)
 
   it.runIf(Boolean(pwsh)).each([400, 404])("fails the watcher job and ends delivery retries immediately after HTTP %s", (status) => {

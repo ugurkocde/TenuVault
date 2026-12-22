@@ -340,6 +340,50 @@ describe("Azure watcher and syslog channels", () => {
     expect(outboxOf(w.deps, TENANT_A).some((entry) => entry.id === waiting[1] && entry.state === "pending")).toBe(true)
   })
 
+  it("lets go of the backlog of a removed collector in one write", async () => {
+    const w = world()
+    const syslog = (await addSyslog(w)).body.channel
+    const local = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "local" })).body.channel
+    pileUp(w, syslog, 500)
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "revoke-channel", channelId: syslog.id })
+    let updates = 0
+    const save = (w.deps.records as any).store.set.bind((w.deps.records as any).store)
+    ;(w.deps.records as any).store.set = (...args: unknown[]) => { updates++; return save(...args) }
+    const notified: string[] = []
+    w.deps.notify = (title) => void notified.push(title)
+    await emit(w.deps, TENANT_A, backupFailed("now"), { channelIds: [local.id] })
+    expect(notified).toHaveLength(1)
+    expect(updates).toBeLessThan(10)
+    expect(outboxOf(w.deps, TENANT_A).some((entry) => entry.state === "pending")).toBe(false)
+  })
+
+  it("lets go of the backlog in one write when the collector is removed during a delivery", async () => {
+    const w = world()
+    let release: (result: SyslogSendResult) => void = () => undefined
+    w.deps.syslog!.send = () => new Promise((resolve) => { release = resolve })
+    const syslog = (await addSyslog(w, { caPem: CA })).body.channel
+    pileUp(w, syslog, 500)
+    const flushed = flushOutbox(w.deps, TENANT_A)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "revoke-channel", channelId: syslog.id })
+    let writes = 0
+    const store = (w.deps.records as any).store
+    const save = store.set.bind(store)
+    store.set = (...args: unknown[]) => { writes++; return save(...args) }
+    release({ ok: true, address: "198.51.99.7", bytes: 1 })
+    expect(await flushed).toEqual({ sent: 1, failed: 499 })
+    expect(writes).toBeLessThan(10)
+  })
+
+  it("keeps no CA certificate in the history of a channel", async () => {
+    const w = world()
+    const channel = (await addSyslog(w, { caPem: CA })).body.channel
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, clearCa: true })
+    const stored = w.deps.records.list<ChannelRecord>(DOMAINS.notificationChannels, TENANT_A)[0]!
+    expect(stored.syslog!.caPem).toBeNull()
+    expect(JSON.stringify(stored)).not.toContain("BEGIN CERTIFICATE")
+  })
+
   it("counts a manual retry and never sends an event that was given up", async () => {
     const w = world()
     let release: (result: SyslogSendResult) => void = () => undefined
@@ -380,6 +424,41 @@ describe("Azure watcher and syslog channels", () => {
     finish()
     expect(await slow).toMatchObject({ status: 412, body: { error: expect.stringContaining("changed while") } })
     expect(w.deps.records.list<ChannelRecord>(DOMAINS.notificationChannels, TENANT_A)[0]!.syslog).toMatchObject({ host: "new.example", format: "cef", caPem: null })
+  })
+
+  it("does not bring back actor names that were turned off during an address lookup", async () => {
+    const w = world()
+    const channel = (await addSyslog(w, { includeActor: true })).body.channel
+    const lookup = w.deps.syslog!.lookup!
+    let finish: () => void = () => undefined
+    w.deps.syslog!.lookup = async (host) => { await new Promise<void>((resolve) => { finish = resolve }); return lookup(host) }
+    const slow = call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, host: "new.example", includeActor: true })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, includeActor: false })
+    finish()
+    expect((await slow).status).toBe(412)
+    expect(w.deps.records.list<ChannelRecord>(DOMAINS.notificationChannels, TENANT_A)[0]).toMatchObject({ includeActor: false, syslog: { host: "siem.example" } })
+  })
+
+  it("keeps the channel limit when several are added at once", async () => {
+    const w = world()
+    for (let index = 0; index < 9; index++) await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: `https://hooks.example.test/${index}` })
+    const added = await Promise.all([addSyslog(w), addSyslog(w, { host: "other.example" })])
+    expect(added.map((result) => result.status).sort()).toEqual([200, 400])
+    expect(w.deps.records.list(DOMAINS.notificationChannels, TENANT_A)).toHaveLength(10)
+  })
+
+  it("keeps the history of other channels while syslog events wait", async () => {
+    const w = world()
+    const syslog = (await addSyslog(w)).body.channel
+    const local = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "local" })).body.channel
+    const notified: string[] = []
+    w.deps.notify = (title) => void notified.push(title)
+    pileUp(w, syslog, 400)
+    w.deps.records.batch(() => { for (const entry of outboxOf(w.deps, TENANT_A)) w.deps.records.update<any>(DOMAINS.notificationOutbox, TENANT_A, entry.id, (value) => ({ ...value, nextAttemptAt: "2027-01-01T00:00:00.000Z" }), { actor: null, reason: "test" }) })
+    for (const folder of ["a", "b", "a"]) await emit(w.deps, TENANT_A, backupFailed(folder), { channelIds: [local.id] })
+    expect(notified).toHaveLength(2)
+    expect(outboxOf(w.deps, TENANT_A).filter((entry) => entry.channelId === local.id)).toHaveLength(2)
   })
 
   it("does not fail an export with only syslog channels, it just has nothing for the watcher", async () => {

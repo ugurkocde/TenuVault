@@ -253,12 +253,13 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
   }
   if (toQueue.length) {
     deps.records.batch(() => {
-      const given = makeSyslogRoom(deps, tenant, existing, toQueue.filter((channel) => channel.kind === "syslog").length)
+      const { given, waiting } = makeSyslogRoom(deps, tenant, existing, toQueue.filter((channel) => channel.kind === "syslog").length)
       if (existing.filter((entry) => entry.state === "pending").length - given + toQueue.length > MAX_RECORDS) {
         throw new Error("The notification queue is full. Check pending deliveries and retry after they clear.")
       }
       // Free completed slots before create checks capacity. Never discard other pending deliveries.
-      const keep = Math.max(0, MAX_OUTBOX_KEPT - toQueue.length)
+      // Waiting syslog events do not count against the history of the other channels.
+      const keep = Math.max(0, Math.min(MAX_OUTBOX_KEPT + waiting, MAX_RECORDS) - toQueue.length)
       if (existing.length > keep) deps.records.prune<OutboxRecord>(DOMAINS.notificationOutbox, tenant, keep, (entry) => entry.state !== "pending", "createdAt")
       for (const channel of toQueue) {
         deps.records.create<OutboxRecord>(DOMAINS.notificationOutbox, tenant, {
@@ -285,14 +286,14 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
  * Events for a collector that cannot be reached, such as from outside the network, may wait long, but
  * all syslog channels together never take the room of the others. The event being sent now is left alone.
  */
-function makeSyslogRoom(deps: FeatureDeps, tenant: string, existing: Stored<OutboxRecord>[], incoming: number): number {
+function makeSyslogRoom(deps: FeatureDeps, tenant: string, existing: Stored<OutboxRecord>[], incoming: number): { given: number; waiting: number } {
   const syslogIds = new Set(channelsOf(deps, tenant).filter((channel) => channel.kind === "syslog").map((channel) => channel.id))
   const waiting = existing.filter((entry) => entry.state === "pending" && syslogIds.has(entry.channelId))
   const excess = incoming ? waiting.length + incoming - MAX_SYSLOG_WAITING : 0
-  if (excess <= 0) return 0
+  if (excess <= 0) return { given: 0, waiting: waiting.length }
   const oldest = waiting.filter((entry) => !sending.get(deps)?.has(entry.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(0, excess)
   for (const entry of oldest) deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "Too many events are waiting for syslog collectors, so the oldest were given up." }), { actor: null, reason: `Delivery to ${entry.channelTitle} gave up: too many events wait for syslog collectors` })
-  return oldest.length
+  return { given: oldest.length, waiting: waiting.length - oldest.length }
 }
 
 type FlushResult = { sent: number; failed: number }
@@ -339,7 +340,15 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
   for (const [channelKey, until] of cooldown) {
     if (until <= now.getTime()) cooldown.delete(channelKey)
   }
+  // One write for all of them, so a long backlog holds up nobody.
+  const failRemoved = (entries: typeof due): number => {
+    if (entries.length) deps.records.batch(() => {
+      for (const entry of entries) deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "The channel was removed." }), { actor: null, reason: "Channel removed before delivery" })
+    })
+    return entries.length
+  }
   const deliver = async (entries: typeof due): Promise<FlushResult & { held: boolean }> => {
+    const gone = new Set<string>()
     let sent = 0
     let failed = 0
     let held = false
@@ -349,8 +358,10 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
       if (throttled.has(channelKey) || (cooldown.get(channelKey) ?? 0) > now.getTime()) continue
       const channel = channelsOf(deps, tenant).find((candidate) => candidate.id === entry.channelId)
       if (!channel) {
-        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "The channel was removed." }), { actor: null, reason: "Channel removed before delivery" })
-        failed++
+        // Removed while this queue was busy: all its events go in one write, and are skipped below.
+        if (gone.has(entry.channelId)) continue
+        gone.add(entry.channelId)
+        failed += failRemoved(entries.slice(entries.indexOf(entry)).filter((other) => other.channelId === entry.channelId))
         continue
       }
       if (!channel.enabled) continue
@@ -413,8 +424,10 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
     }
   }
   const kinds = new Map(channelsOf(deps, tenant).map((channel) => [channel.id, channel.kind]))
+  const orphaned = failRemoved(due.filter((entry) => !kinds.has(entry.channelId)))
   const queues = new Map<string, typeof due>()
   for (const entry of due) {
+    if (!kinds.has(entry.channelId)) continue
     const queue = `${tenant}:${kinds.get(entry.channelId) === "syslog" ? entry.channelId : ""}`
     queues.set(queue, [...queues.get(queue) ?? [], entry])
   }
@@ -433,7 +446,7 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
   const results = await Promise.allSettled(started)
   const failure = results.find((result) => result.status === "rejected")
   if (failure) throw failure.reason
-  return results.reduce((total, result) => result.status === "fulfilled" ? { sent: total.sent + result.value.sent, failed: total.failed + result.value.failed } : total, { sent: 0, failed: 0 })
+  return results.reduce((total, result) => result.status === "fulfilled" ? { sent: total.sent + result.value.sent, failed: total.failed + result.value.failed } : total, { sent: 0, failed: orphaned })
 }
 
 async function untilAborted(work: Promise<unknown>, signal?: AbortSignal): Promise<void> {

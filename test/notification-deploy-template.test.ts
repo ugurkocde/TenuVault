@@ -49,8 +49,8 @@ describe("the watcher Deploy to Azure template", () => {
   it("pins the default download to a commit with the bundled runbook", () => {
     // Nightlies ship before the stable tag exists. Verify the raw download and
     // update its commit and digest together whenever the bundled script changes.
-    expect(template.parameters.runbookUri?.defaultValue).toBe("https://raw.githubusercontent.com/ugurkocde/TenuVault/03a1db558e2ab93f17419b2652462c12e21cbbc3/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1")
-    expect(createHash("sha256").update(runbook.replace(/\r\n/g, "\n")).digest("hex")).toBe("80ffb8155d94ca106a9a297dc4d99697701f478ab63e5d32a887d78c55529f40")
+    expect(template.parameters.runbookUri?.defaultValue).toBe("https://raw.githubusercontent.com/ugurkocde/TenuVault/36206b4f90bc81a8e5ec8750f20b8bc55914948b/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1")
+    expect(createHash("sha256").update(runbook.replace(/\r\n/g, "\n")).digest("hex")).toBe("39c63ac213130d15a1533b86346fcc96f905d27cbaf47821b0889775748b2422")
     const version = runbook.match(/^\$runbookVersion = "([^"]+)"$/m)?.[1]
     expect(versionAtLeast(version ?? "", MIN_WATCHER_RUNBOOK_VERSION)).toBe(true)
     // The app copies webhook presets, formats and headers only to a runbook that reads them.

@@ -1118,14 +1118,21 @@ describe("Secondary cloud backup copies", () => {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/plain-run.ps1", import.meta.url))
     const runs = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-SecondaryCopyTests"], { encoding: "utf8", timeout: 60_000 })
       .trim().split(/\r?\n/).map((line) => JSON.parse(line) as Run & { scenario: string; copyAttempts: number })
-    expect(runs.map((run) => run.scenario)).toEqual(["verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-denied", "malformed", "off"])
-    for (const run of runs) {
+    expect(runs.map((run) => run.scenario)).toEqual(["verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "off"])
+    // A lost answer for the claim or the manifest does not turn a complete copy into a failed one.
+    for (const name of ["manifest-retry", "owner-retry"]) {
+      const run = runs.find((entry) => entry.scenario === name)!
+      expect(run).toMatchObject({ error: null, copyAttempts: 2 })
+      expect(run.output!.join("\n")).toContain("Secondary backup copy verified.")
+    }
+    for (const run of runs.filter((entry) => !["manifest-retry", "owner-retry"].includes(entry.scenario))) {
       const verified = run.scenario === "verified" || run.scenario === "data-retry"
       const primaryWarnings = run.scenario === "primary-warnings"
       const malformed = run.scenario === "malformed"
       const off = run.scenario === "off"
-      const skipped = primaryWarnings || malformed
-      const copy = verified ? "Verified" : skipped ? "Skipped" : off ? undefined : "Failed"
+      const noTime = run.scenario === "no-time"
+      const skipped = primaryWarnings || malformed || noTime
+      const copy = verified ? "Verified" : primaryWarnings ? "Skipped" : off ? undefined : "Failed"
       const statusName = primaryWarnings || copy === "Failed" ? "CompletedWithWarnings" : "Success"
       expect(run.copyAttempts).toBe(run.scenario === "data-retry" ? 2 : 0)
       expect(run.error).toBeNull()
@@ -1139,7 +1146,7 @@ describe("Secondary cloud backup copies", () => {
       if (off || malformed) {
         expect(rawStatus).not.toHaveProperty("SecondaryStorageAccount")
         expect(rawStatus).not.toHaveProperty("SecondaryContainer")
-        expect(run.output!.join("\n").includes("Secondary backup copy skipped")).toBe(malformed)
+        expect(run.output!.join("\n").includes("must name a container in a separate storage account")).toBe(malformed)
       } else {
         expect(parsedStatus).toMatchObject({ secondaryStorageAccount: "stcontosorecovery", secondaryContainer: "backup-copies" })
       }
@@ -1151,7 +1158,7 @@ describe("Secondary cloud backup copies", () => {
       if (copy === "Failed") {
         expect(outcome.failures).toBe(0)
         expect(alert.summary).toContain("secondary copy could not be verified")
-        expect(run.output!.join("\n")).toContain(run.scenario === "wrong-size" ? "blob names or sizes differ" : "HTTP 403")
+        expect(run.output!.join("\n")).toContain(run.scenario === "wrong-size" ? "blob names or sizes differ" : malformed ? "separate storage account" : noTime ? "the second copy was stopped" : "HTTP 403")
       }
       const secondary = run.calls.filter((call) => call.uri.includes("stcontosorecovery.blob.core.windows.net"))
       const copies = secondary.filter((call) => call.method === "Put")
@@ -1227,7 +1234,13 @@ describe("Secondary cloud backup copies", () => {
     expect(run("former-primary")).toMatchObject({ error: null, assignment: { RoleDefinitionId: copyRole.id } })
     expect(run("former-primary").output.join("\n")).toContain("Remove-AzRoleAssignment -ObjectId '00000000-0000-0000-0000-00000000aaaa' -RoleDefinitionId 'former-writer-role'")
     expect(run("default").output.join("\n")).not.toContain("Remove-AzRoleAssignment")
-    for (const name of ["bad-id", "bad-container", "container-only", "same-account", "different-tenant"]) {
+    expect(run("saved-is-primary")).toMatchObject({ error: expect.stringContaining("would now be the primary storage account"), actions: [] })
+    // The first listing failed, so setup went on and says so at the end.
+    expect(run("saved-is-primary-unread").error).toBeNull()
+    expect(run("saved-is-primary-unread").output.join("\n")).toContain("so every second copy will fail")
+    // Declining the grant for one identity cannot be answered here, so the rule is read from the script.
+    expect(setup).toContain("$secondaryReady = $granted.Count -gt 0 -and $granted -notcontains $false")
+    for (const name of ["bad-id", "bad-container", "container-only", "same-account", "different-tenant", "data-lake"]) {
       expect(run(name)).toMatchObject({ error: expect.any(String), assignment: null, actions: [] })
     }
   }, 60_000)
@@ -1660,6 +1673,12 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
     expect(advice).toContain("Delete the vault once no TenuVault setup in this or any other Automation account still has a TenuVaultKeyVault variable")
     expect(advice).not.toContain("is no longer read")
   }, 60_000)
+
+  it("keeps the positions of the parameters that existed before the second copy", () => {
+    const names = [...setup.slice(setup.indexOf("param("), setup.indexOf('$ErrorActionPreference = "Stop"')).matchAll(/\$([A-Z]\w+)(?: =.*)?,?$/gm)].map((match) => match[1])
+    expect(names.slice(0, 6)).toEqual(["TenantId", "StorageAccountName", "SubscriptionId", "ResourceGroupName", "Location", "AutomationAccountName"])
+    expect(names.slice(-3)).toEqual(["SecondaryStorageAccountId", "SecondaryContainerName", "AllowSecondaryDeleteRole"])
+  })
 
   it("scopes the writer role to the container without delete and prints the paste block", () => {
     expect(setup).toContain('"TenuVault Backup Writer"')

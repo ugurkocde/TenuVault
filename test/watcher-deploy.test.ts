@@ -570,6 +570,21 @@ describe("watcher deployment engine", () => {
     expect(auditWatchOf(w.deps, TENANT_A)?.externalWatcher).toBe(true)
   })
 
+  it("says what the last watcher run reported while it waits for a clean one", async () => {
+    const w = await world()
+    w.heartbeat.nextError = "The webhook preset datadog needs a secret."
+    await startDeploy(w, { destinationConfirmed: true, copyDestinationKinds: [], grantRoles: false, rolesConfirmed: true })
+    const waiting = await drive(w)
+    expect(waiting).toMatchObject({ state: "running" })
+    expect(waiting.steps.find((step: any) => step.id === "verify")!.detail).toContain("datadog needs a secret")
+    w.heartbeat.current = { ...w.heartbeat.current!, lastError: "A notification destination exhausted its retries and its events need attention: webhook: Webhook delivery failed with HTTP 401." }
+    expect((await drive(w)).steps.find((step: any) => step.id === "verify")!.detail).toContain("HTTP 401")
+    w.heartbeat.current = { ...w.heartbeat.current!, lastError: "The webhook preset datadog needs a secret." }
+    w.nowState.current = new Date(NOW.getTime() + 3 * 3_600_000)
+    expect(await drive(w)).toMatchObject({ state: "blocked", blockedReason: "waiting-heartbeat", error: expect.stringContaining("datadog needs a secret") })
+    expect(auditWatchOf(w.deps, TENANT_A)?.externalWatcher).toBe(false)
+  })
+
   it("moves from a failed Graph test job to scheduled-run verification", async () => {
     const w = await world()
     w.arm.jobStatus = "Failed"
@@ -644,6 +659,16 @@ describe("watcher deployment engine", () => {
     await startDeploy(w, { destinationConfirmed: false, copyDestinationKinds: ["teams", "webhook"], grantRoles: false, rolesConfirmed: false }, { destinationKinds: ["teams", "webhook"] })
     const view = await drive(w)
     expect(view).toMatchObject({ state: "blocked", blockedReason: "copy-destination" })
+    expect(w.arm.deploymentPuts).toBe(0)
+  })
+
+  it("refuses to copy a header secret the watcher cannot send", async () => {
+    const w = await world({ accountExists: false, graph: graphVerified() })
+    const webhook = (await call(w.api, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/in", headerName: "X-Api-Key", headerValue: "plain" })).body.channel
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "To webhook", eventTypes: ["backup.failed"], channelIds: [webhook.id] })
+    w.deps.records.update(DOMAINS.notificationChannels, TENANT_A, webhook.id, (value: any) => ({ ...value, headerValue: "t\u00e9st" }), { actor: "test", reason: "older version" })
+    await startDeploy(w, { destinationConfirmed: false, copyDestinationKinds: ["teams", "webhook"], grantRoles: false, rolesConfirmed: false }, { destinationKinds: ["teams", "webhook"] })
+    expect(await drive(w)).toMatchObject({ state: "blocked", blockedReason: "copy-destination" })
     expect(w.arm.deploymentPuts).toBe(0)
   })
 

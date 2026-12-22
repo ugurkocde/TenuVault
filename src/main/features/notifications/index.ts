@@ -9,7 +9,7 @@ import { MASS_CHANGE_EVENT, MASS_CHANGE_RUNBOOK_VERSION, massChangeEnvelope, par
 import { describeConditions, hasConditions, isChangeEventType, parseConditions, parseDelivery, watcherAlertsHash } from "../../../shared/notifications/alerts"
 import { DEFAULT_CARD_LAYOUT, isDefaultLayout, parseCardLayout, styleIssues } from "../../../shared/notifications/layout"
 import { isWebhookFormat, WEBHOOK_FORMATS, webhookBody } from "../../../shared/notifications/formats"
-import { channelFormat, isReservedHeader, isWebhookPreset, WEBHOOK_FORMAT_INFO, WEBHOOK_PRESET_INFO } from "../../../shared/notifications/webhook-presets"
+import { channelFormat, fitsHeader, isReservedHeader, isWebhookPreset, WEBHOOK_FORMAT_INFO, WEBHOOK_PRESET_INFO } from "../../../shared/notifications/webhook-presets"
 import { canRead, type FeatureDeps } from "../deps"
 import { normalizeBackupStatus } from "../../../portal/lib/backup-health"
 import type { BackupSummary } from "../../../portal/components/backup/types"
@@ -124,7 +124,8 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
 
     "add-channel": async ({ tenantId, body, deps, actor }) => {
       const channels = channelsOf(deps, tenantId)
-      if (channels.length >= MAX_CHANNELS) throw new FeatureError("Remove a channel before adding another.")
+      const requireRoom = () => { if (channelsOf(deps, tenantId).length >= MAX_CHANNELS) throw new FeatureError("Remove a channel before adding another.") }
+      requireRoom()
       if (!isChannelKind(body.kind)) throw new FeatureError("kind must be local, webhook, teams, email or syslog")
       const kind = body.kind
       if (kind === "local" && channels.some((channel) => channel.kind === "local")) throw new FeatureError("Local notifications are already set up for this tenant.", 409)
@@ -170,6 +171,8 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         lastDelivery: null,
         deliveries: [],
       }
+      // Another channel can have been added during the address lookup.
+      requireRoom()
       const created = deps.records.create<ChannelRecord>(DOMAINS.notificationChannels, tenantId, value, { actor, reason: `Notification channel added (${kind})` })
       return { channel: publicChannel(created) }
     },
@@ -229,7 +232,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const before = channelFormat(channel)
         if (isWebhookPreset(body.preset) && body.preset !== before.preset && !changes.url) throw new FeatureError(`Enter the address of ${WEBHOOK_PRESET_INFO[body.preset].label} too. The stored address belongs to the previous destination.`)
         const settings = webhookSettings({ ...channel, ...changes }, body, false)
-        checkWebhookHeader(settings, channel.headerName)
+        checkWebhookHeader(settings, channel)
         if (channel.headerValue && !settings.headerValue && !clearSecret) notes.push("secret removed")
         Object.assign(changes, settings)
         if (settings.preset !== before.preset) notes.push(`preset ${WEBHOOK_PRESET_INFO[settings.preset].label}`)
@@ -240,7 +243,8 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const syslog = await syslogSettings(deps, body, channel.syslog ?? null)
         // The address lookup takes time. Settings saved meanwhile are newer than the ones merged here.
         const current = channelsOf(deps, tenantId).find((entry) => entry.id === channel.id)
-        if (JSON.stringify(current?.syslog) !== JSON.stringify(channel.syslog)) throw new FeatureError("The collector settings changed while these were being checked. Open the channel again and repeat the change.", 412)
+        const settings = (value: ChannelRecord | undefined) => JSON.stringify([value?.syslog, value?.title, value?.enabled, value?.includeActor])
+        if (settings(current) !== settings(channel)) throw new FeatureError("The channel changed while these settings were being checked. Open the channel again and repeat the change.", 412)
         changes.syslog = syslog
         changes.summary = summaryFor("syslog", null, undefined, syslog)
         notes.push("collector settings changed")
@@ -807,9 +811,10 @@ function webhookSettings(current: Pick<ChannelRecord, "headerName" | "headerValu
   return { headerName, headerValue, signRequests, format, preset }
 }
 
-function checkWebhookHeader(settings: WebhookSettings, before: string | null): void {
+function checkWebhookHeader(settings: WebhookSettings, before: Pick<ChannelRecord, "headerName" | "headerValue" | "signRequests"> | null): void {
   // TenuVault sends these itself. A channel saved with one of them before keeps it.
-  if (settings.headerName !== before && isReservedHeader(settings.headerName)) throw new FeatureError("TenuVault uses that header itself. Pick another header name.")
+  if (settings.headerName !== (before?.headerName ?? null) && isReservedHeader(settings.headerName)) throw new FeatureError("TenuVault uses that header itself. Pick another header name.")
+  if (!settings.signRequests && settings.headerName && settings.headerValue && (settings.headerValue !== before?.headerValue || before?.signRequests) && !fitsHeader(settings.headerValue)) throw new FeatureError("A secret that is sent in a header can only have letters without accents, digits and common symbols. Check that it was copied completely.")
   if (settings.signRequests && !settings.headerValue) throw new FeatureError("Request signing needs a secret value.")
   const header = validateHeader(settings.headerName, settings.headerValue)
   if (!header.ok && !(settings.signRequests && !settings.headerName && settings.headerValue)) throw new FeatureError(header.error)

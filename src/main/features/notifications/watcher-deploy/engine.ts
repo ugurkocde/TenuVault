@@ -7,7 +7,7 @@ import { FetchPreconditionError } from "../../../api/network-error"
 import { allows } from "../../../../shared/plans"
 import { isDefaultLayout } from "../../../../shared/notifications/layout"
 import { canonicalJson, sha256Hex } from "../../../../shared/notifications/envelope"
-import { channelFormat, isReservedHeader, RESERVED_HEADER_MESSAGE } from "../../../../shared/notifications/webhook-presets"
+import { channelFormat, fitsHeader, isReservedHeader, RESERVED_HEADER_MESSAGE } from "../../../../shared/notifications/webhook-presets"
 import { watcherAlertsHash } from "../../../../shared/notifications/alerts"
 import { needsMassChange } from "../../../../shared/notifications/mass-change"
 import {
@@ -497,11 +497,13 @@ async function advanceDeploy(deps: FeatureDeps, tenant: string, record: Stored<W
     if (found.length !== 1) return block(deps, tenant, record, actor, "copy-destination", `Pick exactly one ${kind} channel for these alerts, then continue.`)
     const channel = found[0]!
     if (!channel.url) return block(deps, tenant, record, actor, "copy-destination", `The ${kind} channel has no URL to copy.`)
+    if (channel.url.length > 2000) return block(deps, tenant, record, actor, "copy-destination", `The address of the ${kind} channel is longer than the 2,000 characters the watcher takes. Enter a shorter one, then continue.`)
     if (kind === "teams") teamsWebhookUrl = channel.url
     if (kind === "webhook") {
       // Runbook 1.7.0 sends a secret header and the channel's body format like the desktop app.
       if (channel.headerValue && !channel.headerName && !channel.signRequests) return block(deps, tenant, record, actor, "copy-destination", "That webhook secret is neither a header nor a signing key here, so there is nothing safe to copy.")
       if (channel.headerValue && !channel.signRequests && isReservedHeader(channel.headerName)) return block(deps, tenant, record, actor, "copy-destination", RESERVED_HEADER_MESSAGE)
+      if (channel.headerValue && !channel.signRequests && !fitsHeader(channel.headerValue)) return block(deps, tenant, record, actor, "copy-destination", "The secret of the webhook channel has a character that the watcher cannot send in a header. Enter a new secret in the channel and in the receiving system, then continue.")
       const { format, preset } = channelFormat(channel)
       webhookUrl = channel.url
       webhookSecret = channel.headerValue ?? ""
@@ -783,7 +785,8 @@ async function advanceVerify(deps: FeatureDeps, tenant: string, record: Stored<W
   if (gate.missing.includes("runbook-version") && heartbeat.status === "ok" && heartbeat.runbookVersion) {
     return block(deps, tenant, checked, actor, "runbook-version", watcherRunbookUpgradeMessage(heartbeat.runbookVersion, needsMassChange(rulesOf(deps, tenant))))
   }
-  if (lastError && /\b(401|403)\b|forbidden|unauthorized|insufficient privileges|authorization_requestdenied/i.test(lastError)) {
+  // A destination that refuses its secret answers 401 or 403 too, which says nothing about Graph.
+  if (lastError && /\b(401|403)\b|forbidden|unauthorized|insufficient privileges|authorization_requestdenied/i.test(lastError.replace(/\b(webhook|teams): [^;]*/g, ""))) {
     const scheduled = moveToScheduledVerification(deps, tenant, checked, actor)
     return block(deps, tenant, scheduled, actor, "roles-not-effective", "The watcher still cannot read Microsoft Graph. New role assignments can take minutes (rarely hours) to reach a managed identity. Check again later; nothing has been handed over.", true)
   }
@@ -793,11 +796,13 @@ async function advanceVerify(deps: FeatureDeps, tenant: string, record: Stored<W
     const waited = deps.now().getTime() - writtenAt
     const jobFailed = record.jobStatus !== null && !["Completed", "Running", "Accepted", "Submitting"].includes(record.jobStatus)
     if (jobFailed && lastError) return block(deps, tenant, checked, actor, "test-failed", `The watcher run failed: ${brief(lastError)}`)
+    // Only what a run after these alerts were written says about them.
+    const reported = lastError && heartbeat.status === "ok" && heartbeat.runAt && Date.parse(heartbeat.runAt) >= writtenAt ? brief(lastError) : null
     if (waited > 70 * 60_000) {
       const scheduled = moveToScheduledVerification(deps, tenant, checked, actor)
-      return block(deps, tenant, scheduled, actor, "waiting-heartbeat", "No clean watcher run of these alerts has been seen yet. It will be checked again while TenuVault runs.", true)
+      return block(deps, tenant, scheduled, actor, "waiting-heartbeat", reported ? `The watcher runs, but its last run reported a problem: ${reported}` : "No clean watcher run of these alerts has been seen yet. It will be checked again while TenuVault runs.", true)
     }
-    return progress(deps, tenant, checked, actor, { pendingHandover: true, steps: stepsWith(checked, "verify", "running", "Waiting for a clean run") }, "Waiting for a clean watcher run")
+    return progress(deps, tenant, checked, actor, { pendingHandover: true, steps: stepsWith(checked, "verify", "running", reported ? `Waiting for a clean run. The last one reported: ${reported}` : "Waiting for a clean run") }, "Waiting for a clean watcher run")
   }
   return block(deps, tenant, checked, actor, "verify", `The watcher is not ready to take over yet (${gate.missing.join(", ")}).`)
 }

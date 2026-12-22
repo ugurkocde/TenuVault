@@ -228,6 +228,22 @@ describe("webhook presets and formats", () => {
     expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: old.id, format: "cef" })).status).toBe(200)
   })
 
+  it("takes no new header secret with characters a header cannot carry, but keeps a stored one and any signing key", async () => {
+    const w = world()
+    const add = (body: Record<string, unknown>) => call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/x", ...body })
+    expect((await add({ preset: "elastic-agent", headerValue: "t\u00e9st" })).body.error).toMatch(/sent in a header/)
+    expect((await add({ headerValue: "k\u00e9y", signRequests: true })).status).toBe(200)
+    // Encoding makes this short address longer than the watcher takes.
+    expect((await add({ url: `https://hooks.example.test/${"\u653f".repeat(230)}` })).body.error).toMatch(/too long/)
+    const channel = (await add({ headerName: "X-Key", headerValue: "plain" })).body.channel
+    w.deps.records.update<any>(DOMAINS.notificationChannels, TENANT_A, channel.id, (value) => ({ ...value, headerValue: "\u00e4lter" }), { actor: null, reason: "older version" })
+    expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, format: "cef" })).status).toBe(200)
+    // The dialog keeps the header name when signing is turned on; the key itself is never sent.
+    expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, headerName: "X-Key", headerValue: "schl\u00fcssel", signRequests: true })).status).toBe(200)
+    // The same value typed again as a header secret is checked, because the header would now carry it.
+    expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, headerValue: "schl\u00fcssel", signRequests: false })).status).toBe(400)
+  })
+
   it("never turns a stored signing key into a header value", async () => {
     const w = world()
     const created = await addChannel(w, { headerName: "X-Key", headerValue: "signing-key", signRequests: true })
