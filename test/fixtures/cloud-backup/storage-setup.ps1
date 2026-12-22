@@ -6,11 +6,20 @@ $global:changes = [System.Collections.Generic.List[string]]::new()
 $global:looks = @{}
 $global:created = @()
 $global:lifecycleReads = 0
+$global:accountReads = 0
 function global:Get-Module { [pscustomobject]@{ Name = "Az"; Version = [version]"9.7.2" } }
 function global:Get-AzContext { [pscustomobject]@{ Subscription = [pscustomobject]@{ Name = "Contoso"; Id = "sub" } } }
 function global:Get-AzResourceGroup { [pscustomobject]@{ Location = "westeurope"; ResourceId = "/subscriptions/sub/resourceGroups/group" } }
 function global:Get-AzStorageAccountNameAvailability { [pscustomobject]@{ NameAvailable = $true } }
-function global:Get-AzStorageAccount { param($ResourceGroupName, $Name, $ErrorAction) $global:state.account }
+function global:Get-AzStorageAccount {
+    param($ResourceGroupName, $Name, $ErrorAction)
+    $global:accountReads++
+    # Another administrator sets a default policy after the script looked at the account.
+    if ($global:state.accountPolicyAppears -and $global:accountReads -ge 2) {
+        $global:state.account | Add-Member -NotePropertyName ImmutableStorageWithVersioning -NotePropertyValue ([pscustomobject]@{ Enabled = $true; ImmutabilityPolicy = $global:state.accountPolicyAppears }) -Force
+    }
+    $global:state.account
+}
 function global:New-AzStorageAccount {
     $global:changes.Add("create account")
     $global:state.account = [pscustomobject]@{ Id = "/account"; Kind = "StorageV2"; Location = "westeurope"; Sku = [pscustomobject]@{ Name = "Standard_LRS" }; AccessTier = "Hot"; MinimumTlsVersion = "TLS1_2"; AllowBlobPublicAccess = $false; AllowSharedKeyAccess = $false; EnableHttpsTrafficOnly = $true; EnableHierarchicalNamespace = $false }

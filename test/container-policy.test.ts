@@ -25,7 +25,7 @@ describe("the length of a container's time policy", () => {
     ["a container without a policy, as Azure answered on 2026-12-22", answer(200, { immutabilityPeriodSinceCreationInDays: 0, state: "Deleted" })],
     ["a removed policy", answer(200, { immutabilityPeriodSinceCreationInDays: 30, state: "Deleted" })],
     ["an answer without days", answer(200, { state: "Locked" })],
-    ["a missing role", answer(403)],
+    ["an error of Azure", answer(503)],
     ["an empty answer", answer(200)],
   ])("is unknown after %s, without a search for the account", async (_name, arm) => {
     const find = vi.fn(async () => moved)
@@ -33,18 +33,21 @@ describe("the length of a container's time policy", () => {
     expect(find).not.toHaveBeenCalled()
   })
 
-  it.each([["moved to another resource group", saved], ["is only known by name", undefined]])("is found once when the account %s", async (_name, location) => {
-    const arm = vi.fn<ArmCaller>(async ({ path }) => path.includes("/rg-new/") ? reply(200, { immutabilityPeriodSinceCreationInDays: 45, state: "Locked" }) : reply(404))
+  it.each([["moved to another resource group", saved, 404], ["moved away from where the admin has a role", saved, 403], ["is only known by name", undefined, 404]])("is found once when the account %s", async (_name, location, status) => {
+    const arm = vi.fn<ArmCaller>(async ({ path }) => path.includes("/rg-new/") ? reply(200, { immutabilityPeriodSinceCreationInDays: 45, state: "Locked" }) : reply(status))
     const find = vi.fn(async () => moved), policies = new ContainerPolicies()
     expect(await ask(arm, { find, saved: location }, policies)).toBe(45)
     expect(await ask(arm, { find, saved: location, container: "intune-backups-large" }, policies)).toBe(45)
     expect(find).toHaveBeenCalledTimes(1)
   })
 
-  it("is unknown when the account cannot be found, and is searched again next time", async () => {
-    const find = vi.fn(async () => undefined), policies = new ContainerPolicies()
-    expect(await ask(answer(404), { find }, policies)).toBeUndefined()
-    expect(await ask(answer(404), { find }, policies)).toBeUndefined()
+  it.each([["cannot be found", undefined], ["has not moved", saved]])("is unknown when the account %s, and searched again only after a while", async (_name, location) => {
+    let now = 0
+    const find = vi.fn(async () => location), policies = new ContainerPolicies(() => now), arm = answer(403)
+    for (let i = 0; i < 3; i++) expect(await ask(arm, { find }, policies)).toBeUndefined()
+    expect(find).toHaveBeenCalledTimes(1)
+    now = 11 * 60_000
+    expect(await ask(arm, { find }, policies)).toBeUndefined()
     expect(find).toHaveBeenCalledTimes(2)
   })
 })

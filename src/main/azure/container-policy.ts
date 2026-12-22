@@ -5,18 +5,19 @@ import type { ArmCaller } from "./arm"
 export interface AccountLocation { subscriptionId: string; resourceGroupName: string }
 
 /**
- * How many days the time policy of a whole blob container protects a blob after its creation. "missing" when
- * the account is not at this location, undefined when Azure did not say, for example without the Reader role.
+ * How many days the time policy of a whole blob container protects a blob after its creation. "elsewhere" when
+ * the account may be at another location: Azure answers for a moved one with 404, or with 403 where the admin
+ * has no role. Undefined when Azure did not say.
  * Azure answers for a container without a policy with the state "Deleted" and 0 days.
  */
-async function policyDaysAt(arm: ArmCaller, location: AccountLocation, account: string, container: string, signal?: AbortSignal): Promise<number | "missing" | undefined> {
+async function policyDaysAt(arm: ArmCaller, location: AccountLocation, account: string, container: string, signal?: AbortSignal): Promise<number | "elsewhere" | undefined> {
   const [subscription, group, name] = [location.subscriptionId, location.resourceGroupName, account].map(encodeURIComponent)
   const response = await arm({
     method: "GET",
     path: `/subscriptions/${subscription}/resourceGroups/${group}/providers/Microsoft.Storage/storageAccounts/${name}/blobServices/default/containers/${encodeURIComponent(container)}/immutabilityPolicies/default?api-version=2023-05-01`,
     signal,
   })
-  if (response.status === 404) return "missing"
+  if (response.status === 404 || response.status === 403) return "elsewhere"
   if (response.status !== 200) return undefined
   const { immutabilityPeriodSinceCreationInDays: days, state } = (response.body as { properties?: { immutabilityPeriodSinceCreationInDays?: unknown; state?: unknown } } | null)?.properties ?? {}
   return (state === "Locked" || state === "Unlocked") && typeof days === "number" && Number.isSafeInteger(days) && days > 0 ? days : undefined
@@ -28,9 +29,15 @@ export async function findStorageAccount(fetchImpl: typeof fetch, token: string,
   return found?.resourceGroup ? { subscriptionId: found.subscriptionId, resourceGroupName: found.resourceGroup } : undefined
 }
 
+const SEARCH_AGAIN_AFTER_MS = 10 * 60_000
+
 /** Reads the length of container policies. An account that moved, or that a profile only knows by name, is looked up once. */
 export class ContainerPolicies {
   private readonly found = new Map<string, AccountLocation>()
+  /** When a search last did not help, so that not every backup of a cleanup repeats it. */
+  private readonly failed = new Map<string, number>()
+
+  constructor(private readonly now: () => number = Date.now) {}
 
   async days(request: {
     arm: ArmCaller
@@ -43,13 +50,17 @@ export class ContainerPolicies {
   }): Promise<number | undefined> {
     const { arm, account, container, find, signal } = request
     const known = this.found.get(account) ?? request.saved
-    const days = known ? await policyDaysAt(arm, known, account, container, signal) : "missing"
-    if (days !== "missing") return days
-    this.found.delete(account)
+    const days = known ? await policyDaysAt(arm, known, account, container, signal) : "elsewhere"
+    if (days !== "elsewhere") return days
+    if (this.now() - (this.failed.get(account) ?? -Infinity) < SEARCH_AGAIN_AFTER_MS) return undefined
     const location = await find()
-    if (!location) return undefined
-    const again = await policyDaysAt(arm, location, account, container, signal)
-    if (again === "missing") return undefined
+    const moved = location && !(known && location.subscriptionId.toLowerCase() === known.subscriptionId.toLowerCase() && location.resourceGroupName.toLowerCase() === known.resourceGroupName.toLowerCase())
+    const again = moved ? await policyDaysAt(arm, location, account, container, signal) : "elsewhere"
+    if (!location || again === "elsewhere") {
+      this.found.delete(account)
+      this.failed.set(account, this.now())
+      return undefined
+    }
     this.found.set(account, location)
     return again
   }
