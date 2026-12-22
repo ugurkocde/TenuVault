@@ -2830,6 +2830,7 @@ function Get-TvSecretHeaderValue {
 
 # The header each preset sends its secret in, as in the desktop app. Splunk and Datadog fix
 # it; Elastic Agent takes another name too.
+$script:TvSecretDoesNotFit = "The webhook secret does not fit the header it is sent in. Run the setup script again with the right -WebhookSecret and header name."
 $script:TvWebhookPresetHeaders = @{ "splunk-raw" = "Authorization"; "datadog" = "DD-API-KEY"; "elastic-agent" = "X-Elastic-Secret" }
 
 # Headers of one webhook post. A generic webhook without a header name signs with the
@@ -2856,6 +2857,7 @@ function Get-TvWebhookHeaders {
         if ($HeaderName -cnotmatch '^[A-Za-z0-9-]{1,64}\z' -or $forbidden -contains $HeaderName.ToLowerInvariant()) {
             throw "TenuVaultWebhookHeaderName '$(Get-TvClean $HeaderName 64)' is not an allowed header name."
         }
+        if ($Secret -match '[^\x20-\x7e]') { throw (New-TvHttpError $script:TvSecretDoesNotFit 400 $null) }
         $headers[$HeaderName] = Get-TvSecretHeaderValue -Preset $Preset -Secret $Secret
     } else {
         $hmac = [Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($Secret))
@@ -2885,10 +2887,10 @@ function Send-TvWebhook {
         $status = Get-TvHttpStatus $_.Exception
         if ($status) { throw (New-TvHttpError "Webhook delivery failed with HTTP $status." $status $_.Exception.Response) }
         if ($Secret -and $_.Exception.Message.Contains($Secret)) {
-            throw (New-TvHttpError "The webhook secret does not fit the header it is sent in. Run the setup script again with the right -WebhookSecret and header name." 400 $null)
+            throw (New-TvHttpError $script:TvSecretDoesNotFit 400 $null)
         }
         # Names of .NET error codes and types only, such as NameResolutionError or TrustFailure.
-        $reason = @((Get-TvProp $_.Exception "HttpRequestError"), (Get-TvProp $_.Exception "Status"), $_.Exception.GetType().Name) | Where-Object { "$_" } | Select-Object -First 1
+        $reason = @((Get-TvProp $_.Exception "HttpRequestError"), (Get-TvProp $_.Exception "Status"), $_.Exception.GetType().Name) | Where-Object { "$_" -notin @("", "Unknown", "UnknownError") } | Select-Object -First 1
         throw (New-TvHttpError "Webhook delivery failed without a usable answer ($reason)." 0 $null)
     }
     if ([int]$response.StatusCode -lt 200 -or [int]$response.StatusCode -ge 300) {
@@ -4201,6 +4203,15 @@ try {
             $resolvedWebhook = Get-TvWebhookFormat -Format $webhookFormat -Preset $webhookPreset
             $note = if (($webhookFormat -and $webhookFormat -ne $resolvedWebhook.format) -or ($webhookPreset -and $webhookPreset -ne $resolvedWebhook.preset)) { " (TenuVaultWebhookFormat '$(Get-TvClean $webhookFormat 40)' or TenuVaultWebhookPreset '$(Get-TvClean $webhookPreset 40)' does not fit; using this instead)" } else { "" }
             Write-Output "Webhook body: $($resolvedWebhook.format), preset $($resolvedWebhook.preset)$note."
+            # A missing secret or an unusable header name shows in the heartbeat of a quiet run too, not only
+            # when the first alert fails. The handover from the app waits for a run without an error.
+            try {
+                [void](Get-TvWebhookHeaders -Envelope ([pscustomobject]@{ eventId = "check"; tenant = [pscustomobject]@{ id = $tenantId } }) -Body "" -Secret $webhookSecret `
+                    -Preset $resolvedWebhook.preset -HeaderName $webhookHeaderName -Timestamp 0)
+            } catch {
+                Write-Warning $_.Exception.Message
+                if (-not $lastError) { $lastError = $_.Exception.Message }
+            }
         }
         $eligibleDestinations = [System.Collections.Generic.List[string]]::new()
         if ($webhookUrl) { $eligibleDestinations.Add("webhook") }
