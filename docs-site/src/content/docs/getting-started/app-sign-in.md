@@ -16,9 +16,9 @@ App sign-in is optional and set per tenant. It needs **Pro or MSP** and the inst
 | Alerts on Intune changes | The app |
 | Restore, revert, baselines and every other change to the tenant | An administrator |
 | The backup TenuVault makes before a change | The administrator who makes the change |
-| Setting up the Azure watcher, choosing Azure storage | An administrator |
+| Setting up the Azure watcher, changing or turning off what is watched, choosing Azure storage | An administrator |
 
-When you start something that needs an administrator, TenuVault asks you to sign in. Your MFA and Conditional Access policies apply as usual. You are signed out again **15 minutes after the last change**, never while a change is running. **Sign out now** in Settings ends it sooner. If you close TenuVault while an administrator is signed in, that sign-in ends at the next start.
+When you start something that needs an administrator, TenuVault asks you to sign in. Your MFA and Conditional Access policies apply as usual. You are signed out again **15 minutes after the last change**, never while a change is running. **Sign out now** in Settings ends it sooner, once no change is running. An Azure watcher setup counts as a running change until it finishes or you cancel it. If you close TenuVault while an administrator is signed in, that sign-in ends at the next start.
 
 ## Why use it
 

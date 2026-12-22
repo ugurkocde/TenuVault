@@ -100,6 +100,22 @@ describe("app sign-in", () => {
     expect(signOut).toHaveBeenCalledExactlyOnceWith(A)
   })
 
+  it("never keeps a hold when the window cannot be told about it", async () => {
+    const { appSignIn, signedIn, signOut, changed } = setup()
+    await appSignIn.enable(A)
+    signedIn.set(A, admin)
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    changed.mockImplementation(() => { throw new Error("window closed") })
+    const release = appSignIn.hold([A])
+    expect(() => release()).not.toThrow()
+    expect(warn).toHaveBeenCalledTimes(2)
+    warn.mockRestore()
+    changed.mockReset()
+    expect(appSignIn.changing(A)).toBe(false)
+    await appSignIn.end(A)
+    expect(signOut).toHaveBeenCalledExactlyOnceWith(A)
+  })
+
   it("ends a sign-in left by a closed TenuVault at the start, and leaves other tenants alone", async () => {
     const { appSignIn, signedIn, signOut } = setup({ [`auth.appSignIn.${A}`]: "on" })
     signedIn.set(A, admin)
@@ -136,6 +152,7 @@ describe("what needs an administrator", () => {
     ["/api/notifications", { tenantId: A, action: "revoke-audit-watch" }, [A]],
     ["/api/notifications", { tenantId: A, action: "get-watcher-deploy" }, []],
     ["/api/notifications", { tenantId: A, action: "list-watcher-alerts" }, []],
+    ["/api/notifications", { tenantId: A, action: "export-watcher-alerts" }, []],
     ["/api/notifications", { tenantId: A, action: "list" }, []],
     ["/api/backup/start", { tenantId: A }, []],
     ["/api/detect-drifts", { tenantId: A }, []],

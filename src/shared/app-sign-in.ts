@@ -58,7 +58,7 @@ const CHANGE_ROUTES = new Set(["/api/restore-directory", "/api/identity-recovery
 /** Previews and checks before a restore. They only read, so the app can answer, but an admin's sign-in sees more. */
 const PREVIEW_ROUTES = new Set(["/api/restore-preview", "/api/restore-validate"])
 /** Alert actions that set up, change or check the Azure watcher, which needs the admin's Azure and Entra roles. */
-const WATCHER_ACTION = /^(?!get-|list-)(?:.*watcher|(?:update|revoke)-audit-watch$)/
+const WATCHER_ACTION = /^(?!get-|list-|export-)(?:.*watcher|(?:update|revoke)-audit-watch$)/
 
 /**
  * The tenants a request needs an admin for while app sign-in is on: those it changes, and those

@@ -88,7 +88,7 @@ export class AppSignIn {
     for (const tenant of tenants) {
       const count = this.running.get(tenant) ?? 0
       this.running.set(tenant, count + 1)
-      if (count === 0 && this.enabled(tenant) && this.host.account(tenant)) this.host.changed?.(tenant)
+      if (count === 0) this.notifyChange(tenant)
     }
     let released = false
     return () => {
@@ -99,7 +99,7 @@ export class AppSignIn {
         if (left > 0) this.running.set(tenant, left)
         else this.running.delete(tenant)
         this.used(tenant)
-        if (left === 0 && this.enabled(tenant) && this.host.account(tenant)) this.host.changed?.(tenant)
+        if (left <= 0) this.notifyChange(tenant)
       }
     }
   }
@@ -129,6 +129,12 @@ export class AppSignIn {
       if (this.running.has(tenant) || this.now() < this.endsAt(tenant)) continue
       await this.end(tenant).catch(() => console.warn("[app sign-in] An administrator sign-in could not be ended."))
     }
+  }
+
+  /** Tells the window that a change started or ended. A failure must neither keep a hold nor fail the change. */
+  private notifyChange(tenant: string): void {
+    if (!this.enabled(tenant) || !this.host.account(tenant)) return
+    try { this.host.changed?.(tenant) } catch { console.warn("[app sign-in] The window could not be told about a running change.") }
   }
 
   private endsAt(tenant: string): number {

@@ -1001,6 +1001,7 @@ async function bootstrap(): Promise<void> {
     return clientId
   }
   const featureDeps: FeatureDeps = {
+    holdAdministrator: tenantId => appSignIn!.hold([tenantId]),
     records,
     plan: (tenantId) => license.requireEntitlement(tenantId),
     proPair: (a, b) => proPair(license.status([]).tenants, a, b),
