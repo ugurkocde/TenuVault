@@ -38,8 +38,9 @@ const scenes = {
   "reader-setup": { route: READER_CARD, accounts: [admin], appSignIn: { ...off, ready: false }, reader: null },
   "reader-windows-certificate": { route: READER_CARD, accounts: [admin], appSignIn: { ...off, ready: false }, reader: null, pick: 1 },
   "reader-managed-identity": { route: READER_CARD, accounts: [admin], appSignIn: { ...off, ready: false }, reader: reader({ state: "pending", credential: "managedIdentity", principalId: PRINCIPAL, userAssigned: false, certificatePem: "", thumbprint: "", certificateName: "", notAfter: "9999-12-31T00:00:00.000Z", verifiedRoles: null, verifiedAt: null, lastTest: null, lastRun: null, excludedTypes: [] }) },
+  "reader-verified": { route: READER_CARD, accounts: [admin], appSignIn: off, reader: reader() },
+  "reader-verified-confirm": { route: READER_CARD, accounts: [admin], appSignIn: off, reader: reader(), confirm: true },
   "reader-verified-tpm": { route: READER_CARD, accounts: [appAccount], appSignIn: on, reader: reader({ credential: "windowsStore", store: "CurrentUser", hardware: true, certificateName: "Contoso Intune Backup", thumbprint: certificates[0].thumbprint, notAfter: certificates[0].notAfter }) },
-  onboarding: { route: "/portal/onboarding", accounts: [], tenants: [], appSignIn: off, reader: null },
 }
 
 const port = 9300 + Math.floor(Math.random() * 400), inspectPort = port + 400
@@ -114,14 +115,15 @@ try {
     if (wanted && !wanted.includes(name)) continue
     await main.evaluate(`globalThis.__scene = ${JSON.stringify({ accounts: scene.accounts, appSignIn: scene.appSignIn, reader: readerState(scene.reader, scene.appSignIn.active) })}; 0`)
     await until(`typeof window.tenuvault?.storage?.setItem === "function"`)
-    await page.evaluate(`Promise.all([window.tenuvault.storage.setItem("tenuvault_tenants", ${JSON.stringify(JSON.stringify(scene.tenants ?? [tenant]))}), window.tenuvault.storage.setItem("tenuvault_selected_tenant", "1")]).then(() => { location.hash = ${JSON.stringify("#" + scene.route)}; location.reload() })`)
+    await page.evaluate(`Promise.all([window.tenuvault.storage.setItem("tenuvault_tenants", ${JSON.stringify(JSON.stringify([tenant]))}), window.tenuvault.storage.setItem("tenuvault_selected_tenant", "1")]).then(() => { location.hash = ${JSON.stringify("#" + scene.route)}; location.reload() })`)
     await sleep(1500)
-    const ready = scene.route === "/portal/onboarding" ? `!!document.querySelector("[data-sign-in-method]")` : `document.body.innerText.includes("Contoso Ltd") || document.body.innerText.includes("Backup Reader")`
+    const ready = `document.body.innerText.includes("Contoso Ltd") || document.body.innerText.includes("Backup Reader")`
     if (!await until(ready)) { console.error(`${name}: did not load`); failed++; continue }
     await sleep(700)
     if (scene.pick !== undefined) { await page.evaluate(`document.querySelectorAll('fieldset input[type="radio"]')[${scene.pick}]?.click()`); await sleep(600) }
     const anchor = scene.route.includes("#backup-reader") ? `[...document.querySelectorAll("h3, [data-slot=card-title], div")].find((node) => node.textContent.trim().startsWith("Backup Reader"))?.closest("[data-slot=card]") ?? document.getElementById("backup-reader")` : scene.route === SIGN_IN ? `document.getElementById("sign-in-${TENANT}")` : null
     if (anchor) await page.evaluate(`(${anchor})?.scrollIntoView({ block: "center" })`)
+    if (scene.confirm) await page.evaluate(`[...(${anchor}).querySelectorAll("button")].find((button) => button.textContent.trim() === "Use app sign-in").click()`)
     await sleep(300)
     const { data } = await page.send("Page.captureScreenshot", { format: "png" })
     writeFileSync(join(output, `${name}.png`), Buffer.from(data, "base64"))

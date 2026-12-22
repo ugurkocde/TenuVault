@@ -47,8 +47,6 @@ function mount(element: ReturnType<typeof createElement>): HTMLDivElement {
 describe("0.6 Start now removal UI", () => {
   it("renders no recommendation for either sign-in method in onboarding or the paused card", () => {
     const onboarding = mount(createElement(OnboardingSignIn, {
-      appSignIn: false,
-      onAppSignIn: vi.fn(),
       available: { tenuvaultApp: true },
       choice: { intune: { access: "backup" } },
       onChoose: vi.fn(),
@@ -68,8 +66,6 @@ describe("0.6 Start now removal UI", () => {
   it("renders exactly two sign-in methods in OnboardingSignIn with TenuVault app first and kill-switch fallback copy", () => {
     const onChoose = vi.fn()
     const enabled = mount(createElement(OnboardingSignIn, {
-      appSignIn: false,
-      onAppSignIn: vi.fn(),
       available: { tenuvaultApp: true },
       choice: { intune: { access: "backup" } },
       onChoose,
@@ -80,8 +76,6 @@ describe("0.6 Start now removal UI", () => {
     expect(enabled.textContent).not.toContain("Start now")
 
     const disabled = mount(createElement(OnboardingSignIn, {
-      appSignIn: false,
-      onAppSignIn: vi.fn(),
       available: { tenuvaultApp: false },
       choice: { intune: { access: "backup" } },
       onChoose,
@@ -91,8 +85,6 @@ describe("0.6 Start now removal UI", () => {
     expect(disabledCards[0]?.textContent).toContain(TENUVAULT_APP_UNAVAILABLE)
 
     const pending = mount(createElement(OnboardingSignIn, {
-      appSignIn: false,
-      onAppSignIn: vi.fn(),
       available: { tenuvaultApp: null },
       choice: { intune: { access: "backup" } },
       onChoose,
@@ -103,8 +95,6 @@ describe("0.6 Start now removal UI", () => {
 
   it.each([true, false])("uses identical resting styles when TenuVault app availability is %s", available => {
     const onboarding = mount(createElement(OnboardingSignIn, {
-      appSignIn: false,
-      onAppSignIn: vi.fn(),
       available: { tenuvaultApp: available },
       choice: { intune: { access: "backup" } },
       onChoose: vi.fn(),
