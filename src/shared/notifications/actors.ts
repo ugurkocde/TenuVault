@@ -1,10 +1,10 @@
 import type { NotificationEnvelope } from "./envelope"
 
-export type ChannelKind = "local" | "webhook" | "teams" | "email"
+export type ChannelKind = "local" | "webhook" | "teams" | "email" | "syslog"
 
 /** Older channels inherit a saved tenant preference. New channels store their own choice. */
 export function resolveIncludeActor(channel: { kind: ChannelKind; includeActor?: boolean }, legacyPreference?: boolean): boolean {
-  return channel.includeActor ?? legacyPreference ?? (channel.kind !== "webhook")
+  return channel.includeActor ?? legacyPreference ?? (channel.kind !== "webhook" && channel.kind !== "syslog")
 }
 
 /** Remove audit attribution without changing the original event shared by other channels. */

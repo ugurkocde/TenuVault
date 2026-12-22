@@ -85,13 +85,35 @@
     are safe: a run that finds the state lease taken exits without sending.
 
 .PARAMETER WebhookUrl
-    Optional https URL that receives the canonical JSON envelope per event. Stored
-    as an encrypted Automation variable.
+    Optional https URL that receives one POST per event. Stored as an encrypted
+    Automation variable. It replaces the saved webhook as a whole: pass
+    -WebhookSecret with it ("" for none) and the format, preset and header name you
+    need. Without -WebhookUrl, the saved webhook stays as it is.
 
 .PARAMETER WebhookSecret
-    Optional shared secret. When set, deliveries carry an HMAC SHA256 signature in
-    the X-TenuVault-Signature header with the signing time in
-    X-TenuVault-Timestamp. Stored as an encrypted Automation variable.
+    Optional secret of the webhook. A log platform preset sends it in its own header
+    (a Splunk HEC token, a Datadog API key). A generic webhook sends it in
+    -WebhookHeaderName, or, without that, never sends it: it is then the key of the
+    HMAC SHA256 signature in X-TenuVault-Signature, with the signing time in
+    X-TenuVault-Timestamp. Required for the presets splunk-raw and datadog, not used
+    for sumo. Stored as an encrypted Automation variable.
+
+.PARAMETER WebhookFormat
+    Optional webhook body format: envelope-v1 (Standard JSON, the default),
+    flat-json (one flat object per event) or cef (one ArcSight CEF line). Use the
+    format of the TenuVault webhook channel. Needs -WebhookUrl.
+
+.PARAMETER WebhookPreset
+    Optional destination preset of the TenuVault webhook channel: generic,
+    splunk-raw, datadog, sumo or elastic-agent. splunk-raw puts "Splunk " in front
+    of the secret, datadog sends the Datadog log array, sumo sends no secret.
+    Needs -WebhookUrl.
+
+.PARAMETER WebhookHeaderName
+    Optional header that carries -WebhookSecret on a generic webhook or an Elastic
+    Agent (X-Elastic-Secret when empty). splunk-raw and datadog always use their own
+    header. Needs -WebhookUrl. Without it, the secret of a generic webhook is the
+    signing key.
 
 .PARAMETER TeamsWebhookUrl
     Optional Teams Workflows webhook URL that receives an Adaptive Card per event.
@@ -204,6 +226,9 @@ param(
     [ValidateSet(15, 20, 30, 60)][int]$ScheduleIntervalMinutes = 60,
     [string]$WebhookUrl,
     [string]$WebhookSecret,
+    [ValidateSet("", "envelope-v1", "flat-json", "cef")][string]$WebhookFormat,
+    [ValidateSet("", "generic", "splunk-raw", "datadog", "sumo", "elastic-agent")][string]$WebhookPreset,
+    [string]$WebhookHeaderName,
     [string]$TeamsWebhookUrl,
     [string]$MailSender,
     [string[]]$MailRecipients,
@@ -238,13 +263,15 @@ $resultsContainer = "tenuvault-backup-results"
 $backupContainer = "intune-backups"
 $runbookPath = Join-Path $PSScriptRoot "runbooks/Invoke-TenuVaultNotificationCheck.ps1"
 
+# Written by earlier setups and the deployment template, the address first.
+$webhookLegacyNames = @("TenuVaultWebhookUrl", "TenuVaultWebhookSecret", "TenuVaultWebhookFormat", "TenuVaultWebhookPreset", "TenuVaultWebhookHeaderName")
 $automationVariableNames = @(
     "TenuVaultTenantId", "TenuVaultTenantName", "TenuVaultStorageAccount",
-    "TenuVaultWebhookUrl", "TenuVaultWebhookSecret", "TenuVaultTeamsWebhookUrl",
+    "TenuVaultWebhook", "TenuVaultTeamsWebhookUrl",
     "TenuVaultMailSender", "TenuVaultMailRecipients", "TenuVaultReportRecipients", "TenuVaultMailProbeMailbox",
     "TenuVaultMissedBackupHours", "TenuVaultIncludeActor", "TenuVaultConfigVersion",
     "TenuVaultWatchConditionalAccess", "TenuVaultTeamsCardLayout", "TenuVaultAlertRules"
-)
+) + $webhookLegacyNames
 
 $graphRoleNames = @("DeviceManagementApps.Read.All")
 if ($IncludeConditionalAccess) { $graphRoleNames += "AuditLog.Read.All" }
@@ -286,6 +313,31 @@ foreach ($pair in @(@("WebhookUrl", $WebhookUrl), @("TeamsWebhookUrl", $TeamsWeb
         try { Assert-TvPublicWebhookUrl $pair[1] }
         catch { throw "-$($pair[0]): $($_.Exception.Message)" }
     }
+}
+if ($WebhookHeaderName -and ($WebhookHeaderName -notmatch '^[A-Za-z0-9-]{1,64}$' -or
+        @("host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect", "x-splunk-request-channel") -contains $WebhookHeaderName.ToLowerInvariant() -or $WebhookHeaderName -like "x-tenuvault-*")) {
+    throw "-WebhookHeaderName '$WebhookHeaderName' is not an allowed header name."
+}
+# The formats each preset accepts, as in the desktop app.
+$presetFormats = @{ "splunk-raw" = @("flat-json", "cef", "envelope-v1"); "datadog" = @("flat-json"); "sumo" = @("flat-json", "cef", "envelope-v1"); "elastic-agent" = @("flat-json", "envelope-v1") }
+if ($WebhookPreset -and $WebhookFormat -and $presetFormats.ContainsKey($WebhookPreset) -and $presetFormats[$WebhookPreset] -notcontains $WebhookFormat) {
+    throw "-WebhookPreset $WebhookPreset takes -WebhookFormat $($presetFormats[$WebhookPreset] -join ', ')."
+}
+# The webhook is one setting: -WebhookUrl replaces all of it, and the secret has to be named. A
+# stored secret can so never reach another address, and nothing has to be read back.
+$webhookSettings = $null
+if ($WebhookUrl) {
+    if ($WebhookPreset -eq "sumo") {
+        if ($WebhookSecret) { throw "-WebhookPreset sumo takes no -WebhookSecret: the address is the credential." }
+    } elseif (-not $PSBoundParameters.ContainsKey("WebhookSecret")) {
+        throw "-WebhookUrl needs -WebhookSecret: a stored secret is never kept. Pass it again, or -WebhookSecret '' to send without one. To keep the webhook as it is, leave out -WebhookUrl."
+    } elseif ($WebhookPreset -in @("splunk-raw", "datadog") -and -not $WebhookSecret) {
+        throw "-WebhookPreset $WebhookPreset needs -WebhookSecret."
+    }
+    # ValidateSet ignores case, so the names are stored as the runbook compares them.
+    $webhookSettings = [ordered]@{ url = $WebhookUrl; secret = "$WebhookSecret"; format = "$WebhookFormat".ToLowerInvariant(); preset = "$WebhookPreset".ToLowerInvariant(); headerName = "$WebhookHeaderName" }
+} elseif ($WebhookSecret -or $WebhookFormat -or $WebhookPreset -or $WebhookHeaderName) {
+    throw "-WebhookSecret, -WebhookFormat, -WebhookPreset and -WebhookHeaderName belong to the address in -WebhookUrl. Pass it with them."
 }
 if ($MailSender -and $MailSender -notmatch "^[^@\s]+@[^@\s]+$") {
     throw "-MailSender '$MailSender' is not an email address or user principal name."
@@ -473,6 +525,23 @@ function Update-TvWatcherAlerts {
     } finally {
         try { $lease.Release() | Out-Null }
         catch { Write-Warning "Could not release the watcher state lease. It expires on its own within 60 seconds." }
+    }
+}
+
+# Address, secret, format, preset and header name are one encrypted variable, so a watcher run,
+# an interrupted setup or two setups at once can never pair an address with another one's secret.
+function Update-TvWatcherWebhook {
+    param([System.Collections.IDictionary]$Settings)
+    Set-TenuVaultAutomationVariable -Name "TenuVaultWebhook" -Value ($Settings | ConvertTo-Json -Compress) -Encrypted $true -Confirm:$false
+    # The old address becomes a mark for the runbook, so the previous destination cannot come back.
+    try { Set-TenuVaultAutomationVariable -Name $webhookLegacyNames[0] -Value "moved-to-TenuVaultWebhook" -Encrypted $true -Confirm:$false }
+    catch { throw "The new webhook is saved, but the variable '$($webhookLegacyNames[0])' of the previous one could not be replaced. Run this setup again with the same webhook parameters. $($_.Exception.Message)" }
+    foreach ($name in $webhookLegacyNames | Select-Object -Skip 1) {
+        $common = @{ ResourceGroupName = $ResourceGroupName; AutomationAccountName = $AutomationAccountName; Name = $name }
+        if (Get-AzAutomationVariable @common -ErrorAction SilentlyContinue) {
+            try { Remove-AzAutomationVariable @common -ErrorAction Stop | Out-Null }
+            catch { Write-Warning "The Automation variable '$name' is no longer used and could not be removed. Remove it in the portal: $($_.Exception.Message)" }
+        }
     }
 }
 
@@ -712,9 +781,8 @@ Write-Host "Writing Automation variables..."
 Set-TenuVaultAutomationVariable -Name "TenuVaultTenantId" -Value $TenantId
 if ($TenantName) { Set-TenuVaultAutomationVariable -Name "TenuVaultTenantName" -Value $TenantName }
 Set-TenuVaultAutomationVariable -Name "TenuVaultStorageAccount" -Value $StorageAccountName
-if ($WebhookUrl) { Set-TenuVaultAutomationVariable -Name "TenuVaultWebhookUrl" -Value $WebhookUrl -Encrypted $true }
-if ($WebhookSecret) { Set-TenuVaultAutomationVariable -Name "TenuVaultWebhookSecret" -Value $WebhookSecret -Encrypted $true }
 if ($TeamsWebhookUrl) { Set-TenuVaultAutomationVariable -Name "TenuVaultTeamsWebhookUrl" -Value $TeamsWebhookUrl -Encrypted $true }
+if ($webhookSettings -and $PSCmdlet.ShouldProcess("TenuVaultWebhook", "Write webhook settings")) { Update-TvWatcherWebhook $webhookSettings }
 if ($MailSender) { Set-TenuVaultAutomationVariable -Name "TenuVaultMailSender" -Value $MailSender }
 if ($MailRecipients) { Set-TenuVaultAutomationVariable -Name "TenuVaultMailRecipients" -Value ($MailRecipients -join ",") }
 if ($ReportRecipients) { Set-TenuVaultAutomationVariable -Name "TenuVaultReportRecipients" -Value ($ReportRecipients -join ",") }

@@ -123,7 +123,14 @@ describe("the Azure watcher setup command", () => {
 
   it("carries the watcher's own destination as a quoted placeholder, never a secret", () => {
     expect(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "teams" })).toContain("-TeamsWebhookUrl '<teams-workflows-url>'")
-    expect(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook" })).toContain("-WebhookUrl '<webhook-url>'")
+    expect(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook" })).toContain("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>'")
+    // The watcher sends like the chosen channel, whose secret is never on the command.
+    const webhook = (channel: Parameters<typeof watcherSetupCommand>[0]["webhook"]) => /-WebhookUrl.*(?= -GrantGraphRoles)/.exec(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook", webhook: channel }))![0]
+    expect(webhook({ preset: "splunk-raw", format: "cef", headerName: "Authorization", hasSecret: true })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>' -WebhookPreset splunk-raw -WebhookFormat cef")
+    expect(webhook({ preset: "sumo", format: "flat-json", hasSecret: false })).toBe("-WebhookUrl '<webhook-url>' -WebhookPreset sumo -WebhookFormat flat-json")
+    expect(webhook({ headerName: "X-Key", hasSecret: true })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>' -WebhookHeaderName X-Key")
+    expect(webhook({ headerName: "X-Key", hasSecret: true, signRequests: true })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>'")
+    expect(webhook({ hasSecret: false })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret ''")
     // The failure-alert address and where watcher mail goes are different addresses.
     const mail = watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", alertEmail: "azure-admin@contoso.com", mailRecipient: "ops@contoso.com", includeConditionalAccess: false, destination: "email" })
     expect(mail).toContain("-AlertEmail azure-admin@contoso.com")

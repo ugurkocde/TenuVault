@@ -291,8 +291,9 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
       mailRecipient: mailRecipient || undefined,
       includeConditionalAccess: needs.conditionalAccess,
       destination: watcherDestination,
+      webhook: watcherDestination === "webhook" ? reusedChannel : undefined,
     }),
-    [tenantId, storageAccount, tenant.resources, alertEmail, mailRecipient, needs.conditionalAccess, watcherDestination],
+    [tenantId, storageAccount, tenant.resources, alertEmail, mailRecipient, needs.conditionalAccess, watcherDestination, reusedChannel],
   )
 
   const destinationValid =
@@ -563,7 +564,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                 {!watcherDestination && (
                   <p className="flex gap-2 text-sm text-amber-800 dark:text-amber-200" role="status">
                     <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>{ui("notifications.pickATeamsEmailOr")}</span>
+                    <span>{destKind === "syslog" ? ui("notifications.theWatcherCannotReachA") : ui("notifications.pickATeamsEmailOr")}</span>
                   </p>
                 )}
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -691,7 +692,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                   {!watcherDestination && (
                     <p className="flex gap-2 text-sm text-amber-800 dark:text-amber-200" role="status">
                       <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span>{ui("notifications.yourDestinationIsThisComputer")}</span>
+                      <span>{destKind === "syslog" ? ui("notifications.yourDestinationIsASyslog") : ui("notifications.yourDestinationIsThisComputer")}</span>
                     </p>
                   )}
                 </div>

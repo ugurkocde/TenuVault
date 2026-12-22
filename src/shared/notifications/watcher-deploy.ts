@@ -269,6 +269,8 @@ export interface WatcherHandoverEvidence {
   destinationOk: boolean
   needsConditionalAccess: boolean
   watchConditionalAccess: boolean | null
+  /** The copied webhook uses a secret header, a preset or another body format. */
+  copiedWebhookSettings?: boolean
   alertsHash: string | null
   alertsWrittenAt: string | null
   /** Set when this setup started a job: only that job, completed, can supply the proof. */
@@ -279,6 +281,8 @@ export interface WatcherHandoverEvidence {
 }
 
 export const MIN_WATCHER_RUNBOOK_VERSION = "1.6.0"
+/** The first runbook that sends a secret header, a preset or another body format. */
+export const WEBHOOK_SETTINGS_RUNBOOK_VERSION = "1.7.0"
 
 export function versionAtLeast(version: string, minimum: string): boolean {
   const parts = (value: string) => value.split(".").map((part) => Number.parseInt(part, 10) || 0)
@@ -302,7 +306,7 @@ export function handoverGate(evidence: WatcherHandoverEvidence): { ok: boolean; 
   if (!evidence.accountExists) missing.push("account")
   if (evidence.identityTenantMatches !== true) missing.push("identity-tenant")
   if (evidence.runbookPublished !== true) missing.push("runbook")
-  if (!evidence.runbookVersion || !versionAtLeast(evidence.runbookVersion, MIN_WATCHER_RUNBOOK_VERSION)) missing.push("runbook-version")
+  if (!evidence.runbookVersion || !versionAtLeast(evidence.runbookVersion, evidence.copiedWebhookSettings ? WEBHOOK_SETTINGS_RUNBOOK_VERSION : MIN_WATCHER_RUNBOOK_VERSION)) missing.push("runbook-version")
   if (evidence.scheduleLinked !== true) missing.push("schedule")
   if (!evidence.failureAlertOk) missing.push("failure-alert")
   if (!evidence.destinationOk) missing.push("destination")

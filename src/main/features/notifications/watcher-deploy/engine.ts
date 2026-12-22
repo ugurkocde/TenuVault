@@ -7,6 +7,7 @@ import { FetchPreconditionError } from "../../../api/network-error"
 import { allows } from "../../../../shared/plans"
 import { isDefaultLayout } from "../../../../shared/notifications/layout"
 import { canonicalJson, sha256Hex } from "../../../../shared/notifications/envelope"
+import { channelFormat } from "../../../../shared/notifications/webhook-presets"
 import { watcherAlertsHash } from "../../../../shared/notifications/alerts"
 import {
   graphRolesFor,
@@ -407,6 +408,8 @@ function channelFingerprint(channel: ReturnType<typeof channelsOf>[number]): str
     headerName: channel.headerName,
     headerValue: channel.headerValue,
     signRequests: channel.signRequests,
+    // Only when set, so channels saved before formats keep their fingerprint.
+    ...(channel.format || channel.preset ? channelFormat(channel) : {}),
   }))
 }
 
@@ -482,6 +485,9 @@ async function advanceDeploy(deps: FeatureDeps, tenant: string, record: Stored<W
   let teamsWebhookUrl = ""
   let webhookUrl = ""
   let webhookSecret = ""
+  let webhookFormat = ""
+  let webhookPreset = ""
+  let webhookHeaderName = ""
   const copied: WatcherDeployRecord["copiedChannels"] = []
   for (const kind of ["teams", "webhook"] as const) {
     if (!record.ack.copyDestinationKinds.includes(kind) || !record.plan.destinationKinds.includes(kind)) continue
@@ -491,10 +497,15 @@ async function advanceDeploy(deps: FeatureDeps, tenant: string, record: Stored<W
     if (!channel.url) return block(deps, tenant, record, actor, "copy-destination", `The ${kind} channel has no URL to copy.`)
     if (kind === "teams") teamsWebhookUrl = channel.url
     if (kind === "webhook") {
-      if (channel.headerName) return block(deps, tenant, record, actor, "copy-destination", "That webhook sends a fixed secret header, which the watcher cannot copy. Switch it to request signing, or set the watcher webhook up in Azure and confirm it here.")
+      // Runbook 1.7.0 sends a secret header and the channel's body format like the desktop app.
+      if (channel.headerValue && !channel.headerName && !channel.signRequests) return block(deps, tenant, record, actor, "copy-destination", "That webhook secret is neither a header nor a signing key here, so there is nothing safe to copy.")
+      const { format, preset } = channelFormat(channel)
       webhookUrl = channel.url
-      webhookSecret = channel.signRequests ? channel.headerValue ?? "" : ""
-      if (channel.headerValue && !channel.signRequests) return block(deps, tenant, record, actor, "copy-destination", "That webhook secret is neither a header nor a signing key here, so there is nothing safe to copy.")
+      webhookSecret = channel.headerValue ?? ""
+      // Empty only for the default pair: the runbook reads an empty format as the preset's default.
+      webhookFormat = format === "envelope-v1" && preset === "generic" ? "" : format
+      webhookPreset = preset === "generic" ? "" : preset
+      webhookHeaderName = channel.headerValue && !channel.signRequests ? channel.headerName ?? "" : ""
     }
     copied.push({ channelId: channel.id, kind, fingerprint: channelFingerprint(channel) })
   }
@@ -512,6 +523,9 @@ async function advanceDeploy(deps: FeatureDeps, tenant: string, record: Stored<W
     teamsWebhookUrl,
     webhookUrl,
     webhookSecret,
+    webhookFormat,
+    webhookPreset,
+    webhookHeaderName,
     teamsCardLayout: isDefaultLayout(layout) ? "" : JSON.stringify(layout),
   })
   const validated = await arm(tenant, { method: "POST", path: deploymentPath(record, name).replace("?api-version=", "/validate?api-version="), body })
@@ -720,6 +734,10 @@ function gateFor(deps: FeatureDeps, tenant: string, record: WatcherDeployRecord,
     scheduleLinked: existing.scheduleLinked,
     failureAlertOk: existing.failureAlert === true || record.plan.noFailureAlert,
     destinationOk,
+    copiedWebhookSettings: record.copiedChannels.some((entry) => {
+      const channel = channels.find((candidate) => candidate.id === entry.channelId)
+      return channel?.kind === "webhook" && (Boolean(channel.headerName) || channelFormat(channel).format !== "envelope-v1" || channelFormat(channel).preset !== "generic")
+    }),
     needsConditionalAccess: record.plan.needsConditionalAccess,
     watchConditionalAccess: existing.watchConditionalAccess,
     alertsHash: record.alertsHash,

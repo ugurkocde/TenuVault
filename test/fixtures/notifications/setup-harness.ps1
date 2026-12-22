@@ -110,10 +110,12 @@ function global:Get-AzAutomationVariable { param($ResourceGroupName, $Automation
 function global:Set-AzAutomationVariable {
     param($ResourceGroupName, $AutomationAccountName, $Name, [switch]$Encrypted, $Value)
     if ($Name -eq "TenuVaultAlertRules") { Assert-SetupLease "variable" }
+    if ($global:TvFailVariable -eq $Name) { throw "Azure refused $Name" }
+    if ($Name -like "TenuVaultWebhook*") { $global:TvStorageActions.Add("write $Name encrypted=$Encrypted") }
     $global:TvVariables[$Name] = [string]$Value
 }
 function global:New-AzAutomationVariable { param($ResourceGroupName, $AutomationAccountName, $Name, [switch]$Encrypted, $Value) Set-AzAutomationVariable @PSBoundParameters }
-function global:Remove-AzAutomationVariable { param($ResourceGroupName, $AutomationAccountName, $Name) $global:TvVariables.Remove($Name) }
+function global:Remove-AzAutomationVariable { param($ResourceGroupName, $AutomationAccountName, $Name) $global:TvStorageActions.Add("remove $Name"); $global:TvVariables.Remove($Name) }
 
 function global:Get-AzAutomationSchedule {
     param($ResourceGroupName, $AutomationAccountName, $Name)
@@ -160,6 +162,8 @@ function Invoke-Setup {
         schedules = $schedules
         links = @($global:TvLinks)
         alertRulesVariable = $global:TvVariables["TenuVaultAlertRules"]
+        webhook = $global:TvVariables["TenuVaultWebhook"]
+            webhookNames = @($global:TvVariables.Keys | Where-Object { $_ -like "TenuVaultWebhook*" } | Sort-Object)
         alertsBlob = $global:TvBlobs["tenuvault-notification-state/alerts.json"]
         lastGoodBlob = $global:TvBlobs["tenuvault-notification-state/alerts-last-good.json"]
         alertsBlobType = $global:TvBlobTypes["tenuvault-notification-state/alerts.json"]
@@ -181,6 +185,8 @@ function Invoke-Failing {
             live = $global:TvBlobs["tenuvault-notification-state/alerts.json"]
             cache = $global:TvBlobs["tenuvault-notification-state/alerts-last-good.json"]
             variable = $global:TvVariables["TenuVaultAlertRules"]
+            webhook = $global:TvVariables["TenuVaultWebhook"]
+            webhookNames = @($global:TvVariables.Keys | Where-Object { $_ -like "TenuVaultWebhook*" } | Sort-Object)
         } -Compress)
     }
 }
@@ -194,9 +200,31 @@ try {
         "webhook-urls" {
             foreach ($url in ($UrlsJson | ConvertFrom-Json)) {
                 foreach ($name in @("WebhookUrl", "TeamsWebhookUrl")) {
-                    Invoke-Failing @{ $name = $url }
+                    $extra = @{ $name = $url }
+                    if ($name -eq "WebhookUrl") { $extra.WebhookSecret = "" }
+                    Invoke-Failing $extra
                 }
             }
+        }
+        "webhook" {
+            # A watcher of an earlier setup or the deployment template.
+            foreach ($name in "Url", "Secret", "Format", "Preset", "HeaderName") { $global:TvVariables["TenuVaultWebhook$name"] = "old" }
+            Invoke-Setup
+            Invoke-Setup @{ WebhookUrl = "https://a.example.test/?x=1&y='2'"; WebhookSecret = "one"; WebhookPreset = "Datadog"; WebhookFormat = "Flat-JSON" }
+            Invoke-Setup
+            Invoke-Failing @{ WebhookUrl = "https://b.example.test/" }
+            Invoke-Failing @{ WebhookSecret = "two" }
+            Invoke-Failing @{ WebhookPreset = "generic" }
+            Invoke-Failing @{ WebhookFormat = "cef" }
+            Invoke-Failing @{ WebhookHeaderName = "Authorization" }
+            Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookPreset = "datadog"; WebhookSecret = "" }
+            Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookPreset = "sumo"; WebhookSecret = "x" }
+            $global:TvFailVariable = "TenuVaultWebhook"
+            Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookSecret = "two" }
+            $global:TvFailVariable = $null
+            Invoke-Setup @{ WebhookUrl = "https://b.example.test/"; WebhookSecret = "signing-key" }
+            Invoke-Setup @{ WebhookUrl = "https://c.example.test/"; WebhookPreset = "sumo" }
+            Invoke-Setup @{ Remove = $true }
         }
         "schedules" {
             # A schedule of someone else with a similar name is never touched.

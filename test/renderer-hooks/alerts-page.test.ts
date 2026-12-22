@@ -252,6 +252,14 @@ describe("the Alerts page", () => {
     const missing = renderDeploy(job({ graphRoleStatus: "missing" }))
     expect([...missing.querySelectorAll("button")].some((button) => button.textContent === "Assign them from this sign-in")).toBe(true)
 
+    // The setup script owns the webhook, so nobody is told to edit variables the runbook may not read.
+    const plan = job().plan
+    const webhook = renderDeploy(job({ blockedReason: "needs-destination", plan: { ...plan, destinationKinds: ["webhook"] } }))
+    expect(webhook.textContent).toContain("running the watcher setup script again with -WebhookUrl and -WebhookSecret")
+    expect(webhook.textContent).not.toMatch(/TenuVaultWebhook|on the Automation account then confirm/)
+    const both = renderDeploy(job({ blockedReason: "needs-destination", plan: { ...plan, destinationKinds: ["teams", "webhook"] } }))
+    expect(both.textContent).toContain("Set TenuVaultTeamsWebhookUrl on the Automation account then confirm.")
+
     const changed = renderDeploy(job({ blockedReason: "plan-changed", error: "The alerts changed since this setup was confirmed." }))
     expect(changed.textContent).toContain("To use the changed plan, stop this setup below, then open Set up alerts again and check Azure.")
     expect([...changed.querySelectorAll("button")].some((button) => button.textContent === "Continue setup")).toBe(true)
