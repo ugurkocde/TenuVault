@@ -176,13 +176,18 @@ export function usesReservedHeader(webhook: WatcherSetupWebhook | undefined): bo
   return Boolean(webhook?.hasSecret && !webhook.signRequests && isReservedHeader(webhook.headerName))
 }
 
+/** A masked prompt that gives the typed text unchanged, in Windows PowerShell 5.1 and PowerShell 7. */
+function askHidden(label: string): string {
+  return `([Net.NetworkCredential]::new('', (Read-Host '${label}' -AsSecureString)).Password)`
+}
+
 /** The setup script's parameters for this webhook channel. They replace the watcher's webhook as a whole, so none may be left out. */
 export function webhookSetupArguments(webhook: WatcherSetupWebhook = {}): string {
   const { preset, format } = channelFormat(webhook)
-  // Asked for when the command runs: typed into a quoted placeholder, an apostrophe would change the
-  // value, and the secret would stay in the command history.
-  const parts = ["-WebhookUrl (Read-Host 'Webhook URL')"]
-  if (WEBHOOK_PRESET_INFO[preset].usesSecret) parts.push(webhook.hasSecret === false ? "-WebhookSecret ''" : "-WebhookSecret (Read-Host 'Webhook secret')")
+  // Asked for when the command runs, and hidden while typed: in a quoted placeholder an apostrophe would
+  // change the value, and the secret would stay in the command history.
+  const parts = [`-WebhookUrl ${askHidden("Webhook URL")}`]
+  if (WEBHOOK_PRESET_INFO[preset].usesSecret) parts.push(webhook.hasSecret === false ? "-WebhookSecret ''" : `-WebhookSecret ${askHidden("Webhook secret")}`)
   if (preset !== "generic") parts.push(`-WebhookPreset ${psValue(preset)}`)
   if (preset !== "generic" || format !== "envelope-v1") parts.push(`-WebhookFormat ${psValue(format)}`)
   if (webhook.hasSecret && webhook.headerName && !webhook.signRequests && WEBHOOK_PRESET_INFO[preset].headerEditable) parts.push(`-WebhookHeaderName '${webhook.headerName.replace(/[^A-Za-z0-9-]/g, "")}'`)

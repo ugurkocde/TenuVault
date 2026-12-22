@@ -257,7 +257,7 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
       if (existing.filter((entry) => entry.state === "pending").length - given + toQueue.length > MAX_RECORDS) {
         throw new Error("The notification queue is full. Check pending deliveries and retry after they clear.")
       }
-      pruneOutbox(deps, tenant, existing, given, toQueue.length)
+      pruneOutbox(deps, tenant, existing, given, toQueue)
       for (const channel of toQueue) {
         deps.records.create<OutboxRecord>(DOMAINS.notificationOutbox, tenant, {
           channelId: channel.id,
@@ -298,15 +298,15 @@ function makeSyslogRoom(deps: FeatureDeps, tenant: string, existing: Stored<Outb
  * own: many events for a collector, waiting, sent or given up, must not push out what other channels
  * sent, which also keeps their alerts from repeating.
  */
-function pruneOutbox(deps: FeatureDeps, tenant: string, existing: Stored<OutboxRecord>[], given: number, incoming: number): void {
+function pruneOutbox(deps: FeatureDeps, tenant: string, existing: Stored<OutboxRecord>[], given: number, toQueue: Stored<ChannelRecord>[]): void {
   const prune = (keep: number, removable: (entry: Stored<OutboxRecord>) => boolean) =>
     deps.records.prune<OutboxRecord>(DOMAINS.notificationOutbox, tenant, Math.max(0, keep), (entry) => entry.state !== "pending" && removable(entry), "createdAt")
   const syslog = existing.filter((entry) => entry.syslog)
   const others = existing.length - syslog.length
   const waiting = syslog.filter((entry) => entry.state === "pending").length - given
   const removed = syslog.length ? prune(others + waiting + MAX_OUTBOX_KEPT, (entry) => Boolean(entry.syslog)) : 0
-  prune(syslog.length - removed + Math.max(0, MAX_OUTBOX_KEPT - incoming), (entry) => !entry.syslog)
-  prune(MAX_RECORDS - incoming, () => true)
+  prune(syslog.length - removed + Math.max(0, MAX_OUTBOX_KEPT - toQueue.filter((channel) => channel.kind !== "syslog").length), (entry) => !entry.syslog)
+  prune(MAX_RECORDS - toQueue.length, () => true)
 }
 
 type FlushResult = { sent: number; failed: number }
