@@ -1,3 +1,4 @@
+import { uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { RestoreTargetAccess } from "../../components/RestoreAccess"
 import { PACK_REQUIRED } from "../../../shared/services/modules"
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
@@ -8,7 +9,7 @@ import { Chip } from "~/components/dashboard/tiles"
 import { cn } from "~/lib/utils"
 import { ChangeSetFlow } from "../shared/ChangeSetFlow"
 import { syncRollbackActions, syncTargetActions, type SyncTarget } from "./api"
-import { applyStage, awaitingReview, backupOf, excludedReason, failedItems, initials, intuneLink, linkPath, mayHaveWritten, outcomeCounts, plural, progress, targetPhase, type ApplyStage, type TargetPhase } from "./model"
+import { applyStage, awaitingReview, backupOf, excludedReason, failedItems, initials, intuneLink, linkPath, mayHaveWritten, outcomeCounts, progress, targetPhase, type ApplyStage, type TargetPhase } from "./model"
 import { Spinner } from "./loading"
 import { copyMessage } from "../../../shared/sync-wording"
 
@@ -23,7 +24,7 @@ export interface ResultTarget {
   active?: boolean
 }
 
-const NO_ROLLBACK = "Rollback needs backup storage in this tenant."
+const NO_ROLLBACK = uiSource("sync.rollbackNeedsBackupStorageIn")
 
 const FINISHED: TargetPhase[] = ["verified", "partial", "failed", "in-sync"]
 
@@ -77,16 +78,18 @@ function StateIcon({ phase }: { phase: TargetPhase }) {
 function nodeText(entry: ResultTarget, error: string | null, note: string | null, stage: ApplyStage | null): { text: string; problems: string[] } {
   const { target, phase } = entry
   const { done, total } = progress(target)
-  const problems = [...failedItems(target.changeSet).map((item) => `${item.name}: ${copyMessage(item.message)}`), ...(error ? [error] : [])]
-  if (!problems.length && phase !== "verified" && target.changeSet?.lastError) problems.push(copyMessage(target.changeSet.lastError))
+  const problems = [...failedItems(target.changeSet).map((item) => `${item.name}: ${uiKnown(copyMessage(item.message))}`), ...(error ? [uiKnown(error)] : [])]
+  if (!problems.length && phase !== "verified" && target.changeSet?.lastError) problems.push(uiKnown(copyMessage(target.changeSet.lastError)))
   switch (phase) {
-    case "waiting": return { text: "Waiting", problems: [] }
-    case "writing": return { text: stage?.label ?? "Writing", problems: [] }
-    case "verified": return { text: `${plural(total, "change", "changes")} verified${target.skipped?.length ? `, ${target.skipped.length} already up to date` : ""}. ${backedUp(target) ? "Backup taken first." : "No backup taken."}`, problems: [] }
-    case "in-sync": return { text: "Already up to date, nothing written. No backup taken.", problems: [] }
-    case "partial": return { text: `${done} of ${total} copied. ${failedItems(target.changeSet).length || 1} failed:`, problems }
-    case "failed": return { text: target.changeSet && !retryable(target) ? "Nothing was copied. Start a new copy to review it again." : "Nothing was copied.", problems }
-    default: return { text: `Not copied. ${note ?? excludedReason(target)}`, problems: [] }
+    case "waiting": return { text: uiText("common.waiting"), problems: [] }
+    case "writing": return { text: stage?.label ?? uiText("sync.writing"), problems: [] }
+    case "verified": return { text: `${target.skipped?.length
+      ? uiText("sync.countChangesVerifiedSkippedAlready", { count: total, skipped: target.skipped.length })
+      : uiText("sync.countChangesVerified", { count: total })} ${backedUp(target) ? uiText("sync.backupTakenFirst") : uiText("sync.noBackupTaken")}`, problems: [] }
+    case "in-sync": return { text: uiText("sync.alreadyUpToDateNothing"), problems: [] }
+    case "partial": return { text: uiText("sync.doneOfTotalCopiedFailed", { done, total, failed: failedItems(target.changeSet).length || 1 }), problems }
+    case "failed": return { text: target.changeSet && !retryable(target) ? uiText("sync.nothingWasCopiedStartA") : uiText("sync.nothingWasCopied"), problems }
+    default: return { text: uiText("sync.notCopiedNote", { note: uiKnown(note ?? excludedReason(target)) }), problems: [] }
   }
 }
 
@@ -101,8 +104,9 @@ function share(entry: ResultTarget): number {
 
 /** The stages of a writing target: done ones checked, the current one beating, the rest waiting. */
 function StageList({ stage }: { stage: ApplyStage }) {
+  const ui = useUiText()
   return (
-    <ol aria-label="Stages" className="mt-3 grid grid-cols-[1fr_1fr_1.6fr] gap-1.5">
+    <ol aria-label={ui("sync.stages")} className="mt-3 grid grid-cols-[1fr_1fr_1.6fr] gap-1.5">
       {stage.steps.map((label, index) => {
         const done = index < stage.step
         const current = index === stage.step
@@ -122,19 +126,20 @@ function StageList({ stage }: { stage: ApplyStage }) {
 
 /** Created, updated, already in sync and failed counts of a finished target, with small icons. */
 function Outcome({ target }: { target: SyncTarget }) {
+  const ui = useUiText()
   const counts = outcomeCounts(target)
   const items: Array<[number, string, ReactNode, string]> = [
-    [counts.created, "created", <Plus key="c" className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />, "text-green-700"],
-    [counts.updated, "updated", <PenLine key="u" className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />, "text-green-700"],
-    [counts.skipped, "skipped", <Minus key="s" className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />, "text-gray-600"],
-    [counts.failed, "failed", <X key="f" className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />, "text-red-700"],
+    [counts.created, ui("common.countCreated", { count: counts.created }), <Plus key="c" className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />, "text-green-700"],
+    [counts.updated, ui("common.countUpdated", { count: counts.updated }), <PenLine key="u" className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />, "text-green-700"],
+    [counts.skipped, ui("common.countSkipped", { count: counts.skipped }), <Minus key="s" className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />, "text-gray-600"],
+    [counts.failed, ui("common.countFailed", { count: counts.failed }), <X key="f" className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />, "text-red-700"],
   ]
   const shown = items.filter(([count]) => count > 0)
   if (!shown.length) return null
   return (
-    <ul aria-label="Outcome" className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">
-      {shown.map(([count, label, icon, tone], index) => (
-        <li key={label} className={cn("sync-chip items-center gap-1 font-medium", tone)} style={{ animationDelay: `${index * 60}ms` }}>{icon}{count} {label}</li>
+    <ul aria-label={ui("common.outcome")} className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+      {shown.map(([, label, icon, tone], index) => (
+        <li key={label} className={cn("sync-chip items-center gap-1 font-medium", tone)} style={{ animationDelay: `${index * 60}ms` }}>{icon}{label}</li>
       ))}
     </ul>
   )
@@ -163,6 +168,7 @@ export function SyncFlowchart({ source, policies, policyCount, targets, errors, 
   detailsOpen: string | null
   onDetails: (tenantId: string | null) => void
 }) {
+  const ui = useUiText()
   const box = useRef<HTMLDivElement>(null)
   const sourceNode = useRef<HTMLDivElement>(null)
   const nodes = useRef(new Map<string, HTMLDivElement>())
@@ -237,16 +243,16 @@ export function SyncFlowchart({ source, policies, policyCount, targets, errors, 
         })}
 
         <div ref={sourceNode} className="sync-node relative z-10 min-w-0 self-center rounded-3xl border-2 border-border bg-card p-4 shadow-[0_6px_20px_-8px_rgba(22,21,20,0.25)]" style={{ gridColumn: 1, gridRow: `1 / span ${Math.max(1, targets.length)}` }}>
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">Source</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">{ui("common.source")}</p>
           <div className="mt-2 flex items-center gap-3">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-coral-50 text-[11px] font-bold text-coral-600">{initials(source.name)}</span>
             <span className="min-w-0"><span className="block truncate text-sm font-semibold text-gray-900" title={source.name}>{source.name}</span><span className="block truncate text-xs text-gray-500">{source.domain}</span></span>
           </div>
-          <p className="mt-3 text-xs text-gray-600">{plural(policyCount, "policy", "policies")} selected. Does not change.</p>
+          <p className="mt-3 text-xs text-gray-600">{ui("sync.countPoliciesSelectedDoesNot", { count: policyCount })}</p>
           {shownPolicies.length > 0 && (
-            <ul aria-label="Policies" className="mt-2 space-y-1 border-t border-gray-100 pt-2 text-xs text-gray-700">
+            <ul aria-label={ui("common.policies")} className="mt-2 space-y-1 border-t border-gray-100 pt-2 text-xs text-gray-700">
               {shownPolicies.map((name, index) => <li key={`${index}-${name}`} className="truncate" title={name}>{name}</li>)}
-              {policies.length > shownPolicies.length && <li className="text-gray-500">and {policies.length - shownPolicies.length} more</li>}
+              {policies.length > shownPolicies.length && <li className="text-gray-500">{ui("sync.andPoliciesCountMore", { policiesCount: policies.length - shownPolicies.length })}</li>}
             </ul>
           )}
         </div>
@@ -292,29 +298,29 @@ export function SyncFlowchart({ source, policies, policyCount, targets, errors, 
                 <div className="mt-3 flex flex-wrap gap-2">
                   {intune && (
                     <Button asChild size="sm">
-                      <a href={intune.url} target="_blank" rel="noreferrer" title={`Opens the Intune admin center in ${name}${intune.exact ? "" : ", on the list of this policy type"}`}>
+                      <a href={intune.url} target="_blank" rel="noreferrer" title={intune.exact ? ui("sync.opensTheIntuneAdminCenter", { tenant: name }) : ui("sync.opensTheIntuneAdminCenterIn", { tenant: name })}>
                         <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                        Open Intune
+                        {ui("sync.openIntune")}
                       </a>
                     </Button>
                   )}
                   {(phase === "partial" || phase === "failed") && retryable(target) && (
                     <Button type="button" size="sm" variant="secondary" disabled={retrying} aria-describedby={`retry-${id}`} onClick={() => onRetry(target)}>
                       <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                      Retry failed
+                      {ui("sync.retryFailed")}
                     </Button>
                   )}
                   {target.changeSet && (
                     <Button type="button" size="sm" variant="ghost" aria-expanded={detailsOpen === id} onClick={() => onDetails(detailsOpen === id ? null : id)}>
-                      Details
+                      {ui("common.details")}
                     </Button>
                   )}
                 </div>
               )}
               {finished && (phase === "partial" || phase === "failed") && retryable(target) && (
-                <p id={`retry-${id}`} className="mt-2 text-xs text-gray-500">{backupOf(target) === "none" ? "Retry applies without a backup, as this copy started." : "Retry backs up first."}</p>
+                <p id={`retry-${id}`} className="mt-2 text-xs text-gray-500">{backupOf(target) === "none" ? ui("sync.retryAppliesWithoutABackup") : ui("sync.retryBacksUpFirst")}</p>
               )}
-              {mayHaveWritten(target) && !entry.storage && <p className="mt-2 text-xs text-amber-800">{NO_ROLLBACK}</p>}
+              {mayHaveWritten(target) && !entry.storage && <p className="mt-2 text-xs text-amber-800">{ui(NO_ROLLBACK)}</p>}
             </div>
           )
         })}
@@ -348,6 +354,7 @@ export function SyncResult({ source, policies = [], policyCount, entries, errors
   onDiscard?: () => void
   discard?: { busy: boolean; error: string | null }
 }) {
+  const ui = useUiText()
   const [detailsOpen, setDetailsOpen] = useState<string | null>(null)
   // The approve button that led here is gone; keyboard and screen reader focus moves to the outcome.
   const statusLine = useRef<HTMLParagraphElement>(null)
@@ -361,6 +368,7 @@ export function SyncResult({ source, policies = [], policyCount, entries, errors
   // Targets already up to date finished without a write, so the headline does not count them as copied.
   const upToDate = involved.filter((entry) => entry.phase === "in-sync").length
   const copied = verified - upToDate
+  const alsoUpToDate = upToDate ? `, ${ui("sync.countAlreadyUpToDate", { count: upToDate })}` : ""
   // Targets something was written to; a rollback can run only where the tenant has backup storage.
   const wrote = involved.filter((entry) => mayHaveWritten(entry.target))
   const anyWritten = wrote.length > 0
@@ -373,15 +381,15 @@ export function SyncResult({ source, policies = [], policyCount, entries, errors
   const attempted = written.filter((entry) => (entry.target.changeSet?.attempts ?? 0) > 0)
   const backups = attempted.filter((entry) => backedUp(entry.target)).length
   const skipped = attempted.some((entry) => backupOf(entry.target) === "none")
-  const backupChip = skipped ? <Chip tone="warning">Backup skipped</Chip>
+  const backupChip = skipped ? <Chip tone="warning">{ui("sync.backupSkipped")}</Chip>
     : !backups ? null
-    : backups === attempted.length ? <Chip>Backup taken in each tenant</Chip>
-    : <Chip>Backup taken in {backups} of {attempted.length} tenants</Chip>
+    : backups === attempted.length ? <Chip>{ui("sync.backupTakenInEachTenant")}</Chip>
+    : <Chip>{ui("sync.backupTakenInBackupsOf", { backups, attemptedCount: attempted.length })}</Chip>
   const chips = [
-    anyLinked && <Chip key="links" tone="success">Links saved for the next copy</Chip>,
-    rollbacks > 0 && <Chip key="rollback">{rollbacks === wrote.length ? "Rollback available per tenant" : `Rollback available in ${rollbacks} of ${wrote.length} tenants`}</Chip>,
+    anyLinked && <Chip key="links" tone="success">{ui("sync.linksSavedForTheNext")}</Chip>,
+    rollbacks > 0 && <Chip key="rollback">{rollbacks === wrote.length ? ui("sync.rollbackAvailablePerTenant") : ui("sync.rollbackAvailableInRollbacksOf", { rollbacks, wroteCount: wrote.length })}</Chip>,
     backupChip && <span key="backup">{backupChip}</span>,
-    <Chip key="audit">Recorded in the audit log</Chip>,
+    <Chip key="audit">{ui("sync.recordedInTheAuditLog")}</Chip>,
   ].filter(Boolean)
   const open = entries.find((entry) => entry.target.targetTenantId === detailsOpen)
   const openTenant = open ? tenantOf(open.target.targetTenantId) : undefined
@@ -395,20 +403,20 @@ export function SyncResult({ source, policies = [], policyCount, entries, errors
         <div className="sync-node flex flex-wrap items-start gap-4 rounded-2xl bg-amber-50 p-5">
           <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-full bg-card text-amber-700"><Clock className="h-5 w-5" /></span>
           <div className="min-w-60 flex-1">
-            <p ref={statusLine} tabIndex={-1} role="status" className="text-base font-semibold text-gray-900 outline-none">Planned, not approved yet</p>
-            <p className="mt-1 text-sm text-gray-700">This copy was planned and reviewed, but no target was approved, so nothing was written. Continue to check every target against its live state again and approve, or discard the plan.</p>
-            {discard?.error && <p role="alert" className="mt-2 text-sm text-red-700">{discard.error}</p>}
+            <p ref={statusLine} tabIndex={-1} role="status" className="text-base font-semibold text-gray-900 outline-none">{ui("sync.plannedNotApprovedYet")}</p>
+            <p className="mt-1 text-sm text-gray-700">{ui("sync.thisCopyWasPlannedAnd")}</p>
+            {discard?.error && <p role="alert" className="mt-2 text-sm text-red-700">{uiKnown(discard.error)}</p>}
           </div>
           <div className="flex flex-wrap gap-2 self-center">
             {onDiscard && (
               <Button type="button" variant="ghost" disabled={discard?.busy} onClick={onDiscard}>
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
-                {discard?.busy ? "Discarding" : "Discard"}
+                {discard?.busy ? ui("sync.discarding") : ui("common.discard")}
               </Button>
             )}
             {onContinue && (
               <Button type="button" disabled={discard?.busy} onClick={onContinue}>
-                Continue to review
+                {ui("sync.continueToReview")}
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Button>
             )}
@@ -420,23 +428,23 @@ export function SyncResult({ source, policies = [], policyCount, entries, errors
             {running ? (
               <>
                 <span aria-hidden="true" className="size-4 rounded-full border-2 border-border border-t-coral-500 motion-safe:animate-spin" />
-                <span className="text-gray-900">Copying to {plural(involved.length - upToDate, "tenant", "tenants")}{upToDate ? `, ${upToDate} already up to date` : ""}</span>
-                <span className="text-sm font-normal tabular-nums text-gray-500">{finishedCount} of {involved.length} finished</span>
+                <span className="text-gray-900">{ui("sync.copyingToCountTenants", { count: involved.length - upToDate })}{alsoUpToDate}</span>
+                <span className="text-sm font-normal tabular-nums text-gray-500">{ui("sync.finishedCountOfInvolvedCount", { finishedCount, involvedCount: involved.length })}</span>
               </>
             ) : !involved.length ? (
-              <span className="text-gray-900">Nothing was copied. No target was approved.</span>
+              <span className="text-gray-900">{ui("sync.nothingWasCopiedNoTarget")}</span>
             ) : involved.every((entry) => entry.phase === "in-sync") ? (
-              <span className="text-green-700">Already up to date. Nothing was written.</span>
+              <span className="text-green-700">{ui("sync.alreadyUpToDateNothingWas")}</span>
             ) : attention === 0 ? (
-              <span className="text-green-700">Copied to {plural(copied, "tenant", "tenants")}{upToDate ? `, ${upToDate} already up to date` : ""}</span>
+              <span className="text-green-700">{ui("sync.copiedToCountTenants", { count: copied })}{alsoUpToDate}</span>
             ) : verified === 0 && !anyWritten ? (
-              <span className="text-red-700">Nothing was copied. {plural(attention, "tenant needs", "tenants need")} attention.</span>
+              <span className="text-red-700">{ui("sync.nothingWasCopied")}{" "}{ui("sync.countTenantsNeedAttention", { count: attention })}</span>
             ) : (
-              <span className="text-amber-700">Copied to {copied} of {plural(involved.length, "tenant", "tenants")}{upToDate ? `, ${upToDate} already up to date` : ""}. {attention} {attention === 1 ? "needs" : "need"} attention.</span>
+              <span className="text-amber-700">{ui("sync.copiedToCopiedOfCount", { count: involved.length, copied })}{alsoUpToDate}. {ui("sync.countNeedAttention", { count: attention })}</span>
             )}
           </p>
           {running && (
-            <div role="progressbar" aria-label="Copy progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={overall} className="h-1 max-w-md overflow-hidden rounded-full bg-secondary">
+            <div role="progressbar" aria-label={ui("sync.copyProgress")} aria-valuemin={0} aria-valuemax={100} aria-valuenow={overall} className="h-1 max-w-md overflow-hidden rounded-full bg-secondary">
               <div className="sync-fill h-full rounded-full bg-coral-500" style={{ width: `${Math.max(4, overall)}%` }} />
             </div>
           )}
@@ -444,9 +452,9 @@ export function SyncResult({ source, policies = [], policyCount, entries, errors
             <div className="flex flex-wrap items-center gap-3">
               <Button type="button" variant="ghost" size="sm" disabled={discard?.busy} onClick={onDiscard}>
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                {discard?.busy ? "Discarding" : "Discard this plan"}
+                {discard?.busy ? ui("sync.discarding") : ui("sync.discardThisPlan")}
               </Button>
-              {discard?.error && <p role="alert" className="text-sm text-red-700">{discard.error}</p>}
+              {discard?.error && <p role="alert" className="text-sm text-red-700">{uiKnown(discard.error)}</p>}
             </div>
           )}
         </div>
@@ -465,15 +473,15 @@ export function SyncResult({ source, policies = [], policyCount, entries, errors
         return folders.length > 0 && <RestoreTargetAccess key={target.targetTenantId} credentials={credentials} name={name} folders={folders} />
       })}
       {!running && written.length > 0 && (
-        <div className="flex flex-wrap gap-2" aria-label="Summary">
+        <div className="flex flex-wrap gap-2" aria-label={ui("common.summary")}>
           {chips.map((chip, index) => <span key={index} className="sync-chip" style={{ animationDelay: `${index * 70}ms` }}>{chip}</span>)}
         </div>
       )}
       {open?.target.changeSet && open.target.promotionId && openTenant && (
-        <section aria-label={`Details for ${open.name}`} className="sync-node space-y-4 rounded-3xl bg-gray-50 p-5">
+        <section aria-label={ui("sync.detailsForOpenName", { openName: open.name })} className="sync-node space-y-4 rounded-3xl bg-gray-50 p-5">
           <div className="flex items-center justify-between gap-3">
-            <p className="text-sm font-medium text-gray-900">Details: {open.name}</p>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setDetailsOpen(null)}>Close</Button>
+            <p className="text-sm font-medium text-gray-900">{ui("sync.detailsOpenName", { openName: open.name })}</p>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setDetailsOpen(null)}>{ui("common.close")}</Button>
           </div>
           <ChangeSetFlow
             key={open.target.changeSet.id}
@@ -484,14 +492,14 @@ export function SyncResult({ source, policies = [], policyCount, entries, errors
             decisionFields={false}
             backupSkipped={backupOf(open.target) === "none"}
             intro={<>
-              <p className="text-sm text-gray-600">Backup choice of this copy: {backupOf(open.target) === "none" ? "applied without a backup. Rollback uses the saved current versions." : "back up first, with this tenant's backup settings."}</p>
-              {!open.storage && <p className="text-sm text-amber-800">{NO_ROLLBACK} A rollback always backs up first, so it cannot run from TenuVault until this tenant has backup storage.</p>}
+              <p className="text-sm text-gray-600">{backupOf(open.target) === "none" ? ui("sync.backupChoiceOfThisCopy") : ui("sync.backupChoiceOfThisCopyBack")}</p>
+              {!open.storage && <p className="text-sm text-amber-800">{ui(NO_ROLLBACK)} {ui("sync.aRollbackAlwaysBacksUp")}</p>}
             </>}
-            rollbackHint="Rollback created. Review, approve and apply it below."
+            rollbackHint={ui("common.rollbackCreatedReviewApproveAnd")}
           />
           {open.target.rollbackChangeSet && (
             <div className="space-y-2 border-t border-gray-200 pt-5">
-              <p className="text-sm font-medium text-gray-900">Rollback</p>
+              <p className="text-sm font-medium text-gray-900">{ui("common.rollback")}</p>
               <ChangeSetFlow key={open.target.rollbackChangeSet.id} changeSet={open.target.rollbackChangeSet} actions={syncRollbackActions(openTenant, open.target.promotionId)} tenantName={open.name} onChanged={onChanged} decisionFields={false} />
             </div>
           )}

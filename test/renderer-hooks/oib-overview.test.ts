@@ -91,4 +91,23 @@ it("shows a comparisons error once and does not suggest comparing", async () => 
   expect(container.textContent?.match(/Saved comparisons could not be read\./g)).toHaveLength(1)
   expect(row("Windows").textContent).toContain("Unknown")
   expect(row("Windows").querySelector("a")).toBeNull()
+  expect(row("Windows").textContent).toContain("Comparison unavailable")
+  expect(container.textContent).not.toContain("Up to date")
+  answers["oib-comparisons"] = () => Response.json({ comparisons: [comparison("macos", ["current"])] })
+  await act(async () => row("Windows").querySelector("button")!.click())
+  expect(row("macOS").textContent).toContain("Up to date")
+  expect(container.textContent).not.toContain("Comparison unavailable")
+})
+
+it.each(["oib-validations", "oib-assignment-snapshots"])("does not claim success when %s fails", async action => {
+  answers[action] = () => Response.json({ error: "Unavailable" }, { status: 500 })
+  await render()
+  expect(row("macOS").textContent).toContain("Retry")
+  expect(container.textContent).not.toContain("Up to date")
+})
+
+it("sends unreadable assignments back for review", async () => {
+  answers["oib-assignment-snapshots"] = () => Response.json({ snapshots: [{ platform: "macos", unreadable: 1 }] })
+  await render()
+  expect(row("macOS").textContent).toContain("Check assignments")
 })

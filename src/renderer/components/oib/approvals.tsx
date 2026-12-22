@@ -1,3 +1,4 @@
+import { uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useState } from "react"
 import { useTenants } from "~/contexts/TenantContext"
 import { RestoreApprovals } from "~/components/backup/restore-approvals"
@@ -52,16 +53,18 @@ export function useMultiAdminApprovalIn(tenantIds: string[], active = true): boo
 
 /** The justification Intune shows the approving admin; required while the tenant uses Multi Admin Approval. */
 export function JustificationField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const ui = useUiText()
   return <label className="block rounded-2xl border border-gray-200 p-4 text-sm">
-    <span className="font-medium text-gray-900">Justification for approval</span>
-    <span id="oib-justification-help" className="mt-1 block text-xs leading-5 text-gray-600">Multi Admin Approval protects policies in this tenant. Protected changes are sent to Intune with this text, and a second admin approves them before they apply. You complete them in Waiting for approval.</span>
+    <span className="font-medium text-gray-900">{ui("oib.justificationForApproval")}</span>
+    <span id="oib-justification-help" className="mt-1 block text-xs leading-5 text-gray-600">{ui("oib.multiAdminApprovalProtectsPolicies")}</span>
     <textarea className="mt-3 block min-h-20 w-full rounded-xl border border-gray-200 p-3 text-sm text-gray-900" name="justification" autoComplete="off" maxLength={700} required value={value} onChange={event => onChange(event.target.value)} aria-describedby="oib-justification-help" />
-    <span className="mt-1 block text-right text-xs text-gray-500">{value.length} of 700</span>
+    <span className="mt-1 block text-right text-xs text-gray-500">{ui("oib.usedOf700", { used: value.length })}</span>
   </label>
 }
 
 /** The Waiting for approval list of a tenant, shown when it uses Multi Admin Approval or has requests. */
 export function OibApprovals({ tenantId, open = false }: { tenantId: string; open?: boolean }) {
+  const ui = useUiText()
   const tenant = useApprovalTenant(tenantId)
   const enabled = useMultiAdminApproval(tenantId)
   const [revision, setRevision] = useState(0)
@@ -74,11 +77,13 @@ export function OibApprovals({ tenantId, open = false }: { tenantId: string; ope
     return () => window.removeEventListener(APPROVALS_CHANGED, reload)
   }, [])
   if (!tenant) return null
-  return <RestoreApprovals key={tenantId} tenant={tenant} enabled={enabled} revision={revision} openRevision={open ? 1 : 0} heading="Waiting for approval"
+  return <RestoreApprovals key={tenantId} tenant={tenant} enabled={enabled} revision={revision} openRevision={open ? 1 : 0} heading={ui("common.waitingForApproval")}
     onChanged={() => window.dispatchEvent(new Event(APPROVALS_CHANGED))} />
 }
 
 /** What a change waiting for approval shows in a result list. */
 export function approvalText(approval: Pick<OibApproval, "name" | "state">): string {
-  return `${approval.name}: ${approval.state === "required" ? "protected by Multi Admin Approval, not sent yet. Enter a justification and submit it in Waiting for approval." : "sent to Intune for approval. Complete it in Waiting for approval once a second admin approves it."}`
+  return approval.state === "required"
+    ? uiText("oib.nameProtectedByMultiAdmin", { name: approval.name })
+    : uiText("oib.nameSentToIntuneFor", { name: approval.name })
 }

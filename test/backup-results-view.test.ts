@@ -1,10 +1,14 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it } from "vitest"
-import { BackupResults } from "../src/portal/components/backup/backup-results"
+import { MemoryRouter } from "react-router-dom"
+import { describe, expect, it, vi } from "vitest"
+import { BackupResults, excludedScopeTypes } from "../src/portal/components/backup/backup-results"
 import { completedWithWarnings, formatBackupDuration, summarizeBackupResults, typeHeading } from "../src/portal/lib/backup-job-display"
 import { MAX_ITEM_ERRORS, type BackupResults as Results, type BackupTypeResult } from "../src/shared/backup-results"
 
+vi.mock("@desktop/lib/bridge", () => ({ bridge: { app: { openExternal: vi.fn() } } }))
+
+const retentionWarning = "Retention cleanup is paused because 3 files in the backup folder cannot be read."
 const type = (folder: string, fields: Partial<BackupTypeResult>): BackupTypeResult => ({ folder, label: folder.toLowerCase(), area: "Compliance", state: "saved", saved: 0, failed: 0, ...fields })
 
 const results: Results = {
@@ -18,7 +22,7 @@ const results: Results = {
   ],
   notices: [
     { level: "info", message: "Removed 2 backups older than 30 days." },
-    { level: "warning", message: "Retention is paused." },
+    { level: "warning", message: retentionWarning },
   ],
 }
 
@@ -33,7 +37,7 @@ describe("backup results summary", () => {
     expect(summary.partial.map((entry) => entry.folder)).toEqual(["Settings"])
     expect(summary.policies).toBe(8)
     expect(summary.inventory).toEqual([{ label: "Autopilot devices", count: 4 }])
-    expect(summary.warnings).toEqual(["Retention is paused."])
+    expect(summary.warnings).toEqual([retentionWarning])
     expect(summary.info).toEqual(["Removed 2 backups older than 30 days."])
     expect(summarizeBackupResults({ ...results, totalPolicies: 20 }).policies).toBe(20)
   })
@@ -66,6 +70,63 @@ describe("backup results summary", () => {
 
 describe("BackupResults", () => {
   const job = { status: "Completed", startTime: "2026-11-12T10:00:00Z", endTime: "2026-11-12T10:00:05Z", output: "[10:00:00] Found 6 compliance policies.", results, isComplete: true }
+
+  it("shows a groups-only backup and a direct link to review this tenant's cleanup warning", () => {
+    const groups: Results = {
+      types: [type("Groups", { label: "Groups", inventory: true, found: 79, saved: 79 }),
+        type("GroupLifecycle", { state: "empty" }), type("Ownerless", { state: "notConfigured" })],
+      notices: [{ level: "warning", message: retentionWarning }],
+      totalPolicies: 0, warnings: 1,
+    }
+    const render = (compact: boolean) => renderToStaticMarkup(createElement(MemoryRouter, null,
+      createElement(BackupResults, { job: { ...job, results: groups }, tenantId: "tenant-a", compact })))
+    const html = render(false)
+    expect(html).toMatch(/Groups saved<\/dt><dd[^>]*>79</)
+    expect(html).toMatch(/Types backed up<\/dt><dd[^>]*>1</)
+    expect(html).not.toContain("Policies saved")
+    expect(html).not.toContain("Also saved")
+    expect(html).toContain("2 types had nothing to back up")
+    expect(html).toContain("Automatic cleanup is paused. New backups can continue.")
+    expect(html).toContain('href="/portal/backup?tenant=tenant-a&amp;review=cleanup"')
+    expect(html).toContain("Review files")
+    expect(render(true)).toContain("79</span> items saved")
+    expect(summarizeBackupResults(groups, true).policies).toBe(0)
+  })
+
+  it("does not conceal a failed read or a separate warning when cleanup is paused", () => {
+    const notices: Results["notices"] = [...results.notices, { level: "warning", message: "Other warning" }]
+    const html = renderToStaticMarkup(createElement(BackupResults, { job: { ...job, results: { ...results, notices } } }))
+    expect(html).toContain("1 type could not be read.")
+    expect(html).toContain("1 backup warning.")
+    expect(html).toContain("Other warning")
+    expect(html).toContain("Automatic cleanup is paused.")
+    expect(html).not.toContain("Review files")
+  })
+
+  it("parses scope exclusions and rejects unrelated info notices", () => {
+    expect(excludedScopeTypes("Left out by the backup scope: apps, compliance policies.")).toEqual(["apps", "compliance policies"])
+    expect(excludedScopeTypes("Removed 2 backups older than 30 days.")).toBeNull()
+  })
+
+  it("collapses a 66-type scope notice by default", () => {
+    const labels = Array.from({ length: 66 }, (_, index) => `Excluded fixture type ${index + 1}`)
+    const message = `Left out by the backup scope: ${labels.join(", ")}.`
+    const notices: Results["notices"] = [...results.notices, { level: "info", message }]
+    const html = renderToStaticMarkup(createElement(BackupResults, { job: { ...job, results: { ...results, notices } } }))
+    expect(html).toContain("66 types left out by the backup scope")
+    expect(html).toContain("Show types")
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain("Removed 2 backups older than 30 days.")
+    expect(html).not.toContain(labels[0])
+  })
+
+  it.each(["apps", "apps, compliance policies"])("keeps a short scope notice inline for %s", (labels) => {
+    const message = `Left out by the backup scope: ${labels}.`
+    const notices: Results["notices"] = [{ level: "info", message }]
+    const html = renderToStaticMarkup(createElement(BackupResults, { job: { ...job, results: { ...results, notices } } }))
+    expect(html).toContain(message)
+    expect(html).not.toContain("Show types")
+  })
 
   it("shows failed-item details and the retry action for an eligible terminal job", () => {
     const props = { job: { ...job, canRetryFailed: true }, jobId: "desktop-1", onRetryFailed: async () => {} }
@@ -106,11 +167,28 @@ describe("BackupResults", () => {
     expect(html).toContain("1 type could not be read.")
     expect(html).toContain("1 of 3 could not be saved.")
     expect(html).toContain("PowerShell scripts")
-    expect(html).toContain("Retention is paused.")
+    expect(html).toContain(retentionWarning)
     expect(html).toContain("1 type had nothing to back up")
     expect(html).toContain("Show raw log")
     expect(html).not.toContain("Found 6 compliance policies")
     expect(html).not.toContain("bg-slate-9")
+  })
+
+  it.each([
+    [retentionWarning, true],
+    ["Retention is paused. Backup backup-2026-01-02-030405 is unavailable.", true],
+    ["Retention was interrupted; older backups are cleaned up on the next run", false],
+  ])("shows damaged-file documentation only for a paused retention warning: %s", (message, showLink) => {
+    const results: Results = { types: [], notices: [{ level: "warning", message }] }
+    const html = renderToStaticMarkup(createElement(BackupResults, { job: { ...job, results } }))
+    const href = 'href="https://docs.tenuvault.com/backups/storage/#damaged-backup-files"'
+    if (showLink) {
+      expect(html).toContain(href)
+      expect(html).toContain(">Learn more</a>")
+    } else {
+      expect(html).not.toContain(href)
+      expect(html).not.toContain("Learn more")
+    }
   })
 
   it("shows a one line summary and at most five types in the compact panel", () => {

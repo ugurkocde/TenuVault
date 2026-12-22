@@ -8,6 +8,7 @@ import { NetworkUnreachableError } from "../src/main/api/network-error"
 import { BackupEngine, type BackupJob } from "../src/main/backup/engine"
 import { instanceAction, isToastEmbeddingLaunch } from "../src/main/backup/headless-run"
 import { backupTenantLabel, navigateToBackupSchedule, notifyBackupFailure } from "../src/main/backup/notifications"
+import { setMainLanguage } from "../src/main/language"
 import { RefusalLog, refuseUnlicensedBackup } from "../src/main/backup/refusals"
 import { BackupScheduler, notifiedStatus, reportsResult, runUnattended, scheduledResult, type ScheduledRunResult } from "../src/main/backup/scheduler"
 import { isLocalAccount } from "../src/main/storage/blob-emulator"
@@ -39,7 +40,7 @@ type Trigger = BackupRefusal["trigger"]
 type Profile = { name: string; clientId: string; storageAccountName: string }
 
 function tenantProfileFixture(metadata: { name?: string; domain?: string }) {
-  const source = index.slice(index.indexOf("const tenantProfile ="), index.indexOf("const connectedTenantIds ="))
+  const source = index.slice(index.indexOf("const tenantProfile ="), index.indexOf("// Hoisted: licence updates ask"))
   const connections = { activeProfiles: () => JSON.stringify([{
     ...metadata,
     credentials: { tenantId: tenant.tenantId, appId: "app" },
@@ -68,6 +69,7 @@ function unattendedFixture(getToken: () => Promise<string>) {
     mainWindow: null,
     tenantProfile: tenantProfileFixture({ name: tenant.name }),
     isLocalAccount,
+    azureBackupBlocker: () => undefined,
     scheduler: { stored: () => [] },
     PlanRequired,
     allows,
@@ -242,9 +244,20 @@ describe("Windows backup toast activation", () => {
     )
   })
 
-  const registrationSource = index.slice(index.indexOf("const useToastActivator ="), index.indexOf("// Route code"))
+  const registrationSource = index.slice(index.indexOf("const workerMode ="), index.indexOf("// Route code"))
   const secondInstanceSource = index.slice(index.indexOf('app.on("second-instance"'), index.indexOf('app.on("before-quit", () => {\n  quitting'))
   const startupSource = index.slice(index.indexOf("if (shouldStart) void app.whenReady()"))
+
+  it("starts a managed worker without desktop registration, lock or bootstrap", () => {
+    const launchWorker = vi.fn(() => new Promise(() => {}))
+    const app = { requestSingleInstanceLock: vi.fn(), exit: vi.fn() }
+    const dependencies = { app, process: { platform: "win32", argv: ["TenuVault.exe", "--managed-worker", tenant.tenantId, "a".repeat(32)] },
+      __TV_LAB_BUILD__: false, launchWorker, failWorker: vi.fn(), LICENSE_PUBLIC_KEYS: [] }
+    new Function(...Object.keys(dependencies), transformSync(registrationSource + startupSource, { loader: "ts" }).code)(...Object.values(dependencies))
+    expect(launchWorker).toHaveBeenCalledOnce()
+    expect(app.requestSingleInstanceLock).not.toHaveBeenCalled()
+    expect(app.exit).not.toHaveBeenCalled()
+  })
 
   function activationFixture(connected: boolean, interactiveReady: boolean, earlyClick?: string, launchArg?: string, ownsLock = true) {
     const { window, webContents } = windowFixture()
@@ -593,5 +606,22 @@ describe("unattended backup notifications", () => {
     expect(audits()).toBe(3)
     // The attempt that never finished still counts toward today's budget.
     expect(scheduler.list()[0]).toMatchObject({ attempts: 1, lastStatus: "Failed", attemptSlot: new Date(2026, 9, 16, 2).toISOString() })
+  })
+})
+
+describe("failure notification in another language", () => {
+  it("keeps the tenant name and does not translate parts of an unknown error", async () => {
+    notifications.created.length = 0
+    await setMainLanguage("de")
+    try {
+      notifyBackupFailure({ ...tenant, name: "App categories" }, "The credentials returned by Azure are invalid", "scheduled", () => undefined)
+      notifyBackupFailure({ tenantId: tenant.tenantId }, "Open TenuVault for details.", "tray", () => undefined)
+    } finally {
+      await setMainLanguage("en")
+    }
+    const [named, unnamed] = notifications.created
+    expect(named).toMatchObject({ title: "Geplante Sicherung von App categories fehlgeschlagen", body: "The credentials returned by Azure are invalid" })
+    expect(unnamed!.title).toContain("dieses Mandanten")
+    expect(unnamed!.body).not.toContain("Open TenuVault")
   })
 })

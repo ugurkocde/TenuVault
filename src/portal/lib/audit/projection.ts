@@ -4,6 +4,12 @@ import { isGuid } from '../../../shared/security'
 import { redactText } from '../../../shared/compliance/export'
 import { type AuditApproval, type AuditChange, type AuditDetails, type AuditJob, type AuditJobItem, type AuditLogEntry, getEventTypeDisplay } from './types'
 
+/** Current main-process execution trigger, when this code runs in the desktop main process. */
+export function mcpExecutionContext(): { trigger?: string; correlationId?: string } | undefined {
+  const registered = (globalThis as Record<symbol, { getStore?: () => { trigger?: string; correlationId?: string } | undefined } | undefined>)[Symbol.for("tenuvault.executionMetadata")]
+  try { return registered?.getStore?.() } catch { return undefined }
+}
+
 const fixedFields = new Set([
   'displayName', 'name', 'description', 'roleScopeTagIds', 'assignments', 'settings', 'definitionValues',
   'scheduledActionsForRule', 'platforms', 'technologies', 'templateReference', 'priority', 'isAssigned',
@@ -147,7 +153,7 @@ export function projectEntry(entry: AuditLogEntry): AuditLogEntry {
     },
     action,
     resource: { type: entry.resource.type, id: auditId(entry.resource.id) ?? 'unknown', name: action },
-    context: { ipAddress: 'unknown', userAgent: entry.job?.producer === 'cloud-runbook' ? 'TenuVault Cloud Backup' : 'TenuVault Desktop', correlationId: auditId(entry.context?.correlationId) },
+    context: { ipAddress: 'unknown', userAgent: entry.context?.userAgent === 'TenuVault Desktop (MCP)' ? 'TenuVault Desktop (MCP)' : entry.job?.producer === 'cloud-runbook' ? 'TenuVault Cloud Backup' : 'TenuVault Desktop', correlationId: auditId(entry.context?.correlationId) },
     job: entry.job ? projectJob(entry.job) : undefined,
     details: projectDetails(entry.details),
     duration: typeof entry.duration === 'number' && Number.isFinite(entry.duration) ? entry.duration : undefined,

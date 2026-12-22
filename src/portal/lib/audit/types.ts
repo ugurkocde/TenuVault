@@ -231,8 +231,10 @@ export interface AuditLogEntry {
 export interface AuditLogFilter {
   /** Only this tenant's entries; entries recorded before tenants were stamped are kept. */
   tenantId?: string
+  requireTenantStamp?: boolean
   startDate?: Date
   endDate?: Date
+  action?: string
   eventTypes?: AuditEventType[]
   severities?: AuditSeverity[]
   userIds?: string[]

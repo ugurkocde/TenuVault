@@ -11,7 +11,7 @@ function customize({ apiRoutes }) {
     ConditionalAccessPolicies: 9,
   }
   const included = Object.keys(counts)
-  const id = "demo-first-backup"
+  const id = "first-backup"
   apiRoutes["/api/list-backups"] = () => ({ backups: [{
     id, name: id, timestamp, type: "manual", status: "Completed", coverage: "complete",
     size: 247_000, duration: 12, totalPolicies: 44, counts, readableTypes: included,
@@ -36,7 +36,7 @@ function customize({ apiRoutes }) {
     if (action !== "summary") throw new Error("Only the saved score summary is available.")
     const frameworkName = "NIST CSF 2.0"
     return {
-      tenantId, tenantName: "Demo tenant", scoringChanged: false,
+      tenantId, tenantName: "Contoso", scoringChanged: false,
       frameworks: [{
         frameworkId: "nist-csf-2.0", frameworkName, state: "scored",
         latest: {

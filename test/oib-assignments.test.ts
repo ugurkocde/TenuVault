@@ -2,7 +2,7 @@ import { checkSpec } from "../src/main/oib/assignments"
 import type { GraphCall } from "../src/portal/lib/policies/graph-restore"
 import { GROUP_CHECK_REQUIRED } from "../src/shared/group-access"
 import { describe, expect, it, vi } from "vitest"
-import { alreadyTargeted, assignmentsFor, assignsAnything, conflictingGroups, describeAssignment, directAssignments, emptySpec, filterPlatformFor, includesFor, mergeAssignments, oibScope, parseSpec, sameAssignments, writableAssignment } from "../src/shared/oib/assignments"
+import { alreadyTargeted, assignmentsFor, excludesFor, assignsAnything, conflictingGroups, describeAssignment, directAssignments, emptySpec, filterPlatformFor, includesFor, mergeAssignments, oibScope, parseSpec, sameAssignments, writableAssignment } from "../src/shared/oib/assignments"
 
 const A = "aaaaaaaa-0000-4000-8000-000000000001"
 const B = "bbbbbbbb-0000-4000-8000-000000000002"
@@ -153,5 +153,57 @@ describe("merging assignments", () => {
     expect(describeAssignment(exclude(X))).toBe(`Excluded: ${X}`)
     expect(describeAssignment({ ...include(A), intent: "remove" }, { [A]: "Pilot" })).toBe("Pilot (remove intent)")
     expect(describeAssignment({ target: { "@odata.type": "#microsoft.graph.allLicensedUsersAssignmentTarget" } })).toBe("All users")
+  })
+})
+
+describe("All users and All devices", () => {
+  const allDevices = (filter?: Record<string, string>) => ({ target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget", ...filter } })
+  const allUsers = (filter?: Record<string, string>) => ({ target: { "@odata.type": "#microsoft.graph.allLicensedUsersAssignmentTarget", ...filter } })
+  const filter = { deviceAndAppManagementAssignmentFilterId: F, deviceAndAppManagementAssignmentFilterType: "include" }
+
+  it("parses the built-in targets, and leaves them out of specs that do not choose them", () => {
+    expect(parseSpec({ allDevices: true, allUsers: false })).toEqual({ ...emptySpec(), allDevices: true })
+    expect(parseSpec({})).toEqual(emptySpec())
+    expect(() => parseSpec({ allUsers: "yes" })).toThrow("All users")
+    expect(assignsAnything({ ...emptySpec(), allUsers: true })).toBe(true)
+    expect(assignsAnything({ ...emptySpec(), allDevices: false })).toBe(false)
+  })
+
+  it("sends All devices to device policies and All users to user policies, with the filter and the exclusions", () => {
+    const spec = { ...emptySpec(), allDevices: true, allUsers: true, excludeDeviceGroups: [{ id: X }], filters: { windows10AndLater: { id: F, mode: "include" as const } } }
+    expect(assignmentsFor({ folder: "ConfigurationPolicies", scope: "device" }, "windows", spec)).toEqual({ assignments: [allDevices(filter), exclude(X)], include: 1, exclude: 1, filter: { id: F, mode: "include" }, notes: [] })
+    expect(assignmentsFor({ folder: "ConfigurationPolicies", scope: "user" }, "windows", spec).assignments).toEqual([allUsers(filter)])
+    expect(assignmentsFor({ folder: "ConfigurationPolicies" }, "windows", { ...spec, filters: {} }).assignments).toEqual([allDevices(), allUsers(), exclude(X)])
+    expect(assignmentsFor({ folder: "ConfigurationPolicies" }, "windows", { ...spec, unmarked: "user", filters: {} }).assignments).toEqual([allUsers()])
+    // Together with groups of the same kind.
+    expect(assignmentsFor({ folder: "CompliancePolicies", scope: "device" }, "windows", { ...spec, deviceGroups: [{ id: A }], filters: {} }).assignments).toEqual([allDevices(), include(A), exclude(X)])
+  })
+
+  it("leaves them out of app protection and Windows update profiles, and says so", () => {
+    const spec = { ...emptySpec(), allUsers: true, allDevices: true, excludeUserGroups: [{ id: X }] }
+    const app = assignmentsFor({ folder: "AppProtectionIOS", scope: "user", typeLabel: "iOS app protection" }, "byod", spec)
+    expect(app).toEqual({ assignments: [], include: 0, exclude: 0, notes: ["All users was left out: iOS app protection does not support it."], builtInOnlyUnsupported: true })
+    // A group of its kind still reaches it, so a replace may write it.
+    expect(assignmentsFor({ folder: "DriverUpdateProfiles", scope: "device" }, "windows", { ...spec, deviceGroups: [{ id: A }] }).builtInOnlyUnsupported).toBeUndefined()
+    // Nothing chosen for its kind at all is an ordinary empty plan.
+    expect(assignmentsFor({ folder: "DriverUpdateProfiles", scope: "device" }, "windows", { ...emptySpec(), allUsers: true }).builtInOnlyUnsupported).toBeUndefined()
+    expect(excludesFor("user", spec, "AppProtectionIOS")).toEqual([])
+    expect(excludesFor("user", spec, "ConfigurationPolicies")).toEqual([{ id: X }])
+    const feature = assignmentsFor({ folder: "FeatureUpdateProfiles", scope: "device", typeLabel: "feature update profiles" }, "windows", { ...spec, deviceGroups: [{ id: A }] })
+    expect(feature.assignments).toEqual([include(A)])
+    expect(feature.notes).toEqual(["All devices was left out: feature update profiles does not support it."])
+  })
+
+  it("merges a built-in target once, keeping its filter, whichever Graph type All users was read back as", () => {
+    const current = [{ target: { "@odata.type": "#microsoft.graph.allUsersAssignmentTarget", ...filter } }]
+    expect(mergeAssignments(current, [allUsers()])).toEqual([allUsers(filter)])
+    expect(mergeAssignments([allDevices()], [allDevices(), include(A)])).toEqual([allDevices(), include(A)])
+    expect(mergeAssignments([allDevices(filter)], [allDevices(), include(B)], { keepExisting: true })).toEqual([allDevices(filter), include(B)])
+    expect(alreadyTargeted([allDevices()], [allDevices(), include(A)])).toEqual(["all-devices"])
+    expect(sameAssignments(mergeAssignments([allDevices()], [allDevices()]), [allDevices()])).toBe(true)
+    // All users read back under the other Graph type is the same assignment, so nothing is written and undo still matches.
+    const aliased = { target: { "@odata.type": "#microsoft.graph.allUsersAssignmentTarget" } }
+    expect(sameAssignments([aliased], [allUsers()])).toBe(true)
+    expect(sameAssignments([aliased], [allUsers(filter)])).toBe(false)
   })
 })

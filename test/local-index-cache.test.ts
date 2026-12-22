@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import * as fileSystem from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
-import { IncompleteInventoryError, LocalBlobStore } from '../src/main/storage/local-blob-store'
+import { BlobConditionNotMetError, BlobNotFoundError, IncompleteInventoryError, LocalBlobStore } from '../src/main/storage/local-blob-store'
 vi.mock('node:fs/promises', async original => {
   const actual = await original<typeof import('node:fs/promises')>()
   return { ...actual, stat: vi.fn(actual.stat), rename: vi.fn(actual.rename) }
@@ -96,6 +96,29 @@ function deferred() {
 function freezeDirectoryStamp(store: LocalBlobStore) {
   vi.spyOn(store as unknown as { directoryStamp: (dir: string) => Promise<string> }, 'directoryStamp').mockResolvedValue('coarse-directory-stamp')
 }
+
+it.each([
+  { despiteDamage: undefined, conditional: false, error: BlobNotFoundError },
+  { despiteDamage: undefined, conditional: true, error: BlobConditionNotMetError },
+  { despiteDamage: true, conditional: false, error: BlobNotFoundError },
+  { despiteDamage: true, conditional: true, error: BlobConditionNotMetError },
+])('evicts the cached inventory when a delete finds an externally removed blob (despiteDamage: $despiteDamage, conditional: $conditional)', async ({ despiteDamage, conditional, error }) => {
+  const root = mkdtempSync(join(tmpdir(), 'tv-missing-blob-')); roots.push(root)
+  const store = new LocalBlobStore(root, [randomBytes(32)])
+  const account = 'account', container = 'intune-backups', name = 'metadata/revert-history.json'
+  await store.createContainer(account, container)
+  const data = Buffer.from('{}')
+  const { etag } = await store.put(account, container, name, data, 'application/json')
+  freezeDirectoryStamp(store)
+  await store.list(account, container)
+
+  const dir = join(root, account, container)
+  rmSync(join(dir, readdirSync(dir).find(file => file.endsWith('.tvb'))!))
+
+  const options = conditional ? { despiteDamage, ifMatch: etag } : despiteDamage ? { despiteDamage } : undefined
+  await expect(store.delete(account, container, name, options)).rejects.toBeInstanceOf(error)
+  await expect(store.put(account, container, name, data, 'application/json', true)).resolves.toMatchObject({ name })
+})
 
 it('reconciles external additions and removals with an unchanged directory stamp while reusing unchanged headers', async () => {
   const root = mkdtempSync(join(tmpdir(), 'tv-coarse-index-')); roots.push(root)

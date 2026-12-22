@@ -16,7 +16,7 @@ import { extractOibId } from "../../shared/oib/manifest"
 import { compareToTenant, policyVersion } from "../../shared/oib/match"
 import { definitionIdsOf, describePolicy, policyChanges, type OibPolicyChanges, type OibPolicySettings } from "../../shared/oib/policy-settings"
 import { replaceTenantVariables } from "../../shared/oib/variables"
-import { AssignmentSpecError, REPORTS_SET_AS_DIRECT, alreadyTargeted, assignmentKey, assignmentsFor, excludesFor, assignsAnything, conflictingGroups, directAssignments, emptySpec, groupOf, mergeAssignments, oibScope, parseSpec, sameAssignments, writableAssignment, type OibAssignmentSpec } from "../../shared/oib/assignments"
+import { AssignmentSpecError, BUILT_IN_TARGET_NAMES, REPORTS_SET_AS_DIRECT, alreadyTargeted, assignmentKey, assignmentsFor, excludesFor, assignsAnything, conflictingGroups, directAssignments, emptySpec, groupOf, mergeAssignments, oibScope, parseSpec, sameAssignments, writableAssignment, type OibAssignmentSpec } from "../../shared/oib/assignments"
 import { installedRunObjects, isFullValidation, OIB_BACKUP_REUSE_MINUTES, OIB_PLATFORMS, type DeployItem, type OibApproval, type ReassignedObject, type RunObject, type UpdatedObject, type OibAssignmentSnapshot, type OibAssignMode, type OibPolicyAssignments, type OibBackupChoice, type OibBackupOptions, type OibComparison, type OibUpdateReview, type OibPlatform, type OibProgress, type OibRecentBackup, type OibRun, type PolicyValidation, type TenantPolicy, type UndoResult, type ValidationRun } from "../../shared/oib/types"
 import { backupGaps, describeMissing, describeStatus, folderLabel } from "../backup/completeness"
 import { oibIdentity, sameOibIdentity, type OibIdentity } from "../../shared/oib/identity"
@@ -1214,7 +1214,7 @@ async function assign(body: RecordJson): Promise<OibRun> {
   if (body.mode !== "add" && body.mode !== "replace") throw new FrameworkError("Choose whether to add the groups or replace the assignments.")
   const mode: OibAssignMode = body.mode
   const spec = specOf(body.assignments)
-  if (mode === "add" && !assignsAnything(spec)) throw new FrameworkError("Choose at least one device or user group to add.")
+  if (mode === "add" && !assignsAnything(spec)) throw new FrameworkError("Choose at least one device or user group, All devices or All users to add.")
   const backup = backupChoice(body.backup)
   if (backup.mode !== "none" && !hasStorage(body)) throw new FrameworkError("Choose where backups for this tenant are stored in Settings first, or skip the backup.")
   const justification = justificationOf(body.justification)
@@ -1282,7 +1282,7 @@ async function assign(body: RecordJson): Promise<OibRun> {
         // An exclusion added to an app protection policy that is already assigned could reach people a
         // policy set targets through another group (Intune reports set assignments as direct), so it is refused.
         // Any assignment counts here, including ones Graph does report as coming from a policy set.
-        if (mode === "add" && REPORTS_SET_AS_DIRECT.has(policy.folder) && live.assignments.length && excludesFor(oibScope(item.meta ?? { name: policy.name }), checked.spec).length) {
+        if (mode === "add" && REPORTS_SET_AS_DIRECT.has(policy.folder) && live.assignments.length && excludesFor(oibScope(item.meta ?? { name: policy.name }), checked.spec, policy.folder).length) {
           run.failed.push({ name, error: ADD_EXCLUSION_APP_PROTECTION })
           continue
         }
@@ -1292,6 +1292,10 @@ async function assign(body: RecordJson): Promise<OibRun> {
           continue
         }
         const planned = assignmentsFor({ folder: policy.folder, scope: oibScope(item.meta ?? { name: policy.name }), typeLabel: type.label, exclusionsUnsupported: type.exclusionsUnsupported }, platform, checked.spec)
+        if (mode === "replace" && planned.builtInOnlyUnsupported) {
+          run.skipped!.push({ name, reason: BUILT_IN_ONLY_UNSUPPORTED })
+          continue
+        }
         if (mode === "add" && !planned.assignments.length) {
           run.skipped!.push({ name, reason: "No group was chosen for this policy's scope." })
           continue
@@ -1313,7 +1317,7 @@ async function assign(body: RecordJson): Promise<OibRun> {
           continue
         }
         const conflicts = conflictingGroups(next).map((id) => checked.groupNames[id] ?? id)
-        const untouched = mode === "add" && REPORTS_SET_AS_DIRECT.has(policy.folder) ? alreadyTargeted([...current, ...inherited], planned.assignments).map((id) => checked.groupNames[id] ?? id) : []
+        const untouched = mode === "add" && REPORTS_SET_AS_DIRECT.has(policy.folder) ? alreadyTargeted([...current, ...inherited], planned.assignments).map((id) => checked.groupNames[id] ?? BUILT_IN_TARGET_NAMES[id as keyof typeof BUILT_IN_TARGET_NAMES] ?? id) : []
         const warnings = [...planned.notes, ...(conflicts.length ? [`${conflicts.join(", ")} ${conflicts.length === 1 ? "is" : "are"} both included and excluded; the exclusion wins.`] : []),
           ...(untouched.length ? [`${untouched.join(", ")} ${untouched.length === 1 ? "is" : "are"} already targeted by this app protection policy and ${untouched.length === 1 ? "was" : "were"} left as ${untouched.length === 1 ? "it is" : "they are"}.`] : [])]
         const entry: NonNullable<OibRun["reassigned"]>[number] = { folder: policy.folder, id: item.targetId, name, previous: current, applied: next, pending: true, pendingAt: new Date().toISOString(),
@@ -1377,6 +1381,8 @@ async function assign(body: RecordJson): Promise<OibRun> {
  * and for add only the entries the change really adds (an app protection add leaves groups it
  * already targets alone).
  */
+const BUILT_IN_ONLY_UNSUPPORTED = "This policy type takes no All users or All devices target and no group of its kind was chosen, so its assignments were left as they are."
+
 function assignmentCount(mode: OibAssignMode, current: Item[], next: Item[], planned: { include: number; exclude: number }): { assignment?: { include: number; exclude: number } } {
   if (mode === "replace") return planned.include || planned.exclude ? { assignment: { include: planned.include, exclude: planned.exclude } } : {}
   const before = new Set(current.map(assignmentKey))

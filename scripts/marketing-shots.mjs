@@ -332,6 +332,7 @@ const MOCK = {
   accounts: TENANTS.map((t) => ({ tenantId: t.guid, clientId: CLIENT_ID, username: `admin@${t.domain}`, name: t.admin })),
   license: {
     hasKey: true,
+    keyState: "active",
     keyHint: "****7QXM",
     persisted: true,
     offline: false,

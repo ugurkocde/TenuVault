@@ -1,3 +1,5 @@
+// i18n-ignore-file: builds CSV and JSON export files, which stay English
+import { uiEnglish } from "../../lib/i18n"
 import { csvCell } from "../../../shared/security"
 import { redactSecrets, redactText } from "../../../shared/compliance/export"
 import type { FrameworkScore } from "../scores/api"
@@ -114,9 +116,9 @@ function hygieneRow(finding: HygieneFinding, ruleName: (id: string) => string) {
     id: finding.id,
     rule: ruleName(finding.ruleId),
     ruleId: finding.ruleId,
-    classification: CLASSIFICATION_LABELS[finding.classification],
+    classification: uiEnglish(CLASSIFICATION_LABELS[finding.classification]),
     severity: finding.severity,
-    status: STATUS_LABELS[finding.status],
+    status: uiEnglish(STATUS_LABELS[finding.status]),
     policies: finding.policies.map((policy) => `${policy.name} (${policy.folder})`),
     collectedAt: finding.collectedAt,
     firstSeenAt: finding.firstSeenAt,

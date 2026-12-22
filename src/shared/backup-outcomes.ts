@@ -235,7 +235,7 @@ export function nothingReadReason(types: readonly TypeOutcome[], context: Pick<R
 
 /** Why a type was left out, for the backup result. */
 export function skipReason(cause: SkipCause, context: ReasonContext): string {
-  const who = context.mode === "app-only" ? "Backup Reader" : "TenuVault app registration"
+  const refusedApp = context.mode === "app-only" ? "Backup Reader" : "TenuVault app registration"
   switch (cause) {
     case "storage": return LARGE_STORAGE_UNAVAILABLE
     case "appOnly":
@@ -247,6 +247,6 @@ export function skipReason(cause: SkipCause, context: ReasonContext): string {
     case "role":
       return `Microsoft refused the read although the permission is granted. Your account may not have a role that can read ${context.service}${context.roles ? ` (${context.roles.split(";")[0]})` : ""}.`
     case "permission":
-      return `Microsoft refused the read. The ${who} may lack ${context.permission ? `${context.permission}, or admin consent for one of them` : "the permission or admin consent for it"}. ${context.settingsPage} in Settings shows what is missing.`
+      return `Microsoft refused the read. The ${refusedApp} may lack ${context.permission ? `${context.permission}, or admin consent for one of them` : "the permission or admin consent for it"}. ${context.settingsPage} in Settings shows what is missing.`
   }
 }

@@ -21,7 +21,11 @@ const azureSignOptions = env.AZURE_TRUSTED_SIGNING_ENDPOINT
   : undefined
 
 module.exports = {
-  beforePack: () => require("./scripts/check-release-bundle.cjs").checkReleaseBundle("out"),
+  beforePack: (context) => {
+    const { checkReleaseBundle, checkMcpBridgePresent } = require("./scripts/check-release-bundle.cjs")
+    checkReleaseBundle("out")
+    checkMcpBridgePresent(context.electronPlatformName, context.arch)
+  },
   afterPack: require("./scripts/sign-capture-helper.cjs"),
   electronFuses: {
     runAsNode: false,
@@ -42,11 +46,12 @@ module.exports = {
     output: "dist",
     buildResources: "build",
   },
-  files: ["out/**/*", "!out/helper/**/*", "package.json", "resources/tray*.png"],
+  files: ["out/**/*", "!out/helper/**/*", "!out/smoke/**/*", "package.json", "resources/tray*.png"],
   extraResources: [
     { from: "resources/framework-NOTICES.txt", to: "framework-NOTICES.txt" },
     { from: "resources/licenses", to: "licenses" },
     { from: "resources/settings-catalog", to: "settings-catalog" },
+    { from: "resources/mcp/${arch}", to: "mcp", filter: ["tenuvault-mcp", "tenuvault-mcp.exe", "tenuvault-verify", "tenuvault-verify.exe"] },
     { from: "EULA.txt", to: "EULA.txt" },
   ],
   // Native modules cannot load from inside the asar archive.
@@ -54,9 +59,10 @@ module.exports = {
   artifactName: "${productName}-${version}-${os}-${arch}.${ext}",
 
   win: {
+    icon: "build/windows.ico",
     // Chromium ships these DLLs unsigned. The Microsoft-signed d3dcompiler_47.dll and dxil.dll keep their signatures.
     signExts: ["ffmpeg.dll", "vk_swiftshader.dll", "vulkan-1.dll", "dxcompiler.dll", "electron_wer.dll"],
-    extraResources: [{ from: "out/helper/TenuVault.Capture.exe", to: "app-backup/TenuVault.Capture.exe" }],
+    extraResources: [{ from: "out/helper/managed", to: "managed", filter: ["TenuVault.Service.exe", "Install-TenuVaultService.ps1"] }, { from: "out/helper/TenuVault.Capture.exe", to: "app-backup/TenuVault.Capture.exe" }, { from: "out/helper/TenuVault.Certificates.exe", to: "certificates/TenuVault.Certificates.exe" }],
     target: [
       { target: "nsis", arch: ["x64", "arm64"] },
       // MSI for deployment through Intune or Configuration Manager.
@@ -86,6 +92,8 @@ module.exports = {
       { target: "zip", arch: ["arm64", "x64"] },
     ],
     category: "public.app-category.business",
+    // Both MCP helpers in extraResources are signed with the app (Developer ID + hardened runtime).
+    binaries: ["Contents/Resources/mcp/tenuvault-mcp", "Contents/Resources/mcp/tenuvault-verify"],
     hardenedRuntime: true,
     gatekeeperAssess: false,
     entitlements: "build/entitlements.mac.plist",

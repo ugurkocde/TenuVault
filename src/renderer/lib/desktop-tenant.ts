@@ -47,7 +47,7 @@ export async function buildTenantProfile(credentials: TenantCredentials, readDet
   const configuration = deviceConfigurations !== null && configurationPolicies !== null ? deviceConfigurations + configurationPolicies : null
   return {
     id: Date.now(),
-    name: credentials.displayName || details.organization?.displayName || "New tenant",
+    name: credentials.displayName || details.organization?.displayName || "New tenant", // i18n-ignore: stored tenant name
     domain: details.organization?.primaryDomain ?? "",
     status: "healthy",
     lastBackup: "",

@@ -8,7 +8,10 @@ vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useEffect: () => undefined,
 }))
-vi.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams(), vi.fn()] }))
+vi.mock("react-router-dom", () => ({
+  useSearchParams: () => [new URLSearchParams(), vi.fn()],
+  Link: ({ children, to }: { children: string; to: string }) => createElement("a", { href: to }, children),
+}))
 const tenant = { id: 1, name: "Contoso", credentials: { tenantId: "tenant-a", appId: "app" }, resources: { storageAccountName: "tvlocal-tenant-a" } }
 vi.mock("~/contexts/TenantContext", () => ({
   useTenants: () => [tenant],

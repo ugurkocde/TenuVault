@@ -552,6 +552,15 @@ describe('Drift scan jobs', () => {
     return { jobs, store, notified, profile }
   }
 
+  it("uses the same distinct IDs for attribution and display when reading overlapping legacy rows", () => {
+    const { store, jobs } = setup()
+    const drifts = ["a", "b"].map(configId => ({ id: "drift-1", configId }))
+    store.set(`drift.result.v1.${TENANT_A}`, JSON.stringify({ schemaVersion: 1, tenantId: TENANT_A, jobId: "old", storageAccountName: "store", drifts, baseline: { id: OLD }, comparison: { id: NEW } }))
+    const result = jobs.result(TENANT_A)!
+    expect(new Set(result.drifts.map(drift => drift.id)).size).toBe(2)
+    expect(jobs.result(TENANT_A)?.drifts).toEqual(result.drifts)
+  })
+
   /** Holds every policy read until released. */
   function gate() {
     let release!: () => void
@@ -729,7 +738,9 @@ it("compares a weekly profile with the newest earlier capture of each category",
     [priorWeekly]: capture("weekly", [compliance, configuration], 1),
   })
   const baselineByFolder = { [configuration]: priorWeekly, [compliance]: OLD }
-  const detected = await (await drift(request())).json()
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now())
+  const detected = await drift(request()).then(response => response.json()).finally(() => clock.mockRestore())
+  expect(new Set(detected.drifts.map((row: { id: string }) => row.id)).size).toBe(2)
   expect(detected).toMatchObject({ baselineByFolder, summary: { modified: 2, added: 0, deleted: 0 } })
   expect(detected.drifts).toEqual(expect.arrayContaining([
     expect.objectContaining({ backupFile: `${compliance}/A.json`, fromBackup: OLD }),

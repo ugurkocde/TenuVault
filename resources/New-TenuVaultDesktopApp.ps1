@@ -65,8 +65,8 @@
     webhook and Teams channels keep working. Off by default.
 
 .PARAMETER IncludeGroupRestore
-    When set, also requests the delegated Group.ReadWrite.All permission to recreate missing
-    Entra groups and restore their memberships. Off by default.
+    When set, requests Group.ReadWrite.All to recreate missing Entra groups and
+    Policy.Read.All to check Conditional Access before restoring members. Off by default.
 
 .PARAMETER IncludeUserRestore
     For TenuVault lab builds only: release builds do not use this permission. When set, also
@@ -462,7 +462,10 @@ if ($IncludeNotifications) {
     # Reading other members' mail and userType needs their basic profile properties.
     $optional += "User.Read.All"
 }
-if ($IncludeGroupRestore) { $optional += "Group.ReadWrite.All" }
+if ($IncludeGroupRestore) {
+    $optional += "Group.ReadWrite.All"
+    $optional += "Policy.Read.All"
+}
 if ($IncludeUserRestore) { Write-Warning "-IncludeUserRestore is for TenuVault lab builds only. Leave this switch off when running a release build." }
 if ($IncludeUserRestore) { $optional += "User.DeleteRestore.All" }
 
@@ -494,6 +497,7 @@ try {
     $app = Invoke-Graph POST '/applications' @{
         displayName = $DisplayName
         signInAudience = 'AzureADMyOrg'
+        groupMembershipClaims = 'DirectoryRole'
         requiredResourceAccess = $requiredResourceAccess
         notes = 'Used by the TenuVault desktop app. Delegated permissions only, no credentials.'
         publicClient = @{ redirectUris = @('http://localhost') }

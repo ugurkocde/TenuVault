@@ -21,7 +21,7 @@ export const OPTIONAL_PERMISSIONS: readonly OptionalPermission[] = [
   { id: "groupRecipients", label: "Entra group recipients of notification email", permissions: ["User.Read.All"], setupSwitch: "-IncludeNotifications" },
   { id: "conditionalAccessWatching", label: "Conditional Access change watching", permissions: ["AuditLog.Read.All"], setupSwitch: "-IncludeAuditLog" },
   { id: "groupRead", label: "Group read (OpenIntuneBaseline assignments, Dev to Prod group mappings, hygiene group check)", permissions: [GROUP_READ_PERMISSION] },
-  { id: "groupRestore", label: "Group restore (recreate missing Entra groups during restore)", permissions: [GROUP_WRITE_PERMISSION], setupSwitch: "-IncludeGroupRestore" },
+  { id: "groupRestore", label: "Group restore (recreate missing Entra groups during restore)", permissions: [GROUP_WRITE_PERMISSION, "Policy.Read.All"], setupSwitch: "-IncludeGroupRestore" },
   // Listed only where user recycle-bin restore is built. Admission still waits for lab evidence.
   ...(expandedEntraScope ? [{ id: "userRestore" as const, label: "User restore (restore deleted users from the Entra recycle bin)", permissions: ["User.DeleteRestore.All"], setupSwitch: "-IncludeUserRestore" }] : []),
 ]

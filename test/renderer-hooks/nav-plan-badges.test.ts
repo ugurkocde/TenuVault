@@ -1,3 +1,4 @@
+import { luminance, parseHexColor } from "../../src/shared/pdf/theme"
 import { readFileSync } from "node:fs"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
@@ -22,6 +23,7 @@ const discardCapture = vi.hoisted(() => vi.fn(async (_id: string) => undefined))
 
 vi.mock("../../src/renderer/lib/bridge", () => ({
   bridge: {
+    mcp: { status: async () => ({ enabled: true, serverRunning: true, pendingCount: 2, mode: "guarded-actions" }), onStatusChanged: () => () => undefined },
     app: { info: async () => ({}) },
     auth: { accounts: async () => [], packConsentPlan: async () => null },
     schedules: { list: async () => [] },
@@ -134,10 +136,11 @@ describe("sidebar plan badges for paid screens", () => {
   })
 
   it("badges each hub by all of its tabs, and the audit log and Sync by their feature", () => {
+    expect(NAV_PLAN_FEATURES["/portal/mcp"]).toEqual(["mcpServer"])
     expect(NAV_PLAN_FEATURES["/portal/audit"]).toEqual(["auditLog"])
     expect(NAV_PLAN_FEATURES["/portal/sync"]).toEqual(["sync"])
     for (const hub of HUBS) expect(NAV_PLAN_FEATURES[`/portal/${hub.id}`]).toEqual(hub.tabs.map((tab) => tab.feature))
-    expect(Object.keys(NAV_PLAN_FEATURES).sort()).toEqual(["/portal/alerts", "/portal/audit", "/portal/changes", "/portal/governance", "/portal/operations", "/portal/reports", "/portal/sync"])
+    expect(Object.keys(NAV_PLAN_FEATURES).sort()).toEqual(["/portal/alerts", "/portal/audit", "/portal/changes", "/portal/governance", "/portal/mcp", "/portal/operations", "/portal/reports", "/portal/sync"])
   })
 
   it("lists Sync directly under Drift Detection, with its hint", async () => {
@@ -491,6 +494,17 @@ describe("sidebar groups and Help", () => {
     expect(hrefs(groupOf(container, "Oversight"))).toEqual(["/portal/reports", "/portal/audit", "/portal/governance", "/portal/changes", "/portal/operations"])
   })
 
+  it("keeps MCP above Settings and shows the listener, approvals and upgrade badge", async () => {
+    licenseStatus.current = statusFor("community")
+    selectTenant()
+    const container = await render(createElement(DesktopLayout))
+    const link = container.querySelector('aside a[href="/portal/mcp"]')!
+    expect(link.nextElementSibling?.getAttribute("href")).toBe("/portal/settings")
+    expect(link.textContent).toContain("Pro")
+    expect(link.querySelector('[aria-label="2 pending approvals"]')).not.toBeNull()
+    expect(link.querySelector('[aria-label="Local MCP server running"]')).not.toBeNull()
+  })
+
   it("keeps Settings and License in the footer and moves What's new, Share feedback and Support into Help", async () => {
     licenseStatus.current = statusFor("pro")
     selectTenant()
@@ -780,6 +794,9 @@ describe("folding sidebar groups", () => {
     licenseStatus.current = statusFor("pro")
     selectTenant()
     const container = await render(createElement(DesktopLayout), "/portal/reports")
+    for (const group of ["Protect", "Baselines", "Oversight"]) {
+      expect(head(container, group).classList.contains("min-h-6")).toBe(true)
+    }
     const oversight = head(container, "Oversight")
     expect(oversight.getAttribute("aria-expanded")).toBe("true")
     await act(async () => oversight.click())
@@ -796,6 +813,12 @@ describe("folding sidebar groups", () => {
     expect(head(again, "Oversight").textContent).toBe("Oversight")
     expect(head(again, "Protect").getAttribute("aria-expanded")).toBe("true")
     localStorage.removeItem("tenuvault.sidebar.folded")
+  })
+
+  it("keeps muted text readable on the light gray background", () => {
+    const css = readFileSync("src/renderer/desktop.css", "utf8")
+    const gray = (shade: number) => luminance(parseHexColor(css.split(`--color-gray-${shade}: `)[1]?.split(";")[0])!)
+    expect((gray(50) + 0.05) / (gray(500) + 0.05)).toBeGreaterThanOrEqual(4.5)
   })
 
   it("rings the keyboard-focused row of the sidebar menus, whose fill alone is too soft to see", () => {

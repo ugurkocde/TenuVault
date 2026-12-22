@@ -1,3 +1,4 @@
+import { type UiKey, uiLocale, uiSource, uiText } from "@desktop/lib/i18n"
 import type { Tenant } from "~/contexts/TenantContext"
 import { featureCall } from "../../lib/feature-api"
 
@@ -72,8 +73,8 @@ export interface FleetTenant {
 }
 
 export { HYGIENE_GROUP_READ_HINT } from "../../../shared/group-access"
-export const STATUS_LABELS: Record<FindingStatus, string> = { open: "Open", acknowledged: "Acknowledged", "false-positive": "False positive", resolved: "Not detected" }
-export const CLASSIFICATION_LABELS: Record<Classification, string> = { definite: "Definite", possible: "Possible" }
+export const STATUS_LABELS: Record<FindingStatus, UiKey> = { open: uiSource("hygiene.openStatus"), acknowledged: uiSource("common.acknowledged"), "false-positive": uiSource("hygiene.falsePositive"), resolved: uiSource("common.notDetected") }
+export const CLASSIFICATION_LABELS: Record<Classification, UiKey> = { definite: uiSource("hygiene.definite"), possible: uiSource("hygiene.possible") }
 
 export const loadList = (tenant: Tenant) => featureCall<HygieneList>("/api/hygiene", tenant, "list")
 export const loadFinding = (tenant: Tenant, findingId: string) => featureCall<{ finding: Finding; rule: Rule; scan: Scan | null }>("/api/hygiene", tenant, "get", { findingId })
@@ -83,7 +84,7 @@ export const reviewFinding = (tenant: Tenant, action: "acknowledge" | "mark-fals
 export const loadFleet = (tenant: Tenant, targets: string[]) => featureCall<{ tenants: FleetTenant[] }>("/api/hygiene", tenant, "portfolio-summary", { targetTenants: targets.map((tenantId) => ({ tenantId })) })
 
 export function formatDate(value: string | null | undefined): string {
-  if (!value) return "Unknown"
+  if (!value) return uiText("common.unknown")
   const date = new Date(value)
-  return Number.isFinite(date.getTime()) ? date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "Unknown"
+  return Number.isFinite(date.getTime()) ? date.toLocaleString(uiLocale(), { dateStyle: "medium", timeStyle: "short" }) : uiText("common.unknown")
 }

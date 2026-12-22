@@ -21,7 +21,7 @@ const usage = `Usage: node tools/setup-videos/record-azure-storage-setup.mjs [op
   --stills-dir PATH  New stills directory (default: ~/tenuvault-videos/stills)
   --fps FPS          Integer from 1 to 60 (default: 30)
   --location REGION  Azure region name (default: westeurope)
-  --rg NAME          New demo resource group (default: tenuvault-demo-rg)
+  --rg NAME          New resource group (default: tenuvault-backup-rg)
   --keep-rg          Preserve the tagged resource group
   --verify-real      Also attempt an Azure CLI container creation with Entra auth
   --help             Show this help
@@ -35,7 +35,7 @@ function options() {
       "stills-dir": { type: "string", default: join(defaultDir, "stills") },
       fps: { type: "string", default: "30" },
       location: { type: "string", default: "westeurope" },
-      rg: { type: "string", default: "tenuvault-demo-rg" },
+      rg: { type: "string", default: "tenuvault-backup-rg" },
       "keep-rg": { type: "boolean", default: false },
       "verify-real": { type: "boolean", default: false },
       help: { type: "boolean", short: "h" },
@@ -119,7 +119,7 @@ async function publishCapture(videoPath, stagedStills, config) {
 
 async function run(config) {
   const chapters = []
-  const accountName = `tenuvaultdemostore${randomBytes(3).toString("hex")}`
+  const accountName = `tenuvaultbackups${randomBytes(3).toString("hex")}`
   let ctx
   let display
   let browser
