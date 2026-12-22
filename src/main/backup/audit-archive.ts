@@ -119,6 +119,8 @@ export async function archiveIntuneAudit(
     if (checkpoint === undefined) {
       checkpoint = to
       start = overlapStart
+      // It holds every saved event of the overlap itself, so older archives add nothing.
+      if (Date.parse(previous.from) + AUDIT_ARCHIVE_OVERLAP_MS <= start) break
     }
   }
 

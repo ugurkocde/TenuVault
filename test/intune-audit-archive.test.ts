@@ -165,7 +165,7 @@ describe("Intune audit checkpoint recovery", () => {
   }, 25_000)
 
   it("goes on from an archive far behind although many backups after its end hold none", async () => {
-    const window = { from: "2026-11-01T00:00:00.000Z", to: "2026-11-21T12:00:00.000Z", count: 0 }
+    const window = { from: "2026-11-21T11:40:00.000Z", to: "2026-11-21T12:00:00.000Z", count: 0 }
     const bare = ["backup-2026-11-22-120000", "backup-2026-11-21-130000"]
     const input: Fixture = {
       ...fixture, searchSeconds: 1, readMs: 1100, folders: [previous, ...bare, current],
@@ -178,6 +178,15 @@ describe("Intune audit checkpoint recovery", () => {
     const { result } = await runDesktop(false, input)
     expect(result.window).toEqual({ from: "2026-11-21T11:30:00.000Z", to: started, count: 2 })
     expect(result.notes).toEqual([`Stopped looking for Intune audit events that are already saved at ${bare[0]}. Some may be saved again.`])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("reads no older backup once the last archive covers the overlap on its own", async () => {
+    const window = { from: "2026-11-23T10:50:00.000Z", to: "2026-11-23T11:59:00.000Z", count: 1 }
+    const input: Fixture = { ...fixture, files: { ...fixture.files, [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [alreadySaved] }, [`${earlier}/metadata.json`]: "unreadable" } }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from, to: started, count: 2 })
+    expect(result.notes).toEqual([])
     assertParity(result, input)
   }, 25_000)
 

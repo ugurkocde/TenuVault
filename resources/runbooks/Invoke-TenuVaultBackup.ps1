@@ -3816,6 +3816,8 @@ function Save-TvIntuneAuditArchive {
         if ($null -eq $checkpoint) {
             $checkpoint = $to
             $start = $overlapStart
+            # It holds every saved event of the overlap itself, so older archives add nothing.
+            if ($previousFrom.ToUnixTimeMilliseconds() + 30 * 60000 -le $start) { break }
         }
     }
 

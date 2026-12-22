@@ -402,7 +402,7 @@ export async function POST(request: NextRequest) {
               return { success: false, path: filePath }
             }
             zip.file(zipPath, entry, { createFolders: false })
-            if (zipPath === "metadata.json") zippedMetadata = Buffer.from(entry).toString("utf8")
+            if (zipPath === "metadata.json") zippedMetadata = typeof entry === "string" ? entry : new TextDecoder().decode(entry)
             if (zipPath === AUDIT_ARCHIVE_FILE) zippedAudit = Buffer.from(entry)
 
             processedFiles++
