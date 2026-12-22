@@ -236,6 +236,11 @@ describe("webhook presets and formats", () => {
     expect(refused.status).toBe(400)
     expect(refused.body.error).toContain("signing key")
     expect((await change({ signRequests: false, headerValue: "header-secret" })).status).toBe(200)
+    // Another platform drops the key, so an Elastic channel without a secret can be saved.
+    const other = await addChannel(w, { headerValue: "signing-key", signRequests: true })
+    const elastic = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: other.body.channel.id, preset: "elastic-agent", url: "https://elastic.example.test/", headerName: "", signRequests: false })
+    expect(elastic.status).toBe(200)
+    expect(elastic.body.channel).toMatchObject({ preset: "elastic-agent", hasSecret: false, signRequests: false })
     // The other way is fine: a header secret that signs is no longer sent.
     expect((await change({ signRequests: true })).status).toBe(200)
     expect((await change({ clearSecret: true })).body.channel).toMatchObject({ hasSecret: false, signRequests: false })

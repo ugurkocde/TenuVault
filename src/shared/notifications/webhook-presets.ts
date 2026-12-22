@@ -111,6 +111,11 @@ export function channelFormat(channel: { format?: unknown; preset?: unknown }): 
   return { format, preset }
 }
 
+/** Headers TenuVault keeps for itself: the event id, the signature and Splunk's channel. The watcher refuses them for a secret. */
+export function isReservedHeader(name: string | null | undefined): boolean {
+  return /^(x-tenuvault-.*|x-splunk-request-channel)$/i.test(name ?? "")
+}
+
 /** The value a secret header carries: the preset's scheme, then the stored secret. */
 export function secretHeaderValue(preset: WebhookPreset, secret: string): string {
   const { scheme } = WEBHOOK_PRESET_INFO[preset]

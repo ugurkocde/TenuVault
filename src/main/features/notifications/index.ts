@@ -8,7 +8,7 @@ import { changeEvent } from "../../../shared/notifications/audit"
 import { describeConditions, hasConditions, isChangeEventType, parseConditions, parseDelivery, watcherAlertsHash } from "../../../shared/notifications/alerts"
 import { DEFAULT_CARD_LAYOUT, isDefaultLayout, parseCardLayout, styleIssues } from "../../../shared/notifications/layout"
 import { isWebhookFormat, WEBHOOK_FORMATS, webhookBody } from "../../../shared/notifications/formats"
-import { channelFormat, isWebhookPreset, WEBHOOK_FORMAT_INFO, WEBHOOK_PRESET_INFO } from "../../../shared/notifications/webhook-presets"
+import { channelFormat, isReservedHeader, isWebhookPreset, WEBHOOK_FORMAT_INFO, WEBHOOK_PRESET_INFO } from "../../../shared/notifications/webhook-presets"
 import { canRead, type FeatureDeps } from "../deps"
 import { normalizeBackupStatus } from "../../../portal/lib/backup-health"
 import type { BackupSummary } from "../../../portal/components/backup/types"
@@ -184,6 +184,8 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       }
       const enabled = bool(body, "enabled")
       if (enabled !== undefined) { changes.enabled = enabled; changes.status = enabled ? "enabled" : "disabled"; notes.push(enabled ? "enabled" : "disabled") }
+      // Another platform never gets the stored secret: webhookSettings drops it.
+      const newPreset = isWebhookPreset(body.preset) && body.preset !== channelFormat(channel).preset
       const title = optionalText(body, "title", 120)
       if (title) { changes.title = title; notes.push("renamed") }
       // URLs and secrets are write only: an omitted or empty value keeps the stored one, so an
@@ -192,7 +194,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const checked = validateWebhookUrl(text(body, "url", 2000))
         if (!checked.ok) throw new FeatureError(checked.error)
         // A stored secret was entered for the stored address and never follows to another one.
-        if (channel.kind === "webhook" && channel.headerValue && checked.url !== channel.url && bool(body, "clearSecret") !== true && !optionalText(body, "headerValue", 2000) && !(isWebhookPreset(body.preset) && !WEBHOOK_PRESET_INFO[body.preset].usesSecret)) {
+        if (channel.kind === "webhook" && channel.headerValue && checked.url !== channel.url && bool(body, "clearSecret") !== true && !optionalText(body, "headerValue", 2000) && !newPreset) {
           throw new FeatureError("The address changed, so enter the secret again or remove it. TenuVault never sends a stored secret to a new address.")
         }
         changes.url = checked.url
@@ -216,7 +218,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const secret = changes.headerValue !== undefined ? changes.headerValue : channel.headerValue
         if (signRequests && !secret) throw new FeatureError("Request signing needs a secret value.")
         // A signing key never left this computer, so it does not become a header value.
-        if (!signRequests && channel.signRequests && channel.headerValue && !optionalText(body, "headerValue", 2000)) throw new FeatureError("The stored secret is a signing key and is never sent. To turn signing off, enter a new secret for the header or remove the stored one.")
+        if (!signRequests && channel.signRequests && channel.headerValue && !newPreset && !optionalText(body, "headerValue", 2000)) throw new FeatureError("The stored secret is a signing key and is never sent. To turn signing off, enter a new secret for the header or remove the stored one.")
         changes.signRequests = signRequests
         notes.push(signRequests ? "signing on" : "signing off")
       }
@@ -807,7 +809,7 @@ function webhookSettings(current: Pick<ChannelRecord, "headerName" | "headerValu
 
 function checkWebhookHeader(settings: WebhookSettings, before: string | null): void {
   // TenuVault sends these itself. A channel saved with one of them before keeps it.
-  if (settings.headerName && settings.headerName !== before && /^(x-tenuvault-.*|x-splunk-request-channel)$/i.test(settings.headerName)) throw new FeatureError("TenuVault uses that header itself. Pick another header name.")
+  if (settings.headerName !== before && isReservedHeader(settings.headerName)) throw new FeatureError("TenuVault uses that header itself. Pick another header name.")
   if (settings.signRequests && !settings.headerValue) throw new FeatureError("Request signing needs a secret value.")
   const header = validateHeader(settings.headerName, settings.headerValue)
   if (!header.ok && !(settings.signRequests && !settings.headerName && settings.headerValue)) throw new FeatureError(header.error)

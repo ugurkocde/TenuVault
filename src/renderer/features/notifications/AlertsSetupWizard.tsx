@@ -9,7 +9,7 @@ import { Button } from "~/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { Input } from "~/components/ui/input"
 import { LOCAL_STORAGE_PREFIX } from "../../../shared/constants"
-import { buildSetupAlerts, DEFAULT_SETUP_CHOICES, deployWatcherToAzureUrl, parseWatcherSetup, setupState, setupWatchNeeds, watcherSetupCommand, WATCHER_GUIDE_URL, type SetupChoices } from "../../../shared/notifications/setup"
+import { buildSetupAlerts, DEFAULT_SETUP_CHOICES, deployWatcherToAzureUrl, parseWatcherSetup, setupState, setupWatchNeeds, watcherSetupCommand, webhookTemplateValues, WATCHER_GUIDE_URL, type SetupChoices } from "../../../shared/notifications/setup"
 import { bridge } from "../../lib/bridge"
 import { scriptWithHeader, setupScriptWithHeader } from "../../lib/script-header"
 import { settingsHref } from "../../lib/settings-section"
@@ -435,7 +435,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
   const portalDestination =
     watcherDestination === "teams" ? ui("notifications.theSameTeamsWorkflowsUrl")
     : watcherDestination === "email" ? ui("notifications.theSameMailSenderRecipients")
-    : watcherDestination === "webhook" ? ui("notifications.theSameWebhookUrlAs")
+    : watcherDestination === "webhook" ? ui("notifications.theSameWebhookUrlAs", { settings: webhookTemplateValues(reusedChannel) })
     : ui("notifications.theSameDestinationAsHere")
   const portalValues = {
     resourceGroup: tenant.resources?.resourceGroupName && tenant.resources.resourceGroupName !== "local" ? tenant.resources.resourceGroupName : ui("notifications.theStorageAccountsResourceGroup"),

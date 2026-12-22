@@ -616,6 +616,20 @@ describe("watcher deployment engine", () => {
     expect(JSON.stringify(w.deps.records.list(DOMAINS.notificationWatcherDeploy, TENANT_A))).not.toContain("hec-token-sentinel")
   })
 
+  it("refuses to copy a webhook channel whose secret header the watcher would reject", async () => {
+    const w = await world({ accountExists: false, graph: graphVerified() })
+    const webhook = (await call(w.api, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/in", headerName: "X-Api-Key", headerValue: "old-secret" })).body.channel
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "To webhook", eventTypes: ["backup.failed"], channelIds: [webhook.id] })
+    // Saved by a version that did not reserve these names yet.
+    w.deps.records.update(DOMAINS.notificationChannels, TENANT_A, webhook.id, (value: any) => ({ ...value, headerName: "X-TenuVault-Signature" }), { actor: "test", reason: "older version" })
+    const preflight = (await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody, destinationKinds: ["teams", "webhook"] })).body
+    expect(preflight.findings).toContainEqual(expect.objectContaining({ code: "webhook-reserved-header", severity: "warn" }))
+    await startDeploy(w, { destinationConfirmed: false, copyDestinationKinds: ["teams", "webhook"], grantRoles: false, rolesConfirmed: false }, { destinationKinds: ["teams", "webhook"] })
+    const view = await drive(w)
+    expect(view).toMatchObject({ state: "blocked", blockedReason: "copy-destination" })
+    expect(w.arm.deploymentPuts).toBe(0)
+  })
+
   it("keeps Standard JSON for a preset channel copied into the deployment", async () => {
     const w = await world({ accountExists: false, graph: graphVerified() })
     const webhook = (await call(w.api, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://splunk.example.test:8088/services/collector/raw", preset: "splunk-raw", format: "envelope-v1", headerValue: "hec-token" })).body.channel

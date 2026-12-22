@@ -158,8 +158,17 @@ function psValue(value: string): string {
   return `'${cleaned}'`
 }
 
+export interface WatcherSetupWebhook { preset?: WebhookPreset; format?: WebhookFormat; headerName?: string | null; hasSecret?: boolean; signRequests?: boolean }
+
 /** The kind of destination the Azure watcher must be given to send where the desktop sends. */
 export type WatcherSetupDestination = "teams" | "email" | "webhook"
+
+/** The template parameters that make a new watcher send like this webhook channel, besides its address and secret. */
+export function webhookTemplateValues(webhook: WatcherSetupWebhook = {}): string {
+  const { preset, format } = channelFormat(webhook)
+  const header = webhook.hasSecret && !webhook.signRequests && WEBHOOK_PRESET_INFO[preset].headerEditable ? webhook.headerName : null
+  return [`webhookPreset = ${preset}`, `webhookFormat = ${format}`, ...(header ? [`webhookHeaderName = ${header}`] : [])].join(", ")
+}
 
 /**
  * The watcher setup command with everything the app already knows filled in, for whoever
@@ -183,7 +192,7 @@ export function watcherSetupCommand(options: {
   includeConditionalAccess: boolean
   destination?: WatcherSetupDestination
   /** The webhook channel the watcher sends like: its settings go on the command, its address and secret never. */
-  webhook?: { preset?: WebhookPreset; format?: WebhookFormat; headerName?: string | null; hasSecret?: boolean; signRequests?: boolean }
+  webhook?: WatcherSetupWebhook
 }): string {
   const parts = [
     "./New-TenuVaultNotificationWatcher.ps1",
