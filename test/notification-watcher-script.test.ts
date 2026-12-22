@@ -632,8 +632,8 @@ describe("Azure notification watcher scripts", () => {
     const pairs = [
       ...Object.entries(WEBHOOK_PRESET_INFO).flatMap(([preset, info]) => info.formats.map((format) => ({ preset, format, headerName: "" }))),
       // A channel set up for an Elastic Agent before there were presets.
-      { preset: "", format: "", headerName: "X-Elastic-Secret" },
-      { preset: "", format: "", headerName: "" },
+      { preset: "", format: "" as const, headerName: "X-Elastic-Secret" },
+      { preset: "", format: "" as const, headerName: "" },
     ]
     const envelope = formatsFixture.cases[0]!.envelope as unknown as NotificationEnvelope
     const command = `. '${runbookFile}' -LibraryOnly
