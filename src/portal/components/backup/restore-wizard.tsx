@@ -876,7 +876,8 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
     if (running || step === "run") return target === "run"
     if (target === "backup") return true
     if (target === "items") return backupId !== null
-    if (target === "options" || target === "review") return selected.size > 0
+    if (target === "options") return selected.size > 0
+    if (target === "review") return selected.size > 0 && !prefixProblem
     return false
   }
 
@@ -1487,7 +1488,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
               </Button>
               <Button
                 className="bg-coral-600 text-white hover:bg-coral-700"
-                disabled={!review || needsGroupApproval || actionable.length === 0 || ((changesTenant || hasGroupChanges) && !confirmed) || (usesApproval && !justification.trim())}
+                disabled={!review || Boolean(prefixProblem) || needsGroupApproval || actionable.length === 0 || ((changesTenant || hasGroupChanges) && !confirmed) || (usesApproval && !justification.trim())}
                 onClick={() => void run(actionable)}
               >
                 <RefreshCw className="h-4 w-4" />{" "}{ui("restoreWizard.restoreCountItems", { count: actionable.length })}

@@ -32,7 +32,8 @@ export const MAX_COPY_PREFIX_LENGTH = 40
  * so a copy stays recognisable next to the object it was restored from.
  */
 export function copyPrefixProblem(prefix: unknown): string | null {
-  if (typeof prefix !== "string" || !prefix.trim()) return "Enter a prefix so the copies can be told apart from the current items."
+  // Spaces and invisible characters alone would leave the copy looking like the original.
+  if (typeof prefix !== "string" || !/[\p{L}\p{N}\p{P}\p{S}]/u.test(prefix)) return "Enter a prefix so the copies can be told apart from the current items."
   if (prefix !== prefix.trim()) return "Remove the spaces at the start or end of the prefix."
   if (prefix.length > MAX_COPY_PREFIX_LENGTH) return `Use at most ${MAX_COPY_PREFIX_LENGTH} characters for the prefix.`
   // A drill recognises and deletes its own copies by this prefix.
@@ -133,6 +134,11 @@ export function buildRestorePlan(type: IntuneType, snapshot: Item, options: Plan
   const payload = cleanPayload(type, snapshot)
   // An inventory record is identified by what its name holds, such as a device identifier: a copy keeps it.
   if (options.prefix && !type.inventory) {
+    // The name is cut at the end. A prefix that takes most of it would make copies of different items look the same.
+    const longest = type.maxNameLength ? Math.floor(type.maxNameLength / 2) : undefined
+    if (longest !== undefined && options.prefix.length > longest) {
+      throw new NotRestorableError(`Use a prefix of at most ${longest} characters for this item type, because its names are limited to ${type.maxNameLength} characters.`)
+    }
     const key = type.nameKey in payload ? type.nameKey : "displayName"
     payload[key] = `${options.prefix} ${itemName(type, snapshot)}`
   }

@@ -6718,6 +6718,7 @@
       "unknownDirectoryDefinition": "Definición de directorio desconocida",
       "updateRingsAreDeviceConfiguration": "Los anillos de actualización son perfiles de configuración de dispositivos.",
       "updateRingsFeatureUpdatesExpedited": "Anillos de actualización, actualizaciones de características, actualizaciones de calidad aceleradas, hotpatch y actualizaciones de controladores",
+      "useAPrefixOfAt": "Use un prefijo de {{1}} caracteres como máximo para este tipo de elemento, porque sus nombres están limitados a {{2}} caracteres.",
       "useAtMostCharactersFor": "Use como máximo {{1}} caracteres para el prefijo.",
       "userFriendlyName": "Nombre descriptivo del usuario",
       "users": "Usuarios",

@@ -6718,6 +6718,7 @@
       "unknownDirectoryDefinition": "Unknown directory definition",
       "updateRingsAreDeviceConfiguration": "Update rings are device configuration profiles.",
       "updateRingsFeatureUpdatesExpedited": "Update rings, feature updates, expedited quality updates, hotpatch and driver updates",
+      "useAPrefixOfAt": "Use a prefix of at most {{1}} characters for this item type, because its names are limited to {{2}} characters.",
       "useAtMostCharactersFor": "Use at most {{1}} characters for the prefix.",
       "userFriendlyName": "User friendly name",
       "users": "Users",

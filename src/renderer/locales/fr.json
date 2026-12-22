@@ -6718,6 +6718,7 @@
       "unknownDirectoryDefinition": "Définition d'annuaire inconnue",
       "updateRingsAreDeviceConfiguration": "Les anneaux de mise à jour sont des profils de configuration d'appareil.",
       "updateRingsFeatureUpdatesExpedited": "Anneaux de mise à jour, mises à jour des fonctionnalités, mises à jour qualité accélérées, mises à jour hotpatch et mises à jour des pilotes",
+      "useAPrefixOfAt": "Utilisez un préfixe de {{1}} caractères au maximum pour ce type d'élément, car ses noms sont limités à {{2}} caractères.",
       "useAtMostCharactersFor": "Utilisez au maximum {{1}} caractères pour le préfixe.",
       "userFriendlyName": "Nom convivial de l'utilisateur",
       "users": "Utilisateurs",

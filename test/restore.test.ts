@@ -105,7 +105,7 @@ describe('Restore results', () => {
       { path: `${backupId}/DeviceConfigurations/1.json`, policyId: '[Drill] One', policyName: '[Drill] One' },
       { path: `${backupId}/DeviceConfigurations/2.json`, policyId: '[Drill] Two', policyName: '[Drill] Two' },
     ])
-    for (const refused of [{ prefix: '' }, { prefix: '   ' }, { prefix: ' Prod' }, { prefix: 'x'.repeat(41) }, { prefix: 'Pro\nd' }, { prefix: 'Pro\u2028d' }, { prefix: '[Drill] June' }, { prefix: 42 }, { prefix: 'Prod', mode: 'replace' },
+    for (const refused of [{ prefix: '' }, { prefix: '   ' }, { prefix: ' Prod' }, { prefix: 'x'.repeat(41) }, { prefix: 'Pro\nd' }, { prefix: 'Pro\u2028d' }, { prefix: '\u200b' }, { prefix: '[Drill] June' }, { prefix: 42 }, { prefix: 'Prod', mode: 'replace' },
       { prefix: 'Prod', targetTenants: [{ tenantId: '00000000-0000-0000-0000-000000000001', appId: '00000000-0000-0000-0000-000000000002' }] }, { prefix: '[Drill]', mode: 'replace' }, { prefix: '[Drill]', assignments: true }]) {
       const response = await POST(request({ ...body, ...refused }))
       expect(response.status).toBe(400)

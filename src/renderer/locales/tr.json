@@ -6718,6 +6718,7 @@
       "unknownDirectoryDefinition": "Bilinmeyen dizin tanımı",
       "updateRingsAreDeviceConfiguration": "Güncelleştirme halkaları, cihaz yapılandırma profilleridir.",
       "updateRingsFeatureUpdatesExpedited": "Güncelleştirme halkaları, özellik güncelleştirmeleri, hızlandırılmış kalite güncelleştirmeleri, hotpatch ve sürücü güncelleştirmeleri",
+      "useAPrefixOfAt": "Adları {{2}} karakterle sınırlı olduğundan bu öğe türü için en fazla {{1}} karakterlik bir ön ek kullanın.",
       "useAtMostCharactersFor": "Ön ek için en fazla {{1}} karakter kullanın.",
       "userFriendlyName": "Kullanıcı dostu ad",
       "users": "Kullanıcılar",

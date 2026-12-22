@@ -6718,6 +6718,7 @@
       "unknownDirectoryDefinition": "Onbekende directorydefinitie",
       "updateRingsAreDeviceConfiguration": "Updateringen zijn apparaatconfiguratieprofielen.",
       "updateRingsFeatureUpdatesExpedited": "Updateringen, onderdelenupdates, versnelde kwaliteitsupdates, hotpatch- en stuurprogramma-updates",
+      "useAPrefixOfAt": "Gebruik voor dit itemtype een voorvoegsel van maximaal {{1}} tekens, omdat de namen ervan beperkt zijn tot {{2}} tekens.",
       "useAtMostCharactersFor": "Gebruik maximaal {{1}} tekens voor het voorvoegsel.",
       "userFriendlyName": "Gebruiksvriendelijke naam",
       "users": "Gebruikers",

@@ -127,6 +127,9 @@ it("names same-tenant copies with the prefix the admin chose", async () => {
   await type("  ")
   expect(buttonNamed(container, "Review")!.disabled).toBe(true)
   expect(container.textContent).toContain("Enter a prefix")
+  // The list of steps must not lead around the check.
+  const reviewStep = [...container.querySelectorAll<HTMLButtonElement>('ol[aria-label="Restore steps"] button')].find(button => button.textContent?.includes("Review"))!
+  expect(reviewStep.disabled).toBe(true)
   await type("[Prod restore]")
   expect(buttonNamed(container, "Review")!.disabled).toBe(false)
   await act(async () => buttonNamed(container, "Review")!.click())

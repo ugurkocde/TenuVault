@@ -70,6 +70,13 @@ function lab(update = false) {
   return { graph, fetcher, completed, approve: () => { approved = true }, refuse: () => { refuse = true }, drift: () => { live = { ...live, description: "Changed" } } }
 }
 
+it("lists a copy that waits for approval by the name it gets", async () => {
+  const server = lab()
+  const restorer = new Restorer(server.graph, { mode: "copy", assignments: false, prefix: "[Prod]", approvalContext: context })
+  await restorer.restore(path, snapshot)
+  expect(restoreApprovals(tenant).map(record => record.label)).toEqual(["[Prod] Example"])
+})
+
 it.each([false, true])("restores with two exact-byte approval rounds, update=%s", async update => {
   const server = lab(update)
   const restorer = new Restorer(server.graph, { mode: update ? "replace" : "copy", assignments: true, approvalContext: context })

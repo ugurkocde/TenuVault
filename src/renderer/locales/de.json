@@ -6718,6 +6718,7 @@
       "unknownDirectoryDefinition": "Unbekannte Verzeichnisdefinition",
       "updateRingsAreDeviceConfiguration": "Updateringe sind Gerätekonfigurationsprofile.",
       "updateRingsFeatureUpdatesExpedited": "Updateringe, Featureupdates, beschleunigte Qualitätsupdates, Hotpatch- und Treiberupdates",
+      "useAPrefixOfAt": "Verwenden Sie für diesen Elementtyp ein Präfix mit höchstens {{1}} Zeichen, da seine Namen auf {{2}} Zeichen begrenzt sind.",
       "useAtMostCharactersFor": "Verwenden Sie höchstens {{1}} Zeichen für das Präfix.",
       "userFriendlyName": "Benutzerfreundlicher Name",
       "users": "Benutzer",
