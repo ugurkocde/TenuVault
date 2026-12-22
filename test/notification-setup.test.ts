@@ -123,14 +123,14 @@ describe("the Azure watcher setup command", () => {
 
   it("carries the watcher's own destination as a quoted placeholder, never a secret", () => {
     expect(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "teams" })).toContain("-TeamsWebhookUrl '<teams-workflows-url>'")
-    expect(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook" })).toContain("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>'")
+    expect(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook" })).toContain("-WebhookUrl (Read-Host 'Webhook URL') -WebhookSecret (Read-Host 'Webhook secret')")
     // The watcher sends like the chosen channel, whose secret is never on the command.
     const webhook = (channel: Parameters<typeof watcherSetupCommand>[0]["webhook"]) => /-WebhookUrl.*(?= -GrantGraphRoles)/.exec(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook", webhook: channel }))![0]
-    expect(webhook({ preset: "splunk-raw", format: "cef", headerName: "Authorization", hasSecret: true })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>' -WebhookPreset splunk-raw -WebhookFormat cef")
-    expect(webhook({ preset: "sumo", format: "flat-json", hasSecret: false })).toBe("-WebhookUrl '<webhook-url>' -WebhookPreset sumo -WebhookFormat flat-json")
-    expect(webhook({ headerName: "X-Key", hasSecret: true })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>' -WebhookHeaderName X-Key")
-    expect(webhook({ headerName: "X-Key", hasSecret: true, signRequests: true })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>'")
-    expect(webhook({ hasSecret: false })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret ''")
+    expect(webhook({ preset: "splunk-raw", format: "cef", headerName: "Authorization", hasSecret: true })).toBe("-WebhookUrl (Read-Host 'Webhook URL') -WebhookSecret (Read-Host 'Webhook secret') -WebhookPreset splunk-raw -WebhookFormat cef")
+    expect(webhook({ preset: "sumo", format: "flat-json", hasSecret: false })).toBe("-WebhookUrl (Read-Host 'Webhook URL') -WebhookPreset sumo -WebhookFormat flat-json")
+    expect(webhook({ headerName: "X-Key", hasSecret: true })).toBe("-WebhookUrl (Read-Host 'Webhook URL') -WebhookSecret (Read-Host 'Webhook secret') -WebhookHeaderName 'X-Key'")
+    expect(webhook({ headerName: "X-Key", hasSecret: true, signRequests: true })).toBe("-WebhookUrl (Read-Host 'Webhook URL') -WebhookSecret (Read-Host 'Webhook secret')")
+    expect(webhook({ hasSecret: false })).toBe("-WebhookUrl (Read-Host 'Webhook URL') -WebhookSecret ''")
     // The portal gets every value spelled out, because an empty format means Flat JSON for a log platform.
     expect(webhookTemplateValues({ preset: "splunk-raw", format: "envelope-v1", headerName: "Authorization", hasSecret: true })).toBe("webhookPreset = splunk-raw, webhookFormat = envelope-v1")
     expect(webhookTemplateValues({ format: "cef", headerName: "X-Key", hasSecret: true, signRequests: true })).toBe("webhookPreset = generic, webhookFormat = cef")
