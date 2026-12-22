@@ -527,16 +527,15 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   }, [backupId, companionId, tenant, largePage, contentsService, accessRevision])
 
   const accessIssues = access.issuesFor((items ?? []).filter(item => !backupOnlyRestoreMessage(item.folder)).map(item => item.folder))
-  const selectionBlocker = (item: BackupItem) => {
-    const backupOnly = backupOnlyRestoreMessage(item.folder)
-    if (backupOnly) return backupOnly
-    const issue = access.issueFor(item.folder)
-    // Backup access in the source is enough when the selected policies will be copied elsewhere.
-    if (issue && (!canCopyToTenants || !copyCandidates.length)) return ui("restoreWizard.restoreAccessIsRequired")
-    return mode === "replace" && !community && !copying ? item.replaceBlocker : item.blocker
-  }
+  // Backup access in the source is enough when the selected policies will be copied elsewhere.
+  const needsRestoreAccess = (item: BackupItem) => Boolean(access.issueFor(item.folder)) && (!canCopyToTenants || !copyCandidates.length)
+  const itemBlocker = (item: BackupItem) => mode === "replace" && !community && !copying ? item.replaceBlocker : item.blocker
+  // What can be selected is decided here, never by the text that explains it.
+  const isBlocked = (item: BackupItem) => Boolean(backupOnlyRestoreMessage(item.folder)) || needsRestoreAccess(item) || Boolean(itemBlocker(item))
+  const selectionBlocker = (item: BackupItem) =>
+    backupOnlyRestoreMessage(item.folder) || (needsRestoreAccess(item) ? ui("restoreWizard.restoreAccessIsRequired") : itemBlocker(item))
 
-  const nothingSelectable = items !== null && !itemsError && !pageLoading && !items.some(item => !selectionBlocker(item))
+  const nothingSelectable = items !== null && !itemsError && !pageLoading && !items.some(item => !isBlocked(item))
 
   const itemByPath = useMemo(() => new Map((items ?? []).map((item) => [item.path, item])), [items])
   // The backups that hold users, groups or devices: the chosen one or its large companion.
@@ -1058,7 +1057,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                   </GatedButton>
                 ) : (
                   <span className="flex gap-2">
-                    <Button variant="outline" size="sm" onClick={() => toggleItems(visible.filter((item) => !selectionBlocker(item)).map((item) => item.path), true)}>
+                    <Button variant="outline" size="sm" onClick={() => toggleItems(visible.filter((item) => !isBlocked(item)).map((item) => item.path), true)}>
                       {query ? ui("common.selectAllShown") : ui("common.selectAll")}
                     </Button>
                     <Button variant="outline" size="sm" disabled={selected.size === 0} onClick={() => setSelected(new Set())}>
@@ -1074,7 +1073,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                   <div key={area} className="border-b border-gray-100 last:border-b-0">
                     <p className="bg-gray-50 px-4 py-2 text-xs font-medium text-gray-500">{uiKnown(area)}</p>
                     {[...types].map(([folder, entries]) => {
-                      const choosable = entries.filter((item) => !selectionBlocker(item))
+                      const choosable = entries.filter((item) => !isBlocked(item))
                       const chosen = choosable.filter((item) => selected.has(item.path)).length
                       const expanded = openTypes.has(folder) || query.trim() !== ""
                       return (
@@ -1114,16 +1113,16 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                             <ul className="pb-2">
                               {entries.slice(0, shown[folder] ?? LIST_PAGE).map((item) => (
                                 <li key={item.path}>
-                                  <label className={cn("flex items-start gap-3 px-4 py-1.5 pl-11 text-sm", selectionBlocker(item) ? "cursor-not-allowed" : "cursor-pointer hover:bg-gray-50")}>
+                                  <label className={cn("flex items-start gap-3 px-4 py-1.5 pl-11 text-sm", isBlocked(item) ? "cursor-not-allowed" : "cursor-pointer hover:bg-gray-50")}>
                                     <Checkbox
                                       className="mt-0.5"
                                       checked={selected.has(item.path)}
-                                      disabled={Boolean(selectionBlocker(item))}
+                                      disabled={isBlocked(item)}
                                       onCheckedChange={(checked) => toggleItems([item.path], checked === true)}
                                     />
                                     <span className="min-w-0">
-                                      <span className={cn("block break-words", selectionBlocker(item) ? "text-gray-500" : "text-gray-900")}>{item.name}</span>
-                                      {(selectionBlocker(item) || item.blocker) && <span className="block text-xs text-gray-500"><LinkedMessage text={selectionBlocker(item) || ui("restoreWizard.replaceOnlyThisObjectCannot")} /></span>}
+                                      <span className={cn("block break-words", isBlocked(item) ? "text-gray-500" : "text-gray-900")}>{item.name}</span>
+                                      {(isBlocked(item) || item.blocker) && <span className="block text-xs text-gray-500"><LinkedMessage text={selectionBlocker(item) || ui("restoreWizard.replaceOnlyThisObjectCannot")} /></span>}
                                       {deprecatedByPath.get(item.path) && (
                                         <span className="mt-0.5 flex items-start gap-1 text-xs text-amber-800">
                                           <AlertTriangle className="mt-px h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
@@ -1155,7 +1154,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
             <Button variant="outline" onClick={() => setStep("backup")}>
               <ArrowLeft className="h-4 w-4" />{" "}{ui("restoreWizard.otherBackup")}
             </Button>
-            <Button className="bg-coral-600 text-white hover:bg-coral-700" disabled={selected.size === 0 || ![...selected].some(path => { const item = itemByPath.get(path); return item && !selectionBlocker(item) })} onClick={() => setStep("options")}>
+            <Button className="bg-coral-600 text-white hover:bg-coral-700" disabled={selected.size === 0 || ![...selected].some(path => { const item = itemByPath.get(path); return item && !isBlocked(item) })} onClick={() => setStep("options")}>
               {ui("common.next")}{" "}<ArrowRight className="h-4 w-4" />
             </Button>
           </div>

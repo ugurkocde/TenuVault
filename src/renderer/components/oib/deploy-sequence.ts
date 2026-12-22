@@ -74,16 +74,16 @@ export async function deployToTenant(
 ): Promise<BatchOutcome[]> {
   const outcomes: BatchOutcome[] = []
   const made: Array<{ folder: string; covers: Set<string> }> = []
-  let stopped: string | null = null
-  let stoppedByBackup = false
+  // Whether the rest is skipped is decided by this object, never by the text in it.
+  let stopped: { error: string; byBackup: boolean } | null = null
   for (const batch of batches) {
     if (stopped) {
-      outcomes.push({ platform: batch.platform, error: stopped, ...(stoppedByBackup ? { backupFailed: true } : {}) })
+      outcomes.push({ platform: batch.platform, error: stopped.error, ...(stopped.byBackup ? { backupFailed: true } : {}) })
       continue
     }
     if (options.backup.mode !== "none" && !options.storage) {
-      stopped = uiText("oib.skippedNoBackupStorageIs")
-      outcomes.push({ platform: batch.platform, error: stopped })
+      stopped = { error: uiText("oib.skippedNoBackupStorageIs"), byBackup: false }
+      outcomes.push({ platform: batch.platform, error: stopped.error })
       continue
     }
     const folders = batchFolders([batch])
@@ -94,7 +94,7 @@ export async function deployToTenant(
       outcomes.push({ platform: batch.platform, run, backup })
       if (backup.mode === "new") {
         if (run.backupFolder) made.push({ folder: run.backupFolder, covers: new Set(folders) })
-        else { stopped = uiText("oib.skippedTheBackupBeforeThe"); stoppedByBackup = true }
+        else stopped = { error: uiText("oib.skippedTheBackupBeforeThe"), byBackup: true }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : uiText("common.theRequestFailed")
@@ -103,7 +103,7 @@ export async function deployToTenant(
       // No answer at all (the request itself failed): whether the backup ran is unknown, so stop as for a failed backup.
       const unanswered = typeof (error as { status?: unknown } | null)?.status !== "number"
       outcomes.push({ platform: batch.platform, error: message, backup, ...(backupError || (unanswered && backup.mode !== "none") ? { backupFailed: true } : {}) })
-      if (backup.mode !== "none" && (backupError || unanswered)) { stopped = unanswered && !backupError ? uiText("oib.skippedTheEarlierRequestGot") : uiText("oib.skippedTheBackupOfThis"); stoppedByBackup = true }
+      if (backup.mode !== "none" && (backupError || unanswered)) stopped = { error: unanswered && !backupError ? uiText("oib.skippedTheEarlierRequestGot") : uiText("oib.skippedTheBackupOfThis"), byBackup: true }
     }
   }
   return outcomes

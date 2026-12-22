@@ -110,15 +110,17 @@ export function knownTranslator(english: Catalog, translate: Translate, locale: 
   /** A message the code may have inserted without its full stop. */
   const messageText = (value: string, mark?: string): string => {
     const shown = show(value, mark)
-    if (shown !== value || /[.!?]$/.test(value)) return shown
+    if (/[.!?]$/.test(value)) return shown
     const list = listText(value, (entry) => { const text = show(entry, mark); return text === entry ? null : text })
-    if (list) return list
+    if (list || shown !== value) return list ?? shown
     const whole = show(`${value}.`, mark)
     return whole === `${value}.` ? value : whole.replace(/\.$/, "")
   }
 
   /** The value to insert, or null when the text only fits the pattern by accident. */
   const valueFor = (value: string, { kind, detail, leading }: Pattern["values"][number], short: boolean, mark?: string): string | null => {
+    // Two entries of a list are never one label.
+    if (kind === "label" && value.includes("; ")) return null
     const translated = kind === "label" ? labelText(value, mark) : kind === "message" ? messageText(value, mark) : value
     if (translated !== null && translated !== value) return translated
     // "{{label1}} failed" says too little to be recognised without a label the app knows.
@@ -150,6 +152,8 @@ export function knownTranslator(english: Catalog, translate: Translate, locale: 
     let result = text
     const key = texts.get(text)
     if (key) result = translate(key, {})
+    // A list of known entries is taken apart first, before a template for one entry can match all of it.
+    else if (text.includes("; ") && (result = joined(text, mark) ?? text) !== text) { /* translated */ }
     else if (text.length <= LONGEST_KNOWN) {
       for (const pattern of patterns) {
         if (!text.includes(pattern.fixed)) continue

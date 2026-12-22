@@ -5,8 +5,8 @@ import { knownMarked, MARKED } from "../../shared/localize"
 import { SERVICES_HREF, SERVICES_PAGE } from "../../shared/services/modules"
 
 const [OPEN, CLOSE] = MARKED
-// How TenuVault itself points to the card. A name in an error of Microsoft Graph is not followed by this.
-const CARD = new RegExp(`${SERVICES_PAGE}(?= in Settings | shows )`)
+// How TenuVault itself points to the card: as the start of a sentence about what the card shows.
+const CARD = new RegExp(`(?<=^|[.:] )${SERVICES_PAGE}(?= (?:in Settings )?(?:shows|turns) )`)
 
 /**
  * A backup or restore message with "Services and permissions" linked to that Settings card, so a type

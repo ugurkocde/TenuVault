@@ -66,12 +66,12 @@ describe("messages the app joins", () => {
   })
 
   it.each(["de", "fr", "es", "nl", "tr"] as const)("translates why a pre-change backup stops a write, and what to do, in %s", async (language) => {
-    const metadata = { Status: "CompletedWithWarnings", Failures: 1, Scope: { Excluded: ["Apps"] }, SkippedTypes: ["AppCategories"], FailedTypes: ["CompliancePolicies"] }
-    const gaps = backupGaps(metadata, ["Apps", "AppCategories", "CompliancePolicies"])!
+    const metadata = { Status: "CompletedWithWarnings", Failures: 1, Scope: { Excluded: ["Apps", "AssignmentFilters"] }, SkippedTypes: ["AppCategories"], FailedTypes: ["CompliancePolicies"] }
+    const gaps = backupGaps(metadata, ["Apps", "AssignmentFilters", "AppCategories", "CompliancePolicies"])!
     const incomplete = `The pre-change backup 2026 did not collect every type this change set writes (${describeMissing(gaps)}), so nothing was written. Include those types in the backup scope, grant the missing permissions and apply again.`
     await setMainLanguage(language)
     for (const text of [incomplete, `The backup 2026 is not complete (${describeStatus(gaps)}), so nothing was changed. Check the backup log, fix the cause and try again.`, `The backup is not complete (${describeStatus(gaps)}). ${describeMissing(gaps)}.`])
-      expect(nativeText(text), text).not.toMatch(/\b(left out|skipped|failed|failure\(s\)|missing|nothing|grant|apply|backup scope)\b/)
+      expect(nativeText(text), text).not.toMatch(/\b(left out|skipped|failed|failure\(s\)|missing|nothing|grant|apply|backup scope|app categories|compliance policies)\b/)
   })
 
   it.each(["de", "fr", "es", "nl", "tr"] as const)("translates the warning about objects a policy depends on in %s", async (language) => {
@@ -79,11 +79,13 @@ describe("messages the app joins", () => {
     const texts = [
       uncheckedReferencesWarning("forbidden", [reference("group", "g1", true)])!,
       uncheckedReferencesWarning("unanswered", [reference("group", "g1"), reference("user", "u1"), reference("servicePrincipal", "s1", true), reference("namedLocation", "n1")])!,
+      uncheckedReferencesWarning("unanswered", [reference("namedLocation", "n1"), reference("namedLocation", "n2")])!,
+      uncheckedReferencesWarning("unanswered", [reference("namedLocation", "n1"), reference("group", "g1"), reference("user", "u1", true)])!,
     ]
     await setMainLanguage(language)
     for (const text of texts) {
-      expect(nativeText(text), text).not.toMatch(/\b(still|exists?|excluded|included|group g1|user u1|protects|because|permission)\b/)
-      for (const id of text.match(/\b[gusn]1\b/g)!) expect(nativeText(text)).toContain(id)
+      expect(nativeText(text), text).not.toMatch(/\b(still|exists?|excluded|included|group g1|user u1|named location|protects|because|permission)\b/)
+      for (const id of text.match(/\b[gusn][12]\b/g)!) expect(nativeText(text)).toContain(id)
     }
   })
 

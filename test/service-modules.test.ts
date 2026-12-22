@@ -166,7 +166,7 @@ describe("Messages that lead to Services and permissions", () => {
     )
     expect(render("Created a [Restored] copy")).toBe("Created a [Restored] copy")
     // An error of Microsoft Graph can name a policy like the card.
-    expect(render("Policy Services and permissions was refused")).toBe("Policy Services and permissions was refused")
+    for (const text of ["Policy Services and permissions was refused", "Policy Services and permissions in Settings Pilot was refused"]) expect(render(text)).toBe(text)
   })
 
   it("links the card and not a policy with its name in every language", async () => {
