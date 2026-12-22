@@ -1,6 +1,7 @@
 // The app registration TenuVault Desktop signs in with, as the setup script creates it
 // (resources/New-TenuVaultDesktopApp.ps1). Shown in the guided setup before anyone consents.
 
+import { known, say } from "./localize"
 import { signInErrorRow } from "./sign-in-errors"
 import { CONSENT_ROLES, CREATE_BY_HAND } from "./sign-in-words"
 import { DEFAULT_SETUP_CHOICE, requestedPermissions, setupScriptArguments, type PermissionChoice } from "./services/manifest"
@@ -64,31 +65,25 @@ export function parseSetupOutput(text: string): { tenantId?: string; clientId?: 
 export function setupHandoffText(choice: PermissionChoice = DEFAULT_SETUP_CHOICE): string {
   const permissions = requestedPermissions(choice, "delegated").map((entry) => `  ${entry.api}: ${entry.permissions.join(", ")}`).join("\n")
   return [
-    "Could you create the app registration TenuVault Desktop signs in with? It takes a few minutes.",
+    say("Could you create the app registration TenuVault Desktop signs in with? It takes a few minutes."),
     "",
-    "TenuVault Desktop backs up our chosen Microsoft services from an admin's computer. It signs in",
-    "as the admin through a public client app registration in our own tenant: no secret, no certificate and",
-    "delegated permissions only, so every call is limited by the admin's own roles, MFA and Conditional Access.",
+    say("TenuVault Desktop backs up our chosen Microsoft services from an admin's computer. It signs in\nas the admin through a public client app registration in our own tenant: no secret, no certificate and\ndelegated permissions only, so every call is limited by the admin's own roles, MFA and Conditional Access."),
     "",
-    `Who can run it: ${CONSENT_ROLES.join(", ")}.`,
+    say("Who can run it: {{roles}}.", { roles: CONSENT_ROLES.map(known).join(", ") }),
     "",
-    `1. Download the setup script: ${SETUP_SCRIPT_DOWNLOAD_URL}`,
-    "2. Run it in PowerShell (PowerShell 7 on macOS). It installs nothing:",
+    say("1. Download the setup script: {{url}}", { url: SETUP_SCRIPT_DOWNLOAD_URL }),
+    say("2. Run it in PowerShell (PowerShell 7 on macOS). It installs nothing:"),
     `   ./${SETUP_SCRIPT_FILE_NAME}${setupScriptArguments(choice)}`,
-    "   To limit sign-in to a group of admins, add: -AllowedGroupId <group object id>",
-    "3. Sign in with your admin account in the browser window it opens. Microsoft may first ask you to consent to",
-    "   Microsoft Graph Command Line Tools, which the script signs in through to create the app registration.",
-    "4. Send me the two lines it prints at the end: the Tenant id and the Application (client) id.",
-    "   The script also copies them to your clipboard.",
+    say("   To limit sign-in to a group of admins, add: -AllowedGroupId <group object id>"),
+    say("3. Sign in with your admin account in the browser window it opens. Microsoft may first ask you to consent to\n   Microsoft Graph Command Line Tools, which the script signs in through to create the app registration."),
+    say("4. Send me the two lines it prints at the end: the Tenant id and the Application (client) id.\n   The script also copies them to your clipboard."),
     "",
-    "If our tenant blocks Microsoft Graph Command Line Tools for your account (for example AADSTS7000112,",
-    "AADSTS50105 or a Conditional Access policy that blocks the app), the script cannot sign in. Create the app registration by hand",
-    `in the Entra admin center instead and send me the same two IDs: ${MANUAL_APP_REGISTRATION_URL}`,
+    say("If our tenant blocks Microsoft Graph Command Line Tools for your account (for example AADSTS7000112,\nAADSTS50105 or a Conditional Access policy that blocks the app), the script cannot sign in. Create the app registration by hand\nin the Entra admin center instead and send me the same two IDs: {{url}}", { url: MANUAL_APP_REGISTRATION_URL }),
     "",
-    "It grants tenant-wide admin consent for these delegated permissions:",
+    say("It grants tenant-wide admin consent for these delegated permissions:"),
     permissions,
     "",
-    `Guide, including how to create it by hand in the Entra admin center: ${APP_REGISTRATION_GUIDE_URL}`,
+    say("Guide, including how to create it by hand in the Entra admin center: {{url}}", { url: APP_REGISTRATION_GUIDE_URL }),
   ].join("\n")
 }
 

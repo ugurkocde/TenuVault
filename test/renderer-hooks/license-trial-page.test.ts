@@ -1,4 +1,4 @@
-import { ORGANIZATION_LICENSE_MESSAGE, ORGANIZATION_LICENSE_GUIDANCE } from "../../src/shared/constants"
+import { LICENSE_INSTALL_LIMIT, ORGANIZATION_LICENSE_MESSAGE, ORGANIZATION_LICENSE_GUIDANCE } from "../../src/shared/constants"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter } from "react-router-dom"
@@ -82,6 +82,21 @@ function type(input: HTMLInputElement, value: string) {
 }
 
 describe("License page trial", () => {
+  it("explains the first tenant trial and ownership before asking for a purchased key", async () => {
+    const container = await render({ ...community, tenantTrialsEnabled: true })
+    expect(container.textContent).toContain("up to 14 days of Pro")
+    expect(container.textContent).toContain("One tenant continues free on Community")
+    expect(container.textContent).toContain("Already bought a license?")
+    expect(container.textContent).toContain("MSP covers customer tenants")
+    expect(container.textContent).not.toContain("You are on Community")
+  })
+
+  it("opens the nonprofit application through the external bridge", async () => {
+    const container = await render(community)
+    await act(async () => container.querySelector<HTMLAnchorElement>('a[href$="/nonprofits"]')!.click())
+    expect(state.openExternal).toHaveBeenCalledWith("https://www.tenuvault.com/nonprofits")
+  })
+
   it("retries a failed trial check without collecting an email or reading the clipboard", async () => {
     const container = await render({ ...community, trialHealthUnavailable: true })
     expect(container.textContent).toContain("Could not check trial availability.")
@@ -272,6 +287,13 @@ describe("License page after a used tenant trial", () => {
   const elsewhere = (overrides: Record<string, unknown> = {}) => used({ trialEndsAt: null, trialRefusal: ORGANIZATION_LICENSE_MESSAGE, trialRefusalPermanent: false, ...overrides })
   const occurrences = (container: HTMLElement, text: string) => container.textContent!.split(text).length - 1
 
+  it("shows a full organization license once without suggesting a different registration", async () => {
+    const container = await render({ ...community, tenantTrialsEnabled: true, tenants: [elsewhere({ message: LICENSE_INSTALL_LIMIT })] })
+    expect(occurrences(container, LICENSE_INSTALL_LIMIT)).toBe(1)
+    expect(container.textContent).not.toMatch(/another app registration|connect the tenant through|start a free trial|Try Pro free/)
+    expect(button(container, "Retry")).toBeTruthy()
+  })
+
   it("explains once that the tenant's license was shared through another app registration, with no trial and no purchase", async () => {
     const container = await render({ ...community, tenantTrialsEnabled: true, tenants: [elsewhere()] })
     expect(occurrences(container, ORGANIZATION_LICENSE_GUIDANCE)).toBe(1)
@@ -305,6 +327,14 @@ describe("License page after a used tenant trial", () => {
     expect(occurrences(container, ORGANIZATION_LICENSE_GUIDANCE)).toBe(1)
     expect(container.textContent).not.toContain("Try Pro free for 30 days")
     expect(button(container, "Retry")).toBeTruthy()
+  })
+
+  it.each([null, "The trial for this tenant has ended."])("keeps confirmed expiry visible once with activation message %s", async message => {
+    const refusal = "The trial for this tenant has ended."
+    const tenant = used({ message, trialRefusal: refusal, trialEndsAt: new Date(Date.now() + DAY).toISOString(), trialCanExtend: true, trialExtensionUnavailable: false })
+    const container = await render({ ...community, tenantTrialsEnabled: true, tenants: [tenant] })
+    expect(occurrences(container, refusal)).toBe(1)
+    expect(container.textContent).not.toMatch(/Try Pro free|start a free trial|days? left|Ends on/)
   })
 
   const buyButtons = (container: HTMLElement) => [...container.querySelectorAll("button")].filter(item => item.textContent?.trim() === "Buy Pro")

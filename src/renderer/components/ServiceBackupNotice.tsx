@@ -1,3 +1,4 @@
+import { useUiText } from "@desktop/lib/i18n"
 import { useEffect, useState } from "react"
 import { Link } from "react-router-dom"
 import type { ConnectionHealthReport } from "../../shared/connection-health/model"
@@ -11,6 +12,7 @@ import { settingsHref } from "../lib/settings-section"
 
 /** Current selection applies to future runs, never to the contents of older backups. */
 export function ServiceBackupNotice({ tenantId, showCoverage = false }: { tenantId: string; showCoverage?: boolean }) {
+  const ui = useUiText()
   const [report, setReport] = useState<ConnectionHealthReport | null>(null)
   useEffect(() => {
     let active = true
@@ -38,12 +40,12 @@ export function ServiceBackupNotice({ tenantId, showCoverage = false }: { tenant
   const accessTarget = tenuvaultApp && module && access ? `${settingsHref("signin")}&pack=${module}-${access}#${signIn}`
     : services
   return <>
-    {showCoverage && report.coverage && <BackupCoverage coverage={report.coverage} emptyLabel="Off"
-      action={missing.length > 0 && <Link className={noticeActionClass} to={accessTarget}>Add access</Link>} />}
+    {showCoverage && report.coverage && <BackupCoverage coverage={report.coverage} emptyLabel={ui("common.off")}
+      action={missing.length > 0 && <Link className={noticeActionClass} to={accessTarget}>{ui("common.addAccess")}</Link>} />}
     {report.services.find(service => service.id === "intune")?.enabled === false && <NoticeCard
-      summary="Intune is off for new backups."
-      details="New manual and scheduled backups leave out Intune. Existing backups keep their contents."
-      action={<Link to={services} className={noticeActionClass}>Turn on Intune</Link>}
+      summary={ui("serviceBackupNotice.intuneIsOffForNew")}
+      details={ui("serviceBackupNotice.newManualAndScheduledBackups")}
+      action={<Link to={services} className={noticeActionClass}>{ui("serviceBackupNotice.turnOnIntune")}</Link>}
     />}
   </>
 }

@@ -1,3 +1,4 @@
+import { uiText } from "@desktop/lib/i18n"
 import { useEffect, useState } from "react"
 import { cn } from "~/lib/utils"
 
@@ -17,7 +18,7 @@ export function useElapsed(running: boolean): number {
 }
 
 /** "Still reading, 12 s" once a read has taken 5 seconds, so a slow tenant does not look stuck. */
-export const stillReading = (seconds: number) => (seconds >= 5 ? `Still reading, ${seconds} s` : null)
+export const stillReading = (seconds: number) => (seconds >= 5 ? uiText("sync.stillReadingSecondsS", { seconds }) : null)
 
 /** A small spinner; it stands still under reduced motion. */
 export function Spinner({ className }: { className?: string }) {

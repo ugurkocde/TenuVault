@@ -1,5 +1,8 @@
 "use client"
 
+import { type UiKey, uiKnown, uiLocale, uiPercent, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
+import { durationText } from "@desktop/lib/duration"
+import { knownSentences } from "@desktop/lib/compliance-text"
 import { ServiceBackupNotice } from "@desktop/components/ServiceBackupNotice"
 import { useState, useEffect, useMemo, Suspense } from "react"
 import { useRouter } from "next/navigation"
@@ -27,7 +30,6 @@ import { cn } from "~/lib/utils"
 import { Button } from "~/components/ui/button"
 import { useDashboardStats } from "~/hooks/dashboard/useDashboardStats"
 import { backupSummary } from "~/lib/backup-health"
-import { unresolvedNotice } from "~/components/backup/types"
 import { useBaselineScore } from "~/hooks/dashboard/useBaselineScore"
 import { formatDate, formatPercent } from "@desktop/features/scores/api"
 import { useBackupProgress } from "~/contexts/BackupProgressContext"
@@ -50,63 +52,51 @@ import type { SignedInAccount } from "../../../../shared/ipc"
 import { connectionNeedsMethod, type TenantConnection } from "../../../../shared/tenant-connection"
 
 // Simple time ago formatter to avoid date-fns issues
-function formatDistanceToNow(
-  date: Date,
-  options?: { addSuffix?: boolean },
-  nowOverride?: Date
-): string {
+function relativeTime(date: Date, now: Date): string {
   if (!date || Number.isNaN(date.getTime())) return ""
-  const now = nowOverride ?? new Date()
   const diffMs = now.getTime() - date.getTime()
   const isPast = diffMs >= 0
-  const diff = Math.abs(diffMs)
-  const seconds = Math.floor(diff / 1000)
+  const seconds = Math.floor(Math.abs(diffMs) / 1000)
   const minutes = Math.floor(seconds / 60)
   const hours = Math.floor(minutes / 60)
   const days = Math.floor(hours / 24)
 
-  let distance = ""
-  if (days > 0) {
-    distance = `${days} day${days > 1 ? 's' : ''}`
-  } else if (hours > 0) {
-    distance = `${hours} hour${hours > 1 ? 's' : ''}`
-  } else if (minutes > 0) {
-    distance = `${minutes} minute${minutes > 1 ? 's' : ''}`
-  } else {
-    distance = `${seconds} second${seconds > 1 ? 's' : ''}`
-  }
-
-  if (!options?.addSuffix) return distance
-  return isPast ? `${distance} ago` : `in ${distance}`
+  if (days > 0) return isPast ? uiText("common.countDaysAgo", { count: days }) : uiText("dashboard.inCountDays", { count: days })
+  if (hours > 0) return isPast ? uiText("common.countHoursAgo", { count: hours }) : uiText("dashboard.inCountHours", { count: hours })
+  if (minutes > 0) return isPast ? uiText("common.countMinutesAgo", { count: minutes }) : uiText("dashboard.inCountMinutes", { count: minutes })
+  if (seconds > 0) return isPast ? uiText("dashboard.countSecondsAgo", { count: seconds }) : uiText("dashboard.inCountSeconds", { count: seconds })
+  return isPast ? uiText("dashboard.0SecondAgo") : uiText("dashboard.in0Second")
 }
 
 const quickActions = [
-  { icon: Play, label: "Run Backup", href: "/portal/backup" },
-  { icon: RefreshCw, label: "Restore policies", href: "/portal/backup?tab=restore" },
-  { icon: Building2, label: "Connect tenant", href: "/portal/onboarding" },
-  { icon: Settings, label: "Settings", href: "/portal/settings" },
+  { icon: Play, label: uiSource("common.runBackup"), href: "/portal/backup" },
+  { icon: RefreshCw, label: uiSource("dashboard.restorePolicies"), href: "/portal/backup?tab=restore" },
+  { icon: Building2, label: uiSource("common.connectTenant"), href: "/portal/onboarding" },
+  { icon: Settings, label: uiSource("common.settings"), href: "/portal/settings" },
 ]
 
-const periodLabels: Record<string, string> = {
-  "24h": "Last 24 hours",
-  "7d": "Last 7 days",
-  "30d": "Last 30 days",
+const periodLabels: Record<string, UiKey> = {
+  "24h": uiSource("dashboard.last24Hours"),
+  "7d": uiSource("common.last7Days"),
+  "30d": uiSource("common.last30Days"),
 }
 
 const policyTypeLabels = [
-  ["configurationPolicies", "Settings catalog"],
-  ["deviceConfigurations", "Device configurations"],
-  ["compliancePolicies", "Compliance policies"],
-  ["appProtectionPolicies", "App protection"],
-  ["conditionalAccess", "Conditional Access"],
+  ["configurationPolicies", uiSource("dashboard.settingsCatalog")],
+  ["deviceConfigurations", uiSource("dashboard.deviceConfigurations")],
+  ["compliancePolicies", uiSource("common.compliancePolicies")],
+  ["appProtectionPolicies", uiSource("dashboard.appProtection")],
+  ["conditionalAccess", uiSource("common.conditionalAccess")],
 ] as const
 
 const healthChip = {
-  healthy: { tone: "success", label: "Healthy" },
-  needsAccess: { tone: "neutral", label: "Needs access" },
-  warning: { tone: "warning", label: "Warning" },
-  critical: { tone: "danger", label: "Critical" },
+  healthy: { tone: "success", label: uiSource("dashboard.healthy") },
+  needsAccess: { tone: "neutral", label: uiSource("common.needsAccess") },
+  warning: { tone: "warning", label: uiSource("common.warning") },
+  critical: { tone: "danger", label: uiSource("common.critical") },
 } as const
+
+const activityLabels: Record<string, UiKey> = { backup: uiSource("dashboard.backup"), restore: uiSource("dashboard.restore"), schedule: uiSource("dashboard.schedule"), policy: uiSource("common.policyInline"), auth: uiSource("dashboard.auth") }
 
 function TileSkeleton({ className }: { className?: string }) {
   return (
@@ -122,6 +112,7 @@ function TileSkeleton({ className }: { className?: string }) {
 
 /** Opens the audit log. It always navigates; a known plan without the audit log shows its plan badge, and the page explains the plan. */
 export function ViewAllActivityButton({ plan }: { plan: Plan | null }) {
+  const ui = useUiText()
   const router = useRouter()
   return (
     <Button
@@ -131,7 +122,7 @@ export function ViewAllActivityButton({ plan }: { plan: Plan | null }) {
       className="bg-blue-600 hover:bg-blue-700 text-white"
     >
       <ArrowUpRight className="h-4 w-4" />
-      View All Activity
+      {ui("dashboard.viewAllActivity")}
       {plan !== null && !allows(plan, "auditLog") && <PlanBadge feature="auditLog" />}
     </Button>
   )
@@ -142,60 +133,62 @@ export function ViewAllActivityButton({ plan }: { plan: Plan | null }) {
  * badged teaser and no score: the score is a paid projection and is not computed for it.
  */
 export function BaselineScoreTile({ tenant, plan }: { tenant: Tenant; plan: Plan | null }) {
+  const ui = useUiText()
   const router = useRouter()
   const score = useBaselineScore(tenant, plan)
   const latest = score.latest?.latest ?? null
   const open = () => router.push("/portal/governance/scores")
   if (score.isLoading) return <TileSkeleton className="md:col-span-2 xl:col-span-1" />
   return (
-    <Tile className="md:col-span-2 xl:col-span-1" aria-label="Baseline score">
+    <Tile className="md:col-span-2 xl:col-span-1" aria-label={ui("dashboard.baselineScore")}>
       <div className="flex items-start justify-between gap-3">
         <TileIcon icon={Gauge} />
-        {!score.enabled ? (plan ? <PlanBadge feature="baselineScores" /> : <Chip>Not checked</Chip>)
-          : latest?.freshness.stale ? <Chip tone="warning">Stale</Chip>
-          : latest && latest.incompleteCollection.length > 0 ? <Chip tone="warning">Partial</Chip>
+        {!score.enabled ? (plan ? <PlanBadge feature="baselineScores" /> : <Chip>{ui("common.notChecked")}</Chip>)
+          : latest?.freshness.stale ? <Chip tone="warning">{ui("common.stale")}</Chip>
+          : latest && latest.incompleteCollection.length > 0 ? <Chip tone="warning">{ui("common.partial")}</Chip>
           : null}
       </div>
-      <TileLabel className="mt-6">{latest ? `Baseline score: ${latest.identity.frameworkName}` : "Baseline score"}</TileLabel>
+      <TileLabel className="mt-6">{latest ? ui("dashboard.baselineScoreFrameworkName", { frameworkName: latest.identity.frameworkName }) : ui("dashboard.baselineScore")}</TileLabel>
       {!score.enabled ? (
-        <p className="mt-1 text-sm text-gray-500">Scores and coverage from your saved framework comparisons and OIB validations, with trends. Framework comparisons stay available on every plan.</p>
+        <p className="mt-1 text-sm text-gray-500">{ui("dashboard.scoresAndCoverageFromYour")}</p>
       ) : score.error ? (
         <>
-          <BigValue className="mt-1">Unavailable</BigValue>
-          <p className="mt-1 line-clamp-2 text-sm text-gray-500">{score.error instanceof Error ? score.error.message : "Scores could not be read."}</p>
+          <BigValue className="mt-1">{ui("common.unavailable")}</BigValue>
+          <p className="mt-1 line-clamp-2 text-sm text-gray-500">{score.error instanceof Error ? uiKnown(score.error.message) : ui("dashboard.scoresCouldNotBeRead")}</p>
         </>
       ) : !latest && score.unavailable > 0 ? (
         <>
-          <BigValue className="mt-1">Unavailable</BigValue>
-          <p className="mt-1 text-sm text-gray-500">Saved comparisons could not be read, so there is no score.</p>
+          <BigValue className="mt-1">{ui("common.unavailable")}</BigValue>
+          <p className="mt-1 text-sm text-gray-500">{ui("dashboard.savedComparisonsCouldNotBe")}</p>
         </>
       ) : !latest && score.historyOnly ? (
         <>
-          <BigValue className="mt-1">No current score</BigValue>
-          <p className="mt-1 line-clamp-3 text-sm text-gray-500">{score.historyOnly.frameworkName}: {score.historyOnly.message}</p>
+          <BigValue className="mt-1">{ui("dashboard.noCurrentScore")}</BigValue>
+          <p className="mt-1 line-clamp-3 text-sm text-gray-500">{score.historyOnly.frameworkName}: {knownSentences(score.historyOnly.message)}</p>
         </>
       ) : !latest ? (
         <>
-          <BigValue className="mt-1">No score</BigValue>
-          <p className="mt-1 text-sm text-gray-500">No saved framework comparison or OIB validation yet.</p>
+          <BigValue className="mt-1">{ui("dashboard.noScore")}</BigValue>
+          <p className="mt-1 text-sm text-gray-500">{ui("dashboard.noSavedFrameworkComparisonOr")}</p>
         </>
       ) : (
         <>
           <BigValue className="mt-1">{formatPercent(latest.score.score)}</BigValue>
           <p className="mt-1 line-clamp-2 text-sm text-gray-500">
-            {latest.score.score === null ? latest.score.reason : `On ${formatPercent(latest.score.coverage, "unknown")} coverage, ${latest.score.counts.unknown} unknown.`} {score.assessed > 1 ? `The most recently assessed of ${score.assessed} scored frameworks, ${formatDate(latest.freshness.assessedAt)}.` : `Assessed ${formatDate(latest.freshness.assessedAt)}.`}
+            {latest.score.score === null ? uiKnown(latest.score.reason) : ui("dashboard.onCoverageCoverageUnknownUnknown", { coverage: formatPercent(latest.score.coverage, ui("common.unknownInline")), unknown: latest.score.counts.unknown })} {score.assessed > 1 ? ui("dashboard.theMostRecentlyAssessedOf", { assessed: score.assessed, assessedAt: formatDate(latest.freshness.assessedAt) }) : ui("dashboard.assessedAssessedAt", { assessedAt: formatDate(latest.freshness.assessedAt) })}
           </p>
-          {latest.identity.selectionSha256 && <p className="mt-1 text-xs text-gray-500">Selected deployed OIB policies only.</p>}
+          {latest.identity.selectionSha256 && <p className="mt-1 text-xs text-gray-500">{ui("dashboard.selectedDeployedOibPoliciesOnly")}</p>}
         </>
       )}
       <div className="mt-auto pt-5">
-        <Button variant="outline" size="sm" onClick={open}>{score.enabled ? "Open scores" : "See baseline scores"}</Button>
+        <Button variant="outline" size="sm" onClick={open}>{score.enabled ? ui("dashboard.openScores") : ui("dashboard.seeBaselineScores")}</Button>
       </div>
     </Tile>
   )
 }
 
 function DashboardContent() {
+  const ui = useUiText()
   const router = useRouter()
   const [selectedPeriod, setSelectedPeriod] = useState("7d")
   const [relativeNow, setRelativeNow] = useState(() => Date.now())
@@ -271,11 +264,11 @@ function DashboardContent() {
   const successRateValue = stats?.backupsError ? null : backupStats?.successRate ?? null
   const recentActivities = stats?.recentActivity ?? []
   const computedLastUpdated = dataUpdatedAt
-    ? formatDistanceToNow(new Date(dataUpdatedAt), { addSuffix: true }, nowDate)
+    ? relativeTime(new Date(dataUpdatedAt), nowDate)
     : ""
   const lastUpdatedLabel = computedLastUpdated || null
   const statsErrorMessage = statsError
-    ? (statsError instanceof Error ? statsError.message : "Unable to load dashboard data.")
+    ? (statsError instanceof Error ? statsError.message : ui("dashboard.unableToLoadDashboardData"))
     : null
 
   const account = accounts?.find((a) => a.tenantId === tenantGuid)
@@ -283,12 +276,12 @@ function DashboardContent() {
   const plan = tenantPlan(license)
   const trial = license?.entitled && license.source === "trial" && !license.trialAcknowledged ? license : null
   const needsMethod = connectionNeedsMethod(connection)
-  const methodPaused = needsMethod || Boolean(schedule?.pausedReason?.includes("Choose a sign-in method"))
+  const methodPaused = needsMethod || Boolean(schedule?.pausedReason?.includes("Choose a sign-in method")) // i18n-ignore: compared with the stored reason
   const schedulePaused = Boolean(schedule?.lastSkipped || (schedule?.enabled && (methodPaused || schedule.pausedReason)))
   const latest = stats?.latestBackup ?? null
   const protectedBackup = stats?.latestCompleteBackup ?? null
   const scheduleAction = schedulesReady && !scheduleEnabled && !schedulePaused
-    ? plan === "community" ? "Set up automatic backups" : "Turn on daily backups"
+    ? plan === "community" ? ui("dashboard.setUpAutomaticBackups") : ui("common.turnOnDailyBackups")
     : null
   const showHero = hero.visible && !!protectedBackup && !!scheduleAction
   const backupsError = stats?.backupsError ?? null
@@ -305,14 +298,14 @@ function DashboardContent() {
     if (!schedule?.enabled || !schedule.nextRunAt) return null
     const diff = new Date(schedule.nextRunAt).getTime() - relativeNow
     if (!Number.isFinite(diff)) return null
-    if (diff < 0) return "Running soon"
+    if (diff < 0) return ui("dashboard.runningSoon")
     const hours = Math.floor(diff / (1000 * 60 * 60))
     const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60))
     if (hours > 24) {
       const days = Math.floor(hours / 24)
-      return `${days}d ${hours % 24}h`
+      return durationText({ day: days, hour: hours % 24 })
     }
-    return `${hours}h ${minutes}m`
+    return durationText({ hour: hours, minute: minutes })
   }
   const nextIn = getTimeUntilNextBackup()
 
@@ -323,7 +316,7 @@ function DashboardContent() {
 
   const signInAction = () => router.push(needsMethod && tenantGuid ? settingsHref("signin", `sign-in-${tenantGuid}`) : "/portal/settings?section=signin")
   const policyItems = protectedBackup?.policies
-    ? policyTypeLabels.map(([key, label]) => ({ label, value: protectedBackup.policies?.[key] ?? 0 }))
+    ? policyTypeLabels.map(([key, label]) => ({ label: ui(label), value: protectedBackup.policies?.[key] ?? 0 }))
     : null
 
   return (
@@ -332,11 +325,11 @@ function DashboardContent() {
       {/* Header: title and tenant on the left, date and controls on the right */}
       <header className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0">
-          <h1 className="text-4xl font-light tracking-tight text-gray-900">Dashboard</h1>
+          <h1 className="text-4xl font-light tracking-tight text-gray-900">{ui("common.dashboard")}</h1>
           <p className="mt-1 truncate text-2xl font-light tracking-tight text-gray-400">
             {tenant.name}
           </p>
-          <p className="mt-2 text-sm text-gray-500">Backup overview for {tenant.domain || tenant.name}.</p>
+          <p className="mt-2 text-sm text-gray-500">{ui("dashboard.backupOverviewForTenant", { tenant: tenant.domain || tenant.name })}</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-3 pr-1">
@@ -344,26 +337,26 @@ function DashboardContent() {
               {nowDate.getDate()}
             </span>
             <span className="text-sm leading-tight text-gray-700">
-              {nowDate.toLocaleDateString(undefined, { weekday: "short" })},
+              {nowDate.toLocaleDateString(uiLocale(), { weekday: "short" })},
               <br />
-              {nowDate.toLocaleDateString(undefined, { month: "long" })}
+              {nowDate.toLocaleDateString(uiLocale(), { month: "long" })}
             </span>
           </div>
           <span aria-hidden className="mx-1 hidden h-10 w-px bg-gray-200 sm:block" />
           <select
-            aria-label="Reporting period" value={selectedPeriod}
+            aria-label={ui("dashboard.reportingPeriod")} value={selectedPeriod}
             onChange={(e) => setSelectedPeriod(e.target.value)}
             className="h-10 rounded-full border border-gray-200 bg-white px-4 text-sm text-gray-900 focus:border-blue-500 focus:outline-none disabled:opacity-60"
             disabled={statsLoading || isFetching}
           >
-            <option value="24h">Last 24 hours</option>
-            <option value="7d">Last 7 days</option>
-            <option value="30d">Last 30 days</option>
+            <option value="24h">{ui("dashboard.last24Hours")}</option>
+            <option value="7d">{ui("common.last7Days")}</option>
+            <option value="30d">{ui("common.last30Days")}</option>
           </select>
           <Button
             variant="outline"
             size="icon"
-            aria-label="Refresh dashboard" onClick={() => { void loadAccounts(); reloadSchedules(); void refetchStats() }}
+            aria-label={ui("dashboard.refreshDashboard")} onClick={() => { void loadAccounts(); reloadSchedules(); void refetchStats() }}
             disabled={statsLoading || isFetching}
           >
             {isFetching ? (
@@ -376,10 +369,10 @@ function DashboardContent() {
             // The invisible sizers reserve the widest label, so the ticking
             // count never widens this box and shifts the whole header row.
             <span className="grid w-full text-xs text-gray-500 tabular-nums lg:w-auto">
-              <span aria-hidden="true" className="invisible col-start-1 row-start-1 whitespace-nowrap">Last updated 59 seconds ago</span>
-              <span aria-hidden="true" className="invisible col-start-1 row-start-1 whitespace-nowrap">Last updated 59 minutes ago</span>
-              <span aria-hidden="true" className="invisible col-start-1 row-start-1 whitespace-nowrap">Last updated 99999 days ago</span>
-              <span className="col-start-1 row-start-1 whitespace-nowrap">Last updated {lastUpdatedLabel}</span>
+              <span aria-hidden="true" className="invisible col-start-1 row-start-1 whitespace-nowrap">{ui("dashboard.lastUpdated59SecondsAgo")}</span>
+              <span aria-hidden="true" className="invisible col-start-1 row-start-1 whitespace-nowrap">{ui("dashboard.lastUpdated59MinutesAgo")}</span>
+              <span aria-hidden="true" className="invisible col-start-1 row-start-1 whitespace-nowrap">{ui("dashboard.lastUpdated99999DaysAgo")}</span>
+              <span className="col-start-1 row-start-1 whitespace-nowrap">{ui("dashboard.lastUpdatedLastUpdatedLabel", { lastUpdatedLabel })}</span>
             </span>
           )}
         </div>
@@ -391,73 +384,73 @@ function DashboardContent() {
       {statsErrorMessage && (
         <Alert variant="destructive">
           <AlertCircle className="h-4 w-4" />
-          <AlertDescription>{statsErrorMessage}</AlertDescription>
+          <AlertDescription>{uiKnown(statsErrorMessage)}</AlertDescription>
         </Alert>
       )}
       {unresolvedBackups > 0 && (
         <Alert>
           <AlertCircle className="h-4 w-4" />
-          <AlertDescription>{unresolvedNotice(unresolvedBackups)}</AlertDescription>
+          <AlertDescription>{ui("common.countBackupsCouldNotBe", { count: unresolvedBackups })}</AlertDescription>
         </Alert>
       )}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
         {/* Last backup */}
         {statsLoading ? <TileSkeleton className="md:col-span-2" /> : (
-          <Tile className="md:col-span-2" aria-label="Last backup">
+          <Tile className="md:col-span-2" aria-label={ui("common.lastBackup")}>
             <div className="flex items-start justify-between gap-3">
               <TileIcon icon={Database} />
               <div className="flex flex-wrap items-center justify-end gap-2">
                 {backupStats?.latestStatus ? (
-                  backupStats.latestStatus === "success" ? <Chip tone="success">Completed</Chip>
-                    : backupStats.latestStatus === "partial" ? <Chip tone="warning">Completed with warnings</Chip>
-                    : backupStats.latestStatus === "running" ? <Chip tone="coral">Running</Chip>
-                    : backupStats.latestStatus === "unknown" ? <Chip tone="warning">Status unknown</Chip>
-                    : backupStats.latestStatus === "cancelled" ? <Chip>Cancelled</Chip>
-                    : <Chip tone="danger">{backupStats.latestStatus === "incomplete" ? "Incomplete" : "Failed"}</Chip>
+                  backupStats.latestStatus === "success" ? <Chip tone="success">{ui("common.completed")}</Chip>
+                    : backupStats.latestStatus === "partial" ? <Chip tone="warning">{ui("common.completedWithWarnings")}</Chip>
+                    : backupStats.latestStatus === "running" ? <Chip tone="coral">{ui("common.running")}</Chip>
+                    : backupStats.latestStatus === "unknown" ? <Chip tone="warning">{ui("dashboard.statusUnknown")}</Chip>
+                    : backupStats.latestStatus === "cancelled" ? <Chip>{ui("common.cancelled")}</Chip>
+                    : <Chip tone="danger">{backupStats.latestStatus === "incomplete" ? ui("dashboard.incomplete") : ui("common.failed")}</Chip>
                 ) : null}
-                {latest?.coverageIncomplete && <Chip>Coverage incomplete</Chip>}
+                {latest?.coverageIncomplete && <Chip>{ui("common.coverageIncomplete")}</Chip>}
                 {health && (
-                  <Chip tone={healthChip[health].tone} title="Tenant Health, based on the newest successful backup">
-                    Tenant Health: {healthChip[health].label}
+                  <Chip tone={healthChip[health].tone} title={ui("dashboard.tenantHealthBasedOnThe")}>
+                    {ui("dashboard.tenantHealthLabel", { label: ui(healthChip[health].label) })}
                   </Chip>
                 )}
               </div>
             </div>
-            <TileLabel className="mt-6">Last backup</TileLabel>
+            <TileLabel className="mt-6">{ui("common.lastBackup")}</TileLabel>
             {latest ? (
               <>
-                <BigValue className="mt-1 text-4xl">{formatDistanceToNow(latest.timestamp, { addSuffix: true }, nowDate)}</BigValue>
+                <BigValue className="mt-1 text-4xl">{relativeTime(latest.timestamp, nowDate)}</BigValue>
                 <p className="mt-1 text-sm text-gray-500">
-                  {latest.timestamp.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
-                  {`, ${latest.policiesBackedUp} policies`}{!!latest.inventoryBackedUp && `, ${latest.inventoryBackedUp} inventory objects`}
+                  {latest.timestamp.toLocaleString(uiLocale(), { dateStyle: "medium", timeStyle: "short" })}
+                  {`, ${ui("dashboard.policiesPolicies", { policies: latest.policiesBackedUp })}`}{!!latest.inventoryBackedUp && `, ${ui("dashboard.objectsInventoryObjects", { objects: latest.inventoryBackedUp })}`}
                 </p>
               </>
             ) : backupsError ? (
               <>
-                <BigValue className="mt-1 text-4xl">Unavailable</BigValue>
-                <p className="mt-1 line-clamp-2 text-sm text-gray-500" title={backupsError}>{backupsError}</p>
+                <BigValue className="mt-1 text-4xl">{ui("common.unavailable")}</BigValue>
+                <p className="mt-1 line-clamp-2 text-sm text-gray-500" title={uiKnown(backupsError)}>{uiKnown(backupsError)}</p>
               </>
             ) : (
               <>
-                <BigValue className="mt-1 text-4xl">No backups yet</BigValue>
-                <p className="mt-1 text-sm text-gray-500">Run the first backup to protect this tenant&apos;s policies.</p>
+                <BigValue className="mt-1 text-4xl">{ui("common.noBackupsYet")}</BigValue>
+                <p className="mt-1 text-sm text-gray-500">{ui("dashboard.runTheFirstBackupTo")}</p>
               </>
             )}
             <div className="mt-auto flex flex-wrap items-center gap-2 pt-6">
               {needsMethod ? (
-                <Button variant={showHero ? "outline" : "default"} className={showHero ? undefined : "bg-blue-600 text-white hover:bg-blue-700"} onClick={signInAction}>Choose a sign-in method</Button>
+                <Button variant={showHero ? "outline" : "default"} className={showHero ? undefined : "bg-blue-600 text-white hover:bg-blue-700"} onClick={signInAction}>{ui("common.chooseASignInMethod")}</Button>
               ) : !account && accounts !== null ? (
-                <Button variant={showHero ? "outline" : "default"} className={showHero ? undefined : "bg-blue-600 text-white hover:bg-blue-700"} onClick={signInAction}>Sign in</Button>
+                <Button variant={showHero ? "outline" : "default"} className={showHero ? undefined : "bg-blue-600 text-white hover:bg-blue-700"} onClick={signInAction}>{ui("common.signIn")}</Button>
               ) : (
                 <Button variant={showHero ? "outline" : "default"} className={showHero ? undefined : "bg-blue-600 text-white hover:bg-blue-700"} onClick={() => router.push("/portal/backup")}>
-                  <Play className="h-4 w-4" /> Run Backup
+                  <Play className="h-4 w-4" /> {ui("common.runBackup")}
                 </Button>
               )}
-              <Button variant={showHero ? "outline" : "default"} onClick={() => router.push("/portal/backup?tab=restore")}>Restore policies</Button>
+              <Button variant={showHero ? "outline" : "default"} onClick={() => router.push("/portal/backup?tab=restore")}>{ui("dashboard.restorePolicies")}</Button>
               {backupStats && backupStats.stored > 0 && (
                 <span className="ml-auto text-sm text-gray-500 tabular-nums">
-                  {backupStats.stored} backup{backupStats.stored === 1 ? "" : "s"} in storage
+                  {ui("dashboard.countBackupsInStorage", { count: backupStats.stored })}
                 </span>
               )}
             </div>
@@ -465,72 +458,74 @@ function DashboardContent() {
         )}
 
         {statsLoading ? <TileSkeleton /> : earlyRate && !backupsError ? (
-          <Tile aria-label="Completed without warnings">
+          <Tile aria-label={ui("dashboard.completedWithoutWarnings")}>
             <TileIcon icon={Gauge} />
-            <TileLabel className="mt-6">Completed without warnings</TileLabel>
-            <BigValue className="mt-1">Not enough data yet</BigValue>
+            <TileLabel className="mt-6">{ui("dashboard.completedWithoutWarnings")}</TileLabel>
+            <BigValue className="mt-1">{ui("dashboard.notEnoughDataYet")}</BigValue>
           </Tile>
         ) : (
-          <Tile focal data-below-target={successRateValue !== null && successRateValue < successTarget} aria-label="Completed without warnings" className="items-center text-center">
-            <p className="self-start text-sm text-white/70">Completed without warnings</p>
+          <Tile focal data-below-target={successRateValue !== null && successRateValue < successTarget} aria-label={ui("dashboard.completedWithoutWarnings")} className="items-center text-center">
+            <p className="self-start text-sm text-white/70">{ui("dashboard.completedWithoutWarnings")}</p>
             <div className="my-3 text-white">
               <Ring value={successRateValue} marker={successTarget}>
                 <span className="text-3xl font-light tabular-nums">
-                  {successRateValue !== null ? `${successRateValue.toFixed(successRateValue === 100 ? 0 : 1)}%` : "No data"}
+                  {successRateValue !== null ? uiPercent(successRateValue, successRateValue === 100 ? 0 : 1) : ui("dashboard.noData")}
                 </span>
-                <span className="mt-0.5 text-xs text-white/70">{periodLabels[selectedPeriod]}</span>
+                <span className="mt-0.5 text-xs text-white/70">{uiKnown(periodLabels[selectedPeriod])}</span>
               </Ring>
             </div>
             <p className="mt-auto text-xs text-white/70">
               {successRateValue !== null
-                ? <>Target {successTarget}%, {backupStats?.successful ?? 0} of {backupStats?.finished ?? 0} backups completed without warnings</>
-                : backupsError ? "Backups could not be read" : "No finished backups in this period"}
+                ? ui("dashboard.targetTargetSuccessfulOfFinished", { target: successTarget, successful: backupStats?.successful ?? 0, finished: backupStats?.finished ?? 0 })
+                : backupsError ? ui("dashboard.backupsCouldNotBeRead") : ui("dashboard.noFinishedBackupsInThis")}
             </p>
           </Tile>
         )}
 
         {/* Automatic backups / next backup */}
-        <Tile aria-label="Next Backup">
+        <Tile aria-label={ui("dashboard.nextBackup")}>
           <div className="flex items-start justify-between gap-3">
             <TileIcon icon={CalendarClock} />
-            {schedulesLoading ? null : schedulesError ? <Chip tone="warning">Unknown</Chip> : schedulePaused ? <Chip>Paused</Chip> : schedule?.enabled ? <Chip tone="success">On</Chip> : <Chip>Off</Chip>}
+            {schedulesLoading ? null : schedulesError ? <Chip tone="warning">{ui("common.unknown")}</Chip> : schedulePaused ? <Chip>{ui("common.paused")}</Chip> : schedule?.enabled ? <Chip tone="success">{ui("common.on")}</Chip> : <Chip>{ui("common.off")}</Chip>}
           </div>
-          <TileLabel className="mt-6">Next Backup</TileLabel>
+          <TileLabel className="mt-6">{ui("dashboard.nextBackup")}</TileLabel>
           <ServiceBackupNotice tenantId={tenantGuid} />
-          {schedulesLoading ? <p className="mt-1 text-sm text-gray-500">Loading schedule</p> : schedulesError ? (
+          {schedulesLoading ? <p className="mt-1 text-sm text-gray-500">{ui("dashboard.loadingSchedule")}</p> : schedulesError ? (
             <>
-              <BigValue className="mt-1">Unavailable</BigValue>
-              <p className="mt-1 text-sm text-gray-500" title={schedulesError}>Schedules could not be loaded. Refresh the dashboard to try again.</p>
+              <BigValue className="mt-1">{ui("common.unavailable")}</BigValue>
+              <p className="mt-1 text-sm text-gray-500" title={uiKnown(schedulesError)}>{ui("dashboard.schedulesCouldNotBeLoaded")}</p>
             </>
           ) : schedulePaused ? (
             <p className="mt-1 text-sm text-gray-500">
-              {methodPaused ? "Paused until you choose a sign-in method" : schedule?.pausedReason ?? schedule?.lastSkipped?.reason}
+              {methodPaused ? ui("dashboard.pausedUntilYouChooseA") : uiKnown(schedule?.pausedReason ?? schedule?.lastSkipped?.reason)}
             </p>
           ) : schedule?.enabled ? (
             <>
-              <BigValue className="mt-1">{nextIn ?? "Not scheduled"}</BigValue>
+              <BigValue className="mt-1">{nextIn ?? ui("common.notScheduled")}</BigValue>
               <p className="mt-1 text-sm text-gray-500">{describeSchedule(schedule)}</p>
               <p className="text-sm text-gray-500">{formatWhen(schedule.nextRunAt, schedule.fallbackWeekday === undefined ? schedule.timeZone : undefined)}</p>
             </>
           ) : (
-            <BigValue className="mt-1">No schedule yet</BigValue>
+            <BigValue className="mt-1">{ui("dashboard.noScheduleYet")}</BigValue>
           )}
-          {schedule?.lastSkipped ? <p className="mt-2 text-xs text-gray-500">Skipped {formatWhen(schedule.lastSkipped.slot)}</p>
+          {schedule?.lastSkipped ? <p className="mt-2 text-xs text-gray-500">{ui("dashboard.skippedSlot", { slot: formatWhen(schedule.lastSkipped.slot) })}</p>
             : skipped && (!schedule?.lastAttemptAt || skipped.at > schedule.lastAttemptAt) && (
-              <p className="mt-2 text-xs text-gray-500">Skipped {formatWhen(skipped.slot)}. {skipped.reason}</p>
+              <p className="mt-2 text-xs text-gray-500">{ui("dashboard.skippedSlotReason", { slot: formatWhen(skipped.slot), reason: uiKnown(skipped.reason) })}</p>
             )}
           {schedule?.lastAttemptAt && (
             <p className={cn("mt-2 text-xs", schedule.lastStatus === "Failed" ? "text-red-700" : "text-gray-500")}>
-              {schedule.lastStatus === "Failed" ? "Last automatic backup attempt failed" : schedule.lastStatus === "Cancelled" ? "Last automatic backup cancelled" : "Last automatic backup"} {formatWhen(schedule.lastAttemptAt)}
+              {schedule.lastStatus === "Failed" ? ui("common.lastAutomaticBackupAttemptFailedWhen", { when: formatWhen(schedule.lastAttemptAt) })
+                : schedule.lastStatus === "Cancelled" ? ui("common.lastAutomaticBackupCancelledWhen", { when: formatWhen(schedule.lastAttemptAt) })
+                : ui("common.lastAutomaticBackupWhen", { when: formatWhen(schedule.lastAttemptAt) })}
             </p>
           )}
           {failedBeforeFirstBackup && (
-            <p className="mt-2 text-xs text-red-700">Automatic backup failed before a backup was saved.</p>
+            <p className="mt-2 text-xs text-red-700">{ui("dashboard.automaticBackupFailedBeforeA")}</p>
           )}
           {!showHero && (
             <div className="mt-auto pt-5">
               {scheduleAction ? <Link className={quietLink} to={scheduleHref}>{scheduleAction}</Link> : !schedulesLoading && (
-                <Button asChild variant="outline" size="sm"><Link to={scheduleHref}>{schedule?.enabled ? "Edit schedule" : "Open schedule"}</Link></Button>
+                <Button asChild variant="outline" size="sm"><Link to={scheduleHref}>{schedule?.enabled ? ui("dashboard.editSchedule") : ui("dashboard.openSchedule")}</Link></Button>
               )}
             </div>
           )}
@@ -538,18 +533,18 @@ function DashboardContent() {
 
         {/* Policies protected, by type */}
         {statsLoading ? <TileSkeleton className="md:col-span-2 xl:row-span-2" /> : (
-          <Tile className="md:col-span-2 xl:row-span-2" aria-label="Policies protected">
+          <Tile className="md:col-span-2 xl:row-span-2" aria-label={ui("dashboard.policiesProtected")}>
             <div className="flex items-start justify-between gap-3">
               <TileIcon icon={Layers} />
-              <RoundIconButton icon={ArrowUpRight} label="Open backups" onClick={() => router.push("/portal/backup")} />
+              <RoundIconButton icon={ArrowUpRight} label={ui("dashboard.openBackups")} onClick={() => router.push("/portal/backup")} />
             </div>
-            <TileLabel className="mt-6">Policies protected</TileLabel>
+            <TileLabel className="mt-6">{ui("dashboard.policiesProtected")}</TileLabel>
             {protectedBackup ? (
               <>
                 <BigValue className="mt-1 text-5xl">{protectedBackup.policiesBackedUp}</BigValue>
-                {!!protectedBackup.inventoryBackedUp && <p className="mt-1 text-sm text-gray-500">{protectedBackup.inventoryBackedUp} inventory objects backed up separately</p>}
+                {!!protectedBackup.inventoryBackedUp && <p className="mt-1 text-sm text-gray-500">{ui("dashboard.inventoryBackedUpInventoryObjects", { inventoryBackedUp: protectedBackup.inventoryBackedUp })}</p>}
                 <p className="mt-1 text-sm text-gray-500">
-                  In the latest complete backup, {protectedBackup.timestamp.toLocaleDateString(undefined, { dateStyle: "medium" })}
+                  {ui("dashboard.inTheLatestCompleteBackup", { timestamp: protectedBackup.timestamp.toLocaleDateString(uiLocale(), { dateStyle: "medium" }) })}
                 </p>
                 {policyItems && (
                   <div className="mt-8">
@@ -559,16 +554,16 @@ function DashboardContent() {
               </>
             ) : (
               <div className="flex flex-1 flex-col">
-                <BigValue className="mt-1">{backupsError ? "Unavailable" : "No complete backup"}</BigValue>
+                <BigValue className="mt-1">{backupsError ? ui("common.unavailable") : ui("dashboard.noCompleteBackup")}</BigValue>
                 <p className="mt-1 max-w-sm text-sm text-gray-500">
                   {backupsError
-                    ? "Policy counts appear once the backups of this tenant can be read."
-                    : "After the first complete successful backup, its policies are counted here by type."}
+                    ? ui("dashboard.policyCountsAppearOnceThe")
+                    : ui("dashboard.afterTheFirstCompleteSuccessful")}
                 </p>
                 <div className="mt-8 space-y-3.5" aria-hidden>
                   {policyTypeLabels.map(([key, label]) => (
                     <div key={key}>
-                      <p className="mb-1.5 text-sm text-gray-400">{label}</p>
+                      <p className="mb-1.5 text-sm text-gray-400">{ui(label)}</p>
                       <div className="tv-bar-track h-2.5 rounded-full bg-gray-100" />
                     </div>
                   ))}
@@ -580,20 +575,20 @@ function DashboardContent() {
 
         {/* Backup status in the period */}
         {statsLoading ? <TileSkeleton /> : (
-          <Tile aria-label="Successful backups" className="@container">
+          <Tile aria-label={ui("dashboard.successfulBackups")} className="@container">
             <div className="flex items-start justify-between gap-3">
               <TileIcon icon={CheckCircle} />
             </div>
-            <TileLabel className="mt-6">Successful backups</TileLabel>
+            <TileLabel className="mt-6">{ui("dashboard.successfulBackups")}</TileLabel>
             <BigValue className="mt-1 text-4xl">{backupStats?.successful || 0}</BigValue>
-            <p className="text-sm text-gray-500">{periodLabels[selectedPeriod]}</p>
-            <p className="mt-1 text-xs text-gray-500">Failed includes attempts that saved no backup.</p>
+            <p className="text-sm text-gray-500">{uiKnown(periodLabels[selectedPeriod])}</p>
+            <p className="mt-1 text-xs text-gray-500">{ui("dashboard.failedIncludesAttemptsThatSaved")}</p>
             {/* Below a 216px content width the three boxes stack as full width rows, so "Scheduled" never truncates. */}
             <div className="mt-auto grid grid-cols-1 gap-2 pt-5 text-center @min-[216px]:grid-cols-3">
               {[
-                ["Failed", backupStats?.failed || 0],
-                ["Running", backupStats?.inProgress || 0],
-                ["Scheduled", stats?.backups.scheduled || 0],
+                [ui("common.failed"), backupStats?.failed || 0],
+                [ui("common.running"), backupStats?.inProgress || 0],
+                [ui("common.scheduled"), stats?.backups.scheduled || 0],
               ].map(([label, value]) => (
                 <div key={label} className="flex min-w-0 items-center justify-between rounded-2xl bg-gray-100 px-3 py-2 @min-[216px]:block @min-[216px]:px-1 @min-[216px]:py-2.5">
                   <p className="text-lg font-light text-gray-900 tabular-nums">{value}</p>
@@ -606,31 +601,31 @@ function DashboardContent() {
 
         {/* Drift */}
         {statsLoading ? <TileSkeleton /> : (
-          <Tile aria-label="Drift">
+          <Tile aria-label={ui("common.drift")}>
             <div className="flex items-start justify-between gap-3">
               <TileIcon icon={GitCompareArrows} />
               {stats?.lastDriftCheck && (
-                stats.lastDriftCheck.succeeded ? <Chip tone="success">Checked</Chip> : <Chip tone="danger">Check failed</Chip>
+                stats.lastDriftCheck.succeeded ? <Chip tone="success">{ui("dashboard.checked")}</Chip> : <Chip tone="danger">{ui("dashboard.checkFailed")}</Chip>
               )}
             </div>
-            <TileLabel className="mt-6">Drift</TileLabel>
+            <TileLabel className="mt-6">{ui("common.drift")}</TileLabel>
             {stats?.lastDriftCheck ? (
               <>
-                <BigValue className="mt-1">{formatDistanceToNow(stats.lastDriftCheck.time, { addSuffix: true }, nowDate)}</BigValue>
-                <p className="mt-1 text-sm text-gray-500">Last comparison of backups</p>
+                <BigValue className="mt-1">{relativeTime(stats.lastDriftCheck.time, nowDate)}</BigValue>
+                <p className="mt-1 text-sm text-gray-500">{ui("dashboard.lastComparisonOfBackups")}</p>
               </>
             ) : (
               <>
-                <BigValue className="mt-1">Not checked</BigValue>
+                <BigValue className="mt-1">{ui("common.notChecked")}</BigValue>
                 <p className="mt-1 text-sm text-gray-500">
                   {!backupsError && (backupStats?.stored ?? 0) < 2
-                    ? "Drift compares two backups. Run another backup first."
-                    : "No drift check in recent activity."}
+                    ? ui("dashboard.driftComparesTwoBackupsRun")
+                    : ui("dashboard.noDriftCheckInRecent")}
                 </p>
               </>
             )}
             <div className="mt-auto pt-5">
-              <Button variant="outline" size="sm" onClick={() => router.push("/portal/drift")}>Check drift</Button>
+              <Button variant="outline" size="sm" onClick={() => router.push("/portal/drift")}>{ui("dashboard.checkDrift")}</Button>
             </div>
           </Tile>
         )}
@@ -640,57 +635,57 @@ function DashboardContent() {
           <Tile className="flex-1">
             <div className="flex items-start justify-between gap-3">
               <TileIcon icon={BadgeCheck} />
-              {license?.entitled ? <Chip tone="success">{license.trial ? "Pro trial" : "Licensed"}</Chip>
-                : license?.plan === "community" ? <Chip>Free plan</Chip>
-                : license ? <Chip tone="warning">Not licensed</Chip>
-                : <Chip>Not checked</Chip>}
+              {license?.entitled ? <Chip tone="success">{license.trial ? ui("dashboard.proTrial") : ui("common.licensed")}</Chip>
+                : license?.plan === "community" ? <Chip>{ui("dashboard.freePlan")}</Chip>
+                : license ? <Chip tone="warning">{ui("common.notLicensed")}</Chip>
+                : <Chip>{ui("common.notChecked")}</Chip>}
             </div>
-            <TileLabel className="mt-6">License</TileLabel>
+            <TileLabel className="mt-6">{ui("common.license")}</TileLabel>
             {license?.entitled ? (
               <>
                 <BigValue className="mt-1">{tenantPlanName(license)}</BigValue>
                 <p className="mt-1 text-sm text-gray-500">
-                  {license.trial ? "Trial ends " + formatDateTime(license.trialEndsAt ?? license.validUntil ?? license.expiresAt!) : license.source === "tenant" ? "Licensed through your organization" : "Licensed with this device's key"}
+                  {license.trial ? ui("common.trialEndsDate", { date: formatDateTime(license.trialEndsAt ?? license.validUntil ?? license.expiresAt!) }) : license.source === "tenant" ? ui("common.licensedThroughYourOrganization") : ui("dashboard.licensedWithThisDevicesKey")}
                 </p>
-                {license.expiresAt && !license.trial && <p className="text-xs text-gray-500">Token valid until {formatDateTime(license.expiresAt)}</p>}
+                {license.expiresAt && !license.trial && <p className="text-xs text-gray-500">{ui("dashboard.tokenValidUntilExpiresAt", { expiresAt: formatDateTime(license.expiresAt) })}</p>}
               </>
             ) : license?.plan === "community" ? (
               <>
-                <BigValue className="mt-1">Community</BigValue>
-                <p className="mt-1 text-sm text-gray-500">Free for one tenant. Pro adds daily backups, full restore and more.</p>
+                <BigValue className="mt-1">{ui("common.community")}</BigValue>
+                <p className="mt-1 text-sm text-gray-500">{ui("dashboard.freeForOneTenantPro")}</p>
               </>
             ) : license ? (
               <>
-                <BigValue className="mt-1">Not licensed</BigValue>
-                <p className="mt-1 line-clamp-2 text-sm text-gray-500" title={license.message ?? undefined}>
-                  Backups of this tenant need a license.
+                <BigValue className="mt-1">{ui("common.notLicensed")}</BigValue>
+                <p className="mt-1 line-clamp-2 text-sm text-gray-500" title={uiKnown(license.message)}>
+                  {ui("dashboard.backupsOfThisTenantNeed")}
                 </p>
               </>
             ) : (
               <>
-                <BigValue className="mt-1">Unchecked</BigValue>
-                <p className="mt-1 text-sm text-gray-500">License checked at first use</p>
+                <BigValue className="mt-1">{ui("dashboard.unchecked")}</BigValue>
+                <p className="mt-1 text-sm text-gray-500">{ui("common.licenseCheckedAtFirstUse")}</p>
               </>
             )}
             <div className="mt-auto pt-5">
               <span className="inline-flex h-9 items-center justify-center rounded-full border border-input bg-background px-3 text-sm font-medium">
-                {license?.entitled ? "Manage license" : "Check license"}
+                {license?.entitled ? ui("dashboard.manageLicense") : ui("common.checkLicense")}
               </span>
             </div>
           </Tile>
         </Link>
 
         {/* Storage and sign-in */}
-        <Tile aria-label="Storage">
+        <Tile aria-label={ui("common.storage")}>
           <div className="flex items-start justify-between gap-3">
             <TileIcon icon={HardDrive} />
-            {isLocal && <Chip tone="coral">Encrypted</Chip>}
+            {isLocal && <Chip tone="coral">{ui("dashboard.encrypted")}</Chip>}
           </div>
-          <TileLabel className="mt-6">Storage</TileLabel>
-          <BigValue className="mt-1 truncate text-2xl" >{isLocal ? "This device" : storageLabel(tenant.resources?.storageAccountName)}</BigValue>
+          <TileLabel className="mt-6">{ui("common.storage")}</TileLabel>
+          <BigValue className="mt-1 truncate text-2xl" >{isLocal ? ui("dashboard.thisDevice") : storageLabel(tenant.resources?.storageAccountName)}</BigValue>
           <dl className="mt-auto grid gap-3 pt-5">
-            <Fact label="Signed in as">
-              {account ? account.username : accountsError ? <span className="text-red-600" title={accountsError}>Could not be checked</span> : accounts === null ? "Checking" : <span className="text-amber-800">Not signed in</span>}
+            <Fact label={ui("dashboard.signedInAs")}>
+              {account ? account.username : accountsError ? <span className="text-red-600" title={uiKnown(accountsError)}>{ui("common.couldNotBeChecked")}</span> : accounts === null ? ui("common.checking") : <span className="text-amber-800">{ui("common.notSignedIn")}</span>}
             </Fact>
           </dl>
         </Tile>
@@ -699,9 +694,9 @@ function DashboardContent() {
         {/* Baseline score */}
         <BaselineScoreTile tenant={tenant} plan={plan} />
 
-        <Tile className="md:col-span-2 xl:col-span-2" aria-label="Recent Activity">
+        <Tile className="md:col-span-2 xl:col-span-2" aria-label={ui("dashboard.recentActivity")}>
           <div className="flex items-center justify-between gap-3">
-            <h2 className="text-xl font-light tracking-tight text-gray-900">Recent Activity</h2>
+            <h2 className="text-xl font-light tracking-tight text-gray-900">{ui("dashboard.recentActivity")}</h2>
             <ViewAllActivityButton plan={plan} />
           </div>
           <div className="mt-4 flex flex-1 flex-col">
@@ -711,7 +706,7 @@ function DashboardContent() {
               </div>
             ) : recentActivities.length === 0 ? (
               <div className="flex flex-1 items-center justify-center rounded-2xl bg-gray-100 px-4 py-8 text-center text-sm text-gray-500">
-                No recent activity
+                {ui("dashboard.noRecentActivity")}
               </div>
             ) : (
               <ul className="divide-y divide-gray-100">
@@ -734,16 +729,16 @@ function DashboardContent() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2">
-                          <p className="truncate text-sm font-medium text-gray-900">{activity.tenant}</p>
+                          <p className="truncate text-sm font-medium text-gray-900">{activity.actionHeading ? uiKnown(activity.tenant) : activity.tenant}</p>
                           <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">
-                            {activity.type}
+                            {ui(activityLabels[activity.type] ?? activity.type)}
                           </span>
                         </div>
                         <span className="whitespace-nowrap text-xs text-gray-500">
-                          {formatDistanceToNow(activity.time, { addSuffix: true }, nowDate)}
+                          {relativeTime(activity.time, nowDate)}
                         </span>
                       </div>
-                      <p className="mt-0.5 text-sm text-gray-600">{activity.message}</p>
+                      <p className="mt-0.5 text-sm text-gray-600">{uiKnown(activity.message)}</p>
                     </div>
                   </li>
                 ))}
@@ -753,12 +748,12 @@ function DashboardContent() {
         </Tile>
 
         {/* Quick actions */}
-        <Tile className="md:col-span-2 xl:col-span-1" aria-label="Quick Actions">
-          <h2 className="text-xl font-light tracking-tight text-gray-900">Quick Actions</h2>
+        <Tile className="md:col-span-2 xl:col-span-1" aria-label={ui("dashboard.quickActions")}>
+          <h2 className="text-xl font-light tracking-tight text-gray-900">{ui("dashboard.quickActions")}</h2>
           <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-2">
             {quickActions.map((action) => (
               <button
-                key={action.label}
+                key={action.href}
                 type="button"
                 onClick={() => router.push(action.href)}
                 className="group flex flex-col items-center gap-2 rounded-2xl p-3 text-center transition-colors hover:bg-gray-50"
@@ -766,7 +761,7 @@ function DashboardContent() {
                 <span className="inline-flex size-11 items-center justify-center rounded-full border border-gray-200 text-gray-700 transition-colors group-hover:border-coral-300 group-hover:text-blue-700">
                   <action.icon className="h-5 w-5" />
                 </span>
-                <span className="text-xs font-medium text-gray-900">{action.label}</span>
+                <span className="text-xs font-medium text-gray-900">{ui(action.label)}</span>
               </button>
             ))}
           </div>
@@ -777,8 +772,9 @@ function DashboardContent() {
 }
 
 export default function DashboardPage() {
+  const ui = useUiText()
   return (
-    <Suspense fallback={<div className="p-6">Loading...</div>}>
+    <Suspense fallback={<div className="p-6">{ui("common.loading2")}</div>}>
       <DashboardContent />
     </Suspense>
   )

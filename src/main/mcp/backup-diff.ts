@@ -1,10 +1,10 @@
-import { compareObjects } from "../../portal/app/api/detect-drifts/route"
+import { comparableSnapshot, sameSnapshot } from "../../shared/intune/compare"
 import { compareBackups, comparable, itemsOf, type ItemChange } from "../../shared/intune/backup-changes"
 import { parseBackupName } from "../../shared/intune/backup-names"
 import { manifestStatus, stoppedEarly } from "../../shared/intune/backup-status"
 import { comparisonCoverage, comparisonReadNotices } from "../../shared/intune/backup-read-coverage"
 import { assignmentsUnread, withoutUnreadAssignments } from "../../shared/intune/read"
-import { typeForFolder, type Item } from "../../shared/intune/registry"
+import { typeForFolder, type Item, type Json } from "../../shared/intune/registry"
 import type { Drift, DriftBackupRef } from "../../shared/intune/drift"
 import { matchAuditEvents, publicAuditNote } from "../../shared/reports/change-report"
 import { readAudit } from "../features/reports"
@@ -13,8 +13,32 @@ import { redactMcpPayload, REDACTED } from "./redactor"
 import { type BackupItem, type McpBackupReader } from "./backup-reader"
 import { McpRequestError } from "./route-adapter"
 
-export function policyFields(before: Item, after: Item, maxBytes = 16 * 1024) {
-  const changes = compareObjects(redactMcpPayload(before), redactMcpPayload(after))
+type FieldChange = { field: string; oldValue: unknown; newValue: unknown }
+
+// Backup comparisons, live status and restore predictions compare ordered snapshots, including descriptions and nested IDs.
+// Drift reports intentionally ignore some of these fields and match array entries by key.
+export function liveFields(before: Item, after: Item, maxBytes = 16 * 1024) {
+  const changes: FieldChange[] = []
+  function visit(oldValue: Json | undefined, newValue: Json | undefined, field: string) {
+    if (oldValue === newValue || changes.length > 50) return
+    if (Array.isArray(oldValue) && Array.isArray(newValue)) {
+      for (let i = 0; i < Math.max(oldValue.length, newValue.length); i++) {
+        visit(oldValue[i], newValue[i], `${field}[${i}]`)
+      }
+    } else if (oldValue && newValue && typeof oldValue === "object" && typeof newValue === "object" &&
+        !Array.isArray(oldValue) && !Array.isArray(newValue)) {
+      for (const key of new Set([...Object.keys(oldValue), ...Object.keys(newValue)])) {
+        visit(Object.hasOwn(oldValue, key) ? oldValue[key] : undefined, Object.hasOwn(newValue, key) ? newValue[key] : undefined,
+          field ? `${field}.${key}` : key)
+      }
+    } else changes.push({ field, oldValue, newValue })
+  }
+  visit(comparableSnapshot(redactMcpPayload(before) as Json), comparableSnapshot(redactMcpPayload(after) as Json), "")
+  if (!changes.length && !sameSnapshot(before, after)) changes.push({ field: "Redacted settings", oldValue: REDACTED, newValue: REDACTED })
+  return limitFields(changes, maxBytes)
+}
+
+function limitFields(changes: FieldChange[], maxBytes: number) {
   let bytes = 0
   let valueOmitted = false
   const fields = []
@@ -35,7 +59,7 @@ export function policyFields(before: Item, after: Item, maxBytes = 16 * 1024) {
 
 export function assignmentDiff(type: Parameters<typeof assignmentsUnread>[0], before: Item, after: Item) {
   if (assignmentsUnread(type, before) || assignmentsUnread(type, after)) return { available: false }
-  return { available: true, ...policyFields({ assignments: before.assignments ?? [] }, { assignments: after.assignments ?? [] }, 4096) }
+  return { available: true, ...liveFields({ assignments: before.assignments ?? [] }, { assignments: after.assignments ?? [] }, 4096) }
 }
 
 type Change = { folder: string; itemId: string; change: ItemChange["change"]; displayName: string; baseBackupId: string }
@@ -101,7 +125,7 @@ export async function diffBackupPage(
 ) {
   const warnings = new Set<string>()
   const summary = { added: 0, removed: 0, modified: 0, unchanged: 0 }
-  const changes: Array<Change & { fields?: ReturnType<typeof policyFields>["fields"]; fieldsTruncated?: boolean }> = []
+  const changes: Array<Change & { fields?: ReturnType<typeof liveFields>["fields"]; fieldsTruncated?: boolean }> = []
   let matches = 0
   let detailed = 0
   let fieldBytes = 0
@@ -120,7 +144,7 @@ export async function diffBackupPage(
       const next = await after.find(row)
       if (!old || !next) { row.fieldsTruncated = true; return }
       const [oldItem, newItem] = await Promise.all([before.snapshot(old), after.snapshot(next)])
-      const compared = policyFields(...withoutUnreadAssignments(typeForFolder(folder), oldItem, newItem))
+      const compared = liveFields(...withoutUnreadAssignments(typeForFolder(folder), oldItem, newItem))
       const size = Buffer.byteLength(JSON.stringify(compared))
       if (fieldBytes + size > 128 * 1024) { row.fieldsTruncated = true; return }
       fieldBytes += size

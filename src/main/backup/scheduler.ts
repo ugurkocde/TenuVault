@@ -121,15 +121,21 @@ export class BackupScheduler {
     return Object.values(this.reconcile()).map((schedule) => ({ ...schedule, nextRunAt: this.nextRun(schedule)?.toISOString() ?? null }))
   }
 
-  set(input: ScheduleInput): BackupSchedule {
+  set(input: ScheduleInput, takeover?: { recoveredSince?: string }): BackupSchedule {
     const normalized = normalizeSchedule(input)
     const all = this.read()
     const id = normalized.tenantId.toLowerCase()
     const previous = all[id]
-    if (previous && previous.enabled !== normalized.enabled && sameRecurrence(previous, normalized)) {
+    // A takeover starts a new ownership period even when only the enabled flag changes.
+    if (!takeover && previous && previous.enabled !== normalized.enabled && sameRecurrence(previous, normalized)) {
       this.write({ ...all, [id]: { ...previous, enabled: normalized.enabled, lastSkipped: undefined } })
       return this.list().find(schedule => schedule.tenantId === id)!
     }
+    // Recovery may happen several slots after ownership moved. A newer local
+    // recurrence still starts from its own change time. owed() checks lastRunAt.
+    const since = takeover?.recoveredSince && previous && sameRecurrence(previous, normalized)
+      ? new Date(Math.max(Date.parse(previous.since), Date.parse(takeover.recoveredSince))).toISOString()
+      : this.now().toISOString()
     const keepFallback = !isCommunitySchedule(normalized)
     all[id] = {
       ...previous,
@@ -139,7 +145,7 @@ export class BackupScheduler {
       fallbackStartsAt: keepFallback ? previous?.fallbackStartsAt : undefined,
       lastSkipped: undefined,
       // Changing a schedule does not trigger a catch-up run for slots before the change.
-      since: this.now().toISOString(),
+      since,
       attempts: 0,
       nextRunAt: null,
     }
@@ -219,12 +225,14 @@ export class BackupScheduler {
             // A replacement schedule may still owe this very slot. Let its own check decide.
             if (allowed && stillDue) continue
             if (allowed) reason = "The schedule changed while this slot was being checked."
+            const previous = schedule.lastSkipped
+            const sameBlock = previous?.slot === slot.toISOString() && previous.reason === reason
+            const delay = sameBlock ? Math.min(60 * 60_000, (previous.retryDelayMs ?? RETRY_MS) * 2) : RETRY_MS
             const skipped = {
-              slot: slot.toISOString(), reason,
-              ...(reason === OTHER_SCHEDULE_OWNER && { retryAt: new Date(this.now().getTime() + RETRY_MS).toISOString() }),
+              slot: slot.toISOString(), reason, retryDelayMs: delay,
+              retryAt: new Date(this.now().getTime() + delay).toISOString(),
             }
-            if (!allowed && stillDue && current && sameDueSchedule(schedule, current) &&
-              (skipped.retryAt || current.lastSkipped?.slot !== skipped.slot || current.lastSkipped.reason !== reason)) {
+            if (!allowed && stillDue && current && sameDueSchedule(schedule, current)) {
               this.write({ ...all, [tenantId]: { ...current, lastSkipped: skipped } })
             }
             // While another computer keeps the schedule, report the first slot only, not every later one.
@@ -460,6 +468,8 @@ function parseSchedule(id: string, value: unknown): BackupSchedule | null {
     || (entry.lastSkipped !== undefined && (!entry.lastSkipped || typeof entry.lastSkipped !== "object"
       || !("slot" in entry.lastSkipped) || !validDate(entry.lastSkipped.slot)
       || ("retryAt" in entry.lastSkipped && !validDate(entry.lastSkipped.retryAt))
+      || ("retryDelayMs" in entry.lastSkipped && (typeof entry.lastSkipped.retryDelayMs !== "number" ||
+        !Number.isFinite(entry.lastSkipped.retryDelayMs) || entry.lastSkipped.retryDelayMs < RETRY_MS))
       || !("reason" in entry.lastSkipped) || typeof entry.lastSkipped.reason !== "string"))
     || (entry.pausedReason !== undefined && typeof entry.pausedReason !== "string")
     || (entry.weekday !== undefined && !validWeekday(entry.weekday))

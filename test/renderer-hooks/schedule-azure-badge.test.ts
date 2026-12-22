@@ -207,3 +207,16 @@ it.each(["refresh", "stop sharing"])("unlocks the saved schedule through the %s 
   expect(scheduleState.set).toHaveBeenCalledWith(expect.objectContaining({ tenantId, enabled: true }))
   await sync.assertScheduleSave(tenantId)
 })
+
+it("blocks Daily even at the saved Pro time after a downgrade", async () => {
+  licenseStatus.current = statusFor("community")
+  scheduleState.current = [{ tenantId: "tenant", frequency: "daily", enabled: true, time: "02:00", fallbackWeekday: 1, since: "2026-11-01T00:00:00Z", attempts: 0, nextRunAt: null }]
+  await azureRadio()
+  await act(async () => document.querySelector<HTMLElement>("#schedule-frequency-daily")!.click())
+  expect(document.body.textContent).toContain("Daily and flexible backup schedules")
+  const save = [...document.querySelectorAll("button")].find(button => button.textContent === "Save")!
+  expect(save.disabled).toBe(true)
+  await act(async () => save.click())
+  expect(scheduleState.set).not.toHaveBeenCalled()
+  expect(document.querySelector("#schedule-frequency-daily")?.getAttribute("aria-checked")).toBe("true")
+})

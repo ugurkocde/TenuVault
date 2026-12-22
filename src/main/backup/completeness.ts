@@ -19,13 +19,17 @@ export interface BackupGaps {
 
 export type GapReason = "excluded" | "skipped" | "failed" | "reader" | "masked" | "uncovered"
 
-const REASON_TEXT: Record<GapReason, string> = {
-  excluded: "left out of the backup scope",
-  skipped: "skipped for missing permissions",
-  failed: "failed",
-  reader: "not readable by the Backup Reader (covered by manual backups)",
-  masked: "saved with encrypted values masked (a manual backup captures them)",
-  uncovered: "not part of the backup (the service is turned off for this tenant under Services and permissions in Settings, or the backup is older than the type)",
+/** Written out per reason, so that each can be translated as a whole. */
+function gapText(reason: GapReason, folders: string[]): string {
+  const types = folders.map(folderLabel).join(", ")
+  switch (reason) {
+    case "excluded": return `${types} left out of the backup scope`
+    case "skipped": return `${types} skipped for missing permissions`
+    case "failed": return `${types} failed`
+    case "reader": return `${types} not readable by the Backup Reader (covered by manual backups)`
+    case "masked": return `${types} saved with encrypted values masked (a manual backup captures them)`
+    case "uncovered": return `${types} not part of the backup (the service is turned off for this tenant under Services and permissions in Settings, or the backup is older than the type)`
+  }
 }
 
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [])
@@ -61,10 +65,11 @@ export function backupGaps(metadataValue: unknown, folders: string[]): BackupGap
 
 /** "status CompletedWithWarnings, 2 failure(s)" */
 export function describeStatus(gaps: BackupGaps): string {
-  return `status ${gaps.status}, ${gaps.failures !== undefined ? `${gaps.failures} failure(s)` : "an unknown number of failures"}`
+  const statusText = gaps.failures !== undefined ? `status ${gaps.status}, ${gaps.failures} failure(s)` : `status ${gaps.status}, an unknown number of failures`
+  return statusText
 }
 
 /** "Settings Catalog, Compliance policies left out of the backup scope; Scripts failed" */
 export function describeMissing(gaps: BackupGaps): string {
-  return gaps.missing.map(({ reason, folders }) => `${folders.map(folderLabel).join(", ")} ${REASON_TEXT[reason]}`).join("; ")
+  return gaps.missing.map(({ reason, folders }) => gapText(reason, folders)).join("; ")
 }

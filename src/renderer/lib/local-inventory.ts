@@ -9,6 +9,7 @@ export interface LocalInventoryProblems {
   affected: string[]
   /** The check for the current folder, key and tenants has not finished yet. */
   checking: boolean
+  failed?: boolean
 }
 
 /** Tenants connected on this device that keep their backups in the local folder. */
@@ -59,7 +60,7 @@ export function useBackupSettings(onError?: (error: unknown) => void): [BackupSe
   return [settings, update]
 }
 
-/** A check that takes longer, for example on an unresponsive network share, counts as no problem. */
+/** Bound the wait for an unresponsive network share. */
 const CHECK_TIMEOUT_MS = 15_000
 
 // Each settings object is a fresh read from the main process. A recovery key import can add keys
@@ -76,28 +77,27 @@ function settingsRead(settings: BackupSettings): number {
  * Checks each tenant's local inventory for problems that may pause cleanup. New backups can
  * still be saved. Checks again when the tenants or the settings change,
  * as after Choose another folder or Import recovery key. Until a new check finishes, the last
- * result stays. A check that fails or times out counts as no problem, so it never blocks; the backup still
- * reports what is wrong.
+ * result stays. Setup needs to distinguish a failed check from a clean folder.
  */
-function withTimeout(check: Promise<boolean>): Promise<boolean> {
+function withTimeout(check: Promise<boolean | undefined>): Promise<boolean | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), CHECK_TIMEOUT_MS) })
+  const timeout = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), CHECK_TIMEOUT_MS) })
   return Promise.race([check, timeout]).finally(() => clearTimeout(timer))
 }
 
 export function useLocalInventoryProblems(settings: BackupSettings | null, tenantIds: readonly string[]): LocalInventoryProblems {
   const tenants = [...new Set(tenantIds.map((id) => id.toLowerCase()))].sort().join(",")
   const key = settings && tenants ? `${settingsRead(settings)}:${tenants}` : null
-  const [result, setResult] = useState<{ key: string; affected: string[] } | null>(null)
+  const [result, setResult] = useState<{ key: string; affected: string[]; failed: boolean } | null>(null)
 
   useEffect(() => {
     if (!key) return
     let current = true
     const ids = tenants.split(",")
-    void Promise.all(ids.map((id) => withTimeout(bridge.backups.inventoryProblem(id).then((problem) => problem !== null, () => false))))
+    void Promise.all(ids.map((id) => withTimeout(bridge.backups.inventoryProblem(id).then((problem) => problem !== null, () => undefined))))
       .then((problems) => {
         // A response for earlier settings or another tenant list is stale.
-        if (current) setResult({ key, affected: ids.filter((_, index) => problems[index]) })
+        if (current) setResult({ key, failed: problems.includes(undefined), affected: ids.filter((_, index) => problems[index]) })
       })
     return () => { current = false }
   }, [key, tenants])
@@ -105,6 +105,7 @@ export function useLocalInventoryProblems(settings: BackupSettings | null, tenan
   const ids = tenants.split(",")
   return {
     affected: (result?.affected ?? []).filter((id) => ids.includes(id)),
+    ...(result?.key === key && result?.failed && { failed: true }),
     checking: key !== null && result?.key !== key,
   }
 }

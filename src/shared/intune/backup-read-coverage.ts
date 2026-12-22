@@ -1,4 +1,5 @@
 import { recordedCoverage } from "../backup-outcomes"
+import { known, say } from "../localize"
 import { INTUNE_TYPES } from "./registry"
 import { coveredFolders, LEGACY_FOLDERS, type ScopeMetadata } from "./scope"
 import { stoppedEarly } from "./backup-status"
@@ -28,6 +29,21 @@ export function comparisonReadNotices(coverage: ComparisonCoverageNotice): strin
   return [
     ...(coverage.legacyReadFailure ? [LEGACY_COMPARISON_NOTICE] : []),
     ...(coverage.unknownTypes?.length ? [`Types not compared: ${coverage.unknownTypes.map(comparisonTypeName).join(", ")}.`] : []),
+  ]
+}
+
+/** The type name in the language of the interface. In English it stays the name comparisonTypeName() makes. */
+export function comparisonTypeText(folder: string): string {
+  const label = INTUNE_TYPES.find((type) => type.folder === folder)?.label
+  const shown = label && known(label)
+  return shown && shown !== label ? shown : comparisonTypeName(folder)
+}
+
+/** comparisonReadNotices() for people to read. */
+export function comparisonReadNoticesText(coverage: ComparisonCoverageNotice): string[] {
+  return [
+    ...(coverage.legacyReadFailure ? [known(LEGACY_COMPARISON_NOTICE)] : []),
+    ...(coverage.unknownTypes?.length ? [say("Types not compared: {{types}}.", { types: coverage.unknownTypes.map(comparisonTypeText).join(", ") })] : []),
   ]
 }
 

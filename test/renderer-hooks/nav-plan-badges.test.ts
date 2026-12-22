@@ -1,3 +1,4 @@
+import { luminance, parseHexColor } from "../../src/shared/pdf/theme"
 import { readFileSync } from "node:fs"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
@@ -793,6 +794,9 @@ describe("folding sidebar groups", () => {
     licenseStatus.current = statusFor("pro")
     selectTenant()
     const container = await render(createElement(DesktopLayout), "/portal/reports")
+    for (const group of ["Protect", "Baselines", "Oversight"]) {
+      expect(head(container, group).classList.contains("min-h-6")).toBe(true)
+    }
     const oversight = head(container, "Oversight")
     expect(oversight.getAttribute("aria-expanded")).toBe("true")
     await act(async () => oversight.click())
@@ -809,6 +813,12 @@ describe("folding sidebar groups", () => {
     expect(head(again, "Oversight").textContent).toBe("Oversight")
     expect(head(again, "Protect").getAttribute("aria-expanded")).toBe("true")
     localStorage.removeItem("tenuvault.sidebar.folded")
+  })
+
+  it("keeps muted text readable on the light gray background", () => {
+    const css = readFileSync("src/renderer/desktop.css", "utf8")
+    const gray = (shade: number) => luminance(parseHexColor(css.split(`--color-gray-${shade}: `)[1]?.split(";")[0])!)
+    expect((gray(50) + 0.05) / (gray(500) + 0.05)).toBeGreaterThanOrEqual(4.5)
   })
 
   it("rings the keyboard-focused row of the sidebar menus, whose fill alone is too soft to see", () => {

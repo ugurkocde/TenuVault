@@ -671,10 +671,11 @@ await check("platform sign-in support", async () => {
   assert(info.trayIconLoaded, "tray icon image did not load")
 })
 
-await check("license page asks for a license without offering emailed trial keys", async () => {
+await check("license page explains the first tenant plan without offering emailed trial keys", async () => {
   const settled = await waitForTrialHealth()
   console.log(`     trial switch: ${settled.tenantTrialsEnabled ? "enabled, tenant trial UI" : "disabled"}`)
-  await go("#/license", "Add your license")
+  await go("#/license", "Already bought a license?")
+  assert(await waitForText("No license key is needed."), "first tenant guidance missing")
   assert(await waitForText("Official TenuVault builds are licensed under the license agreement"), "license agreement link missing on the license page")
   if (settled.tenantTrialsEnabled) {
     assert(await waitForText("Tenant trials store a keyed hash of the tenant ID."), "tenant trial explanation missing")
@@ -1283,8 +1284,8 @@ await check("Community trial options follow the service, Buy now opens the check
     await evaluate(`[...${body}.querySelectorAll('button')].find(button => button.textContent.trim() === 'Buy now').click()`)
     assert(await evaluate(`window.__communityTrial.opened.length === 1 && window.__communityTrial.opened[0].destination === "checkout" && window.__communityTrial.opened[0].context?.source === "license-page"`), "Buy now did not open the checkout with the license-page source")
     assert(await evaluate(`${body}.innerText.includes("Need an invoice instead of a card?") && ${body}.innerText.includes("support@tenuvault.com") && !${body}.innerText.includes("on request") && ${body}.innerText.includes("Eligible nonprofits can use Pro at no cost.")`), "invoice or nonprofit copy missing")
-    await evaluate(`${body}.querySelectorAll('a[href="https://docs.tenuvault.com/licensing/"], a[href^="mailto:support@tenuvault.com"]').forEach(link => link.click())`)
-    assert(await evaluate(`window.__communityTrial.docs.length === 2 && window.__communityTrial.docs.includes("https://docs.tenuvault.com/licensing/") && window.__communityTrial.docs.some(url => url.startsWith("mailto:support@tenuvault.com?subject="))`), "docs and invoice links did not use the external bridge")
+    await evaluate(`${body}.querySelectorAll('a[href="https://www.tenuvault.com/nonprofits"], a[href^="mailto:support@tenuvault.com"]').forEach(link => link.click())`)
+    assert(await evaluate(`window.__communityTrial.docs.length === 2 && window.__communityTrial.docs.includes("https://www.tenuvault.com/nonprofits") && window.__communityTrial.docs.some(url => url.startsWith("mailto:support@tenuvault.com?subject="))`), "nonprofit and invoice links did not use the external bridge")
     await screenshot("08-community-trial-key")
   } finally {
     await evaluate("window.__communityTrialFrame?.remove(); delete window.__communityTrialFrame; delete window.__communityTrial")

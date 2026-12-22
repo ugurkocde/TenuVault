@@ -1,3 +1,4 @@
+import { useUiText } from "@desktop/lib/i18n"
 import { useEffect, useRef, useState } from "react"
 import { AlertTriangle, CheckCircle2, Circle, LoaderCircle, RotateCcw } from "lucide-react"
 import { cn } from "~/lib/utils"
@@ -30,6 +31,7 @@ type Downloads = { downloads: Array<{ platform: OibPlatform; commit: string; don
  * `start({ compare: false })` only loads the packs (to download early); `compare()` then reads the tenant.
  */
 export function usePlatformLoader(tenant: OibTenant | null, selections: Selections, platforms: OibPlatform[]) {
+  const ui = useUiText()
   const [status, setStatus] = useState<Partial<Record<OibPlatform, PlatformStatus>>>({})
   const generation = useRef<Partial<Record<OibPlatform, number>>>({})
   const downloaded = useRef(new Set<OibPlatform>())
@@ -62,7 +64,7 @@ export function usePlatformLoader(tenant: OibTenant | null, selections: Selectio
       const comparison = await compareCatalog(tenant, catalog)
       set(platform, gen, { state: "ready", catalog, comparison, cached })
     } catch (error) {
-      set(platform, gen, { state: "error", catalog, cached, error: errorText(error, `OpenIntuneBaseline ${OIB_PLATFORMS[platform].label} could not be loaded.`) })
+      set(platform, gen, { state: "error", catalog, cached, error: errorText(error, ui("oib.openintunebaselinePlatformCouldNotBe", { platform: OIB_PLATFORMS[platform].label })) })
     }
   }
 
@@ -85,10 +87,11 @@ export function usePlatformLoader(tenant: OibTenant | null, selections: Selectio
   const failed = rows.flatMap(([p, s]) => s?.state === "error" ? [p] : [])
   const busy = rows.some(([, s]) => s && ["loading", "downloading", "comparing"].includes(s.state))
   const files = rows.flatMap(([p, s]) => s?.state === "downloading" ? [{ p, done: s.done ?? 0, total: s.total ?? 0 }] : [])
+  const filesDone = files.reduce((n, f) => n + f.done, 0), filesTotal = files.reduce((n, f) => n + f.total, 0)
   const line: Progress | null = files.length
-    ? { stage: `Downloading OpenIntuneBaseline ${platformsLabel(files.map(f => f.p))}: ${files.reduce((n, f) => n + f.done, 0)} of ${files.reduce((n, f) => n + f.total, 0)} files`, percent: (files.reduce((n, f) => n + f.done, 0) / Math.max(1, files.reduce((n, f) => n + f.total, 0))) * 100 }
-    : rows.some(([, s]) => s?.state === "loading") ? { stage: "Loading the OpenIntuneBaseline packs" }
-    : rows.some(([, s]) => s?.state === "comparing") ? { stage: "Reading your tenant's policies" }
+    ? { stage: ui("oib.downloadingOpenintunebaselinePlatformsDoneOf", { platforms: platformsLabel(files.map(f => f.p)), done: filesDone, total: filesTotal }), percent: (filesDone / Math.max(1, filesTotal)) * 100 }
+    : rows.some(([, s]) => s?.state === "loading") ? { stage: ui("oib.loadingTheOpenintunebaselinePacks") }
+    : rows.some(([, s]) => s?.state === "comparing") ? { stage: ui("oib.readingYourTenantsPolicies") }
     : null
 
   return {
@@ -143,35 +146,36 @@ const icon = (state: "pending" | "active" | "done" | "error") => state === "done
  * Retry), then reading the tenant and comparing. Render it in place of the step content.
  */
 export function LoadProgress({ loader, platforms, selections }: { loader: PlatformLoader; platforms: OibPlatform[]; selections: Selections }) {
+  const ui = useUiText()
   const states = platforms.map(p => loader.status[p])
   const compared = states.filter(s => s && s.state !== "error")
   const reading = compared.some(s => s!.state === "comparing") ? "active" : compared.length && compared.every(s => s!.state === "ready") ? "done" : "pending"
   // A pack still on its way has not been compared, so comparing waits for every pack.
   const comparing = compared.length && compared.every(s => s!.state === "ready") ? "done" : "pending"
   return <div className="space-y-5">
-    <ul className="divide-y divide-gray-100 overflow-hidden rounded-2xl bg-gray-50" aria-label="OpenIntuneBaseline packs">{platforms.map(p => {
+    <ul className="divide-y divide-gray-100 overflow-hidden rounded-2xl bg-gray-50" aria-label={ui("oib.openintunebaselinePacks")}>{platforms.map(p => {
       const s = loader.status[p]
       const label = `${OIB_PLATFORMS[p].label} ${versionLabel(s?.catalog ?? selections[p])}`
-      const text = !s ? "Waiting"
-        : s.state === "loading" ? "Checking for a cached copy"
-        : s.state === "downloading" ? `Downloading ${s.done ?? 0} of ${s.total ?? 0} files`
-        : s.state === "error" ? "Could not be loaded"
-        : s.state === "ready" ? (s.cached ? "Ready, from the cache" : "Ready")
-        : s.cached ? "Cached" : "Downloaded"
+      const text = !s ? ui("common.waiting")
+        : s.state === "loading" ? ui("oib.checkingForACachedCopy")
+        : s.state === "downloading" ? ui("oib.downloadingDoneOfTotalFiles", { done: s.done ?? 0, total: s.total ?? 0 })
+        : s.state === "error" ? ui("common.couldNotBeLoaded")
+        : s.state === "ready" ? (s.cached ? ui("oib.readyFromTheCache") : ui("common.ready"))
+        : s.cached ? ui("oib.cached") : ui("oib.downloaded")
       return <li key={p} className="p-3 text-sm">
         <div className="flex flex-wrap items-center gap-3">
           {icon(!s ? "pending" : s.state === "error" ? "error" : s.state === "loading" || s.state === "downloading" ? "active" : "done")}
           <span className="font-medium text-gray-900">{label}</span>
           <span className={cn("flex-1 text-xs", s?.state === "error" ? "text-red-800" : "text-gray-600")}>{text}</span>
-          {s?.state === "error" && <button type="button" className={cn(button, "h-8 px-3 text-xs")} onClick={() => loader.retry(p)}><RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />Retry {OIB_PLATFORMS[p].label}</button>}
+          {s?.state === "error" && <button type="button" className={cn(button, "h-8 px-3 text-xs")} onClick={() => loader.retry(p)}><RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />{ui("oib.retryLabel", { label: OIB_PLATFORMS[p].label })}</button>}
         </div>
         {s?.state === "downloading" && !!s.total && <div className="ml-7 mt-2 h-1.5 max-w-md overflow-hidden rounded-full bg-gray-200" aria-hidden="true"><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${((s.done ?? 0) / s.total) * 100}%` }} /></div>}
         {s?.state === "error" && <p role="alert" className="ml-7 mt-2 text-xs leading-5 text-red-800">{s.error}</p>}
       </li>
     })}</ul>
-    {loader.compares && <ol className="space-y-2 text-sm" aria-label="Tenant stages">
-      <li className={cn("flex items-center gap-3", reading === "pending" ? "text-gray-500" : "text-gray-900")}>{icon(reading)}Reading your tenant's policies</li>
-      <li className={cn("flex items-center gap-3", comparing === "pending" ? "text-gray-500" : "text-gray-900")}>{icon(comparing)}Comparing with OpenIntuneBaseline</li>
+    {loader.compares && <ol className="space-y-2 text-sm" aria-label={ui("oib.tenantStages")}>
+      <li className={cn("flex items-center gap-3", reading === "pending" ? "text-gray-500" : "text-gray-900")}>{icon(reading)}{ui("oib.readingYourTenantsPolicies")}</li>
+      <li className={cn("flex items-center gap-3", comparing === "pending" ? "text-gray-500" : "text-gray-900")}>{icon(comparing)}{ui("oib.comparingWithOpenintunebaseline")}</li>
     </ol>}
   </div>
 }
