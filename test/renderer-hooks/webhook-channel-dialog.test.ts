@@ -133,6 +133,8 @@ describe("the webhook channel dialog", () => {
     expect(labelled("Secret header")).toBeUndefined()
     expect(dialog().textContent).toContain("needs no secret")
     setValue(formatSelect(), "cef")
+    // The address is the credential here, so it is hidden like a secret.
+    expect(labelled("https URL").type).toBe("password")
     setValue(labelled("https URL"), "https://endpoint1.collection.sumologic.com/receiver/v1/http/abc")
     await submit()
     expect(state.added).toEqual([{ kind: "webhook", url: "https://endpoint1.collection.sumologic.com/receiver/v1/http/abc", preset: "sumo", format: "cef", includeActor: false }])

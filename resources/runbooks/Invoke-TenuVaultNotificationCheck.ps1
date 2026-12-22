@@ -2830,7 +2830,7 @@ function Get-TvSecretHeaderValue {
 
 # The header each preset sends its secret in, as in the desktop app. Splunk and Datadog fix
 # it; Elastic Agent takes another name too.
-$script:TvSecretDoesNotFit = "The webhook secret does not fit the header it is sent in. Run the setup script again with the right -WebhookSecret and header name."
+$script:TvSecretDoesNotFit = "The webhook secret does not fit the header it is sent in. Run the setup script again with -WebhookUrl, the right -WebhookSecret and the header name."
 $script:TvWebhookPresetHeaders = @{ "splunk-raw" = "Authorization"; "datadog" = "DD-API-KEY"; "elastic-agent" = "X-Elastic-Secret" }
 
 # Headers of one webhook post. A generic webhook without a header name signs with the
@@ -2847,7 +2847,7 @@ function Get-TvWebhookHeaders {
         $HeaderName = $script:TvWebhookPresetHeaders[$Preset]
     } elseif ($Preset -ne "sumo" -and $HeaderName -and -not $Secret) {
         # Only the template can save this. Without an error, the receiver would refuse the first alert.
-        throw (New-TvHttpError "TenuVaultWebhookHeaderName is set, but there is no webhook secret to send in that header. Run the setup script again with -WebhookSecret, or without -WebhookHeaderName to send without a secret." 401 $null)
+        throw (New-TvHttpError "TenuVaultWebhookHeaderName is set, but there is no webhook secret to send in that header. Run the setup script again with -WebhookUrl and -WebhookSecret." 401 $null)
     } elseif ($Preset -eq "elastic-agent" -and -not $HeaderName) {
         $HeaderName = $script:TvWebhookPresetHeaders[$Preset]
     }

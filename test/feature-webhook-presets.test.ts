@@ -244,6 +244,16 @@ describe("webhook presets and formats", () => {
     expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, headerValue: "schl\u00fcssel", signRequests: false })).status).toBe(400)
   })
 
+  it("refuses a secret of only spaces and keeps the stored one", async () => {
+    const w = world()
+    for (const preset of ["generic", "elastic-agent"]) {
+      const channel = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/x", preset, headerName: "X-Key", headerValue: "stored" })).body.channel
+      const blank = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, headerName: "X-Key", headerValue: "   " })
+      expect(blank).toMatchObject({ status: 400, body: { error: "The secret has only spaces. Enter it again." } })
+      expect(w.deps.records.get<ChannelRecord>(DOMAINS.notificationChannels, TENANT_A, channel.id)).toMatchObject({ headerName: "X-Key", headerValue: "stored" })
+    }
+  })
+
   it("never turns a stored signing key into a header value", async () => {
     const w = world()
     const created = await addChannel(w, { headerName: "X-Key", headerValue: "signing-key", signRequests: true })
