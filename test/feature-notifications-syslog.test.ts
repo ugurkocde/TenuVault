@@ -315,20 +315,56 @@ describe("Azure watcher and syslog channels", () => {
     expect(outboxOf(w.deps, TENANT_A).map((entry) => entry.state)).toEqual(["sent", "sent"])
   })
 
-  it("keeps room for other channels when events pile up for an unreachable collector", async () => {
-    const w = world()
-    const syslog = (await addSyslog(w)).body.channel
-    const webhook = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/x" })).body.channel
-    const event = (backupFolder: string) => backupEvent({ tenantId: TENANT_A, tenantName: "Contoso", status: "Failed", backupFolder, occurredAt: "2026-11-30T12:00:00Z", source: "desktop" })
-    await emit(w.deps, TENANT_A, event("oldest"), { channelIds: [syslog.id], deferFlush: true })
-    const { id: oldest, createdAt: _createdAt, updatedAt: _updatedAt, ...copy } = outboxOf(w.deps, TENANT_A)[0]! as any
+  /** Waiting events of one channel, written in one step. */
+  function pileUp(w: ReturnType<typeof world>, channel: { id: string }, count: number, state: "pending" | "failed" = "pending"): string[] {
+    const envelope = backupEvent({ tenantId: TENANT_A, tenantName: "Contoso", status: "Failed", backupFolder: "one", occurredAt: "2026-11-30T12:00:00Z", source: "desktop" })
     w.advance(1_000)
-    w.deps.records.batch(() => { for (let index = 1; index < 1_000; index++) w.deps.records.create(DOMAINS.notificationOutbox, TENANT_A, { ...copy, eventId: `waiting-${index}` }, { actor: null, reason: "test" }) })
-    await emit(w.deps, TENANT_A, event("newest"), { channelIds: [syslog.id, webhook.id], deferFlush: true })
-    const outbox = outboxOf(w.deps, TENANT_A)
-    expect(outbox.find((entry) => entry.id === oldest)).toMatchObject({ state: "failed", lastError: expect.stringContaining("Too many events are waiting") })
-    expect(outbox.filter((entry) => entry.state === "pending" && entry.channelId === syslog.id)).toHaveLength(1_000)
-    expect(outbox.filter((entry) => entry.state === "pending" && entry.channelId === webhook.id)).toHaveLength(1)
+    return w.deps.records.batch(() => Array.from({ length: count }, (_, index) => w.deps.records.create<any>(DOMAINS.notificationOutbox, TENANT_A, { channelId: channel.id, channelTitle: "SIEM", eventId: `${channel.id}-${index}`, envelope, state, attempts: 0, nextAttemptAt: w.deps.now().toISOString(), lastError: null, lastStatus: null, sentAt: null }, { actor: null, reason: "test" }).id))
+  }
+  const pendingOf = (w: ReturnType<typeof world>, ...channels: Array<{ id: string }>) => outboxOf(w.deps, TENANT_A).filter((entry) => entry.state === "pending" && channels.some((channel) => channel.id === entry.channelId)).length
+  const backupFailed = (backupFolder: string) => backupEvent({ tenantId: TENANT_A, tenantName: "Contoso", status: "Failed", backupFolder, occurredAt: "2026-11-30T12:00:00Z", source: "desktop" })
+
+  it("keeps room for other channels when events pile up for unreachable collectors", async () => {
+    const w = world()
+    const first = (await addSyslog(w)).body.channel
+    const second = (await addSyslog(w, { host: "other.example" })).body.channel
+    const webhook = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/x" })).body.channel
+    const waiting = pileUp(w, first, 1_000)
+    w.advance(1_000)
+    // A collector added later shares the same room.
+    await emit(w.deps, TENANT_A, backupFailed("newest"), { channelIds: [second.id, webhook.id], deferFlush: true })
+    expect(pendingOf(w, first, second)).toBe(1_000)
+    expect(pendingOf(w, second)).toBe(1)
+    expect(pendingOf(w, webhook)).toBe(1)
+    expect(outboxOf(w.deps, TENANT_A).some((entry) => entry.id === waiting[0] && entry.state === "pending")).toBe(false)
+    expect(outboxOf(w.deps, TENANT_A).some((entry) => entry.id === waiting[1] && entry.state === "pending")).toBe(true)
+  })
+
+  it("counts a manual retry and never sends an event that was given up", async () => {
+    const w = world()
+    let release: (result: SyslogSendResult) => void = () => undefined
+    const frames: string[] = []
+    w.deps.syslog!.send = (_target, frame) => { frames.push(frame); return frames.length === 1 ? new Promise((resolve) => { release = resolve }) : Promise.resolve({ ok: false, retryable: true, error: "Connection refused", code: "ECONNREFUSED" }) }
+    const syslog = (await addSyslog(w)).body.channel
+    const [failed] = pileUp(w, syslog, 1, "failed")
+    const waiting = pileUp(w, syslog, 1_000)
+    const flushed = flushOutbox(w.deps, TENANT_A)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(frames).toHaveLength(1)
+    // The first event is on its way, so the retry takes the place of the second one.
+    const retried = call(w.routes, PATH, { tenantId: TENANT_A, action: "retry-delivery", deliveryId: failed })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(pendingOf(w, syslog)).toBe(1_000)
+    const stateOf = (id: string) => outboxOf(w.deps, TENANT_A).find((entry) => entry.id === id)
+    expect(stateOf(waiting[0]!)?.state).toBe("pending")
+    expect(stateOf(waiting[1]!)?.state).toBe("failed")
+    release({ ok: true, address: "198.51.99.7", bytes: 1 })
+    await flushed
+    await retried
+    expect(stateOf(waiting[0]!)?.state).toBe("sent")
+    expect(stateOf(waiting[1]!)).toMatchObject({ state: "failed", attempts: 0 })
+    // The third event was the next one tried.
+    expect(stateOf(waiting[2]!)).toMatchObject({ state: "pending", attempts: 1 })
   })
 
   it("does not bring back collector settings that were replaced during an address lookup", async () => {
