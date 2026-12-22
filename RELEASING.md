@@ -240,6 +240,19 @@ reading GitHub, refuses the release. Rerun the verification for the commit's nig
 emergency run the stable promotion by hand with `allow_unverified_nightly`; a pushed tag has no
 override.
 
+### App sign-in test
+
+App sign-in needs a TPM, a managed identity and an account that may change the test tenant, which
+GitHub's runners do not have. `scripts/app-sign-in-e2e/` tests it for every nightly on the
+maintainer's own computers and records the commit status `App sign-in end to end`: all three
+credentials of the Backup Reader, a backup with nobody signed in, a change refused without an
+administrator and a real restore with one. Its README has the setup.
+
+The stable gate reads that status from the repository owner's account only. A failure refuses the
+release like a failed nightly verification. Without a result, the release continues with a warning,
+because those computers may be off. Rerun it for a nightly with
+`node scripts/app-sign-in-e2e/nightly.mjs <config.json> <tag>`.
+
 Nightlies published before this gate existed have no recorded verification. For the first stable
 promotion after it lands, run the verification for the nightly being promoted from `main`
 (`gh workflow run nightly-verification.yml -f tag=<nightly tag>`) and wait for it to succeed, or
@@ -515,6 +528,8 @@ Put these in the next stable release's notes, then remove them here.
 
 
 ## Cutting a stable release
+
+- [ ] When 0.7.0 becomes stable, remove `remarkNightly` from `docs-site/astro.config.mjs` and verify the nightly notices are gone.
 
 Either promote the newest nightly (recommended, it ships exactly what nightly users ran):
 

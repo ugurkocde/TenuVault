@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
-import { isAbsolute } from "node:path"
+import { isAbsolute, resolve } from "node:path"
 import { isStableBackupFolder } from "../backup/lab-folder"
 import type { BackupKeys } from "../backup/keys"
 import type { CopyIntent } from "../backup/engine"
@@ -28,6 +28,12 @@ export function checkedS3(input: S3Location): S3Location {
   const location = { kind: "s3" as const, bucket, owner, region, prefix, ...(kmsKey ? { kmsKey } : {}) }
   s3Target({ ...location, id: randomUUID() }).close?.()
   return location
+}
+
+export function sameCopyLocation(a: CopyLocation, b: CopyLocation): boolean {
+  if (a.kind === "folder" && b.kind === "folder") return resolve(a.root) === resolve(b.root)
+  return a.kind === "s3" && b.kind === "s3" && a.bucket === b.bucket && a.prefix === b.prefix &&
+    a.region === b.region && a.owner === b.owner && a.kmsKey === b.kmsKey
 }
 
 export class DesktopCopies {
@@ -101,7 +107,7 @@ export class DesktopCopies {
     else {
       if (!this.options.allowed(tenant)) throw new Error("Secondary copies require Pro or MSP.")
       if (!this.options.keys.recoveryExportRecorded()) throw new Error("Save your current recovery key before enabling secondary copies.")
-      const config = { id: randomUUID(), location }
+      const config = { id: previous && sameCopyLocation(previous.location, location) ? previous.id : randomUUID(), location }
       this.target(config).close?.()
       this.options.store.set(this.key(tenant), JSON.stringify(config))
     }

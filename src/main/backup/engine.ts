@@ -121,7 +121,7 @@ export type BackupTrigger = "manual" | "scheduled" | "tray"
 
 /**
  * - delegated: the signed-in admin's tokens, so MFA and Conditional Access apply.
- * - app-only: the tenant's read-only Backup Reader app registration, for scheduled backups only.
+ * - app-only: the tenant's read-only Backup Reader, for scheduled backups, and for every backup with app sign-in on.
  */
 export type BackupAuthMode = "delegated" | "app-only"
 
@@ -182,10 +182,13 @@ export interface BackupEngineDeps {
   /** `fresh`: a token Microsoft issues now instead of a cached one. */
   getToken: (tenantId: string, clientId: string, scope: string, fresh?: boolean) => Promise<string>
   /**
-   * The tenant's Backup Reader tokens, or null when it has none. Asked only for scheduled backups:
-   * manual and tray backups, where an admin is present, always use the admin's own sign-in.
+   * The tenant's Backup Reader tokens, or null when it has none. Asked for scheduled backups, and
+   * for manual and tray backups of a tenant whose app sign-in is on (`readsAsApp`). Without app
+   * sign-in those always use the admin's own sign-in.
    */
   unattendedTokens?: (request: BackupRequest) => RunTokens | null
+  /** Whether this backup reads with the app although nobody scheduled it. */
+  readsAsApp?: (tenantId: string) => boolean
   /**
    * The services and opt-in areas turned on for the tenant (see shared/services/modules). Types of a
    * service or area that is off are never backed up, whatever the scope says. When left out, the
@@ -512,7 +515,7 @@ export class BackupEngine {
         startTime: this.now().toISOString(),
         endTime: this.now().toISOString(),
         exception: active.key === key
-          ? "A scheduled backup with the Backup Reader is running for this tenant. Wait for it to finish, then try again."
+          ? "A backup with the Backup Reader is running for this tenant. Wait for it to finish, then try again."
           : "A different backup is already running for this tenant. Wait for it to finish, then try again.",
         log: [],
       }
@@ -626,7 +629,7 @@ export class BackupEngine {
         this.executions.delete(job.id)
         this.pending--
         const outstanding = retry && !stopped.committed ? retry.items : failedItems
-        if (job.status !== "Cancelled" && tokens.mode === "delegated" && outstanding.size > 0) {
+        if (job.status !== "Cancelled" && (tokens.mode === "delegated" || request.trigger !== "scheduled") && outstanding.size > 0) {
           const { tenantId, clientId, storageAccountName } = request
           this.failedItemRetries.set(job, { target: { tenantId, clientId, storageAccountName }, items: outstanding })
           job.canRetryFailed = true
@@ -641,9 +644,9 @@ export class BackupEngine {
     return job
   }
 
-  /** Backup Reader tokens for a scheduled backup of a tenant that has one, otherwise the admin's. */
+  /** Backup Reader tokens for a scheduled backup of a tenant that has one, or with app sign-in for any backup; otherwise the admin's. */
   private runTokens(request: BackupRequest): RunTokens {
-    const unattended = request.trigger === "scheduled" ? this.deps.unattendedTokens?.(request) : null
+    const unattended = request.trigger === "scheduled" || this.deps.readsAsApp?.(request.tenantId) ? this.deps.unattendedTokens?.(request) : null
     if (unattended) return unattended
     return {
       mode: "delegated",
@@ -1393,6 +1396,9 @@ export class BackupEngine {
                 network.signal.throwIfAborted()
                 if (signInEnded(error)) throw error
                 group.membersIncomplete = true
+                if (error instanceof GraphError && error.status === 403) {
+                  warn("Microsoft Graph refused access to members of referenced Entra groups. Add GroupMember.Read.All (or Group.Read.All) to capture group membership.")
+                }
               }
               group.members = [...members.values()].sort((a, b) => a.id.localeCompare(b.id))
               if (group.membersIncomplete) warn(`Membership for Entra group ${id} was only partially captured.`)
@@ -1467,12 +1473,12 @@ export class BackupEngine {
       typeTimer.unref?.()
       const budget = typeReadBudget(typeSignal, limits)
       const { session } = serviceOf(type)
-      const boundedPages = async function* (path: string) {
+      const budgetedPages = async function* (createIterator: (controls: ReadControl) => AsyncGenerator<Item[]>) {
         // Every concurrent relationship iterator owns its request controls. The allowance and
         // type signal remain shared across all pages, retries and relationships.
         const pageControl: { current: ReadControl } = { current: {} }
         const controls = { get signal() { return pageControl.current.signal }, beforeRequest: () => pageControl.current.beforeRequest?.() }
-        const iterator = session.pages(graphUrl(readVersion(type), path, type.additionalReadVersions), { get signal() { return controls.signal }, beforeRequest: controls.beforeRequest, headers: type.headers, ...(path === listPath(type) ? { filter: type.filter } : {}) })
+        const iterator = createIterator(controls)
         try {
           for (;;) {
             const next = await budget(async control => {
@@ -1486,12 +1492,15 @@ export class BackupEngine {
           }
         } finally { await iterator.return(undefined) }
       }
+      const boundedPages = (path: string) => budgetedPages(controls =>
+        session.pages(graphUrl(readVersion(type), path, type.additionalReadVersions), { get signal() { return controls.signal }, beforeRequest: controls.beforeRequest, headers: type.headers, ...(path === listPath(type) ? { filter: type.filter } : {}) }))
       try {
         // Hardware keys come from one read of the Intune managed devices. Without them the devices are still backed up.
         let deviceKeys: Awaited<ReturnType<typeof collectIntuneDeviceKeys>> | undefined
         if (type.folder === "EntraDevices" && expandedEntraScope) {
           try {
-            deviceKeys = await collectIntuneDeviceKeys(new GraphSession(fetchImpl, graphToken, network, { isolated: true, grantForToken: readGrant }).pages(MANAGED_DEVICES_PATH, { signal: typeSignal }))
+            const managedDevices = new GraphSession(fetchImpl, graphToken, network, { isolated: true, grantForToken: readGrant })
+            deviceKeys = await collectIntuneDeviceKeys(budgetedPages(controls => managedDevices.pages(MANAGED_DEVICES_PATH, controls)))
           } catch (error) {
             network.signal.throwIfAborted()
             if (signInEnded(error)) throw error

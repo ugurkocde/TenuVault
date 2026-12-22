@@ -16,7 +16,6 @@ import { retentionPeriod as days, retentionWarning, shorterRetention } from "../
 import type { AppearanceSetting, SettingsExportOptions, SetupConnection, SetupStorage, TransferApplyResult, TransferGroup, TransferItem, TransferPreview } from "../../shared/settings-transfer"
 import { describeSchedule as describeRecurrence, isCommunitySchedule, normalizeSchedule, sameRecurrence } from "../../shared/schedule-slots"
 import { HostedSettingsError, record, scheduleOwner } from "../hosted-settings/client"
-import { BrandingError } from "../pdf-branding"
 import type { FeatureDeps } from "../features/deps"
 import { exportHostedNotifications, exportNotifications, notificationImportItems } from "./notifications"
 import type { KeyValueStore } from "../storage/secure-store"
@@ -31,7 +30,6 @@ import { parseSettingsFile, writeSettingsFile, type SettingsFile, type SettingsF
 
 /** Preferences a settings file carries. Dismissed notices and one-time notes stay on each computer. */
 const EXPORTED_PREFERENCES = ["retentionDays", "keepRunningInTray", "startAtLogin", "autoUpdate", "nightlyUpdates"] as const
-const HOSTED_PREFERENCES = ["retentionDays", "keepRunningInTray", "autoUpdate"] as const
 type ExportedPreference = (typeof EXPORTED_PREFERENCES)[number]
 
 /** Where the tray icon lives, as the Settings labels name it. */
@@ -66,11 +64,12 @@ const MAX_ITEMS = 5000
 const MAX_SKIPPED = 50
 
 export interface SettingsTransferDeps {
+  activeProfiles?: () => string | null
   store: KeyValueStore
   preferences: {
-    get(): Omit<AppPreferences, "autoUpdateManaged">
-    saved(): Partial<Omit<AppPreferences, "autoUpdateManaged">>
-    set(changes: Partial<Omit<AppPreferences, "autoUpdateManaged">>): unknown
+    get(): Omit<AppPreferences, "autoUpdateManaged" | "systemLanguage">
+    saved(): Partial<Omit<AppPreferences, "autoUpdateManaged" | "systemLanguage">>
+    set(changes: Partial<Omit<AppPreferences, "autoUpdateManaged" | "systemLanguage">>): unknown
   }
   /** Updates are managed by the organization (policy or MSI install); the preference is then not applied. */
   autoUpdateManaged: () => boolean
@@ -98,7 +97,8 @@ export interface SettingsTransferDeps {
   schedules: {
     /** The saved schedules as they are, read without any side effect (no fallback write, no notice). */
     list(): BackupSchedule[]
-    set(input: ScheduleInput, hosted: boolean): unknown
+    sharedEnabled?(tenantId: string): Promise<boolean>
+    set(input: ScheduleInput, hosted: boolean, takeover?: { recoveredSince?: string }): unknown
     pause?(input: ScheduleInput): void
     remove?(tenantId: string): void
   }
@@ -341,12 +341,12 @@ export class SettingsTransfer {
     return writeSettingsFile({ exportedAt: this.now().toISOString(), appVersion: this.deps.appVersion, ...(app && { app }), tenants: exported })
   }
 
-  exportHosted(tenantId: string, appearance: AppearanceSetting): HostedSettingsDocument {
+  exportHosted(tenantId: string): HostedSettingsDocument {
     const here = this.localTenants().find((entry) => entry.tenantId === tenantId)
     const storage = fileConnection(here, { tenantId, unknown: [] })?.storage
     const { tenantId: _tenantId, ...schedule } = scheduleConfig(this.deps.schedules.list().find((entry) => entry.tenantId === tenantId)) ?? {}
     return {
-      app: this.exportApp(appearance, true),
+      app: { preferences: { retentionDays: this.deps.preferences.get().retentionDays } },
       tenant: {
         ...this.exportTenantSettings(tenantId),
         storage: storage?.kind === "azure" ? storage : null,
@@ -378,34 +378,23 @@ export class SettingsTransfer {
     return { storage: azure, cloud, needsAccess: needsSharedAccess(needsAccess) ? needsAccess : undefined }
   }
 
+  private async scheduleBlock(tenantId: string): Promise<string | undefined> {
+    try {
+      if (await this.deps.schedules.sharedEnabled?.(tenantId)) {
+        return "Pause the shared Windows service schedule before enabling a personal schedule."
+      }
+    } catch {
+      return "Could not check the shared Windows service schedule. Check the service and try again."
+    }
+  }
+
   /** Prepare the whole document, including access checks, before changing any local setting. */
-  async prepareHosted(tenantId: string, document: HostedSettingsDocument, appearance: AppearanceSetting, installId: string, claim = false, alternate = false) {
+  async prepareHosted(tenantId: string, document: HostedSettingsDocument, appearance: AppearanceSetting, installId: string, claim = false, alternate = false, takeover = false) {
     const input = document.app
     const tenantInput = document.tenant
     const pref = input.preferences
-    let branding = input.pdfBranding
-    try {
-      if (branding !== undefined && branding !== null) {
-        const known = isObject(branding) ? pick(branding, BRANDING_FIELDS) : branding
-        branding = this.deps.branding.prepare ? this.deps.branding.prepare(known) : this.deps.branding.validate(known)
-      }
-    } catch (error) {
-      if (error instanceof BrandingError) throw new InvalidHostedDocument(NOT_VALID)
-      throw error
-    }
-    const app = {
-      preferences: isObject(pref) ? {
-        ...pick(pref, ["retentionDays", "keepRunningInTray"]),
-        ...((!this.deps.autoUpdateManaged() || typeof pref.autoUpdate === "boolean") && pick(pref, ["autoUpdate"])),
-      } : pref,
-      appearance: input.appearance,
-      pdfBranding: branding,
-    }
-    const candidateApp = {
-      ...app,
-      ...(isObject(app.preferences) && this.deps.autoUpdateManaged() && { preferences: pick(app.preferences, ["retentionDays", "keepRunningInTray"]) }),
-      ...(app.pdfBranding === null && { pdfBranding: undefined }),
-    }
+    // Older shared documents can include local preferences and branding.
+    const app = { preferences: isObject(pref) ? pick(pref, ["retentionDays"]) : pref }
     const tenant: SettingsFileTenant = {
       tenantId, unknown: [],
       services: tenantInput.services,
@@ -414,7 +403,7 @@ export class SettingsTransfer {
     }
     const here = this.localTenants().find((entry) => entry.tenantId === tenantId)
     const { storage, cloud, needsAccess } = await this.hostedResources(tenantId, tenantInput, undefined, alternate)
-    const holdSetup = alternate || !!needsAccess
+    const holdSetup = alternate || !!needsAccess || (!!(storage || cloud) && this.deps.plan(tenantId) === "community")
     const schedule = tenantInput.schedule == null ? null : fileSchedule(tenantInput.schedule, tenantId)
     const owner = scheduleOwner(tenantInput.scheduleOwner)
     if ((tenantInput.schedule != null && (!schedule || !owner)) ||
@@ -422,19 +411,16 @@ export class SettingsTransfer {
     const remoteOwner = owner && owner.installId !== installId
     const currentCloud = this.cloud(tenantId, true)
     if (claim && holdSetup) throw new HostedSettingsError("local", "Check access to the shared setup before moving the schedule here.")
+    const scheduleBlock = schedule?.enabled && !holdSetup && !remoteOwner && !cloud?.linked
+      ? await this.scheduleBlock(tenantId) : undefined
+    if (claim && scheduleBlock) throw new HostedSettingsError("local", scheduleBlock)
     const scheduleItems = schedule && !holdSetup ? this.tenantItems({
       tenantId, unknown: [], schedule: { ...schedule, enabled: schedule.enabled && !remoteOwner && !cloud?.linked },
-    }, here ?? { tenantId, name: "", clientId: "", storage: null }, null, true) : []
+    }, here ?? { tenantId, name: "", clientId: "", storage: null }, null, true, claim ? {} : takeover && owner ? { recoveredSince: owner.since } : undefined) : []
     const candidates = [
-      ...this.appItems(candidateApp, appearance, [], tenantId).map((candidate) => ({ ...candidate, group: "app" })),
+      ...this.appItems(app, appearance, [], tenantId).map((candidate) => ({ ...candidate, group: "app" })),
       ...[...this.tenantItems(tenant, null, null, true), ...scheduleItems].map((candidate) => ({ ...candidate, group: tenantId })),
     ]
-    if (app.pdfBranding === null && this.deps.branding.get() && this.deps.branding.clear) {
-      candidates.push({
-        ...this.item("app:pdfBranding", "PDF branding", "Custom branding", "TenuVault design", false, null, { apply: () => this.deps.branding.clear?.() }),
-        group: "app",
-      })
-    }
     if (candidates.some(({ item }) => item.status === "blocked" && !item.feature)) throw new InvalidHostedDocument(NOT_VALID)
     if (claim && scheduleItems.some(({ item }) => item.status === "blocked")) {
       throw new HostedSettingsError("local", "This profile’s plan does not support the shared backup schedule.")
@@ -473,18 +459,25 @@ export class SettingsTransfer {
     const sharedDays = record(pref)?.retentionDays
     const access = this.deps.hostedAccess
     const changeCloud = tenantInput.cloudBackup !== undefined && !sameCloud(cloud, currentCloud)
-    return () => {
+    const applyPrepared = () => {
       const result: TransferApplyResult = { items: [], servicesEnabled: {} }
       const applied = (id: string, group: string, label: string) => result.items.push({ id, group, label, outcome: "applied" })
       for (const { group, item, apply } of candidates) {
         if (item.status !== "change" || !apply) continue
+        if (scheduleBlock && item.id === `${tenantId}:schedule`) {
+          result.items.push({ id: item.id, group, label: item.label, outcome: "skipped", message: scheduleBlock })
+          continue
+        }
+        if (group === "app" && item.id !== "app:retentionDays") continue
         // A different tenant may have changed the profile while access checks were in flight.
         if (item.id === "app:retentionDays" && typeof sharedDays === "number" && shorterRetention(this.deps.preferences.get().retentionDays, sharedDays)) continue
         const effect = apply()
-        if (effect?.appearance) result.appearance = effect.appearance
         if (effect?.services) (result.servicesEnabled[tenantId] ??= []).push(effect.services.moduleId)
         applied(item.id, group, item.label)
       }
+      const deferredTakeover = takeover && !result.items.some(item => item.id === `${tenantId}:schedule` && item.outcome === "applied")
+        ? owner?.since : undefined
+      if ((storage || cloud) && this.deps.plan(tenantId) === "community") return { result, settings, needsAccess, deferredTakeover }
       if (!holdSetup && storage && access && this.saveHostedStorage(tenantId, storage, access)) {
         applied(`${tenantId}:storage`, tenantId, "Backup storage")
       }
@@ -500,13 +493,14 @@ export class SettingsTransfer {
         const previous = scheduleConfig(this.deps.schedules.list().find((entry) => entry.tenantId === tenantId))
         if (previous?.enabled) this.deps.schedules.pause?.({ ...previous, enabled: false })
       }
-      return { result, settings, needsAccess }
+      return { result, settings, needsAccess, deferredTakeover }
     }
+    return Object.assign(applyPrepared, { settings })
   }
 
   private saveHostedStorage(tenantId: string, storage: AzureStorage, access: HostedResourceAccess): boolean {
     const { storageAccountName, subscriptionId, resourceGroupName, location } = storage
-    const raw: unknown = JSON.parse(this.deps.store.get(TENANTS_KEY) ?? "[]")
+    const raw: unknown = JSON.parse(this.profiles())
     if (!Array.isArray(raw)) return false
     const tenant = raw.find((entry) => isObject(entry) && isObject(entry.credentials) &&
       typeof entry.credentials.tenantId === "string" && entry.credentials.tenantId.toLowerCase() === tenantId)
@@ -542,13 +536,28 @@ export class SettingsTransfer {
     return { importId: importId as string, exportedAt: session.file.exportedAt, appVersion: session.file.appVersion, groups, skipped: listed }
   }
 
+  async applyReviewed(importId: unknown, itemIds: unknown, appearance: unknown): Promise<TransferApplyResult> {
+    const session = this.session(importId)
+    const blocks = new Map<string, string>()
+    if (Array.isArray(itemIds) && itemIds.length <= MAX_ITEMS) {
+      const selected = new Set(itemIds)
+      for (const tenant of session.file.tenants) {
+        const id = `${tenant.tenantId}:schedule`
+        if (!selected.has(id) || !session.reviewed.has(id) || !fileSchedule(tenant.schedule, tenant.tenantId)?.enabled) continue
+        const reason = await this.scheduleBlock(tenant.tenantId)
+        if (reason) blocks.set(id, reason)
+      }
+    }
+    return this.apply(importId, itemIds, appearance, blocks)
+  }
+
   /**
    * Applies the chosen items of an open file and closes it. Every item is checked again against the
    * current settings, so one that became the same or blocked since the preview is reported, not
    * applied. IDs that were not part of the last preview are refused before anything is applied, also
    * when the file would offer them now, for example for a tenant connected after the preview.
    */
-  apply(importId: unknown, itemIds: unknown, appearance: unknown): TransferApplyResult {
+  apply(importId: unknown, itemIds: unknown, appearance: unknown, blocks = new Map<string, string>()): TransferApplyResult {
     const session = this.session(importId)
     if (!Array.isArray(itemIds) || itemIds.length > MAX_ITEMS || !itemIds.every((id) => typeof id === "string")) throw new Error("Choose the settings to apply.")
     const { candidates } = this.candidates(session.file, appearance)
@@ -561,6 +570,7 @@ export class SettingsTransfer {
       const candidate = candidates.get(id)!
       const { group, item, apply } = candidate
       const entry = { id, group, label: item.label }
+      if (blocks.has(id)) { result.items.push({ ...entry, outcome: "skipped", message: blocks.get(id) }); continue }
       if (item.status === "same") { result.items.push({ ...entry, outcome: "skipped", message: id.includes(":notification-rule:") && item.note ? item.note : "Already the same." }); continue }
       if (item.status === "blocked" || !apply) { result.items.push({ ...entry, outcome: "failed", message: item.reason ?? NOT_VALID }); continue }
       // The setting changed on this computer since the review, so the file's value would now do something else.
@@ -585,11 +595,11 @@ export class SettingsTransfer {
     return { app, tenantIds: [...new Set(tenantIds.map((id) => id.toLowerCase()))], connection, appearance: isAppearance(appearance) ? appearance : "system" }
   }
 
-  private exportApp(appearance: AppearanceSetting, hosted = false): Record<string, unknown> {
-    const values = hosted ? this.deps.preferences.get() : this.deps.preferences.saved()
-    const preferences = pick(values as Record<string, unknown>, hosted ? HOSTED_PREFERENCES : EXPORTED_PREFERENCES)
+  private exportApp(appearance: AppearanceSetting): Record<string, unknown> {
+    const values = this.deps.preferences.saved()
+    const preferences = pick(values as Record<string, unknown>, EXPORTED_PREFERENCES)
     const branding = this.deps.branding.get()
-    return { preferences, appearance, ...((hosted || branding) && { pdfBranding: branding }) }
+    return { preferences, appearance, ...(branding && { pdfBranding: branding }) }
   }
 
   private exportTenantSettings(tenantId: string) {
@@ -626,10 +636,14 @@ export class SettingsTransfer {
     for (const [id, session] of this.sessions) if (now - session.createdAt > SESSION_MS) this.sessions.delete(id)
   }
 
-  /** The tenants connected on this computer, from the tenant list the renderer keeps. Client secrets are never read. */
+  private profiles(): string {
+    return (this.deps.activeProfiles ? this.deps.activeProfiles() : this.deps.store.get(TENANTS_KEY)) ?? "[]"
+  }
+
+  /** Use the active registration, since the compatibility copy can have a blank client ID. */
   private localTenants(): LocalTenant[] {
     try {
-      const parsed: unknown = JSON.parse(this.deps.store.get(TENANTS_KEY) ?? "[]")
+      const parsed: unknown = JSON.parse(this.profiles())
       if (!Array.isArray(parsed)) return []
       return parsed.flatMap((entry): LocalTenant[] => {
         if (!isObject(entry) || !isObject(entry.credentials) || !isGuid(entry.credentials.tenantId) || typeof entry.credentials.appId !== "string") return []
@@ -809,6 +823,7 @@ export class SettingsTransfer {
       const available = this.deps.branding.available()
       const brandingNote = branding && current ? changeNote(changedFields(current, branding, BRANDING_NAMES)) : undefined
       items.push(this.item("app:pdfBranding", "PDF branding", describeBranding(current), branding ? describeBranding(branding) : "Not valid", !!branding && JSON.stringify(branding) === JSON.stringify(current), invalid ?? (available || (!!branding && JSON.stringify(branding) === JSON.stringify(current)) ? null : "PDF branding is included in Pro and MSP. No tenant on this computer has one of these plans."), {
+        named: [current, branding].filter((entry) => entry?.companyName).map((entry) => describeBranding(entry)),
         ...(!invalid && !available && { feature: "pdfBranding" as const }),
         ...(brandingNote && { note: brandingNote }),
         state: [current, available],
@@ -818,7 +833,7 @@ export class SettingsTransfer {
     return items
   }
 
-  private tenantItems(tenant: SettingsFileTenant, here: LocalTenant | null, connection: SetupConnection | null, hosted = false): Array<Omit<Candidate, "group">> {
+  private tenantItems(tenant: SettingsFileTenant, here: LocalTenant | null, connection: SetupConnection | null, hosted = false, takeover?: { recoveredSince?: string }): Array<Omit<Candidate, "group">> {
     const items: Array<Omit<Candidate, "group">> = []
     const tenantId = tenant.tenantId
     const prefix = `${tenantId}:`
@@ -891,7 +906,7 @@ export class SettingsTransfer {
       const flexible = !!schedule && !isCommunitySchedule(schedule)
       const planBlocked = flexible && plan === "community" && !(current && sameRecurrence(current, schedule))
       const planUnknown = flexible && (schedule.enabled || hosted) && plan === null && !sameSchedule(current, schedule)
-      items.push(this.item(`${prefix}schedule`, "Backup schedule", describeSchedule(current), schedule ? describeSchedule(schedule) : "Not valid", !!schedule && sameSchedule(current, schedule), !schedule ? NOT_VALID
+      items.push(this.item(`${prefix}schedule`, "Backup schedule", describeSchedule(current), schedule ? describeSchedule(schedule) : "Not valid", !takeover && !!schedule && sameSchedule(current, schedule), !schedule ? NOT_VALID
         : planBlocked ? "Daily and flexible schedules are included in Pro and MSP. Community includes one weekly time."
         : planUnknown ? "The plan of this tenant is not known yet, so a flexible schedule cannot be turned on. Import the file again once TenuVault has checked the license." : null, {
         ...((planBlocked || (hosted && planUnknown)) && { feature: "dailySchedule" as const }),
@@ -901,7 +916,7 @@ export class SettingsTransfer {
           : flexible ? "On Community, this schedule runs once a week." : undefined }),
         warning: SCHEDULE_WARNING,
         state: [current, plan, here.storage?.kind],
-        apply: () => void this.deps.schedules.set(schedule!, hosted),
+        apply: () => void this.deps.schedules.set(schedule!, hosted, takeover),
       }))
     }
 
@@ -923,7 +938,7 @@ export class SettingsTransfer {
     return items
   }
 
-  private item(id: string, label: string, current: string, next: string, same: boolean, blocked: string | null, extra: Partial<Pick<TransferItem, "feature" | "warning" | "note">> & { apply?: Candidate["apply"]; state?: unknown } = {}): Omit<Candidate, "group"> {
+  private item(id: string, label: string, current: string, next: string, same: boolean, blocked: string | null, extra: Partial<Pick<TransferItem, "feature" | "warning" | "note" | "named">> & { apply?: Candidate["apply"]; state?: unknown } = {}): Omit<Candidate, "group"> {
     const { apply, state, ...rest } = extra
     const status = blocked ? "blocked" : same ? "same" : "change"
     return {

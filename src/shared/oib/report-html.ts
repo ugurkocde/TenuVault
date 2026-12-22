@@ -1,8 +1,9 @@
 import { CHECK_RESULT_COLORS, CONTROL_STATUS_COLORS, formatReportDate } from "../compliance/presentation"
 import { redactText } from "../compliance/export"
+import { say, sayLocale } from "../localize"
 import { TONES, type MarkerKind, type RgbColor, type Tone } from "../pdf/kit"
 import { luminance, resolveBrandTheme, themeCssVariables, type BrandTheme, type PdfBranding } from "../pdf/theme"
-import { statusTone, type ReportPayload, type ReportSection, type StatusTone } from "./report"
+import { localizedUtcDate, statusTone, type ReportPayload, type ReportSection, type StatusTone } from "./report"
 
 /**
  * OpenIntuneBaseline reports as a standalone HTML document that the main process prints with
@@ -31,10 +32,14 @@ const STATUS_STYLE: Record<StatusTone, { tone: Tone; marker: MarkerKind; color: 
   neutral: { tone: "neutral", marker: "outline", color: SLATE },
 }
 
-const styleOf = (label: string) => STATUS_STYLE[statusTone(label) ?? "neutral"]
-const share = (part: number, whole: number) => whole > 0 ? `${Math.round((part / whole) * 100)}%` : "0%"
+/** The tone of a table cell: the status column of the section, or a known status word in payloads without one. */
+const cellTone = (section: ReportSection, row: number, column: number): StatusTone | undefined =>
+  section.status ? (section.status.column === column ? section.status.tones[row] : undefined) : statusTone(section.rows[row]?.[column] ?? "")
+const share = (part: number, whole: number) => new Intl.NumberFormat(sayLocale("en-GB"), { style: "percent" }).format(whole > 0 ? Math.round((part / whole) * 100) / 100 : 0)
 const count = (value: string) => /^\d{1,9}$/.test(value.trim()) ? Number(value.trim()) : null
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+const policies = (total: number) => total === 1 ? say("{{count}} policy", { count: total }) : say("{{count}} policies", { count: total })
+const rowCount = (total: number) => total === 1 ? say("{{count}} row", { count: total }) : say("{{count}} rows", { count: total })
+const shareOfPolicies = (share: string | number, total: number) => total === 1 ? say("{{share}} of {{count}} policy", { share, count: total }) : say("{{share}} of {{count}} policies", { share, count: total })
 const rgb = (color: RgbColor) => `rgb(${color[0]} ${color[1]} ${color[2]})`
 const fixed = (value: number) => String(Math.round(value * 1000) / 1000)
 
@@ -58,8 +63,8 @@ const MARKER_SHAPES: Record<MarkerKind, string> = {
 const marker = (kind: MarkerKind, color: RgbColor) => `<svg class="mark" viewBox="0 0 10 10" style="color:${rgb(color)}" aria-hidden="true">${MARKER_SHAPES[kind]}</svg>`
 
 /** A status pill with its marker, in the tone of the status. */
-function pill(label: string): string {
-  const style = styleOf(label)
+function pill(label: string, tone: StatusTone): string {
+  const style = STATUS_STYLE[tone]
   return `<span class="pill tone-${style.tone}">${marker(style.marker, style.color)}${text(label.trim())}</span>`
 }
 
@@ -93,7 +98,7 @@ function columnWidths(section: ReportSection): number[] {
     let longest = 5
     for (const word of header.split(/\s+/)) longest = Math.max(longest, word.length * 1.25)
     for (const line of lines) for (const word of line.split(/\s+/)) longest = Math.max(longest, Math.min(word.length, 20))
-    for (const value of values) if (statusTone(value)) longest = Math.max(longest, value.trim().length + 5)
+    for (const [row, value] of values.entries()) if (cellTone(section, row, index)) longest = Math.max(longest, value.trim().length + 5)
     const min = longest + 3
     const lengths = lines.map((line) => line.length).sort((a, b) => a - b)
     return { min, want: Math.max(min, Math.min(lengths[Math.floor((lengths.length - 1) * 0.9)] ?? 0, 70) + 3) }
@@ -236,7 +241,15 @@ function cssString(value: string, max: number): string {
     }
     clipped += char
   }
-  return `"${[...clipped].map((char) => /[A-Za-z0-9 .,:;|()_-]/.test(char) ? char : `\\${char.codePointAt(0)!.toString(16)} `).join("")}"`
+  return `"${cssEscape(clipped)}"`
+}
+
+const cssEscape = (value: string) => [...value].map((char) => /[A-Za-z0-9 .,:;|()_-]/.test(char) ? char : `\\${char.codePointAt(0)!.toString(16)} `).join("")
+
+/** "Page 1 of 9" as CSS content, with the counters where the language puts them. */
+export function pageCounter(): string {
+  return say("Page {{page}} of {{pages}}", { page: "\ue000", pages: "\ue001" }).split(/([\ue000\ue001])/).filter(Boolean)
+    .map((part) => part === "\ue000" ? "counter(page)" : part === "\ue001" ? "counter(pages)" : `"${cssEscape(part)}"`).join(" ")
 }
 
 /**
@@ -252,7 +265,7 @@ function runningHeaderFooter(report: ReportPayload, tenant: string, footer: stri
   @top-left { content: ${cssString(report.title, 64)}; ${top} width: 110mm; font-weight: 700; letter-spacing: 0.15mm; color: var(--strong); }
   @top-right { content: ${cssString(tenant, 52)}; ${top} width: 70mm; text-align: right; }
   @bottom-left { content: ${cssString(footer, 76)}; ${bottom} width: 130mm; }
-  @bottom-right { content: "Page " counter(page) " of " counter(pages); ${bottom} width: 50mm; text-align: right; }
+  @bottom-right { content: ${pageCounter()}; ${bottom} width: 50mm; text-align: right; }
 }
 @page :first { @top-left { content: none; } @top-right { content: none; } @bottom-left { content: none; } @bottom-right { content: none; } }
 `
@@ -282,17 +295,20 @@ export interface OibReportDocument {
  */
 export function buildOibReport(report: ReportPayload, options: { exportedAt: string; branding?: PdfBranding }): OibReportDocument {
   const theme = resolveBrandTheme(options.branding)
-  const tenantEntry = report.meta.find(([label]) => label.trim().toLowerCase() === "tenant")
-  const tenant = tenantEntry?.[1].trim() || report.tenantId
+  const tenantEntry = report.tenantName === undefined ? report.meta.find(([label]) => label.trim().toLowerCase() === "tenant") : undefined
+  const tenant = (report.tenantName ?? tenantEntry?.[1])?.trim() || report.tenantId
   const others = report.meta.filter((entry) => entry !== tenantEntry)
   const short = others.filter(([, value]) => value.length <= SHORT_META)
   const long = others.filter(([, value]) => value.length > SHORT_META)
-  const exported = formatReportDate(options.exportedAt)
-  const eyebrow = report.eyebrow ?? "OpenIntuneBaseline report"
+  const exported = localizedUtcDate(options.exportedAt) ?? formatReportDate(options.exportedAt)
+  const eyebrow = report.eyebrow ?? say("OpenIntuneBaseline report")
   // A white label report names the customer in the footer and nowhere names TenuVault.
   const footer = theme.companyName ? theme.footerText ?? theme.companyName : `TenuVault | ${eyebrow}`
 
-  const summary = (report.summary ?? []).map(([label, value]) => ({ label, value, count: count(value), style: styleOf(label), good: statusTone(label) === "good" }))
+  const summary = (report.summary ?? []).map(([label, value], index) => {
+    const tone = report.summaryTones?.[index] ?? statusTone(label) ?? "neutral"
+    return { label, value, count: count(value), style: STATUS_STYLE[tone], good: tone === "good" }
+  })
   const counted = summary.filter((entry) => entry.count !== null)
   const total = counted.reduce((sum, entry) => sum + entry.count!, 0)
   const good = counted.filter((entry) => entry.good).reduce((sum, entry) => sum + entry.count!, 0)
@@ -306,7 +322,7 @@ export function buildOibReport(report: ReportPayload, options: { exportedAt: str
       : `<span class="company">${text(theme.companyName)}</span>`
     : `${brandMark()}<span class="wordmark">TenuVault</span>`
   const titleSize = report.title.length <= 22 ? 36 : report.title.length <= 30 ? 30 : report.title.length <= 60 ? 26 : 22
-  const coverFacts: Array<[string, string]> = [...short.filter(([, value]) => value.length <= 32).slice(0, 1), ["Exported", exported]]
+  const coverFacts: Array<[string, string]> = [...short.filter(([, value]) => value.length <= 32).slice(0, 1), [say("Exported"), exported]]
   const ringSvg = `<svg class="rings" viewBox="0 0 210 134" aria-hidden="true"><circle cx="173" cy="55" r="70" fill="none" stroke="var(--ring-soft)" stroke-width="0.6"/><circle cx="173" cy="55" r="38" fill="none" stroke="var(--ring-soft)" stroke-width="0.6"/>${ring(173, 55, 56, 10, [{ value: total ? good / total : 0, color: "var(--ring-strong)" }], 1, "var(--ring-soft)")}</svg>`
   const donut = `<svg viewBox="0 0 36 36" aria-hidden="true">${ring(18, 18, 15.8, 4.4, counted.map((entry) => ({ value: entry.count!, color: rgb(entry.style.color) })), Math.max(total, 1), "var(--track)")}</svg>`
   const rowHeight = summary.length > 5 ? 6.6 : summary.length > 4 ? 7.6 : 9.6
@@ -314,10 +330,10 @@ export function buildOibReport(report: ReportPayload, options: { exportedAt: str
 
   // Document control: the fixed cells always print; meta fills the rest, and the full list is in Report details.
   const fixedCells = [
-    { label: "Tenant ID", value: report.tenantId, span: 2 },
-    { label: "Exported", value: exported, span: 1 },
-    ...(theme.preparedBy ? [{ label: "Prepared by", value: theme.preparedBy, span: theme.preparedBy.length > 26 ? 2 : 1 }] : []),
-    ...(theme.classification ? [{ label: "Classification", value: theme.classification, span: theme.classification.length > 26 ? 2 : 1 }] : []),
+    { label: say("Tenant ID"), value: report.tenantId, span: 2 },
+    { label: say("Exported"), value: exported, span: 1 },
+    ...(theme.preparedBy ? [{ label: say("Prepared by"), value: theme.preparedBy, span: theme.preparedBy.length > 26 ? 2 : 1 }] : []),
+    ...(theme.classification ? [{ label: say("Classification"), value: theme.classification, span: theme.classification.length > 26 ? 2 : 1 }] : []),
   ]
   const metaCells = short.map(([label, value]) => ({ label, value, span: value.length > 26 ? 2 : 1 }))
   const fixedUnits = fixedCells.reduce((sum, cell) => sum + cell.span, 0)
@@ -331,7 +347,7 @@ export function buildOibReport(report: ReportPayload, options: { exportedAt: str
     units += cell.span
   }
   const omitted = metaCells.length - shown.length
-  const controlCells = [...shown, ...fixedCells, ...(omitted ? [{ label: "More details", value: `${plural(omitted, "more entry", "more entries")} in Report details`, span: 1 }] : [])]
+  const controlCells = [...shown, ...fixedCells, ...(omitted ? [{ label: say("More details"), value: omitted === 1 ? say("{{count}} more entry in Report details", { count: omitted }) : say("{{count}} more entries in Report details", { count: omitted }), span: 1 }] : [])]
   const control = controlCells.map((cell) => `<div class="control-cell${cell.span === 2 ? " span-2" : ""}"><span>${text(cell.label)}</span><b>${text(cell.value)}</b></div>`).join("")
 
   const cover = `<section class="cover">
@@ -339,31 +355,31 @@ export function buildOibReport(report: ReportPayload, options: { exportedAt: str
 <p class="cover-eyebrow">${text(eyebrow)}</p>
 <div class="cover-titles"><p class="cover-title" style="font-size:${titleSize}pt">${text(report.title)}</p>${report.subtitle ? `<p class="cover-subtitle">${text(report.subtitle)}</p>` : ""}</div>
 <div class="band-rule"></div>
-<div class="tenant"><p class="eyebrow">Tenant</p><p class="tenant-name">${text(tenant)}</p></div>
+<div class="tenant"><p class="eyebrow">${text(say("Tenant"))}</p><p class="tenant-name">${text(tenant)}</p></div>
 <div class="cover-facts">${coverFacts.map(([label, value]) => `<div><span>${text(label)}</span><b>${text(value)}</b></div>`).join("")}</div>
 </div>
-<div class="donut-card">${donut}<p class="donut-value">${share(good, total)}</p><p class="donut-count">${good} of ${plural(total, "policy", "policies")}</p><p class="donut-caption"><b>${text(goodLabel ?? "Summary")}</b><span>Configuration comparison only, not a compliance score</span></p></div>
-<div class="glance"><p class="eyebrow">At a glance</p><div class="glance-rows">${glance}</div></div>
-<div class="control"><p class="eyebrow">Document control</p><div class="control-grid">${control}</div></div>
-<div class="cover-footer"><span>${text(footer)}</span><span>Configuration comparison, not a certification</span></div>
+<div class="donut-card">${donut}<p class="donut-value">${share(good, total)}</p><p class="donut-count">${text(shareOfPolicies(good, total))}</p><p class="donut-caption"><b>${text(goodLabel ?? say("Summary"))}</b><span>${text(say("Configuration comparison only, not a compliance score"))}</span></p></div>
+<div class="glance"><p class="eyebrow">${text(say("At a glance"))}</p><div class="glance-rows">${glance}</div></div>
+<div class="control"><p class="eyebrow">${text(say("Document control"))}</p><div class="control-grid">${control}</div></div>
+<div class="cover-footer"><span>${text(footer)}</span><span>${text(say("Configuration comparison, not a certification"))}</span></div>
 </section>`
 
   // Contents, with the About panel for the long meta values
   const sectionId = (index: number) => `section-${index + 1}`
-  const about = long.length ? `<div class="callout"><div class="callout-icon">!</div><div><b>About this report</b>${long.map(([label, value]) => `<p>${text(`${label}: ${value}`)}</p>`).join("")}</div></div>` : ""
-  const contents = `<section class="page contents">${about}<h1>Contents</h1><ol>
-<li class="toc-top"><a href="#summary"><span>Summary</span><span></span></a></li>
-<li class="toc-top"><a href="#results"><span>Results</span><span></span></a><ol>${report.sections.map((section, index) => `<li class="toc-sub"><a href="#${sectionId(index)}"><span>${text(section.heading)}</span><span>${plural(section.rows.length, "row", "rows")}</span></a></li>`).join("")}</ol></li>
-<li class="toc-top"><a href="#provenance"><span>Provenance and attribution</span><span></span></a></li>
+  const about = long.length ? `<div class="callout"><div class="callout-icon">!</div><div><b>${text(say("About this report"))}</b>${long.map(([label, value]) => `<p>${text(`${label}: ${value}`)}</p>`).join("")}</div></div>` : ""
+  const contents = `<section class="page contents">${about}<h1>${text(say("Contents"))}</h1><ol>
+<li class="toc-top"><a href="#summary"><span>${text(say("Summary"))}</span><span></span></a></li>
+<li class="toc-top"><a href="#results"><span>${text(say("Results"))}</span><span></span></a><ol>${report.sections.map((section, index) => `<li class="toc-sub"><a href="#${sectionId(index)}"><span>${text(section.heading)}</span><span>${text(rowCount(section.rows.length))}</span></a></li>`).join("")}</ol></li>
+<li class="toc-top"><a href="#provenance"><span>${text(say("Provenance and attribution"))}</span><span></span></a></li>
 </ol></section>`
 
   // Summary
   const perRow = counted.length > 5 ? 4 : 5
   const tileRows: string[] = []
   for (let start = 0; start < counted.length; start += perRow) {
-    tileRows.push(`<div class="tiles">${counted.slice(start, start + perRow).map((entry) => `<div class="tile"><div class="key">${marker(entry.style.marker, entry.style.color)}<span>${text(entry.label)}</span></div><div class="value" style="color:${entry.count ? `var(--${entry.style.tone}-text)` : "var(--faint)"}">${text(entry.value)}</div><div class="caption">${share(entry.count!, total)} of ${plural(total, "policy", "policies")}</div></div>`).join("")}</div>`)
+    tileRows.push(`<div class="tiles">${counted.slice(start, start + perRow).map((entry) => `<div class="tile"><div class="key">${marker(entry.style.marker, entry.style.color)}<span>${text(entry.label)}</span></div><div class="value" style="color:${entry.count ? `var(--${entry.style.tone}-text)` : "var(--faint)"}">${text(entry.value)}</div><div class="caption">${text(shareOfPolicies(share(entry.count!, total), total))}</div></div>`).join("")}</div>`)
   }
-  const distribution = counted.length ? `<div class="distribution"><div class="heading"><p class="title">Status distribution</p><span class="note">${plural(total, "policy", "policies")}</span></div>
+  const distribution = counted.length ? `<div class="distribution"><div class="heading"><p class="title">${text(say("Status distribution"))}</p><span class="note">${text(policies(total))}</span></div>
 <div class="bar">${counted.filter((entry) => entry.count! > 0).map((entry) => `<span style="flex:${entry.count} 1 0;background:${rgb(entry.style.color)}"></span>`).join("")}</div>
 <div class="legend">${counted.filter((entry) => entry.count! > 0).map((entry) => `<span>${marker(entry.style.marker, entry.style.color)}<b>${entry.count}</b>${text(entry.label)}, ${share(entry.count!, total)}</span>`).join("")}</div></div>` : ""
   const facts = (items: Array<{ label: string; value: string; wide?: boolean }>) => {
@@ -375,37 +391,40 @@ export function buildOibReport(report: ReportPayload, options: { exportedAt: str
     }
     return `<div class="facts">${rows.map((row) => `<div class="fact-row${row[0]!.wide ? " wide" : ""}">${row.map((item) => `<div class="fact"><span>${text(item.label)}</span><b>${text(item.value)}</b></div>`).join("")}</div>`).join("")}</div>`
   }
-  const summaryPage = `<section class="page" id="summary"><div class="page-title"><p class="page-eyebrow">Summary</p><h1>Summary</h1>${report.subtitle ? `<p class="lead">${text(report.subtitle)}</p>` : ""}</div>
+  const summaryPage = `<section class="page" id="summary"><div class="page-title"><p class="page-eyebrow">${text(say("Summary"))}</p><h1>${text(say("Summary"))}</h1>${report.subtitle ? `<p class="lead">${text(report.subtitle)}</p>` : ""}</div>
 ${tileRows.join("")}${distribution}
-<div class="heading"><p class="title">Report details</p></div>
-${facts([{ label: "Tenant", value: tenant, wide: tenant.length > 40 }, ...others.map(([label, value]) => ({ label, value, wide: value.length > 40 }))])}
+<div class="heading"><p class="title">${text(say("Report details"))}</p></div>
+${facts([{ label: say("Tenant"), value: tenant, wide: tenant.length > 40 }, ...others.map(([label, value]) => ({ label, value, wide: value.length > 40 }))])}
 </section>`
 
   // Results
   const results = report.sections.map((section, index) => {
-    const status = statusTone(section.heading)
+    const status = section.tone ?? statusTone(section.heading)
     // The note sits outside the h2, so the bookmark reads as the section name.
-    const heading = `<div class="heading"><h2 class="title">${status ? marker(styleOf(section.heading).marker, styleOf(section.heading).color) : ""}${text(section.heading)}</h2><span class="note">${plural(section.rows.length, "row", "rows")}</span></div>`
+    const heading = `<div class="heading"><h2 class="title">${status ? marker(STATUS_STYLE[status].marker, STATUS_STYLE[status].color) : ""}${text(section.heading)}</h2><span class="note">${text(rowCount(section.rows.length))}</span></div>`
     const lead = section.note ? `<p class="section-lead">${text(section.note)}</p>` : ""
     const body = section.rows.length
-      ? `<table><colgroup>${columnWidths(section).map((width) => `<col style="width:${width}%">`).join("")}</colgroup><thead><tr>${section.columns.map((column) => `<th>${text(column)}</th>`).join("")}</tr></thead><tbody>${section.rows.map((row) => `<tr>${row.map((value) => `<td>${statusTone(value) ? pill(value) : text(value)}</td>`).join("")}</tr>`).join("")}</tbody></table>`
-      : `<p class="empty">Nothing to report.</p>`
+      ? `<table><colgroup>${columnWidths(section).map((width) => `<col style="width:${width}%">`).join("")}</colgroup><thead><tr>${section.columns.map((column) => `<th>${text(column)}</th>`).join("")}</tr></thead><tbody>${section.rows.map((row, rowIndex) => `<tr>${row.map((value, column) => {
+        const tone = cellTone(section, rowIndex, column)
+        return `<td>${tone ? pill(value, tone) : text(value)}</td>`
+      }).join("")}</tr>`).join("")}</tbody></table>`
+      : `<p class="empty">${text(say("Nothing to report."))}</p>`
     return `<section class="section" id="${sectionId(index)}"><div class="section-head">${heading}${lead}</div>${body}</section>`
   }).join("\n")
-  const resultsPage = `<section class="page" id="results"><div class="page-title"><p class="page-eyebrow">Results</p><h1>Results</h1></div>
+  const resultsPage = `<section class="page" id="results"><div class="page-title"><p class="page-eyebrow">${text(say("Results"))}</p><h1>${text(say("Results"))}</h1></div>
 ${results}</section>`
 
   // Provenance; the content licence prints verbatim, also on white label reports.
-  const provenance = `<section class="provenance" id="provenance"><div class="page-title"><p class="page-eyebrow">Provenance</p><h1>Provenance and attribution</h1></div>
+  const provenance = `<section class="provenance" id="provenance"><div class="page-title"><p class="page-eyebrow">${text(say("Provenance"))}</p><h1>${text(say("Provenance and attribution"))}</h1></div>
 ${facts([
-    { label: "Report", value: report.title, wide: true },
-    { label: "Tenant ID", value: report.tenantId },
-    { label: "Exported", value: exported },
-    ...(theme.companyName ? [] : [{ label: "Generated by", value: "TenuVault" }]),
-    { label: "Source", value: "Results shown in the app at the time of export; the tenant was not read again.", wide: true },
+    { label: say("Report"), value: report.title, wide: true },
+    { label: say("Tenant ID"), value: report.tenantId },
+    { label: say("Exported"), value: exported },
+    ...(theme.companyName ? [] : [{ label: say("Generated by"), value: "TenuVault" }]),
+    { label: say("Source"), value: say("Results shown in the app at the time of export; the tenant was not read again."), wide: true },
   ])}${report.attribution ? `<p class="attribution">${text(report.attribution)}</p>` : ""}</section>`
 
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><title>${text(report.title)}</title><style>${rootVariables(theme)}${STYLE}${runningHeaderFooter(report, tenant, footer)}</style></head><body>
+  const html = `<!doctype html><html lang="${escapeHtml(sayLocale("en"))}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:"><title>${text(report.title)}</title><style>${rootVariables(theme)}${STYLE}${runningHeaderFooter(report, tenant, footer)}</style></head><body>
 ${cover}
 ${contents}
 ${summaryPage}

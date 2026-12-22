@@ -13,6 +13,11 @@ const state = vi.hoisted(() => ({
   select: vi.fn(),
   setParams: vi.fn(),
 }))
+// This test calls the page directly and drives its effects without mounting React.
+vi.mock("@desktop/lib/i18n", async (original) => {
+  const module = await original<typeof import("../src/renderer/lib/i18n")>()
+  return { ...module, useUiText: () => module.uiText }
+})
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useState: (initial: unknown) => [initial, vi.fn()],

@@ -122,7 +122,7 @@ The standard wizard below handles supported Intune and Conditional Access polici
 
 **How to restore** shows how many items are selected and offers the restore options:
 
-* **Create copies**: "Each item is created next to the current one with a [Restored] name. Nothing existing changes."
+* **Create copies**: "Each item is created next to the current one, with a prefix in front of its name. Nothing existing changes." **Copy name prefix** sets that prefix; it starts as `[Restored]`.
 * **Replace in place**: "Items that still exist are put back to the backed-up version. Deleted items are recreated with their original name. Items that already match are left alone."
 * **Restore assignments**: "Assign restored items to the same groups and filters as in the backup."
 * **Where**: on Pro, **Copy to** *the other tenant of your license* sends unassigned copies there. On MSP, **Copy to other tenants instead** sends copies to any connected tenants. Leave every tenant unchecked to restore to the selected tenant.
@@ -144,7 +144,7 @@ A row of counters summarizes the plan, and the list below shows one label per it
 
 | Label | Meaning |
 | --- | --- |
-| **Create a [Restored] copy** | A new copy is created next to the current item. |
+| **Create a copy** | A new copy is created next to the current item. |
 | **Copy to the chosen tenants** | A copy is created in each selected target tenant. |
 | **Recreate: deleted from the tenant** | The item no longer exists and is recreated under its original name. |
 | **Overwrite the current version** | The item exists but differs from the backup, and is put back to the backed-up version. |
@@ -193,7 +193,7 @@ When the restore ends, the heading changes to **Restore finished** and a summary
 
 | Outcome | Meaning |
 | --- | --- |
-| **Created a [Restored] copy** | A copy was created in this tenant. |
+| **Created a [Restored] copy** | A copy was created in this tenant. The outcome names the prefix you chose. |
 | **Recreated** | A deleted item was created again under its original name. |
 | **Put back to the backed-up version** | An existing item was updated in place. |
 | **Copied** | A copy was created in the target tenant shown before the item name. |

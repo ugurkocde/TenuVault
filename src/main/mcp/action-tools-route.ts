@@ -14,7 +14,7 @@ import type { RouteModule } from "../api/host"
 import { bindRestoreConnection, previewIdentityRestore } from "../restore/dispatch"
 import { isEntraConfiguration } from "../restore/entra-configuration"
 import { plainText } from "./activity"
-import { policyFields } from "./backup-diff"
+import { liveFields } from "./backup-diff"
 import { delegatedToken, McpBackupReader, type ReadContext } from "./backup-reader"
 import { readGraph } from "./live-comparison"
 import { redactMcpPayload, REDACTED } from "./redactor"
@@ -35,7 +35,7 @@ const directoryReview = "Use the dedicated directory review in TenuVault for thi
 
 function reviewLines(current: Item, desired: Item): string[] {
   // Redact the source structures before turning values into display text.
-  const { fields, fieldsTruncated } = policyFields(current, desired, 8192)
+  const { fields, fieldsTruncated } = liveFields(current, desired, 8192)
   const lines = fields.slice(0, 18).map(change =>
     `${change.field}: ${JSON.stringify(change.oldValue) ?? "—"} → ${JSON.stringify(change.newValue) ?? "—"}`)
   if (fieldsTruncated || fields.length > 18) lines.push("Only part of this comparison is shown. Review the full policy in TenuVault.")
@@ -115,7 +115,9 @@ async function previewRestore(ctx: ReadContext, body: McpActionToolsBody) {
               const compareAssignments = body.includeAssignments && !assignmentsUnread(type, snapshot)
               const same = sameSnapshot(wanted, now) && (!compareAssignments || sameSnapshot(snapshot.assignments ?? [], current.assignments ?? []))
               predicted = same ? "skip_unchanged" : "update_in_place"
-              if (!same) diffSummary = compareAssignments ? reviewLines(current, snapshot) : reviewLines(now, wanted)
+              if (!same) diffSummary = compareAssignments
+                ? reviewLines({ ...now, assignments: current.assignments ?? [] }, { ...wanted, assignments: snapshot.assignments ?? [] })
+                : reviewLines(now, wanted)
             } else {
               blocker = caps.blocker
               liveHash = MCP_LIVE_ABSENT

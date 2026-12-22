@@ -59,6 +59,8 @@ describe("Overview sign-in load failure", () => {
     act(() => root.render(createElement(MemoryRouter, null, createElement(OverviewPage))))
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
 
+    expect(container.querySelector("dl > div > dt")?.textContent).toBe("Account")
+    expect(container.querySelector("dl > div > div > dt")).toBeNull()
     const alerts = [...container.querySelectorAll('[role="alert"]')].map((node) => node.textContent).join(" ")
     expect(alerts).toContain("accounts IPC down")
     expect(container.textContent).toContain("Sign-in unknown")

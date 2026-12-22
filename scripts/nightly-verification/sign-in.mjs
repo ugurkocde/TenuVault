@@ -20,15 +20,12 @@ import { createRequire } from "node:module"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { assert, checker, launch, sleep } from "./app.mjs"
+import { startSignIn } from "./connect.mjs"
 import { completeLogin, signInEach } from "./login.mjs"
 import { hidden, hide, maskedCapture, maskPage, matchesTestAccount } from "./secrets.mjs"
 
 const SECRETS = ["TENUVAULT_E2E_TENANT_ID", "TENUVAULT_E2E_CLIENT_ID", "TENUVAULT_E2E_USERNAME", "TENUVAULT_E2E_PASSWORD"]
 const BROWSERS = ["chromium", "firefox", "webkit", "msedge"]
-const EXISTING_REGISTRATION = "I already have an app registration"
-
-const enabledButton = (label) =>
-  `[...document.querySelectorAll("button")].find(button => !button.disabled && button.textContent.trim() === ${JSON.stringify(label)})`
 
 const appPath = process.env.NIGHTLY_VERIFY_APP
 const browsers = (process.argv[2] ?? "chromium").split(",").map((name) => name.trim()).filter(Boolean)
@@ -48,27 +45,7 @@ async function signInWith(browserName, playwright, secrets) {
   let browser = null
   try {
     app = await launch(appPath, profile, shotsDir)
-    assert(await app.waitForText("Welcome to TenuVault", 60_000), "The welcome screen did not appear.")
-    await app.click("Connect your tenant")
-    const ownApp = `document.querySelector('button[data-sign-in-method="ownApp"]:enabled')`
-    const services = enabledButton("Continue with Intune")
-    const existingRegistration = enabledButton(EXISTING_REGISTRATION)
-    assert(await app.waitFor(`Boolean(${ownApp} || ${services} || ${existingRegistration})`), "The sign-in method, service choice or tenant connection step did not open.")
-    const hasMethodChoice = await app.evaluate(`Boolean(${ownApp})`)
-    if (hasMethodChoice) {
-      await app.evaluate(`${ownApp}.click()`)
-    } else if (await app.evaluate(`Boolean(${services})`)) {
-      await app.click("Continue with Intune")
-    }
-    assert(await app.waitFor(`Boolean(${existingRegistration})`), "The tenant setup did not open.")
-    // The wizard puts the existing-registration button inside a collapsed section.
-    await app.evaluate(`${existingRegistration}.closest("details:not([open])")?.querySelector("summary")?.click()`)
-    await app.click(EXISTING_REGISTRATION)
-    assert(await app.waitFor(`Boolean(document.querySelector("input#tenant") && document.querySelector("input#clientId"))`), "The sign-in step did not open.")
-    await app.fill("input#tenant", secrets.TENUVAULT_E2E_TENANT_ID)
-    await app.fill("input#clientId", secrets.TENUVAULT_E2E_CLIENT_ID)
-    await app.click("Sign in with Microsoft")
-    assert(await app.waitFor(`/Complete the sign-in in your browser|Finish signing in in your browser/.test(document.body.innerText)`), "The app did not start the sign-in.")
+    const hasMethodChoice = await startSignIn(app, secrets.TENUVAULT_E2E_TENANT_ID, secrets.TENUVAULT_E2E_CLIENT_ID)
 
     // The link the sign-in recovery panel's "Copy sign-in link" copies, for another browser.
     let link = ""

@@ -138,7 +138,8 @@ export async function runManagedTick(host: Runner, tenant: string, now: Date): P
       // The slot follows the job's status and failures, never its coverage, like every scheduled backup.
       const live = job && scheduledResult(job)
       policies.finish(tenant, token, reconciled ? {
-        status: reconciled.status === "Cancelled" ? "Cancelled" : reconciled.retry ? "Failed" : "Completed", message: "Stored run: " + reconciled.status, reconciliationOnly: true,
+        status: reconciled.status === "Cancelled" ? "Cancelled" : reconciled.retry ? "Failed" : "Completed",
+        message: "Stored run: " + reconciled.status, reconciliationOnly: true, retry: reconciled.retry,
       }
         : live ?? { status: "Failed", message: "Managed backup could not start", reconciliationOnly: !!claim.pending }, pending)
     }

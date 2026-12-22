@@ -41,12 +41,12 @@ describe("New-TenuVaultBackupReader.ps1", () => {
   })
 
   describe.runIf(Boolean(powershell))("run against stand-ins for the Microsoft Graph commands", () => {
-    function run(args: Record<string, unknown> = {}, state: { existing?: boolean; assigned?: string[]; offered?: string[] } = {}) {
+    function run(args: Record<string, unknown> = {}, state: { existing?: boolean; assigned?: string[]; offered?: string[]; principalType?: string } = {}) {
       const dir = mkdtempSync(join(tmpdir(), "reader-script-"))
       try {
         const file = (name: string) => join(dir, name)
         writeFileSync(file("reader.cer"), createSelfSignedCertificate("TenuVault Backup Reader (TEST)", 365, new Date()).certificatePem)
-        writeFileSync(file("arguments.json"), JSON.stringify({ CertificatePath: file("reader.cer"), ...args }))
+        writeFileSync(file("arguments.json"), JSON.stringify({ ...(args.ManagedIdentityObjectId ? {} : { CertificatePath: file("reader.cer") }), ...args }))
         writeFileSync(file("state.json"), JSON.stringify({ offered: knownPermissions("application")[0]!.permissions, existing: false, assigned: [], ...state }))
         const result = spawnSync(powershell!, ["-NoProfile", "-NonInteractive", "-File", resolve("test/fixtures/backup-reader/reader-harness.ps1"), "-Script", resolve("resources/New-TenuVaultBackupReader.ps1"), "-ArgumentsFile", file("arguments.json"), "-StateFile", file("state.json"), "-OutputFile", file("calls.json")], { encoding: "utf8", timeout: 60_000 })
         const calls = existsSync(file("calls.json")) ? (JSON.parse(readFileSync(file("calls.json"), "utf8").replace(/^\uFEFF/, "")) as { Name: string; Value: unknown }[]) : []
@@ -57,6 +57,31 @@ describe("New-TenuVaultBackupReader.ps1", () => {
         rmSync(dir, { recursive: true, force: true })
       }
     }
+
+    const IDENTITY = "77777777-7777-4777-8777-777777777777"
+    it("assigns only the read permissions to a managed identity and creates no app registration", () => {
+      const result = run({ ManagedIdentityObjectId: IDENTITY }, { principalType: "ManagedIdentity", assigned: [FIVE[0]!] })
+      expect(result.code, result.text).toBe(0)
+      expect([...result.granted].sort()).toEqual(FIVE.slice(1).sort())
+      expect(result.removed).toEqual([])
+      expect(result.calls.map((call) => call.Name)).not.toContain("create")
+      expect(result.text).toContain("55555555-5555-4555-8555-555555555555")
+    })
+
+    it("refuses a managed identity that holds another permission, and never removes it", () => {
+      const result = run({ ManagedIdentityObjectId: IDENTITY }, { principalType: "ManagedIdentity", assigned: [CONDITIONAL_ACCESS_ROLE] })
+      expect(result.code).toBe(1)
+      expect(result.text).toContain("holds other Microsoft Graph permissions: Policy.Read.All")
+      expect(result.granted).toEqual([])
+      expect(result.removed).toEqual([])
+    })
+
+    it("refuses an object that is not a managed identity", () => {
+      const result = run({ ManagedIdentityObjectId: IDENTITY }, { principalType: "Application" })
+      expect(result.code).toBe(1)
+      expect(result.text).toContain("is not a managed identity")
+      expect(result.granted).toEqual([])
+    })
 
     it.each([resolve("resources/New-TenuVaultBackupReader.ps1"), resolve("test/fixtures/backup-reader/reader-harness.ps1")])("parses %s with no edition-specific syntax", (file) => {
       const result = spawnSync(powershell!, ["-NoProfile", "-File", resolve("test/fixtures/app-registration/parse-script.ps1"), "-Script", file], { encoding: "utf8" })

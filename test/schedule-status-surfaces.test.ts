@@ -21,6 +21,11 @@ const state = vi.hoisted(() => ({
   selectTenant: vi.fn(),
   plan: null as string | null,
 }))
+// The click test inspects the element tree directly, outside a React render.
+vi.mock("@desktop/lib/i18n", async (original) => {
+  const module = await original<typeof import("../src/renderer/lib/i18n")>()
+  return { ...module, useUiText: () => module.uiText }
+})
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useEffect: () => undefined,
@@ -267,6 +272,20 @@ describe("Dashboard backup counts", () => {
       expect(markup).toContain(`<p class="mt-2 text-xs text-gray-500">Last automatic backup cancelled ${formatWhen(schedule.lastAttemptAt)}</p>`)
       expect(markup).not.toContain("before a backup was saved")
     }
+  })
+
+  it("marks a heading as an action only when it is not the name of a tenant", async () => {
+    state.plan = "pro"
+    const entry = (id: string, action: string, eventType: string, job?: object) => ({ id, timestamp: hoursAgo(2).toISOString(), eventType, action, resource: { type: "backup", id, name: action }, result: "SUCCESS", severity: "INFO", job })
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => String(input).includes("audit/logs")
+      ? Response.json({ data: [entry("a", "Complete backup", "BACKUP_COMPLETED", { stage: "terminal" }), entry("b", "Restore policy as an unassigned copy", "POLICY_RESTORED")] })
+      : Response.json(String(input).includes("list-backups") ? { backups: [] } : [])))
+    useDashboardStats("7d", 42)
+    const activity = (await state.queryFn!()).recentActivity as Array<{ id: string; tenant: string; actionHeading?: boolean }>
+    const heading = (id: string) => activity.find((item) => item.id === id)!
+    expect(heading("a").actionHeading).toBe(false)
+    expect(heading("a").tenant).not.toBe("Complete backup")
+    expect(heading("b")).toMatchObject({ tenant: "Restore policy as an unassigned copy", actionHeading: true })
   })
 
   it("lists a cancelled backup and a cancel in the audit log in Recent activity in grey, and does not make the tenant critical", async () => {

@@ -2,6 +2,8 @@ import { restoreApprovals, type OibApprovalLink } from "../storage/restore-appro
 import { isLocalAccount } from "../storage/blob-emulator"
 import { allows, CIS_FRAMEWORKS, OTHER_TENANT_RESTORE_NOTE, upgradeMessage, type Feature, type Plan } from "../../shared/plans"
 import { featureRouteFeatures, isFeatureRoute } from "../../shared/feature-routes"
+import { DRILL_PREFIX } from "../../shared/intune/drill"
+import { expandedEntraScope } from "../../shared/intune/entra-scope"
 import { isGuid } from "../../shared/security"
 
 // Framework report exports: native comparisons and saved policy pack assessments.
@@ -52,15 +54,15 @@ export function requiredFeatures(pathname: string, body: Record<string, unknown>
       if (body.restoreType !== "selective" || selected > 1) features.push("fullRestore")
       if (body.mode === "replace") features.push("replaceRestore")
       if (body.assignments === true) features.push("restoreAssignments")
-      // Only a recovery drill names its copies with a prefix.
-      if (body.prefix !== undefined) features.push("recoveryDrill")
+      // Any plan may choose the prefix of its copies. The prefix of recovery drills is part of that feature.
+      if (body.prefix === DRILL_PREFIX) features.push("recoveryDrill")
       return features
     }
     case "/api/restore-configuration":
       return body.operation === "update" ? ["replaceRestore"] : []
-    // Lab only: the identity recovery overview is read-only but shows Pro directory restore.
+    // Release builds leave the identity recovery route to return its own 404.
     case "/api/identity-recovery":
-      return ["directoryRestore"]
+      return expandedEntraScope ? ["directoryRestore"] : []
     case "/api/restore-directory":
       // Saved-page cancellation, read-only reconciliation and local discard remain available after a plan ends.
       return body.action === "cancel" || body.action === "discard" || body.action === "reconcile" ? [] : ["directoryRestore"]

@@ -79,6 +79,27 @@ describe("tenant trial UI", () => {
       expect(button).toBeTruthy()
       await act(async () => button!.click())
     }
+    it("labels an MSP trial and offers both plans after it ends", async () => {
+      tenant.plan = "msp"
+      expect(licenseChipState(state.status!).label).toBe("Trial")
+      await render(createElement(TenantTrialLine, { tenant }))
+      expect(container.textContent).toContain("Trial · 5 days left")
+      await click("What's included")
+      expect(container.textContent).toContain("golden standards")
+      await render(createElement(TenantTrialCard, { tenant }))
+      expect(container.textContent).not.toContain("Pro trial")
+      await click("Use Community instead")
+      expect(document.body.textContent).toContain("End the trial now?")
+      await inDialog("Keep the trial")
+      Object.assign(tenant, { trialPlan: "msp", plan: "community", entitled: false, trial: false, source: null, trialEndsAt: new Date(Date.now() - day).toISOString() })
+      await render(createElement(TenantTrialNotices))
+      expect(container.textContent).toContain("Trial ended")
+      expect(container.textContent).toContain("Buy Pro")
+      await click("Buy MSP")
+      expect(state.open).toHaveBeenCalledWith("checkout", { source: "trial-end", plan: "msp" })
+    })
+
+
     it("asks first and keeps the trial when the admin backs out", async () => {
       await render(createElement(TenantTrialCard, { tenant }))
       expect(dialog()).toBeNull()
@@ -397,6 +418,18 @@ describe("tenant trial UI", () => {
     await click("Continue on Community")
     expect(state.action).toHaveBeenCalledWith("tenant", "acknowledge")
   })
+  it("shows a refused trial once when the refreshed status repeats the error", async () => {
+    const refusal = "This tenant already had a Pro trial."
+    Object.assign(tenant, { entitled: false, activated: false, source: null, trial: false })
+    state.start.mockRejectedValueOnce(new Error(refusal))
+    state.refresh.mockImplementationOnce(async () => {
+      Object.assign(tenant, { trialRefusal: refusal, trialRefusalPermanent: true })
+    })
+    await render(createElement(TenantTrialOptions))
+    await click("Try Pro free")
+    expect(container.textContent!.split(refusal)).toHaveLength(2)
+    expect(container.textContent).not.toContain("Try Pro free")
+  })
   it("offers opt-in and shows a refusal", async () => {
     tenant.entitled = false
     tenant.activated = false
@@ -409,12 +442,12 @@ describe("tenant trial UI", () => {
     expect(container.textContent).toContain(tenant.trialRefusal)
     expect(container.querySelector("button")).toBeNull()
   })
-  it.each([true, false])("keeps the email form only when trials are off (%s)", async enabled => {
+  it.each([true, false])("never treats the tenant switch as an email offer (%s)", async enabled => {
     state.status!.tenantTrialsEnabled = enabled
     await render(createElement(TrialOrKey, { source: "test" }))
-    expect(container.textContent?.includes("Try Pro free for 30 days")).toBe(!enabled)
+    expect(container.textContent).not.toContain("Try Pro free for 30 days")
     expect(container.textContent).toContain("I have a license key")
-    if (!enabled) { await click("Try Pro free for 30 days, no card"); expect(container.querySelector('input[type="email"]')).toBeTruthy() }
+    expect(container.querySelector('input[type="email"]')).toBeNull()
   })
   it("acknowledges an ended tenant independently of another tenant's welcome", async () => {
     const ended = { ...tenant, tenantId: "ended", entitled: false, activated: false, source: null, trial: false, trialEndsAt: new Date(Date.now() - day).toISOString() }
@@ -540,8 +573,8 @@ describe("shared trial actions", () => {
     expect(container.textContent).toContain("Questions,")
     expect(container.textContent).toContain("You can extend once, from")
   })
-  it("leaves setup contact empty even when the sign-in name looks like an email", async () => {
-    await render(createElement(PlanContext, { tenantId: "tenant", username: "signin@contoso.onmicrosoft.com" }))
+  it("leaves the setup contact empty", async () => {
+    await render(createElement(PlanContext, { tenantId: "tenant" }))
     expect(container.textContent).toContain(`Pro trial started: 5 days, until ${formatDate(tenant.trialEndsAt!)}`)
     expect(container.textContent).toContain("Nothing is charged and no card is on file. When the trial ends, this tenant continues on Community Free by itself.")
     expect((container.querySelector('input[type="email"]') as HTMLInputElement).value).toBe("")

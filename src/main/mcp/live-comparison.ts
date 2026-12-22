@@ -4,9 +4,11 @@ import { assignmentsUnread } from "../../shared/intune/read"
 import { typeForFolder } from "../../shared/intune/registry"
 import { backupNeed, meets } from "../../shared/services/modules"
 import { mcpGraphGrant } from "./restore-guards"
-import { assignmentDiff, policyFields } from "./backup-diff"
+import { assignmentDiff, liveFields } from "./backup-diff"
 import { delegatedToken, publicItem, type BackupItem, type McpBackupReader, type ReadContext } from "./backup-reader"
 import { McpRequestError } from "./route-adapter"
+
+const itemType = (folder: string) => typeForFolder(folder === "DeviceCompliancePolicies" ? "CompliancePolicies" : folder)
 
 export function readGraph(token: string, context: ReadContext): GraphCall {
   const caller = graphCaller(token, (input, init) => fetch(input, { ...init, signal: context.signal }), {
@@ -29,7 +31,7 @@ export async function auditGraph(context: ReadContext): Promise<GraphCall | null
 
 export async function compareWithLive(context: ReadContext, backup: McpBackupReader, items: BackupItem[]) {
   const supported = items.some(item => {
-    const type = typeForFolder(item.folder)
+    const type = itemType(item.folder)
     return type && type.volume !== "large"
   })
   let graph: GraphCall | undefined
@@ -53,7 +55,7 @@ export async function compareWithLive(context: ReadContext, backup: McpBackupRea
   for (const item of items) {
     context.signal.throwIfAborted()
     const base = publicItem(item)
-    const type = typeForFolder(item.folder)
+    const type = itemType(item.folder)
     const need = type && backupNeed(type.folder, "delegated")
     if (!type || type.volume === "large" || need === "unsupported" || !graph) {
       results.push({ ...base, status: "unsupported" })
@@ -73,7 +75,7 @@ export async function compareWithLive(context: ReadContext, backup: McpBackupRea
       const { assignments: _b, ...now } = current
       const matches = sameSnapshot(wanted, now) && (assignmentsUnread(type, snapshot) ||
         sameSnapshot(snapshot.assignments ?? [], current.assignments ?? []))
-      results.push({ ...base, status: matches ? "matches" : "modified", ...policyFields(wanted, now, 4096), assignments: assignmentDiff(type, snapshot, current) })
+      results.push({ ...base, status: matches ? "matches" : "modified", ...liveFields(wanted, now, 4096), assignments: assignmentDiff(type, snapshot, current) })
     } catch (error) {
       context.signal.throwIfAborted()
       if (error instanceof McpRequestError && error.status === 401) signInRequired = true

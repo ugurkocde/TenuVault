@@ -1,3 +1,5 @@
+import { known, sayLocale } from "../../shared/localize"
+import { escapeHtml } from "../../shared/oib/report-html"
 import { signedInTenant } from "./onboarding-tenant"
 import {
   InteractionRequiredAuthError,
@@ -235,10 +237,11 @@ const MARK_STYLE = `.mark{display:block;margin:0 auto 1.1rem;animation:pop .35s 
 @keyframes pop{50%{transform:scale(1.08)}}
 @media (prefers-reduced-motion:reduce){.mark,.ring,.sign{animation:none}.ring,.sign{stroke-dashoffset:0}.ring{fill:var(--tint)}}`
 
-/** The page the browser shows when a sign-in comes back to this computer. The texts are fixed, never user input. */
-export function page(title: string, message: string, kind: keyof typeof MARKS = "success"): string {
+/** The page the browser shows when a sign-in comes back to this computer. The texts are fixed, never user input, and follow the interface language. */
+export function page(titleText: string, messageText: string, kind: keyof typeof MARKS = "success"): string {
+  const [title, message] = [escapeHtml(known(titleText)), escapeHtml(known(messageText))]
   const mark = MARKS[kind]
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style>${MARK_STYLE}</style></head>
+  return `<!doctype html><html lang="${sayLocale("en")}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style>${MARK_STYLE}</style></head>
 <body style="font-family:Segoe UI,system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f8fafc;color:#0f172a">
 <main style="max-width:34rem;margin:1rem;padding:2.25rem 2.5rem;background:#fff;border-radius:1rem;box-shadow:0 1px 3px rgba(15,23,42,.15);text-align:center">
 <svg class="mark" viewBox="0 0 52 52" width="76" height="76" aria-hidden="true" style="--tint:${mark.tint};--length:${mark.length}"><circle class="ring" cx="26" cy="26" r="24" fill="transparent" stroke="${mark.color}" stroke-width="3"/><path class="sign" d="${mark.path}" fill="none" stroke="${mark.color}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="${mark.length}"/></svg>
@@ -246,8 +249,8 @@ export function page(title: string, message: string, kind: keyof typeof MARKS = 
 }
 
 // The headline is what the admin has to do next, because the browser is in front at this point.
-const SUCCESS_PAGE = page("Go back to TenuVault", "You are signed in. You can close this tab.")
-export const ERROR_PAGE = page("Sign-in failed", "Go back to TenuVault for details. You can close this tab.", "error")
+const successPage = () => page("Go back to TenuVault", "You are signed in. You can close this tab.")
+export const errorPage = () => page("Sign-in failed", "Go back to TenuVault for details. You can close this tab.", "error")
 
 /**
  * Delegated Microsoft Entra sign-in for the admin using the app.
@@ -674,8 +677,8 @@ export class AuthManager {
         if (cancellable) this.link = { url, owner }
         return this.host.openBrowser(url)
       },
-      successPage: SUCCESS_PAGE,
-      errorPage: prompt === "none" ? page("Return to TenuVault to continue.", "You can close this tab.") : ERROR_PAGE,
+      successPage: successPage(),
+      errorPage: prompt === "none" ? page("Return to TenuVault to continue.", "You can close this tab.") : errorPage(),
       signal: controller.signal,
       // The browser answered: the code is redeemed now, and a cancel or timeout no longer applies.
       onAnswer: () => {

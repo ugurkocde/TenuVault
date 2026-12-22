@@ -1,6 +1,6 @@
 import { BackupScheduler } from "../../src/main/backup/scheduler"
 import { HostedSettingsSync } from "../../src/main/hosted-settings/service"
-import { OTHER_SCHEDULE_OWNER, type HostedSettingsState } from "../../src/shared/hosted-settings"
+import { OTHER_SCHEDULE_OWNER, SHARED_ACCESS_PAUSE, UNCONFIRMED_SCHEDULE_OWNER, type HostedSettingsState } from "../../src/shared/hosted-settings"
 import { memoryStore } from "../helpers"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
@@ -11,7 +11,7 @@ vi.mock("../../src/renderer/components/ServiceBackupNotice", () => ({ ServiceBac
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const scheduleState = vi.hoisted(() => ({ current: [] as unknown[], set: vi.fn(async () => []) }))
+const scheduleState = vi.hoisted(() => ({ saved: true, current: [] as unknown[], set: vi.fn(async () => []) }))
 const hosted = vi.hoisted(() => ({ api: undefined as object | undefined, tenantId: "aaaaaaaa-1111-4111-8111-111111111111" }))
 const licenseStatus = vi.hoisted(() => ({ current: null as unknown }))
 
@@ -23,7 +23,7 @@ vi.mock("../../src/renderer/lib/bridge", () => ({
     preferences: { get: async () => ({ startAtLogin: false, keepRunningInTray: true, retentionDays: 30, autoUpdate: true, nightlyUpdates: false, autoUpdateManaged: false }), set: async () => ({}) },
     backgroundLaunch: { status: async () => ({ supported: true, installed: false }) },
     backupReader: { status: async () => ({ supported: true, available: false, reader: null }) },
-    backups: { scope: () => new Promise(() => undefined), settings: async () => ({ localFolder: "/tmp/backups", keyFingerprint: "AAAA", recoveryExported: true, hasLocalBackups: false }) },
+    backups: { exportRecoveryKey: async () => ({ saved: scheduleState.saved = true }), scope: () => new Promise(() => undefined), settings: async () => ({ localFolder: "/tmp/backups", keyFingerprint: "AAAA", recoveryExported: scheduleState.saved, hasLocalBackups: false }) },
     license: { open: async () => undefined },
     storage: { getItemSync: () => null, setItem: async () => undefined, removeItem: async () => undefined },
   },
@@ -47,6 +47,7 @@ afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   document.body.replaceChildren()
   licenseStatus.current = null
+  scheduleState.saved = true
   scheduleState.current = []
   hosted.api = undefined
   scheduleState.set.mockReset()
@@ -93,6 +94,9 @@ it.each(["daily", "monthly"] as const)("shows the saved %s schedule fallback on 
   licenseStatus.current = statusFor("community")
   scheduleState.current = [{ tenantId: "tenant", frequency, enabled: true, time: "02:00", monthDay: frequency === "monthly" ? -1 : undefined, fallbackWeekday: 1, since: "2026-11-01T00:00:00Z", attempts: 0, nextRunAt: null }]
   await azureRadio()
+  expect(document.querySelector("#schedule-frequency-weekly")?.getAttribute("aria-checked")).toBe("true")
+  expect(document.querySelector("#schedule-frequency-daily")?.getAttribute("aria-checked")).toBe("false")
+  expect([...document.querySelectorAll("button")].find(button => button.textContent === "Save")?.disabled).toBe(true)
   expect(document.body.textContent).toContain("Runs weekly on Monday at 02:00 on Community. Your saved schedule returns with Pro.")
 })
 
@@ -116,16 +120,33 @@ it.each(["daily", "weekly"] as const)("confirms a paused %s Azure switch without
   expect(onStorageChange).toHaveBeenCalledWith(tenant, { kind: "local" })
 })
 
-it("shows a skipped slot and a way to manage ownership without promising upcoming runs", async () => {
+it("offers to save the unsaved local key and refreshes the notice after export", async () => {
+  scheduleState.saved = false
+  await azureRadio()
+  expect(document.body.textContent).toContain("3 · Automatic backups")
+  const notice = document.querySelector('[data-notice-tone="warning"]')!
+  expect(notice.textContent).toContain("Recovery key AAAA")
+  const button = notice.querySelector("button")!
+  expect(button.textContent).toBe("Save recovery key")
+  await act(async () => button.click())
+  expect(document.body.textContent).toContain("recovery key AAAA saved")
+  expect(document.body.contains(notice)).toBe(false)
+})
+
+it.each([
+  [OTHER_SCHEDULE_OWNER, true],
+  [SHARED_ACCESS_PAUSE, true],
+  [UNCONFIRMED_SCHEDULE_OWNER, true],
+  ["Paused: this tenant uses cloud backups.", false],
+])("shows a skipped slot with reason %s and a shared settings link only when relevant", async (reason, linksToSharedSettings) => {
   licenseStatus.current = statusFor("pro")
-  const reason = "Paused: another computer runs this tenant's schedule"
   scheduleState.current = [{ tenantId: "tenant", frequency: "daily", enabled: true, time: "02:00", since: "2026-11-01T00:00:00Z",
     attempts: 0, nextRunAt: null, lastSkipped: { slot: "2026-12-01T02:00:00Z", reason } }]
   await azureRadio()
   expect(document.body.textContent).toContain(reason)
   expect(document.body.textContent).toContain("Last skipped backup")
   expect(document.body.textContent).not.toContain("Upcoming backups on this computer")
-  expect(document.querySelector('a[href*="section=transfer&tenant=tenant"]')).toBeTruthy()
+  expect(Boolean(document.querySelector('a[href*="section=transfer&tenant=tenant"]'))).toBe(linksToSharedSettings)
 })
 
 it.each(["refresh", "stop sharing"])("unlocks the saved schedule through the %s controls while sync stays off", async action => {
@@ -189,4 +210,17 @@ it.each(["refresh", "stop sharing"])("unlocks the saved schedule through the %s 
   await act(async () => button("Save").click())
   expect(scheduleState.set).toHaveBeenCalledWith(expect.objectContaining({ tenantId, enabled: true }))
   await sync.assertScheduleSave(tenantId)
+})
+
+it("blocks Daily even at the saved Pro time after a downgrade", async () => {
+  licenseStatus.current = statusFor("community")
+  scheduleState.current = [{ tenantId: "tenant", frequency: "daily", enabled: true, time: "02:00", fallbackWeekday: 1, since: "2026-11-01T00:00:00Z", attempts: 0, nextRunAt: null }]
+  await azureRadio()
+  await act(async () => document.querySelector<HTMLElement>("#schedule-frequency-daily")!.click())
+  expect(document.body.textContent).toContain("Daily and flexible backup schedules")
+  const save = [...document.querySelectorAll("button")].find(button => button.textContent === "Save")!
+  expect(save.disabled).toBe(true)
+  await act(async () => save.click())
+  expect(scheduleState.set).not.toHaveBeenCalled()
+  expect(document.querySelector("#schedule-frequency-daily")?.getAttribute("aria-checked")).toBe("true")
 })

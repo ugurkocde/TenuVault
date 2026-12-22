@@ -4,6 +4,7 @@ import { join } from "node:path"
 import type { BrowserWindowConstructorOptions } from "electron"
 import { parseReportPayload } from "../shared/oib/report"
 import { buildOibReport, type OibPrintOptions } from "../shared/oib/report-html"
+import { documentLanguage } from "./language"
 import { pdfBrandingFor } from "./pdf-branding"
 import { prepareGeneratedFile, type PreparedFile } from "./save-file"
 
@@ -57,7 +58,9 @@ export async function printHtmlToPdf(html: string, options: OibPrintOptions, ope
 export async function prepareOibReportFile(payload: unknown, fileName: unknown, print: HtmlPrinter, exportedAt = new Date().toISOString()): Promise<PreparedFile> {
   const report = parseReportPayload(payload)
   const branding = await pdfBrandingFor(report.tenantId)
-  const document = buildOibReport(report, { exportedAt, branding })
+  const document = report.language
+    ? (await documentLanguage(report.language))(() => buildOibReport(report, { exportedAt, branding }))
+    : buildOibReport(report, { exportedAt, branding })
   const pdf = await print(document.html, document.print)
   const base = (typeof fileName === "string" ? fileName : "").replace(/\.pdf$/i, "").trim() || "TenuVault report"
   return prepareGeneratedFile(Buffer.from(pdf).toString("base64"), `${base}.pdf`, "base64")

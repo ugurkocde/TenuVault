@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { existsSync, readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 
 const storageScript = readFileSync(new URL("../resources/New-TenuVaultStorage.ps1", import.meta.url), "utf8")
@@ -8,7 +9,29 @@ const createStoragePage = readFileSync(
   "utf8",
 )
 
+const pwsh = ["/usr/local/bin/pwsh", "/opt/homebrew/bin/pwsh", "/usr/bin/pwsh"].find(candidate => existsSync(candidate))
+
 describe("New-TenuVaultStorage.ps1", () => {
+  // Runs the step with stand-ins for the Az.Storage commands, which refuse a null rule like the real one.
+  it.runIf(Boolean(pwsh)).each([
+    ["an account without lifecycle rules", "$null", ["tenuvault-previous-versions:30"]],
+    ["a rule of the admin", "[pscustomobject]@{ Rules = @([pscustomobject]@{ Name = 'mine'; Days = 5 }) }", ["mine:5", "tenuvault-previous-versions:30"]],
+  ])("sets the lifecycle rule for previous versions with %s", (_name, policy, expected) => {
+    const step = /^    \$ruleName = "tenuvault-previous-versions"[\s\S]*?^    \}/m.exec(storageScript)![0]
+    const output = execFileSync(pwsh!, ["-NoProfile", "-Command", `$ErrorActionPreference = "Stop"
+function Add-AzStorageAccountManagementPolicyAction { param($BlobVersionAction, $DaysAfterCreationGreaterThan) $DaysAfterCreationGreaterThan }
+function New-AzStorageAccountManagementPolicyFilter { param($PrefixMatch, $BlobType) }
+function New-AzStorageAccountManagementPolicyRule { param($Name, $Action, $Filter) [pscustomobject]@{ Name = $Name; Days = $Action } }
+function Set-AzStorageAccountManagementPolicy { param($ResourceGroupName, $StorageAccountName, [ValidateNotNull()][object[]]$Rule) $global:written = $Rule }
+function Invoke-Step { [CmdletBinding(SupportsShouldProcess)] param()
+$VersionRetentionDays = 30; $ResourceGroupName = "group"; $StorageAccountName = "account"; $policy = ${policy}
+${step}
+}
+Invoke-Step
+($written | ForEach-Object { "$($_.Name):$($_.Days)" }) -join ","`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
+    expect(output.trim().split("\n").at(-1)!.split(",")).toEqual(expected)
+  }, 30_000)
+
   it("assigns both roles TenuVault needs to the admin group, not to an individual", () => {
     expect(storageScript).toContain("[Parameter(Mandatory)][string]$AdminGroupId")
     expect(storageScript).toContain('"Reader", "Storage Blob Data Contributor"')

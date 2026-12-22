@@ -44,7 +44,7 @@ Everything stays delegated: no application permissions, no certificate.
 
 ### 3. The Backup Reader
 
-If your policies do not allow either option, add the optional [Backup Reader](/backups/backup-reader/) on Pro and MSP. It is a separate, read-only app registration with a certificate on the TenuVault computer. Only scheduled backups use it; manual backups, restores and every other change keep using your own sign-in, MFA and Conditional Access. Sign-in frequency does not apply to it, because it does not sign in as a user.
+If your policies do not allow either option, add the optional [Backup Reader](/backups/backup-reader/) on Pro and MSP. It is a separate, read-only app registration with a certificate on the TenuVault computer. Scheduled backups use it, and with [app sign-in](/getting-started/app-sign-in/) everything else that only reads. Restores and every other change keep using your own sign-in, MFA and Conditional Access. Sign-in frequency does not apply to it, because it does not sign in as a user.
 
 The Backup Reader is an application identity, so treat its certificate like an admin credential. Setting it up is a small project with colleagues: an Entra administrator (Global Administrator or Privileged Role Administrator) creates the app registration, an Azure administrator grants the storage role for Azure backups, and the certificate on each computer is renewed yearly. The Backup Reader page lists [who has to do what](/backups/backup-reader/#who-has-to-do-what), with request texts you can send them.
 

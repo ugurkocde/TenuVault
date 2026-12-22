@@ -1,3 +1,5 @@
+// i18n-ignore-file: sample payloads of messages that are sent in English; only the labels are interface text
+import { type UiKey, uiSource } from "@desktop/lib/i18n"
 import { changeEvent, entraChangeDigest, intuneChangeDigest, type AuditChange } from "../../../shared/notifications/audit"
 import { backupEvent, credentialExpiringEvent, driftEvent, lateBackupEvent, restoreEvent, testEvent, watcherStaleEvent, type NotificationEnvelope } from "../../../shared/notifications/envelope"
 import { groupOf, type EventGroup } from "../../../shared/notifications/layout"
@@ -42,22 +44,22 @@ const entraChanges: AuditChange[] = [
 
 export interface CardSample {
   id: string
-  label: string
+  label: UiKey
   envelope: NotificationEnvelope
 }
 
 export const CARD_SAMPLES: CardSample[] = [
-  { id: "intune", label: "Intune changes (12 changes)", envelope: intuneChangeDigest({ tenantId: TENANT, tenantName: NAME, changes: intuneChanges, includeActor: true, source: "desktop" }) },
-  { id: "intune-each", label: "Intune change (one alert per change)", envelope: changeEvent("intune", { tenantId: TENANT, tenantName: NAME, change: intuneChanges[0]!, includeActor: true, source: "desktop" }) },
-  { id: "entra", label: "Conditional Access changes", envelope: entraChangeDigest({ tenantId: TENANT, tenantName: NAME, changes: entraChanges, includeActor: true, source: "desktop" }) },
-  { id: "backup-failed", label: "Backup failed", envelope: backupEvent({ tenantId: TENANT, tenantName: NAME, status: "Failed", backupFolder: "backup-2026-11-05-020000", occurredAt: AT, totalPolicies: 0, failures: 4, failedTypes: ["Apps", "Remediations"], trigger: "scheduled", message: null, source: "desktop" }) },
-  { id: "backup-warning", label: "Backup with warnings", envelope: backupEvent({ tenantId: TENANT, tenantName: NAME, status: "CompletedWithWarnings", backupFolder: "backup-2026-11-05-020000", occurredAt: AT, totalPolicies: 412, failures: 2, failedTypes: ["Apps"], trigger: "scheduled", message: null, source: "desktop" }) },
-  { id: "backup-missed", label: "Backup missed its time", envelope: lateBackupEvent({ tenantId: TENANT, tenantName: NAME, occurredAt: AT, slot: "2026-11-05T02:00:00.000Z", source: "desktop" }) },
-  { id: "restore", label: "Restore partially completed", envelope: restoreEvent({ tenantId: TENANT, tenantName: NAME, status: "PartiallyCompleted", jobId: "sample-restore", occurredAt: AT, restored: 18, failed: 1, partial: 2, message: null, source: "desktop" }) },
-  { id: "drift", label: "Drift detected", envelope: driftEvent({ tenantId: TENANT, tenantName: NAME, occurredAt: AT, jobId: "sample-drift", added: 2, modified: 5, deleted: 1, items: [{ title: "modified: Windows - BitLocker", detail: "ConfigurationPolicies" }, { title: "deleted: Legacy - Wi-Fi Corp", detail: "DeviceConfigurations" }, { title: "added: macOS - FileVault", detail: "ConfigurationPolicies" }], source: "desktop" }) },
-  { id: "certificate", label: "Certificate expiring", envelope: credentialExpiringEvent({ tenantId: TENANT, tenantName: NAME, occurredAt: AT, notAfter: "2026-11-12T00:00:00.000Z", daysLeft: 7, renewalPending: false, source: "desktop" })! },
-  { id: "watcher", label: "Watcher stale", envelope: watcherStaleEvent({ tenantId: TENANT, tenantName: NAME, occurredAt: AT, lastRunAt: "2026-11-05T03:00:00.000Z", thresholdHours: 3, source: "desktop" }) },
-  { id: "test", label: "Test notification", envelope: testEvent({ tenantId: TENANT, tenantName: NAME, occurredAt: AT, channelTitle: "IT Ops alerts", source: "desktop" }) },
+  { id: "intune", label: uiSource("notifications.intuneChanges12Changes"), envelope: intuneChangeDigest({ tenantId: TENANT, tenantName: NAME, changes: intuneChanges, includeActor: true, source: "desktop" }) },
+  { id: "intune-each", label: uiSource("notifications.intuneChangeOneAlertPer"), envelope: changeEvent("intune", { tenantId: TENANT, tenantName: NAME, change: intuneChanges[0]!, includeActor: true, source: "desktop" }) },
+  { id: "entra", label: uiSource("notifications.conditionalAccessChanges"), envelope: entraChangeDigest({ tenantId: TENANT, tenantName: NAME, changes: entraChanges, includeActor: true, source: "desktop" }) },
+  { id: "backup-failed", label: uiSource("common.backupFailed"), envelope: backupEvent({ tenantId: TENANT, tenantName: NAME, status: "Failed", backupFolder: "backup-2026-11-05-020000", occurredAt: AT, totalPolicies: 0, failures: 4, failedTypes: ["Apps", "Remediations"], trigger: "scheduled", message: null, source: "desktop" }) },
+  { id: "backup-warning", label: uiSource("notifications.backupWithWarnings"), envelope: backupEvent({ tenantId: TENANT, tenantName: NAME, status: "CompletedWithWarnings", backupFolder: "backup-2026-11-05-020000", occurredAt: AT, totalPolicies: 412, failures: 2, failedTypes: ["Apps"], trigger: "scheduled", message: null, source: "desktop" }) },
+  { id: "backup-missed", label: uiSource("notifications.backupMissedItsTime"), envelope: lateBackupEvent({ tenantId: TENANT, tenantName: NAME, occurredAt: AT, slot: "2026-11-05T02:00:00.000Z", source: "desktop" }) },
+  { id: "restore", label: uiSource("notifications.restorePartiallyCompleted"), envelope: restoreEvent({ tenantId: TENANT, tenantName: NAME, status: "PartiallyCompleted", jobId: "sample-restore", occurredAt: AT, restored: 18, failed: 1, partial: 2, message: null, source: "desktop" }) },
+  { id: "drift", label: uiSource("common.driftDetected"), envelope: driftEvent({ tenantId: TENANT, tenantName: NAME, occurredAt: AT, jobId: "sample-drift", added: 2, modified: 5, deleted: 1, items: [{ title: "modified: Windows - BitLocker", detail: "ConfigurationPolicies" }, { title: "deleted: Legacy - Wi-Fi Corp", detail: "DeviceConfigurations" }, { title: "added: macOS - FileVault", detail: "ConfigurationPolicies" }], source: "desktop" }) },
+  { id: "certificate", label: uiSource("notifications.certificateExpiring"), envelope: credentialExpiringEvent({ tenantId: TENANT, tenantName: NAME, occurredAt: AT, notAfter: "2026-11-12T00:00:00.000Z", daysLeft: 7, renewalPending: false, source: "desktop" })! },
+  { id: "watcher", label: uiSource("notifications.watcherStale"), envelope: watcherStaleEvent({ tenantId: TENANT, tenantName: NAME, occurredAt: AT, lastRunAt: "2026-11-05T03:00:00.000Z", thresholdHours: 3, source: "desktop" }) },
+  { id: "test", label: uiSource("notifications.testNotification"), envelope: testEvent({ tenantId: TENANT, tenantName: NAME, occurredAt: AT, channelTitle: "IT Ops alerts", source: "desktop" }) },
 ]
 
 /** The samples a tab previews: its own event types, or all of them for the default layout. */

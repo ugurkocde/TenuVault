@@ -70,6 +70,19 @@ function lab(update = false) {
   return { graph, fetcher, completed, approve: () => { approved = true }, refuse: () => { refuse = true }, drift: () => { live = { ...live, description: "Changed" } } }
 }
 
+it("lists a copy that waits for approval by the name it gets", async () => {
+  const server = lab()
+  const restorer = new Restorer(server.graph, { mode: "copy", assignments: true, prefix: "[Prod]", approvalContext: context })
+  await restorer.restore(path, snapshot)
+  const labels = () => restoreApprovals(tenant).map(record => record.label)
+  expect(labels()).toEqual(["[Prod] Example"])
+  server.approve()
+  await restorer.completeApproval(restoreApprovals(tenant).find(record => record.id === code)!)
+  // The assignments of the copy wait for their own approval and must not read like the original's.
+  expect(labels()).toEqual(["[Prod] Example", "[Prod] Example"])
+  expect(await restorer.completeApproval(restoreApprovals(tenant).find(record => record.id === second)!)).toMatchObject({ success: true, policyName: "[Prod] Example" })
+})
+
 it.each([false, true])("restores with two exact-byte approval rounds, update=%s", async update => {
   const server = lab(update)
   const restorer = new Restorer(server.graph, { mode: update ? "replace" : "copy", assignments: true, approvalContext: context })

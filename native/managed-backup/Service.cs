@@ -366,6 +366,46 @@ sealed class ManagedBackup : ServiceBase {
         }
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct BasicLimits {
+        public long ProcessTime, JobTime;
+        public uint Flags;
+        public UIntPtr MinWorkingSet, MaxWorkingSet;
+        public uint ActiveProcesses;
+        public UIntPtr Affinity;
+        public uint Priority, Scheduling;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct ExtendedLimits {
+        public BasicLimits Basic;
+        public ulong ReadOps, WriteOps, OtherOps, ReadBytes, WriteBytes, OtherBytes;
+        public UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
+    }
+
+    [DllImport("kernel32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+    static extern IntPtr CreateJobObject(IntPtr attributes, string name);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool SetInformationJobObject(IntPtr job, int kind, ref ExtendedLimits limits, int size);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+
+    static void ContainWorkerTree() {
+        // Join before launching Electron so even its earliest children inherit the job.
+        // The service owns the only handle. Windows closes it on normal or abrupt exit.
+        const uint KillOnJobClose = 0x2000;
+        const int JobObjectExtendedLimitInformation = 9;
+        var job = CreateJobObject(IntPtr.Zero, null);
+        var limits = new ExtendedLimits();
+        limits.Basic.Flags = KillOnJobClose;
+        using (var host = Process.GetCurrentProcess()) {
+            if (job == IntPtr.Zero ||
+                !SetInformationJobObject(job, JobObjectExtendedLimitInformation, ref limits, Marshal.SizeOf(limits)) ||
+                !AssignProcessToJobObject(job, host.Handle))
+                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        }
+    }
+
     static int Main(string[] args) {
         try {
             var tenant = Guid.ParseExact(args[1], "D").ToString("D");
@@ -379,6 +419,7 @@ sealed class ManagedBackup : ServiceBase {
             }
             if (args[0] == "client") return Client(Prefix + tenant);
             if (args[0] != "service" || args.Length != 3) return 2;
+            ContainWorkerTree();
             ServiceBase.Run(new ManagedBackup(tenant, args[2]));
             return 0;
         } catch (Exception e) { Console.Error.WriteLine(e.GetType().Name); return 1; }

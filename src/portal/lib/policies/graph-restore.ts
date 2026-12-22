@@ -13,7 +13,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { restoreCapability, typeForFolder, type GraphVersion, type IntuneType, type Item, type Json, type Step } from "../../../shared/intune/registry"
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-import { buildRestorePlan, buildUpdatePlan, NotRestorableError, resolveStep, restoreBlocker, writeBlocker, type WriteOperation } from "../../../shared/intune/restore-plan"
+import { buildRestorePlan, buildUpdatePlan, NotRestorableError, RESTORED_COPY_PREFIX, resolveStep, restoreBlocker, writeBlocker, type WriteOperation } from "../../../shared/intune/restore-plan"
 import { assignmentsUnread, detailPath, graphVersion, listPath, locateObject, readObject, type GraphReader } from "../../../shared/intune/read"
 import { comparableSnapshot, sameSnapshot } from "../../../shared/intune/compare"
 import { savedPolicyId, saveWrite, removeWrite, writeKey, writeRecords } from "../../../main/storage/restore-journal"
@@ -312,7 +312,7 @@ const writeError = (type: IntuneType, body: Item, status: number) => {
   // Restores run as the signed-in admin, so the delegated permissions are the ones to name.
   const needed = entry.part.restore.delegated
   if (status !== 403 || needed === "unsupported") return message
-  return `Microsoft refused to change ${entry.module.label} (${message}). The TenuVault app registration needs the ${describeRequirement(needed)} permission with admin consent, and your account an admin role that may change it: ${entry.module.roles} ${SERVICES_PAGE} in Settings shows what is missing.`
+  return `Microsoft refused to change ${entry.module.label} (${message}). The TenuVault app registration needs the ${describeRequirement(needed)} permission with admin consent, and your account an admin role that may change it: ${entry.module.roles.replace(/\.$/, "")}. ${SERVICES_PAGE} in Settings shows what is missing.`
 }
 
 function forOtherTenant(snapshot: Item): Item {
@@ -471,7 +471,7 @@ export class Restorer {
 
   private async create(type: IntuneType, path: string, source: Item, snapshot: Item, assignments: boolean): Promise<RestoreOutcome> {
     const plan = buildRestorePlan(type, source, {
-      prefix: this.options.mode === "copy" ? (this.options.prefix ?? "[Restored]") : undefined,
+      prefix: this.options.mode === "copy" ? (this.options.prefix ?? RESTORED_COPY_PREFIX) : undefined,
       includeAssignments: assignments,
     })
     const bodies = [plan.create, ...plan.steps, ...plan.assignments]
@@ -582,7 +582,7 @@ export class Restorer {
   private async policyReferences(type: IntuneType, body: Item): Promise<{ blocking: string[]; warnings: string[] }> {
     if (type.folder !== "ConditionalAccessPolicies") return { blocking: [], warnings: [] }
     const resolved = this.mappings.resolvedTargets()
-    const missing: string[] = []
+    const missingReferences: string[] = []
     const absentIncludes: string[] = []
     const forbidden: PolicyReference[] = []
     const unanswered: PolicyReference[] = []
@@ -593,20 +593,20 @@ export class Restorer {
       if (path && (reference.kind === "namedLocation" || reference.kind === "authenticationStrength") &&
         resolved(reference.id, path.slice(0, path.lastIndexOf("/")))) continue
       if (this.options.crossTenant) {
-        if (TENANT_KINDS.has(reference.kind)) missing.push(referenceLabel(reference))
+        if (TENANT_KINDS.has(reference.kind)) missingReferences.push(referenceLabel(reference))
         continue
       }
       if (!path) continue
       const exists = await this.existsLive(path, reference.id)
       if (exists === "forbidden") forbidden.push(reference)
       else if (exists === undefined) unanswered.push(reference)
-      else if (!exists && (reference.exclude || reference.kind === "namedLocation" || reference.kind === "authenticationStrength")) missing.push(referenceLabel(reference))
+      else if (!exists && (reference.exclude || reference.kind === "namedLocation" || reference.kind === "authenticationStrength")) missingReferences.push(referenceLabel(reference))
       else if (!exists) absentIncludes.push(referenceLabel(reference))
     }
-    const blocking = missing.length
+    const blocking = missingReferences.length
       ? [this.options.crossTenant
-        ? `This policy points to objects that exist only in the source tenant (${missing.join(", ")}). Copy its named locations and authentication strengths in the same run and recreate the users and groups it names, or create the policy in Entra.`
-        : `This policy points to objects that no longer exist (${missing.join(", ")}). Restore or recreate them first, or edit the policy in Entra: an exclusion of a deleted account protects nobody.`]
+        ? `This policy points to objects that exist only in the source tenant (${missingReferences.join(", ")}). Copy its named locations and authentication strengths in the same run and recreate the users and groups it names, or create the policy in Entra.`
+        : `This policy points to objects that no longer exist (${missingReferences.join(", ")}). Restore or recreate them first, or edit the policy in Entra: an exclusion of a deleted account protects nobody.`]
       : []
     const warnings = [
       ...(absentIncludes.length ? [`These included objects no longer exist, so the policy applies to fewer people than when it was backed up: ${absentIncludes.join(", ")}.`] : []),
@@ -774,7 +774,9 @@ export class Restorer {
     if ((action === "updated" || objectId) && !baseline && signal.kind !== "pending") return { ...base, error: `${base.error} The live object could not be fingerprinted. Review it before submitting.` }
     // A delete carries no body: the approved request must be the same bodiless DELETE.
     const exact = (entry: Step): ApprovalStep => ({ method: entry.method, path: entry.path, kind: entry.kind, body: entry.body && entry.method !== "DELETE" ? JSON.stringify(entry.body) : undefined })
-    const name = source[type.nameKey] ?? source.displayName ?? source.name
+    // A new copy is listed by the name it gets, not by the name in the backup.
+    const created = action === "created" && !objectId && step.method !== "DELETE" ? step.body : undefined
+    const name = created?.[type.nameKey] ?? created?.displayName ?? source[type.nameKey] ?? source.displayName ?? source.name
     const link = this.link
     const record: RestoreApproval = { id: signal.kind === "pending" ? signal.code : randomUUID(), tenantId: context.tenantId, requesterId: context.requesterId, requesterName: context.requesterName, origin: link ? "oib" : "restore", ...(link ? { oib: link } : {}), operationId, auditPlanned, backupPath: path, snapshotId, repairScope: this.options.repairScope,
       label: typeof name === "string" ? name : type.label, folder: type.folder, operation: step.kind === "assignments" ? "assign" : step.method === "DELETE" ? "delete" : action === "created" && !objectId ? "create" : "update",
@@ -912,7 +914,11 @@ export class Restorer {
     // A completed delete leaves nothing to read back.
     const baseline = record.action === "updated" && record.operation !== "delete" ? await this.current(type, id) : undefined
     next.link = record.oib
-    const outcome = await next.complete(type, record.backupPath, id, record.source, record.action, steps, baseline, record.stepNumber, { priorChanges: confirmed, approvedStep })
+    // Later steps and the result name a new object as it was created, for example with the prefix of a copy.
+    const sent = record.action === "created" && !record.objectId && record.step.body ? JSON.parse(record.step.body) as Item : undefined
+    const sentName = sent?.[type.nameKey]
+    const source = typeof sentName === "string" ? { ...record.source, [type.nameKey]: sentName } : record.source
+    const outcome = await next.complete(type, record.backupPath, id, source, record.action, steps, baseline, record.stepNumber, { priorChanges: confirmed, approvedStep })
     this.options.auditApprovalCompleted?.({ ...outcome, auditApprover: approval })
     saveRestoreApproval({ ...record, objectId: id, status: "completed", continuationPending: false,
       continuationIncomplete: !outcome.success || outcome.partial || !!outcome.approvalId || undefined })

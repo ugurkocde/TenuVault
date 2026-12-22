@@ -22,7 +22,8 @@ foreach ($dll in $dlls) {
 }
 $service = Join-Path $AppDirectory 'resources/managed/TenuVault.Service.exe'
 $installer = Join-Path $AppDirectory 'resources/managed/Install-TenuVaultService.ps1'
-$publisherFiles = @($app, $helper, $mcpBridge, $mcpVerifier, $service, $installer)
+$certificates = Join-Path $AppDirectory 'resources/certificates/TenuVault.Certificates.exe'
+$publisherFiles = @($app, $helper, $certificates, $mcpBridge, $mcpVerifier, $service, $installer)
 $subject = $null
 foreach ($file in $publisherFiles + @($dlls | ForEach-Object FullName)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing signed file: $file" }
@@ -45,3 +46,8 @@ foreach ($file in $publisherFiles + @($dlls | ForEach-Object FullName)) {
     }
     Write-Output "Signature verified: $name"
 }
+# Release builds of this helper refuse to work when their own signature check fails. The answer can
+# name certificates of this computer, so it is not printed.
+$answer = '{"action":"list"}' | & $certificates
+if ($LASTEXITCODE -ne 0 -or $null -eq ($answer | ConvertFrom-Json).certificates) { throw 'The signed certificate helper does not run.' }
+Write-Output 'The signed certificate helper runs.'

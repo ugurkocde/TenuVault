@@ -13,7 +13,7 @@ Check these before you install. TenuVault runs on your own computer and signs in
 | Installer | Setup program (`.exe`) or MSI for managed deployment | DMG or ZIP |
 | Credential store | Windows data protection (DPAPI) for your user account | macOS Keychain |
 
-TenuVault encrypts its saved data (sign-ins, license and backup key) with the operating system's credential store. If the credential store is not available, TenuVault does not start and shows **OS encryption is not available. Enable the operating system credential store before opening TenuVault.**
+TenuVault encrypts its saved data (sign-ins, license and backup key) with the operating system's credential store. If the credential store is not available or refuses access, TenuVault shows **TenuVault cannot unlock its saved data.** and closes without changing anything.
 
 ## Tenant setup, once per tenant
 
@@ -64,7 +64,8 @@ TenuVault connects to the global Microsoft cloud endpoints below over HTTPS (TCP
 | `manage.microsoft.com`, `*.manage.microsoft.com` | [App Backup](/apps/app-backup/): Intune's device content service and the installer download, at addresses the Intune agent on the PC and Intune supply | Only to capture an installer, on the enrolled Windows PC |
 | `*.blob.core.windows.net` | [App Backup](/apps/app-backup/): upload of the installer to the storage address Intune returns. This is not your own storage account | Only for **Restore to tenant** |
 | `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | Automatic updates | For updates |
-| `api.github.com`, `raw.githubusercontent.com` | OpenIntuneBaseline content for the OpenIntuneBaseline section and My baselines | For OpenIntuneBaseline |
+| `github.com`, `codeload.github.com`, `raw.githubusercontent.com` | OpenIntuneBaseline content for the OpenIntuneBaseline section and My baselines | For OpenIntuneBaseline |
+| `api.github.com` | Release notes for **What's new** | For What's new |
 
 The Intune settings catalog ships with TenuVault and needs no download.
 

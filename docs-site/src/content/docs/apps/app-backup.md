@@ -101,7 +101,7 @@ The check reads app assignments and matches this PC's local Entra identity and I
 | A device assignment includes this PC | No device-targeting change is indicated. Start backup; Intune still decides whether content access is allowed. |
 | No assignments, or no device assignment found for this PC | Review the named targets. Add the PC to the intended device group or create a Required assignment to a dedicated device group containing it. |
 | This PC matches an app exclusion | Review the named exclusion and its intent. Another include assignment of that intent does not override a matching exclusion. Change scope only if the PC should receive the app. |
-| Only user targeting found | User-based access is not evaluated. To target the capture PC explicitly, use a dedicated device-group assignment; existing user assignments can remain. |
+| Only user targeting found | TenuVault checks the signed-in Windows user, or the device's Intune user when the Windows user cannot be identified or no longer exists in the tenant. The result names the user it checked. To target the capture PC explicitly, use a dedicated device-group assignment; existing user assignments can remain. |
 | Filter needs review | Check the displayed filter name, mode and rule in Intune. For an include filter the PC must match; for an exclude filter it must not match. TenuVault does not reproduce Intune's filter evaluation. |
 | Install and uninstall targeting | Review the competing intents in Intune before changing targeting. The check does not predict a final install outcome. |
 | Check unavailable or membership unknown | Resolve the displayed enrollment, connectivity or permission issue and recheck. Incomplete results are never treated as an empty assignment list. |

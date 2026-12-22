@@ -13,6 +13,7 @@ export interface ScheduleOwner { installId: string; since: string }
 
 export const STORAGE_ROLES = ["Storage Blob Data Contributor", "Reader"] as const
 export const RUNBOOK_ROLES = ["Reader"] as const
+export const UNCONFIRMED_SCHEDULE_OWNER = "Paused: could not confirm that this computer owns the schedule. Sign in and sync settings."
 export const OTHER_SCHEDULE_OWNER = "Paused: another computer runs this tenant's schedule"
 export const scheduleOwnerHelp = (enabled: boolean) => enabled
   ? "In Settings > Import and export, select “Run the schedule here instead” to take over. If it is unavailable, check your access to the shared setup first."
@@ -33,6 +34,7 @@ export const needsSharedAccess = (access?: SharedAccess) =>
   Object.values(access ?? {}).some(check => !!(check?.missing.length || check?.unconfirmed?.length))
 
 export interface SharedSetupState {
+  scheduleUsesValidatedStorage?: boolean
   needsAccess?: SharedAccess
   alternate?: boolean
 }
@@ -65,7 +67,7 @@ export interface HostedSettingsBridge {
   retry: (tenantId: string) => Promise<void>
   useDifferentSetup: (tenantId: string, confirm: boolean, onboarding?: boolean) => Promise<void>
   useSharedSetup: (tenantId: string) => Promise<void>
-  onboarding: (tenantId: string, wizardId?: string) => Promise<SharedSetupState & { storage?: SharedStorage; notice?: string }>
+  onboarding: (tenantId: string, wizardId?: string) => Promise<SharedSetupState & { storage?: SharedStorage; notice?: string; community?: boolean }>
   resolveRetention: (tenantId: string, review: RetentionReview, decision: "apply" | "keep") => Promise<void>
   refreshOwner: (tenantId: string) => Promise<void>
   claimSchedule: (tenantId: string) => Promise<void>

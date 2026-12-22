@@ -1,3 +1,4 @@
+import { uiKnown } from "@desktop/lib/i18n"
 import { NoticeCard } from "./NoticeCard"
 import { cn } from "~/lib/utils"
 import { FEATURE_PLAN, planLabel, upgradeMessage, type Feature } from "../../shared/plans"
@@ -10,7 +11,7 @@ import { PlanPromptButton } from "./PlanPromptButton"
  * prompt acts on when it is not the selected tenant, such as a restore destination.
  */
 export function UpgradeNote({ feature, message, className, tenantId }: { feature: Feature; message?: string; className?: string; tenantId?: string | null }) {
-  return <NoticeCard className={className} summary={message ?? upgradeMessage(feature)}
+  return <NoticeCard className={className} summary={uiKnown(message ?? upgradeMessage(feature))}
     action={<PlanPromptButton plan={FEATURE_PLAN[feature]} source={`note-${feature.toLowerCase()}`} variant="outline" size="sm" tenantId={tenantId} />} />
 }
 
@@ -21,7 +22,7 @@ export function UpgradeNote({ feature, message, className, tenantId }: { feature
 export function PlanBadge({ feature, className }: { feature: Feature; className?: string }) {
   return (
     <span className={cn("inline-flex shrink-0 items-center rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium leading-4 text-gray-700", className)}>
-      {planLabel(FEATURE_PLAN[feature])}
+      {uiKnown(planLabel(FEATURE_PLAN[feature]))}
     </span>
   )
 }
