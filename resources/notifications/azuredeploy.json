@@ -78,7 +78,7 @@
       "defaultValue": "",
       "maxLength": 64,
       "metadata": {
-        "description": "Optional header that carries webhookSecret for a generic webhook or an Elastic Agent. splunk-raw and datadog always use their own header, and Elastic Agent uses X-Elastic-Secret when this is empty. Only a generic webhook without a header name signs with the secret instead of sending it. Names that start with X-TenuVault-, X-Splunk-Request-Channel and standard names such as Range or Date are refused."
+        "description": "Optional header that carries webhookSecret for a generic webhook or an Elastic Agent. It needs webhookSecret. splunk-raw and datadog always use their own header, and Elastic Agent uses X-Elastic-Secret when this is empty. Only a generic webhook without a header name signs with the secret instead of sending it. Names that start with X-TenuVault-, X-Splunk-Request-Channel and standard names such as Range or Date are refused."
       }
     },
     "mailSender": {
