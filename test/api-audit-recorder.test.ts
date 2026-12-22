@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createAuditRecorder } from "../src/main/api/audit"
+import { captureDownloadAudit, createAuditRecorder } from "../src/main/api/audit"
+import type { ExecutionMetadata } from "../src/main/api/execution-metadata"
 import { memoryStore } from "./helpers"
 import { setRestoreApprovalStore } from "../src/main/storage/restore-approvals"
 import { ApiHost, DOWNLOAD_CANCELLED_HEADER } from "../src/main/api/host"
@@ -48,6 +49,24 @@ describe("audit callbacks cannot replace a completed route response", () => {
     expect(log).not.toHaveBeenCalled()
   })
 
+  describe.each(["/api/restore-configuration", "/api/restore-directory"])("restore audit for %s", (path) => {
+    it.each([["GET", ""], ["POST", "not json"], ["POST", "null"], ["POST", "[]"]])("skips %s with body %j", async (method, body) => {
+      const dispatch = vi.fn(async () => Response.json({ success: true }))
+      const record = createAuditRecorder(dispatch, () => null)
+      const request = new Request(`http://tenuvault.internal${path}`, { method })
+      expect(() => record(request, body, Response.json({ success: true }))).not.toThrow()
+      await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      expect(dispatch).not.toHaveBeenCalled()
+    })
+  })
+
+  it.each(["", "not json", "null"])("skips download audit binding for body %j", (body) => {
+    const metadata: ExecutionMetadata = {}
+    const request = new Request("http://tenuvault.internal/api/download-backup", { method: "POST" })
+    expect(() => captureDownloadAudit(request, body, metadata)).not.toThrow()
+    expect(metadata.downloadAudit).toBeUndefined()
+  })
+
   it.each([[false, 1, ""], [true, 0, ""], [true, 0, "/"], [false, 1, "/"]])("records a download only when its archive was not cancelled (cancelled: %s, path suffix %j)", async (cancelled, expected, suffix) => {
     const dispatch = vi.fn(async () => Response.json({ success: true }))
     const record = createAuditRecorder(dispatch, () => null)
@@ -59,7 +78,6 @@ describe("audit callbacks cannot replace a completed route response", () => {
 
   it("records an archive download for the admin who started it, even when another admin is signed in when its save ends", async () => {
     const { setMainAuditSink } = await import("../src/main/api/audit-sink")
-    const { captureDownloadAudit } = await import("../src/main/api/audit")
     let admin = "first@contoso.com"
     const record = vi.fn(async (..._args: unknown[]) => undefined)
     setMainAuditSink({ bind: () => ({ tenantId: TENANT, storageAccountName: "fixturestore", user: { id: admin, email: admin, name: admin } }), record } as never)
@@ -82,7 +100,6 @@ describe("audit callbacks cannot replace a completed route response", () => {
 
   it("binds an archive download's audit before its route runs, so a sign-in during the route never moves it", async () => {
     const { setMainAuditSink } = await import("../src/main/api/audit-sink")
-    const { captureDownloadAudit } = await import("../src/main/api/audit")
     let admin = "first@contoso.com"
     const record = vi.fn(async (..._args: unknown[]) => undefined)
     setMainAuditSink({ bind: () => ({ tenantId: TENANT, storageAccountName: "fixturestore", user: { id: admin, email: admin, name: admin } }), record } as never)
@@ -104,7 +121,6 @@ describe("audit callbacks cannot replace a completed route response", () => {
 
   it("names the admin whose token authorized an archive download, whatever account was current when it started", async () => {
     const { setMainAuditSink } = await import("../src/main/api/audit-sink")
-    const { captureDownloadAudit } = await import("../src/main/api/audit")
     const { captureTokenActor, executionMetadata } = await import("../src/main/api/execution-metadata")
     const record = vi.fn(async (..._args: unknown[]) => undefined)
     setMainAuditSink({ bind: () => ({ tenantId: TENANT, storageAccountName: "fixturestore", user: { id: "first@contoso.com", email: "first@contoso.com", name: "First" } }), record } as never)
