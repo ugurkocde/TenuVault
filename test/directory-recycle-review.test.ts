@@ -99,8 +99,12 @@ describe("recycle safety review of a deleted user", () => {
     ])
   })
 
-  it.each([403, 503])("defers recycle review when the role assignments read returns a Graph error with status %s", async roleStatus => {
-    const { io, requests } = graph({ roleStatus })
+  it("fails closed and names RoleManagement.Read.Directory when the role read is refused", async () => {
+    expect((await review({ roleStatus: 403 })).blocker).toContain("RoleManagement.Read.Directory")
+  })
+
+  it("defers recycle review when the role assignments read fails temporarily", async () => {
+    const { io, requests } = graph({ roleStatus: 503 })
     await expect(io.review(step)).rejects.toBeInstanceOf(DirectoryReadDeferredError)
     expect(requests.at(-1)).toMatchObject({ method: "GET", path: "roleManagement/directory/roleAssignments" })
     expect(requests.every(request => request.method === "GET")).toBe(true)

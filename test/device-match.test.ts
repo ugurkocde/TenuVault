@@ -194,7 +194,7 @@ describe("confirmDeviceMatch", () => {
 })
 
 /** The Graph tenant: the saved device re-registered as NEW; GROUP_B was recreated as GROUP_B_NEW. */
-function world(options: { conditionalAccess?: "none" | "includes-a" | "excludes-a" | "fails" | "malformed"; ztdidResult?: Item[] } = {}) {
+function world(options: { conditionalAccess?: "none" | "includes-a" | "excludes-a" | "fails" | "refused" | "malformed"; ztdidResult?: Item[] } = {}) {
   const data = new Map<string, string>(), requests: string[] = []
   const store = { partitioned: true as const, keys: () => [...data.keys()], get: (key: string) => data.get(key) ?? null, set: (key: string, value: string) => { data.set(key, value) }, delete: (key: string) => { data.delete(key) } }
   setObjectIdMapStore(store)
@@ -221,6 +221,7 @@ function world(options: { conditionalAccess?: "none" | "includes-a" | "excludes-
     if (path === `devices/${NEW}`) return Response.json(device(NEW))
     if (path === "identity/conditionalAccess/policies") {
       if (options.conditionalAccess === "fails") return new Response(null, { status: 503 })
+      if (options.conditionalAccess === "refused") return Response.json({ error: { code: "AccessDenied", message: "Forbidden" } }, { status: 403 })
       if (options.conditionalAccess === "malformed") return Response.json({ value: [{ id: uuid(60), conditions: { users: {} } }] })
       return Response.json({ value: options.conditionalAccess === "includes-a" ? [{ id: uuid(60), conditions: { users: { includeGroups: [GROUP_A], excludeGroups: [] } } }] : options.conditionalAccess === "excludes-a" ? [{ id: uuid(60), conditions: { users: { includeGroups: [], excludeGroups: [GROUP_A] } } }] : [] })
     }
@@ -309,6 +310,13 @@ describe("device review through the directory service", () => {
     env.data.set(directoryMappingKey(TENANT, "EntraDevices", OLD), NEW)
     await expect(env.service.prepare(TENANT, env.request, stage("relationships"), env.read)).rejects.toBeInstanceOf(DirectoryReadDeferredError)
     expect(env.nonRead()).toEqual([])
+  })
+
+  it("blocks a device add when the Conditional Access policy read is refused", async () => {
+    const env = world({ conditionalAccess: "refused" })
+    env.data.set(directoryMappingKey(TENANT, "EntraDevices", OLD), NEW)
+    const preview = await env.service.prepare(TENANT, env.request, stage("relationships"), env.read)
+    expect(preview.rows.map(row => row.review.blocker)).toEqual([expect.stringContaining("Conditional Access group usage could not be determined"), expect.stringContaining("Conditional Access group usage could not be determined")])
   })
 
   it("defers approved device adds when the final Conditional Access read returns 503", async () => withEvidence(async () => {
