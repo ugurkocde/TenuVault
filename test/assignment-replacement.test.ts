@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
+import { bindRestoreConnection } from '../src/main/restore/dispatch'
 import { typeForFolder } from '../src/shared/intune/registry'
 import { buildUpdatePlan } from '../src/shared/intune/restore-plan'
-import { Restorer, type GraphCall } from '../src/portal/lib/policies/graph-restore'
+import { resolveReplacement, Restorer, type GraphCall } from '../src/portal/lib/policies/graph-restore'
 import { saveWrite, setRestoreJournalStore, writeKey } from '../src/main/storage/restore-journal'
 
 const folders = ['AutopilotProfiles', 'AppleEnrollmentProfiles', 'TermsAndConditions', 'RoleDefinitions']
@@ -12,7 +13,7 @@ describe.each(folders)('%s assignment replacement guard', folder => {
     const snapshot = { id: 'object', displayName: 'Wanted', assignments: desired, roleAssignments: desired }
     const current = { ...snapshot, displayName: 'Current', assignments: [{ id: 'old' }], roleAssignments: [] }
     expect(() => buildUpdatePlan(type, snapshot, 'object', { includeAssignments: true, current })).toThrow('Assignment replacement is not supported')
-    const graph = vi.fn<GraphCall>(async (method, path) => ({ status: 200, body: path.endsWith('/object') ? current : { value: [] } }))
+    const graph = vi.fn<GraphCall>(async (method, path) => ({ status: 200, body: path.split('?')[0]!.endsWith('/object') ? current : { value: [] } }))
     const restorer = new Restorer(graph, { mode: 'replace', assignments: true })
     for (let count = 0; count < 2; count++) {
       const result = await restorer.restore(`backup/${folder}/object.json`, snapshot)
@@ -65,11 +66,11 @@ describe('create with assignments to a deleted group', () => {
 
 describe('replace restore after an earlier recreation', () => {
   const snapshot = { id: 'gone', displayName: 'Deleted', omaSettings: [] }
-  const seedJournal = (sourceId: string | null = 'gone') => {
+  const seedJournal = (sourceId: string | null = 'gone', label: string | null = 'Deleted', copy?: boolean) => {
     const data = new Map<string, string>()
     setRestoreJournalStore({ get: k => data.get(k) ?? null, set: (k, v) => { data.set(k, v) }, delete: k => { data.delete(k) } })
     const type = typeForFolder('DeviceConfigurations')!
-    saveWrite({ key: writeKey('tenant', 'POST', type.path, { displayName: 'Deleted' }), tenant: 'tenant', method: 'POST', path: type.path, at: new Date().toISOString(), state: 'complete', objectId: 'recreated-id', label: 'Deleted', ...(sourceId ? { sourceId } : {}) })
+    saveWrite({ key: writeKey('tenant', 'POST', type.path, { displayName: 'Deleted' }), tenant: 'tenant', method: 'POST', path: type.path, at: new Date().toISOString(), state: 'complete', objectId: 'recreated-id', label: label ?? undefined, copy, ...(sourceId ? { sourceId } : {}) })
   }
   const graph = (recreatedLive: boolean) => vi.fn<GraphCall>(async (method, path) => {
     if (method === 'POST') return { status: 201, body: { id: 'duplicate' } } as Awaited<ReturnType<GraphCall>>
@@ -78,29 +79,78 @@ describe('replace restore after an earlier recreation', () => {
     return { status: 404, body: { error: { code: 'ResourceNotFound', message: 'Not found' } } } as Awaited<ReturnType<GraphCall>>
   })
 
+  it('does not adopt an unlabelled legacy copy even after rollover and a live rename', async () => {
+    seedJournal('gone', null)
+    const calls = graph(true)
+    const bound = bindRestoreConnection(calls, 'tenant')
+    const type = typeForFolder('DeviceConfigurations')!
+    expect(await resolveReplacement(bound, type, snapshot)).toBeUndefined()
+    for (let i = 0; i < 1000; i++) saveWrite({ key: 'other' + i, tenant: 'tenant', method: 'PATCH', path: type.path, at: new Date().toISOString(), state: 'complete' })
+    expect(await resolveReplacement(bound, type, snapshot)).toBeUndefined()
+    expect(calls.mock.calls.some(([, path]) => path.includes('recreated-id'))).toBe(false)
+  })
+
+  it.each([undefined, true, false])('keeps label eligibility consistent through rollover for copy=%s', async copy => {
+    seedJournal('gone', '[Restored] Deleted', copy)
+    const calls = graph(true)
+    const bound = bindRestoreConnection(calls, 'tenant')
+    const type = typeForFolder('DeviceConfigurations')!
+    const check = async () => {
+      if (copy === false) await expect(resolveReplacement(bound, type, { ...snapshot, displayName: 'Renamed' })).rejects.toThrow('different name')
+      else expect(await resolveReplacement(bound, type, snapshot)).toBeUndefined()
+    }
+    await check()
+    for (let i = 0; i < 1000; i++) saveWrite({ key: 'other' + i, tenant: 'tenant', method: 'PATCH', path: type.path, at: new Date().toISOString(), state: 'complete' })
+    await check()
+    expect(calls.mock.calls.every(([method]) => method === 'GET')).toBe(true)
+  })
+
+  it('previews the replacement, survives journal rollover, and refuses a target change', async () => {
+    seedJournal()
+    const calls = graph(true)
+    const bound = bindRestoreConnection(calls, 'tenant')
+    const type = typeForFolder('DeviceConfigurations')!
+    for (let i = 0; i < 1000; i++) saveWrite({ key: 'other' + i, tenant: 'tenant', method: 'PATCH', path: type.path, at: new Date().toISOString(), state: 'complete' })
+    expect(await resolveReplacement(bound, type, snapshot)).toMatchObject({ id: 'recreated-id' })
+    const restorer = new Restorer(bound, { mode: 'replace', assignments: false, verifyTarget: (_, id) => {
+      if (id !== null) throw new Error('Review again')
+    } })
+    expect(await restorer.restore('backup/DeviceConfigurations/Deleted.json', snapshot)).toMatchObject({ success: false, error: 'Review again' })
+    expect(calls.mock.calls.every(([method]) => method === 'GET')).toBe(true)
+  })
+
   it('reuses the recreated object instead of creating a duplicate on a fresh replace run', async () => {
     seedJournal()
     const calls = graph(true)
-    const result = await new Restorer(calls, { mode: 'replace', assignments: false }).restore('backup/DeviceConfigurations/Deleted.json', snapshot)
+    const result = await new Restorer(bindRestoreConnection(calls, 'tenant'), { mode: 'replace', assignments: false }).restore('backup/DeviceConfigurations/Deleted.json', snapshot)
     expect(result).toMatchObject({ success: true, action: 'unchanged', policyId: 'recreated-id' })
     expect(calls.mock.calls.every(([method]) => method === 'GET')).toBe(true)
   })
 
+  it('does not follow a recreation recorded for a different tenant', async () => {
+    seedJournal()
+    const calls = graph(true)
+    bindRestoreConnection(calls, 'other-tenant')
+    const result = await new Restorer(calls, { mode: 'replace', assignments: false }).restore('backup/DeviceConfigurations/Deleted.json', snapshot)
+    expect(result).toMatchObject({ success: true, action: 'created' })
+    expect(calls.mock.calls.some(([, path]) => path.includes('recreated-id'))).toBe(false)
+  })
+
   it('recreates anew when the earlier recreation was deleted since', async () => {
     seedJournal()
-    const result = await new Restorer(graph(false), { mode: 'replace', assignments: false }).restore('backup/DeviceConfigurations/Deleted.json', snapshot)
+    const result = await new Restorer(bindRestoreConnection(graph(false), 'tenant'), { mode: 'replace', assignments: false }).restore('backup/DeviceConfigurations/Deleted.json', snapshot)
     expect(result).toMatchObject({ success: true, action: 'created', policyId: 'duplicate' })
   })
 
   it('does not reuse a legacy creation recorded without a source snapshot ID', async () => {
     seedJournal(null)
-    const result = await new Restorer(graph(true), { mode: 'replace', assignments: false }).restore('backup/DeviceConfigurations/Deleted.json', snapshot)
+    const result = await new Restorer(bindRestoreConnection(graph(true), 'tenant'), { mode: 'replace', assignments: false }).restore('backup/DeviceConfigurations/Deleted.json', snapshot)
     expect(result).toMatchObject({ success: true, action: 'created', policyId: 'duplicate' })
   })
 
   it('does not reuse a creation recorded for another snapshot with the same name', async () => {
     seedJournal('another-original')
-    const result = await new Restorer(graph(true), { mode: 'replace', assignments: false }).restore('backup/DeviceConfigurations/Deleted.json', snapshot)
+    const result = await new Restorer(bindRestoreConnection(graph(true), 'tenant'), { mode: 'replace', assignments: false }).restore('backup/DeviceConfigurations/Deleted.json', snapshot)
     expect(result).toMatchObject({ success: true, action: 'created', policyId: 'duplicate' })
   })
 
@@ -111,7 +161,7 @@ describe('replace restore after an earlier recreation', () => {
       if (path.includes('recreated-id')) return { status: 503, body: { error: { message: 'Unavailable' } } } as Awaited<ReturnType<GraphCall>>
       return { status: 404, body: { error: { code: 'ResourceNotFound', message: 'Not found' } } } as Awaited<ReturnType<GraphCall>>
     })
-    const result = await new Restorer(calls, { mode: 'replace', assignments: false }).restore('backup/DeviceConfigurations/Deleted.json', snapshot)
+    const result = await new Restorer(bindRestoreConnection(calls, 'tenant'), { mode: 'replace', assignments: false }).restore('backup/DeviceConfigurations/Deleted.json', snapshot)
     expect(result.success).toBe(false)
     expect(calls.mock.calls.every(([method]) => method === 'GET')).toBe(true)
   })
@@ -119,7 +169,7 @@ describe('replace restore after an earlier recreation', () => {
   it('records the source snapshot ID on the creation write', async () => {
     seedJournal()
     const calls = graph(false)
-    await new Restorer(calls, { mode: 'replace', assignments: false }).restore('backup/DeviceConfigurations/Deleted.json', snapshot)
+    await new Restorer(bindRestoreConnection(calls, 'tenant'), { mode: 'replace', assignments: false }).restore('backup/DeviceConfigurations/Deleted.json', snapshot)
     const post = calls.mock.calls.find(([method]) => method === 'POST')
     expect(post?.[3]).toMatchObject({ sourceId: 'gone' })
   })

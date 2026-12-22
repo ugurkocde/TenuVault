@@ -4,7 +4,7 @@
 
 # TenuVault: Intune Backup, Restore and Disaster Recovery
 
-**Intune backup, restore, drift detection and OpenIntuneBaseline, on your machine.**
+**Back up Intune and selected Entra ID configuration, restore supported policies and detect drift on your machine.**
 
 A desktop app for Windows and macOS, built for organisations whose admins are not allowed to sign in
 to third-party web apps, or whose Conditional Access policies block them.
@@ -39,19 +39,23 @@ For Intel Macs, use the [Intel download](https://www.tenuvault.com/download/mac-
 A Windows x64 `.msi` is also available on the [release page](https://github.com/ugurkocde/TenuVault/releases/latest) for managed deployment.
 See the [installation guide](https://docs.tenuvault.com/getting-started/install/) for help choosing.
 
+You can also install from the command line.
+
+- Windows (WinGet) `winget install --id UgurLabs.TenuVault -e`
+- macOS (Homebrew) `brew install ugurkocde/UgurLabs/tenuvault`
+
 Rather set it up together? Book a [free setup call](https://www.tenuvault.com/setup-call?src=github): 30 minutes, free on every plan. You share your screen and we guide you through connecting your tenant and the first backup.
 
 ## What it does
 
-- **[Intune backup](https://www.tenuvault.com/intune-backup).** Settings Catalog, device configurations, compliance, scripts, Administrative Templates
-  and more, with their assignments. On demand or on a daily or weekly schedule, encrypted on this
-  device or in your own Azure storage account. Schedules run on the admin's computer, or as
-  [cloud backups](https://docs.tenuvault.com/backups/cloud/) in an Azure Automation runbook in your
-  own subscription (Pro and MSP), so no computer has to be on or signed in. See [what gets backed up](https://docs.tenuvault.com/backups/coverage/).
-- **[Intune restore](https://www.tenuvault.com/intune-restore).** Bring back single policies or whole sets of policies from any backup, including deleted policies. Copies are created as separate
-  policies; cross-tenant copies arrive unassigned and need reviewed target dependencies. For tenant-wide loss, see the [Intune disaster recovery plan](https://www.tenuvault.com/intune-disaster-recovery) and the [disaster recovery runbook](https://docs.tenuvault.com/restore/disaster-recovery/).
+- **Entra ID.** Back up device registration and enrollment, authentication methods and contexts, terms of use, and Conditional Access. Turn on groups and device inventory separately. See [Entra ID coverage](https://docs.tenuvault.com/backups/entra/).
+- **Intune.** Back up policies, scripts and enrollment settings, including Defender settings you manage in Intune, with their assignments where supported. Restore eligible policies and review dependencies before copying them to another tenant. See [Intune coverage](https://docs.tenuvault.com/backups/intune/).
+- **Backup storage and schedules.** Back up on demand or on a desktop schedule, to encrypted local storage or your Azure storage account. [Azure Automation](https://docs.tenuvault.com/backups/cloud/) supports Intune and separately configured Conditional Access on Pro and MSP.
+- **[Shared Windows service](https://docs.tenuvault.com/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer).** On Pro and MSP, admins on one Windows computer can manage a shared schedule that runs even when everyone is signed out.
+- **[Secondary copies](https://docs.tenuvault.com/settings/#secondary-copies).** On Pro and MSP, keep an encrypted recovery copy of new backups in a separate folder, on a network share or in Amazon S3.
 - **[Drift detection](https://www.tenuvault.com/intune-drift-detection).** See what changed between backups, down to the setting, and export the result
   as JSON or CSV.
+- **[Local MCP](https://docs.tenuvault.com/mcp/)** lets Pro, Pro trial and MSP admins choose tenants and connect [GitHub Copilot, Codex, Claude or another local client](https://docs.tenuvault.com/mcp/clients/). Check backup health, coverage, storage, schedules and cached connection status. Search or compare policies and preview a restore. Start read-only and verify each restore on your device.
 - **OpenIntuneBaseline.** Deploy, compare and validate OpenIntuneBaseline policies from the latest
   upstream version, with a backup first and undo per run. New policies are created unassigned.
 - **Frameworks.** Compare your Intune configuration with framework controls such as NIST, ISO 27001
@@ -63,10 +67,12 @@ Rather set it up together? Book a [free setup call](https://www.tenuvault.com/se
 ## How it keeps your data yours
 
 - **Runs on your machine.** The app talks to Microsoft (sign-in, Microsoft Graph, Azure) and, for
-  license checks and feedback you choose to send, to tenuvault.com. It also downloads public updates and optional framework
-  content from GitHub (see [Outbound network access](#outbound-network-access)). No tenant data or Microsoft access token ever reaches a
-  TenuVault server, apart from feedback you choose to send: the text you write and, only if you tick it, a screenshot that may show tenant, policy or user names. License checks can send a Microsoft ID token as proof of the tenant; it is
-  verified and never stored.
+  app services, to tenuvault.com. Microsoft access tokens go only to Microsoft. Feedback you choose to send may
+  contain tenant details. [Hosted settings sync](https://docs.tenuvault.com/settings/#hosted-settings-sync) is
+  **optional and off by default for each tenant**. The app checks at sign-in for shared settings and uploads
+  settings only after an eligible admin enables sharing. Backup contents and credentials are excluded.
+  See [Outbound network access](#outbound-network-access).
+- **Local MCP is off by default.** The server connects to your client on this computer. TenuVault keeps Microsoft credentials and decryption keys out of tool results. When you use a cloud model, the client sends results outside your Microsoft tenant to its AI provider, even in read-only mode. Local MCP cannot control the desktop. Disable separate computer use, file and shell permissions in your client for an MCP-only session. Review the [data flow and managed policy](https://docs.tenuvault.com/security/data-flows/#local-mcp-access) before enabling it.
 - **Signs in as you.** Delegated sign-in with your own admin account through an app registration in
   your own tenant: a public client with no secret. MFA and Conditional Access apply as they do in
   the Intune portal, and every change is attributed to you in the Entra and Intune audit logs.
@@ -87,7 +93,7 @@ admin centers.
 
 ### What does TenuVault back up?
 
-41 Intune object types in nine areas, from device configuration, compliance (including the tenant-wide
+56 Intune object types in nine areas, from device configuration, compliance (including the tenant-wide
 compliance policy settings) and endpoint security to scripts, Windows updates, apps, app protection,
 enrollment and tenant administration, with their assignments where Intune has them. App installer
 files, Apple tokens and private keys cannot be exported by Microsoft Graph. See [What gets backed up](https://docs.tenuvault.com/backups/coverage/).
@@ -102,8 +108,8 @@ Azure role assignments. Backups never reach a TenuVault server. See
 ### Is TenuVault free?
 
 Community is free for one tenant and needs no license key. Pro covers two tenants and MSP the
-subscribed number of tenants (new subscriptions include five). Pro can be tried free for 30 days
-with just an email address, no card. See
+subscribed number of tenants (new subscriptions include five). An eligible new tenant
+starts a Pro trial of up to 14 days automatically, with no card and no email needed. See
 [Plans and features](https://docs.tenuvault.com/licensing/) and [pricing](https://tenuvault.com/pricing).
 
 ## Restore, recovery and assessment scope
@@ -158,8 +164,9 @@ these optional features need outbound HTTPS (TCP 443) to GitHub:
 |---|---|---|
 | `github.com` | The updater reads the public `ugurkocde/TenuVault` release feed and channel metadata, then requests installer assets. Packaged apps with updates enabled check after 15 seconds and every 6 hours; Settings offers a manual check when updates are enabled and platform policy permits them. | Update checks or downloads fail; the installed version remains available. |
 | `release-assets.githubusercontent.com`, `objects.githubusercontent.com` | GitHub release-asset redirects used to download installers and update files. Permit the redirect destinations as well as `github.com`. | Release metadata may load but downloads fail. |
-| `api.github.com` | The OpenIntuneBaseline section resolves the latest commit of the OpenIntuneBaseline `main` branch and reads its repository tree when a pack is loaded. | The OpenIntuneBaseline workflows cannot start; uncached packs cannot load. |
-| `raw.githubusercontent.com` | Downloads public OpenIntuneBaseline policy JSON and `PolicyManifest.json` from the resolved commit when a pack is loaded. | Uncached OpenIntuneBaseline packs cannot load. |
+| `github.com`, `raw.githubusercontent.com` | The OpenIntuneBaseline section reads the public list of branches and release tags of the OpenIntuneBaseline repository and its release list when it needs them. | The OpenIntuneBaseline workflows cannot start; uncached packs cannot load. |
+| `codeload.github.com` | Downloads the public archive of the selected OpenIntuneBaseline version when a pack is loaded. | Uncached OpenIntuneBaseline packs cannot load. |
+| `api.github.com` | Reads the public release notes of `ugurkocde/TenuVault` for What's new. | What's new falls back to the release feed on `github.com`. |
 
 GitHub receives requests for public repository paths and normal connection metadata, such
 as the source IP. These download paths do not upload tenant snapshots, policy contents,
@@ -234,14 +241,20 @@ secrets they need are described in [RELEASING.md](RELEASING.md).
 
 ```bash
 npm ci
+node scripts/build-mcp-bridge.mjs  # Go for the bridge and the platform SDK for device verification
 npm run dev          # Electron with hot reload
 npm run typecheck
 npm run lint
 npm test             # unit tests
+npm run smoke:mcp    # built stdio bridge, SDK client and local HTTP server with fixtures
+npm run smoke:mcp:setup    # built Electron setup screen and a disposable Copilot profile
+npm run smoke:mcp:clients  # opt-in external client checks, see RELEASING.md for executable paths
 npm run test:coverage # unit tests with coverage
 npm run build && npm run smoke -- out/smoke [license-key-file]   # drive the built app, save screenshots
 npm run build && node scripts/marketing-shots.mjs out/marketing   # product screenshots with demo data
 ```
+
+Use `node scripts/mcp-shots.mjs` after a build to capture the Local MCP screen and approval dialogs in both themes with fictional data. See the [native bridge guide](native/mcp-bridge/README.md) for cross-compilation and the [release checks](RELEASING.md#verify-the-local-mcp-server).
 
 `scripts/marketing-shots.mjs` captures the real app UI with fictional demo data injected at the IPC
 boundary (no Microsoft or licensing calls, no source changes). The README screenshots in
@@ -257,10 +270,11 @@ a real tenant. It needs `TENUVAULT_E2E_TENANT_ID`, `TENUVAULT_E2E_CLIENT_ID` and
 Community is free for one tenant and needs no license key. Pro covers two tenants and MSP the
 subscribed quantity (new subscriptions include five tenants; existing subscriptions keep their quantity, minimum three); the features each plan includes are defined in
 `src/shared/plans.ts`. Pro and MSP are bought on [tenuvault.com/pricing](https://tenuvault.com/pricing)
-(Polar checkout). Pro can also be tried for 30 days without a card: the License page asks
-`www.tenuvault.com/api/desktop-trial` to email a trial key, and trial tokens carry `trial` and
-`keyExp` so the app reminds on day 20 and day 27. The key holder receives a `TENU` license key by email and pastes
-it on the License page; other admins can use a shared organization license without receiving the key.
+(Polar checkout). An eligible new tenant starts a Pro trial of up to 14 days automatically, with
+no card and no email needed, within the limit of tenant trials per installation. Another installation
+joins the same trial with its existing end date.
+The key holder for a paid plan receives a `TENU` license key by email and pastes it on the License
+page. Other admins can use a shared organization license without receiving the key.
 
 - **Online activation, offline verification** (`src/main/license/service.ts`). The app never talks to
   Polar. It calls `www.tenuvault.com/api/desktop-license/{activate,refresh,deactivate,tenant}`, which
@@ -311,10 +325,16 @@ it on the License page; other admins can use a shared organization license witho
 Everything to set up before the first release (Polar, Vercel, GitHub variables and secrets, Apple
 and Azure signing) is in [docs/release-setup.md](docs/release-setup.md).
 
-`.github/workflows/ci.yml` typechecks, lints, runs unit tests with coverage and smoke tests on Linux,
-then builds and smoke tests installers on Windows (NSIS for x64 and arm64, MSI for Intune deployment)
-and macOS (DMG and ZIP for arm64 and x64). Pushing a `v*` tag (matching `version` in package.json) publishes the installers and
-the auto-update feed to this repository's GitHub releases.
+[CI](.github/workflows/ci.yml) runs Linux checks and two batches of setup video tests in parallel.
+On pull requests that need installers, it also builds and smoke tests unsigned Windows installers
+(NSIS for x64 and arm64, MSI for Intune deployment) and macOS installers (DMG and ZIP for arm64
+and x64) at the same time. Both package checks require all tests and both installer builds to pass.
+Documentation-only pull requests skip the installer builds.
+
+Manual verification builds wait for the Linux and video checks. After CI passes on `main`,
+[Release](.github/workflows/release.yml) builds a signed nightly if the app changed. Pushing a
+version tag matching `version` in `package.json` publishes the stable installers and auto-update
+feed to this repository's GitHub releases.
 
 The app checks for updates every 6 hours and installs them on restart. Admins can turn this off in
 Settings, or for managed devices by policy: the DWORD `DisableAutoUpdate` = 1 under

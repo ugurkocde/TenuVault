@@ -1,5 +1,7 @@
 "use client"
 
+import { useUiText } from "@desktop/lib/i18n"
+import { bridge } from "@desktop/lib/bridge"
 import { tenantLicense, tenantPlan, useLicense } from "@desktop/lib/license"
 import { allows } from "../../shared/plans"
 import { LOCAL_STORAGE_PREFIX } from "../../shared/constants"
@@ -58,6 +60,7 @@ interface Tenant {
 
 interface TenantContextType {
   tenants: Tenant[]
+  isLoaded: boolean
   selectedTenantId: number | null
   setSelectedTenantId: (id: number | null) => void
   addTenant: (tenant: Tenant) => void
@@ -77,6 +80,7 @@ const STORAGE_KEY = "tenuvault_tenants"
 const SELECTED_TENANT_KEY = "tenuvault_selected_tenant"
 
 export function TenantProvider({ children }: { children: React.ReactNode }) {
+  const ui = useUiText()
   const { status: licenseStatus } = useLicense()
   const licenseRef = useRef(licenseStatus)
   useLayoutEffect(() => { licenseRef.current = licenseStatus }, [licenseStatus])
@@ -116,6 +120,14 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       setIsLoaded(true)
     }
   }, [])
+
+  useEffect(() => bridge.hostedSettings?.onApplied(({ tenantId, result }) => {
+    if (!result.items.some(({ id }) => id === `${tenantId}:storage`)) return
+    const saved = bridge.storage.getItemSync(STORAGE_KEY)
+    const resources = saved && deserializeTenants(saved).find((tenant) => tenant.credentials?.tenantId.toLowerCase() === tenantId)?.resources
+    if (resources) setTenants((previous) => previous.map((tenant) =>
+      tenant.credentials?.tenantId.toLowerCase() === tenantId ? { ...tenant, resources } : tenant))
+  }), [])
 
   // Save tenants to sessionStorage whenever they change
   useEffect(() => {
@@ -219,7 +231,7 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
           return
         }
         
-        throw new Error(errorData.error ?? "Failed to sync tenant to Azure")
+        throw new Error(errorData.error ?? ui("tenantContext.failedToSyncTenantTo"))
       }
 
       console.log("Tenant synced to Azure successfully")
@@ -293,7 +305,7 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
           return
         }
         
-        throw new Error(errorData.error ?? "Failed to sync tenant to Azure")
+        throw new Error(errorData.error ?? ui("tenantContext.failedToSyncTenantTo"))
       }
 
       console.log("Tenant synced to Azure successfully")
@@ -405,6 +417,7 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
   return (
     <TenantContext.Provider value={{
       tenants,
+      isLoaded,
       selectedTenantId,
       setSelectedTenantId,
       addTenant,
@@ -423,12 +436,25 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
 }
 
 // Custom hooks for using the context
+/** Embedded change-set reviews can also be rendered outside the tenant workspace. */
+export function useTenantById(tenantId: string) {
+  return useContext(TenantContext)?.tenants.find(tenant => tenant.credentials?.tenantId.toLowerCase() === tenantId.toLowerCase())
+}
+
 export function useTenants() {
   const context = useContext(TenantContext)
   if (!context) {
     throw new Error("useTenants must be used within a TenantProvider")
   }
   return context.tenants
+}
+
+export function useTenantsLoaded() {
+  const context = useContext(TenantContext)
+  if (!context) {
+    throw new Error("useTenantsLoaded must be used within a TenantProvider")
+  }
+  return context.isLoaded
 }
 
 export function useSelectedTenant() {

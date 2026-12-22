@@ -45,7 +45,9 @@ export function incompleteReason(metadata: Record<string, any> | null, manifest:
   if (stoppedEarly(status) && (full || !manifest)) return `This backup is recorded as ${status === "cancelled" ? "cancelled" : "failed"} and is incomplete. ${manifest ? "Restore selected items from it, or restore" : "Restore"} from a complete backup instead.`
   const folders = new Set(paths.map((path) => path.split("/")[1]))
   const failedRequested = metadataStrings(metadata.FailedTypes).filter((folder) => folders.has(folder))
-  if (failedRequested.length) return `This backup is incomplete for ${failedRequested.join(", ")}: those types could not be read when the backup ran. Restore from a complete backup instead.`
+  // A selected snapshot can still be restored from a partially captured type when
+  // the manifest records the file and restore verifies its fingerprint.
+  if ((full || !manifest) && failedRequested.length) return `This backup is incomplete for ${failedRequested.join(", ")}: those types could not be read when the backup ran. Restore from a complete backup instead.`
   const failures = typeof metadata.Failures === "number" ? metadata.Failures : 0
   if (full && (failures > 0 || status === "completedwithwarnings")) return "This backup is incomplete: some items could not be read when the backup ran. Restore from a complete backup instead."
   if (manifest) {

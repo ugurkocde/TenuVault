@@ -1,5 +1,8 @@
+import { uiKnown, uiLanguage, uiText } from "@desktop/lib/i18n"
+import { signInErrorRow } from "../../shared/sign-in-errors"
 import type { BackupReaderState, BackupReaderStatus } from "../../shared/ipc"
 import { typeForFolder } from "../../shared/intune/registry"
+import { readerScriptArguments } from "../../shared/services/manifest"
 
 export const READER_GUIDE_URL = "https://docs.tenuvault.com/backups/backup-reader/"
 export const READER_CA_GUIDE_URL = "https://docs.tenuvault.com/security/conditional-access/"
@@ -17,14 +20,37 @@ export function readerView(state: BackupReaderState | null, now = Date.now()) {
   // A waiting renewal does not silence the warning: until it is uploaded and verified, the old certificate still expires.
   const expiry = verified && daysLeft !== null && daysLeft <= RENEW_DAYS ? (daysLeft > 0 ? "soon" as const : "expired" as const) : null
   // A renewal or another computer's certificate goes onto the same app registration. The script sets
-  // exactly the permissions it is given, so a reader with the device inventory permission keeps it.
-  const inventory = reader?.verifiedRoles?.includes("DeviceManagementManagedDevices.Read.All") ? " -IncludeDeviceCategories" : ""
-  const conditionalAccess = reader?.verifiedRoles?.includes("Policy.Read.All") ? " -IncludeConditionalAccess" : ""
-  const command = verified
-    ? `./New-TenuVaultBackupReader.ps1 -CertificatePath <exported .cer> -AppId ${reader.clientId}${inventory}${conditionalAccess}`
-    : "./New-TenuVaultBackupReader.ps1 -CertificatePath <exported .cer>"
+  // exactly the permissions it is given, so the command asks for the ones the reader has. A first
+  // setup asks for the services the tenant backs up.
+  const managed = reader?.credential === "managedIdentity"
+  const command = managed
+    ? `./New-TenuVaultBackupReader.ps1 -ManagedIdentityObjectId ${reader.principalId}${verified ? readerScriptArguments(reader.verifiedRoles ?? []) : state?.setupArguments ?? ""}`
+    : verified
+    ? `./New-TenuVaultBackupReader.ps1 -CertificatePath <exported .cer> -AppId ${reader.clientId}${readerScriptArguments(reader.verifiedRoles ?? [])}`
+    : `./New-TenuVaultBackupReader.ps1 -CertificatePath <exported .cer>${state?.setupArguments ?? ""}`
   const excluded = (reader?.excludedTypes ?? []).map((folder) => typeForFolder(folder)?.label ?? folder)
-  return { reader, verified, waiting, daysLeft, expiry, command, excluded, storageAccountName: state?.storageAccountName, canAct: !!state?.supported && !!state.available }
+  return { reader, verified, waiting, managed, daysLeft, expiry, command, excluded, roleChange: roleChangeNotice(reader), storageAccountName: state?.storageAccountName, canAct: !!state?.supported && !!state.available }
+}
+
+/**
+ * What to tell the admin when the reader's permissions differ from the verified ones, or null. The
+ * wording matches readerErrorGuidance, which adds who to ask before verifying.
+ */
+export function roleChangeNotice(reader: BackupReaderStatus | null): string | null {
+  const change = reader?.roleChange
+  if (!change) return null
+  const added = change.added.join(", ")
+  const removed = change.removed.join(", ")
+  if (!removed) return uiText("backupReaderView.theBackupReadersMicrosoftGraph", { added })
+  if (!added) return uiText("backupReaderView.theBackupReadersMicrosoftGraphPermissionsChanged", { removed })
+  return uiText("backupReaderView.theBackupReadersMicrosoftGraphPermissions", { added, removed })
+}
+
+/** The left-out types as part of a sentence; a long list names the first three and counts the rest. */
+export function excludedSummary(excluded: readonly string[]): string {
+  const names = excluded.map((name) => uiKnown(name))
+  if (names.length <= 3) return new Intl.ListFormat(uiLanguage(), { type: "conjunction" }).format(names)
+  return uiText("backupReaderView.namesAndCountMoreTypes", { names: names.slice(0, 3).join(", "), count: names.length - 3 })
 }
 
 /** The storage command an Azure administrator runs for the reader; values the app cannot know stay placeholders. */
@@ -36,48 +62,67 @@ export function readerStorageCommand(storageAccountName: string | undefined, cli
 export function readerEntraRequest(command: string, renewal: boolean): string {
   return [
     renewal
-      ? "Please upload the renewal certificate for the TenuVault Backup Reader app registration."
-      : "Please create the TenuVault Backup Reader app registration for scheduled Intune backups.",
-    "The attached .cer file is a public certificate only; the private key stays on my computer.",
-    `Run: ${command} (add -IncludeDeviceCategories or -IncludeConditionalAccess only if we agreed on it).`,
-    "The script creates a single-tenant app registration with exactly five read-only Graph application permissions, uploads the certificate, removes any other permission on that app, and grants admin consent.",
-    `Details and the permission list: ${READER_GUIDE_URL}`,
-    "Please send me the application (client) ID and certificate thumbprint it prints.",
+      ? uiText("backupReaderView.pleaseUploadTheRenewalCertificate")
+      : uiText("backupReaderView.pleaseCreateTheTenuvaultBackup"),
+    uiText("backupReaderView.theAttachedCerFileIs"),
+    uiText("backupReaderView.runCommandAddIncludedevicecategoriesOr", { command }),
+    uiText("backupReaderView.theScriptCreatesASingle"),
+    uiText("backupReaderView.detailsAndThePermissionList", { url: READER_GUIDE_URL }),
+    uiText("backupReaderView.pleaseSendMeTheApplication"),
+  ].join("\n")
+}
+
+/** The request for the Entra administrator who assigns the read permissions to a computer's managed identity. */
+export function readerIdentityRequest(command: string): string {
+  return [
+    uiText("backupReaderView.pleaseAssignTheTenuvaultBackup"),
+    uiText("backupReaderView.runCommandAddIncludedevicecategoriesOr", { command }),
+    uiText("backupReaderView.theScriptAssignsReadOnly"),
+    uiText("backupReaderView.detailsAndThePermissionList", { url: READER_GUIDE_URL }),
   ].join("\n")
 }
 
 /** A ready-to-send request for the Azure administrator who grants the write-without-delete storage role. */
 export function readerAzureRequest(storageCommand: string, storageAccountName: string | undefined): string {
   return [
-    `Please let the TenuVault Backup Reader write backups to ${storageAccountName ? `storage account ${storageAccountName}` : "our backup storage"}, without delete access.`,
-    `Run: ${storageCommand}`,
-    "It creates the intune-backups container, a custom TenuVault Backup Writer role (read and write blobs, no delete) assigned to the reader on that container only, turns on blob versioning, and adds a lifecycle rule that removes only previous blob versions.",
-    `Details: ${READER_GUIDE_URL}`,
+    storageAccountName
+      ? uiText("backupReaderView.pleaseLetTheTenuvaultBackupReader", { storageAccountName })
+      : uiText("backupReaderView.pleaseLetTheTenuvaultBackup"),
+    uiText("backupReaderView.runCommand", { command: storageCommand }),
+    uiText("backupReaderView.itCreatesTheIntuneBackups"),
+    uiText("backupReaderView.detailsUrl", { url: READER_GUIDE_URL }),
   ].join("\n")
 }
 
 /** The next step and docs page for a Backup Reader error or warning, so a failure is actionable rather than just red. */
 export function readerErrorGuidance(message: string): { hint: string; url: string; label: string } {
   const text = message.toLowerCase()
-  if (text.includes("aadsts700027") || text.includes("does not know this certificate")) {
-    return { hint: "The certificate is not on the app registration yet, or Microsoft has not applied it. Ask your Entra administrator to run the setup script, wait a few minutes, then verify again.", url: `${READER_GUIDE_URL}#troubleshooting`, label: "Open troubleshooting" }
+  const guidance = new Set((message.toUpperCase().match(/AADSTS\d+/g) ?? []).map(code => signInErrorRow(code)?.readerGuidance))
+  if (text.includes("managed identity") || text.includes("azure arc")) {
+    return { hint: uiText("backupReaderView.newPermissionsOfAManaged"), url: `${READER_GUIDE_URL}#use-a-managed-identity`, label: uiText("backupReaderView.openTheManagedIdentitySteps") }
   }
-  if (text.includes("aadsts7000222") || text.includes("certificate has expired")) {
-    return { hint: "Renew the certificate above, have your Entra administrator upload it, then verify.", url: `${READER_GUIDE_URL}#renew-the-certificate`, label: "Open the renewal guide" }
+  if (guidance.has("certificate") || text.includes("does not know this certificate")) {
+    return { hint: uiText("backupReaderView.theCertificateIsNotOn"), url: `${READER_GUIDE_URL}#troubleshooting`, label: uiText("backupReaderView.openTroubleshooting") }
   }
-  if (text.includes("aadsts53003") || text.includes("workload identities blocked")) {
-    return { hint: "Your Conditional Access administrator can see which workload identity policy blocked this computer's network.", url: READER_CA_GUIDE_URL, label: "Open the Conditional Access guide" }
+  if (guidance.has("renewal") || text.includes("certificate has expired")) {
+    return { hint: uiText("backupReaderView.renewTheCertificateAboveHave"), url: `${READER_GUIDE_URL}#renew-the-certificate`, label: uiText("backupReaderView.openTheRenewalGuide") }
+  }
+  if (guidance.has("conditionalAccess") || text.includes("workload identities blocked")) {
+    return { hint: uiText("backupReaderView.yourConditionalAccessAdministratorCan"), url: READER_CA_GUIDE_URL, label: uiText("backupReaderView.openTheConditionalAccessGuide") }
   }
   if (text.includes("permissions changed since they were verified")) {
-    return { hint: "Ask your Entra administrator to confirm the change was intended, then select Verify again. Do not verify a change nobody recognizes.", url: `${READER_GUIDE_URL}#later-changes-who-to-ask`, label: "See who to ask" }
+    return { hint: uiText("backupReaderView.askYourEntraAdministratorTo"), url: `${READER_GUIDE_URL}#later-changes-who-to-ask`, label: uiText("backupReaderView.seeWhoToAsk") }
   }
   if (text.includes("beyond read-only backup") || text.includes("missing permissions or their admin consent")) {
-    return { hint: "Your Entra administrator resets the app to exactly the read-only list by running the setup script again. Then verify.", url: `${READER_GUIDE_URL}#set-it-up`, label: "Open the setup steps" }
+    return { hint: uiText("backupReaderView.yourEntraAdministratorResetsThe"), url: `${READER_GUIDE_URL}#set-it-up`, label: uiText("backupReaderView.openTheSetupSteps") }
+  }
+  if (text.includes("which is all this tenant backs up")) {
+    return { hint: uiText("backupReaderView.theReaderWasSetUp"), url: `${READER_GUIDE_URL}#permissions`, label: uiText("backupReaderView.seeThePermissionsPerService") }
   }
   if (text.includes("storage") || text.includes("container") || text.includes("write backups to")) {
-    return { hint: "Your Azure administrator runs the storage script above (or checks the Backup Writer assignment and firewall), then you test again.", url: "https://docs.tenuvault.com/getting-started/create-storage-account/#optional-let-the-backup-reader-write-backups", label: "Open the storage steps" }
+    return { hint: uiText("backupReaderView.yourAzureAdministratorRunsThe"), url: "https://docs.tenuvault.com/getting-started/create-storage-account/#optional-let-the-backup-reader-write-backups", label: uiText("backupReaderView.openTheStorageSteps") }
   }
-  return { hint: "Wait a few minutes and try again. New certificates and permissions take a few minutes to apply in Microsoft Entra ID.", url: `${READER_GUIDE_URL}#troubleshooting`, label: "Open troubleshooting" }
+  return { hint: uiText("backupReaderView.waitAFewMinutesAnd"), url: `${READER_GUIDE_URL}#troubleshooting`, label: uiText("backupReaderView.openTroubleshooting") }
 }
 
 /**
@@ -86,7 +131,7 @@ export function readerErrorGuidance(message: string): { hint: string; url: strin
  * Ordinary first sign-ins and consent prompts get no advertising.
  */
 export function suggestsBackupReader(message: string): boolean {
-  return /AADSTS70044|AADSTS50076|AADSTS50079/i.test(message)
+  return (message.toUpperCase().match(/AADSTS\d+/g) ?? []).some(code => signInErrorRow(code)?.suggestReader === true)
 }
 
 /**

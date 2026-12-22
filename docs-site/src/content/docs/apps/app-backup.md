@@ -61,7 +61,7 @@ macOS support means retrieving the installer from Intune, not downloading a subs
 ### Before you start
 
 - Use the current signed TenuVault build on a **Windows PC enrolled in the tenant you are backing up**. The Microsoft Intune Management Extension must be installed and able to contact Intune. A dedicated test PC is useful if you need to change app targeting.
-- Connect that tenant in TenuVault. Its existing Microsoft session is reused; a routine backup does not require a separate sign-in. The Microsoft account must have an active **Intune Administrator** or **Global Administrator** role. Custom Intune roles are not supported by this preview.
+- Connect that tenant using your own app registration. Its existing Microsoft session is reused; a routine backup does not require a separate sign-in. The Microsoft account must have an active **Intune Administrator** or **Global Administrator** role. Custom Intune roles are not supported by this preview.
 - The **Windows account running TenuVault must also be a local administrator** so it can approve the helper. This is separate from the Microsoft account's Intune role. Approving elevation with a different Windows account is not supported.
 - Choose a **system-context Win32 app** with one committed installer payload, up to **2 GiB**. Internet access is required for a new capture. No local `.intunewin` file is needed.
 
@@ -108,7 +108,7 @@ The check reads app assignments and matches this PC's local Entra identity and I
 
 No assignment or group membership is changed automatically. Required assignments can cause Intune to install software; keep intended changes limited to a dedicated test-device group. After changing targeting, sync the PC and allow membership changes to propagate before rechecking. An assignment check is guidance, not proof of installer authorization, so an uncertain check still allows a deliberate Backup attempt.
 
-Device-group checks need optional delegated **`Device.Read.All`**. Reading names and visibility of referenced groups needs **`GroupMember.Read.All`** or an existing broader group-read permission. Filter details use **`DeviceManagementConfiguration.Read.All`** or its read/write equivalent, already included in the standard setup. For an existing registration, add only the needed read permissions in Entra, grant admin consent, reconnect Microsoft in TenuVault, then recheck. The default setup permissions are unchanged. All-devices and user-only targeting can be described without device-group reads.
+Device-group checks need optional delegated **`Device.Read.All`**. Reading names and visibility of referenced groups needs **`GroupMember.Read.All`** or an existing broader group-read permission. Filter details use **`DeviceManagementConfiguration.Read.All`** or its read/write equivalent, already included in the standard setup. New registrations already include `GroupMember.Read.All`. For an existing registration, add the needed read permissions in Entra, grant admin consent, then select **Check again** in **Settings > Services and permissions** before checking assignments. All-devices and user-only targeting can be described without device-group reads.
 
 ### If a Required device assignment is needed
 

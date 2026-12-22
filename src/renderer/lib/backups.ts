@@ -1,3 +1,4 @@
+import { uiText } from "@desktop/lib/i18n"
 import type { Tenant } from "~/contexts/TenantContext"
 import type { BackupJob, useBackupProgress } from "~/contexts/BackupProgressContext"
 import type { BackupTarget } from "../components/RunBackupDialog"
@@ -7,7 +8,7 @@ type AddJob = ReturnType<typeof useBackupProgress>["addJob"]
 /** The tenant as RunBackupDialog needs it, or an error when its backup storage is not chosen yet. */
 export function backupTarget(tenant: Tenant): BackupTarget {
   if (!tenant.credentials || !tenant.resources?.storageAccountName) {
-    throw new Error("Choose where backups for this tenant are stored in Settings first.")
+    throw new Error(uiText("common.chooseWhereBackupsForThis"))
   }
   return { name: tenant.name, credentials: tenant.credentials, storageAccountName: tenant.resources.storageAccountName }
 }
@@ -23,7 +24,7 @@ export function trackBackup(tenant: Tenant, jobId: string, addJob: AddJob, optio
     tenantId: tenant.credentials.tenantId,
     status: queued ? "Queued" : "Running",
     progress: queued ? 0 : 5,
-    progressMessage: queued ? "Waiting for another backup to finish..." : "Starting backup...",
+    progressMessage: queued ? "Waiting for another backup to finish..." : "Starting backup...", // i18n-ignore: job state, shown through uiKnown
     startTime: new Date().toISOString(),
     isComplete: false,
     isSuccessful: false,

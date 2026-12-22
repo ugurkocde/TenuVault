@@ -11,7 +11,7 @@ export function trialBackupObserver(record: (tenant: string, feature: Feature) =
     if (finished.has(job)) return
     finished.add(job)
     if (job.status !== "Completed" || job.failures) return
-    if (request.trigger === "scheduled" && request.scheduleFrequency === "daily") recordUsage(job.tenantId, "dailySchedule")
+    if (request.trigger === "scheduled" && request.scheduleNeedsPro) recordUsage(job.tenantId, "dailySchedule")
     if (!request.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)) recordUsage(job.tenantId, "azureStorage")
   }
 }

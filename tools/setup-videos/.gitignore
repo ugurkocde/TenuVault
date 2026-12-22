@@ -1,0 +1,6 @@
+*.mp4
+*.mkv
+*.webm
+stills/
+.tenuvault-video-*/
+.tenuvault-stills-*/

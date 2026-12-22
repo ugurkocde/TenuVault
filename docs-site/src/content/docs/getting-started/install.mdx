@@ -109,18 +109,18 @@ Organizations can turn off automatic updates with a registry value on Windows or
 
 ## Uninstall
 
-Before you uninstall, open **Settings** > **Background runner** and select **Remove background launch** if the state is **Installed**, so the operating system stops trying to start TenuVault. If the state is **Unable to check**, select **Retry check** first. Turn off start at login before quitting. Quit alone may let an installed runner reopen TenuVault within five minutes.
+Closed-app backups are on by default when an automatic schedule is enabled. You can turn them off under **Settings > Background backups**. The operating system checks every 15 minutes while the computer is awake and you are signed in. For backups with nobody signed in, use [Cloud backups in Azure](/backups/cloud/).
 
 <Tabs>
 <TabItem label="Windows">
 
-Open **Settings** > **Apps** > **Installed apps** in Windows, find **TenuVault** and select **Uninstall**.
+Open **Settings** > **Apps** > **Installed apps** in Windows, find **TenuVault** and select **Uninstall**. The per-user Setup uninstaller removes your scheduled task. After a per-machine MSI uninstall, any remaining per-user task cannot start the removed app. Opening TenuVault after reinstalling reconciles the task.
 
 </TabItem>
 
 <TabItem label="macOS">
 
-Quit TenuVault from its menu bar icon, then move **TenuVault** from Applications to the Trash.
+Quit TenuVault from its menu bar icon, then move **TenuVault** from Applications to the Trash. The LaunchAgent removes itself the next time it checks the removed app path.
 
 </TabItem>
 </Tabs>

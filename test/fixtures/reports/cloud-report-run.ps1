@@ -10,6 +10,24 @@ param([Parameter(Mandatory)][string]$FixturePath, [string]$Level = "full", [stri
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "../../../resources/runbooks/Invoke-TenuVaultBackup.ps1") -LibraryOnly
 $fixture = ConvertFrom-TvJson ([IO.File]::ReadAllText($FixturePath))
+# No ordinary changes, with directory declarations on either side. The cloud runbook never
+# needs to read the companion: a missing or unreadable companion is still unperformed inventory.
+if ($Scenario -like "inventory-*") {
+    $fixture.newer.metadata.Items = $fixture.older.metadata.Items
+    $fixture.newer.files = $fixture.older.files
+    $fixture.audit = @()
+    $side = if ($Scenario -eq "inventory-newer") { "newer" } else { "older" }
+    $fixture[$side].metadata["CompanionBackup"] = "backup-large-2026-11-05-020000"
+    if ($Scenario -ne "inventory-companion-only") {
+        $fixture[$side].metadata["LargeBackupOutcomes"] = @(@{ Folder = "Users"; Outcome = "saved"; Count = 1 })
+    }
+    if ($Scenario -eq "inventory-inline") { $fixture.older.metadata["LargeItems"] = @{ Groups = @{ complete = $true } } }
+}
+if ($Scenario -eq "legacy-coverage") {
+    $fixture.newer.metadata["Failures"] = 2
+    $fixture.newer.metadata["FailedTypes"] = @("DeviceConfigurations")
+    $fixture.newer.metadata["Status"] = "CompletedWithWarnings"
+}
 $tenant = [string]$fixture.tenantId
 $other = "11111111-1111-1111-1111-111111111111"
 $account = "tvteststore"
@@ -52,6 +70,29 @@ if ($Scenario -eq "nopredecessor") {
     Add-TestBlob "backup-2026-11-05-110000/metadata.json" ([ordered]@{ Status = "Success"; Failures = 2; TenantId = $tenant; Items = [ordered]@{} })
     Add-TestBlob "backup-2026-11-05-115000/metadata.json" ([ordered]@{ Status = "Running"; TenantId = $tenant; Items = [ordered]@{} })
     $folders = [System.Collections.Generic.List[string]]@("backup-2026-11-04-020000", $fixture.older.name, "backup-2026-11-05-110000", "backup-2026-11-05-115000", "backup-2026-11-05-120000", "backup-2026-11-05-180000", "backup-2026-11-05-190000", "backup-2026-11-05-200000", "backup-2026-11-05-210000", $newestSealed, $fixture.newer.name)
+    if ($Scenario -in @("profiles", "frequent-profile")) {
+        $BackupProfile = "weekly"
+        $daily = "backup-2026-11-05-230000"
+        $dailyMetadata = [ordered]@{
+            Status = "Success"; TenantId = $tenant; Profile = "daily"
+            Scope = [ordered]@{ Included = @("CompliancePolicies") }; Items = [ordered]@{}
+        }
+        foreach ($key in $fixture.newer.metadata.Items.Keys) {
+            if ($key -like "CompliancePolicies/*") { $dailyMetadata.Items[$key] = $fixture.newer.metadata.Items[$key] }
+        }
+        Add-TestBlob "$daily/metadata.json" $dailyMetadata
+        foreach ($file in $fixture.newer.files.Keys) {
+            if ($file -like "CompliancePolicies/*") { Add-TestBlob "$daily/$file" $fixture.newer.files[$file] }
+        }
+        $folders.Insert($folders.Count - 1, $daily)
+        if ($Scenario -eq "frequent-profile") {
+            for ($i = 0; $i -lt 35; $i++) {
+                $name = "backup-2026-11-05-22{0:d2}00" -f ($i + 1)
+                Add-TestBlob "$name/metadata.json" $dailyMetadata
+                $folders.Add($name)
+            }
+        }
+    }
     if ($Scenario -eq "succeeded") {
         # The app's status normalizer reads Succeeded as complete, with Failures 0.
         $metadata = ConvertFrom-TvJson (ConvertTo-TvJsJson $fixture.older.metadata)

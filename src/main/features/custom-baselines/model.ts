@@ -1,6 +1,8 @@
 import type { Item, Json } from "../../../shared/intune/registry"
 import type { DetailedExportData } from "../../../shared/compliance/input"
 import type { Finding, LandscapePolicy } from "../../../shared/frameworks/policies"
+import type { SettingNames } from "../../../shared/intune/drift"
+import { settingNameOf } from "../../../shared/intune/drift-format"
 import { hashOf, REDACTED } from "../change-sets/model"
 import { policyMatchKey, settingsByKey } from "../baseline-upgrades/merge"
 
@@ -114,9 +116,9 @@ export function contentHash(policies: CustomPolicy[]): string {
 const PREFIXES = ["device_vendor_msft_policy_config_", "user_vendor_msft_policy_config_", "device_vendor_msft_", "user_vendor_msft_", "vendor_msft_", "com.apple."]
 
 /**
- * A readable name derived from a settingDefinitionId. The packs carry no setting display
- * names and TenuVault does not look them up online, so the name is the definition ID without
- * its CSP prefix, with separators spaced out. The full ID is always shown next to it.
+ * A readable name derived from a settingDefinitionId, for settings the published Settings Catalog
+ * (src/main/settings-catalog) has no name for, or when no catalog could be read: the definition
+ * ID without its CSP prefix, with separators spaced out. The full ID is always shown next to it.
  */
 export function settingLabel(definitionId: string, parentId?: string): string {
   let id = definitionId
@@ -139,6 +141,14 @@ export interface SettingLeaf {
   raw: string | null
   /** For boolean-like choices: the two raw options. */
   options: string[] | null
+  /** The option label of a choice, when the setting names are known. */
+  valueLabel?: string
+  /**
+   * What a choice can be set to, in Intune's order, when the Settings Catalog lists its options:
+   * every option a choice can store. The current value is always one of them.
+   */
+  choices?: Array<{ value: string; label: string }>
+  description?: string
 }
 
 export interface SettingView {
@@ -147,6 +157,9 @@ export interface SettingView {
   label: string
   leaves: SettingLeaf[]
   nonPortable: NonPortable | null
+  description?: string
+  /** Where Intune lists the setting, outermost first, such as "Microsoft Edge › Extensions". */
+  category?: string
 }
 
 const BOOLEAN_SUFFIXES: Array<[string, string]> = [["_true", "_false"], ["_1", "_0"]]
@@ -157,18 +170,40 @@ function booleanOptions(definitionId: string, value: string): string[] | null {
   return null
 }
 
-function leavesOf(instance: Item, path: string[], parentId: string | undefined, out: SettingLeaf[]): void {
+/** Whether a raw choice value can be stored for a setting: its ID, then an option name. */
+function choiceAllowed(definitionId: string, raw: string): boolean {
+  return raw.length <= 400 && raw.length > definitionId.length + 1 && raw.startsWith(`${definitionId}_`) && /^[A-Za-z0-9_.{}~-]+$/.test(raw.slice(definitionId.length + 1))
+}
+
+const known = (map: Record<string, string> | undefined, key: string): string | undefined => (map && Object.hasOwn(map, key) && map[key] ? map[key] : undefined)
+const optionText = (definitionId: string, raw: string) => (raw.startsWith(`${definitionId}_`) ? raw.slice(definitionId.length + 1) : raw)
+
+/** The options a choice leaf offers: storable catalog options plus the current value. */
+function choicesOf(definitionId: string, raw: string, names?: SettingNames): SettingLeaf["choices"] {
+  const listed = names?.choices && Object.hasOwn(names.choices, definitionId) ? names.choices[definitionId]! : []
+  const values = listed.filter((option) => choiceAllowed(definitionId, option))
+  if (!values.length) return undefined
+  return (values.includes(raw) ? values : [raw, ...values]).map((value) => ({ value, label: known(names?.options, value) ?? optionText(definitionId, value) }))
+}
+
+function leavesOf(instance: Item, path: string[], parentId: string | undefined, out: SettingLeaf[], names?: SettingNames): void {
   const definitionId = typeof instance.settingDefinitionId === "string" ? instance.settingDefinitionId : ""
-  const label = settingLabel(definitionId, parentId)
-  const base = { path: path.join("/"), definitionId, label }
+  const label = settingNameOf(definitionId, names) ?? settingLabel(definitionId, parentId)
+  const description = known(names?.descriptions, definitionId)
+  const base = { path: path.join("/"), definitionId, label, ...(description ? { description } : {}) }
   const choice = isObject(instance.choiceSettingValue) ? instance.choiceSettingValue : null
   const simple = isObject(instance.simpleSettingValue) ? instance.simpleSettingValue : null
   if (choice) {
     const raw = typeof choice.value === "string" ? choice.value : null
-    const options = raw ? booleanOptions(definitionId, raw) : null
-    out.push({ ...base, kind: options ? "boolean-choice" : raw ? "choice" : "read-only", value: raw ? (raw.startsWith(`${definitionId}_`) ? raw.slice(definitionId.length + 1) : raw) : null, raw, options })
+    const choices = raw ? choicesOf(definitionId, raw, names) : undefined
+    const booleans = raw ? booleanOptions(definitionId, raw) : null
+    // Numeric enums can start at 0 or 1 too; a known catalog takes precedence over that guess.
+    const options = booleans && (!choices || (choices.length === booleans.length && choices.every((option) => booleans.includes(option.value)))) ? booleans : null
+    const kind: LeafKind = options ? "boolean-choice" : raw ? "choice" : "read-only"
+    const valueLabel = raw ? known(names?.options, raw) : undefined
+    out.push({ ...base, kind, value: raw ? optionText(definitionId, raw) : null, raw, options, ...(valueLabel ? { valueLabel } : {}), ...(choices ? { choices } : {}) })
     const children = Array.isArray(choice.children) ? choice.children : []
-    children.forEach((child, index) => isObject(child) && leavesOf(child, [...path, "choiceSettingValue", "children", String(index)], definitionId, out))
+    children.forEach((child, index) => isObject(child) && leavesOf(child, [...path, "choiceSettingValue", "children", String(index)], definitionId, out, names))
     return
   }
   if (simple) {
@@ -185,7 +220,7 @@ function leavesOf(instance: Item, path: string[], parentId: string | undefined, 
     groups.forEach((group, groupIndex) => {
       const children = isObject(group) && Array.isArray(group.children) ? group.children : []
       const prefix = field === "groupSettingValue" ? [...path, field, "children"] : [...path, field, String(groupIndex), "children"]
-      children.forEach((child, index) => isObject(child) && leavesOf(child, [...prefix, String(index)], definitionId, out))
+      children.forEach((child, index) => isObject(child) && leavesOf(child, [...prefix, String(index)], definitionId, out, names))
     })
     return
   }
@@ -193,13 +228,19 @@ function leavesOf(instance: Item, path: string[], parentId: string | undefined, 
   out.push({ ...base, kind: "read-only", value: null, raw: null, options: null })
 }
 
-/** The settings of a policy for the editor, with every configured value and its kind. */
-export function settingViews(policy: CustomPolicy): SettingView[] {
+/**
+ * The settings of a policy for the editor, with every configured value and its kind. With
+ * `names` from the Settings Catalog, settings show their Intune names, descriptions, categories
+ * and option labels; without them, names are derived from the setting IDs.
+ */
+export function settingViews(policy: CustomPolicy, names?: SettingNames): SettingView[] {
   return [...settingsByKey(policy.snapshot)].map(([key, instance]) => {
     const leaves: SettingLeaf[] = []
-    leavesOf(instance, [], undefined, leaves)
+    leavesOf(instance, [], undefined, leaves, names)
     const definitionId = typeof instance.settingDefinitionId === "string" ? instance.settingDefinitionId : key
-    return { key, definitionId, label: settingLabel(definitionId), leaves, nonPortable: policy.nonPortable.find((entry) => entry.settingKey === key) ?? null }
+    const description = known(names?.descriptions, definitionId)
+    const category = known(names?.categories, definitionId)
+    return { key, definitionId, label: settingNameOf(definitionId, names) ?? settingLabel(definitionId), leaves, nonPortable: policy.nonPortable.find((entry) => entry.settingKey === key) ?? null, ...(description ? { description } : {}), ...(category ? { category } : {}) }
   })
 }
 
@@ -239,7 +280,8 @@ export function validatedValue(leaf: SettingLeaf, value: string | number): strin
     }
     case "choice": {
       const raw = typeof value === "string" && !value.startsWith(`${leaf.definitionId}_`) ? `${leaf.definitionId}_${value}` : value
-      if (typeof raw !== "string" || raw.length > 400 || !/^[A-Za-z0-9_.{}~-]+$/.test(raw.slice(leaf.definitionId.length + 1)) || raw.length <= leaf.definitionId.length + 1) throw new EditError(`${leaf.label}: a choice value is the option name after the setting ID (letters, digits, _ . - { } ~).`)
+      if (typeof raw !== "string" || !choiceAllowed(leaf.definitionId, raw)) throw new EditError(`${leaf.label}: a choice value is the option name after the setting ID (letters, digits, _ . - { } ~).`)
+      if (leaf.choices && !leaf.choices.some((option) => option.value === raw)) throw new EditError(`${leaf.label}: choose one of the listed options.`)
       return raw
     }
     case "integer": {
@@ -262,7 +304,7 @@ export function validatedValue(leaf: SettingLeaf, value: string | number): strin
  * edited; secrets and references never are. A policy keeps at least one setting (remove the
  * policy instead), and the baseline keeps at least one policy.
  */
-export function applyEdits(policies: CustomPolicy[], edits: Edit[]): CustomPolicy[] {
+export function applyEdits(policies: CustomPolicy[], edits: Edit[], names?: SettingNames): CustomPolicy[] {
   let result = structuredClone(policies)
   for (const edit of edits) {
     const policy = result.find((entry) => entry.key === edit.policyKey)
@@ -284,7 +326,7 @@ export function applyEdits(policies: CustomPolicy[], edits: Edit[]): CustomPolic
     }
     const root = settings[index]?.settingInstance
     if (!isObject(root)) throw new EditError("The edited setting is invalid.")
-    const view = settingViews(policy).find((entry) => entry.key === edit.settingKey)
+    const view = settingViews(policy, names).find((entry) => entry.key === edit.settingKey)
     const leaf = view?.leaves.find((entry) => entry.path === edit.path)
     if (!leaf) throw new EditError("The edited value does not exist in this setting.")
     const stored = validatedValue(leaf, edit.value)

@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from "vitest"
 import { routes } from "../src/main/features/notifications"
 import { DOMAINS } from "../src/main/features/domains"
-import { advanceWatcherDeploy, markInterruptedWatcherDeploys, resumePendingWatcherHandovers, resumeWatcherDeploy } from "../src/main/features/notifications/watcher-deploy/engine"
-import type { ArmRequest, ArmResponse } from "../src/main/azure/arm"
+import { advanceWatcherDeploy, markInterruptedWatcherDeploys, resumePendingWatcherHandovers, resumeWatcherDeploy, watcherDeployOf } from "../src/main/features/notifications/watcher-deploy/engine"
+import { createArmCaller, type ArmRequest, type ArmResponse } from "../src/main/azure/arm"
+import { ConnectionCapabilities } from "../src/main/auth/connection-capabilities"
+import { createBridgedFetch } from "../src/main/api/fetch-bridge"
+import { executionMetadata } from "../src/main/api/execution-metadata"
+import { RESOURCE_SCOPES } from "../src/shared/constants"
+import { START_NOW_REMOVED_REASON, type TenantConnection } from "../src/shared/tenant-connection"
 import { watcherAlertsHash } from "../src/shared/notifications/alerts"
 import { auditWatchOf } from "../src/main/features/notifications/service"
 import { call, fakeDeps, TENANT_A } from "./feature-helpers"
@@ -22,13 +27,15 @@ class FakeArm {
   accountExists: boolean
   tenantId = TENANT_A
   storageFirewall = false
+  archivePolicy = false
   failureAlert = true
   failureAlertEnabled = true
   failureAlertOperator = "Include"
   failureAlertExtraCriterion = false
   failureAlertRunbookDimension: string | null = null
   scheduleLinked = true
-  runbookVersion = "1.3.0"
+  runbookVersion = "1.6.0"
+  supportsAlertsV2 = true
   duplicateWatcher = false
   accountStatus = 200
   storagePaged = false
@@ -46,6 +53,8 @@ class FakeArm {
     this.accountExists = options.accountExists ?? true
   }
 
+  hybridWorkerGroup = ""
+
   call = async (_tenant: string, request: ArmRequest): Promise<ArmResponse> => {
     this.calls.push(request)
     const path = request.path
@@ -57,6 +66,12 @@ class FakeArm {
         return ok({ value: [], nextLink: `https://management.azure.com/subscriptions/${SUBSCRIPTION}/providers/Microsoft.Storage/storageAccounts?api-version=2023-05-01&$skiptoken=page2` })
       }
       return ok({ value: [{ id: `/subscriptions/${SUBSCRIPTION}/resourceGroups/rg-tenuvault-backups/providers/Microsoft.Storage/storageAccounts/tvbkp1234567890ab`, name: "tvbkp1234567890ab", location: "westeurope", properties: { publicNetworkAccess: "Enabled", networkAcls: { defaultAction: this.storageFirewall ? "Deny" : "Allow" } } }] })
+    }
+    if (path.includes("/managementPolicies/default?")) {
+      return this.archivePolicy ? ok({ properties: { policy: { rules: [{ enabled: true, definition: {
+        filters: { prefixMatch: ["intune-backups-large/"], blobTypes: ["blockBlob"] },
+        actions: { baseBlob: { tierToArchive: { daysAfterModificationGreaterThan: 30 } } },
+      } }] } } }) : ok({}, 404)
     }
     if (path.includes("/providers/Microsoft.Authorization/permissions")) {
       return ok({ value: [this.roles ? { actions: ["*"], notActions: [], dataActions: ["*"], notDataActions: [] } : { actions: ["*/read"], notActions: [], dataActions: [], notDataActions: [] }] })
@@ -82,7 +97,7 @@ class FakeArm {
         this.jobPuts++
         this.order.push("job")
         this.lastJobId = decodeURIComponent(path.split("/jobs/")[1]?.split("?")[0] ?? "")
-        if (this.heartbeat.current) this.heartbeat.current = { ...this.heartbeat.current, runAt: NOW.toISOString(), lastError: this.heartbeat.nextError, identityPrincipalId: this.runbookVersion === "1.3.0" ? PRINCIPAL : null, jobId: this.runbookVersion === "1.3.0" ? this.lastJobId : null }
+        if (this.heartbeat.current) this.heartbeat.current = { ...this.heartbeat.current, runAt: NOW.toISOString(), lastError: this.heartbeat.nextError, identityPrincipalId: this.supportsAlertsV2 ? PRINCIPAL : null, jobId: this.supportsAlertsV2 ? this.lastJobId : null }
         return ok({ properties: { status: this.jobStatus } }, this.jobPutStatus ?? 201)
       }
       return ok({ properties: { status: this.jobStatus } })
@@ -92,7 +107,7 @@ class FakeArm {
       return ok({ value: [value("TenuVaultTenantId", JSON.stringify(TENANT_A)), value("TenuVaultStorageAccount", JSON.stringify("tvbkp1234567890ab")), value("TenuVaultWatchConditionalAccess", "true")] })
     }
     if (path.includes("/automationAccounts/aa-tenuvault-notifications/runbooks/")) return this.accountExists ? ok({ properties: { state: "Published" } }) : ok({ error: { message: "not found" } }, 404)
-    if (path.includes("/automationAccounts/aa-tenuvault-notifications/jobSchedules")) return ok({ value: this.scheduleLinked ? [{ properties: { runbook: { name: "Invoke-TenuVaultNotificationCheck" }, schedule: { name: "TenuVaultNotificationCheck" } } }] : [] })
+    if (path.includes("/automationAccounts/aa-tenuvault-notifications/jobSchedules")) return ok({ value: this.scheduleLinked ? [{ properties: { runbook: { name: "Invoke-TenuVaultNotificationCheck" }, schedule: { name: "TenuVaultNotificationCheck" }, runOn: this.hybridWorkerGroup } }] : [] })
     if (path.includes("/automationAccounts/aa-tenuvault-notifications/schedules")) return ok({ value: [{ name: "TenuVaultNotificationCheck", properties: { isEnabled: true, nextRun: "2026-11-07T12:15:00.000Z", expiryTime: "9999-12-31T00:00:00.000Z" } }] })
     if (path.includes("/automationAccounts/aa-tenuvault-notifications")) {
       if (this.accountStatus !== 200) return ok({ error: { message: "temporarily unavailable" } }, this.accountStatus)
@@ -144,10 +159,12 @@ async function world(options: { accountExists?: boolean; graph?: unknown } = {})
       if (arm.jobPuts > 0) {
         heartbeat.readsAfterJob++
         if (heartbeat.failAfterReads !== null && heartbeat.readsAfterJob > heartbeat.failAfterReads) {
-          return { status: "ok", runAt: heartbeat.current?.runAt ?? NOW.toISOString(), lastError: "later failure", alertsHash: heartbeat.current?.alertsHash ?? null, runbookVersion: arm.runbookVersion, alertsSource: "storage", identityPrincipalId: heartbeat.current?.identityPrincipalId ?? (arm.runbookVersion === "1.3.0" ? PRINCIPAL : null), jobId: heartbeat.current?.jobId ?? (arm.runbookVersion === "1.3.0" ? arm.lastJobId : null) }
+          return { status: "ok", runAt: heartbeat.current?.runAt ?? NOW.toISOString(), lastError: "later failure", alertsHash: heartbeat.current?.alertsHash ?? null, runbookVersion: arm.runbookVersion, supportsAlertsV2: arm.supportsAlertsV2, alertsSource: "storage", identityPrincipalId: heartbeat.current?.identityPrincipalId ?? (arm.supportsAlertsV2 ? PRINCIPAL : null), jobId: heartbeat.current?.jobId ?? (arm.supportsAlertsV2 ? arm.lastJobId : null) }
         }
       }
-      return heartbeat.current ? { status: "ok", runAt: heartbeat.current.runAt, lastError: heartbeat.current.lastError, alertsHash: heartbeat.current.alertsHash, runbookVersion: arm.runbookVersion, alertsSource: "storage", identityPrincipalId: heartbeat.current?.identityPrincipalId ?? (arm.runbookVersion === "1.3.0" ? PRINCIPAL : null), jobId: heartbeat.current?.jobId ?? (arm.runbookVersion === "1.3.0" ? arm.lastJobId : null) } : { status: "missing" }
+      return heartbeat.current ? { status: "ok", runAt: heartbeat.current.runAt, lastError: heartbeat.current.lastError, alertsHash: heartbeat.current.alertsHash, runbookVersion: arm.runbookVersion, supportsAlertsV2: arm.supportsAlertsV2, alertsSource: "storage", identityPrincipalId: heartbeat.current?.identityPrincipalId ?? (arm.supportsAlertsV2 ? PRINCIPAL : null), jobId: heartbeat.current?.jobId ?? (arm.supportsAlertsV2 ? arm.lastJobId : null) } : arm.accountExists
+        ? { status: "ok", runAt: "2026-11-07T08:00:00.000Z", lastError: null, runbookVersion: arm.runbookVersion, supportsAlertsV2: arm.supportsAlertsV2 }
+        : { status: "missing" }
     },
     watcherAlertsWrite: async (_tenant, text) => {
       arm.order.push("alerts")
@@ -199,6 +216,14 @@ describe("watcher deployment preflight", () => {
     expect(w.arm.calls.every((entry) => entry.method === "GET")).toBe(true)
   })
 
+  it("clears the requested worker group when the adopted schedule runs in the cloud", async () => {
+    const w = await world()
+    const result = await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody, hybridWorkerGroup: "unused-workers" })
+    expect(result.status).toBe(200)
+    expect(result.body.existing.found).toBe(true)
+    expect(result.body.plan.hybridWorkerGroup).toBeUndefined()
+  })
+
   it("blocks a subscription from another directory and a firewalled storage account", async () => {
     const w = await world()
     w.arm.tenantId = "99999999-9999-4999-8999-999999999999"
@@ -208,6 +233,22 @@ describe("watcher deployment preflight", () => {
       expect.objectContaining({ severity: "block", code: "subscription-tenant" }),
       expect.objectContaining({ severity: "block", code: "storage-firewall" }),
     ]))
+  })
+
+  it("permits firewalled storage when the watcher schedule uses a Hybrid Runbook Worker", async () => {
+    const w = await world()
+    w.arm.storageFirewall = true
+    w.arm.hybridWorkerGroup = "private-workers"
+    const result = await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody })
+    expect(result.body.plan.hybridWorkerGroup).toBe("private-workers")
+    expect(result.body.findings).not.toEqual(expect.arrayContaining([expect.objectContaining({ code: "storage-firewall" })]))
+  })
+
+  it("warns when a lifecycle policy archives backups", async () => {
+    const w = await world()
+    w.arm.archivePolicy = true
+    const result = await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody })
+    expect(result.body.findings).toEqual(expect.arrayContaining([expect.objectContaining({ severity: "warn", code: "storage-archive-tier" })]))
   })
 
   it("treats a transient account read as incomplete discovery, never as absence", async () => {
@@ -267,6 +308,16 @@ describe("watcher deployment preflight", () => {
     expect(result.body.findings).toEqual(expect.arrayContaining([expect.objectContaining({ severity: "block", code: "multiple-watchers" })]))
   })
 
+  it.each([["1.5.0", true, true], ["1.6.0", false, true], ["1.6.0", true, false]] as const)(
+    "preflight gates runbook %s with v2 support %s",
+    async (runbookVersion, supportsAlertsV2, blocked) => {
+      const w = await world()
+      w.deps.watcherHeartbeat = async () => ({ status: "ok", runAt: NOW.toISOString(), lastError: null, runbookVersion, supportsAlertsV2 })
+      const result = await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody })
+      expect(result.body.findings.some((finding: { code: string }) => finding.code === "runbook-version")).toBe(blocked)
+    },
+  )
+
   it("ignores a stale heartbeat from a deleted watcher", async () => {
     const w = await world({ accountExists: false })
     w.deps.watcherHeartbeat = async () => ({ status: "ok", runAt: "2026-10-01T00:00:00.000Z", lastError: null, alertsHash: "old", runbookVersion: "1.0.0", alertsSource: "storage" })
@@ -284,6 +335,63 @@ describe("watcher deployment preflight", () => {
 })
 
 describe("watcher deployment engine", () => {
+  it.each(["needsMethod", "ownApp"] as const)("keeps the runner's connection when a deployment step waits and switches to %s", async method => {
+    const w = await world({ accountExists: false })
+    const own: TenantConnection = {
+      version: 1, method: "ownApp", origin: "wizard", clientId: "99999999-9999-9999-9999-999999999999",
+      createdAt: NOW.toISOString(), updatedAt: NOW.toISOString(),
+    }
+    let current = own
+    const caps = new ConnectionCapabilities(tenant => tenant === TENANT_A ? current : null)
+    const authorizedWrites: Array<string | undefined> = []
+    const fetch = createBridgedFetch({
+      dispatch: vi.fn(), getDelegatedToken: vi.fn(),
+      authorizeRequest: (...args) => {
+        authorizedWrites.push(executionMetadata.getStore()?.connections?.get(TENANT_A))
+        return caps.authorizeRequest(...args)
+      },
+      fetch: async (input, init) => {
+        const url = new URL(String(input))
+        const { status, body } = await w.arm.call(TENANT_A, { method: init?.method as ArmRequest["method"], path: url.pathname + url.search })
+        return Response.json(body, { status })
+      },
+    })
+    const token = "watcher-arm-fixture"
+    caps.requireIssuedToken(TENANT_A, own.clientId, RESOURCE_SCOPES.management, token)
+    const arm = createArmCaller({ fetch, getToken: async () => token })
+    // Let discovery finish from its fixture so the test reaches the write guard.
+    w.deps.arm = (tenant, request) => request.method === "GET" ? w.arm.call(tenant, request) : arm(request)
+    w.deps.withTenantConnection = (tenant, run) => caps.withTenantConnection(tenant, run)
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const started = await startDeploy(w, { destinationConfirmed: false, copyDestinationKinds: ["teams"], grantRoles: false, rolesConfirmed: false })
+      expect(started.status).toBe(200)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(watcherDeployOf(w.deps, TENANT_A)).toMatchObject({ state: "running", phase: "deploy" })
+      expect(w.arm.calls.every(call => call.method === "GET")).toBe(true)
+      current = method === "needsMethod"
+        ? { ...own, method: null, clientId: "", needsSignInMethod: true }
+        : { ...own, method: "ownApp", clientId: SUBSCRIPTION }
+      await vi.advanceTimersByTimeAsync(2000)
+
+      const writes = w.arm.calls.filter(call => call.method !== "GET")
+      if (method === "needsMethod") {
+        expect(writes).toEqual([])
+        expect(watcherDeployOf(w.deps, TENANT_A)).toMatchObject({ state: "failed", error: expect.stringContaining(START_NOW_REMOVED_REASON) })
+      } else {
+        expect(writes.map(call => call.method)).toEqual(["POST", "PUT"])
+        expect(w.arm.deploymentPuts).toBe(1)
+      }
+      // The next step can bind on its own. The runner must keep the ID from startup.
+      expect(authorizedWrites).toEqual(method === "needsMethod" ? [own.clientId] : [own.clientId, own.clientId])
+    } finally {
+      markInterruptedWatcherDeploys(w.deps)
+      await vi.advanceTimersByTimeAsync(2000)
+      vi.useRealTimers()
+    }
+  })
+
   it("adopts after alerts, one test job and a clean heartbeat; never deploys over an existing watcher", async () => {
     const w = await world()
     const preflight = (await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody })).body
@@ -563,18 +671,19 @@ describe("watcher deployment engine", () => {
     expect(auditWatchOf(w.deps, TENANT_A)?.externalWatcher).toBe(false)
   })
 
-  it("starts a fresh test job after an old runbook is upgraded", async () => {
+  it("writes v2 and starts a test job only after an old runbook is upgraded", async () => {
     const w = await world()
-    w.arm.runbookVersion = "1.2.0"
+    w.arm.runbookVersion = "1.5.0"
     const started = await startDeploy(w, { destinationConfirmed: true, copyDestinationKinds: [], grantRoles: false, rolesConfirmed: true })
     const blocked = await drive(w)
     expect(blocked).toMatchObject({ state: "blocked", blockedReason: "runbook-version" })
-    expect(w.arm.jobPuts).toBe(1)
-    w.arm.runbookVersion = "1.3.0"
+    expect(w.arm.jobPuts).toBe(0)
+    expect(w.arm.order).not.toContain("alerts")
+    w.arm.runbookVersion = "1.6.0"
     const resumed = await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-deploy-resume", jobId: started.body.job.id })
     expect(resumed.status).toBe(200)
     expect((await drive(w)).state).toBe("complete")
-    expect(w.arm.jobPuts).toBe(2)
+    expect(w.arm.jobPuts).toBe(1)
   })
 
   it("finalizes a cancellation that was interrupted by the app closing", async () => {

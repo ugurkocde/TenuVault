@@ -30,7 +30,7 @@ foreach ($raw in $fixture.entra) { $change = ConvertFrom-TenuVaultEntraAuditEven
 
 # The alerts reach the watcher as the JSON text of the Automation variable.
 $alertsText = ConvertTo-TenuVaultCanonicalJson ([pscustomobject][ordered]@{ schema = "tenuvault.watcher-alerts/v1"; alerts = @($fixture.alerts) })
-$alerts = ConvertFrom-TvWatcherAlerts $alertsText
+$alerts = (ConvertFrom-TvWatcherAlerts $alertsText).Alerts
 
 $intunePlan = Get-TvChangeAlertPlan -Service intune -Changes @($intune.ToArray()) -Alerts $alerts -TenantId $fixture.tenantId -TenantName $fixture.tenantName -IncludeActor $true
 $entraPlan = Get-TvChangeAlertPlan -Service conditionalAccess -Changes @($entra.ToArray()) -Alerts $alerts -TenantId $fixture.tenantId -TenantName $fixture.tenantName -IncludeActor $true
@@ -64,3 +64,6 @@ $nobody = Get-TvIntendedDestinations -Alerts $alerts -Envelope ([pscustomobject]
 Write-Output (ConvertTo-TenuVaultCanonicalJson ([pscustomobject][ordered]@{ legacy = $legacy; routed = $routed; planned = $planned; nobody = $nobody }))
 $taking = Get-TvAlertsTaking -Alerts $alerts -Envelope ([pscustomobject]@{ type = "backup.failed"; severity = "critical" })
 Write-Output (ConvertTo-TenuVaultCanonicalJson $taking)
+
+$style.itemActor = $false
+Write-Output (ConvertTo-TenuVaultCanonicalJson (New-TvTeamsPayload $single $style))

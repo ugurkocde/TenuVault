@@ -37,7 +37,7 @@ describe("New-TenuVaultStorage.ps1", () => {
   })
 
   it("enables versioning before creating an immutable container and leaves locking to the admin", () => {
-    const immutableSetup = /\$immutablePolicy = \$null\r?\nif \(\$Immutable\) \{([\s\S]*?)^}/m.exec(storageScript)?.[1] ?? ""
+    const immutableSetup = /\$immutablePolicies = \[ordered\]@\{\}\r?\nif \(\$Immutable\) \{([\s\S]*?)^}/m.exec(storageScript)?.[1] ?? ""
     const versioningAt = immutableSetup.indexOf("-IsVersioningEnabled $true")
     const immutabilityAt = immutableSetup.indexOf("-Name $container -EnableImmutableStorageWithVersioning")
     expect(storageScript).toContain("[ValidateRange(1, 146000)][int]$ImmutableDays = 30")
@@ -51,11 +51,13 @@ describe("New-TenuVaultStorage.ps1", () => {
   it("requires StorageV2 and a completed version-level migration before setting up immutability", () => {
     expect(storageScript).toContain('if ($account.Kind -ne "StorageV2" -or $account.EnableHierarchicalNamespace')
     const migrationAt = storageScript.indexOf('if ($versioning -and $versioning.MigrationState -eq "InProgress")')
-    const enabledAt = storageScript.indexOf("if (-not $versioning -or -not $backupContainer.ImmutableStorageWithVersioning.Enabled)")
+    const enabledAt = storageScript.indexOf("if (-not $versioning -or -not $versioning.Enabled)")
     const policyAt = storageScript.indexOf("Set-AzRmStorageContainerImmutabilityPolicy -Container $backupContainer")
     expect(migrationAt).toBeGreaterThan(0)
     expect(enabledAt).toBeGreaterThan(migrationAt)
     expect(policyAt).toBeGreaterThan(enabledAt)
+    expect(storageScript).toContain('$backupContainers = @("intune-backups", "intune-backups-large")')
+    expect(storageScript.match(/foreach \(\$container in \$backupContainers\)/g)).toHaveLength(2)
   })
 
   it("configures previous-version cleanup for either option and respects the immutable policy period", () => {

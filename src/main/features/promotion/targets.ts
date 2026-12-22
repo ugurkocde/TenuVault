@@ -1,7 +1,8 @@
 import type { GraphCall } from "../../../portal/lib/policies/graph-restore"
+import { GROUP_CHECK_REQUIRED } from "../../../shared/group-access"
+import { toGroup } from "../../oib/assignments"
 import { itemName, typeForFolder, type Item } from "../../../shared/intune/registry"
 import { isGraphId, isGuid } from "../../../shared/security"
-import type { Plan } from "../../../shared/plans"
 import type { FeatureDeps } from "../deps"
 import { FeatureError } from "../route"
 import { createListingMemo, getOne, GraphReadError, listAll, readCurrent, sameNameIds, type ListingMemo } from "../change-sets/graph"
@@ -48,24 +49,23 @@ const LISTS: Record<Exclude<ReferenceKind, "group">, { path: string; select: str
   reusableSetting: { path: "deviceManagement/reusablePolicySettings", select: "id,displayName,settingDefinitionId,lastModifiedDateTime,version" },
 }
 
-/**
- * Checks the source tenant of a two-tenant action. The source must be passed in
- * `targetTenants` so the route checked its license; on Pro both tenants must be covered by
- * the same license, or each by a Pro trial. MSP bulk or portfolio endpoints are not involved.
- */
-export function requireSourceTenant(context: { tenantId: string; plan: Plan; deps: FeatureDeps; targetTenants: string[] }, sourceTenantId: unknown, options: { distinct?: boolean } = {}): string {
+/** Requires a distinct source whose feature access the route has checked. */
+export function requireOtherTenant(context: { tenantId: string; targetTenants: string[] }, sourceTenantId: unknown): string {
   if (!isGuid(sourceTenantId)) throw new FeatureError("Choose the source tenant.")
   const source = sourceTenantId.toLowerCase()
-  if (source === context.tenantId) {
-    if (options.distinct) throw new FeatureError("Choose a source tenant different from the destination.")
-    return source
-  }
+  if (source === context.tenantId) throw new FeatureError("Choose a source tenant different from the destination.")
   if (!context.targetTenants.includes(source)) throw new FeatureError("The source tenant must be named in targetTenants so its license is checked.")
-  if (context.plan === "pro" && !context.deps.sameLicense(source, context.tenantId)) throw new FeatureError("On Pro, both tenants must be the two tenants covered by the same license, or two tenants that each run a Pro trial.", 403)
   return source
 }
 
-/** Objects of the destination a mapping can point to; groups are entered by object ID. */
+/** Dev to Prod checks the same entitlement rule as single-target Copy to Tenants. */
+export function requireSourceTenant(context: { tenantId: string; deps: FeatureDeps; targetTenants: string[] }, sourceTenantId: unknown): string {
+  const source = requireOtherTenant(context, sourceTenantId)
+  if (!context.deps.proPair(source, context.tenantId)) throw new FeatureError("Both tenants need an active Pro or MSP plan, including Pro trials.", 403)
+  return source
+}
+
+/** Objects of the destination a non-group mapping can point to. */
 export async function mappableObjects(deps: FeatureDeps, tenantId: string, kind: unknown): Promise<{ objects: Array<{ id: string; name: string }>; readable: boolean; reason?: string }> {
   if (kind !== "filter" && kind !== "scopeTag" && kind !== "reusableSetting") throw new FeatureError("Choose filter, scopeTag or reusableSetting.")
   try {
@@ -93,14 +93,23 @@ async function names(graph: GraphCall, kind: Exclude<ReferenceKind, "group">, me
   }
 }
 
-/** A group's state; without Group.Read.All the answer is unknown, never a guess. */
-async function groupState(graph: GraphCall, id: string): Promise<{ state: "found" | "missing" | "unknown"; name: string | null }> {
+/** Whether the tenant can verify the group and whether Intune can assign it. */
+export async function groupState(graph: GraphCall, id: string): Promise<{ state: "found" | "missing" | "unknown" | "unassignable"; name: string | null }> {
   try {
-    const group = await getOne(graph, `groups/${encodeURIComponent(id)}?$select=id,displayName`)
+    const group = await getOne(graph, `groups/${encodeURIComponent(id)}?$select=id,displayName,securityEnabled,groupTypes`)
     if (!group) return { state: "missing", name: null }
-    return { state: "found", name: typeof group.displayName === "string" ? group.displayName : null }
-  } catch {
-    return { state: "unknown", name: null }
+    const verified = toGroup(group)
+    if (verified?.id !== id.toLowerCase()) throw new FeatureError("Microsoft Graph did not return the requested group.", 502)
+    return { state: verified.kind === "other" ? "unassignable" : "found", name: verified.displayName }
+  } catch (error) {
+    if (error instanceof GraphReadError && (error.status === 401 || error.status === 403)) return { state: "unknown", name: null }
+    throw error
+  }
+}
+
+class DestinationGroupError extends FeatureError {
+  constructor(message: string, readonly code: DependencyFinding["code"], status: number) {
+    super(message, status)
   }
 }
 
@@ -139,7 +148,13 @@ export async function targetStateHash(graph: GraphCall, reads: TargetReads, poli
   state.filters = await subset("filter", reads.filterIds)
   state.scopeTags = await subset("scopeTag", reads.scopeTagIds.filter((id) => id !== "0"))
   state.reusableSettings = await subset("reusableSetting", reads.reusableSettingIds)
-  state.groups = await Promise.all(reads.groupIds.map(async (id) => ({ id: id.toLowerCase(), ...(await groupState(graph, id)) })))
+  state.groups = await Promise.all(reads.groupIds.map(async (id) => {
+    const group = await groupState(graph, id)
+    if (group.state === "unknown") throw new DestinationGroupError(GROUP_CHECK_REQUIRED, "unknown-membership", 403)
+    if (group.state === "missing") throw new DestinationGroupError(`The mapped destination group (${id}) does not exist in the target tenant.`, "rejected-mapping", 409)
+    if (group.state === "unassignable") throw new DestinationGroupError(`Intune cannot assign the distribution list "${group.name ?? id}". Choose a security or Microsoft 365 group.`, "rejected-mapping", 409)
+    return { id: id.toLowerCase(), ...group }
+  }))
   return hashOf(state)
 }
 
@@ -190,14 +205,14 @@ export async function resolveTarget(deps: FeatureDeps, destinationTenantId: stri
     targetObjects[kind] = await read("Destination objects", () => names(targetGraph, kind, targetListings))
     sourceNames[kind] = (sameTenant ? targetObjects[kind] : await read("Source objects", () => names(sourceGraph, kind, sourceListings))) ?? new Map()
   }
-  const groupStates = new Map<string, { state: "found" | "missing" | "unknown"; name: string | null }>()
+  const groupStates = new Map<string, Awaited<ReturnType<typeof groupState>>>()
   const sourceGroupNames = new Map<string, string>()
   for (const reference of references.filter((entry) => entry.kind === "group")) {
     const mapping = input.mappings.find((entry) => entry.kind === "group" && entry.confirmed && entry.sourceId.toLowerCase() === reference.sourceId.toLowerCase())
     const targetId = mapping?.targetId ?? (sameTenant ? reference.sourceId : null)
-    if (targetId) groupStates.set(targetId.toLowerCase(), await groupState(targetGraph, targetId))
-    const sourceGroup = sameTenant && targetId ? groupStates.get(targetId.toLowerCase())! : await groupState(sourceGraph, reference.sourceId)
-    if (sourceGroup.name) sourceGroupNames.set(reference.sourceId.toLowerCase(), sourceGroup.name)
+    if (targetId) groupStates.set(targetId.toLowerCase(), await read("The destination group", () => groupState(targetGraph, targetId)))
+    const sourceGroup = sameTenant && targetId ? groupStates.get(targetId.toLowerCase())! : await groupState(sourceGraph, reference.sourceId).catch(() => null)
+    if (sourceGroup?.name) sourceGroupNames.set(reference.sourceId.toLowerCase(), sourceGroup.name)
   }
   sourceNames.group = sourceGroupNames
   const resolutions = resolveReferences(references, { mappings: input.mappings, sourceNames, targetObjects, groupStates, sameTenant })
@@ -224,8 +239,12 @@ export async function resolveTarget(deps: FeatureDeps, destinationTenantId: stri
   }
 
   const confirmed = (kind: ReferenceKind) => resolutions.filter((entry) => entry.kind === kind && entry.targetId && entry.state !== "missing" && entry.state !== "rejected").map((entry) => entry.targetId!)
-  const targetReads: TargetReads = { policyId: input.targetObjectId, policyFolder: type.folder, requireUnredacted: input.acknowledgeRedacted !== true, filterIds: confirmed("filter"), scopeTagIds: input.targetObjectId ? destinationTags : confirmed("scopeTag"), reusableSettingIds: confirmed("reusableSetting"), groupIds: confirmed("group") }
-  const stateHash = await read("The destination state", () => targetStateHash(targetGraph, targetReads, targetPolicy, targetListings))
+  const targetReads: TargetReads = { policyId: input.targetObjectId, policyFolder: type.folder, requireUnredacted: input.acknowledgeRedacted !== true, filterIds: confirmed("filter"), scopeTagIds: input.targetObjectId ? destinationTags : confirmed("scopeTag"), reusableSettingIds: confirmed("reusableSetting"), groupIds: resolutions.flatMap(entry => entry.kind === "group" && entry.state === "mapped" && entry.targetId ? [entry.targetId] : []) }
+  const stateHash = await read("The destination state", () => targetStateHash(targetGraph, targetReads, targetPolicy, targetListings)).catch(error => {
+    if (!(error instanceof DestinationGroupError)) throw error
+    if (!findings.some(finding => finding.message === error.message)) findings.push({ code: error.code, severity: "blocking", message: error.message })
+    return ""
+  })
   const blocked = findings.some((finding) => finding.severity === "blocking") || !translated.body
   return {
     sourceName,
@@ -261,7 +280,8 @@ export async function staleTargets(deps: FeatureDeps, tenantId: string, items: A
     try {
       if (await targetStateHash(graph, item.targetReads, undefined, listings) !== item.targetStateHash) reasons.push(`The destination objects "${item.sourceName}" relied on changed after planning. Plan again.`)
     } catch (error) {
-      reasons.push(`The destination objects of "${item.sourceName}" could not be re-checked: ${error instanceof Error ? error.message : String(error)}`)
+      if (error instanceof DestinationGroupError) reasons.push(`"${item.sourceName}": ${error.message} Plan again.`)
+      else reasons.push(`The destination objects of "${item.sourceName}" could not be re-checked: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
   return reasons

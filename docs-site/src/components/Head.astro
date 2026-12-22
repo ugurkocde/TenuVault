@@ -3,6 +3,7 @@
 // FAQPage when the frontmatter defines `faq` (remark-faq renders the same text on the page).
 import { getEntry } from 'astro:content';
 import Default from '@astrojs/starlight/components/Head.astro';
+import { OG_FALLBACK, OG_HEIGHT, OG_WIDTH, ogImagePath } from '../lib/og-card';
 
 const route = Astro.locals.starlightRoute;
 const { entry, lastUpdated } = route;
@@ -26,6 +27,22 @@ const organization = {
 	url: 'https://www.tenuvault.com',
 };
 
+// Each page gets its own card (src/pages/og/[...slug].png.ts); the 404 page keeps the static one.
+// X reads twitter:title and twitter:description, so they repeat the og values Starlight emits.
+const ogImage = isNotFound ? OG_FALLBACK : new URL(ogImagePath(entry.id), site).href;
+const ogContent = (property: string) => route.head.find((tag) => tag.attrs?.property === property)?.attrs?.content;
+const ogTitle = ogContent('og:title');
+const ogDescription = ogContent('og:description');
+route.head.push(
+	{ tag: 'meta', attrs: { property: 'og:image', content: ogImage } },
+	{ tag: 'meta', attrs: { property: 'og:image:width', content: String(OG_WIDTH) } },
+	{ tag: 'meta', attrs: { property: 'og:image:height', content: String(OG_HEIGHT) } },
+	{ tag: 'meta', attrs: { property: 'og:image:alt', content: isNotFound ? 'TenuVault Docs' : `${entry.data.title}: TenuVault Docs` } },
+	{ tag: 'meta', attrs: { name: 'twitter:image', content: ogImage } },
+	...(typeof ogTitle === 'string' ? [{ tag: 'meta' as const, attrs: { name: 'twitter:title', content: ogTitle } }] : []),
+	...(typeof ogDescription === 'string' ? [{ tag: 'meta' as const, attrs: { name: 'twitter:description', content: ogDescription } }] : []),
+);
+
 const schemas: Record<string, unknown>[] = [];
 
 if (!isNotFound) {
@@ -41,7 +58,7 @@ if (!isNotFound) {
 		mainEntityOfPage: url,
 		...(lastUpdated ? { dateModified: lastUpdated.toISOString() } : {}),
 		inLanguage: 'en',
-		image: 'https://docs.tenuvault.com/og-image.png',
+		image: ogImage,
 		author: organization,
 		publisher: organization,
 		isPartOf: { '@type': 'WebSite', name: 'TenuVault Docs', url: new URL('/', site).href },

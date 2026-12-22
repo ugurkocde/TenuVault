@@ -1,6 +1,13 @@
 node_modules/
 out/
 dist/
+/resources/mcp/tenuvault-mcp
+/resources/mcp/tenuvault-mcp.exe
+/resources/mcp/*/tenuvault-mcp
+/resources/mcp/*/tenuvault-mcp.exe
+/resources/mcp/*/tenuvault-verify
+/resources/mcp/*/tenuvault-verify.exe
+/resources/mcp/*/tenuvault-verify.obj
 coverage/
 .vscode/
 *.lic
@@ -14,3 +21,8 @@ tasks/proxy-harness/
 # Docs site (docs-site/) build output
 .astro/
 .vercel
+/out-lab/
+/dist-lab/
+
+# Local setup video runs (tools/setup-videos/local.mjs)
+/.video-runs/

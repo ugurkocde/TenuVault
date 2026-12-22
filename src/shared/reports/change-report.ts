@@ -1,13 +1,21 @@
+import { comparisonTypeText, LEGACY_COMPARISON_NOTICE } from "../intune/backup-read-coverage"
 import type { AuditChange, AuditChangeType } from "../notifications/audit"
 import type { Drift, DriftBackupRef, DriftChange, DriftResult, SettingNames } from "../intune/drift"
 import { formatValue, settingLabel } from "../intune/drift-format"
+import { INTUNE_TYPES, typeForFolder } from "../intune/registry"
+import { backupTypeUse } from "../services/backup-use"
 import { redactText } from "../compliance/export"
+import { inEnglish, known, say } from "../localize"
+import { localizedUtcDate } from "../oib/report"
 
 /**
  * Change reports: what changed in a tenant between two backups, setting by setting, with who
  * changed it and when from the Intune and Entra audit logs. Built in the main process from a drift
  * comparison and the audit events of the same window, then saved, exported (PDF, Markdown, JSON)
  * or sent by email. Everything here is pure, so the same report reads the same in every format.
+ * Reports are stored, emailed and written as Markdown and JSON in English. The functions that make
+ * sentences follow the interface language for the exported PDF, so callers that store or send their
+ * text run them in inEnglish().
  */
 
 export const CHANGE_REPORT_SCHEMA = 1
@@ -73,6 +81,16 @@ export interface ReportSummary {
   attributed: number
 }
 
+export interface ReportInventory {
+  folder: string
+  status: "complete" | "incomplete" | "not-performed"
+  added: number
+  modified: number
+  deleted: number
+  unchanged: number
+  examined: number
+}
+
 export interface ChangeReport {
   schemaVersion: typeof CHANGE_REPORT_SCHEMA
   tenantId: string
@@ -82,9 +100,11 @@ export interface ChangeReport {
   trigger: "manual" | "scheduled"
   /** Made by the cloud backup runbook and sent by email, where nobody can generate it again. */
   cloud?: true
+  profile?: string
   from: DriftBackupRef
   to: DriftBackupRef
   summary: ReportSummary
+  comparison?: { ordinary: "complete" | "incomplete"; inventory: ReportInventory[]; unknownTypes?: string[]; legacyReadFailure?: boolean; baselineByFolder?: Record<string, string> }
   items: ReportItem[]
   /** Audit events in the window that matched no backed-up item, such as changes made and undone between the backups. */
   otherActivity: ReportActivity[]
@@ -95,6 +115,8 @@ export interface ChangeReport {
     note: string | null
     /** Whether actor names are shown. */
     actors: boolean
+    /** The audit log was read only in part, so an item without events may still have been changed by someone. */
+    incomplete?: true
   }
   /** Whether setting values are shown; off for reports sent where values must not go. */
   values: boolean
@@ -114,7 +136,7 @@ export interface ReportOptions {
 }
 
 /** Audit input: the events of the window, or why they could not be read. */
-export type ReportAudit = { changes: Array<AuditChange & { source: string }>; /** A source that could not be read, such as Conditional Access without AuditLog.Read.All. */ note?: string | null } | { error: string }
+export type ReportAudit = { changes: Array<AuditChange & { source: string }>; /** A source that could not be read, such as Conditional Access without AuditLog.Read.All. */ note?: string | null; /** Some events could not be read; the note says which. */ incomplete?: boolean } | { error: string }
 
 // Properties a documented item shows elsewhere (its name and type) or that describe the read, not the configuration.
 const SKIPPED_DOCUMENTED = /^(?:@odata\.type|displayName|name|settingCount|isAssigned|creationSource|supportsScopeTags|roleScopeTagIds(?:\[.*\])?)$/
@@ -122,19 +144,30 @@ const SKIPPED_DOCUMENTED = /^(?:@odata\.type|displayName|name|settingCount|isAss
 const ORDER: Record<ReportChange, number> = { deleted: 0, modified: 1, added: 2 }
 const SEVERITY_ORDER: Record<ReportSeverity, number> = { critical: 0, warning: 1, info: 2 }
 
+/** Matches one drift entry to audit events in the comparison window, in input order. */
+export function matchAuditEvents(entry: Drift, events: readonly (AuditChange & { source: string })[], drift: Pick<DriftResult, "baselineByFolder">): Array<AuditChange & { source: string }> {
+  const ids = new Set([entry.configId.toLowerCase()].filter(Boolean))
+  const names = new Set([entry.configName, entry.previousName].filter((name): name is string => Boolean(name)).map((name) => name.toLowerCase()))
+  const folder = entry.backupFile?.split("/").at(-2)
+  const type = folder ? typeForFolder(folder === "DeviceCompliancePolicies" ? "CompliancePolicies" : folder) : INTUNE_TYPES.find(type => type.label.toLowerCase() === entry.type.toLowerCase())
+  const service = type && backupTypeUse(type).auditService
+  const source = service === "intune" ? "Intune" : service === "conditionalAccess" ? "Conditional Access" : undefined
+  return events.filter((event) => {
+    if (!source || event.source !== source) return false
+    if (drift.baselineByFolder && entry.fromBackupTimestamp && Date.parse(event.at) <= Date.parse(entry.fromBackupTimestamp)) return false
+    const byId = !!event.resourceId && ids.has(event.resourceId.toLowerCase())
+    // A name match only when the event names no ID at all, so two items sharing a name are not mixed up.
+    const byName = !event.resourceId && event.resourceName !== null && names.has(event.resourceName.toLowerCase())
+    return byId || byName
+  })
+}
+
 /** The report for one drift comparison and the audit events between its two backups. */
-export function buildChangeReport(drift: DriftResult, audit: ReportAudit, options: ReportOptions): ChangeReport {
+export function buildChangeReport(drift: DriftResult, audit: ReportAudit, options: ReportOptions, inventory: ReportInventory[] = []): ChangeReport {
   const events = "changes" in audit ? [...audit.changes].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) : []
   const used = new Set<string>()
   const items = drift.drifts.map((entry): ReportItem => {
-    const ids = new Set([entry.configId.toLowerCase()].filter(Boolean))
-    const names = new Set([entry.configName, entry.previousName].filter((name): name is string => Boolean(name)).map((name) => name.toLowerCase()))
-    const matching = events.filter((event) => {
-      const byId = !!event.resourceId && ids.has(event.resourceId.toLowerCase())
-      // A name match only when the event names no ID at all, so two items sharing a name are not mixed up.
-      const byName = !event.resourceId && event.resourceName !== null && names.has(event.resourceName.toLowerCase())
-      return byId || byName
-    })
+    const matching = matchAuditEvents(entry, events, drift)
     for (const event of matching) used.add(event.auditId)
     const settings = (entry.changes ?? [])
       .filter((change) => entry.changeType === "modified" || !SKIPPED_DOCUMENTED.test(change.field))
@@ -162,6 +195,7 @@ export function buildChangeReport(drift: DriftResult, audit: ReportAudit, option
     generatedAt: options.generatedAt,
     trigger: options.trigger,
     ...(options.cloud ? { cloud: true as const } : {}),
+    ...(drift.profile ? { profile: drift.profile } : {}),
     from: drift.baseline,
     to: drift.comparison,
     summary: {
@@ -171,12 +205,54 @@ export function buildChangeReport(drift: DriftResult, audit: ReportAudit, option
       critical: items.filter((item) => item.severity === "critical").length,
       attributed: items.filter((item) => item.activity.length > 0).length,
     },
+    comparison: {
+      ordinary: drift.warnings.length ? "incomplete" : "complete",
+      ...(drift.unknownTypes?.length ? { unknownTypes: drift.unknownTypes } : {}),
+      ...(drift.legacyReadFailure ? { legacyReadFailure: true } : {}),
+      ...(drift.baselineByFolder ? { baselineByFolder: { ...drift.baselineByFolder, ...drift.inventoryBackups?.baselineByFolder } } : {}),
+      inventory: (drift.largeFolders ?? []).map(folder => inventory.find(entry => entry.folder === folder) ?? { folder, status: "not-performed", added: 0, modified: 0, deleted: 0, unchanged: 0, examined: 0 }),
+    },
     items,
     otherActivity: other.slice(-MAX_OTHER_ACTIVITY),
     moreActivity: Math.max(0, other.length - MAX_OTHER_ACTIVITY),
-    audit: { status: "changes" in audit ? "included" : "unavailable", note: publicAuditNote("error" in audit ? audit.error : audit.note, options.cloud), actors: options.includeActors },
+    audit: {
+      status: "changes" in audit ? "included" : "unavailable",
+      note: publicAuditNote("error" in audit ? audit.error : audit.note, options.cloud),
+      actors: options.includeActors,
+      ...("changes" in audit && audit.incomplete ? { incomplete: true as const } : {}),
+    },
     values: options.includeValues,
     warnings: drift.warnings.slice(0, 50).map((warning) => `${warning.file} (${warning.backup}): ${warning.message}`),
+  }
+}
+
+/** What an item without audit events says; a partly read log cannot say that nobody changed it. */
+export function noMatchingEvent(audit: Pick<ChangeReport["audit"], "incomplete">): string {
+  return audit.incomplete
+    ? say("No matching audit event in the part of the audit log that could be read.")
+    : say("No matching audit event in this window.")
+}
+
+/**
+ * The report as it may leave the device under the current settings: who, before and after are
+ * blanked when actors or values are switched off now, whatever they were when it was generated.
+ * A report made without them stays without them.
+ */
+export function limitReport(report: ChangeReport, allowed: { includeValues: boolean; includeActors: boolean }): ChangeReport {
+  const values = report.values && allowed.includeValues
+  const actors = report.audit.actors && allowed.includeActors
+  if (values === report.values && actors === report.audit.actors) return report
+  const hide = (event: ReportActivity): ReportActivity => (actors ? event : { ...event, who: null })
+  return {
+    ...report,
+    values,
+    audit: { ...report.audit, actors },
+    items: report.items.map((item) => ({
+      ...item,
+      settings: values ? item.settings : item.settings.map((setting) => ({ ...setting, before: null, after: null })),
+      activity: item.activity.map(hide),
+    })),
+    otherActivity: report.otherActivity.map(hide),
   }
 }
 
@@ -268,14 +344,38 @@ export function publicAuditNote(note: string | null | undefined, cloud = false):
   return cleaned.length > 240 ? `${cleaned.slice(0, 237).trimEnd()}...` : cleaned
 }
 
+const AUDIT_SOURCE = "(Intune|Conditional Access)"
+/** The notes readAudit and publicAuditNote write, in English, with the text to show for each. */
+const AUDIT_NOTES: Array<[RegExp, (value: string, reason: string) => string]> = [
+  [/Microsoft Graph returned 403 for the Intune audit log\. Your account needs an Intune role that can read audit logs\./g, () => say("Microsoft Graph returned 403 for the Intune audit log. Your account needs an Intune role that can read audit logs.")],
+  [/Conditional Access changes have no actors: reading the Entra audit log needs the delegated AuditLog\.Read\.All permission and a role such as Security Reader\./g, () => say("Conditional Access changes have no actors: reading the Entra audit log needs the delegated AuditLog.Read.All permission and a role such as Security Reader.")],
+  [/Entra keeps Conditional Access audit events only since (\d{4}-\d{2}-\d{2}), so earlier Conditional Access changes have no actors\./g, (date) => say("Entra keeps Conditional Access audit events only since {{date}}, so earlier Conditional Access changes have no actors.", { date: localizedUtcDate(date, false) ?? date })],
+  [new RegExp(`The ${AUDIT_SOURCE} audit log was not read to the end of this window, so some changes may have no actors\\.`, "g"), (source) => say("The {{source}} audit log was not read to the end of this window, so some changes may have no actors.", { source: known(source) })],
+  [new RegExp(`The ${AUDIT_SOURCE} audit log could not be read: Microsoft Graph throttled the request \\(429\\)\\. Generate the report again in a few minutes\\.`, "g"), (source) => say("The {{source}} audit log could not be read: Microsoft Graph throttled the request (429). Generate the report again in a few minutes.", { source: known(source) })],
+  [new RegExp(`The ${AUDIT_SOURCE} audit log could not be read: Microsoft Graph returned (\\d+)\\.`, "g"), (source, status) => say("The {{source}} audit log could not be read: Microsoft Graph returned {{status}}.", { source: known(source), status })],
+  [new RegExp(`The ${AUDIT_SOURCE} audit log could not be read: (.+?)(?= The events read before that are kept|$)`, "g"), (source, reason) => say("The {{source}} audit log could not be read: {{reason}}", { source: known(source), reason: known(reason) })],
+  [/The events read before that are kept, but some changes may have no actors\./g, () => say("The events read before that are kept, but some changes may have no actors.")],
+  [/Microsoft Graph throttled the audit log request \(429\)\. Generate the report again in a few minutes\./g, () => say("Microsoft Graph throttled the audit log request (429). Generate the report again in a few minutes.")],
+  [/^Microsoft Graph throttled the Intune audit log request\.$/g, () => say("Microsoft Graph throttled the Intune audit log request.")],
+  [/^Microsoft Graph returned (\d+)\.$/g, (status) => say("Microsoft Graph returned {{status}}.", { status })],
+  [/^The audit log could not be read\.$/g, () => say("The audit log could not be read.")],
+  [/^The audit log could not be read: (.+)$/g, (reason) => say("The audit log could not be read: {{reason}}", { reason: known(reason) })],
+]
+
+/** A stored audit note in the language of the interface; a note can hold several sentences. */
+export function auditNoteText(note: string): string {
+  return AUDIT_NOTES.reduce((text, [pattern, show]) => text.replace(pattern, (_match, value: string, reason: string) => show(value, reason)), note)
+}
+
 /** Why a cloud report names no one when Graph throttled its audit log read. */
 export const CLOUD_THROTTLED_NOTE = "Microsoft Graph throttled the Intune audit log request."
 
-const CHANGE_LABELS: Record<ReportChange, string> = { added: "Added", modified: "Changed", deleted: "Deleted" }
-export const changeLabel = (change: ReportChange) => CHANGE_LABELS[change]
+export const changeLabel = (change: ReportChange) => change === "added" ? say("Added") : change === "modified" ? say("Changed") : say("Deleted")
 
 /** "6 Nov 2026, 07:00 UTC": reports name UTC so they read the same wherever they are opened. */
 export function reportTime(iso: string): string {
+  const localized = localizedUtcDate(iso)
+  if (localized) return localized
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
@@ -285,26 +385,73 @@ export function reportTime(iso: string): string {
 
 /** "Changes in Contoso, 5 Nov 2026 to 6 Nov 2026". */
 export function reportTitle(report: Pick<ChangeReport, "tenantName" | "from" | "to">): string {
-  const day = (iso: string) => reportTime(iso).replace(/, \d{2}:\d{2} UTC$/, "")
+  const day = (iso: string) => localizedUtcDate(iso, false) ?? reportTime(iso).replace(/, \d{2}:\d{2} UTC$/, "")
   const from = day(report.from.timestamp)
   const to = day(report.to.timestamp)
-  return `Changes in ${report.tenantName}, ${from === to ? from : `${from} to ${to}`}`
+  return from === to
+    ? say("Changes in {{tenant}}, {{day}}", { tenant: report.tenantName, day: from })
+    : say("Changes in {{tenant}}, {{from}} to {{to}}", { tenant: report.tenantName, from, to })
 }
 
 /**
  * One sentence: "3 changed, 1 added, 1 deleted; 4 of 5 with who made them." With `reason`, as in
  * the body of a cloud report's email, an unread audit log also says why, from the audit note.
  */
-export function summaryLine(report: Pick<ChangeReport, "summary" | "audit" | "items" | "cloud">, options: { reason?: boolean } = {}): string {
+export function summaryLine(report: Pick<ChangeReport, "summary" | "audit" | "items" | "cloud" | "comparison">, options: { reason?: boolean } = {}): string {
   const { added, modified, deleted, attributed } = report.summary
   const total = added + modified + deleted
-  if (total === 0) return "No changes between the two backups."
-  const parts = [modified && `${modified} changed`, added && `${added} added`, deleted && `${deleted} deleted`].filter(Boolean).join(", ")
+  const inventory = report.comparison?.inventory ?? []
+  const inventoryChanges = inventory.reduce((sum, entry) => sum + entry.added + entry.modified + entry.deleted, 0)
+  const coverage = !report.comparison ? say("Comparison coverage was not recorded.") : report.comparison.ordinary !== "complete" ? say("The ordinary comparison was incomplete.") : ""
+  const missing = inventory.filter(entry => entry.status !== "complete")
+  const notes = [inventoryChanges ? say("{{count}} inventory changes.", { count: inventoryChanges }) : "", coverage, ...readCoverageLines(report), ...missing.map(entry => entry.status === "not-performed"
+    ? say("{{folder}}: inventory comparison was not performed.", { folder: entry.folder })
+    : say("{{folder}}: inventory comparison was incomplete.", { folder: entry.folder }))].filter(Boolean).join(" ")
+  if (total === 0) return reportHasNoChanges(report) ? say("No changes between the two backups.") : notes || say("No ordinary changes found.")
+  const suffix = notes ? ` ${notes}` : ""
+  const changes = [modified && say("{{modified}} changed", { modified }), added && say("{{added}} added", { added }), deleted && say("{{deleted}} deleted", { deleted })].filter(Boolean).join(", ")
   if (report.audit.status !== "included") {
     const why = options.reason ? publicAuditNote(report.audit.note, report.cloud) : null
-    return why ? `${parts}. Who made them is unknown. ${why}` : `${parts}. Who made them is unknown: the audit log could not be read.`
+    return (why
+      ? say("{{changes}}. Who made them is unknown. {{reason}}", { changes, reason: auditNoteText(why) })
+      : say("{{changes}}. Who made them is unknown: the audit log could not be read.", { changes })) + suffix
   }
-  return `${parts}; ${attributed} of ${total} with matching audit events.`
+  return say("{{changes}}; {{attributed}} of {{total}} with matching audit events.", { changes, attributed, total }) + suffix
+}
+
+/** Only a completed comparison of both kinds can establish that nothing changed. */
+export function reportHasNoChanges(report: Pick<ChangeReport, "items" | "comparison">): boolean {
+  return report.items.length === 0 && report.comparison?.ordinary === "complete"
+    && !report.comparison.unknownTypes?.length && !report.comparison.legacyReadFailure
+    && report.comparison.inventory.every(entry => entry.status === "complete" && entry.added + entry.modified + entry.deleted === 0)
+}
+
+function readCoverageLines({ comparison }: Pick<ChangeReport, "comparison">): string[] {
+  return [
+    ...(comparison?.legacyReadFailure ? [known(LEGACY_COMPARISON_NOTICE)] : []),
+    ...(comparison?.unknownTypes?.length ? [say("Types not compared: {{types}}.", { types: comparison.unknownTypes.map(comparisonTypeText).join(", ") })] : []),
+  ]
+}
+
+export function hasExportCoverage({ comparison }: Pick<ChangeReport, "comparison">): boolean {
+  return Boolean(comparison?.inventory.length || comparison?.unknownTypes?.length || comparison?.legacyReadFailure)
+}
+
+/** Shared by Markdown, PDF and the report page; counts come from index fingerprints only. */
+export function inventoryLines(report: Pick<ChangeReport, "comparison">): string[] {
+  if (!report.comparison) return [say("Comparison coverage was not recorded.")]
+  return [
+    ...(report.comparison.unknownTypes?.length && report.comparison.ordinary === "complete" ? [] : [report.comparison.ordinary === "complete" ? say("Ordinary comparison: complete.") : say("Ordinary comparison: incomplete.")]),
+    ...readCoverageLines(report),
+    ...report.comparison.inventory.map(inventoryLine),
+  ]
+}
+
+function inventoryLine({ folder, status, added, modified: changed, deleted, unchanged, examined }: ReportInventory): string {
+  const values = { folder, added, changed, deleted, unchanged, examined }
+  if (status === "not-performed") return say("{{folder}} inventory: comparison was not performed; {{added}} added, {{changed}} changed, {{deleted}} deleted, {{unchanged}} unchanged ({{examined}} examined).", values)
+  if (status === "incomplete") return say("{{folder}} inventory: comparison was incomplete; {{added}} added, {{changed}} changed, {{deleted}} deleted, {{unchanged}} unchanged ({{examined}} examined).", values)
+  return say("{{folder}} inventory: comparison complete; {{added}} added, {{changed}} changed, {{deleted}} deleted, {{unchanged}} unchanged ({{examined}} examined).", values)
 }
 
 /** "change-report-contoso-2026-11-06" without an extension. */
@@ -322,8 +469,12 @@ export function markdownText(value: string): string {
     .replace(/[\\`*_{}[\]()#+!|<>~]/g, (char) => `\\${char}`)
 }
 
-/** The report as Markdown, for a wiki, a Git repository or another tool to read. */
+/** The report as Markdown, for a wiki, a Git repository or another tool to read. Always in English, as the Azure runbook writes it. */
 export function changeReportMarkdown(report: ChangeReport): string {
+  return inEnglish(() => markdownReport(report))
+}
+
+function markdownReport(report: ChangeReport): string {
   const lines: string[] = []
   const md = markdownText
   lines.push(`# ${md(reportTitle(report))}`, "")
@@ -336,11 +487,12 @@ export function changeReportMarkdown(report: ChangeReport): string {
   if (auditNote) lines.push(`- Audit log: ${md(auditNote)}`)
   if (!report.values) lines.push("- Setting values are left out of this report.")
   lines.push("")
-  if (report.items.length === 0) lines.push("No items were added, changed or deleted between the two backups.", "")
+  if (hasExportCoverage(report)) lines.push("## Comparison coverage", "", ...inventoryLines(report).map(line => `- ${md(line)}`), "")
+  else if (report.items.length === 0) lines.push("No items were added, changed or deleted between the two backups.", "")
   for (const change of ["deleted", "modified", "added"] as const) {
     const items = report.items.filter((item) => item.change === change)
     if (!items.length) continue
-    lines.push(`## ${CHANGE_LABELS[change]} (${items.length})`, "")
+    lines.push(`## ${changeLabel(change)} (${items.length})`, "")
     for (const item of items) {
       lines.push(`### ${md(item.name)}`, "")
       lines.push(`- Type: ${md(item.type)}`)
@@ -350,7 +502,7 @@ export function changeReportMarkdown(report: ChangeReport): string {
       if (item.restoreFrom) lines.push(`- Previous version in backup: ${item.restoreFrom}`)
       if (item.likelyRestoredCopy) lines.push("- Likely a copy made by a restore")
       for (const event of item.activity) lines.push(`- ${md(activityLine(event))}`)
-      if (!item.activity.length && report.audit.status === "included") lines.push("- No matching audit event in this window")
+      if (!item.activity.length && report.audit.status === "included") lines.push(`- ${noMatchingEvent(report.audit).replace(/\.$/, "")}`)
       lines.push("")
       if (item.settings.length) {
         if (!report.values) {
@@ -381,11 +533,25 @@ export function changeReportMarkdown(report: ChangeReport): string {
 
 /** "Updated by admin@contoso.com, 6 Nov 2026, 14:02 UTC (Intune: Patch DeviceConfiguration)". */
 export function activityLine(event: ReportActivity): string {
-  const verb = event.change.charAt(0).toUpperCase() + event.change.slice(1)
-  return `${verb}${event.who ? ` by ${event.who}` : ""}, ${reportTime(event.at)} (${event.source}: ${event.activity})`
+  return `${activityActor(event)}, ${reportTime(event.at)} (${known(event.source)}: ${event.activity})`
 }
 
-/** The report as JSON, with the audit note cleaned like every other export. */
+function activityActor({ change, who }: ReportActivity): string {
+  switch (change) {
+    case "created": return who ? say("Created by {{who}}", { who }) : say("Created")
+    case "updated": return who ? say("Updated by {{who}}", { who }) : say("Updated")
+    case "deleted": return who ? say("Deleted by {{who}}", { who }) : say("Deleted")
+    case "assigned": return who ? say("Assigned by {{who}}", { who }) : say("Assigned")
+    case "unassigned": return who ? say("Unassigned by {{who}}", { who }) : say("Unassigned")
+    case "changed": return who ? say("Changed by {{who}}", { who }) : say("Changed")
+  }
+}
+
+/** The report as JSON, with token-like strings redacted and the audit note cleaned. */
 export function changeReportJson(report: ChangeReport): string {
-  return JSON.stringify({ ...report, audit: { ...report.audit, note: publicAuditNote(report.audit.note, report.cloud) } }, null, 2)
+  // Keep the original export schema for ordinary backups; runtime coverage still controls delivery.
+  const { comparison, ...ordinary } = report
+  const exported = comparison?.baselineByFolder || hasExportCoverage({ comparison }) ? report : ordinary
+  return JSON.stringify({ ...exported, audit: { ...report.audit, note: publicAuditNote(report.audit.note, report.cloud) } },
+    (_key, value) => typeof value === "string" ? redactText(value) : value, 2)
 }

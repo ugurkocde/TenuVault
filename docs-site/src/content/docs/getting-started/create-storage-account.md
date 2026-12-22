@@ -1,6 +1,6 @@
 ---
 title: "Create a storage account for TenuVault"
-description: Create the Azure storage account TenuVault stores Intune backups in, with a script or in the Azure portal, and grant your Intune admins access.
+description: Create the Azure storage account TenuVault stores configuration backups in, with a script or in the Azure portal, and grant your backup admins access.
 ---
 
 TenuVault stores Azure backups in a storage account in your own subscription and never creates Azure resources itself. This page is for the Azure administrator who creates that account, for example when an Intune administrator asks for one. If a suitable storage account already exists, only the role assignments below are needed.
@@ -40,7 +40,7 @@ The script prints the storage account name when it finishes. Running it again wi
 | Soft delete | 7 days for blobs and containers | Undo window for accidental deletion, separate from TenuVault retention |
 | Roles for the admin group | **Reader** and **Storage Blob Data Contributor** on the storage account | Reader makes the account appear in the TenuVault storage picker; Storage Blob Data Contributor reads and writes the backup files |
 
-The script creates `audit-logs` and also creates `intune-backups` when you pass `-Immutable` or `-BackupReaderAppId`. Otherwise, TenuVault creates the backup container on first use. [What is stored in the storage account](/backups/storage/#what-is-stored-in-the-storage-account)
+The script creates `audit-logs` and also creates `intune-backups` and `intune-backups-large` when you pass `-Immutable` or `-BackupReaderAppId`. Otherwise, TenuVault creates the backup containers on first use. [What is stored in the storage account](/backups/storage/#what-is-stored-in-the-storage-account)
 
 ## Immutable storage
 
@@ -50,9 +50,9 @@ Azure backups on Pro and MSP can use a time-based Azure policy to protect backup
 ./New-TenuVaultStorage.ps1 -AdminGroupId 00000000-0000-0000-0000-000000000000 -Location westeurope -Immutable -ImmutableDays 90
 ```
 
-The script turns on blob versioning and configures a default version-level policy on `intune-backups`. `-ImmutableDays` defaults to 30 and accepts 1 to 146,000 days. Set it to at least your planned TenuVault retention period, or choose a finite protection window if TenuVault is set to **Forever**. The policy applies to new versions. For a container that already exists without version-level immutability, use a new storage account or wait for the container's Azure migration to complete before running the script. Rerunning the script preserves any existing policy that meets the requested period. [Microsoft's guidance on version-level policies and migration](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-policy-configure-version-scope)
+The script turns on blob versioning and configures a default version-level policy on both backup containers, `intune-backups` and `intune-backups-large`. `-ImmutableDays` defaults to 30 and accepts 1 to 146,000 days. Set it to at least your planned TenuVault retention period, or choose a finite protection window if TenuVault is set to **Forever**. The policy applies to new versions. For a container that already exists without version-level immutability, use a new storage account or wait for the container's Azure migration to complete before running the script. Rerunning the script preserves any existing policy that meets the requested period. [Microsoft's guidance on version-level policies and migration](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-policy-configure-version-scope)
 
-The policy starts unlocked so you can verify backups and restores. After testing, go to **Storage account** > **Containers** > **intune-backups** > **Access policy**. Under **Immutable blob versions**, open the policy menu, select **Lock policy**, and confirm. Locking is permanent. A locked policy can be extended, and nobody can delete a protected blob version before its expiry. Check the policy and expiry on any versions you must retain, especially those written before setup. [Microsoft's guidance on locking a policy](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-policy-configure-version-scope#lock-a-time-based-retention-policy)
+The policy starts unlocked so you can verify backups and restores. After testing, go to **Storage account** > **Containers** > **intune-backups** > **Access policy**, and repeat the step for **intune-backups-large**. Under **Immutable blob versions**, open the policy menu, select **Lock policy**, and confirm. Locking is permanent. A locked policy can be extended, and nobody can delete a protected blob version before its expiry. Check the policy and expiry on any versions you must retain, especially those written before setup. [Microsoft's guidance on locking a policy](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-policy-configure-version-scope#lock-a-time-based-retention-policy)
 
 Azure bills for stored versions. TenuVault keeps an entire backup while any of its current blobs is protected. After expiry, normal TenuVault retention can remove the current blobs. The script adds a lifecycle rule for previous backup versions, which become eligible for cleanup once their age exceeds the immutable policy period. With the Backup Reader, the script also considers `-VersionRetentionDays` and reports when it raises that setting to match the policy. [Immutable storage and retention](/backups/storage/#immutable-storage)
 
@@ -68,12 +68,12 @@ You need **Owner**, or **Contributor** plus **User Access Administrator**, on th
 
 With `-BackupReaderAppId`, the script additionally:
 
-* Creates the `intune-backups` container (the reader itself cannot create containers).
-* Creates the custom role **TenuVault Backup Writer** (read and write blobs, no delete, no container management) and assigns it to the Backup Reader on that container only. The assignment is direct and permanent: the reader runs at night with nobody there to activate an eligible assignment.
-* Turns on blob versioning, so a blob the reader overwrites keeps its previous version, and adds a lifecycle rule for previous backup versions. The default is 30 days (`-VersionRetentionDays`). With `-Immutable`, the rule uses the longer of that setting and the immutable policy period. This previous-version rule is the exception to [Settings that conflict with TenuVault](#settings-that-conflict-with-tenuvault). Keep Azure lifecycle rules off current backups.
+* Creates the `intune-backups` and `intune-backups-large` containers (the reader itself cannot create containers).
+* Creates the custom role **TenuVault Backup Writer** (read and write blobs, no delete, no container management) and assigns it to the Backup Reader on each backup container only. The assignment is direct and permanent: the reader runs at night with nobody there to activate an eligible assignment.
+* Turns on blob versioning, so a blob the reader overwrites keeps its previous version, and adds a lifecycle rule that removes only those previous versions after 30 days (`-VersionRetentionDays`). With `-Immutable`, the rule uses the longer of that setting and the immutable policy period. Current backups are never removed by that rule. This one rule is the exception to [Settings that conflict with TenuVault](#settings-that-conflict-with-tenuvault); do not add rules that touch current backups.
 * Warns, but does not remove, broader roles the reader may already have on the storage account. A broader role such as Storage Blob Data Contributor would let it delete backups, which defeats the design. Remove such assignments for the reader yourself.
 
-Check afterwards in the portal: the container exists, its **Access Control (IAM)** shows only **TenuVault Backup Writer** for the Backup Reader, **Data protection** shows versioning on, and **Networking** allows the network the TenuVault computers use (the reader connects from the same computers). New role assignments can take a few minutes to apply.
+Check afterwards in the portal: both backup containers exist, and each container's **Access Control (IAM)** shows only **TenuVault Backup Writer** for the Backup Reader, **Data protection** shows versioning on, and **Networking** allows the network the TenuVault computers use (the reader connects from the same computers). New role assignments can take a few minutes to apply.
 
 Then tell the Intune administrator you are done. They select **Verify** in TenuVault, which checks the container and the reader's access. Because the reader cannot delete, TenuVault retention for Azure backups runs on the next backup an admin makes with their own sign-in; see [Retention](/backups/storage/#retention). To undo this later, remove the **TenuVault Backup Writer** assignment (and the custom role definition, if you want) and tell the Intune administrator, who removes the reader in TenuVault.
 
@@ -108,7 +108,7 @@ If the account already restricts networks under **Networking**, the computers th
 
 ## Cost and redundancy
 
-Backups are Intune configuration as JSON files, so most tenants store a modest amount of data and pay mainly for the retained backup size and the write transactions of each run. Locally redundant Hot storage is the low cost default. Choose geo-redundant storage when the storage account holds the only copy of your backups. TenuVault retention deletes older backups automatically, and you choose the period in Settings; see [Retention](/backups/storage/#retention).
+Backups store tenant configuration as JSON files, so most tenants store a modest amount of data and pay mainly for the retained backup size and the write transactions of each run. Locally redundant Hot storage is the low cost default. Choose geo-redundant storage when the storage account holds the only copy of your backups. TenuVault retention deletes older backups automatically, and you choose the period in Settings; see [Retention](/backups/storage/#retention).
 
 ## Settings that conflict with TenuVault
 

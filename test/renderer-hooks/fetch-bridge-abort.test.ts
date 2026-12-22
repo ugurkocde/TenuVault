@@ -31,6 +31,14 @@ describe("renderer fetch bridge abort handling", () => {
     await expect(pending).rejects.toMatchObject({ name: "AbortError" })
   })
 
+  it("forwards a GET Request object without a body", async () => {
+    const api = vi.fn(async (): Promise<ApiResponse> => ({ status: 200, statusText: "OK", headers: {}, body: new Uint8Array() }))
+    installFetchBridge({ api } as unknown as TenuVaultBridge)
+    const response = await window.fetch(new Request(new URL("/api/list-backups", window.location.href)))
+    expect(response.status).toBe(200)
+    expect(api).toHaveBeenCalledWith(expect.objectContaining({ method: "GET", body: undefined }))
+  })
+
   it("does not call the bridge for an already aborted signal", async () => {
     const { api } = pendingBridge()
     const controller = new AbortController()

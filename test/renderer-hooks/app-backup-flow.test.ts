@@ -3,7 +3,7 @@ import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { it, expect, vi, afterEach } from "vitest"
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-const api = vi.hoisted(() => ({ assignments: vi.fn(async (_tenant: string, appId: string) => ({ appId, checkedAt: new Date().toISOString(), status: "device-targeted", summary: "A device assignment includes this PC.", steps: [], warnings: [], assignments: [] })), accounts: vi.fn(async () => [{tenantId:"tenant"}]), details:vi.fn(),apps: vi.fn(), signIn: vi.fn(async () => {}), openExternal: vi.fn() }))
+const api = vi.hoisted(() => ({ assignments: vi.fn(async (_tenant: string, appId: string) => ({ appId, checkedAt: new Date().toISOString(), status: "device-targeted", summary: "A device assignment includes this PC.", steps: [], notes: [], warnings: [], assignments: [], userContext: null })), accounts: vi.fn(async () => [{tenantId:"tenant"}]), details:vi.fn(),apps: vi.fn(), signIn: vi.fn(async () => {}), openExternal: vi.fn() }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { auth: {accounts:api.accounts}, appSources: api, app: { openExternal: api.openExternal } } }))
 import { IntuneAppsView } from "../../src/renderer/features/app-backup/IntuneAppsView"
 HTMLElement.prototype.scrollIntoView = vi.fn()

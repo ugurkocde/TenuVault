@@ -1,3 +1,4 @@
+import { resolveIncludeActor } from "../src/shared/notifications/actors"
 import { createHash } from "node:crypto"
 import { describe, expect, it } from "vitest"
 import { collapseAuditChanges, filterAuditChanges, intuneChangeDigest, mapAuditEvent, type AuditEventRaw } from "../src/shared/notifications/audit"
@@ -12,6 +13,14 @@ import { DEFAULT_CARD_LAYOUT, DEFAULT_CARD_STYLE, isDefaultLayout, parseCardLayo
 import { cardOf, fillPlaceholders, fitTeamsPayload, TEAMS_MESSAGE_BUDGET_BYTES, teamsPayloadBytes } from "../src/shared/notifications/render"
 
 const TENANT = "11111111-1111-1111-1111-111111111111"
+
+describe("actor visibility defaults", () => {
+  it.each([["teams", true], ["email", true], ["local", true], ["webhook", false]] as const)("%s defaults to %s and respects stored settings", (kind, expected) => {
+    expect(resolveIncludeActor({ kind })).toBe(expected)
+    expect(resolveIncludeActor({ kind }, !expected)).toBe(!expected)
+    expect(resolveIncludeActor({ kind, includeActor: expected }, !expected)).toBe(expected)
+  })
+})
 
 describe("notification envelope", () => {
   it("sha256 matches published vectors and node crypto", () => {
@@ -34,6 +43,12 @@ describe("notification envelope", () => {
     expect(backupEvent({ ...base, status: "Failed" })).toMatchObject({ type: "backup.failed", severity: "critical" })
     expect(backupEvent({ ...base, status: "CompletedWithWarnings" })).toMatchObject({ type: "backup.warning", severity: "warning" })
     expect(backupEvent({ ...base, status: "Success" })).toMatchObject({ type: "backup.succeeded", severity: "info" })
+  })
+
+  it("reports incomplete coverage separately from the finished backup run", () => {
+    const event = backupEvent({ tenantId: TENANT, occurredAt: "2026-10-17T01:00:00Z", status: "Success", coverage: "incomplete", source: "desktop" })
+    expect(event.title).toBe("Backup finished with incomplete coverage: your tenant")
+    expect(event.details).toEqual(expect.arrayContaining([{ label: "Run status", value: "Finished" }, { label: "Coverage", value: "Incomplete" }]))
   })
 
   it("bounds and cleans fields", () => {
