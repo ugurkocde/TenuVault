@@ -1,3 +1,4 @@
+import { uiText } from "../../src/renderer/lib/i18n"
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -33,10 +34,10 @@ describe("compliance scoring notice", () => {
     expect(mount(false).textContent).toBe("")
     expect(localStorage.getItem(COMPLIANCE_SCORING_NOTICE_KEY)).toBeNull()
     const first = mount(true)
-    expect(first.textContent).toContain(COMPLIANCE_SCORING_NOTICE)
+    expect(first.textContent).toContain(uiText(COMPLIANCE_SCORING_NOTICE))
     expect(localStorage.getItem(COMPLIANCE_SCORING_NOTICE_KEY)).toBe("true")
     // It stays where it appeared, but the next framework page or scores tab does not repeat it.
-    expect(first.textContent).toContain(COMPLIANCE_SCORING_NOTICE)
+    expect(first.textContent).toContain(uiText(COMPLIANCE_SCORING_NOTICE))
     expect(mount(true).textContent).toBe("")
   })
 })

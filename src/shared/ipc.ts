@@ -1,6 +1,8 @@
+import type { Language, LanguagePreference } from "./localize"
 import type { HostedSettingsBridge } from "./hosted-settings"
 import type { AzureStorageAccount } from "./azure-discovery"
 import type { PackConsentAction, PackConsentPlan, PackConsentResult } from "./pack-consent"
+import type { AppSignInState, ReaderCredentialChoice, ReaderCredentialKind, WindowsCertificate, WindowsCertificateStore } from "./app-sign-in"
 import type { ConnectionSwitchResponse, ConnectionTarget, TenantConnection, BackupScopeCoverage, WizardSignInMethod, WizardSignInResponse, WizardFinishResponse } from "./tenant-connection"
 import type { PermissionAdditionPreview, PermissionAdditionResult } from "./registration-additions"
 import type { AppSourcesBridge } from "./app-sources/types"
@@ -40,6 +42,16 @@ export interface BackupReaderStatus {
   /** The Backup Reader app registration's application (client) ID; empty until verified. */
   clientId: string
   state: "pending" | "verified"
+  /** How the reader proves itself. The certificate fields are empty for a managed identity. */
+  credential: ReaderCredentialKind
+  /** Where Windows keeps the certificate; only for one of the Windows certificate store. */
+  store?: WindowsCertificateStore
+  /** The certificate's key is held by the TPM. */
+  hardware?: boolean
+  /** The managed identity's object ID, which its permissions are assigned to. */
+  principalId?: string
+  /** The managed identity is a user-assigned one, not the computer's own. */
+  userAssigned?: boolean
   /** The certificate to upload (pending or renewal) or in use (verified). */
   certificatePem: string
   thumbprintSha256: string
@@ -73,6 +85,10 @@ export interface BackupReaderState {
   supported: boolean
   /** The tenant's plan includes the Backup Reader. */
   available: boolean
+  /** Whether this computer offers its certificate store and a managed identity as credentials. */
+  windowsCredentials: boolean
+  /** App sign-in is on, so every backup and read uses the reader, not only scheduled backups. */
+  appSignIn?: true
   reader: BackupReaderStatus | null
   /** The services configured for scheduled backups for the selected tenant. */
   services: ServiceSelection["services"]
@@ -132,11 +148,17 @@ export interface SignedInAccount {
   clientId: string
   username: string
   name?: string
+  /** The tenant reads with its app and no admin is signed in. Anything that changes the tenant needs a sign-in. */
+  app?: true
+  /** App sign-in is on, so this admin's sign-in ends by itself at this time unless it is used again. */
+  until?: string
 }
 
 /** License state of one tenant on this machine. */
 export interface TenantLicenseStatus {
   organizationRenewalPending?: true
+  /** The signed trial plan for notices, even after coverage ends. */
+  trialPlan?: "pro" | "msp"
   trialEndsAt?: string | null
   canEnd?: boolean
   trialRefusalPermanent?: boolean
@@ -186,6 +208,8 @@ export interface TenantLicenseStatus {
 export interface LicenseStatus {
   tenantTrialPolicy?: { days?: number; extensionDays?: number; extensionWindowDays?: number; extensionGraceDays?: number }
   tenantTrialsEnabled?: boolean
+  /** The last health check failed. A disabled trial programme is a successful check. */
+  trialHealthUnavailable?: boolean
   /** The trial service refused a tenant trial on this installation because it has started all trials it may. */
   tenantTrialInstallLimit?: boolean
   hasKey: boolean
@@ -211,6 +235,7 @@ export interface LicenseStatus {
   trialEndsAt?: string | null
   /** When this machine's saved trial key ended, while no other key of this machine is active. */
   trialEndedAt?: string | null
+  trialEndedPlan?: "pro" | "msp"
   /** The one tenant the free Community plan covers, once a tenant has used it. */
   communityChoiceTenantIds?: string[]
   communityChoicePendingTenantIds?: string[]
@@ -302,6 +327,8 @@ export interface BackupSchedule extends ScheduleInput {
   choicePauseNotified?: boolean
   signInMethodPauseNotified?: boolean
   pausedReason?: string
+  /** Latest gate refusal, separate from the attempt budget so a later check can recover. */
+  lastSkipped?: { slot: string; reason: string; retryAt?: string; retryDelayMs?: number }
   /** When the schedule was last changed; slots before it are not caught up. */
   since: string
   /** The last successful automatic backup. */
@@ -317,14 +344,15 @@ export interface BackupSchedule extends ScheduleInput {
   nextRunAt: string | null
 }
 
-/** A backup TenuVault did not run because the license did not cover the tenant. */
+/** A backup TenuVault did not run because of licensing or a schedule check. */
 export interface BackupRefusal {
   at: string
   tenantId: string
   tenantName: string
   /** Started by the tenant's schedule, or by "Back up all tenants now" in the tray. */
   trigger: "scheduled" | "tray"
-  /** Why the license check refused the tenant. */
+  /** The due slot when a schedule check refused the backup. */
+  slot?: string
   reason: string
 }
 
@@ -385,6 +413,8 @@ export interface AppPreferences {
   autoUpdate: boolean
   /** Follow nightly prereleases instead of stable releases. Defaults to on for nightly builds. */
   nightlyUpdates: boolean
+  /** Language of dialogs, notifications, the tray and reports. The window keeps its own copy to start in it. */
+  language?: LanguagePreference
   /** ISO timestamp of the last dismissal of the Community notice on this machine. */
   communityBannerDismissedAt?: string
   /** ISO timestamp of the last dismissal of a trial reminder on this machine. */
@@ -393,6 +423,8 @@ export interface AppPreferences {
   trialOfferHiddenTenantIds?: string[]
   /** Set when an administrator turned automatic updates off by policy. */
   autoUpdateManaged: boolean
+  /** The language "system" stands for. Resolved in the main process, so that the window and dialogs agree. */
+  systemLanguage: Language
 }
 
 export type UpdateStatus =
@@ -645,6 +677,12 @@ export interface TenuVaultBridge {
     signOut: (tenantId: string) => Promise<void>
     accounts: () => Promise<SignedInAccount[]>
     connection: (tenantId: string) => Promise<TenantConnection | null>
+    /** Whether the tenant reads with its app, and the admin who signed in for a change. */
+    appSignIn: (tenantId: string) => Promise<AppSignInState>
+    /** Turns app sign-in on, which ends the admin's sign-in, or off. */
+    setAppSignIn: (tenantId: string, enabled: boolean) => Promise<AppSignInState>
+    /** Ends the admin's sign-in now instead of after its time. */
+    endAdministratorSignIn: (tenantId: string) => Promise<AppSignInState>
     tenuvaultAppAvailable: () => Promise<boolean>
     wizardStage: (tenantId: string, method: WizardSignInMethod, choice?: PermissionChoice) => Promise<WizardSignInResponse>
     wizardFinish: (id: string, profile: string, choice: PermissionChoice) => Promise<WizardFinishResponse>
@@ -804,6 +842,7 @@ export interface TenuVaultBridge {
     tenantTrialAction: (tenantId: string, action: "extend_trial" | "end_trial" | "resume_trial" | "trial_contact" | "acknowledge", email?: string) => Promise<LicenseStatus>
     chooseCommunity: (tenantId: string) => Promise<LicenseStatus>
     status: () => Promise<LicenseStatus>
+    retryTrialHealth: () => Promise<void>
     /** Refreshes every cached activation with the licensing service, so a plan or tenant quantity change shows without waiting for the next periodic check. */
     refresh: () => Promise<LicenseStatus>
     /** Saves the key and activates it for every signed-in tenant that is not licensed yet. */
@@ -888,8 +927,13 @@ export interface TenuVaultBridge {
   backupReader: {
     status: (tenantId: string) => Promise<BackupReaderState>
     deliverAudit: (tenantId: string) => Promise<BackupReaderState>
-    /** Creates the certificate to upload (setup or renewal). Rejects with a plan error without Pro or MSP. */
-    prepare: (tenantId: string) => Promise<BackupReaderState>
+    /**
+     * Creates the certificate to upload (setup or renewal), or uses the chosen Windows certificate
+     * or managed identity. Rejects with a plan error without Pro or MSP.
+     */
+    prepare: (tenantId: string, choice?: ReaderCredentialChoice) => Promise<BackupReaderState>
+    /** The certificates of this user and computer that can sign for an app registration. */
+    windowsCertificates: () => Promise<WindowsCertificate[]>
     /** Saves the public certificate for the setup script. */
     exportCertificate: (tenantId: string) => Promise<{ saved: boolean; fileName?: string }>
     /** Saves the setup script itself, so it can be sent to the Entra administrator as a file. */
@@ -995,7 +1039,7 @@ export type TenuVaultPreloadBridge = Omit<TenuVaultBridge, "auth" | "license" | 
     restore: (...args: Parameters<TenuVaultBridge["appSources"]["restore"]>) => Promise<Awaited<ReturnType<TenuVaultBridge["appSources"]["restore"]>> | PlanIpcError>
   }
   backupReader: Omit<TenuVaultBridge["backupReader"], "prepare" | "verify" | "test"> & {
-    prepare: (tenantId: string) => Promise<BackupReaderState | PlanIpcError>
+    prepare: (tenantId: string, choice?: ReaderCredentialChoice) => Promise<BackupReaderState | PlanIpcError>
     verify: (tenantId: string, clientId: string, renewal?: boolean) => Promise<BackupReaderState | PlanIpcError>
     test: (tenantId: string) => Promise<BackupReaderState | PlanIpcError>
   }

@@ -1,3 +1,4 @@
+import { installationLimit } from "../../shared/trial-notices"
 import { useEffect, useState } from "react"
 import { TRIAL_USED_MESSAGE } from "../../shared/constants"
 import type { LicenseStatus } from "../../shared/ipc"
@@ -23,7 +24,7 @@ export function trialOfferEligible(status: LicenseStatus | null | undefined, ten
   // A trial ran, runs, or can be resumed on this installation.
   if (tenant.trial || tenant.trialEndsAt || tenant.trialCanResume || tenant.trialResumeUntil) return false
   // The trial service refused it before, or the tenant already used its trial elsewhere.
-  if (tenant.trialRefusal || tenant.message === TRIAL_USED_MESSAGE) return false
+  if (installationLimit(tenant) || tenant.trialRefusal || tenant.message === TRIAL_USED_MESSAGE) return false
   return true
 }
 

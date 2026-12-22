@@ -1,3 +1,4 @@
+import { useUiText, uiKnown } from "@desktop/lib/i18n"
 import { useRef, useState } from "react"
 import { useLocation } from "react-router-dom"
 import type { LicenseStatus } from "../../shared/ipc"
@@ -37,6 +38,7 @@ export function watchesPurchaseKey(
  * the License page instead of seeing the same error on every return.
  */
 export function PurchaseKeyWatcher() {
+  const ui = useUiText()
   const openedAt = useCheckoutOpenedAt()
   const { status, refresh } = useLicense()
   const { pathname } = useLocation()
@@ -50,15 +52,15 @@ export function PurchaseKeyWatcher() {
       .then((result) => {
         toast(
           result.tenants.some((tenant) => tenant.entitled && tenant.source === "key")
-            ? "Your new license is active."
-            : "Your new license key is saved. It activates for a tenant when you sign in to it.",
+            ? ui("plans.yourNewLicenseIsActive")
+            : ui("plans.yourNewLicenseKeyIs"),
           "success",
         )
       })
       .catch((error: unknown) => {
         refused.current = key
-        const reason = error instanceof Error ? error.message : "The license key could not be saved."
-        toast(`${reason} Enter the key on the License page.`, "error")
+        const reason = error instanceof Error ? uiKnown(error.message) : ui("plans.theLicenseKeyCouldNot")
+        toast(ui("plans.reasonEnterTheKeyOn", { reason }), "error")
       })
       .finally(() => {
         clearCheckout()

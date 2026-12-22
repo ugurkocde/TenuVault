@@ -8,6 +8,19 @@ import { memoryStore } from "./helpers"
 const contract = JSON.parse(readFileSync(join(__dirname, "fixtures/license-contract.json"), "utf8"))
 
 describe("startup license checks", () => {
+  it.each([true, false])("distinguishes an offline launch from the recovered trial switch (%s)", async enabled => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(Response.json({ tenantTrials: { enabled, ok: true, days: 12 } }))
+    const license = new LicenseService({ store: memoryStore(), persist: true, publicKey: contract.publicKey, apiBase: "https://www.tenuvault.com", appVersion: "0.5.0", fetch })
+    await license.checkTrialHealth()
+    expect(license.status([])).toMatchObject({ trialHealthUnavailable: true, tenantTrialsEnabled: false })
+    await license.checkTrialHealth()
+    expect(fetch).toHaveBeenCalledOnce()
+    await Promise.all([license.checkTrialHealth(true), license.checkTrialHealth(true)])
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(license.status([])).toMatchObject({ trialHealthUnavailable: false, tenantTrialsEnabled: enabled, tenantTrialPolicy: { days: 12 } })
+  })
+
   it("does not defer an empty startup refresh notification behind trial health", async () => {
     let finishHealth!: (value: Response) => void
     const fetch = vi.fn(() => new Promise<Response>(resolve => { finishHealth = resolve }))

@@ -70,7 +70,7 @@ Community works in its one licensed tenant. Features that need a higher plan car
 * The tenant is signed in and licensed.
 * Choose backup storage for the tenant to take or reuse a backup before a deployment or drift fix. See [Choose where backups are stored](/getting-started/choose-storage/).
 * Your account has an Intune role that can read and create the policy types you deploy.
-* The device can reach `api.github.com` and `raw.githubusercontent.com`. See [Network connections and data flows](/security/data-flows/).
+* The device can reach `github.com`, `codeload.github.com` and `raw.githubusercontent.com`. See [Network connections and data flows](/security/data-flows/).
 
 ## New Deployment
 
@@ -289,7 +289,7 @@ If the old OpenIntuneBaseline framework page saved policy pack comparisons for t
 
 | Message | Cause and fix |
 | --- | --- |
-| GitHub could not be reached. | TenuVault could not read the OIB releases and has no earlier list on this device. Check the connection to `api.github.com` and click **Retry**. |
+| GitHub could not be reached. | TenuVault could not read the OIB releases and has no earlier list on this device. Check the connection to `github.com` and click **Retry**. |
 | GitHub request failed (403) ... GitHub limits requests per network; retry later. | GitHub rate limits unauthenticated requests per network. Wait and retry, or use another network. |
 | The OpenIntuneBaseline source changed or expired. Reload it and try again. | The session commit is no longer the one loaded. Reload the section and start the workflow again. |
 | The backup could not start, so nothing was changed. | Check the tenant's sign-in, license and backup storage, then retry. |

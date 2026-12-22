@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
-import { isAbsolute } from "node:path"
+import { isAbsolute, resolve } from "node:path"
 import { isStableBackupFolder } from "../backup/lab-folder"
 import type { BackupKeys } from "../backup/keys"
 import type { CopyIntent } from "../backup/engine"
 import type { KeyValueStore } from "../storage/secure-store"
-import type { CopyLocation, CopyStatus, S3Location } from "../../shared/managed-backup"
+import { unfinishedCopies, type CopyLocation, type CopyStatus, type S3Location } from "../../shared/managed-backup"
 import { isGuid } from "../../shared/security"
 import { CopyQueue, reviewStoredCopy } from "./copies"
 import { checkDestination, folderTarget, s3Target } from "./targets"
@@ -28,6 +28,12 @@ export function checkedS3(input: S3Location): S3Location {
   const location = { kind: "s3" as const, bucket, owner, region, prefix, ...(kmsKey ? { kmsKey } : {}) }
   s3Target({ ...location, id: randomUUID() }).close?.()
   return location
+}
+
+export function sameCopyLocation(a: CopyLocation, b: CopyLocation): boolean {
+  if (a.kind === "folder" && b.kind === "folder") return resolve(a.root) === resolve(b.root)
+  return a.kind === "s3" && b.kind === "s3" && a.bucket === b.bucket && a.prefix === b.prefix &&
+    a.region === b.region && a.owner === b.owner
 }
 
 export class DesktopCopies {
@@ -83,7 +89,7 @@ export class DesktopCopies {
   async enroll(tenant: string, location: CopyLocation) {
     if (!this.options.allowed(tenant) || !this.options.keys.recoveryExportRecorded()) throw new Error("Activate Pro or MSP and save the current recovery key.")
     const current = this.config(tenant)
-    if (current && this.queue.status(current.id, tenant).pending) throw new Error("Finish pending transfers first.")
+    if (current && unfinishedCopies(this.queue.status(current.id, tenant))) throw new Error("Finish pending transfers first.")
     const target = this.target({ id: randomUUID(), location })
     try { await checkDestination(target) }
     catch { throw new Error("Could not write and read back a check file. Verify destination, credentials and permissions.") }
@@ -94,18 +100,23 @@ export class DesktopCopies {
 
   configure(tenant: string, location: CopyLocation | null) {
     const previous = this.config(tenant)
-    if (this.delivering.has(tenant) || (previous && this.queue.status(previous.id, tenant).pending)) {
+    if (this.delivering.has(tenant) || (previous && unfinishedCopies(this.queue.status(previous.id, tenant)))) {
       throw new Error("Finish pending transfers before changing the destination. Copies cannot be redirected.")
     }
     if (!location) this.options.store.delete(this.key(tenant))
     else {
       if (!this.options.allowed(tenant)) throw new Error("Secondary copies require Pro or MSP.")
       if (!this.options.keys.recoveryExportRecorded()) throw new Error("Save your current recovery key before enabling secondary copies.")
-      const config = { id: randomUUID(), location }
+      const config = { id: previous && sameCopyLocation(previous.location, location) ? previous.id : randomUUID(), location }
       this.target(config).close?.()
       this.options.store.set(this.key(tenant), JSON.stringify(config))
     }
     this.options.store.delete(this.key(tenant) + ".problem")
+  }
+
+  recoveryPage(tenant: string, before?: number) {
+    const config = this.config(tenant)
+    if (config) return this.queue.recoveryPage(config.id, tenant, config.location, before)
   }
 
   status(tenant: string): CopyStatus {
@@ -184,5 +195,18 @@ export class DesktopCopies {
       // The second pass of a streamed import also uses this target.
       return { ...archive, close: () => target.close?.() }
     } catch (error) { target.close?.(); throw error }
+  }
+}
+
+// A background poll should raise one local notice per hold, even if delivery keeps failing.
+export function copyHoldAlerts(notify: (tenant: string, shared: boolean) => void) {
+  const warned = new Set<string>()
+  return (tenant: string, shared: boolean, status?: CopyStatus) => {
+    const key = tenant.toLowerCase() + ":" + shared
+    if (!status?.needsAttention) warned.delete(key)
+    else if (!warned.has(key)) {
+      warned.add(key)
+      notify(tenant, shared)
+    }
   }
 }

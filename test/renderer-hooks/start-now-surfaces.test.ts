@@ -224,3 +224,15 @@ describe("Start now removal surfaces on Dashboard and Schedule status", () => {
     expect(normalDd.textContent).toContain("You (your sign-in)")
   })
 })
+
+it("shows a skipped shared schedule on the dashboard even after takeover disabled it", async () => {
+  mocks.stats = sampleStats
+  const reason = "Paused: another computer runs this tenant's schedule"
+  mocks.schedules = [{ tenantId: TENANT, enabled: false, frequency: "daily", time: "02:00", since: "2026-11-20T00:00:00Z",
+    attempts: 0, nextRunAt: null, lastSkipped: { slot: "2026-12-01T02:00:00Z", reason } }]
+  const container = await render(createElement(DashboardPage))
+  const next = container.querySelector('[aria-label="Next Backup"]')!
+  expect(next.textContent).toContain(reason)
+  expect(next.textContent).toContain("Skipped")
+  expect(next.textContent).not.toContain("No schedule yet")
+})

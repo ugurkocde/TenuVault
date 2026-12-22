@@ -8,7 +8,7 @@ import type { HostedSettingsState } from "../../src/shared/hosted-settings"
 
 const TENANT = "aaaaaaaa-1111-4111-8111-111111111111"
 const bridge = vi.hoisted(() => ({ hostedSettings: {
-  state: vi.fn(), onChanged: vi.fn(), setEnabled: vi.fn(), sync: vi.fn(), retry: vi.fn(), stopSharing: vi.fn(),
+  resolveRetention: vi.fn(), state: vi.fn(), onChanged: vi.fn(), setEnabled: vi.fn(), sync: vi.fn(), retry: vi.fn(), stopSharing: vi.fn(),
 } }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge }))
 vi.mock("../../src/portal/contexts/TenantContext", () => ({
@@ -40,7 +40,7 @@ it("shows off, syncing, synced and retryable error states for the tenant", async
   expect(container.querySelector("strong")?.textContent).toBe("Optional and off by default for each tenant.")
   expect(container.textContent).toContain("TenuVault checks for shared settings at sign-in.")
   expect(container.textContent).toContain("The first upload happens after an admin turns on sharing.")
-  expect(container.textContent).toContain("Settings apply automatically when a Global Administrator or Intune Administrator signs in to the same tenant, including on a new device.")
+  expect(container.textContent).toContain("Tenant settings and backup retention sync automatically when a Global Administrator or Intune Administrator signs in to the same tenant, including on a new device.")
   expect(container.textContent).toContain("Turn off the switch to stop syncing in this profile.")
   expect(container.textContent).toContain("TenuVault stores these settings in Ireland (EU) and can read them.")
   expect(container.textContent).toContain("Excluded. Backup contents, keys, credentials")
@@ -72,6 +72,10 @@ it("shows off, syncing, synced and retryable error states for the tenant", async
   const confirm = [...dialog.querySelectorAll("button")].find(node => node.textContent === "Stop sharing")!
   await act(async () => confirm.click())
   expect(bridge.hostedSettings.stopSharing).toHaveBeenCalledWith(TENANT)
+  const notice = "Another admin changed alert rules at the same time. Your change was not shared."
+  act(() => publish({ ...off, enabled: true, sharing: true, phase: "synced", notice }))
+  expect(container.textContent).toContain(notice)
+  expect(container.textContent).not.toContain("Settings in sync")
 })
 
 const storage = { kind: "azure" as const, storageAccountName: "stdemobackups", resourceGroupName: "rg-demo-backup",
@@ -115,4 +119,25 @@ it.each([
     Reflect.deleteProperty(navigator, "clipboard")
     if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard)
   }
+})
+
+it("names affected tenants and requires confirmation only for the shorter period", async () => {
+  bridge.hostedSettings.onChanged.mockReturnValue(vi.fn())
+  const retentionReview = { localDays: 0, sharedDays: 30 }
+  bridge.hostedSettings.state.mockResolvedValue({ tenantId: TENANT, enabled: true, sharing: true, phase: "synced", retentionReview })
+  const root = createRoot(container)
+  roots.push(root)
+  document.body.append(container)
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(HostedSettingsCard, { active: true }))))
+  expect(container.textContent).toContain("Shared: 30 days. This computer: Keep everything.")
+  expect(container.textContent).toContain("Affected tenants: Example tenant")
+  const button = (label: string, parent: Element = container) => [...parent.querySelectorAll("button")].find(node => node.textContent === label)!
+  await act(async () => button("Apply shorter period").click())
+  expect(bridge.hostedSettings.resolveRetention).not.toHaveBeenCalled()
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain("backups older than 30 days are deleted")
+  await act(async () => button("Apply shorter period", dialog).click())
+  expect(bridge.hostedSettings.resolveRetention).toHaveBeenCalledWith(TENANT, retentionReview, "apply")
+  await act(async () => button("Keep my period").click())
+  expect(bridge.hostedSettings.resolveRetention).toHaveBeenCalledWith(TENANT, retentionReview, "keep")
 })

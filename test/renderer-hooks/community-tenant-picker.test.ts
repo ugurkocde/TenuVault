@@ -28,13 +28,20 @@ function render() {
   return { rerender }
 }
 const button = (text: string, scope: ParentNode = document) => [...scope.querySelectorAll("button")].find(button => button.textContent === text)!
+const radio = (id: string) => document.querySelector<HTMLInputElement>(`input[type="radio"][value="${id}"]`)
 const dialog = () => document.querySelector('[role="dialog"]')!
 
 it("explains the final choice and persists only the selected tenant", async () => {
   render()
   expect(dialog().textContent).toContain("This choice is final")
   expect(dialog().textContent).toContain("Backups of the other tenants are kept")
-  await act(async () => button("Fabrikam").click())
+  const confirm = button("Confirm Community tenant")
+  expect(confirm.disabled).toBe(true)
+  await act(async () => radio("contoso")!.click())
+  await act(async () => radio("fabrikam")!.click())
+  expect(state.choose).not.toHaveBeenCalled()
+  expect(confirm.disabled).toBe(false)
+  await act(async () => confirm.click())
   expect(state.choose).toHaveBeenCalledExactlyOnceWith("fabrikam")
   expect(state.refresh).toHaveBeenCalledTimes(1)
 })
@@ -84,7 +91,7 @@ it.each(["uncovered", "paid"])("retries unchecked coverage in place when the res
   state.choices = ["contoso"]
   const { rerender } = render()
   expect(dialog().textContent).toContain("Coverage could not be checked")
-  expect(button("Fabrikam", dialog())).toBeUndefined()
+  expect(radio("fabrikam")).toBeNull()
   state.retry.mockImplementation(async () => {
     if (result === "paid") state.pending = ["contoso"]
     else state.choices = ["contoso", "fabrikam"]
@@ -95,7 +102,7 @@ it.each(["uncovered", "paid"])("retries unchecked coverage in place when the res
   expect(state.choose).not.toHaveBeenCalled()
   expect(state.refresh).toHaveBeenCalledTimes(1)
   if (result === "paid") expect(dialog()).toBeNull()
-  else { expect(button("Fabrikam", dialog())).toBeDefined(); expect(dialog().textContent).not.toContain("Coverage could not be checked") }
+  else { expect(radio("fabrikam")).not.toBeNull(); expect(dialog().textContent).not.toContain("Coverage could not be checked") }
 })
 
 it("closes after the pending tenants are removed", () => {

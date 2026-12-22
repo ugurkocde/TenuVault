@@ -4,7 +4,7 @@ import { expect, it } from "vitest"
 import { PublicClientApplication } from "@azure/msal-node"
 import { AddPermissionsFlow, permissionAdditionScopes, signInForPermissionAddition, verifyPermissionAdditionToken } from "../src/main/auth/add-permissions-flow"
 import { loopbackSignIn } from "../src/main/auth/loopback-sign-in"
-import { ERROR_PAGE, page } from "../src/main/auth/msal"
+import { errorPage, page } from "../src/main/auth/msal"
 import { isGuid, isMicrosoftLoginUrl } from "../src/shared/security"
 import { knownPermissions } from "../src/shared/services/manifest"
 
@@ -30,7 +30,7 @@ it.skipIf(process.env.TENUVAULT_ADDITIONS_WRITE_APPROVED !== "yes")("adds the ap
   }
   const client = new PublicClientApplication({ auth: { clientId, authority: `https://login.microsoftonline.com/${tenantId}` } })
   const signal = AbortSignal.timeout(15 * 60_000)
-  const original = await loopbackSignIn({ app: client, scopes: ["https://graph.microsoft.com/.default"], prompt: "select_account", openBrowser, successPage: page("Go back to the test", "The target connection is signed in."), errorPage: ERROR_PAGE, signal })
+  const original = await loopbackSignIn({ app: client, scopes: ["https://graph.microsoft.com/.default"], prompt: "select_account", openBrowser, successPage: page("Go back to the test", "The target connection is signed in."), errorPage: errorPage(), signal })
   expect(original.account?.tenantId.toLowerCase()).toBe(tenantId.toLowerCase())
   const connection = { tenantId, clientId, username: original.account!.username, homeAccountId: original.account!.homeAccountId, scopes: permissionAdditionScopes(original), allowed }
   const flow = new AddPermissionsFlow({ fetch, connection: async () => connection, signIn: (c, s) => signInForPermissionAddition(c, fetch, openBrowser, s), refresh: async () => {

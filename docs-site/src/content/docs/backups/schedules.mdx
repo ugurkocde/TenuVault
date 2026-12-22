@@ -3,14 +3,17 @@ title: "Schedule backups"
 description: Back up each tenant automatically, run backups even after quitting TenuVault.
 ---
 
+## Choose where backups run
 
-TenuVault can back up each tenant automatically on a schedule you choose. The **Schedule** tab walks through the three decisions in order:
+| Where | Who runs the backup | Sign-in required at run time? | Where to set it up |
+| --- | --- | --- | --- |
+| Desktop on Windows or macOS | Your Microsoft account or a verified [Backup Reader](/backups/backup-reader/) | Yes. Stay signed in to the computer and keep it awake. | **Backup & Restore > Schedule > On this computer** |
+| [Azure Automation runbook](/backups/cloud/) | The Automation account’s managed identity | No. No desktop computer needs to be on. | **Backup & Restore > Schedule > In Azure, no computer needed** |
+| [Shared Windows service](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) | The Windows service account uses its own Backup Reader certificate. | No. The Windows computer must be on. | Install the service, then open **Settings > Storage and recovery > Shared administration**. |
 
-1. **Where backups are stored**: encrypted on this device, or in your own Azure storage account (Pro and MSP). Backups never go to a TenuVault server. See [Backup storage and retention](/backups/storage/).
-2. **What to back up**: the tenant's saved backup choice.
-3. **Where backups run**: on this computer, inside the TenuVault app as you (this page), or in Azure, as a runbook in your own Automation account with a managed identity, so no computer has to be on or signed in (see [Cloud backups in Azure](/backups/cloud/)). Both runners can be on at once; the tab says so when they are, because each then makes its own backups into the same storage.
+The desktop and Azure schedules create separate backups if you enable both. To switch to a shared Windows schedule, pause your personal schedule for that tenant first. Follow the [multiple admins guide](/getting-started/multiple-admins/) to install the service and give other operators access.
 
-This page covers backups on this computer: how to set up a schedule and run it even after quitting TenuVault.
+The rest of this page covers desktop schedules.
 
 ## How scheduled backups run
 
@@ -32,20 +35,21 @@ When choosing backup frequency as part of an [Intune disaster recovery plan](htt
 
 1. Select the tenant in the tenant switcher.
 2. Open **Backup & Restore** and click the **Schedule** tab. You can also click **Set up automatic backups** or **Edit schedule** on the Dashboard.
-3. In step 1, check **Backups for** *tenant name* **go to** and use **Change storage** when the backups should land somewhere else. The same choice exists in **Settings**; both open the same chooser.
-4. In step 3, choose **On this computer**. Under **Automatic backups**, tick **Back up** *tenant name* **automatically**.
-5. In **Repeat**, choose **Every day** or **Every week**. For a weekly backup, pick the day.
-6. In **Time**, choose the time. The label shows your computer's timezone, and **Upcoming backups on this computer** lists the next runs so you can check them before saving.
-7. Click **Save**.
+3. Under **Backup storage**, check the destination. Select **Change storage** to [choose another location](/backups/storage/). Review **What to back up**.
+4. Under **Automatic backups**, choose **On this computer** and tick **Back up** *tenant name* **automatically**.
+5. Under **Frequency**, select **Weekly**, **Daily**, **Monthly** or **Every few hours**.
+   * For **Weekly**, choose the **Days**. For **Monthly**, choose the **Day of month**.
+   * Set **Times** for daily, weekly and monthly backups. Use **Add time** for additional runs.
+   * For **Every few hours**, set the interval under **Every** and the first run under **Starting at**.
+6. If needed, open **More options** to change the **Time zone** or select **Pause automatic backups between** and set **Start** and **End**.
+7. Review **Next runs**, then select **Save**.
 
-TenuVault confirms with **Schedule saved**. The new schedule starts at 02:00 by default, and a weekly schedule starts on Sunday.
-
-If the time is empty or invalid, **Choose a time, for example 07:45.** appears beside **Time**. Selecting **Save** moves focus to that field without saving. Your recurrence and weekday stay selected.
+TenuVault confirms with **Schedule saved**. The default time is 02:00 and the default weekday is Sunday. If you see **Choose a time such as 02:00.**, correct the time and save again.
 
 To pause automatic backups on any plan, clear the check box and click **Save**. TenuVault confirms with **Automatic backups paused**. TenuVault keeps the saved schedule and last result. After a move to Community, an enabled flexible schedule runs weekly at its first time in the computer’s time zone. When Pro or MSP coverage returns, TenuVault resumes the saved recurrence.
 
 :::note
-Daily backups are part of Pro and MSP. Before the tenant's plan information has loaded, **Checking plan** appears beside **Repeat**. If the license check has returned but no plan is available for the tenant, **Plan not verified** appears with the license coverage warning. Daily backups are unavailable in both cases. On Community, **Repeat** offers **Every day (Pro)** as an unavailable option and you schedule weekly backups.
+On Community, choose **Weekly** with one day and one time. A **Pro** badge marks options that require Pro or MSP. If **Checking plan** or **Plan not verified** appears beside **Frequency**, wait for the plan check to succeed before saving a flexible schedule.
 :::
 
 The schedule summary shows whether backups can run while TenuVault is closed. Open **Settings > Background backups** to change this for all tenants on this computer.
@@ -64,7 +68,7 @@ Next to the schedule, **Status** shows:
 | **Backups are stored** | The tenant's storage location from step 1. |
 | **Cloud backups (Azure)** | When [cloud backups](/backups/cloud/) are set up: their Azure schedule and how the last cloud run ended, reported by the runbook into the backup container. |
 | **Kept for** | How long backups are kept. See [Retention](/backups/storage/#retention). |
-| **Not backed up because of the license** | Recent automatic backups TenuVault refused to run, with the time, whether they were scheduled or started from the menu bar or tray icon, and the reason |
+| **Backups that did not run** | Recent automatic backups TenuVault refused to run or skipped, with the time, whether they were scheduled or started from the menu bar or tray icon, and the reason |
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/backup-schedule.webp" aria-label="Open full-size screenshot: backup schedule">
@@ -90,7 +94,7 @@ Before every automatic backup, TenuVault checks that:
 * the plan covers the saved recurrence, or TenuVault uses the weekly Community schedule
 * the plan includes Azure storage, when the tenant's backups go to an Azure storage account
 
-If a check fails, the backup does not run. TenuVault shows a notification, records the refusal under **Not backed up because of the license** and shows "Not backed up:" with the reason as the schedule's last result. When the tenant is not licensed, the Schedule tab also says "Your license does not cover" the tenant "right now, so its automatic backups do not run."
+If a check fails, the backup does not run. TenuVault shows a notification, records the refusal under **Backups that did not run** and shows "Not backed up:" with the reason as the schedule's last result. When the tenant is not licensed, the Schedule tab also says "Your license does not cover" the tenant "right now, so its automatic backups do not run."
 
 Refusals are kept on this device, not in the tenant's audit log, because the tenant's storage is not opened without a license. TenuVault keeps the 200 most recent refusals across all tenants.
 
@@ -155,7 +159,7 @@ You find both check boxes on the **Schedule** tab under **Background backups**, 
 
 The computer must be awake and you must be signed in to Windows or macOS. Locking the screen is fine. Missed backups run at the next check after the computer wakes or you sign in. Backups still need a valid Microsoft sign-in or verified Backup Reader, plan access and available storage.
 
-Clear the checkbox in **Settings > Background backups** to stop closed-app checks. Scheduled backups then run while TenuVault is open or in the tray. To run scheduled backups with nobody signed in, use [Cloud backups in Azure](/backups/cloud/).
+Clear the checkbox in **Settings > Background backups** to stop closed-app checks. Scheduled backups then run while TenuVault is open or in the tray. To run scheduled backups with nobody signed in, use [Azure Automation](/backups/cloud/) or the [shared Windows service](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer).
 
 ## Plan requirements
 
@@ -165,6 +169,7 @@ Clear the checkbox in **Settings > Background backups** to stop closed-app check
 | Daily automatic backups | No | Yes | Yes |
 | Automatic backups to your Azure storage account | No | Yes | Yes |
 | [Cloud backups](/backups/cloud/) in your own Azure Automation account | No | Yes | Yes |
+| Shared Windows service | No | Yes | Yes |
 | Menu bar or tray, start at login, closed-app backups | Yes | Yes | Yes |
 
 ## Related pages

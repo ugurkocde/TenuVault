@@ -6,8 +6,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { BackupKeys } from "../src/main/backup/keys"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
-import { CopyQueue, reviewStoredCopy } from "../src/main/managed-backup/copies"
-import { DesktopCopies } from "../src/main/managed-backup/desktop"
+import { CopyQueue, recoveryIndex, reviewStoredCopy } from "../src/main/managed-backup/copies"
+import { copyHoldAlerts, DesktopCopies } from "../src/main/managed-backup/desktop"
 import { folderTarget } from "../src/main/managed-backup/targets"
 import { stageCopy } from "../src/main/managed-backup/stage"
 import { importLargeArchive } from "../src/main/backup/large-archive"
@@ -64,7 +64,13 @@ it("pins the selected destination, checks recovery export, and refuses a partial
     store.set("backup.recovery-exported", keys.fingerprint())
     expect(() => copies.configure(tenant, { ...folder, root })).toThrow("separate")
     copies.configure(tenant, folder)
+    copies.configure(tenant, { ...folder, root: join(root, "other") })
+    const otherId = copies.config(tenant)!.id
+    copies.configure(tenant, folder)
     const id = copies.config(tenant)!.id
+    expect(id).not.toBe(otherId)
+    copies.configure(tenant, { ...folder })
+    expect(copies.config(tenant)!.id).toBe(id)
     const metadata = { ...base, BackupFolder: backup, Items: {}, ItemCounts: { TotalPolicies: 0 } }
     const run = { jobId: "run", auth: "delegated" as const, tenantId: tenant, backupId: backup, storageAccountName: account, read: async () => Buffer.alloc(0), manifest: JSON.stringify(metadata) }
     copies.prepare(run, randomUUID())
@@ -133,7 +139,7 @@ it.each(["intact", "missing", "damaged"])("checks previously verified segments b
   } finally { db.close() }
 })
 
-it("retires missing primary reads after bounded retries and lets the operator retry or discard them", async () => {
+it("holds retention after bounded retries until the operator finishes or discards the copy", async () => {
   const db = new DatabaseSync(":memory:")
   try {
     const queue = new CopyQueue(db), id = randomUUID(), key = randomBytes(32)
@@ -146,12 +152,24 @@ it("retires missing primary reads after bounded retries and lets the operator re
     for (let attempt = 0; attempt < 24; attempt++) {
       await expect(queue.materialize(id, tenant, [key], source, attempt * 4_000_000)).rejects.toThrow("Missing")
     }
-    expect(queue.waiting(tenant)).toBe(false)
-    expect(queue.status(id, tenant)).toMatchObject({ pending: 1, failed: 1 })
+    expect(new CopyQueue(db).waiting(tenant)).toBe(true)
+    expect(queue.status(id, tenant)).toMatchObject({ pending: 0, failed: 0, needsAttention: 1 })
+    const notices: boolean[] = []
+    const check = copyHoldAlerts((_, shared) => notices.push(shared))
+    check(tenant, false, queue.status(id, tenant))
+    check(tenant, false, queue.status(id, tenant))
+    check(tenant, true, queue.status(id, tenant))
+    expect(notices).toEqual([false, true])
     expect(await queue.materialize(id, tenant, [key], source)).toBe(false)
     queue.retry(id, tenant)
     expect(queue.waiting(tenant)).toBe(true)
-    queue.cancelIntent("run")
+    expect(queue.status(id, tenant)).toMatchObject({ pending: 1, failed: 0, needsAttention: 0 })
+    check(tenant, false, queue.status(id, tenant))
+    db.prepare("UPDATE intents SET attempts=24").run()
+    check(tenant, false, queue.status(id, tenant))
+    expect(notices).toEqual([false, true, false])
+    queue.abandon(id, tenant)
+    expect(queue.waiting(tenant)).toBe(false)
     expect(queue.pendingDestinations(tenant)).toEqual([])
   } finally { db.close() }
 })
@@ -174,4 +192,30 @@ it("returns disk space after a stopped transfer is discarded in a service transa
     db.exec("COMMIT")
     expect(pages()).toBeLessThanOrEqual(before + 1)
   } finally { db.close(); await rm(root, { recursive: true, force: true }) }
+})
+
+it("orders verified catalogs by capture time and exports only this tenant and destination across pages", async () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    const queue = new CopyQueue(db), id = randomUUID()
+    const location = { kind: "s3" as const, bucket: "example-archive", owner: "123456789012", region: "eu-west-1", prefix: "daily", kmsKey: "omit" }
+    const add = db.prepare("INSERT INTO copies(destination,tenant,backup,digest,name,verified_at) VALUES(?,?,?,'digest',?,?)")
+    const catalog = (i: number) => i.toString(16).padStart(64, "0") + ".tvc"
+    const latest = "backup-2026-12-17-012345"
+    add.run(id, tenant, latest, catalog(0), 1)
+    for (let i = 1; i <= 500; i++) {
+      add.run(id, tenant, "backup-large-2026-12-15-" + String(Math.floor(i / 60) * 100 + i % 60).padStart(6, "0"), catalog(i), i + 1)
+    }
+    const newer = "backup-2026-12-18-012345"
+    add.run(id, tenant, newer, catalog(501), null)
+    add.run(randomUUID(), tenant, newer, catalog(502), 1000)
+    add.run(id, randomUUID(), newer, catalog(503), 1000)
+    expect(queue.status(id, tenant)).toMatchObject({ lastBackup: latest, lastObject: catalog(0), capturedAt: "2026-12-17T01:23:45.000Z" })
+    const page = async (before?: number) => queue.recoveryPage(id, tenant, location, before)
+    const index = JSON.parse(await recoveryIndex(tenant, page))
+    expect(index.entries).toHaveLength(501)
+    expect(index.entries[0]).toEqual({ backupId: latest, capturedAt: "2026-12-17T01:23:45.000Z", catalog: catalog(0) })
+    expect(index.destination).toEqual({ kind: "s3", bucket: location.bucket, region: location.region, owner: location.owner, prefix: location.prefix })
+    await expect(recoveryIndex(tenant, async before => before ? undefined : page())).rejects.toThrow("destination changed")
+  } finally { db.close() }
 })

@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto'
 import { jsPDF } from 'jspdf'
+import arimoBold from '../../../resources/fonts/Arimo-Bold.ttf?inline'
+import arimoRegular from '../../../resources/fonts/Arimo-Regular.ttf?inline'
+import { say, sayLocale } from '../localize'
 import { brandName, type BrandTheme } from './theme'
 import { PALETTE, capHeight, clampLine, drawCard, drawEyebrow, drawMarker, drawPill, drawRule, pillMetrics, setFont, textWidth, wrapLines, type FontStyle, type MarkerKind, type RgbColor } from './kit'
 
@@ -82,8 +85,22 @@ const INTRO_BUDGET = 110
 
 export type Layout = ReturnType<typeof createLayout>
 
+/**
+ * The built-in Helvetica has no Turkish letters. Arimo has the same metrics, so the layout stays the
+ * same. Other languages keep Helvetica, which needs no embedded font.
+ */
+function useTurkishFont(doc: jsPDF) {
+  for (const [style, data] of [['normal', arimoRegular], ['bold', arimoBold]] as const) {
+    doc.addFileToVFS(`Arimo-${style}.ttf`, data.slice(data.indexOf(',') + 1))
+    doc.addFont(`Arimo-${style}.ttf`, 'Arimo', style)
+  }
+  const setFont = doc.setFont.bind(doc)
+  doc.setFont = ((_name: string, style?: string) => setFont('Arimo', style?.startsWith('bold') ? 'bold' : 'normal')) as typeof doc.setFont
+}
+
 export function createLayout(options: LayoutOptions) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true })
+  if (sayLocale() === 'tr') useTurkishFont(doc)
   const { sanitize, theme } = options
   // Idempotent: cleaning a cleaned string changes nothing, so measured and drawn text agree. Text is
   // never reworded here: tenant data prints as recorded, and product authored text names its brand
@@ -255,7 +272,7 @@ export function createLayout(options: LayoutOptions) {
     addPage()
     if (!caption) return
     setFont(doc, 7.2, 'italic', PALETTE.muted)
-    doc.text(clampLine(doc, `${caption} (continued)`, contentWidth, 7.2, 'italic'), margin, y + 2.6)
+    doc.text(clampLine(doc, say("{{caption}} (continued)", { caption }), contentWidth, 7.2, 'italic'), margin, y + 2.6)
     y += 6
   }
 
@@ -341,7 +358,7 @@ export function createLayout(options: LayoutOptions) {
       doc.setPage(tocPage + offset)
       const headingTop = offset === 0 ? tocTop : continuationTop
       setFont(doc, 20, 'bold', theme.strong)
-      doc.text(offset === 0 ? 'Contents' : 'Contents (continued)', margin, headingTop + capHeight(20) + 1)
+      doc.text(offset === 0 ? say("Contents") : say("Contents (continued)"), margin, headingTop + capHeight(20) + 1)
       drawRule(doc, margin, headingTop + capHeight(20) + 4.5, right, theme.strong, 0.4)
     }
     for (const row of rows) {
@@ -382,7 +399,7 @@ export function createLayout(options: LayoutOptions) {
       else sections[sections.length - 1]!.children.push({ title: entry.title, page: entry.page })
     }
     const outlineTitle = (value: string) => clean(value).replace(/\s+/g, ' ').trim()
-    if (tocPage) doc.outline.add(null, 'Contents', { pageNumber: tocPage })
+    if (tocPage) doc.outline.add(null, say("Contents"), { pageNumber: tocPage })
     for (const section of sections) {
       const parent = doc.outline.add(null, outlineTitle(section.title), { pageNumber: section.page })
       for (const child of section.children) doc.outline.add(parent, outlineTitle(child.title), { pageNumber: child.page })
@@ -408,7 +425,7 @@ export function createLayout(options: LayoutOptions) {
       drawRule(doc, margin, PAGE.height - 14.5, right)
       setFont(doc, 6.5, 'normal', PALETTE.muted)
       doc.text(clampLine(doc, footerLeft(), 100, 6.5), margin, PAGE.height - 10.6)
-      doc.text(`Page ${index} of ${pages}`, right, PAGE.height - 10.6, { align: 'right' })
+      doc.text(say("Page {{page}} of {{pages}}", { page: index, pages }), right, PAGE.height - 10.6, { align: 'right' })
     }
     // A UTC date string, so the bytes do not depend on the time zone of the machine.
     const created = new Date(options.exportedAt)

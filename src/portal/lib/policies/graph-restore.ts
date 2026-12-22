@@ -312,7 +312,7 @@ const writeError = (type: IntuneType, body: Item, status: number) => {
   // Restores run as the signed-in admin, so the delegated permissions are the ones to name.
   const needed = entry.part.restore.delegated
   if (status !== 403 || needed === "unsupported") return message
-  return `Microsoft refused to change ${entry.module.label} (${message}). The TenuVault app registration needs the ${describeRequirement(needed)} permission with admin consent, and your account an admin role that may change it: ${entry.module.roles} ${SERVICES_PAGE} in Settings shows what is missing.`
+  return `Microsoft refused to change ${entry.module.label} (${message}). The TenuVault app registration needs the ${describeRequirement(needed)} permission with admin consent, and your account an admin role that may change it: ${entry.module.roles.replace(/\.$/, "")}. ${SERVICES_PAGE} in Settings shows what is missing.`
 }
 
 function forOtherTenant(snapshot: Item): Item {
@@ -582,7 +582,7 @@ export class Restorer {
   private async policyReferences(type: IntuneType, body: Item): Promise<{ blocking: string[]; warnings: string[] }> {
     if (type.folder !== "ConditionalAccessPolicies") return { blocking: [], warnings: [] }
     const resolved = this.mappings.resolvedTargets()
-    const missing: string[] = []
+    const missingReferences: string[] = []
     const absentIncludes: string[] = []
     const forbidden: PolicyReference[] = []
     const unanswered: PolicyReference[] = []
@@ -593,20 +593,20 @@ export class Restorer {
       if (path && (reference.kind === "namedLocation" || reference.kind === "authenticationStrength") &&
         resolved(reference.id, path.slice(0, path.lastIndexOf("/")))) continue
       if (this.options.crossTenant) {
-        if (TENANT_KINDS.has(reference.kind)) missing.push(referenceLabel(reference))
+        if (TENANT_KINDS.has(reference.kind)) missingReferences.push(referenceLabel(reference))
         continue
       }
       if (!path) continue
       const exists = await this.existsLive(path, reference.id)
       if (exists === "forbidden") forbidden.push(reference)
       else if (exists === undefined) unanswered.push(reference)
-      else if (!exists && (reference.exclude || reference.kind === "namedLocation" || reference.kind === "authenticationStrength")) missing.push(referenceLabel(reference))
+      else if (!exists && (reference.exclude || reference.kind === "namedLocation" || reference.kind === "authenticationStrength")) missingReferences.push(referenceLabel(reference))
       else if (!exists) absentIncludes.push(referenceLabel(reference))
     }
-    const blocking = missing.length
+    const blocking = missingReferences.length
       ? [this.options.crossTenant
-        ? `This policy points to objects that exist only in the source tenant (${missing.join(", ")}). Copy its named locations and authentication strengths in the same run and recreate the users and groups it names, or create the policy in Entra.`
-        : `This policy points to objects that no longer exist (${missing.join(", ")}). Restore or recreate them first, or edit the policy in Entra: an exclusion of a deleted account protects nobody.`]
+        ? `This policy points to objects that exist only in the source tenant (${missingReferences.join(", ")}). Copy its named locations and authentication strengths in the same run and recreate the users and groups it names, or create the policy in Entra.`
+        : `This policy points to objects that no longer exist (${missingReferences.join(", ")}). Restore or recreate them first, or edit the policy in Entra: an exclusion of a deleted account protects nobody.`]
       : []
     const warnings = [
       ...(absentIncludes.length ? [`These included objects no longer exist, so the policy applies to fewer people than when it was backed up: ${absentIncludes.join(", ")}.`] : []),

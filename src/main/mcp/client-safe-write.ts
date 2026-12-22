@@ -41,7 +41,7 @@ export function mcpBackupPathForClientFile(filePath: string): string {
 
 // Both the replacement and the backup may contain secrets for unrelated servers.
 // Apply the DACL before writing any bytes, including to a temporary file.
-function writeOwnerOnly(path: string, bytes: Buffer): void {
+export function writeOwnerOnly(path: string, bytes: Buffer): void {
   const temp = `${path}.${randomUUID()}.tmp`
   const fd = openSync(temp, "wx", 0o600)
   try {
