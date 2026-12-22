@@ -50,7 +50,7 @@ const STATUS = {
 }
 const DELIVERY = {
   id: "d1", state: "sent", attempts: 1, lastError: null, sentAt: new Date(NOW - 3500000).toISOString(), channelTitle: "Splunk (SOC)", channelKind: "webhook", envelope: ENVELOPE,
-  request: { method: "POST", url: "https://splunk.contoso.example/[hidden]", format: "flat-json", preset: "splunk-raw", contentType: "application/json", headers: [{ name: "content-type", value: "application/json" }, { name: "x-tenuvault-event-id", value: EVENT_ID }, { name: "Authorization", value: "Splunk [hidden]" }], body: FLAT },
+  request: { method: "POST", url: "https://splunk.contoso.example/[hidden]", format: "flat-json", preset: "splunk-raw", contentType: "application/json", headers: [{ name: "content-type", value: "application/json" }, { name: "x-tenuvault-event-id", value: EVENT_ID }, { name: "x-splunk-request-channel", value: ENVELOPE.tenant.id }, { name: "Authorization", value: "Splunk [hidden]" }], body: FLAT },
 }
 const MOCK = {
   status: STATUS, delivery: DELIVERY,
