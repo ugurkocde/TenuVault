@@ -291,8 +291,9 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
       mailRecipient: mailRecipient || undefined,
       includeConditionalAccess: needs.conditionalAccess,
       destination: watcherDestination,
+      webhook: watcherDestination === "webhook" ? reusedChannel : undefined,
     }),
-    [tenantId, storageAccount, tenant.resources, alertEmail, mailRecipient, needs.conditionalAccess, watcherDestination],
+    [tenantId, storageAccount, tenant.resources, alertEmail, mailRecipient, needs.conditionalAccess, watcherDestination, reusedChannel],
   )
 
   const destinationValid =

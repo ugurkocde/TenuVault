@@ -49,8 +49,8 @@ describe("the watcher Deploy to Azure template", () => {
   it("pins the default download to a commit with the bundled runbook", () => {
     // Nightlies ship before the stable tag exists. Verify the raw download and
     // update its commit and digest together whenever the bundled script changes.
-    expect(template.parameters.runbookUri?.defaultValue).toBe("https://raw.githubusercontent.com/ugurkocde/TenuVault/4cc35ce8aba7abd7b1b4351f6e329e4f7e6a6586/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1")
-    expect(createHash("sha256").update(runbook.replace(/\r\n/g, "\n")).digest("hex")).toBe("572d628407b66f0f1cbd06b22ffca70f72318e094dd4faf814d7e0a26be3b95b")
+    expect(template.parameters.runbookUri?.defaultValue).toBe("https://raw.githubusercontent.com/ugurkocde/TenuVault/1f9dd3b28208ba8550f5a06b930b72640dd50438/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1")
+    expect(createHash("sha256").update(runbook.replace(/\r\n/g, "\n")).digest("hex")).toBe("29b238b756fcf4f92dc048c999542c86db475dca1d8286dd2318e70003645b89")
     const version = runbook.match(/^\$runbookVersion = "([^"]+)"$/m)?.[1]
     expect(versionAtLeast(version ?? "", MIN_WATCHER_RUNBOOK_VERSION)).toBe(true)
     // The app copies webhook presets, formats and headers only to a runbook that reads them.
@@ -61,7 +61,8 @@ describe("the watcher Deploy to Azure template", () => {
     const read = [...new Set([...runbook.matchAll(/Get-TvAutomationVariable\s+"(TenuVault[A-Za-z]+)"/g)].map((match) => match[1]))]
     expect(read.length).toBeGreaterThanOrEqual(14)
     const written = JSON.stringify(template.resources.filter((resource) => resource.type === "Microsoft.Automation/automationAccounts/variables")) + JSON.stringify(template.variables)
-    for (const name of read) expect(written, name).toContain(name)
+    // The template keeps one variable per webhook setting; the runbook reads both forms.
+    for (const name of [...read.filter((name) => name !== "TenuVaultWebhook"), ...["Url", "Secret", "Format", "Preset", "HeaderName"].map((name) => `TenuVaultWebhook${name}`)]) expect(written, name).toContain(name)
     for (const secret of ["webhookUrl", "webhookSecret", "teamsWebhookUrl"]) expect(template.parameters[secret]?.type, secret).toBe("securestring")
     const encrypted = template.resources.filter((resource) => resource.type === "Microsoft.Automation/automationAccounts/variables" && resource.properties.isEncrypted === true)
     expect(encrypted.length).toBe(3)

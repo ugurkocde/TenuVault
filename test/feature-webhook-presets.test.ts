@@ -3,7 +3,7 @@ import { routes } from "../src/main/features/notifications"
 import { DOMAINS } from "../src/main/features/domains"
 import { deliverToChannel, emit, outboxOf, signBody } from "../src/main/features/notifications/service"
 import { emitBackupOutcome } from "../src/main/features/notifications/producers"
-import type { ChannelRecord } from "../src/main/features/notifications/model"
+import type { ChannelRecord, OutboxRecord } from "../src/main/features/notifications/model"
 import { backupEvent, canonicalJson } from "../src/shared/notifications/envelope"
 import { datadogBody, flatJsonBody, toCef } from "../src/shared/notifications/formats"
 import { call, fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
@@ -245,6 +245,17 @@ describe("webhook presets and formats", () => {
     await emit(w.deps, TENANT_A, sampleEnvelope(), { channelIds: [created.body.channel.id], deferFlush: true })
     const detail = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-delivery", deliveryId: outboxOf(w.deps, TENANT_A)[0]!.id })
     expect(detail.body.request).toMatchObject({ queued: true, rebuilt: false, preset: "datadog" })
+  })
+
+  it("still shows the request that was sent after a failed delivery is queued again", async () => {
+    const w = world()
+    w.deps.externalFetch = (async () => { throw new Error("offline") }) as unknown as typeof fetch
+    const created = await addChannel(w, { preset: "datadog", headerValue: "dd-key" })
+    await emit(w.deps, TENANT_A, sampleEnvelope(), { channelIds: [created.body.channel.id] })
+    const entry = outboxOf(w.deps, TENANT_A)[0]!
+    w.deps.records.update(DOMAINS.notificationOutbox, TENANT_A, entry.id, (value: OutboxRecord) => ({ ...value, attempts: 0, lastStatus: null }), { actor: null, reason: "test" })
+    const detail = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-delivery", deliveryId: entry.id })
+    expect(detail.body.request).toMatchObject({ queued: false, rebuilt: false, preset: "datadog" })
   })
 
   it("says when the names that were sent are left out of the view", async () => {
