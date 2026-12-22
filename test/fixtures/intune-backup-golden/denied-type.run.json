@@ -24,6 +24,7 @@
       "Found 2 device configuration profiles.",
       "Found 1 settings catalog and endpoint security policies.",
       "Found 0 administrative templates.",
+      "Found 0 imported ADMX files.",
       "Found 0 reusable settings.",
       "Found 0 BIOS configurations.",
       "Found 1 compliance policies.",
@@ -41,15 +42,19 @@
       "Found 0 driver update profiles.",
       "Found 0 app categories.",
       "Found 0 apps.",
+      "Found 0 iOS app provisioning profiles.",
       "Found 0 app configuration policies for managed devices.",
       "Found 0 app configuration policies for managed apps.",
       "Found 0 iOS app protection policies.",
       "Found 0 Android app protection policies.",
       "Found 0 Windows app protection policies.",
+      "Found 0 Windows Information Protection policies for enrolled devices.",
       "Found 0 policy sets.",
+      "Found 0 Windows S mode supplemental policies.",
       "Found 0 enrollment configurations.",
       "Found 0 Windows Autopilot deployment profiles.",
       "Found 1 Windows Autopilot devices.",
+      "Found 0 corporate device identifiers.",
       "Found 0 Apple user enrollment profiles.",
       "Found 0 Apple automated device enrollment tokens and profiles.",
       "Found 0 Android Enterprise enrollment profiles.",
@@ -58,10 +63,20 @@
       "Found 0 assignment filters.",
       "Found 1 scope tags (1 built-in skipped).",
       "Found 0 Intune roles.",
+      "Found 0 built-in Intune roles.",
       "Found 0 compliance notification templates.",
       "Found 0 Company Portal branding.",
       "Found 0 device clean-up rules.",
       "Found 0 multi admin approval policies.",
+      "Found 0 derived credential settings.",
+      "Apple MDM push certificate is not set up in this tenant.",
+      "Found 0 Apple VPP tokens.",
+      "Found 0 certificate connectors.",
+      "Found 0 Mobile Threat Defense connectors.",
+      "Found 0 device management partners.",
+      "Found 0 compliance partners.",
+      "Found 0 remote assistance partners.",
+      "Found 0 Managed Google Play (1 built-in skipped).",
       "Backed up 2 device configuration profiles.",
       "Backed up 1 settings catalog and endpoint security policies.",
       "Backed up 1 compliance policies.",
@@ -96,6 +111,15 @@
         {
           "folder": "GroupPolicyConfigurations",
           "label": "administrative templates",
+          "area": "Device configuration",
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "ImportedAdmxFiles",
+          "label": "imported ADMX files",
           "area": "Device configuration",
           "state": "empty",
           "saved": 0,
@@ -256,6 +280,15 @@
           "found": 0
         },
         {
+          "folder": "IosProvisioningProfiles",
+          "label": "iOS app provisioning profiles",
+          "area": "Apps",
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
           "folder": "AppConfigurationPolicies",
           "label": "app configuration policies for managed devices",
           "area": "App protection and configuration",
@@ -301,8 +334,26 @@
           "found": 0
         },
         {
+          "folder": "WindowsInformationProtectionMdm",
+          "label": "Windows Information Protection policies for enrolled devices",
+          "area": "App protection and configuration",
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
           "folder": "PolicySets",
           "label": "policy sets",
+          "area": "Apps",
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "SModeSupplementalPolicies",
+          "label": "Windows S mode supplemental policies",
           "area": "Apps",
           "state": "empty",
           "saved": 0,
@@ -336,6 +387,16 @@
           "saved": 1,
           "failed": 0,
           "found": 1
+        },
+        {
+          "folder": "CorporateDeviceIdentifiers",
+          "label": "corporate device identifiers",
+          "area": "Enrollment",
+          "inventory": true,
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
         },
         {
           "folder": "AppleEnrollmentProfiles",
@@ -411,6 +472,15 @@
           "found": 0
         },
         {
+          "folder": "BuiltInRoleAssignments",
+          "label": "built-in Intune roles",
+          "area": "Tenant administration",
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
           "folder": "NotificationTemplates",
           "label": "compliance notification templates",
           "area": "Tenant administration",
@@ -445,6 +515,95 @@
           "saved": 0,
           "failed": 0,
           "found": 0
+        },
+        {
+          "folder": "DerivedCredentials",
+          "label": "derived credential settings",
+          "area": "Tenant administration",
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "ApplePushCertificate",
+          "label": "Apple MDM push certificate",
+          "area": "Tenant administration",
+          "inventory": true,
+          "state": "notConfigured",
+          "saved": 0,
+          "failed": 0
+        },
+        {
+          "folder": "VppTokens",
+          "label": "Apple VPP tokens",
+          "area": "Tenant administration",
+          "inventory": true,
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "CertificateConnectors",
+          "label": "certificate connectors",
+          "area": "Tenant administration",
+          "inventory": true,
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "MobileThreatDefenseConnectors",
+          "label": "Mobile Threat Defense connectors",
+          "area": "Tenant administration",
+          "inventory": true,
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "DeviceManagementPartners",
+          "label": "device management partners",
+          "area": "Tenant administration",
+          "inventory": true,
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "ComplianceManagementPartners",
+          "label": "compliance partners",
+          "area": "Tenant administration",
+          "inventory": true,
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "RemoteAssistancePartners",
+          "label": "remote assistance partners",
+          "area": "Tenant administration",
+          "inventory": true,
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "ManagedGooglePlay",
+          "label": "Managed Google Play",
+          "area": "Tenant administration",
+          "inventory": true,
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0,
+          "builtInSkipped": 1
         }
       ],
       "notices": [

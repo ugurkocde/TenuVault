@@ -8,7 +8,9 @@ export function backupOnlyRestoreMessage(folder: string): string | undefined {
   const type = typeForFolder(folder)
   if (!type || DIRECTORY_REVIEW_FOLDERS.includes(type.folder)) return undefined
   const permission = moduleForFolder(type.folder)?.part.restore
-  if (["none", "metadata"].includes(restoreCapability(type)) ||
+  const capability = restoreCapability(type)
+  if (capability === "metadata") return type.limitation ?? DEFERRED_RESTORE_MESSAGE
+  if (capability === "none" ||
     (permission?.delegated === "unsupported" && permission.application === "unsupported")) {
     return DEFERRED_RESTORE_MESSAGE
   }

@@ -50,16 +50,19 @@ A damaged or unreadable file affects only what it belongs to:
 
 * **When TenuVault can tell which backup the file belongs to** (from that backup's manifest, its `metadata.json` or ownership marker, or the file's own name), only that backup becomes **Unavailable**. Backup History still lists it, with the reason, but it cannot be downloaded, compared or restored. Every other backup works as before.
 * **When it cannot tell**, for example for a file made with another installation's key, backups with a complete manifest stay usable, because their manifest shows that every one of their files is present and readable. Older backups made before TenuVault recorded the item list in the manifest become **Unavailable**, because none of them can be checked. A backup that is still being written, or that stopped before it wrote its manifest, is shown as running or incomplete as before.
-* Backup History shows **Some backups may be missing from this list** above the Backup Timeline, with what is wrong and what to do. TenuVault tells the cases apart:
-  * **Another recovery key, or damaged**: no key on this device opens the file. It was most likely made with the recovery key of another device or an earlier installation. **Import recovery key** in the notice imports that key, and the list is read again. If some files still cannot be read, the notice says how many. If the list cannot be read again, it says so; select **Refresh** to try again.
+* **For inventories such as Groups**, when a file in the large backup folder cannot be linked to a particular backup, TenuVault checks the saved index, each snapshot and its relationships. A verified inventory stays available. A missing file or a failed check leaves the affected backup **Unavailable**. This check can take longer for a large inventory. Open the **Backup Timeline** and check the item count for the latest run.
+* Select **Review files** in Backup Progress to open the affected tenant’s Backup Timeline. The file count refers to encrypted files. A single backup can contain many files. **Details** groups them by cause.
+  * **Another recovery key, or damaged** means no key on this device opens the file. It may need a key from another device or an earlier installation. Damage can cause the same error. If you have the original key, select **Import recovery key**. TenuVault checks the files again and shows how many still need attention. If that check fails, select **Refresh**.
   * **Could not be opened**: the file system refused to read the file, with the error code, such as EACCES. Check the folder's permissions and that a sync app such as OneDrive has downloaded the files, then select **Refresh**.
-  * **The same backup items twice**: two files hold the same item, for example after a backup folder was copied in by hand. Keep one copy of each, then select **Refresh**.
+  * **The same backup items twice** means two files claim the same item, for example after a folder was copied by hand. Keep both copies until you know which one to use. Move the extra copy outside the folder, then select **Refresh**.
   * **Damaged or incomplete**: restore the files from a copy, then select **Refresh**.
 
-  When files are affected for different reasons, the notice says so and lists them by reason. When TenuVault cannot tell the reasons, the notice says the files may have been made with another recovery key or may be damaged, and still offers **Import recovery key**. It also says how many backups in the list are marked **Unavailable**. **Open backup folder** opens the tenant's own folder. **Details** lists the first ten files by their encrypted name on disk, so you can find them; these names do not match backup or policy names. The reason an unavailable backup shows also names its affected files. When no backup can be listed, the timeline says "No readable backups found for this tenant".
-* **Retention is paused** while any file in the folder is damaged or any backup is unavailable. Nothing in the folder is deleted, and the backup log says why: "Retention is paused." A damaged file may hold the only copy of what an older backup has. The exception is a recovery conflict after interrupted cleanup. When only such conflicts exist, deletes that touch the conflicted backup are blocked, and retention of unrelated expired backups continues.
-* New backups are still saved.
-* Damaged files are never changed or removed by TenuVault. To recover, import the recovery key the files were made with, or restore the damaged files from a copy. A file that cannot be recovered can be removed from the folder by hand. If it belonged to a backup with a manifest, that backup then stays unavailable because its manifest lists a missing file, and you can remove the rest of that backup's folder too.
+  **Open backup folder** opens the tenant’s folder. **Details** shows a sample of the encrypted filenames on disk. Select **Save full file list (CSV)** to check both backup folders again and save all affected entries with their folder, encrypted filename, problem and any file system error code. The report excludes backup contents and keys. An unexpected filename is marked **Unrecognized file name**. Keep the report for troubleshooting. A file on this list may still be recoverable.
+
+  After restoring files or correcting access, select **Refresh**. Importing a recovery key triggers a fresh check automatically. A missing file can leave a backup **Unavailable** even after the file warning clears. Open **Details** on the unavailable backups notice to see the dates and reasons.
+* **Retention cleanup is paused** while any file in the folder is damaged or any backup is unavailable. Nothing in the folder is deleted. The backup log says "Retention cleanup is paused because *N* files in the backup folder cannot be read." For a named unavailable backup, it says "Retention is paused. Backup *name* is unavailable:" followed by the reason. A damaged file may hold the only copy of what an older backup has. The exception is a recovery conflict after interrupted cleanup. When only such conflicts exist, deletes that touch the conflicted backup are blocked, and retention of unrelated expired backups continues.
+* **New backups can continue.** Cleanup runs again on the next eligible backup after you resolve the problem. While cleanup is paused, check that the drive has space for new backups.
+* Keep a copy of the entire folder, including hidden files, before making changes. Deleting a listed file can make a backup permanently unavailable. To keep future backups separate while you recover the old files, open **Storage and recovery** and choose an empty folder. This changes the location for **all tenants using local storage**. Existing files stay in the original folder. Select that folder again to see its backups.
 
 If TenuVault closes during cleanup, it may leave encrypted files in a hidden folder named `.retired-*` inside the backup folder. Automatic local cleanup requires a drive that supports hard links (such as NTFS, APFS or ext4). On a later scan after at least one minute, TenuVault restores a held file automatically by hard link when its original path is free, or when the file at the original path already holds identical bytes. If the original path already holds a different or partial file, TenuVault leaves both files in place, marks only that backup unavailable, blocks deletes that touch or depend on that backup, and names both paths in the warning. Other backups, restores, and imports stay usable, and retention of unrelated expired backups continues when healthy backups cover them. To resolve a recovery conflict, first close TenuVault on every computer that uses this backup folder, then copy the backup folder, including the `.retired-*` folder, to a safe location, and then follow the exact guidance TenuVault shows in the warning. If TenuVault tells you it is safe to delete the file at the live path (because it verified the file is only an incomplete copy of the held file), delete that live file; TenuVault restores it from the held path on the next start and the backup becomes available again. If TenuVault tells you to keep both files, do not delete either file and contact support with both paths.
 
@@ -97,6 +100,14 @@ If the check fails, TenuVault explains why:
 | "Storage account ... rejected the request from this network." | Allow your computer's public IP address in the storage account's networking settings, or use a network it allows |
 | "Storage account ... could not be reached." | Check your network connection and the storage account name |
 | "No storage accounts found that your account can see." | Ask an Azure administrator to create one and give you access |
+
+### Storage tiers and lifecycle rules
+
+Use Hot, Cool or Cold for backup blobs. Archive requires rehydration before a blob can be read, which can take hours. Restore, drift and change reports that need archived backups fail until the blobs are online again.
+
+Review lifecycle rules for current blobs, previous versions and snapshots. Keep `intune-backups/` and `intune-backups-large/` outside rules that move blobs to Archive. A rule with no prefix filter can apply to both containers. Storage setup, cloud backup setup and the watcher check warn when they detect a matching Archive rule.
+
+For private-endpoint-only storage, connect the desktop to a network that can resolve and reach the Blob private endpoint. Run scheduled cloud backups and the Azure watcher on a [Hybrid Runbook Worker](/backups/cloud/#hybrid-runbook-worker) with that access.
 
 ### What is stored in the storage account
 
@@ -150,12 +161,25 @@ TenuVault deletes old backups automatically so storage does not grow without lim
 
 To choose how long backups are kept:
 
-1. Open **Settings** and go to **Background runner**.
+1. Open **Settings** and go to **Background backups**.
 2. In **Keep backups for**, choose **7 days**, **14 days**, **30 days**, **60 days**, **90 days**, **180 days**, **365 days** or **Forever**.
 
-The default is 30 days. The setting applies to every tenant on this computer. The **Kept for** field on the **Schedule** tab shows the value that applies to the selected tenant.
+The default is 30 days. The setting applies to every tenant on this computer. The **Kept for** field on the **Schedule** tab shows the policy for the selected tenant.
 
-How retention works:
+### Monthly and yearly copies
+
+Pro and MSP can keep one backup per month and one per year after that period. For example, keep all backups for 30 days, then one a month for 12 months and one a year for 7 years. Under **Keep backups for**, set **Monthly copies** (0 to 120 months) and **Yearly copies** (0 to 50 years). **0** turns a copy off, which is the default. With **Forever**, every backup stays and no copies are needed.
+
+* **Which backup is kept.** The newest complete backup of the calendar month or year, in this computer's time zone. A backup that covers everything is preferred over one that leaves something out, for example types you excluded, types the Backup Reader cannot read, or hidden secret values. A backup that lost its large data, or an imported copy without it, only stays when the period has no other complete backup. A month without a complete backup has no copy and does not count.
+* **How many.** TenuVault counts the past months and years whose copy is older than the period in **Keep backups for**. The current month and year do not count: if their best backup is already older than that period, it stays in addition. A backup that lost its large data does not count either, so it can stay longer than the number you set. One backup can be both the monthly and the yearly copy.
+* **Backups with large data.** Both parts of a backup stay together. Backups that hold only large data get their own copies.
+* **Backups that cannot be read.** If TenuVault cannot read a backup, it keeps every backup from the same month and year until it can, and says so in the backup log. An older backup is removed only after TenuVault has verified the copies that take its place.
+* **On the timeline.** Backup History marks these backups as **Monthly copy**, **Yearly copy** or both.
+* **When a plan ends.** The copies you set stay. Community limits **Keep backups for** to 30 days, but TenuVault keeps counting months and years from the period you saved, and does not remove a copy because the plan changed. Changing the numbers needs Pro or MSP.
+* **Older TenuVault versions** do not know monthly and yearly copies. A computer with an older version that uses the same storage removes backups by **Keep backups for** alone. Update every computer before you rely on the copies.
+* **The shared Windows service** does not delete backups in Azure and has no monthly or yearly copies. Backups it saves in a folder follow the number of days in its own policy.
+
+### How cleanup works
 
 * In Azure storage, a scheduled backup made by the [Backup Reader](/backups/backup-reader/) or by [cloud backups](/backups/cloud/) deletes nothing, because those identities have no delete permission. Expired backups stay until the next backup made with an admin's own sign-in, which then applies retention to all of the tenant's backups with the usual protections. Backups stored on this device are unaffected and follow retention on every run.
 * Cleanup runs after a complete backup. Before deleting an expired backup, TenuVault checks that newer backups cover the same policy types and that every referenced policy, inventory index and relationship shard is present and readable. Local encrypted payloads must authenticate. Each policy must match the identity and fingerprints in its manifest. A mismatch stops cleanup and appears in the backup log.
@@ -167,7 +191,7 @@ How retention works:
 * TenuVault uses the time returned by Microsoft during the backup to calculate which backups have expired. For Azure backups, Microsoft Graph and Azure Storage times must agree within five minutes. If Microsoft time is unavailable, the two services disagree, or your computer's clock differs by more than one hour, TenuVault keeps old backups for that run and explains why in the backup log. This applies to both storage locations.
 * A backup dated more than one hour ahead of Microsoft time is marked **Untrusted date** in Backup History. TenuVault keeps that backup and does not use it to replace an older copy while its date is still in the future. Once Microsoft time passes that date, TenuVault removes the marker on the next run and normal retention applies. Other backups still follow the retention policy.
 * Backups on this device: automatic retention cleanup requires a drive that supports hard links, such as NTFS, APFS or ext4. On drives without hard links, such as exFAT or FAT32, TenuVault skips automatic deletes and logs a warning naming the backup folder. New backups, restores and imports keep working, and old backups stay in the folder until it is moved to a drive that supports hard links, such as a local NTFS, APFS or ext4 drive. Some network shares do not support hard links either, even when the server's drive does.
-* Backups on this device: while files in the folder are damaged or a backup is unavailable, retention deletes nothing and logs "Retention is paused." with the reason. The exception is a recovery conflict after interrupted cleanup: when only such conflicts exist, deletes that touch the conflicted backup are blocked and retention of unrelated expired backups continues. See [Damaged backup files](#damaged-backup-files).
+* Backups on this device: while files in the folder are damaged or a backup is unavailable, retention deletes nothing and logs why cleanup is paused. The exception is a recovery conflict after interrupted cleanup: when only such conflicts exist, deletes that touch the conflicted backup are blocked and retention of unrelated expired backups continues. See [Damaged backup files](#damaged-backup-files).
 * In Azure, TenuVault removes payloads before their manifests. If a file changes during cleanup, TenuVault keeps the rest of that backup, reports any partial removal in the backup log, and proceeds with other eligible backups.
 * Retention deletes backup folders only. It does not delete audit log events.
 
@@ -184,12 +208,22 @@ Cleanup requires an app ownership claim for this tenant that agrees with the man
 Backup History shows a short remnant notice with known storage costs and recovery guidance. For an unfinished large half with no size manifest, it explicitly says that the full payload cost is unavailable; inspect storage for the total. Recover needed files during the grace period. Check ownership before manually removing unverified remnants. Large cleanup runs only when large storage is used; an ordinary-only backup does not enumerate the large container for retention.
 
 :::caution
-Retention applies to every backup in the tenant's storage location, including backups made from other computers. If several admins share one Azure storage account, the shortest retention setting among them wins. See [Work with other admins in one tenant](/getting-started/multiple-admins/).
+Retention applies to every backup in the tenant's storage location, including backups made from other computers. If several admins share one Azure storage account, use the same daily, monthly and yearly settings and time zone on each computer. Each computer applies its own settings, so shorter settings on one can delete backups another would keep. See [Work with other admins in one tenant](/getting-started/multiple-admins/).
 :::
 
-On Community, backups are kept for 30 days at most. A longer setting, or **Forever**, counts as 30 days for Community tenants. Pro and MSP tenants keep what you choose.
+On Community, all backups are kept for up to 30 days. A longer setting, or **Forever**, counts as 30 days for Community tenants. Pro and MSP tenants keep what you choose.
 
 On Community, when the oldest listed backup is at least 23 days old, a line above **Backup Timeline** shows its date, explains removal after the next complete backup and describes longer retention included in TenuVault Pro and MSP.
+
+## Immutable storage
+
+Pro and MSP tenants using Azure storage can protect new backup blob versions with Azure's version-level immutability. A locked policy protects those versions from deletion until they expire, including when someone with delete access makes a mistake or an attacker gains that access. A write can still create a new current version in Azure. The protected version remains available through Azure version history. [Azure version-level immutability](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-version-level-worm-policies)
+
+Set the immutable period to at least the number of days you plan to keep all backups in TenuVault. To protect monthly and yearly copies for as long as they stay, it has to cover the longest of them. A copy whose Azure policy has ended stays in TenuVault as long as your settings keep it. For an expired backup, TenuVault checks all its current blobs before starting cleanup. If any has an active immutability policy, an unreadable immutability expiry, or a legal hold, the whole backup stays in Backup History. This also holds for a backup with large data that finished with warnings, was cancelled or stopped early: both of its parts stay while one is protected. Azure refuses to delete a protected file but not the unprotected files next to it, so without this check a partly protected backup could lose some of its files. A legal hold on a whole container keeps every backup in it. With a time-based policy on a whole container, a backup stays until the period has passed for its last file. TenuVault reads that period from Azure with the **Reader** role on the storage account, and keeps the backups if it cannot. The log shows the latest policy end when Azure provides one. A legal hold lasts until an Azure administrator clears it. Once a backup is past TenuVault retention and its blobs are eligible for deletion, the next complete backup made with an admin's sign-in can remove it.
+
+Longer protection and extra blob versions use more billed space. Azure can keep previous versions after TenuVault removes a backup from its history. Microsoft documents that lifecycle rules do not delete blobs in an immutable container, so no rule can limit this cost: expect previous versions to stay, and to be billed, until someone deletes them after their protection has ended. Review version usage in Azure. [Lifecycle management limitations](https://learn.microsoft.com/en-us/azure/storage/blobs/lifecycle-management-overview#limitations)
+
+To enable the policy, run the storage setup script with `-Immutable`. After testing, lock it under **Access policy** for both `intune-backups` and `intune-backups-large` in the Azure portal, or on the storage account if the containers use its default policy. [Set up and lock immutable storage](/getting-started/create-storage-account/#immutable-storage)
 
 ## Export a backup as a ZIP file
 
@@ -198,7 +232,7 @@ On Community, when the oldest listed backup is at least 23 days old, a line abov
 
 TenuVault saves `backup-...zip` with the backup's files, its `metadata.json` and a `tenuvault-manifest.json` that names the source tenant. If any file cannot be read, the download fails instead of producing a partial archive. The download is recorded in the [audit log](/audit-log/).
 
-A ZIP download is refused before it starts when the backup's files total more than 128 MiB, one file exceeds 32 MiB, or the backup has more than 60,000 files, the total-size and file-count bounds that also apply to [importing a backup ZIP](#import-a-backup-from-a-zip-file). ZIP imports additionally cap expanded JSON at 8 MiB per file. Restore such a backup from **Backup Details** instead of downloading it, or choose a smaller backup.
+A ZIP download is refused before it starts when the backup's files total more than 128 MiB, one file exceeds 32 MiB, or the backup has more than 60,000 files, the total-size and file-count bounds that also apply to [importing a backup ZIP](#import-a-backup-from-a-zip-file). The entry count includes the export manifest. The metadata must still fit within 32 MiB after import adds the source tenant, archive fingerprint and review time. Restore such a backup from **Backup Details** instead of downloading it, or choose a smaller backup.
 
 :::danger
 The ZIP file is not encrypted. It holds the backed-up tenant configuration in plain JSON, including encrypted OMA-URI values in plain text. Protect it like the configuration itself.
@@ -217,7 +251,7 @@ TenuVault confirms the import and tells you which tenant it belongs to. To see a
 
 The archive must meet these conditions:
 
-* A ZIP archive is at most 128 MiB, with at most 60,000 entries and at most 8 MiB of expanded JSON per file.
+* A ZIP archive is at most 128 MiB, with at most 60,000 entries and at most 32 MiB of expanded JSON per file.
 * It was exported by TenuVault and contains `tenuvault-manifest.json` with the source tenant.
 * It is a complete backup: it finished without warnings, and every file matches the backup's inventory. Archives with missing, changed or extra files are refused.
 * Your license covers the source tenant.
@@ -239,11 +273,13 @@ The current bounds are 500,000 objects per large type, 500,000 IDs per relations
 
 ### Large archives
 
-**Download** saves a large backup as an uncompressed POSIX `.tar` archive (ustar with bounded extended path records for long Unicode policy names) through a native save dialog. It streams directly to disk and publishes the chosen file only after every indexed file has been read and verified. Tar supports more than 60,000 files and avoids compression expansion bombs. Other backups continue to export as ZIP; older TenuVault ZIP exports still import.
+**Download** saves a large backup as an uncompressed POSIX `.tar` archive (ustar with bounded extended path records for long Unicode policy names) through a native save dialog. It streams directly to disk and publishes the chosen file only after every indexed file has been read and verified. If you confirm replacement, the existing file stays in place until the export succeeds. Choose a new filename in lab builds, which preserve existing files.
+
+Tar supports more than 60,000 files and avoids compression expansion bombs. Other backups continue to export as ZIP; older TenuVault ZIP exports still import.
 
 Use **Settings**, **Storage and recovery**, **Import backup archive** to choose either format. Large archives must contain the exact canonical inventory order. Review checks every snapshot fingerprint and relationship fingerprint before confirmation; import validates the source again, checks its digest, encrypts the files locally and writes the completion manifest last. A failed import removes its own files. Source identity is declared, not signed.
 
-Large import limits follow the validated inventory: two manifest records, one file per object, the declared index shards, and the relationship shards declared in fingerprinted snapshots, never more than five million files. The size allowance starts at 128 MiB plus 64 KiB per object and adds at most 8 MiB plus one tar header per relationship shard, never more than 32 GiB overall or 8 MiB per file. Relationship counts, shard contents and fingerprints must all agree. Traversal, duplicate paths, links, special entries, extra files, missing files, invalid counts and truncated content are refused. Archive limits remain finite even for a hostile manifest. Tar downloads are plain JSON, just like ZIP exports; protect them with the same access controls as the backup.
+Large import limits follow the validated inventory: two manifest records, one file per object, the declared index shards, and the relationship shards declared in fingerprinted snapshots, never more than five million files. The size allowance starts at 128 MiB plus 64 KiB per object and adds at most 8 MiB plus one tar header per relationship shard, never more than 32 GiB overall. Metadata and assigned group snapshots may reach 32 MiB each. Other entries are limited to 8 MiB. Relationship counts, shard contents and fingerprints must all agree. Traversal, duplicate paths, links, special entries, extra files, missing files, invalid counts and truncated content are refused. Archive limits remain finite even for a hostile manifest. Tar downloads are plain JSON, just like ZIP exports; protect them with the same access controls as the backup.
 
 ### Reproduce the scale check
 
@@ -264,7 +300,7 @@ Measured on 16 November 2026 using an Apple M5 MacBook Air, 10 CPU cores, 24 GiB
 | Load average before, 1/5/15 minutes | 3.49 / 7.40 / 7.40 |
 | Load average after, 1/5/15 minutes | 5.35 / 7.31 / 8.63 |
 
-The machine was shared with other sessions and test/build work, with higher load during parts of the run. RSS includes the HTTP fixture and capture engine in the same Node process; this is not an Electron window or a live Azure throughput measurement. The synthetic capture uses test-only type descriptors, not directory backup types. An optional disk probe, `TV_TEST_LARGE_IMPORT=1 npx vitest run test/large-archive.test.ts -t "more than 60000"`, also verified export, review and encrypted local import of 60,001 snapshots in an archive larger than 128 MiB. This disk probe is not enabled by `npm test`. The first sequential-upload prototype ended at its per-type budgets and recorded incomplete coverage; the successful run uses 16 bounded uploads. Real Graph latency, policy sizes, relationship counts, storage latency and computer sleep can change completion time. Large inventories with unattributed encrypted-file damage are conservatively unavailable until that damage is resolved.
+The machine was shared with other sessions and test/build work, with higher load during parts of the run. RSS includes the HTTP fixture and capture engine in the same Node process; this is not an Electron window or a live Azure throughput measurement. The synthetic capture uses test-only type descriptors, not directory backup types. An optional disk probe, `TV_TEST_LARGE_IMPORT=1 npx vitest run test/large-archive.test.ts -t "more than 60000"`, also verified export, review and encrypted local import of 60,001 snapshots in an archive larger than 128 MiB. This disk probe is not enabled by `npm test`. The first sequential-upload prototype ended at its per-type budgets and recorded incomplete coverage; the successful run uses 16 bounded uploads. Real Graph latency, policy sizes, relationship counts, storage latency and computer sleep can change completion time.
 
 ### Directory types at scale
 

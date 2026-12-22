@@ -27,6 +27,17 @@ it("refuses a TAR export into the stable folder or its alias", async () => {
   expect(await readFile(stableArchive, "utf8")).toBe("original")
 })
 
+it("requests a new filename before streaming over an existing lab TAR", async () => {
+  const path = join(lab, "backup.tar")
+  await writeFile(path, "old")
+  let started = false
+  const stream = new ReadableStream<Uint8Array>({ pull(controller) { started = true; controller.close() } }, { highWaterMark: 0 })
+  await expect(saveArchiveResponse(new Response(stream), async () => ({ canceled: false, filePath: path }),
+    (file, content) => labDownloadDestination(file, guardLabBackupWrites(stable))(content))).rejects.toThrow("new filename")
+  expect(started).toBe(false)
+  expect(await readFile(path, "utf8")).toBe("old")
+})
+
 it("refuses a swapped destination during streaming and never writes into stable", async () => {
   const filename = "archive.zip"
   const save = labDownloadDestination(join(lab, filename), guardLabBackupWrites(stable))

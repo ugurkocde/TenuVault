@@ -27,7 +27,7 @@ export interface BackupTypeResult {
   failed: number
   builtInSkipped?: number
   reason?: string
-  /** Per item failures, capped at MAX_ITEM_ERRORS; `failed` holds the full count. */
+  /** Final item errors for the progress view, capped at MAX_ITEM_ERRORS. */
   errors?: string[]
 }
 
@@ -43,8 +43,10 @@ export interface BackupResults {
   totalPolicies?: number
   /** Warnings the result message counts, set with totalPolicies. */
   warnings?: number
+  /** A referenced group or its membership could not be captured in full. */
+  assignedGroupsIncomplete?: true
   /** Whether every selected type was read, set when the run has ended. Absent on results of earlier versions. */
   coverage?: Coverage
 }
 
-export const MAX_ITEM_ERRORS = 5
+export const MAX_ITEM_ERRORS = 100

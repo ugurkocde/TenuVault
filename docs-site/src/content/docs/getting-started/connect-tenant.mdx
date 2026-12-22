@@ -7,14 +7,14 @@ Open **Connect a tenant** and start at **How do you want to connect?**. The same
 
 | Sign-in method | What it creates in your tenant |
 | --- | --- |
-| **TenuVault app** (recommended) | One enterprise app entry when an administrator approves the requested permissions. |
+| **TenuVault app** | One enterprise app entry when an administrator approves the requested permissions. |
 | **Your own app registration** | One app registration if you create one. You can also use the setup script or an existing registration. |
 
 If the TenuVault app is temporarily unavailable, choose **Your own app registration**.
 
 ## TenuVault app
 
-**TenuVault app** is the recommended option in **How do you want to connect?**. You sign in with Microsoft and approve backup permissions for the services you choose. Restore permissions are requested separately when you first need them.
+If you choose **TenuVault app** in **How do you want to connect?**, you sign in with Microsoft and approve backup permissions for the services you choose. Restore permissions are requested separately when you first need them.
 
 Every tenant keeps its schedules, settings and backup history if you switch between the TenuVault app and your own app registration under **Settings > Sign-in**. This includes tenants connected before 0.6, which start from the app registration they already use.
 
@@ -33,7 +33,9 @@ The wizard has four steps: **Connect**, **Check**, **Storage** and **First backu
 
 ### Continue where you left off
 
-TenuVault saves your progress on this computer, in its encrypted app store: the step, the tenant ID, the client ID, the display name, and a sign-in to a tenant that is not saved yet. No token is kept in this record. Your progress survives a restart, so you can close TenuVault while you run the setup script or wait for another administrator. When you come back, TenuVault skips the welcome screen and the setup says **Welcome back. Continue where you left off.**. A saved sign-in is resumed only while it is still signed in on this computer; otherwise you sign in again. The **First backup** step is not resumed.
+TenuVault keeps unfinished setup on this computer in its encrypted app store for up to three days. You can close the app while you run the setup script or wait for another administrator. When you return to your own app registration setup, check the tenant ID and client ID shown on the connection or sign-in screen. Select **Start over** to clear that setup and choose a connection method again.
+
+If you chose the TenuVault app, setup returns to its sign-in screen when that option is available. If it’s unavailable, you’ll see the connection choices. Drafts from older versions may also return to the connection choices. A saved sign-in resumes only while you’re still signed in on this computer. The **First backup** step starts fresh.
 
 ## Set up your own app registration
 
@@ -211,4 +213,4 @@ Expand **Details** for area names, instructions for your sign-in method, and **C
 
 Your chosen services stay enabled. A service with no readable areas shows **Needs access** in the sidebar and under **Settings > Services and permissions**. Backups skip settings the current sign-in cannot read and include them in the coverage report.
 
-Continue to **Storage**. Eligible plans can choose **This device, encrypted** or [Azure storage](/getting-started/choose-storage/). Open **Plan details** to see your tenant's plan. If it shows a new trial, you can choose to receive email tips and an end-of-trial reminder there. The address is sent only when you select **Email me setup tips and a reminder before the trial ends**. Select **Start first backup** to confirm storage and begin the backup.
+Continue to **Storage**. Eligible plans can choose **This device, encrypted** or [Azure storage](/getting-started/choose-storage/). Open **Plan details** to see your tenant's plan. If it shows a new trial, you can choose to receive setup tips, trial reminders and information on keeping Pro there. The address is sent only when you select **Email me setup tips, trial reminders and how to keep Pro**. Select **Start first backup** to confirm storage and begin the backup.

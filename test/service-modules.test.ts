@@ -188,6 +188,32 @@ describe("Messages that lead to Services and permissions", () => {
       'Restoring needs a permission. <a class="font-medium underline underline-offset-2" href="/portal/settings?section=services" data-discover="true">Services and permissions</a> shows how to add it.',
     )
     expect(render("Created a [Restored] copy")).toBe("Created a [Restored] copy")
+    // An error of Microsoft Graph can name a policy like the card.
+    for (const text of ["Policy Services and permissions was refused", "Policy Services and permissions in Settings Pilot was refused"]) expect(render(text)).toBe(text)
+  })
+
+  it("links the card and not a policy with its name in every language", async () => {
+    const { createElement } = await import("react")
+    const { renderToStaticMarkup } = await import("react-dom/server")
+    const { MemoryRouter } = await import("react-router-dom")
+    const { LinkedMessage } = await import("../src/portal/components/linked-message")
+    const { setLanguage, uiKnown } = await import("../src/renderer/lib/i18n")
+    try {
+      for (const language of ["de", "fr", "es", "nl", "tr"] as const) {
+        setLanguage(language)
+        const page = uiKnown("Services and permissions")
+        const html = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(LinkedMessage, {
+          text: `Microsoft refused to change Entra Conditional Access (Policy ${page} was refused). The TenuVault app registration needs the Policy.ReadWrite.ConditionalAccess permission with admin consent, and your account an admin role that may change it: Security Administrator. Services and permissions in Settings shows what is missing.`,
+        })))
+        expect(html, language).not.toContain("needs the")
+        expect(html.match(/<a /g), language).toHaveLength(1)
+        expect(html, language).toContain(`>${page}</a>`)
+        expect(html.indexOf(page), language).toBeLessThan(html.indexOf("<a "))
+        expect(html).not.toMatch(/[\ue000-\ue003]/)
+      }
+    } finally {
+      setLanguage("en")
+    }
   })
 })
 

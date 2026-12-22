@@ -28,13 +28,11 @@ To retrieve supported Win32 installer content from Intune, use [free App Backup]
 
 ## Browse backups by service
 
-Below **Backup & Restore**, the sidebar's **Services** group lists **Entra ID** and **Intune**. Select an enabled service to open this page filtered to its policies. A service marked **Off** opens **Settings > Services and permissions** instead. While service status is loading or unavailable, each link opens filtered backup contents without an **Off** badge. Only a confirmed off service opens Settings.
+In the sidebar, expand **Protect** and select **Entra ID** or **Intune** under **Backup & Restore** to filter this page. Pinned services appear under **Pinned** instead. A service marked **Off** or **Needs access** opens **Settings** > **Services and permissions**. While service status is loading or unavailable, each link opens filtered backup contents without a badge.
 
 The **Service** filter offers **All**, **Entra ID** and **Intune**. It narrows **Contents**, **Trends by policy type**, large inventory and the **Restore** type lists. Backup contents group the areas under their services. Conditional Access appears under Entra ID and keeps its own backup switch. If only Conditional Access is on, the Entra ID sidebar link still opens backup contents. The filter stays in the page address across reloads, tab changes and back/forward navigation. Choose **All** to clear the highlighted sidebar service. An unknown service in an address shows All.
 
 The timeline, totals, downloads and **Run Backup** still cover the whole backup. This view does not change the tenant's saved backup scope or which services new backups include. Turn services on or off in Settings.
-
-![Entra ID selected in the sidebar and the backup Service filter](/images/sidebar/entra-active-light.png)
 
 ## Before you start
 
@@ -75,7 +73,7 @@ The **Back up** dialog offers three choices:
 | **Everything** | "Also app details and assignments. Installer files are never included." Every supported type of the services and opt-in areas that are on. |
 | **Custom** | "Choose areas and individual types." |
 
-With **Custom**, TenuVault lists the areas under Entra ID and Intune, in that order. Tick an area to include all of its types, or expand it to tick individual types. When the tenant has an earlier backup, each area and type shows how many items it held last time, and the dialog estimates the total number of items.
+With **Custom**, TenuVault lists the areas under Entra ID and Intune, in that order. Custom starts with nothing ticked when you switch to it; a saved custom choice keeps its ticks. Tick an area to include all of its types, or expand it to tick individual types. **Select all** and **Unselect all** change every type that is offered. When the tenant has an earlier backup, each area and type shows how many items it held last time, and the dialog estimates the total number of items.
 
 The line under the choices shows how many of the available types the backup covers, grouped by service and area. **Start backup** is unavailable until at least one type is ticked ("Choose at least one type.").
 
@@ -103,7 +101,8 @@ A backup that leaves out types never ages out the only copy of those types. See 
 The **Backup Progress** dialog shows:
 
 * a progress bar with the current step, for example "Reading configuration..." or "Backing up" a type, and the result when the backup ends
-* **Policies saved** (**Saved so far** while it runs), **Types backed up** and **Duration**
+* **Policies saved** (**Saved so far** while it runs), **Types backed up** and **Duration**. A run that saves only inventory shows the inventory count, such as **Groups saved**. If you expected policies, review the empty types and the types left out by the backup scope.
+* If automatic cleanup pauses, **Review files** opens the affected tenant’s [Backup Timeline](/backups/storage/#damaged-backup-files). New backups can continue.
 * A short notice counts the types that **Need access** separately from read or save failures. Open **Details** to see the affected types and their reasons grouped by service.
 * each type that was backed up, with its count, the types that had nothing to back up, and the types that are not set up in this tenant
 * the error, if the backup fails
@@ -112,7 +111,7 @@ The **Backup Progress** dialog shows:
 Click **Run in Background**, or close the dialog, to keep working. The backup continues and a panel in the lower right corner of the window shows its progress. Expand the panel for a short summary, the first types saved and **Show raw log**, or dismiss it with the close button. The panel shows **Backup in progress**, the result such as **Backup completed successfully** or **Backup completed with 2 warnings**, or **Backup failed**.
 
 :::caution
-Backups run inside TenuVault. If you quit TenuVault while a backup runs, the backup stops and is shown as **Incomplete**. Closing the window is fine when TenuVault keeps running in the menu bar on macOS or the tray on Windows. See [Schedule backups](/backups/schedules/#keep-tenuvault-running).
+Backups run inside TenuVault. If you quit TenuVault while a backup runs, the backup stops and is shown as **Incomplete**. Closing the window is fine when TenuVault keeps running in the menu bar on macOS or the tray on Windows. With background backups enabled, future scheduled backups can run while TenuVault is closed. See [Schedule backups](/backups/schedules/#background-backups).
 :::
 
 ### The backup log
@@ -206,7 +205,7 @@ If TenuVault closes before a backup finishes, its next launch shows the interrup
 Each entry shows:
 
 * the date and time
-* what the backup covered: **Everything**, **Everything except apps**, or the number of types, for example "12 of 58 types"
+* what the backup covered: **Everything**, **Everything except apps**, or the number of types, for example "12 of 73 types"
 * how it started: **Manual**, **Scheduled** or **From tray**
 * the result, when it is not **Complete**
 * **Items**, **Size**, **Duration** and **Changes** since the previous backup (see [Compare backups](/backups/compare/))

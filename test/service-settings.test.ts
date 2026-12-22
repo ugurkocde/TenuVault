@@ -46,21 +46,28 @@ const jwt = (scp: string) => `e30.${Buffer.from(JSON.stringify({ scp })).toStrin
  * here, not read from the registry, so a type added later cannot change what "before the update" means.
  */
 const INTUNE_FOLDERS = [
-  "DeviceConfigurations", "ConfigurationPolicies", "GroupPolicyConfigurations", "ReusablePolicySettings", "HardwareConfigurations",
+  "DeviceConfigurations", "ConfigurationPolicies", "GroupPolicyConfigurations", "ImportedAdmxFiles", "ReusablePolicySettings", "HardwareConfigurations",
   "CompliancePolicies", "ComplianceSettingsPolicies", "ComplianceScripts", "CompliancePolicySettings", "EndpointSecurityIntents",
   "PowerShellScripts", "ShellScripts", "CustomAttributeScripts", "Remediations", "FeatureUpdateProfiles", "QualityUpdateProfiles",
   "QualityUpdatePolicies", "DriverUpdateProfiles", "AppCategories", "Apps", "AppConfigurationPolicies", "ManagedAppConfigurations",
-  "AppProtectionIOS", "AppProtectionAndroid", "AppProtectionWindows", "PolicySets", "EnrollmentConfigurations", "AutopilotProfiles",
-  "AutopilotDevices", "AppleEnrollmentProfiles", "AppleAutomatedEnrollment", "AndroidEnrollmentProfiles", "DeviceCategories",
-  "TermsAndConditions", "AssignmentFilters", "ScopeTags", "RoleDefinitions", "NotificationTemplates", "Branding", "DeviceCleanupRules",
-  "MultiAdminApprovalPolicies",
+  "AppProtectionIOS", "AppProtectionAndroid", "AppProtectionWindows", "PolicySets", "SModeSupplementalPolicies",
+  "EnrollmentConfigurations", "AutopilotProfiles", "AutopilotDevices", "CorporateDeviceIdentifiers", "AppleEnrollmentProfiles", "AppleAutomatedEnrollment",
+  "AndroidEnrollmentProfiles", "DeviceCategories", "TermsAndConditions", "AssignmentFilters", "ScopeTags", "RoleDefinitions",
+  "BuiltInRoleAssignments", "NotificationTemplates", "Branding", "DeviceCleanupRules", "MultiAdminApprovalPolicies",
 ]
 const WINDOWS_365_FOLDERS = ["CloudPcProvisioningPolicies", "CloudPcUserSettings", "CloudPcAlertRules", "CloudPcNetworkConnections"]
 const CONDITIONAL_ACCESS_FOLDERS = ["NamedLocations", "AuthenticationStrengths", "ConditionalAccessPolicies"]
+/**
+ * Intune types added after 0.6. A stored scope lists the types left out, so an update backs these up
+ * without the admin opting in (see BackupScope); everything else about the selection stays as before.
+ */
+const ADDED_AFTER_0_6 = ["IosProvisioningProfiles", "WindowsInformationProtectionMdm", "DerivedCredentials", "ApplePushCertificate", "VppTokens", "CertificateConnectors", "MobileThreatDefenseConnectors", "DeviceManagementPartners", "ComplianceManagementPartners", "RemoteAssistancePartners", "ManagedGooglePlay"]
+/** The Intune folders a backup selects now, in registry order. */
+const INTUNE_FOLDERS_NOW = INTUNE_TYPES.map((type) => type.folder).filter((folder) => INTUNE_FOLDERS.includes(folder) || ADDED_AFTER_0_6.includes(folder))
 
 /** What the 0.5 release selected: every Intune folder in the scope, and Conditional Access only when the tenant had it on. */
 const selectedBefore = (scope: BackupScope, conditionalAccess: boolean) =>
-  [...INTUNE_FOLDERS, ...(conditionalAccess ? CONDITIONAL_ACCESS_FOLDERS : [])].filter((folder) => !scope.excluded.includes(folder))
+  [...INTUNE_FOLDERS_NOW, ...(conditionalAccess ? CONDITIONAL_ACCESS_FOLDERS : [])].filter((folder) => !scope.excluded.includes(folder))
 
 const storeWith = (value: string | null) => {
   const store = memoryStore()
@@ -108,8 +115,9 @@ async function backup(settings: ModuleSettings, scope: BackupScope, tenantId = T
 const intuneRead = (paths: string[]) => paths.filter((path) => path.startsWith("/beta/deviceManagement") || path.startsWith("/beta/deviceAppManagement"))
 
 describe("The folders this test calls the 0.5 release", () => {
-  it("match the registry with Windows 365 omitted, and the legacy list has not grown", () => {
-    expect([...INTUNE_FOLDERS, ...CONDITIONAL_ACCESS_FOLDERS]).toEqual(INTUNE_TYPES.filter(type => ["intune", "conditionalAccess"].includes(moduleForFolder(type.folder)!.module.id) && !WINDOWS_365_FOLDERS.includes(type.folder)).map(type => type.folder))
+  it("are the registry's folders at the layer base with Windows 365 left out, and the legacy list has not grown", () => {
+    expect(INTUNE_FOLDERS.filter((folder) => !INTUNE_FOLDERS_NOW.includes(folder))).toEqual([])
+    expect([...INTUNE_FOLDERS_NOW, ...CONDITIONAL_ACCESS_FOLDERS]).toEqual(INTUNE_TYPES.filter(type => ["intune", "conditionalAccess"].includes(moduleForFolder(type.folder)!.module.id) && !WINDOWS_365_FOLDERS.includes(type.folder)).map((type) => type.folder))
     // Backups without a recorded type list covered exactly these 39 folders. A folder added here would count as covered by them.
     expect(LEGACY_FOLDERS).toEqual([
       "DeviceConfigurations", "ConfigurationPolicies", "GroupPolicyConfigurations", "ReusablePolicySettings", "HardwareConfigurations",
@@ -417,7 +425,7 @@ describe("Any combination of services for a tenant", () => {
       expect(job.status).toBe("Completed")
       expect(job.exception).toBeUndefined()
       expect(status).toBe("Success")
-      expect(included).toEqual([...(combination.includes("intune") ? INTUNE_FOLDERS : []), ...(combination.includes("conditionalAccess") ? CONDITIONAL_ACCESS_FOLDERS : []), ...(combination.includes("entra") ? ENTRA_TYPES.filter(type => !moduleForFolder(type.folder)?.area.optIn && type.backupMode !== "application").map(type => type.folder) : [])])
+      expect(included).toEqual([...(combination.includes("intune") ? INTUNE_FOLDERS_NOW : []), ...(combination.includes("conditionalAccess") ? CONDITIONAL_ACCESS_FOLDERS : []), ...(combination.includes("entra") ? ENTRA_TYPES.filter(type => !moduleForFolder(type.folder)?.area.optIn && type.backupMode !== "application").map(type => type.folder) : [])])
       if (!combination.includes("intune")) expect(intuneRead(graphPaths)).toEqual([])
       if (!combination.includes("conditionalAccess")) expect(graphPaths.filter((path) => path.includes("conditionalAccess") && !path.endsWith("authenticationContextClassReferences"))).toEqual([])
       // Every read is from a selected type or one of its recorded sub-resources.
@@ -487,7 +495,7 @@ describe("Any combination of services for a tenant", () => {
 describe("The access check behind restore history", () => {
   const answer = (body: unknown, status = 200) => async (path: string) => { reads.push(path); return Response.json(body, { status }) }
   const reads: string[] = []
-  const check = (services: ModuleId[], read: (path: string) => Promise<Response>) => requireServiceAccess({ services }, read, "this tenant's restore history")
+  const check = (services: ModuleId[], read: (path: string) => Promise<Response>) => requireServiceAccess({ services }, read)
 
   it("reads Intune for a tenant with Intune on, as before, also when other services are on", async () => {
     reads.length = 0

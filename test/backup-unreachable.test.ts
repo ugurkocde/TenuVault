@@ -27,6 +27,7 @@ async function unreachableFailure(): Promise<unknown> {
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -171,6 +172,7 @@ describe("unreachable backup jobs", () => {
     })
 
     it("counts a 401 whose body was still arriving when the circuit stopped the job", async () => {
+      vi.spyOn(Math, "random").mockReturnValue(0.999999999)
       // Two readers trip the circuit after six failures. Compliance policies get a 401 on their third
       // request, at 3 s, and its body takes 500 ms. Other requests fail 1 ms late, so the third listing's
       // first failure, the sixth, trips the circuit while that body is still arriving.

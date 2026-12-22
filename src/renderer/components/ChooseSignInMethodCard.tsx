@@ -1,3 +1,4 @@
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useState } from "react"
 import { useLocation } from "react-router-dom"
 import { Cloud, KeyRound } from "lucide-react"
@@ -41,6 +42,7 @@ export function OwnAppSwitchDialog({
   description: string
   onSwitched: (result: ConnectionSwitchResult) => void
 }) {
+  const ui = useUiText()
   const { status } = useLicense()
   const [nextClientId, setNextClientId] = useState("")
   const [creating, setCreating] = useState(false)
@@ -72,7 +74,7 @@ export function OwnAppSwitchDialog({
       onSwitched(outcome.result)
       onOpenChange(false)
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "The app registration could not be changed.")
+      setError(failure instanceof Error ? failure.message : ui("chooseSignInMethodCard.theAppRegistrationCouldNot"))
     } finally {
       setBusy(false)
     }
@@ -95,12 +97,12 @@ export function OwnAppSwitchDialog({
               onRegistered={(result) => {
                 setNextClientId(result.clientId)
                 setCreating(false)
-                setSetupNote("App registration ready. Select Sign in to connect this tenant.")
+                setSetupNote(ui("chooseSignInMethodCard.appRegistrationReadySelectSign"))
               }}
             />
             {!setupRunning && (
               <DialogFooter>
-                <Button variant="outline" onClick={() => setCreating(false)}>Enter an existing client ID</Button>
+                <Button variant="outline" onClick={() => setCreating(false)}>{ui("chooseSignInMethodCard.enterAnExistingClientId")}</Button>
               </DialogFooter>
             )}
           </div>
@@ -108,12 +110,12 @@ export function OwnAppSwitchDialog({
           <>
             {(tenantLicense?.source === "tenant" || tenantLicense?.organizationRenewalPending) && (
               <p className="rounded-md border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-200">
-                Your organization license uses a shared app registration. Ask the license key holder to share the license using the new registration before your cached coverage expires.
+                {ui("chooseSignInMethodCard.yourOrganizationLicenseUsesA")}
               </p>
             )}
             {setupNote && <p role="status" className="text-sm text-green-700 dark:text-green-400">{setupNote}</p>}
             <label className="block text-sm font-medium">
-              Application (client) ID
+              {ui("chooseSignInMethodCard.applicationClientId")}
               <input
                 className="mt-1 w-full rounded-md border bg-background px-3 py-2"
                 value={nextClientId}
@@ -129,20 +131,20 @@ export function OwnAppSwitchDialog({
                 disabled={busy}
                 onClick={() => { setError(undefined); setCreating(true) }}
               >
-                Need an app registration? Create it for me or use the setup script
+                {ui("chooseSignInMethodCard.needAnAppRegistrationCreate")}
               </button>
             </div>
-            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            {error && <p role="alert" className="text-sm text-destructive">{uiKnown(error)}</p>}
             <DialogFooter>
               <Button variant="outline" onClick={() => {
                 if (busy) void bridge.auth.cancelSignIn()
                 else onOpenChange(false)
-              }}>Cancel</Button>
+              }}>{ui("common.cancel")}</Button>
               <Button
                 disabled={busy || !isGuid(nextClientId.trim()) || nextClientId.trim().toLowerCase() === currentClientId.toLowerCase()}
                 onClick={() => void submit()}
               >
-                {busy ? "Waiting for sign-in" : "Sign in"}
+                {busy ? ui("chooseSignInMethodCard.waitingForSignIn") : ui("common.signIn")}
               </Button>
             </DialogFooter>
           </>
@@ -169,6 +171,7 @@ export function ChooseSignInMethodCard({
   onChanged: (result: ConnectionSwitchResult) => void
   className?: string
 }) {
+  const ui = useUiText()
   const [ownOpen, setOwnOpen] = useState(false)
   const tenuvaultReady = tenuvaultAppAvailable === true && Boolean(consent?.packs.length)
   const tenuvaultUnavailable = tenuvaultAppAvailable === false || (tenuvaultAppAvailable === true && consent !== null && !consent.packs.length)
@@ -177,19 +180,19 @@ export function ChooseSignInMethodCard({
     <NoticeCard
       tone="warning"
       className={className}
-      summary="Choose a sign-in method"
+      summary={ui("common.chooseASignInMethod")}
       details={
         <div className="space-y-1.5">
-          <p>Your existing backups, recovery key and backup history remain intact and readable.</p>
-          <p>Scheduled backups for this tenant are paused until you choose a sign-in method.</p>
+          <p>{ui("chooseSignInMethodCard.yourExistingBackupsRecoveryKey")}</p>
+          <p>{ui("chooseSignInMethodCard.scheduledBackupsForThisTenant")}</p>
         </div>
       }
     >
       <p className="text-xs leading-relaxed">
-        {tenantName ? `${tenantName}: ` : ""}{START_NOW_REMOVED_REASON}
+        {tenantName ? `${tenantName}: ` : ""}{uiKnown(START_NOW_REMOVED_REASON)}
       </p>
       {tenuvaultUnavailable && (
-        <p role="status" className="text-xs text-muted-foreground">{TENUVAULT_APP_UNAVAILABLE}</p>
+        <p role="status" className="text-xs text-muted-foreground">{uiKnown(TENUVAULT_APP_UNAVAILABLE)}</p>
       )}
       <div className="flex flex-wrap items-center gap-2 pt-1">
         {tenuvaultReady && consent ? (
@@ -199,27 +202,27 @@ export function ChooseSignInMethodCard({
             plan={consent}
             initialPack={initialPack}
             active={false}
-            label={`${SIGN_IN_METHODS.tenuvaultApp} (Recommended)`}
-            variant="default"
+            label={uiKnown(SIGN_IN_METHODS.tenuvaultApp)}
+            variant="outline"
             icon={<Cloud className="mr-1.5 size-3.5" aria-hidden="true" />}
             onChanged={result => {
               onChanged(result)
-              toast("TenuVault app permissions verified.", "success")
+              toast(ui("common.tenuvaultAppPermissionsVerified"), "success")
             }}
           />
-        ) : tenuvaultAppAvailable === null ? (
+        ) : (
           <Button variant="outline" size="sm" disabled>
             <Cloud className="mr-1.5 size-3.5" aria-hidden="true" />
-            Checking {SIGN_IN_METHODS.tenuvaultApp}...
+            {tenuvaultAppAvailable === null ? ui("chooseSignInMethodCard.checkingTenuvaultApp") : uiKnown(SIGN_IN_METHODS.tenuvaultApp)}
           </Button>
-        ) : null}
+        )}
         <Button
-          variant={tenuvaultReady ? "outline" : "default"}
+          variant="outline"
           size="sm"
           onClick={() => setOwnOpen(true)}
         >
           <KeyRound className="mr-1.5 size-3.5" aria-hidden="true" />
-          {SIGN_IN_METHODS.ownApp}
+          {uiKnown(SIGN_IN_METHODS.ownApp)}
         </Button>
       </div>
       <OwnAppSwitchDialog
@@ -227,8 +230,8 @@ export function ChooseSignInMethodCard({
         onOpenChange={setOwnOpen}
         tenantId={tenantId}
         currentClientId=""
-        title={OWN_APP_UPGRADE}
-        description="Sign in with your own app registration for this tenant. Your backups and schedules stay with the tenant."
+        title={uiKnown(OWN_APP_UPGRADE)}
+        description={ui("common.signInWithYourOwn")}
         onSwitched={result => {
           onChanged(result)
           toast(ownAppSwitchMessage(result), "success")

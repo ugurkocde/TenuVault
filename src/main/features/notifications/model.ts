@@ -1,11 +1,14 @@
+import type { ChannelKind } from "../../../shared/notifications/actors"
 import type { CardLayout } from "../../../shared/notifications/layout"
-import type { AlertConditions, AlertDelivery } from "../../../shared/notifications/alerts"
+import type { AlertConditions, AlertDelivery, WatcherAlertsState, WatcherBindings } from "../../../shared/notifications/alerts"
 import type { ExistingWatcher, WatcherDeployAck, WatcherDeployCapabilities, WatcherDeployMode, WatcherDeployPlan, WatcherDeployState, WatcherDeployStep, WatcherDeployStepId, WatcherFinding, WatcherGraphRoleStatus } from "../../../shared/notifications/watcher-deploy"
 import { NOTIFICATION_EVENT_TYPES, type NotificationEnvelope, type NotificationEventType, type NotificationSeverity } from "../../../shared/notifications/envelope"
+import type { WebhookFormat } from "../../../shared/notifications/formats"
+import type { WebhookPreset } from "../../../shared/notifications/webhook-presets"
 
 /** Stored notification records. Secret values live only in these records and never reach the renderer. */
 
-export type ChannelKind = "local" | "webhook" | "teams" | "email"
+export type { ChannelKind } from "../../../shared/notifications/actors"
 
 export type EmailRecipient =
   | { type: "address"; address: string }
@@ -22,6 +25,8 @@ export interface DeliveryResult {
 
 export interface ChannelRecord {
   kind: ChannelKind
+  /** Missing on channels created before per-channel preferences. */
+  includeActor?: boolean
   title: string
   status: "enabled" | "disabled"
   summary: string
@@ -30,12 +35,36 @@ export interface ChannelRecord {
   url: string | null
   /** Optional static secret header name for generic webhooks. */
   headerName: string | null
-  /** Static header value, also used as the HMAC signing secret when signRequests is on. */
+  /** HMAC key when signing is on, otherwise the static header value. */
   headerValue: string | null
   signRequests: boolean
+  /**
+   * Webhook body format. Missing on channels saved before formats existed, which read as
+   * envelope-v1 and send the same bytes as before (see channelFormat).
+   */
+  format?: WebhookFormat
+  /** Webhook preset that filled in the header and format. Missing reads as generic. */
+  preset?: WebhookPreset
   recipients: EmailRecipient[]
   lastDelivery: DeliveryResult | null
   deliveries: DeliveryResult[]
+}
+
+/**
+ * How a webhook delivery was built and where it went, kept so the Deliveries view shows that
+ * request even after the channel changed. Never holds a secret or the path of the address.
+ */
+export interface SentAs {
+  format: WebhookFormat
+  preset: WebhookPreset
+  deviceVersion: string
+  /** Host and port. */
+  host: string | null
+  /** The header that carried the secret, or null when none did. */
+  headerName: string | null
+  signed: boolean
+  /** Whether the names of the people behind changes were sent. */
+  actor: boolean
 }
 
 export interface RuleRecord {
@@ -76,6 +105,8 @@ export interface OutboxRecord {
   lastError: string | null
   lastStatus: number | null
   sentAt: string | null
+  /** Webhooks only: the request of the last attempt. */
+  sentAs?: SentAs
 }
 
 /** Conditional Access change watching: its own position in the Entra audit log. */
@@ -106,7 +137,8 @@ export interface AuditWatchRecord {
   intervalMinutes: number
   categories: string[]
   ignoreOwnChanges: boolean
-  includeActor: boolean
+  /** Stored tenant preference for legacy channels and Azure watcher setup. */
+  includeActor?: boolean
   /** Set when an Azure watcher owns change alerts for this tenant; desktop polling then stands down. */
   externalWatcher: boolean
   watermark: string | null
@@ -125,12 +157,16 @@ export interface AuditWatchRecord {
   /** Settings above (interval, own changes, actor, external watcher) apply to both services. */
   conditionalAccess?: ConditionalAccessWatch
   /** Last heartbeat check of the Azure watcher, made while externalWatcher is on. */
-  watcherCheck?: { checkedAt: string; lastRunAt: string | null; stale: boolean; error: string | null; alertsHash?: string | null; runbookVersion?: string | null; alertsSource?: string | null }
+  watcherCheck?: { checkedAt: string; lastRunAt: string | null; stale: boolean; error: string | null; alertsHash?: string | null; runbookVersion?: string | null; alertsSource?: string | null; alertsState?: WatcherAlertsState | null; supportsAlertsV2?: boolean; lastError?: string | null }
   /** The alerts this computer last wrote to the Azure watcher's alerts.json, and whether it does so on every change. */
   watcherAlertsSync?: WatcherAlertsSync
 }
 
 export interface WatcherAlertsSync {
+  /** Keep a manual pause in effect across automatic saves. */
+  paused?: boolean
+  /** Channel IDs associated with the single Azure destination of each kind. */
+  bindings?: WatcherBindings
   /** Write the alerts again whenever an alert or channel changes. */
   auto: boolean
   pushedAt: string | null

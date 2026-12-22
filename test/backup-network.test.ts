@@ -1,4 +1,5 @@
 import { emptyIntuneRead, withServerDate } from "./helpers"
+import { containerProperties } from "./fixtures/container-properties"
 import { createHash } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BackupEngine, verifyStorageAccess } from "../src/main/backup/engine"
@@ -20,6 +21,8 @@ const request = {
 
 function requestTimers() {
   vi.useFakeTimers()
+  // Use the upper edge of jitter for timing and outage-bound assertions.
+  vi.spyOn(Math, "random").mockReturnValue(0.999999999)
 }
 
 function setup(override: (url: URL, init?: RequestInit) => Response | Promise<Response> | undefined, concurrency?: number) {
@@ -542,6 +545,8 @@ describe("backup request recovery", () => {
         signals.push(init!.signal!)
         return new Promise(() => {})
       }
+      const properties = containerProperties(url, init?.method)
+      if (properties) return properties
       if (init?.method === "GET" && url.search) {
         const entries = url.searchParams.get("delimiter") === "/"
           ? `<BlobPrefix><Name>${oldPrefix}</Name></BlobPrefix>`
@@ -703,8 +708,8 @@ describe("backup request recovery", () => {
       return new Response(null, { status, headers: { "Retry-After": "1" } })
     }, 1)
     const job = engine.start(request)
-    await vi.advanceTimersByTimeAsync(30_000)
-    expect(attempts).toBe(status === 404 ? 6 : 18)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(attempts).toBe(status === 429 ? 36 : status === 503 ? 18 : 6)
     expect(job.status).toBe("Completed")
     expect(job.exception).toBeUndefined()
     expect(metadata).toMatchObject({ Status: "CompletedWithWarnings", Failures: 6, ItemCounts: { TotalPolicies: 1 } })

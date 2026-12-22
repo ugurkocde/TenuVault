@@ -552,6 +552,15 @@ describe('Drift scan jobs', () => {
     return { jobs, store, notified, profile }
   }
 
+  it("uses the same distinct IDs for attribution and display when reading overlapping legacy rows", () => {
+    const { store, jobs } = setup()
+    const drifts = ["a", "b"].map(configId => ({ id: "drift-1", configId }))
+    store.set(`drift.result.v1.${TENANT_A}`, JSON.stringify({ schemaVersion: 1, tenantId: TENANT_A, jobId: "old", storageAccountName: "store", drifts, baseline: { id: OLD }, comparison: { id: NEW } }))
+    const result = jobs.result(TENANT_A)!
+    expect(new Set(result.drifts.map(drift => drift.id)).size).toBe(2)
+    expect(jobs.result(TENANT_A)?.drifts).toEqual(result.drifts)
+  })
+
   /** Holds every policy read until released. */
   function gate() {
     let release!: () => void
@@ -710,4 +719,39 @@ it("selects an ordinary pair past a lone newer large backup and refuses cross-cl
   expect(pair.comparison.name).toBe(folders[1]!.name)
   expect(pair.baseline.name).toBe(folders[2]!.name)
   await expect(selectBackupPair({ ...options, baseline: folders[2]!.name, comparison: folders[0]!.name })).rejects.toMatchObject({ code: "INVALID_PAIR" })
+})
+
+it("compares a weekly profile with the newest earlier capture of each category", async () => {
+  const priorWeekly = "backup-2026-09-16-120000"
+  const compliance = "CompliancePolicies"
+  const configuration = "DeviceConfigurations"
+  const capture = (profile: string, folders: string[], revision: number): FakeBackup => ({
+    metadata: {
+      TenantId: TENANT_A, Status: "Success", Profile: profile, Scope: { Included: folders },
+      Items: Object.fromEntries(folders.map(folder => [`${folder}/a`, { file: "A.json", hash: String(revision) }])),
+    },
+    files: Object.fromEntries(folders.map(folder => [`${folder}/A.json`, policy("a", "A", { revision })])),
+  })
+  fakeStorage({
+    [NEW]: capture("weekly", [compliance, configuration], 3),
+    [OLD]: capture("daily", [compliance], 2),
+    [priorWeekly]: capture("weekly", [compliance, configuration], 1),
+  })
+  const baselineByFolder = { [configuration]: priorWeekly, [compliance]: OLD }
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now())
+  const detected = await drift(request()).then(response => response.json()).finally(() => clock.mockRestore())
+  expect(new Set(detected.drifts.map((row: { id: string }) => row.id)).size).toBe(2)
+  expect(detected).toMatchObject({ baselineByFolder, summary: { modified: 2, added: 0, deleted: 0 } })
+  expect(detected.drifts).toEqual(expect.arrayContaining([
+    expect.objectContaining({ backupFile: `${compliance}/A.json`, fromBackup: OLD }),
+    expect.objectContaining({ backupFile: `${configuration}/A.json`, fromBackup: priorWeekly }),
+  ]))
+  const changes = await (await backupChanges(request({ backupId: NEW }))).json()
+  expect(changes).toMatchObject({ baselineByFolder, comparedWith: OLD, changes: expect.arrayContaining([
+    expect.objectContaining({ folder: configuration, fields: [expect.objectContaining({ oldValue: 1, newValue: 3 })] }),
+  ]) })
+  const listing = await (await listBackups(request({ subscriptionId: "local", resourceGroupName: "local" }))).json()
+  expect(listing.backups[0]).toMatchObject({ profile: "weekly", baselineByFolder, changes: { modified: 2 } })
+  const explicit = await (await drift(request({ baseline: OLD, comparison: NEW }))).json()
+  expect(explicit.summary.modified).toBe(1)
 })

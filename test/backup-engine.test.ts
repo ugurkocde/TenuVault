@@ -17,7 +17,7 @@ import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { localStorageAccountName } from "../src/shared/constants"
 import { manifestCoverage } from "../src/shared/backup-outcomes"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
-import { memoryStore, withServerDate } from "./helpers"
+import { memoryStore, withServerDate, EMPTY_TENANT_SINGLETONS } from "./helpers"
 
 const TENANT = "11111111-1111-1111-1111-111111111111"
 const CLIENT = "22222222-2222-2222-2222-222222222222"
@@ -49,6 +49,7 @@ function fakeGraph(overrides: Record<string, Response | (() => Response)> = {}) 
     const override = overrides[key]
     if (override) return typeof override === "function" ? override() : override
     if (key in pages) return Response.json(pages[key])
+    if (url.pathname in EMPTY_TENANT_SINGLETONS) return EMPTY_TENANT_SINGLETONS[url.pathname]!()
     if (INTUNE_TYPES.some((type) => url.pathname === `/beta/${type.path}`)) return Response.json({ value: [] })
     if (url.pathname.endsWith("/assignments")) return Response.json({ value: [] })
     const id = url.pathname.split("/").pop()
@@ -157,7 +158,7 @@ describe("BackupEngine", () => {
     const { engine, store, account } = setup(fakeGraph({ "/beta/deviceManagement/deviceConfigurations?page=2": retry }))
     const job = await finished(engine, engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: account }).id)
     const metadata = JSON.parse((await store.get(account, "intune-backups", `${job.backupFolder}/metadata.json`)).data.toString())
-    expect(retry).toHaveBeenCalledTimes(3)
+    expect(retry).toHaveBeenCalledTimes(status === 429 ? 6 : 3)
     expect(metadata).toMatchObject({ Coverage: "Incomplete", FailedTypes: ["DeviceConfigurations"] })
     expect(metadata.Outcomes).toContainEqual(expect.objectContaining({ Folder: "DeviceConfigurations", Outcome: "failed", Saved: 0, Status: status }))
   })
@@ -186,10 +187,10 @@ describe("BackupEngine", () => {
     const masked = "BitLocker ([redacted], [redacted])"
     expect(job.log.join("\n")).toContain(`Could not back up "${masked}"`)
     const errors = job.results?.types.find(type => type.folder === "DeviceConfigurations")?.errors
-    expect(errors).toEqual([expect.stringContaining(`${masked}:`)])
+    expect(errors).toEqual([expect.stringContaining(`Item "${masked}":`)])
     const metadata = JSON.parse((await store.get(account, "intune-backups", `${job.backupFolder}/metadata.json`)).data.toString())
     const { notReadReasons } = manifestCoverage(metadata)
-    expect(notReadReasons?.DeviceConfigurations).toContain(`${masked}:`)
+    expect(notReadReasons?.DeviceConfigurations).toContain(`Item "${masked}":`)
     expect(JSON.stringify({ log: job.log, errors, notReadReasons })).not.toMatch(/admin\+lab@|guest_example\.test#EXT#@/i)
   })
 
@@ -389,7 +390,7 @@ describe("BackupEngine", () => {
     expect(throttled).toBe(2)
     // Progress views read the per type results instead of the log wording.
     const types = job.results!.types
-    expect(types.find((type) => type.folder === "ConfigurationPolicies")).toMatchObject({ state: "saved", found: 1, saved: 0, failed: 1, errors: [expect.stringMatching(/^Settings catalog: Access denied/)] })
+    expect(types.find((type) => type.folder === "ConfigurationPolicies")).toMatchObject({ state: "saved", found: 1, saved: 0, failed: 1, errors: [expect.stringMatching(/^Item "Settings catalog": Access denied/)] })
     expect(types.find((type) => type.folder === "DeviceConfigurations")).toMatchObject({ state: "saved", found: 2, saved: 2, failed: 0 })
     expect(types.find((type) => type.folder === "CompliancePolicies")).toMatchObject({ state: "saved", saved: 1 })
     expect(types.filter((type) => type.state === "reading")).toEqual([])
@@ -834,6 +835,46 @@ describe("retention", () => {
     expect(job.log.join("\n")).toContain("Removed 1 backup older than 30 days.")
     const folders = new Set((await store.list(account, "intune-backups")).map((b) => b.name.split("/")[0]))
     expect([...folders].sort()).toEqual(["backup-2026-09-20-020000", "backup-2026-09-24-120000"])
+  })
+  it("keeps tier copies whole and prunes expired duplicates and warnings", async () => {
+    const store = new LocalBlobStore(mkdtempSync(join(tmpdir(), "tv-retention-")), [randomBytes(32)])
+    const account = localStorageAccountName(TENANT)
+    await store.createContainer(account, "intune-backups")
+    const monthly = "backup-2026-07-20-120000"
+    const yearly = "backup-2025-12-20-120000"
+    const expired = [
+      ["backup-2026-07-01-120000", "Success"],
+      ["backup-2026-07-21-120000", "CompletedWithWarnings"],
+      ["backup-2026-07-24-120000", "Success"],
+      ["backup-2025-12-01-120000", "Success"],
+      ["backup-2024-12-20-120000", "Success"],
+    ]
+    for (const [folder, Status] of [[monthly, "Success"], [yearly, "Succeeded"], ...expired]) {
+      await store.put(account, "intune-backups", `${folder}/metadata.json`, Buffer.from(JSON.stringify({ TenantId: TENANT, Status, ...(folder === "backup-2026-07-24-120000" && { MaskedSecretItems: [{ Folder: "CompliancePolicies", Id: "A" }] }) })), "application/json")
+      await store.put(account, "intune-backups", `${folder}/CompliancePolicies/A.json`, Buffer.from("{}"), "application/json")
+    }
+    const graph = fakeGraph()
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init)
+      const url = new URL(request.url)
+      return localAccountFromUrl(url) ? handleLocalBlobRequest(store, request) : withServerDate(graph(url), new Date("2026-09-24T12:00:00Z"))
+    }) as typeof fetch
+    const engine = new BackupEngine({
+      fetch: fetchImpl,
+      getToken: async () => "token",
+      retentionDays: () => 30,
+      retentionTiers: () => ({ retentionMonths: 1, retentionYears: 1 }),
+      now: () => new Date("2026-09-24T12:00:00Z"),
+    })
+    const job = await finished(engine, engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: account }).id)
+    expect(job.status).toBe("Completed")
+    expect(job.log.join("\n")).toContain("Removed 5 backups older than 30 days.")
+    expect(job.log.join("\n")).toContain("Kept 2 older backups for monthly or yearly retention.")
+    const files = (await store.list(account, "intune-backups")).map((blob) => blob.name).sort()
+    expect(files.filter((file) => !file.startsWith("backup-2026-09-24-120000/"))).toEqual([
+      `${yearly}/CompliancePolicies/A.json`, `${yearly}/metadata.json`,
+      `${monthly}/CompliancePolicies/A.json`, `${monthly}/metadata.json`,
+    ])
   })
 })
 

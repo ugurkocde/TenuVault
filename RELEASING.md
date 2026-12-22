@@ -14,6 +14,8 @@ patch after the newest stable tag. The newest 20 nightlies stay on the release p
 
 Release notes list the pull requests merged and the issues closed since the previous release of
 the same channel. Label pull requests `feature`, `bug`, `security` or `skip-changelog` to group them.
+For a stable release, add highlights to `.github/release-notes/<tag>.md`, such as
+`.github/release-notes/v0.6.1.md`. The workflow puts them before the generated changes.
 
 ## Licensing invariants
 
@@ -125,8 +127,8 @@ checks:
   must carry a valid Authenticode signature with the publisher in
   `AZURE_TRUSTED_SIGNING_PUBLISHER_NAME`, all with the same certificate subject. The x64 MSI
   installs silently for all users, is checked and removed, then the x64 NSIS installer installs
-  silently for the current user; on both installations `TenuVault.exe` and
-  `resources/app-backup/TenuVault.Capture.exe` must be signed by that publisher, and the
+  silently for the current user. On both installations `TenuVault.exe`,
+  `resources/app-backup/TenuVault.Capture.exe` and `resources/mcp/tenuvault-mcp.exe` must be signed by that publisher, and the
   installed app by the installers' subject. On `macos-latest` the app in every published disk
   image and update zip (both architectures) must pass `codesign --verify --deep --strict` with
   a Developer ID Application authority of Team ID `D259ULY2B4`, carry a stapled notarization
@@ -238,6 +240,19 @@ reading GitHub, refuses the release. Rerun the verification for the commit's nig
 emergency run the stable promotion by hand with `allow_unverified_nightly`; a pushed tag has no
 override.
 
+### App sign-in test
+
+App sign-in needs a TPM, a managed identity and an account that may change the test tenant, which
+GitHub's runners do not have. `scripts/app-sign-in-e2e/` tests it for every nightly on the
+maintainer's own computers and records the commit status `App sign-in end to end`: all three
+credentials of the Backup Reader, a backup with nobody signed in, a change refused without an
+administrator and a real restore with one. Its README has the setup.
+
+The stable gate reads that status from the repository owner's account only. A failure refuses the
+release like a failed nightly verification. Without a result, the release continues with a warning,
+because those computers may be off. Rerun it for a nightly with
+`node scripts/app-sign-in-e2e/nightly.mjs <config.json> <tag>`.
+
 Nightlies published before this gate existed have no recorded verification. For the first stable
 promotion after it lands, run the verification for the nightly being promoted from `main`
 (`gh workflow run nightly-verification.yml -f tag=<nightly tag>`) and wait for it to succeed, or
@@ -252,6 +267,87 @@ changes reach nightly users first.
 
 The audit log (viewing, searching, exporting and removing old entries) is Pro and MSP. Every
 plan records events; Community sees a locked preview on the Audit Log page.
+
+## Verify the local MCP server
+
+Use Node.js 26 LTS for this and every other local check, as CI does. Build the native bridge on each packaging runner with Go from `native/mcp-bridge/go.mod`. The two architecture folders are shared by targets, so build the intended platform immediately before packaging. The build checks the executable format and processor type of both the bridge and the first-party device verifier. On macOS install Xcode command line tools. On Windows install Visual Studio C++ Build Tools, MSVC x64 and ARM64 targets, and a Windows 11 SDK with C++/WinRT and UserConsentVerifierInterop.h. Cross-compiling only the Go bridge is insufficient for a desktop package.
+
+```sh
+(cd native/mcp-bridge && go vet ./... && go test ./...)
+node scripts/build-mcp-bridge.mjs --all-arches
+npm run smoke:mcp
+npm run build
+npm run build:lab
+npm run test:release-bundle
+```
+
+The smoke test runs the compiled stdio bridge against an isolated loopback server and fixture tenant for both channels. It checks discovery under a temporary home, the real MCP handshake, tool availability, Windows manifest capture, approval denial, reconnection, entitlement expiry and shutdown. With `TENUVAULT_SMOKE_APP` set to the **executable** inside an unpacked app, it runs that app's packaged bridge. Run it on the runner's native architecture. Also run the normal desktop smoke suite with its disposable profile. The Community check verifies that MCP starts off and refuses activation.
+
+### macOS bridge
+
+For each signed Apple silicon and Intel app, verify the outer application, bridge and device verifier. Check for a Developer ID Application authority, Team ID `D259ULY2B4` and the hardened runtime on all three. The nightly installer verification also checks Gatekeeper and the stapled ticket.
+
+```sh
+app="dist/mac-arm64/TenuVault.app"
+bridge="$app/Contents/Resources/mcp/tenuvault-mcp"
+verifier="$app/Contents/Resources/mcp/tenuvault-verify"
+codesign --verify --deep --strict "$app"
+codesign --verify --strict "$bridge"
+codesign -dv --verbose=4 "$app" 2>&1
+codesign -dv --verbose=4 "$bridge" 2>&1
+codesign --verify --strict "$verifier"
+codesign -dv --verbose=4 "$verifier" 2>&1
+file "$bridge" "$verifier"
+node scripts/check-fuses.cjs "$app/Contents/MacOS/TenuVault"
+TENUVAULT_SMOKE_APP="$PWD/$app/Contents/MacOS/TenuVault" npm run smoke:mcp
+```
+
+### Windows bridge
+
+Check both x64 and arm64 unpacked directories. The script verifies the Authenticode signature and matching publisher for the application, capture helper, MCP bridge and device verifier. The installed MSI and NSIS copies go through the same signature checks during nightly verification.
+
+```powershell
+foreach ($directory in @("dist/win-unpacked", "dist/win-arm64-unpacked")) {
+    ./scripts/check-capture-signatures.ps1 -AppDirectory $directory -ExpectedPublisher $env:AZURE_TRUSTED_SIGNING_PUBLISHER_NAME
+    Get-AuthenticodeSignature -LiteralPath (Join-Path $directory "resources/mcp/tenuvault-mcp.exe")
+}
+$env:TENUVAULT_SMOKE_APP = (Resolve-Path "dist/win-unpacked/TenuVault.exe").Path
+npm run smoke:mcp
+Remove-Item Env:TENUVAULT_SMOKE_APP
+```
+
+### Verify external clients
+
+After `npm run build` and the bridge build, run `npm run smoke:mcp:setup` in a graphical session. On Linux use `xvfb-run -a npm run smoke:mcp:setup`. The built renderer and preload drive the setup service with fictional tenants in a temporary Electron profile. The check cancels once, then confirms an installation into Copilot Global, runs the self-test, calls the configured bridge through the SDK and verifies tenant isolation and activity. It checks the backup health response, denies a backup, defers and reopens a restore, and simulates device verification. Cancellation must produce zero writes and a successful retry must reach the simulated write route only once. It then resets read-only access, removes the entry and stops sharing. Use the development Electron executable for this check. Packaged release builds keep their inspector fuses disabled.
+
+`npm run smoke:mcp:clients` runs the clients whose absolute executable paths you supply. It requires at least one path. Use a disposable machine or test account, trusted binaries and the built bridge. Set `TENUVAULT_SMOKE_APP` as above to exercise the copy inside an unpacked app.
+
+```sh
+TV_MCP_TEST_CODEX="$(command -v codex)" \
+TV_MCP_TEST_CLAUDE="$(command -v claude)" \
+TV_MCP_TEST_COPILOT="$(command -v copilot)" \
+npm run smoke:mcp:clients
+```
+
+| Variable | What the check verifies |
+| --- | --- |
+| `TV_MCP_TEST_CODEX` | Installs via the Codex CLI, checks tenant isolation, backup reads and policy redaction through Codex app-server, switches to guarded actions, denies a backup and returns to read-only. Uses `codex exec` with a loopback Responses API to verify what reaches the model and then removes the entry. |
+| `TV_MCP_TEST_CHATGPT_CODEX` | Uses the same checks with the Codex executable bundled in ChatGPT desktop and a TOML installation. On macOS look under `ChatGPT.app/Contents/Resources/codex-cli/bin/`. |
+| `TV_MCP_TEST_CLAUDE` and `TV_MCP_TEST_COPILOT` | Uses Claude Code or GitHub Copilot CLI with a deterministic loopback model. Checks the tenant list, backup health warnings and redacted policy in model requests and rejects an excluded tenant, access token or sensitive test value. Also checks Copilot's manual installation command. |
+| `TV_MCP_TEST_CURSOR` | Enables the server with Cursor CLI, checks all 16 read tools, confirms the two additional tools in guarded mode and checks removal. |
+| `TV_MCP_TEST_VSCODE` | Gives VS Code's `code --add-mcp` the generated definition, then calls the saved server through the MCP SDK. |
+| `TV_MCP_TEST_DEVIN` | Checks the installation with Devin CLI and runs the command it reports through the SDK. |
+| `TV_MCP_TEST_MCPB` | Uses Anthropic's `mcpb` CLI to unpack and validate the exported Claude Desktop extension and calls its embedded executable through the SDK. |
+
+These checks use temporary profiles, a fictional tenant, an excluded customer and fixture backup data. Run only on a host that can execute the selected clients. The tests do not exercise provider billing, signed-in desktop prompts or a live Microsoft tenant. Validate those separately with approved test accounts. Keep real credentials, tenant data and production AI accounts out of fixtures and captures.
+
+### Check the desktop experience
+
+On disposable user profiles, open **Local MCP** with a covered tenant and a test backup. Confirm that the disclosure explains cloud processing and the selected tenants before activation. Leave a second tenant unchecked and verify that both enumeration and direct access by ID exclude it. Install and remove a client with an existing configuration, verify its other entries and rolling backup, run **Test local server**, request a read and deny a guarded action. Verify a restart, **Repair client paths**, token rotation and the read-only reset after disabling. For Claude Desktop, validate the exported manifest with `mcpb validate manifest.json` and import the platform-specific `.mcpb`. In a trusted test project, check `claude mcp list` and `codex mcp get tenuvault`. Confirm the client sees 16 tools in read-only mode and 18 in guarded mode. On an eligible Windows preview PC also check **Register** and **Unregister** for Windows Agent Registry. Verify that changing modes flags a stale registration and that registering again clears the warning. See the [client instructions](docs-site/src/content/docs/mcp/clients.md). Do not use tenant data in screenshots.
+
+### Verify device confirmation
+
+On physical test devices with Windows Hello and macOS device authentication, confirm the signed helper prompts only after a manual approval or privilege increase. Match the request number and target ID. Cancel the prompt, verify no write, then approve a fresh request with a test tenant. Check expiration and sign-out while the prompt is open. An unavailable verifier must block elevated access while read-only setup and denial remain available. Check that the unattended option applies only to the saved scope and that direct HTTP token copy always verifies again. Never automate the system prompt or use a production tenant.
 
 ## Verify a signed macOS upgrade
 
@@ -271,7 +367,7 @@ warnings. Stop the release if any backup cannot be read or a payload differs.
 
 Backups that only skip types for missing access count as successful and still show incomplete coverage. A denied read with a verified grant, an incomplete capture of a readable type or a storage failure counts against backup success.
 
-- **Azure backup coverage.** Run the cloud backup setup script again with the existing values to deploy backup runbook 1.6.1. This version verifies policy details and records incomplete reads so change reports can qualify comparisons. The Schedule tab prompts for an update when the last run reports a version earlier than 1.6.1. The audit capability threshold remains 1.5.0.
+- **Azure backup coverage.** Run the cloud backup setup script again with the existing values to deploy runbook 1.7.0. It adds iOS app provisioning profiles, enrolled-device Windows Information Protection policies, derived credential settings, and Intune connector and token records. For tenants using Azure storage, the Schedule tab shows **Update the Azure backup runbook** when the last run reports an older version. The notice links to the cloud backup guide and directs you to rerun setup with the existing values. The audit capability threshold remains 1.5.0.
 
 - Comparisons of pre-0.6 backups continue to show deletions for types with no recorded failure. An older backup with an unassigned read failure adds a warning about those deletions. Backups that record per-type outcomes need a complete read for each compared type.
 
@@ -300,7 +396,7 @@ Backups that only skip types for missing access count as successful and still sh
   already has, without a new prompt. A switch is refused only when backup permissions are
   missing; restore permissions are requested at the first restore.
 
-- **TenuVault app.** 0.6 offers two sign-in methods: the TenuVault app (recommended) and your
+- **TenuVault app.** 0.6 offers two sign-in methods: the TenuVault app and your
   own app registration. If the TenuVault app is temporarily unavailable, choose your own app
   registration. Earlier 0.6 lab or nightly profiles that used Start now prompt you to choose
   a sign-in method; existing backups stay readable and scheduled backups pause with a notice
@@ -308,7 +404,7 @@ Backups that only skip types for missing access count as successful and still sh
 
 - **Intune policy sets.** Policy sets stay under Apps. Standard Intune setup already includes the Configuration permission. A signed-in backup with neither Configuration permission marks policy sets **Not read**. A Backup Reader without the Configuration read role fails its credential check. The restore preview blocks policy sets that lack the Configuration write scope and names the missing permission.
 - **Stable Entra coverage.** Back up device registration and enrollment, authentication methods and contexts, terms of use, and optional groups and devices. Eligible group directory restore requires individual review. The expanded Entra catalog is available for lab testing.
-- **Upgrade from 0.5.x.** Intune and Conditional Access retain their saved choices. Entra device and access settings are available through a switch on Check and in Settings. Groups and device inventory are opt-in. Azure Automation runbook 1.6.1 retains its Intune and Conditional Access coverage.
+- **Upgrade from 0.5.x.** Intune and Conditional Access retain their saved choices. Entra device and access settings are available through a switch on Check and in Settings. Groups and device inventory are opt-in. Azure Automation runbook 1.7.0 retains its Intune and Conditional Access coverage.
 - **Runs that read nothing.** A run now reports Failed when every selected type was left out by a permission, role, license or sign-in requirement. This includes a run for Entra ID with every selected type left out, and a custom Intune run in which every selected optional type is denied. The scheduler treats both as failures and retention keeps earlier backups. A successful read that returns an empty list or an unset policy still counts as coverage.
 - **Downgrade and unattended backups.** Before assigning a Backup Reader permissions for Entra ID beyond the old Conditional Access read role, update every computer that uses it. Versions before 0.6 reject those additional roles. Azure Automation continues to cover Intune and separately configured Conditional Access. Use desktop manual or scheduled backups for Entra device and access settings.
 - **Stored state.** The existing `services.modules` keys now retain independent service switches, opt-in areas and the requested access level. The health history stores bounded evidence in encrypted app state, scoped to the tenant and connection. The first check establishes a baseline. Evidence from an old connection or reader cannot verify the one currently in use.
@@ -424,9 +520,16 @@ Put these in the next stable release's notes, then remove them here.
 - **Restore capability.** Every type has a restore capability, and a type without one is never
   written to a tenant by restore, revert, change sets, Sync, baselines or the copy to another
   tenant. Every type of earlier versions keeps what it could do.
+- **Recovery drill copies.** A recovery drill (new in 0.6, Pro; MSP for a drill into another
+  tenant) names its copies `[Drill] <name>`, also in another tenant, where a normal copy keeps the
+  original name. **Delete drill copies** deletes only the IDs the drill recorded, and only while
+  the name still starts with `[Drill] `, so a renamed copy is kept. Versions before 0.6 have no
+  drill tab: after a downgrade, delete leftover copies in Intune with the IDs in the PDF log.
 
 
 ## Cutting a stable release
+
+- [ ] When 0.7.0 becomes stable, remove `remarkNightly` from `docs-site/astro.config.mjs` and verify the nightly notices are gone.
 
 Either promote the newest nightly (recommended, it ships exactly what nightly users ran):
 

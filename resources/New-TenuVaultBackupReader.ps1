@@ -1,22 +1,28 @@
 <#
 .SYNOPSIS
-    Creates or updates the read-only Backup Reader app registration for TenuVault scheduled backups.
+    Creates or updates the read-only Backup Reader for TenuVault: an app registration with a certificate, or a managed identity.
 
 .DESCRIPTION
     Optional. TenuVault normally works as the signed-in admin only. When Conditional Access
     session controls (for example sign-in frequency for admin roles) end that session at night,
     scheduled backups stop until an admin signs in again. The Backup Reader is a separate,
-    read-only identity that only scheduled backups use; every manual backup, restore and other
-    change still uses the admin's own sign-in, MFA and Conditional Access.
+    read-only identity that scheduled backups use, and with app sign-in turned on in TenuVault
+    everything else that only reads; every restore and other change still uses the admin's own
+    sign-in, MFA and Conditional Access.
 
     The script:
       * creates a single-tenant app registration "TenuVault Backup Reader", or updates the one
         given with -AppId or found by name
       * sets its Microsoft Graph application permissions to exactly the read permissions below
         and removes any other permission granted to it, so it can never change Intune or Entra
-      * uploads the certificate exported from TenuVault (Settings > Background runner > Backup Reader); the private
+      * uploads the certificate exported from TenuVault (Settings > Background backups > Backup Reader); the private
         key never leaves the computer that runs TenuVault
       * grants admin consent for those permissions
+
+    With -ManagedIdentityObjectId it creates no app registration. It assigns the same read
+    permissions to the managed identity of the Azure VM or Azure Arc server that runs TenuVault,
+    and changes nothing else about it. An identity that already holds another Microsoft Graph
+    permission is refused, because TenuVault only uses one that cannot change anything.
 
     Permissions (application, read-only), for Intune, which is the default:
       DeviceManagementApps.Read.All, DeviceManagementConfiguration.Read.All,
@@ -44,6 +50,10 @@
 
 .PARAMETER CertificatePath
     The certificate file exported from TenuVault (.cer or .pem). Required.
+
+.PARAMETER ManagedIdentityObjectId
+    Object (principal) ID of the managed identity TenuVault shows, in place of -CertificatePath.
+    Azure can take up to a day to add new permissions to a managed identity's tokens.
 
 .PARAMETER TenantId
     Tenant of the app registration. Defaults to the tenant of the account you sign in with.
@@ -96,13 +106,17 @@
 
 .EXAMPLE
     ./New-TenuVaultBackupReader.ps1 -CertificatePath ./TenuVault-Backup-Reader.cer -Services Intune,Entra
+
+.EXAMPLE
+    ./New-TenuVaultBackupReader.ps1 -ManagedIdentityObjectId 7c2a...
 #>
-[CmdletBinding(SupportsShouldProcess)]
+[CmdletBinding(SupportsShouldProcess, DefaultParameterSetName = 'Certificate')]
 param(
-    [Parameter(Mandatory)][string]$CertificatePath,
+    [Parameter(Mandatory, ParameterSetName = 'Certificate')][string]$CertificatePath,
+    [Parameter(Mandatory, ParameterSetName = 'ManagedIdentity')][string]$ManagedIdentityObjectId,
     [string]$TenantId,
-    [string]$AppId,
-    [string]$DisplayName = "TenuVault Backup Reader",
+    [Parameter(ParameterSetName = 'Certificate')][string]$AppId,
+    [Parameter(ParameterSetName = 'Certificate')][string]$DisplayName = "TenuVault Backup Reader",
     [ValidateSet('Intune', 'ConditionalAccess', 'Entra')][string[]]$Services,
     [ValidateSet('Windows365', 'Groups', 'UsersAndDevices')][string[]]$Areas,
     [string[]]$Permissions,
@@ -112,17 +126,21 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-# Validate the certificate before the first Graph call, so a wrong file changes nothing.
-if (-not (Test-Path -LiteralPath $CertificatePath)) { throw "Certificate file '$CertificatePath' was not found. Export it in TenuVault > Settings > Background runner > Backup Reader." }
-try {
-    $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path -LiteralPath $CertificatePath).Path)
-} catch {
-    throw "'$CertificatePath' is not a certificate file. Export it in TenuVault > Settings > Background runner > Backup Reader. $($_.Exception.Message)"
+if ($ManagedIdentityObjectId) {
+    if ($ManagedIdentityObjectId -notmatch '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$') { throw "-ManagedIdentityObjectId must be the object (principal) ID that TenuVault shows. Nothing was changed." }
+} else {
+    # Validate the certificate before the first Graph call, so a wrong file changes nothing.
+    if (-not (Test-Path -LiteralPath $CertificatePath)) { throw "Certificate file '$CertificatePath' was not found. Export it in TenuVault > Settings > Background backups > Backup Reader." }
+    try {
+        $certificate = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path -LiteralPath $CertificatePath).Path)
+    } catch {
+        throw "'$CertificatePath' is not a certificate file. Export it in TenuVault > Settings > Background backups > Backup Reader. $($_.Exception.Message)"
+    }
+    if ($certificate.HasPrivateKey) { throw "'$CertificatePath' contains a private key. Upload only the certificate TenuVault exports; the private key must stay on the TenuVault computer." }
+    if ($certificate.NotAfter -le (Get-Date)) { throw "The certificate expired on $($certificate.NotAfter). Create a new one in TenuVault > Settings > Background backups > Backup Reader." }
+    if ($AppId -and $AppId -notmatch '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$') { throw "-AppId must be an application (client) ID." }
+    $thumbprint = $certificate.Thumbprint
 }
-if ($certificate.HasPrivateKey) { throw "'$CertificatePath' contains a private key. Upload only the certificate TenuVault exports; the private key must stay on the TenuVault computer." }
-if ($certificate.NotAfter -le (Get-Date)) { throw "The certificate expired on $($certificate.NotAfter). Create a new one in TenuVault > Settings > Background runner > Backup Reader." }
-if ($AppId -and $AppId -notmatch '^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$') { throw "-AppId must be an application (client) ID." }
-$thumbprint = $certificate.Thumbprint
 
 # What the reader needs to read each service and area, as Microsoft Graph application permissions.
 # All of them are read-only. TenuVault's own tests keep this table equal to the one the app uses.
@@ -136,6 +154,7 @@ $permissionTable = @(
     @{ Service = 'Intune'; Area = 'Apps'; OptIn = $false; Roles = @('DeviceManagementApps.Read.All', 'DeviceManagementConfiguration.Read.All') }
     @{ Service = 'Intune'; Area = 'Enrollment'; OptIn = $false; Roles = @('DeviceManagementServiceConfig.Read.All') }
     @{ Service = 'Intune'; Area = 'Scripts'; OptIn = $false; Roles = @('DeviceManagementScripts.Read.All') }
+    @{ Service = 'Intune'; Area = 'Connectors'; OptIn = $false; Roles = @('DeviceManagementServiceConfig.Read.All', 'DeviceManagementConfiguration.Read.All') }
     @{ Service = 'Intune'; Area = 'Windows365'; OptIn = $true; Roles = @('CloudPC.Read.All') }
     @{ Service = 'Intune'; Area = 'Roles'; OptIn = $false; Roles = @('DeviceManagementRBAC.Read.All') }
     @{ Service = 'Entra'; Area = 'TenantSettings'; OptIn = $false; Roles = @('Policy.Read.DeviceConfiguration') }
@@ -230,6 +249,41 @@ $wanted = @(foreach ($role in $roles) {
     if (-not $appRole) { throw "Application permission $role was not found on Microsoft Graph." }
     $appRole
 })
+
+if ($ManagedIdentityObjectId) {
+    $sp = Get-MgServicePrincipal -ServicePrincipalId $ManagedIdentityObjectId
+    if (-not $sp) { throw "No managed identity with object ID $ManagedIdentityObjectId exists in tenant $($context.TenantId). Nothing was changed." }
+    if ($sp.ServicePrincipalType -ne "ManagedIdentity") { throw "'$($sp.DisplayName)' is not a managed identity. Pass the object ID that TenuVault shows. Nothing was changed." }
+    # The computer may use its identity for something else, so nothing it holds is ever removed.
+    $assigned = @(Get-MgServicePrincipalAppRoleAssignment -ServicePrincipalId $sp.Id -All)
+    $others = @($assigned | Where-Object { $_.ResourceId -eq $graph.Id -and $wanted.Id -notcontains $_.AppRoleId } | ForEach-Object {
+        $id = $_.AppRoleId
+        $name = ($graph.AppRoles | Where-Object Id -eq $id).Value
+        if ($name) { $name } else { $id }
+    })
+    if ($others) { throw "'$($sp.DisplayName)' holds other Microsoft Graph permissions: $($others -join ', '). TenuVault only uses an identity limited to its read permissions. Assign a dedicated user-assigned identity to the computer, or name the read permissions to keep with -Permissions. Nothing was changed." }
+    Write-Host "Assigning the read-only permissions to managed identity '$($sp.DisplayName)'..."
+    foreach ($role in $wanted) {
+        $present = $assigned | Where-Object { $_.ResourceId -eq $graph.Id -and $_.AppRoleId -eq $role.Id }
+        if (-not $present -and $PSCmdlet.ShouldProcess($sp.DisplayName, "Grant $($role.Value)")) {
+            New-MgServicePrincipalAppRoleAssignment -ServicePrincipalId $sp.Id -PrincipalId $sp.Id -ResourceId $graph.Id -AppRoleId $role.Id | Out-Null
+        }
+    }
+    Write-Host ""
+    if ($WhatIfPreference) {
+        Write-Host "What if: no changes were made." -ForegroundColor Yellow
+        return
+    }
+    Write-Host "Done. In TenuVault > Settings > Background backups > Backup Reader, select Verify." -ForegroundColor Green
+    Write-Host "  Tenant id:                $($context.TenantId)"
+    Write-Host "  Application (client) id:  $($sp.AppId)"
+    Write-Host ""
+    Write-Host "Azure can take up to a day to add new permissions to a managed identity's tokens."
+    Write-Host "Backups in an Azure storage account: an Azure administrator also runs"
+    Write-Host "  ./New-TenuVaultStorage.ps1 -AdminGroupId <group> -SubscriptionId <subscription> -ResourceGroupName <resource group> -StorageAccountName <backup storage account> -BackupReaderAppId $($sp.AppId)"
+    Write-Host "which lets the Backup Reader write backups but not delete them."
+    return
+}
 # A reader that holds no permission (-Permissions None) declares none.
 $requiredResourceAccess = @()
 if ($wanted) { $requiredResourceAccess = @(@{ ResourceAppId = $graphAppId; ResourceAccess = @($wanted | ForEach-Object { @{ Id = $_.Id; Type = "Role" } }) }) }
@@ -345,7 +399,7 @@ if ($WhatIfPreference) {
     Write-Host "What if: no changes were made." -ForegroundColor Yellow
     return
 }
-Write-Host "Done. In TenuVault > Settings > Background runner > Backup Reader, enter this application ID and select Verify:" -ForegroundColor Green
+Write-Host "Done. In TenuVault > Settings > Background backups > Backup Reader, enter this application ID and select Verify:" -ForegroundColor Green
 Write-Host "  Tenant id:                $($context.TenantId)"
 Write-Host "  Application (client) id:  $($app.AppId)"
 Write-Host "  Certificate thumbprint:   $thumbprint"

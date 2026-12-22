@@ -66,24 +66,26 @@ function setup(options: { plan?: () => PermissionPack[]; openBrowser?: (url: str
 describe("the consent receipt", () => {
   it("is not waited on after 30 minutes", async () => {
     const { flow, recheck, advance } = setup()
+    recheck.mockRejectedValue(notActive())
     await expect(flow.act(TENANT, pack.id, "open")).resolves.toEqual({ status: "received" })
     advance(RECEIPT_TTL_MS)
     await expect(flow.act(TENANT, pack.id, "check")).resolves.toMatchObject({ status: "waiting", issue: { code: "AADSTS65001" } })
-    expect(recheck).not.toHaveBeenCalled()
+    expect(recheck).toHaveBeenCalledOnce()
   })
 
   it("covers only the scopes Microsoft confirmed, so a pack that gained scopes needs consent again", async () => {
     let current = pack
     const { flow, recheck } = setup({ plan: () => [current] })
     await expect(flow.act(TENANT, pack.id, "open")).resolves.toEqual({ status: "received" })
+    recheck.mockRejectedValueOnce(notActive())
     // Another restore area enabled after the consent: the same pack id now asks for one more scope.
     current = { ...pack, scopes: [...pack.scopes, "Example.ReadWrite.All"] }
     await expect(flow.act(TENANT, pack.id, "check")).resolves.toMatchObject({ status: "waiting", issue: { code: "AADSTS65001" } })
-    expect(recheck).not.toHaveBeenCalled()
+    expect(recheck).toHaveBeenCalledOnce()
     // The scopes Microsoft confirmed still get the wait.
     current = pack
     await expect(flow.act(TENANT, pack.id, "check")).resolves.toEqual({ status: "verified" })
-    expect(recheck).toHaveBeenCalledTimes(1)
+    expect(recheck).toHaveBeenCalledTimes(2)
   })
 
   it("keeps only the requested scopes Microsoft's reply lists, bare or qualified", () => {
@@ -96,8 +98,9 @@ describe("the consent receipt", () => {
   it("from a reply that lists fewer scopes does not cover the pack", async () => {
     const { flow, recheck } = setup({ openBrowser: approve({ scope: `https://graph.microsoft.com/${pack.scopes[0]}` }) })
     await flow.act(TENANT, pack.id, "open")
+    recheck.mockRejectedValueOnce(notActive())
     await expect(flow.act(TENANT, pack.id, "check")).resolves.toMatchObject({ status: "waiting", issue: { code: "AADSTS65001" } })
-    expect(recheck).not.toHaveBeenCalled()
+    expect(recheck).toHaveBeenCalledOnce()
   })
 })
 
@@ -130,7 +133,8 @@ describe("Cancel during an attempt", () => {
   })
 
   it("never verifies Check again when a single sign-in succeeds after Cancel", async () => {
-    const { flow, signInForPack } = setup()
+    const { flow, signInForPack, recheck } = setup()
+    recheck.mockRejectedValueOnce(Object.assign(new Error("Sign in again."), { code: "sign_in_required" }))
     const started = deferred()
     const signIn = deferred()
     signInForPack.mockImplementationOnce(async () => {

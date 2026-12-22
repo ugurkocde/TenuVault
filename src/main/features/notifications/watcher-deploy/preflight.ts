@@ -1,10 +1,14 @@
+import { BACKUP_ARCHIVE_WARNING, backupArchiveRisk } from "../../../../shared/backup-storage-tier"
+import { channelFormat, isReservedHeader } from "../../../../shared/notifications/webhook-presets"
 import type { FeatureDeps } from "../../deps"
 import { armErrorMessage, type ArmResponse } from "../../../azure/arm"
 import {
   armActionAllowed,
   graphRolesFor,
+  MIN_WATCHER_RUNBOOK_VERSION,
   NO_WATCHER,
   UNKNOWN_CAPABILITIES,
+  versionAtLeast,
   watcherDeployPlanHash,
   type ExistingWatcher,
   type WatcherDeployCapabilities,
@@ -40,13 +44,14 @@ function orderKinds(kinds: Iterable<WatcherDestination>): WatcherDestination[] {
 export function normalizeWatcherDeployPlan(deps: FeatureDeps, tenantId: string, input: WatcherDeployPlanInput): WatcherDeployPlan {
   const profile = deps.tenant(tenantId)
   const { document } = watcherAlertsDocument(deps, tenantId)
-  const documentKinds = document.alerts.flatMap((alert) => alert.destinations)
+  const documentKinds = Object.values(document.destinations).map((destination) => destination.kind)
   const documentCa = document.alerts.some((alert) => alert.eventTypes.includes("entra.change"))
   return {
     subscriptionId: (input.subscriptionId || profile?.subscriptionId || "").trim().toLowerCase(),
     resourceGroupName: (input.resourceGroupName || profile?.resourceGroupName || "").trim(),
     automationAccountName: (input.automationAccountName || profile?.automationAccountName || "aa-tenuvault-notifications").trim(),
     storageAccountName: (profile?.storageAccountName ?? "").trim().toLowerCase(),
+    ...(input.hybridWorkerGroup?.trim() ? { hybridWorkerGroup: input.hybridWorkerGroup.trim() } : {}),
     location: (input.location || profile?.location || "").trim().toLowerCase().replace(/\s+/g, ""),
     alertEmail: (input.alertEmail ?? "").trim().toLowerCase(),
     noFailureAlert: input.noFailureAlert === true,
@@ -78,8 +83,11 @@ function localFindings(deps: FeatureDeps, tenantId: string, plan: WatcherDeployP
     const count = channels.filter((channel) => channel.kind === kind && used.has(channel.id)).length
     if (count > 1) findings.push({ severity: "block", code: "multiple-destinations", message: `More than one ${kind === "email" ? "email" : kind} channel sends these alerts. The watcher has one ${kind === "email" ? "mail" : kind} destination, so keep the alerts it should run on one channel of that kind.` })
   }
-  if (channels.some((channel) => channel.kind === "webhook" && used.has(channel.id) && channel.headerName)) {
-    findings.push({ severity: "warn", code: "webhook-header", message: "A webhook channel here sends a fixed secret header. The watcher cannot copy that; it signs with HMAC instead, or sends to its own webhook set up in Azure." })
+  if (channels.some((channel) => channel.kind === "webhook" && used.has(channel.id) && (channel.headerName || channelFormat(channel).format !== "envelope-v1"))) {
+    findings.push({ severity: "warn", code: "webhook-header", message: "A webhook channel here sends a secret header or a body format other than Standard JSON. A watcher created here copies both. A watcher set up earlier needs watcher runbook 1.7.0 and the setup script run again with -WebhookUrl and the other webhook parameters of this channel to do the same." })
+  }
+  if (channels.some((channel) => channel.kind === "webhook" && used.has(channel.id) && channel.headerValue && !channel.signRequests && isReservedHeader(channel.headerName))) {
+    findings.push({ severity: "warn", code: "webhook-reserved-header", message: "A webhook channel here sends its secret in a header name that TenuVault or HTTP itself uses, so that channel cannot be copied into a watcher. Give the header another name in the channel and in the receiving system first." })
   }
   return findings
 }
@@ -149,6 +157,7 @@ interface Inspected {
   status: number
   /** Why discovery could not classify this account, when it could not. */
   incomplete: string | null
+  hybridWorkerGroup?: string
 }
 
 async function variablesFor(deps: FeatureDeps, tenantId: string, base: string): Promise<{ variables: Map<string, string | null>; incomplete: boolean }> {
@@ -242,9 +251,9 @@ async function inspectAccount(deps: FeatureDeps, tenantId: string, subscriptionI
   const variables = variablesResult.variables
   const schedules = new Map(schedulesList.items.map((entry) => [String(entry.name ?? ""), asRecord(entry.properties)]))
   const now = deps.now().getTime()
-  const scheduleLinked = linksList.incomplete || schedulesList.incomplete
+  const activeLinks = linksList.incomplete || schedulesList.incomplete
     ? null
-    : linksList.items.some((link) => {
+    : linksList.items.filter((link) => {
         const properties = asRecord(link.properties)
         const runbook = asRecord(properties.runbook)
         const schedule = asRecord(properties.schedule)
@@ -255,10 +264,13 @@ async function inspectAccount(deps: FeatureDeps, tenantId: string, subscriptionI
         const expiry = typeof found.expiryTime === "string" ? Date.parse(found.expiryTime) : NaN
         return (Number.isNaN(next) || next > now) && (Number.isNaN(expiry) || expiry > now)
       })
+  const assignedGroups = new Set(activeLinks?.map((link) => textOf(asRecord(link.properties).runOn) ?? "") ?? [])
+  const hybridWorkerGroup = assignedGroups.size === 1 ? [...assignedGroups][0] : undefined
   const ca = variables.get("TenuVaultWatchConditionalAccess")
   return {
     status: 200,
     variables,
+    hybridWorkerGroup,
     incomplete: variablesResult.incomplete ? `The variables of Automation account ${accountName} could not be read completely.` : null,
     existing: {
       found: true,
@@ -268,7 +280,7 @@ async function inspectAccount(deps: FeatureDeps, tenantId: string, subscriptionI
       principalId: textOf(identity.principalId),
       identityTenantMatches: typeof identity.tenantId === "string" ? identity.tenantId.toLowerCase() === tenantId.toLowerCase() : null,
       runbookPublished: runbookResponse.status === 200 ? asRecord(asRecord(runbookResponse.body).properties).state === "Published" : runbookResponse.status === 404 ? false : null,
-      scheduleLinked,
+      scheduleLinked: activeLinks === null ? null : activeLinks.length > 0,
       failureAlert,
       watchConditionalAccess: ca === undefined || ca === null ? null : ca.toLowerCase() === "true",
       heartbeatRunAt: null,
@@ -354,14 +366,17 @@ export async function watcherPreflight(deps: FeatureDeps, tenantId: string, inpu
     } else if (!storage) {
       findings.push({ severity: "block", code: "storage-missing", message: `Storage account ${plan.storageAccountName} is not in that subscription, so it is not the subscription this tenant's backups use.` })
     }
+    let storageFirewalled = false
     if (storage) {
       storageGroup = resourceGroupOf(storage.id)
       const properties = asRecord(storage.properties)
       const acls = asRecord(properties.networkAcls)
-      if (properties.publicNetworkAccess === "Disabled" || acls.defaultAction === "Deny") {
-        findings.push({ severity: "block", code: "storage-firewall", message: "The backup storage account is behind a firewall. An Azure Automation cloud runbook cannot reach it, so this watcher cannot run there." })
-      }
+      storageFirewalled = properties.publicNetworkAccess === "Disabled" || acls.defaultAction === "Deny"
       if (typeof storage.id === "string") {
+        const lifecycle = await armGet(deps, tenant, `${storage.id}/managementPolicies/default?api-version=2023-05-01`)
+        if (backupArchiveRisk(properties.accessTier, asRecord(asRecord(lifecycle.body).properties).policy)) {
+          findings.push({ severity: "warn", code: "storage-archive-tier", message: BACKUP_ARCHIVE_WARNING })
+        }
         const storagePermissions = await armGetListAll(deps, tenant, `${storage.id}/blobServices/default/containers/tenuvault-notification-state/providers/Microsoft.Authorization/permissions?api-version=2022-04-01`)
         const storageGrants = storagePermissions.items
         if (!storagePermissions.incomplete && storageGrants.length) {
@@ -414,6 +429,12 @@ export async function watcherPreflight(deps: FeatureDeps, tenantId: string, inpu
       }
     }
     existing = inspected.existing
+    if (existing.found) {
+      plan.hybridWorkerGroup = inspected.hybridWorkerGroup || undefined
+    }
+    if (storageFirewalled && !(existing.found ? inspected.hybridWorkerGroup : plan.hybridWorkerGroup)) {
+      findings.push({ severity: "block", code: "storage-firewall", message: "The storage firewall blocks Azure Automation cloud jobs. Link the watcher schedule to a Windows Hybrid Runbook Worker group with access to the Blob endpoint." })
+    }
     variables = inspected.variables
     if (existing.found) {
       plan.resourceGroupName = existing.resourceGroupName ?? plan.resourceGroupName
@@ -448,9 +469,8 @@ export async function watcherPreflight(deps: FeatureDeps, tenantId: string, inpu
       existing = { ...existing, heartbeatRunAt: heartbeat.runAt }
       const heartbeatAge = heartbeat.runAt ? deps.now().getTime() - Date.parse(heartbeat.runAt) : Number.POSITIVE_INFINITY
       const recentHeartbeat = Number.isFinite(heartbeatAge) && heartbeatAge <= WATCHER_STALE_HOURS * 3_600_000
-      const version = heartbeat.runbookVersion?.split(".").map((part) => Number.parseInt(part, 10) || 0) ?? []
-      if (recentHeartbeat && heartbeat.runbookVersion && (version[0]! < 1 || (version[0] === 1 && (version[1] ?? 0) < 3))) {
-        findings.push({ severity: "block", code: "runbook-version", message: `The watcher runbook is ${heartbeat.runbookVersion}; this setup cannot attribute its runs to the selected watcher and job. Run the current setup script once to upgrade it, then check again.` })
+      if (recentHeartbeat && ((heartbeat.runbookVersion && !versionAtLeast(heartbeat.runbookVersion, MIN_WATCHER_RUNBOOK_VERSION)) || heartbeat.supportsAlertsV2 === false)) {
+        findings.push({ severity: "block", code: "runbook-version", message: `The watcher runbook must be ${MIN_WATCHER_RUNBOOK_VERSION} or newer and support the current alerts configuration. Run the current setup script once to upgrade it, then check again.` })
       }
       if (recentHeartbeat && !existing.found) findings.push({ severity: "block", code: "unseen-watcher", message: "A watcher already runs against this storage account, but this sign-in cannot see its Automation account. Use an account that can, so a second watcher is not created." })
     } else if (heartbeat.status === "error") {

@@ -386,7 +386,7 @@ export async function executeGuardedRun(journal: GuardedRunJournal, input: Guard
         }
         rememberMapping(run.mappings, { kind: "objectId", folder: step.folder, source: step.sourceId, target: id })
         entry.state = "applied"; delete entry.reason
-        if (step.directory && (typeof step.desired.present === "boolean" || ["update", "manager"].includes(step.directory.action))) { entry.acknowledged = true; entry.acknowledgedAt = (io.now ?? Date.now)() }
+        if (step.directory && (typeof step.desired.present === "boolean" || ["update", "manager", "recycle"].includes(step.directory.action))) { entry.acknowledged = true; entry.acknowledgedAt = (io.now ?? Date.now)() }
         saveConfirmed(step)
       } catch (caught) {
         let error = caught

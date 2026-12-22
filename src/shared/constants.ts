@@ -64,6 +64,8 @@ export const MAX_BACKUP_ARCHIVE_TOTAL_BYTES = 128 * 1024 * 1024
 export const MAX_BACKUP_ARCHIVE_FILES = 60000
 
 /** Encrypted ownership evidence for abandoned folders, excluded from exported archives. */
+export const BACKUP_FORMAT_VERSION = 2
+export const BACKUP_ASSIGNED_GROUPS_FILE = "assigned-groups.json"
 export const BACKUP_OWNER_FILE = ".tenuvault-owner.json"
 /** A split run's own record, created once when storage refuses replacing its early ordinary manifest. */
 export const BACKUP_RUN_RECORD_FILE = "run-status.json"
@@ -73,6 +75,7 @@ export const DOWNLOAD_CANCELLED_HEADER = "x-tenuvault-download-cancelled"
 /** How a backup the user cancelled begins its error, also in manifests that recorded it as Failed. */
 export const BACKUP_CANCELLED_MESSAGE = "Backup cancelled by you."
 
+export const LICENSE_INSTALL_LIMIT = "This tenant already has 5 active installations. Deactivate one in the app or the customer portal."
 export const ORGANIZATION_LICENSE_MESSAGE = "This tenant already has an organization license."
 export const ORGANIZATION_LICENSE_GUIDANCE = 'This tenant has an organization license shared through another app registration than the one this sign-in used. This sign-in cannot use that license, and no trial can start. To use the license, remove the tenant from TenuVault and connect it again through that app registration. Choose "I already have an app registration" on the Connect step and enter its client ID, which an Entra administrator can find under App registrations.'
 /** The same for a tenant that is being set up: it is not saved yet, so there is nothing to remove. */

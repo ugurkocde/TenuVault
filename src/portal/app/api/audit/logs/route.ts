@@ -1,3 +1,4 @@
+import { executionMetadata } from "../../../../../main/api/execution-metadata"
 import { LOCAL_STORAGE_PREFIX } from "../../../../../shared/constants"
 import { isGuid } from "../../../../../shared/security"
 import { mainAuditSink } from "../../../../../main/api/audit-sink"
@@ -68,10 +69,13 @@ export async function POST(request: NextRequest) {
     })
 
     // Parse filter parameters
+    const mcp = executionMetadata.getStore()?.trigger === "mcp"
     const auditFilter: AuditLogFilter = {
       tenantId,
       startDate: filter?.startDate ? new Date(filter.startDate) : undefined,
       endDate: filter?.endDate ? new Date(filter.endDate) : undefined,
+      requireTenantStamp: mcp && !local || undefined,
+      action: mcp && typeof filter?.action === "string" ? filter.action : undefined,
       eventTypes: filter?.eventTypes as AuditEventType[],
       severities: filter?.severities as AuditSeverity[],
       userIds: filter?.userIds,
@@ -89,7 +93,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Query logs
-    const queued = await storageService.retryPending(tenantId)
+    const queued = mcp ? null : await storageService.retryPending(tenantId)
     const pendingCount = mainAuditSink()?.pendingForStorage(account, tenant) ?? queued
     const logs = await storageService.queryLogs(auditFilter)
 

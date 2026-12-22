@@ -111,6 +111,8 @@ describe("Conditional Access registry types", () => {
     const body = buildRestorePlan(strengths, strength(), { prefix: "[Restored]" }).create.body
     expect(body.displayName).toBe("[Restored] TenuVault verify st")
     expect((body.displayName as string).length).toBeLessThanOrEqual(30)
+    // A prefix that leaves too little of the name would give different strengths the same name.
+    expect(() => buildRestorePlan(strengths, strength(), { prefix: "[CHG0012345 Dec]" })).toThrow("at most 15 characters")
     for (const key of ["policyType", "requirementsSatisfied", "id", "combinationConfigurations@odata.context"]) expect(body).not.toHaveProperty(key)
     expect(body.combinationConfigurations).toEqual([{ "@odata.type": "#microsoft.graph.fido2CombinationConfiguration", appliesToCombinations: ["fido2"], allowedAAGUIDs: ["de1e552d-db1d-4423-a619-566b625cdc84"] }])
     // A replacement fits the name too, for a backup edited to hold a longer one.
@@ -239,6 +241,16 @@ describe("Restoring Conditional Access", () => {
   it("refuses a policy whose excluded group is gone, because the exclusion would protect nobody", async () => {
     const { graph, writes } = fakeGraph({ [`identity/conditionalAccess/namedLocations/${LOCATION}`]: { id: LOCATION }, [`identity/conditionalAccess/authenticationStrength/policies/${STRENGTH}`]: { id: STRENGTH } })
     const outcome = await new Restorer(graph, { mode: "copy", assignments: false, granted: PERMITTED }).restore(path, policy())
+    expect(outcome).toMatchObject({ success: false, action: "skipped" })
+    expect(outcome.error).toContain(`excluded group ${BREAK_GLASS}`)
+    expect(writes).toEqual([])
+  })
+
+  it("still verifies an excluded group when its ID was a target of an Intune assignment remap", async () => {
+    const { graph, writes } = fakeGraph({ [`identity/conditionalAccess/namedLocations/${LOCATION}`]: { id: LOCATION }, [`identity/conditionalAccess/authenticationStrength/policies/${STRENGTH}`]: { id: STRENGTH } })
+    const restorer = new Restorer(graph, { mode: "copy", assignments: false, granted: PERMITTED })
+    restorer.mapGroups([{ sourceId: "old-group", targetId: BREAK_GLASS }])
+    const outcome = await restorer.restore(path, policy())
     expect(outcome).toMatchObject({ success: false, action: "skipped" })
     expect(outcome.error).toContain(`excluded group ${BREAK_GLASS}`)
     expect(writes).toEqual([])

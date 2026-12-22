@@ -1,8 +1,10 @@
+import windowsManifest from "./fixtures/oib/windows-conflicts-manifest.json"
 import { describe, expect, it } from "vitest"
 import { compareAdminTemplate, compareFlat, compareSettings, validatePolicy } from "../src/shared/oib/compare"
 import { policyGate, typeGate, type TenantProfile } from "../src/shared/oib/licensing"
 import { catalogPolicies, extractOibId, parseManifest } from "../src/shared/oib/manifest"
-import { baseName, compareToTenant, compareVersions, policyVersion } from "../src/shared/oib/match"
+import { conflictPairs, deployedConflictPairs, nonReciprocalConflicts, overlappingConflictAssignments } from "../src/shared/oib/conflicts"
+import { canUpdateInPlace, baseName, compareToTenant, compareVersions, policyVersion } from "../src/shared/oib/match"
 import { parseReportPayload, REPORT_LIMITS, statusTone, toCsv } from "../src/shared/oib/report"
 import { TENANT_ID, oibComparisonReport, oibValidationReport } from "./pdf-report-fixtures"
 import type { OibPolicy, TenantPolicy } from "../src/shared/oib/types"
@@ -15,20 +17,20 @@ const D = "288E75FB-FA36-4161-8A92-EE638D902C06"
 
 const policy = (name: string, extra: Partial<OibPolicy> = {}): OibPolicy => ({
   source: `WINDOWS/IntuneManagement/SettingsCatalog/${name}.json`, name, folder: "ConfigurationPolicies", policyType: "SettingsCatalog",
-  previousVersions: [], replacements: [], skuRequirements: "", licenseRequirements: "", status: "active", ...extra,
+  previousVersions: [], replacements: [], conflicts: [], skuRequirements: "", licenseRequirements: "", status: "active", ...extra,
 })
 const tenant = (id: string, name: string, oibId?: string, folder = "ConfigurationPolicies"): TenantPolicy => ({ id, name, folder, oibId })
 
 describe("PolicyManifest.json", () => {
   it("reads entries, normalises OIBID lists and skips invalid entries", () => {
     const manifest = parseManifest({ oibVersion: "3.8", policies: [
-      { oibId: A.toLowerCase(), name: " Win - OIB - SC - A - v3.8 ", policyType: "SettingsCatalog", status: "active", supersededBy: "", previousVersions: [B, { oibId: C }], skuRequirements: "Enterprise", licenseRequirements: "" },
+      { oibId: A.toLowerCase(), name: " Win - OIB - SC - A - v3.8 ", policyType: "SettingsCatalog", status: "active", supersededBy: "", conflicts: [B.toLowerCase(), { oibId: C }], previousVersions: [B, { oibId: C }], skuRequirements: "Enterprise", licenseRequirements: "" },
       { oibId: "not-a-guid", name: "Broken" },
       { oibId: D, name: "Win - OIB - SC - Old - v3.0", status: "deprecated", supersededBy: A },
     ] })
     expect(manifest.version).toBe("v3.8")
     expect(manifest.entries).toHaveLength(2)
-    expect(manifest.entries[0]).toMatchObject({ oibId: A, name: "Win - OIB - SC - A - v3.8", previousVersions: [B, C], supersededBy: [], skuRequirements: "Enterprise" })
+    expect(manifest.entries[0]).toMatchObject({ oibId: A, name: "Win - OIB - SC - A - v3.8", previousVersions: [B, C], supersededBy: [], conflicts: [], skuRequirements: "Enterprise" })
     expect(manifest.entries[1]).toMatchObject({ status: "deprecated", supersededBy: [A] })
     expect(() => parseManifest({})).toThrow()
   })
@@ -41,8 +43,8 @@ describe("PolicyManifest.json", () => {
 
   it("joins files with manifest entries by name, then file name, and lists deprecated entries", () => {
     const manifest = parseManifest({ policies: [
-      { oibId: A, name: "Win - OIB - ES - Firewall - v3.1", policyType: "EndpointSecurity", licenseRequirements: "MDE", previousVersions: [B] },
-      { oibId: C, name: "Win - OIB - Compliance - Password - v3.1", policyType: "CompliancePolicies" },
+      { oibId: A, name: "Win - OIB - ES - Firewall - v3.1", policyType: "EndpointSecurity", licenseRequirements: "MDE", previousVersions: [B], conflicts: [C] },
+      { oibId: C, name: "Win - OIB - Compliance - Password - v3.1", policyType: "CompliancePolicies", conflicts: [A] },
       { oibId: D, name: "Win - OIB - SC - Retired - v3.0", status: "deprecated", supersededBy: [A] },
     ] })
     const { policies, deprecated } = catalogPolicies([
@@ -50,10 +52,50 @@ describe("PolicyManifest.json", () => {
       { source: "WINDOWS/IntuneManagement/CompliancePolicies/Win - OIB - Compliance - Password - v3.1.json", name: "Renamed in file", folder: "CompliancePolicies" },
       { source: "WINDOWS/IntuneManagement/SettingsCatalog/Win - OIB - ES - Unlisted - v3.0.json", name: "Win - OIB - ES - Unlisted - v3.0", folder: "ConfigurationPolicies" },
     ], manifest)
-    expect(policies[0]).toMatchObject({ oibId: A, policyType: "EndpointSecurity", licenseRequirements: "MDE", previousVersions: [B] })
+    expect(policies[0]).toMatchObject({ oibId: A, policyType: "EndpointSecurity", licenseRequirements: "MDE", previousVersions: [B], conflicts: [{ oibId: C, name: "Win - OIB - Compliance - Password - v3.1" }] })
     expect(policies[1]).toMatchObject({ oibId: C, policyType: "CompliancePolicies" })
     expect(policies[2]).toMatchObject({ oibId: undefined, policyType: "EndpointSecurity" })
     expect(deprecated).toEqual([{ oibId: D, name: "Win - OIB - SC - Retired - v3.0", replacements: [{ oibId: A, name: "Win - OIB - ES - Firewall - v3.1" }] }])
+  })
+
+  it("resolves the Windows manifest's deployed conflict even if the deprecated policy has no file", () => {
+    const [deprecated, active, unrelated] = windowsManifest.policies
+    const manifest = parseManifest({ ...windowsManifest, policies: [
+      deprecated,
+      { ...active, conflicts: [deprecated!.oibId.toLowerCase(), "00000000-0000-0000-0000-000000000000"] },
+      { ...unrelated, conflicts: undefined },
+    ] })
+    const { policies } = catalogPolicies([{ source: "policy.json", name: active!.name, folder: "ConfigurationPolicies" }], manifest)
+    expect(policies[0]?.conflicts).toEqual([{ oibId: deprecated!.oibId, name: deprecated!.name }])
+    expect(deployedConflictPairs(policies, new Set([active!.oibId.toLowerCase(), deprecated!.oibId]))).toHaveLength(1)
+    expect(manifest.entries[2]?.conflicts).toEqual([])
+    expect(catalogPolicies([{ source: "policy.json", name: active!.name, folder: "ConfigurationPolicies" }], null).policies[0]?.conflicts).toEqual([])
+  })
+
+  describe("OIB policy conflicts", () => {
+    it("pairs one-directional declarations once and reports non-reciprocal or unknown references", () => {
+      const a = policy("A", { oibId: A, conflicts: [{ oibId: B, name: "B" }, { oibId: C, name: "Missing" }] })
+      const b = policy("B", { oibId: B, conflicts: [{ oibId: A, name: "A" }] })
+      const c = policy("C", { oibId: C })
+      expect(conflictPairs([a, b, c])).toEqual([
+        { first: { oibId: A, name: "A" }, second: { oibId: B, name: "B" } },
+        { first: { oibId: A, name: "A" }, second: { oibId: C, name: "C" } },
+      ])
+      expect(nonReciprocalConflicts([a, b, c])).toEqual([{ oibId: A, conflictOibId: C }])
+      expect(deployedConflictPairs([a, b, c], new Set([A, B]))).toEqual([{ first: { oibId: A, name: "A" }, second: { oibId: B, name: "B" } }])
+    })
+
+    it("only reports overlapping included groups or matching all-user/all-device targets", () => {
+      const pair = { first: { oibId: A, name: "A" }, second: { oibId: B, name: "B" } }
+      const group = (id: string) => ({ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: id } })
+      const allUsers = { target: { "@odata.type": "#microsoft.graph.allLicensedUsersAssignmentTarget" } }
+      const allDevices = { target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }
+      const excluded = { target: { "@odata.type": "#microsoft.graph.exclusionGroupAssignmentTarget", groupId: "same" } }
+      expect(overlappingConflictAssignments([pair], new Map([[A, [group("SAME"), allUsers, excluded]], [B, [group("same"), allUsers]]])))
+        .toEqual([{ conflict: pair, targets: ["group:same", "all-users"] }])
+      expect(overlappingConflictAssignments([pair], new Map([[A, [allDevices]], [B, [allDevices]]]))[0]?.targets).toEqual(["all-devices"])
+      expect(overlappingConflictAssignments([pair], new Map([[A, [group("one")]], [B, [group("two")]]]))).toEqual([])
+    })
   })
 })
 
@@ -122,6 +164,15 @@ describe("matching with the tenant", () => {
     expect(compareToTenant(pack, [], [tenant("1", "Win - OIB - SC - Edge - v3.6", B), tenant("2", "Edge copy", C)]).matches[0]).toMatchObject({ status: "duplicate", method: "oibid" })
     expect(compareToTenant(pack, [], [tenant("1", "Win - OIB - SC - Edge - v3.6", B), tenant("2", "Win - OIB - SC - Edge - v3.8")]).matches[0])
       .toMatchObject({ status: "current", method: "name", tenant: { id: "2" }, legacy: [{ id: "1" }] })
+  })
+
+  it("only updates an outdated OIBID match in place when the policy type agrees", () => {
+    const latest = policy("Baseline v3.8", { oibId: A, previousVersions: [B] })
+    const older = tenant("older", "Baseline v3.6", B, "DeviceConfigurations")
+    const [match] = compareToTenant([latest], [], [older]).matches
+    expect(match?.status).toBe("outdated")
+    expect(canUpdateInPlace(match!, latest.folder)).toBe(false)
+    expect(canUpdateInPlace(match!, older.folder)).toBe(true)
   })
 
   it("never hides a newer tenant copy when comparing against an older release", () => {
@@ -198,6 +249,18 @@ describe("setting comparison", () => {
   it("validates only supported folders", () => {
     expect(validatePolicy("AppProtectionIOS", {}, {})).toBeUndefined()
     expect(validatePolicy("DriverUpdateProfiles", { approvalType: "manual" }, { approvalType: "manual" })?.compliant).toBe(true)
+  })
+
+  it("names settings and child settings with the given labeler", () => {
+    const names: Record<string, string> = { device_vendor_msft_b: "Setting B", device_vendor_msft_b_child: "Child level", device_vendor_msft_c: "Setting C" }
+    const label = (id: string) => names[id] ?? `Derived ${id}`
+    const oib = [choice("device_vendor_msft_b", "b_1", [simple("device_vendor_msft_b_child", 5).settingInstance]), simple("device_vendor_msft_c", 3)]
+    const live = [choice("device_vendor_msft_b", "b_1", [simple("device_vendor_msft_b_child", 6).settingInstance]), simple("device_vendor_msft_extra", 1)]
+    const result = validatePolicy("ConfigurationPolicies", { settings: oib } as never, { settings: live } as never, label)!
+    expect(result.mismatches[0]).toMatchObject({ label: "Setting B", oibValue: "5", tenantValue: "6" })
+    expect(result.mismatches[0]!.path).toContain("› Child level")
+    expect(result.oibOnly[0]!.label).toBe("Setting C")
+    expect(result.tenantOnly[0]!.label).toBe("Derived device_vendor_msft_extra")
   })
 })
 

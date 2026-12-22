@@ -1,7 +1,7 @@
 import { allows, type Feature } from "../../../shared/plans"
 import { baselineSignals } from "../baseline-upgrades/service"
 import type { SignalProvider, WorkSignal } from "../contracts"
-import type { FeatureDeps } from "../deps"
+import { canRead, type FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
 import { signals as hygieneSignals } from "../hygiene"
 import type { Stored } from "../records"
@@ -153,7 +153,7 @@ export function saveSchedule(deps: FeatureDeps, tenantId: string, change: Partia
 
 /** Reads the backup list through the app's own route, mapping sign-in failures to "auth". */
 async function listBackups(deps: FeatureDeps, tenantId: string): Promise<BackupListing> {
-  if (!deps.actor(tenantId)) return { outcome: "auth", backups: [] }
+  if (!canRead(deps, tenantId)) return { outcome: "auth", backups: [] }
   try {
     const response = await deps.api("/api/list-backups", tenantId)
     const body = (await response.json().catch(() => null)) as { backups?: unknown; error?: unknown } | null

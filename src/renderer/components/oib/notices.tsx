@@ -1,3 +1,4 @@
+import { i18n, type Language, UiText, uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useRef, useState } from "react"
 import { CheckCircle2, Info, X } from "lucide-react"
 import { cn } from "~/lib/utils"
@@ -24,7 +25,7 @@ export async function saveFile(data: string, fileName: string, encoding: "utf8" 
   try {
     return saved(await bridge.reports.saveFile(data, fileName, encoding), fileName)
   } catch (error) {
-    return { saved: false, fileName, error: errorText(error, `${fileName} could not be saved.`) }
+    return { saved: false, fileName, error: errorText(error, uiText("oib.fileNameCouldNotBe", { fileName })) }
   }
 }
 
@@ -35,14 +36,15 @@ export const saveText = (content: string, fileName: string, _type?: string): Pro
 export async function savePdf(report: ReportPayload, fileName: string): Promise<SaveResult> {
   const name = fileName.endsWith(".pdf") ? fileName : `${fileName}.pdf`
   try {
-    return saved(await bridge.reports.savePdf(report, name), name)
+    return saved(await bridge.reports.savePdf({ ...report, language: i18n.language as Language }, name), name)
   } catch (error) {
-    return { saved: false, fileName: name, error: errorText(error, "The PDF could not be saved.") }
+    return { saved: false, fileName: name, error: errorText(error, uiText("oib.thePdfCouldNotBe")) }
   }
 }
 
 /** "Saved <file>" with its path, "Nothing was saved" when cancelled, or the error. */
 export function Notice({ result, onDismiss, className }: { result: SaveResult | null; onDismiss?: () => void; className?: string }) {
+  const ui = useUiText()
   const ref = useRef<HTMLDivElement>(null)
   // A notice drawn under a button near the window edge would go unseen; bring it into view (no effect when it is already visible).
   useEffect(() => { if (result) ref.current?.scrollIntoView({ block: "nearest" }) }, [result])
@@ -51,10 +53,12 @@ export function Notice({ result, onDismiss, className }: { result: SaveResult | 
   return <div ref={ref} role={result.error ? "alert" : "status"} className={cn("flex items-start gap-3 rounded-2xl px-4 py-3 text-sm", result.error ? "bg-red-50 text-red-800" : result.saved ? "bg-green-50 text-green-900" : "bg-gray-50 text-gray-800", className)}>
     <Icon className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
     <div className="min-w-0 flex-1">
-      <p>{result.error ? result.error : result.saved ? <>{result.path ? "Saved" : "Exported"} <strong className="font-medium">{result.fileName}</strong>.</> : "Nothing was saved."}</p>
+      <p>{result.error ? result.error : result.saved ? result.path
+        ? <UiText id="oib.savedFileName" values={{ fileName: result.fileName }} components={{ strong: <strong className="font-medium" /> }} />
+        : <UiText id="oib.exportedFileName" values={{ fileName: result.fileName }} components={{ strong: <strong className="font-medium" /> }} /> : ui("oib.nothingWasSaved")}</p>
       {result.path && <p className="mt-0.5 break-all text-xs opacity-80">{result.path}</p>}
     </div>
-    {onDismiss && <button type="button" onClick={onDismiss} className="-mr-1 -mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full opacity-70 hover:opacity-100" aria-label="Dismiss"><X className="h-4 w-4" aria-hidden="true" /></button>}
+    {onDismiss && <button type="button" onClick={onDismiss} className="-mr-1 -mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full opacity-70 hover:opacity-100" aria-label={ui("common.dismiss")}><X className="h-4 w-4" aria-hidden="true" /></button>}
   </div>
 }
 
@@ -69,7 +73,7 @@ export function useSaveNotice() {
     /** Runs an export (saveFile, saveText or savePdf) and keeps its result for the notice. */
     async save(action: () => SaveResult | Promise<SaveResult>) {
       setSaving(true); setResult(null)
-      try { setResult(await action()) } catch (error) { setResult({ saved: false, fileName: "", error: errorText(error, "The export failed.") }) } finally { setSaving(false) }
+      try { setResult(await action()) } catch (error) { setResult({ saved: false, fileName: "", error: errorText(error, uiText("oib.theExportFailed")) }) } finally { setSaving(false) }
     },
   }
 }

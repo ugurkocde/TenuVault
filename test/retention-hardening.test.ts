@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto"
+import { containerProperties } from "./fixtures/container-properties"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -19,7 +20,7 @@ import { verifyHalf } from "../src/main/backup/retention-verification"
 import { legacyAzureReader, legacyRecoveryFingerprint, registerStorageToken } from "../src/main/storage/azure-seal"
 import { handleLocalBlobRequest, localAccountFromUrl } from "../src/main/storage/blob-emulator"
 import { BlobProtectedError, LocalBlobStore } from "../src/main/storage/local-blob-store"
-import { backupBlobName, backupContainer, backupStoragePath, untrustedTimeMarker } from "../src/shared/backup-storage"
+import { LARGE_BACKUP_CONTAINER, backupBlobName, backupContainer, backupStoragePath, untrustedTimeMarker } from "../src/shared/backup-storage"
 import { BACKUP_CONTAINER, BACKUP_OWNER_FILE, localStorageAccountName } from "../src/shared/constants"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
 import { indexPath } from "../src/shared/large-backup"
@@ -58,6 +59,11 @@ function setupAzure(options: {
   serverTime?: () => Date | null
   graphTime?: () => Date | null
   override?: (url: URL, request: Request) => Response | Promise<Response> | undefined
+  /** Properties Azure adds for a file when a listing asks for immutability policies and legal holds. */
+  protection?: (name: string) => string
+  /** Holds and time policies of a whole container. */
+  container?: (name: string) => Parameters<typeof containerProperties>[2]
+  policyDays?: ConstructorParameters<typeof BackupEngine>[0]["containerPolicyDays"]
 } = {}) {
   vi.useFakeTimers()
   vi.setSystemTime(NOW)
@@ -75,7 +81,7 @@ function setupAzure(options: {
     const url = new URL(sent.url)
     const container = url.pathname.split("/")[1] ?? ""
     const rawName = decodeURIComponent(url.pathname.slice(`/${container}/`.length))
-    const name = container === "tenuvault-large-backups" && rawName.startsWith("payload/") ? rawName.slice("payload/".length) : rawName
+    const name = container === LARGE_BACKUP_CONTAINER && rawName.startsWith("payload/") ? rawName.slice("payload/".length) : rawName
     const key = `${container}/${rawName}`
     calls.push({ name, request: sent })
     const overridden = options.override?.(url, sent)
@@ -87,6 +93,8 @@ function setupAzure(options: {
       }
       return Response.json({ id: url.pathname.split("/").at(-1), assignments: [] })
     }
+    const properties = containerProperties(url, sent.method, options.container?.(container))
+    if (properties) return properties
     if (url.searchParams.get("comp") === "list") {
       const prefix = url.searchParams.get("prefix") ?? ""
       const delimiter = url.searchParams.get("delimiter")
@@ -102,8 +110,8 @@ function setupAzure(options: {
           }))].map(stored => stored.endsWith(delimiter)
             ? `<BlobPrefix><Name>${stored}</Name></BlobPrefix>`
             : `<Blob><Name>${stored}</Name><Properties><Etag>${etagOf(`${container}/${stored}`)}</Etag></Properties></Blob>`)
-        : names.map(stored => `<Blob><Name>${stored}</Name><Properties><Content-Length>${saved.get(`${container}/${stored}`)!.byteLength}</Content-Length><Etag>${etagOf(`${container}/${stored}`)}</Etag></Properties></Blob>`)
-      return new Response(`<Blobs>${entries.join("")}</Blobs>`)
+        : names.map(stored => `<Blob><Name>${stored}</Name><Properties><Content-Length>${saved.get(`${container}/${stored}`)!.byteLength}</Content-Length><Etag>${etagOf(`${container}/${stored}`)}</Etag>${options.protection?.(stored) ?? ""}</Properties></Blob>`)
+      return new Response(`<EnumerationResults><Blobs>${entries.join("")}</Blobs><NextMarker /></EnumerationResults>`)
     }
     if (sent.method === "PUT") {
       if (!url.search) writeBlob(key, Buffer.from(await sent.arrayBuffer()))
@@ -138,6 +146,7 @@ function setupAzure(options: {
     getToken: async () => { registerStorageToken("token", TENANT); return "token" },
     retentionDays: () => options.retention ?? 30,
     retentionLimits: options.limits,
+    containerPolicyDays: options.policyDays,
     retentionProgress: options.progress,
     recoveryKeyFingerprint: () => legacyRecoveryFingerprint(keys),
   })
@@ -693,14 +702,14 @@ describe("candidate-local failures, discovery budget, and newest-backup progress
       const engine = createEngine()
       const written = JSON.parse(saved.get(keyOf(`${currentFolder}/metadata.json`))!.toString("utf8")) as Record<string, unknown>
       const writer = new BlobWriter((engine as unknown as { deps: { fetch: typeof fetch } }).deps.fetch, "contoso", async () => "token")
-      const pending: Array<(beforeDelete: () => void) => Promise<number>> = []
+      const pending: Array<(beforeDelete: () => void, checkRule: () => void) => Promise<number>> = []
       const job = { id: "test-job", tenantId: TENANT, storageAccountName: "contoso", status: "Running", log: [] as string[], results: { notices: [] as Array<{ level: string; message: string }> } }
       const controller = new AbortController()
       const keyFingerprint = (engine as unknown as { deps: { recoveryKeyFingerprint?: () => string } }).deps.recoveryKeyFingerprint?.()
       await (engine as unknown as {
         applyRetention: (...args: unknown[]) => Promise<number>
       }).applyRetention(job, writer, currentFolder, written, pending, controller.signal, NOW.getTime() + 5_000, keyFingerprint, { candidates: 32, requests: 100, bytes: 20_000 })
-      for (const task of pending) await task(() => {})
+      for (const task of pending) await task(() => {}, () => {})
     }
 
     // Subcase A: Run 3 with SAME C finishes via persisted receipts and cleans up state.newest.
@@ -785,6 +794,386 @@ describe("candidate-local failures, discovery budget, and newest-backup progress
     expect(deletedRun).toBeGreaterThan(0)
     expect(deletedRun).toBeLessThanOrEqual(6)
     expect(has(`${older}metadata.json`)).toBe(false)
+  })
+})
+
+describe("retention of assigned groups in Azure backups", () => {
+  const pilot = "aaaa0000-0000-4000-8000-000000000001"
+  const broad = "aaaa0000-0000-4000-8000-000000000002"
+  const groupsFile = "assigned-groups.json"
+  function withGroups(azure: ReturnType<typeof setupAzure>, prefix: string, completeness: Record<string, boolean>) {
+    const groups = Object.fromEntries(Object.entries(completeness).map(([id, complete]) => [id, {
+      id, displayName: "Pilot", description: null, mailNickname: "pilot", groupTypes: [], securityEnabled: true,
+      mailEnabled: false, members: [], ...(!complete ? { membersIncomplete: true } : {}),
+    }]))
+    const data = { version: 2, capturedAt: NOW.toISOString(), groups }
+    azure.folder(prefix)
+    azure.seed(prefix + groupsFile, data)
+    azure.seed(prefix + "metadata.json", {
+      ...COMPLETE_MANIFEST, FormatVersion: 2,
+      AssignedGroups: { file: groupsFile, count: Object.keys(groups).length, sha256: sha256(data) },
+    })
+  }
+
+  it("keeps the newest complete membership of each group across partial reads and resumed verification", async () => {
+    const progress = memoryStore()
+    const azure = setupAzure({ progress })
+    const older = "backup-2026-07-01-020000/"
+    const lastBroad = "backup-2026-08-01-020000/"
+    const lastPilot = "backup-2026-08-02-020000/"
+    const anchor = "backup-2026-10-01-020000/"
+    withGroups(azure, older, { [pilot]: true, [broad]: true })
+    withGroups(azure, lastBroad, { [pilot]: false, [broad]: true })
+    withGroups(azure, lastPilot, { [pilot]: true, [broad]: false })
+    withGroups(azure, anchor, { [pilot]: false, [broad]: false })
+    progress.set(`${TENANT}/contoso/false`, JSON.stringify({
+      latest: anchor, reviews: { [anchor]: { attempts: 0, files: { "DeviceConfigurations/Old.json": "stale" } } },
+    }))
+    const job = await runBackup(azure.createEngine())
+    expect(azure.has(older + groupsFile), job.log.join("\n")).toBe(false)
+    expect(azure.has(lastBroad + groupsFile)).toBe(true)
+    expect(azure.has(lastPilot + groupsFile)).toBe(true)
+
+    // A verified replacement for only one group should free exactly one old backup.
+    withGroups(azure, "backup-2026-10-02-020000/", { [pilot]: true })
+    await vi.advanceTimersByTimeAsync(1000)
+    await runBackup(azure.createEngine())
+    expect(azure.has(lastPilot + groupsFile)).toBe(false)
+    expect(azure.has(lastBroad + groupsFile)).toBe(true)
+  })
+
+  describe("version-level immutability", () => {
+    const old = "backup-2026-08-01-020000/", newer = "backup-2026-10-01-020000/"
+    /** This Azure would accept every delete, so only the check before the cleanup can keep the files. */
+    const protectedAzure = (properties: string, listing?: (url: URL) => Response | undefined) => {
+      const azure = setupAzure({
+        protection: name => name.endsWith("Old.json") ? properties : "",
+        override: url => url.searchParams.has("include") ? listing?.(url) : undefined,
+      })
+      for (const prefix of [old, newer]) {
+        azure.folder(prefix)
+        azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+      }
+      return azure
+    }
+    const deletes = (azure: ReturnType<typeof setupAzure>) => azure.calls.filter(call => call.request.method === "DELETE" && call.name.startsWith(old))
+
+    const refusal = (code?: string, status = 400) => new Response(null, { status, headers: code ? { "x-ms-error-code": code } : {} })
+
+    it.each([
+      ["an active policy", "<ImmutabilityPolicyUntilDate>Fri, 01 Jan 2100 00:00:00 GMT</ImmutabilityPolicyUntilDate><ImmutabilityPolicyMode>unlocked</ImmutabilityPolicyMode>", "ends on 2100-01-01"],
+      ["a legal hold", "<LegalHold>true</LegalHold>", "protected by the storage account's immutability policy or legal hold"],
+      ["an unreadable legal hold", "<LegalHold />", "in a readable form"],
+      ["an unreadable policy end", "<ImmutabilityPolicyUntilDate />", "in a readable form"],
+      ["a policy without an end", "<ImmutabilityPolicyMode>locked</ImmutabilityPolicyMode>", "in a readable form"],
+    ])("keeps the whole backup when one file has %s", async (_name, properties, message) => {
+      const azure = protectedAzure(properties)
+      const job = await runBackup(azure.createEngine())
+      expect(deletes(azure)).toEqual([])
+      expect(azure.has(`${old}metadata.json`)).toBe(true)
+      expect(job.log.join("\n")).toContain("Kept 1 older backup protected by")
+      expect(job.log.join("\n")).toContain(message)
+    })
+
+    it.each([
+      ["an expired policy", "<ImmutabilityPolicyUntilDate>Wed, 01 Jan 2020 00:00:00 GMT</ImmutabilityPolicyUntilDate><LegalHold>false</LegalHold>", undefined],
+      ["an account that does not know the listing options", "", () => refusal("InvalidQueryParameterValue")],
+    ])("removes the expired backup with %s", async (_name, properties, listing) => {
+      const azure = protectedAzure(properties, listing)
+      const job = await runBackup(azure.createEngine())
+      expect(azure.has(`${old}metadata.json`), job.log.join("\n")).toBe(false)
+      expect(azure.has(`${newer}metadata.json`)).toBe(true)
+    })
+
+    it.each(["first", "last"])("keeps a backup the options were refused for when the account answered them for the %s one", async answered => {
+      const other = "backup-2026-08-02-020000/"
+      const [named, refused] = answered === "first" ? [other, old] : [old, other]
+      const azure = protectedAzure("<LegalHold>true</LegalHold>", url => url.searchParams.get("prefix") === refused ? refusal("InvalidQueryParameterValue") : undefined)
+      azure.folder(other)
+      azure.seed(`${other}metadata.json`, COMPLETE_MANIFEST)
+      const job = await runBackup(azure.createEngine())
+      expect(azure.calls.filter(call => call.request.method === "DELETE" && [named, refused].some(prefix => call.name.startsWith(prefix)))).toEqual([])
+      expect(job.log.join("\n")).toContain("Kept 1 older backup protected by")
+      expect(job.log.join("\n")).toContain("did not report the protection of every file")
+    })
+
+    it("keeps the whole backup when a hold is placed after the first check", async () => {
+      let held = false
+      const azure = setupAzure({
+        protection: name => held && name === `${old}metadata.json` ? "<LegalHold>true</LegalHold>" : "",
+        // The replacements are leased between the first check and the first delete.
+        override: url => { if (url.searchParams.get("comp") === "lease") held = true; return undefined },
+      })
+      for (const prefix of [old, newer]) {
+        azure.folder(prefix)
+        azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+      }
+      const job = await runBackup(azure.createEngine())
+      expect(held).toBe(true)
+      expect(deletes(azure)).toEqual([])
+      expect(job.log.join("\n")).toContain("Kept 1 older backup protected by")
+    })
+
+    describe("a time policy on the whole container", () => {
+      const at = (hours: number) => new Date(NOW.getTime() - 60 * 86_400_000 + hours * 3_600_000).toUTCString()
+      /** The manifest is written after the payload, so it expires last. Azure refuses files that have not expired. */
+      const policyAzure = (metadataHours: number, options: { days?: number | Error; dates?: boolean; refuseOptions?: boolean; breakOff?: boolean } = {}) => {
+        let optionsRefused = false
+        const refused = (url: URL) => {
+          if (url.searchParams.get("prefix") !== old) return false
+          if (url.searchParams.has("include")) optionsRefused = true
+          return optionsRefused && !url.searchParams.has("include")
+        }
+        const written = (name: string) => name.startsWith(old) ? at(name.endsWith("metadata.json") ? metadataHours : -5) : NOW.toUTCString()
+        const azure = setupAzure({
+          container: name => ({ timePolicy: name === BACKUP_CONTAINER }),
+          policyDays: async () => { if (options.days instanceof Error) throw options.days; return options.days },
+          protection: name => options.dates === false ? "" : `<Creation-Time>${written(name)}</Creation-Time><Last-Modified>${written(name)}</Last-Modified>`,
+          override: (url, request) => {
+            const datesListing = refused(url)
+            return options.refuseOptions && (url.searchParams.has("include") || url.searchParams.has("marker")) ? refusal("InvalidQueryParameterValue")
+            // The first listing of the backup without the options after they were refused is the one for the dates.
+            : options.breakOff && datesListing ? new Response(`<EnumerationResults><Blobs><Blob><Name>${old}DeviceConfigurations/Old.json</Name><Properties><Last-Modified>${at(-5)}</Last-Modified><Creation-Time>${at(-5)}</Creation-Time></Properties></Blob></Blobs><NextMarker>page-2</NextMarker></EnumerationResults>`)
+            : request.method === "DELETE" && Date.parse(written(decodeURIComponent(url.pathname).slice(BACKUP_CONTAINER.length + 2))) + 60 * 86_400_000 > NOW.getTime()
+            ? refusal("BlobImmutableDueToPolicy", 409) : undefined
+          },
+        })
+        for (const prefix of [old, newer]) {
+          azure.folder(prefix)
+          azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+        }
+        return azure
+      }
+
+      it("keeps the whole backup until its last file has expired", async () => {
+        const azure = policyAzure(1, { days: 60 })
+        const job = await runBackup(azure.createEngine())
+        expect(deletes(azure)).toEqual([])
+        expect(job.log.join("\n")).toContain("ends on 2026-10-12")
+        const expired = policyAzure(-1, { days: 60 })
+        const removed = await runBackup(expired.createEngine())
+        expect(expired.has(`${old}metadata.json`), removed.log.join("\n")).toBe(false)
+        expect(expired.has(`${old}DeviceConfigurations/Old.json`)).toBe(false)
+      })
+
+      it.each([[1, "keeps"], [-1, "removes"]])("reads the dates without the options when the account refuses them (%s h, %s it)", async (hours, outcome) => {
+        const azure = policyAzure(hours as number, { days: 60, refuseOptions: true })
+        const job = await runBackup(azure.createEngine())
+        if (outcome === "keeps") expect(deletes(azure)).toEqual([])
+        expect(azure.has(`${old}metadata.json`), job.log.join("\n")).toBe(outcome === "keeps")
+        expect(azure.has(`${old}DeviceConfigurations/Old.json`)).toBe(outcome === "keeps")
+      })
+
+      it("ends with the job when the lookup of the length never answers", async () => {
+        let asked!: () => void
+        const waiting = new Promise<void>(resolve => { asked = resolve })
+        const azure = setupAzure({
+          container: name => ({ timePolicy: name === BACKUP_CONTAINER }),
+          policyDays: () => { asked(); return new Promise(() => {}) },
+        })
+        for (const prefix of [old, newer]) {
+          azure.folder(prefix)
+          azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+        }
+        const engine = azure.createEngine()
+        const job = engine.start({ tenantId: TENANT, clientId: "client", storageAccountName: "contoso", scope: DEVICE_CONFIG_SCOPE })
+        await waiting
+        engine.cancel(job.id)
+        await engine.waitForJob(job)
+        expect(job.endTime).toBeDefined()
+        expect(deletes(azure)).toEqual([])
+      })
+
+      it("sees a hold placed while it asks for the length of the policy", async () => {
+        let asked = 0
+        const long = "Wed, 01 Jan 2020 00:00:00 GMT"
+        const azure = setupAzure({
+          container: name => ({ timePolicy: name === BACKUP_CONTAINER, legalHold: name === BACKUP_CONTAINER && asked >= 2 }),
+          // Asked while planning and once more right before deleting.
+          policyDays: async () => { asked++; return 30 },
+          protection: () => `<Creation-Time>${long}</Creation-Time><Last-Modified>${long}</Last-Modified>`,
+        })
+        for (const prefix of [old, newer]) {
+          azure.folder(prefix)
+          azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+        }
+        const job = await runBackup(azure.createEngine())
+        expect(asked).toBe(2)
+        expect(deletes(azure), job.log.join("\n")).toEqual([])
+      })
+
+      it("sees a hold on a file that is placed while it looks at the container", async () => {
+        let looks = 0
+        const long = "Wed, 01 Jan 2020 00:00:00 GMT"
+        const azure = setupAzure({
+          override: (url, request) => { if (request.method === "GET" && url.searchParams.get("restype") === "container" && !url.searchParams.has("comp")) looks++; return undefined },
+          protection: name => `<Creation-Time>${long}</Creation-Time><Last-Modified>${long}</Last-Modified>${looks >= 2 && name === `${old}metadata.json` ? "<LegalHold>true</LegalHold>" : ""}`,
+        })
+        for (const prefix of [old, newer]) {
+          azure.folder(prefix)
+          azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+        }
+        const job = await runBackup(azure.createEngine())
+        expect(looks).toBe(2)
+        expect(deletes(azure), job.log.join("\n")).toEqual([])
+      })
+
+      it("keeps the backup when the listing of the dates breaks off", async () => {
+        const azure = policyAzure(-1, { days: 60, refuseOptions: true, breakOff: true })
+        const job = await runBackup(azure.createEngine())
+        expect(deletes(azure), job.log.join("\n")).toEqual([])
+      })
+
+      it.each([
+        ["the length is unknown", { days: undefined }, "whose length could not be read"],
+        ["the lookup of its length fails", { days: new Error("Sign in again") }, "whose length could not be read"],
+        ["the listing has no dates", { days: 60, dates: false }, "did not report the protection of every file"],
+      ])("keeps the backup and says why when %s", async (_name, options, reason) => {
+        const azure = policyAzure(-1, options)
+        const job = await runBackup(azure.createEngine())
+        expect(deletes(azure)).toEqual([])
+        expect(job.log.join("\n")).toContain(reason)
+      })
+    })
+
+    it.each(["true, true", "yes", ""])("keeps the backup when a proxy changed the hold of the container to '%s'", async value => {
+      const azure = setupAzure({ override: (url, request) => {
+        const properties = containerProperties(url, request.method)
+        properties?.headers.set("x-ms-has-legal-hold", value)
+        return properties
+      } })
+      for (const prefix of [old, newer]) {
+        azure.folder(prefix)
+        azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+      }
+      const job = await runBackup(azure.createEngine())
+      expect(deletes(azure), job.log.join("\n")).toEqual([])
+      expect(job.log.join("\n")).toContain("did not report the protection of every file")
+    })
+
+    it("still removes other backups when the listing of one is too large to review", async () => {
+      const other = "backup-2026-08-02-020000/"
+      const azure = setupAzure({
+        limits: { candidates: 32, requests: 1_000, bytes: 200_000 },
+        override: url => url.searchParams.has("include") && url.searchParams.get("prefix") === other ? new Response("x".repeat(300_000)) : undefined,
+      })
+      for (const prefix of [old, other, newer]) {
+        azure.folder(prefix)
+        azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+      }
+      const job = await runBackup(azure.createEngine())
+      expect(azure.calls.filter(call => call.request.method === "DELETE" && call.name.startsWith(other))).toEqual([])
+      expect(azure.has(`${old}metadata.json`), job.log.join("\n")).toBe(false)
+    })
+
+    it("keeps the whole backup while a file has a snapshot", async () => {
+      const azure = protectedAzure("", url => url.searchParams.get("prefix") === old && url.searchParams.get("include")!.includes("snapshots")
+        ? new Response(`<EnumerationResults><Blobs>${["metadata.json", "DeviceConfigurations/Old.json", BACKUP_OWNER_FILE].map(name => `<Blob><Name>${old}${name}</Name><Properties /></Blob>`).join("")}<Blob><Name>${old}metadata.json</Name><Snapshot>2026-09-01T00:00:00.0000000Z</Snapshot><Properties><LegalHold>true</LegalHold></Properties></Blob></Blobs></EnumerationResults>`) : undefined)
+      const job = await runBackup(azure.createEngine())
+      expect(deletes(azure)).toEqual([])
+      expect(job.log.join("\n")).toContain("because Azure snapshots of their files exist")
+      expect(job.log.join("\n")).not.toContain("did not report the protection")
+    })
+
+    it("asks for the length of a policy again after a failed answer", async () => {
+      const other = "backup-2026-08-02-020000/", long = "Wed, 01 Jan 2020 00:00:00 GMT"
+      let asked = 0
+      const azure = setupAzure({
+        container: name => ({ timePolicy: name === BACKUP_CONTAINER }),
+        policyDays: async () => { if (++asked === 1) throw new Error("Azure did not answer"); return 30 },
+        protection: () => `<Creation-Time>${long}</Creation-Time><Last-Modified>${long}</Last-Modified>`,
+      })
+      for (const prefix of [old, other, newer]) {
+        azure.folder(prefix)
+        azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+      }
+      const job = await runBackup(azure.createEngine())
+      expect([old, other].filter(prefix => azure.has(`${prefix}metadata.json`)), job.log.join("\n")).toHaveLength(1)
+    })
+
+    it("asks for the container again after a failed answer", async () => {
+      const other = "backup-2026-08-02-020000/"
+      let asked = 0
+      const azure = setupAzure({ override: (url, request) => request.method === "GET" && url.searchParams.get("restype") === "container" && !url.searchParams.has("comp") && ++asked === 1 ? refusal("AuthorizationPermissionMismatch", 403) : undefined })
+      for (const prefix of [old, other, newer]) {
+        azure.folder(prefix)
+        azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+      }
+      const job = await runBackup(azure.createEngine())
+      expect([old, other].filter(prefix => azure.has(`${prefix}metadata.json`)), job.log.join("\n")).toHaveLength(1)
+    })
+
+    it.each([
+      ["is refused", () => refusal("AuthorizationPermissionMismatch", 403)],
+      ["is a sign-in page", () => new Response("<html>Sign in to the network</html>")],
+      ["gets no answer", () => { throw new TypeError("fetch failed") }],
+      ["repeats a page", () => new Response("<EnumerationResults><Blobs></Blobs><NextMarker>same</NextMarker></EnumerationResults>")],
+    ])("still removes other backups when the lookup of one %s", async (_name, answer) => {
+      const other = "backup-2026-08-02-020000/"
+      const azure = protectedAzure("", url => url.searchParams.get("prefix") === old ? answer() : undefined)
+      azure.folder(other)
+      azure.seed(`${other}metadata.json`, COMPLETE_MANIFEST)
+      const running = runBackup(azure.createEngine())
+      // Moves the clock over the waits between attempts.
+      let finished = false
+      void running.finally(() => { finished = true }).catch(() => {})
+      while (!finished) await vi.advanceTimersByTimeAsync(1_000)
+      const job = await running
+      expect(deletes(azure)).toEqual([])
+      expect(azure.has(`${other}metadata.json`), job.log.join("\n")).toBe(false)
+      expect(azure.has(`${newer}metadata.json`)).toBe(true)
+      expect(job.log.join("\n")).toContain("did not report the protection of every file")
+    })
+
+    it.each([
+      ["is refused", () => refusal("AuthorizationPermissionMismatch", 403)],
+      ["is refused for the whole account", () => refusal("AuthorizationFailure", 403)],
+      ["fails without a reason from Azure", () => refusal()],
+      ["is refused on a later page", (url: URL) => url.searchParams.has("marker") ? refusal("InvalidQueryParameterValue")
+        : new Response(`<EnumerationResults><Blobs><Blob><Name>${old}metadata.json</Name><Properties /></Blob></Blobs><NextMarker>page-2</NextMarker></EnumerationResults>`)],
+      ["leaves out a file", () => new Response(`<EnumerationResults><Blobs><Blob><Name>${old}metadata.json</Name><Properties /></Blob></Blobs></EnumerationResults>`)],
+      ["is cut off", () => new Response(`<?xml version="1.0"?><EnumerationResults><Blobs><Blob><Name>${old}`)],
+      ["is that nothing exists", () => new Response(null, { status: 404 })],
+      ["is no listing", () => new Response("<html>Sign in to the network</html>")],
+    ])("deletes nothing when the answer about the protection %s", async (_name, listing) => {
+      const azure = protectedAzure("", listing)
+      const job = await runBackup(azure.createEngine())
+      expect(deletes(azure)).toEqual([])
+      expect(job.status).toBe("Completed")
+    })
+  })
+
+  it("will not resume an interrupted deletion when the only complete group replacement is gone", async () => {
+    const old = "backup-2026-08-01-020000/"
+    const newer = "backup-2026-10-01-020000/"
+    let interrupt = true
+    const azure = setupAzure({
+      progress: memoryStore(),
+      override: (url, request) => {
+        if (interrupt && request.method === "DELETE" && url.pathname.endsWith(old + groupsFile)) {
+          return new Response(null, { status: 409, headers: { "x-ms-error-code": "BlobImmutableDueToPolicy" } })
+        }
+      },
+    })
+    withGroups(azure, old, { [pilot]: true })
+    withGroups(azure, newer, { [pilot]: true })
+    const first = await runBackup(azure.createEngine())
+    expect(first.log.join("\n")).toContain("Retention partly removed")
+    expect(azure.has(old + "DeviceConfigurations/Old.json")).toBe(false)
+    expect(azure.has(old + groupsFile)).toBe(true)
+
+    interrupt = false
+    withGroups(azure, newer, { [pilot]: false })
+    await vi.advanceTimersByTimeAsync(1000)
+    const second = await runBackup(azure.createEngine())
+    expect(azure.has(old + groupsFile), second.log.join("\n")).toBe(true)
+    expect(azure.has(old + "metadata.json")).toBe(true)
+
+    withGroups(azure, newer, { [pilot]: true })
+    await vi.advanceTimersByTimeAsync(1000)
+    const third = await runBackup(azure.createEngine())
+    expect(azure.has(old + groupsFile), third.log.join("\n")).toBe(false)
+    expect(azure.has(old + "metadata.json")).toBe(false)
   })
 })
 
@@ -1086,12 +1475,18 @@ describe("replacement protection, deletion journal, cursor safety, and per-backu
       }
       let failSecondItem = true
       let mutateLargeReplacement = false
+      let held = false
+      let refuseRoots = false
       let currentLargeFolder = () => ""
       const { fetch, has, seed, keys } = setupAzure({
         progress,
+        protection: name => held && name.endsWith(`${item2.id}.json`) ? "<LegalHold>true</LegalHold>" : "",
         override: (url, req) => {
           if (url.hostname === "graph.microsoft.com") {
             return Response.json({ value: [] })
+          }
+          if (refuseRoots && url.searchParams.has("include") && url.searchParams.get("prefix") === target) {
+            return new Response(null, { status: 400, headers: { "x-ms-error-code": "InvalidQueryParameterValue" } })
           }
           if (failSecondItem && req.method === "DELETE" && url.pathname.endsWith(`${target}AuthorizationPolicy/${item2.id}.json`)) {
             return new Response(null, { status: 409, headers: { "x-ms-error-code": "BlobImmutableDueToPolicy" } })
@@ -1130,6 +1525,30 @@ describe("replacement protection, deletion journal, cursor safety, and per-backu
       expect(job1.log.join("\n")).toContain("Retention partly removed")
       expect(has(`${target}AuthorizationPolicy/${item2.id}.json`)).toBe(true)
       expect(has(`${target}metadata.json`)).toBe(true)
+
+      // A legal hold on the remaining payload also stops a resumed deletion of a large backup.
+      failSecondItem = false
+      held = true
+      await vi.advanceTimersByTimeAsync(1_000)
+      const engHeld = createLargeEngine()
+      const jobHeld = engHeld.start({ tenantId: TENANT, clientId: "client", storageAccountName: "contoso", scope: largeScope })
+      await engHeld.waitForJob(jobHeld)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(jobHeld.log.join("\n")).toContain("Kept 1 older backup protected by")
+      expect(has(`${target}AuthorizationPolicy/${item2.id}.json`)).toBe(true)
+      expect(has(`${target}metadata.json`)).toBe(true)
+      held = false
+
+      // The account answers the options for the payload, so refusing them for the root records leaves those unknown.
+      refuseRoots = true
+      await vi.advanceTimersByTimeAsync(1_000)
+      const engRefused = createLargeEngine()
+      const jobRefused = engRefused.start({ tenantId: TENANT, clientId: "client", storageAccountName: "contoso", scope: largeScope })
+      await engRefused.waitForJob(jobRefused)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(has(`${target}AuthorizationPolicy/${item2.id}.json`)).toBe(true)
+      expect(has(`${target}metadata.json`)).toBe(true)
+      refuseRoots = false
 
       // Run 2 mutates the replacing large backup before cleanup commits -> must stop deleting and keep target.
       failSecondItem = false
@@ -1550,7 +1969,7 @@ describe("deletion journal tampering and binding guards", () => {
           }))].map(stored => stored.endsWith("/")
             ? `<BlobPrefix><Name>${stored}</Name></BlobPrefix>`
             : `<Blob><Name>${stored}</Name><Properties><Etag>${etags.get(`${container}/${stored}`) ?? '"x"'}</Etag></Properties></Blob>`)
-          return new Response(`<Blobs>${entries.join("")}</Blobs>`)
+          return new Response(`<EnumerationResults><Blobs>${entries.join("")}</Blobs><NextMarker /></EnumerationResults>`)
         }
         return undefined
       },

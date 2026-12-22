@@ -70,9 +70,9 @@ it("keeps off Windows 365 out of Intune readiness and sign-in coverage", () => {
   expect(area(off)).toMatchObject({ permissions: "present", missing: [], areas: expect.arrayContaining([expect.objectContaining({ id: "windows365", enabled: false })]) })
   expect(area(on)).toMatchObject({ permissions: "missing", missing: ["CloudPC.Read.All"], areas: expect.arrayContaining([expect.objectContaining({ id: "windows365", enabled: true })]) })
   const coverage = (report: typeof off) => report.coverage?.find(row => row.service === "intune")
-  expect(coverage(off)?.folders).toHaveLength(41)
+  expect(coverage(off)?.folders).toHaveLength(56)
   expect(coverage(off)?.readable).toEqual(coverage(off)?.folders)
-  expect(coverage(on)?.folders).toHaveLength(45)
+  expect(coverage(on)?.folders).toHaveLength(60)
   expect(coverage(on)?.readable).toEqual(coverage(off)?.readable)
 })
 

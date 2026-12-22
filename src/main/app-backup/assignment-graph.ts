@@ -1,5 +1,8 @@
 const GUID = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"
-const allowed = new RegExp(`^/beta/(?:deviceAppManagement/mobileApps/${GUID}/assignments|devices\\(deviceId='${GUID}'\\)/transitiveMemberOf|groups/${GUID}|deviceManagement/assignmentFilters/${GUID})$`)
+const allowed = new RegExp(`^/beta/(?:deviceAppManagement/mobileApps/${GUID}/assignments|devices\\(deviceId='${GUID}'\\)/transitiveMemberOf|users/${GUID}/transitiveMemberOf|groups/${GUID}|deviceManagement/(?:assignmentFilters/${GUID}|managedDevices(?:/${GUID}/users)?))$`)
+const guid = new RegExp(`^${GUID}$`, "i")
+export const assignmentId = (value: unknown) => typeof value === "string" && value.length === 36 && guid.test(value) ? value.toLowerCase() : null
+export const assignmentText = (value: unknown, max = 300) => typeof value === "string" ? value.slice(0, max) : ""
 
 export class AssignmentReadError extends Error {
   constructor(readonly status: number | null) { super(status === null ? "Assignment information could not be read completely. Retry when Microsoft is reachable." : `Microsoft refused the assignment check (HTTP ${status}). Check the tenant's Microsoft session and read permissions.`) }
@@ -32,10 +35,12 @@ export function assignmentReader(token: string, fetchImpl: typeof fetch = fetch)
     finally { reader.releaseLock() }
   }
   async function list(path: string, limit: number): Promise<Record<string, unknown>[]> {
-    const resource = new URL(path, "https://graph.microsoft.com").pathname, seen = new Set<string>(), rows: Record<string, unknown>[] = []
-    let next = new URL(path, "https://graph.microsoft.com").href
+    const initial = new URL(path, "https://graph.microsoft.com"), seen = new Set<string>(), rows: Record<string, unknown>[] = []
+    const filter = initial.searchParams.get("$filter")
+    let next = initial.href
     while (next) {
-      if (seen.has(next) || seen.size >= 100 || new URL(next).pathname !== resource) throw new AssignmentReadError(null)
+      const page = new URL(next), filters = page.searchParams.getAll("$filter")
+      if (seen.has(next) || seen.size >= 100 || page.pathname !== initial.pathname || filters.length > 1 || (filters.length === 1 && filters[0] !== filter)) throw new AssignmentReadError(null)
       seen.add(next)
       const body = await get(next)
       if (!Array.isArray(body.value) || body.value.some(row => !row || typeof row !== "object" || Array.isArray(row))) throw new AssignmentReadError(null)

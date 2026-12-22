@@ -12,8 +12,8 @@ vi.mock("~/contexts/TenantContext", () => ({
   useSelectedTenant: () => ({ selectedTenant: mocks.tenant, selectedTenantId: mocks.tenant.id, setSelectedTenantId: vi.fn() }),
   useTenantOperations: () => ({ updateTenant: vi.fn() }),
 }))
-vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() } } }))
-vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => "pro" }))
+vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() }, backups: { retention: async () => ({ days: 30 }) } } }))
+vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => "pro", useLicense: () => ({ status: null, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
 vi.mock("@desktop/lib/backup-list", () => ({ useBackupList: () => ({ backups: [{
   id: "backup", timestamp: "2026-11-15T02:00:00Z", status: "Completed", totalPolicies: 2, counts: { DeviceConfigurations: 2 },
   scope: null, size: 2048, duration: 30,
@@ -137,5 +137,14 @@ it("returns a new service selection to the first bounded inventory page", async 
   expect(container.textContent).toContain("Inventory page 1.")
   const reads = fetcher.mock.calls.filter(([url]) => String(url) === "/api/list-backup-contents")
   expect(JSON.parse(String(reads.at(-1)![1]?.body)).largePage).toBe(0)
-  expect(container.textContent).toContain("0 of 1 selected")
+  expect(container.textContent).toContain("0 of 1 item on this page selected")
+})
+
+it("hides the contents filter on Schedule and preserves it when returning to Restore", async () => {
+  mockReads(async () => Response.json({}))
+  const router = await render()
+  await act(async () => { await router.navigate("/portal/backup?service=intune&tab=schedule") })
+  expect(filter()).toBeNull()
+  await click("Restore")
+  expect(filter().value).toBe("intune")
 })

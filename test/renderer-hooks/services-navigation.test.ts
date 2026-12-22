@@ -16,9 +16,9 @@ vi.mock("~/contexts/TenantContext", () => ({
 }))
 vi.mock("@desktop/lib/bridge", () => ({ bridge: {
   services: { status: mocks.status }, health: { onChanged: (listener: typeof mocks.changed) => { mocks.changed = listener; return () => { mocks.changed = undefined } } },
-  license: { open: vi.fn() }, backups: {},
+  license: { open: vi.fn() }, backups: { retention: async () => ({ days: 30 }) },
 } }))
-vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => "pro" }))
+vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => "pro", useLicense: () => ({ status: null, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
 vi.mock("@desktop/lib/backup-list", () => ({ useBackupList: () => ({ backups: [{
   id: "backup", timestamp: "2026-11-15T02:00:00Z", status: "Completed", totalPolicies: 10, counts: { DeviceConfigurations: 2, ConditionalAccessPolicies: 3, DeviceRegistrationPolicy: 4, AuthenticationContexts: 1 },
   scope: { excluded: [], description: "Everything" }, size: 2048, duration: 30,
@@ -29,7 +29,7 @@ vi.mock("@desktop/components/ServiceBackupNotice", () => ({ ServiceBackupNotice:
 vi.mock("~/components/tenants/backup-progress-modal", () => ({ BackupProgressModal: () => null }))
 vi.mock("~/components/backup/backup-changes-dialog", () => ({ BackupChangesDialog: () => null }))
 vi.mock("~/components/backup/restore-wizard", () => ({ RestoreWizard: () => null }))
-import { ServicesNavigation } from "../../src/renderer/components/ServicesNavigation"
+import { useServicePages } from "../../src/renderer/components/ServicesNavigation"
 import BackupRestorePage from "../../src/portal/app/portal/backup/page"
 import { matchesBackupService } from "../../src/renderer/lib/backup-service"
 
@@ -45,7 +45,11 @@ beforeEach(() => {
   root = createRoot(container)
 })
 afterEach(() => { act(() => root.unmount()); container.remove(); vi.unstubAllGlobals() })
-const sidebar = () => createElement(ServicesNavigation, { linkClass: (active: boolean) => active ? "active" : "inactive" })
+function ServiceLinks() {
+  const pages = useServicePages(active => active ? "active" : "inactive")
+  return createElement("section", { "aria-label": "Services" }, pages.map(page => page.link))
+}
+const sidebar = () => createElement(ServiceLinks)
 function Frame() { return createElement("div", null, sidebar(), createElement(Outlet)) }
 async function render(url = "/portal/backup", content: ReactNode = null) {
   const router = createMemoryRouter([{ element: createElement(Frame), children: [{ path: "/portal/backup", element: content }, { path: "/portal/settings", element: createElement("p", null, "Services and permissions") }] }], { initialEntries: [url] })
@@ -179,7 +183,7 @@ it("narrows page contents and trends by service and restores All for an unknown 
   expect(contents()).toContain("Device registration policy")
   expect(contents()).not.toContain("Device configuration")
   expect(trends()).not.toContain("Device configuration")
-  const select = container.querySelector<HTMLSelectElement>("#backup-service")!
+  let select = container.querySelector<HTMLSelectElement>("#backup-service")!
   expect([...select.options].map(option => option.textContent)).toEqual(["All", "Entra ID", "Intune"])
   expect(select.value).toBe("entra")
   await act(async () => { select.value = "intune"; select.dispatchEvent(new Event("change", { bubbles: true })) })
@@ -190,7 +194,10 @@ it("narrows page contents and trends by service and restores All for an unknown 
   await act(async () => { [...container.querySelectorAll("button")].find(button => button.textContent === "Schedule")!.click() })
   expect(router.state.location.search).toBe("?service=intune&tab=schedule")
   expect(active()).toBe("Intune")
+  expect(container.querySelector("#backup-service")).toBeNull()
   await navigate(router, -1)
+  select = container.querySelector<HTMLSelectElement>("#backup-service")!
+  expect(select.value).toBe("intune")
   await act(async () => { select.value = "entra"; select.dispatchEvent(new Event("change", { bubbles: true })) })
   expect(contents()).toContain("Authentication contexts")
   expect(contents()).not.toContain("Device configuration")

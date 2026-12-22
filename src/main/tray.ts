@@ -1,4 +1,5 @@
 import { app, Menu, nativeImage, Tray, type MenuItemConstructorOptions } from "electron"
+import { nativeText } from "./language"
 import trayIcon from "../../resources/tray.png?asset"
 import trayTemplate from "../../resources/trayTemplate.png?asset"
 
@@ -9,30 +10,30 @@ export interface TrayActions {
   quit: () => void
 }
 
-export function trayMenuTemplate(actions: TrayActions, backgroundRunnerInstalled: boolean): MenuItemConstructorOptions[] {
+export function trayMenuTemplate(actions: TrayActions, closedAppBackupsActive: boolean): MenuItemConstructorOptions[] {
   const next = actions.nextBackup()
   return [
-    { label: "Open TenuVault", click: () => actions.open() },
-    { label: "Back up all tenants now", click: () => actions.backUpAll() },
+    { label: nativeText("Open TenuVault"), click: () => actions.open() },
+    { label: nativeText("Back up all tenants now"), click: () => actions.backUpAll() },
     { type: "separator" },
-    { label: next ? `Next backup: ${next}` : "No scheduled backups", enabled: false },
+    { label: nativeText(next ? `Next backup: ${next}` : "No scheduled backups"), enabled: false },
     { type: "separator" },
-    ...(backgroundRunnerInstalled ? [{ label: "Background restart may reopen TenuVault within five minutes", enabled: false }] : []),
-    { label: `Quit ${app.getName()}`, click: () => actions.quit() },
+    ...(closedAppBackupsActive ? [{ label: nativeText("Backups also run when TenuVault is closed"), enabled: false }] : []),
+    { label: nativeText(`Quit ${app.getName()}`), click: () => actions.quit() },
   ]
 }
 
 /** System tray (Windows) or menu bar (macOS) icon that keeps scheduled backups running. */
 export class AppTray {
   private tray: Tray | null = null
-  private backgroundRunnerInstalled = false
+  private closedAppBackupsActive = false
   /** False when the icon image could not be loaded (for example a packaging mistake). */
   iconLoaded = false
 
   constructor(private readonly actions: TrayActions) {}
 
-  setBackgroundRunnerInstalled(installed: boolean): void {
-    this.backgroundRunnerInstalled = installed
+  setClosedAppBackupsActive(active: boolean): void {
+    this.closedAppBackupsActive = active
     this.refresh()
   }
 
@@ -51,7 +52,7 @@ export class AppTray {
   refresh(): void {
     if (!this.tray) return
     this.tray.setContextMenu(
-      Menu.buildFromTemplate(trayMenuTemplate(this.actions, this.backgroundRunnerInstalled)),
+      Menu.buildFromTemplate(trayMenuTemplate(this.actions, this.closedAppBackupsActive)),
     )
   }
 }

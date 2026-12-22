@@ -1,4 +1,5 @@
 import type { Item } from "./registry"
+import { isGuid } from "../security"
 
 /**
  * Where an admin opens a restored object: the Intune admin center, or the Entra admin center for
@@ -6,6 +7,8 @@ import type { Item } from "./registry"
  * were checked against a live tenant in November 2026. Directory configuration opens its setting
  * area; policies with no dedicated portal editor open the applications or Conditional Access list.
  * A link never invents the parameters of an individual object page.
+ * As an exception, `entraUserLink` adds a user ID to the overview address and is marked inexact
+ * because the address has yet to be verified in a live admin center.
  */
 
 const INTUNE = "https://intune.microsoft.com"
@@ -28,6 +31,8 @@ const APPS = (page: string) => intune(`Microsoft_Intune_DeviceSettings/AppsMenu/
 const ENROLLMENT = (page: string) => intune(`Microsoft_Intune_DeviceSettings/DevicesEnrollmentMenu/~/${page}`, false)
 export const TENANT_ADMIN = (page: string) => intune(`Microsoft_Intune_DeviceSettings/TenantAdminMenu/~/${page}`, false)
 const ROLES = (page: string) => intune(`Microsoft_Intune_DeviceSettings/RolesLandingMenuBlade/~/${page}`, false)
+/** Not yet checked against a live admin center: Tenant administration > Connectors and tokens. */
+const CONNECTORS = (page: string) => intune(`Microsoft_Intune_DeviceSettings/TenantAdminConnectorsMenu/~/${page}`, false)
 const SECURITY = (page: string) => intune(`Microsoft_Intune_Workflows/SecurityManagementMenu/~/${page}`, false)
 const CONDITIONAL_ACCESS = (page: string) => entra(`Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/${page}`, false)
 
@@ -43,6 +48,8 @@ const APP_PROTECTION_TYPE: Record<string, string> = {
   AppProtectionIOS: "#microsoft.graph.iosManagedAppProtection",
   AppProtectionAndroid: "#microsoft.graph.androidManagedAppProtection",
   AppProtectionWindows: "#microsoft.graph.windowsManagedAppProtection",
+  // Not yet checked against a live admin center: Intune lists these with the app protection policies.
+  WindowsInformationProtectionMdm: "#microsoft.graph.mdmWindowsInformationProtectionPolicy",
 }
 
 /** Device limit and platform restrictions have their own lists; the rest (such as the enrollment status page) are under Windows enrollment. */
@@ -151,7 +158,8 @@ export function adminCenterLink(folder: string, id: string, item: Item = {}): Ad
     case "Remediations": return intune(`Microsoft_Intune_Enrollment/UXAnalyticsScriptMenu/~/properties/id/${enc(id)}/scriptName/${enc(name)}/isFirstParty~/false`, true)
     case "AppProtectionIOS":
     case "AppProtectionAndroid":
-    case "AppProtectionWindows": {
+    case "AppProtectionWindows":
+    case "WindowsInformationProtectionMdm": {
       const type = str(item["@odata.type"]) || APP_PROTECTION_TYPE[folder]!
       return intune(`Microsoft_Intune/PolicyInstanceMenuBlade/~/0/policyId/${enc(id)}/policyOdataType/${enc(type)}/policyName/${enc(name)}`, true)
     }
@@ -163,7 +171,11 @@ export function adminCenterLink(folder: string, id: string, item: Item = {}): Ad
     case "CompliancePolicySettings": return intune("Microsoft_Intune_DeviceSettings/DevicesComplianceMenu/~/policySettings", true)
 
     case "GroupPolicyConfigurations":
+    case "ImportedAdmxFiles":
     case "HardwareConfigurations": return DEVICES("configuration")
+    case "SModeSupplementalPolicies": return APPS("overview")
+    case "CorporateDeviceIdentifiers": return ENROLLMENT("corporateDeviceIdentifiers")
+    case "BuiltInRoleAssignments": return ROLES("roles")
     case "ComplianceSettingsPolicies":
     case "ComplianceScripts":
     case "NotificationTemplates": return DEVICES("compliance")
@@ -193,6 +205,17 @@ export function adminCenterLink(folder: string, id: string, item: Item = {}): Ad
     case "TermsAndConditions": return TENANT_ADMIN("termsAndConditions")
     case "Branding": return TENANT_ADMIN("companyPortalBranding")
     case "MultiAdminApprovalPolicies": return TENANT_ADMIN("multiAdminApproval")
+    // Not yet checked against a live admin center.
+    case "DerivedCredentials": return intune("Microsoft_Intune_DeviceSettings/TenantAdminConnectorsMenu/~/derivedCredentials", false)
+    case "IosProvisioningProfiles": return intune("Microsoft_Intune_DeviceSettings/AppsIosMenu/~/iosAppProvisioningProfiles", false)
+    case "ApplePushCertificate": return ENROLLMENT("appleEnrollment")
+    case "VppTokens": return CONNECTORS("appleVppTokens")
+    case "CertificateConnectors": return CONNECTORS("certificateConnectors")
+    case "MobileThreatDefenseConnectors": return CONNECTORS("mobileThreatDefense")
+    case "DeviceManagementPartners": return CONNECTORS("partnerDeviceManagement")
+    case "ComplianceManagementPartners": return CONNECTORS("partnerCompliance")
+    case "RemoteAssistancePartners": return CONNECTORS("remoteAssistancePartners")
+    case "ManagedGooglePlay": return CONNECTORS("managedGooglePlay")
     case "NamedLocations": return CONDITIONAL_ACCESS("NamedLocations")
     case "AuthenticationStrengths": return CONDITIONAL_ACCESS("AuthStrengths")
     default: return undefined
@@ -208,6 +231,11 @@ export function adminCenterListLink(folder: string): AdminLink | undefined {
     case "EndpointSecurityIntents": return SECURITY("overview")
     default: return undefined
   }
+}
+
+/** A user's overview page in Entra, where an admin resets sign-in. Only a GUID reaches the address. */
+export function entraUserLink(id: string): AdminLink | undefined {
+  return isGuid(id) ? entra(`Microsoft_AAD_UsersAndTenants/UserProfileMenuBlade/~/overview/userId/${id}`, false) : undefined
 }
 
 /** The same link opened in a given tenant, so an admin of several tenants lands in the right one. */

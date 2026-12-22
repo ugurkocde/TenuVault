@@ -1,12 +1,15 @@
+import type { RetentionQuality } from "../../../shared/backup-retention"
 import type { BackupCoverageIssue } from "../../../shared/tenant-connection"
 
 /** A backup as /api/list-backups describes it. */
 export interface BackupSummary {
   id: string
   timestamp: string
+  profile?: string
   /** How the backup started; null for backups made before this was recorded. */
   type: "manual" | "scheduled" | "tray" | null
   status: string
+  failedItemsOnly?: true
   totalPolicies: number
   /** Items per registry folder. */
   counts?: Record<string, number>
@@ -20,6 +23,8 @@ export interface BackupSummary {
   /** Stored bytes per registry folder, from the same listing as `counts`. */
   sizes?: Record<string, number>
   scope: { excluded: string[]; included?: string[]; description: string } | null
+  /** What the backup is worth as a monthly or yearly copy, or null when it cannot be one. */
+  retentionQuality?: RetentionQuality | null
   failures?: number
   skippedTypes?: string[]
   failedTypes?: string[]
@@ -38,6 +43,7 @@ export interface BackupSummary {
   /** Compared with the newest older comparable backup; null when there is none. */
   changes: { added: number; modified: number; removed: number } | null
   comparedWith: string | null
+  baselineByFolder?: Record<string, string>
   unknownTypes?: string[]
   legacyReadFailure?: boolean
   /** Why the metadata could not be read, when it could not. */
@@ -54,28 +60,7 @@ export interface BackupTenant {
 export const TRIGGER_LABEL: Record<NonNullable<BackupSummary["type"]>, string> = {
   manual: "Manual",
   scheduled: "Scheduled",
-  tray: "From tray",
-}
-
-export function formatDuration(value: BackupSummary["duration"]): string {
-  if (value === null || value === undefined || value === "") return "Not recorded"
-  if (typeof value === "string") return value
-  const hours = Math.floor(value / 3600)
-  const minutes = Math.floor((value % 3600) / 60)
-  const seconds = value % 60
-  return [hours && `${hours}h`, minutes && `${minutes}m`, (seconds || (!hours && !minutes)) && `${seconds}s`].filter(Boolean).join(" ")
-}
-
-export function formatSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB"
-  const units = ["B", "KB", "MB", "GB"]
-  let size = bytes
-  let unit = 0
-  while (size >= 1024 && unit < units.length - 1) {
-    size /= 1024
-    unit++
-  }
-  return `${unit === 0 || size >= 10 ? Math.round(size) : size.toFixed(1)} ${units[unit]}`
+  tray: "From tray", // i18n-ignore: shared with the main process, shown through uiKnown
 }
 
 export function formatDate(iso: string): string {
@@ -98,7 +83,7 @@ export function statusKind(status: string): StatusKind {
 
 export const STATUS_LABEL: Record<StatusKind, string> = {
   success: "Complete",
-  warning: "Completed with warnings",
+  warning: "Completed with warnings", // i18n-ignore: shared with the main process, shown through uiKnown
   failed: "Failed",
   cancelled: "Cancelled",
   running: "Running",
@@ -109,7 +94,7 @@ export function statusLabel(status: string, coverage?: BackupSummary["coverage"]
   const value = status.toLowerCase()
   if (value === "incomplete") return "Incomplete"
   if (value === "unavailable") return "Unavailable"
-  if (value === "unknown") return "Status unknown"
+  if (value === "unknown") return "Status unknown" // i18n-ignore: shared with the main process, shown through uiKnown
   const kind = statusKind(status)
   if (kind === "success" && coverage == null) return "Finished"
   if (kind === "success" && coverage === "incomplete") return "Completed"

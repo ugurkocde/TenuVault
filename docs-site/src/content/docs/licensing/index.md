@@ -5,7 +5,7 @@ description: Compare the Community, Pro and MSP plans and see which features eac
 
 TenuVault has three plans: Community, which is free, and the paid Pro and MSP plans. Every tenant you connect is licensed on its own, and the plan decides how many tenants you can use and which features are available for them.
 
-[App Backup](/apps/app-backup/) is free on every plan, including tenants outside paid coverage. Existing archives remain exportable while signed out and do not use the Community tenant allowance. Restoring a captured installer into a tenant other than the one it was captured from needs Pro, MSP or a Pro trial on record for that destination tenant. The limits below describe the other backup, restore and automation workflows.
+[App Backup](/apps/app-backup/) is free on every plan, including tenants outside paid coverage. Existing archives remain exportable while signed out and do not use the Community tenant allowance. Restoring a captured installer into a tenant other than the one it was captured from needs Pro, MSP or an active trial on record for that destination tenant. The limits below describe the other backup, restore and automation workflows.
 
 ## Plans at a glance
 
@@ -14,21 +14,25 @@ TenuVault has three plans: Community, which is free, and the paid Pro and MSP pl
 | Price | Free, no license key needed | Paid subscription | Paid subscription |
 | Tenants | 1 | 2 (for example production and test). A third tenant needs MSP | The number of tenants in your subscription. New subscriptions include 5; existing subscriptions keep their quantity (minimum 3) |
 | Installations per tenant | | 5 | 5 |
-| Free trial | | Up to 14 days per tenant, no card or email | |
+| Free trial | | Up to 14 days per tenant, no card or email | [Included when issued for MSP](#free-trial-no-card-needed) |
 
 ## Free trial, no card needed
 
-Connecting a new tenant starts its 14 day Pro trial automatically, with no card and no email needed. The License page shows the end date and days remaining from the server. An existing Community tenant can start the same trial itself: its dashboard shows a card, **Try Pro free for up to 14 days on this tenant**, once per tenant, and **Try Pro free** stays on the License page. Each tenant can use one trial within the service's retention period. Another installation joins the running trial at its existing end date. An installation has a limited number of trials, so a new tenant can be refused when that limit is reached. The app explains: "This installation has already started its available tenant trials."
+Connecting an eligible tenant starts a 14-day trial automatically. No card or email is needed. A **Pro trial** includes daily backups, full restore, drift revert and the other Pro features. The License page shows the end date and days remaining from the server. An existing Community tenant can start the same trial itself: its dashboard shows a card, **Try Pro free for up to 14 days on this tenant**, once per tenant, and **Try Pro free** stays on the License page. Each tenant can use one trial within the service's retention period. Another installation joins the running trial at its existing end date. An installation has a limited number of trials. You can start trials for up to two tenants per installation. The app explains: "This installation has already started its available tenant trials."
 
-The dashboard card appears only on an installation without a saved license key, even one that covers other tenants, and only for a signed-in Community tenant that no license covers, that never had a trial on this installation, while tenant trials are available, the installation has trials left and no choice of the Community tenant is pending. While it shows, the Community notice above the dashboard is hidden. **Start free trial** starts the trial for that tenant right away, with no card and no email, and the card is replaced by a **Pro trial** line with the days remaining. The trial lasts up to 14 days: when the tenant's trial already runs on another installation, it joins that trial with its existing end date. **Not now** hides the card for that tenant for good, also after a restart; you can still start the trial on the License page. When the trial service refuses the trial, the card shows the reason once and does not come back for that tenant. When the start fails for another reason, such as no connection to the trial service, the error stays on the dashboard until you close it, and you can try again later. Once the service says the installation has used its trials, no card is offered on it again, also after removing tenants or deactivating the license. Nothing in Community changes whether you start the trial or not. When the trial ends, this tenant continues on Community Free unless another tenant uses Community by then, in which case it needs a license; backups and settings are kept.
+<!-- nightly-0.7 -->
 
-During setup, open **Plan details** on **Storage** to see the newly started trial's end date and optional email form. On the Dashboard, the **Pro trial** line shows the days remaining. **What's included** opens the trial features and explains what happens at the end. **Get trial reminders** opens the optional email form. The address is sent only when you select **Email me setup tips and a reminder before the trial ends**. Close the line with **Dismiss Pro trial message** to hide it for this tenant.
+Starting with 0.7.0, the app also accepts trials that include MSP features when the licensing service issues them. Look for **Trial** on the License page. You can use all Pro features plus the cross-tenant dashboard, bulk actions, portfolio views and golden standards on up to two eligible tenants per installation. Each tenant needs its own coverage. Choose MSP to keep those cross-tenant features after the trial. Older versions continue to receive Pro trials.
+
+The dashboard card appears only on an installation without a saved license key, even one that covers other tenants, and only for a signed-in Community tenant that no license covers, that never had a trial on this installation, while tenant trials are available, the installation has trials left and no choice of the Community tenant is pending. While it shows, the Community notice above the dashboard is hidden. **Start free trial** starts the trial for that tenant right away, with no card and no email, and the card is replaced by a **Pro trial** or **Trial** line with the days remaining. The trial lasts up to 14 days: when the tenant's trial already runs on another installation, it joins that trial with its existing end date. **Not now** hides the card for that tenant for good, also after a restart; you can still start the trial on the License page. When the trial service refuses the trial, the card shows the reason once and does not come back for that tenant. When the start fails for another reason, such as no connection to the trial service, the error stays on the dashboard until you close it, and you can try again later. Once the service says the installation has used its trials, no card is offered on it again, also after removing tenants or deactivating the license. Nothing in Community changes whether you start the trial or not. When the trial ends, this tenant continues on Community Free unless another tenant uses Community by then, in which case it needs a license; backups and settings are kept.
+
+During setup, open **Plan details** on **Storage** to see the newly started trial's end date and optional email form. On the Dashboard, the **Pro trial** or **Trial** line shows the days remaining. **What's included** opens the trial features and explains what happens at the end. **Get trial reminders** opens the optional email form. The address is sent only when you select **Email me setup tips, trial reminders and how to keep Pro** or its MSP equivalent. Close the line with **Dismiss Pro trial message** or **Dismiss trial message** to hide it for this tenant.
 
 In the last five days, or up to fourteen days after expiry, choose **Need more time? Extend your trial** on the License page. This extension is available once per tenant. After expiry, the extension starts from the time you request it.
 
 After you dismiss the trial line, the app can show separate reminders starting five days and one day before the end, with the changes that apply to your setup. Afterwards, one tenant continues on Community Free. Backups and settings are kept, and Community keeps thirty days of backup history. Saved daily schedules run weekly, Azure backups pause, and paid automation pauses. With several trial tenants, you choose which continues on Community and can defer that choice. See [When paid coverage ends](#when-paid-coverage-ends).
 
-You can optionally submit an email address on the trial card or License page for setup tips and a reminder. The address is sent only when you press the button. Change it in the app during the trial, or choose **Remove the saved email address for this trial** on the License page of any installation that joined it, or use the unsubscribe link in each email at any time. See the [privacy policy](https://www.tenuvault.com/privacy).
+You can optionally submit an email address on the trial card or License page by pressing **Email me setup tips, trial reminders and how to keep Pro** or its MSP equivalent. You get up to 5 emails, from when you press the button until a week after the trial ends, each with a link to buy a plan. Your address is sent only when you press the button. Change it in the app during the trial, or choose **Remove the saved email address for this trial** on the License page of any installation that joined it, or use the unsubscribe link in each email at any time. See the [privacy policy](https://www.tenuvault.com/privacy).
 
 Trial keys that were emailed before tenant trials started keep their original end dates and reminders.
 
@@ -38,9 +42,9 @@ Click **Buy now** on [tenuvault.com/pricing](https://tenuvault.com/pricing) or o
 
 Use an email address at checkout that should own billing and keep the key, such as a shared IT or finance mailbox. The key, the invoices and the customer portal belong to that address, and the customer portal is where you see the full key again if it is lost (the app shows only its last four characters). Who enters the key does not matter: it is tied to the Microsoft tenant signed in to TenuVault, so a different admin can activate it.
 
-If your organization buys through procurement, yearly Pro and MSP plans are also available by quote, purchase order and invoice. Email [support@tenuvault.com](mailto:support@tenuvault.com) for a PDF quote; after your order you receive an invoice from Ugurlabs UG, payable by bank transfer.
+If your organization buys through procurement, yearly Pro and MSP plans are also available by quote, purchase order and invoice. [Get a PDF quote](https://www.tenuvault.com/quote) or email [support@tenuvault.com](mailto:support@tenuvault.com). After your order, you receive an invoice from Ugurlabs UG, payable by bank transfer.
 
-Eligible nonprofits can use Pro at no cost. Email [support@tenuvault.com](mailto:support@tenuvault.com) to request it.
+Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://www.tenuvault.com/nonprofits) or email [support@tenuvault.com](mailto:support@tenuvault.com).
 
 ## Features by plan
 
@@ -57,16 +61,18 @@ Eligible nonprofits can use Pro at no cost. Email [support@tenuvault.com](mailto
 | Backups in your own Azure storage account | | Yes | Yes |
 | Backup history | Up to 30 days | 7 days to 365 days, or forever | 7 days to 365 days, or forever |
 | Compare backups and detect drift | Yes | Yes | Yes |
+| [Local MCP](/mcp/) | | Yes | Yes |
 | Restore one item as a copy | Yes | Yes | Yes |
 | Restore several items at once | | Yes | Yes |
 | Replace items in place | | Yes | Yes |
 | Restore assignments | | Yes | Yes |
 | [Directory restore](/restore/identity/#groups) (Entra ID groups) | | Yes | Yes |
 | One click revert of drifted policies | | Yes | Yes |
+| [Recovery drill](/restore/recovery-drill/): timed restore of unassigned copies, a check against the backup and a PDF log | | Yes, in the same tenant | Yes, in the same or another tenant |
 | Audit log: view, search, export (JSON, CSV) and remove entries older than 90 days | | Yes | Yes |
 | OpenIntuneBaseline: New Deployment, Existing Deployment comparison and Policy Validation for Windows, macOS, Windows 365 and BYOD | Yes | Yes | Yes |
 | OpenIntuneBaseline: deploy new policies, with undo | Yes | Yes | Yes |
-| OpenIntuneBaseline: update outdated policies in place and **Fix drift** | | Yes | Yes |
+| OpenIntuneBaseline: review and apply policy updates and **Fix drift** | | Yes | Yes |
 | OpenIntuneBaseline: **Customize** your own baseline under My baselines | | Yes | Yes |
 | Native framework comparisons | Yes | Yes | Yes |
 | Framework PDF reports and CSV or JSON exports (except CIS Benchmarks) | Yes | Yes | Yes |
@@ -77,6 +83,7 @@ Eligible nonprofits can use Pro at no cost. Email [support@tenuvault.com](mailto
 | Baseline upgrades that keep your customizations | | Yes | Yes |
 | Dev to Prod settings promotion | | Yes | Yes |
 | [Copy to Tenants](/copy-to-tenants/): copy settings to other tenants | | Yes, one target per run | Yes |
+| [Restore a backup into another tenant](/restore/cross-tenant/) as unassigned copies | | Into the other tenant of your Pro license | Into any number of tenants |
 | Scheduled health review and notifications | | Yes | Yes |
 | [Change reports](/reports/): what changed and who changed it, as PDF, Markdown or JSON, and by email after every scheduled backup | | Yes | Yes |
 | Organization baseline customizations | | Yes | Yes |
@@ -89,7 +96,7 @@ Eligible nonprofits can use Pro at no cost. Email [support@tenuvault.com](mailto
 | **Check all** for drift across tenants (the [All tenants overview](/tenants/#the-all-tenants-overview) itself appears on any plan once two tenants are connected) | | | Yes |
 | Actions across several tenants: **Backup Selected**, **Copy to other tenants instead** when restoring, **Also deploy to** in OpenIntuneBaseline | | | Yes |
 
-:::note[Included in 0.2.0]
+:::note
 Community includes New Deployment, Existing Deployment comparison, Policy Validation and deployment of new policies for every OpenIntuneBaseline platform, and framework PDF, CSV and JSON reports for every framework except CIS Benchmarks. Audit-log access requires Pro or MSP. After a plan ends, saved CIS Benchmarks assessments stay readable and applied CIS deployments can still be rolled back; new CIS assessments, deployments and exports need Pro or MSP. CIS Controls is not available yet on any plan.
 :::
 
@@ -99,7 +106,7 @@ Actions across several tenants need the MSP plan on every tenant they touch.
 
 ## What Pro adds
 
-Pro covers two tenants and includes daily scheduled backups, the optional [Backup Reader](/backups/backup-reader/) for scheduled backups under strict Conditional Access, custom backup history, your own Azure storage, restoring several items at once, replacing items in place, restoring assignments, directory restore for Entra ID groups, reverting drifted policies and the audit log. It also includes dashboard baseline scores, the policy conflict and hygiene explorer, baseline upgrades that keep your customizations, Dev to Prod settings promotion, [Copy to Tenants](/copy-to-tenants/) for one target per run, scheduled health reviews, organization customizations, custom baselines and full white-label PDF reports with your logo and colors. For Dev to Prod and single-target Copy to Tenants, both tenants in the run need Pro, a Pro trial or MSP. It includes [CIS Benchmarks](/baselines/cis-benchmarks/): assessments, remediation and reports against benchmark packs delivered to licensed installations. Community keeps its existing backup, restore, drift, OpenIntuneBaseline and non-CIS framework features.
+Pro covers two tenants and includes daily scheduled backups, the optional [Backup Reader](/backups/backup-reader/) for scheduled backups under strict Conditional Access, custom backup history, your own Azure storage, restoring several items at once, replacing items in place, restoring assignments, directory restore for Entra ID groups, reverting drifted policies, [recovery drills](/restore/recovery-drill/) in the same tenant and the audit log. It also includes dashboard baseline scores, the policy conflict and hygiene explorer, baseline upgrades that keep your customizations, Dev to Prod settings promotion, [Copy to Tenants](/copy-to-tenants/) for one target per run, scheduled health reviews, organization customizations, custom baselines and full white-label PDF reports with your logo and colors. For Dev to Prod and single-target Copy to Tenants, both tenants in the run need Pro, a Pro trial or MSP. Pro also restores a backup into the other tenant of the same license, as unassigned copies: both tenants are licensed by the same key, or both run a Pro trial on this computer. See [Restore to another tenant](/restore/cross-tenant/). It includes [CIS Benchmarks](/baselines/cis-benchmarks/): assessments, remediation and reports against benchmark packs delivered to licensed installations. Community keeps its existing backup, restore, drift, OpenIntuneBaseline and non-CIS framework features.
 
 ## How tenants are counted
 
@@ -130,13 +137,13 @@ See [Activate and manage your license](/licensing/manage/) for how to turn shari
 
 ## When paid coverage ends
 
-A saved daily schedule runs weekly on Community at its saved time. The weekday comes from the first slot after coverage ended. The daily schedule stays saved and resumes daily when Pro returns. You can pause and resume the saved schedule on Community. You can also change its saved time. Creating a daily schedule or changing a weekly schedule to daily needs Pro. TenuVault checks for renewed coverage in the background, including while the app is in the tray.
+A saved daily schedule runs weekly on Community at its saved time. The weekday comes from the first slot after coverage ended. The daily schedule stays saved and resumes daily when Pro returns. You can pause and resume the saved schedule on Community. Editing the time on Community saves a weekly schedule, which stays weekly when Pro returns. Creating a daily schedule or changing a weekly schedule to daily needs Pro. TenuVault checks for renewed coverage in the background, including while the app is in the tray.
 
 Azure storage schedules pause with **Paused: Azure storage needs Pro**. Choose **Switch to weekly local backups** and confirm to save future backups on this computer. Your saved schedule stays unchanged. If backups were missed while paused, the most recent due slot is caught up under the normal retry rules. Missed weeks are not queued as separate backups. The Azure account settings are kept on this computer across restarts. Choose **Switch back to saved Azure storage**, or select the saved account in **Change storage**, to list or restore existing Azure backups. On Community, new backups pause again while Azure is selected. With Pro, Azure backups resume. Community cannot set up a new Azure account. Tenant profile edits stay on this computer while Azure storage needs Pro.
 
 An operating system notification announces the weekly fallback or a paused Azure schedule once. A pending Community choice also sends a notification asking you to open TenuVault and choose a tenant to resume backups.
 
-Configured alerts, scheduled health reviews and automatic change reports pause on Community. Their pages say **Paused on Community** and link to License. Their configuration stays saved.
+Desktop alerts, scheduled health reviews and automatic change reports pause on Community. Their pages say **Paused on Community** and link to License. Their configuration stays saved. An existing watcher keeps running in your Azure account until you pause it. Choose **Pause watcher** on the Azure watcher card in Alerts to stop its sends for free. Resuming or updating the watcher requires Pro or MSP.
 
 After coverage is known to have ended, if more than one connected tenant lacks coverage and Community has no tenant yet, choose which tenant continues on Community. Backups pause while the choice is pending. Tenants whose coverage cannot be checked are shown but cannot be chosen yet. Use **Retry** in the picker to check them again.
 
@@ -151,7 +158,7 @@ Use **Extend trial** in a notice or on the License page. The button shows the ex
 reported by the licensing service. Before the extension window, the notice shows when it opens
 when the service supplies that date. You can extend once; after extending, the new end date appears.
 
-Need a quote or an invoice for your purchasing team? Write to [support@tenuvault.com](mailto:support@tenuvault.com?subject=TenuVault%20Pro%3A%20quote%20or%20invoice).
+[Get a quote](https://www.tenuvault.com/quote) for your purchasing team. For help or an invoice, write to [support@tenuvault.com](mailto:support@tenuvault.com?subject=TenuVault%20Pro%3A%20quote%20or%20invoice).
 You can ask questions there too. The link does not send tenant or account details.
 
 While TenuVault runs in the tray, a system notification reminds you when a tenant trial has

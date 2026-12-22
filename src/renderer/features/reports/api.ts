@@ -1,3 +1,4 @@
+import { type UiKey, uiLocale, uiSource, uiText } from "@desktop/lib/i18n"
 import type { Tenant } from "~/contexts/TenantContext"
 import type { BackupSummary } from "~/components/backup/types"
 import { featureCall } from "../../lib/feature-api"
@@ -66,11 +67,11 @@ export const reportsApi = {
 
 export type Period = "previous" | "7" | "30" | "custom"
 
-export const PERIOD_LABELS: Record<Period, string> = {
-  previous: "Since the previous backup",
-  "7": "Last 7 days",
-  "30": "Last 30 days",
-  custom: "Choose two backups",
+export const PERIOD_LABELS: Record<Period, UiKey> = {
+  previous: uiSource("reports.sinceThePreviousBackup"),
+  "7": uiSource("common.last7Days"),
+  "30": uiSource("common.last30Days"),
+  custom: uiSource("reports.chooseTwoBackups"),
 }
 
 /**
@@ -102,7 +103,7 @@ export function recipientText(recipients: Recipient[]): string {
 }
 
 export function formatWhen(iso: string | null | undefined): string {
-  if (!iso) return "Never"
+  if (!iso) return uiText("common.never")
   const date = new Date(iso)
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(uiLocale(), { dateStyle: "medium", timeStyle: "short" })
 }

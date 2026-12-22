@@ -64,6 +64,8 @@ export interface HealthInput {
   readerClientId?: string
   /** Whether scheduled backups can use this tenant's Backup Reader. */
   readerScheduled?: boolean
+  /** App sign-in is on and no admin is signed in, so the Backup Reader's permissions are what the tenant reads with. */
+  readsAsApp?: boolean
   /** What this device knows about the Backup Reader now; null when the tenant has none. */
   reader: ReaderObservation | null
   /** Where the tenant's backups go: this device, or an Azure storage account the admin signs in to. */
@@ -293,7 +295,9 @@ interface Evaluated {
 }
 
 function evaluateService(module: ServiceModule, choice: ServiceChoice, granted: GrantedPermissions | undefined, evidence: Map<string, Entry[]>, lostBy: ReadonlyArray<Map<string, Loss>>, readerGranted: GrantedPermissions | undefined): Evaluated {
-  const current = { delegated: granted, "app-only": readerGranted }
+  // The app never restores, so what it lacks for that is not a gap to report.
+  const application = granted?.kind === "application"
+  const current = { delegated: application ? undefined : granted, "app-only": readerGranted }
   const checks: AreaCheck[] | undefined = granted && checkModules(granted, [module], {
     services: [module.id],
     areas: { [module.id]: module.areas.filter(area => area.optIn).map(area => area.id) },
@@ -325,8 +329,8 @@ function evaluateService(module: ServiceModule, choice: ServiceChoice, granted: 
       personalData: area.personalData === true,
       enabled,
       permissions: state(checks?.[index]!.backup),
-      restore: state(checks?.[index]!.restore),
-      missing: granted ? areaPermissions(area, choice.access, "delegated", granted.permissions) : [],
+      restore: application ? "unknown" : state(checks?.[index]!.restore),
+      missing: granted && !application ? areaPermissions(area, choice.access, "delegated", granted.permissions) : [],
       verified: verifiedOf(found),
       lostAccess: gone.length > 0,
       losses: gone.map(({ folder, since, cause, mode }) => ({ folder, since, cause, mode })),
@@ -342,7 +346,7 @@ function evaluateService(module: ServiceModule, choice: ServiceChoice, granted: 
       access: choice.access,
       hasTypes: WITH_TYPES.has(module.id),
       permissions: state(checks && considered.every((index) => checks[index]!.backup)),
-      missing: granted ? missingForChoice({ [module.id]: { access: choice.access, ...(optIn.length ? { areas: optIn } : {}) } }, granted) : [],
+      missing: granted && !application ? missingForChoice({ [module.id]: { access: choice.access, ...(optIn.length ? { areas: optIn } : {}) } }, granted) : [],
       verified: verifiedOf(verdicts),
       areas,
     },
@@ -371,19 +375,20 @@ export function evaluateHealth(input: HealthInput, now: Date): HealthEvaluation 
 
   const readerToken = readerEvidence(input.reader, reader?.graph, now)
   const readerGranted: GrantedPermissions | undefined = readerToken?.permissions && !readerToken.failure && recent(readerToken.at, TOKEN_MAX_AGE_MS, now) ? { kind: "application", permissions: new Set(readerToken.permissions) } : undefined
+  const reads = granted ?? (input.readsAsApp ? readerGranted : undefined)
   const evidence = evidenceOf([delegated, reader], now)
-  const ownEvidence = evidenceOf([delegated], now)
+  const ownEvidence = evidenceOf([input.readsAsApp ? reader : delegated], now)
   const choice: PermissionChoice = Object.fromEntries(Object.entries(input.settings).flatMap(([id, setting]) =>
     setting.enabled ? [[id, { access: setting.access, areas: Object.keys(setting.areas).filter(area => setting.areas[area]) }]] : []))
   const coverage = groupBackupCoverage(DELEGATED_BACKUP_FOLDERS.filter(folder => chosenFolder(folder, choice)), folder => {
-    if (granted && !canBackUp(folder, granted)) return "permission"
-    const verdict = verdictOf(folder, ownEvidence.get(folder), { delegated: granted })
+    if (reads && !canBackUp(folder, reads)) return "permission"
+    const verdict = verdictOf(folder, ownEvidence.get(folder), { delegated: granted, "app-only": readerGranted })
     if (verdict) {
       if (verdict.read) return "readable"
       if (verdict.cause === "permission" || verdict.cause === "role" || verdict.cause === "license") return verdict.cause
       return "unknown"
     }
-    return granted ? "readable" : "unknown"
+    return reads ? "readable" : "unknown"
   })
   const scheduledRoles = input.reader?.verifiedRoles?.filter(role => readerGranted?.permissions.has(role) && !input.reader?.roleChange?.removed.includes(role))
   const readerReadableServices = new Set<BackupScopeCoverage["service"]>()
@@ -398,7 +403,7 @@ export function evaluateHealth(input: HealthInput, now: Date): HealthEvaluation 
     }
   }
   const lostBy = [lostFolders(delegated, now), lostFolders(reader, now)]
-  const evaluated = MODULES.map((module) => evaluateService(module, input.settings[module.id], granted, evidence, lostBy, readerGranted))
+  const evaluated = MODULES.map((module) => evaluateService(module, input.settings[module.id], reads, evidence, lostBy, readerGranted))
   const lost = new Map(evaluated.flatMap((entry) => [...entry.lost]))
   const ready: Record<string, boolean> = Object.assign({}, ...evaluated.map((entry) => entry.ready))
 
@@ -500,6 +505,7 @@ export function evaluateHealth(input: HealthInput, now: Date): HealthEvaluation 
       changes,
       since: baseline?.at ?? null,
       granted: granted ? sorted(granted.permissions) : null,
+      ...(input.readsAsApp ? { readsAsApp: true as const } : {}),
     },
     ...(baseline ? { baseline } : {}),
     ...(current ? { current } : {}),

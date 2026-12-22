@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { type UiKey, useUiText } from "@desktop/lib/i18n"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { ChevronDown } from "lucide-react"
 import { cn } from "~/lib/utils"
 
@@ -6,31 +7,30 @@ const FOLDED_KEY = "tenuvault.sidebar.folded"
 
 function readFolded(): Set<string> {
   try {
-    const list: unknown = JSON.parse(localStorage.getItem(FOLDED_KEY) ?? "[]")
+    const saved = localStorage.getItem(FOLDED_KEY)
+    if (!saved) return new Set(["Baselines", "Oversight"])
+    const list: unknown = JSON.parse(saved)
     return new Set(Array.isArray(list) ? list.filter((label): label is string => typeof label === "string") : [])
   } catch {
     return new Set()
   }
 }
 
-/** The sidebar groups this computer keeps folded, remembered across restarts. Every group starts open. */
-export function useFoldedGroups() {
+/** Reveal a page reached via search or a deep link without overwriting the user's saved folds. */
+export function useFoldedGroups(active: string | undefined, route: string) {
   const [folded, setFolded] = useState(readFolded)
-  useEffect(() => {
-    try {
-      localStorage.setItem(FOLDED_KEY, JSON.stringify([...folded]))
-    } catch {
-      // Without storage the groups simply open again next time.
-    }
-  }, [folded])
-  const toggle = (label: string) =>
-    setFolded((current) => {
-      const next = new Set(current)
-      if (next.has(label)) next.delete(label)
-      else next.add(label)
-      return next
-    })
-  return { folded, toggle }
+  const [closedHere, setClosedHere] = useState(false)
+  useLayoutEffect(() => { setClosedHere(false) }, [active, route])
+  const isFolded = (group: string) => group === active ? closedHere : folded.has(group)
+  const toggle = (group: string) => {
+    const next = new Set(folded)
+    if (isFolded(group)) next.delete(group)
+    else next.add(group)
+    if (group === active) setClosedHere(next.has(group))
+    setFolded(next)
+    try { localStorage.setItem(FOLDED_KEY, JSON.stringify([...next])) } catch { /* Session only. */ }
+  }
+  return { isFolded, toggle }
 }
 
 /**
@@ -47,39 +47,42 @@ export function Fold({ id, open, children }: { id?: string; open: boolean; child
 }
 
 /**
- * A labelled sidebar group whose heading folds it. The caret shows on hover and focus, and stays
- * while the group is folded; a coral dot marks a folded group that holds the open page.
+ * A labelled sidebar group whose heading folds it. Keep the active label visible when folded, with a dot for nested screens.
  */
-export function NavFoldGroup({ label, open, holdsActive, onToggle, children }: {
-  label: string
+export function NavFoldGroup({ id: group, label, open, holdsActive, activeLabel, onToggle, children }: {
+  id: string
+  label: UiKey
   open: boolean
   holdsActive: boolean
+  activeLabel?: string
   onToggle: () => void
   children: ReactNode
 }) {
-  const id = `nav-group-${label}`
+  const ui = useUiText()
+  const id = `nav-group-${group}`
   return (
     <div role="group" aria-labelledby={id} className="space-y-px">
       <button
         type="button"
         id={id}
         aria-expanded={open}
-        aria-controls={`nav-items-${label}`}
+        aria-controls={`nav-items-${group}`}
         onClick={onToggle}
-        className="group/fold relative z-[1] flex w-full items-center gap-1 rounded-lg px-4 pb-1 pt-2.5 text-left text-xs font-medium text-muted-foreground motion-safe:transition-colors hover:text-foreground"
+        className="relative z-[1] mt-2 flex min-h-6 w-full items-center gap-1 border-t px-2.5 pb-1 pt-2 text-left text-xs font-semibold text-foreground motion-safe:transition-colors hover:text-foreground"
       >
-        {label}
+        {ui(label)}
+        {!open && holdsActive && activeLabel && <span className="ml-1 truncate rounded-full bg-primary px-2 py-0.5 font-medium text-primary-foreground"> {activeLabel}</span>}
         <ChevronDown
           aria-hidden="true"
           className={cn(
-            "tv-fold-caret h-3 w-3 transition-opacity",
-            open ? "opacity-0 group-hover/fold:opacity-100 group-focus-visible/fold:opacity-100" : "-rotate-90",
+            "tv-fold-caret ml-auto size-3.5 shrink-0",
+            !open && "-rotate-90",
           )}
         />
-        {!open && holdsActive && <><span aria-hidden="true" className="ml-0.5 size-1.5 rounded-full bg-coral-600" /><span className="sr-only">, holds the open page</span></>}
+        {!open && holdsActive && !activeLabel && <><span aria-hidden="true" className="ml-0.5 size-1.5 rounded-full bg-coral-600" /><span className="sr-only">{ui("shell.holdsTheOpenPage")}</span></>}
       </button>
-      <Fold id={`nav-items-${label}`} open={open}>
-        <div className="space-y-px">{children}</div>
+      <Fold id={`nav-items-${group}`} open={open}>
+        <div className="tv-rows">{children}</div>
       </Fold>
     </div>
   )
@@ -174,8 +177,14 @@ export function useHoverPill(routeKey: string) {
     const onScroll = () => sync(true)
     const resize = new ResizeObserver(() => sync(true))
     // The groups, not the pill: the pill resizing as it slides would otherwise snap itself into place.
-    resize.observe(nav)
-    for (const child of nav.children) if (child !== pill) resize.observe(child)
+    const observeRows = () => {
+      resize.disconnect()
+      resize.observe(nav)
+      for (const child of nav.children) if (child !== pill) resize.observe(child)
+    }
+    const children = new MutationObserver(observeRows)
+    children.observe(nav, { childList: true })
+    observeRows()
 
     nav.addEventListener("pointermove", onMove)
     nav.addEventListener("pointerleave", onLeave)
@@ -185,6 +194,7 @@ export function useHoverPill(routeKey: string) {
     setOn(true)
     sync(true)
     return () => {
+      children.disconnect()
       resize.disconnect()
       cancelAnimationFrame(frame)
       window.clearTimeout(hideTimer)

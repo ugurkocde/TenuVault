@@ -1,4 +1,5 @@
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
+import { containerProperties } from "./fixtures/container-properties"
 import { createHash } from "node:crypto"
 import type { RetentionProgressStore } from "../src/main/backup/retention-progress"
 import { RetentionBudget, RetentionBudgetError, type RetentionLimits } from "../src/main/backup/retention-budget"
@@ -14,9 +15,13 @@ import { legacyAzureReader, legacyRecoveryFingerprint, registerStorageToken } fr
 import { LEGACY_SEALED_MESSAGE } from "../src/shared/legacy-sealed"
 import { sealLegacyAzure } from "./legacy-seal"
 import { endlessBody, memoryStore, withServerDate } from "./helpers"
+import { POST as listBackups } from "../src/portal/app/api/list-backups/route"
 import { POST as downloadBackup } from "../src/portal/app/api/download-backup/route"
 import { reviewArchive } from "../src/main/backup/archive"
 import { BACKUP_OWNER_FILE } from "../src/shared/constants"
+import { retentionBackupTime, savedRetentionPolicy, selectRetentionTiers, type RetentionPolicy } from "../src/shared/backup-retention"
+import { effectiveRetentionDays, type Plan } from "../src/shared/plans"
+import type { BackupSummary } from "../src/portal/components/backup/types"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
 
 const TENANT = "11111111-1111-1111-1111-111111111111"
@@ -37,7 +42,7 @@ const sha256 = (value: unknown) => createHash("sha256").update(JSON.stringify(va
 const items = { "DeviceConfigurations/old": { file: "Old.json", sha256: sha256(oldPolicy) } }
 const completeManifest = { TenantId: TENANT, Status: "Success", Items: items, Scope: { Included: ["DeviceConfigurations"] } }
 
-function setup(options: { retention?: number; count?: number; limits?: RetentionLimits; progress?: RetentionProgressStore; serverTime?: () => Date | null; graphTime?: () => Date | null; override?: (url: URL, request: Request) => Response | Promise<Response> | undefined } = {}) {
+function setup(options: { retention?: number | (() => number); tiers?: RetentionPolicy; count?: number; limits?: RetentionLimits; progress?: RetentionProgressStore; serverTime?: () => Date | null; graphTime?: () => Date | null; override?: (url: URL, request: Request) => Response | Promise<Response> | undefined } = {}) {
   vi.useFakeTimers()
   vi.setSystemTime(now)
   const saved = new Map<string, Buffer>()
@@ -55,12 +60,14 @@ function setup(options: { retention?: number; count?: number; limits?: Retention
         ? Response.json({ value: Array.from({ length: options.count ?? 0 }, (_, index) => ({ id: `p${index}`, displayName: `Policy ${index}` })) })
         : Response.json({ id: url.pathname.split("/").at(-1), assignments: [] })
     }
+    const properties = containerProperties(url, sent.method)
+    if (properties) return properties
     if (url.searchParams.get("comp") === "list") {
       const names = [...saved.keys()].filter(name => name.startsWith(url.searchParams.get("prefix") ?? ""))
       const entries = url.searchParams.has("delimiter")
         ? [...new Set(names.map(name => name.includes("/") ? `${name.split("/")[0]}/` : name))].map(name => name.endsWith("/") ? `<BlobPrefix><Name>${name}</Name></BlobPrefix>` : `<Blob><Name>${name}</Name></Blob>`)
         : names.map(name => `<Blob><Name>${name}</Name><Properties><Etag>${etag(name)}</Etag></Properties></Blob>`)
-      return new Response(`<Blobs>${entries.join("")}</Blobs>`)
+      return new Response(`<EnumerationResults><Blobs>${entries.join("")}</Blobs><NextMarker /></EnumerationResults>`)
     }
     if (sent.method === "PUT") {
       if (!url.search) saved.set(name, Buffer.from(await sent.arrayBuffer()))
@@ -85,7 +92,7 @@ function setup(options: { retention?: number; count?: number; limits?: Retention
     return serverTime && !response.headers.has("date") ? withServerDate(response, serverTime) : response
   }, () => keys)
   const createEngine = () => new BackupEngine({ fetch, getToken: async () => { registerStorageToken("token", TENANT); return "token" },
-    retentionDays: () => options.retention ?? 30, retentionLimits: options.limits, retentionProgress: options.progress,
+    retentionDays: () => typeof options.retention === "function" ? options.retention() : options.retention ?? 30, retentionTiers: () => options.tiers ?? {}, retentionLimits: options.limits, retentionProgress: options.progress,
     recoveryKeyFingerprint: () => legacyRecoveryFingerprint(keys) })
   const engine = createEngine()
   /** A plain blob, as this version writes, or one sealed by an earlier version with `key`. */
@@ -303,6 +310,76 @@ describe("backup folder ownership", () => {
     expect([...saved.keys()].some((name) => name.startsWith(ours))).toBe(false)
     expect(job.log.join("\n")).toContain("is larger than the 32 MiB TenuVault reads")
     expect(big.pulled()).toBeLessThan(40)
+  })
+
+  it.each(["community", null] as const)("keeps saved monthly and yearly tier copies when Pro ends and the plan becomes %s", async (downgraded) => {
+    let plan: Plan | null = "pro"
+    const prefs = { retentionDays: 90, retentionMonths: 1, retentionYears: 2 }
+    const { engine, saved, seed, folder } = setup({
+      retention: () => effectiveRetentionDays(prefs.retentionDays, plan),
+      tiers: savedRetentionPolicy(prefs),
+      serverTime: () => new Date(),
+    })
+    const monthly = "backup-2026-06-28-020000/"
+    const yearly = "backup-2025-12-31-020000/"
+    const pending = "backup-2026-08-31-020000/"
+    const dailyOnly = "backup-2026-08-29-020000/"
+    for (const prefix of [monthly, yearly, pending, dailyOnly]) {
+      folder(prefix)
+      seed(`${prefix}metadata.json`, completeManifest)
+    }
+    await complete(engine)
+    expect(saved.has(`${dailyOnly}metadata.json`)).toBe(true)
+
+    plan = downgraded
+    vi.setSystemTime(new Date("2026-10-13T12:00:00Z"))
+    const job = await complete(engine)
+    expect(job.log.join("\n")).toContain("Removed 1 backup older than 30 days.")
+    for (const prefix of [monthly, yearly, pending]) {
+      expect(saved.has(`${prefix}metadata.json`)).toBe(true)
+      expect(saved.has(`${prefix}DeviceConfigurations/Old.json`)).toBe(true)
+    }
+    expect([...saved.keys()].some((name) => name.startsWith(dailyOnly))).toBe(false)
+  })
+
+  it("labels the same full and fallback copies in Timeline and leaves untagged backups out of shared-container tiers", async () => {
+    const { fetch, seed, folder } = setup()
+    const manifests = {
+      "backup-2026-08-26-020000": { TenantId: OTHER },
+      "backup-2026-08-25-020000": {},
+      "backup-2026-08-24-020000": { TenantId: TENANT, MaskedSecretItems: [{ Folder: "DeviceConfigurations" }] },
+      "backup-2026-08-23-020000": { TenantId: TENANT, AppOnlyExcludedTypes: ["ScopeTags"] },
+      "backup-2026-08-22-020000": { TenantId: TENANT, Scope: { Excluded: ["AssignmentFilters"] } },
+      "backup-2026-08-18-020000": { TenantId: TENANT },
+      "backup-2026-07-22-020000": { TenantId: TENANT, Scope: { Excluded: ["AssignmentFilters"] } },
+    }
+    for (const [name, manifest] of Object.entries(manifests)) {
+      folder(`${name}/`, null)
+      seed(`${name}/metadata.json`, { Status: "Success", ...manifest })
+    }
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      if (new URL(String(input)).hostname === "login.microsoftonline.com") return Promise.resolve(Response.json({ access_token: "token" }))
+      return fetch(input, init)
+    })
+    const response = await listBackups(new NextRequest("http://tenuvault.internal/api/list-backups", {
+      method: "POST",
+      body: JSON.stringify({ tenantId: TENANT, appId: "app", clientSecret: "placeholder", subscriptionId: "sub", resourceGroupName: "rg", storageAccountName: "contoso" }),
+    }))
+    expect(response.ok).toBe(true)
+    const { backups } = await response.json() as { backups: BackupSummary[] }
+    expect(backups.map(({ id, retentionQuality }) => [id, retentionQuality])).toEqual([
+      ["backup-2026-08-25-020000", null],
+      ["backup-2026-08-24-020000", "partial"],
+      ["backup-2026-08-23-020000", "partial"],
+      ["backup-2026-08-22-020000", "partial"],
+      ["backup-2026-08-18-020000", "full"],
+      ["backup-2026-07-22-020000", "partial"],
+    ])
+    const candidates = backups.map(({ id, retentionQuality }) => ({ id, time: retentionBackupTime(id)!, quality: retentionQuality ?? null }))
+    expect([...selectRetentionTiers(candidates, now, 30, { retentionMonths: 2, retentionYears: 1 }).tiers]).toEqual([
+      ["backup-2026-08-18-020000", "Monthly and yearly"],
+      ["backup-2026-07-22-020000", "Monthly"],
+    ])
   })
 
   it("keeps ownership when a protected policy interrupts normal retention", async () => {

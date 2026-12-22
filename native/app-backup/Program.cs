@@ -193,6 +193,7 @@ internal static class Program {
         using(var cert=Certificate(tenant,account)) {
             var endpoint=Endpoint();var session=Guid.NewGuid().ToString();var device=Guid.Parse(cert.GetNameInfo(X509NameType.SimpleName,false)).ToString();
             var ime=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),@"Microsoft Intune Management Extension\Microsoft.Management.Services.IntuneWindowsAgent.AgentCommon.dll");
+            if(!File.Exists(ime))throw new CaptureError("The Intune Management Extension is missing. Sync this PC with Intune, then retry Backup.");
             var clientInfo=new {DeviceName=Environment.MachineName,OperatingSystemVersion=Environment.OSVersion.Version.ToString(),SideCarAgentVersion=FileVersionInfo.GetVersionInfo(ime).FileVersion,Win10SMode=false,ExtendedInventoryMap=new {}};
             var body=new {Key=session,SessionId=session,RequestContentType="GetContentInfo",ClientInfo=Json.Serialize(clientInfo),RequestPayload=Json.Serialize(new {ApplicationId=app,ApplicationVersion=version,ApplicationName=appName,Intent=3,CertificateBlob=Convert.ToBase64String(cert.RawData),TargetingMethod=0,TargetType=2,InstallContext=2,EspPhase=0,AssignmentFilterIds=new string[0],ManagedInstallerStatus=1,ApplicationEnforcement=0,AppTypeSpecificPropertiesFormat=0}),CheckinReason="OnDemand",CheckinReasonPayload=Json.Serialize(new {NotificationID=Guid.Empty.ToString(),NotificationIntent="",SyncType=""})};
             var handler=new HttpClientHandler {AllowAutoRedirect=false};handler.ClientCertificates.Add(cert);
@@ -237,6 +238,7 @@ internal static class Program {
         // IME discovers its regional service. Read only recent, administrator-owned agent logs;
         // never accept an endpoint from the renderer, command line, or a user-selected file.
         var root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),@"Microsoft\IntuneManagementExtension\Logs");
+        if(!Directory.Exists(root))throw new CaptureError("The Intune Management Extension is missing. Sync this PC with Intune, then retry Backup.");
         var pattern=@"https://agents\.[a-z0-9-]+\.manage\.microsoft\.com/TrafficGateway/TrafficRoutingService/SideCar/StatelessSideCarGatewayService";
         if((File.GetAttributes(root)&FileAttributes.ReparsePoint)!=0)throw new CaptureError("The Intune agent log folder cannot be a link.");
         foreach(var path in Directory.GetFiles(root,"IntuneManagementExtension*.log").OrderByDescending(File.GetLastWriteTimeUtc).Take(3)) {

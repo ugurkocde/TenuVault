@@ -1,3 +1,4 @@
+import { type UiKey, uiSource, uiText } from "@desktop/lib/i18n"
 import type { GroupCounts, GroupSearchResult } from "../../../shared/group-access"
 import type { Tenant } from "~/contexts/TenantContext"
 import { featureCall } from "../../lib/feature-api"
@@ -10,10 +11,10 @@ export type { Mapping, ReferenceKind, ReferenceResolution }
 export type Promotion = PromotionRecord & { id: string; createdAt: string; updatedAt: string }
 export interface PolicyOption { id: string; name: string; folder: string; platforms: string | null; lastModifiedDateTime: string | null }
 export const PROMOTION_TYPE_OPTIONS = [
-  { folder: "ConfigurationPolicies", label: "Settings Catalog policies" },
-  { folder: "CompliancePolicies", label: "Compliance policies" },
-  { folder: "DeviceConfigurations", label: "Device configuration profiles" },
-  { folder: "EndpointSecurityIntents", label: "Endpoint security policies" },
+  { folder: "ConfigurationPolicies", label: uiSource("promotion.settingsCatalogPolicies") },
+  { folder: "CompliancePolicies", label: uiSource("common.compliancePolicies") },
+  { folder: "DeviceConfigurations", label: uiSource("promotion.deviceConfigurationProfiles") },
+  { folder: "EndpointSecurityIntents", label: uiSource("promotion.endpointSecurityPolicies") },
 ] as const
 
 const PATH = "/api/promotion"
@@ -43,6 +44,13 @@ export function promotionActions(tenant: Tenant, promotion: Promotion, onSourceC
     reject: (input) => featureCall(PATH, tenant, "reject", { id: promotion.id, ...input }),
     apply: (contentHash) => featureCall(PATH, tenant, "apply", { ...base, contentHash, confirm: true }),
     retry: (contentHash) => featureCall(PATH, tenant, "retry", { ...base, contentHash, confirm: true }),
+    ...promotionRecoveryActions(tenant, promotion),
+  }
+}
+
+export function promotionRecoveryActions(tenant: Tenant, promotion: Promotion): Pick<ChangeSetActions, "rollbackPreview" | "rollbackCreate"> {
+  const base = { id: promotion.id }
+  return {
     rollbackPreview: () => featureCall<RollbackPreview>(PATH, tenant, "rollback-preview", base),
     rollbackCreate: () => featureCall<{ changeSet: ChangeSet }>(PATH, tenant, "rollback-create", base),
   }
@@ -54,7 +62,7 @@ export function promotionActions(tenant: Tenant, promotion: Promotion, onSourceC
  */
 export function rollbackActions(tenant: Tenant, promotion: Promotion): ChangeSetActions {
   const base = { id: promotion.id }
-  const none = () => Promise.reject(new Error("A rollback is itself undone by a new reviewed promotion, not by a rollback of a rollback."))
+  const none = () => Promise.reject(new Error(uiText("promotion.aRollbackIsItselfUndone")))
   return {
     preview: () => featureCall<ChangeSetPreview>(PATH, tenant, "rollback-review", base),
     approve: (input) => featureCall(PATH, tenant, "rollback-approve", { ...base, ...input }),
@@ -66,5 +74,5 @@ export function rollbackActions(tenant: Tenant, promotion: Promotion): ChangeSet
   }
 }
 
-export const KIND_LABEL: Record<ReferenceKind, string> = { group: "Group", filter: "Assignment filter", scopeTag: "Scope tag", reusableSetting: "Reusable setting" }
+export const KIND_LABEL: Record<ReferenceKind, UiKey> = { group: uiSource("common.group"), filter: uiSource("promotion.assignmentFilter"), scopeTag: uiSource("promotion.scopeTag"), reusableSetting: uiSource("promotion.reusableSetting") }
 export const STATE_TONE: Record<ReferenceResolution["state"], "success" | "warning" | "danger" | "neutral"> = { portable: "neutral", mapped: "success", "mapped-unverified": "warning", missing: "danger", rejected: "danger" }

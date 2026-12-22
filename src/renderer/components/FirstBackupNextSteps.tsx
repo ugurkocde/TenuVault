@@ -1,10 +1,12 @@
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useState } from "react"
 import { onboardingLink } from "./OnboardingCard"
 import type { Plan } from "../../shared/plans"
 import type { ScheduleInput } from "../../shared/ipc"
 import { bridge } from "../lib/bridge"
 import { showFeaturePlanError } from "../lib/plan-dialog"
-import { describeSchedule } from "../lib/schedules"
+import { describeRecurrence, describeSchedule } from "../lib/schedules"
+import { retireFirstBackupHero } from "~/components/dashboard/first-backup-hero"
 
 /** The schedule the guided setup offers: weekly on Community, daily on the paid plans, at 02:00. */
 export function suggestedSchedule(tenantId: string, plan: Plan | null): ScheduleInput {
@@ -19,6 +21,7 @@ export function suggestedSchedule(tenantId: string, plan: Plan | null): Schedule
  * backups do not depend on the key, so that step is left out for them.
  */
 export function FirstBackupNextSteps({ tenantId, plan, local }: { tenantId: string; plan: Plan | null; local: boolean }) {
+  const ui = useUiText()
   const [schedule, setSchedule] = useState<string | null>(null)
   const [scheduling, setScheduling] = useState(false)
   const [scheduleError, setScheduleError] = useState("")
@@ -46,8 +49,9 @@ export function FirstBackupNextSteps({ tenantId, plan, local }: { tenantId: stri
     setScheduleError("")
     try {
       const list = await bridge.schedules.set(suggestion)
+      retireFirstBackupHero(tenantId)
       const saved = list.find((item) => item.tenantId === tenantId.toLowerCase())
-      setSchedule(saved ? describeSchedule(saved) : suggestion.frequency === "daily" ? "Daily at 02:00" : "Every Sunday at 02:00")
+      setSchedule(saved ? describeSchedule(saved) : describeRecurrence(suggestion))
     } catch (error) {
       showFeaturePlanError(error, [])
       setScheduleError(error instanceof Error ? error.message : String(error))
@@ -70,21 +74,21 @@ export function FirstBackupNextSteps({ tenantId, plan, local }: { tenantId: stri
   }
 
   return (
-    <section aria-label="Next steps" className="space-y-2">
+    <section aria-label={ui("onboarding.nextSteps")} className="space-y-2">
       <div className="flex flex-wrap justify-center gap-x-5 gap-y-2">
         {schedule
-          ? <p role="status" className="text-xs text-green-700 dark:text-green-400">Automatic backups are on. {schedule}.</p>
+          ? <p role="status" className="text-xs text-green-700 dark:text-green-400">{ui("onboarding.automaticBackupsAreOnSchedule", { schedule })}</p>
           : <button type="button" className={onboardingLink} onClick={() => void turnOn()} disabled={scheduling || plan === null}>
-              {scheduling ? "Turning on backups…" : suggestion.frequency === "daily" ? "Turn on daily backups" : "Turn on weekly backups"}
+              {scheduling ? ui("onboarding.turningOnBackups") : suggestion.frequency === "daily" ? ui("common.turnOnDailyBackups") : ui("onboarding.turnOnWeeklyBackups")}
             </button>}
         {local && recoverySaved !== null && (recoverySaved
-          ? <p role="status" className="text-xs text-green-700 dark:text-green-400">Your recovery key is saved.</p>
+          ? <p role="status" className="text-xs text-green-700 dark:text-green-400">{ui("onboarding.yourRecoveryKeyIsSaved")}</p>
           : <button type="button" className={onboardingLink} onClick={() => void saveKey()} disabled={savingKey}>
-              {savingKey ? "Saving recovery key…" : "Save your recovery key"}
+              {savingKey ? ui("onboarding.savingRecoveryKey") : ui("onboarding.saveYourRecoveryKey")}
             </button>)}
       </div>
-      {scheduleError && <p role="alert" className="text-sm text-red-700">{scheduleError}</p>}
-      {keyError && <p role="alert" className="text-sm text-red-700">{keyError}</p>}
+      {scheduleError && <p role="alert" className="text-sm text-red-700">{uiKnown(scheduleError)}</p>}
+      {keyError && <p role="alert" className="text-sm text-red-700">{uiKnown(keyError)}</p>}
     </section>
   )
 }

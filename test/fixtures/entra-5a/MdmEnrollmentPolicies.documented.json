@@ -34,7 +34,7 @@
         "isValid": true
       }
     },
-    "/beta/policies/mobileDeviceManagementPolicies/example-mdm/includedGroups?$select=id": {
+    "/beta/policies/mobileDeviceManagementPolicies/example-mdm/includedGroups": {
       "status": 200,
       "body": {
         "value": [

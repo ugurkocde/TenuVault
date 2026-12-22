@@ -1,0 +1,213 @@
+import { type UiKey, UiText, uiKnown, uiLocale, uiSource, useUiText } from "@desktop/lib/i18n"
+import { DEFAULT_SELECTION, disabledFolders, MODULES } from "../../shared/services/modules"
+import { useConfirm } from "~/components/ConfirmDialog"
+import { useEffect, useState } from "react"
+import { Users } from "lucide-react"
+import { useTenants } from "~/contexts/TenantContext"
+import { Button } from "~/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card"
+import { SERVICE_BUSY, type ManagedAction, type ManagedStatus, type SharedDraft } from "../../shared/managed-backup"
+import { INTUNE_TYPES } from "../../shared/intune/registry"
+import { DEFAULT_SCOPE } from "../../shared/intune/scope"
+import { bridge } from "../lib/bridge"
+import { scheduleTimeZones } from "../lib/schedule-draft"
+import { weekdayName } from "../lib/schedules"
+import { toast } from "../lib/toast"
+
+const field = "block w-full rounded-lg border bg-background px-3 py-2 text-sm"
+
+const setupGuide = "https://docs.tenuvault.com/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer"
+const operations: Record<string, UiKey> = {
+  recovery: uiSource("settings.exportRecoveryKey"), saved: uiSource("settings.confirmKeySaved"), save: uiSource("settings.saveSharedSettings"),
+  discard: uiSource("settings.discardCopies"), certificate: uiSource("settings.exportCertificate"), verify: uiSource("settings.verifyBackupReader"),
+  cancelRenewal: uiSource("settings.cancelRenewal"), retryCopies: uiSource("settings.retryCopies"), acknowledge: uiSource("settings.acknowledgeInterruption"),
+  index: uiSource("settings.exportRecoveryIndex"),
+}
+
+function ServiceSettings({ tenant }: { tenant: string }) {
+  const ui = useUiText()
+  const [status, setStatus] = useState<ManagedStatus>()
+  const [revision, setRevision] = useState(0)
+  const { confirm, confirmDialog } = useConfirm()
+  const [problem, setProblem] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [reader, setReader] = useState("")
+  const [draft, setDraft] = useState<SharedDraft>({
+    schedule: { tenantId: tenant, enabled: false, frequency: "daily", time: "02:00", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+    scope: DEFAULT_SCOPE, secondaryId: null, retentionDays: 30,
+  })
+  const run = async (action: ManagedAction) => {
+    setBusy(true)
+    setProblem("")
+    try {
+      const result = await bridge.backups.managed(tenant, action)
+      setStatus(result)
+      if (action.action === "read" || action.action === "save" || action.action === "discard") {
+        // Reconnecting after a busy service must not throw away edits made to an unchanged policy.
+        const keepEdits = action.action === "read" && problem === SERVICE_BUSY && !!status && result.revision === revision
+        setRevision(result.revision)
+        if (result.policy && !keepEdits) setDraft({ ...result.policy, secondaryId: result.policy.secondaryId === result.secondaryId ? result.secondaryId : null })
+        setReader(result.reader?.clientId ?? "")
+      }
+      if (action.action === "save") toast(ui("settings.sharedSettingsSaved"), "success")
+    } catch (e) { setProblem(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
+  const [, refreshClock] = useState(0)
+  const expires = Date.parse(status?.expires ?? "")
+  useEffect(() => {
+    if (!(expires > Date.now())) return
+    let timer: ReturnType<typeof setTimeout>
+    const update = () => {
+      const remaining = expires - Date.now()
+      if (remaining > 0) timer = setTimeout(update, Math.min(remaining, 86400_000))
+      else refreshClock(value => value + 1)
+    }
+    update()
+    return () => clearTimeout(timer)
+  }, [expires])
+  const licensed = expires > Date.now()
+  const licencePaused = status?.policy?.schedule.enabled && !licensed
+  const lastSuccess = status?.lastSuccess ?? (status?.last?.status === "Completed" && status.last.backup ? status.last : undefined)
+  const schedule = draft.schedule
+  const selection = draft.selection ?? DEFAULT_SELECTION
+  const off = new Set(disabledFolders(selection))
+  return <fieldset disabled={busy} className="space-y-4 text-sm">
+    <p><button type="button" className="underline underline-offset-4" onClick={() => void bridge.app.openExternal(setupGuide)}>{ui("settings.openTheWindowsServiceSetup")}</button></p>
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" variant="outline" onClick={() => void run({ action: "read" })}>
+        {problem === SERVICE_BUSY ? ui("settings.retryConnection") : status ? ui("settings.reloadSharedSettings") : ui("settings.connectToThisComputersService")}
+      </Button>
+      <Button size="sm" variant="outline" onClick={async () => {
+        if (!await confirm({ title: ui("settings.disconnectThisProfile"), confirmLabel: ui("settings.disconnect"),
+          description: ui("settings.theServiceWillKeepRunning") })) return
+        setBusy(true)
+        try {
+          await bridge.backups.disconnectManaged(tenant)
+          setStatus(undefined)
+          setProblem("")
+          toast(ui("settings.disconnectedThisProfile"), "success")
+        } catch (e) { setProblem(e instanceof Error ? e.message : String(e)) }
+        finally { setBusy(false) }
+      }}>{ui("settings.disconnect")}</Button>
+    </div>
+    {confirmDialog}
+    {problem && <p role="alert">{uiKnown(problem)}</p>}
+    {status && <>
+      <div className="space-y-1 rounded-xl bg-muted p-4" role="status">
+        <p className="font-medium">{licencePaused ? ui("settings.pausedRefreshTheServiceLicence") : status.running ? ui("common.running") : status.policy?.schedule.enabled ? ui("common.scheduled") : ui("common.paused")} · {ui("settings.revisionRevision", { revision: status.revision })}</p>
+        {licencePaused && <p role="alert">{ui("settings.theServiceHasNoValid")}</p>}
+        {licensed && <p>{ui("settings.licenceVerifiedThroughExpires", { expires: new Date(expires).toLocaleString(uiLocale()) })}</p>}
+        {!licensed && !licencePaused && <p>{ui("settings.openALicensedProOr")}</p>}
+        <p>{status.lastTick ? ui("settings.lastServiceCheckCheckedAt", { checkedAt: new Date(status.lastTick).toLocaleString(uiLocale()) }) : ui("settings.lastServiceCheckNoCheck")}</p>
+        <p>{lastSuccess ? ui("settings.lastSuccessfulBackupTimeBackup", { time: new Date(lastSuccess.time).toLocaleString(uiLocale()), backup: lastSuccess.backup }) : ui("settings.lastSuccessfulBackupNoSuccess")}</p>
+        {status.last && <p>{ui("settings.lastResultStatusTimeBackup", { status: uiKnown(status.last.status), time: new Date(status.last.time).toLocaleString(uiLocale()), backup: status.last.backup })}</p>}
+        <p>{status.account.startsWith("tvlocal-") ? ui("settings.encryptedServiceStorageOnThis") : ui("settings.azureStorageAccount", { account: status.account })}</p>
+        <p>{ui("settings.serviceServiceVersionProtocolProtocol", { serviceVersion: status.serviceVersion, protocolVersion: status.protocolVersion, schemaVersion: status.schemaVersion })}</p>
+        {status.desktopVersion !== status.serviceVersion && <p role="alert">{ui("settings.serviceAndDesktopVersionsDiffer")}</p>}
+        {status.lastUpdate && <p role={status.lastUpdate.result === "failed" ? "alert" : undefined}>
+          {status.lastUpdate.version ? ui("settings.lastServiceUpdateToVersion", { version: status.lastUpdate.version }) : ui("settings.lastServiceUpdate")} · {new Date(status.lastUpdate.time).toLocaleString(uiLocale())} · {status.lastUpdate.result === "updated"
+            ? ui("common.installed") : ui("settings.failedCheckTheInstalledPublisher")}
+        </p>}
+        {status.last?.staging === "failed" && <p role="alert">{ui("settings.theSecondaryCopyCouldNot")}</p>}
+        {status.actor && <p className="break-all">{ui("settings.lastChangedByWindowsSid", { actor: status.actor })}</p>}
+        {!!status.operations?.length && <details className="py-2">
+          <summary className="cursor-pointer font-medium">{ui("settings.recentServiceOperations")}</summary>
+          <ol className="mt-2 space-y-2">
+            {status.operations.map((entry, i) => <li className="break-words" key={i}>
+              {uiKnown(operations[entry.action])} · {entry.completed ? ui("common.completed") : ui("settings.requestedCompletionUnconfirmed")} · {new Date(entry.time).toLocaleString(uiLocale())}
+              <span className="block break-all text-muted-foreground">{ui("settings.windowsSidActor", { actor: entry.actor })}</span>
+            </li>)}
+          </ol>
+        </details>}
+        {status.destination && <p className="break-all">{status.destination} · {ui("settings.pendingCopiesCount", { count: status.copies?.pending ?? status.pending })}</p>}
+        {status.policy?.secondaryId && status.policy.secondaryId !== status.secondaryId && <p role="alert">{ui("settings.theApprovedDestinationChangedReview")}</p>}
+        {!!status.copies?.needsAttention && <p role="alert"><UiText id="settings.copiesAreFailingRetentionIs" values={{ needsAttention: status.copies.needsAttention }} components={{ strong: <strong /> }} /></p>}
+        {!!status.copies?.failed && <p role="alert">{ui("settings.checkPrimaryAndDestinationAccess")}</p>}
+        {status.copies?.lastObject && <p className="break-all">{ui("settings.newestVerifiedBackupLastBackup", { lastBackup: status.copies.lastBackup, lastObject: status.copies.lastObject })}</p>}
+        {(status.copies?.capturedAt || !!status.pending) && <div className="flex flex-wrap gap-2 pt-2">
+          {status.copies?.capturedAt && <Button size="sm" variant="outline" onClick={() => void run({ action: "index" })}>{ui("settings.saveServiceRecoveryIndex")}</Button>}
+          {!!status.pending && status.secondaryId && <Button size="sm" variant="outline" disabled={status.running || status.transferring} onClick={() => void run({ action: "retryCopies" })}>{ui("settings.retrySharedCopies")}</Button>}
+          {!!status.pending && <Button size="sm" variant="outline" disabled={status.running} onClick={() => void run({ action: "discard", expected: status.revision, pending: status.pending })}>{ui("settings.discardPendingAndStopShared")}</Button>}
+        </div>}
+      </div>
+      {status.account.startsWith("tvlocal-") && status.savedKey && <div className="space-y-2">
+        <p>{ui("settings.toBrowseSharedBackupsImport")}</p>
+        <Button size="sm" variant="outline" disabled={status.running} onClick={() => void run({ action: "history" })}>{ui("settings.copyServiceHistory")}</Button>
+      </div>}
+      {status.interrupted && <div role="alert">{ui("settings.anInterruptedBackupMayAlready")}
+        <Button size="sm" variant="outline" onClick={() => void run({ action: "acknowledge" })}>{ui("settings.acknowledgeInterruption")}</Button></div>}
+      <h3 className="font-medium">{ui("settings.serviceIdentity")}</h3>
+      <p>{ui("settings.saveThePublicCertificateAnd")}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={() => void run({ action: "certificate" })}>{status.reader?.state === "verified" && !status.reader.renewal ? ui("settings.createRenewalCertificate") : ui("settings.savePublicCertificate")}</Button>
+        <Button size="sm" variant="outline" onClick={() => void run({ action: "recovery" })}>{status.savedKey ? ui("settings.saveRecoveryKeyAgain") : ui("settings.saveServiceRecoveryKey")}</Button>
+      </div>
+      {status.reader && <>
+        <p>{status.reader.renewal
+          ? ui("settings.certificateAwaitingRenewalExpiresNot", { notAfter: new Date(status.reader.notAfter).toLocaleDateString(uiLocale()) })
+          : ui("settings.certificateStateExpiresNotAfter", { state: uiKnown(status.reader.state), notAfter: new Date(status.reader.notAfter).toLocaleDateString(uiLocale()) })}</p>
+        {status.reader.renewal && <Button size="sm" variant="outline" onClick={() => void run({ action: "cancelRenewal" })}>{ui("settings.cancelCertificateRenewal")}</Button>}
+        <label className="block">{ui("settings.backupReaderClientId")}<input className={field} value={reader} onChange={event => setReader(event.target.value.trim())} /></label>
+        <Button size="sm" variant="outline" disabled={!reader} onClick={() => void run({ action: "verify", clientId: reader })}>{ui("settings.verifyWithMicrosoft")}</Button>
+      </>}
+      <h3 className="font-medium">{ui("settings.sharedSchedule")}</h3>
+      <p>{ui("settings.pausePersonalSchedulesOnEvery")}</p>
+      <label className="flex gap-2"><input type="checkbox" checked={schedule.enabled} onChange={e => setDraft({ ...draft, schedule: { ...schedule, enabled: e.target.checked } })} /> {ui("settings.runWhileUsersAreSigned")}</label>
+      <div className="grid gap-3 md:grid-cols-2">
+        <label>{ui("settings.repeat")}<select className={field} value={schedule.frequency} onChange={e => setDraft({ ...draft, schedule: { ...schedule, frequency: e.target.value as "weekly" | "daily", weekday: 1 } })}>
+          <option value="daily">{ui("settings.daily")}</option><option value="weekly">{ui("settings.weekly")}</option>
+        </select></label>
+        {schedule.frequency === "weekly" && <label>{ui("settings.day")}<select className={field} value={schedule.weekday} onChange={e => setDraft({ ...draft, schedule: { ...schedule, weekday: Number(e.target.value) } })}>
+          {[0, 1, 2, 3, 4, 5, 6].map(day => <option key={day} value={day}>{weekdayName(day)}</option>)}
+        </select></label>}
+        <label>{ui("common.time")}<input className={field} type="time" value={schedule.time} onChange={e => setDraft({ ...draft, schedule: { ...schedule, time: e.target.value } })} /></label>
+        <label>{ui("settings.timeZone")}<select className={field} value={schedule.timeZone} onChange={e => setDraft({ ...draft, schedule: { ...schedule, timeZone: e.target.value } })}>
+          {scheduleTimeZones(schedule.timeZone).map(zone => <option key={zone}>{zone}</option>)}
+        </select></label>
+        <label>{ui("settings.retentionInDays0Keeps")}<input className={field} type="number" min="0" max="3650" value={draft.retentionDays} onChange={e => setDraft({ ...draft, retentionDays: Number(e.target.value) })} /></label>
+      </div>
+      {status.secondaryId && <label className="flex gap-2"><input type="checkbox" checked={!!draft.secondaryId} onChange={e => setDraft({ ...draft, secondaryId: e.target.checked ? status.secondaryId : null })} /> {ui("settings.sendCopiesToTheAdministrator")}</label>}
+      <details>
+        <summary className="cursor-pointer">{ui("settings.backupScopeCountTypesExcluded", { count: draft.scope.excluded.length })}</summary>
+        <p className="my-2">{ui("settings.onlyTypesCoveredByThe")}</p>
+        <div className="max-h-64 space-y-2 overflow-auto">
+          {MODULES.filter(m => m.areas.some(a => a.folders.length)).map(m => <div key={m.id}>
+            <label className="flex gap-2 font-medium"><input type="checkbox" checked={selection.services.includes(m.id)}
+              onChange={e => setDraft({ ...draft, selection: { ...selection, services: e.target.checked ? [...selection.services, m.id] : selection.services.filter(id => id !== m.id) } })} />{uiKnown(m.label)}</label>
+            {selection.services.includes(m.id) && m.areas.filter(a => a.optIn).map(a => {
+              const selected = selection.areas?.[m.id] ?? []
+              return <label className="ml-4 flex gap-2" key={a.id}><input type="checkbox" checked={selected.includes(a.id)}
+                onChange={e => setDraft({ ...draft, selection: { ...selection, areas: { ...selection.areas, [m.id]: e.target.checked ? [...selected, a.id] : selected.filter(id => id !== a.id) } } })} />{uiKnown(a.label)}</label>
+            })}
+          </div>)}
+          {INTUNE_TYPES.filter(type => !off.has(type.folder)).map(type => <label key={type.folder} className="flex gap-2">
+            <input type="checkbox" checked={!draft.scope.excluded.includes(type.folder)} onChange={e => setDraft({ ...draft, scope: { excluded: e.target.checked ? draft.scope.excluded.filter(item => item !== type.folder) : [...draft.scope.excluded, type.folder] } })} />{uiKnown(type.label)}
+          </label>)}
+        </div>
+      </details>
+      {revision !== status.revision && <p role="alert">{ui("settings.anotherOperatorChangedThisPolicy")}</p>}
+      <Button disabled={busy || status.running || revision !== status.revision} onClick={() => void run({ action: "save", expected: revision, policy: draft })}>{ui("settings.saveSharedSettings")}</Button>
+    </>}
+  </fieldset>
+}
+
+export function SharedAdministration() {
+  const ui = useUiText()
+  const tenants = useTenants().filter(t => t.credentials?.tenantId)
+  const [selected, setSelected] = useState("")
+  const id = tenants.find(t => t.credentials!.tenantId === selected)?.credentials?.tenantId ?? tenants[0]?.credentials?.tenantId
+  if (!id || !navigator.platform?.startsWith("Win") || (typeof __TV_LAB_BUILD__ !== "undefined" && __TV_LAB_BUILD__)) return null
+  return <Card>
+    <CardHeader className="p-7 pb-4">
+      <CardTitle className="flex items-center gap-3 text-xl font-medium"><Users className="size-5" />{ui("settings.sharedAdministration")}</CardTitle>
+      <CardDescription>{ui("settings.manageThisWindowsHostWith")}</CardDescription>
+    </CardHeader>
+    <CardContent className="space-y-4 px-7 pb-7">
+      <label className="block text-sm">{ui("common.tenant")}<select className={field} value={id} onChange={e => setSelected(e.target.value)}>
+        {tenants.map(t => <option key={t.id} value={t.credentials!.tenantId}>{t.name}</option>)}
+      </select></label>
+      <ServiceSettings key={id} tenant={id} />
+    </CardContent>
+  </Card>
+}

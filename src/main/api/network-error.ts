@@ -16,6 +16,11 @@ export class FetchPreconditionError extends FetchApplicationError {
   }
 }
 
+export function asPrecondition(error: unknown, fallbackMessage?: string): FetchPreconditionError {
+  if (error instanceof FetchPreconditionError) return error
+  return new FetchPreconditionError(fallbackMessage === undefined ? error : new Error(fallbackMessage))
+}
+
 /**
  * A backup blob sealed by an earlier version that no key on this device opens for this tenant, or
  * (`otherTenant`) that opens only for another tenant signed in on this device. It keeps the

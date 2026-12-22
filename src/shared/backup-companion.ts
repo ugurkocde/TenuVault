@@ -1,6 +1,6 @@
 import { recordedCoverage } from "./backup-outcomes"
 import { isLargeBackup } from "./backup-storage"
-import { isBackupName } from "./intune/backup-names"
+import { isBackupName, isFailedItemBackup } from "./intune/backup-names"
 
 export type RunManifest = Record<string, any>
 
@@ -29,9 +29,35 @@ export function matchingCompanions(id: string, metadata: RunManifest, otherId: u
     && typeof metadata.TenantId === "string" && metadata.TenantId.length > 0 && typeof other.TenantId === "string" && metadata.TenantId.toLowerCase() === other.TenantId.toLowerCase()
 }
 
-export function completeHalf(metadata: RunManifest | null | undefined): boolean {
-  return !!metadata && ["success", "succeeded"].includes(String(metadata.Status).toLowerCase()) && recordedCoverage(metadata) === "Complete" && metadata.Failures === 0
+function successfulHalf(metadata: RunManifest | null | undefined): metadata is RunManifest {
+  return !!metadata && !isFailedItemBackup(metadata.BackupFolder, metadata) && ["success", "succeeded"].includes(String(metadata.Status).toLowerCase()) && metadata.Failures === 0
     && Object.values(metadata.LargeItems ?? {}).every((index: any) => index.complete === true)
+}
+
+export function completeHalf(metadata: RunManifest | null | undefined): boolean {
+  return successfulHalf(metadata) && recordedCoverage(metadata) === "Complete"
+}
+
+// A secondary copy preserves the original coverage. Only permission exclusions declared before
+// the Reader made any requests are expected. A refusal during a read is still a gap.
+export function copyableHalf(metadata: RunManifest | null | undefined): boolean {
+  if (!successfulHalf(metadata)) return false
+  if (recordedCoverage(metadata) === "Complete") return true
+  if (metadata.Coverage !== "Incomplete" || metadata.AuthMode !== "app-only" ||
+      !Array.isArray(metadata.AppOnlyExcludedTypes) || !Array.isArray(metadata.Outcomes) ||
+      metadata.FailedTypes?.length || metadata.SkippedTypes?.length) return false
+  const masks = metadata.MaskedSecretItems ?? []
+  if (!Array.isArray(masks) || masks.some(item => item?.NeedsRestoreAccess)) return false
+
+  const excluded = new Set(metadata.AppOnlyExcludedTypes)
+  let skipped = false, read = false
+  for (const entry of metadata.Outcomes) {
+    if (entry?.Outcome === "saved" || entry?.Outcome === "notConfigured") read = true
+    else if (entry?.Outcome === "skipped" && entry.Cause === "permission" && entry.Reader === true &&
+        typeof entry.Folder === "string" && excluded.has(entry.Folder) && entry.Saved === undefined && entry.Status === undefined) skipped = true
+    else return false
+  }
+  return read && skipped
 }
 
 /** Outcomes recorded before a companion exists still explain each selected large type. */

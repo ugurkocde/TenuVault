@@ -8,7 +8,7 @@ vi.mock("../../src/renderer/components/ServiceBackupNotice", () => ({ ServiceBac
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const state = vi.hoisted(() => ({ warnings: [] as string[], tenant: 0, damagedFiles: 3, sealed: 0, refresh: (() => Promise.resolve("updated")) as () => Promise<string> }))
-const downloadState = vi.hoisted(() => ({ rows: [] as BackupSummary[], storage: "", search: "" }))
+const downloadState = vi.hoisted(() => ({ rows: [] as BackupSummary[], storage: "", search: "", loading: false, unread: undefined as string[] | undefined, retention: { days: 30 } as Record<string, number> }))
 const backups = vi.hoisted(() => ({ importRecoveryKey: vi.fn(), openFolder: vi.fn() }))
 vi.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams(downloadState.search), vi.fn()], Link: ({ children, to }: { children: string; to: string }) => createElement("a", { href: to }, children) }))
 const tenants = vi.hoisted(() => [
@@ -23,10 +23,10 @@ vi.mock("~/contexts/TenantContext", () => ({
   },
   useTenantOperations: () => ({ updateTenant: vi.fn() }),
 }))
-vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => null }))
-vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() }, backups } }))
+vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => null, useLicense: () => ({ status: null, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
+vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() }, backups: { ...backups, retention: async () => downloadState.retention } } }))
 vi.mock("@desktop/lib/backup-list", () => ({
-  useBackupList: () => ({ warnings: state.warnings, backups: downloadState.rows, loading: false, error: "", unresolved: 0, sealed: state.sealed, damagedFiles: state.damagedFiles, damagedFileNames: [], damagedKinds: { counts: { key: state.damagedFiles, os: 0, duplicate: 0, damaged: 0 }, codes: [], names: { key: [], os: [], duplicate: [], damaged: [] } }, refresh: () => state.refresh() }),
+  useBackupList: () => ({ warnings: state.warnings, unread: downloadState.unread, backups: downloadState.rows, loading: downloadState.loading, error: "", unresolved: 0, sealed: state.sealed, damagedFiles: state.damagedFiles, damagedFileNames: [], damagedKinds: { counts: { key: state.damagedFiles, os: 0, duplicate: 0, damaged: 0 }, codes: [], names: { key: [], os: [], duplicate: [], damaged: [] } }, refresh: () => state.refresh() }),
 }))
 vi.mock("@desktop/components/BackupSchedulePanel", () => ({ BackupSchedulePanel: () => null }))
 vi.mock("@desktop/components/RunBackupDialog", () => ({ RunBackupDialog: () => null }))
@@ -43,6 +43,10 @@ afterEach(() => {
   downloadState.rows = []
   downloadState.storage = ""
   downloadState.search = ""
+  downloadState.loading = false
+  downloadState.retention = { days: 30 }
+  downloadState.unread = undefined
+  state.damagedFiles = 3
   vi.unstubAllGlobals()
 })
 
@@ -59,6 +63,52 @@ describe("Backup Details", () => {
     return { container, button, render }
   }
 
+  it("marks the monthly and yearly copies on the timeline", async () => {
+    const { container, render } = renderBackup()
+    const row = (id: string, retentionQuality: BackupSummary["retentionQuality"]) => ({ ...downloadState.rows[0]!, id, timestamp: id.replace(/^backup-(\d+-\d+-\d+)-(\d\d)(\d\d)(\d\d)$/, "$1T$2:$3:$4Z"), retentionQuality })
+    downloadState.rows = [row("backup-2020-02-20-120000", "partial"), row("backup-2020-02-10-120000", "full"), row("backup-2020-01-20-120000", "full"), row("backup-2020-01-10-120000", "full")]
+    const labels = () => [...container.querySelectorAll("span")].map(node => node.textContent).filter(text => /copy$/.test(text ?? ""))
+    await act(async () => render())
+    expect(labels()).toEqual([])
+    downloadState.retention = { days: 30, retentionMonths: 3, retentionYears: 1 }
+    const second = document.body.appendChild(document.createElement("div")), root = createRoot(second)
+    roots.push(root)
+    await act(async () => root.render(createElement(BackupRestorePage)))
+    expect([...second.querySelectorAll("span")].map(node => node.textContent).filter(text => /copy$/.test(text ?? ""))).toEqual(["Monthly and yearly copy", "Monthly copy"])
+    // A longer shared window moves the label with the copy that cleanup keeps.
+    vi.setSystemTime(new Date("2020-04-25T12:00:00Z"))
+    downloadState.retention = { days: 90, retentionMonths: 3 }
+    const third = document.body.appendChild(document.createElement("div")), shared = createRoot(third)
+    roots.push(shared)
+    await act(async () => shared.render(createElement(BackupRestorePage)))
+    expect([...third.querySelectorAll("span")].map(node => node.textContent).filter(text => /copy$/.test(text ?? ""))).toEqual(["Monthly copy"])
+    vi.useRealTimers()
+  })
+
+  it("uses the current shared days when Backup History refreshes a changed storage account", async () => {
+    downloadState.retention = { days: 30, retentionMonths: 1 }
+    const { container, render } = renderBackup({ retentionQuality: "full", id: "backup-2020-02-20-120000" })
+    vi.setSystemTime(new Date("2020-04-25T12:00:00Z"))
+    await act(async () => render())
+    expect(container.textContent).toContain("Monthly copy")
+    downloadState.storage = "anewstorageaccount"
+    downloadState.retention = { days: 90, retentionMonths: 1 }
+    downloadState.rows = [...downloadState.rows]
+    await act(async () => render())
+    expect(container.textContent).not.toContain("Monthly copy")
+    vi.useRealTimers()
+  })
+
+  it("shows no copy label for a month with a backup that could not be read", async () => {
+    downloadState.retention = { days: 30, retentionMonths: 1 }
+    downloadState.unread = ["backup-2020-02-25-120000"]
+    const { container, render } = renderBackup({ retentionQuality: "full", id: "backup-2020-02-20-120000" })
+    downloadState.rows = [...downloadState.rows, { ...downloadState.rows[0]!, id: "backup-2020-01-20-120000", timestamp: "2020-01-20T12:00:00Z", scope: { excluded: [], description: "January" } }]
+    await act(async () => render())
+    const rows = [...container.querySelectorAll("button")].filter(node => node.querySelector("h3")).map(node => node.textContent!.includes("Monthly copy"))
+    expect(rows).toEqual([false, true])
+  })
+
   it("opens the exact backup requested from the Dashboard", () => {
     const { container, render } = renderBackup()
     downloadState.search = "backup=backup-2020-01-01-000000"
@@ -71,7 +121,57 @@ describe("Backup Details", () => {
     expect(selected?.textContent).toContain("Requested run")
   })
 
+  it("reveals cleanup details only after the requested tenant is selected", () => {
+    state.damagedFiles = 1526
+    const { container, render } = renderBackup()
+    const details = () => container.querySelector('button[aria-label*="backup files need attention"]')!
+    const timeline = container.querySelector<HTMLElement>('[aria-label="Backup Timeline"]')!
+    timeline.scrollIntoView = vi.fn()
+    downloadState.search = `tenant=${tenants[1]!.credentials.tenantId}&review=cleanup`
+    render()
+    expect(details().getAttribute("aria-expanded")).toBe("false")
+    state.tenant = 1
+    downloadState.search = ""
+    state.damagedFiles = 0
+    downloadState.loading = true
+    render()
+    expect(timeline.scrollIntoView).not.toHaveBeenCalled()
+    state.damagedFiles = 1526
+    downloadState.loading = false
+    render()
+    expect(document.activeElement).toBe(timeline)
+    expect(timeline.scrollIntoView).toHaveBeenCalledOnce()
+    expect(details().getAttribute("aria-expanded")).toBe("true")
+    expect(container.textContent).toContain("Save full file list (CSV)")
+    state.tenant = 0
+    render()
+    expect(details().getAttribute("aria-expanded")).toBe("false")
+  })
 
+  it("explains an unavailable local backup when the missing file cannot be listed", () => {
+    state.damagedFiles = 0
+    const reason = "1 file listed in its manifest is missing or damaged."
+    const { container, render } = renderBackup({ status: "unavailable", error: reason })
+    const timeline = container.querySelector<HTMLElement>('[aria-label="Backup Timeline"]')!
+    timeline.scrollIntoView = vi.fn()
+    downloadState.search = `tenant=${tenants[0]!.credentials.tenantId}&review=cleanup`
+    render()
+    downloadState.search = ""
+    render()
+    const details = timeline.querySelector<HTMLElement>('[role="region"][aria-label*="1 backup is unavailable"]')!
+    expect(details.hidden).toBe(false)
+    expect(details.textContent).toContain(reason)
+    expect(details.textContent).toContain("Restore them from a copy")
+    expect(timeline.textContent).not.toContain("Save full file list")
+    state.damagedFiles = 1
+    render()
+    expect(timeline.textContent).toContain("1 backup file needs attention.")
+    expect(timeline.textContent).not.toContain("Missing files can keep automatic cleanup paused.")
+    state.damagedFiles = 0
+    downloadState.storage = "azureaccount"
+    render()
+    expect(timeline.textContent).not.toContain("Missing files can keep automatic cleanup paused.")
+  })
 
   it("shows an unread type with its reason even if the backup holds some of its policies", () => {
     const { container } = renderBackup({

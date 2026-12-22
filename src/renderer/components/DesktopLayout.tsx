@@ -1,36 +1,27 @@
-import { Package } from "lucide-react"
-import { trialEndWhen, organizationLicenseRefusal } from "../../shared/trial-notices"
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
+import { SidebarPages, sidebarLinkClass } from "./SidebarPages"
+import { useSidebarDensity } from "../lib/sidebar-density"
+import { trialName, trialEndWhen, installationLimit, organizationLicenseRefusal } from "../../shared/trial-notices"
 import { Button } from "~/components/ui/button"
 import { openCheckout } from "../lib/purchase"
+import { durationText } from "../lib/duration"
 import { TenantTrialNotices, TrialActions, TrialUsage, TrialChanges, trialEndVisible } from "./TenantTrial"
 import { CommunityChoiceBanner } from "./CommunityTenantPicker"
 import { isAppBackupPath, desktopRouteBoundaryKey } from "../lib/app-backup-route"
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type RefObject } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { Link, Outlet, useLocation } from "react-router-dom"
 import {
-  Activity,
   AlertTriangle,
-  ClipboardCheck,
-  GitPullRequest,
   ArrowRight,
-  Building2,
   ChevronDown,
-  CircleHelp,
+  Ellipsis,
   Clock,
-  Database,
   ExternalLink,
-  FileText,
-  GitCompare,
   KeyRound,
-  LayoutDashboard,
-  LayoutGrid,
-  Layers,
   LifeBuoy,
   MessageSquareHeart,
-  Copy,
   Settings,
-  Shield,
-  Siren,
+  Unplug,
   Sparkles,
 } from "lucide-react"
 import { FloatingProgress } from "~/components/backup/floating-progress"
@@ -49,7 +40,7 @@ import { FrameworkJobNotifier } from "../lib/framework-jobs"
 import { CisJobNotifier } from "../lib/cis-jobs"
 import { BackgroundTasksPanel } from "./BackgroundTasksPanel"
 import { useScoreInvalidation } from "../features/scores/invalidate"
-import { DriftScanIndicator, DriftScanNotifier } from "../lib/drift-jobs"
+import { DriftScanNotifier } from "../lib/drift-jobs"
 import { setupCallUrl } from "../../shared/setup-call"
 import { SignInBanner } from "./SignInBanner"
 import { ChooseSignInMethodBanner } from "./ChooseSignInMethodCard"
@@ -61,57 +52,14 @@ import { UpdateSidebarLabel } from "./UpdateSidebarLabel"
 import { WhatsNewAnnouncement, WhatsNewDialog } from "./WhatsNewDialog"
 import { useWhatsNew } from "../lib/whats-new"
 import { TenantAccessNotice } from "./TenantAccessNotice"
-import { CisBenchmarksNavigation } from "./CisBenchmarksNavigation"
+import { McpSidebarIndicator } from "./McpSidebarIndicator"
 import { NAV_PLAN_FEATURES, NavPlanBadge } from "./NavPlanBadge"
-import { FrameworkNavigation } from "./FrameworkNavigation"
-import { ServicesNavigation } from "./ServicesNavigation"
-import { parseBackupService } from "../lib/backup-service"
 import { OibJobIndicator } from "./oib/JobIndicator"
-import { NavFoldGroup, useFoldedGroups, useHoverPill } from "./SidebarNavigation"
 import { firstConnected } from "../lib/return-focus"
-
-interface NavItem {
-  name: string
-  href?: string
-  /** One-line job of the screen, shown as the link title where names alone blur together. */
-  hint?: string
-  icon?: ComponentType<{ className?: string }>
-  children?: NavItem[]
-}
-
-/** The sidebar's entries in groups; the first group has no heading. */
-interface NavGroup {
-  label?: string
-  items: NavItem[]
-}
-
-const navigationGroups: NavGroup[] = [
-  { items: [
-    { name: "Dashboard", href: "/portal/dashboard", icon: LayoutDashboard },
-    { name: "Tenants", href: "/portal/tenants", icon: Building2 },
-  ] },
-  { label: "Protect", items: [
-    { name: "Backup & Restore", href: "/portal/backup", icon: Database },
-    { name: "App Backup", href: "/portal/app-backup", icon: Package, hint: "Intune apps and installer backups" },
-    { name: "Drift Detection", href: "/portal/drift", icon: GitCompare },
-    { name: "Copy to Tenants", href: "/portal/sync", icon: Copy, hint: "Copy settings from one tenant to others" },
-    { name: "Alerts", href: "/portal/alerts", icon: Siren, hint: "Teams, email and webhook alerts for backups and policy changes" },
-  ] },
-  // CIS Benchmarks and Frameworks follow OpenIntuneBaseline in this group.
-  { label: "Baselines", items: [
-    { name: "OpenIntuneBaseline", href: "/portal/oib", icon: Layers },
-  ] },
-  { label: "Oversight", items: [
-    { name: "Reports", href: "/portal/reports", icon: FileText, hint: "What changed, setting by setting, and who changed it" },
-    { name: "Audit Log", href: "/portal/audit", icon: Shield, hint: "What TenuVault did, when, and did it work" },
-    { name: "Governance", href: "/portal/governance", icon: ClipboardCheck, hint: "Posture, accepted deviations and standards" },
-    { name: "Changes", href: "/portal/changes", icon: GitPullRequest, hint: "Reviewed and approved tenant writes" },
-    { name: "Operations", href: "/portal/operations", icon: Activity },
-  ] },
-]
 
 /** A calm pill inside the content padding: tinted surface, round icon, round arrow action. */
 function BannerLink({ tone, icon, children, action, onDismiss, dismissing }: { tone: "coral" | "amber" | "neutral"; icon: ReactNode; children: ReactNode; action?: ReactNode; onDismiss?: () => void; dismissing?: boolean }) {
+  const ui = useUiText()
   return (
     <div className="px-6 pt-5 lg:px-8">
       <div className={cn("flex items-center gap-2 rounded-3xl", action && "flex-wrap", tone === "neutral" ? "bg-gray-100 text-gray-700" : tone === "amber" ? "bg-amber-50" : "bg-blue-50")}>
@@ -141,7 +89,7 @@ function BannerLink({ tone, icon, children, action, onDismiss, dismissing }: { t
           </span>
         </Link>
         {action && <span className={cn("min-w-0 max-w-full", !onDismiss && "mr-2")}>{action}</span>}
-        {onDismiss && <button type="button" onClick={onDismiss} disabled={dismissing} className="mr-2 shrink-0 rounded-full px-3 py-2 text-sm font-medium hover:bg-gray-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50">Dismiss</button>}
+        {onDismiss && <button type="button" onClick={onDismiss} disabled={dismissing} className="mr-2 shrink-0 rounded-full px-3 py-2 text-sm font-medium hover:bg-gray-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50">{ui("common.dismiss")}</button>}
       </div>
     </div>
   )
@@ -157,6 +105,7 @@ function TrialBanner({ urgent, source, onDismiss, dismissing, children, endsAt, 
   dismissing: boolean
   children: ReactNode
 }) {
+  const ui = useUiText()
   const { status } = useLicense()
   const tenant = status?.tenants.find(t => (!tenantId || t.tenantId === tenantId) && t.trialEndsAt === endsAt && (t.source === "trial" || !t.entitled))
   return (
@@ -167,12 +116,12 @@ function TrialBanner({ urgent, source, onDismiss, dismissing, children, endsAt, 
         </span>
         <div className="min-w-0 basis-full sm:basis-72 flex-1">{children}</div>
         {status?.tenantTrialsEnabled ? <div className="min-w-0 basis-full"><TrialActions key={tenant?.tenantId ?? source} tenant={tenant} source={source} /></div> : <Button className="bg-coral-500 text-white hover:bg-coral-600" type="button" size="sm" onClick={() => void openCheckout(source)}>
-          <ExternalLink className="mr-2 h-4 w-4" aria-hidden="true" />Buy Pro
+          <ExternalLink className="mr-2 h-4 w-4" aria-hidden="true" />{ui("common.buyPro")}
         </Button>}
         <Link to="/license" className="rounded-full px-3 py-2 text-sm font-medium hover:bg-white/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
-          Details
+          {ui("common.details")}
         </Link>
-        <button type="button" onClick={onDismiss} disabled={dismissing} className="shrink-0 rounded-full px-3 py-2 text-sm font-medium hover:bg-white/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50">Dismiss</button>
+        <button type="button" onClick={onDismiss} disabled={dismissing} className="shrink-0 rounded-full px-3 py-2 text-sm font-medium hover:bg-white/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50">{ui("common.dismiss")}</button>
       </div>
     </div>
   )
@@ -184,17 +133,23 @@ export function TrialReminderBanner({ reminder, onDismiss, dismissing }: {
   onDismiss: () => void
   dismissing: boolean
 }) {
+  const ui = useUiText()
   const { status } = useLicense()
   const tenant = status?.tenants.find(t => t.source === "trial" && t.tenantId === reminder.tenantId)
   const final = reminder.stage === "day-27"
-  const when = reminder.daysLeft === 1 ? trialEndWhen(Date.parse(reminder.endsAt)) : `in ${reminder.daysLeft} days`
+  const plan = uiKnown(trialName(tenant?.plan))
+  const date = formatDate(reminder.endsAt)
+  const when = reminder.daysLeft === 1 ? trialEndWhen(Date.parse(reminder.endsAt)) : undefined
   return (
     <TrialBanner tenantId={reminder.tenantId} endsAt={reminder.endsAt} urgent={final} source={`trial-${reminder.stage}`} onDismiss={onDismiss} dismissing={dismissing}>
-      <p>Your Pro trial ends {when}{when.startsWith("on ") ? "" : `, on ${formatDate(reminder.endsAt)}`}.</p>
+      <p>{when === undefined ? ui("shell.yourPlanEndsInCount", { plan, count: reminder.daysLeft, date })
+        : when === "today" ? ui("shell.yourPlanEndsTodayOn", { plan, date })
+        : when === "tomorrow" ? ui("shell.yourPlanEndsTomorrowOn", { plan, date })
+        : ui("shell.yourPlanEndsOnDate", { plan, date })}</p>
       {tenant && status?.tenantTrialsEnabled && <TrialUsage tenant={tenant} />}
       {reminder.tenantTrial ? <TrialChanges tenantId={tenant?.tenantId} /> : final
-        ? "Buy Pro now to keep daily backups, full restore and drift revert for both tenants."
-        : "Buy Pro to keep daily backups, full restore and drift revert after the trial."}
+        ? ui("shell.buyProNowToKeep")
+        : ui("shell.buyProToKeepDaily")}
     </TrialBanner>
   )
 }
@@ -205,15 +160,17 @@ function TrialEndedBanner({ endedAt, onDismiss, dismissing }: {
   onDismiss: () => void
   dismissing: boolean
 }) {
+  const ui = useUiText()
+  const { status } = useLicense()
   return (
     <TrialBanner urgent source="trial-ended" onDismiss={onDismiss} dismissing={dismissing}>
-      Your Pro trial ended on {formatDate(endedAt)}. TenuVault continues on Community for one tenant. Buy Pro to get daily
-      backups, full restore and drift revert back for both tenants.
+      {ui("shell.yourTrialEndedPlanEnded", { trialEndedPlan: uiKnown(trialName(status?.trialEndedPlan)), endedAt: formatDate(endedAt) })}
     </TrialBanner>
   )
 }
 
 function LicenseBanner() {
+  const ui = useUiText()
   const { status } = useLicense()
   const { pathname } = useLocation()
   const [dismissedAt, setDismissedAt] = useState<string>()
@@ -230,7 +187,7 @@ function LicenseBanner() {
       setDismissedAt(preferences.communityBannerDismissedAt)
       setTrialDismissedAt(preferences.trialReminderDismissedAt)
     }).catch((error: unknown) => {
-      if (active) toast(error instanceof Error ? error.message : "Could not load preferences.", "error")
+      if (active) toast(error instanceof Error ? error.message : ui("shell.couldNotLoadPreferences"), "error")
     }).finally(() => {
       if (active) setPreferencesLoaded(true)
     })
@@ -242,7 +199,7 @@ function LicenseBanner() {
       const preferences = await bridge.preferences.set({ communityBannerDismissedAt: new Date().toISOString() })
       setDismissedAt(preferences.communityBannerDismissedAt)
     } catch (error) {
-      toast(error instanceof Error ? error.message : "Could not dismiss the Community notice.", "error")
+      toast(error instanceof Error ? error.message : ui("shell.couldNotDismissTheCommunity"), "error")
     } finally {
       setDismissing(false)
     }
@@ -253,7 +210,7 @@ function LicenseBanner() {
       const preferences = await bridge.preferences.set({ trialReminderDismissedAt: new Date().toISOString() })
       setTrialDismissedAt(preferences.trialReminderDismissedAt)
     } catch (error) {
-      toast(error instanceof Error ? error.message : "Could not dismiss the trial reminder.", "error")
+      toast(error instanceof Error ? error.message : ui("shell.couldNotDismissTheTrial"), "error")
     } finally {
       setDismissing(false)
     }
@@ -263,18 +220,21 @@ function LicenseBanner() {
   if (isUnlicensed(status) && unlicensedTenants(status).length === 0) {
     // The start pages only: the all-tenants overview, or the dashboard for a single tenant.
     const startPage = pathname === "/portal/overview" || pathname === "/portal/dashboard"
-    if (!startPage || !preferencesLoaded || !communityBannerVisible(dismissedAt)) return null
+    if ((!selectedTenant && !tenants.length) || !startPage || !preferencesLoaded || !communityBannerVisible(dismissedAt)) return null
     // The dashboard's trial card makes the same offer for the tenant shown there, so the banner
     // waits for the dismissed tenants and stays away while the card is offered.
     if (pathname === "/portal/dashboard") {
       const shown = (selectedTenant ?? tenants[0])?.credentials?.tenantId ?? ""
       if (!trialOfferHidden || trialOfferEligible(status, shown, trialOfferHidden)) return null
     }
+    const community = status.tenants.find(t => t.signedIn && !t.entitled && t.plan === "community")
+    const offerTrial = community && trialOfferEligible(status, community.tenantId, [])
+    const trialNotice = community?.trialRefusalPermanent && !community.trialCanResume ? community.trialRefusal : null
     return (
       <BannerLink tone="neutral" icon={<Sparkles className="h-4 w-4" />} onDismiss={() => void dismiss()} dismissing={dismissing}>
-        {status.tenantTrialsEnabled && status.tenants.some(t => t.signedIn && !t.entitled && organizationLicenseRefusal(t))
-          ? "You are on Community, the free plan. This tenant has an organization license that this sign-in cannot use. Open License to see how to use it."
-          : <>You are on Community, the free plan. {status.tenantTrialsEnabled ? "Try Pro free with no card or email" : "Try Pro free for 30 days with no card"}, or add your license key.</>}
+        {installationLimit(community) ? uiKnown(community?.message) : organizationLicenseRefusal(community)
+          ? ui("shell.youAreOnCommunityThe")
+          : <>{ui("common.youAreOnCommunityThe")}{" "}{uiKnown(trialNotice) ?? (offerTrial ? ui("shell.tryProFreeWithNo") : status.trialHealthUnavailable ? ui("shell.couldNotCheckTrialAvailability") : ui("shell.openLicenseToComparePlans"))}</>}
       </BannerLink>
     )
   }
@@ -289,8 +249,7 @@ function LicenseBanner() {
     const buy = hasPaidLicense(status) ? undefined : <PlanPromptButton plan="pro" source="not-covered" tenantId={inactive.length === 1 ? inactive[0]!.tenantId : null} size="sm" />
     return (
       <BannerLink tone="amber" icon={<AlertTriangle className="h-4 w-4" />} action={buy}>
-        {inactive.length === 1 ? "A signed-in tenant is" : `${inactive.length} signed-in tenants are`} not covered by your
-        license. {inactiveTenantNotice(inactive)}
+        {ui("shell.countSignedInTenantsAre", { count: inactive.length })} {inactiveTenantNotice(inactive)}
       </BannerLink>
     )
   }
@@ -301,8 +260,7 @@ function LicenseBanner() {
   if (offline && (!keyExpiry || !status.validUntil || Date.parse(offline) < Date.parse(status.validUntil))) {
     return (
       <BannerLink tone="amber" icon={<AlertTriangle className="h-4 w-4" />}>
-        TenuVault could not reach the licensing service. Connect to the internet before{" "}
-        {formatDateTime(offline)} to keep using your tenants.
+        {ui("shell.tenuvaultCouldNotReachThe", { offline: formatDateTime(offline) })}
       </BannerLink>
     )
   }
@@ -310,10 +268,14 @@ function LicenseBanner() {
   // the trial reminder rather than hidden behind it.
   let expiry: ReactNode = null
   if (keyExpiry && status.validUntil) {
-    const owner = earliestExpiringTenant(status)?.source === "tenant" ? "The license shared by your organization" : "Your license key"
+    const shared = earliestExpiringTenant(status)?.source === "tenant"
+    const date = formatDate(status.validUntil)
     expiry = (
       <BannerLink tone="amber" icon={<AlertTriangle className="h-4 w-4" />}>
-        {owner} {keyExpiry === "expired" ? "expired on" : "expires on"} {formatDate(status.validUntil)}. {status.plan === "msp" ? "MSP" : "Pro"} features stop unless it is renewed.
+        {keyExpiry === "expired"
+          ? shared ? ui("shell.theLicenseSharedByYour", { date }) : ui("shell.yourLicenseKeyExpiredOn", { date })
+          : shared ? ui("shell.theLicenseSharedByYourOrganization", { date }) : ui("shell.yourLicenseKeyExpiresOn", { date })}{" "}
+        {status.plan === "msp" ? ui("shell.mspFeaturesStopUnlessIt") : ui("shell.proFeaturesStopUnlessIt")}
       </BannerLink>
     )
   }
@@ -334,27 +296,28 @@ function afterPaint(run: () => void) {
 }
 
 /**
- * Help at the foot of the sidebar: the release notes and feedback, with Support as the panel's last
+ * More at the foot of the sidebar: the release notes and feedback, with Support as the panel's last
  * row. It opens upward with the same motion as the tenant switcher. The release notes keep
- * their dot on the Help entry while an installed build is unseen. A chosen item runs once the menu has
- * closed and painted, and the dialog it opens hands focus back to Help. Until that item has done its
- * work (for Share feedback, until the window is captured) Help does not open again, so the menu can
+ * their dot on the More entry while an installed build is unseen. A chosen item runs once the menu has
+ * closed and painted, and the dialog it opens hands focus back to More. Until that item has done its
+ * work (for Share feedback, until the window is captured) More does not open again, so the menu can
  * never be in the feedback screenshot.
  */
-function HelpMenu({ linkClass, onWhatsNew, onFeedback, onSupport, launching, busy, trigger }: {
-  linkClass: (active: boolean) => string
+function MoreMenu({ onWhatsNew, onFeedback, onSupport, launching, busy, trigger }: {
   /** Set while a chosen item launches. Owned by DesktopLayout, so it outlives a sidebar that unmounts meanwhile. */
   launching: RefObject<boolean>
-  /** True while Help must stay closed: an item is launching, or a feedback capture started anywhere is pending. */
+  /** True while More must stay closed: an item is launching, or a feedback capture started anywhere is pending. */
   busy: () => boolean
-  /** The Help button, owned by DesktopLayout so dialogs can return focus to the current one. */
+  /** The More button, owned by DesktopLayout so dialogs can return focus to the current one. */
   trigger: RefObject<HTMLButtonElement | null>
   /** The items' actions and dialogs live in DesktopLayout too, so a queued item still runs if the sidebar unmounts first. */
   onWhatsNew: (opener: HTMLElement | null) => void
   onFeedback: (opener: HTMLElement | null) => Promise<void>
   onSupport: (opener: HTMLElement | null) => void
 }) {
+  const ui = useUiText()
   const { state } = useWhatsNew()
+  const { pathname } = useLocation()
   const [open, setOpen] = useState(false)
   const pending = useRef<(() => void | Promise<void>) | null>(null)
   // The first item chosen wins: the closing menu stays on screen for its exit animation, and a second
@@ -373,9 +336,11 @@ function HelpMenu({ linkClass, onWhatsNew, onFeedback, onSupport, launching, bus
     <>
       <DropdownMenu open={open} onOpenChange={(next) => { if (!next || !busy()) setOpen(next) }}>
         <DropdownMenuTrigger asChild>
-          <button ref={trigger} type="button" className={cn(linkClass(false), "w-full")} aria-label={unseen ? "Help, new changes since you last looked" : undefined}>
-            <CircleHelp className="h-[18px] w-[18px]" aria-hidden="true" />
-            Help
+          <button ref={trigger} type="button" className={sidebarLinkClass(pathname === "/portal/mcp" || pathname.startsWith("/license"))}>
+            <Ellipsis className="size-[18px]" aria-hidden="true" />
+            {ui("shell.more")}
+            <McpSidebarIndicator pendingOnly />
+            {unseen && <span className="sr-only">{ui("shell.newChangesSinceYouLast")}</span>}
             {unseen && <span aria-hidden="true" className="ml-auto size-2 rounded-full bg-blue-600" />}
           </button>
         </DropdownMenuTrigger>
@@ -383,7 +348,7 @@ function HelpMenu({ linkClass, onWhatsNew, onFeedback, onSupport, launching, bus
           side="top"
           align="start"
           sideOffset={6}
-          className="tv-pop w-72 overflow-hidden rounded-[1.375rem] p-0"
+          className="tv-pop max-h-[var(--radix-dropdown-menu-content-available-height)] w-72 overflow-y-auto rounded-[1.375rem] p-0"
           onCloseAutoFocus={() => {
             const run = pending.current
             pending.current = null
@@ -393,23 +358,31 @@ function HelpMenu({ linkClass, onWhatsNew, onFeedback, onSupport, launching, bus
             })
           }}
         >
+          <div className="space-y-px border-b p-1.5">
+            <DropdownMenuItem asChild className="gap-3 rounded-2xl px-3 py-2">
+              <Link to="/portal/mcp"><Unplug aria-hidden="true" />{ui("common.localMcp")}<McpSidebarIndicator /><NavPlanBadge features={NAV_PLAN_FEATURES["/portal/mcp"]!} /></Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild className="gap-3 rounded-2xl px-3 py-2">
+              <Link to="/license"><KeyRound aria-hidden="true" />{ui("common.license")}<LicenseNavBadge /></Link>
+            </DropdownMenuItem>
+          </div>
           <div className="space-y-px p-1.5">
             <DropdownMenuItem onSelect={choose(() => onWhatsNew(trigger.current))} className="gap-3 rounded-2xl px-3 py-2">
               <Sparkles className="h-4 w-4" aria-hidden="true" />
-              What&apos;s new
-              {unseen && <><span aria-hidden="true" className="ml-auto size-2 rounded-full bg-blue-600" /><span className="sr-only">, new changes since you last looked</span></>}
+              {ui("common.whatsNew")}
+              {unseen && <><span aria-hidden="true" className="ml-auto size-2 rounded-full bg-blue-600" /><span className="sr-only">{ui("shell.newChangesSinceYouLast")}</span></>}
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={choose(() => onFeedback(trigger.current))} className="gap-3 rounded-2xl px-3 py-2">
               <MessageSquareHeart className="h-4 w-4" aria-hidden="true" />
-              Share feedback
+              {ui("common.shareFeedback")}
             </DropdownMenuItem>
           </div>
           <div className="border-t bg-secondary/60 p-1.5">
             <DropdownMenuItem onSelect={choose(() => onSupport(trigger.current))} className="group/support gap-3 rounded-2xl px-2 py-2">
               <span aria-hidden="true" className="flex size-8 flex-shrink-0 items-center justify-center rounded-full border bg-card text-muted-foreground"><LifeBuoy className="h-4 w-4" /></span>
               <span className="min-w-0 flex-1">
-                <span className="block text-[13px] font-medium">Support</span>
-                <span className="block text-xs text-muted-foreground">Documentation, contact options and a free setup call</span>
+                <span className="block text-[13px] font-medium">{ui("common.support")}</span>
+                <span className="block text-xs text-muted-foreground">{ui("shell.documentationContactOptionsAndA")}</span>
               </span>
               <ArrowRight aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground motion-safe:transition-transform motion-safe:group-focus/support:translate-x-0.5" />
             </DropdownMenuItem>
@@ -421,6 +394,7 @@ function HelpMenu({ linkClass, onWhatsNew, onFeedback, onSupport, launching, bus
 }
 
 function LicenseNavBadge() {
+  const ui = useUiText()
   const { status } = useLicense()
   const { selectedTenant } = useSelectedTenant()
   if (!status) return null
@@ -428,57 +402,24 @@ function LicenseNavBadge() {
   const state = licenseChipState(statusForTenant(status, selectedTenant?.credentials?.tenantId))
   if (state.tone === "trial") {
     const days = state.daysLeft ?? 0
-    const full = `${state.label}, ${days} ${days === 1 ? "day" : "days"} left`
+    const full = ui("shell.labelCountDaysLeft", { label: state.label, count: days })
     return <span className={cn(chip, "bg-blue-50 text-blue-700")} title={full}>
       {state.label}
-      <span aria-hidden className="tabular-nums opacity-70">{days}d</span>
-      <span className="sr-only">, {days} {days === 1 ? "day" : "days"} left</span>
+      <span aria-hidden className="tabular-nums opacity-70">{durationText({ day: days })}</span>
+      <span className="sr-only">{ui("shell.countDaysLeft", { count: days })}</span>
     </span>
   }
   return <span className={cn(chip, state.tone === "inactive" ? "bg-red-50 text-red-700" : "bg-secondary text-gray-700")}>{state.label}</span>
 }
 
-/**
- * Whether the element's content is taller than the element. Watches the element and its children, so
- * expanding a section of the sidebar updates it.
- */
-function useOverflowing(element: HTMLElement | null): boolean {
-  const [overflowing, setOverflowing] = useState(false)
-  useEffect(() => {
-    if (!element) return
-    const measure = () => setOverflowing(element.scrollHeight > element.clientHeight + 1)
-    if (typeof ResizeObserver === "undefined") return measure()
-    const resize = new ResizeObserver(measure)
-    const watch = () => {
-      resize.disconnect()
-      resize.observe(element)
-      for (const child of element.children) resize.observe(child)
-      measure()
-    }
-    const children = new MutationObserver(watch)
-    children.observe(element, { childList: true })
-    watch()
-    return () => {
-      resize.disconnect()
-      children.disconnect()
-    }
-  }, [element])
-  return overflowing
-}
-
 export function DesktopLayout() {
+  const ui = useUiText()
   const { status: licenseStatus } = useLicense()
   const location = useLocation()
-  const { pathname, search } = location
-  const serviceFilter = parseBackupService(new URLSearchParams(search).get("service"))
+  const { pathname } = location
+  const density = useSidebarDensity()
   const appBackupPage = isAppBackupPath(pathname)
-  const tenants = useTenants()
   useScoreInvalidation()
-  // MSPs with several tenants get the all-tenants overview at the top.
-  const groups: NavGroup[] = tenants.length > 1
-    ? [{ items: [{ name: "All tenants", href: "/portal/overview", icon: LayoutGrid }, ...navigationGroups[0]!.items] }, ...navigationGroups.slice(1)]
-    : navigationGroups
-  const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [supportOpen, setSupportOpen] = useState(false)
   const [whatsNewOpen, setWhatsNewOpen] = useState(false)
   const whatsNewReturn = useRef<HTMLElement | null>(null)
@@ -487,7 +428,7 @@ export function DesktopLayout() {
   const helpLaunching = useRef(false)
   const helpTrigger = useRef<HTMLButtonElement>(null)
   const [setupHelpOpen, setSetupHelpOpen] = useState(false)
-  // Dialogs opened from Help or the first-run header hand focus back to the control that opened them.
+  // Dialogs opened from More or the first-run header hand focus back to the control that opened them.
   const supportReturn = useRef<HTMLElement | null>(null)
   const feedbackReturn = useRef<HTMLElement | null>(null)
   const openSupport = (opener: HTMLElement | null) => {
@@ -495,7 +436,7 @@ export function DesktopLayout() {
     setSupportOpen(true)
   }
   // The window is captured before the dialog opens, so the dialog is not in the screenshot.
-  // The page is read when the capture starts: a Help choice runs after the menu's exit, and the user
+  // The page is read when the capture starts: a menu choice runs after the menu's exit, and the user
   // may have moved to another page meanwhile, which is then the one in the screenshot. The count goes up
   // on every navigation, also one back to the same page or to an entry already in the history.
   const currentRoute = useRef({ pathname, count: 0 })
@@ -523,144 +464,63 @@ export function DesktopLayout() {
   }
   const focus = pathname === "/portal/onboarding"
   useEffect(() => { if (!focus) setSetupHelpOpen(false) }, [focus])
-  const hoverPill = useHoverPill(`${pathname}${search}`)
-  // Measured on the mounted nav, so a sidebar that appears after the first-run setup is watched too.
-  const navOverflowing = useOverflowing(hoverPill.nav)
-  const { folded, toggle: toggleGroup } = useFoldedGroups()
-  // Baselines also holds CIS Benchmarks, the framework catalog and custom baselines.
-  const holdsActive = (group: NavGroup) =>
-    group.items.some((item) => item.href && pathname.startsWith(item.href)) ||
-    (group.label === "Baselines" && /^\/portal\/(frameworks|baselines)(\/|$)/.test(pathname))
-
-  const toggle = (name: string) =>
-    setExpanded((prev) => {
-      const next = new Set(prev)
-      if (next.has(name)) next.delete(name)
-      else next.add(name)
-      return next
-    })
-
-  const linkClass = (active: boolean, nested = false) =>
-    cn(
-      // 32px rows, sized for a pointer, so the grouped list fits the default 920px tall window. No colour
-      // transition: a row that becomes the open page takes its fill and white label at once, so the label
-      // never passes through a shade that matches its background. Hover motion is the sliding pill's job.
-      "flex min-h-8 items-center gap-3 rounded-full px-4 py-1.5 text-sm font-medium",
-      active
-        ? "bg-primary text-primary-foreground"
-        : nested
-          ? "text-muted-foreground hover:bg-secondary hover:text-foreground"
-          : "text-muted-foreground hover:bg-secondary hover:text-foreground",
-    )
-
-  const renderItem = (item: NavItem, depth = 0) => {
-    const active = item.href
-      ? pathname.startsWith(item.href) && (item.href !== "/portal/backup" || serviceFilter === "all")
-      : Boolean(item.children?.some((child) => child.href && pathname.startsWith(child.href)))
-
-    if (item.children) {
-      const open = expanded.has(item.name)
-      return (
-        <div key={item.name}>
-          <button type="button" onClick={() => toggle(item.name)} className={cn(linkClass(active), "w-full")}>
-            {item.icon && <item.icon className="h-[18px] w-[18px]" />}
-            <span className="flex-1 text-left">{item.name}</span>
-            <ChevronDown className={cn("h-4 w-4 transition-transform", open && "rotate-180")} />
-          </button>
-          {open && <div className="mt-1 space-y-1">{item.children.map((child) => renderItem(child, depth + 1))}</div>}
-        </div>
-      )
-    }
-
-    return (
-      <Link key={item.name} to={item.href!} title={item.hint} aria-current={active ? "page" : undefined} data-nav-row="" className={cn(linkClass(active, depth > 0), depth > 0 && "ml-4")}>
-        {item.icon ? (
-          <item.icon className="h-[18px] w-[18px]" />
-        ) : (
-          <span className="flex h-5 w-5 items-center justify-center">
-            <span className={cn("h-2 w-2 rounded-full", active ? "bg-coral-500" : "bg-gray-400")} />
-          </span>
-        )}
-        <span className="truncate">{item.name}</span>
-        {item.href === "/portal/drift" && <DriftScanIndicator />}
-        {NAV_PLAN_FEATURES[item.href!] && <NavPlanBadge features={NAV_PLAN_FEATURES[item.href!]!} className="ml-auto" />}
-      </Link>
-    )
-  }
-
   const quiet = "rounded-full px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-secondary hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
 
   return (
     <div className="min-h-screen bg-background">
-      {/* Floating white panel on the warm canvas, 12px from the window edge; the content column starts at 16rem. */}
+      {/* Floating white panel on the warm canvas, 12px from the window edge; the content column starts at 17.5rem.
+          The panel is wide enough for "OpenIntuneBaseline" with its fold marker, "Pro" badges and the nav's scrollbar. */}
       {focus ? (
-        <header className="flex items-center justify-between gap-4 px-6 pt-5 lg:px-8">
+        <header className="tv-focus-header flex items-center justify-between gap-4 px-6 pt-5 lg:px-8">
           <div className="flex items-center gap-3">
             <BrandMark className="size-9" />
-            <div className="text-base font-semibold tracking-tight text-foreground">TenuVault</div>
+            <div className="text-base font-semibold tracking-tight text-foreground">{ui("shell.tenuvault")}</div>
           </div>
-          <nav aria-label="Help">
+          <nav aria-label={ui("shell.help")}>
             <DropdownMenu open={setupHelpOpen} onOpenChange={(open) => {
               if (!open || (!helpLaunching.current && !capturingFeedback.current)) setSetupHelpOpen(open)
             }}>
               <DropdownMenuTrigger ref={helpTrigger} className={cn(quiet, "inline-flex items-center gap-2")}>
-                Help <ChevronDown className="size-4" aria-hidden="true" />
+                {ui("shell.help")} <ChevronDown className="size-4" aria-hidden="true" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-44 animate-none">
-                <DropdownMenuItem data-setup-call="setup-header" onSelect={() => void bridge.app.openExternal(setupCallUrl("setup-header")).catch(() => undefined)}>Free setup call</DropdownMenuItem>
-                <DropdownMenuItem asChild><Link to="/license">License</Link></DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void openFeedback(helpTrigger.current)}>Share feedback</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => openSupport(helpTrigger.current)}>Support</DropdownMenuItem>
+                <DropdownMenuItem data-setup-call="setup-header" onSelect={() => void bridge.app.openExternal(setupCallUrl("setup-header")).catch(() => undefined)}>{ui("common.freeSetupCall")}</DropdownMenuItem>
+                <DropdownMenuItem asChild><Link to="/license">{ui("common.license")}</Link></DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void openFeedback(helpTrigger.current)}>{ui("common.shareFeedback")}</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => openSupport(helpTrigger.current)}>{ui("common.support")}</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </nav>
         </header>
       ) : (
-      <aside className="tv-sidebar fixed bottom-3 left-3 top-3 z-40 flex w-[15.25rem] flex-col rounded-3xl bg-card shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
-        <div className="flex items-center gap-3 px-5 pb-3 pt-4">
+      <aside data-density={density} className="tv-sidebar fixed bottom-3 left-3 top-3 z-40 flex w-[16.75rem] flex-col rounded-3xl bg-card shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
+        <div className="tv-traffic-light-row" aria-hidden="true" />
+        <div className="tv-brand flex items-center gap-3 px-5 pb-3 pt-4">
           <BrandMark className="size-9" />
-          <div className="text-lg font-semibold tracking-tight text-foreground">TenuVault</div>
+          <div className="text-lg font-semibold tracking-tight text-foreground">{ui("shell.tenuvault")}</div>
         </div>
 
         <div className="px-3 pb-2">
           <TenantSwitcher />
         </div>
 
-        {/* min-h-0 lets the list shrink and scroll inside the panel instead of pushing past it. Only while it
-            scrolls does it keep the wheel to itself; otherwise the wheel over the sidebar scrolls the page. */}
-        <nav ref={hoverPill.navRef} aria-label="Main navigation" data-pills={hoverPill.on ? "on" : undefined} className={cn("tv-nav relative min-h-0 flex-1 overflow-y-auto px-3 py-1", navOverflowing && "overscroll-contain")}>
-          <span aria-hidden="true" className="tv-pill" />
-          {groups.map((group) => group.label ? (
-            <NavFoldGroup key={group.label} label={group.label} open={!folded.has(group.label)} holdsActive={holdsActive(group)} onToggle={() => toggleGroup(group.label!)}>
-              {group.items.map((item) => renderItem(item))}
-              {group.label === "Baselines" && <><CisBenchmarksNavigation linkClass={(active) => linkClass(active)} /><FrameworkNavigation /></>}
-            </NavFoldGroup>
-          ) : (
-            <Fragment key="start">
-              <div className="space-y-px">{group.items.map((item) => renderItem(item))}</div>
-              <ServicesNavigation linkClass={linkClass} />
-            </Fragment>
-          ))}
-        </nav>
-
+        <SidebarPages />
         <OibJobIndicator />
-        <div className="space-y-0.5 px-3 pb-3 pt-1">
+        <div className="mx-3 border-t pb-2 pt-1">
           <UpdateSidebarLabel />
-          <Link to="/portal/settings" className={linkClass(pathname.startsWith("/portal/settings"))}>
-            <Settings className="h-[18px] w-[18px]" />
-            Settings
-          </Link>
-          <Link to="/license" className={linkClass(pathname.startsWith("/license"))}>
-            <KeyRound className="h-[18px] w-[18px]" />
-            License
-            <LicenseNavBadge />
-          </Link>
-          <HelpMenu linkClass={linkClass} onFeedback={openFeedback} onSupport={openSupport} onWhatsNew={(opener) => { whatsNewReturn.current = opener; setWhatsNewOpen(true) }} launching={helpLaunching} busy={() => helpLaunching.current || capturingFeedback.current} trigger={helpTrigger} />
+          <div className="tv-footer flex items-center justify-between gap-1">
+            <Link to="/portal/settings" className={sidebarLinkClass(pathname === "/portal/settings" || pathname.startsWith("/portal/settings/"))}>
+              <Settings className="size-[18px] shrink-0" aria-hidden="true" />
+              {ui("common.settings")}
+            </Link>
+            <MoreMenu onFeedback={openFeedback} onSupport={openSupport} onWhatsNew={(opener) => { whatsNewReturn.current = opener; setWhatsNewOpen(true) }} launching={helpLaunching} busy={() => helpLaunching.current || capturingFeedback.current} trigger={helpTrigger} />
+          </div>
         </div>
       </aside>
       )}
 
-      <div className={focus ? undefined : "pl-64"}>
+      <div className={focus ? undefined : "pl-70"}>
+        {!focus && <div className="tv-window-drag-band" aria-hidden="true" />}
         {!appBackupPage && <TenantTrialNotices showWelcome={pathname !== "/portal/onboarding" && pathname !== "/portal/dashboard" && pathname !== "/license"} />}
         {!appBackupPage && !trialEndVisible(licenseStatus) && <CommunityChoiceBanner />}
         {!appBackupPage && !focus && <LicenseBanner />}

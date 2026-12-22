@@ -1,3 +1,5 @@
+import { ApiHost } from "../src/main/api/host"
+import type { Plan } from "../src/shared/plans"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { POST } from "../src/portal/app/api/restore-backup/route"
 import { NextRequest } from "../src/main/api/next-server-shim"
@@ -8,7 +10,7 @@ import { AuditSink, setMainAuditSink } from "../src/main/api/audit-sink"
 import { createAuditRecorder } from "../src/main/api/audit"
 import { pendingEvents, setAuditOutboxStore } from "../src/portal/lib/audit/outbox"
 import { memoryStore } from "./helpers"
-import { requiredFeatures } from "../src/main/api/plan-gates"
+import { planGuard, requiredFeatures } from "../src/main/api/plan-gates"
 import { resultSummary, statusFromResults, emptyResult } from "../src/main/features/change-sets/model"
 
 const tenantId = "44444444-4444-4444-8444-444444444444"
@@ -113,6 +115,30 @@ it("uses stored restore plan requirements for approval actions", async () => {
   expect(requiredFeatures("/api/restore-backup", { tenantId, approvalId: code, approvalAction: "complete", mode: "replace", assignments: true })).toEqual([])
   expect(requiredFeatures("/api/restore-backup", { tenantId, approvalAction: "detect" })).toEqual([])
 })
+it.each([{ kind: "deploy", feature: "replaceRestore" }, { kind: "fix", feature: "driftRevert" }] as const)(
+  "returns 402 when an approved unassigned copy from $kind is completed after a downgrade", async ({ kind, feature }) => {
+    await seed()
+    const record = restoreApprovals(tenantId)[0]!
+    saveRestoreApproval({ ...record, status: "approved", origin: "oib", oib: {
+      runId: "original-run", key: "copy", kind, action: "create", folder: "DeviceCategories", name: "Example", fromExistingPolicy: true,
+    } })
+    let plan: Plan = "pro"
+    const guard = planGuard(async () => plan)
+    const complete = () => request({ approvalAction: "complete", approvalId: code })
+    expect(await guard(complete())).toBeNull()
+    plan = "community"
+    const handler = vi.fn(POST)
+    const host = new ApiHost({ routes: { "/api/restore-backup": { POST: handler } }, guard })
+    const fetcher = network()
+    const response = await host.dispatch(complete())
+    expect(response.status).toBe(402)
+    expect(await response.json()).toMatchObject({ upgrade: feature })
+    expect(handler).not.toHaveBeenCalled()
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(restoreApprovals(tenantId)[0]?.status).toBe("approved")
+  },
+)
+
 it("counts blocked operations and reports written configurations as partial", () => {
   const result = { ...emptyResult(), status: "approval" as const, partial: true }
   expect(resultSummary([result])).toContain("1 approval blocked")

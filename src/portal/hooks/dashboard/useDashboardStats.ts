@@ -1,3 +1,4 @@
+import { uiKnown, uiText } from "@desktop/lib/i18n"
 import { moduleForFolder } from "../../../shared/services/modules"
 import type { ModuleId } from "../../../shared/services/modules"
 import { normalizeBackupStatus, backupHealth, backupSummary, latestComplete, type LiveBackupRun } from "~/lib/backup-health"
@@ -70,7 +71,7 @@ export interface TenantDashboardStats extends DashboardStats {
 }
 
 async function fetchBackupHistory(tenant: any): Promise<BackupHistoryResult> {
-  if (!tenant.credentials || !tenant.resources) return { items: [], error: "Backup storage is not configured." }
+  if (!tenant.credentials || !tenant.resources) return { items: [], error: uiText("dashboard.backupStorageIsNotConfigured") }
   
   try {
     const response = await fetch("/api/list-backups", {
@@ -90,7 +91,7 @@ async function fetchBackupHistory(tenant: any): Promise<BackupHistoryResult> {
     if (!response.ok) {
       console.error("Failed to fetch backups:", response.status)
       const body = await response.json().catch(() => null) as { error?: string } | null
-      return { items: [], error: body?.error ?? "Backups could not be loaded." }
+      return { items: [], error: body?.error ?? uiText("dashboard.backupsCouldNotBeLoaded") }
     }
     
     const data = await response.json()
@@ -124,7 +125,7 @@ async function fetchBackupHistory(tenant: any): Promise<BackupHistoryResult> {
     return { items, error: null, unresolved: typeof data?.unresolved === "number" ? data.unresolved : 0 }
   } catch (error) {
     console.error("Error fetching backup history for", tenant.name, ":", error)
-    return { items: [], error: "Backups could not be loaded." }
+    return { items: [], error: uiText("dashboard.backupsCouldNotBeLoaded") }
   }
 }
 
@@ -205,7 +206,14 @@ async function fetchAuditLogs(tenant: any, limit: number = 10): Promise<any[]> {
 async function fetchSchedules(tenant: any): Promise<ScheduleInfo[]> {
   const tenantId = tenant.credentials?.tenantId?.toLowerCase()
   if (!tenantId) return []
-  const schedules = await bridge.schedules.list()
+  let schedules: Awaited<ReturnType<typeof bridge.schedules.list>>
+  try {
+    schedules = await bridge.schedules.list()
+  } catch (error) {
+    // Like the other reads here: the rest of the dashboard still loads.
+    console.error("Error fetching schedules:", error)
+    return []
+  }
   return schedules
     .filter((schedule) => schedule.tenantId === tenantId)
     .map((schedule) => ({
@@ -215,7 +223,7 @@ async function fetchSchedules(tenant: any): Promise<ScheduleInfo[]> {
       frequency: schedule.frequency,
       nextRun: schedule.nextRunAt ? new Date(schedule.nextRunAt) : new Date(),
       lastRun: schedule.lastRunAt ? new Date(schedule.lastRunAt) : null,
-      isEnabled: schedule.enabled,
+      isEnabled: schedule.enabled && !schedule.pausedReason && !schedule.lastSkipped,
       time: schedule.time,
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     }))
@@ -309,10 +317,12 @@ export function useDashboardStats(selectedPeriod: string = "7d", tenantId?: numb
                   log.severity === 'WARNING' ? "warning" as const : 
                   "info" as const,
           tenant: (log.job?.stage === "terminal" && log.eventType?.startsWith("BACKUP_") ? tenant?.name : undefined)
-            || log.resource?.name || log.user?.name || "System",
+            || log.resource?.name || log.user?.name || uiText("dashboard.system"),
+          // The audit log keeps the action as the name of the object. Every other heading is a name.
+          actionHeading: !(log.job?.stage === "terminal" && log.eventType?.startsWith("BACKUP_") && tenant?.name) && !!log.resource?.name && log.resource.name === log.action,
           tenantId: 0, // Audit activity rows do not link to a tenant.
           time: new Date(log.timestamp),
-          message: log.action || log.eventType || "Activity logged",
+          message: log.action || log.eventType || uiText("dashboard.activityLogged"),
           details: log,
         }))
       
@@ -325,13 +335,17 @@ export function useDashboardStats(selectedPeriod: string = "7d", tenantId?: numb
           tenantId: backup.tenantId,
           time: backup.timestamp,
           message: backup.status === "failed"
-            ? `Backup failed${backup.error ? `: ${truncateMessage(backup.error)}` : ""}`
-            : backup.status === "cancelled" ? "Backup cancelled"
+            ? backup.error ? uiText("dashboard.backupFailedError", { error: truncateMessage(uiKnown(backup.error)) }) : uiText("common.backupFailed")
+            : backup.status === "cancelled" ? uiText("common.backupCancelled")
             : backup.status === "partial"
-              ? `Backup completed with warnings - ${backup.policiesBackedUp} policies${backup.inventoryBackedUp ? `, ${backup.inventoryBackedUp} inventory objects` : ""}`
-              : backup.status === "success" ? `Backup completed successfully - ${backup.policiesBackedUp} policies${backup.inventoryBackedUp ? `, ${backup.inventoryBackedUp} inventory objects` : ""}`
-              : backup.status === "running" ? "Backup is still running"
-              : backup.status === "incomplete" ? "Backup is incomplete" : "Backup status is unknown",
+              ? backup.inventoryBackedUp
+                ? uiText("dashboard.backupCompletedWithWarningsPoliciesPolicies", { policies: backup.policiesBackedUp, objects: backup.inventoryBackedUp })
+                : uiText("dashboard.backupCompletedWithWarningsPolicies", { policies: backup.policiesBackedUp })
+              : backup.status === "success" ? backup.inventoryBackedUp
+                ? uiText("dashboard.backupCompletedSuccessfullyPoliciesPoliciesObjects", { policies: backup.policiesBackedUp, objects: backup.inventoryBackedUp })
+                : uiText("dashboard.backupCompletedSuccessfullyPoliciesPolicies", { policies: backup.policiesBackedUp })
+              : backup.status === "running" ? uiText("dashboard.backupIsStillRunning")
+              : backup.status === "incomplete" ? uiText("dashboard.backupIsIncomplete") : uiText("dashboard.backupStatusIsUnknown"),
           details: backup,
         }))
       

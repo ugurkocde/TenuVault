@@ -1,3 +1,6 @@
+import { routes as notificationRoutes } from "../src/main/features/notifications"
+import { auditWatchOf, layoutOf, rulesOf, saveAuditWatch } from "../src/main/features/notifications/service"
+import { call, fakeDeps } from "./feature-helpers"
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -47,7 +50,7 @@ function tenantList(tenants: TenantSetup[]) {
 }
 
 /** One computer: the same store classes the main process uses, over an in-memory store. */
-function machine(tenants: TenantSetup[], plans: Record<string, Plan | null> = {}, options: { autoUpdateManaged?: boolean; now?: () => Date } = {}) {
+function machine(tenants: TenantSetup[], plans: Record<string, Plan | null> = {}, options: { sharedEnabled?: boolean; autoUpdateManaged?: boolean; now?: () => Date } = {}) {
   const store = memoryStore()
   store.set("renderer.tenuvault_tenants", tenantList(tenants))
   const plan = (tenantId: string) => (tenantId in plans ? plans[tenantId]! : "pro")
@@ -56,7 +59,9 @@ function machine(tenants: TenantSetup[], plans: Record<string, Plan | null> = {}
   const scopes = new BackupScopes(store)
   const scheduler = new BackupScheduler(store, async () => ({ status: "Completed" as const, message: "" }))
   const branding = new PdfBrandingPolicy(new PdfBrandingStore(store, () => fakeImage(240, 80)), async (id) => plan(id), () => tenants.map((tenant) => plan(tenant.tenantId)))
+  const notifications = fakeDeps({ plans: Object.fromEntries(tenants.map(({ tenantId }) => [tenantId, plan(tenantId) ?? "community"])) })
   const transfer = new SettingsTransfer({
+    notifications,
     store,
     preferences,
     autoUpdateManaged: () => options.autoUpdateManaged === true,
@@ -66,6 +71,7 @@ function machine(tenants: TenantSetup[], plans: Record<string, Plan | null> = {}
     // As the main process wires it: a read without side effects, and the setter's plan rule before saving.
     schedules: {
       list: () => scheduler.stored(),
+      sharedEnabled: async () => !!options.sharedEnabled,
       set: (input) => {
         prepareScheduleInput({ ...input, enabled: true }, plan(input.tenantId), scheduler.stored().find((schedule) => schedule.tenantId === input.tenantId))
         return scheduler.set(input)
@@ -75,7 +81,7 @@ function machine(tenants: TenantSetup[], plans: Record<string, Plan | null> = {}
     appVersion: "0.6.0",
     now: options.now ?? (() => new Date("2026-11-21T10:00:00.000Z")),
   })
-  return { store, preferences, modules, scopes, scheduler, branding, transfer }
+  return { store, preferences, modules, scopes, scheduler, branding, transfer, notifications }
 }
 
 const everyItem = (preview: TransferPreview) => preview.groups.flatMap((group) => group.items)
@@ -99,6 +105,30 @@ function file(content: Record<string, unknown>) {
 }
 
 describe("settings file export", () => {
+  it("keeps the existing file format and machine-only choices when hosted settings are available", () => {
+    const local = machine([])
+    local.store.set("renderer.tenuvault_tenants", JSON.stringify([{
+      credentials: { tenantId: TENANT, appId: CLIENT },
+      resources: { storageAccountName: `tvlocal-${TENANT}` },
+    }]))
+    local.preferences.set({ startAtLogin: true, nightlyUpdates: true })
+    const options = { app: true, tenantIds: [TENANT], connection: true, appearance: "light" }
+    local.transfer.exportHosted(TENANT)
+    expect(local.transfer.exportFile(options)).toEqual(`${JSON.stringify({
+      kind: "tenuvault-settings",
+      schemaVersion: 1,
+      exportedAt: "2026-11-21T10:00:00.000Z",
+      appVersion: "0.6.0",
+      app: { preferences: { startAtLogin: true, nightlyUpdates: true }, appearance: "light" },
+      tenants: [{
+        tenantId: TENANT, name: TENANT,
+        services: { intune: { enabled: true }, conditionalAccess: { enabled: false }, entra: { enabled: false } },
+        backupScope: { excluded: ["Apps"] },
+        connection: { clientId: CLIENT, storage: { kind: "local" } },
+      }],
+    }, null, 2)}\n`)
+  })
+
   it("writes a readable, versioned file with only the chosen parts and the preferences the admin set", () => {
     const a = configured()
     const exported = JSON.parse(a.transfer.exportFile({ app: true, tenantIds: [TENANT], connection: false, appearance: "dark" }))
@@ -132,6 +162,48 @@ describe("settings file export", () => {
     expect(() => a.transfer.exportFile(null)).toThrow("Choose what to export")
   })
 
+  it("round trips notification rules, watching and layout with references by kind and title", async () => {
+    const source = machine([{ tenantId: TENANT }])
+    const target = machine([{ tenantId: TENANT }])
+    const notify = (computer: typeof source, body: Record<string, unknown>) => call(notificationRoutes(computer.notifications), "/api/notifications", { tenantId: TENANT, ...body })
+    const teams = (await notify(source, { action: "add-channel", kind: "teams", title: "Operations", url: "https://contoso.webhook.office.com/workflows/canary-teams" })).body.channel
+    const signing = (await notify(source, { action: "add-channel", kind: "webhook", title: "Signing", url: "https://hooks.example.test/canary-signing", signRequests: true, headerValue: "canary-hmac-key" })).body.channel
+    const header = (await notify(source, { action: "add-channel", kind: "webhook", title: "Header", url: "https://hooks.example.test/canary-header", headerName: "X-Canary-Secret", headerValue: "canary-header-value" })).body.channel
+    const mail = (await notify(source, { action: "add-channel", kind: "email", title: "Mail", recipients: [{ type: "address", address: "canary-recipient@contoso.test" }] })).body.channel
+    const layout = { base: { titlePrefix: "Contoso", itemTime: false }, overrides: { changes: { titlePrefix: "Changes" } } }
+    const add = (title: string, channelIds: string[]) => notify(source, { action: "add-rule", title, channelIds, eventTypes: ["intune.change"], delivery: "each", conditions: { policyNames: ["Compliance"], policyNameMatch: "exact" } })
+    expect((await add("Changes", [teams.id, signing.id, header.id])).status).toBe(200)
+    expect((await add("Mail only", [mail.id])).status).toBe(200)
+    await notify(source, { action: "update-audit-watch", enabled: true, conditionalAccessEnabled: true, intervalMinutes: 45, categories: ["Compliance"], ignoreOwnChanges: false, includeActor: true })
+    await notify(source, { action: "save-card-layout", layout })
+    saveAuditWatch(source.notifications, TENANT, { externalWatcher: true, watermark: "2026-01-02T03:04:05Z" }, { actor: null, reason: "test" })
+
+    await notify(target, { action: "add-channel", kind: "local", title: "Operations" })
+    const mapped = (await notify(target, { action: "add-channel", kind: "teams", title: "Operations", url: "https://contoso.webhook.office.com/workflows/target" })).body.channel
+    const serialized = source.transfer.exportFile({ app: false, tenantIds: [TENANT], connection: false, appearance: "system" })
+    expect(serialized).not.toMatch(/https:\/\/|headerValue|headerName|signRequests|canary-|recipient|watcherAlerts|externalWatcher|watermark|outbox|deliveries/i)
+    expect(JSON.parse(serialized).tenants[0].notifications.rules[0].channels).toEqual([
+      { kind: "teams", title: "Operations" }, { kind: "webhook", title: "Signing" }, { kind: "webhook", title: "Header" },
+    ])
+    const preview = target.transfer.open(serialized, "system")
+    const selected = everyItem(preview).filter(({ id }) => id.includes(":notification-"))
+    const applied = target.transfer.apply(preview.importId, selected.map(({ id }) => id), "system")
+    expect(applied.items).toHaveLength(4)
+    expect(applied.items.every(({ outcome }) => outcome === "applied")).toBe(true)
+    expect(applied.items.find(({ label }) => label === "Alert: Changes")?.message).toContain("Signing (webhook)")
+    expect(applied.items.find(({ label }) => label === "Alert: Mail only")?.message).toContain("Imported disabled")
+    expect(rulesOf(target.notifications, TENANT)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ title: "Changes", enabled: true, channelIds: [mapped.id], delivery: "each", conditions: expect.objectContaining({ policyNameMatch: "exact" }) }),
+      expect.objectContaining({ title: "Mail only", enabled: false, channelIds: [] }),
+    ]))
+    expect(auditWatchOf(target.notifications, TENANT)).toMatchObject({
+      enabled: true, externalWatcher: false, conditionalAccess: { enabled: true }, categories: ["Compliance"],
+      ignoreOwnChanges: false, includeActor: true, intervalMinutes: 45,
+    })
+    expect(auditWatchOf(target.notifications, TENANT)?.watermark).not.toBe("2026-01-02T03:04:05Z")
+    expect(layoutOf(target.notifications, TENANT)).toEqual(layoutOf(source.notifications, TENANT))
+  })
+
   it("never writes a secret or per-installation value", () => {
     const a = configured()
     const canaries = {
@@ -160,6 +232,22 @@ describe("settings file export", () => {
 })
 
 describe("settings file round trip", () => {
+  it("shows a pause window change on the schedule preview", () => {
+    const b = machine([{ tenantId: TENANT, storage: "local" }])
+    const schedule = { enabled: true, frequency: "daily", time: "07:00" } as const
+    b.scheduler.set({ tenantId: TENANT, ...schedule, blackout: { start: "22:00", end: "06:00" } })
+
+    const preview = b.transfer.open(file({
+      tenants: [{ tenantId: TENANT, schedule: { ...schedule, blackout: { start: "23:00", end: "06:00" } } }],
+    }), "system")
+
+    expect(find(preview, `${TENANT}:schedule`)).toMatchObject({
+      status: "change",
+      current: "Daily at 07:00, pause window 22:00 to 06:00",
+      next: "Daily at 07:00, pause window 23:00 to 06:00",
+    })
+  })
+
   it("applies every item to another computer with the same tenant, and only what was chosen", () => {
     const a = configured()
     const text = a.transfer.exportFile({ app: true, tenantIds: [TENANT], connection: false, appearance: "dark" })
@@ -400,12 +488,12 @@ describe("plans on the importing computer", () => {
     expect(b.branding.get()).toBeNull()
   })
 
-  it("lets a Community tenant keep editing a daily schedule it already has", () => {
+  it("blocks edits to an existing daily schedule on Community", () => {
     const b = machine([{ tenantId: TENANT }], { [TENANT]: "pro" })
     b.scheduler.set({ tenantId: TENANT, enabled: true, frequency: "daily", time: "04:00" })
     const community = machine([{ tenantId: TENANT }], { [TENANT]: "community" })
     community.store.set("backup.schedules", b.store.get("backup.schedules")!)
-    expect(find(community.transfer.open(branded, "system"), `${TENANT}:schedule`)?.status).toBe("change")
+    expect(find(community.transfer.open(branded, "system"), `${TENANT}:schedule`)?.status).toBe("blocked")
   })
 
   it.each<[string, Record<string, Plan | null>]>([
@@ -491,6 +579,21 @@ describe("review integrity", () => {
     const preview = b.transfer.open(file({ app: { preferences: [90], appearance: "dark" }, tenants: [] }), "system")
     expect(find(preview, "app:preferences")).toMatchObject({ status: "blocked", reason: "The value in the file is not valid." })
     expect(find(preview, "app:appearance")?.status).toBe("change")
+  })
+
+  it.each([true, false])("checks service schedule enabled=%s for file and hosted imports", async sharedEnabled => {
+    const schedule = { enabled: true, frequency: "weekly", time: "02:00", weekday: 1 }
+    for (const hosted of [false, true]) {
+      const b = machine([{ tenantId: TENANT }], {}, { sharedEnabled })
+      const app = { preferences: { retentionDays: 365 } }
+      const result = hosted
+        ? (await b.transfer.prepareHosted(TENANT, { app, tenant: { schedule, scheduleOwner: { installId: CLIENT, since: "2026-11-21T10:00:00Z" } } }, "system", CLIENT))().result
+        : await b.transfer.applyReviewed(b.transfer.open(file({ app, tenants: [{ tenantId: TENANT, schedule }] }), "system").importId,
+          [`${TENANT}:schedule`, "app:retentionDays"], "system")
+      expect(b.preferences.get().retentionDays).toBe(365)
+      expect(b.scheduler.stored().some(entry => entry.enabled)).toBe(!sharedEnabled)
+      if (sharedEnabled) expect(result.items).toContainEqual(expect.objectContaining({ outcome: "skipped", message: expect.stringContaining("shared Windows") }))
+    }
   })
 
   it("does not turn on a daily schedule while the tenant's plan is not known", () => {
@@ -748,10 +851,61 @@ describe("schedules as the scheduler runs them", () => {
   it("says a daily schedule runs weekly on Community, and that Azure storage pauses it there", () => {
     const local = machine([{ tenantId: TENANT }], { [TENANT]: "community" })
     local.scheduler.set({ tenantId: TENANT, enabled: true, frequency: "daily", time: "02:00" })
-    const daily = local.transfer.open(file({ tenants: [{ tenantId: TENANT, schedule: { enabled: true, frequency: "daily", time: "04:00" } }] }), "system")
-    expect(find(daily, `${TENANT}:schedule`)).toMatchObject({ status: "change", note: "On Community, a daily schedule runs once a week." })
+    const daily = local.transfer.open(file({ tenants: [{ tenantId: TENANT, schedule: { enabled: false, frequency: "daily", time: "02:00" } }] }), "system")
+    expect(find(daily, `${TENANT}:schedule`)).toMatchObject({ status: "change", note: "On Community, this schedule runs once a week." })
     const azure = machine([{ tenantId: TENANT, storage: "azure" }], { [TENANT]: "community" })
     const weekly = azure.transfer.open(file({ tenants: [{ tenantId: TENANT, schedule: { enabled: true, frequency: "weekly", time: "04:00", weekday: 2 } }] }), "system")
     expect(find(weekly, `${TENANT}:schedule`)?.note).toContain("paused until it is on Pro or MSP")
+  })
+})
+
+it("round trips flexible desktop and cloud schedules through settings transfer", () => {
+  const source = machine([{ tenantId: TENANT }])
+  const target = machine([{ tenantId: TENANT }])
+  const schedule = { tenantId: TENANT, enabled: true, frequency: "weekly" as const, time: "02:00",
+    times: ["02:00", "14:00"], weekdays: [1, 5], timeZone: "Europe/Berlin", blackout: { start: "23:00", end: "06:00" } }
+  const cloud = { ...CLOUD, frequency: "monthly", monthDay: -1, time: "02:00", times: ["02:00", "14:00"], timeZone: "Europe/Berlin" }
+  source.scheduler.set(schedule)
+  source.store.set(`renderer.tenuvault_cloud_backup_${TENANT}`, JSON.stringify(cloud))
+  const exported = source.transfer.exportFile({ app: false, tenantIds: [TENANT], connection: false, appearance: "system" })
+  const preview = target.transfer.open(exported, "system")
+  const keys = [`${TENANT}:schedule`, `${TENANT}:cloudBackup`]
+  expect(preview.skipped).toEqual([])
+  expect(target.transfer.apply(preview.importId, keys, "system").items.map(item => item.outcome)).toEqual(["applied", "applied"])
+  expect(target.scheduler.stored()[0]).toMatchObject(schedule)
+  expect(JSON.parse(target.store.get(`renderer.tenuvault_cloud_backup_${TENANT}`)!)).toMatchObject(cloud)
+})
+
+describe("retention tier transfer", () => {
+  it("round-trips both saved tiers and keeps them when importing an older settings file", () => {
+    const source = machine([{ tenantId: TENANT }])
+    source.preferences.set({ retentionMonths: 12, retentionYears: 7 })
+    const exported = source.transfer.exportFile({ app: true, tenantIds: [], connection: false, appearance: "system" })
+    const destination = machine([{ tenantId: TENANT }])
+    const preview = destination.transfer.open(exported, "system")
+    expect(find(preview, "app:retentionMonths")).toMatchObject({ next: "12 months", selected: true })
+    expect(find(preview, "app:retentionYears")).toMatchObject({ next: "7 years", selected: true })
+    destination.transfer.apply(preview.importId, ["app:retentionMonths", "app:retentionYears"], "system")
+    const legacy = destination.transfer.open(file({ app: { preferences: { retentionDays: 90 } }, tenants: [] }), "system")
+    destination.transfer.apply(legacy.importId, ["app:retentionDays"], "system")
+    expect(destination.preferences.saved()).toMatchObject({ retentionDays: 90, retentionMonths: 12, retentionYears: 7 })
+  })
+
+  it("blocks invalid counts and leaves shortening unticked", () => {
+    const destination = machine([{ tenantId: TENANT }])
+    destination.preferences.set({ retentionYears: 7 })
+    const preview = destination.transfer.open(file({ app: { preferences: { retentionMonths: 121, retentionYears: 0 } }, tenants: [] }), "system")
+    expect(find(preview, "app:retentionMonths")).toMatchObject({ status: "blocked", selected: false })
+    expect(find(preview, "app:retentionYears")).toMatchObject({ next: "Off", status: "change", selected: false, warning: expect.stringContaining("Older backups can be deleted") })
+  })
+
+  it("does not let a settings file change the copies on Community", () => {
+    const destination = machine([{ tenantId: TENANT }], { [TENANT]: "community" })
+    destination.preferences.set({ retentionYears: 2 })
+    const preview = destination.transfer.open(file({ app: { preferences: { retentionMonths: 12, retentionYears: 7 } }, tenants: [] }), "system")
+    expect(find(preview, "app:retentionMonths")).toMatchObject({ status: "blocked", selected: false, feature: "customRetention" })
+    expect(find(preview, "app:retentionYears")).toMatchObject({ status: "blocked", selected: false, feature: "customRetention" })
+    const off = destination.transfer.open(file({ app: { preferences: { retentionYears: 0 } }, tenants: [] }), "system")
+    expect(find(off, "app:retentionYears")).toMatchObject({ status: "blocked", feature: "customRetention" })
   })
 })

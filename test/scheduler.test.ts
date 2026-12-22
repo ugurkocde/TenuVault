@@ -22,6 +22,26 @@ afterEach(() => {
 const local = (y: number, m: number, d: number, h: number, min = 0) => new Date(y, m - 1, d, h, min).toISOString()
 
 describe("BackupScheduler", () => {
+  it.each(["local change", "completed run", "changed recurrence"])("respects a later %s when recovering ownership", async scenario => {
+    const { scheduler, run, setNow } = setup(local(2026, 12, 7, 1))
+    const input = { tenantId: TENANT, enabled: true, frequency: "daily" as const, time: "03:00" }
+    scheduler.set(input)
+    setNow(local(2026, 12, 7, 4))
+    if (scenario === "completed run") {
+      await scheduler.tick()
+      expect(run).toHaveBeenCalledTimes(1)
+      run.mockClear()
+    }
+    if (scenario === "local change") scheduler.set(input)
+    setNow(local(2026, 12, 7, 5))
+    const recovered = scheduler.set({ ...input, time: scenario === "changed recurrence" ? "03:30" : input.time },
+      { recoveredSince: local(2026, 12, 7, 2) })
+    expect(recovered.since).toBe(local(2026, 12, 7, scenario === "completed run" ? 2 : scenario === "local change" ? 4 : 5))
+    await scheduler.tick()
+    expect(run).not.toHaveBeenCalled()
+  })
+
+
   it.each([false, true])("restores a pending attempt only if its schedule is unchanged (edited: %s)", async (edited) => {
     const { scheduler, store, run, setNow } = setup(local(2026, 9, 24, 10))
     scheduler.set({ tenantId: TENANT, enabled: true, frequency: "daily", time: "02:00" })
