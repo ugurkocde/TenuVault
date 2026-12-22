@@ -388,3 +388,11 @@ $script:policyRevision = "after"
 [Environment]::SetEnvironmentVariable("TenuVaultChangeReport", "names")
 $output = @(Invoke-TvBackup)
 Write-Output (@{ calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
+
+# After a long run the result goes out before the report, so a slow report cannot cost it.
+$script:calls.Clear()
+$script:OutcomeSent = $false
+$script:ReportFirstMinutes = 0
+$script:policyRevision = "before"
+$output = @(Invoke-TvBackup)
+Write-Output (@{ calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)

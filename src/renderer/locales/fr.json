@@ -10160,7 +10160,8 @@
     "yourSignInDoesNotCarry": "Votre connexion n'inclut pas encore {{missing}} ; les e-mails échoueraient donc. Ajoutez l'autorisation à l'inscription d'application dans Entra (commutateur de configuration initiale {{setupSwitch}} pour une nouvelle inscription), accordez le consentement administrateur et reconnectez-vous.",
     "yourSignInDoesNotCarryMissing": "Votre connexion n'inclut pas encore {{missing}} ; les e-mails échoueraient donc. Vous pouvez terminer la configuration initiale maintenant et corriger ce point ensuite : ajoutez l'autorisation à l'inscription d'application dans Entra, accordez le consentement administrateur et reconnectez-vous.",
     "yourSignInDoesNotCarryMissingWhich": "Votre connexion n'inclut pas {{missing}}, nécessaire à la surveillance de Conditional Access. Ajoutez l'autorisation à l'inscription d'application dans Entra, accordez le consentement administrateur et reconnectez-vous.",
-    "syslogGetsNoChangesFromAzure": "Les canaux syslog ne reçoivent aucune modification Intune ou d'accès conditionnel tant qu'un observateur Azure en est chargé. Alertes concernées : {{alerts}}."
+    "syslogGetsNoChangesFromAzure": "Les canaux syslog ne reçoivent aucune modification Intune ou d'accès conditionnel tant qu'un observateur Azure en est chargé. Alertes concernées : {{alerts}}.",
+    "leftOutUntilTheWatcher": "Omis jusqu'à ce que l'observateur exécute le runbook {{minimum}} ou ultérieur : {{alerts}}. Exécutez à nouveau sa configuration."
   },
   "oib": {
     "aNewerVersionIsIn": "Une version plus récente est présente dans le locataire.",

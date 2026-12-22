@@ -909,9 +909,10 @@ function BlockerList({ blockers }: { blockers: AlertBlocker[] }) {
 }
 
 /** What the Azure watcher will not send, as whole sentences after the success message. */
-function watcherNotes({ skipped = [], uncovered = [], desktopOnlySyslog = [] }: { skipped?: string[]; uncovered?: NotificationEventType[]; desktopOnlySyslog?: string[] }): string[] {
+function watcherNotes({ skipped = [], uncovered = [], desktopOnlySyslog = [], needsNewerRunbook = [] }: { skipped?: string[]; uncovered?: NotificationEventType[]; desktopOnlySyslog?: string[]; needsNewerRunbook?: string[] }): string[] {
   return [
     ...(desktopOnlySyslog.length ? [uiText("notifications.syslogChannelsStayOnThis")] : []),
+    ...(needsNewerRunbook.length ? [uiText("notifications.leftOutUntilTheWatcher", { alerts: needsNewerRunbook.join(", "), minimum: MASS_CHANGE_RUNBOOK_VERSION })] : []),
     ...(skipped.length ? [uiText("notifications.leftOutInWholeOr", { skipped: skipped.join(", ") })] : []),
     ...(uncovered.length ? [uiText("notifications.theWatcherWillNotSend", { uncovered: uncovered.map((type) => uiText(EVENT_TYPE_LABELS[type] ?? type)).join(", ") })] : []),
   ]

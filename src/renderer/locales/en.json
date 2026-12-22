@@ -10160,7 +10160,8 @@
     "yourSignInDoesNotCarry": "Your sign-in does not carry {{missing}} yet, so mail would fail. Add it to the app registration in Entra (setup switch {{setupSwitch}} for a new one), grant admin consent and sign in again.",
     "yourSignInDoesNotCarryMissing": "Your sign-in does not carry {{missing}} yet, so mail would fail. You can finish the setup now and fix this after: add the permission to the app registration in Entra, grant admin consent and sign in again.",
     "yourSignInDoesNotCarryMissingWhich": "Your sign-in does not carry {{missing}}, which Conditional Access watching needs. Add it to the app registration in Entra, grant admin consent and sign in again.",
-    "syslogGetsNoChangesFromAzure": "Syslog channels get no Intune or Conditional Access changes while an Azure watcher owns them. This affects: {{alerts}}."
+    "syslogGetsNoChangesFromAzure": "Syslog channels get no Intune or Conditional Access changes while an Azure watcher owns them. This affects: {{alerts}}.",
+    "leftOutUntilTheWatcher": "Left out until the watcher runs runbook {{minimum}} or later: {{alerts}}. Run the watcher setup again."
   },
   "oib": {
     "aNewerVersionIsIn": "A newer version is in the tenant.",

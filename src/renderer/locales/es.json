@@ -10160,7 +10160,8 @@
     "yourSignInDoesNotCarry": "Su inicio de sesión aún no incluye {{missing}}, por lo que el correo daría error. Agréguelo al registro de aplicación en Entra (modificador de configuración inicial {{setupSwitch}} para uno nuevo), conceda el consentimiento del administrador y vuelva a iniciar sesión.",
     "yourSignInDoesNotCarryMissing": "Su inicio de sesión aún no incluye {{missing}}, por lo que el correo daría error. Puede finalizar la configuración inicial ahora y corregir esto después: agregue el permiso al registro de aplicación en Entra, conceda el consentimiento del administrador y vuelva a iniciar sesión.",
     "yourSignInDoesNotCarryMissingWhich": "Su inicio de sesión no incluye {{missing}}, que la supervisión de Conditional Access necesita. Agréguelo al registro de aplicación en Entra, conceda el consentimiento del administrador y vuelva a iniciar sesión.",
-    "syslogGetsNoChangesFromAzure": "Los canales syslog no reciben cambios de Intune ni de acceso condicional mientras un monitor de Azure se encarga de ellos. Alertas afectadas: {{alerts}}."
+    "syslogGetsNoChangesFromAzure": "Los canales syslog no reciben cambios de Intune ni de acceso condicional mientras un monitor de Azure se encarga de ellos. Alertas afectadas: {{alerts}}.",
+    "leftOutUntilTheWatcher": "Omitido hasta que el monitor ejecute el runbook {{minimum}} o posterior: {{alerts}}. Vuelva a ejecutar su configuración."
   },
   "oib": {
     "aNewerVersionIsIn": "Hay una versión más reciente en el inquilino.",

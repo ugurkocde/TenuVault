@@ -744,8 +744,17 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
     expect(warnings!.calls.some((call) => call.uri.includes("/intune-backups?") && call.uri.includes("comp=list"))).toBe(false)
   }, 60_000)
 
-  it.runIf(Boolean(pwsh))("preserves comparison counts in the bounded outcome note and sends them through the watcher", () => {
+  it.runIf(Boolean(pwsh))("sends the result before the report once a run has taken long", () => {
     const run = runPlainFixture().at(-1)!
+    const at = (part: string) => run.calls.findIndex((call) => call.method === "Put" && call.uri.includes(part))
+    expect(at("/cloud-backup-outcomes/")).toBeGreaterThanOrEqual(0)
+    expect(at("/cloud-change-reports/")).toBeGreaterThan(at("/cloud-backup-outcomes/"))
+    expect(run.calls.filter((call) => call.method === "Put" && call.uri.includes("/cloud-backup-outcomes/"))).toHaveLength(1)
+    expect(JSON.parse(run.calls[at("/cloud-backup-outcomes/")]!.body!)).not.toHaveProperty("comparison")
+  })
+
+  it.runIf(Boolean(pwsh))("preserves comparison counts in the bounded outcome note and sends them through the watcher", () => {
+    const run = runPlainFixture().at(-2)!
     const report = run.calls.findIndex((call) => call.method === "Put" && call.uri.includes("/cloud-change-reports/"))
     const outcome = run.calls.findIndex((call) => call.method === "Put" && call.uri.includes("/cloud-backup-outcomes/"))
     expect(report).toBeGreaterThanOrEqual(0)

@@ -10160,7 +10160,8 @@
     "yourSignInDoesNotCarry": "Oturumunuzda henüz şu izin yok: {{missing}}. Bu nedenle e-posta gönderimi başarısız olur. İzni Entra'da uygulama kaydına ekleyin (yeni bir kayıt için kurulum parametresi: {{setupSwitch}}), yönetici onayı verin ve yeniden oturum açın.",
     "yourSignInDoesNotCarryMissing": "Oturumunuzda henüz şu izin yok: {{missing}}. Bu nedenle e-posta gönderimi başarısız olur. Kurulumu şimdi tamamlayıp bunu daha sonra düzeltebilirsiniz: izni Entra'da uygulama kaydına ekleyin, yönetici onayı verin ve yeniden oturum açın.",
     "yourSignInDoesNotCarryMissingWhich": "Oturumunuzda Conditional Access izleme için gereken şu izin yok: {{missing}}. İzni Entra'da uygulama kaydına ekleyin, yönetici onayı verin ve yeniden oturum açın.",
-    "syslogGetsNoChangesFromAzure": "Bir Azure izleyicisi sorumlu olduğu sürece syslog kanalları Intune veya Koşullu Erişim değişikliklerini almaz. Etkilenen uyarılar: {{alerts}}."
+    "syslogGetsNoChangesFromAzure": "Bir Azure izleyicisi sorumlu olduğu sürece syslog kanalları Intune veya Koşullu Erişim değişikliklerini almaz. Etkilenen uyarılar: {{alerts}}.",
+    "leftOutUntilTheWatcher": "İzleyici {{minimum}} veya sonraki runbook sürümünü çalıştırana kadar dışarıda bırakıldı: {{alerts}}. İzleyici kurulumunu yeniden çalıştırın."
   },
   "oib": {
     "aNewerVersionIsIn": "Kiracıda daha yeni bir sürüm var.",

@@ -391,7 +391,7 @@ describe("updating the Azure watcher's alerts from the app", () => {
     await rule("Mass", { eventTypes: ["intune.massChange"], minSeverity: "critical", massChange: { deleted: 5, changed: null, changeTypes: [] } })
     const writes = watched(w)
     // Not heard from yet: the alert stays out, and an update asks the watcher which runbook runs.
-    expect(watcherAlertsDocument(w.deps, TENANT_A).skipped).toEqual(["Mass"])
+    expect(watcherAlertsDocument(w.deps, TENANT_A)).toMatchObject({ skipped: [], needsNewerRunbook: ["Mass"] })
     w.deps.watcherHeartbeat = async () => ({ status: "ok", runAt: NOW.toISOString(), lastError: null, alertsHash: "none", runbookVersion: "1.8.0", supportsAlertsV2: true })
     expect((await call(w.api, PATH, { tenantId: TENANT_A, action: "push-watcher-alerts" })).status).toBe(200)
     expect(JSON.parse(writes.at(-1)!).alerts.map((alert: { title: string }) => alert.title)).toEqual(["Compliance"])
@@ -401,12 +401,16 @@ describe("updating the Azure watcher's alerts from the app", () => {
     expect(writes.at(-1)).not.toContain("intune.massChange")
     const runs = (runbookVersion: string) => { w.deps.watcherHeartbeat = async () => ({ status: "ok", runAt: NOW.toISOString(), lastError: null, alertsHash: "none", runbookVersion }); return checkWatcher(w.deps, TENANT_A) }
     await runs("1.8.0")
-    expect(watcherAlertsDocument(w.deps, TENANT_A)).toMatchObject({ skipped: ["Mass"], document: { state: "active", alerts: [expect.objectContaining({ title: "Compliance" })] } })
+    expect(watcherAlertsDocument(w.deps, TENANT_A)).toMatchObject({ needsNewerRunbook: ["Mass"], document: { state: "active", alerts: [expect.objectContaining({ title: "Compliance" })] } })
     expect((await call(w.api, PATH, { tenantId: TENANT_A, action: "get-status" })).body.watcherAlerts.supportsMassChange).toBe(false)
     // A new setup brings its own runbook, so it writes the alert.
     expect(watcherAlertsDocument(w.deps, TENANT_A, { requireOwnership: false }).document.alerts).toHaveLength(2)
-    await runs("1.9.0")
-    expect(watcherAlertsDocument(w.deps, TENANT_A)).toMatchObject({ skipped: [], document: { alerts: expect.arrayContaining([expect.objectContaining({ title: "Mass", massChange: { deleted: 5, changed: null, changeTypes: [] } })]) } })
+    // After the upgrade the next check writes it by itself.
+    saveAuditWatch(w.deps, TENANT_A, { watcherAlertsSync: { ...auditWatchOf(w.deps, TENANT_A)!.watcherAlertsSync!, auto: true } }, { actor: null, reason: "test" })
+    w.deps.watcherHeartbeat = async () => ({ status: "ok", runAt: NOW.toISOString(), lastError: null, alertsHash: "none", runbookVersion: "1.9.0", supportsAlertsV2: true })
+    await checkWatcher(w.deps, TENANT_A)
+    expect(writes.at(-1)).toContain("intune.massChange")
+    expect(watcherAlertsDocument(w.deps, TENANT_A)).toMatchObject({ skipped: [], needsNewerRunbook: [], document: { alerts: expect.arrayContaining([expect.objectContaining({ title: "Mass", massChange: { deleted: 5, changed: null, changeTypes: [] } })]) } })
   })
 
   it("tells an older runbook from one that reads alerts.json", async () => {

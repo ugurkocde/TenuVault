@@ -966,11 +966,13 @@ export async function checkWatcher(deps: FeatureDeps, tenantId: string, options:
     enqueued = await emit(deps, tenant, envelope, options)
   }
   saveAuditWatch(deps, tenant, { watcherCheck: { checkedAt: now.toISOString(), lastRunAt, stale, error: null, alertsHash: read.status === "ok" ? read.alertsHash ?? null : null, runbookVersion: read.status === "ok" ? read.runbookVersion ?? null : null, alertsSource: read.status === "ok" ? read.alertsSource ?? null : null, alertsState: read.status === "ok" ? read.alertsState ?? null : null, supportsAlertsV2: read.status === "ok" ? read.supportsAlertsV2 : undefined, lastError: read.status === "ok" ? read.lastError : null } }, { actor: null, reason: stale ? "Azure watcher heartbeat is stale" : "Azure watcher heartbeat is fresh" })
+  // Another runbook can take other alerts: the mass change alert reaches the watcher after its upgrade.
+  if (read.status === "ok" && (read.runbookVersion ?? null) !== (watch.watcherCheck?.runbookVersion ?? null)) await syncWatcherAlerts(deps, tenant, null, await licensed(deps, tenant)).catch(() => undefined)
   return { stale, enqueued, error: null }
 }
 
 export type WatcherPushResult =
-  | { ok: true; hash: string; pushedAt: string; alerts: number; skipped: string[]; uncovered: string[]; desktopOnlySyslog: string[] }
+  | { ok: true; hash: string; pushedAt: string; alerts: number; skipped: string[]; uncovered: string[]; desktopOnlySyslog: string[]; needsNewerRunbook: string[] }
   | { ok: false; error: string; status: number }
 
 const WATCHER_DESTINATIONS: WatcherDestination[] = ["webhook", "teams", "mail"]
@@ -1001,7 +1003,7 @@ export function watcherBindings(deps: FeatureDeps, tenantId: string, deployment?
   return bindings
 }
 
-export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, options: { paused?: boolean; bindings?: WatcherBindings; conditionalAccessEnabled?: boolean; requireOwnership?: boolean } = {}): { document: WatcherAlerts; skipped: string[]; desktopOnlySyslog: string[] } {
+export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, options: { paused?: boolean; bindings?: WatcherBindings; conditionalAccessEnabled?: boolean; requireOwnership?: boolean } = {}): { document: WatcherAlerts; skipped: string[]; desktopOnlySyslog: string[]; needsNewerRunbook: string[] } {
   const channels = channelsOf(deps, tenantId)
   const watch = auditWatchOf(deps, tenantId)
   const bindings = options.bindings ?? watcherBindings(deps, tenantId)
@@ -1010,6 +1012,8 @@ export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, optio
   const skipped: string[] = []
   /** Alerts that also send to a syslog collector, which only this computer can reach. */
   const desktopOnlySyslog: string[] = []
+  /** Mass change alerts the watcher's runbook does not know yet. */
+  const needsNewerRunbook: string[] = []
   const paused = options.paused ?? watch?.watcherAlertsSync?.paused ?? false
   // A watcher before the mass change alert, or one not heard from yet, may refuse the whole file when it names that event. A new setup requires the newer runbook instead.
   const runbook = watch?.externalWatcher && options.requireOwnership !== false ? watch.watcherCheck?.runbookVersion ?? "0" : null
@@ -1017,7 +1021,7 @@ export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, optio
   for (const rule of rulesOf(deps, tenantId)) {
     if (!rule.enabled || paused) continue
     const eventTypes = rule.eventTypes.filter((type) => type !== "test" && !(type === MASS_CHANGE_EVENT && olderRunbook))
-    if (olderRunbook && rule.eventTypes.includes(MASS_CHANGE_EVENT)) skipped.push(rule.title)
+    if (olderRunbook && rule.eventTypes.includes(MASS_CHANGE_EVENT)) needsNewerRunbook.push(rule.title)
     if (!eventTypes.length) continue
     const selected = channels.filter((channel) => channel.enabled && rule.channelIds.includes(channel.id))
     if (selected.some((channel) => channel.kind === "syslog")) desktopOnlySyslog.push(rule.title)
@@ -1028,7 +1032,7 @@ export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, optio
       destinations[channel.id] = { kind, includeActor: resolveIncludeActor(channel, watch?.includeActor) }
       ids.push(channel.id)
     }
-    if (!ids.length || selected.some((channel) => watcherKind(channel.kind) && !ids.includes(channel.id))) { if (!skipped.includes(rule.title)) skipped.push(rule.title) }
+    if (!ids.length || selected.some((channel) => watcherKind(channel.kind) && !ids.includes(channel.id))) skipped.push(rule.title)
     if (!ids.length) continue
     const massChange = eventTypes.includes(MASS_CHANGE_EVENT) ? parseMassChange(rule.massChange) : null
     alerts.push({ ...(massChange ? { massChange } : {}), id: rule.id, title: rule.title, eventTypes, minSeverity: rule.minSeverity, destinations: ids, delivery: parseDelivery(rule.delivery), conditions: parseConditions(rule.conditions) })
@@ -1046,7 +1050,7 @@ export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, optio
       conditionalAccessEnabled: options.conditionalAccessEnabled ?? (Boolean(watch?.conditionalAccess?.enabled) || alerts.some((alert) => alert.eventTypes.includes("entra.change"))),
     },
     alerts,
-  }, skipped, desktopOnlySyslog }
+  }, skipped, desktopOnlySyslog, needsNewerRunbook }
 }
 
 export function uncoveredWatcherEvents(document: WatcherAlerts): string[] {
@@ -1105,7 +1109,7 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
     }
   }
   const bindings = options.bindings ?? watcherBindings(deps, tenantId)
-  const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId, { ...options, bindings })
+  const { document, skipped, desktopOnlySyslog, needsNewerRunbook } = watcherAlertsDocument(deps, tenantId, { ...options, bindings })
   const json = JSON.stringify(document, null, 2)
   if (json.length > MAX_WATCHER_ALERTS_LENGTH) return fail("The alerts are larger than 500 KB. Shorten their conditions.")
   let written: Awaited<ReturnType<NonNullable<FeatureDeps["watcherAlertsWrite"]>>>
@@ -1118,7 +1122,7 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
   const hash = watcherAlertsHash(document)
   const pushedAt = deps.now().toISOString()
   saveWatcherSync(deps, tenantId, { pushedAt, pushedHash: hash, error: null, errorAt: null, bindings, ...(options.paused !== undefined && { paused: options.paused }) }, actor, `Watcher alerts updated: ${document.alerts.length} alert${document.alerts.length === 1 ? "" : "s"}`)
-  return { ok: true, hash, pushedAt, alerts: document.alerts.length, skipped, uncovered: uncoveredWatcherEvents(document), desktopOnlySyslog }
+  return { ok: true, hash, pushedAt, alerts: document.alerts.length, skipped, uncovered: uncoveredWatcherEvents(document), desktopOnlySyslog, needsNewerRunbook }
 }
 
 /**

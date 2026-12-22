@@ -13,7 +13,6 @@ import { needsMassChange } from "../../../../shared/notifications/mass-change"
 import {
   graphRolesFor,
   handoverGate,
-  MIN_WATCHER_RUNBOOK_VERSION,
   versionAtLeast,
   watcherGrantSnippet,
   watcherRunbookUpgradeMessage,

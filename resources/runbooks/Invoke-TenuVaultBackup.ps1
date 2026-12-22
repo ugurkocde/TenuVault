@@ -672,6 +672,7 @@ function ConvertFrom-TvBlobListing {
 # before that, so the primary backup's result is always reported.
 $script:CopyLimitMinutes = 150
 $script:CopyDeadline = $null
+$script:ReportFirstMinutes = 120
 function Get-TvCopyTimeLeft {
     if (-not $script:CopyDeadline) { return $null }
     $left = ($script:CopyDeadline - [DateTime]::UtcNow).TotalMilliseconds
@@ -4057,6 +4058,11 @@ function Invoke-TvBackup {
         } else { "Backup $status, $totalPolicies policies." }
         Set-TvCloudStatus $context $reportedStatus $message $backupFolder
         $comparison = $null
+        $outcomeArgs = @{ Account = $storageAccount; Token = $storageToken; TenantId = $tenantId; RunId = $runId; Status = $reportedStatus; BackupFolder = $backupFolder; TotalPolicies = $totalPolicies; Failures = $failures; FailedTypes = @($failedTypes); Trigger = $runTrigger; FinishedAt = $ended }
+        if ($context.SecondaryCopy) { $outcomeArgs.SecondaryCopy = $context.SecondaryCopy }
+        # Azure stops a cloud job after three hours. After a long run the result goes first, because a slow
+        # report must not cost it. The comparison is then missing from the note.
+        if (([DateTime]::UtcNow - $started).TotalMinutes -ge $script:ReportFirstMinutes) { Send-TvBackupOutcome @outcomeArgs }
         # Automatic reports run after a successful backup, like scheduled desktop reports.
         # The report is optional: nothing it does may change the backup's result.
         if ($status -eq "Success") {
@@ -4065,9 +4071,8 @@ function Invoke-TvBackup {
         } else {
             try { if ((Get-TvChangeReportLevel) -ne "off") { Write-Output "No change report: the backup completed with warnings." } } catch { }
         }
-        # The result goes out after the report, so the watcher can read its comparison counts.
-        $outcomeArgs = if ($context.SecondaryCopy) { @{ SecondaryCopy = $context.SecondaryCopy } } else { @{} }
-        Send-TvBackupOutcome -Account $storageAccount -Token $storageToken -TenantId $tenantId -RunId $runId -Status $reportedStatus -BackupFolder $backupFolder -TotalPolicies $totalPolicies -Failures $failures -FailedTypes @($failedTypes) -Trigger $runTrigger -Comparison $comparison -FinishedAt $ended @outcomeArgs
+        # Otherwise the result goes out after the report, so the watcher can read its comparison counts.
+        Send-TvBackupOutcome @outcomeArgs -Comparison $comparison
         if ($status -eq "Failed") { throw "The backup saved no policies. See the runbook output above." }
     } catch {
         $reason = Get-TvSafeError $_.Exception.Message

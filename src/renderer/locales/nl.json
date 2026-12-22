@@ -10160,7 +10160,8 @@
     "yourSignInDoesNotCarry": "Uw aanmelding bevat {{missing}} nog niet, dus e-mail zou mislukken. Voeg dit toe aan de app-registratie in Entra (configuratieoptie {{setupSwitch}} voor een nieuwe), verleen beheerderstoestemming en meld u opnieuw aan.",
     "yourSignInDoesNotCarryMissing": "Uw aanmelding bevat {{missing}} nog niet, dus e-mail zou mislukken. U kunt de configuratie nu voltooien en dit daarna oplossen: voeg de machtiging toe aan de app-registratie in Entra, verleen beheerderstoestemming en meld u opnieuw aan.",
     "yourSignInDoesNotCarryMissingWhich": "Uw aanmelding bevat {{missing}} niet, terwijl dit nodig is voor de bewaking van Conditional Access. Voeg dit toe aan de app-registratie in Entra, verleen beheerderstoestemming en meld u opnieuw aan.",
-    "syslogGetsNoChangesFromAzure": "Syslog-kanalen krijgen geen wijzigingen van Intune of voorwaardelijke toegang zolang een Azure-watcher daarvoor zorgt. Dit geldt voor: {{alerts}}."
+    "syslogGetsNoChangesFromAzure": "Syslog-kanalen krijgen geen wijzigingen van Intune of voorwaardelijke toegang zolang een Azure-watcher daarvoor zorgt. Dit geldt voor: {{alerts}}.",
+    "leftOutUntilTheWatcher": "Weggelaten totdat de watcher runbook {{minimum}} of hoger gebruikt: {{alerts}}. Voer de installatie van de watcher opnieuw uit."
   },
   "oib": {
     "aNewerVersionIsIn": "Er is een nieuwere versie in de tenant aanwezig.",
