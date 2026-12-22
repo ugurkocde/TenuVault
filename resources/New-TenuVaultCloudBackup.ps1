@@ -353,6 +353,7 @@ if (-not $secondaryContainerPassed) { $SecondaryContainerName = $backupContainer
 $storageIdPattern = '^(/subscriptions/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/resourceGroups/([\w.()-]+))/providers/Microsoft\.Storage/storageAccounts/([a-z0-9]{3,24})'
 $containerPattern = '[a-z0-9](?:[a-z0-9]|-(?!-)){1,61}[a-z0-9]'
 $secondaryTarget = $null
+$savedTarget = $null
 if ($SecondaryStorageAccountId) {
     if ($SecondaryStorageAccountId -notmatch "$storageIdPattern\z") {
         throw "Pass -SecondaryStorageAccountId as the full ARM resource ID of the storage account."
@@ -963,6 +964,27 @@ function Get-TenuVaultCopyRole {
     return $definitionId
 }
 
+# The enum value of full anonymous access is 0, so compare the name.
+function Test-TenuVaultPublicContainer {
+    param([object]$Container)
+    return [bool]($Container -and "$($Container.PublicAccess)" -notin @("", "None"))
+}
+
+# On a rerun without the secondary parameters, an identity that got no access yet, such as a new hybrid worker's.
+function Add-TenuVaultSavedSecondaryAccess {
+    param([hashtable]$Target, [string]$PrincipalId)
+    try {
+        $known = @((Get-TenuVaultCopyRoleName $Target.GroupScope).Split(" ")[-1], $secondaryDeleteRoleId)
+        $assigned = Invoke-TenuVaultSecondaryContext $Target {
+            @(Get-AzRoleAssignment -ObjectId $PrincipalId -Scope $Target.Scope -ErrorAction Stop |
+                Where-Object { $_.Scope -eq $Target.Scope -and (([string]$_.RoleDefinitionId).Split("/")[-1] -in $known -or $_.RoleDefinitionName -eq $writerRoleName) })
+        }
+        if (-not $assigned) { [void](Initialize-TenuVaultSecondaryAccess $Target $PrincipalId) }
+    } catch {
+        Write-Warning "The backup identity '$PrincipalId' may have no access to the saved second copy, so its copies can fail: $($_.Exception.Message) Run setup again with -SecondaryStorageAccountId as someone with access to the other storage account."
+    }
+}
+
 function Initialize-TenuVaultSecondaryAccess {
     [CmdletBinding(SupportsShouldProcess)]
     param([hashtable]$Target, [string]$PrincipalId)
@@ -973,8 +995,7 @@ function Initialize-TenuVaultSecondaryAccess {
         $container = try { Get-AzRmStorageContainer @containerArgs -ErrorAction Stop } catch {
             if (-not (Test-TenuVaultNotFound $_)) { throw }
         }
-        # The enum value of full anonymous access is 0, so compare the name.
-        if ($container -and "$($container.PublicAccess)" -notin @("", "None")) {
+        if (Test-TenuVaultPublicContainer $container) {
             throw "The container '$($Target.Container)' in '$($Target.Account)' allows anonymous access, so anyone could read the copies. Turn that off or choose another container, then rerun setup. The secondary target was not saved."
         }
         if (-not $container) {
@@ -1069,8 +1090,18 @@ if ($secondaryTarget) {
     # When the variables cannot be listed now, the check at the end of setup finds it.
     $listed = Get-TenuVaultAutomationVariables
     $savedSecondary = $listed.Variables[$secondaryVariable]
-    if ($savedSecondary -match "$storageIdPattern/blobServices/default/containers/" -and $Matches[4] -eq $StorageAccountName) {
-        throw "The saved second copy goes to '$StorageAccountName', which would now be the primary storage account. Pass -SecondaryStorageAccountId with another account, or -SecondaryStorageAccountId '' to turn the second copy off. Nothing was written."
+    if ($savedSecondary -match "$storageIdPattern/blobServices/default/containers/($containerPattern)\z") {
+        $savedTarget = @{ GroupScope = $Matches[1]; Subscription = $Matches[2]; Group = $Matches[3]; Account = $Matches[4].ToLowerInvariant(); Container = $Matches[5]; Scope = $savedSecondary }
+        if ($savedTarget.Account -eq $StorageAccountName) {
+            throw "The saved second copy goes to '$StorageAccountName', which would now be the primary storage account. Pass -SecondaryStorageAccountId with another account, or -SecondaryStorageAccountId '' to turn the second copy off. Nothing was written."
+        }
+        # The person who runs setup again may have no access to the other subscription. That is no reason to stop.
+        $savedContainer = try {
+            Invoke-TenuVaultSecondaryContext $savedTarget { Get-AzRmStorageContainer -ResourceGroupName $savedTarget.Group -StorageAccountName $savedTarget.Account -Name $savedTarget.Container -ErrorAction Stop }
+        } catch { Write-Warning "The container of the saved second copy could not be checked: $($_.Exception.Message)" }
+        if (Test-TenuVaultPublicContainer $savedContainer) {
+            throw "The container '$($savedTarget.Container)' of the second copy in '$($savedTarget.Account)' allows anonymous access, so anyone could read the copies. Turn that off, or pass -SecondaryStorageAccountId with another account or '' to turn the second copy off. Nothing was written."
+        }
     }
 }
 
@@ -1313,6 +1344,7 @@ if ($secondaryTarget) {
     $secondaryReady = $granted.Count -gt 0 -and $granted -notcontains $false
     if (-not $secondaryReady -and -not $WhatIfPreference) { Write-Warning "The second copy was not saved, because not every backup identity got access to its container. Run setup again to finish it." }
 }
+if ($savedTarget) { foreach ($targetPrincipal in @($backupPrincipalIds | Where-Object { $_ })) { Add-TenuVaultSavedSecondaryAccess $savedTarget $targetPrincipal } }
 if ($secondaryPassed -and (-not $secondaryTarget -or $secondaryReady)) {
     if ($secondaryTarget -and (-not $runbook.Version -or [version]$runbook.Version -lt [version]$secondaryRunbookVersion)) {
         throw "The published runbook could not be verified as version $secondaryRunbookVersion or later. The secondary target was not saved."
