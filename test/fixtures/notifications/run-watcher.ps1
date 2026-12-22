@@ -12,7 +12,8 @@ param(
     [string]$UrlsJson,
     [int]$WebhookStatus,
     [string]$WebhookPreset,
-    [string]$RetryAfter
+    [string]$RetryAfter,
+    [string]$BackupOutcomePath
 )
 
 $ErrorActionPreference = "Stop"
@@ -104,6 +105,15 @@ if ($Scenario -eq "change-report") {
         files = @()
     }
 }
+$global:TvRunOutcomeName = $null
+if ($BackupOutcomePath) {
+    $outcomeText = Get-Content -LiteralPath $BackupOutcomePath -Raw
+    $outcome = ConvertFrom-Json $outcomeText
+    $global:TvRunVariables.TenuVaultTenantId = $outcome.tenantId
+    $global:TvRunOutcomeName = "cloud-backup-outcomes/$($outcome.backupFolder).json"
+    $global:TvRunBlobs["tenuvault-backup-results/$global:TvRunOutcomeName"] = $outcomeText
+    $global:TvRunAudit = @()
+}
 
 function global:Get-AutomationVariable { param([string]$Name) if ($global:TvRunVariables.ContainsKey($Name)) { return $global:TvRunVariables[$Name] } throw "Variable $Name not found." }
 function global:Start-Sleep { }
@@ -145,8 +155,13 @@ function global:Invoke-WebRequest {
             return (& $response 201 "")
         }
         if ($query -like "*comp=list*") {
-            $listed = if ($query -like "*prefix=cloud-change-reports*" -and $global:TvRunBlobs.ContainsKey($reportKey)) { "<Blob><Name>$reportName</Name></Blob>" }
-            return (& $response 200 "<EnumerationResults><Blobs>$listed</Blobs></EnumerationResults>")
+            $blobs = if ($query -like "*prefix=cloud-change-reports*" -and $global:TvRunBlobs.ContainsKey($reportKey)) { "<Blob><Name>$reportName</Name></Blob>" }
+            $note = $global:TvRunBlobs["tenuvault-backup-results/$global:TvRunOutcomeName"]
+            if ($path -eq "tenuvault-backup-results" -and $query -like "*prefix=cloud-backup-outcomes*" -and $note) {
+                $length = [Text.Encoding]::UTF8.GetByteCount($note)
+                $blobs = "<Blob><Name>$global:TvRunOutcomeName</Name><Properties><Content-Length>$length</Content-Length></Properties></Blob>"
+            }
+            return (& $response 200 "<EnumerationResults><Blobs>$blobs</Blobs><NextMarker /></EnumerationResults>")
         }
         if ($Method -eq "Put") {
             if ($path -eq $stateKey) { $global:TvStateWrites++ }
@@ -252,6 +267,8 @@ $heartbeat = $global:TvRunBlobs["tenuvault-notification-state/heartbeat.json"] |
 Write-Output (ConvertTo-Json -Depth 15 -Compress ([ordered]@{
     posts = @($titles)
     firstPosts = $firstPosts
+    webhookEnvelopes = @($global:TvRunPosts | Where-Object { $_.host -eq "hooks.example.test" } | ForEach-Object { $_.body })
+    outcomeConsumed = $global:TvRunOutcomeName -and -not $global:TvRunBlobs.ContainsKey("tenuvault-backup-results/$global:TvRunOutcomeName")
     heartbeat = $heartbeat
     heartbeats = $global:TvHeartbeats.ToArray()
     leaseActions = $global:TvLeaseActions.ToArray()

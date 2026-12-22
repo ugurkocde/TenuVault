@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { fileURLToPath } from "node:url"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
@@ -671,7 +672,7 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
 
   it("flags deployed runbooks that predate support for the latest Intune types", () => {
     const version = RUNBOOK_VERSION
-    expect.soft(version).toBe("1.12.0")
+    expect.soft(version).toBe("1.13.0")
     expect.soft(cloudRunbookNeedsUpgrade("1.6.1")).toBe(true)
     expect.soft(cloudRunbookNeedsUpgrade("1.5.0")).toBe(true)
     expect(PLAIN_CLOUD_RUNBOOK).toBe("1.2.0")
@@ -741,6 +742,48 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
     expect(warnings!.error).toBeNull()
     expect(warnings!.output).toContain("No change report: the backup completed with warnings.")
     expect(warnings!.calls.some((call) => call.uri.includes("/intune-backups?") && call.uri.includes("comp=list"))).toBe(false)
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("preserves comparison counts in the bounded outcome note and sends them through the watcher", () => {
+    const run = runPlainFixture().at(-1)!
+    const report = run.calls.findIndex((call) => call.method === "Put" && call.uri.includes("/cloud-change-reports/"))
+    const outcome = run.calls.findIndex((call) => call.method === "Put" && call.uri.includes("/cloud-backup-outcomes/"))
+    expect(report).toBeGreaterThanOrEqual(0)
+    expect(outcome).toBeGreaterThan(report)
+    const body = run.calls[outcome]!.body!
+    expect(Buffer.byteLength(body)).toBeLessThanOrEqual(4096)
+    const note = JSON.parse(body)
+    expect(note.status).toBe("Success")
+    for (const type of ["deleted", "updated", "created"]) {
+      expect(note.comparison[type].count).toBe(5)
+      expect(note.comparison[type].items).toHaveLength(1)
+    }
+
+    const dir = mkdtempSync(join(tmpdir(), "tv-backup-comparison-"))
+    try {
+      const blobPath = join(dir, "alerts.json")
+      const variablePath = join(dir, "variable.json")
+      const outcomePath = join(dir, "outcome.json")
+      writeFileSync(blobPath, JSON.stringify({ schema: "tenuvault.watcher-alerts/v1", alerts: [{
+        id: "mass", title: "Mass change", eventTypes: ["intune.massChange"], minSeverity: "critical",
+        destinations: ["webhook"], delivery: "digest", conditions: null,
+        massChange: { deleted: 5, changed: 10, changeTypes: ["updated", "created"] },
+      }] }))
+      writeFileSync(variablePath, "")
+      writeFileSync(outcomePath, body)
+      const script = fileURLToPath(new URL("./fixtures/notifications/run-watcher.ps1", import.meta.url))
+      const watcher = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script, "-AlertsBlobPath", blobPath, "-AlertsVariablePath", variablePath, "-BackupOutcomePath", outcomePath], { encoding: "utf8" }))
+      expect(watcher.heartbeat.lastError).toBeNull()
+      expect(watcher.outcomeConsumed).toBe(true)
+      expect(watcher.posts).toHaveLength(1)
+      expect(watcher.webhookEnvelopes.map((envelope: string) => JSON.parse(envelope))).toEqual([expect.objectContaining({
+        type: "intune.massChange", severity: "critical", occurredAt: note.finishedAt, moreCount: 12,
+        summary: "One backup comparison found 5 deleted and 10 changed policies.",
+        items: ["deleted", "updated", "created"].map((type) => ({ title: note.comparison[type].items[0].title, detail: type })),
+      })])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("puts only plain JSON blobs during a run, records early failures and never calls Key Vault", () => {

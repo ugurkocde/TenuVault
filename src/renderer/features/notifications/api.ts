@@ -6,6 +6,7 @@ import type { CardLayout } from "../../../shared/notifications/layout"
 import type { ChannelKind } from "../../../shared/notifications/actors"
 import type { WebhookFormat } from "../../../shared/notifications/formats"
 import type { WebhookPreset } from "../../../shared/notifications/webhook-presets"
+import type { MassChangeThresholds } from "../../../shared/notifications/mass-change"
 import type { AlertConditions, AlertDelivery, WatcherAlerts } from "../../../shared/notifications/alerts"
 import type { WatcherDeployAck, WatcherDeployPlanInput, WatcherDeployView, WatcherPreflight } from "../../../shared/notifications/watcher-deploy"
 import type { PublicSyslogSettings, SyslogFormat } from "../../../shared/notifications/syslog"
@@ -74,6 +75,7 @@ export interface NotificationRule {
   channelIds: string[]
   mode: "immediate" | "digest"
   conditions: AlertConditions | null
+  massChange?: MassChangeThresholds | null
   delivery: AlertDelivery
   summary?: string
 }
@@ -124,6 +126,7 @@ export interface WatcherAlertsStatus {
   paused?: boolean
   reportedState?: "active" | "paused" | null
   lastError?: string | null
+  supportsMassChange?: boolean | null
   auto: boolean
   pushedAt: string | null
   pushedHash: string | null
@@ -249,6 +252,7 @@ export interface RuleBody {
   mode?: "immediate" | "digest"
   /** Null clears the conditions: the alert sends every change. */
   conditions?: AlertConditions | null
+  massChange?: MassChangeThresholds | null
   delivery?: AlertDelivery
 }
 
@@ -344,6 +348,7 @@ export const EVENT_TYPE_LABELS: Record<NotificationEventType, UiKey> = {
   "drift.detected": uiSource("common.driftDetected"),
   "health.finding": uiSource("notifications.healthReviewFinding"),
   "intune.change": uiSource("notifications.intuneChangeAuditWatch"),
+  "intune.massChange": uiSource("notifications.massIntunePolicyChange"),
   "entra.change": uiSource("notifications.conditionalAccessChangeAuditWatch"),
   "credential.expiring": uiSource("notifications.certificateTokenOrProfileExpiring"),
   "watcher.stale": uiSource("notifications.watcherStale"),

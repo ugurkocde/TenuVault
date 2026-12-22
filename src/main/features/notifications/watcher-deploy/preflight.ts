@@ -5,11 +5,12 @@ import { armErrorMessage, type ArmResponse } from "../../../azure/arm"
 import {
   armActionAllowed,
   graphRolesFor,
-  MIN_WATCHER_RUNBOOK_VERSION,
+  minimumWatcherRunbookVersion,
   NO_WATCHER,
   UNKNOWN_CAPABILITIES,
-  versionAtLeast,
   watcherDeployPlanHash,
+  watcherRunbookUpgradeMessage,
+  versionAtLeast,
   type ExistingWatcher,
   type WatcherDeployCapabilities,
   type WatcherDeployPlan,
@@ -19,6 +20,7 @@ import {
 } from "../../../../shared/notifications/watcher-deploy"
 import type { WatcherDestination } from "../../../../shared/notifications/alerts"
 import { watcherAlertsHash } from "../../../../shared/notifications/alerts"
+import { needsMassChange } from "../../../../shared/notifications/mass-change"
 import { channelsOf, rulesOf, watcherAlertsDocument, brief } from "../service"
 import { isValidEmailAddress, WATCHER_STALE_HOURS } from "../model"
 import { checkGraphRoles } from "./graph-roles"
@@ -472,8 +474,9 @@ export async function watcherPreflight(deps: FeatureDeps, tenantId: string, inpu
       existing = { ...existing, heartbeatRunAt: heartbeat.runAt }
       const heartbeatAge = heartbeat.runAt ? deps.now().getTime() - Date.parse(heartbeat.runAt) : Number.POSITIVE_INFINITY
       const recentHeartbeat = Number.isFinite(heartbeatAge) && heartbeatAge <= WATCHER_STALE_HOURS * 3_600_000
-      if (recentHeartbeat && ((heartbeat.runbookVersion && !versionAtLeast(heartbeat.runbookVersion, MIN_WATCHER_RUNBOOK_VERSION)) || heartbeat.supportsAlertsV2 === false)) {
-        findings.push({ severity: "block", code: "runbook-version", message: `The watcher runbook must be ${MIN_WATCHER_RUNBOOK_VERSION} or newer and support the current alerts configuration. Run the current setup script once to upgrade it, then check again.` })
+      const mass = needsMassChange(rulesOf(deps, tenant))
+      if (recentHeartbeat && ((heartbeat.runbookVersion && !versionAtLeast(heartbeat.runbookVersion, minimumWatcherRunbookVersion(mass))) || heartbeat.supportsAlertsV2 === false)) {
+        findings.push({ severity: "block", code: "runbook-version", message: watcherRunbookUpgradeMessage(heartbeat.runbookVersion ?? null, mass) })
       }
       if (recentHeartbeat && !existing.found) findings.push({ severity: "block", code: "unseen-watcher", message: "A watcher already runs against this storage account, but this sign-in cannot see its Automation account. Use an account that can, so a second watcher is not created." })
     } else if (heartbeat.status === "error") {

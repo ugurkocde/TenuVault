@@ -1,6 +1,7 @@
 import type { ChannelKind } from "../../../shared/notifications/actors"
 import type { CardLayout } from "../../../shared/notifications/layout"
 import type { AlertConditions, AlertDelivery, WatcherAlertsState, WatcherBindings } from "../../../shared/notifications/alerts"
+import type { MassChangeThresholds } from "../../../shared/notifications/mass-change"
 import type { ExistingWatcher, WatcherDeployAck, WatcherDeployCapabilities, WatcherDeployMode, WatcherDeployPlan, WatcherDeployState, WatcherDeployStep, WatcherDeployStepId, WatcherFinding, WatcherGraphRoleStatus } from "../../../shared/notifications/watcher-deploy"
 import { NOTIFICATION_EVENT_TYPES, type NotificationEnvelope, type NotificationEventType, type NotificationSeverity } from "../../../shared/notifications/envelope"
 import type { WebhookFormat } from "../../../shared/notifications/formats"
@@ -97,6 +98,7 @@ export interface RuleRecord {
    * like rules did before conditions existed.
    */
   conditions?: AlertConditions | null
+  massChange?: MassChangeThresholds | null
   /** For change events only: one summary per check (the default) or one alert per change. */
   delivery?: AlertDelivery
 }

@@ -209,7 +209,7 @@ import { backupAuthorization, featureAccess, withRecoveryBackups } from "./featu
 import { TenantRecords } from "./features/records"
 import { DriftJobs, driftScanRoutes } from "./drift/jobs"
 import { driftAttributionRoutes } from "./drift/attribution"
-import { afterScheduledBackup } from "./features/reports"
+import { afterScheduledBackup, alertOnBackupComparison } from "./features/reports"
 import { MODULES, MODULE_BY_ID, type ModuleId } from "../shared/services/modules"
 import type { PackConsentResult } from "../shared/pack-consent"
 import { ModuleSettings } from "./services/settings"
@@ -1011,6 +1011,11 @@ async function bootstrap(): Promise<void> {
         if ((request.trigger ?? "manual") === "manual") void notifyBackupOutcome(job, "manual")
         // Check the Apple push certificate, VPP tokens and iOS app provisioning profiles saved by this backup.
         if (job.expiringCredentials?.length) finishRunWork(emitTenantCredentialsExpiring(featureDeps, job.tenantId, job.expiringCredentials, new Date().toISOString()).catch(() => undefined))
+        // A complete backup is compared for mass change alerts, whatever started it.
+        if (job.status === "Completed" && job.backupFolder && !job.failures && !/completed with \d+ warnings?/i.test(job.progressMessage)) {
+          finishRunWork(alertOnBackupComparison(featureDeps, job.tenantId, job.backupFolder)
+            .catch(() => console.warn("[notifications] The backup could not be compared for mass change alerts")))
+        }
         // Every trigger counts, until the first backup that works.
         diagnostics?.record(firstBackupEvent(job))
         tallyBackup(job, request)

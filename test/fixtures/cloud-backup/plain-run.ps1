@@ -33,6 +33,16 @@ $script:maskOma = $false
 $script:failAuditReceipt = $false
 $expansions = Get-Content (Join-Path $PSScriptRoot "expanded-assignments.json") -Raw | ConvertFrom-Json -AsHashtable
 $script:baselineAssignments = ConvertTo-Json -InputObject $expansions.assignments -Compress -Depth 5
+$script:comparisonBlobs = $null
+$script:policyNumbers = @(1)
+$script:policyRevision = "before"
+$script:previousFolder = "backup-2025-01-01-000000"
+
+function Get-FixturePolicyName([int]$Number) {
+    if ($null -eq $script:comparisonBlobs) { return "Baseline Wi-Fi" }
+    # Three-byte characters make the full set of samples exceed the 4 KiB outcome limit.
+    return "Profile $Number " + ([string][char]0x653f * 100)
+}
 
 function Get-TvManagedIdentityToken {
     param([string]$Resource)
@@ -107,8 +117,16 @@ function Invoke-TvHttp {
             return @{ Status = 200; Bytes = [Text.Encoding]::UTF8.GetBytes($text); Text = $text }
         }
     }
+    if ($null -ne $script:comparisonBlobs -and $Uri -like "*/intune-backups/backup-*") {
+        if ($Method -eq "Put") { $script:comparisonBlobs[$Uri] = $body }
+        elseif ($script:comparisonBlobs.ContainsKey($Uri)) { $text = $script:comparisonBlobs[$Uri] }
+        else { throw [TvHttpError]::new(404, "HTTP 404") }
+        return @{ Status = 200; Bytes = [Text.Encoding]::UTF8.GetBytes($text); Text = $text }
+    }
     if ($Uri -like "*/tenuvault-backup-results?*comp=list*") {
         $text = "<EnumerationResults><Blobs /><NextMarker /></EnumerationResults>"
+    } elseif ($Uri -like "*/intune-backups?*comp=list*" -and $null -ne $script:comparisonBlobs) {
+        $text = "<EnumerationResults><Blobs><BlobPrefix><Name>$script:previousFolder/</Name></BlobPrefix></Blobs><NextMarker /></EnumerationResults>"
     } elseif (($Uri -like "*/tenuvault-backup-results/audit-*/*" -or $Uri -like "*/intune-backups/cloud-backup-status-*") -and $Method -eq "Get") {
         throw [TvHttpError]::new(404, "HTTP 404")
     } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/applePushNotificationCertificate") {
@@ -120,6 +138,9 @@ function Invoke-TvHttp {
         $text = '{"deviceComplianceCheckinThresholdDays":0,"isScheduledActionEnabled":true,"secureByDefault":false,"enhancedJailBreak":false}'
     } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations") {
         $text = '{"value":[{"id":"cfg-1","displayName":"Baseline Wi-Fi"}]}'
+        if ($null -ne $script:comparisonBlobs) {
+            $text = @{ value = @($script:policyNumbers | ForEach-Object { @{ id = "cfg-$_"; displayName = Get-FixturePolicyName $_ } }) } | ConvertTo-Json -Compress
+        }
         if ($script:privateDetail) { $text = '{"value":[{"id":"cfg-1","displayName":"Private Ada admin+lab@example.test"}]}' }
         if ($null -ne $script:secondListPage) {
             $text = '{"value":[],"@odata.nextLink":"https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations?page=2"}'
@@ -131,6 +152,9 @@ function Invoke-TvHttp {
         $text = '{"value":[{"id":"ap-1","serialNumber":"SN-0001","manufacturer":"Contoso","model":"Laptop 7","groupTag":"Sales","displayName":null,"userPrincipalName":"","lastContactedDateTime":"2026-11-01T10:00:00Z","enrollmentState":"enrolled","deviceAccountPassword":"secret","productKey":"PK-1","managedDeviceId":"md-1"}]}'
     } elseif ($Uri -like "*getOmaSettingPlainTextValue*") {
         throw [TvHttpError]::new(403, "No access to plaintext")
+    } elseif ($null -ne $script:comparisonBlobs -and $Uri -match '^https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations/cfg-(\d+)') {
+        $number = [int]$Matches[1]
+        $text = @{ id = "cfg-$number"; displayName = Get-FixturePolicyName $number; passwordRequired = $script:policyRevision -eq "after"; assignments = @() } | ConvertTo-Json -Compress
     } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations/cfg-1/assignments") {
         $text = '{"value":[]}'
     } elseif ($Uri -like "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations/cfg-2*") {
@@ -333,3 +357,29 @@ foreach ($scenario in $scenarios) {
     }
     Write-Output (@{ scenario = $scenario.Name; calls = @($script:calls.ToArray()); output = $output.ToArray(); error = $errorText; compared = $compared } | ConvertTo-Json -Compress -Depth 10)
 }
+
+# Last: compare two complete cloud backups with five deletions, updates and creations each.
+$script:listResponses = @{}
+$script:timeoutDetail = $false
+$script:secondListPage = $null
+$script:privateDetail = $false
+$script:relationshipStatus = $null
+$script:calls.Clear()
+$script:OutcomeSent = $false
+$script:failAuditReceipt = $false
+$script:comparisonBlobs = @{}
+$script:policyNumbers = 1..10
+[Environment]::SetEnvironmentVariable("TenuVaultChangeReport", $null)
+$null = @(Invoke-TvBackup)
+foreach ($uri in @($script:comparisonBlobs.Keys)) {
+    $previousUri = $uri -replace '/backup-\d{4}-\d{2}-\d{2}-\d{6}/', "/$script:previousFolder/"
+    $script:comparisonBlobs[$previousUri] = $script:comparisonBlobs[$uri]
+    $script:comparisonBlobs.Remove($uri)
+}
+$script:calls.Clear()
+$script:OutcomeSent = $false
+$script:policyNumbers = 6..15
+$script:policyRevision = "after"
+[Environment]::SetEnvironmentVariable("TenuVaultChangeReport", "names")
+$output = @(Invoke-TvBackup)
+Write-Output (@{ calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)

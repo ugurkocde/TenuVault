@@ -1065,7 +1065,7 @@ function ConvertFrom-TvWatcherAlerts {
     }
     $list = Get-TvStyleList $document "alerts"
     if ($null -eq $list) { return $null }
-    $known = @("backup.failed", "backup.warning", "backup.succeeded", "backup.missed", "restore.completed", "restore.partial", "restore.failed", "drift.detected", "health.finding", "intune.change", "entra.change", "credential.expiring", "watcher.stale")
+    $known = @("backup.failed", "backup.warning", "backup.succeeded", "backup.missed", "restore.completed", "restore.partial", "restore.failed", "drift.detected", "health.finding", "intune.change", "intune.massChange", "entra.change", "credential.expiring", "watcher.stale")
     $alerts = [System.Collections.Generic.List[object]]::new()
     $ids = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $index = 0
@@ -1108,7 +1108,7 @@ function ConvertFrom-TvWatcherAlerts {
         }
         if (-not $id) { $id = "alert-$index" }
         if (-not $ids.Add($id)) { return $null }
-        $alerts.Add([pscustomobject][ordered]@{
+        $alert = [pscustomobject][ordered]@{
             id = $id
             title = Get-TvClean (Get-TvProp $raw "title") 120
             eventTypes = $types
@@ -1116,7 +1116,17 @@ function ConvertFrom-TvWatcherAlerts {
             destinations = $destinations.ToArray()
             delivery = Get-TvStyleChoice $delivery @("digest", "each") "digest"
             conditions = ConvertTo-TvAlertConditions $conditions
-        })
+        }
+        $mass = Get-TvProp $raw "massChange"
+        $deleted = Get-TvNoteCount (Get-TvProp $mass "deleted")
+        $changed = Get-TvNoteCount (Get-TvProp $mass "changed")
+        $massTypes = Get-TvStyleList $mass "changeTypes"
+        $changeTypes = @("updated", "assigned", "unassigned", "changed", "created" | Where-Object { $massTypes -ccontains $_ })
+        if (($deleted -or $changed) -and (-not $changed -or $changeTypes.Count)) {
+            $alert | Add-Member -NotePropertyName massChange -NotePropertyValue @{ deleted = $deleted; changed = $changed; changeTypes = $changeTypes }
+        }
+        if ($types -ccontains "intune.massChange" -and -not $alert.PSObject.Properties["massChange"]) { return $null }
+        $alerts.Add($alert)
     }
     if (($state -eq "active" -and $alerts.Count -eq 0) -or ($state -eq "paused" -and $alerts.Count -ne 0)) { return $null }
     return @{
@@ -1129,7 +1139,7 @@ function ConvertFrom-TvWatcherAlerts {
 # Strip attribution from an individual delivery while keeping the shared outbox envelope intact.
 function Remove-TvAlertActor {
     param([object]$Envelope)
-    if ((Get-TvProp $Envelope "type") -cnotin @("intune.change", "entra.change")) { return $Envelope }
+    if ((Get-TvProp $Envelope "type") -cnotin @("intune.change", "intune.massChange", "entra.change")) { return $Envelope }
     $copy = ConvertFrom-TvJson (ConvertTo-TenuVaultCanonicalJson $Envelope)
     $by = @($copy.details | Where-Object { $_.label -ceq "By" }) | Select-Object -First 1
     if ($by) {
@@ -1205,6 +1215,107 @@ function Get-TvIntendedDestinations {
     return ,$out.ToArray()
 }
 
+# Mirrors the shared mass change evaluator. Both sources use the same envelope.
+function Test-TvMassThreshold {
+    param([object]$Settings, [int]$Deleted, [int]$Changed)
+    return (($Settings.deleted -and $Deleted -ge $Settings.deleted) -or ($Settings.changed -and $Changed -ge $Settings.changed))
+}
+
+function New-TvMassChangeEnvelope {
+    param([string]$TenantId, [object]$TenantName, [string]$OccurredAt, [string]$NaturalKey, [string]$Origin, [object]$Deleted, [object]$Changed)
+    $label = if ($TenantName) { $TenantName } else { "your tenant" }
+    $run = if ($Origin -eq "audit") { "One Intune audit check" } else { "One backup comparison" }
+    $items = @(@($Deleted.items | Select-Object -First 5) + @($Changed.items | Select-Object -First 5))
+    $details = @(
+        @{ label = "Deleted policies"; value = [string]$Deleted.count },
+        @{ label = "Changed policies"; value = [string]$Changed.count }
+    )
+    return New-TvEnvelope -Type "intune.massChange" -Severity "critical" -TenantId $TenantId -TenantName $TenantName `
+        -OccurredAt $OccurredAt -NaturalKey $NaturalKey -Title "Mass Intune policy change: $label" `
+        -Summary "$run found $($Deleted.count) deleted and $($Changed.count) changed policies." `
+        -Details $details -Items $items -MoreCount ($Deleted.count + $Changed.count - $items.Count)
+}
+
+function Get-TvMassAuditCount {
+    param([object[]]$Changes, [string[]]$Types, [bool]$IncludeActor, [object]$ExcludedKeys)
+    $keys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $ids = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $items = [System.Collections.Generic.List[object]]::new()
+    foreach ($change in $Changes) {
+        if ($Types -cnotcontains $change.changeType) { continue }
+        $type = $change.resourceType
+        if ($type -notmatch 'polic(?:y|ies)|configuration|intent|(?:update|enrollment|deployment|template) ?profiles?|security baselines|administrative templates|managedAppProtection' -or $type -match 'conditional ?access|unknown policy') { continue }
+        $key = $change.resourceId
+        if (-not $key -and $change.resourceName) { $key = "$type|$($change.resourceName)" }
+        if (-not $key -or ($null -ne $ExcludedKeys -and $ExcludedKeys.Contains([string]$key))) { continue }
+        [void]$ids.Add([string]$change.auditId)
+        if (-not $keys.Add([string]$key) -or $items.Count -ge 5) { continue }
+        $title = if ($change.resourceName) { $change.resourceName } else { $type }
+        $item = @{ title = $title; detail = $change.changeType; at = $change.at }
+        if ($IncludeActor) { $item.actor = if ($change.actorUpn) { $change.actorUpn } else { $change.actorAppName } }
+        $items.Add($item)
+    }
+    $sorted = [string[]]@($ids)
+    [Array]::Sort($sorted, [StringComparer]::Ordinal)
+    return @{ count = $keys.Count; keys = $keys; items = $items.ToArray(); hash = Get-TvSha256Hex ($sorted -join "|") }
+}
+
+function New-TvAuditMassChangeEnvelope {
+    param([object[]]$Changes, [object]$Settings, [string]$TenantId, [object]$TenantName, [bool]$IncludeActor)
+    if ($Changes.Count -eq 0) { return }
+    $newestFirst = @($Changes | Sort-Object -CaseSensitive -Property @{ Expression = { [string]$_.at }; Descending = $true }, auditId)
+    $deletions = Get-TvMassAuditCount $newestFirst @("deleted") $IncludeActor
+    $deleted = if ($Settings.deleted) { $deletions } else { @{ count = 0; items = @(); hash = Get-TvSha256Hex "" } }
+    $changed = Get-TvMassAuditCount $newestFirst @(if ($Settings.changed) { $Settings.changeTypes }) $IncludeActor $deletions.keys
+    if (-not (Test-TvMassThreshold $Settings $deleted.count $changed.count)) { return }
+    $key = "audit:$($deleted.hash):$($changed.hash)"
+    return New-TvMassChangeEnvelope $TenantId $TenantName $newestFirst[0].at $key "audit" $deleted $changed
+}
+
+function Get-TvBackupMassChangePlan {
+    param([object]$Outcome, [object[]]$Alerts, [string]$TenantId, [object]$TenantName, [bool]$IncludeActor)
+    if ($Outcome.status -ceq "Failed" -or $Outcome.failures -gt 0 -or -not $Outcome.backupFolder -or -not $Outcome.comparison) { return }
+    $comparison = $Outcome.comparison
+    foreach ($alert in $Alerts) {
+        $settings = (Get-TvProp $alert "massChange")
+        if (-not $settings -or -not (Test-TvAlertTakes $alert "intune.massChange" "critical")) { continue }
+        $deleted = if ($settings.deleted) { $comparison.deleted } else { @{ count = 0; items = @() } }
+        $changed = @{ count = 0; items = @() }
+        $types = @(foreach ($type in @("updated", "created")) {
+            if (-not $settings.changed -or $settings.changeTypes -cnotcontains $type) { continue }
+            $changed.count += $comparison[$type].count
+            $changed.items += $comparison[$type].items
+            $type
+        })
+        if (-not (Test-TvMassThreshold $settings $deleted.count $changed.count)) { continue }
+        if (-not $IncludeActor) {
+            $deleted = @{ count = $deleted.count; items = @($deleted.items | ForEach-Object { @{ title = $_.title; detail = $_.detail } }) }
+            $changed.items = @($changed.items | ForEach-Object { @{ title = $_.title; detail = $_.detail } })
+        }
+        $key = "backup:$($Outcome.backupFolder):$($deleted.count):$($types -join ',')"
+        $envelope = New-TvMassChangeEnvelope $TenantId $TenantName $Outcome.finishedAt $key "backup" $deleted $changed
+        [pscustomobject]@{ envelope = $envelope; alertId = $alert.id }
+    }
+}
+
+function ConvertTo-TvBackupMassChange {
+    param([object]$Raw)
+    if (-not $Raw) { return $null }
+    $comparison = @{}
+    foreach ($type in @("deleted", "updated", "created")) {
+        $rawGroup = Get-TvProp $Raw $type
+        $count = Get-TvNoteCount (Get-TvProp $rawGroup "count")
+        if ($null -eq $count) { return $null }
+        $items = @(Get-TvProp $rawGroup "items" | Where-Object { (Get-TvProp $_ "title") -is [string] } | Select-Object -First ([Math]::Min(5, $count)) | ForEach-Object {
+            $item = @{ title = Get-TvProp $_ "title"; detail = $type }
+            if ((Get-TvProp $_ "actor") -is [string]) { $item.actor = Get-TvProp $_ "actor" }
+            $item
+        })
+        $comparison[$type] = @{ count = $count; items = $items }
+    }
+    return $comparison
+}
+
 # Mirrors planChangeAlerts: the envelopes one poll of one service sends, and which alerts
 # send each. Alerts that pick the same changes produce the same envelope (same event id).
 function Get-TvChangeAlertPlan {
@@ -1220,23 +1331,31 @@ function Get-TvChangeAlertPlan {
     $type = if ($Service -eq "conditionalAccess") { "entra.change" } else { "intune.change" }
     $planned = [System.Collections.Specialized.OrderedDictionary]::new()
     foreach ($alert in @($Alerts)) {
-        if ($null -eq $alert -or -not (@($alert.eventTypes) -ccontains $type)) { continue }
-        $selected = [System.Collections.Generic.List[object]]::new()
-        foreach ($change in @($Changes)) { if ($null -ne $change -and (Test-TvChangeMatches $alert.conditions $change $Service)) { $selected.Add($change) } }
-        if ($selected.Count -eq 0) { continue }
+        if ($null -eq $alert) { continue }
         $envelopes = [System.Collections.Generic.List[object]]::new()
-        if ($alert.delivery -eq "each") {
-            $rest = [System.Collections.Generic.List[object]]::new()
-            foreach ($change in $selected) {
-                if ($envelopes.Count -lt $script:TvEachPerCheck) {
-                    $envelopes.Add((New-TenuVaultChangeEvent -TenantId $TenantId -TenantName $TenantName -Change $change -IncludeActor $IncludeActor -Service $Service))
-                } else { $rest.Add($change) }
+        $mass = Get-TvProp $alert "massChange"
+        if ($Service -eq "intune" -and $mass -and (Test-TvAlertTakes $alert "intune.massChange" "critical")) {
+            $envelope = New-TvAuditMassChangeEnvelope $Changes $mass $TenantId $TenantName $IncludeActor
+            if ($envelope) { $envelopes.Add($envelope) }
+        }
+        if (@($alert.eventTypes) -ccontains $type) {
+            $selected = [System.Collections.Generic.List[object]]::new()
+            foreach ($change in @($Changes)) { if ($null -ne $change -and (Test-TvChangeMatches $alert.conditions $change $Service)) { $selected.Add($change) } }
+            if ($selected.Count -gt 0 -and $alert.delivery -eq "each") {
+                $rest = [System.Collections.Generic.List[object]]::new()
+                $sentEach = 0
+                foreach ($change in $selected) {
+                    if ($sentEach -lt $script:TvEachPerCheck) {
+                        $sentEach++
+                        $envelopes.Add((New-TenuVaultChangeEvent -TenantId $TenantId -TenantName $TenantName -Change $change -IncludeActor $IncludeActor -Service $Service))
+                    } else { $rest.Add($change) }
+                }
+                if ($rest.Count -gt 0) {
+                    $envelopes.Add((New-TenuVaultAuditDigest -TenantId $TenantId -TenantName $TenantName -Changes @($rest.ToArray()) -IncludeActor $IncludeActor -GapNotice $GapNotice -Service $Service))
+                }
+            } elseif ($selected.Count -gt 0) {
+                $envelopes.Add((New-TenuVaultAuditDigest -TenantId $TenantId -TenantName $TenantName -Changes @($selected.ToArray()) -IncludeActor $IncludeActor -GapNotice $GapNotice -Service $Service))
             }
-            if ($rest.Count -gt 0) {
-                $envelopes.Add((New-TenuVaultAuditDigest -TenantId $TenantId -TenantName $TenantName -Changes @($rest.ToArray()) -IncludeActor $IncludeActor -GapNotice $GapNotice -Service $Service))
-            }
-        } else {
-            $envelopes.Add((New-TenuVaultAuditDigest -TenantId $TenantId -TenantName $TenantName -Changes @($selected.ToArray()) -IncludeActor $IncludeActor -GapNotice $GapNotice -Service $Service))
         }
         foreach ($envelope in $envelopes) {
             if (-not (Test-TvAlertTakes $alert ([string]$envelope.type) ([string]$envelope.severity))) { continue }
@@ -1329,7 +1448,7 @@ function New-TenuVaultMissedBackupEvent {
 function Get-TvActionLink {
     param([object]$Envelope)
     switch ([string](Get-TvProp $Envelope "type")) {
-        "intune.change" { return @{ href = "https://intune.microsoft.com"; label = "Open the Intune admin center" } }
+        { $_ -in @("intune.change", "intune.massChange") } { return @{ href = "https://intune.microsoft.com"; label = "Open the Intune admin center" } }
         "entra.change" { return @{ href = "https://entra.microsoft.com/#view/Microsoft_AAD_ConditionalAccess/ConditionalAccessBlade/~/Policies"; label = "Open Conditional Access in Entra" } }
     }
     return $null
@@ -1643,6 +1762,7 @@ function ConvertFrom-TenuVaultBackupOutcome {
         totalPolicies = Get-TvNoteCount (Get-TvNoteField $Note "totalPolicies").Value
         failures = if ($null -ne $failures) { $failures } else { 0 }
         failedTypes = $failedTypes
+        comparison = ConvertTo-TvBackupMassChange (Get-TvNoteField $Note "comparison").Value
         trigger = if ($trigger -is [string] -and $trigger -ceq "manual") { "manual" } else { "scheduled" }
     }
     $secondaryCopy = (Get-TvNoteField $Note "secondaryCopy").Value
@@ -1673,6 +1793,7 @@ function Read-TvBackupOutcomes {
     $oldest = ConvertTo-TvIso ($Now.ToUniversalTime().AddDays(-$MaxAgeDays))
     $expired = 0
     $envelopes = [System.Collections.Generic.List[object]]::new()
+    $comparisons = [System.Collections.Generic.List[object]]::new()
     $failedFolders = [System.Collections.Generic.List[string]]::new()
     $processed = [System.Collections.Generic.List[string]]::new()
     $ignored = 0
@@ -1717,6 +1838,7 @@ function Read-TvBackupOutcomes {
                     $processed.Add($blobName)
                     continue
                 }
+                if ($outcome.comparison) { $comparisons.Add($outcome) }
                 $envelopes.Add((New-TenuVaultCloudOutcomeEvent -Outcome $outcome -TenantId $TenantId -TenantName $TenantName))
                 if ($outcome.status -eq "Failed" -and $outcome.backupFolder -and -not $failedFolders.Contains([string]$outcome.backupFolder)) {
                     $failedFolders.Add([string]$outcome.backupFolder)
@@ -1730,7 +1852,7 @@ function Read-TvBackupOutcomes {
             $readError = "Cloud backup results could not be read in this run: $(Get-TvSafeError $_.Exception.Message)"
         }
     } while ($marker)
-    return [pscustomobject]@{ Envelopes = $envelopes; FailedFolders = $failedFolders; Processed = $processed; Ignored = $ignored; Expired = $expired; Error = $readError }
+    return [pscustomobject]@{ Envelopes = $envelopes; Comparisons = $comparisons; FailedFolders = $failedFolders; Processed = $processed; Ignored = $ignored; Expired = $expired; Error = $readError }
 }
 
 # Mirrors CLOUD_OUTCOME_TRIGGER: the Trigger detail of the alert.
@@ -1760,7 +1882,7 @@ $script:TvEventGroups = [ordered]@{
     backups = @("backup.failed", "backup.warning", "backup.succeeded", "backup.missed")
     restores = @("restore.completed", "restore.partial", "restore.failed")
     drift = @("drift.detected")
-    changes = @("intune.change", "entra.change")
+    changes = @("intune.change", "intune.massChange", "entra.change")
     alerts = @("credential.expiring", "watcher.stale", "health.finding")
 }
 
@@ -1908,7 +2030,7 @@ function Get-TvTeamsPayloadBytes {
 # blocks on a copy, so other destinations still receive the original envelope.
 function Hide-TvCardAuditActor {
     param([object]$Envelope)
-    if ((Get-TvProp $Envelope "type") -cnotin @("intune.change", "entra.change")) { return $Envelope }
+    if ((Get-TvProp $Envelope "type") -cnotin @("intune.change", "intune.massChange", "entra.change")) { return $Envelope }
     $details = @(Get-TvProp $Envelope "details")
     $by = $details | Where-Object { (Get-TvProp $_ "label") -ceq "By" } | Select-Object -First 1
     if (-not $by) { return $Envelope }
@@ -3499,7 +3621,7 @@ if ($LibraryOnly) { return }
 # ---------------------------------------------------------------------------
 
 $ErrorActionPreference = "Stop"
-$runbookVersion = "1.8.0"
+$runbookVersion = "1.9.0"
 $runAt = [DateTime]::UtcNow
 $runAtIso = ConvertTo-TvIso $runAt
 $eventsSent = 0
@@ -4058,6 +4180,21 @@ try {
         foreach ($envelope in $outcomeRead.Envelopes) {
             if (-not $recoveryFloor -or [StringComparer]::Ordinal.Compare($envelope.occurredAt, $recoveryFloor) -gt 0) {
                 $candidateEnvelopes.Add($envelope)
+            }
+        }
+        foreach ($outcome in $outcomeRead.Comparisons) {
+            if ($recoveryFloor -and [StringComparer]::Ordinal.Compare($outcome.finishedAt, $recoveryFloor) -le 0) { continue }
+            $byEvent = @{}
+            foreach ($entry in @(Get-TvBackupMassChangePlan $outcome @($watcherAlerts) $tenantId $tenantName $includeActor)) {
+                $id = $entry.envelope.eventId
+                if (-not $byEvent.ContainsKey($id)) {
+                    $byEvent[$id] = [System.Collections.Generic.List[string]]::new()
+                    $candidateEnvelopes.Add($entry.envelope)
+                }
+                $byEvent[$id].Add($entry.alertId)
+            }
+            foreach ($id in $byEvent.Keys) {
+                $plannedDestinations[$id] = Get-TvAlertDestinations @($watcherAlerts) $byEvent[$id].ToArray()
             }
         }
         foreach ($folder in $outcomeRead.FailedFolders) { if (-not $failedBackupFolders.Contains($folder)) { $failedBackupFolders.Add($folder) } }

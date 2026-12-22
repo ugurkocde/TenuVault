@@ -9,12 +9,14 @@ import { isDefaultLayout } from "../../../../shared/notifications/layout"
 import { canonicalJson, sha256Hex } from "../../../../shared/notifications/envelope"
 import { channelFormat, isReservedHeader, RESERVED_HEADER_MESSAGE } from "../../../../shared/notifications/webhook-presets"
 import { watcherAlertsHash } from "../../../../shared/notifications/alerts"
+import { needsMassChange } from "../../../../shared/notifications/mass-change"
 import {
   graphRolesFor,
   handoverGate,
   MIN_WATCHER_RUNBOOK_VERSION,
   versionAtLeast,
   watcherGrantSnippet,
+  watcherRunbookUpgradeMessage,
   WATCHER_DEPLOY_STEPS,
   type WatcherDeployAck,
   type WatcherDeployPlanInput,
@@ -740,6 +742,7 @@ function gateFor(deps: FeatureDeps, tenant: string, record: WatcherDeployRecord,
       return channel?.kind === "webhook" && (Boolean(channel.headerName) || channelFormat(channel).format !== "envelope-v1" || channelFormat(channel).preset !== "generic")
     }),
     needsConditionalAccess: record.plan.needsConditionalAccess,
+    needsMassChange: needsMassChange(rulesOf(deps, tenant)),
     watchConditionalAccess: existing.watchConditionalAccess,
     alertsHash: record.alertsHash,
     alertsWrittenAt: record.alertsWrittenAt,
@@ -778,7 +781,7 @@ async function advanceVerify(deps: FeatureDeps, tenant: string, record: Stored<W
     return block(deps, tenant, checked, actor, "needs-destination", "The watcher has not been shown a destination for every kind these alerts send to. Set its Teams or mail variables in Azure, or run the setup script again with -WebhookUrl for a webhook, then confirm here.")
   }
   if (gate.missing.includes("runbook-version") && heartbeat.status === "ok" && heartbeat.runbookVersion) {
-    return block(deps, tenant, checked, actor, "runbook-version", `The watcher runbook is ${heartbeat.runbookVersion}; it must support the current alerts configuration and identify its runs. Run the current setup script to upgrade it, then continue here.`)
+    return block(deps, tenant, checked, actor, "runbook-version", watcherRunbookUpgradeMessage(heartbeat.runbookVersion, needsMassChange(rulesOf(deps, tenant))))
   }
   if (lastError && /\b(401|403)\b|forbidden|unauthorized|insufficient privileges|authorization_requestdenied/i.test(lastError)) {
     const scheduled = moveToScheduledVerification(deps, tenant, checked, actor)

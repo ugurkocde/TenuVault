@@ -9,7 +9,7 @@ export function resolveIncludeActor(channel: { kind: ChannelKind; includeActor?:
 
 /** Remove audit attribution without changing the original event shared by other channels. */
 export function redactAuditActor(envelope: NotificationEnvelope): NotificationEnvelope {
-  if (envelope.type !== "intune.change" && envelope.type !== "entra.change") return envelope
+  if (envelope.type !== "intune.change" && envelope.type !== "intune.massChange" && envelope.type !== "entra.change") return envelope
   const by = envelope.details.find(({ label }) => label === "By")
   let summary = envelope.summary
   if (by) {

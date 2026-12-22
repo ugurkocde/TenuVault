@@ -3,6 +3,8 @@ import { redactAuditActor, resolveIncludeActor } from "../../../shared/notificat
 import { canonicalJson, SEVERITY_RANK, watcherStaleEvent, type NotificationEnvelope } from "../../../shared/notifications/envelope"
 import { emailHtml, emailSubject, localText, teamsWorkflowsPayload } from "../../../shared/notifications/render"
 import { AUDIT_EVENT_SELECT, filterAuditChanges, mapAuditEvent, type AuditChange, type AuditEventRaw, type ChangeService } from "../../../shared/notifications/audit"
+import { backupMassChangeEnvelope, MASS_CHANGE_EVENT, MASS_CHANGE_RUNBOOK_VERSION, parseMassChange, type BackupMassChange } from "../../../shared/notifications/mass-change"
+import { versionAtLeast } from "../../../shared/notifications/watcher-deploy"
 import { hasConditions, isChangeEventType, parseConditions, parseDelivery, planChangeAlerts, WATCHER_ALERTS_SCHEMA, watcherAlertsHash, type AlertMatcher, type WatcherAlert, type WatcherAlerts, type WatcherBindings, type WatcherDestination } from "../../../shared/notifications/alerts"
 import { DEFAULT_CARD_LAYOUT, parseCardLayout, styleFor, type CardLayout } from "../../../shared/notifications/layout"
 import { ENTRA_AUDIT_FILTER, ENTRA_AUDIT_SELECT, mapEntraAuditEvent, type EntraAuditRaw } from "../../../shared/notifications/entra"
@@ -141,7 +143,7 @@ export function saveAuditWatch(deps: FeatureDeps, tenantId: string, change: Audi
 
 /** A stored alert as the shared matcher reads it, with its conditions validated again on read. */
 export function alertMatcher(rule: Stored<RuleRecord> | (RuleRecord & { id: string })): AlertMatcher {
-  return { id: rule.id, enabled: rule.enabled, eventTypes: rule.eventTypes, minSeverity: rule.minSeverity, conditions: parseConditions(rule.conditions), delivery: parseDelivery(rule.delivery) }
+  return { id: rule.id, enabled: rule.enabled, eventTypes: rule.eventTypes, minSeverity: rule.minSeverity, conditions: parseConditions(rule.conditions), delivery: parseDelivery(rule.delivery), massChange: parseMassChange(rule.massChange) }
 }
 
 /**
@@ -152,6 +154,7 @@ export function alertMatcher(rule: Stored<RuleRecord> | (RuleRecord & { id: stri
 export function matchingChannelIds(rules: Array<RuleRecord & { id?: string }>, channels: Array<ChannelRecord & { id: string }>, envelope: NotificationEnvelope): string[] {
   const enabledChannels = new Set(channels.filter((channel) => channel.enabled).map((channel) => channel.id))
   const selected = new Set<string>()
+  if (envelope.type === MASS_CHANGE_EVENT) return []
   for (const rule of rules) {
     if (!rule.enabled) continue
     if (!rule.eventTypes.includes(envelope.type)) continue
@@ -182,6 +185,29 @@ export async function emitChangeAlerts(deps: FeatureDeps, tenantId: string, serv
   const rules = rulesOf(deps, tenant)
   const channels = channelsOf(deps, tenant)
   const plan = planChangeAlerts(service, changes, rules.map(alertMatcher), { tenantId: tenant, tenantName: deps.tenant(tenant)?.name ?? null, includeActor: true, source: "desktop", gapNotice: context.gapNotice })
+  return emitAlertPlan(deps, tenant, rules, channels, plan, options)
+}
+
+export function backupMassChangeRules(deps: FeatureDeps, tenant: string) {
+  return rulesOf(deps, tenant).filter((rule) => rule.enabled && rule.eventTypes.includes(MASS_CHANGE_EVENT) && parseMassChange(rule.massChange))
+}
+
+export async function emitBackupMassChange(deps: FeatureDeps, tenant: string, comparison: BackupMassChange, backup: string, occurredAt: string): Promise<void> {
+  const rules = backupMassChangeRules(deps, tenant)
+  const plan = rules.flatMap((rule) => {
+    const thresholds = parseMassChange(rule.massChange)!
+    const envelope = backupMassChangeEnvelope(comparison, thresholds, {
+      tenantId: tenant, tenantName: deps.tenant(tenant)?.name ?? null, occurredAt, source: "desktop",
+    }, backup)
+    return envelope ? [{ envelope, alertIds: [rule.id] }] : []
+  })
+  await emitAlertPlan(deps, tenant, rules, channelsOf(deps, tenant), plan)
+}
+
+async function emitAlertPlan(
+  deps: FeatureDeps, tenant: string, rules: Stored<RuleRecord>[], channels: Array<Stored<ChannelRecord>>,
+  plan: ReturnType<typeof planChangeAlerts>, options: NotificationOptions & { deferFlush?: boolean } = {},
+): Promise<number> {
   let enqueued = 0
   for (const { envelope, alertIds } of plan) {
     const channelIds = channelsOfAlerts(rules, channels, alertIds)
@@ -946,7 +972,7 @@ export function watcherBindings(deps: FeatureDeps, tenantId: string, deployment?
   return bindings
 }
 
-export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, options: { paused?: boolean; bindings?: WatcherBindings; conditionalAccessEnabled?: boolean } = {}): { document: WatcherAlerts; skipped: string[]; desktopOnlySyslog: string[] } {
+export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, options: { paused?: boolean; bindings?: WatcherBindings; conditionalAccessEnabled?: boolean; requireOwnership?: boolean } = {}): { document: WatcherAlerts; skipped: string[]; desktopOnlySyslog: string[] } {
   const channels = channelsOf(deps, tenantId)
   const watch = auditWatchOf(deps, tenantId)
   const bindings = options.bindings ?? watcherBindings(deps, tenantId)
@@ -956,9 +982,13 @@ export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, optio
   /** Alerts that also send to a syslog collector, which only this computer can reach. */
   const desktopOnlySyslog: string[] = []
   const paused = options.paused ?? watch?.watcherAlertsSync?.paused ?? false
+  // A watcher before the mass change alert refuses the whole file when it names that event. A new setup requires the newer runbook instead.
+  const runbook = watch?.externalWatcher && options.requireOwnership !== false ? watch.watcherCheck?.runbookVersion : null
+  const olderRunbook = Boolean(runbook && !versionAtLeast(runbook, MASS_CHANGE_RUNBOOK_VERSION))
   for (const rule of rulesOf(deps, tenantId)) {
     if (!rule.enabled || paused) continue
-    const eventTypes = rule.eventTypes.filter((type) => type !== "test")
+    const eventTypes = rule.eventTypes.filter((type) => type !== "test" && !(type === MASS_CHANGE_EVENT && olderRunbook))
+    if (olderRunbook && rule.eventTypes.includes(MASS_CHANGE_EVENT)) skipped.push(rule.title)
     if (!eventTypes.length) continue
     const selected = channels.filter((channel) => channel.enabled && rule.channelIds.includes(channel.id))
     if (selected.some((channel) => channel.kind === "syslog")) desktopOnlySyslog.push(rule.title)
@@ -969,9 +999,10 @@ export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, optio
       destinations[channel.id] = { kind, includeActor: resolveIncludeActor(channel, watch?.includeActor) }
       ids.push(channel.id)
     }
-    if (!ids.length || selected.some((channel) => watcherKind(channel.kind) && !ids.includes(channel.id))) skipped.push(rule.title)
+    if (!ids.length || selected.some((channel) => watcherKind(channel.kind) && !ids.includes(channel.id))) { if (!skipped.includes(rule.title)) skipped.push(rule.title) }
     if (!ids.length) continue
-    alerts.push({ id: rule.id, title: rule.title, eventTypes, minSeverity: rule.minSeverity, destinations: ids, delivery: parseDelivery(rule.delivery), conditions: parseConditions(rule.conditions) })
+    const massChange = eventTypes.includes(MASS_CHANGE_EVENT) ? parseMassChange(rule.massChange) : null
+    alerts.push({ ...(massChange ? { massChange } : {}), id: rule.id, title: rule.title, eventTypes, minSeverity: rule.minSeverity, destinations: ids, delivery: parseDelivery(rule.delivery), conditions: parseConditions(rule.conditions) })
   }
   const clientId = deps.tenant(tenantId)?.clientId
   return { document: {
@@ -1148,7 +1179,7 @@ export async function previewChangeAlert(deps: FeatureDeps, tenantId: string, al
   const watch = auditWatchOf(deps, tenant) ?? { ...defaultAuditWatch(), id: "", tenantId: tenant, createdAt: "", updatedAt: "", history: [] }
   const profile = deps.tenant(tenant)
   const since = new Date(deps.now().getTime() - days * 24 * 3_600_000).toISOString()
-  const services = (["intune", "conditionalAccess"] as ChangeService[]).filter((service) => alert.eventTypes.includes(service === "intune" ? "intune.change" : "entra.change"))
+  const services = (["intune", "conditionalAccess"] as ChangeService[]).filter((service) => (service === "intune" ? alert.eventTypes.includes("intune.change") || alert.eventTypes.includes(MASS_CHANGE_EVENT) : alert.eventTypes.includes("entra.change")))
   const result: AlertPreview = { days, services: [], messages: [], total: 0 }
   const envelopes: NotificationEnvelope[] = []
   const graph = services.length ? await deps.graph(tenant) : null
