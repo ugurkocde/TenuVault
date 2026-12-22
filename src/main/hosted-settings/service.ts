@@ -7,19 +7,21 @@ import type { KeyValueStore } from "../storage/secure-store"
 import { HostedSettingsError, invalidSettings, record, scheduleOwner, signInError, type HostedSettingsClient, type HostedSettingsIdentity, type HostedSettingsRequest } from "./client"
 
 interface Deps {
-  store: KeyValueStore
+  store: KeyValueStore & { keys(): string[] }
   client: Pick<HostedSettingsClient, "request">
   account: (tenantId: string) => string | null
   identity: (tenantId: string, current: () => boolean) => Promise<HostedSettingsIdentity | null>
   clearSkipped: (tenantId: string) => void
   setRetention: (days: number) => void
   capture: (tenantId: string) => HostedSettingsDocument
+  ruleIds?: (tenantId: string) => string[]
   linkedCloud?: (tenantId: string) => boolean
-  prepare: (tenantId: string, settings: HostedSettingsDocument, installId: string, claim?: boolean, alternate?: boolean) => Promise<() => {
+  prepare: (tenantId: string, settings: HostedSettingsDocument, installId: string, claim?: boolean, alternate?: boolean, takeover?: boolean) => Promise<(() => {
     result: TransferApplyResult
     settings: HostedSettingsDocument
+    deferredTakeover?: string
     needsAccess?: HostedSettingsState["needsAccess"]
-  }>
+  }) & { settings: HostedSettingsDocument }>
   changed: (state: HostedSettingsState) => void
   applied: (event: HostedSettingsApplied) => void
   debounceMs?: number
@@ -31,8 +33,14 @@ interface TenantSync {
   state: HostedSettingsState
   revision?: number
   local?: HostedSettingsDocument
+  ruleIds?: string[]
+  base?: HostedSettingsDocument
   document?: HostedSettingsDocument
+  inFlight?: { expectedRevision: number; outgoing: HostedSettingsDocument; pending: HostedSettingsDocument; conflicts: string[] }
+  conflicts?: string[]
   pending: boolean
+  needsApply?: boolean
+  deferredTakeover?: string
   adminDenied?: boolean
   retry?: Operation
   controller?: AbortController
@@ -40,8 +48,13 @@ interface TenantSync {
   timer?: ReturnType<typeof setTimeout>
 }
 
+const snapshotKey = (tenantId: string) => `hostedSettings.snapshot.${tenantId}`
 const keptRetentionKey = (tenantId: string) => `hostedSettings.keptRetention.${tenantId}`
 const retention = (document?: HostedSettingsDocument) => record(document?.app.preferences)?.retentionDays
+function retentionOnly(document: HostedSettingsDocument): HostedSettingsDocument {
+  const days = retention(document)
+  return { app: days === undefined ? {} : { preferences: { retentionDays: days } }, tenant: document.tenant }
+}
 const modeKey = (tenantId: string) => `hostedSettings.mode.${tenantId}`
 const ownershipKey = (tenantId: string) => `hostedSettings.ownership.${tenantId}`
 const otherScheduleKey = (tenantId: string) => `hostedSettings.otherScheduleOwnerSince.${tenantId}`
@@ -50,16 +63,66 @@ const validatedStorageKey = (tenantId: string) => `hostedSettings.validatedStora
 const alternateKey = (tenantId: string) => `hostedSettings.alternate.${tenantId}`
 const equal = (before: unknown, after: unknown) => canonicalJson(before) === canonicalJson(after)
 
+const sameSchedule = (a: HostedSettingsDocument["tenant"], b: HostedSettingsDocument["tenant"]) =>
+  equal(a.schedule, b.schedule) && equal(a.scheduleOwner, b.scheduleOwner)
+
+// A missing destination can leave a local rule disabled with only a subset of its channels.
+// Record IDs stay in the local snapshot so a rename can be distinguished from a new rule.
+type RuleIds = { before: string[]; after: string[] }
+
+function sharedRules(shared: unknown, before: unknown, after: unknown[], ids?: RuleIds) {
+  if (!Array.isArray(shared) || !Array.isArray(before)) return after
+  const remaining = [...shared]
+  const local = [...before]
+  return after.map((rule, position) => {
+    // Older snapshots have no IDs. Match unchanged records first, then unique titles.
+    let index = ids ? ids.before.indexOf(ids.after[position]!) : local.findIndex(previous => equal(previous, rule))
+    if (!ids && index < 0) {
+      const title = record(rule)?.title
+      const sameTitle = (value: unknown) => record(value)?.title === title
+      if (local.filter(sameTitle).length === 1 && after.filter(sameTitle).length === 1) index = local.findIndex(sameTitle)
+    }
+    if (index < 0) return rule
+    const projected = record(local[index])
+    if (!ids) local.splice(index, 1)
+    const edited = record(rule)
+    if (!projected || !edited || !Array.isArray(projected.channels)) return rule
+    const channels = projected.channels
+    let match = remaining.findIndex(candidate => equal(candidate, projected))
+    if (match < 0) match = remaining.findIndex(candidate => {
+      const original = record(candidate)
+      const destinations = original?.channels
+      return original && Array.isArray(destinations) &&
+        channels.every(channel => destinations.some(destination => equal(destination, channel))) &&
+        equal({ ...original, channels, enabled: channels.length > 0 && original.enabled }, projected)
+    })
+    if (match < 0) return rule
+    const original = remaining.splice(match, 1)[0]
+    return {
+      ...edited,
+      channels: equal(edited.channels, channels) ? original.channels : edited.channels,
+      enabled: edited.enabled === projected.enabled ? original.enabled : edited.enabled,
+    }
+  })
+}
+
 /** Copy local edits onto the tenant's document, keeping app settings previously pulled from another tenant out of it. */
-function withEdits(document: HostedSettingsDocument, before: HostedSettingsDocument, after: HostedSettingsDocument): HostedSettingsDocument {
+function withEdits(document: HostedSettingsDocument, before: HostedSettingsDocument, after: HostedSettingsDocument, conflicts?: Set<string>, ids?: RuleIds): HostedSettingsDocument {
   const update = (base: Record<string, unknown>, previous: Record<string, unknown>, next: Record<string, unknown>, merge: readonly string[] = []) => {
     const updated = { ...base }
     for (const [field, value] of Object.entries(next)) {
       if (equal(previous[field], value)) continue
       const nextPart = record(value)
-      updated[field] = merge.includes(field) && nextPart
-        ? update(record(base[field]) ?? {}, record(previous[field]) ?? {}, nextPart)
-        : value
+      if (!conflicts && field === "rules" && Array.isArray(value)) {
+        updated[field] = sharedRules(base[field], previous[field], value, ids)
+      } else if (merge.includes(field) && nextPart) {
+        const part = update(record(base[field]) ?? {}, record(previous[field]) ?? {}, nextPart)
+        if (Object.keys(part).length) updated[field] = part
+      } else if (conflicts && !equal(base[field], value) && (!equal(base[field], previous[field]) ||
+        (field === "schedule" && !equal(base.scheduleOwner, previous.scheduleOwner)))) {
+        const labels: Record<string, string> = { rules: "alert rules", watch: "change watching", retentionDays: "backup retention", schedule: "the backup schedule" }
+        conflicts.add(labels[field] ?? field.replace(/[A-Z]/g, letter => " " + letter.toLowerCase()))
+      } else updated[field] = value
     }
     return updated
   }
@@ -75,7 +138,17 @@ export class HostedSettingsSync {
   constructor(private readonly deps: Deps) {}
 
   state(tenantId: unknown): HostedSettingsState {
-    return { ...this.tenant(tenantId).state }
+    const entry = this.tenant(tenantId)
+    const { state } = entry
+    const account = state.needsAccess?.storage?.storageAccountName
+    if (account && state.enabled && state.sharing && !state.alternate) {
+      try {
+        if (!this.deps.linkedCloud?.(state.tenantId) && this.canUseValidatedStorage(entry, account)) {
+          return { ...state, scheduleUsesValidatedStorage: true }
+        }
+      } catch { /* Leave the schedule blocked when local settings cannot be read. */ }
+    }
+    return { ...state }
   }
 
   signedIn(tenantId: string): Promise<void> {
@@ -88,7 +161,10 @@ export class HostedSettingsSync {
     if (!entry) return
     this.cancel(entry)
     entry.pending = false
-    entry.local = entry.document = undefined
+    entry.needsApply = undefined
+    entry.deferredTakeover = undefined
+    entry.inFlight = entry.conflicts = undefined
+    entry.base = entry.local = entry.document = undefined
     entry.state.retentionReview = undefined
     if (entry.state.enabled) this.fail(entry, signInError(), "sign-in")
   }
@@ -99,9 +175,13 @@ export class HostedSettingsSync {
     if (enabled !== false) throw new Error("Choose whether to sync settings.")
     this.deps.store.set(modeKey(entry.state.tenantId), entry.state.sharing ? "paused" : "off")
     this.deps.store.delete(accessKey(entry.state.tenantId))
+    this.deps.store.delete(snapshotKey(entry.state.tenantId))
     this.cancel(entry)
     entry.pending = false
-    entry.local = entry.document = undefined
+    entry.needsApply = undefined
+    entry.deferredTakeover = undefined
+    entry.inFlight = entry.conflicts = undefined
+    entry.base = entry.local = entry.document = undefined
     this.change(entry, { enabled: false, phase: "idle", retentionReview: undefined, error: undefined, notice: undefined, needsAccess: undefined })
     return Promise.resolve()
   }
@@ -134,7 +214,7 @@ export class HostedSettingsSync {
     }
     this.localChanged()
     this.deps.setRetention(retentionReview.sharedDays)
-    this.refreshLocalCopies()
+    this.refreshLocalCopies(undefined, retentionReview.sharedDays)
     this.deps.applied({ tenantId, reason: "manual", result: {
       items: [{ id: "app:retentionDays", group: "app", label: "Keep backups for", outcome: "applied" }], servicesEnabled: {},
     } })
@@ -153,11 +233,28 @@ export class HostedSettingsSync {
   }
 
   // Pulls and approvals change the profile baseline without publishing it as an edit to any tenant.
-  private refreshLocalCopies(adopted?: TenantSync): void {
+  private refreshLocalCopies(adopted: TenantSync | undefined, adoptedDays: unknown): void {
     for (const other of this.tenants.values()) {
       if (other !== adopted && !other.local) continue
       other.local = this.deps.capture(other.state.tenantId)
-      this.reviewRetention(other)
+      other.ruleIds = this.deps.ruleIds?.(other.state.tenantId)
+      if (other.document) {
+        this.reviewRetention(other)
+        if (other !== adopted) this.saveSnapshot(other)
+      }
+    }
+    if (typeof adoptedDays !== "number") return
+    // Signed-out tenants may not have been loaded since startup. Advance only
+    // retention in their saved baseline so offline edits still compare correctly.
+    const prefix = snapshotKey("")
+    for (const key of this.deps.store.keys()) {
+      if (!key.startsWith(prefix)) continue
+      const tenantId = key.slice(prefix.length)
+      if (this.tenants.get(tenantId)?.document) continue
+      const saved = this.snapshot(tenantId)
+      if (!saved?.local || retention(saved.local) === adoptedDays) continue
+      saved.local.app.preferences = { ...record(saved.local.app.preferences), retentionDays: adoptedDays }
+      this.deps.store.set(key, JSON.stringify(saved))
     }
   }
 
@@ -328,12 +425,18 @@ export class HostedSettingsSync {
   /** Called after settings stores commit. Compare only the hosted document, so other local changes are ignored. */
   localChanged(): void {
     for (const entry of this.tenants.values()) {
-      if (!entry.state.enabled || !entry.local || !entry.document || !this.deps.account(entry.state.tenantId)) continue
+      if (!entry.local || !this.deps.account(entry.state.tenantId)) continue
+      if (!entry.state.enabled && this.deps.store.get(modeKey(entry.state.tenantId)) !== "enabling") continue
       try {
         const captured = this.deps.capture(entry.state.tenantId)
         if (equal(entry.local, captured)) continue
-        const previous = entry.document
-        const updated = withEdits(previous, entry.local, captured)
+        // An offline start can still collect edits against the last synced revision. Do
+        // not treat that cached document as a fresh schedule or access check.
+        const previous = entry.document ?? this.snapshot(entry.state.tenantId)?.document
+        if (!previous) continue
+        const ruleIds = this.deps.ruleIds?.(entry.state.tenantId)
+        const ids = entry.ruleIds && ruleIds ? { before: entry.ruleIds, after: ruleIds } : undefined
+        const updated = withEdits(previous, entry.local, captured, undefined, ids)
         if (entry.state.otherScheduleOwnerSince) updated.tenant.schedule = previous.tenant.schedule
         if (entry.state.needsAccess || entry.state.alternate) {
           for (const field of ["storage", "cloudBackup", "schedule"]) {
@@ -341,17 +444,42 @@ export class HostedSettingsSync {
             else delete updated.tenant[field]
           }
         }
+        const destinationChanged = !equal(entry.local.tenant.storage, captured.tenant.storage) ||
+          !equal(entry.local.tenant.schedule, captured.tenant.schedule) || !equal(entry.local.tenant.cloudBackup, captured.tenant.cloudBackup)
         entry.local = captured
+        entry.ruleIds = ruleIds
+        if (entry.state.needsAccess && destinationChanged) this.deps.changed(this.state(entry.state.tenantId))
         const unchanged = equal(previous, updated)
-        if (!unchanged) entry.document = updated
+        if (!unchanged) {
+          if (!entry.pending) entry.base = previous
+          entry.document = updated
+        }
         this.reviewRetention(entry)
         if (unchanged) continue
         entry.pending = true
+        this.saveSnapshot(entry)
         if (!entry.controller && !entry.adminDenied) this.debounce(entry)
       } catch {
         this.fail(entry, new HostedSettingsError("local", "TenuVault could not read the local settings."), "write")
       }
     }
+  }
+
+  // Keep the filtered outgoing document, including the remote owner's schedule and any
+  // settings that this profile cannot apply. A fresh export would lose those distinctions.
+  private saveSnapshot(entry: TenantSync): void {
+    const key = snapshotKey(entry.state.tenantId)
+    const { revision, document, local, ruleIds, conflicts, inFlight, pending, needsApply, deferredTakeover } = entry
+    const value = JSON.stringify({ revision, document, local, ruleIds, conflicts, inFlight, base: pending ? entry.base : undefined, pending, needsApply, deferredTakeover })
+    if (this.deps.store.get(key) !== value) this.deps.store.set(key, value)
+  }
+
+  private snapshot(tenantId: string): (Pick<TenantSync, "local" | "ruleIds" | "base" | "inFlight" | "conflicts" | "pending" | "needsApply" | "deferredTakeover"> & {
+    revision: number
+    document: HostedSettingsDocument
+  }) | undefined {
+    const saved = this.deps.store.get(snapshotKey(tenantId))
+    return saved ? JSON.parse(saved) : undefined
   }
 
   private tenant(value: unknown): TenantSync {
@@ -372,11 +500,11 @@ export class HostedSettingsSync {
 
   private change(entry: TenantSync, patch: Partial<HostedSettingsState>): void {
     Object.assign(entry.state, patch)
-    this.deps.changed({ ...entry.state })
+    this.deps.changed(this.state(entry.state.tenantId))
   }
 
   private fail(entry: TenantSync, error: HostedSettingsError, operation: Operation): void {
-    entry.retry = operation
+    entry.retry = operation === "claim" && !entry.state.otherScheduleOwnerSince ? "manual" : operation
     this.change(entry, { phase: "error", error: { kind: error.kind, message: error.message } })
   }
 
@@ -423,11 +551,29 @@ export class HostedSettingsSync {
     const account = this.deps.account(tenantId)
     const current = () => !controller.signal.aborted && this.deps.account(tenantId) === account
     const assertCurrent = () => { if (!account || !current()) throw signInError() }
-    const recoveringAdmin = entry.adminDenied
     this.change(entry, { phase: "syncing", error: undefined, notice: undefined })
     let succeeded = false
     try {
       assertCurrent()
+      if ((entry.state.enabled || mode === "enabling") && !entry.document && !entry.local) {
+        const saved = this.snapshot(tenantId)
+        if (saved) {
+          entry.conflicts = saved.conflicts
+          entry.inFlight = saved.inFlight
+          entry.deferredTakeover = saved.deferredTakeover
+          entry.needsApply = saved.needsApply
+          entry.ruleIds = saved.ruleIds
+          entry.local = saved.local ?? this.deps.capture(tenantId)
+          entry.revision = saved.revision
+          if (saved.pending || mode === "enabling") {
+            entry.base = saved.base && retentionOnly(saved.base)
+            entry.document = retentionOnly(saved.document)
+            entry.pending = saved.pending
+            this.reviewRetention(entry)
+          }
+          this.localChanged()
+        }
+      }
       const identity = await this.deps.identity(tenantId, current)
       if (!identity) throw signInError()
       const send = async (request: HostedSettingsRequest) => {
@@ -437,12 +583,24 @@ export class HostedSettingsSync {
         entry.adminDenied = false
         return response
       }
+      const recoveredSince = (settings: HostedSettingsDocument) => {
+        // Use the last adopted copy. An ownership check can already have seen the new owner.
+        const previous = scheduleOwner((entry.document ?? this.snapshot(tenantId)?.document)?.tenant.scheduleOwner)
+        const owner = scheduleOwner(settings.tenant.scheduleOwner)
+        if (owner?.installId !== identity.installId) return
+        if (entry.deferredTakeover === owner.since || (previous && previous.installId !== identity.installId)) return owner.since
+      }
+      const prepareRead = (settings: HostedSettingsDocument) =>
+        this.deps.prepare(tenantId, settings, identity.installId, false, entry.state.alternate, !!recoveredSince(settings))
       const adopt = async (settings: HostedSettingsDocument, revision: number, updatedAt: string, reason: HostedSettingsApplied["reason"]) => {
         const alternate = entry.state.alternate
-        let apply = await this.deps.prepare(tenantId, settings, identity.installId, false, alternate)
+        let apply = await prepareRead(settings)
         assertCurrent()
-        if (alternate !== entry.state.alternate) apply = await this.deps.prepare(tenantId, settings, identity.installId, false, entry.state.alternate)
+        if (alternate !== entry.state.alternate) apply = await prepareRead(settings)
         assertCurrent()
+        // An edit can arrive while Azure access is being checked.
+        this.localChanged()
+        if (entry.pending) return mergePending(settings, revision, updatedAt)
         this.adopt(entry, apply, identity.installId, revision, updatedAt, reason)
       }
       const ownership = (document: HostedSettingsDocument, claim: boolean): HostedSettingsDocument => {
@@ -451,23 +609,108 @@ export class HostedSettingsSync {
         else if (claim || !scheduleOwner(tenant.scheduleOwner)) {
           tenant.scheduleOwner = { installId: identity.installId, since: new Date().toISOString() }
         }
-        return { ...document, tenant }
+        // Old snapshots and raw claim retries can still carry profile-wide settings.
+        return retentionOnly({ ...document, tenant })
       }
-      const write = async (settings: HostedSettingsDocument, revision: number, claim = false) => {
+      const mergePending = async (server: HostedSettingsDocument, revision: number, updatedAt: string, claim = false) => {
+        if (!entry.base) throw new HostedSettingsError("local", "Shared settings changed. Save a copy of your edits, then turn sync off and on to review the shared settings.")
+        // Compare the same filtered representation on both sides, including alert defaults.
+        const prepared = await prepareRead(server)
+        assertCurrent()
+        this.localChanged()
+        const conflicts = new Set(entry.needsApply ? entry.conflicts : undefined)
+        // A later revision may retain our committed schedule but change unrelated fields.
+        // Keep the verified schedule in the snapshot when the next write replaces inFlight.
+        const sent = entry.inFlight
+        if (sent && revision > sent.expectedRevision && equal(sent.pending.tenant.schedule, sent.outgoing.tenant.schedule) &&
+          sameSchedule(sent.outgoing.tenant, server.tenant) &&
+          scheduleOwner(server.tenant.scheduleOwner)?.installId === identity.installId) {
+          const { schedule, scheduleOwner: owner } = sent.outgoing.tenant
+          entry.base = { ...entry.base, tenant: { ...entry.base.tenant, schedule, scheduleOwner: owner } }
+        }
+        const merged = withEdits(prepared.settings, entry.base, entry.document!, conflicts)
+        if (!claim && equal(merged, prepared.settings)) {
+          this.adopt(entry, prepared, identity.installId, revision, updatedAt, "conflict", [...conflicts])
+          return
+        }
+        await write(merged, revision, claim, false, [...conflicts])
+      }
+      const acknowledge = (sent: NonNullable<TenantSync["inFlight"]>, revision: number) => {
+        const { outgoing, pending } = sent
+        const conflicts = new Set(sent.conflicts)
+        // Persist the new base before another access check can yield. A merged upload
+        // can contain server changes that were never in the local pending document.
+        this.localChanged()
+        entry.deferredTakeover = recoveredSince(outgoing)
+        const latest = entry.document
+        // Creating a schedule assigns this installation as owner in the request itself.
+        const before = !pending.tenant.scheduleOwner && scheduleOwner(outgoing.tenant.scheduleOwner)?.installId === identity.installId
+          ? { ...pending, tenant: { ...pending.tenant, scheduleOwner: outgoing.tenant.scheduleOwner } } : pending
+        entry.document = latest && !equal(pending, latest) ? withEdits(outgoing, before, latest, conflicts) : outgoing
+        entry.pending = !equal(outgoing, entry.document)
+        entry.base = entry.pending ? outgoing : undefined
+        entry.revision = revision
+        entry.needsApply = true
+        entry.conflicts = [...conflicts]
+        entry.inFlight = undefined
+        this.saveSnapshot(entry)
+        this.confirmOwner(entry, outgoing.tenant, identity.installId, revision)
+      }
+      const recover = (server: HostedSettingsDocument, revision: number, sent = entry.inFlight) => {
+        if (!sent || revision <= sent.expectedRevision || !equal(server, sent.outgoing)) return false
+        acknowledge(sent, revision)
+        return true
+      }
+      const reviewSchedule = () => {
+        // Try again may refresh the document, but only a new confirmation can move it.
+        operation = "manual"
+        throw new HostedSettingsError("local", "Shared settings changed. The schedule did not move to this computer. Review the latest schedule before trying again.")
+      }
+      const write = async (settings: HostedSettingsDocument, revision: number, claim = false, retry = true, conflicts: string[] = entry.needsApply ? entry.conflicts ?? [] : []): Promise<void> => {
+        const pending = entry.document ?? settings
         const outgoing = ownership(settings, claim)
         // Validate that the claimed schedule is usable here before taking it from its owner.
         const applyClaim = claim ? await this.deps.prepare(tenantId, outgoing, identity.installId, true) : undefined
 
+        assertCurrent()
+        const previous = entry.inFlight
+        const sent = { expectedRevision: revision, outgoing, pending, conflicts }
+        entry.inFlight = sent
+        this.saveSnapshot(entry)
         const response = await send({ action: "write", expectedRevision: revision, settings: outgoing })
         if (response.kind === "conflict") {
+          // A delayed commit can land between the retry's read and its write.
+          if (recover(response.settings, response.revision) || (previous && recover(response.settings, response.revision, previous))) {
+            return adopt(response.settings, response.revision, response.updatedAt, "manual")
+          }
+          entry.inFlight = undefined
+          this.saveSnapshot(entry)
+          const latest = response.settings.tenant
+          const retryClaim = claim && retry && sameSchedule(settings.tenant, latest)
+          if (entry.pending) {
+            if (claim && !retryClaim) throw new HostedSettingsError("local", "The schedule did not move. Sync pending changes before trying again.")
+            if (!retry) throw new HostedSettingsError("local", "Shared settings changed again. Try syncing your pending changes again.")
+            return mergePending(response.settings, response.revision, response.updatedAt, claim)
+          }
           await adopt(response.settings, response.revision, response.updatedAt, "conflict")
+          if (claim && scheduleOwner(latest.scheduleOwner)?.installId !== identity.installId) {
+            if (retryClaim) return write(response.settings, response.revision, true, false)
+            reviewSchedule()
+          }
         } else if (response.kind === "disabled") {
           this.disabled(entry, response.revision, true)
         } else if (response.kind === "written") {
-          if (applyClaim) {
-            this.adopt(entry, applyClaim, identity.installId, response.revision, response.updatedAt, "manual")
+          entry.inFlight = undefined
+          if (applyClaim || !retry || entry.needsApply) {
+            acknowledge(sent, response.revision)
+            const apply = applyClaim ?? await prepareRead(outgoing)
+            assertCurrent()
+            this.localChanged()
+            if (entry.pending) throw new HostedSettingsError("local", "Local settings changed during sync. Sync again to include the latest edits.")
+            this.adopt(entry, apply, identity.installId, response.revision, response.updatedAt, "manual")
             return
           }
+          entry.conflicts = undefined
           this.confirmOwner(entry, outgoing.tenant, identity.installId, response.revision)
           if (operation === "enable") {
             this.deps.store.delete(otherScheduleKey(tenantId))
@@ -476,6 +719,7 @@ export class HostedSettingsSync {
           this.deps.store.set(modeKey(tenantId), "enabled")
           entry.revision = response.revision
           entry.pending = entry.document !== settings
+          entry.base = entry.pending ? outgoing : undefined
           if (!entry.pending && operation === "manual" && entry.state.needsAccess && !entry.state.alternate) {
             await adopt(outgoing, response.revision, response.updatedAt, "manual")
             return
@@ -484,6 +728,7 @@ export class HostedSettingsSync {
           else if (entry.document?.tenant.schedule && outgoing.tenant.scheduleOwner) {
             entry.document.tenant.scheduleOwner = outgoing.tenant.scheduleOwner
           }
+          this.saveSnapshot(entry)
           this.change(entry, { enabled: true, sharing: true, phase: "synced", updatedAt: response.updatedAt })
           this.localChanged()
         } else throw invalidSettings()
@@ -500,22 +745,36 @@ export class HostedSettingsSync {
         const response = await send({ action: "delete" })
         if (response.kind !== "disabled") throw invalidSettings()
         this.disabled(entry, response.revision)
-      } else if ((operation === "write" || operation === "claim") && entry.document && entry.revision !== undefined) {
+      } else if ((operation === "write" || operation === "claim") && entry.document && entry.revision !== undefined &&
+        (!entry.inFlight || (operation === "write" && entry.inFlight.expectedRevision === entry.revision &&
+          equal(entry.inFlight.outgoing, entry.document)))) {
         await write(entry.document, entry.revision, operation === "claim")
       } else {
+        const reviewed = operation === "claim" ? entry.document?.tenant : undefined
         const response = await send({ action: "read" })
         if (response.kind !== "read" && response.kind !== "disabled") throw invalidSettings()
         this.localChanged()
         if (operation === "enable" && response.kind === "disabled" && response.revision === 0) {
+          // Track edits during the first upload, even across a lost reply and restart.
+          this.deps.store.set(modeKey(tenantId), "enabling")
+          entry.revision = response.revision
           entry.local = entry.document = this.deps.capture(tenantId)
+          entry.ruleIds = this.deps.ruleIds?.(tenantId)
           await write(entry.document, response.revision)
         } else if (response.kind === "disabled") {
           this.disabled(entry, response.revision, entry.state.sharing)
-        } else if ((operation === "manual" || (operation === "sign-in" && recoveringAdmin)) && entry.pending && entry.revision === response.revision && entry.document) {
-          await write(entry.document, response.revision)
+        } else if (recover(response.settings, response.revision)) {
+          await adopt(response.settings, response.revision, response.updatedAt, "manual")
+        } else if (entry.pending && entry.document) {
+          if (entry.revision === response.revision) await write(entry.document, response.revision)
+          else await mergePending(response.settings, response.revision, response.updatedAt)
         } else {
-          const reason = entry.pending ? "conflict" : operation === "sign-in" ? "sign-in" : "manual"
-          await adopt(response.settings, response.revision, response.updatedAt, reason)
+          await adopt(response.settings, response.revision, response.updatedAt, operation === "sign-in" ? "sign-in" : "manual")
+        }
+        if (reviewed && entry.document && entry.revision !== undefined &&
+          scheduleOwner(entry.document.tenant.scheduleOwner)?.installId !== identity.installId) {
+          if (!sameSchedule(reviewed, entry.document.tenant)) reviewSchedule()
+          await write(entry.document, entry.revision, true)
         }
       }
       entry.retry = undefined
@@ -554,18 +813,25 @@ export class HostedSettingsSync {
     this.deps.store.delete(validatedStorageKey(entry.state.tenantId))
     this.deps.store.delete(otherScheduleKey(entry.state.tenantId))
     this.deps.store.delete(accessKey(entry.state.tenantId))
+    this.deps.store.delete(snapshotKey(entry.state.tenantId))
     this.deps.store.delete(alternateKey(entry.state.tenantId))
     this.deps.store.delete(keptRetentionKey(entry.state.tenantId))
     entry.revision = revision
     entry.pending = false
-    entry.local = entry.document = undefined
+    entry.needsApply = undefined
+    entry.deferredTakeover = undefined
+    entry.inFlight = entry.conflicts = undefined
+    entry.base = entry.local = entry.document = undefined
     this.change(entry, { enabled: false, sharing: false, phase: "idle", retentionReview: undefined, updatedAt: undefined, otherScheduleOwnerSince: undefined, needsAccess: undefined, alternate: false, notice: stopped ? "Sharing was stopped for this tenant" : undefined })
   }
 
-  private adopt(entry: TenantSync, apply: Awaited<ReturnType<Deps["prepare"]>>, installId: string, revision: number, updatedAt: string, reason: HostedSettingsApplied["reason"]): void {
+  private adopt(entry: TenantSync, apply: Awaited<ReturnType<Deps["prepare"]>>, installId: string, revision: number, updatedAt: string, reason: HostedSettingsApplied["reason"], conflicts?: string[]): void {
+    // A retry or restart can apply an already acknowledged revision again.
+    entry.conflicts = conflicts ?? (entry.revision === revision ? entry.conflicts : undefined)
+    const notice = entry.conflicts?.length ? `Another admin changed ${entry.conflicts.join(", ")} at the same time. Your change was not shared.` : undefined
     const tenantId = entry.state.tenantId
-    this.localChanged()
-    const { result, settings, needsAccess } = apply()
+    const { result, settings, needsAccess, deferredTakeover } = apply()
+    entry.deferredTakeover = deferredTakeover
     const waiting = entry.state.alternate ? entry.state.needsAccess : needsAccess
     const key = validatedStorageKey(tenantId)
     const storage = settings.tenant.storage
@@ -576,13 +842,18 @@ export class HostedSettingsSync {
     if (waiting) this.deps.store.set(accessKey(tenantId), JSON.stringify(waiting))
     else this.deps.store.delete(accessKey(tenantId))
     this.deps.store.set(modeKey(tenantId), "enabled")
+    entry.base = undefined
     entry.document = settings
-    this.refreshLocalCopies(entry)
+    entry.inFlight = undefined
+    const adoptedRetention = result.items.some(item => item.id === "app:retentionDays" && item.outcome === "applied")
+    this.refreshLocalCopies(entry, adoptedRetention ? retention(settings) : undefined)
     entry.revision = revision
     entry.pending = false
+    entry.needsApply = undefined
+    this.saveSnapshot(entry)
     this.confirmOwner(entry, settings.tenant, installId, revision)
     this.change(entry, {
-      enabled: true, sharing: true, phase: "synced", updatedAt, needsAccess: waiting,
+      enabled: true, sharing: true, phase: "synced", notice, updatedAt, needsAccess: waiting,
     })
     if (result.items.length || reason === "conflict") this.deps.applied({ tenantId, result, reason })
   }

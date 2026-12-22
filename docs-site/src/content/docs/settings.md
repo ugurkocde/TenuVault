@@ -11,13 +11,17 @@ Settings generally apply to this profile. [Hosted settings sync](#hosted-setting
 
 ## Appearance
 
-The **Appearance** section sets the color theme.
+The **Appearance** section sets the color theme and the language.
 
 | Option | Effect |
 | --- | --- |
 | **Use system setting** | Follows the light or dark mode of Windows or macOS, and switches when it changes. Default. |
 | **Light** | Always light. |
 | **Dark** | Always dark. |
+
+**Language** offers English, German, French, Spanish, Dutch and Turkish. **Use system language** follows the language of Windows or macOS and is the default; other system languages show English. A change applies at once and only on this computer. Translations are included in the app, so no text is sent to a translation service.
+
+The choice covers the window, dialogs, notifications, the tray menu, PDF reports and the help text at the top of the PowerShell setup scripts. CIS certification statements and benchmark content, official requirement texts, CSV and JSON exports, the script code, and messages sent by email, Teams or webhook stay in English in every language.
 
 ## Sign-in
 
@@ -159,7 +163,9 @@ Desktop copies cover new, successful backups made in that profile. For both desk
 
 For **Amazon S3**, use an existing bucket, its region, the 12-digit owner account ID and a dedicated prefix such as `tenuvault/production`. Use letters, digits, underscores, hyphens and single slashes between path components. The AWS SDK uses the operating system account's credentials. Grant `s3:PutObject`, `s3:GetObject` and `s3:AbortMultipartUpload` for the prefix. For optional SSE-KMS, supply the key ARN and grant `kms:GenerateDataKey` and `kms:Decrypt`. Enable bucket versioning or Object Lock as needed. S3 holds recovery copies. Continue using local or Azure storage as the primary.
 
-A delivery failure leaves the primary backup intact. Keep free disk space for the encrypted queue. TenuVault retries automatically while running. After 24 failed reads from the primary, staging pauses and retention resumes. **Retry now** retries without another Microsoft backup if the primary still exists. If access is permanently lost, **Discard pending and stop** clears undelivered work after confirmation. It leaves the primary and any remote files in place. Manage secondary retention at the destination. Retain all matching parts for as long as their catalogs and configure cleanup of abandoned multipart uploads.
+A delivery failure leaves the primary backup intact. Keep free disk space for the encrypted queue. TenuVault retries automatically while running. After 24 failed reads from the primary, automatic retries stop. Retention stays paused until you retry successfully or discard the unfinished copies. **Retry now** retries without another Microsoft backup if the primary still exists. If access is permanently lost, **Discard pending and stop** clears undelivered work after confirmation. It leaves the primary and any remote files in place. Manage secondary retention at the destination. Retain all matching parts for as long as their catalogs and configure cleanup of abandoned multipart uploads.
+
+Before changing destinations or stopping copies, select **Save recovery index**. You can export the index only for the current destination. Selecting the same location again keeps its index.
 
 To recover, import the original recovery key. Choose **Recover from Amazon S3** for read-only access without enrollment, **Recover a copy** on the configured destination or **Open encrypted copy** for a downloaded `.tvc` file. Keep its original name and all accompanying `.part` files in the same folder. Review the tenant and backup ID before importing into encrypted local storage. Large imports read the data twice and may incur transfer fees. Import does not write to Microsoft. Use restore preview separately.
 
@@ -247,17 +253,21 @@ Branded reports are fully white label: they carry no TenuVault name or logo. Wha
 
 Reading, publishing and deleting hosted settings requires an active Microsoft Entra **Global Administrator** or **Intune Administrator** role in the tenant. Custom roles do not qualify. The service verifies the role in the Microsoft ID token and checks that the app registration is associated with the tenant's shared TenuVault license or trial. If your role is missing from the token, [enable directory roles for the app registration](/getting-started/app-registration/#enable-directory-roles-for-hosted-settings) and sign in again.
 
-Once enabled, eligible admins who sign in to the same tenant automatically receive shared settings unless they have opted out in that profile. This includes the admin who enabled sharing when they sign in on a new device. Each admin still needs their own access to the Azure resources in the shared setup. One TenuVault installation owns the shared desktop schedule.
+Once enabled, eligible admins who sign in to the same tenant automatically receive shared settings unless they have opted out in that profile. This includes the admin who enabled sharing when they sign in on a new device. Each admin still needs their own access to the Azure resources in the shared setup. One TenuVault installation owns the shared desktop schedule. If the connected Windows service schedule is active, sync and file import skip enabling a personal schedule. Pause the service schedule first to switch to personal backups.
 
-A shorter shared retention period waits for your approval, including a change from keeping everything to a fixed number of days. Review the periods and affected tenants under **Settings** > **Import and export**. **Apply shorter period** affects every tenant on this computer, including those with sync off. Each tenant loses older backups after its next complete backup. **Keep my period** leaves the shared value unchanged. TenuVault remembers that choice for this tenant until the shared period or the period on this computer changes. Longer periods apply automatically.
+Sync shares tenant settings and backup retention. Appearance, PDF branding, automatic updates and the keep-running preference stay on each computer. To change these preferences from a file, review and apply them under **Import and export**.
+
+If you quit before an edit uploads, TenuVault tries again at the next sign-in. TenuVault combines changes to different settings and retries once. If another admin changed the same setting, their value stays in place. The sync card names the change that was not shared.
+
+A shorter shared retention period waits for your approval, including a change from keeping everything to a fixed number of days. Select **Review retention** on the tenant card in **All tenants**, or review the periods and affected tenants under **Settings** > **Import and export**. **Apply shorter period** affects every tenant on this computer, including those with sync off. Each tenant loses older backups after its next complete backup. **Keep my period** leaves the shared value unchanged. TenuVault remembers that choice for this tenant until the shared period or the period on this computer changes. Longer periods apply automatically.
 
 Before a scheduled backup, TenuVault checks which computer owns the schedule, even when the window is closed. If the check fails, only the last confirmed owner runs the backup. If Azure access cannot be confirmed, TenuVault checks again when a backup is due. The confirmed owner can continue using the same previously verified storage. A denied role or an unverified storage change blocks the backup.
 
-When another computer takes over, the shared schedule turns off, or cloud backups take over, sync stops the desktop schedule here. A missed backup alert explains the change. **Backups that did not run** keeps the history. A skipped backup does not use a retry.
+When another computer takes over, the shared schedule turns off, or cloud backups take over, sync stops the desktop schedule here. A missed backup alert explains the change. **Backups that did not run** keeps the history. A skipped backup does not use a retry. For the same blocked slot, TenuVault checks again after 15 minutes, then 30 minutes, then hourly.
 
-Turning sync off leaves local scheduling available unless another computer owns the shared schedule. If another admin has removed the schedule, select **Check schedule owner** under **Settings** > **Import and export** to refresh ownership while sync stays off. To take over, turn sync back on and select **Run the schedule here instead**. If you confirmed **Use a different storage account anyway**, the local schedule runs separately.
+Turning sync off leaves local scheduling available unless another computer owns the shared schedule. If another admin has removed the schedule, select **Check schedule owner** under **Settings** > **Import and export** to refresh ownership while sync stays off. To take over, turn sync back on and select **Run the schedule here instead**. This computer starts with the next future slot and skips slots from before the takeover. If you confirmed **Use a different storage account anyway**, the local schedule runs separately.
 
-Sync shares retention, keep-running and automatic update preferences, appearance, PDF branding (including logo and text), services, backup scope and schedule, alert rules and display settings, and Azure storage and runbook configuration. The Azure details can include resource names, subscription IDs and the tenant ID in the runbook configuration. Backup contents, credentials and keys, alert destination addresses and secrets, local paths, start at login and nightly builds are excluded.
+Sync shares retention, services, backup scope and schedule, alert rules and display settings, and Azure storage and runbook configuration. The Azure details can include resource names, subscription IDs and the tenant ID in the runbook configuration. Backup contents, credentials and keys, alert destination addresses and secrets, local paths, start at login and nightly builds are excluded.
 
 TenuVault stores the shared settings in its Supabase database in Ireland (EU, AWS eu-west-1). The TenuVault service can read them. [See the exact data sent and stored](/security/data-flows/#hosted-settings-sync).
 

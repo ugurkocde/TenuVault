@@ -4,7 +4,7 @@ import { assignmentsUnread } from "../../shared/intune/read"
 import { typeForFolder } from "../../shared/intune/registry"
 import { backupNeed, meets } from "../../shared/services/modules"
 import { mcpGraphGrant } from "./restore-guards"
-import { assignmentDiff, policyFields } from "./backup-diff"
+import { assignmentDiff, liveFields } from "./backup-diff"
 import { delegatedToken, publicItem, type BackupItem, type McpBackupReader, type ReadContext } from "./backup-reader"
 import { McpRequestError } from "./route-adapter"
 
@@ -75,7 +75,7 @@ export async function compareWithLive(context: ReadContext, backup: McpBackupRea
       const { assignments: _b, ...now } = current
       const matches = sameSnapshot(wanted, now) && (assignmentsUnread(type, snapshot) ||
         sameSnapshot(snapshot.assignments ?? [], current.assignments ?? []))
-      results.push({ ...base, status: matches ? "matches" : "modified", ...policyFields(wanted, now, 4096), assignments: assignmentDiff(type, snapshot, current) })
+      results.push({ ...base, status: matches ? "matches" : "modified", ...liveFields(wanted, now, 4096), assignments: assignmentDiff(type, snapshot, current) })
     } catch (error) {
       context.signal.throwIfAborted()
       if (error instanceof McpRequestError && error.status === 401) signInRequired = true

@@ -14,7 +14,10 @@ import {
 } from "./scripts/license-public-key"
 
 const desktopRoot = import.meta.dirname
-if (process.platform === "win32") execFileSync(process.execPath, [resolve(desktopRoot, "scripts/build-app-backup-helper.mjs")], { stdio: "inherit" })
+if (process.platform === "win32") {
+  execFileSync(process.execPath, [resolve(desktopRoot, "scripts/build-app-backup-helper.mjs")], { stdio: "inherit" })
+  execFileSync(process.execPath, [resolve(desktopRoot, "scripts/build-certificate-helper.mjs")], { stdio: "inherit" })
+}
 checkFrameworkRights(desktopRoot)
 const webSrc = resolve(desktopRoot, "src/portal")
 const renderer = resolve(desktopRoot, "src/renderer")

@@ -1,5 +1,6 @@
 "use client"
 
+import { useUiText } from "@desktop/lib/i18n"
 import { createContext, useContext, useState, useCallback, useEffect, useRef, ReactNode } from "react"
 
 import { useTenants, useTenantOperations } from "./TenantContext"
@@ -59,6 +60,7 @@ interface BackupProgressContextType {
 const BackupProgressContext = createContext<BackupProgressContextType | undefined>(undefined)
 
 export function BackupProgressProvider({ children }: { children: ReactNode }) {
+  const ui = useUiText()
   const [activeJobs, setActiveJobs] = useState<BackupJob[]>([])
   const tenants = useTenants()
   const { updateTenant } = useTenantOperations()
@@ -125,14 +127,14 @@ export function BackupProgressProvider({ children }: { children: ReactNode }) {
   jobsRef.current = activeJobs
   const retryFailed = useCallback(async (jobId: string) => {
     const source = jobsRef.current.find(job => job.jobId === jobId)
-    if (!source?.canRetryFailed || !source.resources.storageAccountName) throw new Error("This backup is no longer available to retry.")
+    if (!source?.canRetryFailed || !source.resources.storageAccountName) throw new Error(ui("backupProgressContext.thisBackupIsNoLonger"))
     const response = await fetch("/api/backup/start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ retryOf: jobId, tenantId: source.tenantId, storageAccountName: source.resources.storageAccountName }),
     })
     const data = await response.json() as { jobId?: string; status?: string; error?: string }
-    if (!response.ok || !data.jobId) throw new Error(data.error || "Could not start the retry. Try again.")
+    if (!response.ok || !data.jobId) throw new Error(data.error || ui("common.couldNotStartTheRetry"))
     const queued = data.status === "Queued"
     addJob({
       jobId: data.jobId,
@@ -143,7 +145,7 @@ export function BackupProgressProvider({ children }: { children: ReactNode }) {
       retryOf: jobId,
       status: queued ? "Queued" : "Running",
       progress: queued ? 0 : 5,
-      progressMessage: queued ? "Waiting for another backup to finish..." : "Retrying failed items...",
+      progressMessage: queued ? "Waiting for another backup to finish..." : "Retrying failed items...", // i18n-ignore: compared state, shown through uiKnown
       isComplete: false,
       isSuccessful: false,
     })
@@ -167,7 +169,7 @@ export function BackupProgressProvider({ children }: { children: ReactNode }) {
         })
         if (!response.ok) {
           const errorData = await response.json()
-          throw new Error(errorData.error || "Failed to check job status")
+          throw new Error(errorData.error || ui("backupProgressContext.failedToCheckJobStatus"))
         }
         const data = await response.json()
         if (!isCurrent()) return
@@ -198,7 +200,7 @@ export function BackupProgressProvider({ children }: { children: ReactNode }) {
       stopOnError: true,
       onError: (jobId, err) => {
         console.error("Error checking job status:", err)
-        callbacksRef.current.updateJob(jobId, { pollError: err instanceof Error ? err.message : "Failed to check job status" })
+        callbacksRef.current.updateJob(jobId, { pollError: err instanceof Error ? err.message : ui("backupProgressContext.failedToCheckJobStatus") })
       },
     })
   }

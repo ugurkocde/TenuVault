@@ -1,3 +1,4 @@
+import { UiText, uiText, useUiText } from "@desktop/lib/i18n"
 import { SettingName } from "~/components/settings/setting-display"
 import { useState, type ReactNode } from "react"
 import { ChevronDown, ChevronRight, ExternalLink, LoaderCircle } from "lucide-react"
@@ -21,7 +22,6 @@ const docsUrl = (platform: OibPlatform) => `https://docs.openintunebaseline.com/
 const settingsCache = new Map<string, OibPolicySettings>()
 const CACHE_SIZE = 50
 
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`
 const request = (tenant: OibTenant, catalog: OibCatalog, extra: object) => ({
   tenantId: tenant.tenantId, appId: tenant.appId, platform: catalog.platform, commit: catalog.commit, ...(catalog.tag ? { tag: catalog.tag } : {}), ...extra,
 })
@@ -37,7 +37,7 @@ function useOnDemand<T>(load: () => Promise<T>, initial?: T, reload = false) {
   const [loading, setLoading] = useState(false)
   async function fetchData() {
     setLoading(true); setError("")
-    try { setData(await load()) } catch (e) { setError(errorText(e, "The settings could not be read.")) } finally { setLoading(false) }
+    try { setData(await load()) } catch (e) { setError(errorText(e, uiText("oib.theSettingsCouldNotBe"))) } finally { setLoading(false) }
   }
   function toggle() {
     const next = !open
@@ -59,10 +59,13 @@ function Loading({ text }: { text: string }) {
 }
 
 function Failure({ error, onRetry }: { error: string; onRetry: () => void }) {
-  return <p role="alert" className="mt-2 text-xs text-red-700 text-pretty">{error} <button type="button" className="font-medium underline" onClick={onRetry}>Retry</button></p>
+  const ui = useUiText()
+  return <p role="alert" className="mt-2 text-xs text-red-700 text-pretty">{error} <button type="button" className="font-medium underline" onClick={onRetry}>{ui("common.retry")}</button></p>
 }
 
-const NamesNote = ({ onRetry }: { onRetry: () => void }) => <p className="mt-2 text-xs text-gray-600 text-pretty">Some settings are not in the bundled Settings Catalog, and their names could not be read from Microsoft Graph, so those names are derived from the setting IDs. <button type="button" className="font-medium underline" onClick={onRetry}>Try again</button></p>
+const NamesNote = ({ onRetry }: { onRetry: () => void }) => {
+  return <p className="mt-2 text-xs text-gray-600 text-pretty"><UiText id="oib.someSettingsAreNotIn" components={{ button: <button type="button" className="font-medium underline" onClick={onRetry} /> }} /></p>
+}
 
 const Lines = ({ lines }: { lines: string[] }) => <span className="block whitespace-pre-wrap break-words">{lines.join("\n")}</span>
 
@@ -80,25 +83,27 @@ function filterRows<T extends { id: string; label: string; category?: string; de
 const FILTER_FROM = 10
 
 function SettingList({ rows, total, label }: { rows: OibSettingRow[]; total: number; label: string }) {
+  const ui = useUiText()
   const [query, setQuery] = useState("")
   const shown = filterRows(rows, query, row => row.lines)
   return <div className="mt-2">
     {rows.length >= FILTER_FROM && <div className="mb-2 flex flex-wrap items-center gap-3">
-      <SearchInput label={`Filter the settings of ${label}`} value={query} onChange={setQuery} placeholder="Filter settings" />
-      {query.trim() && <span role="status" className="text-xs text-gray-500">{shown.length} of {plural(rows.length, "setting", "settings")}</span>}
+      <SearchInput label={ui("oib.filterTheSettingsOfLabel", { label })} value={query} onChange={setQuery} placeholder={ui("oib.filterSettings")} />
+      {query.trim() && <span role="status" className="text-xs text-gray-500">{ui("oib.shownOfCountSettings", { shown: shown.length, count: rows.length })}</span>}
     </div>}
     {shown.length ? <dl className="divide-y divide-gray-100 rounded-2xl bg-white px-4 text-xs">
       {shown.map(row => <div key={row.id} className="grid gap-1 py-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] sm:gap-4">
         <dt className="break-words text-gray-800"><SettingCaption row={row} /></dt>
         <dd className="text-gray-700"><Lines lines={row.lines} /></dd>
       </div>)}
-    </dl> : <p className="py-3 text-xs text-gray-500 text-pretty">No settings match the filter.</p>}
-    {total > rows.length && <p className="mt-2 text-xs text-gray-600 text-pretty">Showing the first {rows.length} of {total} settings.</p>}
+    </dl> : <p className="py-3 text-xs text-gray-500 text-pretty">{ui("oib.noSettingsMatchTheFilter")}</p>}
+    {total > rows.length && <p className="mt-2 text-xs text-gray-600 text-pretty">{ui("oib.showingTheFirstRowsCount", { rowsCount: rows.length, total })}</p>}
   </div>
 }
 
 /** "Show settings": every setting of the OIB policy as the selected version sets it. */
 export function PolicySettings({ tenant, catalog, source, name }: { tenant: OibTenant; catalog: OibCatalog; source: string; name: string }) {
+  const ui = useUiText()
   const key = `${tenant.tenantId}\n${catalog.commit}\n${source}`
   const view = useOnDemand(async () => {
     const result = await oibRequest<OibPolicySettings>(request(tenant, catalog, { action: "oib-policy-settings", source }))
@@ -110,13 +115,13 @@ export function PolicySettings({ tenant, catalog, source, name }: { tenant: OibT
   }, settingsCache.get(key))
   const data = view.data
   return <div className="mt-2">
-    <Toggle open={view.open} onClick={view.toggle}>{view.open ? "Hide settings" : "Show settings"}</Toggle>
+    <Toggle open={view.open} onClick={view.toggle}>{view.open ? ui("oib.hideSettings") : ui("oib.showSettings")}</Toggle>
     {view.open && <div className="mt-1 rounded-2xl bg-gray-100 p-3">
-      {view.loading && <Loading text="Reading the policy settings" />}
+      {view.loading && <Loading text={ui("oib.readingThePolicySettings")} />}
       {view.error && <Failure error={view.error} onRetry={() => void view.retry()} />}
       {data && <>
-        <p className="text-xs text-gray-600 text-pretty">{data.total ? `${plural(data.total, "setting", "settings")} in OpenIntuneBaseline ${versionLabel(catalog)}.` : "This policy sets no settings."}{" "}
-          <a href={docsUrl(catalog.platform)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-blue-700 underline">Why OIB sets them<ExternalLink className="h-3 w-3" aria-hidden="true" /></a></p>
+        <p className="text-xs text-gray-600 text-pretty">{data.total ? ui("oib.countSettingsInOpenintunebaselineVersion", { count: data.total, version: versionLabel(catalog) }) : ui("oib.thisPolicySetsNoSettings")}{" "}
+          <a href={docsUrl(catalog.platform)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-blue-700 underline">{ui("oib.whyOibSetsThem")}<ExternalLink className="h-3 w-3" aria-hidden="true" /></a></p>
         {data.namesMissing && !view.loading && <NamesNote onRetry={() => void view.retry()} />}
         {data.total > 0 && <SettingList rows={data.settings} total={data.total} label={name} />}
       </>}
@@ -125,16 +130,18 @@ export function PolicySettings({ tenant, catalog, source, name }: { tenant: OibT
 }
 
 function ChangeGroup({ title, count, shown, children }: { title: string; count: number; shown: number; children: ReactNode }) {
+  const ui = useUiText()
   if (!count) return null
   return <div className="mt-3">
     <h4 className="text-xs font-medium text-gray-800 text-balance">{title} ({count})</h4>
     {children}
-    {count > shown && <p className="mt-1 text-xs text-gray-600 text-pretty">Showing the first {shown}.</p>}
+    {count > shown && <p className="mt-1 text-xs text-gray-600 text-pretty">{ui("oib.showingTheFirstShown", { shown })}</p>}
   </div>
 }
 
 /** "Show what changes": the tenant policy's settings now, next to the selected OIB version, for the settings that differ. */
 export function PolicyChanges({ tenant, catalog, source, targetId, targetName }: { tenant: OibTenant; catalog: OibCatalog; source: string; targetId: string; targetName: string }) {
+  const ui = useUiText()
   const view = useOnDemand(() => oibRequest<OibPolicyChanges>(request(tenant, catalog, { action: "oib-policy-changes", source, targetId })), undefined, true)
   const [query, setQuery] = useState("")
   const data = view.data
@@ -142,35 +149,35 @@ export function PolicyChanges({ tenant, catalog, source, targetId, targetName }:
   const version = `OIB ${versionLabel(catalog)}`
   const none = data?.supported && !data.counts.changed && !data.counts.added && !data.counts.removed
   return <div className="mt-2">
-    <Toggle open={view.open} onClick={view.toggle}>{view.open ? "Hide what changes" : "Show what changes"}</Toggle>
+    <Toggle open={view.open} onClick={view.toggle}>{view.open ? ui("oib.hideWhatChanges") : ui("oib.showWhatChanges")}</Toggle>
     {view.open && <div className="mt-1 rounded-2xl bg-gray-100 p-3">
-      {view.loading && <Loading text={`Reading ${targetName} from the tenant`} />}
+      {view.loading && <Loading text={ui("oib.readingTargetNameFromThe", { targetName })} />}
       {view.error && <Failure error={view.error} onRetry={() => void view.retry()} />}
-      {data && !data.supported && <p className="text-xs text-gray-600 text-pretty">This policy type is not compared setting by setting.</p>}
+      {data && !data.supported && <p className="text-xs text-gray-600 text-pretty">{ui("oib.thisPolicyTypeIsNot")}</p>}
       {data?.supported && <>
         <p className="text-xs text-gray-600 text-pretty">{none
-          ? `The settings of ${data.tenantPolicyName} already match ${version}.`
-          : `${data.tenantPolicyName} as it is in the tenant now, compared with ${version}. ${plural(data.unchanged, "setting stays", "settings stay")} the same.`}
-          {" "}Review and deploy shows which settings to keep or change. You can create an unassigned policy or replace the existing one.</p>
+          ? ui("oib.theSettingsOfTenantPolicy", { tenantPolicyName: data.tenantPolicyName, version })
+          : <>{ui("oib.tenantPolicyNameAsIt", { tenantPolicyName: data.tenantPolicyName, version })} {ui("oib.countSettingsStayTheSame", { count: data.unchanged })}</>}
+          {" "}{ui("oib.reviewAndDeployShowsWhichSettings")}</p>
         {data.namesMissing && !view.loading && <NamesNote onRetry={() => void view.retry()} />}
-        <ChangeGroup title="Changed" count={data.counts.changed} shown={data.changed.length}>
+        <ChangeGroup title={ui("common.changed")} count={data.counts.changed} shown={data.changed.length}>
           {(data.changed.length >= FILTER_FROM || query) && <div className="my-2 flex flex-wrap items-center gap-3">
-            <SearchInput label={`Filter changed settings of ${targetName}`} value={query} onChange={setQuery} placeholder="Filter settings" />
-            {query.trim() && <span role="status" className="text-xs text-gray-500">{changed.length} of {plural(data.changed.length, "setting", "settings")}</span>}
+            <SearchInput label={ui("oib.filterChangedSettingsOfTarget", { targetName })} value={query} onChange={setQuery} placeholder={ui("oib.filterSettings")} />
+            {query.trim() && <span role="status" className="text-xs text-gray-500">{ui("oib.shownOfCountSettings", { shown: changed.length, count: data.changed.length })}</span>}
           </div>}
           {changed.length ? <div className="mt-1 overflow-x-auto rounded-2xl bg-white px-4"><table className="w-full table-fixed text-left text-xs">
-            <thead><tr className="text-gray-500"><th className="w-2/5 py-2 pr-3 font-medium">Setting</th><th className="py-2 pr-3 font-medium">In the tenant now</th><th className="py-2 font-medium">{version}</th></tr></thead>
+            <thead><tr className="text-gray-500"><th className="w-2/5 py-2 pr-3 font-medium">{ui("common.setting")}</th><th className="py-2 pr-3 font-medium">{ui("oib.inTheTenantNow")}</th><th className="py-2 font-medium">{version}</th></tr></thead>
             <tbody>{changed.map(change => <tr key={change.id} className="border-t border-gray-100 align-top">
               <td className="break-words py-2 pr-3 text-gray-800"><SettingCaption row={change} /></td>
               <td className="py-2 pr-3 text-gray-700"><Lines lines={change.before} /></td>
               <td className="py-2 text-gray-900"><Lines lines={change.after} /></td>
             </tr>)}</tbody>
-          </table></div> : <p className="py-3 text-xs text-gray-500 text-pretty">No settings match the filter.</p>}
+          </table></div> : <p className="py-3 text-xs text-gray-500 text-pretty">{ui("oib.noSettingsMatchTheFilter")}</p>}
         </ChangeGroup>
-        <ChangeGroup title={`Added by ${version}`} count={data.counts.added} shown={data.added.length}><SettingList rows={data.added} total={data.added.length} label={`settings added by ${version}`} /></ChangeGroup>
-        <ChangeGroup title={`Only in ${data.tenantPolicyName}, not in ${version}`} count={data.counts.removed} shown={data.removed.length}>
-          <p className="mt-1 text-xs text-gray-600 text-pretty">Review and deploy shows which of these settings stay with the policy.</p>
-          <SettingList rows={data.removed} total={data.removed.length} label={`settings only in ${data.tenantPolicyName}`} /></ChangeGroup>
+        <ChangeGroup title={ui("oib.addedByVersion", { version })} count={data.counts.added} shown={data.added.length}><SettingList rows={data.added} total={data.added.length} label={ui("oib.settingsAddedByVersion", { version })} /></ChangeGroup>
+        <ChangeGroup title={ui("oib.onlyInTenantPolicyName", { tenantPolicyName: data.tenantPolicyName, version })} count={data.counts.removed} shown={data.removed.length}>
+          <p className="mt-1 text-xs text-gray-600 text-pretty">{ui("oib.reviewAndDeployShowsWhich")}</p>
+          <SettingList rows={data.removed} total={data.removed.length} label={ui("oib.settingsOnlyInTenantPolicy", { tenantPolicyName: data.tenantPolicyName })} /></ChangeGroup>
       </>}
     </div>}
   </div>

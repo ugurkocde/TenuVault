@@ -1,8 +1,10 @@
+import { useUiText } from "@desktop/lib/i18n"
 import { useEffect, useState } from "react"
 import type { McpSidebarStatus } from "../../shared/ipc"
 import { bridge } from "../lib/bridge"
 
 export function McpSidebarIndicator() {
+  const ui = useUiText()
   const [status, setStatus] = useState<McpSidebarStatus>()
   useEffect(() => {
     let current = true
@@ -14,11 +16,11 @@ export function McpSidebarIndicator() {
     return () => { current = false; unsubscribe() }
   }, [])
 
-  const label = status?.serverRunning ? "Local MCP server running" : status?.enabled ? "Local MCP server stopped" : "Local MCP server off"
+  const label = status?.serverRunning ? ui("mcpSidebarIndicator.localMcpServerRunning") : status?.enabled ? ui("mcpSidebarIndicator.localMcpServerStopped") : ui("mcpSidebarIndicator.localMcpServerOff")
   return (
     <span className="ml-auto flex items-center gap-2">
       {!!status?.pendingCount && (
-        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900" aria-label={`${status.pendingCount} pending approvals`}>
+        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900" aria-label={ui("mcpSidebarIndicator.countPendingApprovals", { count: status.pendingCount })}>
           {status.pendingCount}
         </span>
       )}

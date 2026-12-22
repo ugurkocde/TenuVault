@@ -6,6 +6,7 @@ import { NextRequest } from "./next-server-shim"
 import { withRouteTenant } from "../storage/blob-emulator"
 import { isFeatureRoute } from "../../shared/feature-routes"
 import { isGuid } from "../../shared/security"
+import { administratorTargets, prefersAdministrator } from "../../shared/app-sign-in"
 
 /** Largest request body accepted over IPC, matching the 8 MB policies limit the routes enforce. */
 export const MAX_IPC_BODY_BYTES = 8 * 1024 * 1024
@@ -24,6 +25,8 @@ export interface ApiHostOptions {
   onHandled?: (request: Request, requestBody: string, response: Response, metadata?: ExecutionMetadata) => void
   /** Streams large downloads to a native save destination before IPC can buffer them. */
   saveDownload?: (response: Response) => Promise<Response>
+  /** Keeps the admin's sign-in of these tenants while a request that changes them runs; returns the release. */
+  holdAdministrator?: (tenantIds: readonly string[]) => () => void
   bindConnections?: (tenantIds: readonly string[]) => ExecutionMetadata["connections"]
   /** Captures who started a request before its route runs, for audits recorded after a long save. */
   beforeRoute?: (request: Request, body: string, metadata: ExecutionMetadata) => void
@@ -61,8 +64,12 @@ export class ApiHost {
     let storageAccountName: unknown
     const metadata: ExecutionMetadata = { ...initialMetadata }
     let participants: string[] = []
+    // A request made while an admin changes a tenant, such as the backup before a write, belongs to that change.
+    const administrator = new Set(executionMetadata.getStore()?.administrator)
+    if (prefersAdministrator(path)) metadata.prefersAdministrator = true
     if (request.method !== "GET" && request.method !== "HEAD") {
       const input: unknown = await request.clone().json().catch(() => null)
+      if (input && typeof input === "object" && !Array.isArray(input)) for (const id of administratorTargets(path, input as Record<string, unknown>)) administrator.add(id)
       if (input && typeof input === "object" && "tenantId" in input) tenantId = input.tenantId
       if (isGuid(tenantId) && input && typeof input === "object") {
         const source = tenantId.toLowerCase()
@@ -83,6 +90,7 @@ export class ApiHost {
       }
     }
 
+    if (administrator.size) metadata.administrator = administrator
     const tenants = isGuid(tenantId) ? [...new Set([tenantId.toLowerCase(), ...participants])] : []
     const bind = this.options.bindConnections
     metadata.connections = bind?.(tenants)
@@ -100,6 +108,7 @@ export class ApiHost {
     try { this.options.beforeRoute?.(request, body, metadata) } catch (error) { console.error(`[api] ${request.method} ${url.pathname} could not capture the audit binding:`, error) }
     // The archive stream keeps reading storage during the native save. Hold the route's tenant
     // context and local folder guard until the save settles.
+    const release = this.options.holdAdministrator?.([...administrator].filter(isGuid))
     const response = await withRouteTenant(tenantId, () => executionMetadata.run(metadata, async () => {
       let response: Response
       try {
@@ -125,7 +134,7 @@ export class ApiHost {
         }
       }
       return response
-    }), storageAccountName)
+    }), storageAccountName).finally(() => release?.())
     try {
       this.options.onHandled?.(request, body, response, metadata)
     } catch (error) {

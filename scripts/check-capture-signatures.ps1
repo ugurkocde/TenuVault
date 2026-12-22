@@ -22,7 +22,8 @@ foreach ($dll in $dlls) {
 }
 $service = Join-Path $AppDirectory 'resources/managed/TenuVault.Service.exe'
 $installer = Join-Path $AppDirectory 'resources/managed/Install-TenuVaultService.ps1'
-$publisherFiles = @($app, $helper, $mcpBridge, $mcpVerifier, $service, $installer)
+$certificates = Join-Path $AppDirectory 'resources/certificates/TenuVault.Certificates.exe'
+$publisherFiles = @($app, $helper, $certificates, $mcpBridge, $mcpVerifier, $service, $installer)
 $subject = $null
 foreach ($file in $publisherFiles + @($dlls | ForEach-Object FullName)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing signed file: $file" }
