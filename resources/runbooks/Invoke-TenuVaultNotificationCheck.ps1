@@ -2175,7 +2175,8 @@ function Get-TvWebhookSettings {
     $settings = @{}
     $value = Get-TvAutomationVariable "TenuVaultWebhook"
     if ($value) {
-        try { $parsed = $value | ConvertFrom-Json -ErrorAction Stop }
+        # Strings stay strings: a secret or header name that looks like a date is not turned into one.
+        try { $parsed = ConvertFrom-TvJson $value }
         catch { throw "TenuVaultWebhook is not readable. Run the setup script again with -WebhookUrl." }
         foreach ($name in $names) { $settings[$name] = [string](Get-TvProp $parsed $name) }
         return $settings
