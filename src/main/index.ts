@@ -916,12 +916,13 @@ async function bootstrap(): Promise<void> {
       return Math.max(days, status.policy.retentionDays)
     },
     containerPolicyDays: async (tenant, account, container, signal) => {
-      const clientId = accounts.get(tenant)?.clientId
-      if (!clientId) return undefined
+      const admin = accounts.get(tenant)
+      if (!admin) return undefined
+      const { clientId } = admin
       const profile = tenantProfile(tenant)
       const discoveryFetch: typeof fetch = (url, init) => fetchPendingAzure(url, { ...init, signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) })
       return containerPolicies.days({
-        arm: adminArm(tenant, clientId), account, container, signal,
+        arm: adminArm(tenant, clientId), identity: `${admin.homeAccountId}/${clientId}`, account, container, signal,
         saved: profile?.storageAccountName === account && profile.subscriptionId && profile.resourceGroupName
           ? { subscriptionId: profile.subscriptionId, resourceGroupName: profile.resourceGroupName } : undefined,
         find: async () => findStorageAccount(discoveryFetch, await armToken(tenant, clientId), account),

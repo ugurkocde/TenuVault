@@ -74,13 +74,11 @@
 
 .PARAMETER VersionRetentionDays
     Days previous blob versions are kept before the lifecycle rule removes them. Only with
-    -BackupReaderAppId. Default: 30. With -Immutable, this is raised to at least the
-    immutable policy period, but Azure does not apply the rule to immutable containers.
+    -BackupReaderAppId and without -Immutable. Default: 30.
 
 .PARAMETER Immutable
     Enables blob versioning and creates a default time-based policy on intune-backups and
     intune-backups-large.
-    Adds a lifecycle rule for previous blob versions based on the immutable policy period.
     Microsoft documents that lifecycle rules do not delete blobs in an immutable container,
     so expect to delete previous versions yourself once their protection has ended.
     Use new containers or ones that already support version-level immutability. The
@@ -303,8 +301,8 @@ function Get-TenuVaultLifecyclePolicy {
     try {
         return Get-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -ErrorAction Stop
     } catch {
-        # Without these options the script never writes lifecycle rules, and only the Archive warning needs them.
-        if (($Immutable -or $BackupReaderAppId) -and "$($_.Exception.Response.StatusCode)" -ne "NotFound") { throw "The lifecycle rules of '$StorageAccountName' could not be read: $($_.Exception.Message) Run this script again." }
+        # Only the Backup Reader step writes lifecycle rules. Otherwise just the Archive warning needs them.
+        if ($BackupReaderAppId -and -not $Immutable -and "$($_.Exception.Response.StatusCode)" -ne "NotFound") { throw "The lifecycle rules of '$StorageAccountName' could not be read: $($_.Exception.Message) Run this script again." }
     }
 }
 # Every write sends all rules back through the installed Az.Storage. An older one drops actions it does not know.
@@ -545,21 +543,9 @@ if ($BackupReaderAppId) {
     $readerText = "can write to both backup containers but not delete"
 }
 
-if ($Immutable -or $BackupReaderAppId) {
+# Azure does not apply lifecycle rules to immutable containers, so with -Immutable there is no rule to write.
+if ($BackupReaderAppId -and -not $Immutable) {
     $previousVersionDays = $VersionRetentionDays
-    if ($Immutable) {
-        $policyDays = $ImmutableDays
-        foreach ($immutablePolicy in @($immutablePolicies.Values) + @($inheritedPolicy | Where-Object { $_ })) {
-            $policyDays = [Math]::Max($policyDays, $immutablePolicy.ImmutabilityPeriodSinceCreationInDays)
-        }
-        $previousVersionDays = $policyDays
-        if ($BackupReaderAppId) {
-            $previousVersionDays = [Math]::Max($VersionRetentionDays, $policyDays)
-            if ($previousVersionDays -gt $VersionRetentionDays) {
-                Write-Host "Previous-version retention raised from $VersionRetentionDays to $previousVersionDays days to match the immutable policy."
-            }
-        }
-    }
     # Only previous versions age out; current backups are never deleted by the lifecycle rule.
     $ruleName = "tenuvault-previous-versions"
     # Read again right before writing, so a rule added while this script ran is kept.
@@ -594,8 +580,8 @@ if ($Immutable -or $BackupReaderAppId) {
             $versionRuleText = "the lifecycle rule for previous backup versions was customized and left as it is"
             Write-Warning "The lifecycle rule '$ruleName' was customized and was left as it is. Check in Azure that it covers previous versions in intune-backups and intune-backups-large."
         } else {
-            # Someone can have chosen a longer period before. Only an explicit -VersionRetentionDays without -Immutable shortens it.
-            if ($Immutable -or -not $PSBoundParameters.ContainsKey("VersionRetentionDays")) { $previousVersionDays = [Math]::Max($previousVersionDays, [int]$delete.DaysAfterCreationGreaterThan) }
+            # Someone can have chosen a longer period before. Only an explicit -VersionRetentionDays shortens it.
+            if (-not $PSBoundParameters.ContainsKey("VersionRetentionDays")) { $previousVersionDays = [Math]::Max($previousVersionDays, [int]$delete.DaysAfterCreationGreaterThan) }
             $versionRuleText = "lifecycle rule for previous backup versions older than $previousVersionDays days"
             $needsLarge = -not $coversLarge
             if (($delete.DaysAfterCreationGreaterThan -ne $previousVersionDays -or $needsLarge) -and
@@ -634,8 +620,8 @@ Write-Host "  Region:           $($account.Location)"
 Write-Host "  Firewall:         $firewallText"
 if ($readerText) { Write-Host "  Backup Reader:    $readerText" }
 if (($Immutable -or $BackupReaderAppId) -and -not $WhatIfPreference) {
+    if ($Immutable) { $versionRuleText = "previous backup versions stay until someone deletes them after their protection has ended" }
     Write-Host "  Blob versioning:   enabled; $versionRuleText"
-    if ($Immutable) { Write-Host "                     Azure may not apply it to immutable containers. Review the stored versions after their protection has ended." }
 }
 foreach ($container in $immutablePolicies.Keys) {
     $immutablePolicy = $immutablePolicies[$container]

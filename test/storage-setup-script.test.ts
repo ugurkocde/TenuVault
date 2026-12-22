@@ -31,14 +31,14 @@ describe("New-TenuVaultStorage.ps1", () => {
     ["a rule that no longer deletes versions", "[pscustomobject]@{ Rules = @([pscustomobject]@{ Name = 'tenuvault-previous-versions'; Enabled = $true; Definition = [pscustomobject]@{ Actions = [pscustomobject]@{ BaseBlob = $null; Version = [pscustomobject]@{ Delete = $null } }; Filters = [pscustomobject]@{ BlobTypes = @('blockBlob'); PrefixMatch = @('intune-backups/', 'intune-backups-large/') } } }) }", []],
   ])("sets the lifecycle rule for previous versions with %s", (_name, policy, expected) => {
     const writer = /^function Set-TenuVaultLifecycleRules \{[\s\S]*?^\}/m.exec(storageScript)![0]
-    const step = /^if \(\$Immutable -or \$BackupReaderAppId\) \{[\s\S]*?^\}/m.exec(storageScript)![0]
+    const step = /^if \(\$BackupReaderAppId -and -not \$Immutable\) \{[\s\S]*?^\}/m.exec(storageScript)![0]
     const output = execFileSync(pwsh!, ["-NoProfile", "-Command", `$ErrorActionPreference = "Stop"
 function Add-AzStorageAccountManagementPolicyAction { param($BlobVersionAction, $DaysAfterCreationGreaterThan) $DaysAfterCreationGreaterThan }
 function New-AzStorageAccountManagementPolicyFilter { param($PrefixMatch, $BlobType) }
 function New-AzStorageAccountManagementPolicyRule { param($Name, $Action, $Filter) [pscustomobject]@{ Name = $Name; Days = $Action } }
 function Set-AzStorageAccountManagementPolicy { param($ResourceGroupName, $StorageAccountName, [ValidateNotNull()][object[]]$Rule) $global:written = $Rule }
 function Invoke-Step { [CmdletBinding(SupportsShouldProcess)] param()
-$Immutable = $true; $ImmutableDays = 90; $VersionRetentionDays = 30; $BackupReaderAppId = ""; $immutablePolicies = [ordered]@{}
+$Immutable = $false; $VersionRetentionDays = 90; $BackupReaderAppId = "reader"; $immutablePolicies = [ordered]@{}
 $ResourceGroupName = "group"; $StorageAccountName = "account"
 function Get-TenuVaultLifecyclePolicy { ${policy} }
 ${writer}
@@ -64,7 +64,7 @@ Invoke-Step
     }
 
     it("protects both containers of a new account and finishes", () => {
-      expect(run({})).toEqual({ error: null, changes: ["create account", "versioning", "create intune-backups immutable", "policy intune-backups 90", "create intune-backups-large immutable", "policy intune-backups-large 90", "lifecycle 90", "create audit-logs"] })
+      expect(run({})).toEqual({ error: null, changes: ["create account", "versioning", "create intune-backups immutable", "policy intune-backups 90", "create intune-backups-large immutable", "policy intune-backups-large 90", "create audit-logs"] })
     }, 30_000)
 
     it("keeps container policies next to a shorter locked default of the account", () => {
@@ -73,15 +73,11 @@ Invoke-Step
       expect(result.changes.filter((change) => change.startsWith("policy"))).toEqual([])
     }, 30_000)
 
-    it("writes lifecycle rules only when it knows the existing ones", () => {
-      expect(run({ lifecycle: "NotFound" }).changes).toContain("lifecycle 90")
-      const failed = run({ lifecycle: "ServiceUnavailable" })
-      expect(failed.error).toContain("could not be read")
-      expect(failed.changes.filter((change) => change.startsWith("lifecycle"))).toEqual([])
-      expect(run({ lifecycle: [{ Name: "other", Days: 7 }] }).changes).toContain("lifecycle 7 90")
-      // Added by someone else while the script ran.
-      expect(run({ lifecycleAppears: [{ Name: "other", Days: 7 }] }).changes).toContain("lifecycle 7 90")
-    }, 60_000)
+    it("neither writes nor needs lifecycle rules, which Azure does not apply to immutable containers", () => {
+      const result = run({ lifecycle: "ServiceUnavailable" })
+      expect(result.error).toBeNull()
+      expect(result.changes.filter((change) => change.startsWith("lifecycle"))).toEqual([])
+    }, 30_000)
 
     it("finishes an ordinary setup that may not read lifecycle rules", () => {
       const result = run({ lifecycle: "Forbidden" }, { Immutable: false, ImmutableDays: undefined })
@@ -100,7 +96,6 @@ Invoke-Step
       const result = run({ policyAppears: 180 })
       expect(result.error).toBeNull()
       expect(result.changes.filter((change) => change.startsWith("policy"))).toEqual([])
-      expect(result.changes).toContain("lifecycle 180")
     }, 30_000)
 
     it("stops at a shorter policy that appears while it runs", () => {
@@ -110,15 +105,14 @@ Invoke-Step
     }, 30_000)
 
     it.each([
-      ["keeps a longer default of the account", { Enabled: true, ImmutabilityPolicy: { ImmutabilityPeriodSinceCreationInDays: 365, State: "Unlocked" } }, [], "lifecycle 365"],
-      ["sets its own when the default of the account is shorter", { Enabled: true, ImmutabilityPolicy: { ImmutabilityPeriodSinceCreationInDays: 30, State: "Unlocked" } }, ["policy intune-backups 90", "policy intune-backups-large 90"], "lifecycle 90"],
-      ["sets its own when the default of the account is disabled", { Enabled: true, ImmutabilityPolicy: { ImmutabilityPeriodSinceCreationInDays: 365, State: "Disabled" } }, ["policy intune-backups 90", "policy intune-backups-large 90"], "lifecycle 90"],
-      ["sets its own when the account has version-level support without a default", { Enabled: true, ImmutabilityPolicy: null }, ["policy intune-backups 90", "policy intune-backups-large 90"], "lifecycle 90"],
-    ])("%s", (_name, ImmutableStorageWithVersioning, policies, lifecycle) => {
+      ["keeps a longer default of the account", { Enabled: true, ImmutabilityPolicy: { ImmutabilityPeriodSinceCreationInDays: 365, State: "Unlocked" } }, []],
+      ["sets its own when the default of the account is shorter", { Enabled: true, ImmutabilityPolicy: { ImmutabilityPeriodSinceCreationInDays: 30, State: "Unlocked" } }, ["policy intune-backups 90", "policy intune-backups-large 90"]],
+      ["sets its own when the default of the account is disabled", { Enabled: true, ImmutabilityPolicy: { ImmutabilityPeriodSinceCreationInDays: 365, State: "Disabled" } }, ["policy intune-backups 90", "policy intune-backups-large 90"]],
+      ["sets its own when the account has version-level support without a default", { Enabled: true, ImmutabilityPolicy: null }, ["policy intune-backups 90", "policy intune-backups-large 90"]],
+    ])("%s", (_name, ImmutableStorageWithVersioning, policies) => {
       const result = run({ account: { ...account, ImmutableStorageWithVersioning } })
       expect(result.error).toBeNull()
       expect(result.changes.filter((change) => change.startsWith("policy"))).toEqual(policies)
-      expect(result.changes).toContain(lifecycle)
     }, 30_000)
 
     it("changes nothing with -WhatIf", () => {
@@ -148,6 +142,21 @@ ${writer}
 try { Set-TenuVaultLifecycleRules @("new rule") @(${names}); "RESULT $global:sent" } catch { "RESULT $($_.Exception.Message)" }`], { encoding: "utf8" }).trim().split("\n").at(-1)
     expect(write("")).toBe("RESULT WRITTEN")
     for (const name of ["mine", "tenuvault-previous-versions"]) expect(write(`[pscustomobject]@{ Name = '${name}' }`)).toContain(writes ? "RESULT WRITTEN" : "Update-Module Az.Storage")
+  }, 30_000)
+
+  it.runIf(Boolean(pwsh))("replaces lifecycle rules only when it knows the existing ones", () => {
+    const reader = /^function Get-TenuVaultLifecyclePolicy \{[\s\S]*?^\}/m.exec(storageScript)![0]
+    const read = (status: string, options: string) => execFileSync(pwsh!, ["-NoProfile", "-Command", `$ErrorActionPreference = "Stop"
+function Get-AzStorageAccountManagementPolicy { [CmdletBinding()] param($ResourceGroupName, $StorageAccountName)
+  $exception = [Exception]::new("refused"); $exception | Add-Member Response ([pscustomobject]@{ StatusCode = [Net.HttpStatusCode]"${status}" }); throw $exception }
+${options}
+${reader}
+try { $null = Get-TenuVaultLifecyclePolicy; "RESULT continues" } catch { "RESULT $($_.Exception.Message)" }`], { encoding: "utf8" }).trim().split("\n").at(-1)
+    expect(read("NotFound", "$BackupReaderAppId = 'reader'")).toBe("RESULT continues")
+    expect(read("ServiceUnavailable", "$BackupReaderAppId = 'reader'")).toContain("could not be read")
+    expect(read("ServiceUnavailable", "$BackupReaderAppId = ''")).toBe("RESULT continues")
+    // The rules are read again inside the step that writes them.
+    expect(/^if \(\$BackupReaderAppId -and -not \$Immutable\) \{[\s\S]*?^\}/m.exec(storageScript)![0]).toContain("$policy = Get-TenuVaultLifecyclePolicy")
   }, 30_000)
 
   it("assigns both roles TenuVault needs to the admin group, not to an individual", () => {
@@ -202,9 +211,8 @@ try { Set-TenuVaultLifecycleRules @("new rule") @(${names}); "RESULT $global:sen
   })
 
   it("configures previous-version cleanup for either option and respects the immutable policy period", () => {
-    const lifecycle = /^if \(\$Immutable -or \$BackupReaderAppId\) \{([\s\S]*?)^}/m.exec(storageScript)?.[1]
-    expect(lifecycle).toContain("$previousVersionDays = $policyDays")
-    expect(lifecycle).toContain("$previousVersionDays = [Math]::Max($VersionRetentionDays, $policyDays)")
+    const lifecycle = /^if \(\$BackupReaderAppId -and -not \$Immutable\) \{([\s\S]*?)^}/m.exec(storageScript)?.[1]
+    expect(lifecycle).toContain("$previousVersionDays = $VersionRetentionDays")
     expect(lifecycle).toContain("-BlobVersionAction Delete -DaysAfterCreationGreaterThan $previousVersionDays")
     expect(lifecycle).not.toContain("-BaseBlobAction")
   })

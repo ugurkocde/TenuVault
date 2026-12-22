@@ -41,6 +41,8 @@ export class ContainerPolicies {
 
   async days(request: {
     arm: ArmCaller
+    /** Who asks. What one admin cannot read, another one may. */
+    identity: string
     account: string
     container: string
     /** The location in the tenant's profile. */
@@ -48,20 +50,19 @@ export class ContainerPolicies {
     find: () => Promise<AccountLocation | undefined>
     signal?: AbortSignal
   }): Promise<number | undefined> {
-    const { arm, account, container, find, signal } = request
+    const { arm, identity, account, container, find, signal } = request
     const known = this.found.get(account) ?? request.saved
     const days = known ? await policyDaysAt(arm, known, account, container, signal) : "elsewhere"
     if (days !== "elsewhere") return days
-    if (this.now() - (this.failed.get(account) ?? -Infinity) < SEARCH_AGAIN_AFTER_MS) return undefined
+    const search = JSON.stringify([identity, account, container])
+    if (this.now() - (this.failed.get(search) ?? -Infinity) < SEARCH_AGAIN_AFTER_MS) return undefined
     const location = await find()
     const moved = location && !(known && location.subscriptionId.toLowerCase() === known.subscriptionId.toLowerCase() && location.resourceGroupName.toLowerCase() === known.resourceGroupName.toLowerCase())
+    // The account is there, whatever Azure says about this one container.
+    if (moved) this.found.set(account, location)
     const again = moved ? await policyDaysAt(arm, location, account, container, signal) : "elsewhere"
-    if (!location || again === "elsewhere") {
-      this.found.delete(account)
-      this.failed.set(account, this.now())
-      return undefined
-    }
-    this.found.set(account, location)
-    return again
+    if (again !== "elsewhere") return again
+    this.failed.set(search, this.now())
+    return undefined
   }
 }

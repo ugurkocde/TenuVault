@@ -7,7 +7,7 @@ const saved = { subscriptionId: id, resourceGroupName: "rg-tenuvault (test)" }, 
 const reply = (status: number, properties?: unknown) => ({ status, body: properties === undefined ? null : { properties }, retryAfterSeconds: null })
 const answer = (status: number, properties?: unknown) => vi.fn<ArmCaller>(async () => reply(status, properties))
 const ask = (arm: ArmCaller, more: Partial<Parameters<ContainerPolicies["days"]>[0]> = {}, policies = new ContainerPolicies()) =>
-  policies.days({ arm, account: "contoso", container: "intune-backups", saved, find: async () => undefined, ...more })
+  policies.days({ arm, identity: "admin", account: "contoso", container: "intune-backups", saved, find: async () => undefined, ...more })
 
 describe("the length of a container's time policy", () => {
   it("is read at the saved location", async () => {
@@ -39,6 +39,15 @@ describe("the length of a container's time policy", () => {
     expect(await ask(arm, { find, saved: location }, policies)).toBe(45)
     expect(await ask(arm, { find, saved: location, container: "intune-backups-large" }, policies)).toBe(45)
     expect(find).toHaveBeenCalledTimes(1)
+  })
+
+  it("is read for one container although Azure refuses the other, and for another admin at once", async () => {
+    const policies = new ContainerPolicies(() => 0), find = vi.fn(async () => moved)
+    const arm = vi.fn<ArmCaller>(async ({ path }) => path.includes("/intune-backups-large/") ? reply(200, { immutabilityPeriodSinceCreationInDays: 45, state: "Locked" }) : reply(403))
+    expect(await ask(arm, { find, saved: undefined }, policies)).toBeUndefined()
+    expect(await ask(arm, { find, saved: undefined, container: "intune-backups-large" }, policies)).toBe(45)
+    expect(find).toHaveBeenCalledTimes(1)
+    expect(await ask(answer(200, { immutabilityPeriodSinceCreationInDays: 30, state: "Locked" }), { find, saved: undefined, identity: "another admin" }, policies)).toBe(30)
   })
 
   it.each([["cannot be found", undefined], ["has not moved", saved]])("is unknown when the account %s, and searched again only after a while", async (_name, location) => {
