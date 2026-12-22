@@ -103,7 +103,14 @@ export type UiTranslate = (key: string | UiKey, values?: UiValues) => string
  */
 export type UiKey = { readonly uiKey: unique symbol }
 
-const translate: UiTranslate = (key, values) => i18n.t(key as string, values ?? {})
+const translate: UiTranslate = (key, values) => {
+  // French counts zero as singular. A singular text without the number, such as "the only item", is wrong for zero.
+  if (values?.count === 0) {
+    const one = i18n.getResource(i18n.language, "translation", `${key as string}_one`) as string | undefined
+    if (one && !one.includes("{{count}}")) return i18n.t(`${key as string}_other`, values)
+  }
+  return i18n.t(key as string, values ?? {})
+}
 
 /** Translates in a component and renders it again when the language changes. */
 export function useUiText(): UiTranslate {

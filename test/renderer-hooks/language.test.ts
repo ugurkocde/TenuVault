@@ -165,3 +165,23 @@ it("takes the system language from the answer of the main process, and only for 
     locale.mockRestore()
   }
 })
+
+it("never says one in French when there is none", () => {
+  setLanguage("fr")
+  try {
+    const catalog = i18n.getResourceBundle("fr", "translation") as Record<string, Record<string, unknown>>
+    const values = { total: 0, count: 0, selected: 0, updated: 0 }
+    let checked = 0
+    for (const [section, texts] of Object.entries(catalog)) for (const [name, one] of Object.entries(texts)) {
+      if (!name.endsWith("_one") || typeof one !== "string" || one.includes("{{count}}")) continue
+      checked++
+      const key = `${section}.${name.slice(0, -4)}`
+      expect(uiText(key, values), key).toBe(i18n.t(`${key}_other`, values))
+    }
+    expect(checked).toBeGreaterThan(20)
+    expect(uiText("common.countDaysAgo", { count: 0 })).toBe(i18n.t("common.countDaysAgo_one", { count: 0 }))
+  } finally {
+    setLanguage("system")
+    localStorage.clear()
+  }
+})

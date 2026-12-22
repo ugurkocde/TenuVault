@@ -44,8 +44,10 @@ describe("window text", () => {
     expect(auditEventText(AuditEventType.BACKUP_COMPLETED)).toBe("SICHERUNG ABGESCHLOSSEN")
     expect([auditResultText(AuditResult.SUCCESS), auditReasonText("WRITE_FAILED")]).toEqual(["ERFOLG", "Schreiben fehlgeschlagen"])
     expect(auditRateText("98.50%")).toMatch(/^98,50\s%$/)
-    expect(auditActorText("Berlin Admin")).toBe("Berlin Admin")
-    expect(auditActorText("Unknown user")).not.toBe("Unknown user")
+    expect(auditActorText({ id: "a", email: "berlin@contoso.com", name: "Berlin Admin" })).toBe("Berlin Admin")
+    expect(auditActorText({ id: "unknown", email: "unknown", name: "Unknown user" })).not.toBe("Unknown user")
+    // An administrator can be called like an actor of TenuVault.
+    expect(auditActorText({ id: "a", email: "system@contoso.com", name: "Unknown user" })).toBe("Unknown user")
     expect(auditResourceName(entry)).toBe("Berlin policy")
     expect(auditResourceName({ ...entry, resource: { ...entry.resource, name: entry.action } })).not.toBe("Download backup")
   })

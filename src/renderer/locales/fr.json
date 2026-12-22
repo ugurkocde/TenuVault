@@ -10938,7 +10938,7 @@
     "runABackupFirst": "Exécutez d'abord une sauvegarde.",
     "runABackupFirstIf": "Exécutez d'abord une sauvegarde si vous pensez vouloir récupérer les versions actuelles.",
     "savedRestoreGuardedRunId": "Restauration enregistrée {{guardedRunId}}. Examinez et relisez son résultat dans Paramètres, Stockage et récupération.",
-    "searchAndSelectionApplyTo_one": "La recherche et la sélection s'appliquent au seul élément de cette page ({{total}}).",
+    "searchAndSelectionApplyTo_one": "La recherche et la sélection s'appliquent à {{total}} élément de cette page.",
     "searchAndSelectionApplyTo_other": "La recherche et la sélection s'appliquent aux {{total}} éléments de cette page.",
     "searchByNameOrType": "Rechercher par nom ou par type",
     "searchItems": "Rechercher des éléments",

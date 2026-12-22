@@ -27,10 +27,18 @@ export async function setMainLanguage(language: Language): Promise<void> {
   if (current === request) setSpeaker(...speakers)
 }
 
-/** Loads what a document needs that the window started in `language`, so that a later change does not mix two languages. */
+/**
+ * Loads what a document needs that the window started in `language`, so that a later change does not mix two
+ * languages. When the catalog cannot be loaded, the document is still built, with the current language around it.
+ */
 export async function documentLanguage(language: Language): Promise<<T>(build: () => T) => T> {
-  const speakers = await speakersOf(language)
-  return (build) => withSpeaker(speakers, build)
+  try {
+    const speakers = await speakersOf(language)
+    return (build) => withSpeaker(speakers, build)
+  } catch (error) {
+    console.warn("[language]", error)
+    return (build) => build()
+  }
 }
 
 /** Translates text the code writes in English, line by line. Unknown lines, such as names and paths, stay as they are. */
