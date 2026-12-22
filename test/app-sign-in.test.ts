@@ -77,6 +77,19 @@ describe("app sign-in", () => {
     expect(signOut).toHaveBeenCalledOnce()
   })
 
+  it("can only enable app sign-in after a running change finishes", async () => {
+    const { appSignIn, signedIn, signOut } = setup()
+    signedIn.set(A, admin)
+    const release = appSignIn.hold([A])
+    await expect(appSignIn.enable(A)).rejects.toThrow("running with your sign-in")
+    expect(appSignIn.enabled(A)).toBe(false)
+    expect(signOut).not.toHaveBeenCalled()
+    release()
+    await appSignIn.enable(A)
+    expect(signOut).toHaveBeenCalledExactlyOnceWith(A)
+    expect(appSignIn.enabled(A)).toBe(true)
+  })
+
   it("ends a sign-in left by a closed TenuVault at the start, and leaves other tenants alone", async () => {
     const { appSignIn, signedIn, signOut } = setup({ [`auth.appSignIn.${A}`]: "on" })
     signedIn.set(A, admin)

@@ -60,6 +60,7 @@ export class AppSignIn {
   async enable(tenantId: string): Promise<void> {
     const tenant = normalizeGuid(tenantId)
     if (!this.host.ready(tenant)) throw new Error("Verify the Backup Reader for this tenant first.")
+    if (this.running.has(tenant)) throw new Error("A change to this tenant is running with your sign-in. Wait for it to finish, then try again.")
     this.host.store.set(ENABLED + tenant, "on")
     await this.end(tenant)
     this.host.changed?.(tenant)
