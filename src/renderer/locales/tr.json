@@ -3625,6 +3625,7 @@
       "archivePathIsTooLong": "Arşiv yolu çok uzun",
       "archiveSourceIdentityMismatch": "Arşivin kaynak kimliği eşleşmiyor",
       "assignedGroupsDoNotMatch": "Atanan gruplar yedek manifestiyle eşleşmiyor",
+      "azureStorageDidNotReturn": "Azure Depolama, değişmezlik ilkelerinin ve yasal tutmaların okunabilir bir listesini döndürmedi.",
       "backgroundLaunchRequiresAMacos": "Arka planda başlatma için bir macOS uygulama paketi gerekir",
       "backingUp": "Yedekleniyor: {{label1}}",
       "backingUpPolicyType": "{{1}} ilke türü yedekleniyor",

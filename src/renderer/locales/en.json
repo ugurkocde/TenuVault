@@ -3625,6 +3625,7 @@
       "archivePathIsTooLong": "Archive path is too long",
       "archiveSourceIdentityMismatch": "Archive source identity mismatch",
       "assignedGroupsDoNotMatch": "Assigned groups do not match the backup manifest",
+      "azureStorageDidNotReturn": "Azure Storage did not return a readable listing of immutability policies and legal holds.",
       "backgroundLaunchRequiresAMacos": "Background launch requires a macOS application bundle",
       "backingUp": "Backing up {{label1}}",
       "backingUpPolicyType": "Backing up {{1}} policy type",

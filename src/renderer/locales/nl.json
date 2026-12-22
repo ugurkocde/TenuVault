@@ -3625,6 +3625,7 @@
       "archivePathIsTooLong": "Het archiefpad is te lang",
       "archiveSourceIdentityMismatch": "De bronidentiteit van het archief komt niet overeen",
       "assignedGroupsDoNotMatch": "De toegewezen groepen komen niet overeen met het back-upmanifest",
+      "azureStorageDidNotReturn": "Azure Storage heeft geen leesbare lijst met onveranderbaarheidsbeleid en juridische bewaring geretourneerd.",
       "backgroundLaunchRequiresAMacos": "Voor starten op de achtergrond is een macOS-toepassingsbundel vereist",
       "backingUp": "Back-up maken van {{label1}}",
       "backingUpPolicyType": "Back-up maken van {{1}} beleidstype",

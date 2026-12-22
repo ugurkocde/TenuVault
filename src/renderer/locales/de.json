@@ -3625,6 +3625,7 @@
       "archivePathIsTooLong": "Der Archivpfad ist zu lang",
       "archiveSourceIdentityMismatch": "Die Quellidentität des Archivs stimmt nicht überein",
       "assignedGroupsDoNotMatch": "Die zugewiesenen Gruppen stimmen nicht mit dem Sicherungsmanifest überein",
+      "azureStorageDidNotReturn": "Azure Storage hat keine lesbare Auflistung der Unveränderlichkeitsrichtlinien und gesetzlichen Aufbewahrungspflichten zurückgegeben.",
       "backgroundLaunchRequiresAMacos": "Für den Start im Hintergrund ist ein macOS-Anwendungspaket erforderlich",
       "backingUp": "{{label1}} wird gesichert",
       "backingUpPolicyType": "{{1}} Richtlinientyp wird gesichert",

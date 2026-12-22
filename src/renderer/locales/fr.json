@@ -3625,6 +3625,7 @@
       "archivePathIsTooLong": "Le chemin de l'archive est trop long",
       "archiveSourceIdentityMismatch": "L'identité de la source de l'archive ne correspond pas",
       "assignedGroupsDoNotMatch": "Les groupes affectés ne correspondent pas au manifeste de sauvegarde",
+      "azureStorageDidNotReturn": "Stockage Azure n'a pas renvoyé de liste lisible des stratégies d'immuabilité et des conservations légales.",
       "backgroundLaunchRequiresAMacos": "Le lancement en arrière-plan nécessite un bundle d'application macOS",
       "backingUp": "Sauvegarde en cours : {{label1}}",
       "backingUpPolicyType": "Sauvegarde de {{1}} type de stratégie",
