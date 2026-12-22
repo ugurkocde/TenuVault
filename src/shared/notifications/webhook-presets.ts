@@ -111,9 +111,9 @@ export function channelFormat(channel: { format?: unknown; preset?: unknown }): 
   return { format, preset }
 }
 
-/** Headers TenuVault keeps for itself: the event id, the signature and Splunk's channel. The watcher refuses them for a secret. */
+/** Headers TenuVault keeps for itself (event id, signature, Splunk's channel) or that Windows PowerShell cannot set. The watcher refuses them for a secret. */
 export function isReservedHeader(name: string | null | undefined): boolean {
-  return /^(x-tenuvault-.*|x-splunk-request-channel)$/i.test(name ?? "")
+  return /^(x-tenuvault-.*|x-splunk-request-channel|accept|date|if-modified-since|range|proxy-connection)$/i.test(name ?? "")
 }
 
 /** Whether a secret can be sent in a header everywhere: the Azure watcher takes printable ASCII only. */
