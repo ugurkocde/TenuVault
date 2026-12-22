@@ -173,23 +173,23 @@ export async function checkAppAssignments(tenant: string, app: string, tokenForT
         let selected = await assignmentUserContext(graph, tenantId, appId, interactiveUser, lookup, options.selection, facts.warnings)
         while (selected) {
           let memberships: Map<string, string> | null = null
-          if (groupIds.length || (interactiveUser && !device)) {
-            try { memberships = await assignmentGroupMemberships(graph, `/beta/users/${selected.id}/transitiveMemberOf`) }
-            catch (error) {
-              if (error instanceof AssignmentReadError && error.status === 404) {
-                if (interactiveUser && lookup) {
-                  interactiveUser = null
-                  selected = await assignmentUserContext(graph, tenantId, appId, interactiveUser, lookup, options.selection, facts.warnings)
-                  continue
-                }
-                facts.warnings.push("The selected user could not be found in this tenant. User targeting was not checked.")
-                break
+          // Read even without group assignments: only the answer shows that the user still exists.
+          try { memberships = await assignmentGroupMemberships(graph, `/beta/users/${selected.id}/transitiveMemberOf`) }
+          catch (error) {
+            if (error instanceof AssignmentReadError && error.status === 404) {
+              if (interactiveUser && lookup) {
+                interactiveUser = null
+                facts.warnings.push("The Windows user was not found in this tenant. The Intune user of this device was checked instead, if there is one.")
+                selected = await assignmentUserContext(graph, tenantId, appId, interactiveUser, lookup, options.selection, facts.warnings)
+                continue
               }
-              facts.warnings.push(error instanceof AssignmentReadError && error.status === 403
-                ? "Microsoft denied user-group membership reads. Check delegated GroupMember.Read.All or User.Read.All on the existing app registration and the administrator's role."
-                : "User-group membership could not be read completely. Missing results are not treated as non-membership.")
-              if (interactiveUser && !device) break
+              facts.warnings.push("The selected user could not be found in this tenant. User targeting was not checked.")
+              break
             }
+            if (groupIds.length || (interactiveUser && !device)) facts.warnings.push(error instanceof AssignmentReadError && error.status === 403
+              ? "Microsoft denied user-group membership reads. Check delegated GroupMember.Read.All or User.Read.All on the existing app registration and the administrator's role."
+              : "User-group membership could not be read completely. Missing results are not treated as non-membership.")
+            if (interactiveUser && !device) break
           }
           facts.user = { label: selected.context.label, memberships }
           return selected.context

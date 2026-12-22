@@ -126,6 +126,21 @@ describe("assignment PC context", () => {
     expect(fetch.mock.calls.filter(([url]) => new URL(String(url)).pathname === userPath(primary))).toHaveLength(1)
   })
 
+  it("does not report All users for a Windows user who no longer exists", async () => {
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: graphWithMissingUser([allUsers], user) })
+    expect(output.summary).toBe("Assigned to Morgan on this PC. Backup will work.")
+    expect(output.warnings).toContain("The Windows user was not found in this tenant. The Intune user of this device was checked instead, if there is one.")
+    const nobody = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: graphWithMissingUser([allUsers], user, primary) })
+    expect(nobody.userContext).toBeNull()
+    expect(nobody.status).toBe("review")
+  })
+
+  it("does not ask for a permission that an app assigned to All users does not need", async () => {
+    const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch: graph([allUsers], true) })
+    expect(output.status).toBe("user-targeted")
+    expect(output.warnings.join()).not.toContain("denied user-group membership")
+  })
+
   it("stops after one retry when both the Windows user and Intune primary user are missing", async () => {
     const fetch = graphWithMissingUser([userGroup], user, primary)
     const output = await checkAppAssignments(tenant, app, async () => "token", { ...options, fetch })

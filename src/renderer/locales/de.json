@@ -3237,6 +3237,7 @@
       "theWindowsCaptureHelperDisconnected": "Die Verbindung zum Windows-Hilfsprogramm für die Erfassung wurde getrennt.",
       "theWindowsCaptureHelperReturned": "Das Windows-Hilfsprogramm für die Erfassung hat eine ungültige Antwort zurückgegeben. Es wurde keine Sicherung erstellt.",
       "theWindowsCaptureHelperReturnedAn": "Das Windows-Hilfsprogramm für die Erfassung hat eine zu große Antwort zurückgegeben.",
+      "theWindowsUserWasNot": "Der Windows-Benutzer wurde in diesem Mandanten nicht gefunden. Stattdessen wurde der Intune-Benutzer dieses Geräts geprüft, sofern vorhanden.",
       "thisAppHasNoCommitted": "Diese App hat keinen festgeschriebenen Installer-Inhalt in Intune. Wählen Sie eine App mit hochgeladenem Installer aus.",
       "thisAppHasNoRestorable": "Diese App hat keine wiederherstellbare Win32-Inhaltsversion.",
       "thisAppUsesIntuneHosted": "Diese App verwendet in Intune gehostete Installations- oder Deinstallationsskripts. Die Wiederherstellung dieser Skriptverweise wird noch nicht unterstützt.",

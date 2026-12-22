@@ -3237,6 +3237,7 @@
       "theWindowsCaptureHelperDisconnected": "El asistente de captura de Windows se desconectó.",
       "theWindowsCaptureHelperReturned": "El asistente de captura de Windows devolvió una respuesta no válida. No se creó ninguna copia de seguridad.",
       "theWindowsCaptureHelperReturnedAn": "El asistente de captura de Windows devolvió una respuesta demasiado grande.",
+      "theWindowsUserWasNot": "No se encontró el usuario de Windows en este inquilino. En su lugar se comprobó el usuario de Intune de este dispositivo, si lo hay.",
       "thisAppHasNoCommitted": "Esta aplicación no tiene contenido de instalador confirmado en Intune. Elija una aplicación con un instalador cargado.",
       "thisAppHasNoRestorable": "Esta aplicación no tiene ninguna versión de contenido Win32 que se pueda restaurar.",
       "thisAppUsesIntuneHosted": "Esta aplicación usa scripts de instalación o desinstalación hospedados en Intune. Todavía no se admite la restauración de esas referencias a scripts.",
