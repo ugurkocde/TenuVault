@@ -10,7 +10,7 @@ import { LARGE_STORAGE_UNAVAILABLE } from "./backup-storage"
  * Pure, so the engine, the result views and tests read the same rules.
  */
 
-import type { AnswerPattern } from "./intune/registry"
+import { typeForFolder, type AnswerPattern } from "./intune/registry"
 import type { BackupCoverageIssue } from "./tenant-connection"
 import type { ModuleId } from "./services/modules"
 
@@ -53,7 +53,7 @@ export type TypeOutcome =
   /** The type, or some of its objects, could not be read; `saved` is what the backup holds of it. */
   | (OutcomeOf<"failed"> & Answered & { error: string; saved: number })
 
-/** Whether every selected type was read: saved, or found not configured. */
+/** Whether every selected type was read, found not configured, or belongs to an unavailable optional product. */
 export type Coverage = "complete" | "incomplete"
 
 /** The outcomes of one backup run. The run ID is the one in the backup's manifest and ownership marker. */
@@ -72,7 +72,8 @@ export interface RunOutcomes {
 }
 
 export function coverageOf(types: readonly TypeOutcome[]): Coverage {
-  return types.every((type) => type.outcome === "saved" || type.outcome === "notConfigured") ? "complete" : "incomplete"
+  return types.every(type => type.outcome === "saved" || type.outcome === "notConfigured"
+    || (type.outcome === "skipped" && type.cause === "license" && typeForFolder(type.folder)?.optionalAvailabilityReason)) ? "complete" : "incomplete"
 }
 
 /**
@@ -82,7 +83,7 @@ export function coverageOf(types: readonly TypeOutcome[]): Coverage {
  * empty or not configured did read the tenant, and a run without a selected type had nothing to read.
  */
 export function nothingRead(types: readonly TypeOutcome[]): boolean {
-  return types.length > 0 && types.every((type) => (type.outcome === "skipped" || type.outcome === "failed") && !type.saved)
+  return types.length > 0 && types.every((type) => (type.outcome === "skipped" || type.outcome === "failed") && !type.saved && !(type.outcome === "skipped" && type.cause === "license" && typeForFolder(type.folder)?.optionalAvailabilityReason))
 }
 
 /** The outcomes as a backup's manifest records them, in the manifest's own naming. */

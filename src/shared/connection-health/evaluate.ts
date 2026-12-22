@@ -298,7 +298,10 @@ function evaluateService(module: ServiceModule, choice: ServiceChoice, granted: 
   // The app never restores, so what it lacks for that is not a gap to report.
   const application = granted?.kind === "application"
   const current = { delegated: application ? undefined : granted, "app-only": readerGranted }
-  const checks: AreaCheck[] | undefined = granted && checkModules(granted, [module])[0]!.areas
+  const checks: AreaCheck[] | undefined = granted && checkModules(granted, [module], {
+    services: [module.id],
+    areas: { [module.id]: module.areas.filter(area => area.optIn).map(area => area.id) },
+  })[0]!.areas
   const chosen = (area: PermissionArea) => !area.optIn || choice.areas[area.id] === true
   const state = (held: boolean | undefined): PermissionState => (held === undefined ? "unknown" : held ? "present" : "missing")
   const lost: Evaluated["lost"] = new Map()

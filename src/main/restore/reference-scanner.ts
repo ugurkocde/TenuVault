@@ -3,6 +3,7 @@ import { graphVersion, readObject, listPath } from "../../shared/intune/read"
 import { graphContinuation } from "../../shared/graph-continuation"
 import { replacedReferenceReport, type RestoreMapping, type ReplacedReference } from "../../shared/intune/restore-references"
 import { safetyReader } from "./safety-reader"
+import { DEFAULT_SELECTION, disabledFolders, type ServiceSelection } from "../../shared/services/modules"
 
 export const REFERENCE_SCAN_BUDGET = { requests: 500, milliseconds: 30_000, bytes: 16 * 1024 * 1024 } as const
 // These policy payloads can embed directory IDs in settings or configuration values. Other
@@ -33,7 +34,13 @@ async function readWithin(response: Response, allowance: number): Promise<string
   return Buffer.concat(chunks).toString("utf8")
 }
 
-export interface ReferenceScanOptions { signal?: AbortSignal; requests?: number; milliseconds?: number; bytes?: number }
+export function referenceScanTypes(selection: ServiceSelection = DEFAULT_SELECTION): IntuneType[] {
+  const disabled = new Set(disabledFolders(selection))
+  return INTUNE_TYPES.filter(type => type.restoreSafety !== "identity" && !type.singleton && !type.staticIds
+    && !REFERENCE_SCAN_EXCLUDED.has(type.folder) && !(type.optionalAvailabilityReason && disabled.has(type.folder)))
+}
+
+export interface ReferenceScanOptions { signal?: AbortSignal; requests?: number; milliseconds?: number; bytes?: number; types?: readonly IntuneType[] }
 
 /** Keep matches from each policy, then release its payload. Incomplete or cancelled scans throw. */
 export async function referenceMatches(token: string, mappings: readonly RestoreMapping[], fetchImpl: typeof fetch = fetch, options: ReferenceScanOptions = {}): Promise<ReplacedReference[]> {
@@ -58,7 +65,7 @@ export async function referenceMatches(token: string, mappings: readonly Restore
     } finally { signal.removeEventListener("abort", abort) }
   }
   const matches: ReplacedReference[] = []
-  for (const type of INTUNE_TYPES.filter(type => type.restoreSafety !== "identity" && !type.singleton && !type.staticIds && !REFERENCE_SCAN_EXCLUDED.has(type.folder))) {
+  for (const type of options.types ?? referenceScanTypes()) {
     check()
     const full = configuration.has(type.folder)
     const expanded = (type.expand ?? "").split(",").filter(property => /^(assignments|apps|items|settings)(?:$|\()/.test(property)).join(",")

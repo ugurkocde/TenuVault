@@ -15,7 +15,7 @@ describe("Intune type registry", () => {
     expect(type("BuiltInRoleAssignments").path).toBe(type("RoleDefinitions").path)
     expect(type("BuiltInRoleAssignments").skip?.({ isBuiltIn: false })).toBeTruthy()
     expect(type("BuiltInRoleAssignments").skip?.({ isBuiltIn: true })).toBeUndefined()
-    for (const t of INTUNE_TYPES.filter(type => ["intune", "conditionalAccess"].includes(moduleForFolder(type.folder)!.module.id))) expect(t.path).toMatch(/^(device(Management|AppManagement)\/[A-Za-z]+|identity\/conditionalAccess\/(namedLocations|policies|authenticationStrength\/policies))$/)
+    for (const t of INTUNE_TYPES.filter(type => ["intune", "conditionalAccess"].includes(moduleForFolder(type.folder)!.module.id))) expect(t.path).toMatch(/^(device(Management|AppManagement)\/[A-Za-z]+|deviceManagement\/(virtualEndpoint\/(provisioningPolicies|userSettings|onPremisesConnections)|monitoring\/alertRules)|identity\/conditionalAccess\/(namedLocations|policies|authenticationStrength\/policies))$/)
   })
 
   it("skips objects Intune provides itself", () => {
