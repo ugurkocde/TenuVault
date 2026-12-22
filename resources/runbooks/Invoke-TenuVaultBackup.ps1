@@ -3396,6 +3396,14 @@ function ConvertFrom-TvAuditEvent {
     }
     $resource = $null
     foreach ($entry in $resources) { if (Get-TvAuditText (Get-TvProp $entry "displayName")) { $resource = $entry; break } }
+    if (-not $resource) {
+        # Without any name, the policy says more than the assignment listed with it, as in the watcher.
+        foreach ($entry in $resources) {
+            $entryType = Get-TvAuditText (Get-TvProp $entry "type")
+            if (-not $entryType) { $entryType = Get-TvAuditText (Get-TvProp $entry "auditResourceType") }
+            if ($entryType -notmatch 'assignment(?!filter)') { $resource = $entry; break }
+        }
+    }
     if (-not $resource -and $resources.Count -gt 0) { $resource = $resources[0] }
     $resourceName = if ($resource) { Get-TvAuditText (Get-TvProp $resource "displayName") } else { $null }
     if ($resourceName -and $resourceName.Length -gt 200) { $resourceName = $resourceName.Substring(0, 200) }

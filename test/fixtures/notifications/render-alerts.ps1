@@ -128,3 +128,11 @@ $auditCounting = foreach ($types in @("updated"), @("updated", "assigned")) {
 }
 $auditOverlap = foreach ($alert in $auditCounting) { @(Get-TvChangeAlertPlan -Service intune -Changes $edits -Alerts @($alert) -TenantId $fixture.tenantId -TenantName $fixture.tenantName -IncludeActor $true)[0].envelope.eventId }
 Write-Output (ConvertTo-TenuVaultCanonicalJson @($auditOverlap))
+
+# Events of one policy without a name, and an assignment without its policy.
+$nameless = @(@(@{ type = "Windows10CustomConfiguration"; resourceId = "policy" }, @{ type = "DeviceConfigurationAssignment"; resourceId = "policy_group-1" }), @(@{ type = "DeviceConfigurationAssignment"; resourceId = "policy_group-2" }, @{ type = "Windows10CustomConfiguration"; resourceId = "policy" }), @(, @{ type = "DeviceConfigurationAssignment"; resourceId = "policy_group-3" })) | ForEach-Object { $index = 0 } {
+    $index++
+    ConvertFrom-TenuVaultAuditEvent ([pscustomobject]@{ id = "nameless-$index"; activityDateTime = "2026-11-06T12:0$($index):00Z"; activityType = "Create DeviceConfigurationAssignment"; activityOperationType = "Create"; resources = @($_ | ForEach-Object { [pscustomobject]$_ }) })
+}
+$namelessCount = (Get-TvMassAuditCount @($nameless) @("assigned") $true $null).count
+Write-Output (ConvertTo-TenuVaultCanonicalJson ([pscustomobject][ordered]@{ ids = @($nameless | ForEach-Object { $_.resourceId }); count = $namelessCount }))

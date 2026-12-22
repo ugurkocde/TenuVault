@@ -1,4 +1,4 @@
-import type { AuditChange, AuditChangeType } from "./audit"
+import { isAssignmentType, type AuditChange, type AuditChangeType } from "./audit"
 import { buildEnvelope, sha256Hex, type EnvelopeInput, type NotificationItem } from "./envelope"
 
 export const MASS_CHANGE_EVENT = "intune.massChange"
@@ -69,7 +69,7 @@ export function reachesMassChangeThreshold(thresholds: MassChangeThresholds, del
 /** Recognizes the policy and profile types recorded in audit events and backup comparisons. */
 export function isIntunePolicyType(type: string): boolean {
   return /polic(?:y|ies)|configuration|intent|(?:update|enrollment|deployment|template) ?profiles?|security baselines|administrative templates|managedAppProtection/i.test(type)
-    && !/conditional ?access|unknown policy/i.test(type)
+    && !/conditional ?access|unknown policy/i.test(type) && !isAssignmentType(type)
 }
 
 function policyKey(change: AuditChange): string | null {

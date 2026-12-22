@@ -688,3 +688,14 @@ describe("cloud change report setup", () => {
     expect([...runbook].every((char) => char.codePointAt(0)! <= 0x7f)).toBe(true)
   })
 })
+
+it.runIf(Boolean(pwsh))("names the policy of an unnamed assignment event whatever its place in the event, as the app does", () => {
+  const runbook = fileURLToPath(new URL("../resources/runbooks/Invoke-TenuVaultBackup.ps1", import.meta.url))
+  const raw = {
+    id: "event-1", activityDateTime: "2026-10-16T08:00:00Z", activityOperationType: "Create", activityType: "Create DeviceConfigurationAssignment", activityResult: "Success",
+    resources: [{ displayName: "<null>", type: "DeviceConfigurationAssignment", resourceId: "policy_group" }, { displayName: null, type: "Windows10GeneralConfiguration", resourceId: "policy" }],
+  }
+  const output = execFileSync(pwsh!, ["-NoProfile", "-Command", `. '${runbook}' -LibraryOnly; (ConvertFrom-TvAuditEvent (ConvertFrom-TvJson $env:TV_TEST_EVENT)).resourceId`], { encoding: "utf8", env: { ...process.env, TV_TEST_EVENT: JSON.stringify(raw) } })
+  expect(output.trim()).toBe("policy")
+  expect(mapAuditEvent(raw as AuditEventRaw)?.resourceId).toBe("policy")
+})

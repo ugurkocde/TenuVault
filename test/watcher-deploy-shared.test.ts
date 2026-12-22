@@ -3,6 +3,7 @@ import {
   armActionAllowed,
   graphRolesFor,
   handoverGate,
+  watcherRunbookUpgradeMessage,
   watcherDeployPlanHash,
   watcherGrantSnippet,
   type WatcherDeployPlan,
@@ -89,6 +90,12 @@ describe("watcher hand-over gate", () => {
   it("requires runbook 1.9.0 to hand over mass change alerts even when the heartbeat hash matches", () => {
     expect(handoverGate({ ...ready, needsMassChange: true, runbookVersion: "1.8.0" }).missing).toEqual(["runbook-version"])
     expect(handoverGate({ ...ready, needsMassChange: true, runbookVersion: "1.9.0" }).ok).toBe(true)
+  })
+
+  it("names the version the gate asks for", () => {
+    expect(handoverGate({ ...ready, copiedWebhookSettings: true, runbookVersion: "1.6.0" }).missing).toEqual(["runbook-version"])
+    expect(watcherRunbookUpgradeMessage("1.6.0", false, true)).toContain("These alerts need 1.7.0 or later.")
+    expect(watcherRunbookUpgradeMessage("1.6.0", true, true)).toContain("These alerts need 1.9.0 or later.")
   })
 
   it.each([
