@@ -514,8 +514,8 @@ if ($Immutable -or $BackupReaderAppId) {
     }
     # Only previous versions age out; current backups are never deleted by the lifecycle rule.
     $ruleName = "tenuvault-previous-versions"
-    $rules = @($policy.Rules | Where-Object { $_.Name -ne $ruleName })
-    $current = $policy.Rules | Where-Object { $_.Name -eq $ruleName }
+    $rules = @($policy.Rules | Where-Object { $_ -and $_.Name -ne $ruleName })
+    $current = $policy.Rules | Where-Object { $_ -and $_.Name -eq $ruleName }
     if ($Immutable -and $current) {
         # An earlier run can have asked for a longer period. Only a run without -Immutable shortens it.
         $previousVersionDays = [Math]::Max($previousVersionDays, [int]$current.Definition.Actions.Version.Delete.DaysAfterCreationGreaterThan)

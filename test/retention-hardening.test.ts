@@ -877,6 +877,18 @@ describe("retention of assigned groups in Azure backups", () => {
       expect(azure.has(`${newer}metadata.json`)).toBe(true)
     })
 
+    it.each(["first", "last"])("keeps a backup the options were refused for when the account answered them for the %s one", async answered => {
+      const other = "backup-2026-08-02-020000/"
+      const [named, refused] = answered === "first" ? [other, old] : [old, other]
+      const azure = protectedAzure("<LegalHold>true</LegalHold>", url => url.searchParams.get("prefix") === refused ? refusal("InvalidQueryParameterValue") : undefined)
+      azure.folder(other)
+      azure.seed(`${other}metadata.json`, COMPLETE_MANIFEST)
+      const job = await runBackup(azure.createEngine())
+      expect(azure.calls.filter(call => call.request.method === "DELETE" && [named, refused].some(prefix => call.name.startsWith(prefix)))).toEqual([])
+      expect(job.log.join("\n")).toContain("Kept 1 older backup protected by")
+      expect(job.log.join("\n")).toContain("did not report the protection of every file")
+    })
+
     it.each([
       ["is refused", () => refusal("AuthorizationPermissionMismatch", 403)],
       ["fails without a reason from Azure", () => refusal()],

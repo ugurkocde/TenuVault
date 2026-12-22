@@ -426,6 +426,8 @@ async function tokenOrStop<T>(get: () => Promise<T>, outcome?: RunOutcome): Prom
 
 export class BackupEngine {
   private readonly retentionProgress = new Map<string, string>()
+  /** Storage accounts that answered a listing with immutability options, so refusing them later means nothing. */
+  private readonly reportsProtection = new Set<string>()
   private readonly jobs = new Map<string, BackupJob>()
   private readonly failedItemRetries = new WeakMap<BackupJob, FailedItemRetry>()
   private readonly running = new Map<string, { job: BackupJob; key: string; mode: BackupAuthMode }>()
@@ -3057,6 +3059,15 @@ export class BackupEngine {
       }
     }
 
+    // Learn whether the account knows immutability options before the first delete of any pass. One answer is
+    // enough; an account that refuses them for every backup has no version-level protection.
+    if (!isLocalAccount(job.storageAccountName)) {
+      for (const prefix of plan.flatMap(unit => unit.prefixes)) {
+        if (this.reportsProtection.has(job.storageAccountName)) break
+        if ((await metered().folderProtection(prefix)).answered) this.reportsProtection.add(job.storageAccountName)
+      }
+    }
+
     // Another half may still detect a manifest mismatch and veto this run's removals.
     saveProgress()
     pending.push(async beforeDelete => {
@@ -3076,11 +3087,13 @@ export class BackupEngine {
           const checker = metered()
           const protections: BlobProtection[] = []
           for (const prefix of unit.prefixes) protections.push(await checker.folderProtection(prefix))
+          if (protections.some(protection => protection.answered)) this.reportsProtection.add(job.storageAccountName)
           // Only an account that refused the options every time has no version-level protection. Otherwise a
           // file that no answer names is not known to be unprotected.
-          const unsupported = protections.every(protection => !protection.files && !protection.answered)
+          const unsupported = !this.reportsProtection.has(job.storageAccountName) && protections.every(protection => !protection.files)
           const missing = !unsupported && unit.halves.some(half => [...half.blobs.keys()].some(name => !protections.some(protection => protection.files?.has(name))))
-          if (missing || protections.some(protection => protection.legalHold || protection.unknownExpiry || protection.immutableUntil > now)) {
+          const held = protections.some(protection => protection.legalHold || protection.unknownExpiry || protection.immutableUntil > now)
+          if (missing || held) {
             for (const protection of protections) {
               if (protection.immutableUntil > now) protectedUntil = Math.max(protectedUntil, protection.immutableUntil)
             }
@@ -3088,7 +3101,7 @@ export class BackupEngine {
             if (unit.remnant) {
               remnants.kept++
               remnants.keptBytes += unit.halves.reduce((sum, half) => sum + [...half.blobs.keys()].reduce((total, name) => total + (half.listing.sizes.get(name) ?? 0), 0), 0)
-            } else protectedKept++
+            } else if (held) protectedKept++
             continue
           }
         }
