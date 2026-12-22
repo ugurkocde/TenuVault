@@ -7,7 +7,7 @@ const labFixture = /TV06-TEST-[a-z0-9-]+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-
 const labVersion = /\b\d+\.\d+\.\d+-lab\b/i
 // The backup schemas and setup tooling share scope names with restore. These markers belong
 // only to the privileged restore adapters, temporary consent and cleanup.
-const privilegedRestoreMarkers = /entra-app-metadata|entra-privileged|function directory9bIO\b|class AppMetadataAccess\b|Application restore uses a broad permission\./
+const privilegedRestoreMarkers = /entra-app-metadata|entra-privileged|function directory9bIO\b|\bAppMetadataAccess\b|Application restore uses a broad permission\./
 const sourceFile = /\.(?:[cm]?js|json|html|map|css)$/
 
 function checkPrivilegedRestoreOff(contents, path) {
