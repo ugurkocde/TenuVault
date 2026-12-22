@@ -269,7 +269,7 @@ describe("syslog settings on save", () => {
   })
 
   it("refuses cloud service addresses and special ranges in every form", () => {
-    for (const address of ["168.63.129.16", "100.100.100.200", "::ffff:100.100.100.200", "::ffff:0:a9fe:a9fe", "::ffff:0:100.100.100.200", "192.0.0.8", "192.0.0.192", "3fff:12::1", "5f00::1"]) expect(classifyAddress(address), address).toMatchObject({ kind: "refused" })
+    for (const address of ["168.63.129.16", "100.100.100.200", "::ffff:100.100.100.200", "::ffff:0:a9fe:a9fe", "::ffff:0:100.100.100.200", "192.0.0.8", "192.0.0.192", "192.88.99.1", "3fff:12::1", "5f00::1"]) expect(classifyAddress(address), address).toMatchObject({ kind: "refused" })
     expect(classifyAddress("::ffff:0:10.1.2.3")).toMatchObject({ kind: "private" })
     for (const address of ["168.63.129.17", "192.0.1.1", "3fff:1000::1"]) expect(classifyAddress(address), address).toEqual({ kind: "public" })
   })

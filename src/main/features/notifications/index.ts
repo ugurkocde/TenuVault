@@ -237,6 +237,9 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       }
       if (channel.kind === "syslog" && SYSLOG_FIELDS.some((key) => body[key] !== undefined)) {
         const syslog = await syslogSettings(deps, body, channel.syslog ?? null)
+        // The address lookup takes time. Settings saved meanwhile are newer than the ones merged here.
+        const current = channelsOf(deps, tenantId).find((entry) => entry.id === channel.id)
+        if (JSON.stringify(current?.syslog) !== JSON.stringify(channel.syslog)) throw new FeatureError("The collector settings changed while these were being checked. Open the channel again and repeat the change.", 412)
         changes.syslog = syslog
         changes.summary = summaryFor("syslog", null, undefined, syslog)
         notes.push("collector settings changed")

@@ -170,6 +170,17 @@ export function webhookTemplateValues(webhook: WatcherSetupWebhook = {}): string
   return [`webhookPreset = ${preset}`, `webhookFormat = ${format}`, ...(header ? [`webhookHeaderName = ${header}`] : [])].join(", ")
 }
 
+/** The setup script's parameters for this webhook channel. They replace the watcher's webhook as a whole, so none may be left out. */
+export function webhookSetupArguments(webhook: WatcherSetupWebhook = {}): string {
+  const { preset, format } = channelFormat(webhook)
+  const parts = ["-WebhookUrl '<webhook-url>'"]
+  if (WEBHOOK_PRESET_INFO[preset].usesSecret) parts.push(webhook.hasSecret === false ? "-WebhookSecret ''" : "-WebhookSecret '<webhook-secret>'")
+  if (preset !== "generic") parts.push(`-WebhookPreset ${psValue(preset)}`)
+  if (preset !== "generic" || format !== "envelope-v1") parts.push(`-WebhookFormat ${psValue(format)}`)
+  if (webhook.hasSecret && webhook.headerName && !webhook.signRequests && WEBHOOK_PRESET_INFO[preset].headerEditable) parts.push(`-WebhookHeaderName ${psValue(webhook.headerName)}`)
+  return parts.join(" ")
+}
+
 /**
  * The watcher setup command with everything the app already knows filled in, for whoever
  * can create Azure resources. Secrets never go on it and the alerts themselves are
@@ -208,14 +219,7 @@ export function watcherSetupCommand(options: {
   // in its query, say) stays one literal instead of starting a second command.
   parts.push(`-AlertEmail ${COMMAND_EMAIL.test(alertEmail) ? psValue(alertEmail) : "'<failure-alert-email>'"}`)
   if (options.destination === "teams") parts.push("-TeamsWebhookUrl '<teams-workflows-url>'")
-  if (options.destination === "webhook") {
-    const { preset, format } = channelFormat(options.webhook ?? {})
-    parts.push("-WebhookUrl '<webhook-url>'")
-    if (WEBHOOK_PRESET_INFO[preset].usesSecret) parts.push(options.webhook?.hasSecret === false ? "-WebhookSecret ''" : "-WebhookSecret '<webhook-secret>'")
-    if (preset !== "generic") parts.push(`-WebhookPreset ${psValue(preset)}`)
-    if (preset !== "generic" || format !== "envelope-v1") parts.push(`-WebhookFormat ${psValue(format)}`)
-    if (options.webhook?.hasSecret && options.webhook.headerName && !options.webhook.signRequests && WEBHOOK_PRESET_INFO[preset].headerEditable) parts.push(`-WebhookHeaderName ${psValue(options.webhook.headerName)}`)
-  }
+  if (options.destination === "webhook") parts.push(webhookSetupArguments(options.webhook))
   if (options.destination === "email") parts.push("-IncludeMailSend", "-MailSender '<sender-mailbox>'", `-MailRecipients ${COMMAND_EMAIL.test(mailRecipient) ? psValue(mailRecipient) : "'<recipient-email>'"}`)
   parts.push("-GrantGraphRoles")
   if (options.includeConditionalAccess) parts.push("-IncludeConditionalAccess")

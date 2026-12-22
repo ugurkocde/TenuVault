@@ -7,7 +7,7 @@ import { FetchPreconditionError } from "../../../api/network-error"
 import { allows } from "../../../../shared/plans"
 import { isDefaultLayout } from "../../../../shared/notifications/layout"
 import { canonicalJson, sha256Hex } from "../../../../shared/notifications/envelope"
-import { channelFormat, isReservedHeader } from "../../../../shared/notifications/webhook-presets"
+import { channelFormat, isReservedHeader, RESERVED_HEADER_MESSAGE } from "../../../../shared/notifications/webhook-presets"
 import { watcherAlertsHash } from "../../../../shared/notifications/alerts"
 import {
   graphRolesFor,
@@ -499,7 +499,7 @@ async function advanceDeploy(deps: FeatureDeps, tenant: string, record: Stored<W
     if (kind === "webhook") {
       // Runbook 1.7.0 sends a secret header and the channel's body format like the desktop app.
       if (channel.headerValue && !channel.headerName && !channel.signRequests) return block(deps, tenant, record, actor, "copy-destination", "That webhook secret is neither a header nor a signing key here, so there is nothing safe to copy.")
-      if (channel.headerValue && !channel.signRequests && isReservedHeader(channel.headerName)) return block(deps, tenant, record, actor, "copy-destination", "The webhook channel sends its secret in a header name that TenuVault keeps for itself, and the watcher refuses it. Give that header another name in the channel and in the receiving system, then continue.")
+      if (channel.headerValue && !channel.signRequests && isReservedHeader(channel.headerName)) return block(deps, tenant, record, actor, "copy-destination", RESERVED_HEADER_MESSAGE)
       const { format, preset } = channelFormat(channel)
       webhookUrl = channel.url
       webhookSecret = channel.headerValue ?? ""
