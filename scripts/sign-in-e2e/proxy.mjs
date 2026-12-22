@@ -12,6 +12,8 @@ export async function startStandInProxy(standInPort) {
     socket.once("close", () => clients.delete(socket))
   })
   server.on("connect", (request, client, head) => {
+    // Node hands the socket over without a listener. A browser that resets it, also after a refusal, must not end the run.
+    client.on("error", () => client.destroy())
     if (!targets.has(request.url)) {
       client.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
       return
@@ -21,7 +23,6 @@ export async function startStandInProxy(standInPort) {
       if (head.length) upstream.write(head)
       client.pipe(upstream).pipe(client)
     })
-    client.on("error", () => client.destroy())
     client.once("close", () => upstream.destroy())
     upstream.on("error", () => client.destroy())
   })
