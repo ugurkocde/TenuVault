@@ -1,3 +1,4 @@
+import { uiText } from "@desktop/lib/i18n"
 import { useCallback, useEffect, useState } from "react"
 import type { Tenant } from "~/contexts/TenantContext"
 import { parseCloudSetup, type CloudBackupConfig, type CloudBackupStatus } from "../../shared/cloud-backup"
@@ -77,7 +78,7 @@ export function useCloudBackup(tenant: Tenant | null | undefined, explicitTenant
         })
         const data = (await response.json()) as { cloudStatus?: CloudBackupStatus | null; error?: string }
         if (cancelled) return
-        if (!response.ok) throw new Error(data.error ?? "Cloud backup status could not be read.")
+        if (!response.ok) throw new Error(data.error ?? uiText("cloudBackup.cloudBackupStatusCouldNot"))
         setStatus(data.cloudStatus ?? null)
         setStatusError(null)
       } catch (error) {

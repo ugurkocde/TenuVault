@@ -10,7 +10,7 @@ import { memoryStore } from "./helpers"
 const TENANT = "0a1b2c3d-4e5f-6a7b-8c9d-0e1f2a3b4c5d"
 const list = () => POST(new Request("http://localhost/api/restore-journal", { method: "POST", body: JSON.stringify({ tenantId: TENANT, action: "list" }) }))
 const authorizeWith = (services: ModuleId[], answer: () => Response) =>
-  setRestoreJournalAuthorization(() => requireServiceAccess({ services, areas: {} }, async () => answer(), "this tenant's restore history"))
+  setRestoreJournalAuthorization(() => requireServiceAccess({ services, areas: {} }, async () => answer()))
 
 describe("restore history refusals", () => {
   afterEach(() => setRestoreJournalAuthorization(async () => { throw new Error("Sign in to this tenant before opening restore history.") }))

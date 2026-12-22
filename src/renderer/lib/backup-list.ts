@@ -1,3 +1,4 @@
+import { uiText } from "@desktop/lib/i18n"
 import { useEffect, useSyncExternalStore } from "react"
 import type { Tenant } from "~/contexts/TenantContext"
 import type { BackupSummary } from "~/components/backup/types"
@@ -102,14 +103,14 @@ export function refreshBackupList(tenant: Tenant, options: { force?: boolean } =
         }),
       })
       const data = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(data.details || data.error || "Backups are unavailable. Check this tenant's sign-in, license, and storage access.")
+      if (!response.ok) throw new Error(data.details || data.error || uiText("backupList.backupsAreUnavailableCheckThis"))
       if (latest.get(key) !== id) return "superseded"
       const damagedFiles = typeof data.damagedFiles === "number" ? data.damagedFiles : 0
       update(key, { warnings: Array.isArray(data.warnings) ? data.warnings.filter((value: unknown): value is string => typeof value === "string") : undefined, backups: data.backups ?? [], retryBackups: data.retryBackups, error: "", loading: false, unresolved: typeof data.unresolved === "number" ? data.unresolved : 0, sealed: typeof data.sealed === "number" ? data.sealed : 0, damagedFiles, damagedFileNames: Array.isArray(data.damagedFileNames) ? data.damagedFileNames.filter((name: unknown): name is string => typeof name === "string") : [], damagedKinds: damagedFileKindsFrom(data.damagedKinds, damagedFiles) })
       return "updated"
     } catch (failure) {
       if (latest.get(key) !== id) return "superseded"
-      update(key, { error: failure instanceof Error ? failure.message : "Backups are unavailable.", loading: false })
+      update(key, { error: failure instanceof Error ? failure.message : uiText("backupList.backupsAreUnavailable"), loading: false })
       return "failed"
     }
   })().finally(() => {

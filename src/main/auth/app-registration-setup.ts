@@ -4,7 +4,7 @@ import { SETUP_HELPER_CLIENT_ID } from "../../shared/tenant-connection"
 import { accessTokenDigest, tokenIdentity } from "./token-identity"
 import { PublicClientApplication } from "@azure/msal-node"
 import { fetchNetworkClient } from "./network-client"
-import { ERROR_PAGE, firstSignInError, page, SIGN_IN_TIMEOUT_MS, SignInCancelledError, SignInTimeoutError } from "./msal"
+import { errorPage, firstSignInError, page, SIGN_IN_TIMEOUT_MS, SignInCancelledError, SignInTimeoutError } from "./msal"
 import { isMicrosoftLoginUrl } from "../../shared/security"
 import { CREATE_BY_HAND } from "../../shared/app-registration"
 import { namedSignInCode, signInErrorRow } from "../../shared/sign-in-errors"
@@ -129,7 +129,7 @@ export class AppRegistrationSetup {
           return this.host.openBrowser(url)
         },
         successPage: page("Go back to TenuVault", "You are signed in. TenuVault is setting up the app registration and continues there. You can close this tab."),
-        errorPage: ERROR_PAGE,
+        errorPage: errorPage(),
         signal: waiting.signal,
         // The browser answered and the code is redeemed now: the wait is over.
         onAnswer: () => {

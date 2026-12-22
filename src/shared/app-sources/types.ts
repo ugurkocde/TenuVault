@@ -71,6 +71,8 @@ export interface AppAssignmentCheck {
     id: string
     intent: string
     target: string
+    /** The target is the name of a group, not a built-in target. */
+    targetNamed?: boolean
     match: "included" | "excluded" | "not-member" | "unknown"
     detail: string
     filter: { name: string; mode: string; rule: string | null } | null

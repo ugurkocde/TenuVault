@@ -98,6 +98,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Check interface texts and translations
+        run: npm run translate
+
       - name: Vet and test the MCP bridge
         working-directory: native/mcp-bridge
         run: |

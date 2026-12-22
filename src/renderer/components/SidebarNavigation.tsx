@@ -1,3 +1,4 @@
+import { type UiKey, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { ChevronDown } from "lucide-react"
 import { cn } from "~/lib/utils"
@@ -50,25 +51,27 @@ export function Fold({ id, open, children }: { id?: string; open: boolean; child
  * A labelled sidebar group whose heading folds it. The caret shows on hover and focus, and stays
  * while the group is folded; a coral dot marks a folded group that holds the open page.
  */
-export function NavFoldGroup({ label, open, holdsActive, onToggle, children }: {
-  label: string
+export function NavFoldGroup({ id: group, label, open, holdsActive, onToggle, children }: {
+  id: string
+  label: UiKey
   open: boolean
   holdsActive: boolean
   onToggle: () => void
   children: ReactNode
 }) {
-  const id = `nav-group-${label}`
+  const ui = useUiText()
+  const id = `nav-group-${group}`
   return (
     <div role="group" aria-labelledby={id} className="space-y-px">
       <button
         type="button"
         id={id}
         aria-expanded={open}
-        aria-controls={`nav-items-${label}`}
+        aria-controls={`nav-items-${group}`}
         onClick={onToggle}
         className="group/fold relative z-[1] flex min-h-6 w-full items-center gap-1 rounded-lg px-4 pb-1 pt-2.5 text-left text-xs font-medium text-muted-foreground motion-safe:transition-colors hover:text-foreground"
       >
-        {label}
+        {ui(label)}
         <ChevronDown
           aria-hidden="true"
           className={cn(
@@ -76,9 +79,9 @@ export function NavFoldGroup({ label, open, holdsActive, onToggle, children }: {
             open ? "opacity-0 group-hover/fold:opacity-100 group-focus-visible/fold:opacity-100" : "-rotate-90",
           )}
         />
-        {!open && holdsActive && <><span aria-hidden="true" className="ml-0.5 size-1.5 rounded-full bg-coral-600" /><span className="sr-only">, holds the open page</span></>}
+        {!open && holdsActive && <><span aria-hidden="true" className="ml-0.5 size-1.5 rounded-full bg-coral-600" /><span className="sr-only">{ui("shell.holdsTheOpenPage")}</span></>}
       </button>
-      <Fold id={`nav-items-${label}`} open={open}>
+      <Fold id={`nav-items-${group}`} open={open}>
         <div className="space-y-px">{children}</div>
       </Fold>
     </div>

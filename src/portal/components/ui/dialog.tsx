@@ -1,5 +1,6 @@
 "use client"
 
+import { useUiText } from "@desktop/lib/i18n"
 import * as React from "react"
 import * as DialogPrimitive from "@radix-ui/react-dialog"
 import { X } from "lucide-react"
@@ -43,6 +44,7 @@ const DialogContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { hideClose?: boolean; disableAnimation?: boolean }
 >(({ className, children, hideClose, disableAnimation: disabled, ...props }, ref) => {
+  const ui = useUiText()
   const animate = React.useContext(DialogAnimationContext)
   const disableAnimation = disabled || !animate
   return (
@@ -60,7 +62,7 @@ const DialogContent = React.forwardRef<
         {children}
         {!hideClose && <DialogPrimitive.Close className="absolute right-4 top-4 flex size-9 items-center justify-center rounded-full bg-gray-100 opacity-80 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground">
           <X className="h-4 w-4" />
-          <span className="sr-only">Close</span>
+          <span className="sr-only">{ui("common.close")}</span>
         </DialogPrimitive.Close>}
       </DialogPrimitive.Content>
     </DialogPortal>

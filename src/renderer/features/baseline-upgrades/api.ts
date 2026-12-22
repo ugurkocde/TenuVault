@@ -1,3 +1,4 @@
+import { type UiKey, uiSource } from "@desktop/lib/i18n"
 import type { SettingNames } from "../../../shared/intune/drift"
 import type { Tenant } from "~/contexts/TenantContext"
 import type { FeatureRoutePath } from "../../../shared/feature-routes"
@@ -43,15 +44,15 @@ export function workflowChangeActions(path: FeatureRoutePath, prefix: string, te
   }
 }
 
-export const KIND_LABEL: Record<string, string> = {
-  unchanged: "unchanged",
-  "upstream-added": "added by release",
-  "upstream-removed": "removed by release",
-  "upstream-changed": "changed by release",
-  "local-kept": "your customization, kept",
-  converged: "same change on both sides",
-  conflict: "conflicting edit",
-  "type-changed": "data type changed",
-  unsupported: "not merged (manual)",
-  "unknown-base": "difference, source unknown",
+export const KIND_LABEL: Record<string, UiKey> = {
+  unchanged: uiSource("common.unchanged"),
+  "upstream-added": uiSource("baselineUpgrades.addedByRelease"),
+  "upstream-removed": uiSource("baselineUpgrades.removedByRelease"),
+  "upstream-changed": uiSource("baselineUpgrades.changedByRelease"),
+  "local-kept": uiSource("baselineUpgrades.yourCustomizationKept"),
+  converged: uiSource("baselineUpgrades.sameChangeOnBothSides"),
+  conflict: uiSource("baselineUpgrades.conflictingEdit"),
+  "type-changed": uiSource("baselineUpgrades.dataTypeChanged"),
+  unsupported: uiSource("baselineUpgrades.notMergedManual"),
+  "unknown-base": uiSource("baselineUpgrades.differenceSourceUnknown"),
 }
