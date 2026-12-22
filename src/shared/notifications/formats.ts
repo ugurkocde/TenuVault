@@ -150,8 +150,11 @@ export function flatJsonBody(envelope: NotificationEnvelope): string {
  * remapper, which reads an attribute named severity.
  */
 export function toDatadogLog(envelope: NotificationEnvelope): FlatEvent {
+  // Datadog reserves an attribute named source for the technology a log comes from.
+  const { source, ...flat } = toFlatJson(envelope)
   return {
-    ...toFlatJson(envelope),
+    ...flat,
+    eventSource: source!,
     ddsource: "tenuvault",
     service: "tenuvault",
     ddtags: `tenant_id:${envelope.tenant.id},event_type:${envelope.type}`,

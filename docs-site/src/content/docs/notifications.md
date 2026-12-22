@@ -49,7 +49,7 @@ Webhook and Teams Workflows URLs must use public HTTPS addresses in the desktop 
 
 #### Send to a log platform
 
-**Send to** picks where the webhook posts. A preset fills in the secret header and the body format for you. It never holds a secret: you paste the token or key yourself, and it stays on this computer like any webhook secret.
+**Send to** picks where the webhook posts. For the steps on both sides, see [Send alerts to a SIEM](/siem-webhooks/). A preset fills in the secret header and the body format for you. It never holds a secret: you paste the token or key yourself, and it stays on this computer like any webhook secret.
 
 | Send to | Address | Secret | Body formats |
 | --- | --- | --- | --- |
@@ -59,7 +59,7 @@ Webhook and Teams Workflows URLs must use public HTTPS addresses in the desktop 
 | Sumo Logic | The address of an HTTP Logs and Metrics Source | None: the address is the credential, so keep it private | Flat JSON (default), CEF, Standard JSON |
 | Elastic Agent | The address of the Custom HTTP Endpoint Logs integration | A secret header, `X-Elastic-Secret` by default. Set the same name and value in the integration | Flat JSON (default), Standard JSON |
 
-For Splunk, create a source type with `KV_MODE = json` and `TRUNCATE = 1000000`, add it to the address as `?sourcetype=<name>`, and turn indexer acknowledgment off for the token. TenuVault sends the channel Splunk asks for on raw requests by itself, with your tenant ID. For Elastic Agent, leave the integration's own HMAC check off. Datadog gets each event as a log with `ddsource` and `service` set to `tenuvault`, `ddtags` with the tenant id and event type, and the title as `message`.
+Datadog gets each event as a log with `ddsource` and `service` set to `tenuvault`, `ddtags` with the tenant id and event type, the title as `message`, and `source` renamed to `eventSource`, because Datadog reserves `source`.
 
 **Body format** decides what the request body is:
 
@@ -108,6 +108,7 @@ The header is `CEF:0|UgurLabs|TenuVault|<version>|<event type>|<title>|<severity
 
 In header fields, `\` is sent as `\\` and `|` as `\|`. In extension values, `\` is sent as `\\`, `=` as `\=` and a line break as `\n`. One line is at most 4,096 bytes in UTF-8, the default payload limit of QRadar. When an event is longer, TenuVault leaves out lines from the end first, then detail lines, then shortens the summary and finally the title, and sets `cs6` to `truncated`.
 
+||||||| merged common ancestors
 ### Teams channel (Workflows)
 
 Teams notifications use a Workflows incoming webhook, the supported replacement for the retired Office 365 connectors:

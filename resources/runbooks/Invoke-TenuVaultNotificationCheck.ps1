@@ -2661,6 +2661,9 @@ function ConvertTo-TvFlatEvent {
 function ConvertTo-TvDatadogLog {
     param([Parameter(Mandatory)][object]$Envelope)
     $log = ConvertTo-TvFlatEvent $Envelope
+    # Datadog reserves an attribute named source for the technology a log comes from.
+    $log["eventSource"] = $log["source"]
+    $log.Remove("source")
     $log["ddsource"] = "tenuvault"
     $log["service"] = "tenuvault"
     $log["ddtags"] = "tenant_id:$($log['tenantId']),event_type:$($log['eventType'])"
