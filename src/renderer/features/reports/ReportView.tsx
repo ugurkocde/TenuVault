@@ -165,6 +165,7 @@ function Item({ item, report }: { item: ReportItem; report: ChangeReport }) {
       ) : report.audit.status === "included" ? (
         <p className="mt-2 text-sm italic text-gray-500">{report.audit.incomplete ? ui("reports.noMatchingAuditEventIn") : ui("reports.noMatchingAuditEventInThis")}</p>
       ) : null}
+      {item.moreActivity ? <p className="mt-2 text-sm text-gray-500">{ui("reports.countOlderEventsAreNot", { count: item.moreActivity })}</p> : null}
       {item.settings.length > 0 && (
         <div className="mt-3 overflow-x-auto">
           <table className="w-full table-fixed text-left text-sm">

@@ -68,6 +68,8 @@ export interface FeatureDeps {
   notify: (title: string, body: string) => void
   /** Keep the admitted sign-in through queued or background watcher work. */
   withTenantConnection?: <T>(tenantId: string, run: () => T) => T
+  /** Keeps the administrator signed in while background work changes the tenant. Call the returned function when it ended. */
+  holdAdministrator?: (tenantId: string) => () => void
   /**
    * The Azure watcher's heartbeat.json from the tenant's backup storage account, read with the
    * signed-in admin's storage token. "missing" when there is none (or the storage is local).

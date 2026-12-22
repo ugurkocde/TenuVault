@@ -9,6 +9,15 @@ import { createHash, randomBytes, randomUUID } from "node:crypto"
 import JSZip from "jszip"
 import { SharedPolicies } from "../src/main/managed-backup/policy"
 import { CopyQueue, recoverCopy } from "../src/main/managed-backup/copies"
+import { sameCopyLocation } from "../src/main/managed-backup/desktop"
+
+it("treats a KMS key change as a different S3 copy location", () => {
+  const location = { kind: "s3" as const, bucket: "backups", prefix: "secondary", region: "us-east-1", owner: "123456789012" }
+  const keyed = { ...location, kmsKey: "alias/backup" }
+  expect(sameCopyLocation(keyed, { ...keyed })).toBe(true)
+  expect(sameCopyLocation(keyed, { ...keyed, kmsKey: "alias/backup-next" })).toBe(false)
+  expect(sameCopyLocation(keyed, location)).toBe(false)
+})
 
 const tenant = randomUUID(), destination = randomUUID()
 const backup = "backup-2026-12-15-010000", large = "backup-large-2026-12-15-010000"
@@ -109,8 +118,8 @@ it("normalizes retired workload choices, pauses empty selections and permits a r
 })
 
 it.each([
-  ["Success", "Completed"], ["Failed", "Failed"], ["CompletedWithWarnings", "Partial"],
-])("reconciles an unanswered %s commit after restart and retries only unsuccessful slots", async (stored, status) => {
+  ["Success", "Completed", false], ["Failed", "Failed", true], ["CompletedWithWarnings", "Partial", true], ["Cancelled", "Cancelled", false],
+])("reconciles an unanswered %s commit after restart", async (stored, status, shouldRetry) => {
   const db = new DatabaseSync(":memory:")
   try {
     let now = date("00:10")
@@ -141,11 +150,11 @@ it.each([
     now = date("01:15")
     await expect(tick({ ...manifest, RunId: "other" })).rejects.toThrow("Conflicting")
     now = date("01:30")
-    expect((await tick({ ...manifest, Status: stored })).reconciled).toMatchObject({ folder: backup, status })
+    expect((await tick({ ...manifest, Status: stored })).reconciled).toMatchObject({ folder: backup, status, retry: shouldRetry })
     expect(open().claim(tenant, date("01:44"))).toBeNull()
     const retry = open().claim(tenant, date("01:45"))
-    if (stored === "Success") expect(retry).toBeNull()
-    else expect(retry).toMatchObject({ slot: claim.slot, pending: undefined })
+    if (shouldRetry) expect(retry).toMatchObject({ slot: claim.slot, pending: undefined })
+    else expect(retry).toBeNull()
   } finally { db.close() }
 })
 

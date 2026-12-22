@@ -422,7 +422,7 @@ if ($BackupReaderAppId) {
     }
     # Only previous versions age out; current backups are never deleted by the lifecycle rule.
     $ruleName = "tenuvault-previous-versions"
-    $rules = @($policy.Rules | Where-Object { $_.Name -ne $ruleName })
+    $rules = @($policy.Rules | Where-Object { $_ -and $_.Name -ne $ruleName })
     $current = $policy.Rules | Where-Object { $_.Name -eq $ruleName }
     if ((-not $current -or $current.Definition.Actions.Version.Delete.DaysAfterCreationGreaterThan -ne $VersionRetentionDays -or
         $current.Definition.Filters.PrefixMatch -notcontains "intune-backups-large/") -and

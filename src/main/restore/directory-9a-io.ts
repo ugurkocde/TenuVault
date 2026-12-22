@@ -1,6 +1,6 @@
 import { executionMetadata, type ExecutionMetadata } from "../api/execution-metadata"
 import { rejectProxyAuthResponses } from "../api/network-error"
-import { DIRECTORY_RETRIES, DirectoryReadDeferredError, DirectoryRoleDeferredError, DirectoryThrottledError, directoryThrottleError, directoryRetryAt, retryDirectoryWrite, waitForDirectoryRetry } from "./directory-retry"
+import { DIRECTORY_RETRIES, DirectoryReadDeferredError, DirectoryReadRefusedError, DirectoryRoleDeferredError, DirectoryThrottledError, directoryThrottleError, directoryRetryAt, retryDirectoryWrite, waitForDirectoryRetry } from "./directory-retry"
 import { typeForFolder, restoreCapability, type Item } from "../../shared/intune/registry"
 import { restoreMatrixRow } from "../../shared/intune/restore-matrix"
 import { RestoreSafetyError, RestoreWriteDeferredError, RestoreWriteRefusedError, guardRestoreItem, type RestoreActor } from "../../shared/intune/restore-guards"
@@ -283,11 +283,12 @@ export function directory9aIO(token: string, actor: RestoreActor, safety: Guarde
         }
       } catch (error) {
         if (isRestorePersistenceError(error)) throw error
-        // An unreadable policy list blocks a device add. A throttle still defers and retries.
+        const temporary = error instanceof DirectoryReadDeferredError && !(error instanceof DirectoryReadRefusedError)
+        if (temporary || (error instanceof DirectoryReadRefusedError && !deviceMember)) throw error
+        // A refused or otherwise unreadable policy list blocks device adds. Throttling still defers.
         if (deviceMember && !signal?.aborted && !(error instanceof RestoreWriteDeferredError && error.retryAt !== undefined)) targetingUnknown = true
         else {
           if (intent.action !== "member" || step.desired.present !== false) throw error
-          if (error instanceof DirectoryReadDeferredError) throw error
           // Keep the row visible while refusing removal if any policy page is unreadable.
           if (error instanceof RestoreWriteDeferredError) throw new RestoreWriteDeferredError("Conditional Access group targeting could not be determined. TenuVault cannot remove this member. Review the policies and remove the member in Microsoft Entra. " + error.message, error.retryAt, error.deferralCause)
           targetingUnknown = true
@@ -306,12 +307,14 @@ export function directory9aIO(token: string, actor: RestoreActor, safety: Guarde
       const held = async (kind: string) => { for await (const row of list(`roleManagement/directory/${kind}?$filter=${encodeURIComponent(`principalId eq '${id}'`)}&$select=id`)) return Boolean(row); return false }
       try {
         if (await held("roleAssignments") || await held("roleEligibilitySchedules")) {
-          if (privilegedRestoreEnabled) result.notices.push("This user held a directory role. Review the roles after the restore.")
-          else result.blocker ??= "This user held a directory role. Restore it in Microsoft Entra."
+          if (privilegedRestoreEnabled) {
+            result.notices.push("This user held a directory role. Review the roles after the restore.")
+            result.approvals.push("restored-directory-role")
+          } else result.blocker ??= "This user held a directory role. Restore it in Microsoft Entra."
         }
       } catch (error) {
-        // A throttle or cancellation resumes later. Any other failed read cannot prove the user held no role.
-        if (isRestorePersistenceError(error) || signal?.aborted || (error instanceof RestoreWriteDeferredError && error.retryAt !== undefined)) throw error
+        // Temporary read failures, throttling and cancellation can be checked again on resume. A refused read cannot.
+        if (isRestorePersistenceError(error) || (error instanceof DirectoryReadDeferredError && !(error instanceof DirectoryReadRefusedError)) || signal?.aborted || (error instanceof RestoreWriteDeferredError && error.retryAt !== undefined)) throw error
         result.blocker ??= "The user's directory roles could not be read. This restore needs RoleManagement.Read.Directory."
       }
     }

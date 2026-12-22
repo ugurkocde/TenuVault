@@ -7,6 +7,7 @@ import { join } from "node:path"
 import JSZip from "jszip"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { directoryMappingKey } from "../src/main/restore/directory-object-state"
+import { deviceGroupSources } from "../src/main/restore/device-groups"
 import { setDirectoryRestoreService } from "../src/main/restore/directory-dispatch"
 import type { DirectoryRestoreService } from "../src/main/restore/directory-service"
 import { resolveObjectIds, setObjectIdMapStore } from "../src/main/restore/object-id-map"
@@ -16,6 +17,7 @@ import { RetentionManifestMismatch, verifyHalf } from "../src/main/backup/retent
 import { importArchive, reviewArchive } from "../src/main/backup/archive"
 import { importLargeArchive, exportMixedArchive, reviewLargeArchive } from "../src/main/backup/large-archive"
 import { NextRequest } from "../src/main/api/next-server-shim"
+import { backupBlobName, LARGE_BACKUP_CONTAINER } from "../src/shared/backup-storage"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { POST as restoreBackup } from "../src/portal/app/api/restore-backup/route"
 import { POST as validateRestore } from "../src/portal/app/api/restore-validate/route"
@@ -170,7 +172,20 @@ describe("BackupEngine and archives", () => {
     const f = captureFixture(undefined, false, true)
     const job = await f.run({ scope: captureScope })
     expect(job, job.log.join("\n")).toMatchObject({ status: "Completed", failures: 0 })
-    expect(await f.file(job, BACKUP_ASSIGNED_GROUPS_FILE)).toMatchObject({ groups: { [STATIC]: { members: [], membersIncomplete: true } }, warnings: [expect.stringContaining("partially captured")] })
+    expect(await f.file(job, BACKUP_ASSIGNED_GROUPS_FILE)).toMatchObject({
+      groups: { [STATIC]: { members: [], membersIncomplete: true } },
+      warnings: expect.arrayContaining([expect.stringContaining("partially captured"), expect.stringContaining("GroupMember.Read.All")]),
+    })
+    expect(job.results?.notices?.filter(notice => notice.level === "warning" && notice.message.includes("GroupMember.Read.All"))).toHaveLength(1)
+  })
+
+  it("flags a device group scan as incomplete when an assigned group may have uncaptured members", async () => {
+    const snapshot = { ...staticGroup, membersIncomplete: true }
+    const read = async (path: string) => path.endsWith(BACKUP_ASSIGNED_GROUPS_FILE)
+      ? { ...file, groups: { [STATIC]: snapshot } }
+      : {}
+    expect(await deviceGroupSources(read, BACKUP, MISSING)).toEqual({ groupIds: [], limited: true })
+    expect(await deviceGroupSources(read, BACKUP, DEVICE)).toEqual({ groupIds: [STATIC], limited: false })
   })
 
   it.each([10_000, 10_001])("counts membership as partial only if unique members exceed the limit (%i)", async count => {
@@ -247,12 +262,13 @@ describe("BackupEngine and archives", () => {
     await expect(verifyHalf(storage, prefix, metadata)).rejects.toThrow(RetentionManifestMismatch)
   })
 
-  it("preserves authenticated group bytes across mixed TAR export and import", async () => {
+  it.each(["ordinary", "large"])("preserves authenticated group bytes on the %s half of a mixed TAR", async half => {
     const item = policy(STATIC)
     const common = { Status: "Success", Failures: 0, TenantId: TENANT, RunId: "run", Coverage: "Complete", FormatVersion: 2 }
-    const ordinary = { ...common, BackupFolder: BACKUP, CompanionBackup: LARGE, AssignedGroups: groupManifest,
+    const assignedGroups = { AssignedGroups: groupManifest }
+    const ordinary = { ...common, BackupFolder: BACKUP, CompanionBackup: LARGE, ...(half === "ordinary" ? assignedGroups : {}),
       ItemCounts: { DeviceConfigurations: 1, TotalPolicies: 1 }, Items: { [`DeviceConfigurations/${POLICY}`]: { file: "Pilot.json", hash: snapshotHash(item) } } }
-    const large = { ...common, BackupFolder: LARGE, CompanionBackup: BACKUP, ItemCounts: { TotalPolicies: 0, AutopilotDevices: 0 }, Items: {},
+    const large = { ...common, BackupFolder: LARGE, CompanionBackup: BACKUP, ...(half === "large" ? assignedGroups : {}), ItemCounts: { TotalPolicies: 0, AutopilotDevices: 0 }, Items: {},
       LargeItems: { AutopilotDevices: { version: 1, count: 0, shards: 0, complete: true } } }
     const root = await mkdtemp(join(tmpdir(), "tv-group-mixed-"))
     try {
@@ -263,7 +279,9 @@ describe("BackupEngine and archives", () => {
       const reviewed = await reviewLargeArchive(path)
       const storage = new LocalBlobStore(join(root, "imported"), [Buffer.alloc(32, 3)])
       await importLargeArchive(storage, reviewed)
-      expect((await storage.get(localStorageAccountName(TENANT), BACKUP_CONTAINER, `${BACKUP}/${BACKUP_ASSIGNED_GROUPS_FILE}`)).data.toString()).toBe(fileBody)
+      const container = half === "ordinary" ? BACKUP_CONTAINER : LARGE_BACKUP_CONTAINER
+      const folder = half === "ordinary" ? BACKUP : LARGE
+      expect((await storage.get(localStorageAccountName(TENANT), container, backupBlobName(`${folder}/${BACKUP_ASSIGNED_GROUPS_FILE}`))).data.toString()).toBe(fileBody)
       const modified = Buffer.concat(chunks)
       const offset = modified.indexOf(Buffer.from(fileBody))
       expect(offset).toBeGreaterThan(0)
@@ -496,6 +514,46 @@ describe("Group member remapping", () => {
     expect(posts).toHaveLength(1 + 4)
     expect(waits).toEqual([1000, 2000, 4000, 8000])
     expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(15_000)
+  })
+
+  const replicating = (ready: () => boolean, ids: string[]): GraphCall => async (_method, path, body) => {
+    if (path.startsWith("identity/conditionalAccess/policies")) return respond(200, { value: [] })
+    if (path === "groups") return respond(201, { id: CREATED })
+    if (path === `groups/${CREATED}/members/$ref` && ready()) return respond(204)
+    return live(...ids)(path, body) ?? respond(404)
+  }
+  const users = Array.from({ length: 10 }, (_, i) => ({ id: `20000000-0000-4000-8000-${String(i).padStart(12, "0")}`, type: "user" as const }))
+  const crowd = { ...file, groups: { ...file.groups, [STATIC]: { ...staticGroup, members: users } } }
+
+  it("gives every member the full 15 seconds while the group replicates", async () => {
+    // Real parallel waits: time only moves when the earliest wait ends.
+    let now = 0
+    const sleepers: Array<{ at: number; wake: () => void }> = []
+    setGroupReplicationWait(ms => new Promise(wake => { sleepers.push({ at: now + ms, wake }) }))
+    let done = false
+    const running = applyGroupResolutions(replicating(() => now >= 10_000, users.map(user => user.id)), [{ sourceGroupId: STATIC, action: "recreate" }], crowd, undefined, TENANT).finally(() => { done = true })
+    while (!done) {
+      await new Promise(resolve => setImmediate(resolve))
+      const next = sleepers.sort((a, b) => a.at - b.at).shift()
+      if (next) { now = Math.max(now, next.at); next.wake() }
+    }
+    expect((await running).results[0]).toMatchObject({ addedMembers: users.length, missingMembers: [] })
+    expect(now).toBeLessThanOrEqual(15_000)
+  })
+
+  it("stops waiting for the group after 15 seconds, not after 15 seconds per member", async () => {
+    let now = 0
+    const sleepers: Array<{ at: number; wake: () => void }> = []
+    setGroupReplicationWait(ms => new Promise(wake => { sleepers.push({ at: now + ms, wake }) }))
+    let done = false
+    const running = applyGroupResolutions(replicating(() => false, users.map(user => user.id)), [{ sourceGroupId: STATIC, action: "recreate" }], crowd, undefined, TENANT).finally(() => { done = true })
+    while (!done) {
+      await new Promise(resolve => setImmediate(resolve))
+      const next = sleepers.sort((a, b) => a.at - b.at).shift()
+      if (next) { now = Math.max(now, next.at); next.wake() }
+    }
+    expect((await running).results[0]).toMatchObject({ addedMembers: 0, missingMembers: users, warnings: [expect.stringContaining("still replicating")] })
+    expect(now).toBe(15_000)
   })
 
   it("does not retry other member failures", async () => {

@@ -11,6 +11,9 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
+#if REQUIRE_SIGNATURE
+using System.Runtime.InteropServices;
+#endif
 
 internal sealed class CertificateError : Exception { public CertificateError(string message) : base(message) { } }
 
@@ -24,6 +27,10 @@ internal static class CertificateProgram {
             object answer;
             var code = 0;
             try {
+#if REQUIRE_SIGNATURE
+                if (!Signature.Valid(System.Reflection.Assembly.GetExecutingAssembly().Location))
+                    throw new CertificateError("The Windows certificate helper has an invalid signature.");
+#endif
                 var input = new char[Limit + 1];
                 int read = 0, count;
                 using (var reader = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false)))
@@ -109,3 +116,45 @@ internal static class CertificateProgram {
         } finally { store.Close(); }
     }
 }
+
+#if REQUIRE_SIGNATURE
+internal static class Signature {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct FileInfo {
+        public uint size;
+        public string path;
+        public IntPtr file, subject;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct TrustData {
+        public uint size;
+        public IntPtr policy, sip;
+        public uint ui, revocation, choice;
+        public IntPtr file;
+        public uint state;
+        public IntPtr stateData, url;
+        public uint flags, context;
+    }
+
+    [DllImport("wintrust.dll", CharSet = CharSet.Unicode)]
+    static extern int WinVerifyTrust(IntPtr hwnd, ref Guid action, ref TrustData data);
+
+    public static bool Valid(string path) {
+        var info = new FileInfo { size = (uint)Marshal.SizeOf(typeof(FileInfo)), path = path };
+        var file = Marshal.AllocHGlobal(Marshal.SizeOf(info));
+        Marshal.StructureToPtr(info, file, false);
+        var data = new TrustData { size = (uint)Marshal.SizeOf(typeof(TrustData)), ui = 2, choice = 1, file = file, state = 1, flags = 0x1000 };
+        var action = new Guid("00aac56b-cd44-11d0-8cc2-00c04fc295ee");
+        var window = new IntPtr(-1);
+        try {
+            return WinVerifyTrust(window, ref action, ref data) == 0;
+        } finally {
+            data.state = 2;
+            WinVerifyTrust(window, ref action, ref data);
+            Marshal.DestroyStructure(file, typeof(FileInfo));
+            Marshal.FreeHGlobal(file);
+        }
+    }
+}
+#endif

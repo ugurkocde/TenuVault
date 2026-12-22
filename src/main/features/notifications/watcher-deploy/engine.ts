@@ -189,7 +189,9 @@ export function kickWatcherDeploy(deps: FeatureDeps, tenantId: string, actor: st
     }
   })
   map.set(key, { controller, promise })
-  void promise.catch(() => undefined)
+  // The request that started the setup has answered long before the setup ends.
+  const release = deps.holdAdministrator?.(tenantId)
+  void promise.catch(() => undefined).finally(() => release?.())
 }
 
 export async function startWatcherDeploy(
