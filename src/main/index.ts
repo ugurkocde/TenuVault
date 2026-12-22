@@ -144,7 +144,7 @@ import { tokenRouting } from "./auth/token-routing"
 import { AppSignIn, SWEEP_MS } from "./auth/app-sign-in"
 import { certificateHelper, listWindowsCertificates, signWithWindowsCertificate } from "./auth/windows-certificates"
 import { managedIdentityTokens } from "./auth/managed-identity"
-import { ADMINISTRATOR_NEEDED, APP_SIGN_IN_NAME, administratorTargets, type ReaderCredentialChoice } from "../shared/app-sign-in"
+import { ADMINISTRATOR_NEEDED, ADMIN_SESSION_MINUTES, APP_SIGN_IN_NAME, administratorTargets, type ReaderCredentialChoice } from "../shared/app-sign-in"
 import { readerSetupArguments } from "../shared/services/manifest"
 // The same setup script the docs site downloads and the card copies, bundled so Save writes it exactly.
 import readerSetupScript from "../../resources/New-TenuVaultBackupReader.ps1?raw"
@@ -2382,6 +2382,9 @@ async function bootstrap(): Promise<void> {
   }))
   handleTrusted("auth:endAdministratorSignIn", async (_event, tenantId: unknown) => {
     const tenant = appSignInTenant(tenantId)
+    if (appSignIn!.changing(tenant)) {
+      throw new Error(`A change is running with this administrator's sign-in. It is signed out after the change finishes, ${ADMIN_SESSION_MINUTES} minutes after its last use.`)
+    }
     if (appSignIn!.enabled(tenant)) await appSignIn!.end(tenant)
     return appSignIn!.state(tenant)
   })
