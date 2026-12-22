@@ -46,3 +46,8 @@ foreach ($file in $publisherFiles + @($dlls | ForEach-Object FullName)) {
     }
     Write-Output "Signature verified: $name"
 }
+# Release builds of this helper refuse to work when their own signature check fails. The answer can
+# name certificates of this computer, so it is not printed.
+$answer = '{"action":"list"}' | & $certificates
+if ($LASTEXITCODE -ne 0 -or $null -eq ($answer | ConvertFrom-Json).certificates) { throw 'The signed certificate helper does not run.' }
+Write-Output 'The signed certificate helper runs.'
