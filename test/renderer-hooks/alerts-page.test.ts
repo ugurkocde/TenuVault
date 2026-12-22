@@ -189,6 +189,27 @@ describe("the Alerts page", () => {
     expect((state.added as Array<{ title: string }>).map((rule) => rule.title)).toEqual(["Deletions and removed assignments", "Conditional Access changes", "Expiring credentials"])
   })
 
+  it("shows no setup command for a webhook header the watcher refuses", async () => {
+    const azureTenant = { id: 2, name: "Contoso", credentials: { tenantId: "11111111-1111-4111-8111-111111111111" }, resources: { storageAccountName: "tvbkp1234567890ab" } } as unknown as Tenant
+    const webhook: PublicChannel = { ...teams, id: "hook", kind: "webhook", title: "Old webhook", headerName: "X-Api-Key", hasSecret: true, signRequests: false }
+    const open = async (channel: PublicChannel) => {
+      state.status = { ...empty, channels: [channel], signedIn: true }
+      const dialogButton = await walkWizard(await render(AlertsTab, true, "/portal/alerts", azureTenant), "Finish setup")
+      act(() => dialogButton("Continue").click())
+      act(() => dialogButton("Continue").click())
+      const dialogs = document.body.querySelectorAll('[role="dialog"]')
+      const dialog = dialogs[dialogs.length - 1]!
+      act(() => (dialog.querySelectorAll('input[name="setup-azure"]')[2] as HTMLInputElement).click())
+      const shown = dialog.textContent!
+      for (const root of roots.splice(0)) act(() => root.unmount())
+      return shown
+    }
+    expect(await open(webhook)).toContain("-WebhookHeaderName X-Api-Key")
+    const refused = await open({ ...webhook, headerName: "X-TenuVault-Event-Id" })
+    expect(refused).toContain("Give that header another name")
+    expect(refused).not.toContain("New-TenuVaultNotificationWatcher.ps1")
+  })
+
   it("never hands over from a pasted setup block: it only fills the verified Azure setup", async () => {
     const guid = "11111111-1111-4111-8111-111111111111"
     const azureTenant = { id: 2, name: "Contoso", credentials: { tenantId: guid }, resources: { storageAccountName: "tvbkp1234567890ab", subscriptionId: "22222222-2222-4222-8222-222222222222", resourceGroupName: "rg-tenuvault-backups", resourceGroupLocation: "westeurope" } } as unknown as Tenant

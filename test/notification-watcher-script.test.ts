@@ -250,18 +250,20 @@ describe("Azure notification watcher scripts", () => {
     expect(first.actions).toEqual(["write TenuVaultWebhook encrypted=True", "write TenuVaultWebhookUrl encrypted=True", "remove TenuVaultWebhookSecret", "remove TenuVaultWebhookFormat", "remove TenuVaultWebhookPreset", "remove TenuVaultWebhookHeaderName"])
     expect(first.webhookNames).toEqual(["TenuVaultWebhook", "TenuVaultWebhookUrl"])
     expect(rerun).toMatchObject({ webhook: first.webhook, actions: [] })
-    const refused = rest.slice(0, 8)
+    const refused = rest.slice(0, 10)
     expect(refused.map((run) => run.error)).toEqual([
       expect.stringContaining("-WebhookUrl needs -WebhookSecret"),
       ...Array.from({ length: 4 }, () => expect.stringContaining("belong to the address in -WebhookUrl")),
       expect.stringContaining("datadog needs -WebhookSecret"),
       expect.stringContaining("sumo takes no -WebhookSecret"),
+      expect.stringContaining("-WebhookSecret is sent in a header"),
+      expect.stringContaining("-WebhookSecret is sent in a header"),
       expect.stringContaining("Azure refused"),
     ])
     for (const run of refused) expect(run).toMatchObject({ webhook: first.webhook, actions: [] })
-    const [signed, sumo, removed] = rest.slice(8)
+    const [signed, sumo, removed] = rest.slice(10)
     // Nothing of the previous preset is left, so a signing key is not sent in its header.
-    expect(JSON.parse(signed.webhook)).toEqual({ url: "https://b.example.test/", secret: "signing-key", format: "", preset: "", headerName: "" })
+    expect(JSON.parse(signed.webhook)).toEqual({ url: "https://b.example.test/", secret: "signing-k\u00e9y", format: "", preset: "", headerName: "" })
     expect(JSON.parse(sumo.webhook)).toEqual({ url: "https://c.example.test/", secret: "", format: "", preset: "sumo", headerName: "" })
     expect(removed.webhookNames).toEqual([])
   }, 120_000)
@@ -286,7 +288,7 @@ describe("Azure notification watcher scripts", () => {
   it.runIf(Boolean(pwsh))("keeps the secret out of the error text and the status and Retry-After of an answer", () => {
     const command = `. '${runbookFile}' -LibraryOnly
       $envelope = [pscustomobject]@{ eventId = 'e1'; type = 'backup.failed'; severity = 'info'; title = 't'; summary = 's'; occurredAt = '2026-10-17T01:00:00Z'; source = 'azure-watcher'; tenant = [pscustomobject]@{ id = 't'; name = 'n' }; details = @(); items = @(); moreCount = 0 }
-      foreach ($case in @(@(401, 'top-secret', 'denied for top-secret'), @(429, '429', 'HTTP 429'), @(0, 'top-secret', 'The format of value top-secret is invalid.'), @(500, 'top-secret', 'HTTP 500'), @(404, '', 'Not found: /receiver/v1/http/sumo-credential'), @(0, '', 'No route to /receiver/v1/http/sumo-credential'))) {
+      foreach ($case in @(@(401, 'top-secret', 'denied for top-secret'), @(429, '429', 'HTTP 429'), @(0, 'top-secret', 'The format of value top-secret is invalid.'), @(500, 'top-secret', 'HTTP 500'), @(404, '', 'Not found: /receiver/v1/http/sumo-credential'), @(0, '', 'No route to /receiver/v1/http/sumo-credential'), @(200, "line\`nbreak", ''))) {
         function Invoke-WebRequest { $e = [InvalidOperationException]::new($case[2]); if ($case[0]) { $e | Add-Member Response ([pscustomobject]@{ StatusCode = $case[0]; Headers = @{ 'Retry-After' = '7' } }) }; throw $e }
         try { Send-TvWebhook -Envelope $envelope -Url 'https://hooks.example.test/' -Secret $case[1] -Preset '' -HeaderName 'X-Key' -DeviceVersion '1' } catch { "$(Get-TvHttpStatus $_.Exception)|$(Get-TvRetryAfterSeconds $_.Exception 30)|$($_.Exception.Message)" }
       }`
@@ -298,6 +300,7 @@ describe("Azure notification watcher scripts", () => {
       // Sumo Logic's address is the credential, so no text of an answer or an exception is kept.
       "404|7|Webhook delivery failed with HTTP 404.",
       "0|30|Webhook delivery failed without a usable answer (InvalidOperationException).",
+      expect.stringMatching(/^400\|\d+\|The webhook secret does not fit/),
     ])
   }, 60_000)
 
@@ -606,6 +609,13 @@ describe("Azure notification watcher scripts", () => {
     expect(run.state.pendingEnvelopes.every((entry: { attempts: number }) => entry.attempts === 0)).toBe(true)
     expect(run.state.destinationCooldowns.webhook).toBeTruthy()
     expect(run.state.deadEnvelopes).toEqual([])
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("reports a missing webhook secret on a run without alerts", () => {
+    const [run] = runDeliveryHarness(["-Scenario", "quiet", "-WebhookPreset", "datadog"])
+    expect(run.posts).toEqual([])
+    expect(run.heartbeat.lastError).toContain("The webhook preset datadog needs a secret")
+    expect(runDeliveryHarness(["-Scenario", "quiet"])[0].heartbeat.lastError).toBeNull()
   }, 60_000)
 
   it.runIf(Boolean(pwsh)).each([400, 404])("fails the watcher job and ends delivery retries immediately after HTTP %s", (status) => {

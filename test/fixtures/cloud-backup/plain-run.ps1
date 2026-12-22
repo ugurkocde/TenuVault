@@ -68,7 +68,9 @@ function Invoke-TvHttp {
                 $length = $script:backupBlobs[$Headers["x-ms-copy-source"]]
                 if ($script:copyScenario -eq "wrong-size" -and $targetUri.AbsolutePath -like "*/Baseline*") { $length++ }
                 $script:backupBlobs[$Uri] = $length
-                if ($script:copyScenario -eq "data-retry" -and $targetUri.AbsolutePath -like "*/Baseline*") {
+                if (($script:copyScenario -eq "data-retry" -and $targetUri.AbsolutePath -like "*/Baseline*") -or
+                    ($script:copyScenario -eq "manifest-retry" -and $targetUri.AbsolutePath -like "*/metadata.json") -or
+                    ($script:copyScenario -eq "owner-retry" -and $targetUri.AbsolutePath -like "*/.tenuvault-owner.json")) {
                     # The service committed the blob before reporting a retryable error. Run the
                     # real HTTP retry code, with Azure rejecting the retried create-only request.
                     return & $invokeRunbookHttp @PSBoundParameters
@@ -91,7 +93,7 @@ function Invoke-TvHttp {
                 $name = [Security.SecurityElement]::Escape([uri]::UnescapeDataString($key.Substring($container.Length)))
                 "<Blob><Name>$name</Name><Properties><Content-Length>$($script:backupBlobs[$key])</Content-Length><Etag>0x8D9126CC8255C5D</Etag></Properties></Blob>"
             }
-            return @{ Status = 200; Text = "<EnumerationResults><Blobs>$blobs</Blobs><NextMarker>$next</NextMarker></EnumerationResults>" }
+            return @{ Status = 200; Text = "$([char]0xFEFF)<?xml version=`"1.0`" encoding=`"utf-8`"?><EnumerationResults><Blobs>$blobs</Blobs><NextMarker>$next</NextMarker></EnumerationResults>" }
         }
     }
     if ($script:failAuditReceipt -and $Uri -like "*/tenuvault-backup-results/audit-receipts/*") { throw [TvHttpError]::new(403, "Audit receipt denied") }
@@ -108,7 +110,7 @@ function Invoke-TvHttp {
         }
     }
     if ($Uri -like "*/tenuvault-backup-results?*comp=list*") {
-        $text = "<EnumerationResults><Blobs /><NextMarker /></EnumerationResults>"
+        $text = "$([char]0xFEFF)<EnumerationResults><Blobs /><NextMarker /></EnumerationResults>"
     } elseif (($Uri -like "*/tenuvault-backup-results/audit-*/*" -or $Uri -like "*/intune-backups/cloud-backup-status-*") -and $Method -eq "Get") {
         throw [TvHttpError]::new(404, "HTTP 404")
     } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/applePushNotificationCertificate") {
@@ -168,7 +170,8 @@ if ($SecondaryCopyTests) {
         $task.SetResult($response)
         return $task.Task
     }
-    foreach ($scenario in "verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-denied", "malformed", "off") {
+    foreach ($scenario in "verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "off") {
+        $script:CopyLimitMinutes = if ($scenario -eq "no-time") { -1 } else { 150 }
         $target = switch ($scenario) {
             "malformed" { $secondaryId.Replace("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", ("-" * 36)) }
             "off" { "off" }

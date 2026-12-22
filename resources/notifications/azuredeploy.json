@@ -54,7 +54,7 @@
       "type": "securestring",
       "defaultValue": "",
       "metadata": {
-        "description": "Optional secret for webhook posts. The presets splunk-raw, datadog and elastic-agent always send it in their own header, sumo does not use it. A generic webhook sends it in webhookHeaderName, or, when that is empty, never sends it and uses it as the HMAC signing key: each post then carries X-TenuVault-Timestamp and X-TenuVault-Signature headers. Stored as an encrypted Automation variable."
+        "description": "Secret for webhook posts. Required for the presets splunk-raw and datadog, optional otherwise. The presets splunk-raw, datadog and elastic-agent always send it in their own header, sumo does not use it. A generic webhook sends it in webhookHeaderName, or, when that is empty, never sends it and uses it as the HMAC signing key: each post then carries X-TenuVault-Timestamp and X-TenuVault-Signature headers. Stored as an encrypted Automation variable."
       }
     },
     "webhookFormat": {
@@ -177,7 +177,7 @@
     },
     "runbookUri": {
       "type": "string",
-      "defaultValue": "https://raw.githubusercontent.com/ugurkocde/TenuVault/999475422d42c9d76fa01573d28e67f10474b29f/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1",
+      "defaultValue": "https://raw.githubusercontent.com/ugurkocde/TenuVault/0038331f1d4f09187e839008974701a606894762/resources/runbooks/Invoke-TenuVaultNotificationCheck.ps1",
       "metadata": {
         "description": "The default URL pins the same runbook as the desktop installer to a GitHub commit. You can supply your own copy."
       }
