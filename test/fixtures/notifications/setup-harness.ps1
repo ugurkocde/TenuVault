@@ -200,22 +200,24 @@ try {
         "webhook-urls" {
             foreach ($url in ($UrlsJson | ConvertFrom-Json)) {
                 foreach ($name in @("WebhookUrl", "TeamsWebhookUrl")) {
-                    Invoke-Failing @{ $name = $url }
+                    $extra = @{ $name = $url }
+                    if ($name -eq "WebhookUrl") { $extra.WebhookSecret = "" }
+                    Invoke-Failing $extra
                 }
             }
         }
         "webhook" {
-            $first = @{ WebhookUrl = "https://a.example.test/"; WebhookSecret = "one" }
+            $first = @{ WebhookUrl = "https://a.example.test/"; WebhookSecret = "one"; WebhookPreset = "datadog" }
             Invoke-Setup $first
             Invoke-Setup
+            Invoke-Setup @{ WebhookFormat = "flat-json" }
             Invoke-Failing @{ WebhookUrl = "https://b.example.test/" }
+            Invoke-Failing @{ WebhookSecret = "two" }
+            Invoke-Failing @{ WebhookPreset = "generic" }
             Invoke-Failing @{ WebhookHeaderName = "Authorization" }
-            Invoke-Failing @{ WebhookPreset = "splunk-raw" }
-            Invoke-Setup @{ WebhookFormat = "cef" }
-            Invoke-Setup @{ WebhookFormat = "" }
-            Invoke-Failing @{ WebhookPreset = "datadog"; WebhookSecret = "" }
-            Invoke-Failing @{ WebhookPreset = "sumo"; WebhookSecret = "x" }
-            Invoke-Setup @{ WebhookUrl = "https://b.example.test/"; WebhookSecret = "two"; WebhookPreset = "datadog" }
+            Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookPreset = "datadog"; WebhookSecret = "" }
+            Invoke-Failing @{ WebhookUrl = "https://b.example.test/"; WebhookPreset = "sumo"; WebhookSecret = "x" }
+            Invoke-Setup @{ WebhookUrl = "https://b.example.test/"; WebhookSecret = "signing-key" }
             Invoke-Setup @{ WebhookUrl = "https://c.example.test/"; WebhookPreset = "sumo" }
             $global:TvFailVariable = "TenuVaultWebhookPreset"
             Invoke-Failing @{ WebhookUrl = "https://d.example.test/"; WebhookSecret = "three"; WebhookPreset = "splunk-raw" }
@@ -223,8 +225,6 @@ try {
             $global:TvOwner = "watcher"
             Invoke-Failing $first
             $global:TvOwner = ""
-            $global:TvVariables.Remove("TenuVaultWebhookSecret")
-            Invoke-Failing @{ WebhookUrl = "https://e.example.test/"; WebhookPreset = "splunk-raw" }
         }
         "schedules" {
             # A schedule of someone else with a similar name is never touched.

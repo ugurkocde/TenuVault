@@ -86,10 +86,9 @@
 
 .PARAMETER WebhookUrl
     Optional https URL that receives one POST per event. Stored as an encrypted
-    Automation variable. When the watcher already has a webhook secret, pass
-    -WebhookSecret with -WebhookUrl, -WebhookPreset or -WebhookHeaderName: a stored
-    secret is never kept for another address, preset or header. -WebhookSecret ""
-    removes the secret.
+    Automation variable. It replaces the saved webhook as a whole: pass
+    -WebhookSecret with it ("" for none) and the format, preset and header name you
+    need. Without -WebhookUrl, the saved webhook stays as it is.
 
 .PARAMETER WebhookSecret
     Optional shared secret. Without -WebhookHeaderName, deliveries carry an HMAC
@@ -102,19 +101,19 @@
 .PARAMETER WebhookFormat
     Optional webhook body format: envelope-v1 (Standard JSON, the default),
     flat-json (one flat object per event) or cef (one ArcSight CEF line). Use the
-    format of the TenuVault webhook channel. Written only when passed; "" clears it.
+    format of the TenuVault webhook channel. It can also be changed alone.
 
 .PARAMETER WebhookPreset
     Optional destination preset of the TenuVault webhook channel: generic,
     splunk-raw, datadog, sumo or elastic-agent. splunk-raw puts "Splunk " in front
     of the secret, datadog sends the Datadog log array, sumo sends no secret.
-    Written only when passed; "" clears it.
+    Needs -WebhookUrl.
 
 .PARAMETER WebhookHeaderName
     Optional header that carries -WebhookSecret on a generic webhook or an Elastic
     Agent (X-Elastic-Secret when empty). splunk-raw and datadog always use their own
-    header. Written only when passed; "" clears it, so the secret of a generic
-    webhook is the signing key again.
+    header. Needs -WebhookUrl. Without it, the secret of a generic webhook is the
+    signing key.
 
 .PARAMETER TeamsWebhookUrl
     Optional Teams Workflows webhook URL that receives an Adaptive Card per event.
@@ -323,11 +322,23 @@ $presetFormats = @{ "splunk-raw" = @("flat-json", "cef", "envelope-v1"); "datado
 if ($WebhookPreset -and $WebhookFormat -and $presetFormats.ContainsKey($WebhookPreset) -and $presetFormats[$WebhookPreset] -notcontains $WebhookFormat) {
     throw "-WebhookPreset $WebhookPreset takes -WebhookFormat $($presetFormats[$WebhookPreset] -join ', ')."
 }
-$webhookSettingNames = @("WebhookUrl", "WebhookSecret", "WebhookFormat", "WebhookPreset", "WebhookHeaderName")
-$changesWebhook = @($webhookSettingNames | Where-Object { $PSBoundParameters.ContainsKey($_) }).Count -gt 0
-if ($WebhookPreset -eq "sumo" -and $WebhookSecret) { throw "-WebhookPreset sumo takes no -WebhookSecret: the address is the credential." }
-if ($WebhookPreset -in @("splunk-raw", "datadog") -and $PSBoundParameters.ContainsKey("WebhookSecret") -and -not $WebhookSecret) {
-    throw "-WebhookPreset $WebhookPreset needs -WebhookSecret."
+# -WebhookUrl describes the webhook as a whole: what is not passed with it is cleared, and the
+# secret has to be named. A stored secret or header can so never reach another address, and
+# nothing has to be read back. Only the body format may change on its own.
+$webhookSettings = @{}
+if ($WebhookUrl) {
+    if ($WebhookPreset -eq "sumo") {
+        if ($WebhookSecret) { throw "-WebhookPreset sumo takes no -WebhookSecret: the address is the credential." }
+    } elseif (-not $PSBoundParameters.ContainsKey("WebhookSecret")) {
+        throw "-WebhookUrl needs -WebhookSecret: a stored secret is never kept. Pass it again, or -WebhookSecret '' to send without one. To keep the webhook as it is, leave out -WebhookUrl."
+    } elseif ($WebhookPreset -in @("splunk-raw", "datadog") -and -not $WebhookSecret) {
+        throw "-WebhookPreset $WebhookPreset needs -WebhookSecret."
+    }
+    $webhookSettings = @{ WebhookUrl = $WebhookUrl; WebhookSecret = $WebhookSecret; WebhookFormat = $WebhookFormat; WebhookPreset = $WebhookPreset; WebhookHeaderName = $WebhookHeaderName }
+} elseif ($WebhookSecret -or $WebhookPreset -or $WebhookHeaderName) {
+    throw "-WebhookSecret, -WebhookPreset and -WebhookHeaderName belong to the address in -WebhookUrl. Pass it with them."
+} elseif ($PSBoundParameters.ContainsKey("WebhookFormat")) {
+    $webhookSettings = @{ WebhookFormat = $WebhookFormat }
 }
 if ($MailSender -and $MailSender -notmatch "^[^@\s]+@[^@\s]+$") {
     throw "-MailSender '$MailSender' is not an email address or user principal name."
@@ -365,7 +376,7 @@ if ((-not $Remove) -and -not (Test-Path $runbookPath)) {
 }
 # Validate the alerts file before making any changes in Azure.
 $alertRulesJson = ""
-if (-not $Remove -and ($PSBoundParameters.ContainsKey("AlertRulesPath") -or $changesWebhook)) {
+if (-not $Remove -and ($PSBoundParameters.ContainsKey("AlertRulesPath") -or $webhookSettings.Count)) {
     . $runbookPath -LibraryOnly
 }
 if (-not $Remove -and $AlertRulesPath) {
@@ -519,8 +530,8 @@ function Update-TvWatcherAlerts {
 }
 
 # Changes the webhook as one step: a watcher run reads these variables under the same lease.
-# With a new address, the old one is cleared first and the new one written last, so a run
-# after an interrupted change sends nothing instead of a credential to the wrong address.
+# The old address is cleared first and the new one written last, so a run after an
+# interrupted change sends nothing instead of a credential to the wrong address.
 function Update-TvWatcherWebhook {
     param($Client, [System.Collections.IDictionary]$Settings)
     $lease = Enter-TvWatcherStateLease -Client $Client -Unchanged "The webhook settings were not changed."
@@ -692,18 +703,6 @@ if (-not $automationAccount) {
     return
 }
 
-# Checked before anything else is changed. Encrypted variables cannot be read back, so a stored
-# secret cannot be matched to the address it was entered for.
-if ($changesWebhook -and -not $PSBoundParameters.ContainsKey("WebhookSecret") -and $WebhookPreset -ne "sumo") {
-    $storedSecret = Get-AzAutomationVariable -ResourceGroupName $ResourceGroupName `
-        -AutomationAccountName $AutomationAccountName -Name "TenuVaultWebhookSecret" -ErrorAction SilentlyContinue
-    # A stored signing key would otherwise go out in the new header as it is.
-    if ($storedSecret -and ($WebhookUrl -or $WebhookPreset -or $WebhookHeaderName)) {
-        throw "The watcher may already hold a webhook secret, and a stored secret is never kept for another address, preset or header. Pass -WebhookSecret again, or -WebhookSecret '' to send without one. To keep the webhook as it is, leave out -WebhookUrl, -WebhookPreset and -WebhookHeaderName."
-    }
-    if ($WebhookPreset -in @("splunk-raw", "datadog") -and -not $storedSecret) { throw "-WebhookPreset $WebhookPreset needs -WebhookSecret." }
-}
-
 # The identity can take a short while to appear in the resource view after creation.
 $principalId = Get-TenuVaultAutomationPrincipalId
 $deadline = [DateTime]::UtcNow.AddMinutes(5)
@@ -792,14 +791,7 @@ Set-TenuVaultAutomationVariable -Name "TenuVaultTenantId" -Value $TenantId
 if ($TenantName) { Set-TenuVaultAutomationVariable -Name "TenuVaultTenantName" -Value $TenantName }
 Set-TenuVaultAutomationVariable -Name "TenuVaultStorageAccount" -Value $StorageAccountName
 if ($TeamsWebhookUrl) { Set-TenuVaultAutomationVariable -Name "TenuVaultTeamsWebhookUrl" -Value $TeamsWebhookUrl -Encrypted $true }
-# Each webhook setting is written only when passed, and "" clears it, so a rerun without
-# them keeps what the watcher sends today.
-if ($changesWebhook -and $PSCmdlet.ShouldProcess("Automation variables of the webhook", "Write webhook settings")) {
-    $webhookSettings = @{}
-    foreach ($name in $webhookSettingNames) {
-        if ($PSBoundParameters.ContainsKey($name)) { $webhookSettings[$name] = [string]$PSBoundParameters[$name] }
-    }
-    if ($WebhookPreset -eq "sumo") { $webhookSettings["WebhookSecret"] = "" }
+if ($webhookSettings.Count -and $PSCmdlet.ShouldProcess("Automation variables of the webhook", "Write webhook settings")) {
     Update-TvWatcherWebhook -Client $container.BlobContainerClient -Settings $webhookSettings
 }
 if ($MailSender) { Set-TenuVaultAutomationVariable -Name "TenuVaultMailSender" -Value $MailSender }

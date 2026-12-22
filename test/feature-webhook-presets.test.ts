@@ -226,6 +226,14 @@ describe("webhook presets and formats", () => {
     expect(outboxOf(w.deps, TENANT_A)[0]).toMatchObject({ state: "pending", lastStatus: 429, sentAs: { preset: "datadog", host: "hooks.example.test", headerName: "DD-API-KEY" } })
   })
 
+  it("shows a queued delivery as not sent yet", async () => {
+    const w = world()
+    const created = await addChannel(w, { preset: "datadog", headerValue: "dd-key" })
+    await emit(w.deps, TENANT_A, sampleEnvelope(), { channelIds: [created.body.channel.id], deferFlush: true })
+    const detail = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-delivery", deliveryId: outboxOf(w.deps, TENANT_A)[0]!.id })
+    expect(detail.body.request).toMatchObject({ queued: true, rebuilt: false, preset: "datadog" })
+  })
+
   it("says when the names that were sent are left out of the view", async () => {
     const w = world()
     const created = await addChannel(w, { includeActor: true })

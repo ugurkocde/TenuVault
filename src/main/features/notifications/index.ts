@@ -472,7 +472,8 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       // A webhook delivery shows the request as it was built, with secrets and the address path hidden.
       const sentAs = entry.sentAs ?? (channel?.kind === "webhook" ? sentAsFor(deps, tenantId, channel) : null)
       const actorAllowed = Boolean(channel && resolveIncludeActor(channel, auditWatchOf(deps, tenantId)?.includeActor))
-      const request = sentAs ? describeWebhookRequest(entry.envelope, sentAs, actorAllowed, !entry.sentAs) : null
+      const queued = entry.attempts === 0 && entry.lastStatus === null
+      const request = sentAs ? { ...describeWebhookRequest(entry.envelope, sentAs, actorAllowed, !entry.sentAs && !queued), queued } : null
       return { id: entry.id, state: entry.state, attempts: entry.attempts, lastError: entry.lastError, sentAt: entry.sentAt, channelTitle: entry.channelTitle, channelKind: channel?.kind ?? null, envelope, request }
     },
 

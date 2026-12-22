@@ -323,7 +323,7 @@ function WebhookRequestPanel({ request }: { request: NonNullable<DeliveryDetail[
         ))}
       </dl>
       <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap break-all rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0} aria-label={ui("notifications.requestBodyAsSent")}>{request.body}</pre>
-      <p className="text-xs text-gray-500">{request.rebuilt ? ui("notifications.builtWithThisChannelsSettings") : request.redacted ? ui("notifications.theBodyAsSentWithoutNames") : ui("notifications.theBodyAsItWasSent")}</p>
+      <p className="text-xs text-gray-500">{request.queued ? ui("notifications.notSentYetBuiltWith") : request.rebuilt ? ui("notifications.builtWithThisChannelsSettings") : request.redacted ? ui("notifications.theBodyAsSentWithoutNames") : ui("notifications.theBodyAsItWasSent")}</p>
     </div>
   )
 }
@@ -626,8 +626,10 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
     setPreset(next)
     setFormat(picked[next] ?? (next === "generic" ? "envelope-v1" : info.formats[0]!))
     setHeaderName(info.headerName ?? (next === stored.preset ? channel?.headerName ?? "" : ""))
-    // A secret typed for one platform is never saved for another.
+    // An address and a secret typed for one platform are never saved for another.
+    setUrl("")
     setHeaderValue("")
+    setClearSecret(false)
     // Signing is left as it is: a preset without a secret hides it and the save leaves it out.
   }
   const [rows, setRows] = useState<RecipientRow[]>(
@@ -682,7 +684,8 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
       if (url.trim()) body.url = url.trim()
       if (kind === "webhook") {
         if (preset !== stored.preset) body.preset = preset
-        if (format !== stored.format) body.format = format
+        // A new preset would otherwise start with its own default format.
+        if (format !== stored.format || preset !== stored.preset) body.format = format
         if (!usesSecret) {
           // Sumo Logic takes no secret; the server removes a stored one.
         } else if (clearSecret) body.clearSecret = true
