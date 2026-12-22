@@ -346,7 +346,8 @@ if ($WebhookUrl) {
         elseif (-not $WebhookSecret) { "NO secret and no signature" }
         elseif ($WebhookHeaderName -or $WebhookPreset -in @("splunk-raw", "datadog", "elastic-agent")) { "the secret in its header" }
         else { "a signature made with the secret" }
-    Write-Host "The watcher will send webhook alerts with $sentWith."
+    # Only the host: the rest of an address can be the credential.
+    Write-Host "The watcher will send webhook alerts to $(([uri]$WebhookUrl).Host) with $sentWith."
     $webhookSettings = [ordered]@{ url = $WebhookUrl; secret = "$WebhookSecret"; format = "$WebhookFormat".ToLowerInvariant(); preset = "$WebhookPreset".ToLowerInvariant(); headerName = "$WebhookHeaderName" }
 } elseif (@("WebhookSecret", "WebhookFormat", "WebhookPreset", "WebhookHeaderName") | Where-Object { $PSBoundParameters.ContainsKey($_) }) {
     throw "-WebhookSecret, -WebhookFormat, -WebhookPreset and -WebhookHeaderName belong to the address in -WebhookUrl. Pass it with them."
