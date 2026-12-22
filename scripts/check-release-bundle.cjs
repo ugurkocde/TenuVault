@@ -8,6 +8,8 @@ const labVersion = /\b\d+\.\d+\.\d+-lab\b/i
 // The backup schemas and setup tooling share scope names with restore. These markers belong
 // only to the privileged restore adapters, temporary consent and cleanup.
 const privilegedRestoreMarkers = /entra-app-metadata|entra-privileged|function directory9bIO\b|\bAppMetadataAccess\b|Application restore uses a broad permission\./
+// The comment Rolldown writes before every module unless attachDebugInfo is "none".
+const sourceRegion = /^\s*\/\/ ?(?:#region )?(?:\.\.\/)*(?:src|node_modules)\/\S+\.[cm]?[jt]sx?$/m
 const sourceFile = /\.(?:[cm]?js|json|html|map|css)$/
 
 function checkPrivilegedRestoreOff(contents, path) {
@@ -23,6 +25,7 @@ function checkReleaseBundle(root, version = require("../package.json").version) 
     const path = join(entry.parentPath, entry.name)
     const contents = readFileSync(path, "utf8")
     checkPrivilegedRestoreOff(contents, path)
+    if (sourceRegion.test(contents)) throw new Error(`Source file paths found in release bundle: ${path}`)
     // Dispatch checks and the stable pack snapshot in test/final-scope.test.ts enforce the stable scope.
     if (contents.includes("expanded-entra-lab-scope")) throw new Error(`Expanded Entra scope found in release bundle: ${path}`)
     if (labMarkers.test(contents) || labFixture.test(contents) || labVersion.test(contents)) throw new Error(`Lab build content found in release bundle: ${path}`)
