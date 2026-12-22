@@ -285,13 +285,15 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
   cooldowns.set(deps, cooldown)
   const throttled = new Set<string>()
   const now = deps.now()
-  const due = outboxOf(deps, tenant).filter((entry) => entry.state === "pending" && Date.parse(entry.nextAttemptAt) <= now.getTime())
+  const dueNow = () => outboxOf(deps, tenant).filter((entry) => entry.state === "pending" && Date.parse(entry.nextAttemptAt) <= deps.now().getTime())
+  const due = dueNow()
   for (const [channelKey, until] of cooldown) {
     if (until <= now.getTime()) cooldown.delete(channelKey)
   }
-  const deliver = async (entries: typeof due): Promise<FlushResult> => {
+  const deliver = async (entries: typeof due): Promise<FlushResult & { held: boolean }> => {
     let sent = 0
     let failed = 0
+    let held = false
     for (const entry of entries) {
       if (options.signal?.aborted) break
       const channelKey = `${tenant}:${entry.channelId}`
@@ -332,9 +334,30 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
         failed++
       }
       // A collector that cannot be reached now holds the rest of its queue until the next pass.
-      if (channel.kind === "syslog" && !result.ok && !permanent) break
+      if (channel.kind === "syslog" && !result.ok && !permanent) {
+        held = true
+        break
+      }
     }
-    return { sent, failed }
+    return { sent, failed, held }
+  }
+  // Nobody starts a syslog queue again while it runs, so it also takes what was queued meanwhile.
+  const drainSyslog = async (queue: string, channelId: string, entries: typeof due): Promise<FlushResult> => {
+    const total = { sent: 0, failed: 0 }
+    const tried = new Set<string>()
+    try {
+      for (let next = entries; next.length > 0; next = dueNow().filter((entry) => entry.channelId === channelId && !tried.has(entry.id))) {
+        for (const entry of next) tried.add(entry.id)
+        const { sent, failed, held } = await deliver(next)
+        total.sent += sent
+        total.failed += failed
+        if (held || options.signal?.aborted) break
+      }
+      return total
+    } finally {
+      // Together with the last look at the outbox, so no event can slip in between.
+      active.delete(queue)
+    }
   }
   const kinds = new Map(channelsOf(deps, tenant).map((channel) => [channel.id, channel.kind]))
   const queues = new Map<string, typeof due>()
@@ -345,7 +368,7 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
   const started: Array<Promise<FlushResult>> = []
   for (const [queue, entries] of queues) {
     if (active.has(queue)) continue
-    const run = deliver(entries).finally(() => active.delete(queue))
+    const run: Promise<FlushResult> = queue === `${tenant}:` ? deliver(entries).finally(() => active.delete(queue)) : drainSyslog(queue, entries[0]!.channelId, entries)
     active.set(queue, run)
     if (queue === `${tenant}:` || !options.background) started.push(run)
     else run.catch(() => undefined)
