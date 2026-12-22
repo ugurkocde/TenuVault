@@ -413,6 +413,35 @@ describe("monthly and yearly copies", () => {
     expect(f.files(june.ordinary)).toBe(2)
   })
 
+  it("does not retry the first delete after the settings changed during the wait", async () => {
+    let attempts = 0
+    const f = azure({ tiers: { retentionMonths: 1 }, override: (method, name) => {
+      if (method !== "DELETE" || !name.includes(june.ordinary) || ++attempts > 4) return undefined
+      f.settings.tiers = { retentionMonths: 2 }
+      return new Response("<Error><Code>ServerBusy</Code></Error>", { status: 503 })
+    } })
+    const june = f.seed("2026-06-25T02:00:00Z")
+    f.seed("2026-07-25T02:00:00Z")
+    vi.setSystemTime(new Date("2026-11-20T12:00:00Z"))
+    const running = f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(logOf(await running)).toContain("The retention settings changed during cleanup")
+    // The deletes of one backup start side by side, but none is sent again.
+    expect(attempts).toBeLessThanOrEqual(2)
+    expect(f.files(june.ordinary)).toBe(2)
+  })
+
+  it("removes expired item-only retries while copies are kept", async () => {
+    const f = azure({ tiers: { retentionMonths: 6 } })
+    const july = f.seed("2026-07-25T02:00:00Z")
+    const retry = "backup-retry-2026-07-26-020000"
+    f.write(`${retry}/DeviceCategories/one.json`, policy)
+    f.write(`${retry}/metadata.json`, { BackupFolder: retry, TenantId: TENANT, RunId: "retry", RetryOf: "run", Status: "Success", Failures: 0, Items: { "DeviceCategories/one": { file: "one.json", sha256: sha256(policy) } }, ItemCounts: { DeviceCategories: 1, TotalPolicies: 1 } })
+    await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    expect(f.files(retry)).toBe(0)
+    expect(f.files(july.ordinary)).toBe(2)
+  })
+
   it("leaves other tenants alone and does not count their backups or those that name no tenant", async () => {
     const f = azure({ tiers: { retentionMonths: 1 } })
     const own = f.seed("2026-07-05T02:00:00Z"), foreign = f.seed("2026-07-25T02:00:00Z", "ordinary", {}, OTHER), untagged = f.seed("2026-07-20T02:00:00Z", "ordinary", {}, null)

@@ -174,12 +174,13 @@ export default function BackupRestorePage() {
   const keepsCopies = !!(rule?.retentionMonths || rule?.retentionYears)
   const tiers = useMemo(() => {
     if (!rule || !keepsCopies || rule.days === 0) return null
-    const candidates = captures.flatMap((backup) => {
-      const time = retentionBackupTime(backup.id)
-      return time === null || !backup.retentionQuality ? [] : [{ id: backup.id, time, quality: backup.retentionQuality }]
+    const unread = (backupList.unread ?? []).map((id) => ({ id, retentionQuality: "unknown" as const }))
+    const candidates = [...captures, ...unread].flatMap(({ id, retentionQuality }) => {
+      const time = retentionBackupTime(id)
+      return time === null || !retentionQuality ? [] : [{ id, time, quality: retentionQuality }]
     })
     return selectRetentionTiers(candidates, new Date(), rule.days, rule).tiers
-  }, [captures, keepsCopies, rule])
+  }, [backupList.unread, captures, keepsCopies, rule])
   const retentionMessage = keepsCopies ? null : retentionNote(plan, captures, new Date())
   const isLoading = backupList.loading && backupList.backups === null
   // The tenant and storage the list is for. Notices are keyed by it, so their state, such as a check

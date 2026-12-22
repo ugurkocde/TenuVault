@@ -44,8 +44,16 @@ import { grantedPermissions } from "../../shared/services/token"
 import { MAX_ITEM_ERRORS, type BackupNotice, type BackupResults, type BackupTypeResult } from "../../shared/backup-results"
 import { classifyAnswer, coverageOf, recordedCoverage, manifestOutcomes, nothingRead, nothingReadReason, signInRefused, skipReason, type Coverage, type RunOutcomes, type SkipCause, type TypeOutcome } from "../../shared/backup-outcomes"
 
+/** The deletions of one pass. The first check runs before every backup, the second before every attempt to start deleting one. */
+type PendingCleanup = (beforeDelete: () => void, checkRule: () => void) => Promise<number>
+
 /** Longest wait for the length of a container policy, with sign-in and the search for a moved account. */
 const POLICY_LOOKUP_TIMEOUT_MS = 60_000
+
+/** Not retried: the whole cleanup ends and starts again with the new settings on the next run. */
+class RetentionSettingsError extends FetchApplicationError {
+  constructor() { super(new Error("The retention settings changed during cleanup")) }
+}
 
 class RetentionClockError extends Error {
   constructor(message: string, readonly untrustedSource = false) {
@@ -1710,7 +1718,7 @@ export class BackupEngine {
         const now = checkClock()
         this.updateTimeDeferral(timeProgressKey, false)
         const keyFingerprint = limits ? this.deps.recoveryKeyFingerprint?.() : undefined
-        const pending: Array<(checkClock: () => void) => Promise<number>> = []
+        const pending: PendingCleanup[] = []
         const current = isLargeBackup(backupFolder) ? committedLargeManifest : metadata
         const written = new Map<string, Record<string, unknown>>()
         if (current) written.set(backupFolder, current)
@@ -1721,14 +1729,15 @@ export class BackupEngine {
         if (mixed && committedLargeManifest) {
           unreadableLarge = await this.applyRetention(job, retentionStorage, largeFolder, committedLargeManifest, pending, retentionNetwork.signal, now, keyFingerprint, limits, mixed, undefined, days, tiers)
         }
+        const checkRule = () => { if (retentionRule() !== plannedRule) throw new RetentionSettingsError() }
         const beforeDelete = () => {
           checkClock()
-          if (retentionRule() !== plannedRule) throw new Error("The retention settings changed during cleanup")
+          checkRule()
           if (limits && keyFingerprint !== this.deps.recoveryKeyFingerprint?.()) throw new Error("The recovery key changed during retention")
         }
         beforeDelete()
         let deletionWarnings = 0
-        for (const apply of pending) deletionWarnings += await apply(beforeDelete)
+        for (const apply of pending) deletionWarnings += await apply(beforeDelete, checkRule)
         if (tiers?.count) this.write(job, `Kept ${tiers.count} older backup${tiers.count === 1 ? "" : "s"} for monthly or yearly retention.`, "info")
         if (tiers?.unread) {
           retentionWarnings++
@@ -1894,7 +1903,7 @@ export class BackupEngine {
    * either count as this tenant's unless the container also holds a backup recorded as another
    * tenant's, or one whose metadata or marker cannot be read.
    */
-  private async applyRetention(job: BackupJob, storage: BlobWriter, current: string, written: Record<string, unknown> | null, pending: Array<(checkClock: () => void) => Promise<number>>, signal: AbortSignal, now: number, keyFingerprint?: string, limits?: RetentionLimits, mixed = false, writtenCompanion?: Record<string, unknown> | null, days = this.deps.retentionDays?.(job.tenantId) ?? 0, tiers?: TierCopies): Promise<number> {
+  private async applyRetention(job: BackupJob, storage: BlobWriter, current: string, written: Record<string, unknown> | null, pending: PendingCleanup[], signal: AbortSignal, now: number, keyFingerprint?: string, limits?: RetentionLimits, mixed = false, writtenCompanion?: Record<string, unknown> | null, days = this.deps.retentionDays?.(job.tenantId) ?? 0, tiers?: TierCopies): Promise<number> {
     if (days <= 0) return 0
     const cutoff = now - days * DAY_MS
     const metered = () => limits ? storage.withBudget(new RetentionBudget(limits)) : storage
@@ -3324,7 +3333,7 @@ export class BackupEngine {
         if ((await protectionOf(metered(), prefix))?.answered) this.reportsProtection.add(job.storageAccountName)
       }
     }
-    pending.push(async beforeDelete => {
+    pending.push(async (beforeDelete, checkRule) => {
       let warnings = replacementChangedDuringRun ? 1 : 0
       let completedPlan = !replacementChangedDuringRun
       let leaseAcquiredThisRun = false
@@ -3458,6 +3467,8 @@ export class BackupEngine {
           state.deletions[primaryPrefix] = journal
           saveProgress()
           let deleted = 0
+          // A retry can wait for a while. Until the first file is gone, the backup can still be kept.
+          const begun = journal.deleted.length > 0 || Boolean(journal.absent?.length)
           let remaining = names.reduce((sum, name) => sum + size(name), 0)
           const expectedReplacements: ExpectedReplacement[] | undefined = localStorage
             ? unit.replacements.map(rep => ({ prefix: rep.prefix, blobs: Object.fromEntries(rep.blobs) }))
@@ -3466,7 +3477,7 @@ export class BackupEngine {
             if (leaseManager) await leaseManager.ensureFresh()
             if (localStorage) await verifyReplacements(unit.replacements)
             try {
-              await unit.writer.delete(name, verified.get(name)!, localLocks.get(backupContainer(name)), expectedReplacements)
+              await unit.writer.delete(name, verified.get(name)!, localLocks.get(backupContainer(name)), expectedReplacements, () => { if (!begun && deleted === 0) checkRule() })
             } catch (error) {
               if (error instanceof ReplacementChangedError && error.restoredEtag && Object.hasOwn(journal.remaining, name)) {
                 journal.remaining[name] = error.restoredEtag

@@ -460,6 +460,9 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
     const requireOwner = executionMetadata.getStore()?.trigger === "mcp" && !local
     backups.push(...described.filter((backup) => !omittedLarge.includes(backup) && !backup.foreign && !backup.unresolved &&
       (requireOwner ? backup.ownerKind === 'owned' : backup.ownerKind !== 'other')))
+    // Cleanup keeps the month and year of a backup it cannot read. The history leaves such folders out, so name them.
+    const listed = new Set(backups)
+    const unread = described.filter((backup) => !listed.has(backup) && backup.ownerKind !== 'other' && !backup.failedItemsOnly && (backup.unresolved || backup.error || backup.foreign)).map((backup) => backup.id)
 
     // Resolve only linked manifests. Existing descriptions are reused, including their cached reads.
     // Successful discovery is authoritative. A failed or partial discovery has a fixed lookup budget.
@@ -703,7 +706,7 @@ export async function POST(request: NextRequest, runStatus?: RunStatus) {
     }
 
     for (const backup of backups) if (untrustedDates.has(backup.id)) backup.untrustedDate = true
-    return NextResponse.json({ backups: captures, ...(retryBackups.length ? { retryBackups } : {}), unresolved, sealed, ...(warnings.length ? { warnings } : {}), ...(damageCheckIncomplete && { damageCheckIncomplete }), ...(damagedFiles ? { damagedFiles, damagedFileNames, ...(damagedKinds ? { damagedKinds } : {}) } : {}) })
+    return NextResponse.json({ backups: captures, ...(retryBackups.length ? { retryBackups } : {}), unresolved, sealed, ...(unread.length && { unread }), ...(warnings.length ? { warnings } : {}), ...(damageCheckIncomplete && { damageCheckIncomplete }), ...(damagedFiles ? { damagedFiles, damagedFileNames, ...(damagedKinds ? { damagedKinds } : {}) } : {}) })
   } catch (error) {
     console.error("List backups error:", error)
     return NextResponse.json(

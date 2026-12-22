@@ -117,6 +117,8 @@ export async function selectTierCopies(source: TierSource): Promise<TierCopies> 
     if (link && kept.has(link) && isLargeBackup(folder)) kept.add(folder)
   }
   const unchanged = (folder: string, manifest: Manifest | null) => entries.get(folder)?.identity === retentionIdentity(manifest)
+  // Item-only retries are never copies and expire by their age alone.
+  const eligible = (folder: string) => retentionBackupTime(folder) !== null
   const foldersOf = (copies: Map<string, Set<string>>, folder: string) => {
     const run = isLargeBackup(folder) ? linked(folder) ?? folder : folder
     return [...copies.get(run) ?? []].flatMap(copy => {
@@ -131,7 +133,7 @@ export async function selectTierCopies(source: TierSource): Promise<TierCopies> 
     started,
     selected: folder => kept.has(folder),
     // A backup imported or changed since would otherwise be judged by a selection that did not know it.
-    keeps: (folder, manifest) => kept.has(folder) || !unchanged(folder, manifest),
+    keeps: (folder, manifest) => kept.has(folder) || (eligible(folder) && !unchanged(folder, manifest)),
     unchanged,
     copiesFor: folder => foldersOf(selection.copies, folder),
     displacing: folder => foldersOf(selection.displacedBy, folder),

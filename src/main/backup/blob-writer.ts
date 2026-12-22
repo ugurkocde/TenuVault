@@ -518,7 +518,7 @@ export class BlobWriter {
     }
   }
 
-  async delete(name: string, etag?: string, retentionLockId?: string, expectedReplacements?: readonly ExpectedReplacement[]): Promise<void> {
+  async delete(name: string, etag?: string, retentionLockId?: string, expectedReplacements?: readonly ExpectedReplacement[], beforeAttempt?: () => void): Promise<void> {
     let dispatched = false
     let confirmedUnchanged = false
     try {
@@ -580,7 +580,7 @@ export class BlobWriter {
           if (!ambiguous && local && unchangedHeader) confirmedUnchanged = true
           throw await storageFailure(response, this.account)
         }
-      }, undefined, () => { dispatched = true; confirmedUnchanged = false })
+      }, undefined, () => { beforeAttempt?.(); dispatched = true; confirmedUnchanged = false })
     } catch (error) {
       if ((!dispatched || confirmedUnchanged) && error && typeof error === "object") {
         deleteConfirmedUnchanged.add(error)
