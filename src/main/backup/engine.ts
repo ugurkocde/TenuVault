@@ -212,6 +212,8 @@ export interface BackupEngineDeps {
   prepareCopy?: (intent: CopyIntent) => void
   holdRetention?: (tenant: string, jobId: string) => boolean
   sharedRetention?: (tenant: string, account: string, days: number) => Promise<number>
+  /** The days a time policy on a whole Azure container protects a file after its creation, or undefined when unknown. */
+  containerPolicyDays?: (tenant: string, account: string, container: string, signal: AbortSignal) => Promise<number | undefined>
   /** Called once before the job reads Graph or starts writing its assigned folder. */
   onStarted?: (job: BackupJob, request: BackupRequest, tokens: RunTokens) => void
   /** Called once when a job has ended, with the request that started it. */
@@ -2379,6 +2381,7 @@ export class BackupEngine {
     let protectedKept = 0
     let protectedUntil = 0
     let unknownProtection = false
+    let unknownContainerPolicy = false
     let unverified = unreadable.size + newestCompanionWarnings
     let replacementChangedDuringRun: string | undefined
     const plan: Array<{
@@ -3086,8 +3089,21 @@ export class BackupEngine {
       }
     }
     const protectionOf = (writer: BlobWriter, prefix: string) => answerOrUnknown(writer.folderProtection(prefix))
-    const containerRules = new Map<string, ContainerProtection | undefined>()
-    const timePolicyOn = (name: string) => containerRules.get(backupContainer(name))?.timePolicy === true
+    type ContainerRules = ContainerProtection & { days?: number }
+    /** Read answers only, so the next backup asks again after a failed one. */
+    const containerRules = new Map<string, ContainerRules>()
+    const rulesOf = async (writer: BlobWriter, container: string, again: boolean): Promise<ContainerRules | undefined> => {
+      const known = again ? undefined : containerRules.get(container)
+      if (known) return known
+      const rules: ContainerRules | undefined = await answerOrUnknown(writer.containerProtection(container))
+      if (rules?.timePolicy) {
+        rules.days = await this.deps.containerPolicyDays?.(job.tenantId, job.storageAccountName, container, signal).catch(() => undefined)
+        signal.throwIfAborted()
+      }
+      if (rules) containerRules.set(container, rules)
+      else containerRules.delete(container)
+      return rules
+    }
     /** Whether a backup must stay because Azure protects one of its files or did not say. One protected file keeps all of it. */
     const keepProtected = async (unit: typeof plan[number], beforeDeleting = false): Promise<boolean> => {
       const checker = metered()
@@ -3099,14 +3115,20 @@ export class BackupEngine {
         // Without its container the other half is gone and has nothing left to protect.
         else if (!optional || !protection.absent) {
           protections.push(protection)
-          const container = backupContainer(prefix)
-          if (beforeDeleting || !containerRules.has(container)) containerRules.set(container, await answerOrUnknown(checker.containerProtection(container)))
-          const rules = containerRules.get(container)
+          // Nothing of the other half is left, so the rules of its container protect other backups only.
+          if (optional && protection.answered && protection.files?.size === 0) return
+          const rules = await rulesOf(checker, backupContainer(prefix), beforeDeleting)
           if (!rules) refused = true
-          else if (rules.legalHold) protection.legalHold = true
-          // The end of this policy is unknown. The other half is removed once Azure lets go of this one, unless
-          // both are under such a policy and would wait for each other.
-          else if (optional && rules.timePolicy && protection.files?.size && !unit.prefixes.some(timePolicyOn)) protection.unknownExpiry = true
+          if (rules?.legalHold) protection.legalHold = true
+          if (rules?.timePolicy) {
+            // Files expire one after the other, and the manifest is the last one written.
+            const until = protection.newestFile + (rules.days ?? NaN) * 86_400_000
+            if (Number.isFinite(until)) protection.immutableUntil = Math.max(protection.immutableUntil, until)
+            else {
+              protection.unknownExpiry = true
+              unknownContainerPolicy = true
+            }
+          }
         }
       }
       // Leftover halves are removed one by one, but one half is of little use without the other.
@@ -3287,9 +3309,7 @@ export class BackupEngine {
               for (const name of manifestNames) await remove(name)
               saveProgress()
             }
-            // Files under a container's time policy go first: Azure refuses them before anything else is gone.
-            const underPolicy = (half: VerifiedHalf) => [...half.blobs.keys()].some(timePolicyOn)
-            for (const half of [...unit.halves].sort((a, b) => Number(underPolicy(b)) - Number(underPolicy(a)))) {
+            for (const half of unit.halves) {
               await pool([...half.blobs.keys()].filter(name => !manifests.has(name) && !markers.has(name)), localStorage ? 1 : 4, remove, signal)
             }
             if (!localStorage) for (const name of manifestNames) await remove(name)
@@ -3394,6 +3414,9 @@ export class BackupEngine {
       if (protectedUntil > 0) this.write(job, `The latest immutability policy of expired backups ends on ${new Date(protectedUntil).toISOString().slice(0, 10)}.`, "info")
       if (unknownProtection) {
         this.write(job, "TenuVault kept backups because Azure did not report the protection of every file in a readable form.", "info")
+      }
+      if (unknownContainerPolicy) {
+        this.write(job, "TenuVault kept backups because a backup container has a time-based retention policy whose length could not be read. Give the admin group the Reader role on the storage account.", "info")
       }
       if (unowned > 0) this.write(job, `Kept ${unowned} older backup${unowned === 1 ? "" : "s"} not recorded as this tenant's (another tenant's, without readable metadata, or from an earlier version in a container another tenant also uses).`, "info")
       return warnings

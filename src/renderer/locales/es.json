@@ -3844,6 +3844,7 @@
       "tenuvaultCouldNotVerifyThe": "TenuVault no pudo verificar la hora con Microsoft ({{1}}). Se conservaron las copias de seguridad antiguas.",
       "tenuvaultCouldNotVerifyTheTime": "TenuVault no pudo verificar la hora con Microsoft. Se conservaron las copias de seguridad antiguas.",
       "tenuvaultExecutableSha256": "SHA-256 del ejecutable de TenuVault: ",
+      "tenuvaultKeptBackupsBecauseA": "TenuVault conservó copias de seguridad porque un contenedor de copias tiene una directiva de retención basada en el tiempo cuya duración no se pudo leer. Asigne al grupo de administradores el rol Lector en la cuenta de almacenamiento.",
       "tenuvaultKeptBackupsBecauseAzure": "TenuVault conservó copias de seguridad porque Azure no informó de la protección de todos los archivos en un formato legible.",
       "theArchiveChangedSinceReview": "El archivo comprimido ha cambiado desde la revisión",
       "theArchiveDownloadHasNo": "La descarga del archivo comprimido no tiene contenido",

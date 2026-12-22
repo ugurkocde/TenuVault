@@ -70,6 +70,8 @@ export interface BlobProtection {
   immutableUntil: number
   /** A policy whose end Azure did not return in a readable form. */
   unknownExpiry: boolean
+  /** When the newest file was written, in milliseconds. NaN when Azure did not return it for every file. */
+  newestFile: number
   /** The files Azure reported on. Undefined for an account that does not know the listing options. */
   files?: Set<string>
   /** At least one listing with the options was answered, so the account knows them. */
@@ -222,6 +224,9 @@ export class BlobWriter {
             if (Number.isFinite(until)) protection.immutableUntil = Math.max(protection.immutableUntil, until)
             else protection.unknownExpiry = true
           } else if (/<ImmutabilityPolicyMode>/.test(properties)) protection.unknownExpiry = true
+          // Azure counts a container's policy from the creation of a file. The last change is never earlier.
+          const written = ["Creation-Time", "Last-Modified"].map(field => Date.parse(new RegExp(`<${field}>([^<]+)</${field}>`).exec(properties)?.[1] ?? ""))
+          protection.newestFile = Math.max(protection.newestFile, ...written)
           protection.files?.add(name)
         }
         blobs.push(name)
@@ -260,7 +265,7 @@ export class BlobWriter {
    * the refusal would leave a backup with some of its files missing.
    */
   async folderProtection(prefix: string): Promise<BlobProtection> {
-    const protection: BlobProtection = { legalHold: false, immutableUntil: 0, unknownExpiry: false, files: new Set() }
+    const protection: BlobProtection = { legalHold: false, immutableUntil: 0, unknownExpiry: false, newestFile: 0, files: new Set() }
     await this.list(prefix, "", undefined, false, protection)
     if (backupContainer(prefix) === LARGE_BACKUP_CONTAINER) await this.list(prefix, "", LARGE_BACKUP_CONTAINER, true, protection)
     return protection
@@ -268,7 +273,7 @@ export class BlobWriter {
 
   /**
    * Holds and time policies of a whole container, from before version-level immutability. Blob listings do not
-   * show them, and Azure does not tell a data reader how long the time policy lasts.
+   * show them, and the length of the policy is only known to Azure Resource Manager.
    */
   async containerProtection(container: string): Promise<ContainerProtection> {
     return this.request(`${container}?restype=container`, { method: "GET" }, async (response) => {

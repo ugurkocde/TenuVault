@@ -440,18 +440,23 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator mixed runs" 
     await run(new Date("2026-11-17T12:00:01Z"))
     expect(await stored()).toEqual([0, 0])
   })
-  it.runIf(azure).each(["knows", "refuses"])("removes a leftover whose other half is gone from an account that %s the immutability options", async support => {
+  it.runIf(azure).each(["knows the immutability options", "refuses the immutability options", "has a hold on the container of the other half"])("removes a leftover whose other half is gone from an account that %s", async support => {
     undo = registerTestTypes([largeType])
     const f = await setup()
     const id = "backup-2026-11-01-000000", gone = "backup-large-2026-11-01-000000"
     await f.seed(id)
+    if (support.startsWith("has a hold")) await f.seed("backup-large-2026-10-31-000000", true)
     await f.write(id, "metadata.json", { ...await f.read(id), RunId: "same-run", CompanionBackup: gone, LargeBackupOutcomes: [], Status: "Cancelled", Coverage: "Incomplete" })
     await f.write(id, ".tenuvault-owner.json", { Source: "TenuVault Desktop", TenantId: TENANT, RunId: "same-run", CompanionBackup: gone })
     const original = f.fetcher.getMockImplementation()!
     f.fetcher.mockImplementation(async (input, init) => {
-      const query = new URL(String(input)).searchParams
+      const url = new URL(String(input)), query = url.searchParams
+      if (support.startsWith("has a hold")) {
+        const properties = url.pathname.startsWith(`/${LARGE_BACKUP_CONTAINER}`) && containerProperties(url, init?.method, { legalHold: true })
+        return properties || original(input, init)
+      }
       if (query.has("include") && query.get("prefix")!.includes(gone)) return new Response(null, { status: 404, headers: { "x-ms-error-code": "ContainerNotFound" } })
-      if (query.has("include") && support === "refuses") return new Response(null, { status: 400, headers: { "x-ms-error-code": "InvalidQueryParameterValue" } })
+      if (query.has("include") && support.startsWith("refuses")) return new Response(null, { status: 400, headers: { "x-ms-error-code": "InvalidQueryParameterValue" } })
       return original(input, init)
     })
     const at = new Date("2026-11-17T12:00:00Z")

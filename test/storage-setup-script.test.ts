@@ -69,6 +69,12 @@ Invoke-Step
       expect(run({ lifecycle: [{ Name: "other", Days: 7 }] }).changes).toContain("lifecycle 7 90")
     }, 60_000)
 
+    it("finishes an ordinary setup that may not read lifecycle rules", () => {
+      const result = run({ lifecycle: "Forbidden" }, { Immutable: false, ImmutableDays: undefined })
+      expect(result.error).toBeNull()
+      expect(result.changes.filter((change) => change.startsWith("lifecycle"))).toEqual([])
+    }, 30_000)
+
     // Set by another administrator after the script looked at the containers and before it writes.
     it("keeps a longer policy that appears while it runs", () => {
       const result = run({ policyAppears: 180 })

@@ -142,6 +142,7 @@ import { labDownloadDestination, labDownloadStream, stageLabDownload, type SaveD
 import { copyVerifiedBackups, copyLabBackups, guardLabBackupWrites, isStableBackupFolder, LAB_FOLDER_ERROR } from "./backup/lab-folder"
 import { legacyAzureReader, legacyRecoveryFingerprint, registerStorageToken } from "./storage/azure-seal"
 import { createArmCaller } from "./azure/arm"
+import { containerPolicyDays } from "./azure/container-policy"
 import { BackupReaderService, readerConfidenceRead } from "./auth/backup-reader"
 import { tokenRouting } from "./auth/token-routing"
 import { AppSignIn, SWEEP_MS } from "./auth/app-sign-in"
@@ -912,6 +913,13 @@ async function bootstrap(): Promise<void> {
       if (!status.policy) return days
       if (!status.policy.retentionDays) return 0
       return Math.max(days, status.policy.retentionDays)
+    },
+    containerPolicyDays: async (tenant, account, container, signal) => {
+      const clientId = accounts.get(tenant)?.clientId
+      const profile = tenantProfile(tenant)
+      if (!clientId || !profile?.subscriptionId || !profile.resourceGroupName || profile.storageAccountName !== account) return undefined
+      const { subscriptionId, resourceGroupName } = profile
+      return containerPolicyDays(adminArm(tenant, clientId), { subscriptionId, resourceGroupName, storageAccountName: account }, container, signal)
     },
     fetch: bridgedFetch,
     getToken: backupAccess.getToken,
@@ -2058,17 +2066,19 @@ async function bootstrap(): Promise<void> {
     if (!clientId) throw new Error("Sign in to this tenant first.")
     return clientId
   }
+  function adminArm(tenant: string, clientId: string, wizardId?: string) {
+    return createArmCaller({
+      getToken: async () => clientId === TENUVAULT_CLIENT_ID
+        ? azureStorageToken(tenant, wizardId, "management")
+        : (await auth.getAccessToken(tenant, clientId, RESOURCE_SCOPES.management)).accessToken,
+      fetch: fetchPendingAzure,
+    })
+  }
   async function hostedArmRead(tenant: string, clientId: string, wizardId: string | undefined, subscriptionId: string,
     resourceGroup: string, provider: string, resource: string, apiVersion: string) {
     try {
       const [subscription, group, name] = [subscriptionId, resourceGroup, resource].map(encodeURIComponent)
-      const caller = createArmCaller({
-        getToken: async () => clientId === TENUVAULT_CLIENT_ID
-          ? azureStorageToken(tenant, wizardId, "management")
-          : (await auth.getAccessToken(tenant, clientId, RESOURCE_SCOPES.management)).accessToken,
-        fetch: fetchPendingAzure,
-      })
-      const response = await caller({ method: "GET", path: `/subscriptions/${subscription}/resourceGroups/${group}/providers/${provider}/${name}?api-version=${apiVersion}`, signal: AbortSignal.timeout(15_000) })
+      const response = await adminArm(tenant, clientId, wizardId)({ method: "GET", path: `/subscriptions/${subscription}/resourceGroups/${group}/providers/${provider}/${name}?api-version=${apiVersion}`, signal: AbortSignal.timeout(15_000) })
       if (response.status === 200) return "granted"
       if (response.status === 403 && hostedRecord(hostedRecord(response.body)?.error)?.code === "AuthorizationFailed") return "missing"
     } catch { /* Without an Azure authorization response the role is unconfirmed. */ }

@@ -63,6 +63,7 @@ function setupAzure(options: {
   protection?: (name: string) => string
   /** Holds and time policies of a whole container. */
   container?: (name: string) => Parameters<typeof containerProperties>[2]
+  policyDays?: ConstructorParameters<typeof BackupEngine>[0]["containerPolicyDays"]
 } = {}) {
   vi.useFakeTimers()
   vi.setSystemTime(NOW)
@@ -145,6 +146,7 @@ function setupAzure(options: {
     getToken: async () => { registerStorageToken("token", TENANT); return "token" },
     retentionDays: () => options.retention ?? 30,
     retentionLimits: options.limits,
+    containerPolicyDays: options.policyDays,
     retentionProgress: options.progress,
     recoveryKeyFingerprint: () => legacyRecoveryFingerprint(keys),
   })
@@ -909,6 +911,60 @@ describe("retention of assigned groups in Azure backups", () => {
       expect(held).toBe(true)
       expect(deletes(azure)).toEqual([])
       expect(job.log.join("\n")).toContain("Kept 1 older backup protected by")
+    })
+
+    describe("a time policy on the whole container", () => {
+      const at = (hours: number) => new Date(NOW.getTime() - 60 * 86_400_000 + hours * 3_600_000).toUTCString()
+      /** The manifest is written after the payload, so it expires last. Azure refuses files that have not expired. */
+      const policyAzure = (metadataHours: number, options: { days?: number | Error; dates?: boolean } = {}) => {
+        const written = (name: string) => name.startsWith(old) ? at(name.endsWith("metadata.json") ? metadataHours : -5) : NOW.toUTCString()
+        const azure = setupAzure({
+          container: name => ({ timePolicy: name === BACKUP_CONTAINER }),
+          policyDays: async () => { if (options.days instanceof Error) throw options.days; return options.days },
+          protection: name => options.dates === false ? "" : `<Creation-Time>${written(name)}</Creation-Time><Last-Modified>${written(name)}</Last-Modified>`,
+          override: (url, request) => request.method === "DELETE" && Date.parse(written(decodeURIComponent(url.pathname).slice(BACKUP_CONTAINER.length + 2))) + 60 * 86_400_000 > NOW.getTime()
+            ? refusal("BlobImmutableDueToPolicy", 409) : undefined,
+        })
+        for (const prefix of [old, newer]) {
+          azure.folder(prefix)
+          azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+        }
+        return azure
+      }
+
+      it("keeps the whole backup until its last file has expired", async () => {
+        const azure = policyAzure(1, { days: 60 })
+        const job = await runBackup(azure.createEngine())
+        expect(deletes(azure)).toEqual([])
+        expect(job.log.join("\n")).toContain("ends on 2026-10-12")
+        const expired = policyAzure(-1, { days: 60 })
+        const removed = await runBackup(expired.createEngine())
+        expect(expired.has(`${old}metadata.json`), removed.log.join("\n")).toBe(false)
+        expect(expired.has(`${old}DeviceConfigurations/Old.json`)).toBe(false)
+      })
+
+      it.each([
+        ["the length is unknown", { days: undefined }],
+        ["the lookup of its length fails", { days: new Error("Sign in again") }],
+        ["the listing has no dates", { days: 60, dates: false }],
+      ])("keeps the backup and says why when %s", async (_name, options) => {
+        const azure = policyAzure(-1, options)
+        const job = await runBackup(azure.createEngine())
+        expect(deletes(azure)).toEqual([])
+        expect(job.log.join("\n")).toContain("whose length could not be read")
+      })
+    })
+
+    it("asks for the container again after a failed answer", async () => {
+      const other = "backup-2026-08-02-020000/"
+      let asked = 0
+      const azure = setupAzure({ override: (url, request) => request.method === "GET" && url.searchParams.get("restype") === "container" && !url.searchParams.has("comp") && ++asked === 1 ? refusal("AuthorizationPermissionMismatch", 403) : undefined })
+      for (const prefix of [old, other, newer]) {
+        azure.folder(prefix)
+        azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+      }
+      const job = await runBackup(azure.createEngine())
+      expect([old, other].filter(prefix => azure.has(`${prefix}metadata.json`)), job.log.join("\n")).toHaveLength(1)
     })
 
     it.each([

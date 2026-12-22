@@ -294,7 +294,8 @@ $policy = $null
 try {
     $policy = Get-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -ErrorAction Stop
 } catch {
-    if ("$($_.Exception.Response.StatusCode)" -ne "NotFound") { throw "The lifecycle rules of '$StorageAccountName' could not be read: $($_.Exception.Message) Run this script again." }
+    # Without these options the script never writes lifecycle rules, and only the Archive warning needs them.
+    if (($Immutable -or $BackupReaderAppId) -and "$($_.Exception.Response.StatusCode)" -ne "NotFound") { throw "The lifecycle rules of '$StorageAccountName' could not be read: $($_.Exception.Message) Run this script again." }
 }
 if (Test-TenuVaultBackupArchiveRisk -DefaultTier $account.AccessTier -Rules $policy.Rules) {
     Write-Warning "Archived backups cannot be read until rehydrated, which can take hours. Restore, drift and change reports that need those backups will fail. Use Hot, Cool or Cold and keep backup blobs out of Archive."

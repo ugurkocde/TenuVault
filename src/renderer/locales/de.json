@@ -3844,6 +3844,7 @@
       "tenuvaultCouldNotVerifyThe": "TenuVault konnte die Uhrzeit nicht mit Microsoft abgleichen ({{1}}). Alte Sicherungen wurden beibehalten.",
       "tenuvaultCouldNotVerifyTheTime": "TenuVault konnte die Uhrzeit nicht mit Microsoft abgleichen. Alte Sicherungen wurden beibehalten.",
       "tenuvaultExecutableSha256": "SHA-256 der ausführbaren TenuVault-Datei: ",
+      "tenuvaultKeptBackupsBecauseA": "TenuVault hat Sicherungen beibehalten, weil ein Sicherungscontainer eine zeitbasierte Aufbewahrungsrichtlinie hat, deren Dauer nicht gelesen werden konnte. Weisen Sie der Administratorgruppe die Rolle Leser für das Speicherkonto zu.",
       "tenuvaultKeptBackupsBecauseAzure": "TenuVault hat Sicherungen behalten, weil Azure den Schutz nicht für jede Datei in lesbarer Form gemeldet hat.",
       "theArchiveChangedSinceReview": "Das Archiv wurde seit der Prüfung geändert",
       "theArchiveDownloadHasNo": "Der Archivdownload hat keinen Inhalt",
