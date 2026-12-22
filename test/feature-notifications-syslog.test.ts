@@ -97,6 +97,18 @@ describe("syslog over TLS channel", () => {
     expect(frame).toContain("cs6=test")
   })
 
+  it("says that the channel is gone when it is removed while a test is on its way", async () => {
+    const w = world()
+    const channel = (await addSyslog(w)).body.channel
+    const send = w.deps.syslog!.send!
+    w.deps.syslog!.send = async (...args) => {
+      await call(w.routes, PATH, { tenantId: TENANT_A, action: "revoke-channel", channelId: channel.id })
+      return send(...args)
+    }
+    const tested = await call(w.routes, PATH, { tenantId: TENANT_A, action: "test-channel", channelId: channel.id })
+    expect(tested).toMatchObject({ status: 404, body: { error: "Channel not found" } })
+  })
+
   it("shows the exact message in the preview and in the delivery view", async () => {
     const w = world()
     const channel = (await addSyslog(w, { format: "leef-2.0" })).body.channel

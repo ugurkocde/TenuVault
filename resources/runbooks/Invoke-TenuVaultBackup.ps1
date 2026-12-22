@@ -80,6 +80,8 @@ $script:GraphBeta = "https://graph.microsoft.com/beta"
 $script:Container = "intune-backups"
 # One status blob per tenant, so status blobs never collide when tenants share tooling.
 $script:StatusBlobPrefix = "cloud-backup-status-"
+# The last second copy of any run, regular or profile. Not under the status prefix, where the watcher reads profiles.
+$script:CopyStatusBlobPrefix = "cloud-backup-copy-status-"
 $script:OriginalFolders = @("DeviceConfigurations", "CompliancePolicies", "ConfigurationPolicies", "GroupPolicyConfigurations")
 # The Entra Conditional Access service is opt-in, like in the desktop app: set the Automation variable
 # TenuVaultIncludeConditionalAccess to "true" and grant the managed identity Policy.Read.All.
@@ -532,7 +534,7 @@ function Invoke-TvHttp {
         }
         catch {
             $lastError = $_
-            if ($attempt -lt $attempts) { Start-Sleep -Seconds $attempt; continue }
+            if ($attempt -lt $attempts) { Start-TvRetryDelay $attempt; continue }
             if ($BudgetMs -and $cancel.IsCancellationRequested) { throw [TvAuditBudgetError]::new() }
             throw [TvHttpError]::new(0, (Get-TvSafeError $_.Exception.Message))
         } finally {
@@ -550,6 +552,7 @@ function Invoke-TvHttp {
         }
         $retryAfter = if ($response.Headers.RetryAfter -and $response.Headers.RetryAfter.Delta) { $response.Headers.RetryAfter.Delta } else { $null }
         $bodyMs = if ($BudgetMs) { [Math]::Max(1, $BudgetMs - [int]$clock.ElapsedMilliseconds) } else { $script:BodyReadSeconds * 1000 }
+        if ($copyMs) { $bodyMs = [int][Math]::Max(1, [Math]::Min($bodyMs, ($script:CopyDeadline - [DateTime]::UtcNow).TotalMilliseconds)) }
         try {
             if ($MaxBytes -gt 0) {
                 if ($status -ge 200 -and $status -lt 300) {
@@ -615,12 +618,20 @@ function Invoke-TvHttp {
             $delay = $attempt
             if ($retryAfter) { $delay = [Math]::Ceiling($retryAfter.TotalSeconds) }
             if ($delay -gt 300) { throw $lastError }
-            Start-Sleep -Seconds ([Math]::Max(1, $delay))
+            Start-TvRetryDelay ([Math]::Max(1, $delay))
             continue
         }
         throw $lastError
     }
     throw $lastError
+}
+
+# Waits before a retry, but never past the end of the time a second copy has.
+function Start-TvRetryDelay {
+    param([int]$Seconds)
+    $left = Get-TvCopyTimeLeft
+    if ($left -and $Seconds * 1000 -gt $left) { throw (Get-TvCopyTimeError) }
+    Start-Sleep -Seconds $Seconds
 }
 
 # ---------------------------------------------------------------------------
@@ -673,10 +684,11 @@ function ConvertFrom-TvBlobListing {
 $script:CopyLimitMinutes = 150
 $script:CopyDeadline = $null
 $script:ReportFirstMinutes = 120
+function Get-TvCopyTimeError { "The run took more than $script:CopyLimitMinutes minutes, so the second copy was stopped." }
 function Get-TvCopyTimeLeft {
     if (-not $script:CopyDeadline) { return $null }
     $left = ($script:CopyDeadline - [DateTime]::UtcNow).TotalMilliseconds
-    if ($left -le 0) { throw "The run took more than $script:CopyLimitMinutes minutes, so the second copy was stopped." }
+    if ($left -le 0) { throw (Get-TvCopyTimeError) }
     return [int][Math]::Min(300000, [Math]::Max(1, $left))
 }
 
@@ -3740,12 +3752,20 @@ function Set-TvCloudStatus {
         AuditCapability = $true
         AuditStatusInResults = $true
     }
-    if ($Context.SecondaryCopy) { $body.SecondaryCopy = $Context.SecondaryCopy }
-    if ($Context.SecondaryTarget) {
-        $body.SecondaryStorageAccount = $Context.SecondaryTarget.Account
-        $body.SecondaryContainer = $Context.SecondaryTarget.Container
+    $key = $Context.TenantId.Substring(0, 8).ToLowerInvariant()
+    $prefix = "$script:StatusBlobPrefix$key"
+    if ($Context.SecondaryCopy) {
+        $copy = [ordered]@{
+            LastRunAt = $body.LastRunAt; SecondaryCopy = $Context.SecondaryCopy
+            Source = $body.Source; TenantId = $body.TenantId; RunId = $body.RunId
+        }
+        if ($Context.SecondaryTarget) {
+            $copy.SecondaryStorageAccount = $Context.SecondaryTarget.Account
+            $copy.SecondaryContainer = $Context.SecondaryTarget.Container
+        }
+        try { Set-TvBlob $Context.StorageAccount "$script:CopyStatusBlobPrefix$key.json" ($copy | ConvertTo-Json) $Context.StorageToken }
+        catch { Write-Output "Could not record the second copy status: $(Get-TvSafeError $_.Exception.Message)" }
     }
-    $prefix = "$script:StatusBlobPrefix$($Context.TenantId.Substring(0, 8).ToLowerInvariant())"
     if ($BackupProfile) {
         $body.Profile = $BackupProfile
         $hours = 0

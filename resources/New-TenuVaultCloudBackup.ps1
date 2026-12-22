@@ -1096,11 +1096,13 @@ if ($secondaryTarget) {
             throw "The saved second copy goes to '$StorageAccountName', which would now be the primary storage account. Pass -SecondaryStorageAccountId with another account, or -SecondaryStorageAccountId '' to turn the second copy off. Nothing was written."
         }
         # The person who runs setup again may have no access to the other subscription. That is no reason to stop.
-        $savedAccount = $null
+        # Each read stands alone, so one that is refused does not hide what the other one finds.
         $savedContainer = try {
-            $savedAccount = Invoke-TenuVaultSecondaryContext $savedTarget { Get-AzStorageAccount -ResourceGroupName $savedTarget.Group -Name $savedTarget.Account -ErrorAction Stop }
             Invoke-TenuVaultSecondaryContext $savedTarget { Get-AzRmStorageContainer -ResourceGroupName $savedTarget.Group -StorageAccountName $savedTarget.Account -Name $savedTarget.Container -ErrorAction Stop }
         } catch { Write-Warning "The container of the saved second copy could not be checked: $($_.Exception.Message)" }
+        $savedAccount = try {
+            Invoke-TenuVaultSecondaryContext $savedTarget { Get-AzStorageAccount -ResourceGroupName $savedTarget.Group -Name $savedTarget.Account -ErrorAction Stop }
+        } catch { Write-Warning "The storage account of the saved second copy could not be checked: $($_.Exception.Message)" }
         if (Test-TenuVaultPublicContainer $savedContainer) {
             throw "The container '$($savedTarget.Container)' of the second copy in '$($savedTarget.Account)' allows anonymous access, so anyone could read the copies. Turn that off, or pass -SecondaryStorageAccountId with another account or '' to turn the second copy off. Nothing was written."
         }
@@ -1342,13 +1344,17 @@ $runbook = Publish-TenuVaultRunbook
 
 Write-Host "Writing Automation variables for this tenant (suffix -$tenantKey)..."
 Set-TenuVaultAutomationVariable -Name "TenuVaultTenantId-$tenantKey" -Value $TenantId
-Set-TenuVaultAutomationVariable -Name "TenuVaultStorageAccount-$tenantKey" -Value $StorageAccountName
 # The copy runs as whichever identity supplies the token, so each one gets access.
 $secondaryReady = $false
 if ($secondaryTarget) {
     $granted = @($backupPrincipalIds | Where-Object { $_ } | ForEach-Object { [bool](Initialize-TenuVaultSecondaryAccess $secondaryTarget $_) })
     $secondaryReady = $granted.Count -gt 0 -and $granted -notcontains $false
-    if (-not $secondaryReady -and -not $WhatIfPreference) { Write-Warning "The second copy was not saved, because not every backup identity got access to its container. Run setup again to finish it." }
+    if (-not $secondaryReady -and -not $WhatIfPreference) {
+        if ((Get-TenuVaultAutomationVariables).Variables[$secondaryVariable] -match "/storageAccounts/$StorageAccountName/") {
+            throw "Not every backup identity got access to the container of the second copy, and the saved second copy goes to '$StorageAccountName', the new primary storage account. Neither was changed. Run setup again to finish it."
+        }
+        Write-Warning "The second copy was not saved, because not every backup identity got access to its container. Run setup again to finish it."
+    }
 }
 if ($savedTarget) { foreach ($targetPrincipal in @($backupPrincipalIds | Where-Object { $_ })) { Add-TenuVaultSavedSecondaryAccess $savedTarget $targetPrincipal } }
 if ($secondaryPassed -and (-not $secondaryTarget -or $secondaryReady)) {
@@ -1357,6 +1363,9 @@ if ($secondaryPassed -and (-not $secondaryTarget -or $secondaryReady)) {
     }
     Set-TenuVaultAutomationVariable -Name $secondaryVariable -Value $(if ($secondaryTarget) { $secondaryTarget.Scope } else { "off" })
 }
+# After the second copy, which can stop setup: a former secondary account must not become the primary one
+# while it is still the saved target of the second copy.
+Set-TenuVaultAutomationVariable -Name "TenuVaultStorageAccount-$tenantKey" -Value $StorageAccountName
 if (-not $BackupProfile -or $PSBoundParameters.ContainsKey("Scope")) { Set-TenuVaultAutomationVariable -Name "TenuVaultScope-$tenantKey" -Value $Scope }
 if (-not $BackupProfile -or $PSBoundParameters.ContainsKey("ExcludedFolders")) { Set-TenuVaultAutomationVariable -Name "TenuVaultExcludedFolders-$tenantKey" -Value $ExcludedFolders }
 if (-not $BackupProfile -or $IncludeDeviceCategories -or -not (Get-AzAutomationVariable -ResourceGroupName $ResourceGroupName -AutomationAccountName $AutomationAccountName -Name "TenuVaultAppOnlyExcluded-$tenantKey" -ErrorAction SilentlyContinue)) {

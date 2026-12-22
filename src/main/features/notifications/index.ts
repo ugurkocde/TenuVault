@@ -296,7 +296,9 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if (layout && styleIssues(layout.base).length) throw new FeatureError(styleIssues(layout.base)[0]!.message)
       const delivery = channelLogEntry(await deliverToChannel(deps, tenantId, channel, envelope, layout))
       const updated = deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channel.id, (value) => ({ ...value, lastDelivery: delivery, deliveries: [...value.deliveries, delivery].slice(-20) }), { actor, reason: delivery.ok ? "Test delivery succeeded" : `Test delivery failed: ${delivery.error ?? "unknown error"}` })
-      return { delivery, channel: publicChannel(updated!, auditWatchOf(deps, tenantId)?.includeActor) }
+      // A collector can take its time, and the channel can be removed meanwhile.
+      if (!updated) throw new FeatureError("Channel not found", 404)
+      return { delivery, channel: publicChannel(updated, auditWatchOf(deps, tenantId)?.includeActor) }
     },
 
     "preview-event": ({ tenantId, body, deps }) => {

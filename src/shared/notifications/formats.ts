@@ -1,4 +1,4 @@
-import { canonicalJson, type NotificationEnvelope, type NotificationItem, type NotificationSeverity } from "./envelope"
+import { canonicalJson, UNKNOWN_ACTOR, type NotificationEnvelope, type NotificationItem, type NotificationSeverity } from "./envelope"
 
 /**
  * Webhook body formats for SIEM destinations. Pure functions over one envelope, shared by the
@@ -390,10 +390,10 @@ export interface LeefOptions {
   maxBytes?: number
 }
 
-/** The actor of the event when every listed item names the same one, else null. Actors are in an envelope only when the admin opted in. */
+/** The actor of the event when every listed item names the same one, else null. A change without one has no name to match. Actors are in an envelope only when the admin opted in. */
 function singleActor(items: NotificationItem[]): string | null {
   const actors = new Set(items.map((item) => item.actor).filter((actor): actor is string => Boolean(actor)))
-  return actors.size === 1 && items.every((item) => item.actor) ? [...actors][0]! : null
+  return actors.size === 1 && !actors.has(UNKNOWN_ACTOR) && items.every((item) => item.actor) ? [...actors][0]! : null
 }
 
 function leefLine(envelope: NotificationEnvelope, options: LeefOptions, parts: CefParts): string {

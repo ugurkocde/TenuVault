@@ -12214,6 +12214,10 @@
     "showTechnicalDetails": "Mostrar detalles técnicos"
   },
   "settings": {
+    "sidebarDensity": "Densidad de la barra lateral",
+    "densityCompact": "Compacta",
+    "densityBalanced": "Equilibrada",
+    "densityRoomy": "Amplia",
     "1BackupStorage": "1 · Almacenamiento de copias de seguridad",
     "2WhatToBackUp": "2 · Qué incluir en la copia de seguridad",
     "3AutomaticBackups": "3 · Copias de seguridad automáticas",
@@ -13196,6 +13200,14 @@
     "writing": "escribiendo"
   },
   "shell": {
+    "findPageShortcut": "Ctrl K",
+    "findPage": "Buscar una página",
+    "pinned": "Páginas fijadas",
+    "pinPage": "Fijar {{page}}",
+    "unpinPage": "Desfijar {{page}}",
+    "pinLimit": "Desfija una página primero. Puedes fijar hasta cuatro páginas.",
+    "noMatchingPages": "No hay páginas coincidentes",
+    "more": "Más",
     "activeTenant": "Inquilino activo",
     "addAnotherTenantWithThe": "Agregar otro inquilino con la configuración inicial guiada",
     "assessmentComplete": "Evaluación completada",
@@ -13230,7 +13242,6 @@
     "frameworkList": "Lista de marcos",
     "frameworkNameComparison": "Comparación con {{frameworkName}}",
     "help": "Ayuda",
-    "helpNewChangesSinceYou": "Ayuda, nuevos cambios desde su última consulta",
     "hideBackgroundTasks": "Ocultar tareas en segundo plano",
     "holdsTheOpenPage": ", contiene la página abierta",
     "intuneAppsAndInstallerBackups": "Aplicaciones de Intune y copias de los instaladores",
