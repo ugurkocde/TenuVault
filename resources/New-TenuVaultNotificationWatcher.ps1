@@ -335,11 +335,18 @@ if ($WebhookUrl) {
         throw "-WebhookUrl needs -WebhookSecret: a stored secret is never kept. Pass it again, or -WebhookSecret '' to send without one. To keep the webhook as it is, leave out -WebhookUrl."
     } elseif ($WebhookPreset -in @("splunk-raw", "datadog") -and -not $WebhookSecret) {
         throw "-WebhookPreset $WebhookPreset needs -WebhookSecret."
+    } elseif ($WebhookHeaderName -and -not $WebhookSecret) {
+        throw "-WebhookHeaderName needs -WebhookSecret: the header carries the secret. Leave out -WebhookHeaderName to send without one."
     }
     if (($WebhookHeaderName -or $WebhookPreset -in @("splunk-raw", "datadog", "elastic-agent")) -and $WebhookSecret -cmatch '[^\x20-\x7e]') {
         throw "-WebhookSecret is sent in a header, which takes only letters without accents, digits and common symbols. Check that it was copied completely."
     }
     # ValidateSet ignores case, so the names are stored as the runbook compares them.
+    $sentWith = if ($WebhookPreset -eq "sumo") { "no secret, because the address is the credential" }
+        elseif (-not $WebhookSecret) { "NO secret and no signature" }
+        elseif ($WebhookHeaderName -or $WebhookPreset -in @("splunk-raw", "datadog", "elastic-agent")) { "the secret in its header" }
+        else { "a signature made with the secret" }
+    Write-Host "The watcher will send webhook alerts with $sentWith."
     $webhookSettings = [ordered]@{ url = $WebhookUrl; secret = "$WebhookSecret"; format = "$WebhookFormat".ToLowerInvariant(); preset = "$WebhookPreset".ToLowerInvariant(); headerName = "$WebhookHeaderName" }
 } elseif (@("WebhookSecret", "WebhookFormat", "WebhookPreset", "WebhookHeaderName") | Where-Object { $PSBoundParameters.ContainsKey($_) }) {
     throw "-WebhookSecret, -WebhookFormat, -WebhookPreset and -WebhookHeaderName belong to the address in -WebhookUrl. Pass it with them."
