@@ -995,7 +995,7 @@ function watcherLacksMassChange(deps: FeatureDeps, tenantId: string): boolean {
 export function watcherBindings(deps: FeatureDeps, tenantId: string, options: { deployment?: WatcherDeployRecord; requireOwnership?: boolean } = {}): WatcherBindings {
   const { deployment } = options
   const watch = auditWatchOf(deps, tenantId)
-  if (!deployment && watch?.watcherAlertsSync?.bindings) return watch.watcherAlertsSync.bindings
+  const stored = deployment ? undefined : watch?.watcherAlertsSync?.bindings
   const completed = deployment ?? deps.records.list<WatcherDeployRecord>(DOMAINS.notificationWatcherDeploy, tenantId)
     .filter((record) => record.state === "complete").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
   const rules = rulesOf(deps, tenantId).filter((rule) => rule.enabled)
@@ -1007,12 +1007,17 @@ export function watcherBindings(deps: FeatureDeps, tenantId: string, options: { 
   const channels = channelsUsedBy(rules.filter((rule) => rule.eventTypes.some((type) => type !== "test" && type !== MASS_CHANGE_EVENT)))
   // A new setup or an upgrade brings a runbook that knows it.
   const massChannels = deployment || options.requireOwnership === false || !watcherLacksMassChange(deps, tenantId) ? channelsUsedBy(rules) : []
-  const bindings: WatcherBindings = {}
+  const bindings: WatcherBindings = { ...stored }
   for (const kind of completed?.plan.destinationKinds ?? WATCHER_DESTINATIONS) {
     const copied = completed?.copiedChannels.find((channel) => channel.kind === kind)
     const ofKind = (list: typeof channels) => list.filter((channel) => watcherKind(channel.kind) === kind)
     const matching = ofKind(channels).length ? ofKind(channels) : ofKind(massChannels)
-    if (copied) bindings[kind] = copied.channelId
+    if (bindings[kind]) continue
+    if (stored) {
+      // Stored while the watcher did not know the mass change alert. Only a kind no other alert uses is still open.
+      const [only, ...others] = ofKind(channels).length ? [] : ofKind(massChannels)
+      if (only && !others.length) bindings[kind] = only.id
+    } else if (copied) bindings[kind] = copied.channelId
     else if (matching.length === 1) bindings[kind] = matching[0]!.id
   }
   return bindings
