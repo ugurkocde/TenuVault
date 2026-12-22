@@ -797,7 +797,8 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
                 <label className="block text-sm text-gray-700">{uiKnown(presetInfo.secret.label)}<Input className="mt-1" type="password" autoComplete="off" maxLength={2000} value={headerValue} disabled={clearSecret} placeholder={keptSecret ? ui("notifications.leaveEmptyToKeepTheCurrent") : undefined} onChange={(event) => setHeaderValue(event.target.value)} /></label>
               </div>
               {presetInfo.secret.help && <p className="text-xs text-gray-500">{uiKnown(presetInfo.secret.help)}</p>}
-              {channel?.hasSecret && preset === stored.preset && (
+              {/* Splunk and Datadog cannot do without one. */}
+              {channel?.hasSecret && preset === stored.preset && !fixedHeader && (
                 <label className="flex items-center gap-2 text-sm text-gray-700">
                   <input type="checkbox" className="size-4 accent-coral-600" checked={clearSecret} onChange={(event) => { if (!event.target.checked) return keepStoredSecret(); setClearSecret(true); setSignRequests(false); setHeaderValue("") }} />
                   {ui("notifications.removeTheStoredSecretAlso")}

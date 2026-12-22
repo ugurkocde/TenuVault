@@ -204,6 +204,16 @@ describe("the webhook channel dialog", () => {
     expect(button(dialog(), "Add channel").disabled).toBe(true)
   })
 
+  it("offers no removal of the secret for a platform that needs one", async () => {
+    for (const [preset, offered] of [["datadog", false], ["elastic-agent", true]] as const) {
+      state.status = { ...empty, channels: [{ ...legacyWebhook, preset, format: "flat-json", signRequests: false }] }
+      const container = await render(ChannelsTab)
+      act(() => button(container, "Edit").click())
+      expect(dialog().textContent!.includes("Remove the stored secret"), preset).toBe(offered)
+      for (const root of roots.splice(0)) act(() => root.unmount())
+    }
+  })
+
   it("never saves a stored signing key as a header value", async () => {
     state.status = { ...empty, channels: [{ ...legacyWebhook, signRequests: true }] }
     const container = await render(ChannelsTab)
