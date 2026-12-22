@@ -251,6 +251,13 @@ describe("syslog settings on save", () => {
     expect(trustStore(CA)).toEqual([...trustStore(null), CA])
   })
 
+  it("names no single user when some changes are not listed", () => {
+    const items = [{ title: "Policy", actor: "alice@contoso.com" }]
+    const line = (moreCount: number) => buildSyslogMessage({ ...envelope({ items }), moreCount }, { facility: 16, appName: "TenuVault", format: "leef-2.0" }, { hostname: "PC", deviceVersion: "1" }).message
+    expect(line(0)).toContain("usrName=alice@contoso.com")
+    expect(line(1)).not.toContain("usrName")
+  })
+
   it("flags an event whose items were cut before the size limit was reached", () => {
     const event = envelope({ details: [], items: Array.from({ length: 20 }, (_, n) => ({ title: `${n} ${"p".repeat(190)}` })) })
     for (const [format, flag] of [["cef", "cs6=truncated"], ["leef-1.0", "truncated=true"], ["leef-2.0", "truncated=true"]] as const) {

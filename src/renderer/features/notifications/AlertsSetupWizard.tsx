@@ -734,7 +734,11 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
               <li>{ui("notifications.createCountAlertsTitlesAlerts", { count: alerts.length, titles: alerts.map((alert) => alert.title).join("; ") })}</li>
               <li>{includeActor ? ui("notifications.actorNamesInDesktopAlertsFor") : ui("notifications.actorNamesInDesktopAlerts")}</li>
               {(needs.intune || needs.conditionalAccess) && (
-                <li>{ui("notifications.turnOnServicesChangeWatching", { services: serviceList([...(needs.intune ? ["intune" as const] : []), ...(needs.conditionalAccess ? ["conditionalAccess" as const] : [])]), minutes: data.auditWatch?.intervalMinutes ?? 15 })} {(data.auditWatch?.ignoreOwnChanges ?? true) ? ui("notifications.changesMadeThroughTenuvaultItselfStay") : ui("notifications.changesMadeThroughTenuvaultItself")}{(data.auditWatch?.categories.length ?? 0) > 0 ? ` ${ui("notifications.onlyTheCountIntuneCategories", { count: data.auditWatch!.categories.length })}` : ""}</li>
+                data.auditWatch?.externalWatcher
+                  ? destKind === "syslog" || destKind === "local"
+                    ? <li className="text-amber-800 dark:text-amber-200">{ui("notifications.theAzureWatcherCannotSendThese")}</li>
+                    : <li>{ui("notifications.theAzureWatcherAlreadyWatches")}</li>
+                  : <li>{ui("notifications.turnOnServicesChangeWatching", { services: serviceList([...(needs.intune ? ["intune" as const] : []), ...(needs.conditionalAccess ? ["conditionalAccess" as const] : [])]), minutes: data.auditWatch?.intervalMinutes ?? 15 })} {(data.auditWatch?.ignoreOwnChanges ?? true) ? ui("notifications.changesMadeThroughTenuvaultItselfStay") : ui("notifications.changesMadeThroughTenuvaultItself")}{(data.auditWatch?.categories.length ?? 0) > 0 ? ` ${ui("notifications.onlyTheCountIntuneCategories", { count: data.auditWatch!.categories.length })}` : ""}</li>
               )}
               {nativeDeploy && <li>{preflight?.existing.found
                 ? ui("notifications.verifyTheAzureWatcherAutomation", { automationAccountName: automationAccountName.trim() || "aa-tenuvault-notifications", resourceGroupName: resourceGroupName.trim() })

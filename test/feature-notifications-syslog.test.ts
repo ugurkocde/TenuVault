@@ -241,6 +241,21 @@ describe("Azure watcher and syslog channels", () => {
     expect(outboxOf(w.deps, TENANT_A).filter((entry) => entry.channelId === syslog.id && entry.state === "sent")).toHaveLength(1)
   })
 
+  it("retries one delivery without waiting for another channel's collector", async () => {
+    const w = world()
+    w.deps.syslog!.send = () => new Promise(() => undefined)
+    let status = 400
+    w.deps.externalFetch = (async () => new Response(null, { status })) as unknown as typeof fetch
+    const syslog = (await addSyslog(w)).body.channel
+    const webhook = (await call(w.routes, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/x" })).body.channel
+    await emit(w.deps, TENANT_A, backupEvent({ tenantId: TENANT_A, tenantName: "Contoso", status: "Failed", backupFolder: "one", occurredAt: "2026-11-30T12:00:00Z", source: "desktop" }), { channelIds: [syslog.id, webhook.id] })
+    const failed = outboxOf(w.deps, TENANT_A).find((entry) => entry.channelId === webhook.id)!
+    expect(failed.state).toBe("failed")
+    status = 202
+    const retried = await call(w.routes, PATH, { tenantId: TENANT_A, action: "retry-delivery", deliveryId: failed.id })
+    expect(retried.body).toMatchObject({ state: "sent" })
+  })
+
   it("gives every tenant its turn before a headless run waits for a collector", async () => {
     const w = world()
     w.deps.plan = async () => "pro"

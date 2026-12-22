@@ -1152,7 +1152,14 @@ export async function retryDelivery(deps: FeatureDeps, tenantId: string, outboxI
   const entry = outboxOf(deps, tenant).find((candidate) => candidate.id === outboxId)
   if (!entry || entry.state !== "failed") return null
   deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "pending", attempts: 0, nextAttemptAt: deps.now().toISOString(), lastError: null }), { actor, reason: `Retry of ${entry.envelope.type} to ${entry.channelTitle}` })
-  await flushOutbox(deps, tenant)
+  // Only this delivery's own queue is waited for. One that was already running did not know this entry yet.
+  const queue = `${tenant}:${channelsOf(deps, tenant).find((channel) => channel.id === entry.channelId)?.kind === "syslog" ? entry.channelId : ""}`
+  for (let pass = 0; pass < 2; pass++) {
+    const busy = flushing.get(deps)?.has(queue)
+    await flushOutbox(deps, tenant, { background: true })
+    await flushing.get(deps)?.get(queue)?.catch(() => undefined)
+    if (!busy) break
+  }
   return outboxOf(deps, tenant).find((candidate) => candidate.id === outboxId) ?? null
 }
 
