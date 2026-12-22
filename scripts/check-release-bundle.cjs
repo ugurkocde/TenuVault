@@ -2,12 +2,14 @@ const { existsSync, readdirSync, readFileSync } = require("node:fs")
 const { join } = require("node:path")
 const { runInNewContext } = require("node:vm")
 
-const labMarkers = /__TV_LAB_|TENUVAULT_LAB_|com\.tenuvault\.desktop\.lab|TenuVault Lab|Lab build/
+const labMarkers = /__TV_LAB_|TENUVAULT_LAB_|com\.tenuvault\.desktop\.lab|TenuVault Lab|Lab build|backup\.lab-copy-key/
 const labFixture = /TV06-TEST-[a-z0-9-]+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i
 const labVersion = /\b\d+\.\d+\.\d+-lab\b/i
 // The backup schemas and setup tooling share scope names with restore. These markers belong
 // only to the privileged restore adapters, temporary consent and cleanup.
-const privilegedRestoreMarkers = /entra-app-metadata|entra-privileged|function directory9bIO\b|class AppMetadataAccess\b|Application restore uses a broad permission\./
+const privilegedRestoreMarkers = /entra-app-metadata|entra-privileged|function directory9bIO\b|\bAppMetadataAccess\b|Application restore uses a broad permission\./
+// The comment Rolldown writes before every module unless attachDebugInfo is "none".
+const sourceRegion = /^\s*\/\/ ?(?:#region )?(?:\.\.\/)*(?:src|node_modules)\/\S+\.[cm]?[jt]sx?$/m
 const sourceFile = /\.(?:[cm]?js|json|html|map|css)$/
 
 function checkPrivilegedRestoreOff(contents, path) {
@@ -23,16 +25,18 @@ function checkReleaseBundle(root, version = require("../package.json").version) 
     const path = join(entry.parentPath, entry.name)
     const contents = readFileSync(path, "utf8")
     checkPrivilegedRestoreOff(contents, path)
+    if (sourceRegion.test(contents)) throw new Error(`Source file paths found in release bundle: ${path}`)
     // Dispatch checks and the stable pack snapshot in test/final-scope.test.ts enforce the stable scope.
     if (contents.includes("expanded-entra-lab-scope")) throw new Error(`Expanded Entra scope found in release bundle: ${path}`)
     if (labMarkers.test(contents) || labFixture.test(contents) || labVersion.test(contents)) throw new Error(`Lab build content found in release bundle: ${path}`)
   }
   if (process.env.TENUVAULT_RELEASE_BUILD === "1") {
     const { checkLicensePublicKey, ROTATION_LICENSE_PUBLIC_KEYS } = require("./license-public-key.ts")
-    if (!main.includes('const LICENSE_API_BASE = "https://www.tenuvault.com";')) {
+    // The bundler chooses the declaration keyword.
+    if (!/^(?:const|let|var) LICENSE_API_BASE = "https:\/\/www\.tenuvault\.com";$/m.test(main)) {
       throw new Error("The release bundle must contain the production license origin.")
     }
-    const serialized = main.match(/^const LICENSE_PUBLIC_KEYS = JSON\.parse\(("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\);$/m)?.[1]
+    const serialized = main.match(/^(?:const|let|var) LICENSE_PUBLIC_KEYS = JSON\.parse\(("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\);$/m)?.[1]
     const keys = serialized ? JSON.parse(runInNewContext(serialized)) : null
     if (!Array.isArray(keys) || keys.length !== ROTATION_LICENSE_PUBLIC_KEYS.length + 1 ||
         ROTATION_LICENSE_PUBLIC_KEYS.some((key, index) => key !== keys[index + 1])) {
