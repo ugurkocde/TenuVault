@@ -149,7 +149,7 @@ export default function OverviewPage() {
             <Tile key={tenant.id}>
               <div className="flex items-start justify-between gap-3">
                 <button type="button" className="group min-w-0 text-left" onClick={() => open(tenant)}>
-                  <h2 className="truncate text-2xl font-light tracking-tight text-gray-900 group-hover:text-blue-700">{tenant.name}</h2>
+                  <h2 className="line-clamp-2 break-words text-2xl font-light tracking-tight text-gray-900 group-hover:text-blue-700" title={tenant.name}>{tenant.name}</h2>
                   <p className="truncate text-sm text-gray-500">{tenant.domain || tenantId}</p>
                 </button>
                 <div className="flex shrink-0 items-center gap-2">
@@ -163,7 +163,7 @@ export default function OverviewPage() {
                 <Fact label={ui("overview.account")}>
                   <span className="flex items-center gap-2">
                     <KeyRound className="h-4 w-4 shrink-0 text-gray-400" />
-                    {account?.app ? <span>{ui("overview.readOnlyApp")}</span> : account ? <span className="truncate">{account.username}</span> : accountsError ? <span className="text-gray-500">{ui("overview.signInCouldNotBe")}</span> : <span className="text-gray-500">{ui("overview.noAdministratorSignedIn")}</span>}
+                    {account?.app ? <span className="min-w-0 whitespace-normal break-words">{ui("overview.readOnlyApp")}</span> : account ? <span className="truncate">{account.username}</span> : accountsError ? <span className="text-gray-500">{ui("overview.signInCouldNotBe")}</span> : <span className="text-gray-500">{ui("overview.noAdministratorSignedIn")}</span>}
                   </span>
                 </Fact>
                 <Fact label={ui("common.license")}>
@@ -204,7 +204,7 @@ export default function OverviewPage() {
                 <Fact label={ui("common.storage")}>
                   <span className="flex items-center gap-2">
                     <Database className="h-4 w-4 shrink-0 text-gray-400" />
-                    <span className="truncate">{uiKnown(storageLabel(tenant.resources?.storageAccountName))}</span>
+                    <span className="min-w-0 whitespace-normal break-words">{uiKnown(storageLabel(tenant.resources?.storageAccountName))}</span>
                   </span>
                 </Fact>
                 <Fact label={ui("overview.automaticBackups")} wrap>
@@ -227,7 +227,7 @@ export default function OverviewPage() {
                     <div className="space-y-2">
                       <button type="button" className="flex w-full items-start gap-2 text-left text-red-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2" onClick={() => open(tenant, "/portal/backup?tab=schedule")}>
                         <AlertCircle className="h-4 w-4 shrink-0 text-red-600" />
-                        <span className="min-w-0 break-words">
+                        <span className="min-w-0 whitespace-normal break-words">
                           {schedule.lastAttemptAt ? ui("common.lastAutomaticBackupAttemptFailedWhen", { when: formatWhen(schedule.lastAttemptAt) }) : ui("common.lastAutomaticBackupAttemptFailed")}
                         </span>
                       </button>
@@ -236,7 +236,7 @@ export default function OverviewPage() {
                   ) : (
                     <span className="flex items-start gap-2">
                       <CheckCircle2 className="h-4 w-4 shrink-0 text-gray-400" />
-                      <span className="min-w-0 break-words">
+                      <span className="min-w-0 whitespace-normal break-words">
                         {schedule?.lastAttemptAt
                           ? schedule.lastStatus === "Cancelled"
                             ? ui("common.lastAutomaticBackupCancelledWhen", { when: formatWhen(schedule.lastAttemptAt) })

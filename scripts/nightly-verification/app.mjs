@@ -10,29 +10,43 @@ import { maskedCapture } from "./secrets.mjs"
 
 export const sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms))
 
-/** The text an installed app logs when the OS credential store cannot encrypt (src/main/index.ts). */
-export const NO_ENCRYPTION = "OS encryption is not available"
+/** The text an installed app logs when the OS credential store cannot encrypt (LockedStoreError in src/main/storage/secure-store.ts). */
+export const NO_ENCRYPTION = "did not give TenuVault access"
 
 export function assert(condition, message) {
   if (!condition) throw new Error(message)
+}
+
+/** Starts the app on this computer. Returns its process and how to end it when it does not quit. */
+function startHere(appPath, args) {
+  const env = { ...process.env, ELECTRON_ENABLE_LOGGING: "1" }
+  delete env.ELECTRON_RUN_AS_NODE
+  // Secrets of the harness are not the app's business.
+  for (const name of Object.keys(env)) if (/^(LICENSING_|TENUVAULT_E2E_|GH_TOKEN|GITHUB_TOKEN)/.test(name)) delete env[name]
+  const child = spawn(appPath, args, { stdio: ["ignore", "pipe", "pipe"], env })
+  return {
+    child,
+    kill: () => {
+      if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" })
+      else child.kill()
+    },
+  }
 }
 
 /**
  * Starts the installed app with `profile` as its user data folder and connects to its window.
  * Rejects with the app log when the window never appears, naming the credential store when the
  * app reported that it could not encrypt, and when it is not NIGHTLY_VERIFY_VERSION (unless
- * checkVersion is false, as for releasing an activation whatever runs).
+ * checkVersion is false, as for releasing an activation whatever runs). `start` runs it on another
+ * computer, with the DevTools port forwarded (scripts/app-sign-in-e2e); updatesManaged is false
+ * where the DisableAutoUpdate policy is not set.
  */
-export async function launch(appPath, profile, shotsDir, { checkVersion = true } = {}) {
+export async function launch(appPath, profile, shotsDir, { checkVersion = true, start = startHere, updatesManaged = true } = {}) {
   mkdirSync(shotsDir, { recursive: true })
   const port = 9300 + Math.floor(Math.random() * 500)
   const args = [`--remote-debugging-port=${port}`, `--user-data-dir=${profile}`]
   if (process.platform === "darwin" && process.env.NIGHTLY_VERIFY_MOCK_KEYCHAIN === "1") args.push("--use-mock-keychain")
-  const env = { ...process.env, ELECTRON_ENABLE_LOGGING: "1" }
-  delete env.ELECTRON_RUN_AS_NODE
-  // Secrets of the harness are not the app's business.
-  for (const name of Object.keys(env)) if (/^(LICENSING_|TENUVAULT_E2E_|GH_TOKEN|GITHUB_TOKEN)/.test(name)) delete env[name]
-  const child = spawn(appPath, args, { stdio: ["ignore", "pipe", "pipe"], env })
+  const { child, kill } = start(appPath, args, port)
   let log = ""
   let exited = null
   child.stdout.on("data", (data) => (log += data))
@@ -64,7 +78,7 @@ export async function launch(appPath, profile, shotsDir, { checkVersion = true }
     if (!url) await sleep(500)
   }
   if (!url) {
-    child.kill()
+    kill()
     throw new Error(explain("The app did not expose a window over the DevTools protocol."))
   }
 
@@ -190,8 +204,7 @@ export async function launch(appPath, profile, shotsDir, { checkVersion = true }
     }
     if ((await Promise.race([done.then(() => "quit"), sleep(20_000)])) !== "quit") {
       console.warn("The app did not quit within 20 seconds and is killed.")
-      if (process.platform === "win32") spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" })
-      else child.kill()
+      kill()
       await Promise.race([done, sleep(10_000)])
     }
     // Helper processes can hold the profile for a moment, mostly on Windows.
@@ -210,13 +223,13 @@ export async function launch(appPath, profile, shotsDir, { checkVersion = true }
       if (!version) await sleep(500)
     }
     if (version !== expected) {
-      child.kill()
+      kill()
       throw new Error(`The running app is version ${version ?? "unknown"}, not the nightly under test ${expected}.`)
     }
     // And the policy the workflow set is the one the app sees, so it cannot update itself.
     const managed = (await evaluate("window.tenuvault?.preferences?.get?.()").catch(() => null))?.autoUpdateManaged
-    if (managed !== true) {
-      child.kill()
+    if (updatesManaged && managed !== true) {
+      kill()
       throw new Error(`The app does not report updates as managed by the DisableAutoUpdate policy (autoUpdateManaged is ${managed}).`)
     }
   }

@@ -59,8 +59,8 @@ export function ReaderCredentialPicker({ windows, renewal = false, disabled, bus
         <fieldset className="space-y-2" disabled={disabled || busy}>
           <legend className="mb-2 font-medium">{renewal ? ui("settings.whichCertificateComesNext") : ui("settings.howShouldTheBackupReader")}</legend>
           {OPTIONS.filter((option) => !renewal || option.kind !== "managedIdentity").map((option) => (
-            <label key={option.kind} className="flex cursor-pointer items-start gap-3 rounded-xl border border-gray-200 p-3 has-[:checked]:border-blue-600">
-              <input type="radio" name={`${id}-kind`} className="mt-0.5 h-4 w-4" checked={kind === option.kind} onChange={() => setKind(option.kind)} />
+            <label key={option.kind} className="flex cursor-pointer items-start gap-3 rounded-xl border border-border p-3 has-[:checked]:border-foreground has-[:checked]:bg-secondary/60">
+              <input type="radio" name={`${id}-kind`} className="mt-0.5 h-4 w-4 shrink-0" checked={kind === option.kind} onChange={() => setKind(option.kind)} />
               <span><span className="block font-medium">{ui(option.title)}</span><span className="block text-xs text-gray-500">{ui(option.copy)}</span></span>
             </label>
           ))}
@@ -78,7 +78,7 @@ export function ReaderCredentialPicker({ windows, renewal = false, disabled, bus
                 </option>
               ))}
             </select>
-            {selected && <p className="break-all text-xs text-gray-500">{ui("settings.issuedByIssuerThumbprintThumbprint", { issuer: selected.issuer, thumbprint: selected.thumbprint })} {selected.hardware ? ui("settings.theKeyIsHeldBy") : ui("settings.keyProviderProvider", { provider: selected.provider || ui("common.unknownInline") })}</p>}
+            {selected && <p className="break-words text-xs text-gray-500">{ui("settings.issuedByIssuerThumbprintThumbprint", { issuer: selected.issuer, thumbprint: selected.thumbprint })} {selected.hardware ? ui("settings.theKeyIsHeldBy") : ui("settings.keyProviderProvider", { provider: selected.provider || ui("common.unknownInline") })}</p>}
           </div>
         ) : !error && <p className="text-xs">{ui("settings.noUsableCertificateWasFound")}</p>)}
       {kind === "managedIdentity" && (

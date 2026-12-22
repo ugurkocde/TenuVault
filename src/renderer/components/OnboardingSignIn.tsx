@@ -47,7 +47,7 @@ export function OnboardingSignIn({ available, choice, onChoose, appSignIn, onApp
         </button>
       })}
     </div>
-    <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-border bg-background p-4 text-left text-sm has-[:checked]:border-blue-600">
+    <label className="flex cursor-pointer items-start gap-3 rounded-2xl border border-border bg-background p-4 text-left text-sm has-[:checked]:border-foreground">
       <input type="checkbox" className="mt-0.5 h-4 w-4" checked={appSignIn} onChange={(event) => onAppSignIn(event.target.checked)} />
       <span>
         <span className="block font-medium text-foreground">{ui("onboarding.thenReadWithAppSign")}</span>
