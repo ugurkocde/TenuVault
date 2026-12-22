@@ -172,6 +172,8 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       }
       const enabled = bool(body, "enabled")
       if (enabled !== undefined) { changes.enabled = enabled; changes.status = enabled ? "enabled" : "disabled"; notes.push(enabled ? "enabled" : "disabled") }
+      // Another platform never gets the stored secret: webhookSettings drops it.
+      const newPreset = isWebhookPreset(body.preset) && body.preset !== channelFormat(channel).preset
       const title = optionalText(body, "title", 120)
       if (title) { changes.title = title; notes.push("renamed") }
       // URLs and secrets are write only: an omitted or empty value keeps the stored one, so an
@@ -180,7 +182,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const checked = validateWebhookUrl(text(body, "url", 2000))
         if (!checked.ok) throw new FeatureError(checked.error)
         // A stored secret was entered for the stored address and never follows to another one.
-        if (channel.kind === "webhook" && channel.headerValue && checked.url !== channel.url && bool(body, "clearSecret") !== true && !optionalText(body, "headerValue", 2000) && !(isWebhookPreset(body.preset) && !WEBHOOK_PRESET_INFO[body.preset].usesSecret)) {
+        if (channel.kind === "webhook" && channel.headerValue && checked.url !== channel.url && bool(body, "clearSecret") !== true && !optionalText(body, "headerValue", 2000) && !newPreset) {
           throw new FeatureError("The address changed, so enter the secret again or remove it. TenuVault never sends a stored secret to a new address.")
         }
         changes.url = checked.url
@@ -204,7 +206,6 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const secret = changes.headerValue !== undefined ? changes.headerValue : channel.headerValue
         if (signRequests && !secret) throw new FeatureError("Request signing needs a secret value.")
         // A signing key never left this computer, so it does not become a header value.
-        const newPreset = isWebhookPreset(body.preset) && body.preset !== channelFormat(channel).preset // drops the stored secret
         if (!signRequests && channel.signRequests && channel.headerValue && !newPreset && !optionalText(body, "headerValue", 2000)) throw new FeatureError("The stored secret is a signing key and is never sent. To turn signing off, enter a new secret for the header or remove the stored one.")
         changes.signRequests = signRequests
         notes.push(signRequests ? "signing on" : "signing off")
