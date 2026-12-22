@@ -7,7 +7,7 @@ import { FetchPreconditionError } from "../../../api/network-error"
 import { allows } from "../../../../shared/plans"
 import { isDefaultLayout } from "../../../../shared/notifications/layout"
 import { canonicalJson, sha256Hex } from "../../../../shared/notifications/envelope"
-import { channelFormat } from "../../../../shared/notifications/webhook-presets"
+import { channelFormat, isReservedHeader } from "../../../../shared/notifications/webhook-presets"
 import { watcherAlertsHash } from "../../../../shared/notifications/alerts"
 import {
   graphRolesFor,
@@ -499,6 +499,7 @@ async function advanceDeploy(deps: FeatureDeps, tenant: string, record: Stored<W
     if (kind === "webhook") {
       // Runbook 1.7.0 sends a secret header and the channel's body format like the desktop app.
       if (channel.headerValue && !channel.headerName && !channel.signRequests) return block(deps, tenant, record, actor, "copy-destination", "That webhook secret is neither a header nor a signing key here, so there is nothing safe to copy.")
+      if (channel.headerValue && !channel.signRequests && isReservedHeader(channel.headerName)) return block(deps, tenant, record, actor, "copy-destination", "The webhook channel sends its secret in a header name that TenuVault keeps for itself, and the watcher refuses it. Give that header another name in the channel and in the receiving system, then continue.")
       const { format, preset } = channelFormat(channel)
       webhookUrl = channel.url
       webhookSecret = channel.headerValue ?? ""
@@ -774,7 +775,7 @@ async function advanceVerify(deps: FeatureDeps, tenant: string, record: Stored<W
   }
   const lastError = heartbeat.status === "ok" ? heartbeat.lastError : null
   if (gate.missing.includes("destination")) {
-    return block(deps, tenant, checked, actor, "needs-destination", "The watcher has not been shown a destination for every kind these alerts send to. Set its Teams, webhook or mail variables in Azure, then confirm here.")
+    return block(deps, tenant, checked, actor, "needs-destination", "The watcher has not been shown a destination for every kind these alerts send to. Set its Teams or mail variables in Azure, or run the setup script again with -WebhookUrl for a webhook, then confirm here.")
   }
   if (gate.missing.includes("runbook-version") && heartbeat.status === "ok" && heartbeat.runbookVersion) {
     return block(deps, tenant, checked, actor, "runbook-version", `The watcher runbook is ${heartbeat.runbookVersion}; it must support the current alerts configuration and identify its runs. Run the current setup script to upgrade it, then continue here.`)

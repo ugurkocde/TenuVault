@@ -405,7 +405,8 @@ function leefLine(envelope: NotificationEnvelope, options: LeefOptions, parts: C
   if (time) attributes.push(["devTime", time], ["devTimeFormat", "MMM dd yyyy HH:mm:ss.SSS z"])
   attributes.push(["sev", String(LEEF_SEVERITY[envelope.severity])])
   attributes.push(["cat", envelope.type.split(".")[0] ?? envelope.type])
-  const actor = singleActor(envelope.items)
+  // With changes that are not listed, nobody can be named for the whole event.
+  const actor = envelope.moreCount > 0 ? null : singleActor(envelope.items)
   if (actor) attributes.push(["usrName", cutText(actor, 255)])
   attributes.push(["title", parts.title], ["msg", parts.summary], ["eventId", envelope.eventId], ["tenantId", envelope.tenant.id])
   if (envelope.tenant.name) attributes.push(["tenantName", envelope.tenant.name])

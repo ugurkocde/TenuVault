@@ -22,6 +22,8 @@ export interface BackupList {
   loading: boolean
   /** Folders the last list left out because their ownership could not be read. */
   unresolved: number
+  /** Folders the list left out because they could not be read. Their month and year keep every backup. */
+  unread?: string[]
   /** Azure backups an earlier TenuVault version encrypted that no recovery key on this device opens. */
   sealed: number
   /** Files in the local backup folder that could not be read; some backups may be unavailable or missing. */
@@ -106,7 +108,7 @@ export function refreshBackupList(tenant: Tenant, options: { force?: boolean } =
       if (!response.ok) throw new Error(data.details || data.error || uiText("backupList.backupsAreUnavailableCheckThis"))
       if (latest.get(key) !== id) return "superseded"
       const damagedFiles = typeof data.damagedFiles === "number" ? data.damagedFiles : 0
-      update(key, { warnings: Array.isArray(data.warnings) ? data.warnings.filter((value: unknown): value is string => typeof value === "string") : undefined, backups: data.backups ?? [], retryBackups: data.retryBackups, error: "", loading: false, unresolved: typeof data.unresolved === "number" ? data.unresolved : 0, sealed: typeof data.sealed === "number" ? data.sealed : 0, damagedFiles, damagedFileNames: Array.isArray(data.damagedFileNames) ? data.damagedFileNames.filter((name: unknown): name is string => typeof name === "string") : [], damagedKinds: damagedFileKindsFrom(data.damagedKinds, damagedFiles) })
+      update(key, { warnings: Array.isArray(data.warnings) ? data.warnings.filter((value: unknown): value is string => typeof value === "string") : undefined, backups: data.backups ?? [], retryBackups: data.retryBackups, unread: Array.isArray(data.unread) ? data.unread.filter((id: unknown): id is string => typeof id === "string") : undefined, error: "", loading: false, unresolved: typeof data.unresolved === "number" ? data.unresolved : 0, sealed: typeof data.sealed === "number" ? data.sealed : 0, damagedFiles, damagedFileNames: Array.isArray(data.damagedFileNames) ? data.damagedFileNames.filter((name: unknown): name is string => typeof name === "string") : [], damagedKinds: damagedFileKindsFrom(data.damagedKinds, damagedFiles) })
       return "updated"
     } catch (failure) {
       if (latest.get(key) !== id) return "superseded"

@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 const pwsh = ["/usr/local/bin/pwsh", "/opt/homebrew/bin/pwsh", "/usr/bin/pwsh", ...(process.env.HOME ? [`${process.env.HOME}/.local/bin/pwsh`] : [])].find((candidate) => existsSync(candidate))
-import { buildSetupAlerts, parseWatcherSetup, setupState, setupWatchNeeds, watcherSetupCommand } from "../src/shared/notifications/setup"
+import { buildSetupAlerts, parseWatcherSetup, setupState, setupWatchNeeds, watcherSetupCommand, webhookTemplateValues } from "../src/shared/notifications/setup"
 
 const TENANT = "11111111-1111-4111-8111-111111111111"
 
@@ -131,6 +131,10 @@ describe("the Azure watcher setup command", () => {
     expect(webhook({ headerName: "X-Key", hasSecret: true })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>' -WebhookHeaderName X-Key")
     expect(webhook({ headerName: "X-Key", hasSecret: true, signRequests: true })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret '<webhook-secret>'")
     expect(webhook({ hasSecret: false })).toBe("-WebhookUrl '<webhook-url>' -WebhookSecret ''")
+    // The portal gets every value spelled out, because an empty format means Flat JSON for a log platform.
+    expect(webhookTemplateValues({ preset: "splunk-raw", format: "envelope-v1", headerName: "Authorization", hasSecret: true })).toBe("webhookPreset = splunk-raw, webhookFormat = envelope-v1")
+    expect(webhookTemplateValues({ format: "cef", headerName: "X-Key", hasSecret: true, signRequests: true })).toBe("webhookPreset = generic, webhookFormat = cef")
+    expect(webhookTemplateValues({ headerName: "X-Key", hasSecret: true })).toBe("webhookPreset = generic, webhookFormat = envelope-v1, webhookHeaderName = X-Key")
     // The failure-alert address and where watcher mail goes are different addresses.
     const mail = watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", alertEmail: "azure-admin@contoso.com", mailRecipient: "ops@contoso.com", includeConditionalAccess: false, destination: "email" })
     expect(mail).toContain("-AlertEmail azure-admin@contoso.com")

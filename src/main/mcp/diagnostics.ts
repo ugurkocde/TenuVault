@@ -28,6 +28,8 @@ export interface McpDiagnostics {
     configuredFolders: string[]
     savedScope: boolean
     retentionDays: number
+    retentionMonths?: number
+    retentionYears?: number
     schedule?: BackupSchedule
     attempts: FailedBackupAttempt[]
     live: string[]
@@ -105,12 +107,13 @@ export function listEntry(entry: ListingEntry) {
 }
 
 export function scheduleDetails(tenantId: string, settings: Settings) {
-  const { schedule, retentionDays, savedScope, configuredFolders, attempts, live } = settings
+  const { schedule, retentionDays, retentionMonths = 0, retentionYears = 0, savedScope, configuredFolders, attempts, live } = settings
   const own = schedule?.tenantId.toLowerCase() === tenantId ? schedule : undefined
   const effective = own ? normalizeSchedule({ ...effectiveSchedule(own), enabled: own.enabled, tenantId }) : null
   const state = !own ? "not_configured" : !own.enabled ? "disabled" : own.pausedReason ? "paused" : "enabled"
   return {
     tenantId, source: "this_device", state, retentionDays: count(retentionDays), keepForever: retentionDays === 0,
+    ...(retentionDays > 0 && (retentionMonths > 0 || retentionYears > 0) && { monthlyCopies: count(retentionMonths), yearlyCopies: count(retentionYears) }),
     savedScope, configuredFolders: folders(configuredFolders), activeRuns: live.length,
     ...(effective && own && {
       frequency: effective.frequency, times: effective.times ?? [effective.time], intervalHours: effective.intervalHours,

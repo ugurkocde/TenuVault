@@ -40,6 +40,8 @@ import { retentionNote } from "@desktop/lib/plan-notes"
 import { FirstBackupNote } from "@desktop/components/FirstBackupNote"
 import { LegacySealedBackupsNotice } from "@desktop/components/LegacySealedBackupsNotice"
 import { DamagedBackupFilesNotice } from "@desktop/components/DamagedBackupFilesNotice"
+import type { BackupRetention } from "../../../../shared/ipc"
+import { retentionBackupTime, selectRetentionTiers } from "../../../../shared/backup-retention"
 import { allows } from "../../../../shared/plans"
 import { compareBackupServices } from "../../../../shared/services/presentation"
 import { typeForFolder, type Item } from "../../../../shared/intune/registry"
@@ -159,7 +161,27 @@ export default function BackupRestorePage() {
     ? [...captures, ...backupList.retryBackups].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
     : captures, [captures, backupList.retryBackups])
   const unavailableBackups = backups.filter(backup => backup.status.toLowerCase() === "unavailable")
-  const retentionMessage = retentionNote(plan, captures, new Date())
+  const [retention, setRetention] = useState<{ storage: string; rule: BackupRetention } | null>(null)
+  // A tenant can move to another account, whose Windows service may keep backups for longer.
+  const storage = `${sharedTenant}/${selectedTenant?.resources?.storageAccountName ?? ""}`
+  useEffect(() => {
+    if (activeTab !== "backup" || !sharedTenant) return
+    let active = true
+    void bridge.backups.retention(sharedTenant).then((rule) => { if (active) setRetention({ storage, rule }) }).catch(() => {})
+    return () => { active = false }
+  }, [activeTab, sharedTenant, storage, plan, backupList.loading])
+  const rule = retention?.storage === storage ? retention.rule : undefined
+  const keepsCopies = !!(rule?.retentionMonths || rule?.retentionYears)
+  const tiers = useMemo(() => {
+    if (!rule || !keepsCopies || rule.days === 0) return null
+    const unread = (backupList.unread ?? []).map((id) => ({ id, retentionQuality: "unknown" as const }))
+    const candidates = [...captures, ...unread].flatMap(({ id, retentionQuality }) => {
+      const time = retentionBackupTime(id)
+      return time === null || !retentionQuality ? [] : [{ id, time, quality: retentionQuality }]
+    })
+    return selectRetentionTiers(candidates, new Date(), rule.days, rule).tiers
+  }, [backupList.unread, captures, keepsCopies, rule])
+  const retentionMessage = keepsCopies ? null : retentionNote(plan, captures, new Date())
   const isLoading = backupList.loading && backupList.backups === null
   // The tenant and storage the list is for. Notices are keyed by it, so their state, such as a check
   // after a key import, never carries over to another tenant's list.
@@ -508,6 +530,7 @@ export default function BackupRestorePage() {
                 {backups.map((backup) => {
                   const kind = statusKind(backup.status)
                   const style = STATUS_STYLE[kind]
+                  const tier = tiers?.get(backup.id)
                   return (
                     <div key={backup.id} className="flex gap-4">
                       <div className={cn("ml-2 mt-4 flex h-11 w-11 shrink-0 items-center justify-center rounded-full", style.iconBg)}>
@@ -527,6 +550,7 @@ export default function BackupRestorePage() {
                             <p className="text-sm text-gray-500">{backup.scope ? uiKnown(backup.scope.description) : ui("backup.everythingMadeBeforeBackupChoices")}</p>
                           </div>
                           <div className="flex flex-wrap justify-end gap-2">
+                            {tier && <span title={ui("backup.keptByTheMonthlyOr")} className="rounded-full bg-secondary px-2.5 py-1 text-xs font-medium text-gray-700">{tier === "Monthly" ? ui("backup.monthlyCopy") : tier === "Yearly" ? ui("backup.yearlyCopy") : ui("backup.monthlyAndYearlyCopy")}</span>}
                             {backup.profile && <span className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium text-gray-700">{backup.profile}</span>}
                             {backup.type && <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", backup.type === "scheduled" ? "bg-blue-50 text-blue-700" : "bg-muted text-gray-700")}>{uiKnown(TRIGGER_LABEL[backup.type])}</span>}
                             <span className={cn("rounded-full px-2.5 py-1 text-xs font-medium", style.badge)}>{uiKnown(statusLabel(backup.status, backup.coverage))}</span>

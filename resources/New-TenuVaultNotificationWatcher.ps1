@@ -99,9 +99,10 @@
     for sumo. Stored as an encrypted Automation variable.
 
 .PARAMETER WebhookFormat
-    Optional webhook body format: envelope-v1 (Standard JSON, the default),
-    flat-json (one flat object per event) or cef (one ArcSight CEF line). Use the
-    format of the TenuVault webhook channel. Needs -WebhookUrl.
+    Optional webhook body format: envelope-v1 (Standard JSON), flat-json (one flat
+    object per event) or cef (one ArcSight CEF line). Without it, a generic webhook
+    sends envelope-v1 and every other preset flat-json. Use the format of the
+    TenuVault webhook channel. Needs -WebhookUrl.
 
 .PARAMETER WebhookPreset
     Optional destination preset of the TenuVault webhook channel: generic,

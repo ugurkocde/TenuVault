@@ -1,5 +1,5 @@
 import { normalizeSchedule } from "../../shared/schedule-slots"
-import { OTHER_SCHEDULE_OWNER, UNCONFIRMED_SCHEDULE_OWNER, scheduleOwnerHelp, SHARED_ACCESS_PAUSE, type HostedSettingsApplied, type HostedSettingsDocument, type HostedSettingsState } from "../../shared/hosted-settings"
+import { OTHER_SCHEDULE_OWNER, UNCONFIRMED_SCHEDULE_OWNER, HOSTED_PREFERENCES, scheduleOwnerHelp, SHARED_ACCESS_PAUSE, type HostedSettingsApplied, type HostedSettingsDocument, type HostedSettingsState } from "../../shared/hosted-settings"
 import { canonicalJson } from "../../shared/notifications/envelope"
 import { isGuid } from "../../shared/security"
 import { shorterRetention, type TransferApplyResult } from "../../shared/settings-transfer"
@@ -51,9 +51,20 @@ interface TenantSync {
 const snapshotKey = (tenantId: string) => `hostedSettings.snapshot.${tenantId}`
 const keptRetentionKey = (tenantId: string) => `hostedSettings.keptRetention.${tenantId}`
 const retention = (document?: HostedSettingsDocument) => record(document?.app.preferences)?.retentionDays
+/** The app settings that are shared: how long backups are kept. */
+const sharedPreferences = (document: HostedSettingsDocument) => {
+  const preferences = record(document.app.preferences) ?? {}
+  return Object.fromEntries(HOSTED_PREFERENCES.filter(key => preferences[key] !== undefined).map(key => [key, preferences[key]]))
+}
+/** Older versions leave the monthly and yearly numbers out when they save. The last known ones stay; an explicit 0 counts. */
+function keepRetentionTiers(settings: HostedSettingsDocument, known?: HostedSettingsDocument): HostedSettingsDocument {
+  const last = known?.app.preferences as Record<string, unknown> | undefined, preferences = settings.app.preferences as Record<string, unknown> | undefined
+  const missing = last && preferences ? (["retentionMonths", "retentionYears"] as const).filter(key => preferences[key] === undefined && last[key] !== undefined) : []
+  return missing.length ? { ...settings, app: { ...settings.app, preferences: { ...preferences, ...Object.fromEntries(missing.map(key => [key, last![key]])) } } } : settings
+}
 function retentionOnly(document: HostedSettingsDocument): HostedSettingsDocument {
-  const days = retention(document)
-  return { app: days === undefined ? {} : { preferences: { retentionDays: days } }, tenant: document.tenant }
+  const preferences = sharedPreferences(document)
+  return { app: Object.keys(preferences).length ? { preferences } : {}, tenant: document.tenant }
 }
 const modeKey = (tenantId: string) => `hostedSettings.mode.${tenantId}`
 const ownershipKey = (tenantId: string) => `hostedSettings.ownership.${tenantId}`
@@ -120,7 +131,7 @@ function withEdits(document: HostedSettingsDocument, before: HostedSettingsDocum
         if (Object.keys(part).length) updated[field] = part
       } else if (conflicts && !equal(base[field], value) && (!equal(base[field], previous[field]) ||
         (field === "schedule" && !equal(base.scheduleOwner, previous.scheduleOwner)))) {
-        const labels: Record<string, string> = { rules: "alert rules", watch: "change watching", retentionDays: "backup retention", schedule: "the backup schedule" }
+        const labels: Record<string, string> = { rules: "alert rules", watch: "change watching", retentionDays: "backup retention", retentionMonths: "backup retention", retentionYears: "backup retention", schedule: "the backup schedule" }
         conflicts.add(labels[field] ?? field.replace(/[A-Z]/g, letter => " " + letter.toLowerCase()))
       } else updated[field] = value
     }
@@ -214,7 +225,7 @@ export class HostedSettingsSync {
     }
     this.localChanged()
     this.deps.setRetention(retentionReview.sharedDays)
-    this.refreshLocalCopies(undefined, retentionReview.sharedDays)
+    this.refreshLocalCopies(undefined, { retentionDays: retentionReview.sharedDays })
     this.deps.applied({ tenantId, reason: "manual", result: {
       items: [{ id: "app:retentionDays", group: "app", label: "Keep backups for", outcome: "applied" }], servicesEnabled: {},
     } })
@@ -233,7 +244,7 @@ export class HostedSettingsSync {
   }
 
   // Pulls and approvals change the profile baseline without publishing it as an edit to any tenant.
-  private refreshLocalCopies(adopted: TenantSync | undefined, adoptedDays: unknown): void {
+  private refreshLocalCopies(adopted: TenantSync | undefined, adoptedPreferences: Record<string, unknown>): void {
     for (const other of this.tenants.values()) {
       if (other !== adopted && !other.local) continue
       other.local = this.deps.capture(other.state.tenantId)
@@ -243,7 +254,7 @@ export class HostedSettingsSync {
         if (other !== adopted) this.saveSnapshot(other)
       }
     }
-    if (typeof adoptedDays !== "number") return
+    if (!Object.keys(adoptedPreferences).length) return
     // Signed-out tenants may not have been loaded since startup. Advance only
     // retention in their saved baseline so offline edits still compare correctly.
     const prefix = snapshotKey("")
@@ -252,8 +263,10 @@ export class HostedSettingsSync {
       const tenantId = key.slice(prefix.length)
       if (this.tenants.get(tenantId)?.document) continue
       const saved = this.snapshot(tenantId)
-      if (!saved?.local || retention(saved.local) === adoptedDays) continue
-      saved.local.app.preferences = { ...record(saved.local.app.preferences), retentionDays: adoptedDays }
+      if (!saved?.local) continue
+      const preferences = { ...record(saved.local.app.preferences), ...adoptedPreferences }
+      if (equal(record(saved.local.app.preferences), preferences)) continue
+      saved.local.app.preferences = preferences
       this.deps.store.set(key, JSON.stringify(saved))
     }
   }
@@ -591,7 +604,7 @@ export class HostedSettingsSync {
         if (entry.deferredTakeover === owner.since || (previous && previous.installId !== identity.installId)) return owner.since
       }
       const prepareRead = (settings: HostedSettingsDocument) =>
-        this.deps.prepare(tenantId, settings, identity.installId, false, entry.state.alternate, !!recoveredSince(settings))
+        this.deps.prepare(tenantId, keepRetentionTiers(settings, entry.base ?? entry.document ?? this.snapshot(tenantId)?.document), identity.installId, false, entry.state.alternate, !!recoveredSince(settings))
       const adopt = async (settings: HostedSettingsDocument, revision: number, updatedAt: string, reason: HostedSettingsApplied["reason"]) => {
         const alternate = entry.state.alternate
         let apply = await prepareRead(settings)
@@ -842,11 +855,16 @@ export class HostedSettingsSync {
     if (waiting) this.deps.store.set(accessKey(tenantId), JSON.stringify(waiting))
     else this.deps.store.delete(accessKey(tenantId))
     this.deps.store.set(modeKey(tenantId), "enabled")
+    // An older version does not know monthly and yearly copies and leaves them out when it saves. Its edit did not
+    // turn them off, so the next change from here shares them again.
+    const last = entry.document ?? this.snapshot(tenantId)?.document
+    const { retentionDays: _days, ...copies } = last ? sharedPreferences(last) : {}
+    if (Object.keys(copies).length) settings.app.preferences = { ...copies, ...record(settings.app.preferences) }
     entry.base = undefined
     entry.document = settings
     entry.inFlight = undefined
-    const adoptedRetention = result.items.some(item => item.id === "app:retentionDays" && item.outcome === "applied")
-    this.refreshLocalCopies(entry, adoptedRetention ? retention(settings) : undefined)
+    const adopted = Object.entries(sharedPreferences(settings)).filter(([key]) => result.items.some(item => item.id === `app:${key}` && item.outcome === "applied"))
+    this.refreshLocalCopies(entry, Object.fromEntries(adopted))
     entry.revision = revision
     entry.pending = false
     entry.needsApply = undefined
