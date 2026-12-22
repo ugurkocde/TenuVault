@@ -23,7 +23,7 @@ import { readRetentionProgress, retentionIdentity, type DeletionJournalEntry, ty
 import { RetentionManifestMismatch, verifyHalf, type VerifiedHalf } from "./retention-verification"
 import { GraphSession, type GraphItem, type ReadControl } from "./graph-session"
 import { ReadBudgetError, typeReadBudget, withReadBudget } from "./read-budget"
-import { GRAPH, BlobClaimError, DeleteConditionError, ImmutableBlobError, GraphError, GraphUnansweredError, InventoryDamagedError, ProtectedBlobError, RequestTimeoutError, StorageError, LargeStorageError, TokenError, isUnreachable, providerErrorCode, providerStatus, withAbort, withRequestTimeout } from "./request"
+import { GRAPH, BlobClaimError, DeleteConditionError, ImmutableBlobError, GraphError, GraphUnansweredError, InventoryDamagedError, ProtectedBlobError, RequestTimeoutError, StorageError, StorageResponseError, LargeStorageError, TokenError, isUnreachable, providerErrorCode, providerStatus, withAbort, withRequestTimeout } from "./request"
 import { RetryDelayError, sleep } from "../graph-retry"
 import { isLocalAccount } from "../storage/blob-emulator"
 import { releaseLocalRetentionGuard } from "../storage/local-blob-store"
@@ -3071,6 +3071,49 @@ export class BackupEngine {
       }
     }
 
+    // A refused lookup says nothing about other backups, so only this one is kept. A refused sign-in or
+    // network rule applies to the whole account and ends the cleanup like any other request.
+    const protectionOf = async (writer: BlobWriter, prefix: string): Promise<BlobProtection | undefined> => {
+      try {
+        return await writer.folderProtection(prefix)
+      } catch (error) {
+        const refusal = error instanceof LargeStorageError ? error.cause : error
+        if (!(refusal instanceof StorageResponseError) || refusal.code === "AuthenticationFailed" || refusal.code === "AuthorizationFailure") throw error
+        return undefined
+      }
+    }
+    /** Whether a backup must stay because Azure protects one of its files or did not say. One protected file keeps all of it. */
+    const keepProtected = async (unit: typeof plan[number]): Promise<boolean> => {
+      const checker = metered()
+      const protections: BlobProtection[] = []
+      let refused = false
+      const look = async (prefix: string, optional = false) => {
+        const protection = await protectionOf(checker, prefix)
+        if (!protection) refused = true
+        // Without its container the other half is gone and has nothing left to protect.
+        else if (!optional || !protection.absent) protections.push(protection)
+      }
+      // Leftover halves are removed one by one, but one half is of little use without the other.
+      for (const prefix of unit.prefixes) await look(prefix)
+      if (unit.companion) await look(unit.companion, true)
+      if (protections.some(protection => protection.answered)) this.reportsProtection.add(job.storageAccountName)
+      // Only an account that refused the options every time has no version-level protection. Otherwise a
+      // file that no answer names is not known to be unprotected.
+      const unsupported = !refused && !this.reportsProtection.has(job.storageAccountName) && protections.every(protection => !protection.files)
+      const missing = refused || !unsupported && (protections.some(protection => !protection.files) || unit.halves.some(half => [...half.blobs.keys()].some(name => !protections.some(protection => protection.files?.has(name)))))
+      const held = protections.some(protection => protection.legalHold || protection.unknownExpiry || protection.immutableUntil > now)
+      if (!missing && !held) return false
+      for (const protection of protections) {
+        if (protection.immutableUntil > now) protectedUntil = Math.max(protectedUntil, protection.immutableUntil)
+      }
+      if (missing || protections.some(protection => protection.unknownExpiry)) unknownProtection = true
+      if (unit.remnant) {
+        remnants.kept++
+        remnants.keptBytes += unit.halves.reduce((sum, half) => sum + [...half.blobs.keys()].reduce((total, name) => total + (half.listing.sizes.get(name) ?? 0), 0), 0)
+      } else if (held) protectedKept++
+      return true
+    }
+
     // Another half may still detect a manifest mismatch and veto this run's removals.
     saveProgress()
     // Learn whether the account knows immutability options before the first delete of any pass. One answer is
@@ -3078,7 +3121,7 @@ export class BackupEngine {
     if (!isLocalAccount(job.storageAccountName)) {
       for (const prefix of plan.flatMap(unit => unit.prefixes)) {
         if (this.reportsProtection.has(job.storageAccountName)) break
-        if ((await metered().folderProtection(prefix)).answered) this.reportsProtection.add(job.storageAccountName)
+        if ((await protectionOf(metered(), prefix))?.answered) this.reportsProtection.add(job.storageAccountName)
       }
     }
     pending.push(async beforeDelete => {
@@ -3093,35 +3136,7 @@ export class BackupEngine {
       for (const unit of plan) {
         beforeDelete()
         const primaryPrefix = unit.prefixes[0]!
-        if (!localStorage) {
-          // Checked for the whole backup before its first delete: one protected file keeps all of it.
-          const checker = metered()
-          const protections: BlobProtection[] = []
-          // Leftover halves are removed one by one, but one half is of little use without the other.
-          for (const prefix of unit.prefixes) protections.push(await checker.folderProtection(prefix))
-          if (unit.companion) {
-            const other = await checker.folderProtection(unit.companion)
-            // Without its container the other half is gone and has nothing left to protect.
-            if (!other.absent) protections.push(other)
-          }
-          if (protections.some(protection => protection.answered)) this.reportsProtection.add(job.storageAccountName)
-          // Only an account that refused the options every time has no version-level protection. Otherwise a
-          // file that no answer names is not known to be unprotected.
-          const unsupported = !this.reportsProtection.has(job.storageAccountName) && protections.every(protection => !protection.files)
-          const missing = !unsupported && (protections.some(protection => !protection.files) || unit.halves.some(half => [...half.blobs.keys()].some(name => !protections.some(protection => protection.files?.has(name)))))
-          const held = protections.some(protection => protection.legalHold || protection.unknownExpiry || protection.immutableUntil > now)
-          if (missing || held) {
-            for (const protection of protections) {
-              if (protection.immutableUntil > now) protectedUntil = Math.max(protectedUntil, protection.immutableUntil)
-            }
-            if (missing || protections.some(protection => protection.unknownExpiry)) unknownProtection = true
-            if (unit.remnant) {
-              remnants.kept++
-              remnants.keptBytes += unit.halves.reduce((sum, half) => sum + [...half.blobs.keys()].reduce((total, name) => total + (half.listing.sizes.get(name) ?? 0), 0), 0)
-            } else if (held) protectedKept++
-            continue
-          }
-        }
+        if (!localStorage && await keepProtected(unit)) continue
         const leaseManager = localStorage ? undefined : createRetentionLeaseManager()
         const localLocks = new Map<string, string>()
         let stopCleanup = false
@@ -3203,6 +3218,9 @@ export class BackupEngine {
             stopCleanup = true
             break
           }
+          // Leasing and checking the replacements takes time, so a hold placed meanwhile is looked for once more
+          // right before the first delete. Azure cannot tie a delete to the absence of a hold.
+          if (!localStorage && await keepProtected(unit)) continue
           const verified = new Map(unit.halves.flatMap(half => [...half.blobs]))
           const size = (name: string) => unit.halves.reduce((sum, half) => sum + (half.listing.sizes.get(name) ?? 0), 0)
           const manifests = new Set(unit.prefixes.map(prefix => `${prefix}metadata.json`))

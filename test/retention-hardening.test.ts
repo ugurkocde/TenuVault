@@ -889,8 +889,38 @@ describe("retention of assigned groups in Azure backups", () => {
       expect(job.log.join("\n")).toContain("did not report the protection of every file")
     })
 
+    it("keeps the whole backup when a hold is placed after the first check", async () => {
+      let held = false
+      const azure = setupAzure({
+        protection: name => held && name === `${old}metadata.json` ? "<LegalHold>true</LegalHold>" : "",
+        // The replacements are leased between the first check and the first delete.
+        override: url => { if (url.searchParams.get("comp") === "lease") held = true; return undefined },
+      })
+      for (const prefix of [old, newer]) {
+        azure.folder(prefix)
+        azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+      }
+      const job = await runBackup(azure.createEngine())
+      expect(held).toBe(true)
+      expect(deletes(azure)).toEqual([])
+      expect(job.log.join("\n")).toContain("Kept 1 older backup protected by")
+    })
+
+    it("still removes other backups when the lookup of one is refused", async () => {
+      const other = "backup-2026-08-02-020000/"
+      const azure = protectedAzure("", url => url.searchParams.get("prefix") === old ? refusal("AuthorizationPermissionMismatch", 403) : undefined)
+      azure.folder(other)
+      azure.seed(`${other}metadata.json`, COMPLETE_MANIFEST)
+      const job = await runBackup(azure.createEngine())
+      expect(deletes(azure)).toEqual([])
+      expect(azure.has(`${other}metadata.json`), job.log.join("\n")).toBe(false)
+      expect(azure.has(`${newer}metadata.json`)).toBe(true)
+      expect(job.log.join("\n")).toContain("did not report the protection of every file")
+    })
+
     it.each([
       ["is refused", () => refusal("AuthorizationPermissionMismatch", 403)],
+      ["is refused for the whole account", () => refusal("AuthorizationFailure", 403)],
       ["fails without a reason from Azure", () => refusal()],
       ["is refused on a later page", (url: URL) => url.searchParams.has("marker") ? refusal("InvalidQueryParameterValue")
         : new Response(`<Blobs><Blob><Name>${old}metadata.json</Name><Properties /></Blob></Blobs><NextMarker>page-2</NextMarker>`)],

@@ -311,8 +311,13 @@ if ($Immutable) {
                 -Name $container -EnableImmutableStorageWithVersioning
         }
         if (-not $backupContainer) { continue }
+        # Azure overwrites an unlocked policy without asking, so look again right before writing.
+        $backupContainer = Get-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Name $container
         if ($backupContainer.HasImmutabilityPolicy) {
             $immutablePolicies[$container] = Get-AzRmStorageContainerImmutabilityPolicy -Container $backupContainer
+            if ($immutablePolicies[$container].ImmutabilityPeriodSinceCreationInDays -lt $ImmutableDays) {
+                throw "The existing Azure policy for '$container' is shorter than $ImmutableDays days. Review and extend it in Azure before rerunning this script."
+            }
         } elseif ($PSCmdlet.ShouldProcess($StorageAccountName, "Set an unlocked $ImmutableDays-day policy on '$container'")) {
             $immutablePolicies[$container] = Set-AzRmStorageContainerImmutabilityPolicy -Container $backupContainer -ImmutabilityPeriod $ImmutableDays
         }

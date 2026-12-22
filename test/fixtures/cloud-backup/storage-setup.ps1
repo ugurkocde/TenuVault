@@ -3,6 +3,8 @@ param([string]$ScriptPath, [string]$StatePath, [string]$ArgumentsPath)
 $ErrorActionPreference = "Stop"
 $global:state = Get-Content -Raw $StatePath | ConvertFrom-Json
 $global:changes = [System.Collections.Generic.List[string]]::new()
+$global:looks = @{}
+$global:created = @()
 function global:Get-Module { [pscustomobject]@{ Name = "Az"; Version = [version]"9.7.2" } }
 function global:Get-AzContext { [pscustomobject]@{ Subscription = [pscustomobject]@{ Name = "Contoso"; Id = "sub" } } }
 function global:Get-AzResourceGroup { [pscustomobject]@{ Location = "westeurope"; ResourceId = "/subscriptions/sub/resourceGroups/group" } }
@@ -18,12 +20,25 @@ function global:Get-AzStorageAccountManagementPolicy { }
 function global:Get-AzRmStorageContainer {
     [CmdletBinding()] param($ResourceGroupName, $StorageAccountName, $Name)
     if ($global:state.containersFail) { Write-Error "AuthorizationFailed" ; return }
+    # Another administrator sets a policy between the first look at a container and the write.
+    if ($Name -and $global:state.policyAppears) {
+        $global:looks[$Name] = 1 + $global:looks[$Name]
+        if ($global:looks[$Name] -ge 2 -or $global:created -contains $Name) {
+            $global:state.containers | Where-Object { $_ -and $_.Name -eq $Name } | ForEach-Object {
+                $_.HasImmutabilityPolicy = $true
+                $_ | Add-Member -NotePropertyName Days -NotePropertyValue $global:state.policyAppears -Force
+            }
+        }
+    }
     $global:state.containers | Where-Object { $_ -and (-not $Name -or $_.Name -eq $Name) }
 }
 function global:New-AzRmStorageContainer {
     param($ResourceGroupName, $StorageAccountName, $Name, [switch]$EnableImmutableStorageWithVersioning, $PublicAccess)
     $global:changes.Add("create $Name$(if ($EnableImmutableStorageWithVersioning) { ' immutable' })")
-    [pscustomobject]@{ Name = $Name; HasImmutabilityPolicy = $false }
+    $container = [pscustomobject]@{ Name = $Name; HasImmutabilityPolicy = $false }
+    $global:created += $Name
+    $global:state.containers = @($global:state.containers) + $container
+    $container
 }
 function global:Get-AzRmStorageContainerImmutabilityPolicy { param($Container) [pscustomobject]@{ ImmutabilityPeriodSinceCreationInDays = $Container.Days; State = "Unlocked" } }
 function global:Set-AzRmStorageContainerImmutabilityPolicy { param($Container, $ImmutabilityPeriod) $global:changes.Add("policy $($Container.Name) $ImmutabilityPeriod"); [pscustomobject]@{ ImmutabilityPeriodSinceCreationInDays = $ImmutabilityPeriod; State = "Unlocked" } }

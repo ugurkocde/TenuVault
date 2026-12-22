@@ -55,6 +55,20 @@ Invoke-Step
       expect(run({})).toEqual({ error: null, changes: ["create account", "versioning", "create intune-backups immutable", "policy intune-backups 90", "create intune-backups-large immutable", "policy intune-backups-large 90", "lifecycle 90", "create audit-logs"] })
     }, 30_000)
 
+    // Set by another administrator after the script looked at the containers and before it writes.
+    it("keeps a longer policy that appears while it runs", () => {
+      const result = run({ policyAppears: 180 })
+      expect(result.error).toBeNull()
+      expect(result.changes.filter((change) => change.startsWith("policy"))).toEqual([])
+      expect(result.changes).toContain("lifecycle 180")
+    }, 30_000)
+
+    it("stops at a shorter policy that appears while it runs", () => {
+      const result = run({ policyAppears: 30 })
+      expect(result.error).toContain("shorter than 90 days")
+      expect(result.changes.filter((change) => change.startsWith("policy"))).toEqual([])
+    }, 30_000)
+
     it("changes nothing with -WhatIf", () => {
       expect(run({ account }, { WhatIf: true })).toEqual({ error: null, changes: [] })
     }, 30_000)
