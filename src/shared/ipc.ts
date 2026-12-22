@@ -1,3 +1,4 @@
+import type { Language, LanguagePreference } from "./localize"
 import type { HostedSettingsBridge } from "./hosted-settings"
 import type { AzureStorageAccount } from "./azure-discovery"
 import type { PackConsentAction, PackConsentPlan, PackConsentResult } from "./pack-consent"
@@ -412,6 +413,8 @@ export interface AppPreferences {
   autoUpdate: boolean
   /** Follow nightly prereleases instead of stable releases. Defaults to on for nightly builds. */
   nightlyUpdates: boolean
+  /** Language of dialogs, notifications, the tray and reports. The window keeps its own copy to start in it. */
+  language?: LanguagePreference
   /** ISO timestamp of the last dismissal of the Community notice on this machine. */
   communityBannerDismissedAt?: string
   /** ISO timestamp of the last dismissal of a trial reminder on this machine. */
@@ -420,6 +423,8 @@ export interface AppPreferences {
   trialOfferHiddenTenantIds?: string[]
   /** Set when an administrator turned automatic updates off by policy. */
   autoUpdateManaged: boolean
+  /** The language "system" stands for. Resolved in the main process, so that the window and dialogs agree. */
+  systemLanguage: Language
 }
 
 export type UpdateStatus =

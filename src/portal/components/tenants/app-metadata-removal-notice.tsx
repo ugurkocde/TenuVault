@@ -1,3 +1,4 @@
+// i18n-ignore-file: shown only in lab builds with privileged restore
 import { useEffect, useRef, useState } from "react"
 import { bridge } from "../../../renderer/lib/bridge"
 import { appMetadataRemovalInstructions, missingPriorScopeMessages, type AppMetadataRemoval } from "../../../shared/app-metadata-removal"

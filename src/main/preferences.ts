@@ -1,9 +1,10 @@
 import type { AppPreferences } from "../shared/ipc"
+import { isLanguagePreference } from "../shared/localize"
 import type { KeyValueStore } from "./storage/secure-store"
 
 const KEY = "app.preferences"
 
-type StoredPreferences = Omit<AppPreferences, "autoUpdateManaged">
+type StoredPreferences = Omit<AppPreferences, "autoUpdateManaged" | "systemLanguage">
 
 const DEFAULTS: StoredPreferences = {
   closedAppBackups: true,
@@ -33,6 +34,10 @@ function checkChanges(changes: unknown): asserts changes is Partial<StoredPrefer
   for (const [key, value] of Object.entries(changes)) {
     if (key === "communityBannerDismissedAt" || key === "trialReminderDismissedAt") {
       if (!validDismissalTimestamp(value)) throw new Error(`Invalid value for ${key}.`)
+      continue
+    }
+    if (key === "language") {
+      if (!isLanguagePreference(value)) throw new Error(`Invalid value for ${key}.`)
       continue
     }
     if (key === "trialOfferHiddenTenantIds") {
@@ -80,6 +85,7 @@ export class Preferences {
       if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return {}
       if (!validDismissalTimestamp(stored.communityBannerDismissedAt)) delete stored.communityBannerDismissedAt
       if (!validDismissalTimestamp(stored.trialReminderDismissedAt)) delete stored.trialReminderDismissedAt
+      if (!isLanguagePreference(stored.language)) delete stored.language
       if (!validTenantIdList(stored.trialOfferHiddenTenantIds)) delete stored.trialOfferHiddenTenantIds
       return stored
     } catch {

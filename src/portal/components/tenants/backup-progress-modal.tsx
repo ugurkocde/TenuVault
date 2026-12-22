@@ -1,5 +1,6 @@
 "use client"
 
+import { uiKnown, uiPercent, useUiText } from "@desktop/lib/i18n"
 import { useState, useEffect, useRef } from "react"
 import { Button } from "~/components/ui/button"
 import { useBackupProgress } from "~/contexts/BackupProgressContext"
@@ -61,6 +62,7 @@ export function BackupProgressModal({
   resources,
   onComplete
 }: BackupProgressModalProps) {
+  const ui = useUiText()
   const [cancelling, setCancelling] = useState(false)
   const [cancelError, setCancelError] = useState("")
   const { addJob, updateJob, activeJobs, retryFailed } = useBackupProgress()
@@ -96,7 +98,7 @@ export function BackupProgressModal({
       tenantId: credentials.tenantId,
       status: "Activating",
       progress: 0,
-      progressMessage: "Activating job...",
+      progressMessage: "Activating job...", // i18n-ignore: job state, shown through uiKnown
       isComplete: false,
       isSuccessful: false,
       isHidden: true,
@@ -124,7 +126,7 @@ export function BackupProgressModal({
         tenantId: credentials.tenantId,
         status: jobStatus?.status || "Activating",
         progress: jobStatus?.progress || 0,
-        progressMessage: jobStatus?.progressMessage || "Activating job...",
+        progressMessage: jobStatus?.progressMessage || "Activating job...", // i18n-ignore: job state, shown through uiKnown
         startTime: jobStatus?.startTime,
         endTime: jobStatus?.endTime,
         exception: jobStatus?.exception,
@@ -146,7 +148,7 @@ export function BackupProgressModal({
     try {
       await bridge.backups.cancel(jobId)
     } catch (error) {
-      setCancelError(error instanceof Error ? error.message : "Could not cancel the backup. Try again.")
+      setCancelError(error instanceof Error ? error.message : ui("common.couldNotCancelTheBackup"))
       setCancelling(false)
     }
   }
@@ -181,9 +183,9 @@ export function BackupProgressModal({
     <Dialog open={open} onOpenChange={handleDialogChange}>
       <DialogContent className="flex max-h-[90vh] flex-col sm:max-w-[500px]">
         <DialogHeader>
-          <DialogTitle>Backup Progress</DialogTitle>
+          <DialogTitle>{ui("tenants.backupProgress")}</DialogTitle>
           <DialogDescription>
-            Monitoring backup job for {tenantName}
+            {ui("tenants.monitoringBackupJobForTenant", { tenantName })}
           </DialogDescription>
         </DialogHeader>
 
@@ -191,13 +193,13 @@ export function BackupProgressModal({
           {cancelError && (
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
-              <AlertDescription>{cancelError}</AlertDescription>
+              <AlertDescription>{uiKnown(cancelError)}</AlertDescription>
             </Alert>
           )}
           {pollError ? (
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
-              <AlertDescription>{pollError}</AlertDescription>
+              <AlertDescription>{uiKnown(pollError)}</AlertDescription>
             </Alert>
           ) : jobStatus ? (
             <>
@@ -218,11 +220,11 @@ export function BackupProgressModal({
                   ) : (
                     <LoaderCircle className="h-5 w-5 shrink-0 animate-spin text-coral-500" aria-hidden="true" />
                   )}
-                  <span className="min-w-0 flex-1 text-sm font-medium text-foreground">{jobStatus.progressMessage}</span>
-                  <span role="status" className="sr-only">{jobStatus.isComplete ? jobStatus.progressMessage : jobStatus.throttleRetryInSeconds ? "Microsoft throttled this backup. The app will retry automatically." : ""}</span>
-                  {!jobStatus.isComplete && <span className="shrink-0 text-sm tabular-nums text-muted-foreground">{jobStatus.progress}%</span>}
+                  <span className="min-w-0 flex-1 text-sm font-medium text-foreground">{uiKnown(jobStatus.progressMessage)}</span>
+                  <span role="status" className="sr-only">{jobStatus.isComplete ? uiKnown(jobStatus.progressMessage) : jobStatus.throttleRetryInSeconds ? ui("common.microsoftThrottledThisBackupThe") : ""}</span>
+                  {!jobStatus.isComplete && <span className="shrink-0 text-sm tabular-nums text-muted-foreground">{uiPercent(jobStatus.progress)}</span>}
                 </div>
-                {!jobStatus.isComplete && <Progress value={jobStatus.progress} aria-label="Backup progress" className="h-2 bg-gray-100 [&>div]:bg-coral-500" />}
+                {!jobStatus.isComplete && <Progress value={jobStatus.progress} aria-label={ui("tenants.backupProgress2")} className="h-2 bg-gray-100 [&>div]:bg-coral-500" />}
               </div>
 
               {open && jobStatus.isComplete && jobStatus.isSuccessful && !jobStatus.retryOf && <FirstBackupNote key={jobId} plan={plan} />}
@@ -231,7 +233,7 @@ export function BackupProgressModal({
               {jobStatus.exception && (
                 <Alert variant={jobStatus.status === "Cancelled" ? "default" : "destructive"} className={jobStatus.status === "Cancelled" ? "border-gray-200 bg-gray-50 text-gray-700" : undefined}>
                   <AlertCircle className="h-4 w-4" />
-                  <AlertDescription>{jobStatus.exception}</AlertDescription>
+                  <AlertDescription>{uiKnown(jobStatus.exception)}</AlertDescription>
                 </Alert>
               )}
 
@@ -241,7 +243,7 @@ export function BackupProgressModal({
           ) : (
             <div className="flex items-center justify-center py-8">
               <Activity className="h-8 w-8 animate-spin text-muted-foreground" />
-              <span className="ml-2 text-muted-foreground">Initializing...</span>
+              <span className="ml-2 text-muted-foreground">{ui("tenants.initializing")}</span>
             </div>
           )}
         </div>
@@ -252,22 +254,22 @@ export function BackupProgressModal({
               {portalUrl && (
                 <Button variant="outline" onClick={() => window.open(portalUrl, "_blank")}>
                   <ExternalLink className="mr-2 h-4 w-4" />
-                  View in Azure
+                  {ui("common.viewInAzure")}
                 </Button>
               )}
               <Button onClick={() => onOpenChange(false)} className="bg-coral-600 text-white hover:bg-coral-700">
-                Close
+                {ui("common.close")}
               </Button>
             </>
           ) : (
             <>
               {jobId?.startsWith("desktop-") && (
                 <Button variant="outline" disabled={cancelling} onClick={() => void cancelBackup()}>
-                  {cancelling ? "Cancelling…" : "Cancel backup"}
+                  {cancelling ? ui("common.cancelling") : ui("common.cancelBackup")}
                 </Button>
               )}
               <Button variant="outline" onClick={handleRunInBackground}>
-                Run in Background
+                {ui("common.runInBackground")}
               </Button>
             </>
           )}

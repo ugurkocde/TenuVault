@@ -1,5 +1,6 @@
 "use client"
 
+import { type UiKey, UiText, uiKnown, uiLanguage, uiLocale, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import {
   extractAssignmentGroupIds, MISSING_MEMBER_REASON_TEXT, type GroupPreviewStatus, type MissingGroupMember,
   type GroupResolutionDecision, type GroupResolutionOutcome, type GroupRestorePreview,
@@ -57,13 +58,15 @@ import { PlanBadge, UpgradeNote } from "@desktop/components/UpgradeNote"
 import { RestoreAccess, RestoreTargetAccess, useRestoreAccess } from "@desktop/components/RestoreAccess"
 import { GatedButton } from "@desktop/components/PlanGate"
 import { OTHER_TENANT_RESTORE_NOTE, type Plan as LicensePlan } from "../../../shared/plans"
-import { formatDate, formatSize, statusKind, statusLabel, type BackupSummary, type BackupTenant } from "./types"
+import { sizeText } from "@desktop/lib/duration"
+import { backupDate } from "~/lib/backup-job-display"
+import { formatDate, statusKind, statusLabel, type BackupSummary, type BackupTenant } from "./types"
 import { LinkedMessage } from "~/components/linked-message"
 
 
 /** "1 item completed.", or with what failed and what was skipped when there is any. */
 export function restoreSummary(handled: number, failed: number, skipped: number): string {
-  const parts = [`${handled} ${handled === 1 ? "item" : "items"} completed`, ...(failed ? [`${failed} failed`] : []), ...(skipped ? [`${skipped} skipped`] : [])]
+  const parts = [uiText("restoreWizard.countItemsCompleted", { count: handled }), ...(failed ? [uiText("common.countFailed", { count: failed })] : []), ...(skipped ? [uiText("common.countSkipped", { count: skipped })] : [])]
   return `${parts.join("; ")}.`
 }
 
@@ -95,19 +98,19 @@ interface RestoreWizardProps {
 }
 
 type Step = "backup" | "items" | "options" | "review" | "run"
-const STEPS: Array<{ id: Step; label: string }> = [
-  { id: "backup", label: "Backup" },
-  { id: "items", label: "Items" },
-  { id: "options", label: "Options" },
-  { id: "review", label: "Review" },
-  { id: "run", label: "Restore" },
+const STEPS: Array<{ id: Step; label: UiKey }> = [
+  { id: "backup", label: uiSource("common.backup") },
+  { id: "items", label: uiSource("common.items") },
+  { id: "options", label: uiSource("common.options") },
+  { id: "review", label: uiSource("common.review") },
+  { id: "run", label: uiSource("common.restore") },
 ]
 
 /** The last inventory page the backup contents route serves. */
 const LAST_INVENTORY_PAGE = 500
 /** How long a page of the linked large backup may take before it counts as unreadable. */
 export const COMPANION_DEADLINE_MS = 120_000
-const COMPANION_UNREADABLE = "The linked large backup with this run's directory objects could not be read. Other items can still be restored. Refresh the backup list after it finishes, or check its status in Backup History."
+const COMPANION_UNREADABLE = uiSource("restoreWizard.theLinkedLargeBackupWith")
 
 interface BackupItem {
   path: string
@@ -197,25 +200,24 @@ interface Outcome {
   adminLink?: AdminLink
 }
 
-const PLAN_TEXT: Record<Plan, string> = {
-  create: "Create a [Restored] copy",
-  copy: "Copy to the chosen tenants",
-  recreate: "Recreate: deleted from the tenant",
-  overwrite: "Overwrite the current version",
-  skip: "Skip: already matches the backup",
-  cannot: "Cannot be restored",
-  unchecked: "Restore: the current version could not be checked",
+const PLAN_TEXT: Record<Plan, UiKey> = {
+  create: uiSource("restoreWizard.createARestoredCopy"),
+  copy: uiSource("restoreWizard.copyToTheChosenTenants"),
+  recreate: uiSource("restoreWizard.recreateDeletedFromTheTenant"),
+  overwrite: uiSource("restoreWizard.overwriteTheCurrentVersion"),
+  skip: uiSource("restoreWizard.skipAlreadyMatchesTheBackup"),
+  cannot: uiSource("restoreWizard.cannotBeRestored"),
+  unchecked: uiSource("restoreWizard.restoreTheCurrentVersionCould"),
 }
-/** Short labels for the summary counts. */
-const PLAN_SINGLE: Partial<Record<Plan, string>> = { create: "new copy", copy: "copy", skip: "already matches" }
-const PLAN_COUNT: Record<Plan, string> = {
-  create: "new copies",
-  copy: "copies",
-  recreate: "to recreate",
-  overwrite: "to overwrite",
-  skip: "already match",
-  cannot: "cannot be restored",
-  unchecked: "not checked",
+/** The same plans as counts for the summary. */
+const PLAN_COUNT: Record<Plan, UiKey> = {
+  create: uiSource("restoreWizard.countNewCopies"),
+  copy: uiSource("restoreWizard.countCopies"),
+  recreate: uiSource("restoreWizard.countToRecreate"),
+  overwrite: uiSource("restoreWizard.countToOverwrite"),
+  skip: uiSource("restoreWizard.countAlreadyMatch"),
+  cannot: uiSource("restoreWizard.countCannotBeRestored"),
+  unchecked: uiSource("restoreWizard.countNotChecked"),
 }
 const PLAN_ORDER: Plan[] = ["overwrite", "recreate", "create", "copy", "unchecked", "skip", "cannot"]
 const PLAN_TONE: Record<Plan, string> = {
@@ -228,13 +230,21 @@ const PLAN_TONE: Record<Plan, string> = {
   unchecked: "text-amber-800",
 }
 
+/** The scope descriptions of a backup as they continue a line. */
+const SCOPE_LABELS: Record<string, UiKey> = {
+  "everything": uiSource("restoreWizard.everything"),
+  "everything except apps": uiSource("restoreWizard.everythingExceptApps"),
+  "failed items only": uiSource("restoreWizard.failedItemsOnly"),
+}
+
 /** One readable line naming an item's deprecated settings, naming at most three. */
 function deprecatedLabel(hits: DeprecatedSettingHit[]): string {
   const names = hits.map((hit) => hit.displayName ?? hit.definitionId)
-  const shown = `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`
-  if (hits.every((hit) => hit.state === "not in catalog")) return `No longer in the Settings Catalog: ${shown}`
-  if (hits.every((hit) => hit.state === "to be deprecated")) return `To be deprecated: ${shown}`
-  return `Deprecated settings: ${shown}`
+  const first = names.slice(0, 3).join(", ")
+  const shown = names.length > 3 ? uiText("common.settingsAndMoreMore", { settings: first, more: names.length - 3 }) : first
+  if (hits.every((hit) => hit.state === "not in catalog")) return uiText("restoreWizard.noLongerInTheSettings", { shown })
+  if (hits.every((hit) => hit.state === "to be deprecated")) return uiText("restoreWizard.toBeDeprecatedShown", { shown })
+  return uiText("restoreWizard.deprecatedSettingsShown", { shown })
 }
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
@@ -244,17 +254,18 @@ const PREVIEW_CHUNK = 2000
 /** Items shown at once in a list, so a type with thousands of items (such as Autopilot devices) stays responsive. */
 const LIST_PAGE = 200
 
-const items = (count: number) => `${count} item${count === 1 ? "" : "s"}`
+const joinClauses = (clauses: string[]) => new Intl.ListFormat(uiLanguage(), { style: "long", type: "conjunction" }).format(clauses)
 
 /** What replacing in place will do to the tenant, in one sentence. */
 function confirmText(plans: Array<{ plan: Plan }>, tenantName: string, assignments: boolean): string {
   const overwrite = plans.filter((entry) => entry.plan === "overwrite" || entry.plan === "unchecked").length
   const recreate = plans.filter((entry) => entry.plan === "recreate").length
-  const parts = [
-    overwrite && `${items(overwrite)} in ${tenantName} will be overwritten${assignments ? ", including assignments" : ""}`,
-    recreate && `${items(recreate)} deleted from ${tenantName} will be recreated`,
-  ].filter(Boolean)
-  return parts.join(" and ")
+  return joinClauses([
+    ...(overwrite ? [assignments
+      ? uiText("restoreWizard.countItemsInTenantNameWill", { count: overwrite, tenantName })
+      : uiText("restoreWizard.countItemsInTenantName", { count: overwrite, tenantName })] : []),
+    ...(recreate ? [uiText("restoreWizard.countItemsDeletedFromTenant", { count: recreate, tenantName })] : []),
+  ])
 }
 
 /** The admin cancelled the disclaimer: the request was refused before anything was written. */
@@ -264,9 +275,9 @@ class ConnectionWriteRefused extends Error {}
 async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal })
   const data = await response.json().catch(() => ({}))
-  if (response.status === ACKNOWLEDGEMENT_REQUIRED) throw new NotAccepted(data.error ?? "No changes were made.")
-  if (response.status === 403 && data.code === CONNECTION_WRITE_REFUSED) throw new ConnectionWriteRefused(data.error ?? "The connection refused the restore before any changes were made.")
-  if (!response.ok) throw new FeatureApiError(data.error ?? `Request failed (${response.status})`, response.status, data.upgrade)
+  if (response.status === ACKNOWLEDGEMENT_REQUIRED) throw new NotAccepted(data.error ?? uiText("restoreWizard.noChangesWereMade"))
+  if (response.status === 403 && data.code === CONNECTION_WRITE_REFUSED) throw new ConnectionWriteRefused(data.error ?? uiText("restoreWizard.theConnectionRefusedTheRestore"))
+  if (!response.ok) throw new FeatureApiError(data.error ?? uiText("common.requestFailedStatus", { status: response.status }), response.status, data.upgrade)
   return data as T
 }
 
@@ -275,6 +286,7 @@ async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promi
  * review what will happen to each item in the tenant as it is now, then watch the restore run.
  */
 export function RestoreWizard({ tenant, backups, initialBackupId, plan, community, canCopyToTenants, copyCandidates, otherTenant, service = "all", onRunningChange, active = true }: RestoreWizardProps) {
+  const ui = useUiText()
   const effectivePlan: LicensePlan | null = plan !== undefined ? plan : community ? "community" : "pro"
   const showPlanError = (error: unknown) => showFeaturePlanError(error, community
     ? ["fullRestore", "replaceRestore", "restoreAssignments", "directoryRestore", "bulkActions", "otherTenantRestore"]
@@ -312,7 +324,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [query, setQuery] = useState("")
   const [largePage, setLargePage] = useState(0)
-  const [companionError, setCompanionError] = useState("")
+  const [companionError, setCompanionError] = useState<string | UiKey>("")
   // Total is null when the first page of a linked large backup could not be read, so it is not known yet.
   const [largePaging, setLargePaging] = useState<{ hasMore: boolean; total: number | null } | null>(null)
   // The page whose items are loading; page buttons wait for it, so no page is skipped.
@@ -356,6 +368,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
     void post<{ enabled: boolean }>("/api/restore-backup", { ...tenant.credentials, approvalAction: "detect" }, controller.signal).then(data => {
       if (!controller.signal.aborted) {
         setUsesApproval(data.enabled)
+        // i18n-ignore: justification sent to Intune
         if (data.enabled) setJustification(current => current || `TenuVault restore of ${selected.size} item(s) from the backup of ${backup?.timestamp ? formatDate(backup.timestamp) : backupId}`.slice(0, 700))
       }
     }).catch(() => {})
@@ -406,7 +419,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   useEffect(() => {
     if (!backupId) return
     if (previousService.current !== contentsService) {
-      setServiceNotice("Service changed. Restore selections were cleared. Choose items for this service.")
+      setServiceNotice(ui("restoreWizard.serviceChangedRestoreSelectionsWere"))
       setStep("items")
     }
     previousService.current = contentsService
@@ -496,7 +509,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
     })().catch((error: unknown) => {
       if (controller.signal.aborted) return
       // A deadline ends the request as an abort; it is reported like any page that could not be read.
-      if (chosenLoad.signal.aborted) error = new Error("This inventory page did not answer in time.")
+      if (chosenLoad.signal.aborted) error = new Error(ui("restoreWizard.thisInventoryPageDidNot"))
       // An ordinary backup has no pages of its own, so a failure on a later page of its companion returns
       // once to page 1, where the chosen backup's items show again.
       if (largePage > 0 && !isLargeBackup(backupId)) { setLargePage(0); return }
@@ -514,16 +527,15 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   }, [backupId, companionId, tenant, largePage, contentsService, accessRevision])
 
   const accessIssues = access.issuesFor((items ?? []).filter(item => !backupOnlyRestoreMessage(item.folder)).map(item => item.folder))
-  const selectionBlocker = (item: BackupItem) => {
-    const backupOnly = backupOnlyRestoreMessage(item.folder)
-    if (backupOnly) return backupOnly
-    const issue = access.issueFor(item.folder)
-    // Backup access in the source is enough when the selected policies will be copied elsewhere.
-    if (issue && (!canCopyToTenants || !copyCandidates.length)) return "Restore access is required."
-    return mode === "replace" && !community && !copying ? item.replaceBlocker : item.blocker
-  }
+  // Backup access in the source is enough when the selected policies will be copied elsewhere.
+  const needsRestoreAccess = (item: BackupItem) => Boolean(access.issueFor(item.folder)) && (!canCopyToTenants || !copyCandidates.length)
+  const itemBlocker = (item: BackupItem) => mode === "replace" && !community && !copying ? item.replaceBlocker : item.blocker
+  // What can be selected is decided here, never by the text that explains it.
+  const isBlocked = (item: BackupItem) => Boolean(backupOnlyRestoreMessage(item.folder)) || needsRestoreAccess(item) || Boolean(itemBlocker(item))
+  const selectionBlocker = (item: BackupItem) =>
+    backupOnlyRestoreMessage(item.folder) || (needsRestoreAccess(item) ? ui("restoreWizard.restoreAccessIsRequired") : itemBlocker(item))
 
-  const nothingSelectable = items !== null && !itemsError && !pageLoading && !items.some(item => !selectionBlocker(item))
+  const nothingSelectable = items !== null && !itemsError && !pageLoading && !items.some(item => !isBlocked(item))
 
   const itemByPath = useMemo(() => new Map((items ?? []).map((item) => [item.path, item])), [items])
   // The backups that hold users, groups or devices: the chosen one or its large companion.
@@ -552,7 +564,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
       .then((result) => setCatalogCheck({ ...result.catalog, settings: result.settings }))
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") return
-        setCatalogCheck({ state: "unavailable", checkedAt: null, total: null, reason: `The Settings Catalog could not be read (${error instanceof Error ? error.message : String(error)}), so deprecated settings could not be checked.`, settings: {} })
+        setCatalogCheck({ state: "unavailable", checkedAt: null, total: null, reason: ui("restoreWizard.theSettingsCatalogCouldNot", { error: error instanceof Error ? uiKnown(error.message) : String(error) }), settings: {} })
       })
     return () => controller.abort()
   }, [items, backupId, tenant])
@@ -573,7 +585,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   const catalogPolicyCount = (items ?? []).filter((item) => item.folder === "ConfigurationPolicies").length
   const visible = useMemo(() => {
     const text = query.trim().toLowerCase()
-    return (items ?? []).filter((item) => !text || item.name.toLowerCase().includes(text) || item.label.toLowerCase().includes(text))
+    return (items ?? []).filter((item) => !text || item.name.toLowerCase().includes(text) || item.label.toLowerCase().includes(text) || uiKnown(item.label).toLowerCase().includes(text))
   }, [items, query])
   const tree = useMemo(() => {
     const areas = new Map<string, Map<string, BackupItem[]>>()
@@ -636,10 +648,10 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
     return target && choice.action === "recreate" && choice.approval?.targetGroupId !== target
   })
   const hasGroupChanges = remapCount + recreateCount > 0
-  const groupChangesText = [
-    recreateCount > 0 && `${recreateCount} missing Entra ${recreateCount === 1 ? "group" : "groups"} will be recreated`,
-    remapCount > 0 && `assignments for ${remapCount} missing Entra ${remapCount === 1 ? "group" : "groups"} will be remapped`,
-  ].filter(Boolean).join(" and ")
+  const groupChangesText = joinClauses([
+    ...(recreateCount > 0 ? [ui("restoreWizard.countMissingEntraGroupsWill", { count: recreateCount })] : []),
+    ...(remapCount > 0 ? [ui("restoreWizard.assignmentsForCountMissingEntra", { count: remapCount })] : []),
+  ])
 
   const loadReview = async () => {
     clearReview()
@@ -768,7 +780,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
             ? target.tenantId.toLowerCase() === batch.targetTenantId
             : copyTargets.includes(target.tenantId))
           : []
-        if (copying && !targets.length) throw new Error("The original target tenant is no longer connected.")
+        if (copying && !targets.length) throw new Error(ui("restoreWizard.theOriginalTargetTenantIs"))
         attempted.push(batch)
         const referencedGroups = assignedToPaths(batch.paths)
         // A disclaimer refusal has no group results. Keep the original confirmed
@@ -815,7 +827,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
       setProgress((current) => (current ? { ...current, done: current.total, current: null } : current))
       const groupIssues = [...resolvedGroups.values()].some(group => group.action === "failed" || group.missingMembers?.length || group.warnings?.length)
       setResult({ outcome: !groupIssues && failed === 0 && handled > 0 && !outcomes.some(item => item.approval) ? "success" : handled > 0 || outcomes.some((item) => item.partial || item.approval) ? "partial" : "failed",
-        message: `${restoreSummary(handled, failed, skipped)}${outcomes.some(item => item.approval) ? ` ${outcomes.filter(item => item.approval).length} awaiting approval.` : ""}`, results: outcomes })
+        message: `${restoreSummary(handled, failed, skipped)}${outcomes.some(item => item.approval) ? ` ${ui("restoreWizard.countAwaitingApproval", { count: outcomes.filter(item => item.approval).length })}` : ""}`, results: outcomes })
     } catch (error) {
       showPlanError(error)
       const missing = (batch: (typeof batches)[number], outcome: Omit<Outcome, "path" | "targetTenantId">): Outcome[] => {
@@ -828,13 +840,13 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
       const refused = readOnly || error instanceof NotAccepted ? attempted.pop() : undefined
       const notStarted = refused ? missing(refused, readOnly
         ? { success: false, action: "skipped", retryable: false, error: error.message }
-        : { success: false, retryable: true, error: "Not started: the disclaimer was not accepted." }) : []
+        : { success: false, retryable: true, error: ui("restoreWizard.notStartedTheDisclaimerWas") }) : []
       // A lost response leaves the write outcome unknown. Keep completed results and
       // block blind repetition of every attempted item whose result is missing.
       const known = mergeOutcomes(previous, completed)
-      const unknown = attempted.flatMap((batch) => missing(batch, { success: false, retryable: false, error: "Outcome unknown." }))
+      const unknown = attempted.flatMap((batch) => missing(batch, { success: false, retryable: false, error: ui("restoreWizard.outcomeUnknown") }))
       setResult({ outcome: known.some((item) => item.success) ? "partial" : "failed",
-        message: `Restore interrupted: ${error instanceof Error ? error.message : String(error)}`, results: mergeOutcomes(known, [...notStarted, ...unknown]) })
+        message: ui("restoreWizard.restoreInterruptedError", { error: error instanceof Error ? uiKnown(error.message) : String(error) }), results: mergeOutcomes(known, [...notStarted, ...unknown]) })
     } finally {
       clearInterval(poll)
       progressId.current = ""
@@ -863,19 +875,19 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   }
 
   const card = "rounded-3xl bg-white p-6 sm:p-8"
-  const pageItems = items ? `${items.length.toLocaleString()} ${items.length === 1 ? "item" : "items"} on this page` : ""
+  const pageItems = { count: items?.length ?? 0, total: (items?.length ?? 0).toLocaleString(uiLocale()) }
 
   return (
     <div className="space-y-6">
-      {(runService !== null && runService !== service) ? <p role="status" className="text-sm text-gray-500">This restore keeps the service and items chosen when it started.</p> : serviceNotice && <p role="status" className="text-sm text-gray-500">{serviceNotice}</p>}
+      {(runService !== null && runService !== service) ? <p role="status" className="text-sm text-gray-500">{ui("restoreWizard.thisRestoreKeepsTheService")}</p> : serviceNotice && <p role="status" className="text-sm text-gray-500">{serviceNotice}</p>}
       <RestoreApprovals key={tenant.credentials.tenantId} tenant={tenant} enabled={usesApproval || !!result?.results.some(outcome => outcome.approval)} revision={approvalRevision} openRevision={approvalOpenRevision} onOutcome={outcome => {
         setApprovalRevision(value => value + 1)
         setResult(current => {
           const results = mergeOutcomes(current?.results ?? [], [outcome])
-          return { results, outcome: results.every(item => item.success) ? "success" : "partial", message: outcome.error ?? "Approval completed. Check the result of every item." }
+          return { results, outcome: results.every(item => item.success) ? "success" : "partial", message: outcome.error ?? ui("restoreWizard.approvalCompletedCheckTheResult") }
         })
       }} />
-      <ol className="flex flex-wrap items-center gap-2" aria-label="Restore steps">
+      <ol className="flex flex-wrap items-center gap-2" aria-label={ui("restoreWizard.restoreSteps")}>
         {STEPS.map((entry, index) => (
           <li key={entry.id} className="flex items-center gap-2">
             <button
@@ -889,7 +901,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
               )}
             >
               <span className="text-xs">{index + 1}</span>
-              {entry.label}
+              {ui(entry.label)}
             </button>
             {index < STEPS.length - 1 && <ChevronRight className="h-4 w-4 text-gray-400" aria-hidden="true" />}
           </li>
@@ -898,19 +910,19 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
 
       {step === "backup" && (
         <div className={card}>
-          <h2 className="text-xl font-medium tracking-tight text-gray-900">Choose a backup</h2>
-          <p className="mt-1 text-sm text-gray-500">Restore brings back items as they were when the backup ran.</p>
+          <h2 className="text-xl font-medium tracking-tight text-gray-900">{ui("common.chooseABackup")}</h2>
+          <p className="mt-1 text-sm text-gray-500">{ui("restoreWizard.restoreBringsBackItemsAs")}</p>
           {newestByFolder.size > 0 && (
             <details className="mt-4 rounded-2xl border px-4 py-3 text-sm">
-              <summary className="cursor-pointer font-medium text-gray-900">Newest backup per category</summary>
+              <summary className="cursor-pointer font-medium text-gray-900">{ui("restoreWizard.newestBackupPerCategory")}</summary>
               <dl className="mt-2 max-h-56 divide-y overflow-y-auto">
                 {INTUNE_TYPES.filter(type => newestByFolder.has(type.folder)).map(type => {
                   const entry = newestByFolder.get(type.folder)!
                   return (
                     <div className="flex items-center justify-between gap-3 py-2" key={type.folder}>
-                      <dt>{capitalize(type.label)}</dt>
+                      <dt>{capitalize(uiKnown(type.label))}</dt>
                       <dd className="text-right text-gray-600">
-                        {entry.totalPolicies > 0 ? <button type="button" className="underline" onClick={() => { setBackupId(entry.id); setStep("items") }}>{formatDate(entry.timestamp)}</button> : formatDate(entry.timestamp)}
+                        {entry.totalPolicies > 0 ? <button type="button" className="underline" onClick={() => { setBackupId(entry.id); setStep("items") }}>{backupDate(entry.timestamp)}</button> : backupDate(entry.timestamp)}
                         {entry.profile && <span className="block text-xs">{entry.profile}</span>}
                       </dd>
                     </div>
@@ -922,11 +934,11 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
           {restorable.length === 0 ? (
             <div className="flex flex-col items-center py-10 text-center">
               <Upload className="mb-3 h-6 w-6 text-gray-500" />
-              <p className="font-medium text-gray-900">No backups to restore from</p>
-              <p className="mt-1 text-sm text-gray-500">Run a backup first.</p>
+              <p className="font-medium text-gray-900">{ui("restoreWizard.noBackupsToRestoreFrom")}</p>
+              <p className="mt-1 text-sm text-gray-500">{ui("restoreWizard.runABackupFirst")}</p>
             </div>
           ) : (
-            <div className="mt-5 max-h-[28rem] space-y-1 overflow-y-auto" role="listbox" aria-label="Backups">
+            <div className="mt-5 max-h-[28rem] space-y-1 overflow-y-auto" role="listbox" aria-label={ui("common.backups")}>
               {restorable.map((entry) => {
                 const kind = statusKind(entry.status)
                 return (
@@ -942,14 +954,14 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                     className={cn("flex w-full items-center justify-between gap-4 rounded-2xl border px-4 py-3 text-left transition-colors", backupId === entry.id ? "border-blue-200 bg-blue-50" : "border-transparent hover:bg-gray-50")}
                   >
                     <span>
-                      <span className="block text-sm font-medium text-gray-900">{formatDate(entry.timestamp)}</span>
+                      <span className="block text-sm font-medium text-gray-900">{backupDate(entry.timestamp)}</span>
                       <span className="mt-0.5 block text-xs text-gray-500">
-                        {entry.profile && `Profile: ${entry.profile}, `}
-                        {entry.totalPolicies} items, {formatSize(entry.size)}
-                        {entry.scope && (entry.failedItemsOnly || entry.scope.excluded.length > 0) && `, ${entry.scope.description.toLowerCase()}`}
+                        {entry.profile && `${ui("restoreWizard.profileProfile", { profile: entry.profile })}, `}
+                        {ui("restoreWizard.itemsItemsSize", { items: entry.totalPolicies, size: sizeText(entry.size) })}
+                        {entry.scope && (entry.failedItemsOnly || entry.scope.excluded.length > 0) && `, ${ui(SCOPE_LABELS[entry.scope.description.toLowerCase()] ?? entry.scope.description.toLowerCase())}`}
                       </span>
                     </span>
-                    <span className={cn("text-xs", kind === "success" || kind === "cancelled" ? "text-gray-500" : kind === "warning" ? "text-amber-800" : "text-red-700")}>{statusLabel(entry.status, entry.coverage)}</span>
+                    <span className={cn("text-xs", kind === "success" || kind === "cancelled" ? "text-gray-500" : kind === "warning" ? "text-amber-800" : "text-red-700")}>{uiKnown(statusLabel(entry.status, entry.coverage))}</span>
                   </button>
                 )
               })}
@@ -962,8 +974,8 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
         <div className={card}>
           <div className="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
             <div>
-              <h2 className="text-xl font-medium tracking-tight text-gray-900">Choose what to restore</h2>
-              <p className="mt-1 text-sm text-gray-500">From the backup of {formatDate(backup.timestamp)}.{community && " Community restores one item at a time."}</p>
+              <h2 className="text-xl font-medium tracking-tight text-gray-900">{ui("restoreWizard.chooseWhatToRestore")}</h2>
+              <p className="mt-1 text-sm text-gray-500">{ui("restoreWizard.fromTheBackupOfTimestamp", { timestamp: backupDate(backup.timestamp) })}{community && ` ${ui("restoreWizard.communityRestoresOneItemAtA")}`}</p>
             </div>
             <label className="relative block md:w-72">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
@@ -971,8 +983,8 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                 type="search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search by name or type"
-                aria-label="Search items"
+                placeholder={ui("restoreWizard.searchByNameOrType")}
+                aria-label={ui("restoreWizard.searchItems")}
                 className="h-10 w-full rounded-full border border-gray-300 bg-white pl-9 pr-4 text-sm placeholder:text-gray-400"
               />
             </label>
@@ -982,84 +994,86 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
 
           {!community && (
             <label className="mt-4 block text-sm text-gray-700">
-              Restore method
-              <select aria-label="Restore method" className="ml-3 rounded-lg border border-gray-300 p-2" value={mode} onChange={(event) => { setCopyTargets([]); setMode(event.target.value as "copy" | "replace") }}>
-                <option value="copy">Create copies</option>
-                <option value="replace">Replace in place</option>
+              {ui("restoreWizard.restoreMethod")}
+              <select aria-label={ui("restoreWizard.restoreMethod")} className="ml-3 rounded-lg border border-gray-300 p-2" value={mode} onChange={(event) => { setCopyTargets([]); setMode(event.target.value as "copy" | "replace") }}>
+                <option value="copy">{ui("common.createCopies")}</option>
+                <option value="replace">{ui("common.replaceInPlace")}</option>
               </select>
-              <span className="mt-1 block text-xs text-gray-500">Choose replacement to select tenant defaults. You will review and confirm changes before restoring.</span>
+              <span className="mt-1 block text-xs text-gray-500">{ui("restoreWizard.chooseReplacementToSelectTenant")}</span>
             </label>
           )}
 
           {statusKind(backup.status) !== "success" && <NoticeCard className="mt-4"
             tone={statusKind(backup.status) === "failed" ? "error" : "neutral"}
-            summary={statusKind(backup.status) === "cancelled" ? "The backup was cancelled. Some items may be missing."
-              : backup.status === "unknown" ? "Backup status is unknown. Some items may be missing."
-              : statusKind(backup.status) === "warning" ? "The backup completed with warnings. Some items may be missing."
-              : "The backup did not finish. Some items may be missing."}
-            details={backup.error} />}
-          {itemsError && <NoticeCard className="mt-4" tone="error" summary="Backup items could not be loaded." details={itemsError} />}
-          {companionError && <NoticeCard className="mt-4" tone="error" summary="Linked backup items could not be loaded." details={companionError} />}
+            summary={statusKind(backup.status) === "cancelled" ? ui("restoreWizard.theBackupWasCancelledSome")
+              : backup.status === "unknown" ? ui("restoreWizard.backupStatusIsUnknownSome")
+              : statusKind(backup.status) === "warning" ? ui("restoreWizard.theBackupCompletedWithWarnings")
+              : ui("restoreWizard.theBackupDidNotFinish")}
+            details={uiKnown(backup.error)} />}
+          {itemsError && <NoticeCard className="mt-4" tone="error" summary={ui("restoreWizard.backupItemsCouldNotBe")} details={uiKnown(itemsError)} />}
+          {companionError && <NoticeCard className="mt-4" tone="error" summary={ui("restoreWizard.linkedBackupItemsCouldNot")} details={uiKnown(companionError)} />}
           {catalogCheck?.state === "checking" && (
             <p className="mt-4 flex items-center gap-2 text-sm text-gray-500">
-              <Loader2 className="h-4 w-4 animate-spin" /> Checking the current Settings Catalog for deprecated settings...
+              <Loader2 className="h-4 w-4 animate-spin" />{" "}{ui("restoreWizard.checkingTheCurrentSettingsCatalog")}
             </p>
           )}
           {catalogCheck?.state === "unavailable" && <NoticeCard className="mt-4"
-            summary="Deprecated settings could not be checked." details={catalogCheck.reason} />}
+            summary={ui("restoreWizard.deprecatedSettingsCouldNotBe")} details={uiKnown(catalogCheck.reason)} />}
           {catalogCheck?.state === "checked" && deprecatedByPath.size > 0 && <NoticeCard className="mt-4" tone="warning"
-            summary={`${deprecatedByPath.size} policies contain deprecated settings.${deprecatedSelected.length ? ` ${deprecatedSelected.length} selected.` : ""}`}
-            details={<p>Checked {catalogPolicyCount} policies and {catalogCheck.total} definitions on {formatDate(catalogCheck.checkedAt ?? "")}. These settings restore as backed up and may be ignored by current versions.</p>} />}
+            summary={`${ui("restoreWizard.policiesPoliciesContainDeprecatedSettings", { policies: deprecatedByPath.size })}${deprecatedSelected.length ? ` ${ui("restoreWizard.selectedSelected", { selected: deprecatedSelected.length })}` : ""}`}
+            details={<p>{ui("restoreWizard.checkedPoliciesPoliciesAndDefinitions", { policies: catalogPolicyCount, definitions: catalogCheck.total, checkedAt: backupDate(catalogCheck.checkedAt ?? "") })}</p>} />}
           {!items && !itemsError && (
             <div className="flex items-center gap-2 py-10 text-sm text-gray-500">
-              <Loader2 className="h-4 w-4 animate-spin" /> Reading the backup...
+              <Loader2 className="h-4 w-4 animate-spin" />{" "}{ui("restoreWizard.readingTheBackup")}
             </div>
           )}
 
           {items && (
             <>
               {largePaging && <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-blue-50 p-4 text-sm text-blue-900">
-                <span>Inventory page {(largePage + 1).toLocaleString()}.{largePaging.total !== null && ` Directory inventory in this backup: ${largePaging.total.toLocaleString()} objects.`} Search and selection apply to the {pageItems}.</span>
-                <Button variant="outline" size="sm" disabled={largePage === 0 || pageLoading} onClick={() => setLargePage(page => page - 1)}>Previous page</Button>
-                <Button variant="outline" size="sm" disabled={!largePaging.hasMore || pageLoading || largePage >= LAST_INVENTORY_PAGE} onClick={() => setLargePage(page => page + 1)}>Next page</Button>
+                <span>{ui("restoreWizard.inventoryPageLargePage", { largePage: (largePage + 1).toLocaleString(uiLocale()) })}{largePaging.total !== null && ` ${ui("restoreWizard.directoryInventoryInThisBackup", { total: largePaging.total.toLocaleString(uiLocale()) })}`}{" "}{ui("restoreWizard.searchAndSelectionApplyTo", pageItems)}</span>
+                <Button variant="outline" size="sm" disabled={largePage === 0 || pageLoading} onClick={() => setLargePage(page => page - 1)}>{ui("common.previousPage")}</Button>
+                <Button variant="outline" size="sm" disabled={!largePaging.hasMore || pageLoading || largePage >= LAST_INVENTORY_PAGE} onClick={() => setLargePage(page => page + 1)}>{ui("common.nextPage")}</Button>
               </div>}
-              <details className="mt-4 rounded-xl border p-4 text-sm"><summary className="cursor-pointer font-medium">Recovery readiness for {largePaging ? pageItems : `${items.length} objects`}</summary>
-                <p className="my-2 text-gray-600">Readiness is conservative for cross-tenant recovery. Supply installers and Apple tokens through Intune, then map supported resulting objects below. No tenant changes occur during this review.</p>
+              <details className="mt-4 rounded-xl border p-4 text-sm"><summary className="cursor-pointer font-medium">{largePaging ? ui("restoreWizard.recoveryReadinessForTotalItems", pageItems) : ui("restoreWizard.recoveryReadinessForTotalObjects", { total: items.length })}</summary>
+                <p className="my-2 text-gray-600">{ui("restoreWizard.readinessIsConservativeForCross")}</p>
                 <ul className="max-h-64 overflow-auto">{items.slice(0, shown[READINESS] ?? LIST_PAGE).map(item => {
                   const backupOnly = backupOnlyRestoreMessage(item.folder)
-                  return <li key={item.path} className="border-t py-2"><strong>{item.name}</strong>{item.live === "error" ? <p>Readiness unavailable. Retry loading the backup.</p> : backupOnly ? <p>Backup only. {backupOnly}</p> : item.readiness ? <><p>{item.readiness.automatic ? "Automatic configuration restore available" : "Review required"}</p><p>External artifacts: {item.readiness.externalArtifacts.join(" ") || "None identified"}</p><p>Missing mappings: {item.readiness.missingMappings.join(", ") || "None identified"}</p><p>Manual actions: {item.readiness.manualActions.join(" ") || "None identified"}</p></> : item.blocker && <p>{item.blocker}</p>}</li>
+                  return <li key={item.path} className="border-t py-2"><strong>{item.name}</strong>{item.live === "error" ? <p>{ui("restoreWizard.readinessUnavailableRetryLoadingThe")}</p> : backupOnly ? <p>{ui("restoreWizard.backupOnlyReason", { reason: uiKnown(backupOnly) })}</p> : item.readiness ? <><p>{item.readiness.automatic ? ui("restoreWizard.automaticConfigurationRestoreAvailable") : ui("restoreWizard.reviewRequired")}</p><p>{ui("restoreWizard.externalArtifacts")}{" "}{item.readiness.externalArtifacts.map(text => uiKnown(text)).join(" ") || ui("restoreWizard.noneIdentified")}</p><p>{ui("restoreWizard.missingMappings")}{" "}{item.readiness.missingMappings.map(text => uiKnown(text)).join(", ") || ui("restoreWizard.noneIdentified")}</p><p>{ui("restoreWizard.manualActions")}{" "}{item.readiness.manualActions.map(text => uiKnown(text)).join(" ") || ui("restoreWizard.noneIdentified")}</p></> : item.blocker && <p>{uiKnown(item.blocker)}</p>}</li>
                 })}</ul>
                 <ShowMore total={items.length} shown={shown[READINESS] ?? LIST_PAGE} onMore={() => setShown((current) => ({ ...current, [READINESS]: (current[READINESS] ?? LIST_PAGE) + LIST_PAGE * 5 }))} />
               </details>
-              {copying && <div className="mt-4 space-y-2 rounded-xl border p-4 text-sm"><label>Reviewed target dependencies (one target tenant)<textarea className="block w-full rounded border p-2 font-mono text-xs" value={mappingJson} onChange={event => { setMappingJson(event.target.value); setMappingsConfirmed(false); clearReview() }} /></label><p>Use an array of {`{ "folder": "Apps" or "AppCategories", "sourceId": "source GUID", "targetId": "target GUID" }`}. Upload missing installers in Intune first. Other dependency families require manual recovery.</p><label><input type="checkbox" checked={mappingsConfirmed} onChange={event => setMappingsConfirmed(event.target.checked)} /> I reviewed these IDs in the selected target tenant. Target objects will be checked before any restore writes.</label></div>}
+              {copying && <div className="mt-4 space-y-2 rounded-xl border p-4 text-sm"><label>{ui("restoreWizard.reviewedTargetDependenciesOneTarget")}<textarea className="block w-full rounded border p-2 font-mono text-xs" value={mappingJson} onChange={event => { setMappingJson(event.target.value); setMappingsConfirmed(false); clearReview() }} /></label><p>{ui("restoreWizard.useAnArrayOfFolder")}</p><label><input type="checkbox" checked={mappingsConfirmed} onChange={event => setMappingsConfirmed(event.target.checked)} />{" "}{ui("restoreWizard.iReviewedTheseIdsIn")}</label></div>}
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-sm">
                 <span className="text-gray-600">
-                  {largePaging ? `${selected.size.toLocaleString()} of ${pageItems}` : `${selected.size} of ${items.length}`} selected
+                  {largePaging
+                    ? ui("restoreWizard.selectedOfTotalItemsOn", { ...pageItems, selected: selected.size.toLocaleString(uiLocale()) })
+                    : ui("restoreWizard.selectedOfTotalSelected", { selected: selected.size, total: items.length })}
                 </span>
                 {community ? (
                   // Community picks one item; selecting several stays visible and explains its plan.
                   <GatedButton feature="fullRestore" plan="community" variant="outline" size="sm">
-                    Select all{query ? " shown" : ""}
+                    {query ? ui("common.selectAllShown") : ui("common.selectAll")}
                   </GatedButton>
                 ) : (
                   <span className="flex gap-2">
-                    <Button variant="outline" size="sm" onClick={() => toggleItems(visible.filter((item) => !selectionBlocker(item)).map((item) => item.path), true)}>
-                      Select all{query ? " shown" : ""}
+                    <Button variant="outline" size="sm" onClick={() => toggleItems(visible.filter((item) => !isBlocked(item)).map((item) => item.path), true)}>
+                      {query ? ui("common.selectAllShown") : ui("common.selectAll")}
                     </Button>
                     <Button variant="outline" size="sm" disabled={selected.size === 0} onClick={() => setSelected(new Set())}>
-                      Clear
+                      {ui("common.clear")}
                     </Button>
                   </span>
                 )}
               </div>
               {expandedEntraScope && !copying && recoverySources.length > 0 && <IdentityRecoveryOverview tenant={tenant} backupIds={recoverySources} active={active} plan={effectivePlan} />}
               <div className="mt-3 max-h-[32rem] overflow-y-auto rounded-2xl border border-gray-200">
-                {tree.size === 0 && <p className="p-6 text-sm text-gray-500">No items match "{query}".</p>}
+                {tree.size === 0 && <p className="p-6 text-sm text-gray-500">{ui("restoreWizard.noItemsMatchQuery", { query })}</p>}
                 {[...tree].map(([area, types]) => (
                   <div key={area} className="border-b border-gray-100 last:border-b-0">
-                    <p className="bg-gray-50 px-4 py-2 text-xs font-medium text-gray-500">{area}</p>
+                    <p className="bg-gray-50 px-4 py-2 text-xs font-medium text-gray-500">{uiKnown(area)}</p>
                     {[...types].map(([folder, entries]) => {
-                      const choosable = entries.filter((item) => !selectionBlocker(item))
+                      const choosable = entries.filter((item) => !isBlocked(item))
                       const chosen = choosable.filter((item) => selected.has(item.path)).length
                       const expanded = openTypes.has(folder) || query.trim() !== ""
                       return (
@@ -1067,7 +1081,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                           <div className="flex items-center gap-3 px-4 py-2.5">
                             {!community && (
                               <Checkbox
-                                aria-label={`Select all ${entries[0]!.label}`}
+                                aria-label={ui("restoreWizard.selectAllLabel", { label: uiKnown(entries[0]!.label) })}
                                 disabled={choosable.length === 0}
                                 checked={chosen > 0 && chosen === choosable.length ? true : chosen > 0 ? "indeterminate" : false}
                                 indeterminate={chosen > 0 && chosen < choosable.length}
@@ -1088,9 +1102,9 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                                 })
                               }
                             >
-                              <span className="text-sm font-medium text-gray-900">{capitalize(entries[0]!.label)}</span>
+                              <span className="text-sm font-medium text-gray-900">{capitalize(uiKnown(entries[0]!.label))}</span>
                               <span className="flex items-center gap-2 text-xs text-gray-500">
-                                {chosen > 0 ? `${chosen} of ${entries.length}` : entries.length}
+                                {chosen > 0 ? ui("restoreWizard.chosenOfTotal", { chosen, total: entries.length }) : entries.length}
                                 {expanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                               </span>
                             </button>
@@ -1099,20 +1113,20 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                             <ul className="pb-2">
                               {entries.slice(0, shown[folder] ?? LIST_PAGE).map((item) => (
                                 <li key={item.path}>
-                                  <label className={cn("flex items-start gap-3 px-4 py-1.5 pl-11 text-sm", selectionBlocker(item) ? "cursor-not-allowed" : "cursor-pointer hover:bg-gray-50")}>
+                                  <label className={cn("flex items-start gap-3 px-4 py-1.5 pl-11 text-sm", isBlocked(item) ? "cursor-not-allowed" : "cursor-pointer hover:bg-gray-50")}>
                                     <Checkbox
                                       className="mt-0.5"
                                       checked={selected.has(item.path)}
-                                      disabled={Boolean(selectionBlocker(item))}
+                                      disabled={isBlocked(item)}
                                       onCheckedChange={(checked) => toggleItems([item.path], checked === true)}
                                     />
                                     <span className="min-w-0">
-                                      <span className={cn("block break-words", selectionBlocker(item) ? "text-gray-500" : "text-gray-900")}>{item.name}</span>
-                                      {(selectionBlocker(item) || item.blocker) && <span className="block text-xs text-gray-500"><LinkedMessage text={selectionBlocker(item) || "Replace only: this object cannot be copied."} /></span>}
+                                      <span className={cn("block break-words", isBlocked(item) ? "text-gray-500" : "text-gray-900")}>{item.name}</span>
+                                      {(isBlocked(item) || item.blocker) && <span className="block text-xs text-gray-500"><LinkedMessage text={selectionBlocker(item) || ui("restoreWizard.replaceOnlyThisObjectCannot")} /></span>}
                                       {deprecatedByPath.get(item.path) && (
                                         <span className="mt-0.5 flex items-start gap-1 text-xs text-amber-800">
                                           <AlertTriangle className="mt-px h-3.5 w-3.5 flex-shrink-0" aria-hidden="true" />
-                                          <span>{deprecatedLabel(deprecatedByPath.get(item.path)!)} (Settings Catalog checked {formatDate(catalogCheck?.checkedAt ?? "")})</span>
+                                          <span>{ui("restoreWizard.settingsSettingsCatalogCheckedChecked", { settings: deprecatedLabel(deprecatedByPath.get(item.path)!), checkedAt: backupDate(catalogCheck?.checkedAt ?? "") })}</span>
                                         </span>
                                       )}
                                     </span>
@@ -1135,13 +1149,13 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
             </>
           )}
 
-          {nothingSelectable && <p className="mt-6 text-sm text-gray-600">Nothing in this backup can be restored here yet.{items?.some(item => backupOnlyRestoreMessage(item.folder)) && " Items marked Backup only are kept for reference and comparison."}</p>}
+          {nothingSelectable && <p className="mt-6 text-sm text-gray-600">{ui("restoreWizard.nothingInThisBackupCan")}{items?.some(item => backupOnlyRestoreMessage(item.folder)) && ` ${ui("restoreWizard.itemsMarkedBackupOnlyAre")}`}</p>}
           <div className="mt-6 flex justify-between gap-3">
             <Button variant="outline" onClick={() => setStep("backup")}>
-              <ArrowLeft className="h-4 w-4" /> Other backup
+              <ArrowLeft className="h-4 w-4" />{" "}{ui("restoreWizard.otherBackup")}
             </Button>
-            <Button className="bg-coral-600 text-white hover:bg-coral-700" disabled={selected.size === 0 || ![...selected].some(path => { const item = itemByPath.get(path); return item && !selectionBlocker(item) })} onClick={() => setStep("options")}>
-              Next <ArrowRight className="h-4 w-4" />
+            <Button className="bg-coral-600 text-white hover:bg-coral-700" disabled={selected.size === 0 || ![...selected].some(path => { const item = itemByPath.get(path); return item && !isBlocked(item) })} onClick={() => setStep("options")}>
+              {ui("common.next")}{" "}<ArrowRight className="h-4 w-4" />
             </Button>
           </div>
         </div>
@@ -1149,14 +1163,14 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
 
       {step === "options" && (
         <div className={card}>
-          <h2 className="text-xl font-medium tracking-tight text-gray-900">How to restore</h2>
-          <p className="mt-1 text-sm text-gray-500">{selected.size} item{selected.size === 1 ? "" : "s"} selected.</p>
+          <h2 className="text-xl font-medium tracking-tight text-gray-900">{ui("restoreWizard.howToRestore")}</h2>
+          <p className="mt-1 text-sm text-gray-500">{ui("restoreWizard.countItemsSelected", { count: selected.size })}</p>
 
           <div className="mt-5 space-y-3">
             {(
               [
-                ["copy", "Create copies", "Each item is created next to the current one with a [Restored] name. Nothing existing changes.", Copy],
-                ["replace", "Replace in place", "Items that still exist are put back to the backed-up version. Deleted items are recreated with their original name. Items that already match are left alone.", RotateCcw],
+                ["copy", ui("common.createCopies"), ui("restoreWizard.eachItemIsCreatedNext"), Copy],
+                ["replace", ui("common.replaceInPlace"), ui("restoreWizard.itemsThatStillExistAre"), RotateCcw],
               ] as const
             ).map(([value, title, text, Icon]) => {
               const locked = (community || copying) && value === "replace"
@@ -1175,22 +1189,24 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
               )
             })}
             {mode === "replace" && (
-              <p className="text-sm text-amber-800">Restore assignments applies to every selected item. For Windows Autopilot profiles, Apple user enrollment profiles, terms and conditions, and Intune roles, turn it off and reconcile assignments in Intune. Restore assignments for supported types in a separate selection.</p>
+              <p className="text-sm text-amber-800">{ui("restoreWizard.restoreAssignmentsAppliesToEvery")}</p>
             )}
             <label className={cn("flex items-start gap-3 rounded-2xl border border-gray-200 p-5", community || copying ? "cursor-not-allowed opacity-60" : "cursor-pointer")}>
               <input type="checkbox" className="mt-1" checked={assignments} disabled={community || copying} onChange={(event) => setAssignments(event.target.checked)} />
               <span>
                 <span className="flex items-center gap-2 font-medium text-gray-900">
-                  Restore assignments{community && <PlanBadge feature="restoreAssignments" />}
+                  {ui("restoreWizard.restoreAssignments")}{community && <PlanBadge feature="restoreAssignments" />}
                 </span>
                 <span className="mt-1 block text-sm text-gray-500">
-                  Assign restored items to the same groups and filters as in the backup. Without this, {mode === "copy" ? "copies are created unassigned" : "current assignments stay as they are"}.
+                  {mode === "copy"
+                    ? ui("restoreWizard.assignRestoredItemsToThe")
+                    : ui("restoreWizard.assignRestoredItemsToTheSame")}
                 </span>
               </span>
             </label>
           </div>
 
-          <h3 className="mb-3 mt-6 text-sm font-medium text-gray-900">Where</h3>
+          <h3 className="mb-3 mt-6 text-sm font-medium text-gray-900">{ui("restoreWizard.where")}</h3>
           {proCopy ? (
             <div className="divide-y divide-gray-200 overflow-hidden rounded-2xl border border-gray-200" data-testid="restore-destinations">
               {otherTenant ? (
@@ -1203,20 +1219,20 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                   />
                   <span className="min-w-0">
                     <span className="flex flex-wrap items-baseline gap-x-2 font-medium text-gray-900">
-                      Copy to {otherTenant.name}
+                      {ui("restoreWizard.copyToTenantName", { tenantName: otherTenant.name })}
                       {otherTenant.domain && <span className="truncate text-xs font-normal text-gray-500">{otherTenant.domain}</span>}
                     </span>
-                    <span className="mt-1 block text-sm text-gray-500">The copies are created unassigned, with the Default scope tag. Leave unchecked to restore to {tenant.name}.</span>
+                    <span className="mt-1 block text-sm text-gray-500">{ui("restoreWizard.theCopiesAreCreatedUnassigned", { tenantName: tenant.name })}</span>
                   </span>
                 </label>
               ) : (
-                <p className="p-5 text-sm text-gray-500">Connect the other tenant of your Pro license to restore this backup into it.</p>
+                <p className="p-5 text-sm text-gray-500">{ui("restoreWizard.connectTheOtherTenantOf")}</p>
               )}
               {mspOnlyTenants.length > 0 && (
                 <div className="p-5" data-testid="msp-destinations">
-                  <p className="flex items-center gap-2 font-medium text-gray-500">Other tenants<PlanBadge feature="bulkActions" /></p>
-                  <p className="mt-1 text-sm text-gray-500">Restoring into any number of tenants is included in MSP.</p>
-                  <ul className="mt-3 max-h-40 space-y-1 overflow-auto text-sm text-gray-400" aria-label="Tenants included in MSP">
+                  <p className="flex items-center gap-2 font-medium text-gray-500">{ui("restoreWizard.otherTenants")}<PlanBadge feature="bulkActions" /></p>
+                  <p className="mt-1 text-sm text-gray-500">{ui("restoreWizard.restoringIntoAnyNumberOf")}</p>
+                  <ul className="mt-3 max-h-40 space-y-1 overflow-auto text-sm text-gray-400" aria-label={ui("restoreWizard.tenantsIncludedInMsp")}>
                     {mspOnlyTenants.map((target) => (
                       <li key={target.tenantId} className="truncate">
                         {target.name}
@@ -1230,12 +1246,12 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
           ) : (
           <div className={cn("rounded-2xl border p-5", copying ? "border-blue-200 bg-blue-50" : "border-gray-200", !canCopyToTenants && "opacity-60")}>
             <p className="flex items-center gap-2 font-medium text-gray-900">
-              Copy to other tenants instead{!canCopyToTenants && <PlanBadge feature="bulkActions" />}
+              {ui("restoreWizard.copyToOtherTenantsInstead")}{!canCopyToTenants && <PlanBadge feature="bulkActions" />}
             </p>
-            <p className="mt-1 text-sm text-gray-500">Leave all unchecked to restore to {tenant.name}. Copies in other tenants keep their original names, get the Default scope tag and no assignments.</p>
+            <p className="mt-1 text-sm text-gray-500">{ui("restoreWizard.leaveAllUncheckedToRestore", { tenantName: tenant.name })}</p>
             {canCopyToTenants &&
               (copyCandidates.length ? (
-                <div className="mt-4 max-h-56 space-y-2 overflow-auto" role="group" aria-label="Tenants to copy to">
+                <div className="mt-4 max-h-56 space-y-2 overflow-auto" role="group" aria-label={ui("restoreWizard.tenantsToCopyTo")}>
                   {copyCandidates.map((target) => (
                     <label key={target.tenantId} className="flex cursor-pointer items-center gap-3 text-sm text-gray-800">
                       <input
@@ -1251,7 +1267,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                   ))}
                 </div>
               ) : (
-                <p className="mt-3 text-sm text-gray-500">Connect another tenant to copy items to it.</p>
+                <p className="mt-3 text-sm text-gray-500">{ui("restoreWizard.connectAnotherTenantToCopy")}</p>
               ))}
           </div>
           )}
@@ -1260,19 +1276,19 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
           {community ? (
             <UpgradeNote
               feature="fullRestore"
-              message="Community restores one item at a time as an unassigned copy. Restoring many items at once, replace in place, restoring assignments and restoring into the other tenant of your license are included in TenuVault Pro and MSP; restoring into any number of tenants is included in MSP."
+              message={ui("restoreWizard.communityRestoresOneItemAt")}
               className="mt-6"
             />
           ) : !canCopyToTenants && (
-            <UpgradeNote feature="bulkActions" message={proCopy ? OTHER_TENANT_RESTORE_NOTE : "Copying to other tenants is included in TenuVault MSP. Upgrade on the License page."} className="mt-6" />
+            <UpgradeNote feature="bulkActions" message={proCopy ? OTHER_TENANT_RESTORE_NOTE : ui("restoreWizard.copyingToOtherTenantsIs")} className="mt-6" />
           )}
 
           <div className="mt-6 flex justify-between gap-3">
             <Button variant="outline" onClick={() => setStep("items")}>
-              <ArrowLeft className="h-4 w-4" /> Items
+              <ArrowLeft className="h-4 w-4" />{" "}{ui("common.items")}
             </Button>
             <Button className="bg-coral-600 text-white hover:bg-coral-700" disabled={selected.size === 0} onClick={() => goTo("review")}>
-              Review <ArrowRight className="h-4 w-4" />
+              {ui("common.review")}{" "}<ArrowRight className="h-4 w-4" />
             </Button>
           </div>
         </div>
@@ -1280,19 +1296,21 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
 
       {step === "review" && (
         <div className={card}>
-          <h2 className="text-xl font-medium tracking-tight text-gray-900">Review</h2>
+          <h2 className="text-xl font-medium tracking-tight text-gray-900">{ui("common.review")}</h2>
           <p className="mt-1 text-sm text-gray-500">
             {copying
-              ? `Copies go to ${copyTargets.length} tenant${copyTargets.length === 1 ? "" : "s"}; ${tenant.name} does not change.`
+              ? ui("restoreWizard.copiesGoToCountTenants", { count: copyTargets.length, tenantName: tenant.name })
               : mode === "copy"
-                ? `Copies are created in ${tenant.name} next to the current items${assignments ? ", with their assignments. Assigned copies reach devices at their next check-in" : ", unassigned"}.`
-                : `Checked against ${tenant.name} as it is now.`}
+                ? assignments
+                  ? ui("restoreWizard.copiesAreCreatedInTenantName", { tenantName: tenant.name })
+                  : ui("restoreWizard.copiesAreCreatedInTenant", { tenantName: tenant.name })
+                : ui("restoreWizard.checkedAgainstTenantNameAs", { tenantName: tenant.name })}
           </p>
 
-          {reviewError && <p className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{reviewError}</p>}
+          {reviewError && <p className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{uiKnown(reviewError)}</p>}
           {!review && !reviewError && (
             <div className="flex items-center gap-2 py-10 text-sm text-gray-500">
-              <Loader2 className="h-4 w-4 animate-spin" /> {mode === "replace" && !copying ? `Comparing with ${tenant.name}...` : "Checking the selected items..."}
+              <Loader2 className="h-4 w-4 animate-spin" /> {mode === "replace" && !copying ? ui("restoreWizard.comparingWithTenantName", { tenantName: tenant.name }) : ui("restoreWizard.checkingTheSelectedItems")}
             </div>
           )}
 
@@ -1302,8 +1320,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                 <p className="mt-5 flex gap-2 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
                   <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
                   <span>
-                    {deprecatedSelected.length} of the selected {deprecatedSelected.length === 1 ? "item contains" : "items contain"} deprecated settings as of the Settings Catalog checked {formatDate(catalogCheck?.checkedAt ?? "")}.
-                    They will restore exactly as backed up; deprecated settings may be ignored by current versions. Review them in Intune after restoring.
+                    {ui("restoreWizard.countOfTheSelectedItems", { count: deprecatedSelected.length, checkedAt: backupDate(catalogCheck?.checkedAt ?? "") })}
                   </span>
                 </p>
               )}
@@ -1312,7 +1329,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                   const count = plans.filter((entry) => entry.plan === plan).length
                   return count ? (
                     <span key={plan} className={cn("rounded-full bg-gray-100 px-3 py-1 text-xs font-medium", PLAN_TONE[plan])}>
-                      {count} {count === 1 ? PLAN_SINGLE[plan] ?? PLAN_COUNT[plan] : PLAN_COUNT[plan]}
+                      {ui(PLAN_COUNT[plan], { count })}
                     </span>
                   ) : null
                 })}
@@ -1336,31 +1353,31 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                         <span className="min-w-0">
                           <span className="block break-words text-gray-900">{item?.name ?? path}</span>
                           <span className="block text-xs text-gray-500">
-                            {item ? capitalize(item.label) : ""}
-                            {state?.liveId && state.liveId !== (state.snapshot as { id?: string } | undefined)?.id && `, replacement ID ${state.liveId}`}
-                            {state?.liveName && state.liveName !== item?.name && `, now named "${state.liveName}"`}
+                            {item ? capitalize(uiKnown(item.label)) : ""}
+                            {state?.liveId && state.liveId !== (state.snapshot as { id?: string } | undefined)?.id && `, ${ui("restoreWizard.replacementIdId", { id: state.liveId })}`}
+                            {state?.liveName && state.liveName !== item?.name && `, ${ui("restoreWizard.nowNamedName", { name: state.liveName })}`}
                           </span>
                           {state?.snapshot !== undefined && <SnapshotDetails snapshot={state.snapshot} />}
                           {reason && <span className="block text-xs text-gray-500"><LinkedMessage text={reason} /></span>}
                           {deprecatedByPath.get(path) && <span className="block text-xs text-amber-800">{deprecatedLabel(deprecatedByPath.get(path)!)}</span>}
-                          {assignmentWarning && <span className="block text-xs text-amber-800">{assignmentWarning}</span>}
-                          {passwordWarning && <span className="block text-xs text-amber-800">{passwordWarning}</span>}
-                          {typeWarning && <span className="block text-xs text-amber-800">{typeWarning}</span>}
+                          {assignmentWarning && <span className="block text-xs text-amber-800">{uiKnown(assignmentWarning)}</span>}
+                          {passwordWarning && <span className="block text-xs text-amber-800">{uiKnown(passwordWarning)}</span>}
+                          {typeWarning && <span className="block text-xs text-amber-800">{uiKnown(typeWarning)}</span>}
                           {plan === "overwrite" && !!state?.changes?.length && (
                             <ul className="mt-2 space-y-1.5 text-xs">
                               {state.changes.map((change) => (
                                 <li key={change.label}>
-                                  <span className="text-gray-900">{change.label}: </span>
+                                  <span className="text-gray-900">{uiKnown(change.label)}: </span>
                                   {change.restored
-                                    ? <span className="text-gray-700">{change.from} in {tenant.name} now, {change.to} after the restore</span>
-                                    : <span className="text-gray-500">stays {change.from}{(item?.folder !== "BuiltInRoleAssignments" || !change.warning) && ", because the backup holds no value Intune accepts"}</span>}
-                                  {change.warning && <span className="block text-amber-800">{change.warning}</span>}
+                                    ? <span className="text-gray-700">{ui("restoreWizard.fromInTenantNameNow", { from: change.from, tenantName: tenant.name, to: change.to })}</span>
+                                    : <span className="text-gray-500">{item?.folder !== "BuiltInRoleAssignments" || !change.warning ? ui("restoreWizard.staysValueBecauseTheBackup", { value: change.from }) : ui("restoreWizard.staysValue", { value: change.from })}</span>}
+                                  {change.warning && <span className="block text-amber-800">{uiKnown(change.warning)}</span>}
                                 </li>
                               ))}
                             </ul>
                           )}
                         </span>
-                        <span className={cn("flex-shrink-0 text-right text-xs font-medium", PLAN_TONE[plan])}>{PLAN_TEXT[plan]}</span>
+                        <span className={cn("flex-shrink-0 text-right text-xs font-medium", PLAN_TONE[plan])}>{ui(PLAN_TEXT[plan])}</span>
                       </li>
                     )
                   })}
@@ -1375,56 +1392,55 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                 <label className="mt-5 flex cursor-pointer items-start gap-3 rounded-2xl bg-amber-50 p-4 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
                   <input type="checkbox" className="mt-0.5" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
                   <span>
-                    I understand that {[confirmText(plans, tenant.name, assignments), groupChangesText].filter(Boolean).join(" and ")}.
-                    Changes reach devices at their next check-in. {changesTenant && "Run a backup first if you may want the current versions back."}
+                    {ui("restoreWizard.iUnderstandThatChangesChanges", { changes: joinClauses([confirmText(plans, tenant.name, assignments), groupChangesText].filter(Boolean)) })}{" "}{changesTenant && ui("restoreWizard.runABackupFirstIf")}
                   </span>
                 </label>
               )}
-              {actionable.length === 0 && <p className="mt-5 text-sm text-gray-600">Nothing to restore: every selected item already matches the backup or cannot be restored.</p>}
+              {actionable.length === 0 && <p className="mt-5 text-sm text-gray-600">{ui("restoreWizard.nothingToRestoreEverySelected")}</p>}
             </>
           )}
 
-          {usesApproval && <label className="mt-5 block rounded-xl border bg-white p-4 text-sm">Justification
+          {usesApproval && <label className="mt-5 block rounded-xl border bg-white p-4 text-sm">{ui("common.justification")}
             <textarea className="mt-2 block w-full rounded border p-2" name="justification" autoComplete="off" maxLength={700} required value={justification} onChange={event => setJustification(event.target.value)} aria-describedby="approval-help" />
-            <span id="approval-help" className="mt-2 block text-gray-500">Protected items are sent to Intune for approval by a second admin.</span>
+            <span id="approval-help" className="mt-2 block text-gray-500">{ui("restoreWizard.protectedItemsAreSentTo")}</span>
           </label>}
           <div className="mt-5 rounded-2xl border border-gray-200 p-4">
             <p className="flex items-center gap-2 text-sm font-medium text-gray-900">
-              <ShieldCheck className="h-4 w-4 text-gray-500" /> Validate this backup (no changes)
+              <ShieldCheck className="h-4 w-4 text-gray-500" /> {ui("restoreWizard.validateThisBackupNoChanges")}
               {community && <PlanBadge feature="fullRestore" />}
             </p>
             <p className="mt-1 text-sm text-gray-500">
-              Reads the whole backup back and checks every item: manifest completeness, decryptability, policy payloads and assignment references. Nothing is written to {tenant.name}, to Microsoft Graph or to a change set.
-              {companionId && " This run also has a linked large backup with directory objects. The dry run checks this backup only, not the linked large backup."}
+              {ui("restoreWizard.readsTheWholeBackupBack", { tenantName: tenant.name })}
+              {companionId && ` ${ui("restoreWizard.thisRunAlsoHasA")}`}
             </p>
             {community && (
-              <UpgradeNote feature="fullRestore" message="Validating a whole backup is included in TenuVault Pro and MSP. Community restores one item at a time as an unassigned copy." className="mt-3" />
+              <UpgradeNote feature="fullRestore" message={ui("restoreWizard.validatingAWholeBackupIs")} className="mt-3" />
             )}
-            {validationError && <p className="mt-3 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{validationError}</p>}
+            {validationError && <p className="mt-3 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{uiKnown(validationError)}</p>}
             {validation && (
               <div className="mt-3 text-sm">
                 <p className={cn("flex items-center gap-2 font-medium", validation.ok ? "text-green-900" : "text-red-800")}>
                   {validation.ok ? <CheckCircle className="h-4 w-4 flex-shrink-0" /> : <AlertCircle className="h-4 w-4 flex-shrink-0" />}
-                  {validation.passed} of {validation.total} items passed. No changes were made.
+                  {ui("restoreWizard.passedOfTotalItemsPassed", { passed: validation.passed, total: validation.total })}
                 </p>
-                <p className="mt-1 text-gray-600">{validation.manifest.detail}</p>
+                <p className="mt-1 text-gray-600">{uiKnown(validation.manifest.detail)}</p>
                 <ul className="mt-3 divide-y divide-gray-100 rounded-2xl border border-gray-200">
                   {validation.byType.map((entry) => (
                     <li key={entry.folder} className="flex items-center justify-between gap-4 px-4 py-2">
-                      <span className="text-gray-900">{capitalize(entry.label)}</span>
+                      <span className="text-gray-900">{capitalize(uiKnown(entry.label))}</span>
                       <span className={entry.failed ? "text-red-700" : "text-gray-500"}>
-                        {entry.passed} of {entry.total} passed{entry.failed ? `, ${entry.failed} failed` : ""}
+                        {ui("restoreWizard.passedOfTotalPassed", { passed: entry.passed, total: entry.total })}{entry.failed ? `, ${ui("common.countFailed", { count: entry.failed })}` : ""}
                       </span>
                     </li>
                   ))}
                 </ul>
                 {validation.items.some(item => !item.ok) && <NoticeCard className="mt-3" tone="error"
-                  summary={`${validation.items.filter(item => !item.ok).length} items failed restore validation.`}
+                  summary={ui("restoreWizard.totalItemsFailedRestoreValidation", { total: validation.items.filter(item => !item.ok).length })}
                   details={<ul className="space-y-2">{validation.items.filter(item => !item.ok).map(item => (
                     <li key={item.path}>
                       <p className="font-medium">{item.name}</p>
                       <p>{item.path}</p>
-                      {item.checks.filter(entry => !entry.ok).map(entry => <p key={entry.id}>{entry.label}: {entry.detail}</p>)}
+                      {item.checks.filter(entry => !entry.ok).map(entry => <p key={entry.id}>{uiKnown(entry.label)}: {uiKnown(entry.detail)}</p>)}
                     </li>
                   ))}</ul>} />}
 
@@ -1439,18 +1455,18 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                 checking={access.checking} error={access.error} onCheck={checkAccess} />}
           <div className="mt-6 flex justify-between gap-3">
             <Button variant="outline" onClick={() => setStep("options")}>
-              <ArrowLeft className="h-4 w-4" /> Options
+              <ArrowLeft className="h-4 w-4" />{" "}{ui("common.options")}
             </Button>
             <span className="flex gap-2">
               <Button variant="outline" disabled={validating || running || community} onClick={() => void runValidation()}>
-                {validating ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />} Validate backup (no changes)
+                {validating ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}{" "}{ui("restoreWizard.validateBackupNoChanges")}
               </Button>
               <Button
                 className="bg-coral-600 text-white hover:bg-coral-700"
                 disabled={!review || needsGroupApproval || actionable.length === 0 || ((changesTenant || hasGroupChanges) && !confirmed) || (usesApproval && !justification.trim())}
                 onClick={() => void run(actionable)}
               >
-                <RefreshCw className="h-4 w-4" /> Restore {actionable.length} item{actionable.length === 1 ? "" : "s"}
+                <RefreshCw className="h-4 w-4" />{" "}{ui("restoreWizard.restoreCountItems", { count: actionable.length })}
               </Button>
             </span>
           </div>
@@ -1459,11 +1475,11 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
 
       {step === "run" && (
         <div className={card}>
-          <h2 className="text-xl font-medium tracking-tight text-gray-900">{running ? "Restoring..." : "Restore finished"}</h2>
+          <h2 className="text-xl font-medium tracking-tight text-gray-900">{running ? ui("restoreWizard.restoring") : ui("restoreWizard.restoreFinished")}</h2>
           {progress && (
             <div className="mt-4">
               <div className="flex justify-between text-sm text-gray-600">
-                <span className="truncate">{running ? (progress.current ? `Restoring ${itemByPath.get(progress.current)?.name ?? progress.current.split("/").pop()}` : "Starting...") : `${progress.done} of ${progress.total} done`}</span>
+                <span className="truncate">{running ? (progress.current ? ui("restoreWizard.restoringName", { name: itemByPath.get(progress.current)?.name ?? progress.current.split("/").pop() }) : ui("restoreWizard.starting")) : ui("restoreWizard.doneOfTotalDone", { done: progress.done, total: progress.total })}</span>
                 <span>
                   {progress.done} / {progress.total}
                 </span>
@@ -1485,7 +1501,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
               )}
             >
               {result.outcome === "success" ? <CheckCircle className="h-4 w-4 flex-shrink-0" /> : <AlertCircle className="h-4 w-4 flex-shrink-0" />}
-              {result.message}
+              {uiKnown(result.message)}
             </p>
           )}
 
@@ -1494,18 +1510,18 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
           <ul className="mt-4 max-h-[26rem] divide-y divide-gray-100 overflow-y-auto">
             {(result?.results ?? progress?.results ?? []).slice(0, shown[RESULTS] ?? LIST_PAGE).map((outcome, index) => {
               const Icon = outcome.approval ? ShieldCheck : outcome.success ? (outcome.action === "unchanged" ? SkipForward : CheckCircle) : outcome.action === "skipped" ? Ban : XCircle
-              const center = restoreAdminCenter(itemByPath.get(outcome.path)?.folder ?? outcome.path)
+              const center = uiKnown(restoreAdminCenter(itemByPath.get(outcome.path)?.folder ?? outcome.path))
               const text = outcome.success
                 ? outcome.action === "unchanged"
-                  ? "Already matched the backup"
+                  ? ui("restoreWizard.alreadyMatchedTheBackup")
                   : outcome.action === "updated"
-                    ? "Put back to the backed-up version"
+                    ? ui("restoreWizard.putBackToTheBacked")
                     : outcome.targetTenantId
-                      ? "Copied"
+                      ? ui("common.copied")
                       : mode === "copy"
-                        ? "Created a [Restored] copy"
-                        : "Recreated"
-                : outcome.error ?? "Failed"
+                        ? ui("restoreWizard.createdARestoredCopy")
+                        : ui("restoreWizard.recreated")
+                : outcome.error ?? ui("common.failed")
               return (
                 <li key={`${outcome.targetTenantId ?? ""}:${outcome.path}:${index}`} className="flex items-start gap-3 py-2.5 text-sm">
                   <Icon className={cn("mt-0.5 h-4 w-4 flex-shrink-0", outcome.approval ? "text-amber-700" : outcome.success ? "text-green-600" : outcome.action === "skipped" ? "text-gray-500" : "text-red-600")} />
@@ -1515,12 +1531,12 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                       {itemByPath.get(outcome.path)?.name ?? outcome.path.split("/").pop()}
                     </span>
                     <span className="block text-xs text-gray-500"><LinkedMessage text={text} /></span>
-                    {outcome.approvalState === "required" && <Button variant="outline" className="mt-2" aria-controls="restore-approval-list" onClick={() => setApprovalOpenRevision(value => value + 1)}>Submit for approval</Button>}
-                    {outcome.partial && !outcome.approvalId && outcome.policyId && <span className="block text-xs text-amber-800">Incomplete object: {outcome.policyId}. {outcome.repairToken ? "Retry repairs the remaining steps without creating another object. Repair is available for one hour in this app session." : `Check and repair it in ${center}.`}</span>}
+                    {outcome.approvalState === "required" && <Button variant="outline" className="mt-2" aria-controls="restore-approval-list" onClick={() => setApprovalOpenRevision(value => value + 1)}>{ui("common.submitForApproval")}</Button>}
+                    {outcome.partial && !outcome.approvalId && outcome.policyId && <span className="block text-xs text-amber-800">{ui("restoreWizard.incompleteObjectPolicyId", { policyId: outcome.policyId })}{" "}{outcome.repairToken ? ui("restoreWizard.retryRepairsTheRemainingSteps") : ui("restoreWizard.checkAndRepairItIn", { center })}</span>}
                     {/* A skipped item was refused before any write, so there is nothing to check. */}
-                    {outcome.retryable === false && outcome.auditUncertain !== false && !outcome.success && !outcome.approvalId && (!outcome.approval || outcome.partial) && outcome.action !== "skipped" && <span className="block text-xs text-amber-800">Check this item in {center} before retrying. A write may already have completed.</span>}
-                    {outcome.guardedRunId && <span className="block break-all text-xs text-gray-500">Saved restore {outcome.guardedRunId}. Review and read back its outcome in Settings, Storage and recovery.</span>}
-                    {outcome.replacedReferences?.map((reference, index) => <span key={`reference-${index}`} className="block break-all text-xs text-amber-800">Review {reference.path}, {reference.property}: {reference.mapping.kind} {reference.mapping.source} now maps to {reference.mapping.target}.</span>)}
+                    {outcome.retryable === false && outcome.auditUncertain !== false && !outcome.success && !outcome.approvalId && (!outcome.approval || outcome.partial) && outcome.action !== "skipped" && <span className="block text-xs text-amber-800">{ui("restoreWizard.checkThisItemInCenter", { center })}</span>}
+                    {outcome.guardedRunId && <span className="block break-all text-xs text-gray-500">{ui("restoreWizard.savedRestoreGuardedRunId", { guardedRunId: outcome.guardedRunId })}</span>}
+                    {outcome.replacedReferences?.map((reference, index) => <span key={`reference-${index}`} className="block break-all text-xs text-amber-800">{ui("common.reviewPathPropertyKindSource", { path: reference.path, property: reference.property, kind: reference.mapping.kind, source: reference.mapping.source, target: reference.mapping.target })}</span>)}
                     {outcome.warnings?.map((warning) => (
                       <span key={warning} className="block text-xs text-amber-800">
                         <LinkedMessage text={warning} />
@@ -1532,12 +1548,14 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                       href={inTenant(outcome.adminLink.url, outcome.targetTenantId ?? tenant.credentials.tenantId)}
                       target="_blank"
                       rel="noreferrer"
-                      aria-label={`${outcome.adminLink.exact ? "Open" : "Open the list with"} ${itemByPath.get(outcome.path)?.name ?? "this item"} in the ${outcome.adminLink.center} admin center`}
-                      title={outcome.adminLink.exact ? undefined : `Opens the list this item is in; TenuVault cannot link to this item type directly.`}
+                      aria-label={outcome.adminLink.exact
+                        ? ui("restoreWizard.openNameInTheCenter", { name: itemByPath.get(outcome.path)?.name ?? ui("restoreWizard.thisItem"), center: outcome.adminLink.center })
+                        : ui("restoreWizard.openTheListWithName", { name: itemByPath.get(outcome.path)?.name ?? ui("restoreWizard.thisItem"), center: outcome.adminLink.center })}
+                      title={outcome.adminLink.exact ? undefined : ui("restoreWizard.opensTheListThisItem")}
                       className="inline-flex flex-shrink-0 items-center gap-1.5 rounded-full border border-gray-200 px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
                     >
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      {outcome.adminLink.exact ? `Open in ${outcome.adminLink.center}` : `Open list in ${outcome.adminLink.center}`}
+                      {outcome.adminLink.exact ? ui("restoreWizard.openInCenter", { center: outcome.adminLink.center }) : ui("restoreWizard.openListInCenter", { center: outcome.adminLink.center })}
                     </a>
                   )}
                 </li>
@@ -1553,11 +1571,11 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                   variant="outline"
                   onClick={() => void run(runPaths, true)}
                 >
-                  <RotateCcw className="h-4 w-4" /> Retry failed items
+                  <RotateCcw className="h-4 w-4" />{" "}{ui("restoreWizard.retryFailedItems")}
                 </Button>
               )}
               <Button className="bg-coral-600 text-white hover:bg-coral-700" onClick={startOver}>
-                Restore more items
+                {ui("restoreWizard.restoreMoreItems")}
               </Button>
             </div>
           )}
@@ -1574,10 +1592,11 @@ const RESULTS = "#results"
 
 /** A snapshot's content, serialized only once it is opened, so reviewing thousands of items stays fast. */
 function SnapshotDetails({ snapshot }: { snapshot: unknown }) {
+  const ui = useUiText()
   const [open, setOpen] = useState(false)
   return (
     <details className="mt-2" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer text-xs text-blue-700">Review snapshot content (may contain secrets)</summary>
+      <summary className="cursor-pointer text-xs text-blue-700">{ui("restoreWizard.reviewSnapshotContentMayContain")}</summary>
       {open && <pre className="max-h-64 max-w-xl overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify(snapshot, null, 2)}</pre>}
     </details>
   )
@@ -1588,26 +1607,26 @@ function ShowMore({ total, shown, onMore }: { total: number; shown: number; onMo
   if (total <= shown) return null
   return (
     <p className="flex items-center gap-3 py-2 text-xs text-gray-500">
-      Showing {shown} of {total}. Search to find an item, or
-      <Button variant="outline" size="sm" onClick={onMore}>Show more</Button>
+      <UiText id="restoreWizard.showingShownOfTotalSearch" values={{ shown, total }} components={{ button: <Button variant="outline" size="sm" onClick={onMore} /> }} />
     </p>
   )
 }
 
-const GROUP_STATUS_LABELS: Record<GroupPreviewStatus, string> = {
-  exists: "Exists",
-  remap: "To remap",
-  recreate: "To recreate",
-  "cannot-recreate": "Cannot recreate",
-  "missing-no-snapshot": "Missing without snapshot",
+const GROUP_STATUS_LABELS: Record<GroupPreviewStatus, { label: UiKey; count: UiKey }> = {
+  exists: { label: uiSource("restoreWizard.exists"), count: uiSource("restoreWizard.countExists") },
+  remap: { label: uiSource("restoreWizard.toRemap"), count: uiSource("restoreWizard.countToRemap") },
+  recreate: { label: uiSource("restoreWizard.toRecreate"), count: uiSource("restoreWizard.countToRecreate") },
+  "cannot-recreate": { label: uiSource("restoreWizard.cannotRecreate"), count: uiSource("restoreWizard.countCannotRecreate") },
+  "missing-no-snapshot": { label: uiSource("restoreWizard.missingWithoutSnapshot"), count: uiSource("restoreWizard.countMissingWithoutSnapshot") },
 }
 
 function MissingGroupMembers({ members }: { members: MissingGroupMember[] }) {
+  const ui = useUiText()
   return (
     <details className="text-sm text-amber-900 dark:text-amber-200">
-      <summary className="cursor-pointer">{members.length} missing {members.length === 1 ? "member" : "members"}</summary>
+      <summary className="cursor-pointer">{ui("restoreWizard.countMissingMembers", { count: members.length })}</summary>
       <ul className="mt-1 max-h-40 list-disc overflow-auto pl-5">
-        {members.map(member => <li key={member.id}>{member.type} <code>{member.id}</code>{member.reason && <> · {MISSING_MEMBER_REASON_TEXT[member.reason]}</>}</li>)}
+        {members.map(member => <li key={member.id}>{uiKnown(member.type)} <code>{member.id}</code>{member.reason && <> · {uiKnown(MISSING_MEMBER_REASON_TEXT[member.reason])}</>}</li>)}
       </ul>
     </details>
   )
@@ -1619,17 +1638,17 @@ function IdentityFirstCallout({ preview }: { preview: GroupRestorePreview }) {
   const unique = (reason: MissingGroupMember["reason"]) => new Set(missing.filter(member => member.reason === reason).map(member => member.id)).size
   const [recycle, recreate, device] = [unique("recycle"), unique("recreate"), unique("device")]
   if (!recycle && !recreate && !device && !preview.identityWarning) return null
-  const counts = [
-    recycle && `${recycle} ${recycle === 1 ? "user" : "users"} to restore from the recycle bin`,
+  // i18n-ignore: lab builds only
+  const counts = [recycle && `${recycle} ${recycle === 1 ? "user" : "users"} to restore from the recycle bin`,
     recreate && `${recreate} ${recreate === 1 ? "user" : "users"} to recreate`,
     device && `${device} ${device === 1 ? "device" : "devices"} to match`,
   ].filter(Boolean)
   return (
     <div role="note" className="space-y-1 rounded-xl bg-amber-50 p-3 text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-      <p className="font-medium">Recover identities first</p>
+      <p className="font-medium">{/* i18n-ignore: lab builds only */}Recover identities first</p>
       {counts.length > 0 && <>
         <p>{counts.join(" · ")}</p>
-        <p>Group members are added under the IDs their users and devices have after they are restored.</p>
+        <p>{/* i18n-ignore: lab builds only */}Group members are added under the IDs their users and devices have after they are restored.</p>
       </>}
       {preview.identityWarning && <p>{preview.identityWarning}</p>}
     </div>
@@ -1641,17 +1660,18 @@ function AssignedGroupReview({ preview, choices, onChoice }: {
   choices: Record<string, GroupResolutionDecision>
   onChoice: (choice: GroupResolutionDecision) => void
 }) {
+  const ui = useUiText()
   if (!preview.groups.length && !preview.readPermissionWarning && !preview.writePermissionWarning) return null
   return (
     <section className="mt-5 space-y-3 rounded-2xl border border-border p-4 text-sm">
-      <h3 className="font-medium text-foreground">Assigned Entra groups</h3>
+      <h3 className="font-medium text-foreground">{ui("restoreWizard.assignedEntraGroups")}</h3>
       <IdentityFirstCallout preview={preview} />
-      {preview.readPermissionWarning && <NoticeCard tone="warning" summary={preview.readPermissionWarning} className="dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200" />}
-      {preview.writePermissionWarning && <NoticeCard tone="warning" summary={preview.writePermissionWarning} className="dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200" />}
+      {preview.readPermissionWarning && <NoticeCard tone="warning" summary={uiKnown(preview.readPermissionWarning)} className="dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200" />}
+      {preview.writePermissionWarning && <NoticeCard tone="warning" summary={uiKnown(preview.writePermissionWarning)} className="dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200" />}
       {preview.groups.length > 0 && <ul className="flex flex-wrap gap-2">
-        {Object.entries(GROUP_STATUS_LABELS).map(([status, label]) => {
+        {Object.entries(GROUP_STATUS_LABELS).map(([status, text]) => {
           const count = preview.groups.filter(group => group.status === status).length
-          return count > 0 ? <li key={status} className="rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">{count} {label.toLowerCase()}</li> : null
+          return count > 0 ? <li key={status} className="rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">{ui(text.count, { count })}</li> : null
         })}
       </ul>}
       <ul className="divide-y divide-border">
@@ -1665,30 +1685,30 @@ function AssignedGroupReview({ preview, choices, onChoice }: {
                 <span className="break-all font-medium text-foreground">{name}</span>
                 <span className={cn("rounded-full px-2.5 py-1 text-xs", status === "exists"
                   ? "bg-muted text-muted-foreground"
-                  : "bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200")}>{GROUP_STATUS_LABELS[status]}</span>
+                  : "bg-amber-50 text-amber-900 dark:bg-amber-950 dark:text-amber-200")}>{ui(GROUP_STATUS_LABELS[status].label)}</span>
               </div>
               {entry.isDynamic && <p className="break-words text-muted-foreground">
-                Dynamic membership{snapshot?.membershipRule && <> · <code>{snapshot.membershipRule}</code>{snapshot.membershipRuleProcessingState && ` (${snapshot.membershipRuleProcessingState})`}</>}
+                {ui("restoreWizard.dynamicMembership")}{snapshot?.membershipRule && <> · <code>{snapshot.membershipRule}</code>{snapshot.membershipRuleProcessingState && ` (${snapshot.membershipRuleProcessingState})`}</>}
               </p>}
               {snapshot && !entry.isDynamic && <p className="text-muted-foreground">
-                {entry.memberCheckStatus === "checked" ? `${entry.existingMemberCount} of ${snapshot.members?.length ?? 0} members exist${entry.remappedMembers?.length ? ` · ${entry.remappedMembers.length} back under a new ID` : ""}`
-                  : entry.memberCheckStatus === "unverified" ? "Members could not be pre-checked"
-                  : `${snapshot.members?.length ?? 0} static members captured`}
-                {snapshot.membersIncomplete && " · Membership snapshot is incomplete"}
+                {entry.memberCheckStatus === "checked" ? `${ui("restoreWizard.existingOfTotalMembersExist", { existing: entry.existingMemberCount, total: snapshot.members?.length ?? 0 })}${entry.remappedMembers?.length ? ` · ${ui("restoreWizard.countBackUnderANew", { count: entry.remappedMembers.length })}` : ""}`
+                  : entry.memberCheckStatus === "unverified" ? ui("restoreWizard.membersCouldNotBePre")
+                  : ui("restoreWizard.totalStaticMembersCaptured", { total: snapshot.members?.length ?? 0 })}
+                {snapshot.membersIncomplete && ` · ${ui("restoreWizard.membershipSnapshotIsIncomplete")}`}
               </p>}
               {entry.caReferencedGroupId && choice?.action === "recreate" && (
                 <label className="flex items-start gap-2">
                   <input type="checkbox" checked={choice.approval?.targetGroupId === entry.caReferencedGroupId}
                     onChange={event => onChoice({ sourceGroupId, action: "recreate", approval: event.target.checked
                       ? { kind: "ca-referenced-group", targetGroupId: entry.caReferencedGroupId! } : undefined })} />
-                  Approve adding members to group {entry.caReferencedGroupId} used by Conditional Access
+                  {ui("restoreWizard.approveAddingMembersToGroup", { caReferencedGroupId: entry.caReferencedGroupId })}
                 </label>
               )}
               {!!entry.missingMembers?.length && <MissingGroupMembers members={entry.missingMembers} />}
-              {entry.blocker && <p className="text-amber-900 dark:text-amber-200">{entry.blocker}</p>}
-              {status === "missing-no-snapshot" && <p className="text-amber-900 dark:text-amber-200">This group is missing and the backup has no group snapshot. The assignment keeps its original ID.</p>}
+              {entry.blocker && <p className="text-amber-900 dark:text-amber-200">{uiKnown(entry.blocker)}</p>}
+              {status === "missing-no-snapshot" && <p className="text-amber-900 dark:text-amber-200">{ui("restoreWizard.thisGroupIsMissingAnd")}</p>}
               {(status === "remap" || status === "recreate") && (
-                <select aria-label={`Resolution for ${name}`} className="max-w-full rounded-lg border border-border bg-background px-2 py-1.5 text-foreground"
+                <select aria-label={ui("restoreWizard.resolutionForName", { name })} className="max-w-full rounded-lg border border-border bg-background px-2 py-1.5 text-foreground"
                   value={choice?.action === "remap" ? choice.targetGroupId : choice?.action ?? "skip"}
                   onChange={event => {
                     const value = event.target.value
@@ -1697,9 +1717,9 @@ function AssignedGroupReview({ preview, choices, onChoice }: {
                     else if (value === "recreate" && entry.canRecreate && preview.canWriteGroups) onChoice({ sourceGroupId, action: "recreate" })
                     else onChoice({ sourceGroupId, action: "skip" })
                   }}>
-                  {entry.matches?.map(match => <option key={match.id} value={match.id}>Remap to "{match.displayName}" ({match.id.slice(0, 8)})</option>)}
-                  <option value="recreate" disabled={!entry.canRecreate || !preview.canWriteGroups}>Recreate from backup snapshot</option>
-                  <option value="skip">Leave original ID as-is (skip)</option>
+                  {entry.matches?.map(match => <option key={match.id} value={match.id}>{ui("restoreWizard.remapToMatchDisplayName", { matchDisplayName: match.displayName, matchId: match.id.slice(0, 8) })}</option>)}
+                  <option value="recreate" disabled={!entry.canRecreate || !preview.canWriteGroups}>{ui("restoreWizard.recreateFromBackupSnapshot")}</option>
+                  <option value="skip">{ui("restoreWizard.leaveOriginalIdAsIs")}</option>
                 </select>
               )}
             </li>
@@ -1711,21 +1731,24 @@ function AssignedGroupReview({ preview, choices, onChoice }: {
 }
 
 function AssignedGroupResults({ groups, warnings }: { groups: GroupResolutionOutcome[]; warnings: string[] }) {
+  const ui = useUiText()
   return (
     <section className="mt-5 rounded-2xl border border-border p-4 text-sm text-foreground">
-      <h3 className="font-medium">Assigned Entra groups</h3>
+      <h3 className="font-medium">{ui("restoreWizard.assignedEntraGroups")}</h3>
       <ul className="mt-2 divide-y divide-border">
         {groups.map(group => <li key={group.sourceGroupId} className="space-y-1 py-2">
-          <p><span className="font-medium">{group.displayName || group.sourceGroupId}</span> <span className="capitalize text-muted-foreground">· {group.action}</span></p>
-          {group.targetGroupId && <p className="break-all text-muted-foreground">Group ID <code>{group.targetGroupId}</code></p>}
-          {group.addedMembers !== undefined && <p className="text-muted-foreground">{group.addedMembers} {group.addedMembers === 1 ? "member" : "members"} added{!!group.remappedMembers && ` (${group.remappedMembers} under a new ID)`}</p>}
+          <p><span className="font-medium">{group.displayName || group.sourceGroupId}</span> <span className="capitalize text-muted-foreground">· {uiKnown(group.action)}</span></p>
+          {group.targetGroupId && <p className="break-all text-muted-foreground"><UiText id="restoreWizard.groupIdTargetGroupId" values={{ targetGroupId: group.targetGroupId }} components={{ code: <code /> }} /></p>}
+          {group.addedMembers !== undefined && <p className="text-muted-foreground">{group.remappedMembers
+            ? ui("restoreWizard.countMembersAddedRemappedUnder", { count: group.addedMembers, remapped: group.remappedMembers })
+            : ui("restoreWizard.countMembersAdded", { count: group.addedMembers })}</p>}
           {!!group.missingMembers?.length && <MissingGroupMembers members={group.missingMembers} />}
-          {group.error && <p className="text-red-700 dark:text-red-300">{group.error}</p>}
-          {group.warnings?.map(warning => <p key={warning} className="text-amber-900 dark:text-amber-200">{warning}</p>)}
+          {group.error && <p className="text-red-700 dark:text-red-300">{uiKnown(group.error)}</p>}
+          {group.warnings?.map(warning => <p key={warning} className="text-amber-900 dark:text-amber-200">{uiKnown(warning)}</p>)}
         </li>)}
       </ul>
       {warnings.filter(warning => !groups.some(group => group.error === warning || group.warnings?.includes(warning))).map(warning =>
-        <NoticeCard key={warning} tone="warning" summary={warning} className="mt-2 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200" />,
+        <NoticeCard key={warning} tone="warning" summary={uiKnown(warning)} className="mt-2 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200" />,
       )}
     </section>
   )

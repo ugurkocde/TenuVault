@@ -11,13 +11,17 @@ Settings generally apply to this profile. [Hosted settings sync](#hosted-setting
 
 ## Appearance
 
-The **Appearance** section sets the color theme.
+The **Appearance** section sets the color theme and the language.
 
 | Option | Effect |
 | --- | --- |
 | **Use system setting** | Follows the light or dark mode of Windows or macOS, and switches when it changes. Default. |
 | **Light** | Always light. |
 | **Dark** | Always dark. |
+
+**Language** offers English, German, French, Spanish, Dutch and Turkish. **Use system language** follows the language of Windows or macOS and is the default; other system languages show English. A change applies at once and only on this computer. Translations are included in the app, so no text is sent to a translation service.
+
+The choice covers the window, dialogs, notifications, the tray menu, PDF reports and the help text at the top of the PowerShell setup scripts. CIS certification statements and benchmark content, official requirement texts, CSV and JSON exports, the script code, and messages sent by email, Teams or webhook stay in English in every language.
 
 ## Sign-in
 

@@ -1,3 +1,4 @@
+import { useUiText } from "@desktop/lib/i18n"
 import { useEffect, useId, useState, type ReactElement, type ReactNode } from "react"
 import { AlertCircle, AlertTriangle, ChevronDown, Info, X } from "lucide-react"
 import { cn } from "~/lib/utils"
@@ -24,6 +25,7 @@ type CompactNoticeCardProps = {
 export const noticeActionClass = "shrink-0 rounded-sm text-xs font-medium text-blue-700 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
 
 export function NoticeCard({ summary, details, revealDetails, action, children, tone = "neutral", dismiss, className }: CompactNoticeCardProps) {
+  const ui = useUiText()
   const id = useId()
   const [open, setOpen] = useState(Boolean(revealDetails))
   useEffect(() => { if (revealDetails) setOpen(true) }, [revealDetails])
@@ -42,19 +44,19 @@ export function NoticeCard({ summary, details, revealDetails, action, children, 
           <span className="min-w-0 break-words">{summary}</span>
         </p>
         {(details || action || key) && <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          {details && <button type="button" aria-expanded={open} aria-controls={id} aria-label={`Details: ${summary}`}
+          {details && <button type="button" aria-expanded={open} aria-controls={id} aria-label={ui("noticeCard.detailsSummary", { summary })}
             className="inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring after:absolute after:-inset-x-2 after:-inset-y-1 after:rounded-lg hover:after:bg-foreground/5"
             onClick={() => setOpen(!open)}>
-            Details <ChevronDown className={cn("size-3.5", open && "rotate-180")} aria-hidden="true" />
+            {ui("common.details")} <ChevronDown className={cn("size-3.5", open && "rotate-180")} aria-hidden="true" />
           </button>}
           {details && action ? <span className="relative z-10">{action}</span> : action}
-          {key && <button type="button" aria-label={`Dismiss: ${summary}`} className="relative z-10 rounded-sm p-0.5 hover:bg-foreground/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" onClick={() => {
+          {key && <button type="button" aria-label={ui("noticeCard.dismissSummary", { summary })} className="relative z-10 rounded-sm p-0.5 hover:bg-foreground/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring" onClick={() => {
             try { localStorage.setItem(key, "1") } catch { /* Remember for this mount. */ }
             setDismissedKey(key)
           }}><X className="size-3.5" aria-hidden="true" /></button>}
         </div>}
       </div>
-      {details && <div id={id} hidden={!open} tabIndex={0} role="region" aria-label={`Details: ${summary}`} className="mt-2 max-h-56 space-y-2 overflow-auto overscroll-contain break-words border-t border-border pt-2 text-xs">{details}</div>}
+      {details && <div id={id} hidden={!open} tabIndex={0} role="region" aria-label={ui("noticeCard.detailsSummary", { summary })} className="mt-2 max-h-56 space-y-2 overflow-auto overscroll-contain break-words border-t border-border pt-2 text-xs">{details}</div>}
       {children && <div className="mt-2 space-y-2">{children}</div>}
     </div>
   )
