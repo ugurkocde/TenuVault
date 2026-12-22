@@ -269,6 +269,12 @@ if (-not $account) {
             }
             $existingContainers[$container] = $backupContainer
         }
+        # New container policies start unlocked and take precedence, so they would weaken a locked default.
+        $accountDefault = $account.ImmutableStorageWithVersioning.ImmutabilityPolicy
+        if ($account.ImmutableStorageWithVersioning.Enabled -and $accountDefault.State -eq "Locked" -and $accountDefault.ImmutabilityPeriodSinceCreationInDays -lt $ImmutableDays -and
+            @($backupContainers | Where-Object { -not $existingContainers[$_].HasImmutabilityPolicy }).Count) {
+            throw "The storage account has a locked default policy of $($accountDefault.ImmutabilityPeriodSinceCreationInDays) days. Extend it to $ImmutableDays days in Azure, or pass -ImmutableDays $($accountDefault.ImmutabilityPeriodSinceCreationInDays) to use it as it is."
+        }
     }
     $needsSecureSettings = $account.MinimumTlsVersion -ne "TLS1_2" -or $account.AllowBlobPublicAccess -ne $false -or `
         $account.AllowSharedKeyAccess -ne $false -or $account.EnableHttpsTrafficOnly -ne $true
@@ -283,7 +289,13 @@ if (-not $account) {
     return
 }
 
-$policy = Get-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -ErrorAction SilentlyContinue
+# Azure replaces all lifecycle rules at once, so rules that could not be read must not count as none.
+$policy = $null
+try {
+    $policy = Get-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -ErrorAction Stop
+} catch {
+    if ("$($_.Exception.Response.StatusCode)" -ne "NotFound") { throw "The lifecycle rules of '$StorageAccountName' could not be read: $($_.Exception.Message) Run this script again." }
+}
 if (Test-TenuVaultBackupArchiveRisk -DefaultTier $account.AccessTier -Rules $policy.Rules) {
     Write-Warning "Archived backups cannot be read until rehydrated, which can take hours. Restore, drift and change reports that need those backups will fail. Use Hot, Cool or Cold and keep backup blobs out of Archive."
 }

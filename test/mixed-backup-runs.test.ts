@@ -1,4 +1,5 @@
 import { withServerDate } from "./helpers"
+import { containerProperties } from "./fixtures/container-properties"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -46,6 +47,8 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator mixed runs" 
       }
       requests.push(`${init?.method ?? "GET"} ${url.pathname}${url.search}`)
       if (refused && url.pathname.startsWith(`/${LARGE_BACKUP_CONTAINER}`) && (failAt === "all" || url.pathname.includes(failAt))) return new Response(`<Error><Code>${refused === 403 ? "AuthorizationPermissionMismatch" : "ContainerNotFound"}</Code></Error>`, { status: refused })
+      const properties = azure && containerProperties(url, init?.method)
+      if (properties) return withServerDate(properties, serverTime)
       url.hostname = `${local}.blob.core.windows.net`
       return withServerDate(await handleLocalBlobRequest(store, new Request(url, init)), serverTime)
     })
@@ -391,6 +394,51 @@ for (const azure of [false, true]) describe(azure ? "Azure emulator mixed runs" 
     hold = false
     await run(new Date("2026-11-17T12:00:01Z"))
     for (const id of halves) expect(await f.store.list(local, backupContainer(id), backupBlobName(`${id}/`))).toHaveLength(0)
+  })
+  it.runIf(azure).each(["complete", "with warnings"].flatMap(state => (["legalHold", "timePolicy", "late 404"] as const).flatMap(rule =>
+    (rule === "late 404" ? ["large"] : ["ordinary", "large"]).map(held => [state, rule, held] as const))))("keeps both halves of a run that is %s during a %s on the %s container", async (state, rule, held) => {
+    undo = registerTestTypes([largeType])
+    const f = await setup()
+    const halves = ["backup-2026-11-01-000000", "backup-large-2026-11-01-000000"] as const
+    for (const id of halves) {
+      const companion = id === halves[0] ? halves[1] : halves[0]
+      await f.seed(id, id === halves[1])
+      await f.write(id, "metadata.json", { ...await f.read(id), RunId: "same-run", CompanionBackup: companion, ...(id === halves[0] ? { LargeBackupOutcomes: [] } : {}),
+        ...(state === "with warnings" && id === halves[0] ? { Status: "CompletedWithWarnings", Failures: 1, Coverage: "Incomplete" } : {}) })
+      await f.write(id, ".tenuvault-owner.json", { Source: "TenuVault Desktop", TenantId: TENANT, RunId: "same-run", CompanionBackup: companion, ...(id === halves[1] ? { LargeInventory: { version: 1 } } : {}) })
+    }
+    const stored = async () => (await Promise.all(halves.map(async id => (await f.store.list(local, backupContainer(id), backupBlobName(`${id}/`))).length)))
+    const before = await stored()
+    let active = true
+    const container = backupContainer(held === "ordinary" ? halves[0] : halves[1])
+    const original = f.fetcher.getMockImplementation()!
+    f.fetcher.mockImplementation(async (input, init) => {
+      const url = new URL(String(input)), method = init?.method ?? "GET"
+      if (!active || !url.pathname.startsWith(`/${container}`) || /[^/]$/.test(url.pathname) && url.pathname.startsWith(`/${container}-`)) return original(input, init)
+      if (rule === "late 404") {
+        const response = await original(input, init)
+        if (!url.searchParams.has("include")) return response
+        // The payload is listed first and carries the hold; then something other than Azure answers.
+        return url.searchParams.get("prefix")!.startsWith("payload/")
+          ? new Response((await response.text()).replace("</Properties>", "<LegalHold>true</LegalHold></Properties>"), { headers: response.headers })
+          : new Response("<html>Not found</html>", { status: 404, headers: { date: response.headers.get("date")! } })
+      }
+      const date = { date: new Date("2026-11-17T12:00:00Z").toUTCString() }
+      if (method === "DELETE") return new Response(null, { status: 409, headers: { ...date, "x-ms-error-code": rule === "legalHold" ? "BlobImmutableDueToLegalHold" : "BlobImmutableDueToPolicy" } })
+      const properties = containerProperties(url, method, { [rule]: true })
+      if (properties) { properties.headers.set("date", date.date); return properties }
+      return original(input, init)
+    })
+    const run = async (at: Date) => {
+      f.setServerTime(at)
+      const engine = new BackupEngine({ now: () => at, fetch: f.fetcher, getToken: async () => jwt({ scp: "Policy.Read.All" }), services: () => ({ services: ["intune", "entra"] }), retentionDays: () => 1 })
+      return engine.waitForJob(engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: f.account, scope: { excluded: INTUNE_TYPES.filter(type => !["DeviceCategories", "AuthorizationPolicy"].includes(type.folder)).map(type => type.folder) } }))
+    }
+    const job = await run(new Date("2026-11-17T12:00:00Z"))
+    expect(await stored(), job.log.join("\n")).toEqual(before)
+    active = false
+    await run(new Date("2026-11-17T12:00:01Z"))
+    expect(await stored()).toEqual([0, 0])
   })
   it.runIf(azure).each(["knows", "refuses"])("removes a leftover whose other half is gone from an account that %s the immutability options", async support => {
     undo = registerTestTypes([largeType])

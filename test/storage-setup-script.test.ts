@@ -55,6 +55,20 @@ Invoke-Step
       expect(run({})).toEqual({ error: null, changes: ["create account", "versioning", "create intune-backups immutable", "policy intune-backups 90", "create intune-backups-large immutable", "policy intune-backups-large 90", "lifecycle 90", "create audit-logs"] })
     }, 30_000)
 
+    it("keeps container policies next to a shorter locked default of the account", () => {
+      const result = run({ account: { ...account, ImmutableStorageWithVersioning: { Enabled: true, ImmutabilityPolicy: { ImmutabilityPeriodSinceCreationInDays: 30, State: "Locked" } } }, containers: [container("intune-backups"), container("intune-backups-large")] })
+      expect(result.error).toBeNull()
+      expect(result.changes.filter((change) => change.startsWith("policy"))).toEqual([])
+    }, 30_000)
+
+    it("writes lifecycle rules only when it knows the existing ones", () => {
+      expect(run({ lifecycle: "NotFound" }).changes).toContain("lifecycle 90")
+      const failed = run({ lifecycle: "ServiceUnavailable" })
+      expect(failed.error).toContain("could not be read")
+      expect(failed.changes.filter((change) => change.startsWith("lifecycle"))).toEqual([])
+      expect(run({ lifecycle: [{ Name: "other", Days: 7 }] }).changes).toContain("lifecycle 7 90")
+    }, 60_000)
+
     // Set by another administrator after the script looked at the containers and before it writes.
     it("keeps a longer policy that appears while it runs", () => {
       const result = run({ policyAppears: 180 })
@@ -71,7 +85,7 @@ Invoke-Step
 
     it.each([
       ["keeps a longer default of the account", { Enabled: true, ImmutabilityPolicy: { ImmutabilityPeriodSinceCreationInDays: 365, State: "Unlocked" } }, [], "lifecycle 365"],
-      ["sets its own when the default of the account is shorter", { Enabled: true, ImmutabilityPolicy: { ImmutabilityPeriodSinceCreationInDays: 30, State: "Locked" } }, ["policy intune-backups 90", "policy intune-backups-large 90"], "lifecycle 90"],
+      ["sets its own when the default of the account is shorter", { Enabled: true, ImmutabilityPolicy: { ImmutabilityPeriodSinceCreationInDays: 30, State: "Unlocked" } }, ["policy intune-backups 90", "policy intune-backups-large 90"], "lifecycle 90"],
       ["sets its own when the default of the account is disabled", { Enabled: true, ImmutabilityPolicy: { ImmutabilityPeriodSinceCreationInDays: 365, State: "Disabled" } }, ["policy intune-backups 90", "policy intune-backups-large 90"], "lifecycle 90"],
       ["sets its own when the account has version-level support without a default", { Enabled: true, ImmutabilityPolicy: null }, ["policy intune-backups 90", "policy intune-backups-large 90"], "lifecycle 90"],
     ])("%s", (_name, ImmutableStorageWithVersioning, policies, lifecycle) => {
@@ -89,6 +103,7 @@ Invoke-Step
       ["whose containers cannot be read", { containersFail: true }, "AuthorizationFailed"],
       ["whose large container needs a migration", { containers: [container("intune-backups"), container("intune-backups-large", { ImmutableStorageWithVersioning: null })] }, "needs a version-level immutability migration"],
       ["with a shorter policy", { containers: [container("intune-backups", { Days: 30 })] }, "shorter than 90 days"],
+      ["with a shorter locked default", { account: { ...account, ImmutableStorageWithVersioning: { Enabled: true, ImmutabilityPolicy: { ImmutabilityPeriodSinceCreationInDays: 30, State: "Locked" } } } }, "locked default policy of 30 days"],
       ["with a hierarchical namespace", { account: { ...account, EnableHierarchicalNamespace: true } }, "without hierarchical namespace"],
     ])("leaves an existing account alone %s", (_name, state, error) => {
       const result = run({ account, ...state })

@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process"
+import { containerProperties } from "./fixtures/container-properties"
 import { createHash } from "node:crypto"
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { hostname, tmpdir } from "node:os"
@@ -83,6 +84,8 @@ function setupAzure(options: {
       }
       return Response.json({ id: url.pathname.split("/").at(-1), assignments: [], ...(options.payloadPadding ? { padding: options.payloadPadding } : {}) })
     }
+    const properties = containerProperties(url, sent.method)
+    if (properties) return properties
     if (url.searchParams.get("comp") === "list") {
       const prefix = url.searchParams.get("prefix") ?? ""
       const delimiter = url.searchParams.get("delimiter")

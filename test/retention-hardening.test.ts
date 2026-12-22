@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto"
+import { containerProperties } from "./fixtures/container-properties"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -19,7 +20,7 @@ import { verifyHalf } from "../src/main/backup/retention-verification"
 import { legacyAzureReader, legacyRecoveryFingerprint, registerStorageToken } from "../src/main/storage/azure-seal"
 import { handleLocalBlobRequest, localAccountFromUrl } from "../src/main/storage/blob-emulator"
 import { BlobProtectedError, LocalBlobStore } from "../src/main/storage/local-blob-store"
-import { backupBlobName, backupContainer, backupStoragePath, untrustedTimeMarker } from "../src/shared/backup-storage"
+import { LARGE_BACKUP_CONTAINER, backupBlobName, backupContainer, backupStoragePath, untrustedTimeMarker } from "../src/shared/backup-storage"
 import { BACKUP_CONTAINER, BACKUP_OWNER_FILE, localStorageAccountName } from "../src/shared/constants"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
 import { indexPath } from "../src/shared/large-backup"
@@ -60,6 +61,8 @@ function setupAzure(options: {
   override?: (url: URL, request: Request) => Response | Promise<Response> | undefined
   /** Properties Azure adds for a file when a listing asks for immutability policies and legal holds. */
   protection?: (name: string) => string
+  /** Holds and time policies of a whole container. */
+  container?: (name: string) => Parameters<typeof containerProperties>[2]
 } = {}) {
   vi.useFakeTimers()
   vi.setSystemTime(NOW)
@@ -77,7 +80,7 @@ function setupAzure(options: {
     const url = new URL(sent.url)
     const container = url.pathname.split("/")[1] ?? ""
     const rawName = decodeURIComponent(url.pathname.slice(`/${container}/`.length))
-    const name = container === "tenuvault-large-backups" && rawName.startsWith("payload/") ? rawName.slice("payload/".length) : rawName
+    const name = container === LARGE_BACKUP_CONTAINER && rawName.startsWith("payload/") ? rawName.slice("payload/".length) : rawName
     const key = `${container}/${rawName}`
     calls.push({ name, request: sent })
     const overridden = options.override?.(url, sent)
@@ -89,6 +92,8 @@ function setupAzure(options: {
       }
       return Response.json({ id: url.pathname.split("/").at(-1), assignments: [] })
     }
+    const properties = containerProperties(url, sent.method, options.container?.(container))
+    if (properties) return properties
     if (url.searchParams.get("comp") === "list") {
       const prefix = url.searchParams.get("prefix") ?? ""
       const delimiter = url.searchParams.get("delimiter")
@@ -909,13 +914,19 @@ describe("retention of assigned groups in Azure backups", () => {
     it.each([
       ["is refused", () => refusal("AuthorizationPermissionMismatch", 403)],
       ["is a sign-in page", () => new Response("<html>Sign in to the network</html>")],
+      ["gets no answer", () => { throw new TypeError("fetch failed") }],
       ["repeats a page", () => new Response("<Blobs></Blobs><NextMarker>same</NextMarker>")],
     ])("still removes other backups when the lookup of one %s", async (_name, answer) => {
       const other = "backup-2026-08-02-020000/"
       const azure = protectedAzure("", url => url.searchParams.get("prefix") === old ? answer() : undefined)
       azure.folder(other)
       azure.seed(`${other}metadata.json`, COMPLETE_MANIFEST)
-      const job = await runBackup(azure.createEngine())
+      const running = runBackup(azure.createEngine())
+      // Moves the clock over the waits between attempts.
+      let finished = false
+      void running.finally(() => { finished = true }).catch(() => {})
+      while (!finished) await vi.advanceTimersByTimeAsync(1_000)
+      const job = await running
       expect(deletes(azure)).toEqual([])
       expect(azure.has(`${other}metadata.json`), job.log.join("\n")).toBe(false)
       expect(azure.has(`${newer}metadata.json`)).toBe(true)

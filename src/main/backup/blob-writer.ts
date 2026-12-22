@@ -78,6 +78,12 @@ export interface BlobProtection {
   absent?: boolean
 }
 
+export interface ContainerProtection {
+  legalHold: boolean
+  /** Every blob is protected for some time after it was written. */
+  timePolicy: boolean
+}
+
 /** An answer about the protection of one backup that is not a complete listing. Its files count as possibly protected. */
 const unreadableProtection = () => new StorageResponseError("Azure Storage did not return a readable listing of immutability policies and legal holds.", undefined)
 
@@ -180,7 +186,12 @@ export class BlobWriter {
       const query = new URLSearchParams({ restype: "container", comp: "list", prefix: physicalPrefix ? prefix : backupBlobName(prefix), ...(delimiter ? { delimiter } : {}), ...(protection ? { include: "immutabilitypolicy,legalhold" } : {}), ...(marker ? { marker } : {}) })
       const xml = await this.request(`${container}?${query.toString()}`, { method: "GET" }, async (response) => {
         if (response.status === 404) {
-          if (protection) protection.absent = true
+          // Only Azure's own answer to the first page says that the container is gone. A later one, or one from a
+          // proxy, must not hide what an earlier page said.
+          if (protection) {
+            if (protection.answered || response.headers.get("x-ms-error-code") !== "ContainerNotFound") throw unreadableProtection()
+            protection.absent = true
+          }
           return null
         }
         // Azure's own refusal of the options is reported without files: an account that never answers them has no
@@ -253,6 +264,22 @@ export class BlobWriter {
     await this.list(prefix, "", undefined, false, protection)
     if (backupContainer(prefix) === LARGE_BACKUP_CONTAINER) await this.list(prefix, "", LARGE_BACKUP_CONTAINER, true, protection)
     return protection
+  }
+
+  /**
+   * Holds and time policies of a whole container, from before version-level immutability. Blob listings do not
+   * show them, and Azure does not tell a data reader how long the time policy lasts.
+   */
+  async containerProtection(container: string): Promise<ContainerProtection> {
+    return this.request(`${container}?restype=container`, { method: "GET" }, async (response) => {
+      if (response.status === 404 && response.headers.get("x-ms-error-code") === "ContainerNotFound") return { legalHold: false, timePolicy: false }
+      if (response.status !== 404 && !response.ok) throw await storageFailure(response, this.account)
+      const flag = (name: string) => response.headers.get(name)?.toLowerCase()
+      const legalHold = flag("x-ms-has-legal-hold"), policy = flag("x-ms-has-immutability-policy")
+      if (!legalHold || !policy) throw unreadableProtection()
+      // With version-level support the policy is only the default for new versions, and listings show what applies.
+      return { legalHold: legalHold === "true", timePolicy: policy === "true" && flag("x-ms-immutable-storage-with-versioning-enabled") !== "true" }
+    })
   }
 
   async readArchiveBytes(name: string): Promise<Buffer> {

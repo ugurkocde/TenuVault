@@ -16,14 +16,14 @@ export { ProtectedBlobError, isImmutabilityRefusal } from "./request"
 import { createHash, randomUUID } from "node:crypto"
 import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_FORMAT_VERSION, BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
 import { resolveBackupOwnership, type OwnershipFile } from "../../shared/backup-ownership"
-import { BlobLeaseError, BlobWriter, type BlobProtection, ReplacementChangedError, wasDeleteConfirmedUnchanged, type ExpectedReplacement } from "./blob-writer"
+import { BlobLeaseError, BlobWriter, type BlobProtection, type ContainerProtection, ReplacementChangedError, wasDeleteConfirmedUnchanged, type ExpectedReplacement } from "./blob-writer"
 import { createRetentionLeaseManager, hardLinksUnsupportedWarning, LEASE_DURATION_MS, LEASE_DURATION_SECONDS, leaseFailureKey, PERMANENT_LEASE_FAILURE_RUNS, permanentLeaseFailureWarning } from "./retention-lease"
 import { RetentionBudget, RetentionBudgetError, RETENTION_LIMITS, type RetentionLimits } from "./retention-budget"
 import { readRetentionProgress, retentionIdentity, type DeletionJournalEntry, type FreshVerificationProgress, type RetentionProgressStore } from "./retention-progress"
 import { RetentionManifestMismatch, verifyHalf, type VerifiedHalf } from "./retention-verification"
 import { GraphSession, type GraphItem, type ReadControl } from "./graph-session"
 import { ReadBudgetError, typeReadBudget, withReadBudget } from "./read-budget"
-import { GRAPH, BlobClaimError, DeleteConditionError, ImmutableBlobError, GraphError, GraphUnansweredError, InventoryDamagedError, ProtectedBlobError, RequestTimeoutError, StorageError, StorageResponseError, LargeStorageError, TokenError, isUnreachable, providerErrorCode, providerStatus, withAbort, withRequestTimeout } from "./request"
+import { GRAPH, BlobClaimError, DeleteConditionError, ImmutableBlobError, GraphError, GraphUnansweredError, InventoryDamagedError, ProtectedBlobError, RequestTimeoutError, RetryableStorageError, StorageError, StorageResponseError, LargeStorageError, TokenError, isUnreachable, providerErrorCode, providerStatus, requestFailure, withAbort, withRequestTimeout } from "./request"
 import { RetryDelayError, sleep } from "../graph-retry"
 import { isLocalAccount } from "../storage/blob-emulator"
 import { releaseLocalRetentionGuard } from "../storage/local-blob-store"
@@ -3071,19 +3071,25 @@ export class BackupEngine {
       }
     }
 
-    // A refused lookup says nothing about other backups, so only this one is kept. A refused sign-in or
-    // network rule applies to the whole account and ends the cleanup like any other request.
-    const protectionOf = async (writer: BlobWriter, prefix: string): Promise<BlobProtection | undefined> => {
+    // A lookup that is refused or gets no answer says nothing about other backups, so only this one is kept. A
+    // refused sign-in or network rule, a cancelled run and storage that stopped answering end the cleanup.
+    const answerOrUnknown = async <T>(lookup: Promise<T>): Promise<T | undefined> => {
       try {
-        return await writer.folderProtection(prefix)
+        return await lookup
       } catch (error) {
-        const refusal = error instanceof LargeStorageError ? error.cause : error
-        if (!(refusal instanceof StorageResponseError) || refusal.code === "AuthenticationFailed" || refusal.code === "AuthorizationFailure") throw error
+        signal.throwIfAborted()
+        const cause = error instanceof LargeStorageError ? error.cause : error
+        const unanswered = cause instanceof RetryableStorageError || requestFailure(cause) === "network"
+        const refused = cause instanceof StorageResponseError && cause.code !== "AuthenticationFailed" && cause.code !== "AuthorizationFailure"
+        if (!unanswered && !refused) throw error
         return undefined
       }
     }
+    const protectionOf = (writer: BlobWriter, prefix: string) => answerOrUnknown(writer.folderProtection(prefix))
+    const containerRules = new Map<string, ContainerProtection | undefined>()
+    const timePolicyOn = (name: string) => containerRules.get(backupContainer(name))?.timePolicy === true
     /** Whether a backup must stay because Azure protects one of its files or did not say. One protected file keeps all of it. */
-    const keepProtected = async (unit: typeof plan[number]): Promise<boolean> => {
+    const keepProtected = async (unit: typeof plan[number], beforeDeleting = false): Promise<boolean> => {
       const checker = metered()
       const protections: BlobProtection[] = []
       let refused = false
@@ -3091,7 +3097,17 @@ export class BackupEngine {
         const protection = await protectionOf(checker, prefix)
         if (!protection) refused = true
         // Without its container the other half is gone and has nothing left to protect.
-        else if (!optional || !protection.absent) protections.push(protection)
+        else if (!optional || !protection.absent) {
+          protections.push(protection)
+          const container = backupContainer(prefix)
+          if (beforeDeleting || !containerRules.has(container)) containerRules.set(container, await answerOrUnknown(checker.containerProtection(container)))
+          const rules = containerRules.get(container)
+          if (!rules) refused = true
+          else if (rules.legalHold) protection.legalHold = true
+          // The end of this policy is unknown. The other half is removed once Azure lets go of this one, unless
+          // both are under such a policy and would wait for each other.
+          else if (optional && rules.timePolicy && protection.files?.size && !unit.prefixes.some(timePolicyOn)) protection.unknownExpiry = true
+        }
       }
       // Leftover halves are removed one by one, but one half is of little use without the other.
       for (const prefix of unit.prefixes) await look(prefix)
@@ -3220,7 +3236,7 @@ export class BackupEngine {
           }
           // Leasing and checking the replacements takes time, so a hold placed meanwhile is looked for once more
           // right before the first delete. Azure cannot tie a delete to the absence of a hold.
-          if (!localStorage && await keepProtected(unit)) continue
+          if (!localStorage && await keepProtected(unit, true)) continue
           const verified = new Map(unit.halves.flatMap(half => [...half.blobs]))
           const size = (name: string) => unit.halves.reduce((sum, half) => sum + (half.listing.sizes.get(name) ?? 0), 0)
           const manifests = new Set(unit.prefixes.map(prefix => `${prefix}metadata.json`))
@@ -3271,7 +3287,9 @@ export class BackupEngine {
               for (const name of manifestNames) await remove(name)
               saveProgress()
             }
-            for (const half of unit.halves) {
+            // Files under a container's time policy go first: Azure refuses them before anything else is gone.
+            const underPolicy = (half: VerifiedHalf) => [...half.blobs.keys()].some(timePolicyOn)
+            for (const half of [...unit.halves].sort((a, b) => Number(underPolicy(b)) - Number(underPolicy(a)))) {
               await pool([...half.blobs.keys()].filter(name => !manifests.has(name) && !markers.has(name)), localStorage ? 1 : 4, remove, signal)
             }
             if (!localStorage) for (const name of manifestNames) await remove(name)

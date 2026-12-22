@@ -16,7 +16,16 @@ function global:New-AzStorageAccount {
     $global:state.account
 }
 function global:Set-AzStorageAccount { $global:changes.Add("secure account") }
-function global:Get-AzStorageAccountManagementPolicy { }
+function global:Get-AzStorageAccountManagementPolicy {
+    if (-not $global:state.lifecycle) { return }
+    if ($global:state.lifecycle -is [string]) {
+        # What Az.Storage threw for an account without rules on 2026-12-22: an exception whose response has the status.
+        $exception = [Exception]::new("Operation returned an invalid status code '$($global:state.lifecycle)'")
+        $exception | Add-Member -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = [Net.HttpStatusCode]$global:state.lifecycle })
+        throw $exception
+    }
+    [pscustomobject]@{ Rules = @($global:state.lifecycle) }
+}
 function global:Get-AzRmStorageContainer {
     [CmdletBinding()] param($ResourceGroupName, $StorageAccountName, $Name)
     if ($global:state.containersFail) { Write-Error "AuthorizationFailed" ; return }
