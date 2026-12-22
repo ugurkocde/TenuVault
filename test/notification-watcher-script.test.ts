@@ -250,7 +250,7 @@ describe("Azure notification watcher scripts", () => {
     expect(first.actions).toEqual(["write TenuVaultWebhook encrypted=True", "write TenuVaultWebhookUrl encrypted=True", "remove TenuVaultWebhookSecret", "remove TenuVaultWebhookFormat", "remove TenuVaultWebhookPreset", "remove TenuVaultWebhookHeaderName"])
     expect(first.webhookNames).toEqual(["TenuVaultWebhook", "TenuVaultWebhookUrl"])
     expect(rerun).toMatchObject({ webhook: first.webhook, actions: [] })
-    const refused = rest.slice(0, 12)
+    const refused = rest.slice(0, 13)
     expect(refused.map((run) => run.error)).toEqual([
       expect.stringContaining("-WebhookUrl needs -WebhookSecret"),
       ...Array.from({ length: 5 }, () => expect.stringContaining("belong to the address in -WebhookUrl")),
@@ -259,10 +259,11 @@ describe("Azure notification watcher scripts", () => {
       expect.stringContaining("-WebhookSecret is sent in a header"),
       expect.stringContaining("-WebhookSecret is sent in a header"),
       expect.stringContaining("is not an allowed header name"),
+      expect.stringContaining("is not an allowed header name"),
       expect.stringContaining("Azure refused"),
     ])
     for (const run of refused) expect(run).toMatchObject({ webhook: first.webhook, actions: [] })
-    const [signed, sumo, removed] = rest.slice(12)
+    const [signed, sumo, removed] = rest.slice(13)
     // Nothing of the previous preset is left, so a signing key is not sent in its header.
     expect(JSON.parse(signed.webhook)).toEqual({ url: "https://b.example.test/", secret: "signing-k\u00e9y", format: "", preset: "", headerName: "" })
     expect(JSON.parse(sumo.webhook)).toEqual({ url: "https://c.example.test/", secret: "", format: "", preset: "sumo", headerName: "" })
@@ -735,6 +736,7 @@ describe("Azure notification watcher scripts", () => {
     expect(results.forbidden?.error).toContain("not an allowed header name")
     expect(results.own?.error).toContain("not an allowed header name")
     expect(results.ownOther?.error).toContain("not an allowed header name")
+    expect(results.restricted?.error).toContain("not an allowed header name")
     expect(results.spaces?.error).toContain("not an allowed header name")
   }, 60_000)
 

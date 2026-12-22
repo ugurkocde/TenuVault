@@ -786,7 +786,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
               )}
               {preset === "generic" && (
                 <label className="flex items-center gap-2 text-sm text-gray-700">
-                  <input type="checkbox" className="size-4 accent-coral-600" checked={signs} disabled={clearSecret} onChange={(event) => setSignRequests(event.target.checked)} />
+                  <input type="checkbox" className="size-4 accent-coral-600" checked={signs} disabled={clearSecret} onChange={(event) => { setSignRequests(event.target.checked); if (!event.target.checked) setHeaderValue("") }} />
                   {ui("notifications.signRequestsWithTheSecret")}
                 </label>
               )}

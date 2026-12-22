@@ -225,6 +225,11 @@ describe("the webhook channel dialog", () => {
     act(() => button(container, "Edit").click())
     const box = (text: string) => [...dialog().querySelectorAll('input[type="checkbox"]')].find((input) => input.parentElement?.textContent?.startsWith(text)) as HTMLInputElement
     act(() => box("Sign requests").click())
+    // A key typed for signing is never left as a header secret, whichever way signing goes off.
+    setValue(labelled("Secret value"), "signing-key")
+    act(() => box("Sign requests").click())
+    expect(labelled("Secret value").value).toBe("")
+    act(() => box("Sign requests").click())
     setValue(labelled("Secret value"), "signing-key")
     act(() => box("Remove the stored secret").click())
     act(() => box("Remove the stored secret").click())
