@@ -406,6 +406,8 @@ export function validateWebhookUrl(value: string): { ok: true; url: string } | {
   if (url.username || url.password) return { ok: false, error: "Do not put credentials in the URL. Use the secret header instead." }
   if (!url.hostname) return { ok: false, error: "The webhook URL has no host." }
   if (privateHost(url.hostname)) return { ok: false, error: "The webhook must be a public address, not this computer or a private network." }
+  // Characters outside ASCII grow when they are encoded, and the Azure watcher takes 2,000 at most.
+  if (url.toString().length > 2000) return { ok: false, error: "The webhook URL is too long." }
   return { ok: true, url: url.toString() }
 }
 

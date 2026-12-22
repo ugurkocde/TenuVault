@@ -1,4 +1,5 @@
 import { BACKUP_ARCHIVE_WARNING, backupArchiveRisk } from "../../../../shared/backup-storage-tier"
+import { channelFormat, isReservedHeader } from "../../../../shared/notifications/webhook-presets"
 import type { FeatureDeps } from "../../deps"
 import { armErrorMessage, type ArmResponse } from "../../../azure/arm"
 import {
@@ -82,8 +83,11 @@ function localFindings(deps: FeatureDeps, tenantId: string, plan: WatcherDeployP
     const count = channels.filter((channel) => channel.kind === kind && used.has(channel.id)).length
     if (count > 1) findings.push({ severity: "block", code: "multiple-destinations", message: `More than one ${kind === "email" ? "email" : kind} channel sends these alerts. The watcher has one ${kind === "email" ? "mail" : kind} destination, so keep the alerts it should run on one channel of that kind.` })
   }
-  if (channels.some((channel) => channel.kind === "webhook" && used.has(channel.id) && channel.headerName)) {
-    findings.push({ severity: "warn", code: "webhook-header", message: "A webhook channel here sends a fixed secret header. The watcher cannot copy that; it signs with HMAC instead, or sends to its own webhook set up in Azure." })
+  if (channels.some((channel) => channel.kind === "webhook" && used.has(channel.id) && (channel.headerName || channelFormat(channel).format !== "envelope-v1"))) {
+    findings.push({ severity: "warn", code: "webhook-header", message: "A webhook channel here sends a secret header or a body format other than Standard JSON. A watcher created here copies both. A watcher set up earlier needs watcher runbook 1.7.0 and the setup script run again with -WebhookUrl and the other webhook parameters of this channel to do the same." })
+  }
+  if (channels.some((channel) => channel.kind === "webhook" && used.has(channel.id) && channel.headerValue && !channel.signRequests && isReservedHeader(channel.headerName))) {
+    findings.push({ severity: "warn", code: "webhook-reserved-header", message: "A webhook channel here sends its secret in a header name that TenuVault or HTTP itself uses, so that channel cannot be copied into a watcher. Give the header another name in the channel and in the receiving system first." })
   }
   return findings
 }

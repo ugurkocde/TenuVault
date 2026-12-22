@@ -7,9 +7,8 @@ import { emitChangeAlerts, signBody } from "../src/main/features/notifications/s
 import { call, fakeDeps, TENANT_A } from "./feature-helpers"
 
 /**
- * The SIEM recipes in docs-site/src/content/docs/siem-webhooks.md rely on today's webhook
- * channel only: a public https URL, one static header and the one-line JSON envelope. These
- * tests pin the exact request each recipe produces. They run against a fake fetch, so they
+ * The SIEM recipes in docs-site/src/content/docs/siem-webhooks.md rely on the presets of the
+ * webhook channel. These tests pin the exact request each recipe produces. They run against a fake fetch, so they
  * prove the request shape, not that a vendor accepts it.
  */
 
@@ -45,6 +44,11 @@ const ALERT_BODY = '{"details":[{"label":"Changes","value":"1"}],"eventId":"32ce
 const TEST_ID = "481d324b7ddcfa58a17df29f36dd5a6a3c9f6a90b5c11157f2afff1913bf6867"
 const TEST_BODY = '{"details":[{"label":"Channel","value":"SIEM"}],"eventId":"481d324b7ddcfa58a17df29f36dd5a6a3c9f6a90b5c11157f2afff1913bf6867","items":[],"moreCount":0,"occurredAt":"2026-11-30T12:00:00.000Z","schema":"tenuvault.notification/v1","severity":"info","source":"desktop","summary":"This is a test of the \\"SIEM\\" notification channel. No backup or policy needs attention.","tenant":{"id":"11111111-1111-1111-1111-111111111111","name":"Tenant 1111"},"test":true,"title":"TenuVault test notification","type":"test"}'
 
+const FLAT_TEST = '{"detail_channel":"SIEM","eventId":"481d324b7ddcfa58a17df29f36dd5a6a3c9f6a90b5c11157f2afff1913bf6867","eventType":"test","itemCount":0,"items":"","moreCount":0,"occurredAt":"2026-11-30T12:00:00.000Z","schema":"tenuvault.notification.flat/v1","severity":"info","source":"desktop","summary":"This is a test of the \\"SIEM\\" notification channel. No backup or policy needs attention.","tenantId":"11111111-1111-1111-1111-111111111111","tenantName":"Tenant 1111","test":true,"title":"TenuVault test notification"}'
+const FLAT_ALERT = '{"detail_changes":"1","eventId":"32cef8c542673f07479283e5c6198cecca445683a060290a8a3c0b1f99ff4bc5","eventType":"intune.change","itemCount":1,"items":"Updated: Baseline \\"A\\": Windows10GeneralConfiguration","moreCount":0,"occurredAt":"2026-11-30T12:00:00.000Z","schema":"tenuvault.notification.flat/v1","severity":"info","source":"desktop","summary":"1 change in Intune (1 updated).","tenantId":"11111111-1111-1111-1111-111111111111","tenantName":"Tenant 1111","test":false,"title":"Intune changes: Tenant 1111"}'
+const DATADOG_TEST = '[{"ddsource":"tenuvault","ddtags":"tenant_id:11111111-1111-1111-1111-111111111111,event_type:test","detail_channel":"SIEM","eventId":"481d324b7ddcfa58a17df29f36dd5a6a3c9f6a90b5c11157f2afff1913bf6867","eventSource":"desktop","eventType":"test","itemCount":0,"items":"","message":"TenuVault test notification","moreCount":0,"occurredAt":"2026-11-30T12:00:00.000Z","schema":"tenuvault.notification.flat/v1","service":"tenuvault","severity":"info","summary":"This is a test of the \\"SIEM\\" notification channel. No backup or policy needs attention.","tenantId":"11111111-1111-1111-1111-111111111111","tenantName":"Tenant 1111","test":true,"title":"TenuVault test notification"}]'
+const DATADOG_ALERT = '[{"ddsource":"tenuvault","ddtags":"tenant_id:11111111-1111-1111-1111-111111111111,event_type:intune.change","detail_changes":"1","eventId":"32cef8c542673f07479283e5c6198cecca445683a060290a8a3c0b1f99ff4bc5","eventSource":"desktop","eventType":"intune.change","itemCount":1,"items":"Updated: Baseline \\"A\\": Windows10GeneralConfiguration","message":"Intune changes: Tenant 1111","moreCount":0,"occurredAt":"2026-11-30T12:00:00.000Z","schema":"tenuvault.notification.flat/v1","service":"tenuvault","severity":"info","summary":"1 change in Intune (1 updated).","tenantId":"11111111-1111-1111-1111-111111111111","tenantName":"Tenant 1111","test":false,"title":"Intune changes: Tenant 1111"}]'
+
 /** The channel of a recipe, its test request and a change alert as the app sends it. */
 async function send(extra: Record<string, unknown>) {
   const w = world()
@@ -67,21 +71,29 @@ const expected = (url: string, headers: Record<string, string>, id: string, body
 
 describe("SIEM recipes on the existing webhook channel", () => {
   it.each([
-    ["Splunk HEC raw endpoint", "https://splunk.example.com:8088/services/collector/raw?channel=11111111-2222-4333-8444-555555555555&sourcetype=tenuvault", "Authorization", "Splunk 00000000-0000-4000-8000-000000000000"],
-    ["Sumo Logic presigned URL", "https://collectors.us2.sumologic.com/receiver/v1/http/EXAMPLETOKENEXAMPLETOKEN", undefined, undefined],
-    ["Elastic Agent custom HTTP endpoint", "https://elastic-agent.example.com:8080/tenuvault", "X-Elastic-Secret", "shared-secret"],
-  ])("%s: the exact request of a test and of an alert", async (_name, url, headerName, headerValue) => {
-    const sent = await send({ url, headerName, headerValue })
-    const secret: Record<string, string> = headerName ? { [headerName.toLowerCase()]: headerValue! } : {}
-    expect(sent.alert).toEqual(expected(url, secret, ALERT_ID, ALERT_BODY))
-    expect(sent.test).toEqual(expected(url, secret, TEST_ID, TEST_BODY))
+    ["Splunk HEC (raw)", "splunk-raw", "https://splunk.example.com:8088/services/collector/raw?sourcetype=tenuvault", "00000000-0000-4000-8000-000000000000", { authorization: "Splunk 00000000-0000-4000-8000-000000000000", "x-splunk-request-channel": TENANT_A }, FLAT_TEST, FLAT_ALERT],
+    ["Datadog", "datadog", "https://http-intake.logs.datadoghq.eu/api/v2/logs", "dd-key", { "dd-api-key": "dd-key" }, DATADOG_TEST, DATADOG_ALERT],
+    ["Sumo Logic presigned URL", "sumo", "https://collectors.us2.sumologic.com/receiver/v1/http/EXAMPLETOKENEXAMPLETOKEN", undefined, {}, FLAT_TEST, FLAT_ALERT],
+    ["Elastic Agent", "elastic-agent", "https://elastic-agent.example.com:8080/tenuvault", "shared-secret", { "x-elastic-secret": "shared-secret" }, FLAT_TEST, FLAT_ALERT],
+  ])("%s: the exact request of a test and of an alert", async (_name, preset, url, headerValue, secret, test, alert) => {
+    const sent = await send({ url, preset, headerValue })
+    expect(sent.alert).toEqual(expected(url, secret as Record<string, string>, ALERT_ID, alert))
+    expect(sent.test).toEqual(expected(url, secret as Record<string, string>, TEST_ID, test))
     // The saved channel never shows the token, the path or the query.
     const shown = JSON.stringify(sent.channel)
     expect(shown).not.toContain(new URL(url).pathname)
     if (headerValue) expect(shown).not.toContain(headerValue)
   })
 
-  it("signing sends the signature instead of the secret, so the recipes leave it off", async () => {
+  it("Generic webhook: Standard JSON with a static header", async () => {
+    const url = "https://siem.example.com/ingest?token=abc"
+    const sent = await send({ url, headerName: "X-Api-Key", headerValue: "shared-secret" })
+    expect(sent.alert).toEqual(expected(url, { "x-api-key": "shared-secret" }, ALERT_ID, ALERT_BODY))
+    expect(sent.test).toEqual(expected(url, { "x-api-key": "shared-secret" }, TEST_ID, TEST_BODY))
+    expect(JSON.stringify(sent.channel)).not.toMatch(/ingest|shared-secret|abc/)
+  })
+
+  it("signing sends the signature instead of the secret, for a generic webhook only", async () => {
     const url = "https://elastic-agent.example.com:8080/tenuvault"
     // Signing never puts the secret on the wire, so it also wins over a header name.
     for (const headerName of [undefined, "X-Elastic-Secret"]) {
