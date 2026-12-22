@@ -1,12 +1,14 @@
 import { RETENTION_TIER_LIMITS, validRetentionTier } from "../shared/backup-retention"
 import type { AppPreferences } from "../shared/ipc"
+import { isLanguagePreference } from "../shared/localize"
 import type { KeyValueStore } from "./storage/secure-store"
 
 const KEY = "app.preferences"
 
-type StoredPreferences = Omit<AppPreferences, "autoUpdateManaged">
+type StoredPreferences = Omit<AppPreferences, "autoUpdateManaged" | "systemLanguage">
 
 const DEFAULTS: StoredPreferences = {
+  closedAppBackups: true,
   startAtLogin: false,
   keepRunningInTray: true,
   retentionDays: 30,
@@ -35,6 +37,10 @@ function checkChanges(changes: unknown): asserts changes is Partial<StoredPrefer
   for (const [key, value] of Object.entries(changes)) {
     if (key === "communityBannerDismissedAt" || key === "trialReminderDismissedAt") {
       if (!validDismissalTimestamp(value)) throw new Error(`Invalid value for ${key}.`)
+      continue
+    }
+    if (key === "language") {
+      if (!isLanguagePreference(value)) throw new Error(`Invalid value for ${key}.`)
       continue
     }
     if (key === "trialOfferHiddenTenantIds") {
@@ -72,7 +78,7 @@ export class Preferences {
       throw new Error("Keep backups for 0 (forever) to 3650 days.")
     }
     for (const key of ["retentionMonths", "retentionYears"] as const) {
-      if (!validRetentionTier(key, next[key])) throw new Error(`Choose a whole number from 0 to ${RETENTION_TIER_LIMITS[key]} for ${key === "retentionMonths" ? "monthly" : "yearly"} retention.`)
+      if (!validRetentionTier(key, next[key])) throw new Error(`Enter a whole number from 0 to ${RETENTION_TIER_LIMITS[key]} for monthly and yearly copies.`)
     }
     if (typeof next.nightlyUpdates !== "boolean") throw new Error("Nightly updates must be on or off.")
     this.store.set(KEY, JSON.stringify(stored))
@@ -85,6 +91,7 @@ export class Preferences {
       if (typeof stored !== "object" || stored === null || Array.isArray(stored)) return {}
       if (!validDismissalTimestamp(stored.communityBannerDismissedAt)) delete stored.communityBannerDismissedAt
       if (!validDismissalTimestamp(stored.trialReminderDismissedAt)) delete stored.trialReminderDismissedAt
+      if (!isLanguagePreference(stored.language)) delete stored.language
       if (!validTenantIdList(stored.trialOfferHiddenTenantIds)) delete stored.trialOfferHiddenTenantIds
       if (!validRetentionTier("retentionMonths", stored.retentionMonths)) delete stored.retentionMonths
       if (!validRetentionTier("retentionYears", stored.retentionYears)) delete stored.retentionYears

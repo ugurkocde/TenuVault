@@ -11,7 +11,9 @@ import type { OibPlatform } from "./types"
  * Intune only honours an exclusion of the same kind as the include (user groups excluded from
  * policies assigned to user groups, device groups from policies assigned to device groups), so
  * device and user exclusions are separate lists and each goes with its own scope.
- * Targets are Entra groups only. Pure, so the renderer and the main process build the same list.
+ * Targets are Entra groups, plus Intune's built-in All devices (with device groups) and All users
+ * (with user groups), which are not Entra groups and have no object ID. Pure, so the renderer and
+ * the main process build the same list.
  */
 
 export type OibScope = "device" | "user"
@@ -37,6 +39,10 @@ export interface OibAssignmentSpec {
   excludeDeviceGroups: OibGroupRef[]
   /** Excluded from policies that get user groups. */
   excludeUserGroups: OibGroupRef[]
+  /** Intune's built-in All devices target, sent where device groups go. Missing in specs of earlier versions. */
+  allDevices?: boolean
+  /** Intune's built-in All users target, sent where user groups go. Missing in specs of earlier versions. */
+  allUsers?: boolean
   /** Where policies without a device or user marker go. */
   unmarked: UnmarkedChoice
   /** The filter for the include targets of policies of each filter platform (see filterPlatformFor). */
@@ -62,8 +68,17 @@ const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 export const emptySpec = (): OibAssignmentSpec => ({ deviceGroups: [], userGroups: [], excludeDeviceGroups: [], excludeUserGroups: [], unmarked: "both", filters: {} })
 
-/** Whether the spec assigns anything: policies stay unassigned without an include group. */
-export const assignsAnything = (spec: OibAssignmentSpec | undefined): boolean => !!spec && (spec.deviceGroups.length > 0 || spec.userGroups.length > 0)
+/** Whether the spec includes anything of a kind: its groups or the built-in target of that kind. */
+export const includesKind = (spec: OibAssignmentSpec, kind: OibScope): boolean =>
+  kind === "device" ? spec.deviceGroups.length > 0 || !!spec.allDevices : spec.userGroups.length > 0 || !!spec.allUsers
+
+/** Whether the spec assigns anything: policies stay unassigned without an include. */
+export const assignsAnything = (spec: OibAssignmentSpec | undefined): boolean => !!spec && (includesKind(spec, "device") || includesKind(spec, "user"))
+
+/** The built-in targets, by their Graph type. Graph reads All users back as allLicensedUsersAssignmentTarget. */
+export const ALL_DEVICES_TARGET = "allDevicesAssignmentTarget"
+export const ALL_USERS_TARGET = "allLicensedUsersAssignmentTarget"
+export const BUILT_IN_TARGET_NAMES = { "all-devices": "All devices", "all-users": "All users" } as const
 
 /** Whether a policy is device or user targeted, from the manifest scope or the OIB name marker. */
 export function oibScope(policy: { scope?: string; name: string }): OibScope | undefined {
@@ -76,6 +91,14 @@ export function oibScope(policy: { scope?: string; name: string }): OibScope | u
 
 /** App protection types whose policy set assignments Intune reports as direct (Microsoft Learn, policy sets known issues). */
 export const REPORTS_SET_AS_DIRECT: ReadonlySet<string> = new Set(["AppProtectionIOS", "AppProtectionAndroid"])
+
+/**
+ * Types that take no All users or All devices target. Microsoft Learn: MAM does not support the
+ * virtual groups for any policy type (policy sets, known issues), and Windows feature, quality and
+ * driver update profiles are assigned to device groups.
+ */
+const NO_BUILT_IN_TARGET_FOLDERS = new Set(["AppProtectionIOS", "AppProtectionAndroid", "DriverUpdateProfiles", "FeatureUpdateProfiles", "QualityUpdateProfiles"])
+export const takesBuiltInTargets = (folder: string | undefined): boolean => !folder || !NO_BUILT_IN_TARGET_FOLDERS.has(folder)
 
 /** Types whose assignments take no filter (Microsoft Learn: Windows update profiles). */
 const NO_FILTER_FOLDERS = new Set(["DriverUpdateProfiles", "FeatureUpdateProfiles", "QualityUpdateProfiles"])
@@ -133,6 +156,9 @@ export function parseSpec(value: unknown): OibAssignmentSpec {
   const excludeUserGroups = groups(input.excludeUserGroups, "excluded user groups")
   const excluded = new Set([...excludeDeviceGroups, ...excludeUserGroups].map((group) => group.id))
   if ([...deviceGroups, ...userGroups].some((group) => excluded.has(group.id))) throw new AssignmentSpecError("A group cannot be both included and excluded.")
+  for (const key of ["allDevices", "allUsers"] as const) {
+    if (input[key] !== undefined && typeof input[key] !== "boolean") throw new AssignmentSpecError(`Choose whether to assign ${key === "allDevices" ? "All devices" : "All users"}.`)
+  }
   const unmarked = input.unmarked === undefined ? "both" : input.unmarked
   if (unmarked !== "both" && unmarked !== "device" && unmarked !== "user" && unmarked !== "none") throw new AssignmentSpecError("Choose where policies without a device or user marker go.")
   const filters: OibAssignmentSpec["filters"] = {}
@@ -146,7 +172,7 @@ export function parseSpec(value: unknown): OibAssignmentSpec {
       filters[platform as FilterPlatform] = { id: entry.id.toLowerCase(), mode: entry.mode, ...(typeof entry.name === "string" && entry.name ? { name: entry.name.slice(0, 256) } : {}) }
     }
   }
-  return { deviceGroups, userGroups, excludeDeviceGroups, excludeUserGroups, unmarked, filters }
+  return { deviceGroups, userGroups, excludeDeviceGroups, excludeUserGroups, ...(input.allDevices === true ? { allDevices: true } : {}), ...(input.allUsers === true ? { allUsers: true } : {}), unmarked, filters }
 }
 
 /** Every group the spec names, once. */
@@ -163,10 +189,21 @@ const unique = (list: OibGroupRef[]) => {
   return list.filter((group) => !seen.has(group.id) && seen.add(group.id))
 }
 
-/** The exclusions that go with the include groups a policy of this scope gets, of the same kind. */
-export function excludesFor(scope: OibScope | undefined, spec: OibAssignmentSpec): OibGroupRef[] {
+/** The built-in targets a policy of this scope gets, by Graph type, where its type takes them (see takesBuiltInTargets). */
+export function builtInTargetsFor(scope: OibScope | undefined, spec: OibAssignmentSpec, folder?: string): string[] {
+  if (!takesBuiltInTargets(folder)) return []
   const kinds = kindsFor(scope, spec)
-  return unique([...(kinds.includes("device") && spec.deviceGroups.length ? spec.excludeDeviceGroups : []), ...(kinds.includes("user") && spec.userGroups.length ? spec.excludeUserGroups : [])])
+  return [...(kinds.includes("device") && spec.allDevices ? [ALL_DEVICES_TARGET] : []), ...(kinds.includes("user") && spec.allUsers ? [ALL_USERS_TARGET] : [])]
+}
+
+/** Whether a policy of this scope gets an include of the kind: a group, or the built-in target where its type takes it. */
+const includesKindFor = (spec: OibAssignmentSpec, kind: OibScope, folder?: string) =>
+  (kind === "device" ? spec.deviceGroups.length > 0 : spec.userGroups.length > 0) || (takesBuiltInTargets(folder) && (kind === "device" ? !!spec.allDevices : !!spec.allUsers))
+
+/** The exclusions that go with the includes a policy of this scope gets, of the same kind. */
+export function excludesFor(scope: OibScope | undefined, spec: OibAssignmentSpec, folder?: string): OibGroupRef[] {
+  const kinds = kindsFor(scope, spec)
+  return unique([...(kinds.includes("device") && includesKindFor(spec, "device", folder) ? spec.excludeDeviceGroups : []), ...(kinds.includes("user") && includesKindFor(spec, "user", folder) ? spec.excludeUserGroups : [])])
 }
 
 /** The include groups a policy of this scope gets. */
@@ -183,30 +220,51 @@ export interface PolicyAssignments {
   filter?: OibFilterChoice
   /** What was left out, in words: unsupported exclusions or filters. */
   notes: string[]
+  /**
+   * True when the policy gets nothing only because its type takes no All users or All devices: a
+   * replace must leave it alone instead of removing its assignments.
+   */
+  builtInOnlyUnsupported?: true
 }
 
 /** The assignments one policy gets from the spec. */
 export function assignmentsFor(policy: { folder: string; scope?: OibScope; typeLabel?: string; exclusionsUnsupported?: boolean }, platform: OibPlatform, spec: OibAssignmentSpec): PolicyAssignments {
   const includes = includesFor(policy.scope, spec)
-  if (!includes.length) return { assignments: [], include: 0, exclude: 0, notes: [] }
+  const builtIn = builtInTargetsFor(policy.scope, spec, policy.folder)
   const notes: string[] = []
+  const skippedBuiltIn = takesBuiltInTargets(policy.folder) ? [] : builtInTargetsFor(policy.scope, spec).map((type) => type === ALL_DEVICES_TARGET ? "All devices" : "All users")
+  if (skippedBuiltIn.length) notes.push(`${skippedBuiltIn.join(" and ")} ${skippedBuiltIn.length === 1 ? "was" : "were"} left out: ${policy.typeLabel ?? "this policy type"} does not support ${skippedBuiltIn.length === 1 ? "it" : "them"}.`)
+  if (!includes.length && !builtIn.length) return { assignments: [], include: 0, exclude: 0, notes, ...(skippedBuiltIn.length ? { builtInOnlyUnsupported: true as const } : {}) }
   const filterPlatform = filterPlatformFor(policy.folder, platform)
   const chosenFilters = Object.values(spec.filters).filter(Boolean)
   const filter = filterPlatform ? spec.filters[filterPlatform] : undefined
   if (!filterPlatform && chosenFilters.length) notes.push(`Assigned without a filter: ${policy.typeLabel ?? "this policy type"} does not support assignment filters.`)
-  const wanted = excludesFor(policy.scope, spec)
+  const wanted = excludesFor(policy.scope, spec, policy.folder)
   const excludes = policy.exclusionsUnsupported ? [] : wanted
   if (policy.exclusionsUnsupported && wanted.length) notes.push(`Excluded groups were left out: ${policy.typeLabel ?? "this policy type"} does not support exclusions.`)
+  const filterFields: Item = filter ? { deviceAndAppManagementAssignmentFilterId: filter.id, deviceAndAppManagementAssignmentFilterType: filter.mode } : {}
   const assignments: Item[] = [
+    ...builtIn.map((type): Item => ({ target: { "@odata.type": `#microsoft.graph.${type}`, ...filterFields } })),
     ...includes.map((group): Item => ({ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: group.id, ...(filter ? { deviceAndAppManagementAssignmentFilterId: filter.id, deviceAndAppManagementAssignmentFilterType: filter.mode } : {}) } })),
     ...excludes.map((group): Item => ({ target: { "@odata.type": "#microsoft.graph.exclusionGroupAssignmentTarget", groupId: group.id } })),
   ]
-  return { assignments, include: includes.length, exclude: excludes.length, ...(filter ? { filter } : {}), notes }
+  return { assignments, include: builtIn.length + includes.length, exclude: excludes.length, ...(filter ? { filter } : {}), notes }
 }
 
 const targetOf = (assignment: Item): Item => (assignment.target && typeof assignment.target === "object" && !Array.isArray(assignment.target) ? (assignment.target as Item) : {})
 const kindOf = (assignment: Item) => String(targetOf(assignment)["@odata.type"] ?? "").replace("#microsoft.graph.", "")
-const groupOf = (assignment: Item) => (typeof targetOf(assignment).groupId === "string" ? (targetOf(assignment).groupId as string).toLowerCase() : "")
+export const groupOf = (assignment: Item) => (typeof targetOf(assignment).groupId === "string" ? (targetOf(assignment).groupId as string).toLowerCase() : "")
+
+/**
+ * What an assignment targets: its group ID, or "all-devices" / "all-users" for the built-in targets,
+ * which have no group ID. Empty for anything else.
+ */
+export const targetOfAssignment = (assignment: Item): string => {
+  const kind = kindOf(assignment)
+  if (kind === "allDevicesAssignmentTarget") return "all-devices"
+  if (kind === "allLicensedUsersAssignmentTarget" || kind === "allUsersAssignmentTarget") return "all-users"
+  return groupOf(assignment)
+}
 
 /** Direct assignments only: assignments that come from a policy set are managed by the set. */
 export const directAssignments = (assignments: unknown): Item[] =>
@@ -226,21 +284,22 @@ export function writableAssignment(assignment: Item): Item {
 }
 
 /**
- * Adds the spec's assignments to the current ones. A group that is already a target keeps one
- * entry: the new one, which takes the new filter, or keeps its current filter when no filter was
+ * Adds the spec's assignments to the current ones. A group (or All users / All devices) that is
+ * already a target keeps one entry: the new one, which takes the new filter, or keeps its current filter when no filter was
  * chosen. A group the spec includes but the policy excludes (or the other way round) keeps both
  * entries; Intune lets the exclusion win.
  */
 export function mergeAssignments(current: Item[], added: Item[], options: { keepExisting?: boolean } = {}): Item[] {
-  const key = (assignment: Item) => `${kindOf(assignment)}|${groupOf(assignment)}`
+  // The built-in targets key by what they target, so All users read back under either Graph type is one entry.
+  const key = (assignment: Item) => groupOf(assignment) ? `${kindOf(assignment)}|${groupOf(assignment)}` : targetOfAssignment(assignment)
   // Strictly additive: a group already targeted keeps its entry as it is (app protection, whose
   // policy set assignments Intune reports as direct, so an existing entry may belong to a set).
   if (options.keepExisting) {
     // A group already targeted in any way (included or excluded) is left alone: its entry may come from a policy set.
-    const present = new Set(current.map(writableAssignment).map(groupOf).filter(Boolean))
-    return [...current.map(writableAssignment), ...added.filter((assignment) => !groupOf(assignment) || !present.has(groupOf(assignment)))]
+    const present = new Set(current.map(writableAssignment).map(targetOfAssignment).filter(Boolean))
+    return [...current.map(writableAssignment), ...added.filter((assignment) => !targetOfAssignment(assignment) || !present.has(targetOfAssignment(assignment)))]
   }
-  const existing = new Map(current.map(writableAssignment).filter(groupOf).map((assignment) => [key(assignment), assignment]))
+  const existing = new Map(current.map(writableAssignment).filter(targetOfAssignment).map((assignment) => [key(assignment), assignment]))
   const merged = added.map((assignment) => {
     const before = existing.get(key(assignment))
     const filter = before ? targetOf(before).deviceAndAppManagementAssignmentFilterId : undefined
@@ -249,8 +308,8 @@ export function mergeAssignments(current: Item[], added: Item[], options: { keep
     if (!before || !filter || targetOf(assignment).deviceAndAppManagementAssignmentFilterId) return assignment
     return { ...assignment, target: { ...targetOf(assignment), deviceAndAppManagementAssignmentFilterId: filter, deviceAndAppManagementAssignmentFilterType: targetOf(before).deviceAndAppManagementAssignmentFilterType ?? "include" } }
   })
-  const replaced = new Set(added.filter(groupOf).map(key))
-  return [...current.map(writableAssignment).filter((assignment) => !groupOf(assignment) || !replaced.has(key(assignment))), ...merged]
+  const replaced = new Set(added.filter(targetOfAssignment).map(key))
+  return [...current.map(writableAssignment).filter((assignment) => !targetOfAssignment(assignment) || !replaced.has(key(assignment))), ...merged]
 }
 
 /** Whether two assignment lists target the same groups the same way, in any order. */
@@ -260,7 +319,10 @@ export function mergeAssignments(current: Item[], added: Item[], options: { keep
  */
 export const assignmentKey = (assignment: Item): string => {
   const entry = writableAssignment(assignment)
-  return JSON.stringify(Object.keys(targetOf(entry)).sort().map((k) => [k, targetOf(entry)[k]]).concat([["intent", entry.intent ?? "apply"]]))
+  const target = targetOf(entry)
+  // All users under either Graph type is the same target (see targetOfAssignment).
+  const value = (k: string) => k === "@odata.type" && target[k] === "#microsoft.graph.allUsersAssignmentTarget" ? `#microsoft.graph.${ALL_USERS_TARGET}` : target[k]
+  return JSON.stringify(Object.keys(target).sort().map((k) => [k, value(k)]).concat([["intent", entry.intent ?? "apply"]]))
 }
 
 export function sameAssignments(a: Item[], b: Item[]): boolean {
@@ -290,6 +352,6 @@ export function describeAssignment(assignment: Item, names: Record<string, strin
 
 /** Groups an additive change leaves alone because the policy already targets them (see mergeAssignments keepExisting). */
 export function alreadyTargeted(current: Item[], added: Item[]): string[] {
-  const present = new Set(current.map(groupOf).filter(Boolean))
-  return [...new Set(added.map(groupOf).filter((id) => id && present.has(id)))]
+  const present = new Set(current.map(targetOfAssignment).filter(Boolean))
+  return [...new Set(added.map(targetOfAssignment).filter((id) => id && present.has(id)))]
 }

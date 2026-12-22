@@ -1,3 +1,4 @@
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { trialKeyRefusalText } from "../../shared/trial-notices"
 import { lazy, Suspense, useEffect, useState } from "react"
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react"
@@ -60,6 +61,7 @@ const styles = {
 }
 
 export function Toaster() {
+  const ui = useUiText()
   const [current, setCurrent] = useState(items)
   useEffect(() => {
     listeners.add(setCurrent)
@@ -77,7 +79,7 @@ export function Toaster() {
           >
             <Icon className={cn("mt-0.5 h-4 w-4 flex-shrink-0", item.variant === "success" ? "text-green-600" : item.variant === "error" ? "text-red-600" : "text-blue-600")} />
             <div className="flex-1">
-              <p className="whitespace-pre-line">{trialKeyRefusalText(item.message)}</p>
+              <p className="whitespace-pre-line">{uiKnown(trialKeyRefusalText(item.message))}</p>
               {item.message.includes(TRIAL_USED_MESSAGE) && <Suspense fallback={null}><TrialKeyRefusalActions message={item.message} source="notice-trial-key-refused" /></Suspense>}
               {item.action && (
                 <a href={`#${item.action.href}`} onClick={() => dismiss(item.id)} className="mt-1 inline-block font-medium underline underline-offset-2">
@@ -85,7 +87,7 @@ export function Toaster() {
                 </a>
               )}
             </div>
-            <button type="button" onClick={() => dismiss(item.id)} className="-mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full text-gray-400 hover:text-gray-600" aria-label="Dismiss">
+            <button type="button" onClick={() => dismiss(item.id)} className="-mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full text-gray-400 hover:text-gray-600" aria-label={ui("common.dismiss")}>
               <X className="h-4 w-4" />
             </button>
           </div>

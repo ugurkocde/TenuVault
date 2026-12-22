@@ -1,3 +1,6 @@
+import { completeHalf, matchingCompanions } from "./backup-companion"
+import { isLargeBackup } from "./backup-storage"
+
 export const RETENTION_TIER_LIMITS = {
   retentionMonths: 120,
   retentionYears: 50,
@@ -16,20 +19,11 @@ export function savedRetentionPolicy({ retentionDays, retentionMonths, retention
   return { retentionMonths, retentionYears, tierDays: retentionDays || undefined }
 }
 
-export function retentionTierSummary(days: number, { retentionMonths = 0, retentionYears = 0 }: RetentionTiers): string | null {
-  if (days <= 0 || (!retentionMonths && !retentionYears)) return null
-  const periods = [
-    retentionMonths && `one a month for ${retentionMonths} ${retentionMonths === 1 ? "month" : "months"}`,
-    retentionYears && `one a year for ${retentionYears} ${retentionYears === 1 ? "year" : "years"}`,
-  ].filter(Boolean)
-  return `All backups for ${days} ${days === 1 ? "day" : "days"}, then ${periods.join(" and ")}`
-}
-
 export const retentionCutoff = (now: Date, days: number): number => now.getTime() - days * 24 * 60 * 60 * 1000
 
-/** Only the timestamped folders that desktop retention can remove are eligible for tiers. */
+/** The time of a backup that can be a monthly or yearly copy. Item-only retries and older runbook folders never are. */
 export function retentionBackupTime(folder: string): number | null {
-  const match = /^backup-(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})$/.exec(folder)
+  const match = /^backup-(?:large-)?(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})(\d{2})$/.exec(folder)
   if (!match) return null
   const [, year, month, day, hour, minute, second] = match
   const timestamp = `${year}-${month}-${day}T${hour}:${minute}:${second}.000Z`
@@ -42,54 +36,99 @@ export function completeForRetention(metadata: Record<string, unknown> | null): 
   return metadata !== null && (status === "success" || status === "succeeded") && (metadata.Failures === undefined || metadata.Failures === 0)
 }
 
-export type RetentionQuality = "full" | "partial"
+/** "unknown" stands for a backup that could not be read. */
+export type RetentionQuality = "full" | "partial" | "unknown"
 
-export function retentionQuality(metadata: Record<string, unknown> | null): RetentionQuality | null {
+export function retentionQuality(metadata: Record<string, unknown> | null | undefined): RetentionQuality | null {
   if (!metadata || !completeForRetention(metadata)) return null
+  if (Object.values(metadata.LargeItems ?? {}).some((index) => index?.complete !== true)) return null
   const scope = metadata.Scope as { Excluded?: unknown } | undefined
-  return [metadata.MaskedSecretItems, metadata.AppOnlyExcludedTypes, metadata.SkippedTypes, scope?.Excluded]
+  return metadata.Coverage === "Incomplete" || [metadata.MaskedSecretItems, metadata.AppOnlyExcludedTypes, metadata.SkippedTypes, scope?.Excluded]
     .some((items) => Array.isArray(items) && items.length > 0) ? "partial" : "full"
 }
 
-interface RetentionBackup {
+/** The quality of a whole run. A run whose large half is missing or incomplete is a partial copy. */
+export function runRetentionQuality(id: string, metadata: Record<string, unknown> | null | undefined, companion?: Record<string, unknown> | null): RetentionQuality | null {
+  const own = retentionQuality(metadata)
+  if (!own || !metadata || (metadata.CompanionBackup === undefined && metadata.LargeBackupOutcomes === undefined)) return own
+  return matchingCompanions(id, metadata, metadata.CompanionBackup, companion) && completeHalf(companion) && retentionQuality(companion) === "full" ? own : "partial"
+}
+
+export interface RetentionBackup {
   id: string
   time: number
+  /** Null for a backup that cannot be a copy. */
   quality: RetentionQuality | null
 }
 
-/** Pick the newest full backup in each local period, or the newest partial backup as a fallback.
- * Only periods whose keeper is beyond the daily window use a tier slot.
- */
-export function selectRetentionTiers(
-  backups: readonly RetentionBackup[],
-  now: Date,
-  days: number,
-  { retentionMonths = 0, retentionYears = 0, tierDays = days }: RetentionPolicy,
-): { newest: string | undefined; tiers: Map<string, RetentionTier> } {
-  const tiers = new Map<string, RetentionTier>()
-  if (days <= 0 || (!retentionMonths && !retentionYears)) return { newest: undefined, tiers }
+export interface RetentionSelection {
+  newest: string | undefined
+  tiers: Map<string, RetentionTier>
+  /** Backups of a month or year in which a backup could not be read, so its copy is not known yet. */
+  held: Set<string>
+  /** The copies that stand for a backup's month and year. It may only expire while they are intact. */
+  copies: Map<string, Set<string>>
+}
 
-  const sorted = [...backups].sort((a, b) => b.time - a.time)
+const monthOf = (time: number) => { const date = new Date(time); return date.getFullYear() * 12 + date.getMonth() }
+const yearOf = (time: number) => new Date(time).getFullYear()
+
+/** The months and years, in local time, that hold an expired backup. Only backups in them decide what can be deleted. */
+export function backupsInExpiredPeriods<T extends { time: number }>(backups: readonly T[], now: Date, days: number, { retentionMonths, retentionYears }: RetentionPolicy): T[] {
+  const expired = backups.filter((backup) => backup.time < retentionCutoff(now, days))
+  const months = new Set(retentionMonths ? expired.map((backup) => monthOf(backup.time)) : [])
+  const years = new Set(retentionYears ? expired.map((backup) => yearOf(backup.time)) : [])
+  return backups.filter((backup) => months.has(monthOf(backup.time)) || years.has(yearOf(backup.time)))
+}
+
+/** Pick the newest full backup in each local period, or the newest partial backup as a fallback.
+ * Only periods whose keeper is beyond the daily window use a tier slot. Runs that hold only large
+ * types are picked on their own, because an ordinary backup does not replace them.
+ */
+export function selectRetentionTiers(backups: readonly RetentionBackup[], now: Date, days: number, policy: RetentionPolicy): RetentionSelection {
+  const selection: RetentionSelection = { newest: undefined, tiers: new Map(), held: new Set(), copies: new Map() }
+  const { retentionMonths = 0, retentionYears = 0, tierDays = days } = policy
+  if (days <= 0 || (!retentionMonths && !retentionYears)) return selection
+
+  const newestFirst = [...backups].sort((a, b) => b.time - a.time)
   const cutoff = retentionCutoff(now, days)
   const tierCutoff = retentionCutoff(now, Math.max(days, tierDays))
 
-  function keepers(limit: number, periodOf: (date: Date) => number): RetentionBackup[] {
-    if (!limit) return []
+  function pick(sorted: RetentionBackup[], limit: number, tier: RetentionTier, periodOf: (time: number) => number): void {
+    if (!limit) return
     const periods = new Map<number, RetentionBackup>()
+    const unread = new Set<number>()
     for (const backup of sorted) {
-      if (!backup.quality) continue
-      const period = periodOf(new Date(backup.time))
+      const period = periodOf(backup.time)
+      if (backup.quality === "unknown") unread.add(period)
+      if (!backup.quality || backup.quality === "unknown") continue
       const keeper = periods.get(period)
       if (!keeper || (keeper.quality === "partial" && backup.quality === "full")) periods.set(period, backup)
     }
-    const eligible = [...periods.values()].filter((keeper) => keeper.time < tierCutoff).slice(0, limit)
-    // If the plan clamps the daily window, preserve the keepers waiting to age out of the saved
-    // window. They can still enter the tiers later, and cannot displace the existing tier copies.
-    const pending = [...periods.values()].filter((keeper) => keeper.time >= tierCutoff && keeper.time < cutoff)
-    return [...eligible, ...pending]
+    const aged = [...periods].filter(([, keeper]) => keeper.time < tierCutoff)
+    const beyond = new Set(aged.slice(limit).map(([period]) => period))
+    for (const [period, keeper] of periods) {
+      // If the plan clamps the daily window, this also preserves the keepers waiting to age out of the saved
+      // window. They can still enter the tiers later, and cannot displace the existing tier copies.
+      if (keeper.time < cutoff && !beyond.has(period)) selection.tiers.set(keeper.id, selection.tiers.has(keeper.id) ? "Monthly and yearly" : tier)
+    }
+    // An unread backup may be its period's best copy, so nothing in a period the tier can still reach is given up.
+    for (const period of unread) if (aged.filter(([newer]) => newer > period).length >= limit) unread.delete(period)
+    for (const backup of sorted) {
+      const period = periodOf(backup.time)
+      if (unread.has(period)) selection.held.add(backup.id)
+      const keeper = periods.get(period)
+      if (!keeper || beyond.has(period) || keeper.id === backup.id) continue
+      const copies = selection.copies.get(backup.id) ?? new Set()
+      selection.copies.set(backup.id, copies.add(keeper.id))
+    }
   }
 
-  for (const backup of keepers(retentionMonths, (date) => date.getFullYear() * 12 + date.getMonth())) tiers.set(backup.id, "Monthly")
-  for (const backup of keepers(retentionYears, (date) => date.getFullYear())) tiers.set(backup.id, tiers.has(backup.id) ? "Monthly and yearly" : "Yearly")
-  return { newest: sorted[0]?.id, tiers }
+  for (const large of [false, true]) {
+    const sorted = newestFirst.filter((backup) => isLargeBackup(backup.id) === large)
+    pick(sorted, retentionMonths, "Monthly", monthOf)
+    pick(sorted, retentionYears, "Yearly", yearOf)
+  }
+  selection.newest = newestFirst[0]?.id
+  return selection
 }

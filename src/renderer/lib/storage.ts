@@ -1,3 +1,6 @@
+import { uiText } from "@desktop/lib/i18n"
+import type { AzureStorageAccount } from "../../shared/azure-discovery"
+export type { AzureStorageAccount } from "../../shared/azure-discovery"
 import type { Tenant } from "~/contexts/TenantContext"
 import { DELEGATED_CLIENT_SECRET, LOCAL_STORAGE_PREFIX, localStorageAccountName } from "../../shared/constants"
 
@@ -5,13 +8,6 @@ import { DELEGATED_CLIENT_SECRET, LOCAL_STORAGE_PREFIX, localStorageAccountName 
 export type StorageChoice =
   | { kind: "local" }
   | { kind: "azure"; storageAccountName: string; subscriptionId: string; resourceGroupName: string; location: string }
-
-export interface AzureStorageAccount {
-  name: string
-  subscriptionId: string
-  resourceGroup: string
-  location: string
-}
 
 /**
  * Tenant resource fields for a storage choice. Local storage uses placeholder
@@ -41,7 +37,7 @@ export async function listStorageAccounts(tenantId: string, clientId: string): P
     body: JSON.stringify({ tenantId, appId: clientId, clientSecret: DELEGATED_CLIENT_SECRET }),
   })
   const data = (await response.json()) as { storageAccounts?: AzureStorageAccount[]; error?: string }
-  if (!response.ok) throw new Error(data.error ?? "Could not list your Azure storage accounts.")
+  if (!response.ok) throw new Error(data.error ?? uiText("storage.couldNotListYourAzure"))
   return (data.storageAccounts ?? []).sort((a, b) => a.name.localeCompare(b.name))
 }
 
@@ -62,8 +58,8 @@ export function changeTenantStorage(tenant: Tenant, choice: StorageChoice): Part
   }
 }
 
-export const LOCAL_SWITCH_CONFIRMATION = {
-  title: "Save new backups on this computer?",
-  description: "Backups will be saved on this computer from now on. Your existing Azure backups are kept and can be reached by switching storage back to Azure. Azure backups resume with Pro. Your saved schedule is kept.",
-  confirmLabel: "Switch to local backups",
-}
+export const localSwitchConfirmation = () => ({
+  title: uiText("storage.saveNewBackupsOnThis"),
+  description: uiText("storage.backupsWillBeSavedOn"),
+  confirmLabel: uiText("storage.switchToLocalBackups"),
+})

@@ -1,0 +1,119 @@
+import { backupsInExpiredPeriods, retentionBackupTime, runRetentionQuality, retentionQuality, selectRetentionTiers, type RetentionBackup, type RetentionPolicy } from "../../shared/backup-retention"
+import { resolveBackupOwnership, type OwnershipFile } from "../../shared/backup-ownership"
+import { isLargeBackup } from "../../shared/backup-storage"
+import { isBackupName, isFailedItemBackup } from "../../shared/intune/backup-names"
+
+/** The monthly and yearly copies of one retention run. Folders are named without a trailing slash. */
+export interface TierCopies {
+  /** Runs kept as a monthly or yearly copy. */
+  count: number
+  /** Backups that could not be read. Their month and year keep everything until they can. */
+  unread: number
+  /** Folders whose deletion already removed files. */
+  started: ReadonlySet<string>
+  keeps(folder: string): boolean
+  /** The folders that stand for this backup's month and year, which must be intact before it may expire. */
+  copiesFor(folder: string): string[]
+}
+
+export interface TierSource {
+  policy: RetentionPolicy
+  days: number
+  now: number
+  tenant: string
+  /** The backup folders of both containers, without the current run and without those dated in the future. */
+  folders: string[]
+  /** Folders dated in the future. They are never copies, but may belong to another tenant. */
+  undated: string[]
+  /** The manifests the current run just committed. */
+  written: Map<string, Record<string, unknown>>
+  /** Folders whose deletion already removed files. They cannot be a copy. */
+  started: ReadonlySet<string>
+  read(folder: string, file: string): Promise<OwnershipFile>
+  each<T>(entries: T[], task: (entry: T) => Promise<void>): Promise<void>
+}
+
+/** All a selection needs of a manifest. The item lists of a long history do not fit in memory together. */
+const FIELDS = ["BackupFolder", "CompanionBackup", "LargeBackupOutcomes", "RunId", "TenantId", "Status", "Failures", "Coverage", "MaskedSecretItems", "AppOnlyExcludedTypes", "SkippedTypes", "Scope", "RetryOf", "LargeItems"]
+type Manifest = Record<string, unknown>
+const summary = (manifest: Manifest): Manifest => Object.fromEntries(FIELDS.filter(field => manifest[field] !== undefined).map(field => [field, manifest[field]]))
+
+interface Entry { owner: "this" | "other" | "untagged" | "unread"; manifest: Manifest | null }
+
+/**
+ * Picks the copies among all backups of the tenant, not only the ones this run reviews: a copy could
+ * otherwise be deleted before a better one is seen. The ordinary half of a mixed run decides for both.
+ */
+export async function selectTierCopies(source: TierSource): Promise<TierCopies> {
+  const { policy, days, tenant, written, started } = source
+  const now = new Date(source.now)
+  const entries = new Map<string, Entry>([...written].map(([folder, manifest]) => [folder, { owner: "this", manifest: summary(manifest) }]))
+  const load = async (folder: string) => {
+    if (entries.has(folder)) return
+    const { manifest, owner } = await resolveBackupOwnership(file => source.read(folder, file), tenant)
+    const unread = manifest.kind === "unreadable" || owner.kind === "unreadable"
+    entries.set(folder, {
+      owner: owner.kind === "other" ? "other" : unread ? "unread" : owner.kind === "owned" ? "this" : "untagged",
+      manifest: manifest.kind === "found" ? summary(manifest.metadata) : null,
+    })
+  }
+  const linked = (folder: string): string | undefined => {
+    const link = entries.get(folder)?.manifest?.CompanionBackup
+    return isBackupName(link) && isLargeBackup(link) !== isLargeBackup(folder) ? link : undefined
+  }
+
+  const all = [...new Set([...written.keys(), ...source.folders])].flatMap(id => {
+    const time = retentionBackupTime(id)
+    return time === null ? [] : [{ id, time }]
+  })
+  const relevant = backupsInExpiredPeriods(all, now, days, policy)
+  await source.each(relevant.map(backup => backup.id), load)
+  // The halves of a run can fall on both sides of a month's end.
+  await source.each([...new Set(relevant.flatMap(({ id }) => linked(id) ?? []))], load)
+  // Backups of earlier versions name no tenant. They count as this tenant's only if nothing says that others use the storage too.
+  const sharedStorage = () => [...entries.values()].some(entry => entry.owner === "other" || entry.owner === "unread")
+  if (!sharedStorage() && [...entries.values()].some(entry => entry.owner === "untagged")) {
+    await source.each([...source.folders, ...source.undated], load)
+  }
+  const shared = sharedStorage()
+
+  const qualityOf = (folder: string, { owner, manifest }: Entry): RetentionBackup["quality"] => {
+    if (started.has(folder)) return null
+    if (owner === "unread") return "unknown"
+    if ((owner === "untagged" && shared) || isFailedItemBackup(folder, manifest)) return null
+    const link = linked(folder)
+    if (!link) return runRetentionQuality(folder, manifest)
+    if (started.has(link)) return null
+    const companion = entries.get(link)
+    if (companion?.owner === "unread" && retentionQuality(manifest)) return "unknown"
+    return runRetentionQuality(folder, manifest, companion?.manifest)
+  }
+  const backups = relevant.flatMap(({ id, time }) => {
+    const entry = entries.get(id)!
+    // The large half of a mixed run follows its ordinary half.
+    if (entry.owner === "other" || (isLargeBackup(id) && entry.manifest?.CompanionBackup !== undefined)) return []
+    return [{ id, time, quality: qualityOf(id, entry) }]
+  })
+  const selection = selectRetentionTiers(backups, now, days, policy)
+
+  const kept = new Set([...selection.tiers.keys(), ...selection.held])
+  for (const folder of entries.keys()) {
+    const link = linked(folder)
+    if (link && kept.has(folder) && !isLargeBackup(folder)) kept.add(link)
+    if (link && kept.has(link) && isLargeBackup(folder)) kept.add(folder)
+  }
+  return {
+    count: selection.tiers.size,
+    unread: backups.filter(backup => backup.quality === "unknown").length,
+    started,
+    keeps: folder => kept.has(folder),
+    copiesFor: folder => {
+      const run = isLargeBackup(folder) ? linked(folder) ?? folder : folder
+      return [...selection.copies.get(run) ?? []].flatMap(copy => {
+        const link = linked(copy)
+        // A partial copy may have lost its large half. Only a whole half can be checked.
+        return link && retentionQuality(entries.get(link)?.manifest) ? [copy, link] : [copy]
+      })
+    },
+  }
+}

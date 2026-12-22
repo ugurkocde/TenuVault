@@ -1,0 +1,267 @@
+import { createHash } from "node:crypto"
+import { afterEach, beforeAll, afterAll, describe, expect, it, vi } from "vitest"
+import { BackupEngine } from "../src/main/backup/engine"
+import type { RetentionLimits } from "../src/main/backup/retention-budget"
+import { registerStorageToken } from "../src/main/storage/azure-seal"
+import { backupBlobName, backupContainer, isLargeBackup, LARGE_BACKUP_CONTAINER } from "../src/shared/backup-storage"
+import { BACKUP_CONTAINER, BACKUP_OWNER_FILE } from "../src/shared/constants"
+import { INTUNE_TYPES } from "../src/shared/intune/registry"
+import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
+import type { RetentionPolicy } from "../src/shared/backup-retention"
+import { containerProperties } from "./fixtures/container-properties"
+import { memoryStore, withServerDate } from "./helpers"
+import { CLIENT, jwt, registerTestTypes, TENANT, testType } from "./helpers/backup-fixture"
+
+const OTHER = "99999999-9999-9999-9999-999999999999"
+const FOLDERS = ["DeviceCategories", "AuthorizationPolicy"]
+const policy = { id: "one", displayName: "One" }
+const sha256 = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex")
+const stamp = (time: string | Date) => new Date(time).toISOString().slice(0, 19).replace("T", "-").replace(/:/g, "")
+const day = 86_400_000
+
+const largeType = testType("AuthorizationPolicy", "synthetic", { volume: "large", listOnly: true, apiVersion: "v1.0", inventory: true })
+let undo: () => void
+
+/** Both backup containers of an Azure account in memory, and engines that back up two small types to it. */
+function azure(options: {
+  days?: number
+  tiers?: RetentionPolicy
+  limits?: RetentionLimits
+  override?: (method: string, name: string, url: URL) => Response | undefined
+} = {}) {
+  vi.useFakeTimers()
+  const settings = { days: 30, ...options }
+  const saved = new Map<string, Buffer>()
+  const etag = (key: string) => `"${createHash("sha256").update(key).update(saved.get(key) ?? "").digest("hex").slice(0, 20)}"`
+  const calls: string[] = []
+  const progress = memoryStore()
+  const fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const request = new Request(input, init)
+    const url = new URL(request.url)
+    const answer = (response: Response) => withServerDate(response, new Date())
+    if (url.hostname === "graph.microsoft.com") {
+      if (url.pathname === "/v1.0/synthetic" || url.pathname.endsWith("/deviceCategories")) return answer(Response.json({ value: [policy] }))
+      return answer(Response.json(policy))
+    }
+    const container = url.pathname.split("/")[1]!
+    const key = decodeURIComponent(url.pathname.slice(1))
+    const listing = url.searchParams.get("comp") === "list"
+    calls.push(`${request.method} ${listing ? `list ${container}/${url.searchParams.get("prefix")}` : key}`)
+    const overridden = settings.override?.(request.method, listing ? `list ${url.searchParams.get("prefix")}` : key, url)
+    if (overridden) return answer(overridden)
+    const properties = containerProperties(url, request.method)
+    if (properties) return answer(properties)
+    if (listing) {
+      const prefix = `${container}/${url.searchParams.get("prefix") ?? ""}`
+      const names = [...saved.keys()].filter(name => name.startsWith(prefix))
+      const delimited = url.searchParams.has("delimiter")
+      const folders = delimited ? [...new Set(names.filter(name => name.slice(prefix.length).includes("/")).map(name => prefix + name.slice(prefix.length).split("/")[0] + "/"))] : []
+      const files = delimited ? names.filter(name => !name.slice(prefix.length).includes("/")) : names
+      const short = (name: string) => name.slice(container.length + 1)
+      return answer(new Response(`<EnumerationResults><Blobs>${folders.map(name => `<BlobPrefix><Name>${short(name)}</Name></BlobPrefix>`).join("")}${files.map(name => `<Blob><Name>${short(name)}</Name><Properties><Content-Length>${saved.get(name)!.length}</Content-Length><Etag>${etag(name)}</Etag></Properties></Blob>`).join("")}</Blobs><NextMarker /></EnumerationResults>`))
+    }
+    if (request.method === "PUT") {
+      if (!url.search) saved.set(key, Buffer.from(await request.arrayBuffer()))
+      return answer(new Response(null, { status: 201, headers: { etag: etag(key), "x-ms-lease-id": "lease" } }))
+    }
+    if (request.method === "DELETE") {
+      saved.delete(key)
+      return answer(new Response(null, { status: 202 }))
+    }
+    return answer(new Response(request.method === "HEAD" || !saved.has(key) ? null : new Uint8Array(saved.get(key)!), { status: saved.has(key) ? 200 : 404, headers: { etag: etag(key) } }))
+  }) as typeof globalThis.fetch
+  const key = (name: string) => `${backupContainer(name)}/${backupBlobName(name)}`
+  const write = (name: string, value: unknown) => void saved.set(key(name), Buffer.from(typeof value === "string" ? value : JSON.stringify(value)))
+  const engine = new BackupEngine({
+    fetch,
+    getToken: async () => { registerStorageToken("token", TENANT); return jwt({ scp: "Policy.Read.All" }) },
+    services: () => ({ services: ["intune", "entra"] }),
+    retentionDays: () => settings.days,
+    retentionTiers: () => settings.tiers ?? {},
+    retentionLimits: options.limits,
+    retentionProgress: progress,
+  })
+  /** An ordinary, large or mixed backup made at `time`, complete unless `manifest` says otherwise. */
+  const seed = (time: string, kind: "ordinary" | "large" | "mixed" = "ordinary", manifest: Record<string, unknown> = {}, tenant: string | null = TENANT) => {
+    const ordinary = `backup-${stamp(time)}`, large = `backup-large-${stamp(time)}`
+    const common = { ...(tenant && { TenantId: tenant }), RunId: `run-${stamp(time)}`, Status: "Success", Failures: 0, Coverage: "Complete" }
+    if (kind !== "large") {
+      write(`${ordinary}/DeviceCategories/one.json`, policy)
+      write(`${ordinary}/metadata.json`, { BackupFolder: ordinary, ...common, Scope: { Included: ["DeviceCategories"] }, Items: { "DeviceCategories/one": { file: "one.json", sha256: sha256(policy) } }, ItemCounts: { DeviceCategories: 1, TotalPolicies: 1 }, ...(kind === "mixed" && { CompanionBackup: large }), ...manifest })
+    }
+    if (kind !== "ordinary") {
+      const index = [{ id: "one", file: "one.json", hash: snapshotHash(policy) }]
+      write(`${large}/AuthorizationPolicy/one.json`, policy)
+      write(`${large}/_index/AuthorizationPolicy/000000.json`, index)
+      write(`${large}/metadata.json`, { BackupFolder: large, ...common, Scope: { Included: ["AuthorizationPolicy"] }, Items: {}, ItemCounts: { AuthorizationPolicy: 1, TotalPolicies: 0 }, LargeItems: { AuthorizationPolicy: { version: 1, count: 1, shards: 1, complete: true } }, LargeIndexHashes: { "_index/AuthorizationPolicy/000000.json": sha256(index) }, ...(kind === "mixed" && { CompanionBackup: ordinary }), ...(kind === "large" && manifest) })
+    }
+    return { ordinary, large }
+  }
+  const run = async (time: string | Date, types = FOLDERS) => {
+    undo()
+    // A backup scope only knows the app's own types, so an ordinary run leaves the large test type out of the registry.
+    undo = registerTestTypes(types.includes(FOLDERS[1]!) ? [largeType] : [])
+    vi.setSystemTime(new Date(time))
+    registerStorageToken("token", TENANT)
+    const job = engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: "contoso", scope: { excluded: INTUNE_TYPES.filter(type => !types.includes(type.folder)).map(type => type.folder) } })
+    await engine.waitForJob(job)
+    expect(job.status, job.log.join("\n")).toBe("Completed")
+    return job
+  }
+  const folders = (large = false) => [...new Set([...saved.keys()].map(name => name.split("/")).flatMap(([container, first, second]) =>
+    container === (large ? LARGE_BACKUP_CONTAINER : BACKUP_CONTAINER) ? [first === "payload" ? second! : first!] : []))].filter(name => isLargeBackup(name) === large).sort()
+  const files = (folder: string) => [...saved.keys()].filter(name => name.includes(`/${folder}/`)).length
+  return { settings, saved, calls, progress, write, key, seed, run, folders, files }
+}
+
+const zone = process.env.TZ
+beforeAll(() => { process.env.TZ = "UTC"; undo = registerTestTypes([]) })
+afterAll(() => { undo(); if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+const logOf = (job: { log: string[] }) => job.log.join("\n")
+
+describe("monthly and yearly copies", () => {
+  it.each(["ordinary", "large", "mixed"] as const)("end up as exactly the daily window plus the copies after three years of %s backups", async kind => {
+    const f = azure({ tiers: { retentionMonths: 6, retentionYears: 2 }, limits: { candidates: 4, requests: 5_000, bytes: 10_000_000 } })
+    const types = kind === "ordinary" ? [FOLDERS[0]!] : kind === "large" ? [FOLDERS[1]!] : FOLDERS
+    const last = Date.parse("2026-11-20T12:00:00Z")
+    const times: number[] = []
+    for (let time = last - 1095 * day; time <= last; time += 5 * day) times.push(time)
+    for (const time of times) await f.run(new Date(time), types)
+    // A few more runs let the reviews of four backups each catch up. They are part of the daily window.
+    for (let extra = 1; extra <= 6; extra++) { times.push(last + extra * 60_000); await f.run(new Date(last + extra * 60_000), types) }
+    const now = times.at(-1)!
+    const newestOf = (match: (date: Date) => boolean) => times.filter(time => match(new Date(time))).at(-1)!
+    const months = Array.from({ length: 6 }, (_, index) => new Date(Date.UTC(2026, 9 - index, 1))).map(month => newestOf(date => date.getUTCFullYear() === month.getUTCFullYear() && date.getUTCMonth() === month.getUTCMonth()))
+    const years = [2025, 2024].map(year => newestOf(date => date.getUTCFullYear() === year))
+    const expected = [...new Set([...times.filter(time => time >= now - 30 * day), ...months, ...years])]
+    // The newest backup of October is still in the daily window, so the sixth monthly copy is April's.
+    if (months[0]! >= now - 30 * day) expected.push(newestOf(date => date.getUTCFullYear() === 2026 && date.getUTCMonth() === 3))
+    const names = (prefix: string) => [...new Set(expected)].map(time => `${prefix}${stamp(new Date(time))}`).sort()
+    if (kind !== "large") expect(f.folders()).toEqual(names("backup-"))
+    if (kind !== "ordinary") expect(f.folders(true)).toEqual(names("backup-large-"))
+    for (const folder of [...f.folders(), ...f.folders(true)]) expect(f.files(folder), folder).toBeGreaterThanOrEqual(3)
+  }, 60_000)
+
+  it("sends the same requests as before when both tiers are off", async () => {
+    const requests = async (tiers: RetentionPolicy) => {
+      const f = azure({ tiers })
+      f.seed("2026-06-10T02:00:00Z", "mixed"); f.seed("2026-06-20T02:00:00Z"); f.seed("2026-10-30T02:00:00Z", "mixed")
+      await f.run("2026-11-20T12:00:00Z")
+      return { calls: f.calls.sort(), saved: f.saved.size }
+    }
+    const off = await requests({ retentionMonths: 0, retentionYears: 0 })
+    expect(off).toEqual(await requests({}))
+    expect(off.calls.some(call => call.startsWith("DELETE"))).toBe(true)
+  })
+
+  it("never deletes a copy in favor of a better one that a later run would review", async () => {
+    const f = azure({ tiers: { retentionMonths: 3 }, limits: { candidates: 2, requests: 5_000, bytes: 10_000_000 } })
+    const masked = f.seed("2026-06-28T02:00:00Z", "ordinary", { MaskedSecretItems: [{ Folder: "DeviceCategories", Id: "one" }] })
+    for (const date of ["20", "22", "24", "26"]) f.seed(`2026-08-${date}T02:00:00Z`)
+    const full = f.seed("2026-06-02T02:00:00Z")
+    for (let run = 0; run < 6; run++) {
+      await f.run(new Date(Date.parse("2026-11-20T12:00:00Z") + run * 60_000), [FOLDERS[0]!])
+      expect(f.files(full.ordinary)).toBe(2)
+    }
+    expect(f.files(masked.ordinary)).toBe(0)
+    expect(f.folders().filter(name => name.startsWith("backup-2026-08"))).toEqual(["backup-2026-08-26-020000"])
+  })
+
+  it("keeps the whole month and year of a backup that cannot be read, and goes on with other months", async () => {
+    let broken = true
+    const unread = "backup-2026-07-25-020000"
+    const f = azure({ tiers: { retentionMonths: 6 }, limits: { candidates: 32, requests: 5_000, bytes: 10_000_000 }, override: (method, name) => broken && method === "GET" && name === `${BACKUP_CONTAINER}/${unread}/metadata.json` ? new Response("<Error><Code>AuthorizationPermissionMismatch</Code></Error>", { status: 403 }) : undefined })
+    for (const time of ["2026-07-05", "2026-07-15", "2026-07-25", "2026-06-05", "2026-06-15"]) f.seed(`${time}T02:00:00Z`)
+    const job = await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    expect(f.folders().slice(0, -1)).toEqual(["backup-2026-06-15-020000", "backup-2026-07-05-020000", "backup-2026-07-15-020000", unread])
+    expect(logOf(job)).toContain("Could not read 1 backup. Every backup from the same month or year was kept.")
+    broken = false
+    await f.run("2026-11-20T13:00:00Z", [FOLDERS[0]!])
+    expect(f.folders().slice(0, -2)).toEqual(["backup-2026-06-15-020000", unread])
+  })
+
+  it("keeps the other backups of a month while its copy is damaged, and cleans up other months", async () => {
+    const f = azure({ tiers: { retentionMonths: 2 }, limits: { candidates: 32, requests: 5_000, bytes: 10_000_000 } })
+    const july = f.seed("2026-07-05T02:00:00Z"), june = f.seed("2026-06-05T02:00:00Z")
+    const copy = f.seed("2026-07-25T02:00:00Z"), juneCopy = f.seed("2026-06-25T02:00:00Z")
+    f.write(`${copy.ordinary}/DeviceCategories/one.json`, { id: "changed" })
+    const job = await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    for (const folder of [july, copy, juneCopy]) expect(f.files(folder.ordinary)).toBe(2)
+    expect(f.files(june.ordinary)).toBe(0)
+    expect(logOf(job)).toContain("Kept 1 older backup because the copy that stays for the same month or year could not be verified.")
+  })
+
+  it("keeps both halves of a mixed copy and counts a run without its large half as partial", async () => {
+    const f = azure({ tiers: { retentionMonths: 2 } })
+    const whole = f.seed("2026-07-05T02:00:00Z", "mixed"), half = f.seed("2026-07-25T02:00:00Z", "mixed")
+    for (const name of [...f.saved.keys()].filter(name => name.includes(half.large))) f.saved.delete(name)
+    const alone = f.seed("2026-06-25T02:00:00Z", "large"), older = f.seed("2026-06-05T02:00:00Z", "large")
+    // An ordinary backup of the same month does not hold what the large one holds.
+    const beside = f.seed("2026-06-28T02:00:00Z")
+    await f.run("2026-11-20T12:00:00Z")
+    expect(f.files(whole.ordinary)).toBe(2)
+    expect(f.files(whole.large)).toBe(3)
+    expect(f.files(alone.large)).toBe(3)
+    expect(f.files(beside.ordinary)).toBe(2)
+    expect(f.files(older.large)).toBe(0)
+  })
+
+  it("keeps mixed backups of a month but cleans up others while large storage is unavailable", async () => {
+    const f = azure({ tiers: { retentionMonths: 3 }, override: (_method, name, url) => (name + url.pathname).includes(LARGE_BACKUP_CONTAINER) ? new Response("<Error><Code>AuthorizationPermissionMismatch</Code></Error>", { status: 403 }) : undefined })
+    const mixed = f.seed("2026-07-20T02:00:00Z", "mixed"), beside = f.seed("2026-07-05T02:00:00Z")
+    const june = f.seed("2026-06-25T02:00:00Z"), expired = f.seed("2026-06-05T02:00:00Z")
+    const job = await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    for (const folder of [mixed, beside, june]) expect(f.files(folder.ordinary)).toBe(2)
+    expect(f.files(expired.ordinary)).toBe(0)
+    expect(f.calls.filter(call => call.includes(`list ${LARGE_BACKUP_CONTAINER}`))).toEqual([])
+    expect(logOf(job)).toContain("Could not read 1 backup.")
+  })
+
+  it("keeps the unfinished large half of a copy", async () => {
+    const f = azure({ tiers: { retentionMonths: 1 } })
+    const { ordinary, large } = f.seed("2026-07-05T02:00:00Z", "mixed")
+    const manifest = JSON.parse(f.saved.get(f.key(`${large}/metadata.json`))!.toString())
+    f.write(`${large}/metadata.json`, { ...manifest, Status: "CompletedWithWarnings", Failures: 1, Coverage: "Incomplete" })
+    f.write(`${large}/${BACKUP_OWNER_FILE}`, { Source: "TenuVault Desktop", TenantId: TENANT, RunId: manifest.RunId, CompanionBackup: ordinary, LargeInventory: { version: 1 } })
+    await f.run("2026-11-20T12:00:00Z")
+    expect(f.files(ordinary)).toBe(2)
+    expect(f.files(large)).toBe(4)
+    f.settings.tiers = {}
+    await f.run("2026-11-20T13:00:00Z")
+    expect(f.files(large)).toBe(0)
+  })
+
+  it("leaves other tenants alone and does not count their backups or those that name no tenant", async () => {
+    const f = azure({ tiers: { retentionMonths: 1 } })
+    const own = f.seed("2026-07-05T02:00:00Z"), foreign = f.seed("2026-07-25T02:00:00Z", "ordinary", {}, OTHER), untagged = f.seed("2026-07-20T02:00:00Z", "ordinary", {}, null)
+    const expired = f.seed("2026-07-01T02:00:00Z")
+    await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    for (const folder of [own, foreign, untagged]) expect(f.files(folder.ordinary)).toBe(2)
+    expect(f.files(expired.ordinary)).toBe(0)
+  })
+
+  it("finishes a deletion that already removed files and drops a planned one of a copy", async () => {
+    let refuse = true
+    const target = "backup-2026-07-25-020000"
+    const f = azure({ tiers: {}, override: (method, name) => refuse && method === "DELETE" && name.includes(target) && name.endsWith("metadata.json") ? new Response("<Error><Code>AuthorizationPermissionMismatch</Code></Error>", { status: 403 }) : undefined })
+    f.seed("2026-07-25T02:00:00Z")
+    await f.run("2026-11-20T12:00:00Z", [FOLDERS[0]!])
+    expect(f.files(target)).toBe(1)
+    refuse = false
+    const kept = f.seed("2026-07-05T02:00:00Z")
+    f.settings.tiers = { retentionMonths: 3 }
+    const resumed = await f.run("2026-11-20T13:00:00Z", [FOLDERS[0]!])
+    expect(logOf(resumed)).toContain("Kept 1 older backup for monthly or yearly retention.")
+    expect(logOf(resumed)).not.toContain("could not be verified")
+    expect(f.files(target)).toBe(0)
+    expect(f.files(kept.ordinary)).toBe(2)
+
+    const key = `${TENANT}/contoso/false`
+    const names = [`${kept.ordinary}/metadata.json`, `${kept.ordinary}/DeviceCategories/one.json`]
+    f.progress.set(key, JSON.stringify({ reviews: {}, deletions: { [`${kept.ordinary}/`]: { prefixes: [`${kept.ordinary}/`], remnant: false, folders: ["DeviceCategories"], untagged: false, remaining: Object.fromEntries(names.map(name => [name, '"planned"'])), deleted: [] } } }))
+    await f.run("2026-11-20T14:00:00Z", [FOLDERS[0]!])
+    expect(f.files(kept.ordinary)).toBe(2)
+    expect(f.progress.get(key) ?? "").not.toContain("deletions")
+  })
+})

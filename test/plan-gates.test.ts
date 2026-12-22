@@ -77,7 +77,7 @@ describe("requiredFeature", () => {
   })
 
   it("keeps every OIBDeployer flow in Community and gates in-place updates, drift fixes and other tenants", () => {
-    for (const action of ["oib-source", "oib-versions", "oib-downloads", "oib-load", "oib-compare", "oib-validate", "oib-validations", "oib-runs", "oib-undo", "oib-progress", "oib-backup-options", "oib-groups", "oib-group-lookup", "oib-filters", "oib-assignments-read"]) {
+    for (const action of ["oib-source", "oib-versions", "oib-downloads", "oib-load", "oib-compare", "oib-validate", "oib-validations", "oib-runs", "oib-undo", "oib-progress", "oib-backup-options", "oib-groups", "oib-group-lookup", "oib-filters", "oib-assignments-read", "oib-conflict-scan", "oib-conflict-scan-saved"]) {
       expect(requiredFeature("/api/oib", { action, platform: "macos" })).toBeNull()
     }
     expect(requiredFeature("/api/oib", { action: "oib-deploy", platform: "macos", items: [{ source: "a", mode: "create" }] })).toBeNull()
@@ -115,6 +115,11 @@ describe("planGuard for frameworks and OpenIntuneBaseline", () => {
     const fix = () => oib({ action: "oib-fix", platform: "windows", items: [{ source: "a", mode: "update", targetId: "x" }] })
     expect((await community(deploy("update")))?.status).toBe(402)
     expect((await community(fix()))?.status).toBe(402)
+    for (const action of ["oib-deploy", "oib-fix"]) {
+      const alongside = () => oib({ action, existingPolicyAction: "new-unassigned", items: [{ source: "a", mode: "update", targetId: "x" }] })
+      expect((await community(alongside()))?.status).toBe(402)
+      expect(await pro(alongside())).toBeNull()
+    }
     expect(await community(deploy("create"))).toBeNull()
     expect(await pro(deploy("update"))).toBeNull()
     expect(await pro(fix())).toBeNull()
@@ -377,4 +382,38 @@ it.each(["save", "delete"])("blocks Community Azure metadata %s before its handl
   const pro = new ApiHost({ routes, guard: planGuard(async () => "pro") })
   expect((await pro.dispatch(request(`/api/tenant-metadata/${action}`))).status).toBe(200)
   expect(write).toHaveBeenCalledTimes(2)
+})
+
+it("gates directory restore to Pro and MSP while allowing saved-page cancel, reconcile and discard on Community and uncovered tenants without a plan lookup", async () => {
+  const body = { tenantId: TENANT, mode: "replace", restoreType: "full" }
+  const planOf = vi.fn(async () => "community" as const), guard = planGuard(planOf)
+  const uncovered = vi.fn(async () => null), uncoveredGuard = planGuard(uncovered)
+  for (const action of ["cancel", "discard", "reconcile"]) {
+    for (const suffix of ["", "/"]) {
+      expect(requiredFeatures("/api/restore-directory", { ...body, action })).toEqual([])
+      expect(await guard(new Request(`http://tenuvault.internal/api/restore-directory${suffix}`, { method: "POST", body: JSON.stringify({ ...body, action }) }))).toBeNull()
+      expect(await uncoveredGuard(new Request(`http://tenuvault.internal/api/restore-directory${suffix}`, { method: "POST", body: JSON.stringify({ ...body, action }) }))).toBeNull()
+    }
+  }
+  expect(planOf).not.toHaveBeenCalled()
+  expect(uncovered).not.toHaveBeenCalled()
+  for (const action of ["preview", "restore", "resume", "unknown", undefined]) {
+    for (const suffix of ["", "/"]) {
+      expect(requiredFeatures("/api/restore-directory", { ...body, action })).toEqual(["directoryRestore"])
+      for (const blockedGuard of [guard, uncoveredGuard]) {
+        const refused = await blockedGuard(new Request(`http://tenuvault.internal/api/restore-directory${suffix}`, { method: "POST", body: JSON.stringify({ ...body, action }) }))
+        expect(refused?.status).toBe(402)
+        expect(await refused?.json()).toMatchObject({ upgrade: "directoryRestore", error: upgradeMessage("directoryRestore") })
+      }
+      for (const paid of ["pro", "msp"] as const) {
+        expect(await planGuard(async () => paid)(new Request(`http://tenuvault.internal/api/restore-directory${suffix}`, { method: "POST", body: JSON.stringify({ ...body, action }) }))).toBeNull()
+      }
+    }
+  }
+  expect(planOf).toHaveBeenCalledTimes(10)
+  expect(uncovered).toHaveBeenCalledTimes(10)
+  for (const action of ["cancel", "discard"]) {
+    expect((await guard(new Request("http://tenuvault.internal/api/restore-backup", { method: "POST", body: JSON.stringify({ ...body, action }) })))?.status).toBe(402)
+  }
+  expect(planOf).toHaveBeenCalledTimes(12)
 })

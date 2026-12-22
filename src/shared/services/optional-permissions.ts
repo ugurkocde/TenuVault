@@ -1,11 +1,10 @@
 import type { GrantedPermissions } from "./modules"
 
-/**
- * Delegated permissions the setup script only adds with a switch. Each serves one feature;
- * without it that feature fails while everything else keeps working. The app shows their
- * status from the signed-in token so an admin can add them before a feature fails.
- */
-export type OptionalPermissionId = "notificationEmail" | "groupRecipients" | "conditionalAccessWatching" | "groupRead"
+import { expandedEntraScope } from "../intune/entra-scope"
+import { GROUP_READ_PERMISSION, GROUP_WRITE_PERMISSION, hasGroupReadPermission, hasGroupWritePermission } from "../group-access"
+
+/** Feature permissions shown separately from service modules. */
+export type OptionalPermissionId = "notificationEmail" | "groupRecipients" | "conditionalAccessWatching" | "groupRead" | "groupRestore" | "userRestore"
 
 export interface OptionalPermission {
   id: OptionalPermissionId
@@ -13,15 +12,18 @@ export interface OptionalPermission {
   label: string
   /** Every permission listed is needed. */
   permissions: readonly string[]
-  /** The New-TenuVaultDesktopApp.ps1 switch that adds it to a new app registration. */
-  setupSwitch: string
+  /** The setup switch for permissions outside the default registration. */
+  setupSwitch?: string
 }
 
 export const OPTIONAL_PERMISSIONS: readonly OptionalPermission[] = [
   { id: "notificationEmail", label: "Notification email", permissions: ["Mail.Send"], setupSwitch: "-IncludeNotifications" },
-  { id: "groupRecipients", label: "Entra group recipients of notification email", permissions: ["GroupMember.Read.All", "User.Read.All"], setupSwitch: "-IncludeNotifications" },
+  { id: "groupRecipients", label: "Entra group recipients of notification email", permissions: ["User.Read.All"], setupSwitch: "-IncludeNotifications" },
   { id: "conditionalAccessWatching", label: "Conditional Access change watching", permissions: ["AuditLog.Read.All"], setupSwitch: "-IncludeAuditLog" },
-  { id: "groupRead", label: "Group names: hygiene check for groups that no longer exist, OpenIntuneBaseline group search", permissions: ["Group.Read.All"], setupSwitch: "-IncludeGroupRead" },
+  { id: "groupRead", label: "Group read (OpenIntuneBaseline assignments, Dev to Prod group mappings, hygiene group check)", permissions: [GROUP_READ_PERMISSION] },
+  { id: "groupRestore", label: "Group restore (recreate missing Entra groups during restore)", permissions: [GROUP_WRITE_PERMISSION, "Policy.Read.All"], setupSwitch: "-IncludeGroupRestore" },
+  // Listed only where user recycle-bin restore is built. Admission still waits for lab evidence.
+  ...(expandedEntraScope ? [{ id: "userRestore" as const, label: "User restore (restore deleted users from the Entra recycle bin)", permissions: ["User.DeleteRestore.All"], setupSwitch: "-IncludeUserRestore" }] : []),
 ]
 
 export interface OptionalPermissionStatus extends OptionalPermission {
@@ -39,7 +41,11 @@ function covers(granted: ReadonlySet<string>, permission: string): boolean {
 export function optionalPermissionStatus(granted: GrantedPermissions | undefined): OptionalPermissionStatus[] {
   return OPTIONAL_PERMISSIONS.map((entry) => {
     if (!granted || granted.kind !== "delegated") return { ...entry, permissions: [...entry.permissions], missing: [], granted: null }
-    const missing = entry.permissions.filter((permission) => !covers(granted.permissions, permission))
+    const missing = entry.permissions.filter((permission) => permission === GROUP_READ_PERMISSION
+      ? !hasGroupReadPermission(granted)
+      : permission === GROUP_WRITE_PERMISSION
+        ? !hasGroupWritePermission(granted)
+        : !covers(granted.permissions, permission))
     return { ...entry, permissions: [...entry.permissions], missing, granted: missing.length === 0 }
   })
 }

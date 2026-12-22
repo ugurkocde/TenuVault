@@ -31,7 +31,8 @@ const MAIN_OVERRIDES = `(() => {
   const M = globalThis.__marketingMock = ${JSON.stringify(MOCK)}
   const handle = (channel, fn) => { ipcMain.removeHandler(channel); ipcMain.handle(channel, (_event, ...args) => fn(...args)) }
   const json = value => ({ status: 200, statusText: "OK", headers: { "content-type": "application/json" }, body: new TextEncoder().encode(JSON.stringify(value)) })
-  handle("api", request => request.path === "/api/notifications" ? json({ licensed: false, runtimeNote: "Runs while TenuVault is running.", channels: [{ id: "local", kind: "local", title: "This computer", enabled: true, recipients: [], lastDelivery: null }], rules: [], auditWatch: { enabled: true, intervalMinutes: 15, categories: [], ignoreOwnChanges: true, includeActor: false, externalWatcher: false, lastPollAt: null, lastError: null, watermark: null, conditionalAccess: { enabled: false, watermark: null, lastPollAt: null, lastError: null } }, deliveries: [] }) : request.path === "/api/reports" ? json({ licensed: false, runtimeNote: "Runs while TenuVault is running.", reports: [], settings: { afterScheduledBackup: true, recipients: [], includeValues: true } }) : json({ backups: [], data: [], entries: [], records: [], tenants: [], jobs: [], exists: true }))
+  handle("api", request => request.path === "/api/restore-safety" ? json({ accountIds: [], runs: [] }) : request.path === "/api/notifications" ? json({ licensed: false, runtimeNote: "Runs while TenuVault is running.", channels: [{ id: "local", kind: "local", title: "This computer", enabled: true, recipients: [], lastDelivery: null }], rules: [], auditWatch: { enabled: true, intervalMinutes: 15, categories: [], ignoreOwnChanges: true, includeActor: false, externalWatcher: false, lastPollAt: null, lastError: null, watermark: null, conditionalAccess: { enabled: false, watermark: null, lastPollAt: null, lastError: null } }, deliveries: [] }) : request.path === "/api/reports" ? json({ licensed: false, runtimeNote: "Runs while TenuVault is running.", reports: [], settings: { afterScheduledBackup: true, recipients: [], includeValues: true } }) : json({ backups: [], data: [], entries: [], records: [], tenants: [], jobs: [], exists: true }))
+  handle("auth:tenuvaultAppAvailable", () => true)
   handle("auth:accounts", () => M.accounts)
   handle("license:status", () => M.license)
   handle("schedules:list", () => M.schedules)
@@ -196,8 +197,10 @@ try {
       if (${unchecked}) { M.license.communityChoiceTenantIds = [${JSON.stringify(TENANTS[0].guid)}]; M.license.tenants[1].coverageEnded = false }
       M.schedules.forEach(s => { s.fallbackWeekday = ${pending ? "undefined" : "1"}; s.pausedReason = ${pending} ? "Paused: choose a Community tenant or add a license" : s.tenantId === ${JSON.stringify(TENANTS[1].guid)} ? "Paused: Azure storage needs Pro" : undefined; s.nextRunAt = s.pausedReason ? null : (() => { const next = new Date(); next.setDate(next.getDate() + ((1 - next.getDay() + 6) % 7) + 1); next.setHours(2, 0, 0, 0); return next.toISOString() })() })
     })()`)
-    await evaluate(`location.reload()`)
-    await sleep(1500)
+    await evaluate(`window.__beforeCommunityReload = true; location.reload()`)
+    if (!await waitFor(`!window.__beforeCommunityReload && document.readyState === "complete" && document.body?.innerText.includes("License")`)) {
+      throw new Error("Community state did not reload")
+    }
     await disableAnimations()
   }
   await community(TENANTS[0].guid, true)
@@ -213,8 +216,9 @@ try {
   await scrollAll(0)
   await screenshot("community-choice-notice")
   await community(TENANTS[0].guid)
-  await go("#/portal/backup?tab=schedule", "Runs weekly on Community (daily needs Pro)")
-  await scrollAll(280)
+  await go("#/portal/backup?tab=schedule", "Runs weekly on Monday at 02:00 on Community.")
+  if (!await waitFor(`document.getElementById("schedule-frequency-weekly")?.getAttribute("aria-checked") === "true"`)) throw new Error("Weekly fallback is not selected")
+  await evaluate(`document.getElementById("schedule-frequency").scrollIntoView({ block: "center" })`)
   await screenshot("weekly-fallback")
   await go("#/portal/alerts", "Paused on Community")
   await evaluate(`[...document.querySelectorAll('button, a')].find(item => item.textContent.trim() === 'ChannelsPro' || item.textContent.trim() === 'Channels').click()`)
@@ -252,6 +256,7 @@ try {
   await community(TENANTS[1].guid)
   await go("#/portal/backup?tab=schedule", "Paused: Azure storage needs Pro")
   await scrollAll(160)
+  if (await evaluate(`document.body.innerText.includes("Next runs")`)) throw new Error("Paused Azure schedule shows upcoming runs")
   await screenshot("azure-paused")
   await evaluate(`[...document.querySelectorAll('button')].find(button => button.textContent === 'Switch to weekly local backups').click()`)
   await assertText("Save new backups on this computer?")
@@ -282,7 +287,11 @@ try {
     ipcMain.removeHandler('auth:signIn')
     ipcMain.handle('auth:signIn', () => ({ planError: { code: 'community_tenant_limit', tenantId: ${JSON.stringify(TENANTS[1].guid)}, message: 'The tenant was not added.', existingTenant: false } }))
   })()`)
-  await go("#/portal/onboarding", "Set up TenuVault")
+  await go("#/portal/onboarding", "How do you want to connect?")
+  await evaluate(`document.querySelector('[data-sign-in-method="ownApp"]').click()`)
+  await assertText("Set up with Microsoft sign-in")
+  await evaluate(`[...document.querySelectorAll('summary, button[aria-expanded]')].find(item => item.textContent.includes('sign in as an admin here?'))?.click()`)
+  await assertText("I already have an app registration")
   await evaluate(`[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'I already have an app registration')?.click()`)
   await assertText("Sign in with Microsoft")
   await evaluate(`(() => {

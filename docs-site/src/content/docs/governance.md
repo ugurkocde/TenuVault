@@ -122,6 +122,8 @@ The findings stay those of the last scan until you scan again: a newer backup do
 
 The latest scan shows when it was collected, the source backup, how many objects were inspected, how many findings are definite and possible, and when the Settings Catalog was checked. Types that were not collected are shown as not collected, not as clean. Group membership, filters and device state are not collected, so overlaps that depend on them stay possible, never proven. When the Settings Catalog cannot be read during a scan, deprecated settings are shown as a check that could not be made, never as clean.
 
+The unresolved groups check uses delegated [group read access](/security/permissions/#group-read-groupmemberreadall) to check whether referenced groups still exist. If permission is missing, group references appear as unknown. After granting admin consent, select **Check again** in **Settings > Services and permissions** and run a new scan.
+
 Use the filters above the findings to narrow the list:
 
 * **Status**: open and acknowledged, all, or one status.
@@ -158,6 +160,8 @@ With MSP, the **Fleet summary** section shows stored findings per customer tenan
 ## Accepted deviations
 
 **Accepted deviations** is one read-only register of what this tenant knowingly does differently: active customizations, hygiene findings a reviewer acknowledged or marked false positive, and approved standard exceptions. Each entry shows its setting, policy, owner or approver, reason, when it was decided, the age of its evidence, and its expiry where one is recorded. Expired entries sort first and are marked **Expired**; they need a new decision on their owning screen. Filter by **Kind** or **Expired only**, and use **Export CSV** or **Export JSON** to save the register as shown. The register changes nothing itself.
+
+OpenIntuneBaseline adds a documented customization when you accept a setting in **Policy Validation** or select **Keep this version** in **Existing Deployment**. Open the linked workflow to review or undo the decision. Accepted settings count as matching in the OpenIntuneBaseline score when the saved validation shows the accepted value.
 
 ## Customizations and golden standards
 

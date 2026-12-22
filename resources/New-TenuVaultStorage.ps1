@@ -62,11 +62,12 @@
 
 .PARAMETER BackupReaderAppId
     Application (client) ID of the TenuVault Backup Reader. When set, the script also:
-      * creates the backup container "intune-backups" (the reader cannot create it)
+      * creates the backup containers "intune-backups" and "intune-backups-large" (the reader cannot create them)
       * creates the custom role "TenuVault Backup Writer" (read and write blobs, no delete)
         and assigns it to the Backup Reader on that container only
       * turns on blob versioning, so a blob the reader overwrites keeps its previous version,
-        and adds a lifecycle rule that removes previous versions after -VersionRetentionDays
+        and without -Immutable adds a lifecycle rule that removes previous versions after
+        -VersionRetentionDays, unless one already exists
     The reader never deletes backups. Retention runs on the next backup made with an admin's
     sign-in. This needs Owner, or Contributor plus User Access Administrator, on the resource
     group: User Access Administrator covers the custom role and its assignment, Contributor
@@ -74,13 +75,14 @@
 
 .PARAMETER VersionRetentionDays
     Days previous blob versions are kept before the lifecycle rule removes them. Only with
-    -BackupReaderAppId. Default: 30. With -Immutable, this is raised to at least the
-    immutable policy period.
+    -BackupReaderAppId and without -Immutable. Default: 30.
 
 .PARAMETER Immutable
-    Enables blob versioning and creates a default time-based policy on intune-backups.
-    Adds a lifecycle rule for previous blob versions based on the immutable policy period.
-    Use a new container or one that already supports version-level immutability. The
+    Enables blob versioning and creates a default time-based policy on intune-backups and
+    intune-backups-large.
+    Microsoft documents that lifecycle rules do not delete blobs in an immutable container,
+    so expect to delete previous versions yourself once their protection has ended.
+    Use new containers or ones that already support version-level immutability. The
     script creates the policy unlocked for testing. Lock it in Azure after verification.
 
 .PARAMETER ImmutableDays
@@ -114,6 +116,29 @@ param(
     [switch]$Immutable,
     [ValidateRange(1, 146000)][int]$ImmutableDays = 30
 )
+
+# Keep this check aligned with backupArchiveRisk in src/shared/backup-storage-tier.ts.
+# Both setup scripts are distributed as standalone downloads.
+function Test-TenuVaultBackupArchiveRisk {
+    param([string]$DefaultTier, [object[]]$Rules)
+    if ($DefaultTier -eq "Archive") { return $true }
+    $backupPrefixes = @("intune-backups/", "intune-backups-large/")
+    foreach ($rule in $Rules) {
+        if (-not $rule -or $rule.Enabled -eq $false) { continue }
+        $actions = $rule.Definition.Actions
+        if ($null -eq $actions.BaseBlob.TierToArchive -and $null -eq $actions.Version.TierToArchive -and $null -eq $actions.Snapshot.TierToArchive) { continue }
+        $filters = $rule.Definition.Filters
+        if ($filters.BlobTypes.Count -and $filters.BlobTypes -cnotcontains "blockBlob") { continue }
+        if (-not $filters.PrefixMatch.Count) { return $true }
+        foreach ($prefix in $filters.PrefixMatch) {
+            if ($prefix -isnot [string]) { continue }
+            foreach ($backup in $backupPrefixes) {
+                if ($backup.StartsWith($prefix, [StringComparison]::Ordinal) -or $prefix.StartsWith($backup, [StringComparison]::Ordinal)) { return $true }
+            }
+        }
+    }
+    return $false
+}
 
 $ErrorActionPreference = "Stop"
 
@@ -156,8 +181,8 @@ foreach ($module in "Az.Accounts", "Az.Resources", "Az.Storage") {
         Install-Module $module -Scope CurrentUser -Force -AllowClobber
     }
 }
-if ($Immutable -and -not (Get-Module -ListAvailable -Name Az.Storage | Where-Object { $_.Version -ge [version]"3.12.0" })) {
-    throw "Immutable storage requires Az.Storage 3.12.0 or later. Update Az.Storage and run the script again."
+if ($Immutable -and -not (Get-Command New-AzRmStorageContainer).Parameters.ContainsKey("EnableImmutableStorageWithVersioning")) {
+    throw "Immutable storage requires Az.Storage 4.1.0 or later. Run Update-Module Az.Storage, open a new PowerShell window and run the script again."
 }
 
 if (-not (Get-AzContext)) { Connect-AzAccount | Out-Null }
@@ -199,6 +224,20 @@ $secureSettings = @{
     EnableHttpsTrafficOnly = $true
 }
 
+# The default policy of the account, if it protects new backups long enough. A container policy takes precedence over
+# it and starts unlocked, so the script stops instead of replacing a shorter one that is locked.
+function Get-TenuVaultInheritedPolicy {
+    param($Account)
+    $default = $Account.ImmutableStorageWithVersioning.ImmutabilityPolicy
+    if (-not $Account.ImmutableStorageWithVersioning.Enabled -or -not $default -or $default.State -eq "Disabled") { return }
+    if ($default.ImmutabilityPeriodSinceCreationInDays -ge $ImmutableDays) { return $default }
+    if ($default.State -eq "Locked") {
+        throw "The storage account has a locked default policy of $($default.ImmutabilityPeriodSinceCreationInDays) days. Extend it to $ImmutableDays days in Azure, or pass -ImmutableDays $($default.ImmutabilityPeriodSinceCreationInDays) to use it as it is."
+    }
+}
+
+$backupContainers = @("intune-backups", "intune-backups-large")
+$existingContainers = @{}
 $account = Get-AzStorageAccount -ResourceGroupName $ResourceGroupName -Name $StorageAccountName -ErrorAction SilentlyContinue
 if (-not $account) {
     $availability = Get-AzStorageAccountNameAvailability -Name $StorageAccountName
@@ -218,8 +257,32 @@ if (-not $account) {
     if ($account.Sku.Name -ne $Sku) {
         Write-Warning "Existing redundancy is $($account.Sku.Name); the requested $Sku is not applied to an existing account and was left unchanged."
     }
-    if ($account.AccessTier -ne "Hot") {
-        Write-Warning "Existing access tier is $($account.AccessTier); it was left unchanged. TenuVault retention deletes and rewrites blobs often, which suits the Hot tier."
+    if ($Immutable) {
+        if ($account.Kind -ne "StorageV2" -or $account.EnableHierarchicalNamespace -or $account.EnableNfsV3 -or $account.EnableSftp) {
+            throw "Immutable backups need a StorageV2 account without hierarchical namespace, NFS or SFTP."
+        }
+        # Checked before the first change, so an account or container that does not fit is left as it is.
+        # The list tells a missing container from one that could not be read.
+        $containerNames = @(Get-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName | ForEach-Object { $_.Name })
+        foreach ($container in $backupContainers) {
+            if ($containerNames -notcontains $container) { continue }
+            $backupContainer = Get-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Name $container
+            $versioning = $backupContainer.ImmutableStorageWithVersioning
+            if ($versioning -and $versioning.MigrationState -eq "InProgress") {
+                throw "A version-level immutability migration for '$container' is in progress. Wait for Azure to complete it, then run this script again."
+            }
+            if (-not $versioning -or -not $versioning.Enabled) {
+                throw "The existing '$container' container needs a version-level immutability migration. Follow Microsoft's migration steps in Azure or choose a new storage account. The script does not migrate containers."
+            }
+            if ($backupContainer.HasImmutabilityPolicy) {
+                $existingPolicy = Get-AzRmStorageContainerImmutabilityPolicy -Container $backupContainer
+                if ($existingPolicy.ImmutabilityPeriodSinceCreationInDays -lt $ImmutableDays) {
+                    throw "The existing Azure policy for '$container' is shorter than $ImmutableDays days. Review and extend it in Azure before rerunning this script."
+                }
+            }
+            $existingContainers[$container] = $backupContainer
+        }
+        if (@($backupContainers | Where-Object { -not $existingContainers[$_].HasImmutabilityPolicy }).Count) { Get-TenuVaultInheritedPolicy $account | Out-Null }
     }
     $needsSecureSettings = $account.MinimumTlsVersion -ne "TLS1_2" -or $account.AllowBlobPublicAccess -ne $false -or `
         $account.AllowSharedKeyAccess -ne $false -or $account.EnableHttpsTrafficOnly -ne $true
@@ -234,26 +297,33 @@ if (-not $account) {
     return
 }
 
-$container = "intune-backups"
-if ($Immutable) {
-    if ($account.Kind -ne "StorageV2" -or $account.EnableHierarchicalNamespace -or $account.EnableNfsV3 -or $account.EnableSftp) {
-        throw "Immutable backups need a StorageV2 account without hierarchical namespace, NFS or SFTP."
+# Azure replaces all lifecycle rules at once, so rules that could not be read must not count as none.
+function Get-TenuVaultLifecyclePolicy {
+    try {
+        return Get-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -ErrorAction Stop
+    } catch {
+        # Only the Backup Reader step writes lifecycle rules. Otherwise just the Archive warning needs them.
+        if ($BackupReaderAppId -and -not $Immutable -and "$($_.Exception.Response.StatusCode)" -ne "NotFound") { throw "The lifecycle rules of '$StorageAccountName' could not be read: $($_.Exception.Message) Run this script again." }
     }
-    $backupContainer = Get-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Name $container -ErrorAction SilentlyContinue
-    if ($backupContainer) {
-        $versioning = $backupContainer.ImmutableStorageWithVersioning
-        if ($versioning -and $versioning.MigrationState -eq "InProgress") {
-            throw "A version-level immutability migration for '$container' is in progress. Wait for Azure to complete it, then run this script again."
-        }
-        if (-not $versioning -or -not $backupContainer.ImmutableStorageWithVersioning.Enabled) {
-            throw "The existing '$container' container needs a version-level immutability migration. Follow Microsoft's migration steps in Azure or choose a new storage account. The script does not migrate containers."
-        }
+}
+# Every write sends all rules back through the installed Az.Storage. An older one drops actions it does not know.
+function Set-TenuVaultLifecycleRules {
+    param($Rules, $Existing)
+    $actionType = "Microsoft.Azure.Commands.Management.Storage.Models.PSManagementPolicyBaseBlob" -as [type]
+    if ($actionType -and -not $actionType.GetProperty("TierToCold") -and @($Existing | Where-Object { $_ }).Count) {
+        throw "The storage account has lifecycle rules, and the installed Az.Storage module could drop parts of them. Run Update-Module Az.Storage, open a new PowerShell window and run this script again."
     }
+    Set-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Rule $Rules | Out-Null
+}
+$policy = Get-TenuVaultLifecyclePolicy
+if (Test-TenuVaultBackupArchiveRisk -DefaultTier $account.AccessTier -Rules $policy.Rules) {
+    Write-Warning "Archived backups cannot be read until rehydrated, which can take hours. Restore, drift and change reports that need those backups will fail. Use Hot, Cool or Cold and keep backup blobs out of Archive."
 }
 
 $blobService = Get-AzStorageBlobServiceProperty -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName
-$blobSoftDeleteMatches = $blobService.DeleteRetentionPolicy.Enabled -and $blobService.DeleteRetentionPolicy.Days -eq 7
-$containerSoftDeleteMatches = $blobService.ContainerDeleteRetentionPolicy.Enabled -and $blobService.ContainerDeleteRetentionPolicy.Days -eq 7
+# A longer window an administrator chose is kept.
+$blobSoftDeleteMatches = $blobService.DeleteRetentionPolicy.Enabled -and $blobService.DeleteRetentionPolicy.Days -ge 7
+$containerSoftDeleteMatches = $blobService.ContainerDeleteRetentionPolicy.Enabled -and $blobService.ContainerDeleteRetentionPolicy.Days -ge 7
 if (-not $blobSoftDeleteMatches -and $PSCmdlet.ShouldProcess($StorageAccountName, "Enable blob soft delete for 7 days")) {
     Enable-AzStorageBlobDeleteRetentionPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -RetentionDays 7 | Out-Null
 }
@@ -261,24 +331,36 @@ if (-not $containerSoftDeleteMatches -and $PSCmdlet.ShouldProcess($StorageAccoun
     Enable-AzStorageContainerDeleteRetentionPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -RetentionDays 7 | Out-Null
 }
 
-$immutablePolicy = $null
+$inheritedPolicy = $null
+$immutablePolicies = [ordered]@{}
 if ($Immutable) {
     if (-not $blobService.IsVersioningEnabled -and $PSCmdlet.ShouldProcess($StorageAccountName, "Enable blob versioning")) {
         Write-Host "Turning on blob versioning..."
         Update-AzStorageBlobServiceProperty -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -IsVersioningEnabled $true | Out-Null
     }
-    if (-not $backupContainer -and $PSCmdlet.ShouldProcess($StorageAccountName, "Create '$container' with version-level immutability support")) {
-        $backupContainer = New-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName `
-            -Name $container -EnableImmutableStorageWithVersioning
-    }
-    if ($backupContainer) {
+    foreach ($container in $backupContainers) {
+        $backupContainer = $existingContainers[$container]
+        if (-not $backupContainer -and $PSCmdlet.ShouldProcess($StorageAccountName, "Create '$container' with version-level immutability support")) {
+            $backupContainer = New-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName `
+                -Name $container -EnableImmutableStorageWithVersioning
+        }
+        if (-not $backupContainer) { continue }
+        # Azure overwrites an unlocked policy without asking, so look at both levels again, the container last.
+        $accountNow = Get-AzStorageAccount -ResourceGroupName $ResourceGroupName -Name $StorageAccountName
+        $backupContainer = Get-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Name $container
         if ($backupContainer.HasImmutabilityPolicy) {
-            $immutablePolicy = Get-AzRmStorageContainerImmutabilityPolicy -Container $backupContainer
-            if ($immutablePolicy.ImmutabilityPeriodSinceCreationInDays -lt $ImmutableDays) {
+            $immutablePolicies[$container] = Get-AzRmStorageContainerImmutabilityPolicy -Container $backupContainer
+            if ($immutablePolicies[$container].ImmutabilityPeriodSinceCreationInDays -lt $ImmutableDays) {
                 throw "The existing Azure policy for '$container' is shorter than $ImmutableDays days. Review and extend it in Azure before rerunning this script."
             }
+            continue
+        }
+        $accountPolicy = Get-TenuVaultInheritedPolicy $accountNow
+        if ($accountPolicy) {
+            $inheritedPolicy = $accountPolicy
+            Write-Host "'$container' inherits the $($inheritedPolicy.ImmutabilityPeriodSinceCreationInDays)-day policy of the storage account."
         } elseif ($PSCmdlet.ShouldProcess($StorageAccountName, "Set an unlocked $ImmutableDays-day policy on '$container'")) {
-            $immutablePolicy = Set-AzRmStorageContainerImmutabilityPolicy -Container $backupContainer -ImmutabilityPeriod $ImmutableDays
+            $immutablePolicies[$container] = Set-AzRmStorageContainerImmutabilityPolicy -Container $backupContainer -ImmutabilityPeriod $ImmutableDays
         }
     }
 }
@@ -373,13 +455,14 @@ $readerText = $null
 if ($BackupReaderAppId) {
     $reader = Get-AzADServicePrincipal -ApplicationId $BackupReaderAppId
     if (-not $reader) { throw "No service principal for application $BackupReaderAppId exists in this tenant. Run New-TenuVaultBackupReader.ps1 first." }
-    if (-not (Get-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Name $container -ErrorAction SilentlyContinue)) {
-        Write-Host "Creating the backup container '$container'..."
-        if ($PSCmdlet.ShouldProcess($StorageAccountName, "Create container $container")) {
-            New-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Name $container | Out-Null
+    foreach ($container in @("intune-backups", "intune-backups-large")) {
+        if (-not (Get-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Name $container -ErrorAction SilentlyContinue)) {
+            Write-Host "Creating the backup container '$container'..."
+            if ($PSCmdlet.ShouldProcess($StorageAccountName, "Create container $container")) {
+                New-AzRmStorageContainer -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Name $container | Out-Null
+            }
         }
     }
-
     # Write without delete: a stolen Backup Reader certificate cannot remove backups, and versioning
     # keeps what it overwrites. Custom roles are assignable at resource group scope at the narrowest.
     $roleName = "TenuVault Backup Writer"
@@ -435,12 +518,14 @@ if ($BackupReaderAppId) {
         }
     }
 
-    $containerScope = "$($account.Id)/blobServices/default/containers/$container"
-    if ($role) {
-        $existing = Get-AzRoleAssignment -ObjectId $reader.Id -RoleDefinitionName $roleName -Scope $containerScope -ErrorAction SilentlyContinue | Where-Object { $_.Scope -eq $containerScope }
-        if (-not $existing -and $PSCmdlet.ShouldProcess($containerScope, "Assign '$roleName' to the Backup Reader")) {
-            Write-Host "Assigning '$roleName' to the Backup Reader on the container..."
-            New-AzRoleAssignment -ObjectId $reader.Id -RoleDefinitionId $role.Id -Scope $containerScope | Out-Null
+    foreach ($container in @("intune-backups", "intune-backups-large")) {
+        $containerScope = "$($account.Id)/blobServices/default/containers/$container"
+        if ($role) {
+            $existing = Get-AzRoleAssignment -ObjectId $reader.Id -RoleDefinitionName $roleName -Scope $containerScope -ErrorAction SilentlyContinue | Where-Object { $_.Scope -eq $containerScope }
+            if (-not $existing -and $PSCmdlet.ShouldProcess($containerScope, "Assign '$roleName' to the Backup Reader")) {
+                Write-Host "Assigning '$roleName' to the Backup Reader on the container..."
+                New-AzRoleAssignment -ObjectId $reader.Id -RoleDefinitionId $role.Id -Scope $containerScope | Out-Null
+            }
         }
     }
     # Broader roles would let a stolen certificate delete backups; they are reported, not removed.
@@ -456,33 +541,60 @@ if ($BackupReaderAppId) {
             Update-AzStorageBlobServiceProperty -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -IsVersioningEnabled $true | Out-Null
         }
     }
-    $readerText = "can write to '$container' but not delete"
+    $readerText = "can write to both backup containers but not delete"
 }
 
-if ($Immutable -or $BackupReaderAppId) {
+# Azure does not apply lifecycle rules to immutable containers, so with -Immutable there is no rule to write.
+if ($BackupReaderAppId -and -not $Immutable) {
     $previousVersionDays = $VersionRetentionDays
-    if ($Immutable) {
-        $policyDays = $ImmutableDays
-        if ($immutablePolicy) { $policyDays = $immutablePolicy.ImmutabilityPeriodSinceCreationInDays }
-        $previousVersionDays = $policyDays
-        if ($BackupReaderAppId) {
-            $previousVersionDays = [Math]::Max($VersionRetentionDays, $policyDays)
-            if ($previousVersionDays -gt $VersionRetentionDays) {
-                Write-Host "Previous-version retention raised from $VersionRetentionDays to $previousVersionDays days to match the immutable policy."
-            }
-        }
-    }
     # Only previous versions age out; current backups are never deleted by the lifecycle rule.
     $ruleName = "tenuvault-previous-versions"
-    $policy = Get-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -ErrorAction SilentlyContinue
-    $rules = @($policy.Rules | Where-Object { $_.Name -ne $ruleName })
-    $current = $policy.Rules | Where-Object { $_.Name -eq $ruleName }
-    if ((-not $current -or -not $current.Enabled -or $current.Definition.Actions.Version.Delete.DaysAfterCreationGreaterThan -ne $previousVersionDays) -and
-        $PSCmdlet.ShouldProcess($StorageAccountName, "Make previous blob versions eligible for cleanup after $previousVersionDays days")) {
-        $action = Add-AzStorageAccountManagementPolicyAction -BlobVersionAction Delete -DaysAfterCreationGreaterThan $previousVersionDays
-        $filter = New-AzStorageAccountManagementPolicyFilter -PrefixMatch "$container/" -BlobType blockBlob
-        $rules += New-AzStorageAccountManagementPolicyRule -Name $ruleName -Action $action -Filter $filter
-        Set-AzStorageAccountManagementPolicy -ResourceGroupName $ResourceGroupName -StorageAccountName $StorageAccountName -Rule $rules | Out-Null
+    # Read again right before writing, so a rule added while this script ran is kept.
+    $policy = Get-TenuVaultLifecyclePolicy
+    $rules = @($policy.Rules | Where-Object { $_ })
+    $current = $rules | Where-Object { $_.Name -ceq $ruleName } # Azure distinguishes case in rule names and prefixes.
+    if (-not $current) {
+        $versionRuleText = "lifecycle rule for previous backup versions older than $previousVersionDays days"
+        if ($PSCmdlet.ShouldProcess($StorageAccountName, "Make previous blob versions eligible for cleanup after $previousVersionDays days")) {
+            $action = Add-AzStorageAccountManagementPolicyAction -BlobVersionAction Delete -DaysAfterCreationGreaterThan $previousVersionDays
+            $filter = New-AzStorageAccountManagementPolicyFilter -PrefixMatch @("intune-backups/", "intune-backups-large/") -BlobType blockBlob
+            $rules += New-AzStorageAccountManagementPolicyRule -Name $ruleName -Action $action -Filter $filter
+            Set-TenuVaultLifecycleRules $rules $policy.Rules
+        }
+    } else {
+        # Only a rule exactly as this script writes it is adjusted. Azure applies every action to every prefix, so a
+        # change to a customized rule could delete current backups or reach other containers.
+        $actions = $current.Definition.Actions
+        $filters = $current.Definition.Filters
+        $delete = $actions.Version.Delete
+        $otherActions = @($actions.BaseBlob, $actions.Snapshot, $actions.Version.TierToCool, $actions.Version.TierToCold, $actions.Version.TierToArchive, $actions.Version.TierToHot | Where-Object { $_ }).Count
+        $prefixes = @($filters.PrefixMatch | Where-Object { $_ })
+        $coversFirst = $prefixes -ccontains "intune-backups/"
+        $coversLarge = $prefixes -ccontains "intune-backups-large/"
+        $ownFilters = $coversFirst -and $prefixes.Count -eq $(if ($coversLarge) { 2 } else { 1 }) -and
+            ($filters.BlobTypes -join ",") -eq "blockBlob" -and -not @($filters.BlobIndexMatch | Where-Object { $_ }).Count
+        if (-not $current.Enabled) {
+            $versionRuleText = "the lifecycle rule for previous backup versions is disabled, so they stay until someone deletes them"
+            Write-Warning "The lifecycle rule '$ruleName' is disabled and was left that way. Previous versions stay until someone deletes them."
+        } elseif (-not $delete -or $otherActions -or -not $ownFilters) {
+            $versionRuleText = "the lifecycle rule for previous backup versions was customized and left as it is"
+            Write-Warning "The lifecycle rule '$ruleName' was customized and was left as it is. Check in Azure that it covers previous versions in intune-backups and intune-backups-large."
+        } else {
+            # Only an explicit -VersionRetentionDays changes the period of an existing rule.
+            if (-not $PSBoundParameters.ContainsKey("VersionRetentionDays")) { $previousVersionDays = $delete.DaysAfterCreationGreaterThan }
+            $versionRuleText = "lifecycle rule for previous backup versions older than $previousVersionDays days"
+            # A rule for the first container alone comes from an earlier version of this script or from an administrator who
+            # wants to keep the versions of large backups, so its scope is not widened here.
+            if (-not $coversLarge) {
+                $versionRuleText += ", only in intune-backups"
+                Write-Warning "The lifecycle rule '$ruleName' covers only intune-backups. To remove previous versions of large backups as well, add the prefix intune-backups-large/ to it in Azure."
+            }
+            if ($delete.DaysAfterCreationGreaterThan -ne $previousVersionDays -and
+                $PSCmdlet.ShouldProcess($StorageAccountName, "Make previous blob versions eligible for cleanup after $previousVersionDays days")) {
+                $delete.DaysAfterCreationGreaterThan = $previousVersionDays
+                Set-TenuVaultLifecycleRules $rules $policy.Rules
+            }
+        }
     }
 }
 
@@ -512,13 +624,24 @@ Write-Host "  Region:           $($account.Location)"
 Write-Host "  Firewall:         $firewallText"
 if ($readerText) { Write-Host "  Backup Reader:    $readerText" }
 if (($Immutable -or $BackupReaderAppId) -and -not $WhatIfPreference) {
-    Write-Host "  Blob versioning:   enabled; previous backup versions are eligible for lifecycle cleanup after $previousVersionDays days"
+    if ($Immutable) { $versionRuleText = "previous backup versions stay until someone deletes them after their protection has ended" }
+    Write-Host "  Blob versioning:   enabled; $versionRuleText"
 }
-if ($immutablePolicy) {
-    Write-Host "  Immutable storage: $($immutablePolicy.ImmutabilityPeriodSinceCreationInDays) days ($($immutablePolicy.State)) for new backup blob versions"
+foreach ($container in $immutablePolicies.Keys) {
+    $immutablePolicy = $immutablePolicies[$container]
+    Write-Host "  Immutable storage: $container, $($immutablePolicy.ImmutabilityPeriodSinceCreationInDays) days ($($immutablePolicy.State)) for new backup blob versions"
+}
+if ($inheritedPolicy) {
+    Write-Host "  Immutable storage: containers without their own policy use the storage account's $($inheritedPolicy.ImmutabilityPeriodSinceCreationInDays) days ($($inheritedPolicy.State))"
+    if ($inheritedPolicy.State -eq "Unlocked") {
+        Write-Host "  After testing, lock that policy on the storage account under Data protection in Azure."
+    }
+}
+if ($immutablePolicies.Count) {
     Write-Host "  Once locked, nobody can delete a protected blob version before it expires."
-    if ($immutablePolicy.State -eq "Unlocked") {
-        Write-Host "  After testing, open '$container' > Access policy in Azure and select 'Lock policy'."
+    $unlocked = @($immutablePolicies.Keys | Where-Object { $immutablePolicies[$_].State -eq "Unlocked" })
+    if ($unlocked) {
+        Write-Host "  After testing, open $($unlocked -join ' and ') > Access policy in Azure and select 'Lock policy'."
     }
 }
 Write-Host ""

@@ -1,6 +1,6 @@
 ---
 title: "Encryption and recovery key"
-description: How TenuVault protects Intune backups on your device and in your Azure storage account, and when you need the recovery key.
+description: How TenuVault protects configuration and directory backups on your device and in your Azure storage account, and when you need the recovery key.
 ---
 
 TenuVault encrypts every backup it keeps on your device. Backups in your own Azure storage account are stored as plain JSON policies: Azure encrypts them at rest, and your Azure role assignments decide who can read them. The recovery key only matters for backups on this device, and for older Azure backups that an earlier TenuVault version encrypted. This page explains what is protected, how, and how to use the recovery key.
@@ -136,9 +136,11 @@ The **Download** button on a backup creates a ZIP file with the backup's content
 
 ## If TenuVault cannot unlock its data
 
-If the operating system refuses access to TenuVault's encrypted store, for example because a macOS Keychain prompt was denied or the data was created by another Windows user, TenuVault shows **TenuVault cannot unlock its saved data.** with two choices:
+If the operating system refuses access, for example because a macOS Keychain prompt was denied, TenuVault shows **TenuVault cannot unlock its saved data.** and closes. Nothing is changed. Allow access, then start TenuVault again. When TenuVault was started in the background, at sign-in or for a scheduled backup, it closes without this message.
 
-* **Quit:** nothing is changed. Fix the cause (allow Keychain access, or start TenuVault as the user who created the data) and start again.
+If the operating system gives access but the saved data cannot be decrypted, for example because another Windows or macOS user created it or the macOS Keychain was replaced, the same message offers two choices:
+
+* **Quit:** nothing is changed. Fix the cause, for example by starting TenuVault as the user who created the data, and start again.
 * **Delete backup key and start over:** the unreadable data is kept aside as a backup file and TenuVault starts empty. This deletes the backup encryption key from the active app state, along with your sign-ins and license. Backups on this device become unreadable unless you exported their recovery key, and so do Azure backups that an earlier TenuVault version encrypted with it. Azure backups made by this version stay readable. You sign in to your tenants and activate your license again.
 
 To save the key before starting over, choose **Quit**, restore access to the saved data, then use **Settings** > **Storage and recovery** > **Save recovery key**. An unreadable saved-data copy does not replace an exported recovery key. If you already saved the key, use **Import a recovery key** in the same Settings section after starting over. Starting over leaves the backup files in their folder or Azure storage account.

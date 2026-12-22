@@ -1,3 +1,6 @@
+import { emptyIntuneRead, withServerDate } from "./helpers"
+import { containerProperties } from "./fixtures/container-properties"
+import { createHash } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { BackupEngine, verifyStorageAccess } from "../src/main/backup/engine"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
@@ -18,12 +21,15 @@ const request = {
 
 function requestTimers() {
   vi.useFakeTimers()
+  // Use the upper edge of jitter for timing and outage-bound assertions.
+  vi.spyOn(Math, "random").mockReturnValue(0.999999999)
 }
 
 function setup(override: (url: URL, init?: RequestInit) => Response | Promise<Response> | undefined, concurrency?: number) {
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
-    return override(url, init) ?? (url.hostname === "graph.microsoft.com" ? Response.json({ value: [] }) : new Response(null, { status: 201 }))
+    const response = await (override(url, init) ?? (url.hostname === "graph.microsoft.com" ? emptyIntuneRead(url.pathname) : new Response(null, { status: 201 })))
+    return withServerDate(response, new Date())
   })
   const engine = new BackupEngine({ fetch: fetchImpl, getToken: async () => "token", concurrency })
   return { engine, fetchImpl }
@@ -36,7 +42,7 @@ function azureBridge(networkFetch: typeof fetch): typeof fetch {
   return createBridgedFetch({
     dispatch: async () => new Response(),
     getDelegatedToken: async () => ({ accessToken: "token", expiresOn: null }),
-    fetch: legacyAzureReader(withNetworkErrors((input, init) => networkFetch(new Request(input, init))), () => [master]),
+    fetch: legacyAzureReader(withNetworkErrors(async (input, init) => withServerDate(await networkFetch(new Request(input, init)), new Date())), () => [master]),
   })
 }
 
@@ -128,7 +134,7 @@ describe("backup request recovery", () => {
       const url = new URL(sent.url)
       if (url.hostname === "graph.microsoft.com") {
         if (url.pathname.endsWith("/deviceConfigurations")) return Response.json({ value: items })
-        return Response.json(items[0])
+        return Response.json({ ...items[0], assignments: [] })
       }
       if (sent.method === "PUT" && !url.search) uploads.set(decodeURIComponent(url.pathname), { type: sent.headers.get("content-type"), body: await sent.text() })
       return new Response(null, { status: 201 })
@@ -154,7 +160,7 @@ describe("backup request recovery", () => {
     const networkFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input))
       if (url.pathname.endsWith("/deviceConfigurations")) return Response.json({ value: items })
-      return Response.json({ id: url.pathname.split("/").at(-1) })
+      return Response.json({ id: url.pathname.split("/").at(-1), assignments: [] })
     })
     const handleLocalBlob = vi.fn(async (sent: Request) => {
       if (new URL(sent.url).search) return new Response(null, { status: 201 })
@@ -243,7 +249,7 @@ describe("backup request recovery", () => {
       if (!hanging) return
       if (url.hostname === "graph.microsoft.com") {
         if (url.pathname.endsWith("/deviceConfigurations")) return Response.json({ value: items })
-        return Response.json({ id: url.pathname.split("/").at(-1) })
+        return Response.json({ id: url.pathname.split("/").at(-1), assignments: [] })
       }
       if (url.search || url.pathname.endsWith(BACKUP_OWNER_FILE)) return
       signals.push(init!.signal!)
@@ -285,7 +291,7 @@ describe("backup request recovery", () => {
     const { engine, fetchImpl } = setup((url, init) => {
       if (url.hostname === "graph.microsoft.com") {
         if (url.pathname.endsWith("/deviceConfigurations")) return Response.json({ value: items })
-        if (service === "blob") return Response.json({ id: url.pathname.split("/").at(-1) })
+        if (service === "blob") return Response.json({ id: url.pathname.split("/").at(-1), assignments: [] })
       } else if (service === "Graph" || url.search || url.pathname.endsWith(BACKUP_OWNER_FILE)) return
       signals.push(init!.signal!)
       return new Response(new ReadableStream(), { status: 503 })
@@ -312,7 +318,7 @@ describe("backup request recovery", () => {
     const { engine } = setup((url) => {
       if (url.hostname === "graph.microsoft.com") {
         if (url.pathname.endsWith("/deviceConfigurations")) return Response.json({ value: Array.from({ length: 8 }, (_, index) => ({ id: `policy-${index}`, displayName: `Policy ${index}` })) })
-        if (service === "blob") return Response.json({ id: url.pathname.split("/").at(-1) })
+        if (service === "blob") return Response.json({ id: url.pathname.split("/").at(-1), assignments: [] })
       } else if (service === "Graph" || url.search || url.pathname.endsWith(BACKUP_OWNER_FILE)) return
       failures++
       return new Response(new ReadableStream({ start(controller) { controller.error(new TypeError("Connection reset while reading body")) } }), { status: 503 })
@@ -343,7 +349,7 @@ describe("backup request recovery", () => {
     const networkFetch = vi.fn(async (input: RequestInfo | URL) => {
       const sent = input as Request
       const url = new URL(sent.url)
-      if (url.hostname === "graph.microsoft.com") return Response.json({ value: [] })
+      if (url.hostname === "graph.microsoft.com") return emptyIntuneRead(url.pathname)
       if (url.search) {
         if (sent.method === "PUT") return new Response(null, { status: 201 })
         return new Response(`<EnumerationResults><Blobs>${prefixes.map(prefix => `<BlobPrefix><Name>${prefix}</Name></BlobPrefix>`).join("")}</Blobs></EnumerationResults>`)
@@ -366,7 +372,7 @@ describe("backup request recovery", () => {
     // Each unreadable manifest, then the folder's marker (none here), read once.
     expect(reads).toBe(16)
     expect(deletes).toBe(0)
-    expect(job.log.join("\n")).toContain(`Could not read the metadata of 8 older backups: ${message.replace(/\.$/, "")}. They were left in place.`)
+    expect(job.log.join("\n")).toContain(`Could not read the metadata of 8 older backups: ${message.replace(/\.$/, "")}. Older backups were left in place.`)
     expect(job.log.join("\n")).not.toContain("Could not remove old backups")
     expect(job.log.join("\n")).not.toMatch(/did not respond|network stopped responding/)
     const manifestUrl = new URL(`https://contoso.blob.core.windows.net/intune-backups/${job.backupFolder}/metadata.json`)
@@ -381,7 +387,7 @@ describe("backup request recovery", () => {
     expect(saved.get(manifestUrl.pathname)).toBe(committed)
   })
 
-  it("still removes the other expired backups when one metadata blob cannot be decrypted", async () => {
+  it("keeps every expired backup when one metadata blob cannot be decrypted", async () => {
     requestTimers()
     vi.setSystemTime(new Date("2026-10-11T12:00:00Z"))
     const saved = new Map<string, Uint8Array>()
@@ -396,7 +402,7 @@ describe("backup request recovery", () => {
     const networkFetch = vi.fn(async (input: RequestInfo | URL) => {
       const sent = input as Request
       const url = new URL(sent.url)
-      if (url.hostname === "graph.microsoft.com") return Response.json({ value: [] })
+      if (url.hostname === "graph.microsoft.com") return emptyIntuneRead(url.pathname)
       if (url.search) {
         if (sent.method === "PUT") return new Response(null, { status: 201 })
         const params = url.searchParams
@@ -414,7 +420,7 @@ describe("backup request recovery", () => {
         return new Response(null, { status: 202 })
       }
       const body = saved.get(url.pathname)
-      return body ? new Response(new Uint8Array(body)) : new Response(null, { status: 404 })
+      return body ? new Response(new Uint8Array(body), { headers: { etag: '"fixture"' } }) : new Response(null, { status: 404 })
     })
     const engine = new BackupEngine({ fetch: azureBridge(networkFetch), getToken: async () => "token", retentionDays: () => 30 })
     const job = engine.start(request)
@@ -422,15 +428,9 @@ describe("backup request recovery", () => {
     expect(job).toMatchObject({ status: "Completed", progress: 100, progressMessage: "Backup completed with 1 warning" })
     expect(job.exception).toBeUndefined()
     const log = job.log.join("\n")
-    // The newest readable backup is kept because it holds types this backup leaves out; the oldest is removed.
-    expect(log).toContain("Removed 1 backup older than 30 days.")
-    expect(log).toContain("Kept 1 older backup because it holds the newest copy of types this backup leaves out.")
-    expect(log).toContain(`Could not read the metadata of 1 older backup: ${LEGACY_SEALED_MESSAGE.replace(/\.$/, "")}. It was left in place.`)
-    expect(log).not.toContain("Could not remove old backups")
-    expect(log).not.toContain("not recorded as this tenant's")
-    expect(deleted.filter(path => path.includes("backup-2026-08-01-"))).toHaveLength(2)
-    expect(deleted.filter(path => path.includes("backup-2026-08-02-"))).toHaveLength(0)
-    expect(deleted.filter(path => path.includes("backup-2026-08-03-"))).toHaveLength(0)
+    expect(log).toContain(`Could not read the metadata of 1 older backup: ${LEGACY_SEALED_MESSAGE.replace(/\.$/, "")}. Older backups were left in place.`)
+    expect(log).not.toContain("Removed")
+    expect(deleted).toEqual([])
     expect([...saved.keys()].filter(path => path.includes("backup-2026-08-02-"))).toHaveLength(2)
   })
 
@@ -449,7 +449,7 @@ describe("backup request recovery", () => {
     const networkFetch = vi.fn(async (input: RequestInfo | URL) => {
       const sent = input as Request
       const url = new URL(sent.url)
-      if (url.hostname === "graph.microsoft.com") return Response.json({ value: [] })
+      if (url.hostname === "graph.microsoft.com") return emptyIntuneRead(url.pathname)
       if (url.search) {
         if (sent.method === "PUT") return new Response(null, { status: 201 })
         const params = url.searchParams
@@ -475,7 +475,6 @@ describe("backup request recovery", () => {
     expect(job).toMatchObject({ status: "Completed", progress: 100, progressMessage: "Backup completed with 1 warning" })
     expect(deleted).toHaveLength(0)
     const log = job.log.join("\n")
-    expect(log).toContain("Kept 1 older backup not recorded as this tenant's")
     expect(log).toContain("Could not read the metadata of 1 older backup")
     expect(log).not.toContain("Removed")
   })
@@ -529,7 +528,7 @@ describe("backup request recovery", () => {
     const oldManifest = `/intune-backups/${oldPrefix}metadata.json`
     const oldPolicy = `/intune-backups/${oldPrefix}DeviceConfigurations/Old.json`
     const saved = new Map([
-      [oldManifest, JSON.stringify({ Status: "Success", TenantId: TENANT, Scope: { Excluded: request.scope.excluded } })],
+      [oldManifest, JSON.stringify({ Status: "Success", TenantId: TENANT, Scope: { Excluded: request.scope.excluded }, Items: { "DeviceConfigurations/old": { file: "Old.json", sha256: createHash("sha256").update(JSON.stringify({ id: "old" })).digest("hex") } } })],
       [oldPolicy, JSON.stringify({ id: "old" })],
     ])
     const original = new Map(saved)
@@ -546,13 +545,15 @@ describe("backup request recovery", () => {
         signals.push(init!.signal!)
         return new Promise(() => {})
       }
+      const properties = containerProperties(url, init?.method)
+      if (properties) return properties
       if (init?.method === "GET" && url.search) {
         const entries = url.searchParams.get("delimiter") === "/"
           ? `<BlobPrefix><Name>${oldPrefix}</Name></BlobPrefix>`
-          : [oldManifest, oldPolicy].map(path => `<Blob><Name>${path.slice("/intune-backups/".length)}</Name></Blob>`).join("")
+          : [...saved.keys()].filter(path => path.startsWith(`/intune-backups/${url.searchParams.get("prefix")}`)).map(path => `<Blob><Name>${path.slice("/intune-backups/".length)}</Name><Properties><Etag>"fixture"</Etag></Properties></Blob>`).join("")
         return new Response(`<EnumerationResults><Blobs>${entries}</Blobs></EnumerationResults>`)
       }
-      if (init?.method === "GET") return new Response(saved.get(url.pathname), { headers: { "content-type": "application/json" } })
+      if (init?.method === "GET") return new Response(saved.get(url.pathname), { headers: { "content-type": "application/json", etag: '"fixture"' } })
       if (init?.method === "DELETE") saved.delete(url.pathname)
     })
     const engine = new BackupEngine({ fetch: fetchImpl, getToken: async () => "token", retentionDays: () => 30 })
@@ -565,8 +566,12 @@ describe("backup request recovery", () => {
     expect(job).toMatchObject({ status: "Completed", progress: 100, progressMessage: "Backup completed with 1 warning" })
     expect(job.endTime).toBeDefined()
     expect(job.exception).toBeUndefined()
-    expect(job.log.filter(line => line.includes("Could not remove old backups:"))).toHaveLength(1)
-    expect(job.log.join("\n")).toContain("Backup request timed out after 90 seconds. Check your connection and retry. They will be reconsidered on the next run.")
+    if (failure === "metadata read") {
+      expect(job.log.join("\n")).toContain("Could not read the metadata of 1 older backup: Backup request timed out after 90 seconds.")
+    } else {
+      expect(job.log.filter(line => line.includes("Could not remove old backups:"))).toHaveLength(1)
+      expect(job.log.join("\n")).toContain("Backup request timed out after 90 seconds. Check your connection and retry. They will be reconsidered on the next run.")
+    }
     expect(signals).toHaveLength(3)
     expect(signals.every(signal => signal.aborted)).toBe(true)
     expect(saved.get(manifest)).toBe(committed)
@@ -574,7 +579,7 @@ describe("backup request recovery", () => {
     for (const [path, body] of original) expect(saved.get(path)).toBe(body)
     const deletes = fetchImpl.mock.calls.filter(([, init]) => init?.method === "DELETE")
     expect(deletes).toHaveLength(failure === "delete" ? 3 : 0)
-    expect(deletes.every(([input]) => new URL(String(input)).pathname === oldManifest)).toBe(true)
+    expect(deletes.every(([input]) => new URL(String(input)).pathname === oldPolicy)).toBe(true)
     const calls = fetchImpl.mock.calls.length
     await vi.advanceTimersByTimeAsync(300_000)
     expect(fetchImpl.mock.calls).toHaveLength(calls)
@@ -600,10 +605,10 @@ describe("backup request recovery", () => {
       if (url.pathname.endsWith("/deviceConfigurations")) return Response.json({ value: [
         { id: "bad-1", displayName: "Bad 1" }, { id: "reset", displayName: "Reset" }, { id: "bad-2", displayName: "Bad 2" },
       ] })
-      if (url.pathname.endsWith("/reset")) return service === "blob" ? Response.json({ id: "reset" }) : new Promise<Response>(resolve => {
-        setTimeout(() => resolve(Response.json({ id: "reset" })), 4500)
+      if (url.pathname.endsWith("/reset")) return service === "blob" ? Response.json({ id: "reset", assignments: [] }) : new Promise<Response>(resolve => {
+        setTimeout(() => resolve(Response.json({ id: "reset", assignments: [] })), 4500)
       })
-      if (service === "blob") return Response.json({ id: url.pathname.split("/").at(-1) })
+      if (service === "blob") return Response.json({ id: url.pathname.split("/").at(-1), assignments: [] })
       failures.push(Date.now() - started)
       throw new TypeError("Connection reset")
     }, 2)
@@ -641,7 +646,7 @@ describe("backup request recovery", () => {
       if (url.pathname.endsWith("/deviceConfigurations")) return Response.json({ value: [
         { id: "bad-1", displayName: "Bad 1" }, { id: "saved", displayName: "Saved" }, { id: "bad-2", displayName: "Bad 2" },
       ] })
-      if (url.pathname.endsWith("/saved")) return Response.json({ id: "saved" })
+      if (url.pathname.endsWith("/saved")) return Response.json({ id: "saved", assignments: [] })
       return uploading.then(() => { throw new TypeError("Connection reset") })
     }, 2)
     const job = engine.start(request)
@@ -664,7 +669,7 @@ describe("backup request recovery", () => {
           { id: "saved", displayName: "Saved" },
           ...Array.from({ length: 8 }, (_, index) => ({ id: `hung-${index}`, displayName: `Hung ${index}` })),
         ] })
-        return Response.json({ id: url.pathname.split("/").at(-1) })
+        return Response.json({ id: url.pathname.split("/").at(-1), assignments: [] })
       }
       if (url.search || url.pathname.endsWith(BACKUP_OWNER_FILE)) return
       if (url.pathname.endsWith("/Saved.json")) {
@@ -698,13 +703,13 @@ describe("backup request recovery", () => {
         ...Array.from({ length: 6 }, (_, index) => ({ id: `bad-${index}`, displayName: `Bad ${index}` })),
         { id: "good", displayName: "Good" },
       ] })
-      if (url.pathname.endsWith("/good")) return Response.json({ id: "good" })
+      if (url.pathname.endsWith("/good")) return Response.json({ id: "good", assignments: [] })
       attempts++
       return new Response(null, { status, headers: { "Retry-After": "1" } })
     }, 1)
     const job = engine.start(request)
-    await vi.advanceTimersByTimeAsync(30_000)
-    expect(attempts).toBe(status === 404 ? 6 : 18)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(attempts).toBe(status === 429 ? 36 : status === 503 ? 18 : 6)
     expect(job.status).toBe("Completed")
     expect(job.exception).toBeUndefined()
     expect(metadata).toMatchObject({ Status: "CompletedWithWarnings", Failures: 6, ItemCounts: { TotalPolicies: 1 } })
@@ -726,7 +731,7 @@ describe("backup request recovery", () => {
           controller.close()
         } }))
       }
-      return Response.json({ id: url.pathname.split("/").at(-1) })
+      return Response.json({ id: url.pathname.split("/").at(-1), assignments: [] })
     }, 1)
     const job = engine.start(request)
     await vi.advanceTimersByTimeAsync(10_000)
@@ -745,7 +750,7 @@ describe("backup request recovery", () => {
         ...Array.from({ length: 6 }, (_, index) => ({ id: `bad-${index}`, displayName: `Bad ${index}` })),
         { id: "good", displayName: "Good" },
       ] })
-      if (url.pathname.endsWith("/good")) return Response.json({ id: "good" })
+      if (url.pathname.endsWith("/good")) return Response.json({ id: "good", assignments: [] })
       attempts++
       return new Response("Invalid JSON")
     }, 1)
@@ -766,7 +771,7 @@ describe("backup request recovery", () => {
           ...Array.from({ length: 6 }, (_, index) => ({ id: `bad-${index}`, displayName: `Bad ${index}` })),
           { id: "good", displayName: "Good" },
         ] })
-        return Response.json({ id: url.pathname.split("/").at(-1) })
+        return Response.json({ id: url.pathname.split("/").at(-1), assignments: [] })
       }
       if (!url.pathname.includes("/Bad")) return
       attempts++
@@ -800,7 +805,7 @@ describe("backup request recovery", () => {
       if (url.pathname.endsWith("/deviceConfigurations")) return Response.json({ value: [
         { id: "waiting", displayName: "Waiting" }, { id: "bad-1", displayName: "Bad 1" }, { id: "bad-2", displayName: "Bad 2" },
       ] })
-      if (url.pathname.endsWith("/waiting")) return Response.json({ id: "waiting" })
+      if (url.pathname.endsWith("/waiting")) return Response.json({ id: "waiting", assignments: [] })
       return waitingUpload.then(() => { throw new TypeError("Connection reset") })
     }, 2)
     const job = engine.start(request)
@@ -860,7 +865,7 @@ describe("backup request recovery", () => {
       if (url.hostname === "graph.microsoft.com") {
         return url.pathname.endsWith("/deviceConfigurations")
           ? Response.json({ value: [{ id: "policy", displayName: "Policy" }] })
-          : Response.json({ id: "policy", displayName: "Policy" })
+          : Response.json({ id: "policy", displayName: "Policy", assignments: [] })
       }
       if (url.search) return new Response(null, { status: 201 })
       const target = url.pathname.endsWith(blob === "metadata" ? "/metadata.json" : "/Policy.json")
@@ -904,7 +909,7 @@ describe("backup request recovery", () => {
       if (url.hostname === "graph.microsoft.com") {
         return url.pathname.endsWith("/deviceConfigurations")
           ? Response.json({ value: [{ id: "bad", displayName: "Bad" }, { id: "good", displayName: "Good" }] })
-          : Response.json({ id: url.pathname.split("/").at(-1) })
+          : Response.json({ id: url.pathname.split("/").at(-1), assignments: [] })
       }
       if (url.search) return new Response(null, { status: 201 })
       if (url.pathname.endsWith("/Bad.json")) {
@@ -1018,7 +1023,7 @@ describe("backup request recovery", () => {
       const times = calls.get(id) ?? []
       times.push(Date.now() - started)
       calls.set(id, times)
-      return times.length <= 2 ? new Response(null, { status: 429, headers: { "Retry-After": "120" } }) : Response.json({ id })
+      return times.length <= 2 ? new Response(null, { status: 429, headers: { "Retry-After": "120" } }) : Response.json({ id, assignments: [] })
     }
     const engine = new BackupEngine({ fetch: fetchImpl, getToken: async (_tenant, _client, scope) => {
       if (scope.includes("graph.microsoft.com") && ++tokenCalls === 3) await new Promise(resolve => { setTimeout(resolve, 10_000) })
@@ -1083,7 +1088,7 @@ describe("backup request recovery", () => {
       const times = calls.get(id) ?? []
       times.push(Date.now() - started)
       calls.set(id, times)
-      if (times.length > 1) return Response.json({ id, displayName: id })
+      if (times.length > 1) return Response.json({ id, displayName: id, assignments: [] })
       const throttled = () => new Response(null, { status: 429, headers: { "Retry-After": id === "policy-0" || id === "policy-1" ? "120" : "60" } })
       return id === "policy-1" ? new Promise<Response>(resolve => { setTimeout(() => resolve(throttled()), 20_000) }) : throttled()
     })
@@ -1176,7 +1181,7 @@ describe("backup request recovery", () => {
         failedReads++
         throw new TypeError("Connection reset")
       }
-      return Response.json({ id: "good", displayName: "Good" })
+      return Response.json({ id: "good", displayName: "Good", assignments: [] })
     })
     const job = engine.start(request)
     await vi.advanceTimersByTimeAsync(3_000)

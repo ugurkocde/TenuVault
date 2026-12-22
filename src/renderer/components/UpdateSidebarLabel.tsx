@@ -1,3 +1,4 @@
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useRef, useState } from "react"
 import { Download, Loader2 } from "lucide-react"
 import type { UpdateStatus } from "../../shared/ipc"
@@ -13,6 +14,7 @@ import { cn } from "~/lib/utils"
  * offered here is the stable or nightly build the admin opted into.
  */
 export function UpdateSidebarLabel() {
+  const ui = useUiText()
   const [status, setStatus] = useState<UpdateStatus>({ state: "idle" })
   const [installRequested, setInstallRequested] = useState(false)
   const installStarted = useRef(false)
@@ -36,13 +38,13 @@ export function UpdateSidebarLabel() {
         if (installAttempt.current !== attempt) return
         installStarted.current = false
         setInstallRequested(false)
-        toast(error instanceof Error ? error.message : "Could not install the update.", "error")
+        toast(error instanceof Error ? error.message : ui("updateSidebarLabel.couldNotInstallTheUpdate"), "error")
       })
     } else if (status.state === "error") {
       installAttempt.current += 1
       installStarted.current = false
       setInstallRequested(false)
-      toast(`Update failed: ${status.message}`, "error")
+      toast(ui("updateSidebarLabel.updateFailedMessage", { message: uiKnown(status.message) }), "error")
     } else if (status.state !== "downloading") {
       // The pending update went away, for example after a channel change.
       installAttempt.current += 1
@@ -53,13 +55,13 @@ export function UpdateSidebarLabel() {
 
   if (status.state !== "downloading" && status.state !== "ready") return null
   const downloading = status.state === "downloading"
-  const label = !installRequested ? "Update available" : downloading ? `Downloading ${status.percent}%` : "Installing update"
+  const label = !installRequested ? ui("common.updateAvailable") : downloading ? ui("updateSidebarLabel.downloadingPercent", { percent: status.percent }) : ui("updateSidebarLabel.installingUpdate")
   // Each accessible name starts with the visible label, so speech input can target the button by what it says.
   const ariaLabel = !installRequested
-    ? `Update available: download and install TenuVault ${status.version}`
+    ? ui("updateSidebarLabel.updateAvailableDownloadAndInstall", { version: status.version })
     : downloading
-      ? `Downloading ${status.percent} percent. TenuVault ${status.version} installs when the download finishes.`
-      : `Installing update: TenuVault ${status.version}`
+      ? ui("updateSidebarLabel.downloadingPercentPercentTenuvaultVersion", { percent: status.percent, version: status.version })
+      : ui("updateSidebarLabel.installingUpdateTenuvaultVersion", { version: status.version })
   return (
     <button
       type="button"
@@ -68,7 +70,7 @@ export function UpdateSidebarLabel() {
       onClick={() => {
         if (!installRequested) setInstallRequested(true)
       }}
-      title={`TenuVault ${status.version}`}
+      title={ui("common.tenuvaultVersion", { version: status.version })}
       aria-label={ariaLabel}
       className={cn(
         "flex min-h-10 w-full items-center gap-3 rounded-full bg-green-700 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-green-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring",

@@ -45,11 +45,9 @@ function render(status: LicenseStatus, existingTenant = false) {
 }
 
 describe("second tenant dialog", () => {
-  it("offers the no-card trial without a license on this machine", () => {
-    expect(render(community)).toContain("Start 30 day free trial")
-    // A link to the trial form on the License page.
-    const trial = [...document.body.querySelectorAll("a")].find((link) => link.textContent?.trim() === "Start 30 day free trial")
-    expect(trial?.getAttribute("href")).toBe("/license")
+  it("offers checkout without an emailed trial when trial availability is unknown", () => {
+    expect(render(community)).toContain("Buy Pro")
+    expect(document.querySelector('input[type="email"]')).toBeNull()
   })
 
   it.each([

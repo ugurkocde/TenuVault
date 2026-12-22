@@ -36,6 +36,7 @@ export interface AuditChange {
   actorUpn: string | null
   actorAppId: string | null
   actorAppName: string | null
+  servicePrincipalName?: string | null
   activity: string
   /** The object id of the changed policy or object, when the audit event carries one. */
   resourceId?: string | null
@@ -119,6 +120,7 @@ export function mapAuditEvent(raw: AuditEventRaw): AuditChange | null {
     actorUpn: actor ? text(actor.userPrincipalName) : null,
     actorAppId: actor ? text(actor.applicationId) : null,
     actorAppName: actor ? text(actor.applicationDisplayName) : null,
+    servicePrincipalName: actor ? text(actor.servicePrincipalName) : null,
     // Live events carry the operation in activityType ("Patch DeviceCompliancePolicy") with
     // activity null and displayName a full sentence ("Update device compliance policy."),
     // so activityType is the label that reads like the fixture shape ("Patch ...Policy").
@@ -173,6 +175,10 @@ export function itemChange(changes: AuditChange[]): NotificationItemChange {
   }
 }
 
+function auditActor(change: AuditChange): string | null {
+  return change.actorUpn ?? change.actorAppName ?? change.servicePrincipalName ?? change.actorAppId
+}
+
 /**
  * Collapses repeated updates to the same resource by the same actor into one line with
  * a count, keeps chronological order of first appearance, and caps the visible items.
@@ -182,7 +188,7 @@ export function collapseAuditChanges(changes: AuditChange[], options: { includeA
   const groups = new Map<string, AuditChange[]>()
   for (const change of changes) {
     // The object id first: two policies that share a name stay two lines.
-    const key = [change.changeType, change.resourceId ?? change.resourceName ?? change.resourceType ?? change.auditId, change.actorUpn ?? change.actorAppName ?? change.actorAppId ?? ""].join("|").toLowerCase()
+    const key = [change.changeType, change.resourceId ?? change.resourceName ?? change.resourceType ?? change.auditId, auditActor(change) ?? ""].join("|").toLowerCase()
     const existing = groups.get(key)
     if (existing) existing.push(change)
     else groups.set(key, [change])
@@ -196,7 +202,7 @@ export function collapseAuditChanges(changes: AuditChange[], options: { includeA
     return {
       title,
       detail: change.resourceName && change.resourceType ? change.resourceType : change.activity,
-      ...(options.includeActor && (change.actorUpn ?? change.actorAppName) ? { actor: (change.actorUpn ?? change.actorAppName) as string } : {}),
+      ...(options.includeActor ? { actor: auditActor(change) ?? "unknown app" } : {}),
       at: change.at,
       change: itemChange(group),
     }
@@ -287,7 +293,7 @@ export function changeEvent(service: ChangeService, input: ChangeEventInput): No
   const target = change.resourceName ?? change.resourceType ?? change.category
   const verb = CHANGE_VERB[change.changeType]
   const tenantLabel = input.tenantName ?? "your tenant"
-  const actor = input.includeActor ? (change.actorUpn ?? change.actorAppName) : null
+  const actor = input.includeActor ? (auditActor(change) ?? "unknown app") : null
   const allSettings = change.settings ?? []
   const settings = allSettings.slice(0, MAX_SETTING_NAMES)
   const more = (change.settingsMore ?? 0) + Math.max(0, allSettings.length - MAX_SETTING_NAMES)

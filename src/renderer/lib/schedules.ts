@@ -1,5 +1,8 @@
+import { uiKnown, uiLanguage, uiLocale, uiText } from "@desktop/lib/i18n"
 import { useEffect, useState } from "react"
-import type { BackupRefusal, BackupSchedule } from "../../shared/ipc"
+import type { BackupRefusal, BackupSchedule, ScheduleInput } from "../../shared/ipc"
+import { VALID_TIME } from "../../shared/schedule-slots"
+import type { CloudBackupConfig } from "../../shared/cloud-backup"
 import { bridge } from "./bridge"
 
 function errorMessage(error: unknown): string {
@@ -44,7 +47,7 @@ export interface RefusalsState {
   reload: () => void
 }
 
-/** Backups refused for the tenant's license, newest first, kept on this device. */
+/** Backups refused by license or schedule checks, newest first, kept on this device. */
 export function useRefusals(tenantId: string): RefusalsState {
   const [refusals, setRefusals] = useState<BackupRefusal[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -68,18 +71,66 @@ export function useRefusals(tenantId: string): RefusalsState {
   return { refusals, error, reload: () => setReloads((count) => count + 1) }
 }
 
-export const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-
-export function describeSchedule(schedule: BackupSchedule): string {
-  if (!schedule.enabled) return "Off"
-  if (schedule.pausedReason) return schedule.pausedReason
-  if (schedule.fallbackWeekday !== undefined) return `Every ${WEEKDAYS[schedule.fallbackWeekday]} at ${schedule.time} on Community`
-  return schedule.frequency === "daily"
-    ? `Daily at ${schedule.time}`
-    : `Every ${WEEKDAYS[schedule.weekday ?? 0]} at ${schedule.time}`
+/** The name of a weekday, 0 for Sunday, in the interface language. */
+export function weekdayName(day: number, weekday: "long" | "short" = "long"): string {
+  // 2 January 2000 was a Sunday.
+  return new Intl.DateTimeFormat(uiLanguage(), { weekday, timeZone: "UTC" }).format(Date.UTC(2000, 0, 2 + day))
 }
 
-export function formatWhen(iso: string | null | undefined): string {
-  if (!iso || !Number.isFinite(new Date(iso).getTime())) return "Not scheduled"
-  return new Date(iso).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" })
+const timeOptions = { hour: "2-digit", minute: "2-digit" } as const
+
+function formatScheduleTime(time: string): string {
+  // A schedule stores a wall-clock time. Use UTC to format it without shifting it.
+  return VALID_TIME.test(time) ? new Intl.DateTimeFormat(uiLocale(), { ...timeOptions, timeZone: "UTC" }).format(new Date(`2000-01-01T${time}:00Z`)) : time
+}
+
+type Recurrence = Pick<ScheduleInput, "frequency" | "time" | "times" | "weekday" | "weekdays" | "intervalHours" | "monthDay" | "timeZone">
+
+function recurrenceText(schedule: Recurrence): string {
+  if (schedule.frequency === "interval") {
+    return uiText("schedules.everyCountHoursFromTime", { count: schedule.intervalHours, time: formatScheduleTime(schedule.time) })
+  }
+  const language = uiLanguage()
+  // American English keeps the serial comma these descriptions always had.
+  const times = new Intl.ListFormat(language.startsWith("en") ? "en" : language).format((schedule.times ?? [schedule.time]).map(formatScheduleTime))
+  if (schedule.frequency === "daily") return uiText("schedules.dailyAtTimes", { times })
+  if (schedule.frequency === "monthly") {
+    return schedule.monthDay === -1
+      ? uiText("schedules.monthlyOnTheLastDay", { times })
+      : uiText("schedules.monthlyOnDayDayAt", { day: schedule.monthDay, times })
+  }
+  const days = schedule.weekdays ?? [schedule.weekday ?? 0]
+  return days.length === 1
+    ? uiText("schedules.weeklyOnDayAtTimes", { day: weekdayName(days[0]!), times })
+    : uiText("schedules.daysAtTimes", { days: days.map((day) => weekdayName(day, "short")).join(", "), times })
+}
+
+const withZone = (text: string, timeZone: string | undefined) => timeZone ? `${text} (${timeZone})` : text
+
+export function describeRecurrence(schedule: Recurrence): string {
+  return withZone(recurrenceText(schedule), schedule.timeZone)
+}
+
+export function describeCloudSchedule(config: CloudBackupConfig): string {
+  if (!config.linked) return uiText("schedules.setUpInAzureSchedule")
+  if (config.time) return describeRecurrence(config)
+  switch (config.frequency) {
+    case "interval": return withZone(uiText("schedules.hourlyInAzure"), config.timeZone)
+    case "daily": return withZone(uiText("schedules.dailyInAzure"), config.timeZone)
+    case "weekly": return withZone(uiText("schedules.weeklyInAzure"), config.timeZone)
+    case "monthly": return withZone(uiText("schedules.monthlyInAzure"), config.timeZone)
+  }
+}
+
+export function describeSchedule(schedule: BackupSchedule): string {
+  if (schedule.lastSkipped) return uiKnown(schedule.lastSkipped.reason)
+  if (!schedule.enabled) return uiText("common.off")
+  if (schedule.pausedReason) return uiKnown(schedule.pausedReason)
+  if (schedule.fallbackWeekday !== undefined) return uiText("schedules.everyWeekdayAtTimeOn", { weekday: weekdayName(schedule.fallbackWeekday), time: formatScheduleTime(schedule.time) })
+  return describeRecurrence(schedule)
+}
+
+export function formatWhen(iso: string | null | undefined, timeZone?: string, includeZone = true): string {
+  if (!iso || !Number.isFinite(new Date(iso).getTime())) return uiText("common.notScheduled")
+  return new Date(iso).toLocaleString(uiLocale(), { timeZone, weekday: "short", day: "numeric", month: "short", ...timeOptions, timeZoneName: includeZone ? "short" : undefined })
 }

@@ -97,13 +97,13 @@ describe("after the trial", () => {
     expect(trialEndedNotice(ended, undefined, END - DAY)).toBeNull()
   })
 
-  it("offers the trial, then the checkout, then the plans", () => {
+  it("offers checkout or the plans page", () => {
     const community = { hasKey: false, tenants: [] } as unknown as LicenseStatus
     const running = { hasKey: true, trial: true, tenants: [] } as unknown as LicenseStatus
     const over = { hasKey: true, trialEndedAt: ended.trialEndedAt, tenants: [] } as unknown as LicenseStatus
     const paid = { hasKey: true, plan: "pro", tenants: [] } as unknown as LicenseStatus
     expect(planPromptAction(null, "pro")).toBe("plans")
-    expect(planPromptAction(community, "pro")).toBe("trial")
+    expect(planPromptAction(community, "pro")).toBe("checkout")
     // The trial is Pro: it does not unlock an MSP feature.
     expect(planPromptAction(community, "msp")).toBe("plans")
     expect(planPromptAction(running, "msp")).toBe("checkout")

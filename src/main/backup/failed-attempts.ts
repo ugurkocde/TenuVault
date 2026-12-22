@@ -58,18 +58,18 @@ export class FailedAttemptLog {
    * not a failure.
    */
   finished(job: BackupJob, request: BackupRequest): void {
-    if (job.status !== "Failed") return
+    if (job.status !== "Failed" || job.retryOf) return
     const at = (job.backupFolder && parseBackupName(job.backupFolder)?.timestamp) || job.startTime
     this.record({ tenantId: job.tenantId, runId: job.id, at, trigger: request.trigger ?? "manual", slot: request.slot, unreachable: job.unreachable, message: job.exception ?? job.progressMessage })
   }
 
   /** Newest first, for one tenant. */
-  list(tenantId: string): FailedBackupAttempt[] {
-    return this.read().filter((entry) => entry.tenantId === tenantId.toLowerCase())
+  list(tenantId: string, { prune = true } = {}): FailedBackupAttempt[] {
+    return this.read(prune).filter((entry) => entry.tenantId === tenantId.toLowerCase())
   }
 
-  /** Entries older than FAILED_ATTEMPT_DAYS, or unreadable, are left out and pruned from the store. */
-  private read(): FailedBackupAttempt[] {
+  /** Omit old or unreadable entries. Read-only diagnostics skip the usual store cleanup. */
+  private read(prune = true): FailedBackupAttempt[] {
     const cutoff = this.now().getTime() - FAILED_ATTEMPT_DAYS * 86_400_000
     let parsed: unknown
     try {
@@ -82,7 +82,7 @@ export class FailedAttemptLog {
       (entry) => typeof entry?.at === "string" && Date.parse(entry.at) >= cutoff && typeof entry.tenantId === "string"
         && typeof entry.runId === "string" && typeof entry.message === "string",
     )
-    if (kept.length < parsed.length) {
+    if (prune && kept.length < parsed.length) {
       // Reading never fails because the pruned list could not be saved; the next read prunes again.
       try {
         this.store.set(KEY, JSON.stringify(kept))
@@ -101,9 +101,9 @@ export class FailedAttemptLog {
 export async function recordPlanRefusal(log: FailedAttemptLog, request: Request, refusal: Response | null): Promise<Response | null> {
   if (refusal?.status !== 402 || new URL(request.url).pathname.replace(/\/$/, "") !== "/api/backup/start") return refusal
   try {
-    const body = (await request.clone().json()) as { tenantId?: unknown }
+    const body = (await request.clone().json()) as { tenantId?: unknown; retryOf?: unknown }
     const answer = (await refusal.clone().json()) as { error?: unknown }
-    if (typeof body?.tenantId === "string" && body.tenantId) {
+    if (typeof body?.tenantId === "string" && body.tenantId && body.retryOf === undefined) {
       log.record({ tenantId: body.tenantId, trigger: "manual", message: typeof answer?.error === "string" ? answer.error : "The plan does not include this backup." })
     }
   } catch (error) {

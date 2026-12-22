@@ -39,7 +39,7 @@ function validPolicy(value: unknown): value is PolicyValidation {
   if (![policy.source, policy.name, policy.folder, policy.tenantPolicyId, policy.tenantPolicyName].every((item) => typeof item === "string")) return false
   if (policy.status === "error" || policy.status === "unsupported") return policy.expectedSettings === undefined || count(policy.expectedSettings)
   const result = policy.result
-  return (policy.status === "compliant" || policy.status === "drifted") && !!result && count(result.totalOib) && count(result.matched) && result.matched <= result.totalOib &&
+  return (policy.status === "compliant" || policy.status === "accepted" || policy.status === "drifted") && !!result && count(result.totalOib) && count(result.matched) && result.matched <= result.totalOib &&
     [result.different, result.missing, result.extra].every((value) => value === undefined || count(value)) &&
     [result.mismatches, result.oibOnly, result.tenantOnly].every((entries) => Array.isArray(entries) && entries.every((entry) => entry && typeof entry.settingDefinitionId === "string" && typeof entry.label === "string"))
 }
@@ -105,7 +105,7 @@ function project(run: ValidationRun, now: Date): { latest: LatestScore; gaps: Ra
   const gaps: CountedGap[] = []
   let unknownSize = false
   for (const policy of run.results) {
-    const result = policy.status === "compliant" || policy.status === "drifted" ? policy.result : undefined
+    const result = policy.status === "compliant" || policy.status === "accepted" || policy.status === "drifted" ? policy.result : undefined
     if (!result) {
       // Historic failed/unsupported policies have no expected-setting count. One unknown
       // policy is visible, but coverage is withheld rather than treating it as one setting.
@@ -121,18 +121,22 @@ function project(run: ValidationRun, now: Date): { latest: LatestScore; gaps: Ra
       incomplete.push(`${policy.name}: inconsistent saved setting counts`)
       continue
     }
-    counts.matching += result.matched
-    counts.different += different
-    counts.missing += missing
+    const acceptedDifferent = new Set(result.mismatches.filter(entry => entry.accepted).map(entry => entry.settingDefinitionId)).size
+    const acceptedMissing = new Set(result.oibOnly.filter(entry => entry.accepted).map(entry => entry.settingDefinitionId)).size
+    const remainingDifferent = different - acceptedDifferent
+    const remainingMissing = missing - acceptedMissing
+    counts.matching += result.matched + acceptedDifferent + acceptedMissing
+    counts.different += remainingDifferent
+    counts.missing += remainingMissing
     const unknown = result.totalOib - result.matched - different - missing
     counts.unknown += unknown
     if (unknown) incomplete.push(`${policy.name}: saved difference detail was truncated`)
     const settings = [
-      ...result.mismatches.map((entry) => ({ settingId: entry.settingDefinitionId, result: "different" as const, expected: entry.oibValue ?? "Unknown", observed: entry.tenantValue ?? null, policyId: policy.tenantPolicyId, reason: entry.path ?? null })),
-      ...result.oibOnly.map((entry) => ({ settingId: entry.settingDefinitionId, result: "missing" as const, expected: entry.oibValue ?? "Unknown", observed: null, policyId: policy.tenantPolicyId, reason: null })),
+      ...result.mismatches.filter(entry => !entry.accepted).map((entry) => ({ settingId: entry.settingDefinitionId, result: "different" as const, expected: entry.oibValue ?? "Unknown", observed: entry.tenantValue ?? null, policyId: policy.tenantPolicyId, reason: entry.path ?? null })),
+      ...result.oibOnly.filter(entry => !entry.accepted).map((entry) => ({ settingId: entry.settingDefinitionId, result: "missing" as const, expected: entry.oibValue ?? "Unknown", observed: null, policyId: policy.tenantPolicyId, reason: null })),
     ]
-    if (different + missing === 0) continue
-    gaps.push({ key: `${policy.source}:${policy.tenantPolicyId}`, capabilityId: policy.source, capabilityName: policy.name, platform: gapPlatform(run, policy.folder), capabilityStatus: "assignmentUnknown", result: different ? "different" : "missing", countedAs: different ? "The deployed policy sets a different value." : "The deployed policy does not set the expected value.", mixed: false, settings: settings.slice(0, 25), settingIds: [...new Set(settings.map((setting) => setting.settingId))], policies: [{ policyId: policy.tenantPolicyId, policyName: policy.tenantPolicyName, assignment: "unknown" }], controls: [], unknownChecks: unknown, limitations: ["Saved configuration comparison; assignment and device enforcement are unverified."] })
+    if (remainingDifferent + remainingMissing === 0) continue
+    gaps.push({ key: `${policy.source}:${policy.tenantPolicyId}`, capabilityId: policy.source, capabilityName: policy.name, platform: gapPlatform(run, policy.folder), capabilityStatus: "assignmentUnknown", result: remainingDifferent ? "different" : "missing", countedAs: remainingDifferent ? "The deployed policy sets a different value." : "The deployed policy does not set the expected value.", mixed: false, settings: settings.slice(0, 25), settingIds: [...new Set(settings.map((setting) => setting.settingId))], policies: [{ policyId: policy.tenantPolicyId, policyName: policy.tenantPolicyName, assignment: "unknown" }], controls: [], unknownChecks: unknown, limitations: ["Saved configuration comparison; assignment and device enforcement are unverified."] })
   }
   const score: BaselineScore = scoreFromCounts(counts)
   if (unknownSize) score.coverage = null

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { completeForRetention, retentionBackupTime, retentionCutoff, retentionQuality, retentionTierSummary, selectRetentionTiers, validRetentionTier, type RetentionQuality, type RetentionTiers } from "../src/shared/backup-retention"
+import { completeForRetention, retentionBackupTime, retentionCutoff, retentionQuality, selectRetentionTiers, validRetentionTier, type RetentionQuality, type RetentionTiers } from "../src/shared/backup-retention"
 import { effectiveRetentionDays } from "../src/shared/plans"
 
 const backup = (id: string, date: string, quality: RetentionQuality | null = "full") => ({ id, time: Date.parse(date), quality })
@@ -107,9 +107,7 @@ describe("retention tier settings", () => {
     expect(effectiveRetentionDays(14, plan)).toBe(14)
   })
 
-  it("summarizes tiers and leaves Forever untouched", () => {
-    expect(retentionTierSummary(30, tiers)).toBe("All backups for 30 days, then one a month for 12 months and one a year for 7 years")
-    expect(retentionTierSummary(0, tiers)).toBeNull()
+  it("leaves Forever untouched", () => {
     expect(selectRetentionTiers([backup("old", "2026-01-01T12:00:00Z")], new Date("2026-03-01T12:00:00Z"), 0, tiers).tiers.size).toBe(0)
   })
 
@@ -119,8 +117,6 @@ describe("retention tier settings", () => {
     expect(validRetentionTier("retentionMonths", 121)).toBe(false)
     expect(validRetentionTier("retentionYears", 50)).toBe(true)
     for (const invalid of [-1, 51, 1.5, Infinity, "7", null]) expect(validRetentionTier("retentionYears", invalid)).toBe(false)
-    expect(retentionTierSummary(1, { retentionMonths: 1 })).toBe("All backups for 1 day, then one a month for 1 month")
-    expect(retentionTierSummary(30, {})).toBeNull()
   })
 
   it("requires a completed manifest, including earlier cloud and desktop status values", () => {
