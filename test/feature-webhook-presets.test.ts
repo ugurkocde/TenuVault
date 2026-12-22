@@ -236,6 +236,8 @@ describe("webhook presets and formats", () => {
     const channel = (await add({ headerName: "X-Key", headerValue: "plain" })).body.channel
     w.deps.records.update<any>(DOMAINS.notificationChannels, TENANT_A, channel.id, (value) => ({ ...value, headerValue: "\u00e4lter" }), { actor: null, reason: "older version" })
     expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, format: "cef" })).status).toBe(200)
+    // The dialog keeps the header name when signing is turned on; the key itself is never sent.
+    expect((await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-channel", channelId: channel.id, headerName: "X-Key", headerValue: "schl\u00fcssel", signRequests: true })).status).toBe(200)
   })
 
   it("never turns a stored signing key into a header value", async () => {
