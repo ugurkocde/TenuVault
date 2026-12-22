@@ -1244,11 +1244,12 @@ export async function previewChangeAlert(deps: FeatureDeps, tenantId: string, al
     const source = SOURCES[service]
     const collected: AuditChange[] = []
     // Watching plans each check on its own, so the week is planned in check sized batches: one summary per
-    // batch, or each change on its own up to the limit of one check. A check takes a limited number of events,
-    // counted before any filter.
+    // batch, or each change on its own up to the limit of one check. A check takes a limited number of
+    // changes, counted as watching counts them: each audit event once, only if it is a change, before any filter.
     const windowMs = Math.max(5, watch.intervalMinutes) * 60_000
     const inWindow = new Map<number, number>()
     const batchOf = new Map<AuditChange, string>()
+    const seen = new Set<string>()
     let read = 0
     let pages = 0
     let path: string | null = source.freshPath(since)
@@ -1261,11 +1262,12 @@ export async function previewChangeAlert(deps: FeatureDeps, tenantId: string, al
         if (response.status !== 200) throw new Error(graphError(response.body, response.status))
         for (const raw of Array.isArray(response.body.value) ? (response.body.value as Array<Record<string, unknown>>) : []) {
           read++
-          const window = Math.floor(Date.parse(String(raw.activityDateTime)) / windowMs)
+          const change = source.map(raw)
+          if (!change || seen.has(change.auditId)) continue
+          seen.add(change.auditId)
+          const window = Math.floor(Date.parse(change.at) / windowMs)
           const before = inWindow.get(window) ?? 0
           inWindow.set(window, before + 1)
-          const change = source.map(raw)
-          if (!change) continue
           collected.push(change)
           batchOf.set(change, `${window}:${Math.floor(before / MAX_AUDIT_EVENTS_PER_POLL)}`)
         }

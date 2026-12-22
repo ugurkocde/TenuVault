@@ -54,14 +54,16 @@ describe("checking an alert against the last days", () => {
   it("never shows a mass change alert that one check could not raise", async () => {
     const edits = (count: number) => Array.from({ length: count }, (_, index) => ({ ...fixture.events[0]!, id: `edit-${index}`, activityDateTime: "2026-10-16T08:00:00Z", resources: [{ ...fixture.events[0]!.resources[0]!, resourceId: `policy-${index}` }] }))
     const w = world()
-    const preview = async (count: number, changed: number) => {
-      const events = edits(count)
+    const preview = async (count: number, changed: number, events = edits(count)) => {
       w.deps.graph = async () => (async () => ({ status: 200, body: { value: events } })) as never
       return (await call(w.api, PATH, { tenantId: TENANT_A, action: "preview-rule", eventTypes: ["intune.massChange"], minSeverity: "critical", massChange: { deleted: null, changed, changeTypes: ["updated"] } })).body.total
     }
     expect(await preview(500, 500)).toBe(1)
     // A check takes 500 events, so 501 changes are two checks.
     expect(await preview(501, 501)).toBe(0)
+    // What a check does not count does not fill it either: a failed operation and an event read twice.
+    const failed = { ...edits(1)[0]!, id: "failed", activityResult: "Failure" }
+    expect(await preview(500, 500, [failed as never, edits(1)[0]!, ...edits(500)])).toBe(1)
   })
 
   it("plans each check interval on its own, as watching does", async () => {
