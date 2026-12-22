@@ -567,7 +567,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                 {!watcherDestination && (
                   <p className="flex gap-2 text-sm text-amber-800 dark:text-amber-200" role="status">
                     <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>{ui("notifications.pickATeamsEmailOr")}</span>
+                    <span>{destKind === "syslog" ? ui("notifications.theWatcherCannotReachA") : ui("notifications.pickATeamsEmailOr")}</span>
                   </p>
                 )}
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -698,7 +698,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                   {!watcherDestination && (
                     <p className="flex gap-2 text-sm text-amber-800 dark:text-amber-200" role="status">
                       <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                      <span>{ui("notifications.yourDestinationIsThisComputer")}</span>
+                      <span>{destKind === "syslog" ? ui("notifications.yourDestinationIsASyslog") : ui("notifications.yourDestinationIsThisComputer")}</span>
                     </p>
                   )}
                 </div>
@@ -741,7 +741,11 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
               <li>{ui("notifications.createCountAlertsTitlesAlerts", { count: alerts.length, titles: alerts.map((alert) => alert.title).join("; ") })}</li>
               <li>{includeActor ? ui("notifications.actorNamesInDesktopAlertsFor") : ui("notifications.actorNamesInDesktopAlerts")}</li>
               {(needs.intune || needs.conditionalAccess) && (
-                <li>{ui("notifications.turnOnServicesChangeWatching", { services: serviceList([...(needs.intune ? ["intune" as const] : []), ...(needs.conditionalAccess ? ["conditionalAccess" as const] : [])]), minutes: data.auditWatch?.intervalMinutes ?? 15 })} {(data.auditWatch?.ignoreOwnChanges ?? true) ? ui("notifications.changesMadeThroughTenuvaultItselfStay") : ui("notifications.changesMadeThroughTenuvaultItself")}{(data.auditWatch?.categories.length ?? 0) > 0 ? ` ${ui("notifications.onlyTheCountIntuneCategories", { count: data.auditWatch!.categories.length })}` : ""}</li>
+                data.auditWatch?.externalWatcher
+                  ? destKind === "syslog" || destKind === "local"
+                    ? <li className="text-amber-800 dark:text-amber-200">{ui("notifications.theAzureWatcherCannotSendThese")}</li>
+                    : <li>{ui("notifications.theAzureWatcherAlreadyWatches")}</li>
+                  : <li>{ui("notifications.turnOnServicesChangeWatching", { services: serviceList([...(needs.intune ? ["intune" as const] : []), ...(needs.conditionalAccess ? ["conditionalAccess" as const] : [])]), minutes: data.auditWatch?.intervalMinutes ?? 15 })} {(data.auditWatch?.ignoreOwnChanges ?? true) ? ui("notifications.changesMadeThroughTenuvaultItselfStay") : ui("notifications.changesMadeThroughTenuvaultItself")}{(data.auditWatch?.categories.length ?? 0) > 0 ? ` ${ui("notifications.onlyTheCountIntuneCategories", { count: data.auditWatch!.categories.length })}` : ""}</li>
               )}
               {nativeDeploy && <li>{preflight?.existing.found
                 ? ui("notifications.verifyTheAzureWatcherAutomation", { automationAccountName: automationAccountName.trim() || "aa-tenuvault-notifications", resourceGroupName: resourceGroupName.trim() })

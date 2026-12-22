@@ -66,5 +66,4 @@ Not done: the end to end token test. It needs a data collection rule and a role 
 ## Open items
 
 * Real ArcSight and QRadar interoperability is unverified until a customer or a stand-in collector tests it.
-* CEF escaping rules are to be checked against the CEF Implementation Standard in Phase 1, because the spec PDF was not reachable during research.
 * Datadog's log fields (`message`, `ddsource`, `ddtags`) do not map onto the TenuVault event as sent today, so a useful Datadog preset belongs to Phase 1. Whether the intake takes a single object or needs an array was not settled in research.

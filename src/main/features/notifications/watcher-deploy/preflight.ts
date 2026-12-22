@@ -61,7 +61,7 @@ export function normalizeWatcherDeployPlan(deps: FeatureDeps, tenantId: string, 
   }
 }
 
-function localFindings(deps: FeatureDeps, tenantId: string, plan: WatcherDeployPlan): WatcherFinding[] {
+export function localFindings(deps: FeatureDeps, tenantId: string, plan: WatcherDeployPlan): WatcherFinding[] {
   const findings: WatcherFinding[] = []
   const profile = deps.tenant(tenantId)
   if (!profile) findings.push({ severity: "block", code: "tenant", message: "Sign in to this tenant first." })
@@ -73,6 +73,11 @@ function localFindings(deps: FeatureDeps, tenantId: string, plan: WatcherDeployP
   if (!/^[A-Za-z0-9][A-Za-z0-9-]{2,79}$/.test(plan.automationAccountName)) findings.push({ severity: "block", code: "automation-name", message: "That is not an Automation account name." })
 
   const { document } = watcherAlertsDocument(deps, tenantId)
+  // A new setup starts the watcher again, so a pause left from before must not hide what it takes away.
+  const { desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId, { paused: false })
+  if (desktopOnlySyslog.length) {
+    findings.push({ severity: "warn", code: "syslog-desktop-only", message: `A watcher in Azure cannot reach a syslog collector inside your network. Once it takes over, it alone watches Intune and Conditional Access changes, so syslog channels get none of them. Other events still go there while TenuVault runs on this computer. Alerts with a syslog channel: ${desktopOnlySyslog.join(", ")}.` })
+  }
   if (document.alerts.length === 0 && plan.destinationKinds.length === 0) {
     findings.push({ severity: "block", code: "no-alerts", message: "No alert sends to a Teams, email or webhook channel, so a watcher would have nothing to run." })
   }

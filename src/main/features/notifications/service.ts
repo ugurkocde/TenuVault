@@ -14,6 +14,8 @@ import { DOMAINS } from "../domains"
 import { MAX_RECORDS, type Stored } from "../records"
 import { auditEvents, nextAuditPath, resumeAuditPath } from "./audit-page"
 import { retryable } from "../health-review/rules"
+import { buildSyslogMessage } from "../../../shared/notifications/syslog"
+import { sendSyslog, syslogHostname } from "./syslog"
 import {
   MAX_DELIVERY_LOG,
   MAX_RULES,
@@ -38,6 +40,9 @@ import {
 const DELIVERY_TIMEOUT_MS = 10_000
 const MAX_ATTEMPTS = 5
 const MAX_COOLDOWN_MS = 3_600_000
+/** Half of the outbox, shared by the syslog channels of a tenant. */
+const MAX_SYSLOG_WAITING = MAX_RECORDS / 2
+const RETRY_WAIT_MS = 30_000
 const RETRY_BACKOFF_MS = [30_000, 120_000, 600_000, 1_800_000]
 const MAX_AUDIT_EVENTS_PER_POLL = 500
 const AUDIT_OVERLAP_MS = 30 * 60_000
@@ -182,7 +187,7 @@ export async function emitChangeAlerts(deps: FeatureDeps, tenantId: string, serv
     const channelIds = channelsOfAlerts(rules, channels, alertIds)
     if (channelIds.length) enqueued += await emit(deps, tenant, envelope, { ...options, deferFlush: true, channelIds })
   }
-  if (enqueued > 0 && !options.deferFlush) await flushOutbox(deps, tenant, options)
+  if (enqueued > 0 && !options.deferFlush) await flushOutbox(deps, tenant, { ...options, background: true })
   return enqueued
 }
 
@@ -221,13 +226,12 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
     }
   }
   if (toQueue.length) {
-    if (existing.filter((entry) => entry.state === "pending").length + toQueue.length > MAX_RECORDS) {
-      throw new Error("The notification queue is full. Check pending deliveries and retry after they clear.")
-    }
     deps.records.batch(() => {
-      // Free completed slots before create checks capacity. Never discard pending deliveries.
-      const keep = Math.max(0, MAX_OUTBOX_KEPT - toQueue.length)
-      if (existing.length > keep) deps.records.prune<OutboxRecord>(DOMAINS.notificationOutbox, tenant, keep, (entry) => entry.state !== "pending", "createdAt")
+      const given = makeSyslogRoom(deps, tenant, existing, toQueue.filter((channel) => channel.kind === "syslog").length)
+      if (existing.filter((entry) => entry.state === "pending").length - given + toQueue.length > MAX_RECORDS) {
+        throw new Error("The notification queue is full. Check pending deliveries and retry after they clear.")
+      }
+      pruneOutbox(deps, tenant, existing, given, toQueue)
       for (const channel of toQueue) {
         deps.records.create<OutboxRecord>(DOMAINS.notificationOutbox, tenant, {
           channelId: channel.id,
@@ -240,15 +244,50 @@ export async function emitDetailed(deps: FeatureDeps, tenantId: string, envelope
           lastError: null,
           lastStatus: null,
           sentAt: null,
+          ...(channel.kind === "syslog" && { syslog: true as const }),
         }, { actor: null, reason: `Queued ${envelope.type} for ${channel.title}` })
       }
     })
   }
-  if (!options.deferFlush) await flushOutbox(deps, tenant, options)
+  if (!options.deferFlush) await flushOutbox(deps, tenant, { ...options, background: true })
   return { created: toQueue.length, channelIds: toQueue.map((channel) => channel.id), coveredChannelIds }
 }
 
-const flushing = new WeakMap<FeatureDeps, Set<string>>()
+/**
+ * Gives up the oldest waiting syslog events when `incoming` more would pass the limit of the tenant.
+ * Events for a collector that cannot be reached, such as from outside the network, may wait long, but
+ * all syslog channels together never take the room of the others. The event being sent now is left alone.
+ */
+function makeSyslogRoom(deps: FeatureDeps, tenant: string, existing: Stored<OutboxRecord>[], incoming: number): number {
+  const waiting = existing.filter((entry) => entry.syslog && entry.state === "pending")
+  const excess = incoming ? waiting.length + incoming - MAX_SYSLOG_WAITING : 0
+  if (excess <= 0) return 0
+  const oldest = waiting.filter((entry) => !sending.get(deps)?.has(entry.id)).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(0, excess)
+  for (const entry of oldest) deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "Too many events are waiting for syslog collectors, so the oldest were given up." }), { actor: null, reason: `Delivery to ${entry.channelTitle} gave up: too many events wait for syslog collectors` })
+  return oldest.length
+}
+
+/**
+ * Frees completed deliveries before new ones are added, never pending ones. Syslog has a history of its
+ * own: many events for a collector, waiting, sent or given up, must not push out what other channels
+ * sent, which also keeps their alerts from repeating.
+ */
+function pruneOutbox(deps: FeatureDeps, tenant: string, existing: Stored<OutboxRecord>[], given: number, toQueue: Stored<ChannelRecord>[]): void {
+  const prune = (keep: number, removable: (entry: Stored<OutboxRecord>) => boolean) =>
+    deps.records.prune<OutboxRecord>(DOMAINS.notificationOutbox, tenant, Math.max(0, keep), (entry) => entry.state !== "pending" && removable(entry), "createdAt")
+  const syslog = existing.filter((entry) => entry.syslog)
+  const others = existing.length - syslog.length
+  const waiting = syslog.filter((entry) => entry.state === "pending").length - given
+  const removed = syslog.length ? prune(others + waiting + MAX_OUTBOX_KEPT, (entry) => Boolean(entry.syslog)) : 0
+  prune(syslog.length - removed + Math.max(0, MAX_OUTBOX_KEPT - toQueue.filter((channel) => channel.kind !== "syslog").length), (entry) => !entry.syslog)
+  prune(MAX_RECORDS - toQueue.length, () => true)
+}
+
+type FlushResult = { sent: number; failed: number }
+/** The queues being sent now: one per tenant for all channels but syslog, and one per syslog channel. */
+const flushing = new WeakMap<FeatureDeps, Map<string, Promise<FlushResult>>>()
+/** The outbox entries whose request is under way. */
+const sending = new WeakMap<FeatureDeps, Set<string>>()
 const cooldowns = new WeakMap<FeatureDeps, Map<string, number>>()
 
 function cooldownMs(header: string | null | undefined, now: number): number {
@@ -260,46 +299,74 @@ function cooldownMs(header: string | null | undefined, now: number): number {
 export async function flushNotificationOutboxes(deps: FeatureDeps, signal: AbortSignal): Promise<void> {
   for (const tenantId of deps.tenants()) {
     if (signal.aborted) return
-    if (await licensed(deps, tenantId)) await flushOutbox(deps, tenantId, { signal })
+    if (await licensed(deps, tenantId)) await flushOutbox(deps, tenantId, { signal, background: true })
   }
+  // Every tenant's other channels had their turn. What is left of the time goes to the syslog queues.
+  const running = [...flushing.get(deps) ?? []].filter(([queue]) => !queue.endsWith(":")).map(([, run]) => run)
+  await untilAborted(Promise.allSettled(running), signal)
 }
 
-/** Attempts every due pending intent of a tenant, oldest first. Failures reschedule with backoff. */
-export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: NotificationOptions = {}): Promise<{ sent: number; failed: number }> {
+/**
+ * Attempts every due pending intent of a tenant, oldest first. Failures reschedule with backoff.
+ * A syslog collector can take seconds per event or not answer at all, so each syslog channel has
+ * its own queue. In the background nobody waits for those; otherwise this also waits for the ones
+ * already running, until the signal ends the wait.
+ */
+export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: NotificationOptions & { background?: boolean; onlyQueue?: string } = {}): Promise<FlushResult> {
   const tenant = tenantId.toLowerCase()
-  const active = flushing.get(deps) ?? new Set<string>()
+  const active = flushing.get(deps) ?? new Map<string, Promise<FlushResult>>()
   flushing.set(deps, active)
-  if (active.has(tenant)) return { sent: 0, failed: 0 }
-  active.add(tenant)
   const cooldown = cooldowns.get(deps) ?? new Map<string, number>()
   cooldowns.set(deps, cooldown)
+  const inFlight = sending.get(deps) ?? new Set<string>()
+  sending.set(deps, inFlight)
   const throttled = new Set<string>()
-  let sent = 0
-  let failed = 0
-  try {
-    const now = deps.now()
-    const due = outboxOf(deps, tenant).filter((entry) => entry.state === "pending" && Date.parse(entry.nextAttemptAt) <= now.getTime())
-    for (const [channelKey, until] of cooldown) {
-      if (until <= now.getTime()) cooldown.delete(channelKey)
-    }
-    for (const entry of due) {
+  const now = deps.now()
+  const dueNow = () => outboxOf(deps, tenant).filter((entry) => entry.state === "pending" && Date.parse(entry.nextAttemptAt) <= deps.now().getTime())
+  const due = dueNow()
+  for (const [channelKey, until] of cooldown) {
+    if (until <= now.getTime()) cooldown.delete(channelKey)
+  }
+  // One write for all of them, so a long backlog holds up nobody.
+  // The event being sent is left to its sender, and one that was given up before keeps its reason.
+  const failRemoved = (entries: typeof due): number => {
+    const pending = new Set(entries.length ? outboxOf(deps, tenant).filter((entry) => entry.state === "pending" && !inFlight.has(entry.id)).map((entry) => entry.id) : [])
+    const waiting = entries.filter((entry) => pending.has(entry.id))
+    if (waiting.length) deps.records.batch(() => {
+      for (const entry of waiting) deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "The channel was removed." }), { actor: null, reason: "Channel removed before delivery" })
+    })
+    return waiting.length
+  }
+  const deliver = async (entries: typeof due): Promise<FlushResult & { held: boolean }> => {
+    const gone = new Set<string>()
+    let sent = 0
+    let failed = 0
+    let held = false
+    for (const entry of entries) {
       if (options.signal?.aborted) break
       const channelKey = `${tenant}:${entry.channelId}`
       if (throttled.has(channelKey) || (cooldown.get(channelKey) ?? 0) > now.getTime()) continue
       const channel = channelsOf(deps, tenant).find((candidate) => candidate.id === entry.channelId)
       if (!channel) {
-        deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "failed", lastError: "The channel was removed." }), { actor: null, reason: "Channel removed before delivery" })
-        failed++
+        // Removed while this queue was busy: all its events go in one write, and are skipped below.
+        if (gone.has(entry.channelId)) continue
+        gone.add(entry.channelId)
+        failed += failRemoved(entries.slice(entries.indexOf(entry)).filter((other) => other.channelId === entry.channelId))
         continue
       }
       if (!channel.enabled) continue
       // Graph backed channels pause while signed out instead of burning their attempts.
       if (channel.kind === "email" && !deps.actor(tenant)) continue
+      // Another event may have taken the place of this one while the queue was busy.
+      if (channel.kind === "syslog" && outboxOf(deps, tenant).find((candidate) => candidate.id === entry.id)?.state !== "pending") continue
       // The request of this attempt, so the Deliveries view shows what went out even if settings change meanwhile.
-      const sentAs = channel.kind === "webhook" ? { sentAs: sentAsFor(deps, tenant, channel) } : {}
+      const webhookSentAs = channel.kind === "webhook" ? { sentAs: sentAsFor(deps, tenant, channel) } : {}
+      inFlight.add(entry.id)
       const { retryAfter, permanent, ...result } = await attemptChannelDelivery(deps, tenant, channel, entry.envelope, undefined, options.signal)
+      inFlight.delete(entry.id)
       if (options.signal?.aborted) break
       recordChannelDelivery(deps, tenant, channel.id, result)
+      const sentAs = result.syslogSent ? { syslogSent: result.syslogSent } : webhookSentAs
       if (result.status === 429) {
         const responseAt = deps.now().getTime()
         const until = responseAt + cooldownMs(retryAfter, responseAt)
@@ -320,14 +387,76 @@ export async function flushOutbox(deps: FeatureDeps, tenantId: string, options: 
         deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, ...sentAs, attempts, lastError: result.error, lastStatus: result.status, nextAttemptAt: new Date(deps.now().getTime() + backoff).toISOString() }), { actor: null, reason: `Delivery to ${channel.title} will retry: ${result.error ?? "unknown error"}` })
         failed++
       }
+      // A collector that cannot be reached now holds the rest of its queue until the next pass.
+      if (channel.kind === "syslog" && !result.ok && !permanent) {
+        held = true
+        break
+      }
     }
-  } finally {
-    active.delete(tenant)
+    return { sent, failed, held }
   }
-  return { sent, failed }
+  // Nobody starts a syslog queue again while it runs, so it also takes what was queued meanwhile.
+  const drainSyslog = async (queue: string, channelId: string, entries: typeof due): Promise<FlushResult> => {
+    const total = { sent: 0, failed: 0 }
+    const tried = new Set<string>()
+    try {
+      for (let next = entries; next.length > 0; next = dueNow().filter((entry) => entry.channelId === channelId && !tried.has(entry.id))) {
+        for (const entry of next) tried.add(entry.id)
+        const { sent, failed, held } = await deliver(next)
+        total.sent += sent
+        total.failed += failed
+        if (held || options.signal?.aborted) break
+      }
+      return total
+    } finally {
+      // Together with the last look at the outbox, so no event can slip in between.
+      active.delete(queue)
+    }
+  }
+  const kinds = new Map(channelsOf(deps, tenant).map((channel) => [channel.id, channel.kind]))
+  const orphaned = failRemoved(due.filter((entry) => !kinds.has(entry.channelId)))
+  const queues = new Map<string, typeof due>()
+  for (const entry of due) {
+    if (!kinds.has(entry.channelId)) continue
+    const queue = `${tenant}:${kinds.get(entry.channelId) === "syslog" ? entry.channelId : ""}`
+    queues.set(queue, [...queues.get(queue) ?? [], entry])
+  }
+  const started: Array<Promise<FlushResult>> = []
+  for (const [queue, entries] of queues) {
+    if (active.has(queue) || (options.onlyQueue && queue !== options.onlyQueue)) continue
+    const run: Promise<FlushResult> = queue === `${tenant}:` ? deliver(entries).finally(() => active.delete(queue)) : drainSyslog(queue, entries[0]!.channelId, entries)
+    active.set(queue, run)
+    if (queue === `${tenant}:` || !options.background) started.push(run)
+    else run.catch(() => undefined)
+  }
+  if (!options.background) {
+    const running = [...active].filter(([queue, run]) => queue.startsWith(`${tenant}:`) && queue !== `${tenant}:` && !started.includes(run)).map(([, run]) => run)
+    await untilAborted(Promise.allSettled(running), options.signal)
+  }
+  const results = await Promise.allSettled(started)
+  const failure = results.find((result) => result.status === "rejected")
+  if (failure) throw failure.reason
+  return results.reduce((total, result) => result.status === "fulfilled" ? { sent: total.sent + result.value.sent, failed: total.failed + result.value.failed } : total, { sent: 0, failed: orphaned })
 }
 
-function recordChannelDelivery(deps: FeatureDeps, tenantId: string, channelId: string, delivery: DeliveryResult): void {
+async function untilAborted(work: Promise<unknown>, signal?: AbortSignal): Promise<void> {
+  if (!signal) return void await work
+  if (signal.aborted) return
+  let stop: () => void = () => undefined
+  const aborted = new Promise<void>((resolve) => { stop = resolve })
+  signal.addEventListener("abort", stop, { once: true })
+  await Promise.race([work, aborted])
+  signal.removeEventListener("abort", stop)
+}
+
+/** A delivery as the channel's log keeps it: without the syslog message, which belongs to the outbox record. */
+export function channelLogEntry(delivery: DeliveryResult): DeliveryResult {
+  const { syslogSent: _syslogSent, ...entry } = delivery
+  return entry
+}
+
+function recordChannelDelivery(deps: FeatureDeps, tenantId: string, channelId: string, result: DeliveryResult): void {
+  const delivery = channelLogEntry(result)
   deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channelId, (value) => ({
     ...value,
     lastDelivery: delivery,
@@ -437,6 +566,7 @@ async function attemptChannelDelivery(deps: FeatureDeps, tenantId: string, chann
       return { ...base, ok: true, attempts: 1, status: null, error: null }
     }
     if (channel.kind === "email") return await deliverEmail(deps, tenantId, channel, envelope, base, signal)
+    if (channel.kind === "syslog") return await deliverSyslog(deps, channel, envelope, base, signal)
     if (!channel.url || !channel.url.startsWith("https://")) return { ...base, ok: false, attempts: 0, status: null, error: "The channel has no valid https URL." }
     let body: string
     let headers: Record<string, string>
@@ -454,6 +584,27 @@ async function attemptChannelDelivery(deps: FeatureDeps, tenantId: string, chann
   } catch (error) {
     return { ...base, ok: false, attempts: 1, status: null, error: brief(error instanceof Error ? error.message : String(error)) || "The destination could not be reached." }
   }
+}
+
+/** The syslog message a channel sends for an event, as the Deliveries view and the preview show it. */
+export function syslogMessageOf(deps: FeatureDeps, channel: ChannelRecord, envelope: NotificationEnvelope) {
+  if (!channel.syslog) return null
+  return buildSyslogMessage(envelope, channel.syslog, { hostname: (deps.syslog?.hostname ?? syslogHostname)(), deviceVersion: deps.appVersion?.() ?? "0" })
+}
+
+/**
+ * One syslog frame over TLS. There is no HTTP status: a failure the transport calls permanent
+ * (certificate, address rule, no TLS) fails the delivery at once instead of using up retries.
+ */
+async function deliverSyslog(deps: FeatureDeps, channel: ChannelRecord, envelope: NotificationEnvelope, base: { at: string; test: boolean }, signal?: AbortSignal): Promise<DeliveryResult> {
+  const built = syslogMessageOf(deps, channel, envelope)
+  if (!built || !channel.syslog) return { ...base, ok: false, attempts: 0, status: null, error: "The channel has no collector settings. Edit it and enter the collector.", permanent: true }
+  const send = deps.syslog?.send ?? ((target, frame, stop) => sendSyslog(target, frame, { lookup: deps.syslog?.lookup, signal: stop }))
+  const result = await send(channel.syslog, built.frame, signal)
+  const actor = envelope.items.some((item) => item.actor) || envelope.details.some(({ label }) => label === "By")
+  const syslogSent = { message: built.message, bytes: built.bytes, ...(actor && { actor }) }
+  if (result.ok) return { ...base, ok: true, attempts: 1, status: null, error: null, syslogSent }
+  return { ...base, ok: false, attempts: 1, status: null, error: result.error.replace(/\s+/g, " ").trim().slice(0, 400), syslogSent, ...(result.retryable ? {} : { permanent: true }) }
 }
 
 type GraphItem = Record<string, unknown>
@@ -641,7 +792,7 @@ async function pollAuditWatchOnce(deps: FeatureDeps, tenantId: string, options: 
     changes += result.changes
     if (result.error) errors.push(services.length > 1 ? `${service === "intune" ? "Intune" : "Conditional Access"}: ${result.error}` : result.error)
   }
-  if (enqueued > 0) await flushOutbox(deps, tenant, options)
+  if (enqueued > 0) await flushOutbox(deps, tenant, { ...options, background: true })
   return { enqueued, changes, error: errors.length ? errors.join(" ") : null }
 }
 
@@ -793,7 +944,7 @@ export async function checkWatcher(deps: FeatureDeps, tenantId: string, options:
 }
 
 export type WatcherPushResult =
-  | { ok: true; hash: string; pushedAt: string; alerts: number; skipped: string[]; uncovered: string[] }
+  | { ok: true; hash: string; pushedAt: string; alerts: number; skipped: string[]; uncovered: string[]; desktopOnlySyslog: string[] }
   | { ok: false; error: string; status: number }
 
 const WATCHER_DESTINATIONS: WatcherDestination[] = ["webhook", "teams", "mail"]
@@ -801,7 +952,8 @@ const WATCHER_DESTINATIONS: WatcherDestination[] = ["webhook", "teams", "mail"]
 /** The event types the Azure watcher produces. */
 const WATCHER_EVENT_TYPES = ["intune.change", "entra.change", "backup.failed", "backup.warning", "backup.succeeded", "backup.missed"] as const
 
-const watcherKind = (kind: ChannelRecord["kind"]): WatcherDestination | null => kind === "email" ? "mail" : kind === "local" ? null : kind
+/** This computer and a syslog collector inside the network cannot be reached from Azure, so they have no watcher destination. */
+const watcherKind = (kind: ChannelRecord["kind"]): WatcherDestination | null => kind === "email" ? "mail" : kind === "local" || kind === "syslog" ? null : kind
 
 /** Use copied IDs when available. Legacy and manually configured destinations can be
  * associated only when exactly one enabled channel of that kind is used by alerts.
@@ -823,19 +975,22 @@ export function watcherBindings(deps: FeatureDeps, tenantId: string, deployment?
   return bindings
 }
 
-export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, options: { paused?: boolean; bindings?: WatcherBindings; conditionalAccessEnabled?: boolean } = {}): { document: WatcherAlerts; skipped: string[] } {
+export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, options: { paused?: boolean; bindings?: WatcherBindings; conditionalAccessEnabled?: boolean } = {}): { document: WatcherAlerts; skipped: string[]; desktopOnlySyslog: string[] } {
   const channels = channelsOf(deps, tenantId)
   const watch = auditWatchOf(deps, tenantId)
   const bindings = options.bindings ?? watcherBindings(deps, tenantId)
   const destinations: WatcherAlerts["destinations"] = {}
   const alerts: WatcherAlert[] = []
   const skipped: string[] = []
+  /** Alerts that also send to a syslog collector, which only this computer can reach. */
+  const desktopOnlySyslog: string[] = []
   const paused = options.paused ?? watch?.watcherAlertsSync?.paused ?? false
   for (const rule of rulesOf(deps, tenantId)) {
     if (!rule.enabled || paused) continue
     const eventTypes = rule.eventTypes.filter((type) => type !== "test")
     if (!eventTypes.length) continue
     const selected = channels.filter((channel) => channel.enabled && rule.channelIds.includes(channel.id))
+    if (selected.some((channel) => channel.kind === "syslog")) desktopOnlySyslog.push(rule.title)
     const ids: string[] = []
     for (const channel of selected) {
       const kind = watcherKind(channel.kind)
@@ -860,7 +1015,7 @@ export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, optio
       conditionalAccessEnabled: options.conditionalAccessEnabled ?? (Boolean(watch?.conditionalAccess?.enabled) || alerts.some((alert) => alert.eventTypes.includes("entra.change"))),
     },
     alerts,
-  }, skipped }
+  }, skipped, desktopOnlySyslog }
 }
 
 export function uncoveredWatcherEvents(document: WatcherAlerts): string[] {
@@ -914,7 +1069,7 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
     }
   }
   const bindings = options.bindings ?? watcherBindings(deps, tenantId)
-  const { document, skipped } = watcherAlertsDocument(deps, tenantId, { ...options, bindings })
+  const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId, { ...options, bindings })
   const json = JSON.stringify(document, null, 2)
   if (json.length > MAX_WATCHER_ALERTS_LENGTH) return fail("The alerts are larger than 500 KB. Shorten their conditions.")
   let written: Awaited<ReturnType<NonNullable<FeatureDeps["watcherAlertsWrite"]>>>
@@ -927,7 +1082,7 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
   const hash = watcherAlertsHash(document)
   const pushedAt = deps.now().toISOString()
   saveWatcherSync(deps, tenantId, { pushedAt, pushedHash: hash, error: null, errorAt: null, bindings, ...(options.paused !== undefined && { paused: options.paused }) }, actor, `Watcher alerts updated: ${document.alerts.length} alert${document.alerts.length === 1 ? "" : "s"}`)
-  return { ok: true, hash, pushedAt, alerts: document.alerts.length, skipped, uncovered: uncoveredWatcherEvents(document) }
+  return { ok: true, hash, pushedAt, alerts: document.alerts.length, skipped, uncovered: uncoveredWatcherEvents(document), desktopOnlySyslog }
 }
 
 /**
@@ -977,7 +1132,7 @@ export async function tick(deps: FeatureDeps, options: NotificationOptions = {})
   try {
     for (const tenantId of deps.tenants()) {
       if (!(await licensed(deps, tenantId))) continue
-      await flushOutbox(deps, tenantId, options).catch(() => undefined)
+      await flushOutbox(deps, tenantId, { ...options, background: true }).catch(() => undefined)
       const watch = auditWatchOf(deps, tenantId)
       if (!watch) continue
       if (watch.externalWatcher) {
@@ -1075,8 +1230,22 @@ export async function retryDelivery(deps: FeatureDeps, tenantId: string, outboxI
   const tenant = tenantId.toLowerCase()
   const entry = outboxOf(deps, tenant).find((candidate) => candidate.id === outboxId)
   if (!entry || entry.state !== "failed") return null
-  deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "pending", attempts: 0, nextAttemptAt: deps.now().toISOString(), lastError: null }), { actor, reason: `Retry of ${entry.envelope.type} to ${entry.channelTitle}` })
-  await flushOutbox(deps, tenant)
+  const syslog = channelsOf(deps, tenant).find((channel) => channel.id === entry.channelId)?.kind === "syslog"
+  deps.records.batch(() => {
+    makeSyslogRoom(deps, tenant, outboxOf(deps, tenant), syslog ? 1 : 0)
+    deps.records.update<OutboxRecord>(DOMAINS.notificationOutbox, tenant, entry.id, (value) => ({ ...value, state: "pending", attempts: 0, nextAttemptAt: deps.now().toISOString(), lastError: null }), { actor, reason: `Retry of ${entry.envelope.type} to ${entry.channelTitle}` })
+  })
+  // Only this delivery's own queue is waited for. One that was already running did not know this entry yet.
+  // A long backlog goes on without the person who pressed Retry; the delivery then still says it is queued.
+  const queue = `${tenant}:${syslog ? entry.channelId : ""}`
+  const deadline = AbortSignal.timeout(RETRY_WAIT_MS)
+  for (let pass = 0; pass < 2; pass++) {
+    const busy = flushing.get(deps)?.has(queue)
+    await flushOutbox(deps, tenant, { background: true, onlyQueue: queue })
+    const run = flushing.get(deps)?.get(queue)
+    if (run) await untilAborted(run.catch(() => undefined), deadline)
+    if (!busy || deadline.aborted) break
+  }
   return outboxOf(deps, tenant).find((candidate) => candidate.id === outboxId) ?? null
 }
 

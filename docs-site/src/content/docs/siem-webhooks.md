@@ -106,4 +106,4 @@ Alerts from the Azure watcher are not listed there. Its status on the **Alerts**
 
 ## Other SIEMs
 
-For a SIEM that accepts an HTTPS post with a static header, the same fields apply: address, header name and value. Use **Generic webhook** and pick the body format. If it expects something else, such as syslog, put a receiver in front that maps the event and keeps `eventId` and `occurredAt`. Return a success status only after the event was accepted.
+For a SIEM that accepts an HTTPS post with a static header, the same fields apply: address, header name and value. Use **Generic webhook** and pick the body format. For syslog, such as ArcSight and QRadar, use a [Syslog over TLS](/notifications/#syslog-over-tls) channel. If your SIEM expects something else, put a receiver in front that maps the event and keeps `eventId` and `occurredAt`. Return a success status only after the event was accepted.
