@@ -520,31 +520,33 @@ export function TenantSettings({ active }: { active: boolean }) {
               const account = accounts.find((a) => a.tenantId === tenantId.toLowerCase())
               const hasClientId = Boolean(tenant.credentials?.appId)
               return (
-                <div key={tenant.id} id={`sign-in-${tenantId.toLowerCase()}`} className="flex scroll-mt-4 items-start gap-3 py-4 first:pt-1 last:pb-0">
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium text-gray-900">{tenant.name}</p>
-                    <p className="truncate text-xs text-gray-500">
-                      {!hasClientId ? ui("settings.signInMethodRequired") : account?.app ? ui("settings.appSignInNoAdministrator") : account ? ui("common.signedInAsUsername", { username: account.username }) : ui("common.notSignedIn")} · {ui("settings.backupsStorage", { storage: uiKnown(storageLabel(tenant.resources?.storageAccountName)) })}
-                    </p>
-                    {tenant.credentials && <TenantConnectionSettings
-                      key={tenantId}
-                      tenantId={tenantId}
-                      clientId={tenant.credentials.appId}
-                      initialPack={active && hash === `#sign-in-${tenantId.toLowerCase()}` ? params.get("pack") ?? undefined : undefined}
-                      onChanged={appId => {
-                        updateTenant(tenant.id, { credentials: { ...tenant.credentials!, appId } })
-                        refresh()
-                      }}
-                      onAccountsChanged={refresh}
-                    />}
+                <div key={tenant.id} id={`sign-in-${tenantId.toLowerCase()}`} className="scroll-mt-4 py-4 first:pt-1 last:pb-0">
+                  <div className="flex items-start gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium text-gray-900">{tenant.name}</p>
+                      <p className="break-words text-xs text-gray-500">
+                        {!hasClientId ? ui("settings.signInMethodRequired") : account?.app ? ui("settings.appSignInNoAdministrator") : account ? ui("common.signedInAsUsername", { username: account.username }) : ui("common.notSignedIn")} · {ui("settings.backupsStorage", { storage: uiKnown(storageLabel(tenant.resources?.storageAccountName)) })}
+                      </p>
+                    </div>
+                    {hasClientId && <Button variant="outline" size="sm" onClick={() => void signIn(tenant)} disabled={busy === tenantId || !tenant.credentials}>
+                      {busy === tenantId && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                      {account?.app ? ui("settings.signInAsAdministrator") : account ? ui("settings.signInAgain") : ui("common.signIn")}
+                    </Button>}
+                    <Button variant="ghost" size="sm" onClick={() => { setChoice(null); setStorageDraft(null); setEditing(tenant) }} disabled={!tenant.credentials}>
+                      {ui("settings.changeStorage")}
+                    </Button>
                   </div>
-                  {hasClientId && <Button variant="outline" size="sm" onClick={() => void signIn(tenant)} disabled={busy === tenantId || !tenant.credentials}>
-                    {busy === tenantId && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                    {account?.app ? ui("settings.signInAsAdministrator") : account ? ui("settings.signInAgain") : ui("common.signIn")}
-                  </Button>}
-                  <Button variant="ghost" size="sm" onClick={() => { setChoice(null); setStorageDraft(null); setEditing(tenant) }} disabled={!tenant.credentials}>
-                    {ui("settings.changeStorage")}
-                  </Button>
+                  {tenant.credentials && <TenantConnectionSettings
+                    key={tenantId}
+                    tenantId={tenantId}
+                    clientId={tenant.credentials.appId}
+                    initialPack={active && hash === `#sign-in-${tenantId.toLowerCase()}` ? params.get("pack") ?? undefined : undefined}
+                    onChanged={appId => {
+                      updateTenant(tenant.id, { credentials: { ...tenant.credentials!, appId } })
+                      refresh()
+                    }}
+                    onAccountsChanged={refresh}
+                  />}
                 </div>
               )
             })}

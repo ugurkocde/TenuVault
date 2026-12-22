@@ -13,7 +13,7 @@ Check these before you install. TenuVault runs on your own computer and signs in
 | Installer | Setup program (`.exe`) or MSI for managed deployment | DMG or ZIP |
 | Credential store | Windows data protection (DPAPI) for your user account | macOS Keychain |
 
-TenuVault encrypts its saved data (sign-ins, license and backup key) with the operating system's credential store. If the credential store is not available, TenuVault does not start and shows **OS encryption is not available. Enable the operating system credential store before opening TenuVault.**
+TenuVault encrypts its saved data (sign-ins, license and backup key) with the operating system's credential store. If the credential store is not available or refuses access, TenuVault shows **TenuVault cannot unlock its saved data.** and closes without changing anything.
 
 ## Tenant setup, once per tenant
 

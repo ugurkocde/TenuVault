@@ -23,7 +23,7 @@ import { typeForFolder, type Item, type ReviewChange } from "../../../shared/int
 import { restoreAdminCenter } from "../../../shared/services/presentation"
 import { compareBackupServices } from "../../../shared/services/presentation"
 import { inTenant, type AdminLink } from "../../../shared/intune/admin-links"
-import { passwordResetWarning } from "../../../shared/intune/restore-plan"
+import { copyPrefixProblem, MAX_COPY_PREFIX_LENGTH, passwordResetWarning, RESTORED_COPY_PREFIX } from "../../../shared/intune/restore-plan"
 import { CONNECTION_WRITE_REFUSED } from "../../../shared/tenant-connection"
 import { ACKNOWLEDGEMENT_REQUIRED } from "../../../shared/disclaimer"
 
@@ -192,6 +192,8 @@ interface Outcome {
   targetTenantId?: string
   retryable?: boolean
   retryJobId?: string
+  /** The prefix this run gave its copies, which the admin can change for a later run. */
+  copyPrefix?: string
   partial?: boolean
   policyId?: string
   repairToken?: string
@@ -201,7 +203,7 @@ interface Outcome {
 }
 
 const PLAN_TEXT: Record<Plan, UiKey> = {
-  create: uiSource("restoreWizard.createARestoredCopy"),
+  create: uiSource("restoreWizard.createACopy"),
   copy: uiSource("restoreWizard.copyToTheChosenTenants"),
   recreate: uiSource("restoreWizard.recreateDeletedFromTheTenant"),
   overwrite: uiSource("restoreWizard.overwriteTheCurrentVersion"),
@@ -334,9 +336,12 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   const [shown, setShown] = useState<Record<string, number>>({})
 
   const [mode, setMode] = useState<"copy" | "replace">("copy")
+  // Copies in this tenant are named "<prefix> <original name>".
+  const [copyPrefix, setCopyPrefix] = useState(RESTORED_COPY_PREFIX)
   const [assignments, setAssignments] = useState(false)
   const [copyTargets, setCopyTargets] = useState<string[]>([])
   const copying = copyTargets.length > 0
+  const prefixProblem = mode === "copy" && !copying ? copyPrefixProblem(copyPrefix) : null
   const [mappingJson, setMappingJson] = useState("[]")
   const [mappingsConfirmed, setMappingsConfirmed] = useState(false)
 
@@ -804,6 +809,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
           confirmMappings: mappingsConfirmed,
           justification: copying ? undefined : justification.trim() || undefined,
           mode: copying ? "copy" : mode,
+          ...(!copying && mode === "copy" ? { prefix: copyPrefix } : {}),
           assignments: copying ? false : assignments,
           progressId: id,
           retryOf: batch.retryOf,
@@ -812,7 +818,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
             ? { targetTenants: targets.map((target) => ({ tenantId: target.tenantId, appId: target.appId })) }
             : {}),
         })
-        completed.push(...(data.details?.results ?? []).map(outcome => ({ ...outcome, retryJobId: data.jobId })))
+        completed.push(...(data.details?.results ?? []).map(outcome => ({ ...outcome, retryJobId: data.jobId, ...(!copying && mode === "copy" ? { copyPrefix } : {}) })))
         for (const group of data.details?.groupResults ?? []) {
           if (!retry || group.action === "failed" || resolvedGroups.get(group.sourceGroupId)?.action === "failed" || !resolvedGroups.has(group.sourceGroupId)) resolvedGroups.set(group.sourceGroupId, group)
         }
@@ -870,7 +876,8 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
     if (running || step === "run") return target === "run"
     if (target === "backup") return true
     if (target === "items") return backupId !== null
-    if (target === "options" || target === "review") return selected.size > 0
+    if (target === "options") return selected.size > 0
+    if (target === "review") return selected.size > 0 && !prefixProblem
     return false
   }
 
@@ -1188,6 +1195,24 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                 </label>
               )
             })}
+            {mode === "copy" && !copying && (
+              <div className="rounded-2xl border border-gray-200 p-5">
+                <label htmlFor="restore-copy-prefix" className="font-medium text-gray-900">{ui("restoreWizard.copyNamePrefix")}</label>
+                <input
+                  id="restore-copy-prefix"
+                  type="text"
+                  className="mt-2 block w-full rounded-lg border border-gray-300 p-2 text-sm"
+                  value={copyPrefix}
+                  maxLength={MAX_COPY_PREFIX_LENGTH}
+                  aria-invalid={Boolean(prefixProblem)}
+                  aria-describedby="restore-copy-prefix-hint"
+                  onChange={(event) => setCopyPrefix(event.target.value)}
+                />
+                <span id="restore-copy-prefix-hint" className={cn("mt-1 block text-sm", prefixProblem ? "text-red-700" : "text-gray-500")}>
+                  {prefixProblem ? uiKnown(prefixProblem) : ui("restoreWizard.copiesGetThePrefix", { copyPrefix, itemName: itemByPath.get([...selected][0] ?? "")?.name ?? "..." })}
+                </span>
+              </div>
+            )}
             {mode === "replace" && (
               <p className="text-sm text-amber-800">{ui("restoreWizard.restoreAssignmentsAppliesToEvery")}</p>
             )}
@@ -1287,7 +1312,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
             <Button variant="outline" onClick={() => setStep("items")}>
               <ArrowLeft className="h-4 w-4" />{" "}{ui("common.items")}
             </Button>
-            <Button className="bg-coral-600 text-white hover:bg-coral-700" disabled={selected.size === 0} onClick={() => goTo("review")}>
+            <Button className="bg-coral-600 text-white hover:bg-coral-700" disabled={selected.size === 0 || Boolean(prefixProblem)} onClick={() => goTo("review")}>
               {ui("common.review")}{" "}<ArrowRight className="h-4 w-4" />
             </Button>
           </div>
@@ -1302,8 +1327,8 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
               ? ui("restoreWizard.copiesGoToCountTenants", { count: copyTargets.length, tenantName: tenant.name })
               : mode === "copy"
                 ? assignments
-                  ? ui("restoreWizard.copiesAreCreatedInTenantName", { tenantName: tenant.name })
-                  : ui("restoreWizard.copiesAreCreatedInTenant", { tenantName: tenant.name })
+                  ? ui("restoreWizard.copiesAreCreatedInTenantName", { copyPrefix, tenantName: tenant.name })
+                  : ui("restoreWizard.copiesAreCreatedInTenant", { copyPrefix, tenantName: tenant.name })
                 : ui("restoreWizard.checkedAgainstTenantNameAs", { tenantName: tenant.name })}
           </p>
 
@@ -1463,7 +1488,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
               </Button>
               <Button
                 className="bg-coral-600 text-white hover:bg-coral-700"
-                disabled={!review || needsGroupApproval || actionable.length === 0 || ((changesTenant || hasGroupChanges) && !confirmed) || (usesApproval && !justification.trim())}
+                disabled={!review || Boolean(prefixProblem) || needsGroupApproval || actionable.length === 0 || ((changesTenant || hasGroupChanges) && !confirmed) || (usesApproval && !justification.trim())}
                 onClick={() => void run(actionable)}
               >
                 <RefreshCw className="h-4 w-4" />{" "}{ui("restoreWizard.restoreCountItems", { count: actionable.length })}
@@ -1519,7 +1544,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                     : outcome.targetTenantId
                       ? ui("common.copied")
                       : mode === "copy"
-                        ? ui("restoreWizard.createdARestoredCopy")
+                        ? outcome.copyPrefix ? ui("restoreWizard.createdACopyPrefixCopy", { copyPrefix: outcome.copyPrefix }) : ui("restoreWizard.createdACopy")
                         : ui("restoreWizard.recreated")
                 : outcome.error ?? ui("common.failed")
               return (

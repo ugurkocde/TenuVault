@@ -150,14 +150,3 @@ export function clearOnboardingDraft(): void {
 export function hasOnboardingDraft(): boolean {
   return loadOnboardingDraft() !== null
 }
-
-const APP_SIGN_IN_KEY = "tenuvault.onboarding.appSignIn"
-
-/** Whether the admin asked to continue with app sign-in once the tenant is connected. */
-export function wantsAppSignIn(): boolean {
-  try { return bridge.storage.getItemSync(APP_SIGN_IN_KEY) === "on" } catch { return false }
-}
-
-export function setWantsAppSignIn(wanted: boolean): void {
-  void (wanted ? bridge.storage.setItem(APP_SIGN_IN_KEY, "on") : bridge.storage.removeItem(APP_SIGN_IN_KEY)).catch(() => undefined)
-}

@@ -577,7 +577,7 @@ function refused(error: unknown, options: { permanentOnly?: boolean } = {}): Bac
 
 /** Tokens for every kind of credential, with MSAL's in-memory token cache only. */
 function msalAcquire(fetchImpl: typeof fetch | undefined, sources: ReaderCredentialSources): AcquireToken {
-  const apps = new Map<string, ConfidentialClientApplication>()
+  const apps = new Map<string, { app: ConfidentialClientApplication; proof?: StoreProof }>()
   return async ({ tenantId, clientId, certificate }, scope, options) => {
     if (certificate.kind === "managedIdentity") {
       if (!sources.managedIdentity) throw new BackupReaderError("Managed identities are not available on this computer.")
@@ -586,14 +586,15 @@ function msalAcquire(fetchImpl: typeof fetch | undefined, sources: ReaderCredent
       return sources.managedIdentity(resource, { clientId: certificate.userAssignedClientId, fresh: options?.fresh === true })
     }
     const key = `${tenantId}|${clientId}|${certificate.thumbprintSha256}`
-    let app = apps.get(key)
-    if (!app) {
-      app = new ConfidentialClientApplication({
+    let entry = apps.get(key)
+    if (!entry) {
+      const proof = certificate.kind === "windowsStore" ? storeProof(tenantId, clientId, certificate, sources) : undefined
+      const app = new ConfidentialClientApplication({
         auth: {
           clientId,
           authority: `https://login.microsoftonline.com/${tenantId}`,
           ...(certificate.kind === "windowsStore"
-            ? { clientAssertion: storeAssertion(tenantId, clientId, certificate, sources) }
+            ? { clientAssertion: () => proof!.assertion() }
             : { clientCertificate: { thumbprintSha256: certificate.thumbprintSha256, privateKey: certificate.privateKeyPem } }),
         },
         system: {
@@ -601,18 +602,36 @@ function msalAcquire(fetchImpl: typeof fetch | undefined, sources: ReaderCredent
           loggerOptions: { logLevel: LogLevel.Warning, piiLoggingEnabled: false, loggerCallback: (_level, message) => console.log("[msal reader]", signInLogCode(message) ?? "sign_in_warning") },
         },
       })
-      apps.set(key, app)
+      entry = { app, proof }
+      apps.set(key, entry)
     }
-    const result = await app.acquireTokenByClientCredential({ scopes: [scope], skipCache: options?.fresh === true })
+    // A verification proves that the key still signs now.
+    if (options?.fresh) entry.proof?.forget()
+    const result = await entry.app.acquireTokenByClientCredential({ scopes: [scope], skipCache: options?.fresh === true })
     if (!result?.accessToken) throw new Error("Microsoft returned no token for the Backup Reader.")
     return { accessToken: result.accessToken, expiresOn: result.expiresOn }
   }
 }
 
-/** A new assertion for every token request, signed by Windows. The padding a key supports is remembered. */
-function storeAssertion(tenantId: string, clientId: string, certificate: StoreCertificate, sources: ReaderCredentialSources): () => Promise<string> {
+interface StoreProof {
+  assertion(): Promise<string>
+  /** Signs again for the next request. */
+  forget(): void
+}
+
+/** An assertion is used no longer than this before it expires. */
+const PROOF_MARGIN_MS = 2 * 60_000
+
+/**
+ * The assertion Windows signed, used again until shortly before it expires, as MSAL does with a
+ * certificate whose key it has. MSAL asks for it on every request, also when it then answers from its
+ * token cache, and a signature costs a helper process and up to a second of the TPM's time.
+ * The padding a key supports is remembered.
+ */
+function storeProof(tenantId: string, clientId: string, certificate: StoreCertificate, sources: ReaderCredentialSources): StoreProof {
   let padding: AssertionPadding | undefined
-  return async () => {
+  let current: Promise<{ assertion: string; expiresAt: number }> | undefined
+  const create = async () => {
     if (!sources.sign) throw new BackupReaderError("Certificates from the Windows certificate store are available on Windows.")
     const { sign } = sources
     const signed = await certificateAssertion({
@@ -623,6 +642,21 @@ function storeAssertion(tenantId: string, clientId: string, certificate: StoreCe
       throw new BackupReaderError(error instanceof Error ? error.message : "Windows could not sign with the Backup Reader's certificate.", { cause: error })
     })
     padding = signed.padding
-    return signed.assertion
+    return signed
+  }
+  return {
+    async assertion() {
+      for (;;) {
+        const pending = current
+        const known = pending && await pending.catch(() => undefined)
+        if (known && known.expiresAt - PROOF_MARGIN_MS > Date.now()) return known.assertion
+        // Requests that arrive together share one signature: only the first of them signs.
+        if (current !== pending) continue
+        const started = create()
+        current = started
+        return (await started).assertion
+      }
+    },
+    forget() { current = undefined },
   }
 }

@@ -1,6 +1,8 @@
 /**
  * Captures app sign-in from the built app with fictional tenants and swapped IPC handlers.
- * node scripts/app-sign-in-shots.mjs <output folder> [scene,scene]   (SHOT_APP_PATH: another built checkout, for "before")
+ * node scripts/app-sign-in-shots.mjs <output folder> [scene,scene]
+ * SHOT_APP_PATH: another built checkout, for "before". SHOT_WIDTH, SHOT_LANGUAGE and SHOT_SCHEME (light or dark): the window.
+ * Reports text and controls that run out of their box, which a screenshot shows only to a careful eye.
  */
 import { spawn } from "node:child_process"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -31,12 +33,14 @@ const scenes = {
   "sign-in-off": { route: SIGN_IN, accounts: [admin], appSignIn: off, reader: reader() },
   "sign-in-on": { route: SIGN_IN, accounts: [appAccount], appSignIn: on, reader: reader() },
   "sign-in-administrator": { route: SIGN_IN, accounts: [{ ...admin, until: signedOutAt }], appSignIn: { ...on, administrator: { username: admin.username, until: signedOutAt } }, reader: reader() },
+  "sign-in-changing": { route: SIGN_IN, accounts: [{ ...admin, until: signedOutAt }], appSignIn: { ...on, changing: true, administrator: { username: admin.username, until: signedOutAt } }, reader: reader() },
   "overview-app": { route: "/portal/overview", accounts: [appAccount], appSignIn: on, reader: reader() },
   "reader-setup": { route: READER_CARD, accounts: [admin], appSignIn: { ...off, ready: false }, reader: null },
   "reader-windows-certificate": { route: READER_CARD, accounts: [admin], appSignIn: { ...off, ready: false }, reader: null, pick: 1 },
   "reader-managed-identity": { route: READER_CARD, accounts: [admin], appSignIn: { ...off, ready: false }, reader: reader({ state: "pending", credential: "managedIdentity", principalId: PRINCIPAL, userAssigned: false, certificatePem: "", thumbprint: "", certificateName: "", notAfter: "9999-12-31T00:00:00.000Z", verifiedRoles: null, verifiedAt: null, lastTest: null, lastRun: null, excludedTypes: [] }) },
+  "reader-verified": { route: READER_CARD, accounts: [admin], appSignIn: off, reader: reader() },
+  "reader-verified-confirm": { route: READER_CARD, accounts: [admin], appSignIn: off, reader: reader(), confirm: true },
   "reader-verified-tpm": { route: READER_CARD, accounts: [appAccount], appSignIn: on, reader: reader({ credential: "windowsStore", store: "CurrentUser", hardware: true, certificateName: "Contoso Intune Backup", thumbprint: certificates[0].thumbprint, notAfter: certificates[0].notAfter }) },
-  onboarding: { route: "/portal/onboarding", accounts: [], tenants: [], appSignIn: off, reader: null },
 }
 
 const port = 9300 + Math.floor(Math.random() * 400), inspectPort = port + 400
@@ -92,24 +96,38 @@ try {
   })()`)
   const page = await connect(`http://127.0.0.1:${port}/json/list`, (entry) => entry.type === "page")
   await page.send("Page.enable")
-  await page.send("Emulation.setDeviceMetricsOverride", { width: 1180, height: 1000, deviceScaleFactor: 1.5, mobile: false })
+  await page.send("Emulation.setDeviceMetricsOverride", { width: Number(process.env.SHOT_WIDTH ?? 1180), height: 1000, deviceScaleFactor: 1.5, mobile: false })
+  if (process.env.SHOT_SCHEME) await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: process.env.SHOT_SCHEME }] })
+  if (process.env.SHOT_LANGUAGE) await page.evaluate(`window.tenuvault.preferences.set({ language: ${JSON.stringify(process.env.SHOT_LANGUAGE)} })`)
+  // What is cut off, or wider than the page, inside the part of the page a scene is about.
+  const overflow = (anchor) => page.evaluate(`(() => {
+    const root = (${anchor ?? "document.querySelector('main')"}) ?? document.body, found = []
+    for (const node of [root, ...root.querySelectorAll("*")]) {
+      const style = getComputedStyle(node), box = node.getBoundingClientRect()
+      if (!box.width || node.closest(".sr-only") || style.visibility === "hidden") continue
+      if (node.scrollWidth > node.clientWidth + 1 && style.overflowX !== "visible" && style.display !== "inline" && node.innerText?.trim()) found.push("cut off: " + node.innerText.trim().slice(0, 70))
+      if (box.right > innerWidth + 1) found.push("outside the window: " + (node.innerText ?? node.tagName).trim().slice(0, 70))
+    }
+    return [...new Set(found)]
+  })()`)
   const until = async (expression) => { for (let i = 0; i < 60; i++) { if (await page.evaluate(expression).catch(() => false)) return true; await sleep(150) } return false }
   for (const [name, scene] of Object.entries(scenes)) {
     if (wanted && !wanted.includes(name)) continue
     await main.evaluate(`globalThis.__scene = ${JSON.stringify({ accounts: scene.accounts, appSignIn: scene.appSignIn, reader: readerState(scene.reader, scene.appSignIn.active) })}; 0`)
     await until(`typeof window.tenuvault?.storage?.setItem === "function"`)
-    await page.evaluate(`Promise.all([window.tenuvault.storage.setItem("tenuvault_tenants", ${JSON.stringify(JSON.stringify(scene.tenants ?? [tenant]))}), window.tenuvault.storage.setItem("tenuvault_selected_tenant", "1")]).then(() => { location.hash = ${JSON.stringify("#" + scene.route)}; location.reload() })`)
+    await page.evaluate(`Promise.all([window.tenuvault.storage.setItem("tenuvault_tenants", ${JSON.stringify(JSON.stringify([tenant]))}), window.tenuvault.storage.setItem("tenuvault_selected_tenant", "1")]).then(() => { location.hash = ${JSON.stringify("#" + scene.route)}; location.reload() })`)
     await sleep(1500)
-    const ready = scene.route === "/portal/onboarding" ? `!!document.querySelector("[data-sign-in-method]")` : `document.body.innerText.includes("Contoso Ltd") || document.body.innerText.includes("Backup Reader")`
+    const ready = `document.body.innerText.includes("Contoso Ltd") || document.body.innerText.includes("Backup Reader")`
     if (!await until(ready)) { console.error(`${name}: did not load`); failed++; continue }
     await sleep(700)
     if (scene.pick !== undefined) { await page.evaluate(`document.querySelectorAll('fieldset input[type="radio"]')[${scene.pick}]?.click()`); await sleep(600) }
     const anchor = scene.route.includes("#backup-reader") ? `[...document.querySelectorAll("h3, [data-slot=card-title], div")].find((node) => node.textContent.trim().startsWith("Backup Reader"))?.closest("[data-slot=card]") ?? document.getElementById("backup-reader")` : scene.route === SIGN_IN ? `document.getElementById("sign-in-${TENANT}")` : null
     if (anchor) await page.evaluate(`(${anchor})?.scrollIntoView({ block: "center" })`)
+    if (scene.confirm) await page.evaluate(`[...(${anchor}).querySelectorAll("button")].find((button) => button.textContent.trim() === "Use app sign-in").click()`)
     await sleep(300)
     const { data } = await page.send("Page.captureScreenshot", { format: "png" })
     writeFileSync(join(output, `${name}.png`), Buffer.from(data, "base64"))
-    console.log(name)
+    console.log([name, ...await overflow(anchor)].join("\n  "))
   }
   page.close(); main.close()
 } catch (error) { console.error(error); failed++ } finally {
