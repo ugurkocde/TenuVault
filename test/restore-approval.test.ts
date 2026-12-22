@@ -72,9 +72,15 @@ function lab(update = false) {
 
 it("lists a copy that waits for approval by the name it gets", async () => {
   const server = lab()
-  const restorer = new Restorer(server.graph, { mode: "copy", assignments: false, prefix: "[Prod]", approvalContext: context })
+  const restorer = new Restorer(server.graph, { mode: "copy", assignments: true, prefix: "[Prod]", approvalContext: context })
   await restorer.restore(path, snapshot)
-  expect(restoreApprovals(tenant).map(record => record.label)).toEqual(["[Prod] Example"])
+  const labels = () => restoreApprovals(tenant).map(record => record.label)
+  expect(labels()).toEqual(["[Prod] Example"])
+  server.approve()
+  await restorer.completeApproval(restoreApprovals(tenant).find(record => record.id === code)!)
+  // The assignments of the copy wait for their own approval and must not read like the original's.
+  expect(labels()).toEqual(["[Prod] Example", "[Prod] Example"])
+  expect(await restorer.completeApproval(restoreApprovals(tenant).find(record => record.id === second)!)).toMatchObject({ success: true, policyName: "[Prod] Example" })
 })
 
 it.each([false, true])("restores with two exact-byte approval rounds, update=%s", async update => {

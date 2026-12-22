@@ -32,13 +32,14 @@ export const MAX_COPY_PREFIX_LENGTH = 40
  * so a copy stays recognisable next to the object it was restored from.
  */
 export function copyPrefixProblem(prefix: unknown): string | null {
-  // Spaces and invisible characters alone would leave the copy looking like the original.
-  if (typeof prefix !== "string" || !/[\p{L}\p{N}\p{P}\p{S}]/u.test(prefix)) return "Enter a prefix so the copies can be told apart from the current items."
+  // Blank characters alone would leave the copy looking like the original. Some of them count as letters or symbols.
+  if (typeof prefix !== "string" || !/[\p{L}\p{N}\p{P}\p{S}]/u.test(prefix.replace(/[\u115f\u1160\u2800\u3164\uffa0]/g, ""))) return "Enter a prefix so the copies can be told apart from the current items."
   if (prefix !== prefix.trim()) return "Remove the spaces at the start or end of the prefix."
   if (prefix.length > MAX_COPY_PREFIX_LENGTH) return `Use at most ${MAX_COPY_PREFIX_LENGTH} characters for the prefix.`
-  // A drill recognises and deletes its own copies by this prefix.
-  if (`${prefix} `.startsWith(`${DRILL_PREFIX} `)) return "This prefix is reserved for recovery drills. Choose another one."
-  if (/[\p{Cc}\u2028\u2029]/u.test(prefix)) return "The prefix cannot contain line breaks or control characters."
+  // Copies of a drill are deleted afterwards, so no other copy may look like one.
+  if (prefix.replace(/[\p{C}\p{Z}]/gu, "").toLowerCase().startsWith(DRILL_PREFIX.toLowerCase())) return "This prefix is reserved for recovery drills. Choose another one."
+  // Format characters include text direction overrides, which garble the name.
+  if (/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(prefix)) return "The prefix cannot contain line breaks or control characters."
   return null
 }
 

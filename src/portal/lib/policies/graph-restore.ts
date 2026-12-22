@@ -914,7 +914,11 @@ export class Restorer {
     // A completed delete leaves nothing to read back.
     const baseline = record.action === "updated" && record.operation !== "delete" ? await this.current(type, id) : undefined
     next.link = record.oib
-    const outcome = await next.complete(type, record.backupPath, id, record.source, record.action, steps, baseline, record.stepNumber, { priorChanges: confirmed, approvedStep })
+    // Later steps and the result name a new object as it was created, for example with the prefix of a copy.
+    const sent = record.action === "created" && !record.objectId && record.step.body ? JSON.parse(record.step.body) as Item : undefined
+    const sentName = sent?.[type.nameKey]
+    const source = typeof sentName === "string" ? { ...record.source, [type.nameKey]: sentName } : record.source
+    const outcome = await next.complete(type, record.backupPath, id, source, record.action, steps, baseline, record.stepNumber, { priorChanges: confirmed, approvedStep })
     this.options.auditApprovalCompleted?.({ ...outcome, auditApprover: approval })
     saveRestoreApproval({ ...record, objectId: id, status: "completed", continuationPending: false,
       continuationIncomplete: !outcome.success || outcome.partial || !!outcome.approvalId || undefined })
