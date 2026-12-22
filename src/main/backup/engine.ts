@@ -3636,10 +3636,6 @@ export class BackupEngine {
   }
 }
 
-/**
- * Runs `task` for every entry with at most `limit` running at once. The first error stops new
- * tasks from starting and is thrown once the running ones have settled.
- */
 /** Reads a backup's manifest or marker for retention. A file that cannot be read is an answer, a lost connection is not. */
 async function readForRetention(writer: BlobWriter, name: string, signal: AbortSignal): Promise<OwnershipFile> {
   try {
@@ -3652,6 +3648,10 @@ async function readForRetention(writer: BlobWriter, name: string, signal: AbortS
   }
 }
 
+/**
+ * Runs `task` for every entry with at most `limit` running at once. The first error stops new
+ * tasks from starting and is thrown once the running ones have settled.
+ */
 async function pool<T>(entries: T[], limit: number, task: (entry: T) => Promise<void>, signal?: AbortSignal): Promise<void> {
   let next = 0
   let failure: { error: unknown } | null = null
