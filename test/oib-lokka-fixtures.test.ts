@@ -1,3 +1,4 @@
+import { gitArchive, gitRefs } from "./oib-github"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { handleOib, setOibStore } from "../src/main/oib/service"
 import { resetOibSource } from "../src/main/oib/source"
@@ -97,9 +98,8 @@ const driverForbidden = { error: { code: "Forbidden", message: "{\r\n  \"_versio
 function world(graph: (method: string, path: string) => Response) {
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url.endsWith("/commits/main")) return Response.json({ sha: commit })
-    if (url.includes("/git/trees/")) return Response.json({ truncated: false, tree: [{ type: "blob", path: DRIVER }, { type: "blob", path: SC }] })
-    if (url.startsWith("https://raw.githubusercontent.com/")) return Response.json(url.includes("DriverUpdateProfiles") ? driverPack : configRefreshPack)
+    if (url.includes("/info/refs?")) return gitRefs(commit)
+    if (url.startsWith("https://codeload.github.com/")) return gitArchive(commit, { [DRIVER]: driverPack, [SC]: configRefreshPack })
     if (url.includes("oauth2")) return Response.json({ access_token: "test" })
     return graph(init?.method ?? "GET", url.replace("https://graph.microsoft.com/beta/", ""))
   })

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { expect, it, vi } from "vitest"
+import * as runner from "../src/main/managed-backup/runner"
 import { managedResult, readServiceUpdate, serveWorker, startWorker } from "../src/main/managed-backup/worker"
 import { recordRequestError, startupError, workerStartupLog } from "../src/main/managed-backup/startup"
 import { workerArguments } from "../src/main/managed-backup/launch"
@@ -34,7 +35,9 @@ it("constructs a local worker pipe from a canonical tenant and a 32-digit lowerc
 
 it("logs the startup failure before scheduling a single Electron exit", async () => {
   const exit = vi.fn()
-  vi.doMock("electron", () => ({ app: { exit } }))
+  let ready!: () => void
+  const startupComplete = new Promise<void>(resolve => { ready = resolve })
+  vi.doMock("electron", () => ({ app: { exit, whenReady: () => startupComplete } }))
   const { startup } = await import("../src/main/managed-backup/startup")
   const failed = vi.spyOn(startup, "failed").mockImplementation(() => {})
   try {
@@ -43,6 +46,10 @@ it("logs the startup failure before scheduling a single Electron exit", async ()
     failWorker(error)
     failWorker(error)
     expect(failed).toHaveBeenCalledExactlyOnceWith(error)
+    await new Promise(resolve => setImmediate(resolve))
+    expect(exit).not.toHaveBeenCalled()
+    ready()
+    await startupComplete
     expect(exit).not.toHaveBeenCalled()
     await new Promise(resolve => setImmediate(resolve))
     expect(exit).toHaveBeenCalledExactlyOnceWith(1)
@@ -142,6 +149,50 @@ it("keeps the newest entitlement, holds old intents and pauses after primary rep
       scope: { excluded: [] }, secondaryId: null, retentionDays: 30 }
     await worker.dispatch(actor, { token, request: { action: "save", expected: 0, policy,
       connection: { clientId: tenant, name: "Example", storage: { kind: "local" } } } })
+    const connection = { clientId: randomUUID(), name: "Updated", storage: { kind: "local" as const } }
+    const second = "S-1-5-22"
+    await worker.dispatch(second, { token, request: { action: "save", expected: 1, policy, connection } })
+    await expect(worker.dispatch(actor, { token, request: { action: "save", expected: 0, policy } })).rejects.toThrow("Policy changed")
+    await worker.dispatch(actor, { token, request: { action: "recovery" } })
+    await worker.stop()
+    worker = start()
+    const read = await worker.dispatch(second, { request: { action: "read" } })
+    expect(read.status.connection).toEqual(connection)
+    expect(read.status.operations?.slice(0, 3)).toMatchObject([
+      { action: "recovery", actor, completed: true, time: expect.stringMatching(/Z$/) },
+      { action: "save", actor, completed: false },
+      { action: "save", actor: second, completed: true },
+    ])
+    const run = vi.spyOn(runner, "runManagedTick")
+    try {
+      for (const outcome of ["Completed", "Partial"] as const) {
+        const folder = outcome === "Completed" ? "backup-2026-12-15-010000" : "backup-2026-12-16-010000"
+        const record = { TenantId: tenant, RunId: "job", BackupFolder: folder, AuthMode: "app-only", Status: "Success",
+          Failures: 0, Coverage: outcome === "Completed" ? "Complete" : "Incomplete",
+          SkippedTypes: outcome === "Completed" ? [] : ["Unexpected"] }
+        const reconciled = await runner.committedRun({ readJson: async () => record }, tenant, { folder, job: "job", account: status.account })
+        if (!reconciled) throw new Error("Missing record")
+        run.mockResolvedValueOnce({ staging: "disabled", delivery: "idle", reconciled })
+        worker.activate()
+        await worker.stop()
+        worker = start()
+      }
+      const after = await worker.dispatch(actor, { request: { action: "read" } })
+      expect(after.status.last?.status).toBe("Partial")
+      expect(after.status.lastSuccess).toMatchObject({ backup: "backup-2026-12-15-010000", time: "2026-12-15T01:00:00.000Z" })
+    } finally { run.mockRestore() }
+    await worker.stop()
+    worker = start("examplestorage")
+    const azure = { kind: "azure" as const, storageAccountName: "examplestorage", subscriptionId: randomUUID(),
+      resourceGroupName: "example", location: "westeurope" }
+    await worker.dispatch(actor, { token, request: { action: "save", expected: 2, policy, connection: { ...connection, storage: azure } } })
+    let expected = 3
+    for (const storage of [connection.storage, { ...azure, storageAccountName: "different" }, undefined]) {
+      const updated = { clientId: randomUUID(), name: "Updated " + expected, storage }
+      await worker.dispatch(second, { token, request: { action: "save", expected: expected++, policy, connection: updated } })
+      const joined = await worker.dispatch(actor, { request: { action: "read" } })
+      expect(joined.status.connection).toEqual({ ...updated, storage: azure })
+    }
     await worker.stop()
     const db = new DatabaseSync(join(root, "managed.sqlite"))
     policy.schedule.enabled = true

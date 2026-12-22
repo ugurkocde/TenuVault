@@ -640,10 +640,10 @@ export async function createUpgradeChangeSet(deps: FeatureDeps, tenantId: string
 }
 
 /** Closes an upgrade that was never applied (for example after it became stale). */
-export function discardUpgrade(deps: FeatureDeps, tenantId: string, id: string, reason: string, actor: Actor): Stored<UpgradeRecord> {
+export function discardUpgrade(deps: FeatureDeps, tenantId: string, id: string, adminReason: string, actor: Actor): Stored<UpgradeRecord> {
   const upgrade = getUpgrade(deps, tenantId, id)
   if (upgrade.policies.some((policy) => policy.batch && policy.batch !== "unchanged")) throw new FeatureError("Part of this upgrade is in a change set. Reject that change set first.", 409)
-  return deps.records.update<UpgradeRecord>(UPGRADES, tenantId, id, (current) => ({ ...current, status: "stale", finalized: true, summary: `Discarded: ${reason}` }), { actor, reason: `Discarded: ${reason}` })!
+  return deps.records.update<UpgradeRecord>(UPGRADES, tenantId, id, (current) => ({ ...current, status: "stale", finalized: true, summary: `Discarded: ${adminReason}` }), { actor, reason: `Discarded: ${adminReason}` })!
 }
 
 // ---------------------------------------------------------------------------------------------

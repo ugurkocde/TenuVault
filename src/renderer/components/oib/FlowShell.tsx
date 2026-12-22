@@ -1,3 +1,4 @@
+import { type UiKey, uiKnown, uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useId, useRef, type ReactNode, type RefObject } from "react"
 import { ArrowLeft, Check, LoaderCircle } from "lucide-react"
 import { cn } from "~/lib/utils"
@@ -5,13 +6,14 @@ import { button, card } from "./common"
 
 /** A running stage: "Creating Defender (2 of 12)", with a bar when a count or percent is known. */
 export interface Progress {
-  stage: string
+  stage: string | UiKey
   done?: number
   total?: number
   percent?: number
 }
 
-export const progressText = (p: Progress) => `${p.stage}${p.total ? ` (${Math.min((p.done ?? 0) + 1, p.total)} of ${p.total})` : p.percent != null ? ` (${Math.round(p.percent)}%)` : ""}`
+export const progressText = (p: Progress) => p.total ? uiText("oib.stageNumberOfTotal", { stage: uiKnown(p.stage), number: Math.min((p.done ?? 0) + 1, p.total), total: p.total })
+  : p.percent != null ? `${uiKnown(p.stage)} (${Math.round(p.percent)}%)` : uiKnown(p.stage)
 
 /**
  * When `key` changes (not on mount, unless `onMount`), scrolls `scrollTarget` (or the returned
@@ -32,7 +34,8 @@ export function useFocusOnChange<T extends HTMLElement>(key: unknown, scrollTarg
 
 export interface FlowStep {
   id: string
-  label: string
+  /** Translated where the step is shown. */
+  label: UiKey
 }
 
 /**
@@ -55,6 +58,7 @@ export function FlowShell({ title, steps, step, onStep, locked, heading, descrip
   focusOnMount?: boolean
   children: ReactNode
 }) {
+  const ui = useUiText()
   const shell = useRef<HTMLElement>(null)
   const headingRef = useFocusOnChange<HTMLHeadingElement>(focusKey ?? step, shell, focusOnMount)
   const id = useId()
@@ -62,10 +66,10 @@ export function FlowShell({ title, steps, step, onStep, locked, heading, descrip
   return <section ref={shell} aria-labelledby={id} data-flow-shell="" className={cn(card, "scroll-mt-6")}>
     <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
       <p className="text-sm font-medium text-gray-500">{title}</p>
-      <nav aria-label={`${title} steps`}><ol className="flex flex-wrap items-center gap-1 text-xs">{steps.map((s, i) => {
+      <nav aria-label={ui("oib.titleSteps", { title })}><ol className="flex flex-wrap items-center gap-1 text-xs">{steps.map((s, i) => {
         const done = i < index
         const badge = <span className={cn("flex size-5 items-center justify-center rounded-full text-[11px]", i === index ? "bg-primary text-primary-foreground" : done ? "bg-green-100 text-green-800" : "bg-gray-100 text-gray-500")} aria-hidden="true">{done ? <Check className="h-3 w-3" /> : i + 1}</span>
-        const body = <>{badge}<span>{s.label}</span>{done && <span className="sr-only"> (completed)</span>}</>
+        const body = <>{badge}<span>{ui(s.label)}</span>{done && <span className="sr-only">{" "}{ui("oib.completed")}</span>}</>
         return <li key={s.id} className="flex items-center gap-1">
           {i > 0 && <span className="h-px w-4 bg-gray-200" aria-hidden="true" />}
           {done && onStep && !locked
@@ -74,7 +78,7 @@ export function FlowShell({ title, steps, step, onStep, locked, heading, descrip
         </li>
       })}</ol></nav>
     </div>
-    <h2 ref={headingRef} id={id} tabIndex={-1} className="mt-4 text-xl font-medium tracking-tight text-gray-900 outline-none">{heading ?? steps[index]?.label}</h2>
+    <h2 ref={headingRef} id={id} tabIndex={-1} className="mt-4 text-xl font-medium tracking-tight text-gray-900 outline-none">{heading ?? uiKnown(steps[index]?.label)}</h2>
     {description && <div className="mt-2 text-sm text-gray-600">{description}</div>}
     <div className="mt-5">{children}</div>
   </section>
@@ -93,6 +97,7 @@ export function ActionBar({ summary, status, error, back, children }: {
   back?: { label?: string; onClick: () => void; disabled?: boolean }
   children?: ReactNode
 }) {
+  const ui = useUiText()
   const bar = useRef<HTMLDivElement>(null)
   // Its height, for the scroll padding that keeps focused or scrolled-to content above it (desktop.css).
   useEffect(() => {
@@ -114,7 +119,7 @@ export function ActionBar({ summary, status, error, back, children }: {
           {fill != null && <div className="mt-2 h-1.5 w-full max-w-md overflow-hidden rounded-full bg-gray-100" aria-hidden="true"><div className="h-full rounded-full bg-primary transition-all" style={{ width: `${Math.max(2, Math.min(100, fill))}%` }} /></div>}
         </>}</div>
       </div>
-      {back && <button type="button" className={button} disabled={back.disabled} onClick={back.onClick}><ArrowLeft className="h-4 w-4" aria-hidden="true" />{back.label ?? "Back"}</button>}
+      {back && <button type="button" className={button} disabled={back.disabled} onClick={back.onClick}><ArrowLeft className="h-4 w-4" aria-hidden="true" />{back.label ?? ui("common.back")}</button>}
       {children}
     </div>
   </div>

@@ -82,7 +82,10 @@ export async function POST(request: NextRequest) {
           ? token(tenantId, client, secret, "https://graph.microsoft.com/.default").catch(() => "")
           : Promise.resolve(""),
     ])
-    const granted = grantedPermissions(graphToken)
+    // With app sign-in the app may read this preview. It can never restore, so its permissions say
+    // nothing about the admin who will, whose token the restore checks before its first write.
+    const permissions = grantedPermissions(graphToken)
+    const granted = permissions?.kind === "application" ? undefined : permissions
     const readBlob = (name: string) => fetch(`https://${storageAccountName}.blob.core.windows.net/${backupStoragePath(name)}`, {
       headers: { "x-ms-version": "2021-12-02", Authorization: `Bearer ${storageToken}` },
     })

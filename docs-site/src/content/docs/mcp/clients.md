@@ -3,6 +3,8 @@ title: "Local MCP clients and troubleshooting"
 description: Connect GitHub Copilot, Codex, Claude Code, Claude Desktop, Cursor, Devin or another MCP client on the same computer as TenuVault.
 ---
 
+<!-- nightly-0.7 -->
+
 [Choose your tenants and enable Local MCP](/mcp/) in TenuVault Desktop 0.7. You can also use **Install** on that screen to enable the server and add the connection in one step. Sign in to your AI client separately. Your plan, usage limits and organization policies apply. Detection checks local apps, executables and settings. It cannot verify a subscription.
 
 :::caution[Local connection, cloud processing]

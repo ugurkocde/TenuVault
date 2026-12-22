@@ -34,7 +34,7 @@ export function startupError(error: unknown) {
 }
 
 const actions = new Set<string>(["read", "cancelRenewal", "retryCopies", "history", "certificate",
-  "recovery", "saved", "acknowledge", "discard", "verify", "save"] satisfies ManagedAction["action"][])
+  "index", "recovery", "saved", "acknowledge", "discard", "verify", "save"] satisfies ManagedAction["action"][])
 export type RequestStep = "frame" | "decode" | "parse" | "caller" | "entitlement" | "access" | "authorize" | "execute" |
   "policy" | "reader" | "license" | "copies" | "staging" | "key" | "status" | "serialize" | "reply"
 

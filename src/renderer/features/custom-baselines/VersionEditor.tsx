@@ -1,3 +1,4 @@
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { SettingName, SettingValue } from "~/components/settings/setting-display"
 import { showFeaturePlanError } from "../../lib/plan-dialog"
 import { useState } from "react"
@@ -26,6 +27,7 @@ const searchText = (setting: SettingView) => [setting.label, setting.definitionI
  * tenant-specific values are never editable.
  */
 export function VersionEditor({ tenant, baseline, version, draft, allowed, onViewVersion, onSaved }: { tenant: Tenant; baseline: Baseline; version: VersionView; draft?: boolean; allowed: boolean; onViewVersion: (version: number | null) => void; onSaved: () => void }) {
+  const ui = useUiText()
   const [open, setOpen] = useState<string | null>(null)
   const [query, setQuery] = useState("")
   // While searching every policy with a match is open, unless it is closed here.
@@ -59,7 +61,7 @@ export function VersionEditor({ tenant, baseline, version, draft, allowed, onVie
     setBusy(true)
     try {
       await saveVersion(tenant, baseline.id, { fromVersion: version.version, ...(renamed ? { name: name.trim() } : {}), note: note.trim(), edits })
-      toast(`Saved as version ${baseline.currentVersion + 1}.`, "success")
+      toast(ui("customBaselines.savedAsVersionVersion", { version: baseline.currentVersion + 1 }), "success")
       setValues({})
       setRemovedSettings(new Set())
       setRemovedPolicies(new Set())
@@ -67,7 +69,7 @@ export function VersionEditor({ tenant, baseline, version, draft, allowed, onVie
       onSaved()
     } catch (error) {
       showFeaturePlanError(error)
-      toast(error instanceof Error ? error.message : "The version could not be saved.", "error")
+      toast(error instanceof Error ? uiKnown(error.message) : ui("customBaselines.theVersionCouldNotBe"), "error")
     } finally {
       setBusy(false)
     }
@@ -79,7 +81,7 @@ export function VersionEditor({ tenant, baseline, version, draft, allowed, onVie
     const label = leaf.label
     if (!allowed || !current || removedSettings.has(`${policyKey}\u0000${setting.key}`)) {
       if (leaf.valueLabel) return <span className="text-gray-700 dark:text-gray-300">{leaf.valueLabel}</span>
-      return <span className="font-mono text-gray-700 dark:text-gray-300">{leaf.kind === "secret" ? "(secret, not stored)" : <SettingValue value={leaf.value} />}</span>
+      return <span className="font-mono text-gray-700 dark:text-gray-300">{leaf.kind === "secret" ? ui("customBaselines.secretNotStored") : <SettingValue value={leaf.value} />}</span>
     }
     if (leaf.choices && (leaf.kind === "boolean-choice" || leaf.kind === "choice")) {
       return (
@@ -98,29 +100,31 @@ export function VersionEditor({ tenant, baseline, version, draft, allowed, onVie
     if (leaf.kind === "choice" || leaf.kind === "string" || leaf.kind === "integer") {
       return <input aria-label={label} className={cellInput} inputMode={leaf.kind === "integer" ? "numeric" : undefined} value={pending ?? String(leaf.value ?? "")} maxLength={4096} onChange={(event) => setValues({ ...values, [key]: event.target.value })} />
     }
-    return <span className="font-mono text-gray-500">{leaf.kind === "secret" ? "(secret, not stored)" : leaf.kind === "reference" ? `${String(leaf.value ?? "")} (tenant-specific)` : "(not editable here)"}</span>
+    return <span className="font-mono text-gray-500">{leaf.kind === "secret" ? ui("customBaselines.secretNotStored") : leaf.kind === "reference" ? ui("customBaselines.valueTenantSpecific", { value: String(leaf.value ?? "") }) : ui("customBaselines.notEditableHere")}</span>
   }
 
   return (
-    <section aria-label="Settings" className={card}>
+    <section aria-label={ui("common.settings")} className={card}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">Version {version.version}{draft ? " · Draft" : ""}{current ? " (current)" : " (read-only)"}</h3>
+          <h3 className="text-lg font-medium text-gray-900 dark:text-gray-100 text-balance tracking-tight leading-tight">{draft
+            ? current ? ui("customBaselines.versionVersionDraftCurrent", { version: version.version }) : ui("customBaselines.versionVersionDraftReadOnly", { version: version.version })
+            : current ? ui("customBaselines.versionVersionCurrent", { version: version.version }) : ui("customBaselines.versionVersionReadOnly", { version: version.version })}</h3>
           <p className="text-sm text-gray-500 text-pretty">{version.note}</p>
         </div>
-        <label className="flex items-center gap-2 text-[13px] text-gray-600 dark:text-gray-400">Version
+        <label className="flex items-center gap-2 text-[13px] text-gray-600 dark:text-gray-400">{ui("common.version")}
           <select className="h-9 rounded-full border border-gray-200 bg-white px-3 dark:border-gray-700 dark:bg-gray-900" value={version.version} onChange={(event) => onViewVersion(Number(event.target.value) === baseline.currentVersion ? null : Number(event.target.value))}>
             {[...baseline.versions].reverse().map((entry) => <option key={entry.version} value={entry.version}>v{entry.version}</option>)}
           </select>
         </label>
       </div>
 
-      {version.namesMissing && <p className="text-xs text-gray-500 text-pretty">The Settings Catalog names could not be loaded. Some names are derived from setting IDs.</p>}
-      <label className="flex flex-col gap-1 text-xs text-gray-500">Search settings
-        <input type="search" className={inputClass} value={query} maxLength={200} onChange={(event) => { setQuery(event.target.value); setClosed(new Set()) }} placeholder="Name, setting ID, description, category or value" />
+      {version.namesMissing && <p className="text-xs text-gray-500 text-pretty">{ui("customBaselines.theSettingsCatalogNamesCould")}</p>}
+      <label className="flex flex-col gap-1 text-xs text-gray-500">{ui("common.searchSettings")}
+        <input type="search" className={inputClass} value={query} maxLength={200} onChange={(event) => { setQuery(event.target.value); setClosed(new Set()) }} placeholder={ui("customBaselines.nameSettingIdDescriptionCategory")} />
       </label>
 
-      <ul className="space-y-2" aria-label="Policies">
+      <ul className="space-y-2" aria-label={ui("common.policies")}>
         {shown.map(({ policy, settings }) => {
           const expanded = term ? !closed.has(policy.key) : open === policy.key
           const toggle = () => {
@@ -137,18 +141,18 @@ export function VersionEditor({ tenant, baseline, version, draft, allowed, onVie
                   {expanded ? <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" /> : <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />}
                   <span className={`min-w-0 flex-1 truncate ${removed ? "text-gray-400 line-through" : "text-gray-900 dark:text-gray-100"}`}>{policy.name}</span>
                 </button>
-                <span className="text-xs text-gray-500">{term && settings.length !== policy.settings.length ? `${settings.length} of ${policy.settings.length}` : policy.settings.length} settings · {policy.platforms}</span>
-                {policy.nonPortable.length > 0 && <Chip tone="warning" title={policy.nonPortable.map((entry) => entry.note).join(" ")}>{policy.nonPortable.length} not portable</Chip>}
+                <span className="text-xs text-gray-500">{term && settings.length !== policy.settings.length ? ui("customBaselines.shownOfTotalSettings", { shown: settings.length, total: policy.settings.length }) : ui("customBaselines.countSettings", { count: policy.settings.length })} · {policy.platforms}</span>
+                {policy.nonPortable.length > 0 && <Chip tone="warning" title={policy.nonPortable.map((entry) => uiKnown(entry.note)).join(" ")}>{ui("customBaselines.nonPortableCountNotPortable", { nonPortableCount: policy.nonPortable.length })}</Chip>}
                 {allowed && current && (
                   <Button type="button" size="sm" variant="outline" onClick={() => { const next = new Set(removedPolicies); removed ? next.delete(policy.key) : next.add(policy.key); setRemovedPolicies(next) }}>
-                    {removed ? <><Undo2 className="h-4 w-4" />Keep policy</> : <><Trash2 className="h-4 w-4" />Remove policy</>}
+                    {removed ? <><Undo2 className="h-4 w-4" />{ui("customBaselines.keepPolicy")}</> : <><Trash2 className="h-4 w-4" />{ui("customBaselines.removePolicy")}</>}
                   </Button>
                 )}
               </div>
               {expanded && (
                 <div className="mt-3 overflow-x-auto">
                   <table className="w-full text-left text-xs">
-                    <thead className="text-gray-500"><tr><th className="py-1 pr-2 font-medium">Setting</th><th className="py-1 pr-2 font-medium">Value</th><th className="py-1 font-medium"><span className="sr-only">Actions</span></th></tr></thead>
+                    <thead className="text-gray-500"><tr><th className="py-1 pr-2 font-medium">{ui("common.setting")}</th><th className="py-1 pr-2 font-medium">{ui("common.value")}</th><th className="py-1 font-medium"><span className="sr-only">{ui("common.actions")}</span></th></tr></thead>
                     <tbody>
                       {settings.map((setting) => {
                         const removedSetting = removedSettings.has(`${policy.key}\u0000${setting.key}`)
@@ -158,12 +162,12 @@ export function VersionEditor({ tenant, baseline, version, draft, allowed, onVie
                               <div className={removedSetting ? "text-gray-400 line-through" : "text-gray-900 dark:text-gray-100"}>
                                 <SettingName settingKey={leaf.definitionId} label={leaf.label} category={index === 0 ? setting.category : undefined} description={leaf.description} technical={leaf.raw} />
                               </div>
-                              {index === 0 && setting.nonPortable && <span className="block text-amber-800 dark:text-amber-300">{setting.nonPortable.note}</span>}
+                              {index === 0 && setting.nonPortable && <span className="block text-amber-800 dark:text-amber-300">{uiKnown(setting.nonPortable.note)}</span>}
                             </td>
                             <td className="py-1.5 pr-2">{editor(policy.key, setting, leaf)}</td>
                             <td className="py-1.5">
                               {index === 0 && allowed && current && !removed && (
-                                <button type="button" className="text-blue-700 hover:underline dark:text-blue-400" aria-label={`${removedSetting ? "Keep" : "Remove"} ${setting.label}`} onClick={() => { const next = new Set(removedSettings); const key = `${policy.key}\u0000${setting.key}`; removedSetting ? next.delete(key) : next.add(key); setRemovedSettings(next) }}>{removedSetting ? "Keep" : "Remove"}</button>
+                                <button type="button" className="text-blue-700 hover:underline dark:text-blue-400" aria-label={removedSetting ? ui("customBaselines.keepSetting", { setting: setting.label }) : ui("customBaselines.removeSetting", { setting: setting.label })} onClick={() => { const next = new Set(removedSettings); const key = `${policy.key}\u0000${setting.key}`; removedSetting ? next.delete(key) : next.add(key); setRemovedSettings(next) }}>{removedSetting ? ui("customBaselines.keep") : ui("common.remove")}</button>
                               )}
                             </td>
                           </tr>
@@ -177,15 +181,15 @@ export function VersionEditor({ tenant, baseline, version, draft, allowed, onVie
           )
         })}
       </ul>
-      {term && !shown.length && <p className="text-[13px] text-gray-600 dark:text-gray-400 text-pretty">No settings in this version match the search.</p>}
+      {term && !shown.length && <p className="text-[13px] text-gray-600 dark:text-gray-400 text-pretty">{ui("customBaselines.noSettingsInThisVersion")}</p>}
 
       {allowed && current && (
         <div className="grid gap-3 rounded-2xl bg-gray-50 p-4 sm:grid-cols-2 dark:bg-gray-900">
-          <label className="flex flex-col gap-1 text-xs text-gray-500">Baseline name<input className={inputClass} value={name} maxLength={200} onChange={(event) => setName(event.target.value)} /></label>
-          <label className="flex flex-col gap-1 text-xs text-gray-500">Change note (required)<input className={inputClass} value={note} maxLength={1000} onChange={(event) => setNote(event.target.value)} placeholder="What changed and why" /></label>
+          <label className="flex flex-col gap-1 text-xs text-gray-500">{ui("customBaselines.baselineName")}<input className={inputClass} value={name} maxLength={200} onChange={(event) => setName(event.target.value)} /></label>
+          <label className="flex flex-col gap-1 text-xs text-gray-500">{ui("customBaselines.changeNoteRequired")}<input className={inputClass} value={note} maxLength={1000} onChange={(event) => setNote(event.target.value)} placeholder={ui("customBaselines.whatChangedAndWhy")} /></label>
           <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
-            <Button type="button" disabled={busy || !dirty || !note.trim()} onClick={() => void save()}>{busy ? "Saving" : `Save as version ${baseline.currentVersion + 1}`}</Button>
-            <span className="text-xs text-gray-500">{edits.length} change{edits.length === 1 ? "" : "s"}{renamed ? " and a new name" : ""}. Values are checked by type when saved; nothing is written to the tenant.</span>
+            <Button type="button" disabled={busy || !dirty || !note.trim()} onClick={() => void save()}>{busy ? ui("common.saving") : ui("customBaselines.saveAsVersionVersion", { version: baseline.currentVersion + 1 })}</Button>
+            <span className="text-xs text-gray-500">{renamed ? ui("customBaselines.countChangesAndANew", { count: edits.length }) : ui("customBaselines.countChanges", { count: edits.length })} {ui("customBaselines.valuesAreCheckedByType")}</span>
           </div>
         </div>
       )}

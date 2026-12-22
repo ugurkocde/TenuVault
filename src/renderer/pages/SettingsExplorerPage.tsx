@@ -1,3 +1,5 @@
+import { type UiKey, UiText, uiKnown, uiLocale, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
+import { TenantPrompt } from "../components/TenantPrompt"
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react"
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BookOpen, Copy, ExternalLink } from "lucide-react"
@@ -13,7 +15,7 @@ import { OibMark } from "../components/oib/OibMark"
 
 const panel = "rounded-3xl bg-card p-5 shadow-[0_1px_2px_rgba(22,21,20,0.04)]"
 const detailPanel = `${panel} lg:sticky lg:top-[max(1.5rem,var(--tv-window-band-height,0px))] lg:max-h-[calc(100vh-max(1.5rem,var(--tv-window-band-height,0px))-1.5rem)] lg:overflow-y-auto`
-const assignmentText = { assigned: "Assigned", unassigned: "Unassigned", unknown: "Assignment unknown" }
+const assignmentText = { assigned: uiSource("common.assigned"), unassigned: uiSource("common.unassigned"), unknown: uiSource("settingsExplorer.assignmentUnknown") }
 
 type ScanResult = Pick<TenantConflictScanResult, "scannedAt"> & (
   { saved: true } | { saved: false; warning: string }
@@ -26,7 +28,7 @@ interface ScanState {
 
 function ScopeChip({ id }: { id: string }) {
   const scope = settingScope(id)
-  return scope && <span className="shrink-0 rounded-full border border-border bg-card px-1.5 text-[11px] text-foreground/80">{scope}</span>
+  return scope && <span className="shrink-0 rounded-full border border-border bg-card px-1.5 text-[11px] text-foreground/80">{uiKnown(scope)}</span>
 }
 
 function shortPath(path: string) {
@@ -44,15 +46,16 @@ function commonValue(policies: ExplorerUsage[]) {
 }
 
 const PLATFORM_BY_SCOPE = { Device: "windows10", User: "windows10", Apple: "macOS", Linux: "linux" } as const
-const SCOPE_LABELS: Record<SettingScope, string> = { Device: "Windows device", User: "Windows user", Apple: "Apple", Linux: "Linux" }
+const SCOPE_LABELS: Record<SettingScope, string | UiKey> = { Device: uiSource("settingsExplorer.windowsDevice"), User: uiSource("settingsExplorer.windowsUser"), Apple: "Apple", Linux: "Linux" }
 
 /** A search box over the category paths, which are too many for a plain list. */
 function CategoryPicker({ categories, value, onChange }: { categories: string[]; value: string; onChange: (value: string) => void }) {
+  const ui = useUiText()
   const [draft, setDraft] = useState(value)
   const known = useMemo(() => new Set(categories), [categories])
   useEffect(() => setDraft(value), [value])
   return <div className="min-w-0 flex-1 basis-52">
-    <input type="search" list="settings-explorer-categories" aria-label="Category" placeholder="All categories" value={draft}
+    <input type="search" list="settings-explorer-categories" aria-label={ui("settingsExplorer.category")} placeholder={ui("settingsExplorer.allCategories")} value={draft}
       className="h-10 w-full rounded-full border border-gray-200 bg-white px-4 text-sm"
       onChange={event => {
         const next = event.target.value
@@ -66,13 +69,13 @@ function CategoryPicker({ categories, value, onChange }: { categories: string[];
 
 function relativeAge(value: string) {
   const minutes = Math.floor(Math.max(0, Date.now() - Date.parse(value)) / 60_000)
-  if (!Number.isFinite(minutes)) return "at an unknown time"
-  if (minutes < 1) return "just now"
-  if (minutes < 60) return `${minutes} ${minutes === 1 ? "minute" : "minutes"} ago`
+  if (!Number.isFinite(minutes)) return uiText("common.atAnUnknownTime")
+  if (minutes < 1) return uiText("common.justNowInline")
+  if (minutes < 60) return uiText("common.countMinutesAgo", { count: minutes })
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours} ${hours === 1 ? "hour" : "hours"} ago`
+  if (hours < 24) return uiText("common.countHoursAgo", { count: hours })
   const days = Math.floor(hours / 24)
-  return `${days} ${days === 1 ? "day" : "days"} ago`
+  return uiText("common.countDaysAgo", { count: days })
 }
 
 export default function SettingsExplorerPage() {
@@ -81,6 +84,7 @@ export default function SettingsExplorerPage() {
 }
 
 export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
+  const ui = useUiText()
   const location = useLocation()
   const [params, setParams] = useSearchParams()
   const urlQuery = (params.get("q") ?? "").slice(0, 200)
@@ -140,7 +144,7 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
       if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return
       const target = event.target as HTMLElement | null
       if (target?.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], [role='dialog']")) return
-      const input = searchArea.current?.querySelector<HTMLInputElement>('input[aria-label="Search settings"]')
+      const input = searchArea.current?.querySelector<HTMLInputElement>('input[type="search"]')
       if (!input) return
       event.preventDefault()
       input.focus()
@@ -167,7 +171,7 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
       }
       update({ running: false, result })
     } catch (reason) {
-      update({ running: false, result: scanState?.result, error: errorText(reason, "The tenant could not be scanned.") })
+      update({ running: false, result: scanState?.result, error: errorText(reason, ui("settingsExplorer.theTenantCouldNotBe")) })
     }
   }
 
@@ -231,35 +235,35 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
 
   return <div className="mx-auto max-w-7xl space-y-5 p-6 lg:p-8">
     <header>
-      <h1 className="flex items-center gap-2 text-2xl font-medium text-balance tracking-tight leading-tight"><BookOpen className="h-6 w-6" aria-hidden="true" />Settings Explorer</h1>
-      <p className="mt-1 text-sm text-muted-foreground text-pretty">Browse Intune settings and see which policies configure them.</p>
+      <h1 className="flex items-center gap-2 text-2xl font-medium text-balance tracking-tight leading-tight"><BookOpen className="h-6 w-6" aria-hidden="true" />{ui("common.settingsExplorer")}</h1>
+      <p className="mt-1 text-sm text-muted-foreground text-pretty">{ui("settingsExplorer.browseIntuneSettingsAndSee")}</p>
     </header>
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-      <section className={panel} aria-label="Catalog search" ref={searchArea}>
+      <section className={panel} aria-label={ui("settingsExplorer.catalogSearch")} ref={searchArea}>
         <div className="flex flex-wrap gap-2" ref={resultsTop}>
-          <SearchInput className="min-w-0 flex-1 basis-52 sm:w-auto" label="Search settings" value={query} onChange={value => setQuery(value.slice(0, 200))} placeholder="Search settings" />
+          <SearchInput className="min-w-0 flex-1 basis-52 sm:w-auto" label={ui("common.searchSettings")} value={query} onChange={value => setQuery(value.slice(0, 200))} placeholder={ui("common.searchSettings")} />
           {categories.length > 0 && <CategoryPicker categories={categories} value={category} onChange={value => setParam("category", value)} />}
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <FilterSelect label="Platform" value={scope ?? ""} onChange={value => setParam("scope", value)} options={[{ value: "", label: "All platforms" }, ...SETTING_SCOPES.map(value => ({ value, label: SCOPE_LABELS[value] }))]} />
-          <label className={`flex items-center gap-2 text-sm ${tenant ? "" : "text-muted-foreground"}`} title={tenant ? undefined : "Select a tenant to use this filter."}>
+          <FilterSelect label={ui("common.platform")} value={scope ?? ""} onChange={value => setParam("scope", value)} options={[{ value: "", label: ui("common.allPlatforms") }, ...SETTING_SCOPES.map(value => ({ value, label: ui(SCOPE_LABELS[value]) }))]} />
+          <label className={`flex items-center gap-2 text-sm ${tenant ? "" : "text-muted-foreground"}`} title={tenant ? undefined : ui("settingsExplorer.selectATenantToUse")}>
             <input type="checkbox" className="h-4 min-h-0 w-4" disabled={!tenant} checked={configured} onChange={event => setParam("configured", event.target.checked ? "1" : "")} />
-            Configured in tenant
+            {ui("settingsExplorer.configuredInTenant")}
           </label>
         </div>
-        {results.isPending && <p className="mt-4 text-[13px] text-muted-foreground text-pretty" role="status">Loading the catalog...</p>}
+        {results.isPending && <p className="mt-4 text-[13px] text-muted-foreground text-pretty" role="status">{ui("settingsExplorer.loadingTheCatalog")}</p>}
         {(results.isError || categoryQuery.isError) && <p className="mt-4 text-[13px] text-red-700 dark:text-red-400 text-pretty" role="alert">
-          {results.isError ? "The catalog could not be loaded." : "The categories could not be loaded."}{" "}
+          {results.isError ? ui("settingsExplorer.theCatalogCouldNotBe") : ui("settingsExplorer.theCategoriesCouldNotBe")}{" "}
           <button type="button" className="text-xs underline" onClick={() => {
             if (results.isError) void results.refetch()
             if (categoryQuery.isError) void categoryQuery.refetch()
-          }}>Try again</button>
+          }}>{ui("common.tryAgain")}</button>
         </p>}
-        {data && !data.available && <p className="mt-4 text-[13px] text-muted-foreground text-pretty">The bundled catalog could not be opened.</p>}
+        {data && !data.available && <p className="mt-4 text-[13px] text-muted-foreground text-pretty">{ui("settingsExplorer.theBundledCatalogCouldNotBe")}</p>}
         {data?.available && <>
-          <p role="status" className="mt-3 text-xs text-muted-foreground text-pretty">{data.total ? `${data.total.toLocaleString()} ${data.total === 1 ? "setting" : "settings"}`
-            : data.scanned === false ? "No saved scan of this tenant yet. Clear Configured in tenant, choose a setting, then select Scan tenant." : "No settings match your search."}</p>
-          <ul ref={list} className="mt-1 divide-y divide-border" aria-busy={results.isFetching} aria-label="Settings" aria-describedby="settings-explorer-keys" onKeyDown={onListKeyDown}>
+          <p role="status" className="mt-3 text-xs text-muted-foreground text-pretty">{data.total ? ui("settingsExplorer.totalSettings", { count: data.total, total: data.total.toLocaleString(uiLocale()) })
+            : data.scanned === false ? ui("settingsExplorer.noSavedScanOfThis") : ui("settingsExplorer.noSettingsMatchYourSearch")}</p>
+          <ul ref={list} className="mt-1 divide-y divide-border" aria-busy={results.isFetching} aria-label={ui("common.settings")} aria-describedby="settings-explorer-keys" onKeyDown={onListKeyDown}>
             {data.entries.map(setting => <li key={setting.id}>
               <button type="button" aria-pressed={selectedId === setting.id} className="block w-full rounded-lg px-2 py-2 text-left hover:bg-accent aria-pressed:bg-accent aria-pressed:shadow-[inset_2px_0_0_var(--primary)] focus-visible:outline focus-visible:outline-2" onClick={() => {
                 queryClient.setQueryData(["settings-explorer-get", setting.id], setting)
@@ -274,45 +278,45 @@ export function SettingsExplorer({ tenant }: { tenant: OibTenant | null }) {
               </button>
             </li>)}
           </ul>
-          <p id="settings-explorer-keys" className="sr-only">Use the up and down arrow keys to move through settings. Press slash to search.</p>
+          <p id="settings-explorer-keys" className="sr-only">{ui("settingsExplorer.useTheUpAndDown")}</p>
           {pages > 1 && <div className="mt-3 flex items-center justify-between gap-2 text-xs">
-            <Button type="button" size="sm" variant="outline" disabled={!data.page || results.isFetching} onClick={() => turnPage(data.page - 1)}>Previous</Button>
-            <span>Page {data.page + 1} of {pages}</span>
-            <Button type="button" size="sm" variant="outline" disabled={data.page + 1 >= pages || results.isFetching} onClick={() => turnPage(data.page + 1)}>Next</Button>
+            <Button type="button" size="sm" variant="outline" disabled={!data.page || results.isFetching} onClick={() => turnPage(data.page - 1)}>{ui("common.previous")}</Button>
+            <span>{ui("common.pagePageOfPages", { page: data.page + 1, pages })}</span>
+            <Button type="button" size="sm" variant="outline" disabled={data.page + 1 >= pages || results.isFetching} onClick={() => turnPage(data.page + 1)}>{ui("common.next")}</Button>
           </div>}
         </>}
       </section>
       {selection.data
         ? <SettingExplorerDetail key={selection.data.id} setting={selection.data} tenant={tenant} scanState={scanState} scan={scan} />
-        : <section className={detailPanel} aria-label="Setting details">
+        : <section className={detailPanel} aria-label={ui("settingsExplorer.settingDetails")}>
           {!selectedId
-            ? <p className="text-[13px] text-muted-foreground text-pretty">Choose a setting to see its details.</p>
+            ? <p className="text-[13px] text-muted-foreground text-pretty">{ui("settingsExplorer.chooseASettingToSee")}</p>
             : data?.available === false || results.isError
-              ? <p role="alert" className="text-[13px] text-red-700 dark:text-red-400 text-pretty">The bundled catalog could not be opened, so this setting cannot be shown.{" "}
-                <button type="button" className="text-xs underline" onClick={() => {
+              ? <p role="alert" className="text-[13px] text-red-700 dark:text-red-400 text-pretty"><UiText id="settingsExplorer.theBundledCatalogCouldNot" components={{ button: <button type="button" className="text-xs underline" onClick={() => {
                   void results.refetch()
                   if (selectedId.length <= 1000) void selection.refetch()
-                }}>Try again</button>
+                }} /> }} />
               </p>
               : selection.isError
-                ? <p role="alert" className="text-[13px] text-red-700 dark:text-red-400 text-pretty">The setting details could not be loaded. <button type="button" className="text-xs underline" onClick={() => void selection.refetch()}>Try again</button></p>
+                ? <p role="alert" className="text-[13px] text-red-700 dark:text-red-400 text-pretty"><UiText id="settingsExplorer.theSettingDetailsCouldNot" components={{ button: <button type="button" className="text-xs underline" onClick={() => void selection.refetch()} /> }} /></p>
                 : data?.available && (selection.data === null || selectedId.length > 1000)
-                  ? <p className="text-[13px] text-muted-foreground text-pretty">This setting is not in the bundled catalog.</p>
-                  : <p role="status" className="text-[13px] text-muted-foreground text-pretty">Loading setting details…</p>}
+                  ? <p className="text-[13px] text-muted-foreground text-pretty">{ui("settingsExplorer.thisSettingIsNotIn")}</p>
+                  : <p role="status" className="text-[13px] text-muted-foreground text-pretty">{ui("settingsExplorer.loadingSettingDetails")}</p>}
         </section>}
     </div>
   </div>
 }
 
 function SettingExplorerDetail({ setting, tenant, scanState, scan }: { setting: ExplorerSetting; tenant: OibTenant | null; scanState?: ScanState; scan: () => Promise<void> }) {
+  const ui = useUiText()
   const [copyStatus, setCopyStatus] = useState("")
   async function copyId() {
     try {
       await navigator.clipboard.writeText(setting.id)
-      setCopyStatus("Setting ID copied.")
-    } catch { setCopyStatus("Could not copy the setting ID.") }
+      setCopyStatus(ui("settingsExplorer.settingIdCopied"))
+    } catch { setCopyStatus(ui("settingsExplorer.couldNotCopyTheSetting")) }
   }
-  return <section className={`${detailPanel} space-y-4`} aria-label="Setting details">
+  return <section className={`${detailPanel} space-y-4`} aria-label={ui("settingsExplorer.settingDetails")}>
     <div>
       <div className="flex items-center gap-2">
         <h2 className="min-w-0 break-words text-lg font-medium text-balance tracking-tight leading-tight">{setting.name}</h2>
@@ -322,24 +326,25 @@ function SettingExplorerDetail({ setting, tenant, scanState, scan }: { setting: 
       {setting.description && <p className="mt-2 whitespace-pre-wrap text-[13px] text-pretty">{setting.description}</p>}
     </div>
     {!!setting.options.length && <div>
-      <h3 className="text-sm font-medium text-balance">Options</h3>
+      <h3 className="text-sm font-medium text-balance">{ui("common.options")}</h3>
       <ul className="mt-1 list-disc pl-5 text-[13px]">{setting.options.map((option, index) => <li key={index}>{option}</li>)}</ul>
     </div>}
     <div>
-      <h3 className="text-sm font-medium text-balance">Setting ID</h3>
+      <h3 className="text-sm font-medium text-balance">{ui("settingsExplorer.settingId")}</h3>
       <div className="mt-1 flex items-start gap-2">
         <code className="min-w-0 flex-1 break-all rounded-lg bg-muted p-2 text-xs">{setting.id}</code>
-        <Button type="button" variant="outline" size="sm" onClick={() => void copyId()} aria-label="Copy setting ID"><Copy className="h-4 w-4" aria-hidden="true" />Copy</Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => void copyId()} aria-label={ui("settingsExplorer.copySettingId")}><Copy className="h-4 w-4" aria-hidden="true" />{ui("common.copy")}</Button>
       </div>
       {copyStatus && <p role="status" className="mt-1 text-xs text-muted-foreground text-pretty">{copyStatus}</p>}
     </div>
     {tenant
       ? <TenantSettingUsage tenant={tenant} settingId={setting.id} scanState={scanState} scan={scan} />
-      : <section className="border-t pt-4"><h3 className="text-sm font-medium text-balance">Where this is configured in your tenant</h3><p className="mt-2 text-[13px] text-muted-foreground text-pretty">Connect or select a tenant to see its policies.</p></section>}
+      : <section className="border-t pt-4"><h3 className="text-sm font-medium text-balance">{ui("settingsExplorer.whereThisIsConfiguredIn")}</h3><TenantPrompt description={ui("settingsExplorer.seeWhichPoliciesConfigureThis")} /></section>}
   </section>
 }
 
 function TenantSettingUsage({ tenant, settingId, scanState, scan }: { tenant: OibTenant; settingId: string; scanState?: ScanState; scan: () => Promise<void> }) {
+  const ui = useUiText()
   const usage = useQuery({
     queryKey: ["settings-explorer-usage", tenant.tenantId, settingId],
     queryFn: () => oibRequest<ExplorerTenantSettings>({ action: "settings-explorer-usage", tenantId: tenant.tenantId, id: settingId }),
@@ -353,41 +358,42 @@ function TenantSettingUsage({ tenant, settingId, scanState, scan }: { tenant: Oi
   const oibValues = [...new Set(oibPolicies.flatMap(policy => policy.values))]
   return <section className="border-t pt-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="text-sm font-medium text-balance">Where this is configured in your tenant</h3>
-      <Button type="button" size="sm" variant="outline" disabled={scanning} aria-busy={scanning} onClick={() => void scan()}>{scanning ? "Scanning tenant…" : scannedAt ? "Rescan" : "Scan tenant"}</Button>
+      <h3 className="text-sm font-medium text-balance">{ui("settingsExplorer.whereThisIsConfiguredIn")}</h3>
+      <Button type="button" size="sm" variant="outline" disabled={scanning} aria-busy={scanning} onClick={() => void scan()}>{scanning ? ui("settingsExplorer.scanningTenant") : scannedAt ? ui("settingsExplorer.rescan") : ui("common.scanTenant")}</Button>
     </div>
-    <p className="mt-1 text-xs text-muted-foreground text-pretty">Read-only. Reads Settings Catalog and modern Endpoint Security policies from the tenant and saves the result on this device. Nothing in the tenant is changed.</p>
-    {scanning && <p role="status" className="mt-2 text-[13px] text-muted-foreground text-pretty">Reading policies from the tenant. This can take a few minutes. You can keep browsing settings.</p>}
-    {usage.isPending && <p role="status" className="mt-2 text-[13px] text-muted-foreground text-pretty">Loading saved policies...</p>}
+    <p className="mt-1 text-xs text-muted-foreground text-pretty">{ui("settingsExplorer.readOnlyReadsSettingsCatalog")}</p>
+    {scanning && <p role="status" className="mt-2 text-[13px] text-muted-foreground text-pretty">{ui("settingsExplorer.readingPoliciesFromTheTenant")}</p>}
+    {usage.isPending && <p role="status" className="mt-2 text-[13px] text-muted-foreground text-pretty">{ui("settingsExplorer.loadingSavedPolicies")}</p>}
     {(scanState?.error || usage.isError) && <p role="alert" className="mt-2 text-[13px] text-red-700 dark:text-red-400 text-pretty">{scanState?.error || errorText(usage.error)}</p>}
-    {!scanning && !scanState?.error && result?.saved === false && <p role="status" className="mt-2 rounded-lg bg-amber-500/10 p-2 text-[13px] text-amber-800 text-pretty dark:text-amber-300">{result.warning}</p>}
-    {data && !data.scannedAt && <p className="mt-2 text-[13px] text-muted-foreground text-pretty">Scan the tenant to see where this setting is configured.</p>}
-    {scannedAt && <p className="mt-2 text-xs text-muted-foreground text-pretty">Saved scan: <time dateTime={scannedAt} title={new Date(scannedAt).toLocaleString()}>{relativeAge(scannedAt)}</time></p>}
+    {!scanning && !scanState?.error && result?.saved === false && <p role="status" className="mt-2 rounded-lg bg-amber-500/10 p-2 text-[13px] text-amber-800 text-pretty dark:text-amber-300">{uiKnown(result.warning)}</p>}
+    {data && !data.scannedAt && <p className="mt-2 text-[13px] text-muted-foreground text-pretty">{ui("settingsExplorer.scanTheTenantToSee")}</p>}
+    {scannedAt && <p className="mt-2 text-xs text-muted-foreground text-pretty"><UiText id="common.savedScanScannedAt" values={{ scannedAt: relativeAge(scannedAt) }} components={{ time: <time dateTime={scannedAt} title={new Date(scannedAt).toLocaleString(uiLocale())} /> }} /></p>}
     {data?.scannedAt && <>
       <p className="mt-1 text-xs text-pretty">
-        OpenIntuneBaseline: {oibPolicies.length ? <>
-          set to {oibValues.map((value, index) => <Fragment key={value}>
-            {index > 0 && ", "}<SettingValue value={value} />
-          </Fragment>)} by {oibPolicies.length} deployed OIB {oibPolicies.length === 1 ? "policy" : "policies"}.
-        </> : "no deployed OIB policy in the saved scan sets this setting."}
+        {oibPolicies.length
+          ? <UiText id="settingsExplorer.openintunebaselineSetToValuesBy" values={{ count: oibPolicies.length, values: oibValues.map((value, index) => <Fragment key={value}>
+              {index > 0 && ", "}<SettingValue value={value} />
+            </Fragment>) }} />
+          : ui("settingsExplorer.openintunebaselineNoDeployedOibPolicy")}
       </p>
-      <p className="mt-1 text-xs text-muted-foreground text-pretty">Coverage shown here is limited to OIB policies deployed in this tenant when the scan ran.</p>
-      {data.partial && <p className="mt-1 text-xs text-amber-800 text-pretty">Some policies could not be read or shown.</p>}
+      <p className="mt-1 text-xs text-muted-foreground text-pretty">{ui("settingsExplorer.coverageShownHereIsLimited")}</p>
+      {data.partial && <p className="mt-1 text-xs text-amber-800 text-pretty">{ui("settingsExplorer.somePoliciesCouldNotBe")}</p>}
       {!!data.policies.length && <PolicyRows policies={data.policies} settingId={settingId} tenantId={tenant.tenantId} />}
-      {!data.policies.length && <p className="mt-2 text-[13px] text-muted-foreground text-pretty">No policies in the saved scan configure this setting.</p>}
+      {!data.policies.length && <p className="mt-2 text-[13px] text-muted-foreground text-pretty">{ui("settingsExplorer.noPoliciesInTheSaved")}</p>}
     </>}
   </section>
 }
 
 function PolicyRows({ policies, settingId, tenantId }: { policies: ExplorerUsage[]; settingId: string; tenantId: string }) {
+  const ui = useUiText()
   const common = commonValue(policies)
   const differs = (policy: ExplorerUsage) => policy.values.some(value => value !== common)
   const mixed = policies.some(differs)
   const scope = settingScope(settingId)
   const platforms = scope ? PLATFORM_BY_SCOPE[scope] : "windows10"
   return <>
-    {mixed && <p className="mt-2 text-xs text-amber-800 text-pretty dark:text-amber-300">These policies set different values. Rows marked Different value set something other than the most common value.</p>}
-    {policies.some(policy => policy.oib) && policies.some(policy => !policy.oib) && <p className="mt-1 text-xs text-pretty"><Link className="text-blue-700 hover:underline dark:text-blue-400" to="/portal/oib">See OIB policy conflicts</Link> <span className="text-muted-foreground">for this tenant.</span></p>}
+    {mixed && <p className="mt-2 text-xs text-amber-800 text-pretty dark:text-amber-300">{ui("settingsExplorer.thesePoliciesSetDifferentValues")}</p>}
+    {policies.some(policy => policy.oib) && policies.some(policy => !policy.oib) && <p className="mt-1 text-xs text-pretty"><UiText id="settingsExplorer.seeOibPolicyConflictsFor" components={{ a: <Link className="text-blue-700 hover:underline dark:text-blue-400" to="/portal/oib" />, span: <span className="text-muted-foreground" /> }} /></p>}
     <ul className="mt-2 max-h-80 divide-y divide-border overflow-y-auto">
       {policies.map((policy, index) => {
         const link = policy.id ? adminCenterLink(policy.folder, policy.id, { platforms }) : undefined
@@ -396,16 +402,16 @@ function PolicyRows({ policies, settingId, tenantId }: { policies: ExplorerUsage
           <div className="flex flex-wrap justify-between gap-2">
             <span className="flex min-w-0 flex-wrap items-center gap-1.5">
               <span className="text-[13px] font-medium text-balance">{policy.name}</span>
-              {policy.oib && <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-1.5 text-[11px] text-foreground/80" title="Deployed from OpenIntuneBaseline"><OibMark className="h-3 w-3" />OIB</span>}
+              {policy.oib && <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-1.5 text-[11px] text-foreground/80" title={ui("settingsExplorer.deployedFromOpenintunebaseline")}><OibMark className="h-3 w-3" />{ui("settingsExplorer.oib")}</span>}
             </span>
-            <span className="text-xs text-muted-foreground">{assignmentText[policy.assignment]}</span>
+            <span className="text-xs text-muted-foreground">{ui(assignmentText[policy.assignment])}</span>
           </div>
           <ul className="text-[13px] text-muted-foreground">{policy.values.map(value => <li key={value} className={different && value !== common ? "text-amber-800 dark:text-amber-300" : undefined}>
-            <SettingValue value={value} />{different && value !== common && <span className="ml-2 text-xs">Different value</span>}
+            <SettingValue value={value} />{different && value !== common && <span className="ml-2 text-xs">{ui("settingsExplorer.differentValue")}</span>}
           </li>)}</ul>
           {policy.id && <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-            <span className="min-w-0 break-all">Policy ID <code>{policy.id}</code></span>
-            {link && <a className="inline-flex items-center gap-1 text-blue-700 hover:underline dark:text-blue-400" href={inTenant(link.url, tenantId)} target="_blank" rel="noreferrer">Open in Intune<ExternalLink className="h-3 w-3" aria-hidden="true" /></a>}
+            <span className="min-w-0 break-all"><UiText id="settingsExplorer.policyIdPolicyId" values={{ policyId: policy.id }} components={{ code: <code /> }} /></span>
+            {link && <a className="inline-flex items-center gap-1 text-blue-700 hover:underline dark:text-blue-400" href={inTenant(link.url, tenantId)} target="_blank" rel="noreferrer">{ui("settingsExplorer.openInIntune")}<ExternalLink className="h-3 w-3" aria-hidden="true" /></a>}
           </div>}
         </li>
       })}

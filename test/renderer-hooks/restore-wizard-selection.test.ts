@@ -106,6 +106,14 @@ it("shows missing permissions and repairs the existing registration before check
   expect(container.querySelector("[data-permission-routes]")).toBeNull()
 })
 
+it("uses the singular for one new copy", async () => {
+  const container = await renderItems(false)
+  await act(async () => itemBoxes(container)[0]!.click())
+  await act(async () => buttonNamed(container, "Next")!.click())
+  await act(async () => buttonNamed(container, "Review")!.click())
+  expect(container.textContent).toContain("1 new copy")
+})
+
 it("reads access policies only at the review step", async () => {
   const container = await renderItems(false)
   const requests = () => vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url) === "/api/restore-backup" && JSON.parse(String(init?.body)).approvalAction === "detect")
@@ -114,6 +122,7 @@ it("reads access policies only at the review step", async () => {
   await act(async () => buttonNamed(container, "Next")!.click())
   expect(requests()).toHaveLength(0)
   await act(async () => buttonNamed(container, "Review")!.click())
+  expect(container.textContent).toContain("2 new copies")
   expect(requests()).toHaveLength(1)
   expect(JSON.parse(String(requests()[0]![1]?.body))).toMatchObject({ approvalAction: "detect" })
 })

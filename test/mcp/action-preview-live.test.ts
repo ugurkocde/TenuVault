@@ -6,6 +6,8 @@ import { CallToolResultSchema, type CallToolResult } from "@modelcontextprotocol
 import { localStorageAccountName } from "../../src/shared/constants"
 import { ApiHost } from "../../src/main/api/host"
 import { McpActivity } from "../../src/main/mcp/activity"
+import { liveFields } from "../../src/main/mcp/backup-diff"
+import { mcpBackupRoute } from "../../src/main/mcp/read-backup-route"
 import { mcpActionToolsRoute } from "../../src/main/mcp/action-tools-route"
 import type { McpConfig } from "../../src/main/mcp/config"
 import { PendingActionQueue } from "../../src/main/mcp/pending-actions"
@@ -26,7 +28,7 @@ const BACKUP_ID = "backup-2026-10-02-120000"
 const FOLDER_NAME = "DeviceConfigurations"
 const ITEM_ID = "policy-1"
 const SNAPSHOT = {
-  id: ITEM_ID, displayName: "Example policy",
+  id: ITEM_ID, displayName: "Example policy", description: "Saved description",
   "@odata.type": "#microsoft.graph.windows10CustomConfiguration",
   omaSettings: [], assignments: [],
 }
@@ -40,9 +42,9 @@ afterEach(async () => {
   setRestoreJournalStore(memoryStore())
 })
 
-async function previewWithLive(liveMode: LiveMode, name = LIVE_OBJECT.displayName) {
+async function previewWithLive(liveMode: LiveMode, name = LIVE_OBJECT.displayName, description = LIVE_OBJECT.description) {
   setRestoreJournalStore(memoryStore())
-  const live = { ...LIVE_OBJECT, displayName: name }
+  const live = { ...LIVE_OBJECT, displayName: name, description }
   const writes: string[] = []
   const fakeFetch: typeof fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
@@ -82,6 +84,7 @@ async function previewWithLive(liveMode: LiveMode, name = LIVE_OBJECT.displayNam
       "/api/restore-validate": { POST: validate },
       "/api/restore-preview": { POST: preview },
       "/api/restore-backup": { POST: restore },
+      "/api/mcp/read-backup": mcpBackupRoute,
       "/api/mcp/action-tools": mcpActionToolsRoute,
     },
   })
@@ -146,6 +149,29 @@ describe("MCP replace preview live-state handling", () => {
       results: [{ itemId: ITEM_ID, outcome: drift ? "skipped_drifted" : "updated" }],
     })
     expect(writes).toEqual(drift ? [] : [expect.stringMatching(/^PATCH .*deviceConfigurations\/policy-1$/)])
+  })
+
+  it("keeps nested configuration changes, omits volatile fields and protects hidden values", () => {
+    const before = { settings: [{ id: "one", description: "before" }], version: 1 }
+    const after = { settings: [{ id: "two", description: "after" }], version: 2 }
+    expect(liveFields(before, after, 4096).fields.map(change => change.field)).toEqual(["settings[0].description", "settings[0].id"])
+    expect(liveFields({ scriptContent: "old script" }, { scriptContent: "new script" }, 4096).fields).toEqual([
+      { field: "Redacted settings", oldValue: "[redacted by MCP policy]", newValue: "[redacted by MCP policy]" },
+    ])
+  })
+
+  it("shows a description-only edit in both live comparison and restore direction", async () => {
+    const { structured, client } = await previewWithLive("present", undefined, "Live description")
+    expect(structured.items?.[0]).toMatchObject({
+      predicted: "update_in_place", diffSummary: ['description: "Live description" → "Saved description"'],
+    })
+    const comparison = await client.callTool({
+      name: "compare_backup_with_live",
+      arguments: { tenantId: TENANT_A, backupId: BACKUP_ID, items: [{ folder: FOLDER_NAME, itemId: ITEM_ID }] },
+    }, CallToolResultSchema)
+    expect(comparison.structuredContent).toMatchObject({ items: [{
+      status: "modified", fields: [{ field: "description", oldValue: "Saved description", newValue: "Live description" }],
+    }] })
   })
 
   it("hashes a present live object", async () => {

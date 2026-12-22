@@ -11,12 +11,18 @@ export interface CopyStatus {
   location?: CopyLocation
   pending: number
   failed: number
+  needsAttention?: number
   problem?: string
   lastVerified?: number
+  capturedAt?: string
   lastBackup?: string
   lastObject?: string
 }
-export type CopyAction = { action: "status" | "file" | "abandon" | "disable" | "retry" | "folder" } |
+export function unfinishedCopies(status: CopyStatus) {
+  return status.pending + (status.needsAttention ?? 0)
+}
+
+export type CopyAction = { action: "status" | "index" | "file" | "abandon" | "disable" | "retry" | "folder" } |
   { action: "s3"; location: S3Location } |
   { action: "recover"; name: string; backup: string; source?: S3Location }
 
@@ -35,10 +41,12 @@ export interface SharedConnection {
 
 export type ManagedAction =
   | { action: "read" | "cancelRenewal" | "retryCopies" | "history" | "certificate" | "recovery" | "saved" | "acknowledge" }
+  | { action: "index"; before?: number }
   | { action: "discard"; expected: number; pending: number }
   | { action: "verify"; clientId: string }
   | { action: "save"; expected: number; policy: SharedDraft; connection?: SharedConnection }
 
+export const SERVICE_BUSY = "The Windows service is busy with another request. Try again in a moment."
 export const MANAGED_PROTOCOL = 1
 export const MANAGED_SCHEMA = 2
 
@@ -56,6 +64,8 @@ export interface ManagedStatus {
   schemaVersion: number
   desktopVersion?: string
   lastTick?: string
+  lastSuccess?: { time: string; backup: string }
+  operations?: { time: string; actor: string; action: string; completed: boolean }[]
   lastUpdate?: { time: string; version: string; result: "updated" | "failed" }
   account: string
   connection?: SharedConnection

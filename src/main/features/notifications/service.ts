@@ -7,7 +7,7 @@ import { hasConditions, isChangeEventType, parseConditions, parseDelivery, planC
 import { DEFAULT_CARD_LAYOUT, parseCardLayout, styleFor, type CardLayout } from "../../../shared/notifications/layout"
 import { ENTRA_AUDIT_FILTER, ENTRA_AUDIT_SELECT, mapEntraAuditEvent, type EntraAuditRaw } from "../../../shared/notifications/entra"
 import { allows } from "../../../shared/plans"
-import { withTenantConnection, type FeatureDeps } from "../deps"
+import { canRead, withTenantConnection, type FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
 import { MAX_RECORDS, type Stored } from "../records"
 import { auditEvents, nextAuditPath, resumeAuditPath } from "./audit-page"
@@ -381,7 +381,7 @@ async function attemptChannelDelivery(deps: FeatureDeps, tenantId: string, chann
 type GraphItem = Record<string, unknown>
 
 async function deliverEmail(deps: FeatureDeps, tenantId: string, channel: ChannelRecord, envelope: NotificationEnvelope, base: { at: string; test: boolean }, signal?: AbortSignal): Promise<ChannelDelivery> {
-  const graph = await deps.graph(tenantId)
+  const graph = await deps.graph(tenantId, { person: true })
   signal?.throwIfAborted()
   const recipients = await resolveRecipients(graph, channel, signal)
   signal?.throwIfAborted()
@@ -824,7 +824,7 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
     saveWatcherSync(deps, tenantId, { error, errorAt: deps.now().toISOString() }, actor, `Watcher alerts not updated: ${error}`)
     return { ok: false, error, status }
   }
-  if (options.requireOwnership !== false && !auditWatchOf(deps, tenantId)?.externalWatcher) return { ok: false, error: "No Azure watcher owns change alerts for this tenant. Turn on \"An Azure watcher handles change alerts\" in the Watching tab first.", status: 409 }
+  if (options.requireOwnership !== false && !auditWatchOf(deps, tenantId)?.externalWatcher) return { ok: false, error: "No Azure watcher owns change alerts for this tenant. Turn on \"An Azure watcher owns change alerts for this tenant\" under Change watching first.", status: 409 }
   if (!deps.watcherAlertsWrite) return fail("This version of TenuVault cannot write to the watcher's storage.", 501)
   if (options.requireOwnership !== false && deps.watcherHeartbeat) {
     const heartbeat = await deps.watcherHeartbeat(tenantId).catch((error: unknown) => ({
@@ -910,7 +910,7 @@ export async function tick(deps: FeatureDeps, options: NotificationOptions = {})
       }
       const services = enabledServices(watch)
       if (services.length === 0) continue
-      if (!deps.actor(tenantId)) continue
+      if (!canRead(deps, tenantId)) continue
       const interval = Math.max(5, watch.intervalMinutes) * 60_000
       const due = services.some((service) => {
         const lastPollAt = sourceStateOf(watch, service).lastPollAt

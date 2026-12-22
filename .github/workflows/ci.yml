@@ -98,6 +98,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Check interface texts and translations
+        run: npm run translate
+
       - name: Vet and test the MCP bridge
         working-directory: native/mcp-bridge
         run: |
@@ -477,6 +480,10 @@ jobs:
       - name: Test Windows capture helper
         if: runner.os == 'Windows'
         run: node scripts/test-app-backup-helper.mjs
+
+      - name: Test Windows certificate helper
+        if: runner.os == 'Windows'
+        run: node scripts/test-certificate-helper.mjs
 
       - name: Exercise the packaged MCP bridge
         env:

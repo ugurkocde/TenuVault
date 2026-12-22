@@ -30,6 +30,7 @@ const state = vi.hoisted(() => ({
   tenants: [] as { credentials?: { tenantId?: string } }[],
   storageChoice: null as unknown,
   hostedOnboarding: vi.fn(),
+  useDifferentSetup: vi.fn(),
   checkNewTenant: vi.fn(async (): Promise<unknown> => undefined),
   addTenant: vi.fn(),
   trialAction: vi.fn(async () => undefined),
@@ -60,7 +61,7 @@ vi.mock("../../src/renderer/lib/bridge", () => ({
     preferences: { get: async () => ({ firstBackupNoteSeen: true }) },
     schedules: { list: async () => [] },
     backups: { settings: async () => ({ recoveryExported: true }) },
-    hostedSettings: { onboarding: state.hostedOnboarding },
+    hostedSettings: { onboarding: state.hostedOnboarding, useDifferentSetup: state.useDifferentSetup },
     app: { openExternal: state.openExternal },
     settingsTransfer: { preview: state.transferPreview, import: state.transferImport },
     diagnostics: { record: state.record, status: async () => state.diagnostics, reminderShown: async () => undefined, consent: async () => state.diagnostics, decline: async () => state.diagnostics },
@@ -417,6 +418,35 @@ describe("OnboardingPage", () => {
     expect(container.querySelector("#tenant")).not.toBeNull()
   })
 
+  it.each([true, false])("starts a local backup with readable shared storage, Community known upfront: %s", async known => {
+    const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@example.test" }
+    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+    state.accounts.mockResolvedValueOnce([account])
+    state.hostedOnboarding.mockResolvedValue({ storage: { kind: "azure", storageAccountName: "sharedstorage" } })
+    state.storageChoice = { kind: "local" }
+    const community = { tenants: [{ tenantId: TENANT, plan: "community" }] }
+    const request = vi.fn(async (url: string, _init?: RequestInit) => Response.json(url === "/api/backup/start" ? { jobId: "first" } : {}))
+    vi.stubGlobal("fetch", request)
+    if (known) state.license = community
+    else state.checkNewTenant.mockResolvedValueOnce(community)
+    state.checkNewTenant.mockResolvedValueOnce(community)
+    const container = await render(createElement(OnboardingPage))
+    if (!known) {
+      expect(container.textContent).toContain("Backups will go to the shared storage account")
+      await act(async () => button(container, "Start first backup")!.click())
+    }
+    expect(container.textContent).toContain("Storage chooser")
+    expect(state.useDifferentSetup).not.toHaveBeenCalled()
+    await act(async () => button(container, "Start first backup")!.click())
+    await flush()
+    expect(state.useDifferentSetup).toHaveBeenCalledWith(TENANT.toLowerCase(), true, true)
+    const start = request.mock.calls.find(([url]) => url === "/api/backup/start")
+    expect(JSON.parse(String(start?.[1]?.body))).toMatchObject({ storageAccountName: expect.stringMatching(/^tvlocal-/) })
+    expect(state.addJob).toHaveBeenCalledWith(expect.objectContaining({ jobId: "first" }))
+    expect(state.addTenant).toHaveBeenCalledWith(expect.objectContaining({ resources: expect.objectContaining({ storageAccountName: expect.stringMatching(/^tvlocal-/) }) }))
+    expect(container.textContent).toContain("Your first backup")
+  })
+
   it("keeps an Azure choice from being saved when the tenant turned out to be on Community", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@contoso.com" }
     state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
@@ -433,7 +463,8 @@ describe("OnboardingPage", () => {
   })
 
   it.each([
-    ["a new trial shown on the Storage step", { source: "trial", trial: true, trialAcknowledged: false }, { source: "trial", trial: true, trialAcknowledged: false }, true],
+    ["a trial without an end date", { source: "trial", trial: true }, { source: "trial", trial: true }, false],
+    ["a new trial shown on the Storage step", { source: "trial", trial: true, trialEndsAt: "2027-01-01", trialAcknowledged: false }, { source: "trial", trial: true, trialAcknowledged: false }, true],
     ["a trial already seen", { source: "trial", trial: true, trialAcknowledged: true }, { source: "trial", trial: true, trialAcknowledged: true }, false],
     ["a license key", { source: "key", trial: false }, { source: "key", trial: false }, false],
     // The automatic trial can start only during the check at Continue: it was never shown.
@@ -448,6 +479,7 @@ describe("OnboardingPage", () => {
     state.license = { tenants: [{ tenantId: TENANT, plan: "pro", ...shown }] }
     state.checkNewTenant.mockResolvedValueOnce({ tenants: [{ tenantId: TENANT, plan: "pro", ...checked }] })
     const container = await render(createElement(OnboardingPage))
+    if (acknowledged) expect(button(container, "Start first backup")!.previousElementSibling?.textContent).toBe("Pro trial ends on 2027-01-01")
     await act(async () => { button(container, "Start first backup")!.click() })
     await flush()
     expect(state.addTenant).toHaveBeenCalled()
@@ -462,7 +494,7 @@ describe("OnboardingPage", () => {
     state.storageChoice = { kind: "local" }
     state.trialAction.mockClear()
     state.trialAction.mockRejectedValueOnce(new Error("offline"))
-    state.license = { tenants: [{ tenantId: TENANT, plan: "pro", source: "trial", trial: true, trialAcknowledged: false }] }
+    state.license = { tenants: [{ tenantId: TENANT, plan: "pro", source: "trial", trial: true, trialEndsAt: "2027-01-01", trialAcknowledged: false }] }
     state.checkNewTenant.mockResolvedValueOnce(state.license)
     const container = await render(createElement(OnboardingPage))
     await act(async () => { button(container, "Start first backup")!.click() })
@@ -477,7 +509,7 @@ describe("OnboardingPage", () => {
     state.accounts.mockResolvedValueOnce([account])
     state.storageChoice = { kind: "local" }
     state.trialAction.mockClear()
-    state.license = { tenants: [{ tenantId: TENANT, plan: "pro", source: "trial", trial: true, trialAcknowledged: false }] }
+    state.license = { tenants: [{ tenantId: TENANT, plan: "pro", source: "trial", trial: true, trialEndsAt: "2027-01-01", trialAcknowledged: false }] }
     state.checkNewTenant.mockRejectedValueOnce(new Error("The licensing service could not be reached."))
     const container = await render(createElement(OnboardingPage))
     await act(async () => { button(container, "Start first backup")!.click() })
@@ -1593,6 +1625,35 @@ describe("sign-in method wizard", () => {
     await act(async () => button(container, "Choose TenuVault app")!.click())
     return container
   }
+
+  it.each(["tenuvaultApp", "ownApp"])("offers local storage before the Community profile exists with %s", async method => {
+    state.license = { tenants: [], communityTenantId: TENANT.toUpperCase(), tenantTrialsEnabled: true }
+    state.hostedOnboarding.mockResolvedValue({
+      storage: { kind: "azure", storageAccountName: "sharedstorage" },
+      needsAccess: { storage: { missing: [], unconfirmed: ["Reader"] } },
+    })
+    state.storageChoice = { kind: "local" }
+    let container: Awaited<ReturnType<typeof render>>
+    if (method === "tenuvaultApp") {
+      state.wizardStage.mockResolvedValue({ result: { ...stageResult,
+        coverage: [{ service: "intune", folders: ["DeviceConfigurations"], readable: ["DeviceConfigurations"] }],
+      } })
+      container = await publicConnect()
+      await act(async () => button(container, "Sign in with Microsoft")!.click())
+      await continueToStorage(container)
+    } else {
+      const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@example.test" }
+      state.store.set(DRAFT_KEY, JSON.stringify({ method, savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
+      state.accounts.mockResolvedValueOnce([account])
+      container = await render(createElement(OnboardingPage))
+    }
+    expect(container.textContent).toContain("Community keeps backups on this device")
+    expect(container.textContent).not.toContain("waiting for your access")
+    expect(container.textContent).not.toContain("Eligible tenants start")
+    expect(button(container, "Start first backup")!.disabled).toBe(false)
+    await act(async () => button(container, "Start first backup")!.click())
+    expect(state.useDifferentSetup).toHaveBeenCalledWith(TENANT.toLowerCase(), true, true)
+  })
 
   it("enrolls the verified organization name shown during TenuVault app setup", async () => {
     state.wizardStage.mockResolvedValue({ result: {

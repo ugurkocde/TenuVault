@@ -1,3 +1,5 @@
+import { uiText } from "@desktop/lib/i18n"
+
 /**
  * Display name for where a tenant's backups are stored.
  *
@@ -5,6 +7,6 @@
  * `tvlocal-` storage account name that is served locally and never exists in Azure.
  */
 export function storageLabel(storageAccountName: string | undefined): string {
-  if (!storageAccountName) return "Not configured"
-  return storageAccountName.startsWith("tvlocal-") ? "This device (encrypted)" : storageAccountName
+  if (!storageAccountName) return uiText("storageLabel.notConfigured")
+  return storageAccountName.startsWith("tvlocal-") ? uiText("storageLabel.thisDeviceEncrypted") : storageAccountName
 }

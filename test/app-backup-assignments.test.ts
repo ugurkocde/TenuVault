@@ -11,6 +11,12 @@ const evaluate = (rows: AssignmentObservation[], value = facts()) => evaluateAss
 const raw = (overrides: Record<string, unknown> = {}) => ({ id: "assignment", intent: "required", target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget", deviceAndAppManagementAssignmentFilterType: "none", ...overrides } })
 const adminNote = "You are signed in as an administrator only to read Intune, so your own account does not need this assignment."
 
+it("tells a group named like a built-in target from the built-in target", () => {
+  const row = (type: string, groupId?: string) => ({ id: type, type, groupId, intent: "required", filterId: null, filterMode: "none" }) as unknown as AssignmentObservation
+  const named = facts({ groups: new Map([[group, { name: "All users", hidden: false }]]) })
+  expect(evaluate([row("groupAssignmentTarget", group), row("allDevicesAssignmentTarget")], named).assignments.map(({ target, targetNamed }) => [target, targetNamed])).toEqual([["All users", true], ["All devices", undefined]])
+})
+
 describe("assignment PC context", () => {
   const user = "00112233-4455-6677-8899-aabbccddeeff", primary = "55555555-4444-3333-2222-111111111111"
   const admin = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", managed = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
