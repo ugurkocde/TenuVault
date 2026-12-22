@@ -1,4 +1,5 @@
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
+import { containerProperties } from "./fixtures/container-properties"
 import { createHash } from "node:crypto"
 import type { RetentionProgressStore } from "../src/main/backup/retention-progress"
 import { RetentionBudget, RetentionBudgetError, type RetentionLimits } from "../src/main/backup/retention-budget"
@@ -55,12 +56,14 @@ function setup(options: { retention?: number; count?: number; limits?: Retention
         ? Response.json({ value: Array.from({ length: options.count ?? 0 }, (_, index) => ({ id: `p${index}`, displayName: `Policy ${index}` })) })
         : Response.json({ id: url.pathname.split("/").at(-1), assignments: [] })
     }
+    const properties = containerProperties(url, sent.method)
+    if (properties) return properties
     if (url.searchParams.get("comp") === "list") {
       const names = [...saved.keys()].filter(name => name.startsWith(url.searchParams.get("prefix") ?? ""))
       const entries = url.searchParams.has("delimiter")
         ? [...new Set(names.map(name => name.includes("/") ? `${name.split("/")[0]}/` : name))].map(name => name.endsWith("/") ? `<BlobPrefix><Name>${name}</Name></BlobPrefix>` : `<Blob><Name>${name}</Name></Blob>`)
         : names.map(name => `<Blob><Name>${name}</Name><Properties><Etag>${etag(name)}</Etag></Properties></Blob>`)
-      return new Response(`<Blobs>${entries.join("")}</Blobs>`)
+      return new Response(`<EnumerationResults><Blobs>${entries.join("")}</Blobs><NextMarker /></EnumerationResults>`)
     }
     if (sent.method === "PUT") {
       if (!url.search) saved.set(name, Buffer.from(await sent.arrayBuffer()))

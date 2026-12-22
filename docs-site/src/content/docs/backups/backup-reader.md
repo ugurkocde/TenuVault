@@ -211,7 +211,7 @@ They run the command from the request. The role assignment to the Backup Reader 
 
 * The `intune-backups` and `intune-backups-large` containers exist.
 * On each backup container's **Access Control (IAM)**, the Backup Reader has only **TenuVault Backup Writer**. Broader roles for it on the storage account defeat the no-delete design; the script warns about them but does not remove them.
-* **Data protection:** blob versioning is on. **Lifecycle management:** one rule that removes previous versions after 30 days (`-VersionRetentionDays`); it never removes current backups.
+* **Data protection:** blob versioning is on. **Lifecycle management:** one rule that removes previous versions after 30 days (`-VersionRetentionDays`); it never removes current backups. The script leaves a rule alone that someone disabled or customized. Azure does not apply such rules to [immutable containers](/backups/storage/#immutable-storage), so there previous versions stay until someone deletes them.
 * **Networking:** if the storage firewall restricts access, the network the TenuVault computer uses must be allowed. The reader connects from that same computer, so an allowed admin computer is also an allowed reader.
 
 ### Step 4, you: verify and confirm the first backup

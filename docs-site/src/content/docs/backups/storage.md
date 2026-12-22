@@ -202,6 +202,16 @@ On Community, backups are kept for 30 days at most. A longer setting, or **Forev
 
 On Community, when the oldest listed backup is at least 23 days old, a line above **Backup Timeline** shows its date, explains removal after the next complete backup and describes longer retention included in TenuVault Pro and MSP.
 
+## Immutable storage
+
+Pro and MSP tenants using Azure storage can protect new backup blob versions with Azure's version-level immutability. A locked policy protects those versions from deletion until they expire, including when someone with delete access makes a mistake or an attacker gains that access. A write can still create a new current version in Azure. The protected version remains available through Azure version history. [Azure version-level immutability](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-version-level-worm-policies)
+
+Set the immutable period to at least the number of days you plan to retain backups in TenuVault. For an expired backup, TenuVault checks all its current blobs before starting cleanup. If any has an active immutability policy, an unreadable immutability expiry, or a legal hold, the whole backup stays in Backup History. This also holds for a backup with large data that finished with warnings, was cancelled or stopped early: both of its parts stay while one is protected. Azure refuses to delete a protected file but not the unprotected files next to it, so without this check a partly protected backup could lose some of its files. A legal hold on a whole container keeps every backup in it. With a time-based policy on a whole container, a backup stays until the period has passed for its last file. TenuVault reads that period from Azure with the **Reader** role on the storage account, and keeps the backups if it cannot. The log shows the latest policy end when Azure provides one. A legal hold lasts until an Azure administrator clears it. Once a backup is past TenuVault retention and its blobs are eligible for deletion, the next complete backup made with an admin's sign-in can remove it.
+
+Longer protection and extra blob versions use more billed space. Azure can keep previous versions after TenuVault removes a backup from its history. Microsoft documents that lifecycle rules do not delete blobs in an immutable container, so no rule can limit this cost: expect previous versions to stay, and to be billed, until someone deletes them after their protection has ended. Review version usage in Azure. [Lifecycle management limitations](https://learn.microsoft.com/en-us/azure/storage/blobs/lifecycle-management-overview#limitations)
+
+To enable the policy, run the storage setup script with `-Immutable`. After testing, lock it under **Access policy** for both `intune-backups` and `intune-backups-large` in the Azure portal, or on the storage account if the containers use its default policy. [Set up and lock immutable storage](/getting-started/create-storage-account/#immutable-storage)
+
 ## Export a backup as a ZIP file
 
 1. Open **Backup & Restore**, select a backup in the **Backup Timeline**.
