@@ -39,18 +39,13 @@ type Fixture = {
   current: string
   folders: string[]
   files: Record<string, Record<string, unknown> | "unreadable">
-  pages: (Page | "timeout" | "503")[]
+  pages: (Page | "timeout" | "503" | "429")[]
   maxBytes?: number
   searchSeconds?: number
   /** How long each manifest takes. */
   readMs?: number
 }
-// The desktop puts the filter back on a continuation link that left it out; the runbook follows the link as it is.
-const query = (url: string) => {
-  const { searchParams } = new URL(url)
-  if (searchParams.has("$skiptoken")) searchParams.delete("$filter")
-  return searchParams.toString()
-}
+const query = (url: string) => new URL(url).searchParams.toString()
 const fixture: Fixture = { started, tenant, current, folders, files, pages }
 
 /** The answers for 365 days: five growing slices, then whole days. */
@@ -92,6 +87,7 @@ async function runDesktop(retry: boolean, source = fixture) {
     // Every retry gets the same refusal.
     if (input.pages[reads.length - 1] === "503") return new Response(null, { status: 503, headers: { "retry-after": "0" } })
     const page = input.pages[reads.push(url) - 1]
+    if (page === "429") return new Response(null, { status: 429, headers: { "retry-after": "301" } })
     if (page === "503") return new Response(null, { status: 503, headers: { "retry-after": "0" } })
     if (page === "timeout") deadline.abort(new RequestTimeoutError("timed out"))
     deadline.signal.throwIfAborted()
@@ -125,7 +121,7 @@ async function runDesktop(retry: boolean, source = fixture) {
 describe("Intune audit backup archive", () => {
   it("follows continuations, retries throttling and deduplicates within and across overlapping backups", async () => {
     const { result, attempts } = await runDesktop(true)
-    expect(attempts.map(query)).toEqual([result.reads[0]!, result.reads[0]!, next].map(query))
+    expect(attempts.map(query)).toEqual([result.reads[0]!, result.reads[0]!, `${next}&$filter=${encodeURIComponent(new URL(result.reads[0]!).searchParams.get("$filter")!)}`].map(query))
     expect(new URL(result.reads[0]!).searchParams.get("$filter")).toBe(`activityDateTime ge ${from} and activityDateTime le ${started}`)
     const window = { from, to: started, count: 2 }
     expect(result).toMatchObject({ window, archive: { name: `${current}/${AUDIT_ARCHIVE_FILE}`, body: { window, value: [late, fresh] } } })
@@ -313,6 +309,11 @@ describe("Intune audit checkpoint recovery", () => {
     expect(result.window).toEqual({ from: "2026-11-21T11:30:00.000Z", to: "2026-11-21T12:15:00.000Z", count: 1 })
     expect(result.notes).toEqual([expect.stringContaining("stopped with HTTP 503")])
     assertParity(result, input)
+    // Graph can ask for a pause that no backup waits for.
+    const { result: paused } = await runDesktop(false, { ...input, pages: [{ value: [early] }, "429"] })
+    expect(paused.window).toEqual(result.window)
+    expect(paused.notes).toEqual([expect.stringContaining("asked for a longer pause")])
+    if (pwsh) expect(runCloud({ ...input, pages: [{ value: [early] }, "429"] }).window).toEqual(result.window)
     const refused: Fixture = { ...input, pages: ["503"] }
     await expect(runDesktop(false, refused)).rejects.toMatchObject({ status: 503 })
     if (pwsh) expect(() => runCloud(refused)).toThrow("Busy")

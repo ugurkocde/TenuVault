@@ -5,6 +5,8 @@ import { validPolicyPath } from "~/lib/policies/restore"
 import { validateBackup, type SnapshotRead } from "~/lib/policies/restore-validation"
 import { readOwnedBackup } from "~/lib/policies/backup-owner"
 import { readAssignedGroups } from "~/lib/policies/group-restore"
+import { verifiedAuditArchive } from "../../../../main/backup/audit-archive"
+import { AUDIT_ARCHIVE_FILE } from "../../../../shared/intune/audit-archive"
 import type { Item } from "../../../../shared/intune/registry"
 
 const blobUrl = (storageAccountName: string, name: string) => `https://${storageAccountName}.blob.core.windows.net/${backupStoragePath(name)}`
@@ -81,6 +83,16 @@ export async function POST(request: NextRequest) {
       const detail = error instanceof Error ? error.message : "The assigned groups file could not be verified."
       report.ok = false
       report.manifest = { ok: false, detail: report.manifest.ok ? detail : `${report.manifest.detail} ${detail}` }
+    }
+    if (metadata?.AuditArchive !== undefined) {
+      try {
+        const file = await readBlob(`${backupId}/${AUDIT_ARCHIVE_FILE}`)
+        verifiedAuditArchive(file.ok ? Buffer.from(await file.arrayBuffer()) : null, metadata.AuditArchive)
+      } catch {
+        const detail = "The saved Intune audit events are missing or were changed after the backup. This does not affect restoring policies."
+        report.ok = false
+        report.manifest = { ok: false, detail: report.manifest.ok ? detail : `${report.manifest.detail} ${detail}` }
+      }
     }
     return NextResponse.json(report)
   } catch (error) {
