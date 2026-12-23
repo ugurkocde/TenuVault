@@ -3,7 +3,7 @@
   "framework": "astro",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
-  "ignoreCommand": "git diff --quiet \"${VERCEL_GIT_PREVIOUS_SHA:-HEAD^}\" HEAD -- . ../resources/New-TenuVaultDesktopApp.ps1 2>/dev/null && exit 0 || exit 1",
+  "ignoreCommand": "git diff --quiet \"${VERCEL_GIT_PREVIOUS_SHA:-HEAD^}\" HEAD -- . ../resources/New-TenuVaultDesktopApp.ps1 ../resources/New-TenuVaultBackupReader.ps1 ../resources/New-TenuVaultCloudBackup.ps1 ../resources/New-TenuVaultStorage.ps1 ../resources/runbooks/Invoke-TenuVaultBackup.ps1 ../src/shared/intune/coverage-catalog.ts ../src/shared/intune/restore-matrix.ts ../src/shared/intune/restore-matrix.json ../src/shared/intune/directory-review-folders.ts ../src/shared/intune/entra-scope.ts ../src/shared/services/privileged-writes.ts 2>/dev/null && exit 0 || exit 1",
   "headers": [
     {
       "source": "/downloads/(.*)",

@@ -26,6 +26,8 @@ export interface CoverageRow {
   section: string
   feature: string
   status: CoverageStatus
+  /** First stable version with this coverage. */
+  since?: string
   /** Registry folders that hold the feature; empty when it is not backed up. */
   folders: readonly string[]
   note: string
@@ -58,7 +60,8 @@ export const COVERAGE_ROWS: readonly CoverageRow[] = [
   { area: "Devices", section: "Scripts and remediations", feature: "Platform scripts (Windows PowerShell, macOS shell, macOS custom attributes) and remediations", status: "full", folders: ["PowerShellScripts", "ShellScripts", "CustomAttributeScripts", "Remediations"], note: "Linux scripts are settings catalog policies. Remediations provided by Microsoft are skipped." },
   { area: "Devices", section: "Windows updates", feature: "Update rings, feature updates, expedited quality updates, hotpatch and driver updates", status: "full", folders: ["DeviceConfigurations", "FeatureUpdateProfiles", "QualityUpdateProfiles", "QualityUpdatePolicies", "DriverUpdateProfiles"], note: "Update rings are device configuration profiles." },
   { area: "Devices", section: "Windows updates", feature: "Windows Autopatch groups and release rings", status: "partial", folders: ["DeviceConfigurations", "FeatureUpdateProfiles"], note: "The update rings and feature update profiles Autopatch creates are backed up; Autopatch groups themselves are owned by the service." },
-  { area: "Devices", section: "Enrollment", feature: "Enrollment restrictions, Enrollment Status Page, Windows Hello for Business, Windows Backup and Restore, co-management authority, enrollment notifications", status: "full", folders: ["EnrollmentConfigurations", "NotificationTemplates"], note: "One collection holds every enrollment configuration subtype. Tenant defaults are replaced in place." },
+  { area: "Devices", section: "Enrollment", feature: "Co-management authority", status: "full", folders: ["EnrollmentConfigurations"], note: "Backed up with enrollment configurations." },
+  { area: "Devices", section: "Enrollment", feature: "Enrollment restrictions, Enrollment Status Page, Windows Hello for Business, Windows Backup and Restore, enrollment notifications", status: "full", folders: ["EnrollmentConfigurations", "NotificationTemplates"], note: "One collection holds every enrollment configuration subtype. Tenant defaults are replaced in place." },
   { area: "Devices", section: "Enrollment", feature: "Windows Autopilot deployment profiles", status: "full", folders: ["AutopilotProfiles"], note: "" },
   { area: "Devices", section: "Enrollment", feature: "Windows Autopilot device preparation policies", status: "partial", folders: ["ConfigurationPolicies"], note: "Settings and user group assignments are backed up and restored (lab verified). The device group is not: Microsoft Graph refuses to read or set it for an app." },
   { area: "Devices", section: "Enrollment", feature: "Windows Autopilot devices", status: "partial", folders: ["AutopilotDevices"], note: "Group tag, user and device name are backed up and restored on registered devices. Microsoft Graph never returns the hardware hash, so a deleted device cannot be registered again." },
@@ -70,11 +73,13 @@ export const COVERAGE_ROWS: readonly CoverageRow[] = [
   { area: "Devices", section: "Enrollment", feature: "Managed Google Play", status: "reference", folders: ["ManagedGooglePlay"], note: "Records the owner and enrollment settings for connected tenants. Reconnect with a Google account in Intune." },
   { area: "Devices", section: "Enrollment", feature: "Device enrollment managers, Activation Lock bypass codes, Apple Configurator", status: "none", folders: [], note: "Not configuration Microsoft Graph returns: accounts, per-device secrets or no documented resource." },
   { area: "Devices", section: "Organize devices", feature: "Device categories, assignment filters, device clean-up rules, policy sets", status: "full", folders: ["DeviceCategories", "AssignmentFilters", "DeviceCleanupRules", "PolicySets"], note: "Policy sets are restored last because they list other objects." },
-  { area: "Devices", section: "Manage devices", feature: "eSIM activation codes, Android FOTA deployments, maintenance windows, Group Policy analytics", status: "none", folders: [], note: "Microsoft Graph does not return activation codes and documents no resource for the others, or they are reports derived from uploads." },
-  { area: "Devices", section: "Windows 365", feature: "Provisioning policies and user settings", status: "full", folders: ["CloudPcProvisioningPolicies", "CloudPcUserSettings"], note: "Off by default. Turn on Windows 365 under Services and permissions." },
-  { area: "Devices", section: "Windows 365", feature: "Alert rules", status: "partial", folders: ["CloudPcAlertRules"], note: "Restored in place only. A deleted custom rule cannot be created again from a backup. Only a signed-in admin can read them." },
-  { area: "Devices", section: "Windows 365", feature: "Azure network connections", status: "reference", folders: ["CloudPcNetworkConnections"], note: "A record of the connection. Microsoft Graph never returns the password of the domain join account." },
-  { area: "Devices", section: "Windows 365", feature: "Custom images", status: "none", folders: [], note: "The images are in Azure. Provisioning policies keep the ID of the image they use." },
+  { area: "Devices", section: "Windows updates", feature: "Maintenance windows for Windows updates", status: "full", folders: ["ConfigurationPolicies"], note: SETTINGS_CATALOG },
+  { area: "Devices", section: "Manage devices", feature: "eSIM activation codes, Android FOTA deployments, Group Policy analytics", status: "none", folders: [], note: "Microsoft documents eSIM pools, which contain carrier-issued activation codes. Zebra FOTA endpoints are undocumented." },
+  { area: "Devices", section: "Windows 365", feature: "Provisioning policies and user settings", status: "full", since: "0.7.0", folders: ["CloudPcProvisioningPolicies", "CloudPcUserSettings"], note: "Off by default. Turn on Windows 365 under Services and permissions." },
+  { area: "Devices", section: "Windows 365", feature: "Alert rules", status: "partial", since: "0.7.0", folders: ["CloudPcAlertRules"], note: "Restored in place only. A deleted custom rule cannot be created again from a backup. Only a signed-in admin can read them." },
+  { area: "Devices", section: "Windows 365", feature: "Azure network connections", status: "reference", since: "0.7.0", folders: ["CloudPcNetworkConnections"], note: "A record of the connection. Microsoft Graph never returns the password of the domain join account." },
+  { area: "Devices", section: "Windows 365", feature: "Windows App settings", status: "full", folders: ["ConfigurationPolicies"], note: SETTINGS_CATALOG },
+  { area: "Devices", section: "Windows 365", feature: "Custom images, Cloud PC configurations and Remote Connection Experience", status: "none", folders: [], note: "The images are in Azure. Provisioning policies keep the ID of the image they use. We found no Microsoft Graph resource for Cloud PC configurations or Remote Connection Experience." },
 
   // Apps
   { area: "Apps", section: "All apps", feature: "Store, iOS volume purchase, web link, Microsoft 365, Edge, Defender and Enterprise App Catalog apps", status: "full", folders: ["Apps"], note: "Recreated without an installer, including legacy Microsoft Store apps." },

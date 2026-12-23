@@ -47,6 +47,8 @@ The **Backup & Restore** configuration wizard disables selection for backup-only
 
 ### Windows 365
 
+Windows 365 restore requires TenuVault 0.7 or later.
+
 * Restore follows Microsoft's documentation and has not been checked in a tenant with a Windows 365 license yet. Restore one object first and check it in Intune.
 * Restore updates existing system and custom alert rules in place, including the enabled setting, notification channels, severity, threshold and conditions. TenuVault cannot recreate deleted custom alert rules from a backup or copy them to another tenant.
 * An in-place restore of a provisioning policy leaves its license type, experience, naming template and local admin setting as they are, because Microsoft documents no way to change them on an existing policy. The review and the result name the difference.

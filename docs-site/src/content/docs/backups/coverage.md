@@ -55,7 +55,7 @@ Off until you turn the area on under Entra ID for the tenant in **Settings** > *
 
 ### Windows 365
 
-Turn on **Include Windows 365 in backups** under **Settings > Services and permissions > Intune**. Windows 365 is off by default. Backups need the optional `CloudPC.Read.All` permission or its write equivalent. If the area cannot be read, **Backup Details** explains whether the backup encountered an access problem or Windows 365 appears unavailable. Alert rule notification channels can contain recipient email addresses.
+Turn on **Include Windows 365 in backups** under **Settings > Services and permissions > Intune**. Windows 365 is off by default and requires TenuVault 0.7 or later. Backups need the optional `CloudPC.Read.All` permission or its write equivalent. If the area cannot be read, **Backup Details** explains whether the backup encountered an access problem or Windows 365 appears unavailable. Alert rule notification channels can contain recipient email addresses.
 
 | Type | Assignments | Notes |
 | --- | --- | --- |

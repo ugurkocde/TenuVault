@@ -45,7 +45,7 @@ Microsoft Graph application permissions, read-only:
 | `CloudPC.Read.All` (optional) | Windows 365 provisioning policies, user settings and Azure network connections. Enable the Windows 365 area in **Services and permissions** and set up the reader with `-Areas Windows365`. |
 | `Policy.Read.All` (optional) | Entra Conditional Access policies, named locations and authentication strengths, when the [Conditional Access service](/backups/conditional-access/) is on for the tenant. Off by default, because it reads every policy of the organization. Add it with `-IncludeConditionalAccess`. The reader never gets permission to change Conditional Access. |
 
-Windows 365 alert rules require a signed-in admin and are included in manual backups when the Windows 365 area is enabled.
+Windows 365 backups require TenuVault 0.7 or later. Windows 365 alert rules require a signed-in admin and are included in manual backups when the Windows 365 area is enabled.
 
 The script grants the required Intune permissions when you name no service. The reader needs them as long as the tenant backs up Intune. If the `DeviceManagementConfiguration.Read.All` role is missing, verification fails. A scheduled backup also fails its credential check before reading any policies if the role was removed after verification. When this is the only missing role, TenuVault reports “The Backup Reader is missing permissions or their admin consent: DeviceManagementConfiguration.Read.All. Run the setup script again or grant admin consent.”
 

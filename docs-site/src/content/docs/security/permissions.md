@@ -36,7 +36,7 @@ Conditional Access writes have a separate selection. The Entra audit log pack ap
 | Intune backup with Windows 365 enabled (optional) | Microsoft Graph | `CloudPC.Read.All` (`5252ec4e-fd40-4d92-8c68-89dd1d3c6110`) |
 | Intune restore with Windows 365 enabled (optional) | Microsoft Graph | `CloudPC.ReadWrite.All` (`9d77138f-f0e2-47ba-ab33-cd246c8b79d1`) |
 
-Windows 365 permissions are requested only when the opt-in area is selected. The write scope also covers backup. For your own app registration, use `-Areas Windows365` with the setup script.
+Windows 365 requires TenuVault 0.7 or later. Its permissions are requested only when the opt-in area is selected. The write scope also covers backup. For your own app registration, use `-Areas Windows365` with the setup script.
 
 The Entra area rows list scopes added when an individual area is enabled. When several areas are selected together, TenuVault resolves their overlapping requirements as one pack.
 
