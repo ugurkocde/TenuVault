@@ -900,6 +900,20 @@ it("round trips flexible desktop and cloud schedules through settings transfer",
 })
 
 describe("retention tier transfer", () => {
+  it("reports shorter shared retention tiers as skipped", async () => {
+    const destination = machine([{ tenantId: TENANT }])
+    destination.preferences.set({ retentionMonths: 12, retentionYears: 7 })
+    const apply = await destination.transfer.prepareHosted(TENANT, {
+      app: { preferences: { retentionMonths: 6, retentionYears: 3 } }, tenant: {},
+    }, "system", CLIENT)
+
+    expect(apply().result.items).toEqual([
+      { id: "app:retentionMonths", group: "app", label: "Monthly copies", outcome: "skipped", message: "The shared setting keeps fewer backups than this computer." },
+      { id: "app:retentionYears", group: "app", label: "Yearly copies", outcome: "skipped", message: "The shared setting keeps fewer backups than this computer." },
+    ])
+    expect(destination.preferences.saved()).toMatchObject({ retentionMonths: 12, retentionYears: 7 })
+  })
+
   it("round-trips both saved tiers and keeps them when importing an older settings file", () => {
     const source = machine([{ tenantId: TENANT }])
     source.preferences.set({ retentionMonths: 12, retentionYears: 7 })
