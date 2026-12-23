@@ -94,7 +94,7 @@ Warnings show under the policy they concern, for example:
 * **Earlier copy unconfirmed**: an earlier copy of this policy to this target has an unconfirmed result, so copying again may create a second policy. Retry that earlier copy first so TenuVault can check.
 * **Same name**: a policy with the same name already exists in the target, and this copy creates another one. A matching name never links policies. The warning shows once per policy, with the count read from the live tenant.
 * **Secrets**: the policy holds values Intune masks. They are not copied and must be set again in the target.
-* **Script content**: a script or remediation is copied as it is, so check it for passwords and for values of the source tenant. **Show what is written** opens the values and the script text before you approve: a new script from its start, a changed one from its first to its last different line, up to 1,500 characters. When a script mixes line ends, lines that end in CRLF carry the sign ␍. For a remediation the assignments also name when it runs and whether it repairs.
+* **Script content**: a script or remediation is copied as it is, so check it for passwords and for values of the source tenant. **Show what is written** opens the values and the script text before you approve: a new script from its start, a changed one from its first to its last different line, up to 1,500 characters. When a script mixes line ends, lines that end in CRLF carry the sign ␍. Invisible characters are shown by their code, such as `<U+200B>`. For a remediation the assignments also name when it runs and whether it repairs.
 * **Feature update dates**: the Windows version is past its end of support, or a rollout date is in the past.
 * **Assignments not copied**: **Include assignments** is off. A new policy is created unassigned and an existing one keeps its assignments.
 * **Default scope tag**: with **Include assignments** off, a new policy uses Default when a source scope tag has no matching tag in the target.
@@ -136,7 +136,7 @@ With reduced motion turned on in your operating system, the view shows each stat
 
 Each finished target offers:
 
-* **Open Intune**: opens the Intune admin center in that target tenant. With one copied policy it opens that policy; with several it opens the list of the policy type.
+* **Open Intune**: opens the Intune admin center in that target tenant. With one copied policy it opens that policy; with several it opens the list of the policy type. For several scripts, remediations or feature updates there is no such button.
 * **Retry failed**: applies the target again with the backup choice it was approved with, shown under the button. A retry never switches between backing up and skipping the backup, also when you open the copy again later. Policies already verified are not written again.
 * **Details**: shows the target's change set with the result of every policy, the pre-change evidence and **Preview rollback**.
 

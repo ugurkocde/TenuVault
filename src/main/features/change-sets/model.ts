@@ -372,6 +372,10 @@ function scriptText(value: Json | undefined): { text: string; format: string } |
   return { text: marked ? text.slice(1) : text, format: `${wide ? `UTF-16 ${wide}` : ansi ? "ANSI" : marked ? "UTF-8 BOM" : "UTF-8"}, ${ends}` }
 }
 
+/** Characters nobody sees, or that turn the reading direction, by their code: they can hide what a script does. */
+const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\u00a0\u2028\u2029]/gu, (character) =>
+  character === "\n" || character === "\t" ? character : `<U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`)
+
 /** The first line, of those both scripts have in common at their start or end, whose line end changed. */
 function changedEnding(before: string, after: string, start: number, end: number): { before: string; after: string } | undefined {
   const [was, is] = [before.match(/\r?\n/g) ?? [], after.match(/\r?\n/g) ?? []] as [string[], string[]]
@@ -418,7 +422,7 @@ function scriptDifference(before: Json | undefined, after: Json | undefined): { 
     // A changed encoding or line end is named with the text, because it can stop the whole script.
     const format = a && b && a.format !== b.format ? `(${side.format}) ` : end ? `(${end}) ` : ""
     if (!part.length) return format.trim()
-    const text = `${skip ? "..." : ""}${part.join("\n").slice(skip)}`
+    const text = `${skip ? "..." : ""}${visible(part.join("\n").slice(skip))}`
     if (text.length > MAX_SCRIPT_DIFF) cut = true
     return `${format}[${first + 1}${part.length > 1 ? `-${first + part.length}` : ""}] ${text.length > MAX_SCRIPT_DIFF ? `${text.slice(0, MAX_SCRIPT_DIFF)}...` : text}`
   }
