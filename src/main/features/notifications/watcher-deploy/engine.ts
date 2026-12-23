@@ -9,12 +9,14 @@ import { isDefaultLayout } from "../../../../shared/notifications/layout"
 import { canonicalJson, sha256Hex } from "../../../../shared/notifications/envelope"
 import { channelFormat, fitsHeader, isReservedHeader, RESERVED_HEADER_MESSAGE } from "../../../../shared/notifications/webhook-presets"
 import { watcherAlertsHash } from "../../../../shared/notifications/alerts"
+import { needsMassChange } from "../../../../shared/notifications/mass-change"
 import {
   graphRolesFor,
   handoverGate,
-  MIN_WATCHER_RUNBOOK_VERSION,
   versionAtLeast,
   watcherGrantSnippet,
+  watcherRunbookUpgradeMessage,
+  minimumWatcherRunbookVersion,
   WATCHER_DEPLOY_STEPS,
   type WatcherDeployAck,
   type WatcherDeployPlanInput,
@@ -604,7 +606,7 @@ async function advanceGraphRoles(deps: FeatureDeps, tenant: string, record: Stor
 }
 
 function deploymentAlertOptions(deps: FeatureDeps, tenant: string, record: WatcherDeployRecord) {
-  return { requireOwnership: false, paused: false, bindings: watcherBindings(deps, tenant, record), conditionalAccessEnabled: record.plan.needsConditionalAccess }
+  return { requireOwnership: false, paused: false, bindings: watcherBindings(deps, tenant, { deployment: record }), conditionalAccessEnabled: record.plan.needsConditionalAccess }
 }
 
 async function advanceAlerts(deps: FeatureDeps, tenant: string, record: Stored<WatcherDeployRecord>, actor: string | null): Promise<WatcherDeployView> {
@@ -632,10 +634,11 @@ async function advanceAlerts(deps: FeatureDeps, tenant: string, record: Stored<W
     const stopped = cancelRequested(deps, tenant, record)
     if (stopped) return stopped
     if (heartbeat.status === "error") return block(deps, tenant, record, actor, "heartbeat-read", heartbeat.message)
+    const mass = needsMassChange(rulesOf(deps, tenant))
     const supportsRequiredRunbook = heartbeat.status === "ok" && heartbeat.supportsAlertsV2
-      && Boolean(heartbeat.runbookVersion && versionAtLeast(heartbeat.runbookVersion, MIN_WATCHER_RUNBOOK_VERSION))
+      && Boolean(heartbeat.runbookVersion && versionAtLeast(heartbeat.runbookVersion, minimumWatcherRunbookVersion(mass)))
     if (!supportsRequiredRunbook) {
-      return block(deps, tenant, record, actor, "runbook-version", "Run the current watcher setup script to update the Azure runbook, then run it once before continuing.")
+      return block(deps, tenant, record, actor, "runbook-version", mass ? watcherRunbookUpgradeMessage(heartbeat.status === "ok" ? heartbeat.runbookVersion ?? null : null, mass) : "Run the current watcher setup script to update the Azure runbook, then run it once before continuing.")
     }
   }
   const written = await writeWatcherAlerts(deps, tenant, actor, options)
@@ -717,6 +720,15 @@ async function advanceTestRun(deps: FeatureDeps, tenant: string, record: Stored<
   return progress(deps, tenant, submitted, actor, { jobStatus: typeof status === "string" ? status : "Running" }, "Watcher test run accepted")
 }
 
+/** Whether a copied webhook needs a runbook that sends a secret header, a preset or another body format. */
+function copiedWebhookSettings(deps: FeatureDeps, tenant: string, record: WatcherDeployRecord): boolean {
+  const channels = channelsOf(deps, tenant)
+  return record.copiedChannels.some((entry) => {
+    const channel = channels.find((candidate) => candidate.id === entry.channelId)
+    return channel?.kind === "webhook" && (Boolean(channel.headerName) || channelFormat(channel).format !== "envelope-v1" || channelFormat(channel).preset !== "generic")
+  })
+}
+
 function gateFor(deps: FeatureDeps, tenant: string, record: WatcherDeployRecord, existing: WatcherDeployRecord["existing"], heartbeat: { runAt: string | null; lastError: string | null; alertsHash: string | null; runbookVersion: string | null; supportsAlertsV2?: boolean; identityPrincipalId?: string | null; jobId?: string | null } | null) {
   const channels = channelsOf(deps, tenant)
   const copiedKinds = new Set(record.copiedChannels
@@ -737,11 +749,9 @@ function gateFor(deps: FeatureDeps, tenant: string, record: WatcherDeployRecord,
     scheduleLinked: existing.scheduleLinked,
     failureAlertOk: existing.failureAlert === true || record.plan.noFailureAlert,
     destinationOk,
-    copiedWebhookSettings: record.copiedChannels.some((entry) => {
-      const channel = channels.find((candidate) => candidate.id === entry.channelId)
-      return channel?.kind === "webhook" && (Boolean(channel.headerName) || channelFormat(channel).format !== "envelope-v1" || channelFormat(channel).preset !== "generic")
-    }),
+    copiedWebhookSettings: copiedWebhookSettings(deps, tenant, record),
     needsConditionalAccess: record.plan.needsConditionalAccess,
+    needsMassChange: needsMassChange(rulesOf(deps, tenant)),
     watchConditionalAccess: existing.watchConditionalAccess,
     alertsHash: record.alertsHash,
     alertsWrittenAt: record.alertsWrittenAt,
@@ -780,7 +790,7 @@ async function advanceVerify(deps: FeatureDeps, tenant: string, record: Stored<W
     return block(deps, tenant, checked, actor, "needs-destination", "The watcher has not been shown a destination for every kind these alerts send to. Set its Teams or mail variables in Azure, or run the setup script again with -WebhookUrl for a webhook, then confirm here.")
   }
   if (gate.missing.includes("runbook-version") && heartbeat.status === "ok" && heartbeat.runbookVersion) {
-    return block(deps, tenant, checked, actor, "runbook-version", `The watcher runbook is ${heartbeat.runbookVersion}; it must support the current alerts configuration and identify its runs. Run the current setup script to upgrade it, then continue here.`)
+    return block(deps, tenant, checked, actor, "runbook-version", watcherRunbookUpgradeMessage(heartbeat.runbookVersion, needsMassChange(rulesOf(deps, tenant)), copiedWebhookSettings(deps, tenant, checked)))
   }
   // A destination that refuses its secret answers 401 or 403 too, which says nothing about Graph.
   if (lastError && /\b(401|403)\b|forbidden|unauthorized|insufficient privileges|authorization_requestdenied/i.test(lastError.replace(/\b(webhook|teams): [^;]*/g, ""))) {

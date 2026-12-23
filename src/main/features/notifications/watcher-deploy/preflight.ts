@@ -5,11 +5,12 @@ import { armErrorMessage, type ArmResponse } from "../../../azure/arm"
 import {
   armActionAllowed,
   graphRolesFor,
-  MIN_WATCHER_RUNBOOK_VERSION,
+  minimumWatcherRunbookVersion,
   NO_WATCHER,
   UNKNOWN_CAPABILITIES,
-  versionAtLeast,
   watcherDeployPlanHash,
+  watcherRunbookUpgradeMessage,
+  versionAtLeast,
   type ExistingWatcher,
   type WatcherDeployCapabilities,
   type WatcherDeployPlan,
@@ -19,6 +20,7 @@ import {
 } from "../../../../shared/notifications/watcher-deploy"
 import type { WatcherDestination } from "../../../../shared/notifications/alerts"
 import { watcherAlertsHash } from "../../../../shared/notifications/alerts"
+import { needsMassChange } from "../../../../shared/notifications/mass-change"
 import { channelsOf, rulesOf, watcherAlertsDocument, brief } from "../service"
 import { isValidEmailAddress, WATCHER_STALE_HOURS } from "../model"
 import { checkGraphRoles } from "./graph-roles"
@@ -43,7 +45,7 @@ function orderKinds(kinds: Iterable<WatcherDestination>): WatcherDestination[] {
 /** The plan as confirmed, filled from the tenant's saved Azure placement. Storage always comes from the tenant profile. */
 export function normalizeWatcherDeployPlan(deps: FeatureDeps, tenantId: string, input: WatcherDeployPlanInput): WatcherDeployPlan {
   const profile = deps.tenant(tenantId)
-  const { document } = watcherAlertsDocument(deps, tenantId)
+  const { document } = watcherAlertsDocument(deps, tenantId, { requireOwnership: false })
   const documentKinds = Object.values(document.destinations).map((destination) => destination.kind)
   const documentCa = document.alerts.some((alert) => alert.eventTypes.includes("entra.change"))
   return {
@@ -72,9 +74,9 @@ export function localFindings(deps: FeatureDeps, tenantId: string, plan: Watcher
   if (!/^[-\w._()]{1,90}$/.test(plan.resourceGroupName) || plan.resourceGroupName.endsWith(".")) findings.push({ severity: "block", code: "missing-resource-group", message: "The resource group of the watcher is not known. Add it above." })
   if (!/^[A-Za-z0-9][A-Za-z0-9-]{2,79}$/.test(plan.automationAccountName)) findings.push({ severity: "block", code: "automation-name", message: "That is not an Automation account name." })
 
-  const { document } = watcherAlertsDocument(deps, tenantId)
+  const { document } = watcherAlertsDocument(deps, tenantId, { requireOwnership: false })
   // A new setup starts the watcher again, so a pause left from before must not hide what it takes away.
-  const { desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId, { paused: false })
+  const { desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId, { paused: false, requireOwnership: false })
   if (desktopOnlySyslog.length) {
     findings.push({ severity: "warn", code: "syslog-desktop-only", message: `A watcher in Azure cannot reach a syslog collector inside your network. Once it takes over, it alone watches Intune and Conditional Access changes, so syslog channels get none of them. Other events still go there while TenuVault runs on this computer. Alerts with a syslog channel: ${desktopOnlySyslog.join(", ")}.` })
   }
@@ -303,7 +305,7 @@ export async function watcherPreflight(deps: FeatureDeps, tenantId: string, inpu
   const plan = normalizeWatcherDeployPlan(deps, tenant, input)
   const findings = localFindings(deps, tenant, plan)
   const graphRoles = graphRolesFor({ conditionalAccess: plan.needsConditionalAccess, mail: plan.destinationKinds.includes("mail") })
-  const alertsHash = watcherAlertsHash(watcherAlertsDocument(deps, tenant).document)
+  const alertsHash = watcherAlertsHash(watcherAlertsDocument(deps, tenant, { requireOwnership: false }).document)
   const finish = (existing: ExistingWatcher, capabilities: WatcherDeployCapabilities, graphRoleStatus: WatcherPreflight["graphRoleStatus"], missingGraphRoles: string[]): WatcherPreflight => ({
     plan,
     planHash: watcherDeployPlanHash(plan),
@@ -474,8 +476,9 @@ export async function watcherPreflight(deps: FeatureDeps, tenantId: string, inpu
       existing = { ...existing, heartbeatRunAt: heartbeat.runAt }
       const heartbeatAge = heartbeat.runAt ? deps.now().getTime() - Date.parse(heartbeat.runAt) : Number.POSITIVE_INFINITY
       const recentHeartbeat = Number.isFinite(heartbeatAge) && heartbeatAge <= WATCHER_STALE_HOURS * 3_600_000
-      if (recentHeartbeat && ((heartbeat.runbookVersion && !versionAtLeast(heartbeat.runbookVersion, MIN_WATCHER_RUNBOOK_VERSION)) || heartbeat.supportsAlertsV2 === false)) {
-        findings.push({ severity: "block", code: "runbook-version", message: `The watcher runbook must be ${MIN_WATCHER_RUNBOOK_VERSION} or newer and support the current alerts configuration. Run the current setup script once to upgrade it, then check again.` })
+      const mass = needsMassChange(rulesOf(deps, tenant))
+      if (recentHeartbeat && ((heartbeat.runbookVersion && !versionAtLeast(heartbeat.runbookVersion, minimumWatcherRunbookVersion(mass))) || heartbeat.supportsAlertsV2 === false)) {
+        findings.push({ severity: "block", code: "runbook-version", message: watcherRunbookUpgradeMessage(heartbeat.runbookVersion ?? null, mass) })
       }
       if (recentHeartbeat && !existing.found) findings.push({ severity: "block", code: "unseen-watcher", message: "A watcher already runs against this storage account, but this sign-in cannot see its Automation account. Use an account that can, so a second watcher is not created." })
     } else if (heartbeat.status === "error") {
