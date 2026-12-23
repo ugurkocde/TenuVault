@@ -122,7 +122,23 @@ export async function archiveIntuneAudit(
     }
     const to = Date.parse(previous.to)
     if (to < start) {
-      if (checkpoint === undefined && (expired === undefined || to > expired)) expired = to
+      if (checkpoint === undefined) {
+        // Only an intact file shows until when events were saved.
+        try {
+          const saved = await inTime(storage.readHashed(`${prefix}${AUDIT_ARCHIVE_FILE}`))
+          if (saved.sha256 !== (metadata.AuditArchive as { sha256?: unknown }).sha256) throw new ArchiveError("The saved Intune audit archive was changed.")
+          auditArchive(saved.value, previous)
+        } catch (error) {
+          if (error instanceof SearchEndedError) {
+            stopped(name)
+            break
+          }
+          note(`Skipped ${name} for the Intune audit checkpoint: its archive is missing or unreadable.`)
+          unchecked()
+          continue
+        }
+        if (expired === undefined || to > expired) expired = to
+      }
       // Its name says more than its archive holds, so older names can still reach further.
       const misleading = metadata.AuditArchiveClockAhead === true || (metadata.AuditArchive as AuditArchiveEntry).searchIncomplete === true
       if (misleading || (checkpoint !== undefined && !settled)) continue

@@ -3853,7 +3853,18 @@ function Save-TvIntuneAuditArchive {
         }
         $to = $previousTo.ToUnixTimeMilliseconds()
         if ($to -lt $start) {
-            if ($null -eq $checkpoint -and ($null -eq $expired -or $to -gt $expired)) { $expired = $to }
+            if ($null -eq $checkpoint) {
+                # Only an intact file shows until when events were saved.
+                Initialize-TvArchiveOverlapReader
+                try { $null = Read-TvArchiveOverlap $Context $name $previous $to $to $searchEnd }
+                catch [TvAuditBudgetError] { & $addStopped; break }
+                catch {
+                    $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive is missing or unreadable.")
+                    if (-not $search.Settled) { $search.Incomplete = $true }
+                    continue
+                }
+                if ($null -eq $expired -or $to -gt $expired) { $expired = $to }
+            }
             # Its name says more than its archive holds, so older names can still reach further.
             $misleading = $metadata["AuditArchiveClockAhead"] -eq $true -or $previous.searchIncomplete -eq $true
             if ($misleading -or ($null -ne $checkpoint -and -not $search.Settled)) { continue }
