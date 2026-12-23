@@ -123,10 +123,74 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(await codes(setup("FeatureUpdateProfiles", { endOfSupportDate: "2020-01-01T00:00:00Z", rolloutSettings: { offerStartDateTimeInUTC: "2020-01-01T00:00:00Z", offerEndDateTimeInUTC: null, offerIntervalInDays: null } }))).toEqual(["feature-update-dates", "feature-update-dates"])
   })
 
+  it("lets a rollback keep a description Intune cannot clear, and says so before and after", async () => {
+    const context = setup("Remediations", { description: "" })
+    await context.apply()
+    context.policy.description = "Now described"
+    const { promotion } = await context.plan()
+    expect(promotion.items[0].findings.map((finding: { message: string }) => finding.message)).toContainEqual(expect.stringContaining("Intune cannot clear it again"))
+    context.policy.detectionScriptContent = base64("exit 1")
+    const updated = await context.apply()
+    expect((await context.sync({ tenantId: TENANT_B, action: "rollback-create", id: updated.id })).status).toBe(200)
+    const review = (await context.sync({ tenantId: TENANT_B, action: "rollback-review", id: updated.id })).body
+    expect(JSON.stringify(review)).toContain("keeps the one this change wrote")
+    expect((await context.sync({ tenantId: TENANT_B, action: "rollback-approve", id: updated.id, contentHash: review.contentHash, targetFingerprint: review.targetFingerprint })).status).toBe(200)
+    expect((await context.sync({ tenantId: TENANT_B, action: "rollback-apply", id: updated.id, contentHash: review.contentHash, confirm: true })).body.changeSet.status).toBe("applied")
+    expect(context.copies()[0]).toMatchObject({ description: "Now described", detectionScriptContent: base64("exit 0") })
+  })
+
+  it.each([
+    ["Remediations", { description: "" }, { description: "Written in the target" }],
+    ["FeatureUpdateProfiles", {}, { installLatestWindows10OnWindows11IneligibleDevice: true }],
+  ] as const)("needs a new plan when %s changed in the target to what Intune would keep", async (folder, source, edit) => {
+    const context = setup(folder, source)
+    await context.apply()
+    Object.assign(context.policy, structuredClone(TYPES[folder].change))
+    const { promotion } = await context.plan()
+    expect(promotion.status).toBe("in-review")
+    Object.assign(context.copies()[0]!, edit)
+    const preview = await context.sync({ tenantId: TENANT_B, action: "preview", id: promotion.id })
+    const changeSet = preview.body.changeSet
+    const approved = await context.sync({ tenantId: TENANT_B, action: "approve", id: promotion.id, contentHash: changeSet?.contentHash, targetFingerprint: changeSet?.targetFingerprint, backup: "new" })
+    const applied = approved.status === 200 ? await context.sync({ tenantId: TENANT_B, action: "apply", id: promotion.id, contentHash: changeSet.contentHash, confirm: true }) : approved
+    expect(applied.status, JSON.stringify(applied.body)).toBe(409)
+    expect(JSON.stringify([preview.body, applied.body])).toContain("changed after planning")
+    expect(context.copies()[0]).toMatchObject(edit)
+  })
+
+  it("lists a new script property by property, with its text", async () => {
+    const { preview } = await setup("PowerShellScripts").apply()
+    expect(preview.operations[0].diff).toEqual(expect.arrayContaining([
+      { path: "scriptContent", change: "added", after: "[1] Write-Output 'hello'" },
+      { path: "runAsAccount", change: "added", after: "system" },
+    ]))
+  })
+
+  it("shows every kind of script change", () => {
+    const type = typeForFolder("ShellScripts")!
+    const diff = (before: Buffer | string, after: Buffer | string) => {
+      const script = (content: Buffer | string) => ({ displayName: "A", scriptContent: Buffer.from(content as string).toString("base64") }) as Item
+      const { entries, truncated } = diffConfigurations(type, script(before), script(after))
+      return { before: entries[0]?.before, after: entries[0]?.after, truncated }
+    }
+    // From the first to the last difference.
+    expect(diff("a\nb\nc\nd", "a\nB\nx\nc\nd")).toEqual({ before: "[2] b", after: "[2-3] B\nx", truncated: false })
+    expect(diff("a\nb", "a")).toEqual({ before: "[2] b", after: "", truncated: false })
+    // Line ends and encoding are invisible in the text.
+    expect(diff("a\nb", "a\r\nb")).toEqual({ before: "UTF-8, LF", after: "UTF-8, CRLF", truncated: false })
+    expect(diff("a", Buffer.from("\ufeffa", "utf16le"))).toEqual({ before: "UTF-8, LF", after: "UTF-16 LE, LF", truncated: false })
+    // A difference late in a long line stays visible.
+    const long = "x".repeat(3000)
+    expect(diff(`${long}1`, `${long}2`)).toEqual({ before: `[1] ...${"x".repeat(100)}1`, after: `[1] ...${"x".repeat(100)}2`, truncated: false })
+    const cut = diff("a", Array.from({ length: 1000 }, (_, line) => `line ${line}`).join("\n"))
+    expect(cut.truncated).toBe(true)
+    expect(cut.after).toMatch(/^\[1-1000\] line 0\n[\s\S]*\.\.\.$/)
+  })
+
   it("shows a changed script as text from its first different line", () => {
     const type = typeForFolder("PowerShellScripts")!
     const script = (last: string) => ({ displayName: "A", scriptContent: base64(`$name = 'x'\nWrite-Output $name\n${last}`) }) as Item
-    expect(diffConfigurations(type, script("exit 0"), script("exit 1")).entries).toEqual([{ path: "scriptContent", change: "changed", before: "(line 3) exit 0", after: "(line 3) exit 1" }])
+    expect(diffConfigurations(type, script("exit 0"), script("exit 1")).entries).toEqual([{ path: "scriptContent", change: "changed", before: "[3] exit 0", after: "[3] exit 1" }])
     // Something that is no base64 text is shown as it is.
     expect(diffConfigurations(type, { displayName: "A", scriptContent: "%%%" } as Item, { displayName: "A", scriptContent: "&&&" } as Item).entries).toEqual([{ path: "scriptContent", change: "changed", before: "%%%", after: "&&&" }])
   })

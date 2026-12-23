@@ -47,11 +47,11 @@ export function DiffList({ entries, truncated, names, friendly = false }: { entr
                 <UiText
                   id="shared.beforeToAfter"
                   values={{ before: value(shown.before), after: value(shown.after) }}
-                  components={{ from: <span className="text-gray-500" />, to: <span className="text-gray-700 dark:text-gray-300" /> }}
+                  components={{ from: <span className="whitespace-pre-wrap text-gray-500" />, to: <span className="whitespace-pre-wrap text-gray-700 dark:text-gray-300" /> }}
                 />
               ) : <>
-                {shown.before !== undefined && <span className="text-gray-500">: {value(shown.before)}</span>}
-                {shown.after !== undefined && <span className="text-gray-700 dark:text-gray-300">: {value(shown.after)}</span>}
+                {shown.before !== undefined && <span className="whitespace-pre-wrap text-gray-500">: {value(shown.before)}</span>}
+                {shown.after !== undefined && <span className="whitespace-pre-wrap text-gray-700 dark:text-gray-300">: {value(shown.after)}</span>}
               </>}
               {names && !friendly && <span className="block font-mono text-[11px] text-gray-400">{entry.path}</span>}
             </li>

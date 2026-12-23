@@ -231,7 +231,7 @@ export class FakeTenant {
       const current = collection.get(id)
       if (!current) return { status: 404, body: { error: { code: "ResourceNotFound", message: "Not found" } } }
       // Intune keeps the description of a remediation when it is sent empty (lab, 2026-12-23).
-      if (segments[1] === "deviceHealthScripts" && body?.description === "") body = { ...body, description: current.description ?? "" }
+      if (segments[1] === "deviceHealthScripts" && typeof body?.description === "string" && !body.description.trim()) body = { ...body, description: current.description ?? "" }
       collection.set(id, { ...structuredClone(current), ...structuredClone(body ?? {}), id, assignments: current.assignments ?? [], lastModifiedDateTime: "2026-09-30T12:05:00Z" })
       return { status: 204, body: {} }
     }
@@ -243,7 +243,9 @@ export class FakeTenant {
       const current = collection.get(id)
       if (!current) return { status: 404, body: {} }
       const key = Object.keys(body ?? {}).find((entry) => Array.isArray(body?.[entry])) ?? "assignments"
-      current.assignments = ((body?.[key] as Item[] | undefined) ?? []).map((assignment) => ({ ...assignment, id: `${id}_${randomUUID()}`, source: "direct", sourceId: id }))
+      // A remediation returns "no filter" as an all-zero ID (lab, 2026-12-23).
+      const stored = (assignment: Item): Item => segments[1] === "deviceHealthScripts" ? { ...assignment, target: { ...(assignment.target as Item), deviceAndAppManagementAssignmentFilterId: (assignment.target as Item).deviceAndAppManagementAssignmentFilterId ?? "00000000-0000-0000-0000-000000000000" } } : assignment
+      current.assignments = ((body?.[key] as Item[] | undefined) ?? []).map(stored).map((assignment) => ({ ...assignment, id: `${id}_${randomUUID()}`, source: "direct", sourceId: id }))
       return { status: 200, body: { value: current.assignments } }
     }
     if (method === "POST" && id && collection && segments[3] === "scheduleActionsForRules") {

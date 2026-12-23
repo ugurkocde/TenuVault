@@ -94,7 +94,7 @@ Warnings show under the policy they concern, for example:
 * **Earlier copy unconfirmed**: an earlier copy of this policy to this target has an unconfirmed result, so copying again may create a second policy. Retry that earlier copy first so TenuVault can check.
 * **Same name**: a policy with the same name already exists in the target, and this copy creates another one. A matching name never links policies. The warning shows once per policy, with the count read from the live tenant.
 * **Secrets**: the policy holds values Intune masks. They are not copied and must be set again in the target.
-* **Script content**: a script or remediation is copied as it is, so check it for passwords and for values of the source tenant. When a script changes, the review shows its text from the first different line.
+* **Script content**: a script or remediation is copied as it is, so check it for passwords and for values of the source tenant. **Show what is written** opens the values and the script text before you approve: a new script from its start, a changed one from its first to its last different line, up to 1,500 characters.
 * **Feature update dates**: the Windows version is past its end of support, or a rollout date is in the past.
 * **Assignments not copied**: **Include assignments** is off. A new policy is created unassigned and an existing one keeps its assignments.
 * **Default scope tag**: with **Include assignments** off, a new policy uses Default when a source scope tag has no matching tag in the target.
@@ -187,7 +187,7 @@ If the linked policy was deleted in the target, the next copy creates it again a
 
 * Eight policy types: Settings Catalog policies, compliance policies, endpoint security policies, device configuration profiles, Windows PowerShell scripts, macOS shell scripts, custom remediations and Windows feature update profiles.
 * Scripts are copied as they are. TenuVault warns on each one: check it for passwords and for values that belong to the source tenant.
-* Remediations that Microsoft provides are not offered. Intune cannot clear the description of an existing remediation or change the Windows 10 fallback of an existing feature update profile, so such an update is blocked with the reason.
+* Remediations that Microsoft provides are not offered. Intune cannot clear the description of an existing remediation or change the Windows 10 fallback of an existing feature update profile, so such an update is blocked with the reason. Delete the object in the target if the next copy should create it again. For the same reason a rollback keeps a description that the copy added.
 * At most 25 policies per copy.
 * At most 25 target tenants per copy.
 * Copying assignments is optional. Secret values must be set again in the destination.

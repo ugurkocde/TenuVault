@@ -168,6 +168,7 @@ export async function targetStateHash(graph: GraphCall, reads: TargetReads, poli
     const type = typeForFolder(reads.policyFolder)!
     const policy = policySnapshot === undefined ? await readCurrent(graph, type, reads.policyId) : policySnapshot
     state.policyScopeTags = policy ? policy.roleScopeTagIds ?? null : "missing"
+    if (reads.keptProperties?.length) state.policyKept = policy ? reads.keptProperties.map((key) => policy[key] || null) : "missing"
     if (reads.requireUnredacted) {
       const sanitized = policy ? sanitizeSnapshot(type, policy) : null
       state.policyRedacted = sanitized ? sanitized.redacted || containsRedaction(sanitized.snapshot) : null
@@ -217,12 +218,18 @@ function portabilityBlocker(type: IntuneType, snapshot: Item): string | undefine
 /** What Intune does not change on an existing object, checked in a lab tenant on 2026-12-23. */
 function immutableDifference(type: IntuneType, source: Item, target: Item): string | undefined {
   if (type.folder === "FeatureUpdateProfiles" && (source.installLatestWindows10OnWindows11IneligibleDevice ?? false) !== (target.installLatestWindows10OnWindows11IneligibleDevice ?? false)) {
-    return "Intune cannot change the Windows 10 fallback of an existing feature update profile. Set it to the same value in both tenants by creating the profile again."
+    return "Intune cannot change the Windows 10 fallback of an existing feature update profile. Set the same value in the source, or delete the profile in the target so that the next copy creates it again."
   }
   if (type.folder === "Remediations" && !filled(source.description) && filled(target.description)) {
-    return "Intune cannot clear the description of an existing remediation. Add a description in the source, or clear it in the target first."
+    return "Intune cannot clear the description of an existing remediation. Add a description in the source, or delete the remediation in the target so that the next copy creates it again."
   }
   return undefined
+}
+
+/** Values of the target this plan relies on because Intune would not change them: an edit after planning needs a new plan. */
+function keptProperties(type: IntuneType, source: Item): string[] {
+  if (type.folder === "FeatureUpdateProfiles") return ["installLatestWindows10OnWindows11IneligibleDevice"]
+  return type.folder === "Remediations" && !filled(source.description) ? ["description"] : []
 }
 
 function featureUpdateWarnings(snapshot: Item, now: number): DependencyFinding[] {
@@ -273,6 +280,7 @@ export async function resolveTarget(deps: FeatureDeps, destinationTenantId: stri
   const targetPolicy = input.targetObjectId ? await read("The destination object", () => readCurrent(targetGraph, type, input.targetObjectId!)) : null
   const blocker = portabilityBlocker(type, sourceSnapshot) ?? (targetPolicy ? portabilityBlocker(type, targetPolicy) ?? immutableDifference(type, sourceSnapshot, targetPolicy) : undefined)
   if (blocker) findings.push({ code: "unsupported-type", severity: "blocking", message: blocker })
+  if (type.folder === "Remediations" && targetPolicy && !filled(targetPolicy.description) && filled(sourceSnapshot.description)) findings.push({ code: "script-content", severity: "warning", message: "The copy adds a description. Intune cannot clear it again, so a rollback leaves it." })
   const sourceTags = Array.isArray(sourceSnapshot.roleScopeTagIds) ? sourceSnapshot.roleScopeTagIds.map(String) : []
   const destinationTags = Array.isArray(targetPolicy?.roleScopeTagIds) ? targetPolicy.roleScopeTagIds.map(String) : []
   const references = extractReferences(sourceSnapshot, input.includeAssignments).filter((reference) => !input.targetObjectId || reference.kind !== "scopeTag")
@@ -334,7 +342,8 @@ export async function resolveTarget(deps: FeatureDeps, destinationTenantId: stri
   }
 
   const confirmed = (kind: ReferenceKind) => resolutions.filter((entry) => entry.kind === kind && entry.targetId && entry.state !== "missing" && entry.state !== "rejected").map((entry) => entry.targetId!)
-  const targetReads: TargetReads = { policyId: input.targetObjectId, policyFolder: type.folder, requireUnredacted: input.acknowledgeRedacted !== true, filterIds: confirmed("filter"), scopeTagIds: input.targetObjectId ? destinationTags : confirmed("scopeTag"), reusableSettingIds: confirmed("reusableSetting"), groupIds: resolutions.flatMap(entry => entry.kind === "group" && entry.state === "mapped" && entry.targetId ? [entry.targetId] : []) }
+  const kept = input.targetObjectId ? keptProperties(type, sourceSnapshot) : []
+  const targetReads: TargetReads = { ...(kept.length ? { keptProperties: kept } : {}), policyId: input.targetObjectId, policyFolder: type.folder, requireUnredacted: input.acknowledgeRedacted !== true, filterIds: confirmed("filter"), scopeTagIds: input.targetObjectId ? destinationTags : confirmed("scopeTag"), reusableSettingIds: confirmed("reusableSetting"), groupIds: resolutions.flatMap(entry => entry.kind === "group" && entry.state === "mapped" && entry.targetId ? [entry.targetId] : []) }
   const stateHash = await read("The destination state", () => targetStateHash(targetGraph, targetReads, targetPolicy, targetListings)).catch(error => {
     if (!(error instanceof DestinationGroupError)) throw error
     if (!findings.some(finding => finding.message === error.message)) findings.push({ code: error.code, severity: "blocking", message: error.message })

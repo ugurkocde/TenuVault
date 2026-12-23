@@ -31,6 +31,8 @@ export interface TargetReads {
   policyFolder?: string
   /** Re-plan if secrets appear in a destination whose plan did not acknowledge them. */
   requireUnredacted?: boolean
+  /** Properties of the destination policy that Intune does not change, as the plan saw them. */
+  keptProperties?: string[]
   filterIds: string[]
   scopeTagIds: string[]
   reusableSettingIds: string[]

@@ -47,7 +47,7 @@ To copy policies to several tenants, or to keep updating the same policies in a 
 4. Choose the **Policy type**.
 5. In the policy list, tick **Promote** for each source policy to include. For each one, choose **Create a new policy**, or **Update:** an existing destination policy. A destination policy with the same name is only marked as "same name, confirm it is the same policy"; a matching name never selects the target for you.
 6. Leave **Promote assignments too, after reviewing their mapped groups and filters (default: created unassigned, existing assignments untouched)** unticked to keep assignments out, or tick it to include assignments after review. By default new policies are created unassigned and existing assignments stay untouched.
-7. Tick **I understand that secrets in this policy are not promoted and must be set again in the destination** when the policies carry secret values. Secrets are never promoted.
+7. Tick **I understand that secrets in this policy are not promoted and must be set again in the destination** when the policies carry secret values. Values that Intune masks are never promoted. A password written into a script is part of the script and is copied with it.
 8. Enter a **Title**, for example "Promote OIB Windows 3.6", and a **Ticket or reference** if you use one.
 9. Click **Plan promotion**. Planning reads both tenants and writes nothing. While it reads, the button shows "Reading both tenants".
 

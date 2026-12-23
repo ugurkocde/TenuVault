@@ -93,6 +93,8 @@ export interface ChangeOperation {
   /** Proposed diff against the target state seen when the change set was created. */
   diff: DiffEntry[]
   diffTruncated: boolean
+  /** What the write cannot do, for the review. */
+  notes?: string[]
 }
 
 /** A reference to a dependency the operations rely on, already resolved in the target. */
@@ -329,19 +331,57 @@ function keyed(value: Json): Json {
   return value
 }
 
-/** The text of a script Graph holds as base64; anything else as it is. */
-const scriptText = (value: string): string => {
-  const text = Buffer.from(value, "base64").toString("utf8")
-  return Buffer.from(text, "utf8").toString("base64").replace(/=+$/, "") === value.replace(/=+$/, "") ? text : value
+/** Types whose new objects are listed property by property. */
+const READ_IN_FULL = new Set(["PowerShellScripts", "ShellScripts", "Remediations", "FeatureUpdateProfiles"])
+
+/** Longest part of a script shown on one side of a difference. */
+const MAX_SCRIPT_DIFF = 1500
+
+/** A script Graph holds as base64, as text with its encoding and line ends; undefined for anything else. */
+function scriptText(value: Json | undefined): { text: string; format: string } | undefined {
+  if (typeof value !== "string" || !value) return undefined
+  const bytes = Buffer.from(value, "base64")
+  if (bytes.toString("base64").replace(/=+$/, "") !== value.replace(/=+$/, "")) return undefined
+  const wide = bytes[0] === 0xff && bytes[1] === 0xfe
+  const text = wide ? bytes.subarray(2).toString("utf16le") : bytes.toString("utf8")
+  if (!wide && !Buffer.from(text, "utf8").equals(bytes)) return undefined
+  const marked = text.startsWith("\ufeff")
+  const ends = text.includes("\r\n") ? /(?<!\r)\n/.test(text) ? "CRLF/LF" : "CRLF" : "LF"
+  return { text: marked ? text.slice(1) : text, format: `${wide ? "UTF-16 LE" : marked ? "UTF-8 BOM" : "UTF-8"}, ${ends}` }
 }
-/** Scripts are compared as text from their first different line on, because the encoded content says nothing in a review. */
-function readableScripts(before: Json | undefined, after: Json | undefined): [Json | undefined, Json | undefined] {
-  const lines = [before, after].map((value) => typeof value === "string" ? scriptText(value).split(/\r?\n/) : undefined)
-  const [a, b] = lines
+
+/**
+ * Both sides of a changed script as text, because the encoded content says nothing in a review:
+ * the lines from the first to the last difference, with their numbers. `cut` is true when a side is longer than what is shown.
+ */
+function scriptDifference(before: Json | undefined, after: Json | undefined): { before?: string; after?: string; cut: boolean } | undefined {
+  const sides = [before, after].map(scriptText)
+  const [a, b] = sides
+  if ((!a && before) || (!b && after) || (!a && !b)) return undefined
+  const lines = sides.map((side) => side?.text.split(/\r?\n/) ?? [])
+  const [from, to] = lines as [string[], string[]]
+  // The same lines: only the encoding or the line ends differ, which can stop a script on macOS.
+  if (a && b && from.length === to.length && from.every((line, index) => line === to[index])) return { before: a.format, after: b.format, cut: false }
   let first = 0
-  if (a && b) while (first < Math.min(a.length, b.length) - 1 && a[first] === b[first]) first++
-  const from = (text: string[] | undefined, value: Json | undefined) => text ? `${first ? `(line ${first + 1}) ` : ""}${text.slice(first).join("\n")}` : value
-  return [from(a, before), from(b, after)]
+  let last = 0
+  if (a && b) {
+    while (first < Math.min(from.length, to.length) && from[first] === to[first]) first++
+    while (last < Math.min(from.length, to.length) - first && from.at(-1 - last) === to.at(-1 - last)) last++
+  }
+  // The first different character of a long line is never cut away.
+  let skip = 0
+  if (a && b) while (skip < (from[first]?.length ?? 0) && from[first]![skip] === to[first]?.[skip]) skip++
+  skip = skip > 200 ? skip - 100 : 0
+  let cut = false
+  const shown = (all: string[]) => {
+    const part = all.slice(first, all.length - last)
+    if (!part.length) return ""
+    const text = `${skip ? "..." : ""}${part.join("\n").slice(skip)}`
+    if (text.length > MAX_SCRIPT_DIFF) cut = true
+    return `[${first + 1}${part.length > 1 ? `-${first + part.length}` : ""}] ${text.length > MAX_SCRIPT_DIFF ? `${text.slice(0, MAX_SCRIPT_DIFF)}...` : text}`
+  }
+  const result = { ...(a ? { before: shown(from) } : {}), ...(b ? { after: shown(to) } : {}) }
+  return { ...result, cut }
 }
 
 const short = (value: Json | undefined): string => {
@@ -375,7 +415,15 @@ export function diffConfigurations(type: IntuneType, before: Item | null, after:
   const sideOf = (side: "before" | "after", found: { leaves: SettingLeaf[]; total: number }) => found.total ? { [`${side}Settings`]: found.leaves, [`${side}SettingsTotal`]: found.total } : {}
   const walk = (a: Json | undefined, b: Json | undefined, path: string, definition: string | undefined): void => {
     if (canonicalJson(a ?? null) === canonicalJson(b ?? null)) return
-    if (/^(?:detection|remediation)?scriptContent$/i.test(path)) [a, b] = readableScripts(a, b)
+    if (/^(?:detection|remediation)?scriptContent$/i.test(path)) {
+      const script = scriptDifference(a, b)
+      if (script) {
+        const { cut, ...text } = script
+        push({ path, change: text.before === undefined ? "added" : text.after === undefined ? "removed" : "changed", ...text })
+        if (cut) truncated = true
+        return
+      }
+    }
     const objectA = a && typeof a === "object" && !Array.isArray(a)
     const objectB = b && typeof b === "object" && !Array.isArray(b)
     const inside = definitionOf(b) ?? definitionOf(a) ?? definition
@@ -396,7 +444,9 @@ export function diffConfigurations(type: IntuneType, before: Item | null, after:
     else if (b === undefined || b === null) push({ ...where, change: "removed", before: short(a), ...sideOf("before", before), ...token("before", a) })
     else push({ ...where, change: "changed", before: short(a), after: short(b), ...sideOf("before", before), ...sideOf("after", after), ...token("before", a), ...token("after", b) })
   }
-  walk(left ?? undefined, right ?? undefined, "", undefined)
+  // A new script or feature update is reviewed property by property, so its script is there to read.
+  const created = !left && right && READ_IN_FULL.has(type.folder)
+  walk(created ? {} : left ?? undefined, right ?? undefined, "", undefined)
   return { entries, truncated }
 }
 
@@ -421,11 +471,18 @@ export function matchesProposed(type: IntuneType, proposed: Item, live: Item): b
   return containsExpected(keyed(comparableSnapshot(writableBody(type, proposed))), keyed(comparableSnapshot(writableBody(type, live))))
 }
 
+/** Intune returns "no filter" of a remediation as an all-zero ID, whatever was sent (lab, 2026-12-23). */
+const EMPTY_FILTER = "00000000-0000-0000-0000-000000000000"
+function withoutEmptyFilter(assignment: Item): Item {
+  const target = assignment.target as Item | null | undefined
+  return target?.deviceAndAppManagementAssignmentFilterId === EMPTY_FILTER ? { ...assignment, target: { ...target, deviceAndAppManagementAssignmentFilterId: null } } : assignment
+}
+
 /** Assignment targets only, comparable across reads (IDs Intune assigns are dropped). */
 export function assignmentTargets(assignments: Json | undefined): Item[] {
   return (Array.isArray(assignments) ? (assignments as Item[]) : [])
     .filter((assignment) => typeof assignment.source !== "string" || assignment.source === "direct")
-    .map((assignment) => cleanAssignment(assignment))
+    .map((assignment) => withoutEmptyFilter(cleanAssignment(assignment)))
     .map((assignment) => comparableSnapshot(assignment) as Item)
     .sort((a, b) => canonicalJson(a).localeCompare(canonicalJson(b)))
 }

@@ -119,6 +119,18 @@ describe("Sync review rows", () => {
   })
 })
 
+it("lists what a script copy writes, and leaves other policies as they were", () => {
+  const diff = [{ path: "scriptContent", change: "added", after: "[1] exit 0" }]
+  const row = (folder: string) => {
+    const planned = target("in-review")
+    planned.promotion = { id: "pr", status: "in-review", items: [{ folder, sourceId: SOURCE_POLICY, sourceName: "Script", action: "create", blocked: false, findings: [] }] } as unknown as SyncTarget["promotion"]
+    planned.changeSet!.operations[0]!.folder = folder
+    return reviewRows(planned, { changeSet: { operations: [{ key: "op-1", diff, diffTruncated: true, blockers: [], warnings: [] }] } } as never)[0]!
+  }
+  expect(row("ShellScripts").changes).toEqual({ entries: diff, truncated: true })
+  expect(row("ConfigurationPolicies")).not.toHaveProperty("changes")
+})
+
 describe("Sync review of assignments", () => {
   const devices = { target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }
   const group = { target: { "@odata.type": "#microsoft.graph.exclusionGroupAssignmentTarget", groupId: "G-1", deviceAndAppManagementAssignmentFilterType: "include", deviceAndAppManagementAssignmentFilterId: "F-1" } }

@@ -84,6 +84,8 @@ export interface OperationInput {
    */
   assignments?: Item[] | null
   source?: OperationSource | null
+  /** What the write cannot do, shown as a warning in every review of the change set. */
+  notes?: string[]
 }
 
 export interface ApplyInput {
@@ -371,6 +373,7 @@ export async function createChangeSet(deps: FeatureDeps, tenantId: string, input
       assignmentsHash: assignments ? hashOf(assignments) : null,
       diff: diff.entries,
       diffTruncated: diff.truncated,
+      ...(operation.notes?.length ? { notes: operation.notes } : {}),
     })
     entries[key] = { body, assignments }
   }
@@ -488,7 +491,7 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
   for (const operation of record.operations) {
     const type = typeOf(operation.folder)
     const blockers: string[] = []
-    const warnings: string[] = []
+    const warnings: string[] = [...(operation.notes ?? [])]
     let observed: Observation
     requireCisChangeSetEnabled(record.origin.workflow, tenantId, recovery)
     try {
@@ -1019,7 +1022,11 @@ function inverseOperations(deps: FeatureDeps, tenantId: string, record: ChangeSe
     }
     const blocked = redacted ? `"${operation.name}" holds values Intune masks; they were not stored, so it cannot be written back automatically.` : null
     if (operation.action === "update") {
-      inputs.push({ key: operation.key, folder: operation.folder, action: "update", targetId: operation.targetId, proposed: snapshot, assignments: operation.setsAssignments ? assignmentTargets(snapshot.assignments) : null, source, blocked, warnings })
+      // Intune ignores an empty description of an existing remediation, so the copied one stays.
+      const written = operation.folder === "Remediations" && !snapshot.description ? content(deps, tenantId, record.proposalId).entries[operation.key]?.body?.description : undefined
+      const notes = written ? [`Intune cannot clear the description of a remediation, so "${operation.name}" keeps the one this change wrote.`] : []
+      const proposed = written ? { ...snapshot, description: written } : snapshot
+      inputs.push({ key: operation.key, folder: operation.folder, action: "update", targetId: operation.targetId, proposed, assignments: operation.setsAssignments ? assignmentTargets(snapshot.assignments) : null, source, blocked, warnings: [...warnings, ...notes], ...(notes.length ? { notes } : {}) })
     } else {
       inputs.push({ key: operation.key, folder: operation.folder, action: "create", proposed: snapshot, assignments: null, source, blocked, warnings: [...warnings, `"${operation.name}" is recreated with a new ID and without assignments. Review targeting separately.`] })
       manual.push(`Recreate the assignments of "${operation.name}" after reviewing targeting; the recreated object is unassigned.`)
