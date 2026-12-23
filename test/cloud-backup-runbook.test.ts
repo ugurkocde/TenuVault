@@ -1589,10 +1589,10 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
   it.runIf(Boolean(pwsh))("turns the Intune archive on only with a runbook that has it", () => {
     const current = setupRun("enables-audit-archive")
     expect(current).toMatchObject({ error: null, archiveIntuneAudit: "true" })
-    expect(current.output.join("\n")).not.toContain("was not turned on")
+    expect(current.output.join("\n")).not.toContain("was left as it was")
     const older = setupRun("enables-audit-archive-older")
     expect(older).toMatchObject({ error: null, archiveIntuneAudit: null })
-    expect(older.output.join("\n")).toContain("could not be verified as version 1.14.0 or later, so archiving the Intune audit log was not turned on")
+    expect(older.output.join("\n")).toContain("could not be verified as version 1.14.0 or later, so the setting for archiving the Intune audit log was left as it was")
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("follows main for disabled schedules, including stale markers and partial overrides", () => {

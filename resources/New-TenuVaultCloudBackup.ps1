@@ -1407,7 +1407,7 @@ if ($PSBoundParameters.ContainsKey("ArchiveIntuneAudit")) {
     if (-not $ArchiveIntuneAudit) { Set-TenuVaultAutomationVariable -Name "TenuVaultArchiveIntuneAudit-$tenantKey" -Value "false" }
     elseif ($runbook.Version -and [version]$runbook.Version -ge [version]$archiveRunbookVersion) { Set-TenuVaultAutomationVariable -Name "TenuVaultArchiveIntuneAudit-$tenantKey" -Value "true" }
     # An older runbook ignores the setting, so nobody would notice that nothing is archived.
-    elseif (-not $WhatIfPreference) { Write-Warning "The published runbook could not be verified as version $archiveRunbookVersion or later, so archiving the Intune audit log was not turned on. Publish the runbook, then run setup again with -ArchiveIntuneAudit." }
+    elseif (-not $WhatIfPreference) { Write-Warning "The published runbook could not be verified as version $archiveRunbookVersion or later, so the setting for archiving the Intune audit log was left as it was. Publish the runbook, then run setup again with -ArchiveIntuneAudit." }
 }
 if ($changeReportPassed) { Set-TenuVaultAutomationVariable -Name "TenuVaultChangeReport-$tenantKey" -Value $ChangeReport.ToLowerInvariant() }
 if ($tenantNamePassed) {
