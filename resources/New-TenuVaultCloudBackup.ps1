@@ -1410,17 +1410,13 @@ if ($HybridWorkerGroup) {
     Write-Host "The backup worker needs PowerShell 7.2 and network access to the Blob private endpoint, login.microsoftonline.com and graph.microsoft.com."
     Write-Host "The runbook uses IDENTITY_ENDPOINT when provided, otherwise the worker's managed identity endpoint (IMDS). Grant the Graph roles and storage roles to the identity that supplies the token. Use -GrantToPrincipalId for the worker identity when it supplies the token."
 }
-<<<<<<< HEAD
 if ($PSBoundParameters.ContainsKey("IncludeWindows365")) {
     Set-TenuVaultAutomationVariable -Name "TenuVaultIncludeWindows365-$tenantKey" -Value $(if ($IncludeWindows365) { "true" } else { "false" })
 }
-||||||| 889cd5e2a
-=======
 if ($PSBoundParameters.ContainsKey("ArchiveIntuneAudit")) {
     $archiveEnabled = if ($ArchiveIntuneAudit) { "true" } else { "false" }
     Set-TenuVaultAutomationVariable -Name "TenuVaultArchiveIntuneAudit-$tenantKey" -Value $archiveEnabled
 }
->>>>>>> 854f071a7
 if ($changeReportPassed) { Set-TenuVaultAutomationVariable -Name "TenuVaultChangeReport-$tenantKey" -Value $ChangeReport.ToLowerInvariant() }
 if ($tenantNamePassed) {
     # Cleared to the tenant id, never to an empty value, which the runbook would skip for an

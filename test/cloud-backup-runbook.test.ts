@@ -20,15 +20,9 @@ import { comparisonCoverage } from "../src/shared/intune/backup-read-coverage"
 import { comparableSnapshot } from "../src/shared/intune/compare"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
 import { COMPLIANCE_SETTING_KEYS, COMPLIANCE_SETTINGS_ID } from "../src/shared/intune/compliance-settings"
-<<<<<<< HEAD
 import { manifestCoverage, skipReason, WINDOWS_365_CLOUD_PERMISSION } from "../src/shared/backup-outcomes"
-import { PLAIN_CLOUD_RUNBOOK, cloudRunbookNeedsUpgrade, cloudStatusBlobName, parseCloudSetup, parseCloudStatus } from "../src/shared/cloud-backup"
-||||||| 889cd5e2a
-import { PLAIN_CLOUD_RUNBOOK, cloudRunbookNeedsUpgrade, cloudStatusBlobName, parseCloudSetup, parseCloudStatus } from "../src/shared/cloud-backup"
-=======
 import { PLAIN_CLOUD_RUNBOOK, cloudCopyStatusBlobName, cloudRunbookNeedsUpgrade, cloudStatusBlobName, parseCloudSetup, parseCloudStatus, parseSecondaryCopy } from "../src/shared/cloud-backup"
 import { cloudOutcomeEvent, parseCloudOutcome } from "../src/shared/notifications/cloud-outcome"
->>>>>>> 854f071a7
 import { resolveBackupOwnership } from "../src/shared/backup-ownership"
 import { BACKUP_OWNER_FILE } from "../src/shared/constants"
 import { OTHER_TENANT_BACKUP, readOwnedBackup } from "../src/portal/lib/policies/backup-owner"
@@ -684,13 +678,7 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
 
   it("flags deployed runbooks that predate support for the latest Intune types", () => {
     const version = RUNBOOK_VERSION
-<<<<<<< HEAD
     expect.soft(version).toBe("1.15.0")
-||||||| 889cd5e2a
-    expect.soft(version).toBe("1.11.0")
-=======
-    expect.soft(version).toBe("1.14.0")
->>>>>>> 854f071a7
     expect.soft(cloudRunbookNeedsUpgrade("1.6.1")).toBe(true)
     expect.soft(cloudRunbookNeedsUpgrade("1.5.0")).toBe(true)
     expect(PLAIN_CLOUD_RUNBOOK).toBe("1.2.0")

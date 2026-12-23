@@ -402,7 +402,6 @@ foreach ($scenario in $scenarios) {
     }
     Write-Output (@{ scenario = $scenario.Name; calls = @($script:calls.ToArray()); output = $output.ToArray(); error = $errorText; compared = $compared } | ConvertTo-Json -Compress -Depth 10)
 }
-<<<<<<< HEAD
 
 # An opted-in tenant without Windows 365 leaves one availability notice and keeps its other coverage.
 $script:calls.Clear()
@@ -431,8 +430,10 @@ $script:graphRoles = @("CloudPC.Read.All")
 $script:windows365DeniedPaths = @("/beta/deviceManagement/virtualEndpoint/provisioningPolicies")
 $output = @(Invoke-TvBackup)
 Write-Output (@{ scenario = "windows365-partial"; calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
-||||||| 889cd5e2a
-=======
+
+$script:windows365DeniedPaths = @()
+$script:graphRoles = $null
+[Environment]::SetEnvironmentVariable("TenuVaultIncludeWindows365", $null)
 
 # Graph denies the Intune audit read, while the policy backup succeeds.
 $script:listResponses = @{}
@@ -498,4 +499,3 @@ $script:ReportFirstMinutes = 120
 $script:ReportLimitMinutes = -1
 $output = @(Invoke-TvBackup)
 Write-Output (@{ calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
->>>>>>> 854f071a7

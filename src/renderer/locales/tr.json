@@ -8619,17 +8619,9 @@
       "alsoWatchConditionalAccessPolicies": "Entra denetim günlüğünde Conditional Access ilkelerini, adlandırılmış konumları ve kimlik doğrulama güçlerini de izler. -GrantGraphRoles ile birlikte AuditLog.Read.All uygulama rolünü de atar. Yalnızca kimlikler, zamanlar, etkinlik adları, hedef adları ve değişikliği yapan kullanılır. Güncelleştirmelerde, değişen ayarları adlandırmak için denetim olayındaki ilke sürümleri bellekte karşılaştırılır; ilke içeriği ve değerleri hiçbir zaman saklanmaz veya gönderilmez.",
       "applicationClientIdOfAn": "Yenileme sertifikası veya ikinci bir bilgisayarın sertifikasını eklemek için mevcut bir Backup Reader'ın uygulama (istemci) kimliği. Belirtilmezse -DisplayName adlı bir uygulama kaydı yeniden kullanılır.",
       "applicationClientIdOfThe": "TenuVault Backup Reader'ın uygulama (istemci) kimliği. Ayarlandığında betik ayrıca:",
-<<<<<<< HEAD
       "areasIncludedOnlyOnRequest": "Yalnızca istek üzerine eklenen alanlar: Intune için Windows365, Entra için Groups ve UsersAndDevices. Groups ve UsersAndDevices kişisel veri içerir ve -Services içinde Entra gerektirir. Boş liste reddedilir; bu alanların hiçbirini okumamak için parametreyi belirtmeyin.",
       "areasIncludedOnlyOnRequestWindows365": "Yalnızca istek üzerine eklenen alanlar: Intune için Windows365, Entra için Groups ve UsersAndDevices. Groups ve UsersAndDevices kişisel veri içerir ve -Services içinde Entra gerektirir. Boş liste reddedilir; bu alanların hiçbirini yedeklememek için parametreyi belirtmeyin.",
-||||||| 889cd5e2a
-      "areasOfEntraThatAre": "Entra'nın yalnızca istek üzerine yedeklenen alanları: Groups ve UsersAndDevices. Groups ve UsersAndDevices kişisel veriler içerir. -Services içinde Entra gerekir. Boş liste reddedilir; bu alanların hiçbirini yedeklememek için parametreyi belirtmeyin.",
-      "areasOfEntraThatThe": "Entra'nın, Backup Reader'ın yalnızca istek üzerine okuduğu alanları: Groups ve UsersAndDevices. Groups ve UsersAndDevices kişisel veriler içerir. -Services içinde Entra gerekir. Boş liste reddedilir; bu alanların hiçbirini okumamak için parametreyi belirtmeyin.",
-=======
-      "areasOfEntraThatAre": "Entra'nın yalnızca istek üzerine yedeklenen alanları: Groups ve UsersAndDevices. Groups ve UsersAndDevices kişisel veriler içerir. -Services içinde Entra gerekir. Boş liste reddedilir; bu alanların hiçbirini yedeklememek için parametreyi belirtmeyin.",
-      "areasOfEntraThatThe": "Entra'nın, Backup Reader'ın yalnızca istek üzerine okuduğu alanları: Groups ve UsersAndDevices. Groups ve UsersAndDevices kişisel veriler içerir. -Services içinde Entra gerekir. Boş liste reddedilir; bu alanların hiçbirini okumamak için parametreyi belirtmeyin.",
       "armResourceIdOfA": "Aynı Entra kiracısındaki, isteğe bağlı olarak başka bir abonelikte bulunan ayrı bir depolama hesabının ARM kaynak kimliği. Kayıtlı hedefi korumak için belirtmeyin veya gelecekteki kopyaları kapatmak için boş bir dize verin.",
->>>>>>> 854f071a7
       "assignTheGraphApplicationRoles": "Graph uygulama rollerini yönetilen kimliğe şimdi atar. Global Administrator gerekir.",
       "assignTheGraphApplicationRolesTo": "Graph uygulama rollerini yönetilen kimliğe şimdi atar (Global Administrator gerekir) ve bir onay alındısı yazdırır.",
       "azureRegionRequiredWhenThe": "Azure bölgesi; kaynak grubu veya Automation account oluşturulurken gereklidir. Mevcut bir kaynak grubu kendi bölgesini korur.",

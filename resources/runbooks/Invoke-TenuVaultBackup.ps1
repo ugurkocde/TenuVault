@@ -74,13 +74,7 @@ param(
     [switch]$ReplayOlderAudit
 )
 
-<<<<<<< HEAD
 $script:RunbookVersion = "1.15.0"
-||||||| 889cd5e2a
-$script:RunbookVersion = "1.11.0"
-=======
-$script:RunbookVersion = "1.14.0"
->>>>>>> 854f071a7
 # Managed identity tokens by value, so one that expires during a long run is replaced once.
 $script:TvMintedTokens = @{}
 $script:TvReplacedTokens = @{}
@@ -1502,20 +1496,12 @@ function Get-TvGraphUrl {
 }
 
 function Invoke-TvGraphGet {
-<<<<<<< HEAD
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Token)
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Token, [int]$BudgetMs = 0)
+    $requestBudget = if ($BudgetMs) { @{ BudgetMs = $BudgetMs; RetryWithinBudget = $true; MaxBytes = $script:MaxBlobBytes } } else { @{} }
     $headers = @{ Accept = "application/json" }
     # Without it Graph returns newer Windows 365 values, such as the license types of Frontline and Reserve, as a placeholder.
     if ($Path.Contains("/virtualEndpoint/")) { $headers.Prefer = "include-unknown-enum-members" }
-    $result = Invoke-TvHttp -Uri (Get-TvGraphUrl $Path) -Token $Token -Method "Get" -Headers $headers
-||||||| 889cd5e2a
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Token)
-    $result = Invoke-TvHttp -Uri (Get-TvGraphUrl $Path) -Token $Token -Method "Get" -Headers @{ Accept = "application/json" }
-=======
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Token, [int]$BudgetMs = 0)
-    $requestBudget = if ($BudgetMs) { @{ BudgetMs = $BudgetMs; RetryWithinBudget = $true; MaxBytes = $script:MaxBlobBytes } } else { @{} }
-    $result = Invoke-TvHttp -Uri (Get-TvGraphUrl $Path) -Token $Token -Method "Get" -Headers @{ Accept = "application/json" } @requestBudget
->>>>>>> 854f071a7
+    $result = Invoke-TvHttp -Uri (Get-TvGraphUrl $Path) -Token $Token -Method "Get" -Headers $headers @requestBudget
     # Preserve a root array so the collection validator can reject it as an invalid envelope.
     return ,(ConvertFrom-TvJson $result.Text)
 }
