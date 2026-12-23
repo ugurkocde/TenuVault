@@ -3911,6 +3911,7 @@
       "theLargeInventoryObjectLimit": "The large inventory object limit was reached",
       "theLargeSnapshotExceedsIts": "The large snapshot exceeds its size limit",
       "theLargeTypeTimeBudget": "The large type time budget was reached. This type was not fully read.",
+      "theLastIntuneAuditArchive": "The last Intune audit archive ended {{1}}. Intune no longer has the events between then and {{2}}, so they are not archived.",
       "theLatestBackupHasNo": "The latest backup has no readable manifest",
       "theLatestBackupsCompanionDoes": "The latest backup's companion does not match",
       "theLatestImmutabilityPolicyOf": "The latest immutability policy of expired backups ends on {{1}}.",

@@ -682,7 +682,7 @@ function Set-TvBlob {
     }
     if ($CreateOnly) { $headers["If-None-Match"] = "*" }
     if (-not $BodyBytes) { $BodyBytes = [Text.Encoding]::UTF8.GetBytes($Body) }
-    [void](Invoke-TvHttp -Uri $target.Uri -Token $Token -Method "Put" -Headers $headers -BodyBytes $BodyBytes -ContentType "application/json" -BudgetMs $BudgetMs)
+    [void](Invoke-TvHttp -Uri $target.Uri -Token $Token -Method "Put" -Headers $headers -BodyBytes $BodyBytes -ContentType "application/json" -BudgetMs $BudgetMs -RetryWithinBudget:($BudgetMs -gt 0))
 }
 
 function Get-TvSecondaryTarget {
@@ -3459,7 +3459,7 @@ function Read-TvPlainJson {
     $target = Get-TvBlobTarget $Context.StorageAccount $BlobName
     $file = ($BlobName -split "/")[-1]
     $tooLarge = "$file is larger than the 32 MiB TenuVault reads."
-    try { $result = Invoke-TvHttp -Uri $target.Uri -Token $Context.StorageToken -Method "Get" -Headers @{ "x-ms-version" = "2021-12-02" } -MaxBytes $script:MaxBlobBytes -BudgetMs $BudgetMs }
+    try { $result = Invoke-TvHttp -Uri $target.Uri -Token $Context.StorageToken -Method "Get" -Headers @{ "x-ms-version" = "2021-12-02" } -MaxBytes $script:MaxBlobBytes -BudgetMs $BudgetMs -RetryWithinBudget:($BudgetMs -gt 0) }
     catch [TvOversizedError] { throw [TvOversizedError]::new($tooLarge) }
     catch [TvReadTimeoutError] { throw [TvReadTimeoutError]::new("$file did not arrive within $($script:BodyReadSeconds) seconds.") }
     if ($result.Bytes.Length -gt $script:MaxBlobBytes) { throw [TvOversizedError]::new($tooLarge) }
@@ -3545,7 +3545,7 @@ function Get-TvBackupFolders {
         $uri = "https://$($Context.StorageAccount).blob.core.windows.net/$script:Container`?restype=container&comp=list&delimiter=/&prefix=backup-&maxresults=5000"
         if ($marker) { $uri += "&marker=$([uri]::EscapeDataString($marker))" }
         $budgetMs = if ($Deadline -ne [DateTime]::MaxValue) { Get-TvArchiveBudgetMs $Deadline } else { 0 }
-        $text = (Invoke-TvHttp -Uri $uri -Token $Context.StorageToken -Method "Get" -Headers @{ "x-ms-version" = "2021-12-02" } -BudgetMs $budgetMs).Text
+        $text = (Invoke-TvHttp -Uri $uri -Token $Context.StorageToken -Method "Get" -Headers @{ "x-ms-version" = "2021-12-02" } -BudgetMs $budgetMs -RetryWithinBudget:($budgetMs -gt 0)).Text
         foreach ($match in [regex]::Matches($text, '<BlobPrefix><Name>(backup-\d{4}-\d{2}-\d{2}-\d{6})/</Name></BlobPrefix>')) { $names.Add($match.Groups[1].Value) }
         $marker = [Net.WebUtility]::HtmlDecode([regex]::Match($text, '<NextMarker>([^<]+)</NextMarker>').Groups[1].Value)
         if ($marker -and (-not $markers.Add($marker) -or $markers.Count -ge 10000)) { throw "Storage listing did not finish." }
@@ -3694,7 +3694,7 @@ public static class TvAuditOverlapReader
 function Read-TvArchiveOverlap {
     param([hashtable]$Context, [string]$Name, $Window, [long]$From, [long]$To, [DateTime]$Deadline)
     $target = Get-TvBlobTarget $Context.StorageAccount "$Name/$script:AuditArchiveFile"
-    $result = Invoke-TvHttp -Uri $target.Uri -Token $Context.StorageToken -Headers @{ "x-ms-version" = "2021-12-02" } -MaxBytes $script:MaxBlobBytes -BytesOnly -BudgetMs (Get-TvArchiveBudgetMs $Deadline)
+    $result = Invoke-TvHttp -Uri $target.Uri -Token $Context.StorageToken -Headers @{ "x-ms-version" = "2021-12-02" } -MaxBytes $script:MaxBlobBytes -BytesOnly -BudgetMs (Get-TvArchiveBudgetMs $Deadline) -RetryWithinBudget
     if ((Get-TvSha256Hex $result.Bytes) -cne [string]$Window.sha256) { throw [TvAuditArchiveError]::new("The saved Intune audit archive was changed.") }
     return , [TvAuditOverlapReader]::Read($result.Bytes, $Window.from, $Window.to, $Window.count, $From, $To)
 }
@@ -3751,35 +3751,37 @@ function Save-TvIntuneAuditArchive {
     $start = $historyStart
     $checkpoint = $null
     $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    # A slow read ends with the search, so there is always time left to read events.
     $searchEnd = [DateTime]::UtcNow.AddSeconds($script:AuditArchiveSearchSeconds)
+    if ($Deadline -lt $searchEnd) { $searchEnd = $Deadline }
+    # Saving some events again is better than never getting past a long history without an archive.
+    $addStopped = {
+        $Notes.Add($(if ($null -eq $checkpoint) { "Stopped looking for an earlier Intune audit archive at $name. The archive starts with the whole history." }
+            else { "Stopped looking for Intune audit events that are already saved at $name. Some may be saved again." }))
+    }
+    $gap = $false
     foreach ($name in @(Get-TvBackupFolders $Context -Deadline $Deadline | Sort-Object -Descending -CaseSensitive -Unique)) {
         if ($name -eq $Folder) { continue }
         $date = [DateTimeOffset]::MinValue
         if (-not [DateTimeOffset]::TryParse((Get-TvBackupTimestamp $name), [ref]$date)) { continue }
         $time = $date.ToUnixTimeMilliseconds()
         if ($time + 999 -lt $start) { break }
-        # Saving some events again is better than never getting past a long history without an archive.
-        if ([DateTime]::UtcNow -ge $searchEnd) {
-            $Notes.Add($(if ($null -eq $checkpoint) { "Stopped looking for an earlier Intune audit archive at $name. The archive starts with the whole history." }
-                else { "Stopped looking for Intune audit events that are already saved at $name. Some may be saved again." }))
-            break
-        }
-        $budgetMs = Get-TvArchiveBudgetMs $Deadline
+        if ([DateTime]::UtcNow -ge $searchEnd) { & $addStopped; break }
         $metadata = $null
-        try { $metadata = Read-TvPlainJson $Context "$name/metadata.json" -BudgetMs $budgetMs }
+        try { $metadata = Read-TvPlainJson $Context "$name/metadata.json" -BudgetMs (Get-TvArchiveBudgetMs $searchEnd) }
         catch [TvHttpError] {
             if ($_.Exception.Status -ne 404) {
                 $Notes.Add("Skipped $name for the Intune audit checkpoint: its backup metadata could not be read.")
                 continue
             }
         }
-        catch [TvAuditBudgetError] { throw }
+        catch [TvAuditBudgetError] { & $addStopped; break }
         catch {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its backup metadata could not be read.")
             continue
         }
         if (-not $metadata) {
-            if ($time -ge $end - 6 * 60 * 60000 -and (Read-TvOwnerMarker $Context $name -BudgetMs (Get-TvArchiveBudgetMs $Deadline)) -eq "owned") {
+            if ($time -ge $end - 6 * 60 * 60000 -and (Read-TvOwnerMarker $Context $name -BudgetMs ([int][Math]::Max(1.0, ($searchEnd - [DateTime]::UtcNow).TotalMilliseconds))) -eq "owned") {
                 # Of two runs at the same time the one that started first keeps the audit log, so they never save it twice.
                 if ([string]::CompareOrdinal($name, $Folder) -gt 0) { continue }
                 $Notes.Add("Another backup is still running, so this one leaves the Intune audit log to it.")
@@ -3800,15 +3802,19 @@ function Save-TvIntuneAuditArchive {
             continue
         }
         $to = $previousTo.ToUnixTimeMilliseconds()
-        if ($to -lt $start) { continue }
+        if ($to -lt $start) {
+            if ($null -eq $checkpoint -and -not $gap) { $Notes.Add("The last Intune audit archive ended $($previous.to). Intune no longer has the events between then and $(ConvertTo-TvArchiveTime $start), so they are not archived.") }
+            $gap = $true
+            continue
+        }
         if ($to -ge $end) {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive window ends after this backup started.")
             continue
         }
         $overlapStart = if ($null -eq $checkpoint) { [Math]::Max($historyStart, $to - 30 * 60000) } else { $start }
         Initialize-TvArchiveOverlapReader
-        try { $seen.UnionWith((Read-TvArchiveOverlap $Context $name $previous $overlapStart $to $Deadline)) }
-        catch [TvAuditBudgetError] { throw }
+        try { $seen.UnionWith((Read-TvArchiveOverlap $Context $name $previous $overlapStart $to $searchEnd)) }
+        catch [TvAuditBudgetError] { & $addStopped; break }
         catch {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive is missing or unreadable.")
             continue
@@ -3816,8 +3822,8 @@ function Save-TvIntuneAuditArchive {
         if ($null -eq $checkpoint) {
             $checkpoint = $to
             $start = $overlapStart
-            # It holds every saved event of the overlap itself, so older archives add nothing.
-            if ($previousFrom.ToUnixTimeMilliseconds() + 30 * 60000 -le $start) { break }
+            # It holds every saved event of the overlap itself, the first moment included, so older archives add nothing.
+            if ($previousFrom.ToUnixTimeMilliseconds() + 30 * 60000 -lt $start) { break }
         }
     }
 
@@ -3826,7 +3832,8 @@ function Save-TvIntuneAuditArchive {
     $count = 0
     $bytes = 256 # Reserve space for the JSON envelope and its window.
     $cursor = $start
-    $sliceMs = $dayMs
+    # Slices start small and double, so a busy first day still leaves something saved for the next backup to go on from.
+    $sliceMs = 45L * 60000
     while ($cursor -lt $end) {
         $sliceEnd = [Math]::Min($cursor + $sliceMs, $end)
         $upper = if ($sliceEnd -eq $end) { "le" } else { "lt" }
@@ -3875,6 +3882,7 @@ function Save-TvIntuneAuditArchive {
         $seen.UnionWith($sliceIds)
         $bytes += $sliceBytes
         $cursor = $sliceEnd
+        $sliceMs = [Math]::Min($dayMs, $sliceMs * 2)
     }
     $window = [ordered]@{ from = (ConvertTo-TvArchiveTime $start); to = (ConvertTo-TvArchiveTime $cursor); count = $count }
     $head = [Text.Encoding]::UTF8.GetBytes('{"window":' + (ConvertTo-Json -InputObject $window -Compress) + ',"value":[')

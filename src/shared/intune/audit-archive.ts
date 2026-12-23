@@ -1,6 +1,8 @@
 export const AUDIT_ARCHIVE_FILE = "AuditEvents/auditEvents.json"
 export const AUDIT_ARCHIVE_WARNING = "Intune audit log not archived. The next backup will retry from the last saved archive."
 export const AUDIT_ARCHIVE_OVERLAP_MS = 30 * 60_000
+/** First interval read after the checkpoint. Longer than the overlap, so one of them already gets past it. */
+export const AUDIT_ARCHIVE_FIRST_SLICE_MS = 45 * 60_000
 export const AUDIT_ARCHIVE_HISTORY_MS = 365 * 24 * 60 * 60_000
 /** Most one backup archives; the next one continues. Azure Automation builds it in 400 MB of memory, and it counts towards the export limit of the backup. */
 export const AUDIT_ARCHIVE_MAX_BYTES = 16 * 1024 * 1024
