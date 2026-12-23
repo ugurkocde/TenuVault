@@ -3911,6 +3911,7 @@
       "theLargeInventoryObjectLimit": "Das Objektlimit für das große Inventar wurde erreicht",
       "theLargeSnapshotExceedsIts": "Die große Momentaufnahme überschreitet ihr Größenlimit",
       "theLargeTypeTimeBudget": "Das Zeitbudget für den großen Typ wurde erreicht. Dieser Typ wurde nicht vollständig gelesen.",
+      "theLastIntuneAuditArchive": "Das letzte Intune-Überwachungsarchiv endete am {{1}}. Intune hat die Ereignisse zwischen diesem Zeitpunkt und {{2}} nicht mehr, daher sind sie nicht archiviert.",
       "theLatestBackupHasNo": "Die letzte Sicherung hat kein lesbares Manifest",
       "theLatestBackupsCompanionDoes": "Die Begleitsicherung der letzten Sicherung stimmt nicht überein",
       "theLatestImmutabilityPolicyOf": "Die letzte Unveränderlichkeitsrichtlinie abgelaufener Sicherungen endet am {{1}}.",

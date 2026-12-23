@@ -3911,6 +3911,7 @@
       "theLargeInventoryObjectLimit": "De objectlimiet voor de grote inventaris is bereikt",
       "theLargeSnapshotExceedsIts": "De grote momentopname overschrijdt de maximale grootte",
       "theLargeTypeTimeBudget": "Het tijdsbudget voor het grote type is bereikt. Dit type is niet volledig gelezen.",
+      "theLastIntuneAuditArchive": "Het laatste Intune-auditarchief eindigde op {{1}}. Intune heeft de gebeurtenissen tussen dat moment en {{2}} niet meer, dus ze zijn niet gearchiveerd.",
       "theLatestBackupHasNo": "De nieuwste back-up heeft geen leesbaar manifest",
       "theLatestBackupsCompanionDoes": "De begeleidende back-up van de laatste back-up komt niet overeen",
       "theLatestImmutabilityPolicyOf": "Het laatste onveranderlijkheidsbeleid van verlopen back-ups eindigt op {{1}}.",

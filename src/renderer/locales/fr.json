@@ -3911,6 +3911,7 @@
       "theLargeInventoryObjectLimit": "La limite d'objets de l'inventaire volumineux a été atteinte",
       "theLargeSnapshotExceedsIts": "L'instantané volumineux dépasse sa limite de taille",
       "theLargeTypeTimeBudget": "La durée maximale de lecture du type volumineux a été atteinte. Ce type n'a pas été lu intégralement.",
+      "theLastIntuneAuditArchive": "La dernière archive d'audit Intune s'est terminée le {{1}}. Intune n'a plus les événements entre cette date et {{2}}, ils ne sont donc pas archivés.",
       "theLatestBackupHasNo": "La dernière sauvegarde n'a pas de manifeste lisible",
       "theLatestBackupsCompanionDoes": "Le fichier associé à la dernière sauvegarde ne correspond pas",
       "theLatestImmutabilityPolicyOf": "La dernière stratégie d'immuabilité des sauvegardes expirées se termine le {{1}}.",

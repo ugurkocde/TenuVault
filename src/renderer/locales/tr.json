@@ -3911,6 +3911,7 @@
       "theLargeInventoryObjectLimit": "Büyük envanterin nesne sınırına ulaşıldı",
       "theLargeSnapshotExceedsIts": "Büyük anlık görüntü boyut sınırını aşıyor",
       "theLargeTypeTimeBudget": "Büyük tür için süre bütçesine ulaşıldı. Bu tür tam olarak okunmadı.",
+      "theLastIntuneAuditArchive": "Son Intune denetim arşivi {{1}} tarihinde sona erdi. Intune bu tarih ile {{2}} arasındaki olayları artık tutmuyor, bu nedenle arşivlenmediler.",
       "theLatestBackupHasNo": "En son yedeğin okunabilir bir manifesti yok",
       "theLatestBackupsCompanionDoes": "En son yedeğin tamamlayıcı yedeği eşleşmiyor",
       "theLatestImmutabilityPolicyOf": "Süresi dolan yedeklerin son değişmezlik ilkesi {{1}} tarihinde sona eriyor.",

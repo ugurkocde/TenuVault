@@ -3911,6 +3911,7 @@
       "theLargeInventoryObjectLimit": "Se alcanzó el límite de objetos del inventario grande",
       "theLargeSnapshotExceedsIts": "La instantánea grande supera su límite de tamaño",
       "theLargeTypeTimeBudget": "Se alcanzó el límite de tiempo para tipos grandes. Este tipo no se leyó por completo.",
+      "theLastIntuneAuditArchive": "El último archivo de auditoría de Intune terminó el {{1}}. Intune ya no tiene los eventos entre ese momento y {{2}}, por lo que no están archivados.",
       "theLatestBackupHasNo": "La última copia de seguridad no tiene un manifiesto legible",
       "theLatestBackupsCompanionDoes": "El archivo complementario de la última copia de seguridad no coincide",
       "theLatestImmutabilityPolicyOf": "La última directiva de inmutabilidad de las copias de seguridad caducadas finaliza el {{1}}.",

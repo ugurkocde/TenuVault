@@ -53,6 +53,10 @@ const query = (url: string) => {
 }
 const fixture: Fixture = { started, tenant, current, folders, files, pages }
 
+/** The answers for 365 days: five growing slices, then whole days. */
+const wholeYear = (last: Page["value"] = []): Page[] => Array.from({ length: 370 }, (_, slice) => ({ value: slice === 369 ? last : [] }))
+const none: Page = { value: [] }
+
 const sha256Of = (text: string) => createHash("sha256").update(text).digest("hex")
 /** Names each saved archive in its manifest with the hash of its bytes, as a backup does. */
 function hashed(input: Fixture): Fixture {
@@ -157,7 +161,7 @@ describe("Intune audit checkpoint recovery", () => {
   }, 25_000)
 
   it("starts with the whole history when the search for an archive takes too long", async () => {
-    const input = { ...fixture, searchSeconds: 0, pages: Array.from({ length: 365 }, (_, day) => ({ value: day === 364 ? [late, fresh] : [] })) }
+    const input = { ...fixture, searchSeconds: 0, pages: wholeYear([late, fresh]) }
     const { result } = await runDesktop(false, input)
     expect(result.window).toEqual({ from: "2025-11-23T12:00:00.000Z", to: started, count: 2 })
     expect(result.notes).toEqual([expect.stringContaining("Stopped looking for an earlier Intune audit archive")])
@@ -168,16 +172,49 @@ describe("Intune audit checkpoint recovery", () => {
     const window = { from: "2026-11-21T11:40:00.000Z", to: "2026-11-21T12:00:00.000Z", count: 0 }
     const bare = ["backup-2026-11-22-120000", "backup-2026-11-21-130000"]
     const input: Fixture = {
-      ...fixture, searchSeconds: 1, readMs: 1100, folders: [previous, ...bare, current],
+      ...fixture, searchSeconds: 4, readMs: 2500, folders: [previous, ...bare, current],
       files: {
         [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] },
         ...Object.fromEntries(bare.map(name => [`${name}/metadata.json`, { TenantId: tenant }])),
       },
-      pages: [{ value: [] }, { value: [] }, { value: [late, fresh] }],
+      pages: [none, none, none, none, none, none, { value: [late, fresh] }],
     }
     const { result } = await runDesktop(false, input)
     expect(result.window).toEqual({ from: "2026-11-21T11:30:00.000Z", to: started, count: 2 })
     expect(result.notes).toEqual([`Stopped looking for Intune audit events that are already saved at ${bare[0]}. Some may be saved again.`])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("leaves a stalled read to the search, not to the events", async () => {
+    const input: Fixture = { ...fixture, searchSeconds: 1, readMs: 60_000, folders: [previous, current], pages: wholeYear() }
+    const { result } = await runDesktop(false, input)
+    expect(result.window.from).toBe("2025-11-23T12:00:00.000Z")
+    expect(result.notes).toEqual([expect.stringContaining(`Stopped looking for an earlier Intune audit archive at ${previous}`)])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("says which events were gone before they could be archived", async () => {
+    const window = { from: "2025-10-01T00:00:00.000Z", to: "2025-11-17T00:00:00.000Z", count: 0 }
+    const input: Fixture = { ...fixture, folders: [previous, current], files: { [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] } }, pages: wholeYear() }
+    const { result } = await runDesktop(false, input)
+    expect(result.notes).toEqual(["The last Intune audit archive ended 2025-11-17T00:00:00.000Z. Intune no longer has the events between then and 2025-11-23T12:00:00.000Z, so they are not archived."])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("skips an event of the very first moment of the overlap that only an older archive holds", async () => {
+    // Backups every 30 minutes: the middle one starts where the first ended and leaves that event out.
+    const edge = event("edge", "2026-11-23T11:00:00.000Z")
+    const [first, middle] = ["backup-2026-11-23-110000", "backup-2026-11-23-113000"]
+    const windows = [{ from: "2026-11-23T10:00:00.000Z", to: "2026-11-23T11:00:00.000Z", count: 1 }, { from: "2026-11-23T10:30:00.000Z", to: "2026-11-23T11:30:00.000Z", count: 0 }] as const
+    const input: Fixture = {
+      ...fixture, folders: [first, middle, current], pages: [{ value: [edge] }, { value: [fresh] }],
+      files: {
+        [`${first}/metadata.json`]: { TenantId: tenant, AuditArchive: windows[0] }, [`${first}/${AUDIT_ARCHIVE_FILE}`]: { window: windows[0], value: [edge] },
+        [`${middle}/metadata.json`]: { TenantId: tenant, AuditArchive: windows[1] }, [`${middle}/${AUDIT_ARCHIVE_FILE}`]: { window: windows[1], value: [] },
+      },
+    }
+    const { result } = await runDesktop(false, input)
+    expect(result.archive.body.value).toEqual([fresh])
     assertParity(result, input)
   }, 25_000)
 
@@ -230,6 +267,27 @@ describe("Intune audit checkpoint recovery", () => {
     assertParity(skipped, before)
   }, 30_000)
 
+  it("moves past a busy start on every run, even when time runs out", async () => {
+    const window = { from: "2026-11-21T10:00:00.000Z", to: "2026-11-21T12:00:00.000Z", count: 0 }
+    const early = event("early", "2026-11-21T12:10:00.000Z")
+    const dense = { ...event("dense", "2026-11-21T13:00:00.000Z"), activity: "x".repeat(450) }
+    const input: Fixture = {
+      ...fixture, maxBytes: 1000, folders: [previous, current], pages: [{ value: [early] }, { value: [dense] }],
+      files: { [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] } },
+    }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: "2026-11-21T11:30:00.000Z", to: "2026-11-21T12:15:00.000Z", count: 1 })
+    assertParity(result, input)
+    const again: Fixture = {
+      ...input, current: "backup-2026-11-23-120100", started: "2026-11-23T12:01:00.000Z", folders: [previous, current, "backup-2026-11-23-120100"], pages: [{ value: [early] }, { value: [dense] }, "timeout"],
+      files: { ...input.files, [`${current}/metadata.json`]: { TenantId: tenant, AuditArchive: result.window }, [`${current}/${AUDIT_ARCHIVE_FILE}`]: result.archive.body },
+    }
+    const { result: next } = await runDesktop(false, again)
+    expect(next.window.to).toBe("2026-11-21T14:00:00.000Z")
+    expect(next.archive.body.value).toEqual([dense])
+    assertParity(next, again)
+  }, 30_000)
+
   it("commits completed slices across size and time limits and finishes on the third backup", async () => {
     const date = (day: number, time: string) => `2026-11-${day}T${time}:00.000Z`
     const folder = (day: number, clock = "120000") => `backup-2026-11-${day}-${clock}`
@@ -254,10 +312,10 @@ describe("Intune audit checkpoint recovery", () => {
       return result.window
     }
 
-    await backup(folder(23), date(23, "12:00"), [{ value: [first] }, { value: [second] }], date(21, "11:30"), [first])
-    await backup(folder(23, "120100"), date(23, "12:01"), [{ value: [second] }, "timeout"], date(22, "11:00"), [second])
+    await backup(folder(23), date(23, "12:00"), [none, none, { value: [first] }, none, none, { value: [second] }], date(21, "10:45"), [first])
+    await backup(folder(23, "120100"), date(23, "12:01"), [none, none, { value: [second] }, "timeout"], date(21, "15:30"), [second])
     const finalEnd = date(23, "12:02")
-    const final = await backup(folder(23, "120200"), finalEnd, [{ value: [third] }, { value: [] }], finalEnd, [third])
-    expect(final.from).toBe(date(22, "10:30"))
+    const final = await backup(folder(23, "120200"), finalEnd, [none, none, none, none, { value: [third] }, none], finalEnd, [third])
+    expect(final.from).toBe(date(21, "15:00"))
   }, 30_000)
 })

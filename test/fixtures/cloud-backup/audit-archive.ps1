@@ -9,9 +9,12 @@ $script:reads = [System.Collections.Generic.List[string]]::new()
 # Lists ordinary backups only, like the runbook.
 function Get-TvBackupFolders { return @($fixture.folders | Where-Object { $_ -match '^backup-\d' }) }
 function Read-TvPlainJson {
-    param($Context, $BlobName)
+    param($Context, $BlobName, $BudgetMs)
     $data = $fixture.files[$BlobName]
-    if ($fixture.readMs) { Start-Sleep -Milliseconds $fixture.readMs }
+    if ($fixture.readMs) {
+        Start-Sleep -Milliseconds ([Math]::Min($fixture.readMs, $BudgetMs))
+        if ($BudgetMs -lt $fixture.readMs) { throw [TvAuditBudgetError]::new() }
+    }
     if ($data -eq "unreadable") { throw [InvalidOperationException]::new("Unreadable") }
     return $data
 }

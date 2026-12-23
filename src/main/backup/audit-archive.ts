@@ -1,4 +1,4 @@
-import { AUDIT_ARCHIVE_FILE, AUDIT_ARCHIVE_HISTORY_MS, AUDIT_ARCHIVE_MAX_BYTES, AUDIT_ARCHIVE_OVERLAP_MS, AUDIT_ARCHIVE_SEARCH_MS, auditArchive, auditArchiveWindow, type AuditArchive, type AuditArchiveEntry } from "../../shared/intune/audit-archive"
+import { AUDIT_ARCHIVE_FILE, AUDIT_ARCHIVE_FIRST_SLICE_MS, AUDIT_ARCHIVE_HISTORY_MS, AUDIT_ARCHIVE_MAX_BYTES, AUDIT_ARCHIVE_OVERLAP_MS, AUDIT_ARCHIVE_SEARCH_MS, auditArchive, auditArchiveWindow, type AuditArchive, type AuditArchiveEntry } from "../../shared/intune/audit-archive"
 import { BACKUP_OWNER_FILE } from "../../shared/constants"
 import { parseBackupName } from "../../shared/intune/backup-names"
 import { createHash } from "node:crypto"
@@ -14,6 +14,8 @@ class ArchiveError extends Error {}
 class ArchiveSizeError extends ArchiveError {
   constructor() { super("The Intune audit archive reached its size limit.") }
 }
+
+class SearchEndedError extends Error {}
 
 /** The archive a manifest names, or an error when the file is missing, changed or invalid. */
 export function verifiedAuditArchive(bytes: Buffer | null | undefined, entry: unknown): AuditArchive {
@@ -51,6 +53,16 @@ export async function archiveIntuneAudit(
   // Ordinary backups only, as in the runbook: item retries never hold an archive, and their names do not sort by time.
   const candidates = [...new Set(prefixes)].filter(prefix => /^backup-\d/.test(prefix)).sort().reverse()
   const searchEnd = Date.now() + searchMs
+  /** A slow read ends with the search, so there is always time left to read events. */
+  const inTime = <T>(read: Promise<T>) => new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new SearchEndedError()), Math.max(0, searchEnd - Date.now()))
+    read.then(resolve, reject).finally(() => clearTimeout(timer))
+  })
+  // Saving some events again is better than never getting past a long history without an archive.
+  const stopped = (name: string) => note(checkpoint === undefined
+    ? `Stopped looking for an earlier Intune audit archive at ${name}. The archive starts with the whole history.`
+    : `Stopped looking for Intune audit events that are already saved at ${name}. Some may be saved again.`)
+  let gap = false
   for (const prefix of candidates) {
     const name = prefix.replace(/\/$/, "")
     if (name === folder) continue
@@ -58,25 +70,26 @@ export async function archiveIntuneAudit(
     if (!Number.isFinite(time)) continue
     if (time + 999 < start) break
     signal?.throwIfAborted()
-    // Saving some events again is better than never getting past a long history without an archive.
     if (Date.now() >= searchEnd) {
-      note(checkpoint === undefined
-        ? `Stopped looking for an earlier Intune audit archive at ${name}. The archive starts with the whole history.`
-        : `Stopped looking for Intune audit events that are already saved at ${name}. Some may be saved again.`)
+      stopped(name)
       break
     }
 
     let metadata: Record<string, unknown> | null
     try {
-      metadata = await storage.readJson(`${prefix}metadata.json`)
-    } catch {
+      metadata = await inTime(storage.readJson(`${prefix}metadata.json`))
+    } catch (error) {
+      if (error instanceof SearchEndedError) {
+        stopped(name)
+        break
+      }
       note(`Skipped ${name} for the Intune audit checkpoint: its backup metadata could not be read.`)
       continue
     }
     if (!metadata) {
       // A recent claim from this tenant can still commit a competing checkpoint.
       if (time >= end - 6 * 60 * 60_000) {
-        const owner = await storage.readJson(`${prefix}${BACKUP_OWNER_FILE}`).catch(() => null)
+        const owner = await inTime(storage.readJson(`${prefix}${BACKUP_OWNER_FILE}`)).catch(() => null)
         if (String(owner?.TenantId).toLowerCase() === tenantId.toLowerCase()) {
           // Of two runs at the same time the one that started first keeps the audit log, so they never save it twice.
           if (name > folder) continue
@@ -95,14 +108,18 @@ export async function archiveIntuneAudit(
       continue
     }
     const to = Date.parse(previous.to)
-    if (to < start) continue
+    if (to < start) {
+      if (checkpoint === undefined && !gap) note(`The last Intune audit archive ended ${previous.to}. Intune no longer has the events between then and ${timestamp(start)}, so they are not archived.`)
+      gap = true
+      continue
+    }
     if (to >= end) {
       note(`Skipped ${name} for the Intune audit checkpoint: its archive window ends after this backup started.`)
       continue
     }
     const overlapStart = checkpoint === undefined ? Math.max(historyStart, to - AUDIT_ARCHIVE_OVERLAP_MS) : start
     try {
-      const saved = await storage.readHashed(`${prefix}${AUDIT_ARCHIVE_FILE}`)
+      const saved = await inTime(storage.readHashed(`${prefix}${AUDIT_ARCHIVE_FILE}`))
       if (saved.sha256 !== (metadata.AuditArchive as { sha256?: unknown }).sha256) throw new ArchiveError("The saved Intune audit archive was changed.")
       const archive = auditArchive(saved.value, previous)
       const ids = []
@@ -112,22 +129,27 @@ export async function archiveIntuneAudit(
         if (at >= overlapStart && at <= to) ids.push(String(event.id))
       }
       for (const id of ids) seen.add(id)
-    } catch {
+    } catch (error) {
+      if (error instanceof SearchEndedError) {
+        stopped(name)
+        break
+      }
       note(`Skipped ${name} for the Intune audit checkpoint: its archive is missing or unreadable.`)
       continue
     }
     if (checkpoint === undefined) {
       checkpoint = to
       start = overlapStart
-      // It holds every saved event of the overlap itself, so older archives add nothing.
-      if (Date.parse(previous.from) + AUDIT_ARCHIVE_OVERLAP_MS <= start) break
+      // It holds every saved event of the overlap itself, the first moment included, so older archives add nothing.
+      if (Date.parse(previous.from) + AUDIT_ARCHIVE_OVERLAP_MS < start) break
     }
   }
 
   const events: string[] = []
   let bytes = 256 // Reserve space for the JSON envelope and its window.
   let cursor = start
-  let sliceMs = DAY_MS
+  // Slices start small and double, so a busy first day still leaves something saved for the next backup to go on from.
+  let sliceMs = AUDIT_ARCHIVE_FIRST_SLICE_MS
   while (cursor < end) {
     const sliceEnd = Math.min(cursor + sliceMs, end)
     const upper = sliceEnd === end ? "le" : "lt"
@@ -155,7 +177,7 @@ export async function archiveIntuneAudit(
       if (!size && !timedOut) throw error
       if (cursor > Math.max(start, checkpoint ?? start)) break
       if (!size || sliceEnd - cursor <= MIN_SLICE_MS) throw error
-      // An unusually dense first day can still advance the checkpoint in a smaller interval.
+      // An unusually dense start can still advance the checkpoint in a smaller interval.
       sliceMs = Math.max(MIN_SLICE_MS, Math.floor((sliceEnd - cursor) / 2))
       continue
     }
@@ -165,6 +187,7 @@ export async function archiveIntuneAudit(
     }
     bytes += sliceBytes
     cursor = sliceEnd
+    sliceMs = Math.min(DAY_MS, sliceMs * 2)
   }
 
   const window = { from: timestamp(start), to: timestamp(cursor), count: events.length }
