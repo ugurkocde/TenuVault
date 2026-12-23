@@ -9,7 +9,7 @@ import { cn } from "~/lib/utils"
 import { bridge } from "../../lib/bridge"
 import { settingsHref } from "../../lib/settings-section"
 import { MAX_SYNC_POLICIES, SYNC_TYPES, type PolicyOption, type SyncBackup, type SyncTarget, type SyncTargetOption } from "./api"
-import { initials, readiness, reviewRows, ROW_LABEL, type ReviewState, type Tone } from "./model"
+import { initials, readiness, reviewRows, ROW_LABEL, type ReviewRow, type ReviewState, type Tone } from "./model"
 import { Skeleton, Spinner, stillReading, useElapsed } from "./loading"
 
 export const card = "rounded-3xl bg-card shadow-[0_1px_2px_rgba(22,21,20,0.04)]"
@@ -163,7 +163,7 @@ const REASON: Record<NonNullable<SyncTargetOption["reason"]>, { chip: UiKey; tit
 export const COPY_TARGET_PLAN_NOTE = uiSource("sync.eachCopyGoesToOne")
 
 /** Step 2: pick eligible targets. Pro allows one target per run. */
-export function ChooseTargets({ sourceName, options, loading, error, tenantOf, linked, selected, onToggle, onBack, onNext, planning }: {
+export function ChooseTargets({ sourceName, options, loading, error, tenantOf, linked, selected, onToggle, onBack, onNext, planning, includeAssignments, onAssignments }: {
   sourceName: string
   options: SyncTargetOption[]
   loading: boolean
@@ -175,6 +175,8 @@ export function ChooseTargets({ sourceName, options, loading, error, tenantOf, l
   onBack: () => void
   onNext: () => void
   planning: boolean
+  includeAssignments: boolean
+  onAssignments: (value: boolean) => void
 }) {
   const ui = useUiText()
   const singleTargetOnly = options.some((option) => option.eligible && !option.multiple)
@@ -229,6 +231,13 @@ export function ChooseTargets({ sourceName, options, loading, error, tenantOf, l
             })}
           </div>
         )}
+        <label className="mt-4 flex items-start gap-3 rounded-2xl border border-gray-200 p-4 text-sm">
+          <input type="checkbox" checked={includeAssignments} onChange={(event) => onAssignments(event.target.checked)} className="mt-1 h-4 w-4" />
+          <span>
+            <span className="block font-medium text-gray-900">{ui("sync.includeAssignments")}</span>
+            <span className="text-xs text-gray-600">{ui("sync.includeAssignmentsHelp")}</span>
+          </span>
+        </label>
         {singleTargetOnly && (
           <p className="mt-3 flex items-center gap-2.5 rounded-2xl bg-secondary px-4 py-3 text-sm text-gray-700">
             <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -252,7 +261,7 @@ export function ChooseTargets({ sourceName, options, loading, error, tenantOf, l
 const NOTE_TONE = { danger: "text-red-700", warning: "text-amber-800", neutral: "text-gray-500" } as const
 
 /** Step 3: what each target gets, why a target is left out, the secret acknowledgement and the backup choice. */
-export function ReviewStep({ targets, reviews, planning, planError, reading, tenantOf, backup, onBackup, secrets, ack, onAck, onBack, onApprove, busy, restoreAccessBlocked }: {
+export function ReviewStep({ targets, reviews, planning, planError, reading, tenantOf, backup, onBackup, secrets, ack, onAck, onBack, onApprove, busy, restoreAccessBlocked, mappingPanel, mappingsDirty }: {
   targets: SyncTarget[]
   /** What the plan reads while it runs: the source tenant and how many targets. */
   reading: { source: string; targets: number }
@@ -267,6 +276,8 @@ export function ReviewStep({ targets, reviews, planning, planError, reading, ten
   onAck: (checked: boolean) => void
   onBack: () => void
   onApprove: () => void
+  mappingPanel?: (target: SyncTarget) => ReactNode
+  mappingsDirty: boolean
   busy: boolean
   restoreAccessBlocked: boolean
 }) {
@@ -316,6 +327,7 @@ export function ReviewStep({ targets, reviews, planning, planError, reading, ten
                       <span className="block text-gray-900">{row.name}</span>
                       {row.kind === "same" && <span className="block text-xs text-gray-500">{ui("sync.noSettingDiffersFromThe")}</span>}
                       {row.kind === "skip" && <span className="block text-xs text-gray-500">{ui("sync.neitherThisPolicyNorIts")}</span>}
+                      {row.assignments && <AssignmentChange create={row.kind === "create"} {...row.assignments} />}
                       {row.notes.map((note, noteIndex) => <span key={noteIndex} className={cn("block text-xs", NOTE_TONE[note.tone])}>{uiKnown(note.message)}</span>)}
                     </span>
                     <Chip tone={ROW_LABEL[row.kind].tone}>{ui(ROW_LABEL[row.kind].label)}</Chip>
@@ -323,6 +335,7 @@ export function ReviewStep({ targets, reviews, planning, planError, reading, ten
                 ))}
               </ul>
               )}
+              {mappingPanel?.(target)}
               {(review?.preview?.sourceChanges.length ?? 0) > 0 && (
                 <ul className="list-disc border-t border-gray-200 py-2.5 pl-8 pr-4 text-xs text-amber-800">{review!.preview!.sourceChanges.map((line, lineIndex) => <li key={lineIndex}>{uiKnown(line)}</li>)}</ul>
               )}
@@ -355,13 +368,28 @@ export function ReviewStep({ targets, reviews, planning, planError, reading, ten
       <Footer>
         <Button type="button" variant="ghost" onClick={onBack}>{ui("common.back")}</Button>
         <span className="text-sm text-gray-500">{!writes ? ui("sync.nothingIsWritten") : backup === "new" ? ui("sync.eachTargetIsBackedUp") : ui("sync.noBackupIsTakenRollback")}</span>
-        <Button type="button" disabled={busy || restoreAccessBlocked || checking || gated || !(ready || inSync)} onClick={onApprove}>
+        <Button type="button" disabled={busy || restoreAccessBlocked || checking || gated || mappingsDirty || !(ready || inSync)} onClick={onApprove}>
           <ShieldCheck className="h-4 w-4" aria-hidden="true" />
           {/* No count until a target is ready: while planning or checking there is nothing to approve yet. */}
           {ready ? ui("sync.approveAndCopyToCount", { count: ready }) : inSync && !checking ? ui("sync.continueNothingToWrite") : ui("sync.approveAndCopy")}
         </Button>
       </Footer>
     </section>
+  )
+}
+
+/** The targeting a copy writes and, for a linked policy, what it replaces. */
+function AssignmentChange({ create, current, proposed, same }: { create: boolean } & NonNullable<ReviewRow["assignments"]>) {
+  const ui = useUiText()
+  const list = (targets: string[]) => targets.length ? targets.join("; ") : ui("common.noneInline")
+  if (create || same) return <span className="block text-xs text-gray-500">{ui("sync.assignmentsTargets", { targets: list(proposed) })}</span>
+  const removesAll = !proposed.length && current?.length !== 0
+  return (
+    <>
+      <span className="block text-xs text-gray-700">{current ? ui("sync.assignmentsNowTargets", { targets: list(current) }) : ui("sync.assignmentsNowUnread")}</span>
+      <span className="block text-xs text-gray-700">{ui("sync.assignmentsAfterTargets", { targets: list(proposed) })}</span>
+      {removesAll && <span className="block text-xs text-amber-800">{ui("sync.copyRemovesAllAssignments")}</span>}
+    </>
   )
 }
 
