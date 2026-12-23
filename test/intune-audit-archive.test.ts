@@ -39,7 +39,8 @@ type Fixture = {
   current: string
   folders: string[]
   files: Record<string, Record<string, unknown> | "unreadable">
-  pages: (Page | "timeout" | "503" | "429")[]
+  /** "oversized" is a page above the size limit in Azure, which the desktop does not have. */
+  pages: (Page | "timeout" | "503" | "429" | "oversized")[]
   maxBytes?: number
   searchSeconds?: number
   /** How long each manifest takes. */
@@ -50,8 +51,8 @@ type Fixture = {
 const query = (url: string) => new URL(url).searchParams.toString()
 const fixture: Fixture = { started, tenant, current, folders, files, pages }
 
-/** The answers for 365 days: five growing slices, then whole days. */
-const wholeYear = (last: Page["value"] = []): Page[] => Array.from({ length: 370 }, (_, slice) => ({ value: slice === 369 ? last : [] }))
+/** The answers for 365 days: ten growing slices, then up to 30 days each. Graph refuses more after some 20 to 30 requests. */
+const wholeYear = (last: Page["value"] = []): Page[] => Array.from({ length: 22 }, (_, slice) => ({ value: slice === 21 ? last : [] }))
 const none: Page = { value: [] }
 
 const sha256Of = (text: string) => createHash("sha256").update(text).digest("hex")
@@ -170,8 +171,65 @@ describe("Intune audit checkpoint recovery", () => {
     const { result } = await runDesktop(false, input)
     expect(result.window).toEqual({ from: "2025-11-23T12:00:00.000Z", to: started, count: 2 })
     expect(result.notes).toEqual([expect.stringContaining("Stopped looking for an earlier Intune audit archive")])
+    expect(result.reads).toHaveLength(22)
     assertParity(result, input)
   }, 25_000)
+
+  it("reads a long slice that does not fit again in shorter ones, so the archive still fills up", async () => {
+    const window = { from: "2026-11-01T10:00:00.000Z", to: "2026-11-01T12:00:00.000Z", count: 0 }
+    const dense = (id: string, at: string) => ({ ...event(id, at), activity: "x".repeat(450) })
+    const one = dense("one", "2026-11-04T00:00:00.000Z")
+    const two = dense("two", "2026-11-05T00:00:00.000Z")
+    const quiet = Array.from({ length: 6 }, () => none)
+    const input: Fixture = {
+      ...fixture, maxBytes: 1000, folders: [previous, current], pages: [...quiet, { value: [one, two] }, { value: [one] }, { value: [two] }],
+      files: { [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] } },
+    }
+    const { result } = await runDesktop(false, input)
+    // Two days hold too much, one day fits, and the next day no longer does.
+    expect(result.window).toEqual({ from: "2026-11-01T11:30:00.000Z", to: "2026-11-04T10:45:00.000Z", count: 1 })
+    expect(result.archive.body.value).toEqual([one])
+    expect(result.reads).toHaveLength(9)
+    assertParity(result, input)
+    // A page above the size limit in Azure shortens the slice as well.
+    if (pwsh) expect(runCloud({ ...input, pages: [...quiet, "oversized", { value: [one] }, { value: [two] }] }).window).toEqual(result.window)
+  }, 40_000)
+
+  it("shortens a crowded long slice before Graph refuses, so a quiet day in it is still saved", async () => {
+    const window = { from: "2026-11-01T10:00:00.000Z", to: "2026-11-01T12:00:00.000Z", count: 0 }
+    const early = { ...event("early", "2026-11-04T00:00:00.000Z"), displayName: "Gr\u00f6\u00dfe \"1\" <a & b>", resources: [{ id: "nested", modifiedProperties: [{ oldValue: null, newValue: "[1.5,true]" }] }] }
+    const busy = (page: number): Page => ({ value: [event(`busy-${page}`, "2026-11-05T00:00:00.000Z")], "@odata.nextLink": `${next}${page}` })
+    const input: Fixture = {
+      ...fixture, folders: [previous, current],
+      pages: [...Array.from({ length: 6 }, () => none), busy(1), busy(2), busy(3), busy(4), { value: [early] }, busy(5), "503"],
+      files: { [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] } },
+    }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: "2026-11-01T11:30:00.000Z", to: "2026-11-04T10:45:00.000Z", count: 1 })
+    expect(result.archive.body.value).toEqual([early])
+    expect(result.notes).toEqual([expect.stringContaining("stopped with HTTP 503")])
+    assertParity(result, input)
+    // The fourth page was already paid for, so an interval that ends with it is saved as it is.
+    const last = { value: [event("busy-4", "2026-11-05T00:00:00.000Z")] }
+    const complete: Fixture = { ...input, started: "2026-11-05T10:45:00.000Z", pages: [...Array.from({ length: 6 }, () => none), busy(1), busy(2), busy(3), last] }
+    const { result: whole } = await runDesktop(false, complete)
+    expect(whole).toMatchObject({ window: { to: complete.started, count: 4 }, notes: [] })
+    assertParity(whole, complete)
+  }, 45_000)
+
+  it("shortens to whole days, so a burst ends the archive no earlier than the day it is in", async () => {
+    const window = { from: "2026-11-01T10:00:00.000Z", to: "2026-11-01T12:00:00.000Z", count: 0 }
+    const dense = (id: string) => ({ ...event(id, "2026-11-11T15:30:00.000Z"), activity: "x".repeat(450) })
+    const burst = { value: [dense("one"), dense("two")] }
+    // Six days are left for the ninth slice. A quarter of them would be a day and a half.
+    const input: Fixture = {
+      ...fixture, started: "2026-11-15T10:45:00.000Z", maxBytes: 1000, folders: [previous, current], pages: [...Array.from({ length: 8 }, () => none), burst, none, none, burst],
+      files: { [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] } },
+    }
+    const { result } = await runDesktop(false, input)
+    expect(result.window.to).toBe("2026-11-11T10:45:00.000Z")
+    assertParity(result, input)
+  }, 30_000)
 
   it("goes on from an archive far behind although many backups after its end hold none", async () => {
     const window = { from: "2026-11-21T11:40:00.000Z", to: "2026-11-21T12:00:00.000Z", count: 0 }

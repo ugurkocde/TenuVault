@@ -74,7 +74,7 @@ param(
     [switch]$ReplayOlderAudit
 )
 
-$script:RunbookVersion = "1.15.0"
+$script:RunbookVersion = "1.16.0"
 # Managed identity tokens by value, so one that expires during a long run is replaced once.
 $script:TvMintedTokens = @{}
 $script:TvReplacedTokens = @{}
@@ -84,6 +84,8 @@ $script:MicrosoftZero = $null
 $script:AuditArchiveFile = "AuditEvents/auditEvents.json"
 $script:AuditArchiveMaxBytes = 16MB
 $script:AuditArchiveSearchSeconds = 45
+# A slice longer than a day that needs more pages is read in shorter ones, before Graph refuses and all of it is lost.
+$script:AuditArchiveLongSlicePages = 4
 $script:AuditArchiveWarning = "Intune audit log not archived. The next backup will retry from the last saved archive."
 $script:GraphBeta = "https://graph.microsoft.com/beta"
 $script:Container = "intune-backups"
@@ -1535,12 +1537,11 @@ function Get-TvGraphUrl {
 }
 
 function Invoke-TvGraphGet {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Token, [int]$BudgetMs = 0)
-    $requestBudget = if ($BudgetMs) { @{ BudgetMs = $BudgetMs; RetryWithinBudget = $true; MaxBytes = $script:MaxBlobBytes } } else { @{} }
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Token)
     $headers = @{ Accept = "application/json" }
     # Without it Graph returns newer Windows 365 values, such as the license types of Frontline and Reserve, as a placeholder.
     if ($Path.Contains("/virtualEndpoint/")) { $headers.Prefer = "include-unknown-enum-members" }
-    $result = Invoke-TvHttp -Uri (Get-TvGraphUrl $Path) -Token $Token -Method "Get" -Headers $headers @requestBudget
+    $result = Invoke-TvHttp -Uri (Get-TvGraphUrl $Path) -Token $Token -Method "Get" -Headers $headers
     # Preserve a root array so the collection validator can reject it as an invalid envelope.
     return ,(ConvertFrom-TvJson $result.Text)
 }
@@ -3814,6 +3815,35 @@ function Get-TvArchiveFailure {
     return "The Intune audit archive could not be read or saved."
 }
 
+# One page of audit events. Each event keeps the text Graph sent, and only its ID and time are read: as objects,
+# a page takes about 20 times its size in memory, and a worker in Azure has 400 MB.
+function Read-TvAuditEventPage {
+    param([string]$Uri, [string]$Token, [int]$BudgetMs)
+    $bytes = (Invoke-TvHttp -Uri (Get-TvGraphUrl $Uri) -Token $Token -Headers @{ Accept = "application/json" } -MaxBytes $script:MaxBlobBytes -BytesOnly -BudgetMs $BudgetMs -RetryWithinBudget).Bytes
+    $document = [System.Text.Json.JsonDocument]::Parse([ReadOnlyMemory[byte]]::new($bytes))
+    try {
+        if ($document.RootElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) { return }
+        $page = [ordered]@{}
+        foreach ($property in $document.RootElement.EnumerateObject()) {
+            if ($property.Name -ceq "@odata.nextLink") { $page["@odata.nextLink"] = ConvertFrom-TvJsonElement $property.Value }
+            elseif ($property.Name -ceq "value" -and $property.Value.ValueKind -eq [System.Text.Json.JsonValueKind]::Array) {
+                $events = [System.Collections.Generic.List[object]]::new()
+                foreach ($element in $property.Value.EnumerateArray()) {
+                    if ($element.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) { $events.Add($null); continue }
+                    $event = [ordered]@{ json = [Text.Encoding]::UTF8.GetBytes($element.GetRawText()) }
+                    foreach ($name in "id", "activityDateTime") {
+                        $field = [System.Text.Json.JsonElement]::new()
+                        if ($element.TryGetProperty($name, [ref]$field)) { $event[$name] = ConvertFrom-TvJsonElement $field }
+                    }
+                    $events.Add($event)
+                }
+                $page["value"] = $events.ToArray()
+            }
+        }
+        return $page
+    } finally { $document.Dispose() }
+}
+
 function Save-TvIntuneAuditArchive {
     param(
         [hashtable]$Context, [string]$Folder, [DateTime]$Started, [string]$GraphToken,
@@ -3962,11 +3992,16 @@ function Save-TvIntuneAuditArchive {
     $cursor = $start
     # Slices start small and double, so a busy first day still leaves something saved for the next backup to go on from.
     $sliceMs = 45L * 60000
+    # Graph refuses the audit log for about a minute after some 20 to 30 requests, so whole days
+    # would need more requests for a quiet month than one backup gets.
+    $maxSliceMs = 30 * $dayMs
     while ($cursor -lt $end) {
         $sliceEnd = [Math]::Min($cursor + $sliceMs, $end)
         $upper = if ($sliceEnd -eq $end) { "le" } else { "lt" }
         $filter = [uri]::EscapeDataString("activityDateTime ge $(ConvertTo-TvArchiveTime $cursor) and activityDateTime $upper $(ConvertTo-TvArchiveTime $sliceEnd)")
-        $next = "$script:GraphBeta/deviceManagement/auditEvents?`$filter=$filter&`$top=200"
+        $long = $sliceEnd - $cursor -gt $dayMs
+        $pages = 0
+        $next = "$script:GraphBeta/deviceManagement/auditEvents?`$filter=$filter&`$top=1000"
         $first = [uri]$next
         $links = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         [void]$links.Add($first.AbsoluteUri)
@@ -3977,7 +4012,10 @@ function Save-TvIntuneAuditArchive {
         try {
             while ($next) {
                 if ($links.Count -gt 10000) { throw [TvAuditArchiveError]::new("Intune audit listing did not finish.") }
-                $page = Invoke-TvGraphGet $next $GraphToken -BudgetMs (Get-TvArchiveBudgetMs $Deadline)
+                # The page before must not stay in memory while the next one is read.
+                $page = $event = $null
+                $page = Read-TvAuditEventPage $next $GraphToken (Get-TvArchiveBudgetMs $Deadline)
+                $pages++
                 # A page that is not a full answer never counts as the end of the listing.
                 try {
                     $next = Test-TvGraphListPage $page $first $links
@@ -3993,6 +4031,7 @@ function Save-TvIntuneAuditArchive {
                         if (-not $filtered) { $next += "$(if (([uri]$next).Query) { "&" } else { "?" })`$filter=$filter" }
                     }
                 } catch { throw [TvAuditArchiveError]::new("Graph returned an invalid Intune audit collection.") }
+                if ($next -and $long -and $pages -ge $script:AuditArchiveLongSlicePages) { throw [TvOversizedError]::new("The slice has too many pages.") }
                 foreach ($event in $page["value"]) {
                     $date = [DateTimeOffset]::MinValue
                     if ($event.id -isnot [string] -or -not $event.id -or $event.activityDateTime -isnot [string] -or
@@ -4000,7 +4039,7 @@ function Save-TvIntuneAuditArchive {
                     $time = $date.ToUnixTimeMilliseconds()
                     if ($time -lt $cursor -or $time -gt $sliceEnd -or ($upper -eq "lt" -and $time -eq $sliceEnd) -or
                         $seen.Contains($event.id) -or -not $sliceIds.Add($event.id)) { continue }
-                    $json = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $event -Depth 100 -Compress))
+                    $json = $event.json
                     $sliceBytes += $json.Length + 1
                     if ($bytes + $sliceBytes -gt $script:AuditArchiveMaxBytes) { throw [TvOversizedError]::new("The Intune audit archive reached its size limit.") }
                     if ($events.Length) { $events.WriteByte(44) }
@@ -4015,6 +4054,11 @@ function Save-TvIntuneAuditArchive {
             if (-not $size -and -not $refused -and $_.Exception -isnot [TvAuditBudgetError]) { throw }
             $events.SetLength($sliceStart)
             $count = $sliceCount
+            if ($size -and $long) {
+                # Whole days, so a busy day ends the archive no earlier than it has to.
+                $sliceMs = $maxSliceMs = [Math]::Max(1L, [long][Math]::Floor(($sliceEnd - $cursor) / 4 / $dayMs)) * $dayMs
+                continue
+            }
             if ($cursor -gt [Math]::Max($start, [long]$checkpoint)) {
                 if ($refused) {
                     $reason = if ($_.Exception.Status) { "with HTTP $($_.Exception.Status)" } else { "because Microsoft Graph did not answer" }
@@ -4024,12 +4068,13 @@ function Save-TvIntuneAuditArchive {
             }
             if (-not $size -or $sliceEnd - $cursor -le 1000) { throw }
             $sliceMs = [Math]::Max(1000L, [long][Math]::Floor(($sliceEnd - $cursor) / 2))
+            $maxSliceMs = $dayMs
             continue
         }
         $seen.UnionWith($sliceIds)
         $bytes += $sliceBytes
         $cursor = $sliceEnd
-        $sliceMs = [Math]::Min($dayMs, $sliceMs * 2)
+        $sliceMs = [Math]::Min($maxSliceMs, $sliceMs * 2)
     }
     $window = [ordered]@{ from = (ConvertTo-TvArchiveTime $start); to = (ConvertTo-TvArchiveTime $cursor); count = $count }
     $head = [Text.Encoding]::UTF8.GetBytes('{"window":' + (ConvertTo-Json -InputObject $window -Compress) + ',"value":[')
