@@ -1517,7 +1517,7 @@ export const INTUNE_TYPES: IntuneType[] = [
     nameKey: "displayName",
     singleton: { id: "remoteAssistanceSettings", name: "Remote Help settings", properties: REMOTE_HELP },
     unavailable: [{ status: 403, code: "Forbidden", message: "RemoteAssistService" }],
-    optionalAvailabilityReason: "Remote Help is unavailable. Check the tenant's Remote Help license.",
+    optionalAvailabilityReason: "Remote Help settings were not read. The tenant may have no Remote Help license, or Microsoft may not allow this sign-in to read them.",
     restore: "singleton",
     update: payload => [{ method: "PATCH", path: "{collection}", body: selectedProperties(payload, REMOTE_HELP), kind: "content" }],
   },

@@ -178,7 +178,7 @@ Devices are counted as items of the backup, not as policies, and hygiene checks 
 | --- | --- | --- |
 | Microsoft Tunnel configurations | No | Replacing a configuration changes live VPN connections. |
 | Microsoft Tunnel sites | No | Restore the configuration first. Servers register through their own agents and are excluded. Install or register them again after recreating a site. |
-| Remote Help settings | No | In-place restore follows Microsoft’s documentation and has not been confirmed in a licensed tenant. |
+| Remote Help settings | No | In-place restore follows Microsoft’s documentation and has not been confirmed in a tenant. |
 | Windows data processor settings | No | A record only. An administrator must personally confirm the Windows license and consent to data processing. |
 | Assignment filters | No | |
 | Scope tags | Yes | Built-in scope tags are skipped |
