@@ -266,7 +266,7 @@ export async function executeGuardedRun(journal: GuardedRunJournal, input: Guard
             journal.save(run); continue
           }
           if (step.enrollmentSources && !matchesSent(step, matches[0]!, step.desired)) {
-            entry.state = "failed"; entry.reason = "The last enrollment change was verified. Preview again to finish the remaining changes."
+            entry.state = "failed"; entry.reason = "The last enrollment change was verified. Preview again to finish the restore."
             journal.save(run); continue
           }
           const id = step.operation === "create" ? matches[0]!.id : entry.targetId

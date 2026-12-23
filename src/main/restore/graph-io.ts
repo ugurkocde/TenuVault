@@ -119,8 +119,9 @@ export function guardedGraphIO(token: string, actor: RestoreActor, references: G
       if (enrollment && current) {
         const { changes } = enrollmentPlan(step, current)
         for (const [index, change] of changes.entries()) {
-          const label = `Enrollment change ${index + 1} of ${changes.length} (${change.label}), ${index} completed.`
-          await beforeSend({ expected: change.expected, reason: label + " Awaiting read-back." })
+          const message = change.label
+          const progress = (reason: string) => `Enrollment change ${index + 1} of ${changes.length} (${message}), ${index} completed. ${reason}`
+          await beforeSend({ expected: change.expected, reason: progress("Waiting for confirmation from Microsoft Graph.") })
           try {
             await request(root + path + change.suffix, change.method, change.body)
           } catch (error) {
@@ -129,7 +130,7 @@ export function guardedGraphIO(token: string, actor: RestoreActor, references: G
               const live = await readEnrollment(token, fetchImpl, actor.tenantId, step, targetId).catch(() => null)
               if (live && restoreFingerprint({ ids: live.includedGroups! }) === restoreFingerprint({ ids: change.expected.includedGroups! })) continue
             }
-            error.message = label + " " + error.message
+            error.message = progress(error.message)
             throw error
           }
         }

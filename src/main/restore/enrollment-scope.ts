@@ -16,7 +16,7 @@ const refuse = (message: string): never => { throw new RestoreSafetyError(messag
 function groupIds(item: Item): string[] {
   const ids = item.includedGroups
   if (!Array.isArray(ids) || !ids.every(isGuid) || (item.appliesTo === "selected") !== !!ids.length) {
-    return refuse("Enrollment needs a complete group list, nonempty for selected and empty for none or all.")
+    return refuse("Select at least one group for selected users. For all users or no users, leave the group list empty.")
   }
   return [...new Set(ids.map(normalizeGuid))].sort()
 }
@@ -25,13 +25,13 @@ function groupIds(item: Item): string[] {
 export function enrollmentPayload(folder: string, operation: GuardedStep["operation"], snapshot: Item): Item {
   const row = restoreMatrixRow(folder)
   if (!expandedEntraScope || !enrollmentPolicy(folder) || !row?.update) return refuse(row?.reason ?? "Enrollment restore requires a lab build.")
-  if (operation !== "update" || snapshot.isValid === false) return refuse("Only valid existing enrollment policies can be updated in place.")
+  if (operation !== "update" || snapshot.isValid === false) return refuse("Choose an existing, valid enrollment policy to update.")
   const { appliesTo } = snapshot
   if (appliesTo !== "selected" && appliesTo !== "all" && appliesTo !== "none") return refuse("Unknown enrollment scope.")
   const desired: Item = { appliesTo, includedGroups: groupIds(snapshot) }
   for (const [key, value] of Object.entries(snapshot)) {
     if (metadata.includes(key) || Object.hasOwn(desired, key)) continue
-    if (!row.update.properties.includes(key) || (key.endsWith("Url") ? typeof value !== "string" && value !== null : typeof value !== "boolean")) return refuse("An enrollment property needs a reviewed request builder.")
+    if (!row.update.properties.includes(key) || (key.endsWith("Url") ? typeof value !== "string" && value !== null : typeof value !== "boolean")) return refuse("TenuVault cannot restore one of the enrollment settings.")
     desired[key] = value
   }
   return desired
@@ -43,7 +43,7 @@ export async function resolveEnrollmentGroups(token: string, fetchImpl: typeof f
     const response = await fetchImpl(root + path, { method, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ ids: body!.ids, types: ["group"] }), signal: AbortSignal.timeout(60_000) })
     const answer = await response.json() as Item
-    if (!Array.isArray(answer.value) || answer.value.some(entry => (entry as Item)?.["@odata.type"] !== "#microsoft.graph.group")) return refuse("Unverified enrollment group.")
+    if (!Array.isArray(answer.value) || answer.value.some(entry => (entry as Item)?.["@odata.type"] !== "#microsoft.graph.group")) return refuse("TenuVault could not verify the enrollment group.")
     return { status: response.status, body: answer }
   }, tenant, ids.map(id => ({ id, type: "group" })))
   return [...new Set(ids.map(id => {
@@ -57,8 +57,8 @@ export function enrollmentPlan(step: GuardedStep, current: Item) {
   const desired = enrollmentPayload(step.folder, step.operation, step.desired)
   const before = groupIds(current), after = groupIds(desired)
   const add = after.filter(id => !before.includes(id)), remove = before.filter(id => !after.includes(id))
-  if (current.appliesTo === "all" && desired.appliesTo === "selected") return refuse("A safe transition from all to selected is unverified. Review the live scope first.")
-  if (remove.length && !step.allowRemoval) return refuse("Allow removal of collection entries to replace the current enrollment groups.")
+  if (current.appliesTo === "all" && desired.appliesTo === "selected") return refuse("TenuVault cannot safely switch from all users to selected groups.")
+  if (remove.length && !step.allowRemoval) return refuse("Allow removal before replacing enrollment groups.")
   const changes: Change[] = []
   const properties = Object.fromEntries(Object.entries(desired).filter(([key, value]) => key !== "appliesTo" && key !== "includedGroups" && current[key] !== value))
   // Persist the expected state of each request, excluding read-only values such as a changing ETag.
@@ -72,25 +72,25 @@ export function enrollmentPlan(step: GuardedStep, current: Item) {
       else groups.delete(id)
       const expected = { ...base, appliesTo: "selected", includedGroups: [...groups].sort() }
       changes.push(adding
-        ? { method: "POST", suffix: "/includedGroups/$ref", body: { "@odata.id": root + "groups/" + id }, label: "add " + id, expected }
-        : { method: "DELETE", suffix: `/includedGroups/${id}/$ref`, label: "remove " + id, expected })
+        ? { method: "POST", suffix: "/includedGroups/$ref", body: { "@odata.id": root + "groups/" + id }, label: `Add group ${id}`, expected }
+        : { method: "DELETE", suffix: `/includedGroups/${id}/$ref`, label: `Remove group ${id}`, expected })
     }
   } else if (current.appliesTo !== desired.appliesTo) {
-    changes.push({ method: "PATCH", suffix: "", body: { appliesTo: desired.appliesTo! }, label: "scope " + desired.appliesTo, expected: desired })
+    changes.push({ method: "PATCH", suffix: "", body: { appliesTo: desired.appliesTo! }, label: desired.appliesTo === "all" ? "Enable enrollment for all users" : "Turn off automatic enrollment", expected: desired })
   }
   const warnings = []
   if (add.length || (desired.appliesTo === "all" && current.appliesTo !== "all")) warnings.push("Confirm that more users can enroll devices automatically.")
-  if (desired.appliesTo !== "all" && (remove.length || current.appliesTo === "all")) warnings.push("New devices of users removed from the scope will no longer enroll automatically.")
+  if (desired.appliesTo !== "all" && (remove.length || current.appliesTo === "all")) warnings.push("New devices for users you remove from the scope will no longer enroll automatically.")
   return { changes, warnings, mixed: !!add.length && !!remove.length }
 }
 
 export async function readEnrollment(token: string, fetchImpl: typeof fetch, tenant: string, step: GuardedStep, target?: string) {
-  if (!expandedEntraScope || !enrollmentPolicy(step.folder) || !isGuid(target) || target !== step.sourceId || step.operation !== "update") return refuse("Restore the original enrollment policy ID in place only.")
+  if (!expandedEntraScope || !enrollmentPolicy(step.folder) || !isGuid(target) || target !== step.sourceId || step.operation !== "update") return refuse("The policy ID must match the original enrollment policy.")
   const reader = safetyReader(token, fetchImpl, "beta")
   const type = typeForFolder(step.folder)!
   const live = await readObject(type, target, { ...reader, detailVersion: "beta", get: async path => {
     const policy = await reader.getOptional(path)
-    return policy ?? refuse("The enrollment policy does not exist in this tenant. It cannot be recreated.")
+    return policy ?? refuse("The enrollment policy does not exist in this tenant. TenuVault cannot recreate it.")
   } })
   const current = enrollmentPayload(step.folder, step.operation, live)
   const before = groupIds(current), after = groupIds(step.desired)
@@ -103,12 +103,12 @@ export async function readEnrollment(token: string, fetchImpl: typeof fetch, ten
     const oldUsers = new Set<string>(), newUsers = new Set<string>()
     for (const id of new Set([...before, ...after])) {
       for (const member of await reader.list(`groups/${id}/transitiveMembers?$select=id`)) {
-        if (!isGuid(member.id)) return refuse("Cannot verify enrollment group membership.")
+        if (!isGuid(member.id)) return refuse("TenuVault could not check who belongs to the enrollment groups.")
         if (before.includes(id)) oldUsers.add(normalizeGuid(member.id))
         if (after.includes(id)) newUsers.add(normalizeGuid(member.id))
       }
     }
-    if ([...oldUsers].some(id => !newUsers.has(id)) && [...newUsers].some(id => !oldUsers.has(id))) return refuse("Adding groups first would temporarily widen enrollment beyond both scopes.")
+    if ([...oldUsers].some(id => !newUsers.has(id)) && [...newUsers].some(id => !oldUsers.has(id))) return refuse("Adding groups first would temporarily let more users enroll than either policy allows.")
   }
   return { ...live, ...current }
 }

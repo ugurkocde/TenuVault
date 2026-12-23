@@ -75,7 +75,7 @@ it("verifies mappings, adds before removal, reports partial progress and retries
   flags.refuseDelete = true
   const result = await restore(selected([old]))
   expect(result).toMatchObject({ partial: true, warnings: [expect.stringContaining("more users"), expect.stringContaining("no longer enroll")] })
-  expect(result.error).toContain(`2 of 2 (remove ${a}), 1 completed`)
+  expect(result.error).toContain(`2 of 2 (Remove group ${a}), 1 completed`)
   flags.refuseDelete = false
   expect((await restore(selected([old]))).success).toBe(true)
   expect((await restore(selected([old]))).success).toBe(true)
@@ -106,13 +106,13 @@ it("reconciles an unanswered intermediate change without replaying it or claimin
 it.each(["missing", "unreadable", "disjoint"] as const)("blocks %s before the property update", async flag => {
   const { restore, flags, writes } = world()
   flags[flag] = true
-  await expect(restore({ ...selected([b]), discoveryUrl: "changed" })).rejects.toThrow(/does not exist|verified|temporarily widen/)
+  await expect(restore({ ...selected([b]), discoveryUrl: "changed" })).rejects.toThrow(/does not exist|verified|temporarily let more users/)
   expect(writes).toEqual([])
 })
 it("refuses unsupported and incomplete targets, unknown groups, and all to selected", async () => {
   const { restore, writes } = world(mam, "all")
   for (const snapshot of [selected([]), { appliesTo: "selected" }, selected([b]), selected([guid(9)]), { ...selected([b]), isMdmEnrollmentDuringRegistrationDisabled: true }]) await expect(restore(snapshot)).rejects.toThrow()
-  expect(() => configurationPayload(mdm, "create", selected([a]))).toThrow("in place")
+  expect(() => configurationPayload(mdm, "create", selected([a]))).toThrow("existing, valid enrollment policy")
   expect(writes).toEqual([])
 })
 it("rejects app-only before any read", async () => {
