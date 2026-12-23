@@ -333,6 +333,10 @@ export function restoreAccessGuidance(clientId?: string): string {
 export function restorePermissionBlocker(folder: string, granted: GrantedPermissions | undefined, clientId?: string): string | undefined {
   const entry = restorePermissionEntry(folder)
   if (!entry || !granted) return undefined
+  return restoreBlockerForEntry(folder, entry, granted, clientId)
+}
+
+function restoreBlockerForEntry(folder: string, entry: NonNullable<ReturnType<typeof moduleForFolder>>, granted: GrantedPermissions, clientId?: string): string | undefined {
   const needed = entry.part.restore[granted.kind]
   const what = folder === "PolicySets" ? "Intune policy sets" : `${entry.module.label} ${entry.area.label.toLowerCase()}`
   if (needed === "unsupported") return `${what} ${granted.kind === "application" ? "can only be restored by a signed-in admin" : "cannot be restored through Microsoft Graph"}.`
@@ -342,12 +346,20 @@ export function restorePermissionBlocker(folder: string, granted: GrantedPermiss
 
 /** Why the permissions cannot write all of these folders, also when they are not known, so that nothing is written before Microsoft refuses. */
 export function writePermissionBlocker(folders: readonly string[], granted: GrantedPermissions | undefined, clientId?: string): string | undefined {
-  const groups = folders.flatMap((folder) => {
-    const need = moduleForFolder(folder)?.part.restore[granted?.kind ?? "delegated"]
-    return need && need !== "unsupported" ? need : []
-  })
+  if (!folders.length) return undefined
+  const groups: Requirement[number][] = []
+  for (const folder of folders) {
+    const entry = moduleForFolder(folder)
+    if (!entry) continue
+    const need = entry.part.restore[granted?.kind ?? "delegated"]
+    if (need !== "unsupported") groups.push(...need)
+    else if (granted) return restoreBlockerForEntry(folder, entry, granted, clientId)
+  }
   const needed = [...new Map(groups.map((group) => [group.join("|"), group])).values()]
-  if (!granted) return needed.length ? `TenuVault could not check the permissions for these changes, which need ${describeRequirement(needed)}. Nothing was written in this attempt. Sign in to this tenant again and retry.` : undefined
+  if (!granted) {
+    if (!needed.length) return "TenuVault could not verify the permissions. Try again."
+    return `TenuVault could not check the permissions for these changes, which need ${describeRequirement(needed)}. Nothing was written in this attempt. Sign in to this tenant again and retry.`
+  }
   const missing = describeRequirement(needed, granted.permissions)
   return missing ? `These changes need the ${missing} permission. Nothing was written in this attempt. ${restoreAccessGuidance(clientId)}` : undefined
 }
