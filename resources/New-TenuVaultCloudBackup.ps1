@@ -234,6 +234,7 @@ $outcomeContainer = "tenuvault-backup-results"
 $auditContainer = "audit-logs"
 $auditRunbookVersion = "1.5.0"
 $secondaryRunbookVersion = "1.12.0"
+$archiveRunbookVersion = "1.14.0"
 $runbookPath = Join-Path $PSScriptRoot "runbooks/Invoke-TenuVaultBackup.ps1"
 $tenantKey = $TenantId.Substring(0, [Math]::Min(8, $TenantId.Length)).ToLowerInvariant()
 $profileName = if ($RemoveProfile) { $RemoveProfile } else { $BackupProfile }
@@ -1414,8 +1415,10 @@ if ($PSBoundParameters.ContainsKey("IncludeWindows365")) {
     Set-TenuVaultAutomationVariable -Name "TenuVaultIncludeWindows365-$tenantKey" -Value $(if ($IncludeWindows365) { "true" } else { "false" })
 }
 if ($PSBoundParameters.ContainsKey("ArchiveIntuneAudit")) {
-    $archiveEnabled = if ($ArchiveIntuneAudit) { "true" } else { "false" }
-    Set-TenuVaultAutomationVariable -Name "TenuVaultArchiveIntuneAudit-$tenantKey" -Value $archiveEnabled
+    if (-not $ArchiveIntuneAudit) { Set-TenuVaultAutomationVariable -Name "TenuVaultArchiveIntuneAudit-$tenantKey" -Value "false" }
+    elseif ($runbook.Version -and [version]$runbook.Version -ge [version]$archiveRunbookVersion) { Set-TenuVaultAutomationVariable -Name "TenuVaultArchiveIntuneAudit-$tenantKey" -Value "true" }
+    # An older runbook ignores the setting, so nobody would notice that nothing is archived.
+    elseif (-not $WhatIfPreference) { Write-Warning "The published runbook could not be verified as version $archiveRunbookVersion or later, so the setting for archiving the Intune audit log was left as it was. Publish the runbook, then run setup again with -ArchiveIntuneAudit." }
 }
 if ($changeReportPassed) { Set-TenuVaultAutomationVariable -Name "TenuVaultChangeReport-$tenantKey" -Value $ChangeReport.ToLowerInvariant() }
 if ($tenantNamePassed) {

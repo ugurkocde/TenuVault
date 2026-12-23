@@ -9,6 +9,7 @@ import { hostname } from "node:os"
 import { basename, dirname, join, resolve, win32 } from "node:path"
 import { promisify } from "node:util"
 import { BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, localStorageAccountName } from "../../shared/constants"
+import { AUDIT_ARCHIVE_FILE } from "../../shared/intune/audit-archive"
 import { DAMAGE_KINDS, type DamageKind, type DamagedFileKinds } from "../../shared/damaged-files"
 import { mapLimit } from "../../shared/map-limit"
 
@@ -794,6 +795,8 @@ function rememberedUnreadable(record: { reason: string; kind?: DamageKind; code?
  * with their stamp and the reason. Inventories read only .tvb files, so it is never a blob.
  */
 const BODY_DAMAGE_FILE = ".tenuvault-damaged.json"
+/** The saved Intune audit events. Damage to them is recorded and stops every deletion, but the policies of the backup do not depend on them. */
+const isAuditArchive = (name: string): boolean => name.split("/").slice(1).join("/") === AUDIT_ARCHIVE_FILE
 
 /** How long a delete trusts the last check of every file in its folder. */
 const DELETE_RECHECK_MS = 5_000
@@ -1060,14 +1063,14 @@ export class LocalBlobStore {
       return { blob, data: this.decrypt(body, bodyAad(version, account, container, name)) }
     } catch (error) {
       // Inventories check headers only, so a damaged body is found when it is read. Retrying cannot
-      // repair it. It is recorded like other damage: its backup becomes unavailable and nothing is
-      // deleted, until the file changes and the next listing reads the folder again.
+      // repair it. It is recorded like other damage: its backup becomes unavailable (not for the saved
+      // audit events) and nothing is deleted, until the file changes and the next listing reads the folder again.
       const why = unreadable(error)
       const { reason } = why
       const damage = this.damageOf.get(entries)
       if (damage && [BACKUP_CONTAINER, LARGE_BACKUP_CONTAINER].includes(container) && !damage.files.some((file) => file.file === entry.file)) {
         damage.files.push(damagedFile(entry.file, why, folder))
-        if (folder && !damage.unavailable.has(folder)) damage.unavailable.set(folder, `one of its files could not be read: ${reason}.`)
+        if (folder && !isAuditArchive(entry.name) && !damage.unavailable.has(folder)) damage.unavailable.set(folder, `one of its files could not be read: ${reason}.`)
         this.damagedStamps.get(entries)?.set(entry.file, entry.stamp)
         // Remembered on disk too, so a rebuilt inventory or a restart still knows until the file changes.
         const dir = this.dir(account, container)
@@ -2595,7 +2598,7 @@ export class LocalBlobStore {
     // Blob names whose files can be traced to a backup folder, by the encrypted file name they would have.
     const folders = new Set([...entries.keys(), ...claims.keys()].map(backupFolderOf).filter((folder) => folder !== null))
     const traced = new Map<string, string>()
-    for (const folder of folders) traced.set(`${folder}/metadata.json`, folder).set(`${folder}/${BACKUP_OWNER_FILE}`, folder).set(`${folder}/${BACKUP_RUN_RECORD_FILE}`, folder)
+    for (const folder of folders) traced.set(`${folder}/metadata.json`, folder).set(`${folder}/${BACKUP_OWNER_FILE}`, folder).set(`${folder}/${BACKUP_RUN_RECORD_FILE}`, folder).set(`${folder}/${AUDIT_ARCHIVE_FILE}`, folder)
     const large = new Map<string, { entry: Entry; metadata: Record<string, unknown> }>()
     // Folders whose metadata.json has no item list (backups from versions before the manifest).
     const legacy = new Set<string>()
@@ -2666,13 +2669,18 @@ export class LocalBlobStore {
 
     if (unreadableFiles.length) {
       const byFileName = new Map<string, string>()
+      const auditArchives = new Set<string>()
       for (const [name, folder] of traced) {
-        for (const file of this.fileNames(account, container, name)) byFileName.set(file, folder)
+        for (const file of this.fileNames(account, container, name)) {
+          byFileName.set(file, folder)
+          if (isAuditArchive(name)) auditArchives.add(file)
+        }
       }
       for (const { file, why } of unreadableFiles) {
         const folder = byFileName.get(file) ?? conflictedLiveByFile.get(file) ?? null
         damage.files.push(damagedFile(file, why, folder))
         if (!folder || conflictedLiveByFile.get(file) !== folder) damage.hasNonConflictDamage = true
+        if (auditArchives.has(file)) continue
         if (folder) unavailable(folder, `one of its files could not be read: ${why.reason}.`)
         else damage.unattributed++
       }
@@ -2699,7 +2707,7 @@ export class LocalBlobStore {
       damage.hasNonConflictDamage = true
       const folder = backupFolderOf(entry.name)
       if (!damage.files.some((damaged) => damaged.file === file)) damage.files.push(damagedFile(file, rememberedUnreadable(record), folder))
-      if (folder) unavailable(folder, `one of its files could not be read: ${reason}.`)
+      if (folder && !isAuditArchive(entry.name)) unavailable(folder, `one of its files could not be read: ${reason}.`)
     }
     if (forgotten) await this.writeBodyDamage(dir, remembered).catch(() => undefined)
     await revalidateDamageConflicts(damage)

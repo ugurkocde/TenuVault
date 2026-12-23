@@ -15,6 +15,10 @@ export const PROMOTION_TYPE_OPTIONS = [
   { folder: "CompliancePolicies", label: uiSource("common.compliancePolicies") },
   { folder: "DeviceConfigurations", label: uiSource("promotion.deviceConfigurationProfiles") },
   { folder: "EndpointSecurityIntents", label: uiSource("promotion.endpointSecurityPolicies") },
+  { folder: "PowerShellScripts", label: uiSource("promotion.windowsPowerShellScripts") },
+  { folder: "ShellScripts", label: uiSource("promotion.macosShellScripts") },
+  { folder: "Remediations", label: uiSource("promotion.customRemediations") },
+  { folder: "FeatureUpdateProfiles", label: uiSource("promotion.featureUpdateProfiles") },
 ] as const
 
 const PATH = "/api/promotion"

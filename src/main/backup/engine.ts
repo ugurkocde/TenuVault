@@ -613,7 +613,7 @@ export class BackupEngine {
       // The existing phase keeps its original deadline even in a mixed backup.
       const ordinaryDeadline = deadline - duration + JOB_DEADLINE_MS
       if (large) { legacyTimer = setTimeout(() => controller.abort(jobDeadlineError()), JOB_DEADLINE_MS); legacyTimer.unref?.() }
-      await this.run(job, request, tokens, controller.signal, deadline, outcome, stopped, () => { if (legacyTimer) clearTimeout(legacyTimer); releaseTurn() }, failedItems, retry, ordinaryDeadline)
+      await this.run(job, request, tokens, controller.signal, deadline, outcome, stopped, () => { if (legacyTimer) clearTimeout(legacyTimer); releaseTurn() }, failedItems, retry, ordinaryDeadline, () => { if (legacyTimer) clearTimeout(legacyTimer) })
     }
     // A queued backup cancelled before its turn settles at once instead of holding its tenant
     // until every backup ahead of it has finished. Its place in the chain still waits for those
@@ -707,7 +707,7 @@ export class BackupEngine {
     if (job.results) job.results.coverage = outcomes.coverage
   }
 
-  private async run(job: BackupJob, request: BackupRequest, tokens: RunTokens, signal: AbortSignal, deadline: number, outcome: RunOutcome, stopped: StoppedRun, releaseTurn: () => void, failedItems: FailedItems, retry?: BackupRetry, ordinaryDeadline = deadline): Promise<void> {
+  private async run(job: BackupJob, request: BackupRequest, tokens: RunTokens, signal: AbortSignal, deadline: number, outcome: RunOutcome, stopped: StoppedRun, releaseTurn: () => void, failedItems: FailedItems, retry?: BackupRetry, ordinaryDeadline = deadline, endOrdinary: () => void = () => {}): Promise<void> {
     const started = this.now()
     const startedTick = performance.now()
     const readVersion = (type: IntuneType) => graphVersion(type)
@@ -1188,12 +1188,13 @@ export class BackupEngine {
       endType(type, error, true, true, allWindows365Refused)
     }
 
+    const archivesAudit = !retry && !isLargeBackup(backupFolder) && types.some(type => moduleForFolder(type.folder)?.module.id === "intune") && !!this.deps.archiveIntuneAudit?.(request.tenantId)
     // Claim the folder before writing any policy, even when retention currently keeps everything.
     // The create-only write is atomic, so two writers that start in the same second cannot share
     // one folder: the loser fails here and writes nothing else.
     // The marker names this run, so the Dashboard can match a failed run to whatever folder storage holds for it.
     try {
-      if (!isLargeBackup(backupFolder)) await storage.put(`${backupFolder}/${BACKUP_OWNER_FILE}`, JSON.stringify({ Source: "TenuVault Desktop", TenantId: request.tenantId.toLowerCase(), RunId: job.id, ...(mixed ? { CompanionBackup: largeFolder } : {}) }), undefined, true)
+      if (!isLargeBackup(backupFolder)) await storage.put(`${backupFolder}/${BACKUP_OWNER_FILE}`, JSON.stringify({ Source: "TenuVault Desktop", TenantId: request.tenantId.toLowerCase(), RunId: job.id, ...(mixed ? { CompanionBackup: largeFolder } : {}), ...(archivesAudit ? { ArchivesIntuneAudit: true } : {}) }), undefined, true)
     } catch (error) {
       if (error instanceof BlobClaimError) throw new BackupFolderTakenError(backupFolder)
       throw error
@@ -1213,6 +1214,8 @@ export class BackupEngine {
     const items: BackupItems = {}
     const referencedGroupIds = new Set<string>()
     let auditEntry: AuditArchiveEntry | undefined
+    /** Where the audit archive should end: the start of this run, by Microsoft's time when this computer's clock is ahead. */
+    let archiveEnd = started
     let archiveWarning: string | undefined
     let archiveSent = false
     let assignedGroupsManifest: { file: typeof BACKUP_ASSIGNED_GROUPS_FILE; count: number; sha256: string } | undefined
@@ -1272,7 +1275,7 @@ export class BackupEngine {
         // Per item fingerprints (by type folder and Intune ID), so backups can be compared without reading every file.
         Items: large ? {} : sortKeys(items),
         ...(!large && assignedGroupsManifest ? { AssignedGroups: assignedGroupsManifest } : {}),
-        ...(!large && auditEntry ? { AuditArchive: auditEntry, ...(auditEntry.to !== started.toISOString() ? { AuditArchivePartial: true } : {}) } : {}),
+        ...(!large && auditEntry ? { AuditArchive: auditEntry, ...(auditEntry.to !== archiveEnd.toISOString() ? { AuditArchivePartial: true } : {}), ...(archiveEnd !== started ? { AuditArchiveClockAhead: true } : {}) } : {}),
         // Also for a run stopped during the upload, whose file may have arrived: retention then knows what it is.
         ...(!large && !auditEntry && (archiveWarning || archiveSent) ? { AuditArchiveWarning: true } : {}),
         ...(large ? { LargeItems: largeItems, LargeSizes: largeSizes, LargeIndexHashes: sortKeys(largeIndexHashes) } : {}),
@@ -1280,11 +1283,11 @@ export class BackupEngine {
         ...extra,
       }
     }
-    const commitManifest = async (folder: string, metadata: Record<string, unknown>, trackCommit = true, file = "metadata.json") => {
+    const commitManifest = async (folder: string, metadata: Record<string, unknown>, trackCommit = true, file = "metadata.json", end = deadline) => {
       // The dispatched manifest may land despite cancellation. Give it the existing commit grace
       // and never follow an ambiguous commit with a failed manifest for the same folder.
       network.signal.throwIfAborted()
-      const commitDeadline = deadline + MANIFEST_COMMIT_GRACE_MS
+      const commitDeadline = end + MANIFEST_COMMIT_GRACE_MS
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(jobDeadlineError()), Math.max(0, commitDeadline - Date.now()))
       timer.unref?.()
@@ -1512,9 +1515,15 @@ export class BackupEngine {
 
     // Optional, and before the first manifest names it. It has its own circuit and time limit, so a slow
     // or refused audit log never costs the backup.
-    if (!retry && !isLargeBackup(backupFolder) && types.some(type => moduleForFolder(type.folder)?.module.id === "intune") && (failures === 0 || Object.values(counts).some(count => count > 0)) && this.deps.archiveIntuneAudit?.(request.tenantId)) {
+    if (archivesAudit && (failures === 0 || Object.values(counts).some(count => count > 0))) {
       // Leaves time for the last write and the manifest.
       const archiveDeadline = Math.min(ordinaryDeadline - 30_000, Date.now() + 120_000)
+      // A window into hours that have not happened would hide their events from every later backup.
+      const microsoftStart = Math.min(...[...observations.values()].map(({ time, tick }) => time + (startedTick - tick)))
+      if (started.getTime() - microsoftStart > 60_000 && Number.isFinite(microsoftStart)) {
+        archiveEnd = new Date(Math.floor(microsoftStart))
+        this.write(job, `This computer's clock is ahead of Microsoft's time, so the Intune audit archive ends at ${archiveEnd.toISOString()}.`, "info")
+      }
       try {
         const archiveSignal = AbortSignal.any([network.signal, AbortSignal.timeout(Math.max(0, archiveDeadline - Date.now()))])
         const archiveNetwork = new NetworkCircuit(3 * concurrency, archiveSignal)
@@ -1532,10 +1541,10 @@ export class BackupEngine {
             },
           },
           new GraphSession(fetchImpl, graphToken, archiveNetwork, { isolated: true, grantForToken: readGrant }),
-          request.tenantId, backupFolder, started,
+          request.tenantId, backupFolder, archiveEnd,
           { signal: archiveSignal, note: message => this.write(job, message, "info") },
         )
-        if (auditEntry && auditEntry.to !== started.toISOString()) this.write(job, auditArchivePartialMessage(auditEntry.to), "info")
+        if (auditEntry && auditEntry.to !== archiveEnd.toISOString()) this.write(job, auditArchivePartialMessage(auditEntry.to), "info")
       } catch (error) {
         // Every policy is saved by now: only a stopped run ends here. An expired sign-in costs the archive alone.
         network.signal.throwIfAborted()
@@ -1548,8 +1557,11 @@ export class BackupEngine {
     // before streaming, then yields to queued tenants before each Graph page. A throttle in
     // this run cannot hold the legacy queue for the large type's two-hour allowance.
     if (mixed) {
+      // Everything ordinary is saved. The manifest has its own time from here, so a slow answer to it cannot end the large phase.
+      network.signal.throwIfAborted()
+      endOrdinary()
       // Publish ordinary coverage before the large phase, even if that phase crashes or is cancelled.
-      await commitManifest(ordinaryFolder, manifest(failures ? "CompletedWithWarnings" : "Success", this.now(), outcomesNow("Success", this.now(), true)), false)
+      await commitManifest(ordinaryFolder, manifest(failures ? "CompletedWithWarnings" : "Success", this.now(), outcomesNow("Success", this.now(), true)), false, "metadata.json", ordinaryDeadline)
     }
     let largeClaimed = false
     // Large types failed only because their inventory commit failed, while the ordinary half stands.

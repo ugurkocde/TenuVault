@@ -9,7 +9,7 @@ import { Readable } from "node:stream"
 import { decodeXml } from "~/lib/storage/list"
 import { csvCell, isSafeArchivePath } from "../../../../shared/security"
 import { isBackupName } from "../../../../shared/intune/backup-names"
-import { BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, LOCAL_STORAGE_PREFIX, MAX_BACKUP_ARCHIVE_BYTES, MAX_BACKUP_ARCHIVE_FILES, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from "../../../../shared/constants"
+import { BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, DOWNLOAD_CANCELLED_HEADER, LOCAL_STORAGE_PREFIX, MAX_BACKUP_ARCHIVE_BYTES, MAX_BACKUP_ARCHIVE_FILES, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from "../../../../shared/constants"
 import { AUDIT_ARCHIVE_FILE, auditArchiveWindow } from "../../../../shared/intune/audit-archive"
 import { readBytesCapped, readJsonCapped } from "../../../../shared/capped-body"
 import { type NextRequest, NextResponse } from "next/server"
@@ -137,7 +137,12 @@ export async function POST(request: NextRequest) {
       // An export can serve as evidence, so a file changed after the backup is refused.
       const archive = verifiedAuditArchive(Buffer.from(bytes), owned.metadata?.AuditArchive)
       const fileName = `${backupId}-intune-audit.${auditArchiveFormat}`
-      if (auditArchiveFormat === "json") return NextResponse.json({ fileName, ...await saveAuditArchive(JSON.stringify(archive), fileName) })
+      const save = async (content: string) => {
+        const result = await saveAuditArchive!(content, fileName)
+        // A cancelled dialog wrote no file, so there is no download to record.
+        return NextResponse.json({ fileName, ...result }, result.saved ? undefined : { headers: { [DOWNLOAD_CANCELLED_HEADER]: "1" } })
+      }
+      if (auditArchiveFormat === "json") return save(JSON.stringify(archive))
       const rows = [["Window from (UTC)", "Window to (UTC)", "Event ID", "Timestamp", "Activity", "Operation", "Result", "Actor", "Resources (JSON)"]]
       for (const event of archive.value) {
         const actor = event.actor as Record<string, unknown> | null | undefined
@@ -147,7 +152,7 @@ export async function POST(request: NextRequest) {
           JSON.stringify(event.resources ?? [])])
       }
       const csv = `\ufeff${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`
-      return NextResponse.json({ fileName, ...await saveAuditArchive(csv, fileName) })
+      return save(csv)
     }
 
     const readLarge = (name: string) => readJson(`${backupId}/${name}`)

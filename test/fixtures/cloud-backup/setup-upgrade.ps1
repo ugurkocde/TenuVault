@@ -63,6 +63,7 @@ $variableNames = @(
 $legacyKeyVaultVariable = "TenuVaultKeyVault-$tenantKey"
 $plainRunbookVersion = "1.2.0"
 $triggerRunbookVersion = "1.4.0"
+$archiveRunbookVersion = "1.14.0"
 $auditContainer = "audit-logs"
 $writerRoleName = "TenuVault Backup Writer"
 $backupContainer = "intune-backups"
@@ -601,6 +602,16 @@ if ($ast.ParamBlock.Parameters.Name.VariablePath.UserPath -contains "ArchiveIntu
     $output = @()
     try { $output = @(. $upgradeStep -ArchiveIntuneAudit:$false 3>&1 6>&1) } catch { $errorText = $_.Exception.Message }
     Write-Scenario -Name "rerun-disables-audit-archive" -Runbook $runbook -ErrorText $errorText -Output $output
+    # Turned on with the current runbook, and with an older one that stays published and would ignore it.
+    foreach ($scenario in "enables-audit-archive", "enables-audit-archive-older") {
+        Reset-OldSetup
+        if ($scenario -eq "enables-audit-archive-older") { $script:publishBehavior = "nothing" }
+        $runbook = $null
+        $errorText = $null
+        $output = @()
+        try { $output = @(. $upgradeStep -ArchiveIntuneAudit 3>&1 6>&1) } catch { $errorText = $_.Exception.Message }
+        Write-Scenario -Name $scenario -Runbook $runbook -ErrorText $errorText -Output $output
+    }
 }
 
 function Invoke-LinkedUpgrade {

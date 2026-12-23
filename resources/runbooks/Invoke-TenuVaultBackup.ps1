@@ -78,6 +78,9 @@ $script:RunbookVersion = "1.15.0"
 # Managed identity tokens by value, so one that expires during a long run is replaced once.
 $script:TvMintedTokens = @{}
 $script:TvReplacedTokens = @{}
+# Microsoft's time at the start of this clock, which a corrected system clock does not change.
+$script:RunClock = [System.Diagnostics.Stopwatch]::StartNew()
+$script:MicrosoftZero = $null
 $script:AuditArchiveFile = "AuditEvents/auditEvents.json"
 $script:AuditArchiveMaxBytes = 16MB
 $script:AuditArchiveSearchSeconds = 45
@@ -332,7 +335,12 @@ function Get-TvKeys {
 # ---------------------------------------------------------------------------
 
 function Get-TvManagedIdentityToken {
-    param([Parameter(Mandatory)][string]$Resource)
+    param(
+        [Parameter(Mandatory)][string]$Resource,
+        # The time the caller has left, retries included; 0 is no limit. Out of time: TvAuditBudgetError.
+        [int]$BudgetMs = 0
+    )
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
     $identityEndpoint = [Environment]::GetEnvironmentVariable("IDENTITY_ENDPOINT")
     $headers = @{ Metadata = "true" }
     if ($identityEndpoint) {
@@ -345,14 +353,21 @@ function Get-TvManagedIdentityToken {
     }
     $lastError = $null
     foreach ($attempt in 1..3) {
+        $seconds = 30
+        if ($BudgetMs) {
+            # The timeout counts whole seconds, so the last part of one is not enough for a request.
+            $seconds = [int][Math]::Min(30.0, [Math]::Floor(($BudgetMs - $clock.ElapsedMilliseconds) / 1000))
+            if ($seconds -lt 1) { throw [TvAuditBudgetError]::new(401) }
+        }
         try {
-            $response = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get -TimeoutSec 30
+            $response = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get -TimeoutSec $seconds
             if (-not $response.access_token) { throw "The identity endpoint returned no access token." }
             $token = [string]$response.access_token
             $script:TvMintedTokens[$token] = @{ Resource = $Resource; At = [DateTime]::UtcNow }
             return $token
         } catch {
             $lastError = $_
+            if ($BudgetMs -and $clock.ElapsedMilliseconds + 2000 * $attempt -ge $BudgetMs) { break }
             if ($attempt -lt 3) { Start-Sleep -Seconds (2 * $attempt) }
         }
     }
@@ -537,6 +552,7 @@ function Invoke-TvHttp {
             $request.Content = $content
         }
         $response = $null
+        $sentMs = $script:RunClock.ElapsedMilliseconds
         $completion = if ($MaxBytes -gt 0) { [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead } else { [System.Net.Http.HttpCompletionOption]::ResponseContentRead }
         $cancel = if ($BudgetMs) { [System.Threading.CancellationTokenSource]::new([Math]::Max(1, $BudgetMs - [int]$clock.ElapsedMilliseconds)) } elseif ($copyMs) { [System.Threading.CancellationTokenSource]::new($copyMs) }
         try {
@@ -559,6 +575,8 @@ function Invoke-TvHttp {
             }
         }
         $status = [int]$response.StatusCode
+        # For the end of the audit archive. Counted from when the request was sent, so a slow answer never looks like a wrong clock.
+        if ($response.Headers.Date) { $script:MicrosoftZero = $response.Headers.Date.UtcDateTime.AddMilliseconds(-$sentMs) }
         $storageForbidden = $status -eq 403 -and ([uri]$Uri).Host.EndsWith(".blob.core.windows.net")
         $storageCode = $null
         if ($storageForbidden) {
@@ -591,6 +609,15 @@ function Invoke-TvHttp {
         } catch [TvReadTimeoutError] {
             if ($BudgetMs) { throw [TvAuditBudgetError]::new() }
             throw
+        } catch [TvOversizedError] {
+            throw
+        } catch {
+            # The connection ended in the middle of the answer: as good as no answer.
+            if (-not $RetryWithinBudget) { throw }
+            if ($attempt -ge $attempts) { throw [TvHttpError]::new(0, (Get-TvSafeError $_.Exception.Message)) }
+            if ($clock.ElapsedMilliseconds + $attempt * 1000 -ge $BudgetMs) { throw [TvAuditBudgetError]::new() }
+            Start-TvRetryDelay $attempt
+            continue
         } finally {
             $response.Dispose()
         }
@@ -599,10 +626,21 @@ function Invoke-TvHttp {
         if ($status -eq 401 -and $minted -and ([DateTime]::UtcNow - $minted.At).TotalMinutes -ge 5) {
             # The identity endpoint caches tokens, so a 401 for another reason can return the same one.
             # Only a token never seen before is retried, which also keeps the replacement chain acyclic.
-            $fresh = Get-TvManagedIdentityToken $minted.Resource
+            # Only requests of the audit archive keep the renewal within their time. The short ones of the operation history need a token more than they need to be on time.
+            if ($RetryWithinBudget) {
+                try { $fresh = Get-TvManagedIdentityToken $minted.Resource -BudgetMs ([Math]::Max(1, $BudgetMs - [int]$clock.ElapsedMilliseconds)) }
+                catch [TvAuditBudgetError] { throw }
+                catch { throw [TvHttpError]::new(401, (Get-TvSafeError $_.Exception.Message)) }
+            } else { $fresh = Get-TvManagedIdentityToken $minted.Resource }
             if ($fresh -cne $Token -and -not $script:TvReplacedTokens.ContainsKey($fresh)) {
                 $script:TvReplacedTokens[$Token] = $fresh
                 $PSBoundParameters["Token"] = $fresh
+                if ($RetryWithinBudget) {
+                    # The renewal used some of the time this request has.
+                    $left = $BudgetMs - [int]$clock.ElapsedMilliseconds
+                    if ($left -le 0) { throw [TvAuditBudgetError]::new(401) }
+                    $PSBoundParameters["BudgetMs"] = $left
+                }
                 return Invoke-TvHttp @PSBoundParameters
             }
         }
@@ -792,7 +830,8 @@ function Copy-TvBackupToSecondary {
     $source = Get-TvCopyFolderBlobs $Context.StorageAccount $script:Container $prefix $Context.StorageToken
     # Left over from an upload the backup never confirmed: nothing names it, so nothing could check it.
     if (-not $AuditArchive) { [void]$source.Remove($audit) }
-    if ($source.Count -lt ($Saved + 2) -or -not $source.ContainsKey($manifest) -or -not $source.ContainsKey($owner) -or
+    # Every policy, the claim, the manifest and the archive when there is one: a missing policy is never made up for by another file.
+    if ($source.Count -lt ($Saved + 2 + [int][bool]$AuditArchive) -or -not $source.ContainsKey($manifest) -or -not $source.ContainsKey($owner) -or
         ($AuditArchive -and -not $source.ContainsKey($audit))) {
         throw "The primary backup listing does not match the completed backup."
     }
@@ -3789,16 +3828,24 @@ function Save-TvIntuneAuditArchive {
     $historyStart = $end - 365 * $dayMs
     $start = $historyStart
     $checkpoint = $null
+    # The latest end of archives from before the history Intune keeps.
+    $expired = $null
     $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     # A slow read ends with the search, so there is always time left to read events.
+    # It starts after the listing, like in the app: a slow listing would otherwise leave no time to read any archive.
+    $folders = @(Get-TvBackupFolders $Context -Deadline $Deadline | Sort-Object -Descending -CaseSensitive -Unique)
     $searchEnd = [DateTime]::UtcNow.AddSeconds($script:AuditArchiveSearchSeconds)
     if ($Deadline -lt $searchEnd) { $searchEnd = $Deadline }
     # Saving some events again is better than never getting past a long history without an archive.
+    # Settled: no older archive can reach further than the checkpoint. Not after a wrong clock or a search that missed some.
+    $search = @{ Settled = $false; Incomplete = $false; EndedEarly = $false }
     $addStopped = {
+        $search.EndedEarly = $true
+        if (-not $search.Settled) { $search.Incomplete = $true }
         $Notes.Add($(if ($null -eq $checkpoint) { "Stopped looking for an earlier Intune audit archive at $name. The archive starts with the whole history." }
             else { "Stopped looking for Intune audit events that are already saved at $name. Some may be saved again." }))
     }
-    foreach ($name in @(Get-TvBackupFolders $Context -Deadline $Deadline | Sort-Object -Descending -CaseSensitive -Unique)) {
+    foreach ($name in $folders) {
         if ($name -eq $Folder) { continue }
         $date = [DateTimeOffset]::MinValue
         if (-not [DateTimeOffset]::TryParse((Get-TvBackupTimestamp $name), [ref]$date)) { continue }
@@ -3811,16 +3858,23 @@ function Save-TvIntuneAuditArchive {
         catch [TvHttpError] {
             if ($_.Exception.Status -ne 404) {
                 $Notes.Add("Skipped $name for the Intune audit checkpoint: its backup metadata could not be read.")
+                if (-not $search.Settled) { $search.Incomplete = $true }
                 continue
             }
         }
         catch [TvAuditBudgetError] { & $addStopped; break }
         catch {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its backup metadata could not be read.")
+            if (-not $search.Settled) { $search.Incomplete = $true }
             continue
         }
         if (-not $metadata) {
-            if ($time -ge $end - 6 * 60 * 60000 -and (Read-TvOwnerMarker $Context $name -BudgetMs ([int][Math]::Max(1.0, ($searchEnd - [DateTime]::UtcNow).TotalMilliseconds))) -eq "owned") {
+            $claim = $null
+            if ($time -ge $end - 6 * 60 * 60000) {
+                try { $claim = Read-TvPlainJson $Context "$name/.tenuvault-owner.json" -BudgetMs ([int][Math]::Max(1.0, ($searchEnd - [DateTime]::UtcNow).TotalMilliseconds)) } catch { $claim = $null }
+            }
+            # Only a run that says it archives is worth leaving the events to.
+            if ($claim -and [string]$claim.TenantId -eq $Context.TenantId -and $claim.ArchivesIntuneAudit -eq $true) {
                 # Of two runs at the same time the one that started first keeps the audit log, so they never save it twice.
                 if ([string]::CompareOrdinal($name, $Folder) -gt 0) { continue }
                 $Notes.Add("Another backup is still running, so this one leaves the Intune audit log to it.")
@@ -3829,8 +3883,8 @@ function Save-TvIntuneAuditArchive {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its backup metadata is missing.")
             continue
         }
-        # An imported backup comes from a file somebody chose, so it never decides which events count as saved.
-        if ([string]$metadata.TenantId -ne $Context.TenantId -or -not $metadata.Contains("AuditArchive") -or $metadata.Contains("Import")) { continue }
+        # An imported backup comes from a file somebody chose, and a failed one can be cleaned up, so neither decides which events count as saved.
+        if ([string]$metadata.Status -match 'fail|^\s*cancelled\s*$' -or [string]$metadata.TenantId -ne $Context.TenantId -or -not $metadata.Contains("AuditArchive") -or $metadata.Contains("Import")) { continue }
         $previous = $metadata.AuditArchive
         $previousFrom = $previousTo = [DateTimeOffset]::MinValue
         if ($previous.from -isnot [string] -or $previous.to -isnot [string] -or
@@ -3842,28 +3896,64 @@ function Save-TvIntuneAuditArchive {
         }
         $to = $previousTo.ToUnixTimeMilliseconds()
         if ($to -lt $start) {
-            if ($null -eq $checkpoint) { $Notes.Add("The last Intune audit archive ended $($previous.to). Intune no longer has the events between then and $(ConvertTo-TvArchiveTime $start), so they are not archived.") }
+            if ($null -eq $checkpoint) {
+                # Only an intact file shows until when events were saved.
+                Initialize-TvArchiveOverlapReader
+                try { $null = Read-TvArchiveOverlap $Context $name $previous $to $to $searchEnd }
+                catch [TvAuditBudgetError] { & $addStopped; break }
+                catch {
+                    $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive is missing or unreadable.")
+                    if (-not $search.Settled) { $search.Incomplete = $true }
+                    continue
+                }
+                if ($null -eq $expired -or $to -gt $expired) { $expired = $to }
+            }
+            # Its name says more than its archive holds, so older names can still reach further.
+            $misleading = $metadata["AuditArchiveClockAhead"] -eq $true -or $previous.searchIncomplete -eq $true
+            if ($misleading -or ($null -ne $checkpoint -and -not $search.Settled)) { continue }
             break
+        }
+        # A backup that started later was faster and saved everything up to its own start. A start that is still ahead comes from a wrong clock.
+        if ($to -ge $end -and [string]::CompareOrdinal($name, $Folder) -gt 0 -and $to -le $time + 999 -and $time -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) {
+            Initialize-TvArchiveOverlapReader
+            try {
+                $null = Read-TvArchiveOverlap $Context $name $previous $to $to $searchEnd
+                $Notes.Add("$name started later and already saved the Intune audit events of this backup.")
+                return
+            }
+            catch [TvAuditBudgetError] { & $addStopped; break }
+            catch {
+                $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive is missing or unreadable.")
+                if (-not $search.Settled) { $search.Incomplete = $true }
+                continue
+            }
         }
         if ($to -ge $end) {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive window ends after this backup started.")
             continue
         }
-        $overlapStart = if ($null -eq $checkpoint) { [Math]::Max($historyStart, $to - 30 * 60000) } else { $start }
+        # Usually the first one found. A backup made with a clock that was ahead has a later name than its archive reaches.
+        $latest = $null -eq $checkpoint -or $to -gt $checkpoint
+        $overlapStart = if ($latest) { [Math]::Max($historyStart, $to - 30 * 60000) } else { $start }
         Initialize-TvArchiveOverlapReader
         try { $seen.UnionWith((Read-TvArchiveOverlap $Context $name $previous $overlapStart $to $searchEnd)) }
         catch [TvAuditBudgetError] { & $addStopped; break }
         catch {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive is missing or unreadable.")
+            if (-not $search.Settled) { $search.Incomplete = $true }
             continue
         }
-        if ($null -eq $checkpoint) {
+        if ($latest) {
             $checkpoint = $to
             $start = $overlapStart
+            $search.Settled = $metadata["AuditArchiveClockAhead"] -ne $true -and $previous.searchIncomplete -ne $true
             # It holds every saved event of the overlap itself, the first moment included, so older archives add nothing.
-            if ($previousFrom.ToUnixTimeMilliseconds() + 30 * 60000 -lt $start) { break }
+            if ($search.Settled -and $previousFrom.ToUnixTimeMilliseconds() + 30 * 60000 -lt $start) { break }
         }
     }
+
+    # Not when the search ended early: an archive nobody read can still hold those events.
+    if ($null -eq $checkpoint -and $null -ne $expired -and -not $search.EndedEarly) { $Notes.Add("The last Intune audit archive ended $(ConvertTo-TvArchiveTime $expired). Intune no longer has the events between then and $(ConvertTo-TvArchiveTime $start), so they are not archived.") }
 
     # The events are written as bytes right away: a worker in Azure has 400 MB for everything.
     $events = [IO.MemoryStream]::new()
@@ -3958,6 +4048,8 @@ function Save-TvIntuneAuditArchive {
     }
     # The manifest names the file with its hash, like the desktop engine, so retention and copies can check it.
     $window.sha256 = Get-TvSha256Hex $body
+    # The next backup then goes on looking for an archive that reaches further.
+    if ($search.Incomplete) { $window.searchIncomplete = $true }
     return $window
 }
 
@@ -4208,6 +4300,7 @@ function Invoke-TvBackup {
         throw "BackupProfile must be 1 to 24 lowercase letters, digits or hyphens and start with a letter or digit."
     }
     $started = [DateTime]::UtcNow
+    $startedMs = $script:RunClock.ElapsedMilliseconds
     $runId = [guid]::NewGuid().ToString()
     $runInfo = Get-TvRunTrigger $Trigger
     $runTrigger = $runInfo.Trigger
@@ -4387,7 +4480,11 @@ function Invoke-TvBackup {
     # Claim the folder before writing any policy. The create-only write is atomic.
     $auditStartFailure = "FOLDER_CLAIM_FAILED"
     $backupFolder = "backup-$(ConvertTo-TvFolderTimestamp $started)"
-    $owner = [ordered]@{ Source = "TenuVault Cloud Backup"; TenantId = $tenantId.ToLowerInvariant(); RunId = $runId } | ConvertTo-Json -Compress
+    # A profile of Conditional Access alone reads nothing of Intune.
+    $archivesAudit = @($types | Where-Object { $script:ConditionalAccessFolders -cnotcontains $_.Folder }).Count -gt 0 -and ([string](Get-TvAutomationVariable "TenuVaultArchiveIntuneAudit")).Trim() -eq "true"
+    $owner = [ordered]@{ Source = "TenuVault Cloud Backup"; TenantId = $tenantId.ToLowerInvariant(); RunId = $runId }
+    if ($archivesAudit) { $owner.ArchivesIntuneAudit = $true }
+    $owner = $owner | ConvertTo-Json -Compress
     try {
         Set-TvBlob $storageAccount "$backupFolder/.tenuvault-owner.json" $owner $storageToken -CreateOnly
     } catch [TvHttpError] {
@@ -4490,14 +4587,19 @@ function Invoke-TvBackup {
         if ($unread) { $status = "Failed" }
         $archive = $null
         $archivePartial = $false
+        $archiveEnd = $started
         $archiveWarning = $null
-        # A profile of Conditional Access alone reads nothing of Intune.
-        $intuneSelected = @($types | Where-Object { $script:ConditionalAccessFolders -cnotcontains $_.Folder }).Count -gt 0
-        if ($status -ne "Failed" -and $intuneSelected -and ([string](Get-TvAutomationVariable "TenuVaultArchiveIntuneAudit")).Trim() -eq "true") {
+        if ($status -ne "Failed" -and $archivesAudit) {
             $archiveNotes = [System.Collections.Generic.List[string]]::new()
             try {
-                $archive = Save-TvIntuneAuditArchive $context $backupFolder $started $graphToken -Notes $archiveNotes -JobDeadline $started.AddMinutes($script:ArchiveLimitMinutes)
-                $archivePartial = $archive -and $archive.to -ne (ConvertTo-TvArchiveTime ([DateTimeOffset]$started).ToUnixTimeMilliseconds())
+                # A window into hours that have not happened would hide their events from every later backup.
+                $microsoftStart = if ($script:MicrosoftZero) { $script:MicrosoftZero.AddMilliseconds($startedMs) }
+                if ($microsoftStart -and ($started - $microsoftStart).TotalMinutes -gt 1) {
+                    $archiveEnd = $microsoftStart
+                    Write-Output "This computer's clock is ahead of Microsoft's time, so the Intune audit archive ends at $(ConvertTo-TvArchiveTime ([DateTimeOffset]$archiveEnd).ToUnixTimeMilliseconds())."
+                }
+                $archive = Save-TvIntuneAuditArchive $context $backupFolder $archiveEnd $graphToken -Notes $archiveNotes -JobDeadline $started.AddMinutes($script:ArchiveLimitMinutes)
+                $archivePartial = $archive -and $archive.to -ne (ConvertTo-TvArchiveTime ([DateTimeOffset]$archiveEnd).ToUnixTimeMilliseconds())
                 if ($archivePartial) { Write-Output "Intune audit log partial: archived up to $($archive.to)." }
             }
             catch {
@@ -4538,6 +4640,7 @@ function Invoke-TvBackup {
         if ($unread) { $metadata.Error = $unread }
         if ($archive) { $metadata.AuditArchive = $archive }
         if ($archivePartial) { $metadata.AuditArchivePartial = $true }
+        if ($archive -and $archiveEnd -ne $started) { $metadata.AuditArchiveClockAhead = $true }
         if ($archiveWarning) {
             $metadata.AuditArchiveWarning = $true
             $metadata.Warnings = @($archiveWarning)
