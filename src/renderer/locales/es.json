@@ -2784,6 +2784,8 @@
     "settingsCatalogCheckedDateTotal": "Catálogo de configuración comprobado: {{date}} (definiciones: {{total}}).",
     "shownCountOfFindingsCount": "Se muestran {{shownCount}} de {{findingsCount}} hallazgos.",
     "skippedMissingPermission": "omitido, falta el permiso",
+    "skippedNoLicense": "omitido, sin licencia en este inquilino",
+    "skippedSignedInOnly": "omitido, solo puede leerlo un administrador con sesión iniciada",
     "sourceBackup": "Copia de seguridad de origen",
     "statusEvidenceHash": "{{status}}, evidencia {{hash}}",
     "storedFindingsPerCustomerTenant": "Hallazgos almacenados por inquilino de cliente. Cada cliente se analiza y revisa por separado.",

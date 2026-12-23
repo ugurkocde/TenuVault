@@ -2784,6 +2784,8 @@
     "settingsCatalogCheckedDateTotal": "Einstellungskatalog geprüft: {{date}} ({{total}} Definitionen).",
     "shownCountOfFindingsCount": "{{shownCount}} von {{findingsCount}} Befunden angezeigt.",
     "skippedMissingPermission": "übersprungen, fehlende Berechtigung",
+    "skippedNoLicense": "übersprungen, in diesem Mandanten nicht lizenziert",
+    "skippedSignedInOnly": "übersprungen, nur mit Administratoranmeldung lesbar",
     "sourceBackup": "Quellsicherung",
     "statusEvidenceHash": "{{status}}, Nachweis {{hash}}",
     "storedFindingsPerCustomerTenant": "Gespeicherte Befunde pro Kundenmandant. Jeder Kunde wird einzeln gescannt und geprüft.",

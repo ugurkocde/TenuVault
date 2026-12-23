@@ -2784,6 +2784,8 @@
     "settingsCatalogCheckedDateTotal": "Catalogue de paramètres vérifié : {{date}} ({{total}} définitions).",
     "shownCountOfFindingsCount": "{{shownCount}} constats affichés sur {{findingsCount}}.",
     "skippedMissingPermission": "ignoré, autorisation manquante",
+    "skippedNoLicense": "ignoré, aucune licence dans ce locataire",
+    "skippedSignedInOnly": "ignoré, lisible uniquement par un administrateur connecté",
     "sourceBackup": "Sauvegarde source",
     "statusEvidenceHash": "{{status}}, preuve {{hash}}",
     "storedFindingsPerCustomerTenant": "Constats stockés par locataire client. Chaque client est analysé et examiné séparément.",

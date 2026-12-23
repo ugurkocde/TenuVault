@@ -2784,6 +2784,8 @@
     "settingsCatalogCheckedDateTotal": "Settings Catalog checked {{date}} ({{total}} definitions).",
     "shownCountOfFindingsCount": "{{shownCount}} of {{findingsCount}} findings shown.",
     "skippedMissingPermission": "skipped, missing permission",
+    "skippedNoLicense": "skipped, not licensed in this tenant",
+    "skippedSignedInOnly": "skipped, only a signed-in admin can read it",
     "sourceBackup": "Source backup",
     "statusEvidenceHash": "{{status}}, evidence {{hash}}",
     "storedFindingsPerCustomerTenant": "Stored findings per customer tenant. Each customer is scanned and reviewed on its own.",

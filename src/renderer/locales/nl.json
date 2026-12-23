@@ -2784,6 +2784,8 @@
     "settingsCatalogCheckedDateTotal": "Instellingencatalogus gecontroleerd: {{date}} ({{total}} definities).",
     "shownCountOfFindingsCount": "{{shownCount}} van {{findingsCount}} bevindingen weergegeven.",
     "skippedMissingPermission": "overgeslagen, machtiging ontbreekt",
+    "skippedNoLicense": "overgeslagen, geen licentie in deze tenant",
+    "skippedSignedInOnly": "overgeslagen, alleen leesbaar voor een aangemelde beheerder",
     "sourceBackup": "Bronback-up",
     "statusEvidenceHash": "{{status}}, bewijs {{hash}}",
     "storedFindingsPerCustomerTenant": "Opgeslagen bevindingen per klanttenant. Elke klant wordt afzonderlijk gescand en gecontroleerd.",

@@ -2784,6 +2784,8 @@
     "settingsCatalogCheckedDateTotal": "Ayarlar kataloğu denetlendi: {{date}} ({{total}} tanım).",
     "shownCountOfFindingsCount": "Gösterilen bulgular: {{shownCount}} / {{findingsCount}}.",
     "skippedMissingPermission": "atlandı, izin eksik",
+    "skippedNoLicense": "atlandı, bu kiracıda lisans yok",
+    "skippedSignedInOnly": "atlandı, yalnızca oturum açmış bir yönetici okuyabilir",
     "sourceBackup": "Kaynak yedek",
     "statusEvidenceHash": "{{status}}, kanıt {{hash}}",
     "storedFindingsPerCustomerTenant": "Müşteri kiracısı başına saklanan bulgular. Her müşteri ayrı ayrı taranır ve incelenir.",

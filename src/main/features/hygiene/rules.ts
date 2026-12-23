@@ -190,7 +190,8 @@ function targets(item: InventoryItem): Target[] {
     if (type.endsWith("exclusionGroupAssignmentTarget")) return groupId ? [{ kind: "exclude", groupId }] : []
     if (type.endsWith("allDevicesAssignmentTarget")) return [{ kind: "allDevices", filterId }]
     if (type.endsWith("allLicensedUsersAssignmentTarget")) return [{ kind: "allUsers", filterId }]
-    if (type.endsWith("groupAssignmentTarget") && groupId) return [{ kind: "group", groupId, filterId }]
+    // Windows 365 names its own target cloudPcManagementGroupAssignmentTarget.
+    if (/groupAssignmentTarget$/i.test(type) && groupId) return [{ kind: "group", groupId, filterId }]
     return [{ kind: "other", filterId }]
   })
 }

@@ -1455,10 +1455,18 @@ function Get-TvKeptSnapshot {
     foreach ($key in $Type.Keep) {
         # "parent.child" keeps one value of a nested object and nothing else of it.
         $parent, $child = $key.Split(".")
-        $value = Get-TvProp $Detail $parent
-        if ($child) { $value = Get-TvProp $value $child }
+        $source = $Detail
+        $name = $parent
+        if ($child) {
+            $source = Get-TvProp $Detail $parent
+            $name = $child
+        }
+        # Assigned directly: a function or an if expression would turn a list of one into its value and an empty one into nothing.
+        $value = $null
+        if ($source -is [System.Collections.IDictionary]) { $value = $source[$name] }
+        elseif ($null -ne $source -and $source.PSObject.Properties[$name]) { $value = $source.PSObject.Properties[$name].Value }
         if ($null -eq $value) { $value = "" }
-        $snapshot[$parent] = if ($child) { [ordered]@{ $child = $value } } else { $value }
+        if ($child) { $snapshot[$parent] = [ordered]@{ $child = $value } } else { $snapshot[$parent] = $value }
     }
     return $snapshot
 }
@@ -2440,6 +2448,8 @@ function Get-TvBackupReadCoverage {
         foreach ($outcome in $outcomes) {
             $folder = Get-TvProp $outcome "Folder"
             if ($folder -isnot [string]) { continue }
+            # What the tenant has no license for, or only a signed-in admin can read, was never going to be compared.
+            if ($folder -clike "CloudPc*" -and (Get-TvProp $outcome "Outcome") -ceq "skipped" -and (Get-TvProp $outcome "Cause") -cin @("license", "signedIn")) { $excluded = @($excluded) + $folder }
             $byFolder[$folder] = if ($byFolder.ContainsKey($folder)) { $null } else { Get-TvProp $outcome "Outcome" }
         }
     }

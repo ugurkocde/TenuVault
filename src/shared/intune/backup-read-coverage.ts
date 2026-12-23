@@ -1,4 +1,4 @@
-import { recordedCoverage } from "../backup-outcomes"
+import { expectedOptionalSkip, recordedCoverage } from "../backup-outcomes"
 import { known, say } from "../localize"
 import { INTUNE_TYPES } from "./registry"
 import { coveredFolders, LEGACY_FOLDERS, type ScopeMetadata } from "./scope"
@@ -84,6 +84,10 @@ export function backupReadCoverage(metadata: BackupReadMetadata | null | undefin
   const selected = new Set(recorded ?? LEGACY_FOLDERS)
   const excluded = metadata.Scope?.Excluded
   if (Array.isArray(excluded)) for (const folder of excluded) selected.delete(folder)
+  // What the tenant has no license for, or only a signed-in admin can read, was never going to be compared.
+  if (Array.isArray(metadata.Outcomes)) {
+    for (const outcome of metadata.Outcomes) if (expectedOptionalSkip(outcome) && outcome.Cause !== "permission") selected.delete(outcome.Folder)
+  }
   const readable = stoppedEarly(metadata.Status ?? metadata.status) ? new Set<string>() : coveredFolders(recorded ? { ...metadata, Scope: { ...metadata.Scope, Included: recorded } } : metadata)
   const outcomes = new Map<string, unknown>()
   if (Array.isArray(metadata.Outcomes)) {

@@ -1,13 +1,20 @@
+import { execFileSync } from "node:child_process"
+import { existsSync } from "node:fs"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it, vi } from "vitest"
 import { copyableHalf } from "../src/shared/backup-companion"
 import { managedResult } from "../src/main/managed-backup/worker"
 import { manifestCoverage } from "../src/shared/backup-outcomes"
 import { INTUNE_TYPES, typeForFolder } from "../src/shared/intune/registry"
+import { comparisonCoverage } from "../src/shared/intune/backup-read-coverage"
+import { categoryBaselineSearch } from "../src/shared/intune/category-baselines"
+import { listSnapshot } from "../src/shared/intune/read"
 import { unresolvedDependencies } from "../src/shared/intune/dependencies"
 import { buildRestorePlan, buildUpdatePlan, restoreBlocker, writeBlocker } from "../src/shared/intune/restore-plan"
 import { DEFAULT_SELECTION, type ServiceSelection } from "../src/shared/services/modules"
 import { fixture, jwt, refusal, scriptedGraph, type GraphRoute } from "./helpers/backup-fixture"
 
+const pwsh = ["/usr/local/bin/pwsh", "/opt/homebrew/bin/pwsh", "/usr/bin/pwsh", ...(process.env.HOME ? [`${process.env.HOME}/.local/bin/pwsh`] : [])].find((candidate) => existsSync(candidate))
 const enabled: ServiceSelection = { services: ["intune"], areas: { intune: ["windows365"] } }
 const types = ["CloudPcProvisioningPolicies", "CloudPcUserSettings", "CloudPcAlertRules", "CloudPcNetworkConnections"].map(folder => typeForFolder(folder)!)
 const paths = types.map(type => `/beta/${type.path}`)
@@ -160,6 +167,45 @@ describe("Windows 365 backups", () => {
     expect(connection!.domainJoinCredential).toEqual({ domainUserPrincipalName: "join@contoso.example" })
     // Newer values, such as the license types of Frontline, only come by name when they are asked for.
     for (const request of run.requests.filter(request => request.path !== "/beta/deviceManagement/deviceConfigurations")) expect(request.headers.get("prefer"), request.path).toBe("include-unknown-enum-members")
+  })
+})
+
+describe("Windows 365 in the cloud backup", () => {
+  it.runIf(Boolean(pwsh))("keeps the lists of a network connection as the desktop does", () => {
+    const type = typeForFolder("CloudPcNetworkConnections")!
+    const connections = [[], ["0"], ["0", "1"]].map(scopeIds => ({ id: "connection", displayName: "Example", scopeIds, domainJoinCredential: { domainUserPrincipalName: "join@contoso.com", other: "x" } }))
+    const script = fileURLToPath(new URL("../resources/runbooks/Invoke-TenuVaultBackup.ps1", import.meta.url))
+    const cloud = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-Command", [
+      `. '${script.replace(/'/g, "''")}' -LibraryOnly`,
+      "$type = Get-TvTypes | Where-Object { $_.Folder -eq 'CloudPcNetworkConnections' }",
+      "$kept = foreach ($item in (ConvertFrom-TvJson ([Console]::In.ReadToEnd()))) { Get-TvKeptSnapshot $type $item }",
+      "[Console]::Out.Write((ConvertTo-Json -InputObject @($kept) -Depth 10 -Compress))",
+    ].join("\n")], { input: JSON.stringify(connections), encoding: "utf8", timeout: 60_000 }))
+    expect(cloud).toEqual(connections.map(connection => listSnapshot(type, connection)))
+    expect(cloud.map((entry: { scopeIds: unknown }) => entry.scopeIds)).toEqual([[], ["0"], ["0", "1"]])
+  })
+})
+
+describe("Windows 365 in comparisons", () => {
+  const manifest = (...outcomes: Array<Record<string, unknown>>) => ({ Status: "Success", Scope: { Included: ["DeviceConfigurations", "CloudPcUserSettings"], Excluded: [] }, Outcomes: [{ Folder: "DeviceConfigurations", Outcome: "saved", Saved: 1 }, ...outcomes], SkippedTypes: outcomes.map(outcome => outcome.Folder) })
+  const skipped = (Folder: string, Cause: string) => ({ Folder, Outcome: "skipped", Cause })
+
+  it.each([
+    ["a tenant without a license and the part only an admin can read", manifest(skipped("CloudPcUserSettings", "license"), skipped("CloudPcAlertRules", "signedIn")), []],
+    ["a missing permission", manifest(skipped("CloudPcUserSettings", "permission")), ["CloudPcUserSettings"]],
+  ])("names only what could have been compared: %s", (_name, metadata, unknown) => {
+    expect(comparisonCoverage(metadata, metadata).unknown).toEqual(unknown)
+    const search = categoryBaselineSearch(metadata)
+    search.add({ id: "earlier", metadata })
+    expect(search.unknownTypes).toEqual(unknown)
+    if (!pwsh) return
+    const script = fileURLToPath(new URL("../resources/runbooks/Invoke-TenuVaultBackup.ps1", import.meta.url))
+    const cloud = JSON.parse(execFileSync(pwsh, ["-NoProfile", "-Command", [
+      `. '${script.replace(/'/g, "''")}' -LibraryOnly`,
+      "$coverage = Get-TvBackupReadCoverage (ConvertFrom-TvJson ([Console]::In.ReadToEnd())) @(Get-TvTypes | ForEach-Object { $_.Folder })",
+      "[Console]::Out.Write((ConvertTo-Json -InputObject @($coverage.Selected | Where-Object { $coverage.Readable -cnotcontains $_ }) -Compress))",
+    ].join("\n")], { input: JSON.stringify(metadata), encoding: "utf8", timeout: 60_000 }))
+    expect(cloud).toEqual(unknown)
   })
 })
 

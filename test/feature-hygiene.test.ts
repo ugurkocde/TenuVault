@@ -109,6 +109,8 @@ describe("hygiene rules", () => {
     expect(unknown.unknowns.find((u) => u.ruleId === "missing-group")?.count).toBe(1)
     const resolved = detect([item], COVERED, new Map([[G1, "exists"], [G2, "missing"]]))
     expect(resolved.findings.find((f) => f.ruleId === "missing-group")?.details.groupId).toBe(G2)
+    const cloudPc = catalog("p2", "B", [], [{ target: { "@odata.type": "#microsoft.graph.cloudPcManagementGroupAssignmentTarget", groupId: G1 } }])
+    expect(detect([cloudPc], COVERED, new Map([[G1, "missing"]])).findings.find((f) => f.ruleId === "missing-group")?.details.groupId).toBe(G1)
   })
 
   it("names the GroupMember.Read.All permission in the unresolved groups rule limits only", () => {
@@ -293,6 +295,21 @@ describe("/api/hygiene", () => {
       expect.objectContaining({ folder: "CloudPcAlertRules", reason: "excluded" }),
       expect.objectContaining({ folder: "CloudPcUserSettings", reason: "skipped" }),
     ]))
+  })
+
+  it("does not call a scan partial for Windows 365 without a license", async () => {
+    const outcome = (folder: string, cause: string) => ({ Folder: folder, Outcome: "skipped", Cause: cause })
+    const scan = async (...outcomes: Item[]) => {
+      const { api } = backupApi({ metadata: { Status: "Success", Scope: { Included: ["ConfigurationPolicies"], Excluded: [] }, Outcomes: outcomes, SkippedTypes: outcomes.map(entry => String(entry.Folder)) } })
+      return (await call(routes(fakeDeps({ api })), "/api/hygiene", { tenantId: TENANT_A, action: "scan" })).body.scans[0]
+    }
+    const expected = await scan(outcome("CloudPcUserSettings", "license"), outcome("CloudPcAlertRules", "signedIn"))
+    expect(expected).toMatchObject({ completeness: "complete", partialReason: null })
+    expect(expected.notCollected).toEqual(expect.arrayContaining([
+      expect.objectContaining({ folder: "CloudPcUserSettings", reason: "unlicensed" }),
+      expect.objectContaining({ folder: "CloudPcAlertRules", reason: "signedIn" }),
+    ]))
+    expect(await scan(outcome("CloudPcUserSettings", "license"), outcome("CloudPcAlertRules", "permission"))).toMatchObject({ completeness: "partial", partialReason: "1 types were skipped for missing permissions." })
   })
 
   it("fails without storing anything when backup storage denies the read", async () => {
