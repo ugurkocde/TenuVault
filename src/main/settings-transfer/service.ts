@@ -489,7 +489,9 @@ export class SettingsTransfer {
         const next = preference && shared[preference]
         const now = preference && this.deps.preferences.get()[preference] || 0
         if (typeof next === "number" && (preference === "retentionDays" ? shorterRetention(now, next) : next <= now)) {
-          result.items.push({ id: item.id, group, label: item.label, outcome: "skipped", message: "This computer already keeps at least as many backups." })
+          if (preference !== "retentionDays" && next < now) {
+            result.items.push({ id: item.id, group, label: item.label, outcome: "skipped", message: "The shared setting keeps fewer backups than this computer." })
+          }
           continue
         }
         const effect = apply()

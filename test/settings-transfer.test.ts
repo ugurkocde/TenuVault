@@ -908,8 +908,8 @@ describe("retention tier transfer", () => {
     }, "system", CLIENT)
 
     expect(apply().result.items).toEqual([
-      { id: "app:retentionMonths", group: "app", label: "Monthly copies", outcome: "skipped", message: "This computer already keeps at least as many backups." },
-      { id: "app:retentionYears", group: "app", label: "Yearly copies", outcome: "skipped", message: "This computer already keeps at least as many backups." },
+      { id: "app:retentionMonths", group: "app", label: "Monthly copies", outcome: "skipped", message: "The shared setting keeps fewer backups than this computer." },
+      { id: "app:retentionYears", group: "app", label: "Yearly copies", outcome: "skipped", message: "The shared setting keeps fewer backups than this computer." },
     ])
     expect(destination.preferences.saved()).toMatchObject({ retentionMonths: 12, retentionYears: 7 })
   })
