@@ -488,7 +488,10 @@ export class SettingsTransfer {
         // have changed the profile while access checks were in flight.
         const next = preference && shared[preference]
         const now = preference && this.deps.preferences.get()[preference] || 0
-        if (typeof next === "number" && (preference === "retentionDays" ? shorterRetention(now, next) : next <= now)) continue
+        if (typeof next === "number" && (preference === "retentionDays" ? shorterRetention(now, next) : next <= now)) {
+          result.items.push({ id: item.id, group, label: item.label, outcome: "skipped", message: "This computer already keeps at least as many backups." })
+          continue
+        }
         const effect = apply()
         if (effect?.services) (result.servicesEnabled[tenantId] ??= []).push(effect.services.moduleId)
         applied(item.id, group, item.label)
