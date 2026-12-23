@@ -317,9 +317,6 @@ export function cleanAssignment(assignment: Item): Item {
   return copy
 }
 
-/** A missing description as an empty text: Intune takes that everywhere, but fails on null for a PowerShell script (lab, 2026-12-23). */
-const textDescription = (payload: Item): Item => (payload.description === null ? { ...payload, description: "" } : payload)
-
 const INSTALLER_NEEDED = "Intune does not let apps download installer files. Upload the installer again to restore this app."
 const MANAGED_GOOGLE_PLAY_APP =
   "Managed Google Play apps are added by approving them in Managed Google Play, not through Microsoft Graph. In a tenant bound to Managed Google Play, approve the app and sync, then restore it in place to put back its settings and assignments."
@@ -794,7 +791,8 @@ export const INTUNE_TYPES: IntuneType[] = [
     expand: "assignments",
     restore: "create",
     assign: { key: "deviceManagementScriptAssignments" },
-    prepare: textDescription,
+    // Intune fails on null as description and takes an empty text. The other script and update types keep null as it is (lab, 2026-12-23).
+    prepare: (payload) => (payload.description === null ? { ...payload, description: "" } : payload),
   },
   {
     folder: "ShellScripts",
@@ -807,7 +805,6 @@ export const INTUNE_TYPES: IntuneType[] = [
     expansionFallbacks: { assignments: false },
     restore: "create",
     assign: { key: "deviceManagementScriptAssignments" },
-    prepare: textDescription,
   },
   {
     folder: "CustomAttributeScripts",
@@ -864,7 +861,6 @@ export const INTUNE_TYPES: IntuneType[] = [
     expand: "assignments",
     restore: "create",
     assign: { key: "assignments" },
-    prepare: textDescription,
     readOnly: ["endOfSupportDate", "deployableContentDisplayName"],
     // PATCH fails whenever installLatestWindows10OnWindows11IneligibleDevice is sent, even unchanged.
     update: (payload) => {

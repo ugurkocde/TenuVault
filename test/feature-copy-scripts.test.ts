@@ -3,6 +3,7 @@ import { routes as promotionRoutes } from "../src/main/features/promotion"
 import { routes as syncRoutes } from "../src/main/features/sync"
 import { readBack } from "../src/main/features/change-sets/graph"
 import { diffConfigurations, matchesProposed } from "../src/main/features/change-sets/model"
+import { Restorer, type GraphCall } from "../src/portal/lib/policies/graph-restore"
 import { featureAccess } from "../src/main/features/recovery"
 import { typeForFolder, type Item } from "../src/shared/intune/registry"
 import { call, fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
@@ -204,12 +205,27 @@ describe("copying scripts, remediations and feature updates", () => {
 
   it.each(FOLDERS)("copies %s without a description, also over one that has one", async (folder) => {
     const context = setup(folder, { description: null })
+    const written = folder === "PowerShellScripts" || folder === "Remediations" ? "" : null
     await context.apply()
-    expect(context.copies()[0]!.description).toBe("")
+    expect(context.copies()[0]!.description).toBe(written)
     Object.assign(context.policy, structuredClone(TYPES[folder].change))
     if (folder !== "Remediations") context.copies()[0]!.description = "Written in the target"
     await context.apply()
-    expect(context.copies()[0]!.description).toBe("")
+    expect(context.copies()[0]!.description).toBe(written)
+  })
+
+  it.each(["ShellScripts", "FeatureUpdateProfiles"] as const)("leaves the normal restore of %s without a description as it was", async (folder) => {
+    const snapshot = { id: "11111111-1111-4111-8111-111111111111", displayName: "Example", description: null, roleScopeTagIds: ["0"], ...structuredClone(TYPES[folder].object) as unknown as Partial<Item>, assignments: [] } as Item
+    let live: Item = { ...structuredClone(snapshot), displayName: "Renamed" }
+    const graph: GraphCall = async (method, _path, body) => {
+      if (method === "PATCH") live = { ...live, ...(body as Item) }
+      return { status: method === "PATCH" ? 204 : 200, body: method === "PATCH" ? {} : structuredClone(live) }
+    }
+    const restore = () => new Restorer(graph, { mode: "replace", assignments: false }).restore(`backup/${folder}/Example.json`, structuredClone(snapshot))
+    expect((await restore()).action).toBe("updated")
+    expect(live).toMatchObject({ displayName: "Example", description: null })
+    // The second one finds nothing to do.
+    expect((await restore()).action).toBe("unchanged")
   })
 
   it("leaves Microsoft's own remediations out", async () => {
