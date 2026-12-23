@@ -1,7 +1,7 @@
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, expect, it, vi } from "vitest"
-import { LargeComparison, LargeContents } from "../../src/portal/components/backup/large-inventory"
+import { InventoryDialog, LargeComparison } from "../../src/portal/components/backup/large-inventory"
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let root: Root | undefined
 let container: HTMLDivElement
@@ -11,21 +11,18 @@ async function render(element: ReturnType<typeof createElement>) {
   container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container)
   await act(async () => { root!.render(element) })
 }
-it("renders and replaces bounded comparison windows in dark mode at 1024 pixels", async () => {
-  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 }); document.documentElement.classList.add("dark")
+it("names each change and replaces bounded comparison windows", async () => {
   const calls: any[] = []
   vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
     const body = JSON.parse(init.body); calls.push(body)
-    return Response.json({ changes: [{ id: body.cursor[0] ? "second" : "first", change: "modified" }], examined: 1000, unchanged: 999, next: body.cursor[0] ? null : [1000, 1000] })
+    return Response.json({ changes: [{ id: body.cursor[0] ? "second" : "first", name: "Sales", change: "modified" }], examined: 1000, unchanged: 999, next: body.cursor[0] ? null : [1000, 1000] })
   }))
   await render(createElement(LargeComparison, { credentials, backupId: "new", baseline: "old", folders: ["DeviceConfigurations"] }))
-  expect(container.textContent).toContain("first: modified")
+  expect(container.textContent).toContain("ChangedSalesfirst")
   await act(async () => { [...container.querySelectorAll("button")].find(button => button.textContent === "Next page")!.click() })
-  expect(container.textContent).toContain("second: modified")
-  expect(container.textContent).not.toContain("first: modified")
+  expect(container.textContent).toContain("ChangedSalessecond")
+  expect(container.textContent).not.toContain("first")
   expect(calls[1].cursor).toEqual([1000, 1000])
-  expect(container.querySelector(".bg-blue-50")).not.toBeNull()
-  document.documentElement.classList.remove("dark")
 })
 it("drops stale results after a tenant switch", async () => {
   let finish!: (response: Response) => void
@@ -33,28 +30,80 @@ it("drops stale results after a tenant switch", async () => {
   await render(createElement(LargeComparison, { credentials, backupId: "new", baseline: "old", folders: ["DeviceConfigurations"] }))
   await act(async () => { root!.render(createElement(LargeComparison, { credentials: { ...credentials, tenantId: "other" }, backupId: "new", baseline: "old", folders: ["DeviceConfigurations"] })) })
   await act(async () => { finish(Response.json({ changes: [{ id: "stale", change: "removed" }], examined: 1, unchanged: 0, next: null })) })
-  expect(container.textContent).toContain("current: added")
+  expect(container.textContent).toContain("Addedcurrent")
   expect(container.textContent).not.toContain("stale")
 })
-it("pages backup contents without accumulating prior rows", async () => {
-  vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
-    const page = JSON.parse(init.body).largePage
-    return Response.json({ hasMore: page === 0, content: { metadata: { LargeItems: { DeviceConfigurations: {} } }, groups: [{ folder: "DeviceConfigurations", label: "Inventory", count: 100_000, policies: [{ path: `p${page}`, displayName: `object${page}` }] }] } })
-  }))
-  await render(createElement(LargeContents, { credentials, backupId: "backup" }))
-  expect(container.textContent).toContain("100,000 objects")
-  await act(async () => { [...container.querySelectorAll("button")].find(button => button.textContent === "Next page")!.click() })
-  expect(container.textContent).toContain("object1")
-  expect(container.textContent).not.toContain("object0")
+
+const groups = [{ folder: "Groups", count: 84 }]
+const dialog = (props = {}) => createElement(InventoryDialog, { credentials, backupId: "backup", timestamp: "2026-12-23T10:26:00Z", types: groups, folder: "Groups", onFolderChange: vi.fn(), onClose: vi.fn(), ...props })
+const shown = () => document.querySelector('[role="dialog"]')?.textContent ?? ""
+const button = (label: string) => [...document.querySelectorAll("button")].find(entry => entry.textContent === label)
+async function search(value: string) {
+  const input = document.querySelector<HTMLInputElement>('input[type="search"]')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+}
+
+it("reads nothing until a type is browsed", async () => {
+  vi.stubGlobal("fetch", vi.fn())
+  await render(dialog({ folder: null }))
+  expect(shown()).toBe("")
+  expect(fetch).not.toHaveBeenCalled()
 })
 
-it("filters large inventory groups by service without changing the paging request", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ hasMore: false, content: { metadata: { LargeItems: { Groups: {}, DeviceConfigurations: {} } }, groups: [
-    { folder: "Groups", label: "Groups", count: 1, policies: [{ path: "g", displayName: "Directory group" }] },
-    { folder: "DeviceConfigurations", label: "Profiles", count: 1, policies: [{ path: "p", displayName: "Intune profile" }] },
-  ] } })))
-  await render(createElement(LargeContents, { credentials, backupId: "backup", service: "entra" }))
-  expect(container.textContent).toContain("Directory group")
-  expect(container.textContent).not.toContain("Intune profile")
-  expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0]![1]?.body))).not.toHaveProperty("service")
+it("lists the saved objects of one type by name with their IDs", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ count: 3, next: null, items: [{ id: "id-1", name: "Sales 10" }, { id: "id-2" }, { id: "id-3", name: "Sales 2" }] })))
+  await render(dialog())
+  expect([...document.querySelectorAll("li")].map(row => row.textContent)).toEqual(["Sales 2id-3", "Sales 10id-1", "id-2"])
+  expect(shown()).toContain("3 objects")
+  expect(button("Next page")).toBeUndefined()
+  expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0]![1]?.body))).toMatchObject({ largeFolder: "Groups", largePage: 0 })
+})
+
+it("pages a larger inventory without accumulating prior rows", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
+    const page = JSON.parse(init.body).largePage
+    return Response.json({ count: 1001, next: page === 0 ? 1 : null, items: [{ id: `object${page}` }] })
+  }))
+  await render(dialog({ types: [{ folder: "Groups", count: 1001 }] }))
+  await act(async () => { button("Next page")!.click() })
+  expect(shown()).toContain("object1")
+  expect(shown()).not.toContain("object0")
+  expect(shown()).toContain("1,001 to 1,001 of 1,001 objects")
+  expect(button("Next page")!.disabled).toBe(true)
+})
+
+it("searches past windows without a match and appends more matches on request", async () => {
+  vi.useFakeTimers()
+  try {
+    vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
+      const { largeSearch, largePage } = JSON.parse(init.body)
+      if (!largeSearch) return Response.json({ count: 150_000, next: 1, items: [{ id: "unrelated" }] })
+      return Response.json({ count: 150_000, next: { 0: 48, 48: 96, 96: null }[largePage as number], items: Array.from({ length: { 0: 0, 48: 200, 96: 1 }[largePage as number]! }, (_, at) => ({ id: `match${largePage}-${at}` })) })
+    }))
+    await render(dialog({ types: [{ folder: "Groups", count: 150_000 }] }))
+    await search("  match ")
+    expect(shown()).toContain("match48-199")
+    expect(shown()).not.toContain("unrelated")
+    expect(shown()).toContain("First 200 matches")
+    await act(async () => { button("Show more matches")!.click() })
+    expect(shown()).toContain("match48-199")
+    expect(shown()).toContain("match96-0")
+    expect(shown()).toContain("201 matches")
+    expect(button("Show more matches")).toBeUndefined()
+  } finally { vi.useRealTimers() }
+})
+
+it("names a failed read and reads again on request", async () => {
+  let failing = true
+  vi.stubGlobal("fetch", vi.fn(async () => failing ? Response.json({ error: "Storage unavailable." }, { status: 500 }) : Response.json({ count: 1, next: null, items: [{ id: "id-1", name: "Sales" }] })))
+  await render(dialog())
+  expect(shown()).toContain("Storage unavailable.")
+  failing = false
+  await act(async () => { button("Try again")!.click() })
+  expect(shown()).toContain("Sales")
+  expect(shown()).not.toContain("Storage unavailable.")
 })

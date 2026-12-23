@@ -67,6 +67,16 @@ describe("Backup Details and coverage", () => {
     expect(text).toContain("1 type not compared")
   })
 
+  it("offers Browse only for directory types whose saved objects can be listed", () => {
+    const counts = { DeviceConfigurations: 12, Groups: 84, EntraDevices: 82 }
+    const scope = { included: Object.keys(counts), excluded: [], description: "Selected" }
+    const labels = (entry: Partial<BackupSummary>) => [...renderBackup(backup({ counts, scope, ...entry })).querySelectorAll("button")].filter(button => button.textContent === "Browse").map(button => button.getAttribute("aria-label"))
+    expect(labels({ companionId: "backup-large-1" })).toEqual(["Browse Groups", "Browse Entra devices"])
+    expect(labels({ companionId: "backup-large-1", largeProblems: [{ folder: "Groups", reason: "Stopped" }] })).toEqual(["Browse Entra devices"])
+    expect(labels({ companionId: "backup-large-1", status: "unavailable" })).toEqual([])
+    expect(labels({})).toEqual([])
+  })
+
   it("keeps unknown coverage visible and names each type in Details", () => {
     // A scheduled backup as the Backup Reader: nothing failed and nothing was denied, yet two types are not in it.
     const text = details(backup({ coverage: "incomplete", notRead: ["DeviceCategories", "DeviceCleanupRules"] }))

@@ -79,9 +79,9 @@ When comparing Intune roles from older Azure backups, TenuVault treats empty and
 
 ## Large inventory comparisons
 
-Large directory inventories use a separate paged comparison in **Drift Detection**. Choose the inventory and use **Next page** to inspect the next window. Each window compares at most 1,000 identities, returns at most 200 changes and replaces the rows already shown. Matching fingerprints avoid reading the snapshots. Both backups must completely cover the selected type. An unread index is an error, never an empty collection interpreted as deletions.
+Large directory inventories, such as groups and Entra devices, use a separate paged comparison under **Directory objects** in **Drift Detection**. Each change shows the name and the object ID. With more than one inventory, choose the type first. Use **Next page** to inspect the next window. Each window compares at most 1,000 identities, returns at most 200 changes and replaces the rows already shown. Matching fingerprints avoid reading the snapshots. Both backups must completely cover the selected type. An unread index is an error, never an empty collection interpreted as deletions.
 
-Backup History and the policy drift totals exclude this separately paged inventory and say that it is compared on demand. Backup Details browses its object IDs in pages. Conditional Access comparisons are part of Entra ID coverage. See [Large tenants](/backups/storage/#large-tenants) for limits and the reproducible synthetic check.
+Backup History and the policy drift totals exclude this separately paged inventory and say that it is compared on demand. To look through the saved objects of one backup, select **Browse** next to the type under **Contents** in Backup Details. Conditional Access comparisons are part of Entra ID coverage. See [Large tenants](/backups/storage/#large-tenants) for limits and the reproducible synthetic check.
 
 ## Act on a change
 

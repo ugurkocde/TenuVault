@@ -1,4 +1,4 @@
-import { indexPath, LARGE_SHARD_ITEMS, largeIndexes, readIndexShard } from "../../shared/large-backup"
+import { indexPath, LARGE_SEARCH_MATCHES, LARGE_SHARD_ITEMS, largeIndexes, readIndexShard, type LargeEntry } from "../../shared/large-backup"
 import { typeForFolder } from "../../shared/intune/registry"
 import type { JsonFileReader } from "./large-files"
 
@@ -26,6 +26,35 @@ export async function largeContents(metadata: Record<string, any>, backupId: str
   return { backupId, content: { groups: [...legacy.values(), ...groups], metadata }, totalPolicies: Object.entries(metadata.ItemCounts ?? {}).reduce<number>((sum, [folder, count]) => sum + (folder !== "TotalPolicies" && typeof count === "number" ? count : 0), 0), largePage: page, hasMore: Object.values(indexes).some(index => index.complete && page + 1 < index.shards) }
 }
 
+/** A search answers after this many shards or matches, so one request stays bounded; `next` continues it. */
+const SEARCH_SHARDS = 48
+const SEARCH_READS = 8
+
+/** One folder of a large inventory: a single shard, or the objects matching a search from that shard on. */
+export async function browseLargeFolder(metadata: Record<string, any>, folder: string, page: number, search: string, read: JsonFileReader) {
+  const indexes = largeIndexes(metadata)
+  const index = Object.hasOwn(indexes, folder) ? indexes[folder] : undefined
+  if (!index?.complete) throw new Error("Invalid large inventory")
+  if (!Number.isSafeInteger(page) || page < 0 || page >= Math.max(1, index.shards)) throw new Error("Invalid inventory page")
+  const shard = async (at: number) => readIndexShard(await read(indexPath(folder, at)), Math.min(LARGE_SHARD_ITEMS, index.count - at * LARGE_SHARD_ITEMS))
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean)
+  const items: Array<{ id: string; name?: string }> = []
+  let at = page
+  const end = Math.min(index.shards, page + (words.length ? SEARCH_SHARDS : 1))
+  while (at < end && items.length < LARGE_SEARCH_MATCHES) {
+    const batch = await Promise.all(Array.from({ length: Math.min(words.length ? SEARCH_READS : 1, end - at) }, (_, offset) => shard(at + offset)))
+    for (const entries of batch) {
+      if (words.length && items.length >= LARGE_SEARCH_MATCHES) break
+      at++
+      for (const entry of entries) {
+        const text = `${entry.displayName ?? ""} ${entry.id}`.toLowerCase()
+        if (words.every(word => text.includes(word))) items.push({ id: entry.id, ...(entry.displayName ? { name: entry.displayName } : {}) })
+      }
+    }
+  }
+  return { folder, count: index.count, items, next: at < index.shards ? at : null }
+}
+
 /** Merge two sorted inventories in bounded windows. A cursor is scoped to one folder and pair. */
 export async function compareLargePage(folder: string, before: Record<string, any>, after: Record<string, any>, positions: [number, number], readBefore: JsonFileReader, readAfter: JsonFileReader) {
   const indexes = [largeIndexes(before)[folder], largeIndexes(after)[folder]]
@@ -41,15 +70,16 @@ export async function compareLargePage(folder: string, before: Record<string, an
     if (caches[side]?.shard !== shard) caches[side] = { shard, entries: readIndexShard(await readers[side]!(indexPath(folder, shard)), Math.min(LARGE_SHARD_ITEMS, index.count - shard * LARGE_SHARD_ITEMS)) }
     return caches[side]!.entries[at % LARGE_SHARD_ITEMS]!
   }
-  const changes: Array<{ id: string; change: "added" | "modified" | "removed" }> = []
+  const changes: Array<{ id: string; name?: string; change: "added" | "modified" | "removed" }> = []
+  const changed = (entry: LargeEntry, change: "added" | "modified" | "removed") => changes.push({ id: entry.id, ...(entry.displayName ? { name: entry.displayName } : {}), change })
   let examined = 0, unchanged = 0
   while (examined < LARGE_SHARD_ITEMS && changes.length < 200) {
     const [left, right] = await Promise.all([peek(0), peek(1)])
     if (!left && !right) break
     examined++
-    if (!left || (right && right.id.toLowerCase() < left.id.toLowerCase())) { changes.push({ id: right!.id, change: "added" }); pos[1]++ }
-    else if (!right || left.id.toLowerCase() < right.id.toLowerCase()) { changes.push({ id: left.id, change: "removed" }); pos[0]++ }
-    else { if (left.hash !== right.hash) changes.push({ id: left.id, change: "modified" }); else unchanged++; pos[0]++; pos[1]++ }
+    if (!left || (right && right.id.toLowerCase() < left.id.toLowerCase())) { changed(right!, "added"); pos[1]++ }
+    else if (!right || left.id.toLowerCase() < right.id.toLowerCase()) { changed(left, "removed"); pos[0]++ }
+    else { if (left.hash !== right.hash) changed(right, "modified"); else unchanged++; pos[0]++; pos[1]++ }
   }
   return { changes, examined, unchanged, next: pos[0] < indexes[0]!.count || pos[1] < indexes[1]!.count ? pos : null }
 }

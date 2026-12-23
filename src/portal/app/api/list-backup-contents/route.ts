@@ -5,7 +5,8 @@ import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
 import { isBearerToken } from "../../../../shared/security"
 import { signInLogCode } from "../../../../shared/sign-in-errors"
 import { backupStoragePath, isLargeBackup } from "../../../../shared/backup-storage"
-import { largeContents } from "../../../../main/backup/large-page"
+import { browseLargeFolder, largeContents } from "../../../../main/backup/large-page"
+import { largeIndexes } from "../../../../shared/large-backup"
 import { readJsonCapped } from "../../../../shared/capped-body"
 import { BlobListError, decodeXml, listBlobPages } from "~/lib/storage/list"
 import { INTUNE_TYPES, restoreCapability, typeForFolder } from "../../../../shared/intune/registry"
@@ -107,6 +108,11 @@ export async function POST(request: NextRequest) {
         const json = await readJsonCapped(response, 1024 * 1024)
         if (json.kind !== "json") throw new Error("Invalid inventory page")
         return json.value
+      }
+      if (body.largeFolder !== undefined) {
+        if (typeof body.largeFolder !== "string" || (body.largeSearch !== undefined && (typeof body.largeSearch !== "string" || body.largeSearch.length > 200))) return NextResponse.json({ error: "Invalid inventory request" }, { status: 400 })
+        if (!largeIndexes(owner.metadata)[body.largeFolder]?.complete) return NextResponse.json({ error: "This inventory was not saved completely, so its objects cannot be listed." }, { status: 409 })
+        return NextResponse.json(await browseLargeFolder(owner.metadata, body.largeFolder, body.largePage ?? 0, body.largeSearch ?? "", read))
       }
       return NextResponse.json(await largeContents(owner.metadata, backupId, body.largePage ?? 0, read))
     }

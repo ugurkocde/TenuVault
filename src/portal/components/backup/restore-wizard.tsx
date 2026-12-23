@@ -19,6 +19,7 @@ import { RECOVERY_FOLDERS } from "../../../shared/intune/identity-recovery"
 import { ConfigurationRestore } from "./configuration-restore"
 import { INTUNE_TYPES, restoreCapability } from "../../../shared/intune/registry"
 import { isLargeBackup } from "../../../shared/backup-storage"
+import { readObjects } from "./large-inventory"
 import { RestoreApprovals } from "./restore-approvals"
 import { reviewedDependencyMappings, type RecoveryReadiness } from "../../../shared/intune/recovery"
 import { settingDefinitionIds, type DeprecatedSettingHit } from "../../../shared/intune/settings-catalog"
@@ -334,6 +335,8 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   const [largePaging, setLargePaging] = useState<{ hasMore: boolean; total: number | null } | null>(null)
   // The page whose items are loading; page buttons wait for it, so no page is skipped.
   const [pageLoading, setPageLoading] = useState(false)
+  // Directory objects matching the search on any page. They are reviewed one at a time and never selected.
+  const [found, setFound] = useState<{ term: string; items: BackupItem[]; searching: boolean; limited: boolean; error: string } | null>(null)
   const [openTypes, setOpenTypes] = useState<Set<string>>(new Set())
   /** How many items each type's list and the readiness list show, beyond LIST_PAGE. */
   const [shown, setShown] = useState<Record<string, number>>({})
@@ -534,6 +537,34 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
     return () => { controller.abort(); setPageLoading(false) }
   }, [backupId, companionId, tenant, largePage, contentsService, accessRevision])
 
+  const largeSource = backupId && isLargeBackup(backupId) ? backupId : companionId
+  const paged = largePaging !== null && (largePage > 0 || largePaging.hasMore)
+  // Compared as text: a refreshed backup list has new count objects, which must not restart a search or close a review.
+  const largeFolders = INTUNE_TYPES.filter(type => type.volume === "large" && matchesBackupService(type.folder, contentsService) && (backup?.counts?.[type.folder] ?? 0) > 0).map(type => type.folder).join()
+  // The loaded items hold one page of a large inventory, so a search also asks for matches on the others.
+  useEffect(() => {
+    const term = query.trim().slice(0, 200)
+    setFound(null)
+    if (!term || !paged || !largeSource) return
+    const controller = new AbortController()
+    const credentials = { ...tenant.credentials, storageAccountName: tenant.storageAccountName }
+    const types = INTUNE_TYPES.filter(type => largeFolders.split(",").includes(type.folder))
+    const timer = setTimeout(() => {
+      setFound({ term, items: [], searching: true, limited: false, error: "" })
+      void Promise.allSettled(types.map(async type => {
+        const read = await readObjects({ credentials, backupId: largeSource, folder: type.folder, page: 0, term }, controller.signal, ui("largeInventory.inventoryCouldNotBeRead"))
+        const blocker = backupOnlyRestoreMessage(type.folder) ?? type.limitation ?? "This inventory cannot be restored." // i18n-ignore: shown through uiKnown
+        const items = read.items.map((item): BackupItem => ({ path: `${largeSource}/${type.folder}/${item.id}.json`, folder: type.folder, label: type.label, area: type.area, name: item.name ?? item.id, blocker, replaceBlocker: blocker, source: largeSource }))
+        setFound(current => current && { ...current, items: [...current.items, ...items], limited: current.limited || read.next !== null })
+      })).then(results => {
+        if (controller.signal.aborted) return
+        const failed = results.find(result => result.status === "rejected")
+        setFound(current => current && { ...current, searching: false, error: failed ? failed.reason instanceof Error ? failed.reason.message : String(failed.reason) : "" })
+      })
+    }, 300)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [query, paged, largeSource, tenant, largeFolders])
+
   const accessIssues = access.issuesFor((items ?? []).filter(item => !backupOnlyRestoreMessage(item.folder)).map(item => item.folder))
   // Backup access in the source is enough when the selected policies will be copied elsewhere.
   const needsRestoreAccess = (item: BackupItem) => Boolean(access.issueFor(item.folder)) && (!canCopyToTenants || !copyCandidates.length)
@@ -593,8 +624,12 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   const catalogPolicyCount = (items ?? []).filter((item) => item.folder === "ConfigurationPolicies").length
   const visible = useMemo(() => {
     const text = query.trim().toLowerCase()
-    return (items ?? []).filter((item) => !text || item.name.toLowerCase().includes(text) || item.label.toLowerCase().includes(text) || uiKnown(item.label).toLowerCase().includes(text))
-  }, [items, query])
+    const onPage = (items ?? []).filter((item) => !text || item.name.toLowerCase().includes(text) || item.label.toLowerCase().includes(text) || uiKnown(item.label).toLowerCase().includes(text)
+      || isLargeBackup(item.source) && item.path.slice(item.path.lastIndexOf("/") + 1, -".json".length).toLowerCase().includes(text))
+    if (!found?.items.length) return onPage
+    const listed = new Set(onPage.map(item => item.path))
+    return [...onPage, ...found.items.filter(item => !listed.has(item.path))]
+  }, [items, query, found])
   const tree = useMemo(() => {
     const areas = new Map<string, Map<string, BackupItem[]>>()
     for (const item of visible) {
@@ -1040,12 +1075,12 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
 
           {items && (
             <>
-              {largePaging && <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-blue-50 p-4 text-sm text-blue-900">
-                <span>{ui("restoreWizard.inventoryPageLargePage", { largePage: (largePage + 1).toLocaleString(uiLocale()) })}{largePaging.total !== null && ` ${ui("restoreWizard.directoryInventoryInThisBackup", { total: largePaging.total.toLocaleString(uiLocale()) })}`}{" "}{ui("restoreWizard.searchAndSelectionApplyTo", pageItems)}</span>
+              {paged && <div className="mt-4 flex flex-wrap items-center gap-3 rounded-xl bg-gray-50 p-4 text-sm text-gray-700">
+                <span className="min-w-0 flex-1 basis-80">{ui("restoreWizard.inventoryPageLargePage", { largePage: (largePage + 1).toLocaleString(uiLocale()) })}{largePaging.total !== null && ` ${ui("restoreWizard.directoryInventoryInThisBackup", { total: largePaging.total.toLocaleString(uiLocale()) })}`}{" "}{ui("restoreWizard.searchAndSelectionApplyTo", pageItems)}</span>
                 <Button variant="outline" size="sm" disabled={largePage === 0 || pageLoading} onClick={() => setLargePage(page => page - 1)}>{ui("common.previousPage")}</Button>
                 <Button variant="outline" size="sm" disabled={!largePaging.hasMore || pageLoading || largePage >= LAST_INVENTORY_PAGE} onClick={() => setLargePage(page => page + 1)}>{ui("common.nextPage")}</Button>
               </div>}
-              <details className="mt-4 rounded-xl border p-4 text-sm"><summary className="cursor-pointer font-medium">{largePaging ? ui("restoreWizard.recoveryReadinessForTotalItems", pageItems) : ui("restoreWizard.recoveryReadinessForTotalObjects", { total: items.length })}</summary>
+              <details className="mt-4 rounded-xl border p-4 text-sm"><summary className="cursor-pointer font-medium">{paged ? ui("restoreWizard.recoveryReadinessForTotalItems", pageItems) : ui("restoreWizard.recoveryReadinessForTotalObjects", { total: items.length })}</summary>
                 <p className="my-2 text-gray-600">{ui("restoreWizard.readinessIsConservativeForCross")}</p>
                 <ul className="max-h-64 overflow-auto">{items.slice(0, shown[READINESS] ?? LIST_PAGE).map(item => {
                   const backupOnly = backupOnlyRestoreMessage(item.folder)
@@ -1056,7 +1091,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
               {copying && <div className="mt-4 space-y-2 rounded-xl border p-4 text-sm"><label>{ui("restoreWizard.reviewedTargetDependenciesOneTarget")}<textarea className="block w-full rounded border p-2 font-mono text-xs" value={mappingJson} onChange={event => { setMappingJson(event.target.value); setMappingsConfirmed(false); clearReview() }} /></label><p>{ui("restoreWizard.useAnArrayOfFolder")}</p><label><input type="checkbox" checked={mappingsConfirmed} onChange={event => setMappingsConfirmed(event.target.checked)} />{" "}{ui("restoreWizard.iReviewedTheseIdsIn")}</label></div>}
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-sm">
                 <span className="text-gray-600">
-                  {largePaging
+                  {paged
                     ? ui("restoreWizard.selectedOfTotalItemsOn", { ...pageItems, selected: selected.size.toLocaleString(uiLocale()) })
                     : ui("restoreWizard.selectedOfTotalSelected", { selected: selected.size, total: items.length })}
                 </span>
@@ -1077,8 +1112,12 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                 )}
               </div>
               {expandedEntraScope && !copying && recoverySources.length > 0 && <IdentityRecoveryOverview tenant={tenant} backupIds={recoverySources} active={active} plan={effectivePlan} />}
+              {found?.error && <NoticeCard className="mt-3" tone="error" summary={ui("restoreWizard.otherPagesNotSearched")} details={uiKnown(found.error)} />}
+              <p aria-live="polite" className={cn("text-sm text-gray-500", (found?.searching || found?.limited) && "mt-3")}>
+                {found?.searching ? ui("restoreWizard.searchingAllPages") : found?.limited ? ui("restoreWizard.firstMatchesShown") : ""}
+              </p>
               <div className="mt-3 max-h-[32rem] overflow-y-auto rounded-2xl border border-gray-200">
-                {tree.size === 0 && <p className="p-6 text-sm text-gray-500">{ui("restoreWizard.noItemsMatchQuery", { query })}</p>}
+                {tree.size === 0 && !found?.searching && <p className="p-6 text-sm text-gray-500">{ui("restoreWizard.noItemsMatchQuery", { query })}</p>}
                 {[...tree].map(([area, types]) => (
                   <div key={area} className="border-b border-gray-100 last:border-b-0">
                     <p className="bg-gray-50 px-4 py-2 text-xs font-medium text-gray-500">{uiKnown(area)}</p>

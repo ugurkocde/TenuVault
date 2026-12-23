@@ -2,6 +2,7 @@ import { POST as history } from "../src/portal/app/api/list-backups/route"
 import { afterEach, expect, it, vi } from "vitest"
 import { NextRequest } from "../src/main/api/next-server-shim"
 import { ApiHost, DOWNLOAD_CANCELLED_HEADER } from "../src/main/api/host"
+import { browseLargeFolder, compareLargePage } from "../src/main/backup/large-page"
 import { saveArchiveResponse } from "../src/main/backup/large-archive"
 import { POST as contents } from "../src/portal/app/api/list-backup-contents/route"
 import { POST as compare } from "../src/portal/app/api/large-backup-page/route"
@@ -36,6 +37,44 @@ it("serves one contents page without requesting a blob listing or snapshots", as
     `/intune-backups-large/${backup}/metadata.json`,
     `/intune-backups-large/payload/${backup}/_index/DeviceConfigurations/000000.json`,
   ])
+})
+it("lists one large folder with names, reading only its own shard", async () => {
+  const reads = install()
+  const response = await contents(request({ largeFolder: "DeviceConfigurations" }))
+  expect(await response.json()).toEqual({ folder: "DeviceConfigurations", count: 1, items: [{ id: "one" }], next: null })
+  expect(reads.filter(path => path.includes("_index"))).toHaveLength(1)
+  expect((await (await contents(request({ largeFolder: "DeviceConfigurations", largeSearch: "two" }))).json()).items).toEqual([])
+})
+it.each([[{ largeFolder: 1 }, 400], [{ largeFolder: "DeviceConfigurations", largeSearch: "x".repeat(201) }, 400], [{ largeFolder: "Groups" }, 409], [{ largeFolder: "constructor" }, 409]])("refuses to list %j", async (extra, status) => {
+  const reads = install()
+  expect((await contents(request(extra))).status).toBe(status)
+  expect(reads.some(path => path.includes("_index"))).toBe(false)
+})
+it("refuses to list an inventory that was not saved completely", async () => {
+  install(false, { LargeItems: { DeviceConfigurations: { version: 1, count: 1, shards: 1, complete: false } } })
+  expect((await contents(request({ largeFolder: "DeviceConfigurations" }))).status).toBe(409)
+})
+it("searches names and IDs across shards in bounded steps", async () => {
+  const total = 60_000, id = (at: number) => `id-${String(at).padStart(6, "0")}`, hash = "a".repeat(22)
+  const large = { LargeItems: { Groups: { version: 1, count: total, shards: 60, complete: true } } }
+  const read = vi.fn(async (name: string) => {
+    const shard = Number(name.slice(-11, -5))
+    return Array.from({ length: 1000 }, (_, at) => ({ id: id(shard * 1000 + at), file: `${id(shard * 1000 + at)}.json`, hash, displayName: shard === 59 && at === 7 ? "Sales Berlin" : "Other" }))
+  })
+  const first = await browseLargeFolder(large, "Groups", 0, "berlin SALES", read)
+  expect(first).toMatchObject({ items: [], next: 48 })
+  expect(read).toHaveBeenCalledTimes(48)
+  expect(await browseLargeFolder(large, "Groups", first.next!, "berlin SALES", read)).toMatchObject({ items: [{ id: id(59_007), name: "Sales Berlin" }], next: null })
+  // A common word stops at the first shard that fills the answer, and the next request continues after it.
+  expect(await browseLargeFolder(large, "Groups", 0, "other", read)).toMatchObject({ items: { length: 1000 }, next: 1 })
+  expect((await browseLargeFolder(large, "Groups", 3, "", read)).items[0]).toEqual({ id: id(3000), name: "Other" })
+  await expect(browseLargeFolder(large, "Groups", 60, "", read)).rejects.toThrow("Invalid inventory page")
+})
+it("names compared objects, using the older name of a removed one", async () => {
+  const hash = "a".repeat(22), one = { version: 1, count: 1, shards: 1, complete: true }
+  const side = (name: string) => async () => [{ id: name.toLowerCase(), file: `${name.toLowerCase()}.json`, hash, displayName: name }]
+  const page = await compareLargePage("Groups", { LargeItems: { Groups: one } }, { LargeItems: { Groups: one } }, [0, 0], side("Alpha"), side("Beta"))
+  expect(page.changes).toEqual([{ id: "alpha", name: "Alpha", change: "removed" }, { id: "beta", name: "Beta", change: "added" }])
 })
 it("keeps listed directory names when previewing large inventory without reading snapshots", async () => {
   const reads = install()

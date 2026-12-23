@@ -2005,14 +2005,17 @@ await checkConfigurationRestore({ check, evaluate, waitForCondition, screenshot,
 await check("large inventory pages stay bounded in dark mode at 1024 pixels", async () => {
   await evaluate(`(() => {
     window.__largeOriginalFetch = window.fetch;
-    const backupId = 'backup-2026-11-16-000000';
+    const backupId = 'backup-large-2026-11-16-000000';
     window.fetch = (input, init) => {
       const route = String(input);
-      if (route === '/api/list-backups') return Promise.resolve(Response.json({ backups: [{ id: backupId, timestamp: '2026-11-16T00:00:00Z', type: 'manual', status: 'Success', totalPolicies: 100000, counts: { DeviceConfigurations: 100000 }, scope: null, size: 200000000, duration: 1200, changes: null, comparedWith: null, largeInventory: true }] }));
+      if (route === '/api/list-backups') return Promise.resolve(Response.json({ backups: [{ id: backupId, timestamp: '2026-11-16T00:00:00Z', type: 'manual', status: 'Success', totalPolicies: 100000, counts: { Groups: 100000 }, scope: null, size: 200000000, duration: 1200, changes: null, comparedWith: null, largeInventory: true }] }));
       if (route === '/api/list-backup-contents') {
-        const page = JSON.parse(init.body).largePage || 0;
-        const policies = Array.from({ length: 1000 }, (_, index) => ({ path: backupId + '/DeviceConfigurations/object-' + (page * 1000 + index) + '.json', displayName: 'object-' + (page * 1000 + index) }));
-        return Promise.resolve(Response.json({ largePage: page, hasMore: page < 99, content: { metadata: { LargeItems: { DeviceConfigurations: { count: 100000 } } }, groups: [{ folder: 'DeviceConfigurations', label: 'Synthetic inventory', area: 'Tenant administration', count: 100000, limitation: 'This inventory cannot be restored.', policies }] } }));
+        const { largePage: page = 0, largeFolder, largeSearch } = JSON.parse(init.body);
+        const objects = Array.from({ length: 1000 }, (_, index) => page * 1000 + index).map(index => ({ id: 'id-' + index, name: 'object-' + index }));
+        if (largeFolder && largeSearch) return Promise.resolve(Response.json({ count: 100000, next: null, items: [{ id: 'id-73000', name: 'object-73000' }] }));
+        if (largeFolder) return Promise.resolve(Response.json({ count: 100000, next: page < 99 ? page + 1 : null, items: objects }));
+        const policies = Array.from({ length: 1000 }, (_, index) => ({ path: backupId + '/Groups/object-' + (page * 1000 + index) + '.json', displayName: 'object-' + (page * 1000 + index) }));
+        return Promise.resolve(Response.json({ largePage: page, hasMore: page < 99, content: { metadata: { LargeItems: { Groups: { count: 100000 } } }, groups: [{ folder: 'Groups', label: 'Synthetic inventory', area: 'Groups', count: 100000, limitation: 'This inventory cannot be restored.', policies }] } }));
       }
       if (route === '/api/restore-preview') return Promise.resolve(Response.json({ items: JSON.parse(init.body).paths.map(path => ({ path, name: path.split('/').pop(), blocker: 'This inventory cannot be restored.', replaceBlocker: 'This inventory cannot be restored.' })) }));
       return window.__largeOriginalFetch(input, init);
@@ -2024,22 +2027,26 @@ await check("large inventory pages stay bounded in dark mode at 1024 pixels", as
     await go("#/portal/backup?tab=backup", "Backup & Restore")
     assert(await waitForText('Backup Timeline'), 'backup history did not open')
     await evaluate(`[...document.querySelectorAll('button')].find(button => button.innerText.trim() === 'Refresh').click()`)
-    assert(await waitForText('Large inventory, page 1'), 'large contents did not load')
+    assert(await waitForCondition(`[...document.querySelectorAll('button')].some(button => button.innerText.trim() === 'Browse')`), 'backup contents offer no Browse')
     await send('Emulation.setDeviceMetricsOverride', { width: 1024, height: 900, deviceScaleFactor: 1, mobile: false })
     await evaluate(`document.documentElement.classList.add('dark')`)
-    await evaluate(`[...document.querySelectorAll('summary')].find(summary => summary.textContent.includes('Synthetic inventory'))?.click()`)
+    await evaluate(`[...document.querySelectorAll('button')].find(button => button.innerText.trim() === 'Browse').click()`)
+    assert(await waitForText('1 to 1,000 of 100,000 objects'), 'the saved objects did not load')
     assert((await evaluate(`document.querySelectorAll('li').length`)) < 1500, 'the screen rendered the full inventory')
-    assert(await evaluate(`document.documentElement.scrollWidth <= window.innerWidth`), 'large contents overflow at 1024 pixels')
-    await evaluate(`[...document.querySelectorAll('p')].find(item => item.textContent.startsWith('Large inventory, page'))?.scrollIntoView({ block: 'center' })`)
+    assert(await evaluate(`document.documentElement.scrollWidth <= window.innerWidth`), 'the saved objects overflow at 1024 pixels')
     await screenshot('layer7a-large-contents-dark-1024')
-    await evaluate(`[...document.querySelectorAll('button')].find(button => button.innerText.trim() === 'Next page').click()`)
-    assert(await waitForText('Large inventory, page 2'), 'next contents page did not replace the first')
-    assert(!(await evaluate(`document.querySelector('main').innerText.includes('object-0')`)), 'prior contents rows accumulated')
+    await evaluate(`[...document.querySelectorAll('[role="dialog"] button')].find(button => button.innerText.trim() === 'Next page').click()`)
+    assert(await waitForText('1,001 to 2,000 of 100,000 objects'), 'the next page did not replace the first')
+    assert(!(await evaluate(`[...document.querySelectorAll('[role="dialog"] li')].some(row => row.innerText.startsWith('object-0'))`)), 'prior rows accumulated')
+    await evaluate(`[...document.querySelectorAll('[role="dialog"] button')].find(button => button.innerText.trim() === 'Close').click()`)
+    assert(await waitForCondition(`!document.querySelector('[role="dialog"]')`), 'the saved objects did not close')
     await evaluate(`[...document.querySelectorAll('button')].find(button => button.innerText.includes('Restore from this backup')).click()`)
     assert(await waitForText('Inventory page 1.'), 'the restore picker did not load a bounded page')
     assert(await evaluate(`document.documentElement.scrollWidth <= window.innerWidth`), 'the inventory picker overflowed at 1024 pixels')
     await evaluate(`[...document.querySelectorAll('span')].find(item => item.textContent.startsWith('Inventory page 1.'))?.scrollIntoView({ block: 'center' })`)
     await screenshot('layer7a-large-picker-dark-1024')
+    await evaluate(`(() => { const input = document.querySelector('input[aria-label="Search items"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'object-73000'); input.dispatchEvent(new Event('input', { bubbles: true })) })()`)
+    assert(await waitForCondition(`[...document.querySelectorAll('li')].some(row => row.innerText.includes('object-73000'))`), 'the picker search did not reach another inventory page')
   } finally {
     await evaluate(`window.fetch = window.__largeOriginalFetch; delete window.__largeOriginalFetch; document.documentElement.classList.remove('dark')`)
     await send('Emulation.clearDeviceMetricsOverride')
