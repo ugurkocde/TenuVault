@@ -1,3 +1,4 @@
+import { supportedProfile } from "./apple-enrollment"
 import { BACKUP_FORMAT_VERSION } from "../constants"
 import { isGuid, normalizeGuid } from "../security"
 import type { Item } from "./registry"
@@ -125,9 +126,13 @@ export function memberTypeFromOData(odataType: unknown): AssignedGroupMemberType
 }
 
 export function extractAssignmentGroupIds(snapshot: unknown): string[] {
-  if (!isRecord(snapshot) || !Array.isArray(snapshot.assignments)) return []
+  if (!isRecord(snapshot)) return []
   const ids = new Set<string>()
-  for (const assignment of snapshot.assignments) {
+  for (const profile of Array.isArray(snapshot.enrollmentProfiles) ? snapshot.enrollmentProfiles : []) {
+    if (!isRecord(profile) || !supportedProfile(profile as Item) || !Array.isArray(profile.enrollmentTimeAzureAdGroupIds)) continue
+    for (const id of profile.enrollmentTimeAzureAdGroupIds) if (isGuid(id)) ids.add(normalizeGuid(id))
+  }
+  for (const assignment of Array.isArray(snapshot.assignments) ? snapshot.assignments : []) {
     if (!isRecord(assignment) || !isRecord(assignment.target)) continue
     const target = assignment.target
     if (typeof target["@odata.type"] === "string" && builtInTargets.has(target["@odata.type"].toLowerCase())) continue

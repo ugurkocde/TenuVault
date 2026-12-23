@@ -109,6 +109,11 @@ export async function POST(request: NextRequest) {
       const response = await readBlob(path)
       if (!response.ok) return { path, folder: type.folder, name: fallbackName, live: "error", error: "The backup file could not be read.", blocker: "The backup file could not be read.", replaceBlocker: "The backup file could not be read." }
       const snapshot = (await response.json()) as Item
+      if (type.folder === "AppleAutomatedEnrollment" && Array.isArray(snapshot.enrollmentProfiles)) {
+        for (const profile of snapshot.enrollmentProfiles) {
+          if (profile && typeof profile === "object" && !Array.isArray(profile)) delete profile.adminAccountPassword
+        }
+      }
       const details = { path, folder: type.folder, name: itemName(type, snapshot), snapshot, readiness: recoveryReadiness(type, snapshot) }
       const item: PreviewItem = { ...details, ...restoreCapabilities(type, snapshot) }
       if (ownership) item.replaceBlocker = ownership
@@ -119,17 +124,18 @@ export async function POST(request: NextRequest) {
         if (!resolved) return { ...item, live: "missing" }
         const current = resolved.object
         item.liveId = resolved.id
-        Object.assign(item, restoreCapabilities(type, snapshot, current))
+        Object.assign(item, restoreCapabilities(type, resolved.profileSource ?? snapshot, current))
         if (ownership) item.replaceBlocker = ownership
         const name = current[type.nameKey] ?? current.displayName ?? current.name
         // A device found again under a new ID compares by its properties, as the restore does.
         const { assignments: _a, ...wanted } = typeof current.id === "string" ? { ...snapshot, id: current.id } : snapshot
         const { assignments: _b, ...now } = current
-        const settingsSame = sameSnapshot(wanted, now)
+        const profileChanges = resolved.profileSource && type.review?.(resolved.profileSource, current)
+        const settingsSame = profileChanges ? !profileChanges.length : sameSnapshot(wanted, now)
         // A snapshot without assignments and an item with none mean the same. A backup that could not read
         // the assignments says nothing about them, and restore leaves them alone.
         const same = settingsSame && (assignmentsUnread(type, snapshot) || sameSnapshot(snapshot.assignments ?? [], current.assignments ?? []))
-        const changes = !settingsSame ? type.review?.(snapshot, current) : undefined
+        const changes = profileChanges ?? (!settingsSame ? type.review?.(snapshot, current) : undefined)
         return { ...item, live: same ? "same" : "changed", ...(settingsSame && !same ? { assignmentsOnly: true } : {}), ...(changes ? { changes } : {}), liveName: typeof name === "string" ? name : undefined }
       } catch (error) {
         return { ...item, live: "error", error: error instanceof Error ? error.message : String(error) }

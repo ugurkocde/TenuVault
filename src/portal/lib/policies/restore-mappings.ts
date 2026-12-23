@@ -10,6 +10,7 @@ const fields = new Map([
 ])
 
 function referenceCollection(type: IntuneType, path: string, key: string, parent: Item): string | undefined {
+  if (type.folder === "AppleAutomatedEnrollment" && path === "enrollmentProfiles.enrollmentTimeAzureAdGroupIds") return "groups"
   if (path === "assignments.target.groupId") return "groups"
   let folder = fields.get(key)
   if (type.folder === "MicrosoftTunnelSites" && path === "microsoftTunnelConfiguration.id") folder = "MicrosoftTunnelConfigurations"

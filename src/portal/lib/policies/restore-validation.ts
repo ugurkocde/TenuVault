@@ -159,7 +159,7 @@ export async function validateBackup(input: ValidateBackupInput): Promise<Backup
         checks.push(check("assignments", false, "Not checked: the policy payload cannot be restored."))
       } else {
         try {
-          if (singleton) buildUpdatePlan(type, snapshot, String(snapshot.id ?? ""), { current: {} })
+          if (singleton) buildUpdatePlan(type, snapshot, String(snapshot.id ?? ""), { current: type.folder === "AppleAutomatedEnrollment" ? snapshot : {} })
           else buildRestorePlan(type, snapshot, { includeAssignments: false })
           checks.push(check("payload", true, singleton ? "Tenant-wide setting: restore replaces it in place." : undefined))
         } catch (error) {

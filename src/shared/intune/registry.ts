@@ -8,6 +8,7 @@ import { deferredPrivilegedRestore, DEFERRED_RESTORE_MESSAGE } from "./directory
  * Paths are relative to https://graph.microsoft.com/beta/, or to the version a type names.
  */
 
+import { enrollmentPlan, profileWarnings } from "./apple-enrollment"
 import { sameSnapshot } from "./compare"
 import { ENTRA_TYPES } from "./entra"
 import { COMPLIANCE_SETTING_KEYS, COMPLIANCE_SETTINGS_ID, complianceSettingChanges, complianceSettingsUpdate } from "./compliance-settings"
@@ -282,6 +283,8 @@ export interface ReviewChange {
 }
 
 export interface Step {
+  /** Original ID of a child object created by an in-place restore. */
+  sourceId?: string
   method: "POST" | "PATCH" | "PUT" | "DELETE"
   path: string
   body: Item
@@ -1399,8 +1402,13 @@ export const INTUNE_TYPES: IntuneType[] = [
     path: "deviceManagement/depOnboardingSettings",
     nameKey: "tokenName",
     extras: [{ property: "enrollmentProfiles", path: (id) => `deviceManagement/depOnboardingSettings/${id}/enrollmentProfiles` }],
-    restore: "metadata",
-    limitation: "The Apple token must be uploaded again in Intune. Its enrollment profiles are kept for reference.",
+    restore: "singleton",
+    inPlaceOnly: "Restore Apple enrollment profiles in place in the same tenant only. If the token is missing, it must be uploaded again in Intune first. Its Apple ID and token name must match exactly one token.",
+    neverStoredKeys: ["adminAccountPassword"],
+    update: (_payload, snapshot, current) => enrollmentPlan(snapshot, current).steps,
+    review: (snapshot, current) => enrollmentPlan(snapshot, current).changes,
+    previewWarning: snapshot => profileWarnings(snapshot).join(" ") || undefined,
+    warnings: (snapshot, _written, current) => current ? enrollmentPlan(snapshot, current).warnings : profileWarnings(snapshot),
   },
   {
     folder: "AndroidEnrollmentProfiles",

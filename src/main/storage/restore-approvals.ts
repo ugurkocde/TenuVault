@@ -1,7 +1,7 @@
 import type { KeyValueStore } from "./secure-store"
 import type { Item, Step } from "../../shared/intune/registry"
 
-export interface ApprovalStep { method: Step["method"]; path: string; body?: string; kind: Step["kind"] }
+export interface ApprovalStep { sourceId?: string; method: Step["method"]; path: string; body?: string; kind: Step["kind"] }
 
 /**
  * Ties an approval request to the OpenIntuneBaseline run that started it, so the run's undo record

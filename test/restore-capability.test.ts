@@ -267,12 +267,12 @@ describe("restore permission guidance", () => {
 })
 
 describe("the restore capability of every registry type", () => {
-  it("follows the restore kind each type had: nothing gained or lost a capability", () => {
+  it("limits replacement-only types to their declared capability", () => {
     const capabilities = Object.fromEntries(INTUNE_TYPES.filter(type => ["intune", "conditionalAccess"].includes(moduleForFolder(type.folder)!.module.id)).map((type) => [type.folder, restoreCapability(type)]))
     const released = Object.keys(capabilities).filter((folder) => RELEASE_FOLDERS.includes(folder))
     expect(released).toEqual(RELEASE_FOLDERS)
     for (const folder of released) {
-      expect(capabilities[folder], folder).toBe(folder === "CompliancePolicySettings" ? "singleton" : folder === "AppleAutomatedEnrollment" ? "metadata" : "create")
+      expect(capabilities[folder], folder).toBe(["CompliancePolicySettings", "AppleAutomatedEnrollment"].includes(folder) ? "singleton" : "create")
     }
     // Types added after 0.5, each with the capability it was verified with in the lab.
     expect(Object.fromEntries(Object.entries(capabilities).filter(([folder]) => !RELEASE_FOLDERS.includes(folder)))).toEqual(ADDED_CAPABILITIES)

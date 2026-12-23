@@ -14,6 +14,7 @@ export type BackupItems = Record<string, {
    * with `assignments: []`, as those versions recorded it.
    */
   hashWithEmptyAssignments?: string
+  hashWithoutTokenSync?: string
   /** The hash of an Intune role with assignment arrays written as in the 0.5 cloud runbook. */
   hashWithLegacyRoleAssignments?: string
   /** For objects with encrypted values: the hash with every encrypted value masked (****). */
@@ -115,6 +116,7 @@ export function backupChangeSearch(current: BackupFingerprint) {
  */
 export function sameItem(previous: BackupItems[string], item: BackupItems[string]): boolean {
   if (previous.hash === item.hash) return true
+  if (previous.hashWithoutTokenSync && previous.hashWithoutTokenSync === item.hashWithoutTokenSync) return true
   const previousLegacyRole = previous.hashWithLegacyRoleAssignments
   const legacyRole = item.hashWithLegacyRoleAssignments
   if (previousLegacyRole === undefined && legacyRole !== undefined && legacyRole === previous.hash) return true
