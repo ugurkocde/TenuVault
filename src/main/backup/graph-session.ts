@@ -51,6 +51,7 @@ export interface ListOptions extends ReadControl {
   maxPages?: number
 }
 
+/** Without a text: whoever sets a page limit handles it. */
 export class ListPageLimitError extends Error {}
 
 /**
@@ -90,7 +91,7 @@ export class GraphSession {
       const validated = validateListPage(page, url, seen, options)
       yield validated.items
       if (!validated.next) return
-      if (options.maxPages && seen.size > options.maxPages) throw new ListPageLimitError(`The Graph listing has more than ${options.maxPages} pages`)
+      if (options.maxPages && seen.size > options.maxPages) throw new ListPageLimitError()
       if (seen.size > MAX_LIST_PAGES) throw new GraphResponseValidationError(`Graph listing did not finish after ${MAX_LIST_PAGES} pages`)
       try {
         page = await this.get(validated.next, options.headers, options)
