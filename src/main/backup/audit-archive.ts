@@ -1,5 +1,6 @@
 import { AUDIT_ARCHIVE_FILE, AUDIT_ARCHIVE_FIRST_SLICE_MS, AUDIT_ARCHIVE_HISTORY_MS, AUDIT_ARCHIVE_MAX_BYTES, AUDIT_ARCHIVE_OVERLAP_MS, AUDIT_ARCHIVE_SEARCH_MS, auditArchive, auditArchiveWindow, type AuditArchive, type AuditArchiveEntry } from "../../shared/intune/audit-archive"
 import { BACKUP_OWNER_FILE } from "../../shared/constants"
+import { stoppedEarly } from "../../shared/intune/backup-status"
 import { parseBackupName } from "../../shared/intune/backup-names"
 import { createHash } from "node:crypto"
 import type { BlobListing, BlobWriter } from "./blob-writer"
@@ -91,7 +92,8 @@ export async function archiveIntuneAudit(
       // A recent claim from this tenant can still commit a competing checkpoint.
       if (time >= end - 6 * 60 * 60_000) {
         const owner = await inTime(storage.readJson(`${prefix}${BACKUP_OWNER_FILE}`)).catch(() => null)
-        if (String(owner?.TenantId).toLowerCase() === tenantId.toLowerCase()) {
+        // Only a run that says it archives is worth leaving the events to.
+        if (String(owner?.TenantId).toLowerCase() === tenantId.toLowerCase() && owner?.ArchivesIntuneAudit === true) {
           // Of two runs at the same time the one that started first keeps the audit log, so they never save it twice.
           if (name > folder) continue
           note("Another backup is still running, so this one leaves the Intune audit log to it.")
@@ -101,8 +103,8 @@ export async function archiveIntuneAudit(
       note(`Skipped ${name} for the Intune audit checkpoint: its backup metadata is missing.`)
       continue
     }
-    // An imported backup comes from a file somebody chose, so it never decides which events count as saved.
-    if (String(metadata.TenantId).toLowerCase() !== tenantId.toLowerCase() || metadata.AuditArchive === undefined || metadata.Import !== undefined) continue
+    // An imported backup comes from a file somebody chose, and a failed one can be cleaned up, so neither decides which events count as saved.
+    if (stoppedEarly(metadata.Status) || String(metadata.TenantId).toLowerCase() !== tenantId.toLowerCase() || metadata.AuditArchive === undefined || metadata.Import !== undefined) continue
     const previous = auditArchiveWindow(metadata.AuditArchive)
     if (!previous) {
       note(`Skipped ${name} for the Intune audit checkpoint: its archive window is invalid.`)
@@ -112,6 +114,22 @@ export async function archiveIntuneAudit(
     if (to < start) {
       if (checkpoint === undefined) note(`The last Intune audit archive ended ${previous.to}. Intune no longer has the events between then and ${timestamp(start)}, so they are not archived.`)
       break
+    }
+    // A backup that started later was faster and saved everything up to its own start.
+    if (to >= end && name > folder && to <= time + 999) {
+      try {
+        if ((await inTime(storage.readHashed(`${prefix}${AUDIT_ARCHIVE_FILE}`))).sha256 === (metadata.AuditArchive as { sha256?: unknown }).sha256) {
+          note(`${name} started later and already saved the Intune audit events of this backup.`)
+          return undefined
+        }
+      } catch (error) {
+        if (error instanceof SearchEndedError) {
+          stopped(name)
+          break
+        }
+      }
+      note(`Skipped ${name} for the Intune audit checkpoint: its archive is missing or unreadable.`)
+      continue
     }
     if (to >= end) {
       note(`Skipped ${name} for the Intune audit checkpoint: its archive window ends after this backup started.`)

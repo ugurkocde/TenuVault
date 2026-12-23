@@ -589,6 +589,15 @@ function Invoke-TvHttp {
         } catch [TvReadTimeoutError] {
             if ($BudgetMs) { throw [TvAuditBudgetError]::new() }
             throw
+        } catch [TvOversizedError] {
+            throw
+        } catch {
+            # The connection ended in the middle of the answer: as good as no answer.
+            if (-not $RetryWithinBudget) { throw }
+            if ($attempt -ge $attempts) { throw [TvHttpError]::new(0, (Get-TvSafeError $_.Exception.Message)) }
+            if ($clock.ElapsedMilliseconds + $attempt * 1000 -ge $BudgetMs) { throw [TvAuditBudgetError]::new() }
+            Start-TvRetryDelay $attempt
+            continue
         } finally {
             $response.Dispose()
         }
@@ -3780,7 +3789,12 @@ function Save-TvIntuneAuditArchive {
             continue
         }
         if (-not $metadata) {
-            if ($time -ge $end - 6 * 60 * 60000 -and (Read-TvOwnerMarker $Context $name -BudgetMs ([int][Math]::Max(1.0, ($searchEnd - [DateTime]::UtcNow).TotalMilliseconds))) -eq "owned") {
+            $claim = $null
+            if ($time -ge $end - 6 * 60 * 60000) {
+                try { $claim = Read-TvPlainJson $Context "$name/.tenuvault-owner.json" -BudgetMs ([int][Math]::Max(1.0, ($searchEnd - [DateTime]::UtcNow).TotalMilliseconds)) } catch { $claim = $null }
+            }
+            # Only a run that says it archives is worth leaving the events to.
+            if ($claim -and [string]$claim.TenantId -eq $Context.TenantId -and $claim.ArchivesIntuneAudit -eq $true) {
                 # Of two runs at the same time the one that started first keeps the audit log, so they never save it twice.
                 if ([string]::CompareOrdinal($name, $Folder) -gt 0) { continue }
                 $Notes.Add("Another backup is still running, so this one leaves the Intune audit log to it.")
@@ -3789,8 +3803,8 @@ function Save-TvIntuneAuditArchive {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its backup metadata is missing.")
             continue
         }
-        # An imported backup comes from a file somebody chose, so it never decides which events count as saved.
-        if ([string]$metadata.TenantId -ne $Context.TenantId -or -not $metadata.Contains("AuditArchive") -or $metadata.Contains("Import")) { continue }
+        # An imported backup comes from a file somebody chose, and a failed one can be cleaned up, so neither decides which events count as saved.
+        if ([string]$metadata.Status -match 'fail|^\s*cancelled\s*$' -or [string]$metadata.TenantId -ne $Context.TenantId -or -not $metadata.Contains("AuditArchive") -or $metadata.Contains("Import")) { continue }
         $previous = $metadata.AuditArchive
         $previousFrom = $previousTo = [DateTimeOffset]::MinValue
         if ($previous.from -isnot [string] -or $previous.to -isnot [string] -or
@@ -3804,6 +3818,20 @@ function Save-TvIntuneAuditArchive {
         if ($to -lt $start) {
             if ($null -eq $checkpoint) { $Notes.Add("The last Intune audit archive ended $($previous.to). Intune no longer has the events between then and $(ConvertTo-TvArchiveTime $start), so they are not archived.") }
             break
+        }
+        # A backup that started later was faster and saved everything up to its own start.
+        if ($to -ge $end -and [string]::CompareOrdinal($name, $Folder) -gt 0 -and $to -le $time + 999) {
+            Initialize-TvArchiveOverlapReader
+            try {
+                $null = Read-TvArchiveOverlap $Context $name $previous $to $to $searchEnd
+                $Notes.Add("$name started later and already saved the Intune audit events of this backup.")
+                return
+            }
+            catch [TvAuditBudgetError] { & $addStopped; break }
+            catch {
+                $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive is missing or unreadable.")
+                continue
+            }
         }
         if ($to -ge $end) {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive window ends after this backup started.")
@@ -4295,7 +4323,11 @@ function Invoke-TvBackup {
     # Claim the folder before writing any policy. The create-only write is atomic.
     $auditStartFailure = "FOLDER_CLAIM_FAILED"
     $backupFolder = "backup-$(ConvertTo-TvFolderTimestamp $started)"
-    $owner = [ordered]@{ Source = "TenuVault Cloud Backup"; TenantId = $tenantId.ToLowerInvariant(); RunId = $runId } | ConvertTo-Json -Compress
+    # A profile of Conditional Access alone reads nothing of Intune.
+    $archivesAudit = @($types | Where-Object { $script:ConditionalAccessFolders -cnotcontains $_.Folder }).Count -gt 0 -and ([string](Get-TvAutomationVariable "TenuVaultArchiveIntuneAudit")).Trim() -eq "true"
+    $owner = [ordered]@{ Source = "TenuVault Cloud Backup"; TenantId = $tenantId.ToLowerInvariant(); RunId = $runId }
+    if ($archivesAudit) { $owner.ArchivesIntuneAudit = $true }
+    $owner = $owner | ConvertTo-Json -Compress
     try {
         Set-TvBlob $storageAccount "$backupFolder/.tenuvault-owner.json" $owner $storageToken -CreateOnly
     } catch [TvHttpError] {
@@ -4396,9 +4428,7 @@ function Invoke-TvBackup {
         $archive = $null
         $archivePartial = $false
         $archiveWarning = $null
-        # A profile of Conditional Access alone reads nothing of Intune.
-        $intuneSelected = @($types | Where-Object { $script:ConditionalAccessFolders -cnotcontains $_.Folder }).Count -gt 0
-        if ($status -ne "Failed" -and $intuneSelected -and ([string](Get-TvAutomationVariable "TenuVaultArchiveIntuneAudit")).Trim() -eq "true") {
+        if ($status -ne "Failed" -and $archivesAudit) {
             $archiveNotes = [System.Collections.Generic.List[string]]::new()
             try {
                 $archive = Save-TvIntuneAuditArchive $context $backupFolder $started $graphToken -Notes $archiveNotes -JobDeadline $started.AddMinutes($script:ArchiveLimitMinutes)

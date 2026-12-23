@@ -6,6 +6,8 @@ import { validateBackup, type SnapshotRead } from "~/lib/policies/restore-valida
 import { readOwnedBackup } from "~/lib/policies/backup-owner"
 import { readAssignedGroups } from "~/lib/policies/group-restore"
 import { verifiedAuditArchive } from "../../../../main/backup/audit-archive"
+import { readBytesCapped } from "../../../../shared/capped-body"
+import { MAX_BACKUP_ARCHIVE_BYTES } from "../../../../shared/constants"
 import { AUDIT_ARCHIVE_FILE } from "../../../../shared/intune/audit-archive"
 import type { Item } from "../../../../shared/intune/registry"
 
@@ -87,7 +89,8 @@ export async function POST(request: NextRequest) {
     if (metadata?.AuditArchive !== undefined) {
       try {
         const file = await readBlob(`${backupId}/${AUDIT_ARCHIVE_FILE}`)
-        verifiedAuditArchive(file.ok ? Buffer.from(await file.arrayBuffer()) : null, metadata.AuditArchive)
+        const bytes = file.ok ? await readBytesCapped(file, MAX_BACKUP_ARCHIVE_BYTES) : null
+        verifiedAuditArchive(bytes && Buffer.from(bytes), metadata.AuditArchive)
       } catch {
         const detail = "The saved Intune audit events are missing or were changed after the backup. This does not affect restoring policies."
         report.ok = false

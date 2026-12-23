@@ -266,7 +266,7 @@ describe("Intune audit checkpoint recovery", () => {
   }, 25_000)
 
   it("leaves the audit log to an unfinished backup that started earlier, and never waits for a later one", async () => {
-    const claimed = (folder: string): Fixture => ({ ...fixture, folders: [...fixture.folders, folder], files: { ...fixture.files, [`${folder}/.tenuvault-owner.json`]: { TenantId: tenant } } })
+    const claimed = (folder: string, claim: Record<string, unknown> = { ArchivesIntuneAudit: true }): Fixture => ({ ...fixture, folders: [...fixture.folders, folder], files: { ...fixture.files, [`${folder}/.tenuvault-owner.json`]: { TenantId: tenant, ...claim } } })
     const later = claimed("backup-2026-11-23-120005")
     const { result } = await runDesktop(false, later)
     expect(result.window).toEqual({ from, to: started, count: 2 })
@@ -275,7 +275,32 @@ describe("Intune audit checkpoint recovery", () => {
     const { result: skipped } = await runDesktop(false, before)
     expect(skipped).toMatchObject({ window: null, reads: [], notes: [expect.stringContaining("Another backup is still running")] })
     assertParity(skipped, before)
+    // A run that archives nothing never holds the events back.
+    const silent = claimed("backup-2026-11-23-115958", {})
+    const { result: own } = await runDesktop(false, silent)
+    expect(own.window).toEqual({ from, to: started, count: 2 })
+    assertParity(own, silent)
   }, 30_000)
+
+  it("leaves the audit log to a faster backup that started later, but only with its intact archive", async () => {
+    const faster = "backup-2026-11-23-120100"
+    const window = { from: "2026-11-23T11:29:00.000Z", to: "2026-11-23T12:01:00.500Z", count: 1 }
+    const input: Fixture = { ...fixture, folders: [...fixture.folders, faster], files: { ...fixture.files, [`${faster}/metadata.json`]: { TenantId: tenant, Status: "Success", AuditArchive: window }, [`${faster}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [late] } } }
+    const { result } = await runDesktop(false, input)
+    expect(result).toMatchObject({ window: null, reads: [], notes: [expect.stringContaining("started later and already saved")] })
+    assertParity(result, input)
+    const broken: Fixture = { ...input, files: { ...input.files, [`${faster}/${AUDIT_ARCHIVE_FILE}`]: "unreadable" } }
+    const { result: saved } = await runDesktop(false, broken)
+    expect(saved.window).toEqual({ from, to: started, count: 2 })
+    assertParity(saved, broken)
+  }, 30_000)
+
+  it.each(["Failed", "Cancelled"])("never continues from a backup that ended as %s", async (Status) => {
+    const input: Fixture = { ...fixture, files: { ...fixture.files, [`${previous}/metadata.json`]: { ...fixture.files[`${previous}/metadata.json`] as Record<string, unknown>, Status } } }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: "2026-11-23T11:28:00.000Z", to: started, count: 2 })
+    assertParity(result, input)
+  }, 25_000)
 
   it("moves past a busy start on every run, even when time runs out", async () => {
     const window = { from: "2026-11-21T10:00:00.000Z", to: "2026-11-21T12:00:00.000Z", count: 0 }
@@ -349,4 +374,26 @@ describe("Intune audit checkpoint recovery", () => {
     const final = await backup(folder(23, "120200"), finalEnd, [none, none, none, none, { value: [third] }, none], finalEnd, [third])
     expect(final.from).toBe(date(21, "15:00"))
   }, 30_000)
+})
+
+it.runIf(Boolean(pwsh))("reads a page again in Azure when its connection ends in the middle", () => {
+  const script = fileURLToPath(new URL("../resources/runbooks/Invoke-TenuVaultBackup.ps1", import.meta.url))
+  const read = (failures: number) => JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-Command", `
+    . '${script.replace(/'/g, "''")}' -LibraryOnly
+    function Start-TvRetryDelay { }
+    Add-Type -TypeDefinition 'public class CutStream : System.IO.MemoryStream { public override System.Threading.Tasks.Task<int> ReadAsync(byte[] b, int o, int c, System.Threading.CancellationToken t) { return System.Threading.Tasks.Task.FromException<int>(new System.IO.IOException("reset")); } public override System.Threading.Tasks.ValueTask<int> ReadAsync(System.Memory<byte> b, System.Threading.CancellationToken t) { return System.Threading.Tasks.ValueTask.FromException<int>(new System.IO.IOException("reset")); } }'
+    $script:sent = 0
+    $script:HttpClient = [pscustomobject]@{} | Add-Member -PassThru -MemberType ScriptMethod -Name SendAsync -Value {
+      $script:sent++
+      $response = [System.Net.Http.HttpResponseMessage]::new(200)
+      $response.Content = if ($script:sent -le ${failures}) { [System.Net.Http.StreamContent]::new([CutStream]::new()) } else { [System.Net.Http.StringContent]::new('{"value":[]}') }
+      return [System.Threading.Tasks.Task[System.Net.Http.HttpResponseMessage]]::FromResult($response)
+    }
+    $text = $null; $status = $null
+    try { $text = (Invoke-TvHttp -Uri 'https://graph.microsoft.com/beta/x' -Token 't' -MaxBytes 1000 -BudgetMs 30000 -RetryWithinBudget).Text }
+    catch { $status = $_.Exception.Status }
+    [Console]::Out.Write((ConvertTo-Json -Compress @{ sent = $script:sent; text = $text; status = $status }))`], { encoding: "utf8", timeout: 60_000 }))
+  expect(read(1)).toEqual({ sent: 2, text: '{"value":[]}', status: null })
+  // Without an answer the archive keeps what it has, like the desktop.
+  expect(read(3)).toEqual({ sent: 3, text: null, status: 0 })
 })

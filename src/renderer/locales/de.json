@@ -3861,6 +3861,7 @@
       "skippedForTheIntuneAuditCheckpointItsArchive": "{{1}} wurde für den Prüfpunkt des Intune-Überwachungsprotokolls übersprungen: Das Archiv fehlt oder ist nicht lesbar.",
       "skippedForTheIntuneAuditCheckpointItsArchiveWindow": "{{1}} wurde für den Prüfpunkt des Intune-Überwachungsprotokolls übersprungen: Der Zeitraum des Archivs endet nach dem Start dieser Sicherung.",
       "someDirectoryRelationshipsCouldNot": "Einige Verzeichnisbeziehungen konnten nicht vollständig gelesen werden.",
+      "startedLaterAndAlreadySaved": "{{1}} wurde später gestartet und hat die Intune-Überwachungsereignisse dieser Sicherung bereits gespeichert.",
       "statusAnUnknownNumberOf": "Status {{1}}, unbekannte Anzahl von Fehlern",
       "statusFailureS": "Status {{1}}, {{2}} Fehler",
       "stoppedLookingForAnEarlier": "Die Suche nach einem früheren Intune-Überwachungsarchiv wurde bei {{1}} beendet. Das Archiv beginnt mit dem gesamten Verlauf.",

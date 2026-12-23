@@ -1153,12 +1153,13 @@ export class BackupEngine {
       }
     }, network.signal)
 
+    const archivesAudit = !retry && !isLargeBackup(backupFolder) && types.some(type => moduleForFolder(type.folder)?.module.id === "intune") && !!this.deps.archiveIntuneAudit?.(request.tenantId)
     // Claim the folder before writing any policy, even when retention currently keeps everything.
     // The create-only write is atomic, so two writers that start in the same second cannot share
     // one folder: the loser fails here and writes nothing else.
     // The marker names this run, so the Dashboard can match a failed run to whatever folder storage holds for it.
     try {
-      if (!isLargeBackup(backupFolder)) await storage.put(`${backupFolder}/${BACKUP_OWNER_FILE}`, JSON.stringify({ Source: "TenuVault Desktop", TenantId: request.tenantId.toLowerCase(), RunId: job.id, ...(mixed ? { CompanionBackup: largeFolder } : {}) }), undefined, true)
+      if (!isLargeBackup(backupFolder)) await storage.put(`${backupFolder}/${BACKUP_OWNER_FILE}`, JSON.stringify({ Source: "TenuVault Desktop", TenantId: request.tenantId.toLowerCase(), RunId: job.id, ...(mixed ? { CompanionBackup: largeFolder } : {}), ...(archivesAudit ? { ArchivesIntuneAudit: true } : {}) }), undefined, true)
     } catch (error) {
       if (error instanceof BlobClaimError) throw new BackupFolderTakenError(backupFolder)
       throw error
@@ -1477,7 +1478,7 @@ export class BackupEngine {
 
     // Optional, and before the first manifest names it. It has its own circuit and time limit, so a slow
     // or refused audit log never costs the backup.
-    if (!retry && !isLargeBackup(backupFolder) && types.some(type => moduleForFolder(type.folder)?.module.id === "intune") && (failures === 0 || Object.values(counts).some(count => count > 0)) && this.deps.archiveIntuneAudit?.(request.tenantId)) {
+    if (archivesAudit && (failures === 0 || Object.values(counts).some(count => count > 0))) {
       // Leaves time for the last write and the manifest.
       const archiveDeadline = Math.min(ordinaryDeadline - 30_000, Date.now() + 120_000)
       try {

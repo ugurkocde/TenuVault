@@ -3861,6 +3861,7 @@
       "skippedForTheIntuneAuditCheckpointItsArchive": "{{1}} ignorée pour le point de contrôle de l'audit Intune : son archive est absente ou illisible.",
       "skippedForTheIntuneAuditCheckpointItsArchiveWindow": "{{1}} ignorée pour le point de contrôle de l'audit Intune : la période de son archive se termine après le début de cette sauvegarde.",
       "someDirectoryRelationshipsCouldNot": "Certaines relations de l'annuaire n'ont pas pu être lues intégralement.",
+      "startedLaterAndAlreadySaved": "{{1}} a démarré plus tard et a déjà enregistré les événements d'audit Intune de cette sauvegarde.",
       "statusAnUnknownNumberOf": "état {{1}}, nombre d'échecs inconnu",
       "statusFailureS": "état {{1}}, {{2}} échec(s)",
       "stoppedLookingForAnEarlier": "La recherche d'une archive d'audit Intune antérieure s'est arrêtée à {{1}}. L'archive commence par l'historique complet.",
