@@ -74,7 +74,7 @@ param(
     [switch]$ReplayOlderAudit
 )
 
-$script:RunbookVersion = "1.18.0"
+$script:RunbookVersion = "1.19.0"
 # Managed identity tokens by value, so one that expires during a long run is replaced once.
 $script:TvMintedTokens = @{}
 $script:TvReplacedTokens = @{}
@@ -256,6 +256,26 @@ function Get-TvSnapshotHash {
 function Copy-TvDeep {
     param([Parameter(Mandatory)][object]$Value)
     return ConvertFrom-TvJson ($Value | ConvertTo-Json -Depth 100)
+}
+
+# Match the desktop comparison view while leaving the stored snapshot and its verification hash alone.
+function Get-TvEnrollmentComparison {
+    param([AllowNull()][object]$Snapshot)
+    if ($Snapshot -isnot [System.Collections.IDictionary] -or -not (Test-TvJsArray $Snapshot["enrollmentProfiles"])) { return , $Snapshot }
+    $copy = Copy-TvDeep $Snapshot
+    foreach ($key in @("lastSuccessfulSyncDateTime", "lastSyncTriggeredDateTime", "lastSyncErrorCode", "syncedDeviceCount")) { Remove-TvProp $copy $key }
+    $profiles = $copy["enrollmentProfiles"]
+    foreach ($entry in $profiles) {
+        Remove-TvProp $entry "adminAccountPassword"
+        foreach ($key in @("enabledSkipKeys", "enrollmentTimeAzureAdGroupIds")) {
+            if (-not (Test-TvJsArray $entry[$key])) { continue }
+            [string[]]$values = [System.Collections.Generic.HashSet[string]]::new([string[]]$entry[$key], [StringComparer]::Ordinal)
+            [Array]::Sort($values, [StringComparer]::Ordinal)
+            $entry[$key] = $values
+        }
+    }
+    [Array]::Sort($profiles, [Comparison[object]]{ param($a, $b) [StringComparer]::Ordinal.Compare($a.id, $b.id) })
+    return , $copy
 }
 
 # Match the 0.5 cloud runbook's null and singleton strings to today's assignment arrays.
@@ -1774,6 +1794,9 @@ function Read-TvObject {
                 }
             }
         }
+        if ($extra.Property -ceq "enrollmentProfiles") {
+            foreach ($profile in $entries) { Remove-TvProp $profile "adminAccountPassword" }
+        }
         Set-TvProp $detail $extra.Property @($entries)
     }
     if ($Type.HasSecrets) {
@@ -2110,7 +2133,7 @@ function Get-TvReportSafe {
 # Comparison (mirror compareObjects, documentItem and redactedChanges in /api/detect-drifts)
 # ---------------------------------------------------------------------------
 
-$script:CompareSkipped = [System.Collections.Generic.HashSet[string]]::new([string[]]@('@odata.context', 'lastModifiedDateTime', 'createdDateTime', 'modifiedDateTime', 'id', 'version', 'description', 'settings@odata.context', 'secretReferenceValueId'))
+$script:CompareSkipped = [System.Collections.Generic.HashSet[string]]::new([string[]]@('@odata.context', 'lastModifiedDateTime', 'createdDateTime', 'modifiedDateTime', 'id', 'version', 'description', 'settings@odata.context', 'secretReferenceValueId', 'lastSuccessfulSyncDateTime', 'lastSyncTriggeredDateTime', 'lastSyncErrorCode', 'syncedDeviceCount', 'adminAccountPassword'))
 
 # skippedKey: fields the comparison leaves out, annotations included.
 function Test-TvSkippedKey {
@@ -2289,8 +2312,8 @@ function Get-TvDocumentedRows {
 # The changes of a modified item with secrets redacted, plus one Secret values row when a secret changed.
 function Get-TvRedactedChangeRows {
     param([AllowNull()][object]$Older, [AllowNull()][object]$Newer)
-    $Older = Get-TvRoleAssignmentSnapshot $Older
-    $Newer = Get-TvRoleAssignmentSnapshot $Newer
+    $Older = Get-TvEnrollmentComparison (Get-TvRoleAssignmentSnapshot $Older)
+    $Newer = Get-TvEnrollmentComparison (Get-TvRoleAssignmentSnapshot $Newer)
     $rows = [System.Collections.Generic.List[object]]::new()
     Compare-TvObjects (Get-TvReportSafe $Older) (Get-TvReportSafe $Newer) "" $null $rows
     $shown = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -2737,6 +2760,8 @@ function Get-TvBackupReadCoverage {
 function Test-TvSameItem {
     param([Parameter(Mandatory)][object]$Previous, [Parameter(Mandatory)][object]$Item)
     if ((Get-TvProp $Previous "hash") -ceq (Get-TvProp $Item "hash")) { return $true }
+    $configuration = Get-TvProp $Previous "hashWithoutTokenSync"
+    if ($configuration -and $configuration -ceq (Get-TvProp $Item "hashWithoutTokenSync")) { return $true }
     $previousLegacyRole = Get-TvProp $Previous "hashWithLegacyRoleAssignments"
     $legacyRole = Get-TvProp $Item "hashWithLegacyRoleAssignments"
     if ($null -eq $previousLegacyRole -and $null -ne $legacyRole -and $legacyRole -ceq (Get-TvProp $Previous "hash")) { return $true }
@@ -4594,6 +4619,9 @@ function Invoke-TvBackup {
                     try { Set-TvBlob $storageAccount "$backupFolder/$($type.Folder)/$fileName.json" $body $storageToken }
                     catch { $uploadFailed = $true; throw }
                     $record = [ordered]@{ file = "$fileName.json"; hash = Get-TvSnapshotHash $detail }
+                    if ($type.Folder -ceq "AppleAutomatedEnrollment") {
+                        $record.hashWithoutTokenSync = Get-TvSnapshotHash (Get-TvEnrollmentComparison $detail)
+                    }
                     if ($type.Folder -ceq "RoleDefinitions") {
                         $legacyRole = Get-TvRoleAssignmentSnapshot $detail -Legacy
                         if (-not [object]::ReferenceEquals($legacyRole, $detail)) {

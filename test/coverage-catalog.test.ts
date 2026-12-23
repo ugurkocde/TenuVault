@@ -27,7 +27,11 @@ describe("Intune admin center coverage table", () => {
     for (const row of COVERAGE_ROWS) {
       const capabilities = row.folders.map((folder) => restoreCapability(typeForFolder(folder)!))
       if (row.status === "full") expect(capabilities.every((capability) => capability === "create" || capability === "singleton"), row.feature).toBe(true)
-      if (row.status === "reference") expect(capabilities.every((capability) => capability === "metadata" || capability === "none"), row.feature).toBe(true)
+      if (row.feature === "Apple automated device enrollment tokens") {
+        expect(row.status).toBe("reference")
+        expect(row.folders).toEqual(["AppleAutomatedEnrollment"])
+        expect(capabilities).toEqual(["singleton"])
+      } else if (row.status === "reference") expect(capabilities.every((capability) => capability === "metadata" || capability === "none"), row.feature).toBe(true)
     }
   })
 

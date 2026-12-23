@@ -24,9 +24,34 @@ export function comparableSnapshot(value: Json | undefined): Json {
   return result
 }
 
+// Normalize only the comparison view. Graph chooses the order of these collections.
+export function comparisonProfile(profile: Item): Item {
+  const { adminAccountPassword: _password, ...settings } = profile
+  for (const key of ["enabledSkipKeys", "enrollmentTimeAzureAdGroupIds"]) {
+    const values = settings[key]
+    if (Array.isArray(values)) settings[key] = [...new Set(values)].sort()
+  }
+  return settings
+}
+
+// Keep the original fingerprint for verification, including sync fields in older backups.
+export function withoutTokenSync(value: Json | undefined): Json | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value) || !Array.isArray(value.enrollmentProfiles)) return value
+  const token = { ...value }
+  for (const key of ["lastSuccessfulSyncDateTime", "lastSyncTriggeredDateTime", "lastSyncErrorCode", "syncedDeviceCount"]) delete token[key]
+  token.enrollmentProfiles = value.enrollmentProfiles.map(profile => {
+    if (!profile || typeof profile !== "object" || Array.isArray(profile)) return profile
+    return comparisonProfile(profile)
+  }).sort((a, b) => {
+    const left = String((a as Item)?.id), right = String((b as Item)?.id)
+    return left < right ? -1 : left > right ? 1 : 0
+  })
+  return token
+}
+
 /** True when two snapshots hold the same configuration. */
 export function sameSnapshot(a: Json | undefined, b: Json | undefined): boolean {
-  return JSON.stringify(comparableSnapshot(a)) === JSON.stringify(comparableSnapshot(b))
+  return JSON.stringify(comparableSnapshot(withoutTokenSync(a))) === JSON.stringify(comparableSnapshot(withoutTokenSync(b)))
 }
 
 // The 0.5 cloud runbook wrote empty assignment arrays as null and singletons as strings.

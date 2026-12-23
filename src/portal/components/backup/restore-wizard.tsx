@@ -1414,7 +1414,8 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                     const reachesDevices = plan === "overwrite" || plan === "unchecked" || (assignments && (plan === "create" || plan === "recreate"))
                     const passwordWarning = reachesDevices ? passwordResetWarning(state?.snapshot ?? item?.snapshot) : undefined
                     const reviewed = state?.snapshot ?? item?.snapshot
-                    const typeWarning = plan !== "cannot" && plan !== "skip" && item && reviewed && typeof reviewed === "object" && !Array.isArray(reviewed) ? typeForFolder(item.folder)?.previewWarning?.(reviewed as Item) : undefined
+                    const appleEnrollment = item?.folder === "AppleAutomatedEnrollment"
+                    const typeWarning = plan !== "cannot" && (plan !== "skip" || appleEnrollment) && item && reviewed && typeof reviewed === "object" && !Array.isArray(reviewed) ? typeForFolder(item.folder)?.previewWarning?.(reviewed as Item) : undefined
                     return (
                       <li key={path} className="flex items-start justify-between gap-4 px-4 py-3 text-sm">
                         <span className="min-w-0">
@@ -1432,11 +1433,11 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
                           {typeWarning && <span className="block text-xs text-amber-800">{uiKnown(typeWarning)}</span>}
                           {plan === "overwrite" && !!state?.changes?.length && (
                             <ul className="mt-2 space-y-1.5 text-xs">
-                              {state.changes.map((change) => (
-                                <li key={change.label}>
-                                  <span className="text-gray-900">{uiKnown(change.label)}: </span>
+                              {state.changes.map((change, index) => (
+                                <li key={`${change.label}-${index}`}>
+                                  <span className="text-gray-900">{appleEnrollment ? change.label : uiKnown(change.label)}: </span>
                                   {change.restored
-                                    ? <span className="text-gray-700">{ui("restoreWizard.fromInTenantNameNow", { from: change.from, tenantName: tenant.name, to: change.to })}</span>
+                                    ? <span className="text-gray-700">{ui("restoreWizard.fromInTenantNameNow", { from: appleEnrollment ? uiKnown(change.from) : change.from, tenantName: tenant.name, to: appleEnrollment ? uiKnown(change.to) : change.to })}</span>
                                     : <span className="text-gray-500">{item?.folder !== "BuiltInRoleAssignments" || !change.warning ? ui("restoreWizard.staysValueBecauseTheBackup", { value: change.from }) : ui("restoreWizard.staysValue", { value: change.from })}</span>}
                                   {change.warning && <span className="block text-amber-800">{uiKnown(change.warning)}</span>}
                                 </li>

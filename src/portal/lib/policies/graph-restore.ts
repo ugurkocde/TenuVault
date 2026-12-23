@@ -1,3 +1,5 @@
+import { profileBody, profiles, supportedProfile } from "../../../shared/intune/apple-enrollment"
+import { isGraphId } from "../../../shared/security"
 import { CORPORATE_IDENTIFIER_IMPORT, corporateIdentifierImportError, CreateRefusedError } from "../../../shared/intune/corporate-identifiers"
 import { fetchPrecondition } from "../../../shared/fetch-precondition"
 import { bindRestoreConnection, dispatchIdentityRestore, restoreConnectionTenant } from "../../../main/restore/dispatch"
@@ -15,7 +17,7 @@ import { restoreCapability, TUNNEL_MISSING, tunnelConfigurationId, typeForFolder
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 import { buildRestorePlan, buildUpdatePlan, NotRestorableError, RESTORED_COPY_PREFIX, resolveStep, restoreBlocker, writeBlocker, type WriteOperation } from "../../../shared/intune/restore-plan"
 import { assignmentsUnread, detailPath, graphVersion, listPath, locateObject, readObject, type GraphReader } from "../../../shared/intune/read"
-import { comparableSnapshot, sameSnapshot } from "../../../shared/intune/compare"
+import { comparableSnapshot, comparisonProfile, sameSnapshot, withoutTokenSync } from "../../../shared/intune/compare"
 import { savedPolicyId, saveWrite, removeWrite, writeKey, writeRecords } from "../../../main/storage/restore-journal"
 import { describeRequirement, moduleForFolder, restorePermissionBlocker, SERVICES_PAGE, type GrantedPermissions } from "../../../shared/services/modules"
 import { TENANT_ADMIN, adminCenterLink, type AdminLink } from "../../../shared/intune/admin-links"
@@ -163,6 +165,11 @@ export interface GraphRetryOptions {
   beforeAttempt?: () => void
 }
 function matchesCreationFields(expected: Json, actual: Json | undefined): boolean {
+  if (expected && typeof expected === "object" && !Array.isArray(expected) && supportedProfile(expected) &&
+      actual && typeof actual === "object" && !Array.isArray(actual)) {
+    expected = comparisonProfile(expected)
+    actual = comparisonProfile(actual)
+  }
   if (Array.isArray(expected)) return Array.isArray(actual) && expected.length === actual.length && expected.every((entry, index) => matchesCreationFields(entry, actual[index]))
   if (expected && typeof expected === "object") return !!actual && typeof actual === "object" && !Array.isArray(actual) && Object.entries(expected).every(([key, value]) => matchesCreationFields(value, actual[key]))
   return expected === actual
@@ -274,7 +281,7 @@ export function graphCaller(token: string, fetchImpl: typeof fetch = fetch, opti
       const objectId = typeof parsed?.id === "string" && parsed.id.trim() ? parsed.id : undefined
       // An unusable creation ID leaves the outcome uncertain. In particular a
       // group ID must be usable by the live lookup before another POST is safe.
-      const identified = objectId && (path !== "groups" || GUID.test(objectId))
+      const identified = objectId && (path !== "groups" || GUID.test(objectId)) && (!path.endsWith("/enrollmentProfiles") || isGraphId(objectId))
       if (key && response.ok && !importError && (!createsObject || identified)) {
         saveWrite({ key, tenant: options.tenant!, method, path, at: new Date().toISOString(), state: "complete", label,
           ...(callOptions.sourceId ? { sourceId: callOptions.sourceId, copy: callOptions.copy } : {}), ...(objectId ? { objectId } : {}) })
@@ -444,6 +451,7 @@ export class Restorer {
           const { id, object: current } = target
           verifyCurrent?.(current)
           if (target.recreated) this.mappings.remember(type.path, snapshot.id, id)
+          if (target.profileSource) return await this.update(type, path, this.mappings.apply(type, target.profileSource), id, current, assignments)
           if (this.matches({ ...source, id }, current, assignments)) {
             const name = type.singleton?.name ?? current[type.nameKey] ?? current.displayName ?? current.name
             return withNote({ success: true, path, policyId: id, policyName: typeof name === "string" ? name : undefined, action: "unchanged" })
@@ -451,6 +459,7 @@ export class Restorer {
           return withNote(await this.update(type, path, source, id, current, assignments))
         }
       }
+      if (type.folder === "AppleAutomatedEnrollment") return { success: false, path, action: "skipped", retryable: false, error: type.inPlaceOnly }
       if (this.options.mode === "replace") this.options.verifyMissing?.(path)
       if (this.options.mode === "replace" && this.options.recreateMissing === false) return { success: false, path, policyId: typeof snapshot.id === "string" ? snapshot.id : undefined, action: "skipped", missing: true, retryable: false, error: "The object no longer exists in Intune, so it was not recreated." }
       const blocker = restoreBlocker(type, source)
@@ -553,8 +562,25 @@ export class Restorer {
     return exists
   }
 
+  private async checkProfileReferences(body: Item): Promise<void> {
+    const groups = body.enrollmentTimeAzureAdGroupIds ?? []
+    if (!Array.isArray(groups)) throw new Error("The enrollment groups could not be verified.")
+    for (const id of groups) {
+      if (typeof id !== "string" || !GUID.test(id) || await this.existsLive(`groups/${id}`, id) !== true) throw new Error("The enrollment groups could not be verified.")
+    }
+    const token = body.companyPortalVppTokenId
+    if (token != null && token !== "00000000-0000-0000-0000-000000000000" &&
+      (typeof token !== "string" || !GUID.test(token) || await this.existsLive(`deviceAppManagement/vppTokens/${token}`, token) !== true)) {
+      throw new Error("The Company Portal VPP token could not be verified.")
+    }
+  }
+
   private async update(type: IntuneType, path: string, source: Item, id: string, current: Item, assignments: boolean): Promise<RestoreOutcome> {
     const plan = buildUpdatePlan(type, source, id, { includeAssignments: assignments, current })
+    if (type.folder === "AppleAutomatedEnrollment") {
+      if (!plan.length) return this.withWarnings({ success: true, path, policyId: id, action: "unchanged" }, type, source, {}, [], current)
+      for (const step of plan) await this.checkProfileReferences(step.body)
+    }
     // A type that writes only what differs may find nothing it can write, such as a value Intune would reject.
     if (!plan.length) return { success: true, path, policyId: id, policyName: type.singleton?.name, action: "unchanged", warnings: ["Nothing was written: what differs from the backup cannot be restored. Review it in Intune."] }
     const written = plan[0]!.body
@@ -710,12 +736,13 @@ export class Restorer {
       let partial = true
       const earlierSteps = priorSteps + index
       try {
-        response = await this.write(type, stepOperation(step), step.method, step.path, step.body, { onWriteDispatched: () => {
+        response = await this.write(type, stepOperation(step), step.method, step.path, step.body, { ...(step.sourceId && { sourceId: step.sourceId, copy: false }), onWriteDispatched: () => {
           dispatched = this.writeDispatched = true
           if (stepResults) { stepResults[index + 1]!.outcome = "uncertain"; checkpoint() }
         } })
         if (!response.approval) {
           if (response.status < 300) {
+            if (step.sourceId && !isGraphId(response.body?.id)) throw new RestoreReconcileRequired()
             const error = corporateIdentifierImportError(step.path, response.body)
             if (error) {
               const uncertain = !(error instanceof CreateRefusedError)
@@ -780,12 +807,12 @@ export class Restorer {
     // A later step of a new object is held only with a fingerprint too, so completion can check it.
     if ((action === "updated" || objectId) && !baseline && signal.kind !== "pending") return { ...base, error: `${base.error} The live object could not be fingerprinted. Review it before submitting.` }
     // A delete carries no body: the approved request must be the same bodiless DELETE.
-    const exact = (entry: Step): ApprovalStep => ({ method: entry.method, path: entry.path, kind: entry.kind, body: entry.body && entry.method !== "DELETE" ? JSON.stringify(entry.body) : undefined })
+    const exact = (entry: Step): ApprovalStep => ({ method: entry.method, path: entry.path, kind: entry.kind, sourceId: entry.sourceId, body: entry.body && entry.method !== "DELETE" && !entry.path.endsWith("/setDefaultProfile") ? JSON.stringify(entry.body) : undefined })
     // A new copy is listed by the name it gets, not by the name in the backup.
     const created = action === "created" && !objectId && step.method !== "DELETE" ? step.body : undefined
     const name = created?.[type.nameKey] ?? created?.displayName ?? source[type.nameKey] ?? source.displayName ?? source.name
     const link = this.link
-    const record: RestoreApproval = { id: signal.kind === "pending" ? signal.code : randomUUID(), tenantId: context.tenantId, requesterId: context.requesterId, requesterName: context.requesterName, origin: link ? "oib" : "restore", ...(link ? { oib: link } : {}), operationId, auditPlanned, backupPath: path, snapshotId, repairScope: this.options.repairScope,
+    const record: RestoreApproval = { id: signal.kind === "pending" ? signal.code : randomUUID(), tenantId: context.tenantId, requesterId: context.requesterId, requesterName: context.requesterName, origin: link ? "oib" : "restore", ...(link ? { oib: link } : {}), operationId, auditPlanned, backupPath: path, snapshotId: step.sourceId ?? snapshotId, repairScope: this.options.repairScope,
       label: typeof name === "string" ? name : type.label, folder: type.folder, operation: step.kind === "assignments" ? "assign" : step.method === "DELETE" ? "delete" : action === "created" && !objectId ? "create" : "update",
       step: exact(step), remaining: remaining.map(exact), objectId, fingerprint: baseline ? approvalFingerprint(baseline, this.options.assignments) : undefined, submittedAt: new Date().toISOString(), status: signal.kind === "pending" ? "needsApproval" : "justification-required", justification: context.justification ?? "", stepNumber, totalSteps, action, source, assignments: this.options.assignments, mode: this.options.mode }
     if (signal.kind === "pending" && restoreApprovals(context.tenantId).some(entry => entry.id === signal.code)) return { ...base, approvalId: signal.code, approvalState: "submitted", error: "Already submitted for approval" }
@@ -947,6 +974,12 @@ export class Restorer {
   private write(type: IntuneType, operation: WriteOperation, method: "POST" | "PATCH" | "PUT" | "DELETE", path: string, body?: Item, options?: GraphCallOptions): ReturnType<GraphCall> {
     const blocked = writeBlocker(type, operation) ?? (type.folder === "PolicySets" ? restorePermissionBlocker(type.folder, this.options.granted, this.options.clientId) : undefined)
     if (blocked) throw new NotRestorableError(blocked)
+    if (type.folder === "AppleAutomatedEnrollment") {
+      if (!/^deviceManagement\/depOnboardingSettings\/[^/]+\/enrollmentProfiles(?:\/[^/]+(?:\/setDefaultProfile)?)?$/.test(path)) throw new NotRestorableError(type.inPlaceOnly)
+      if (path.endsWith("/setDefaultProfile")) return this.graph(method, path, undefined, options)
+      if (!body || !supportedProfile(body)) throw new NotRestorableError(type.inPlaceOnly)
+      return this.checkProfileReferences(body).then(() => this.graph(method, path, body, options))
+    }
     return this.graph(method, path, body, options)
   }
 }
@@ -1009,10 +1042,45 @@ export async function recreatedLive(graph: GraphCall, type: IntuneType, snapshot
   return undefined
 }
 
+/** Use the original profile ID for journal lookups and only bind a replacement verified in this token. */
+function appleProfileSource(graph: GraphCall, type: IntuneType, snapshot: Item, current: Item): Item {
+  const tenant = restoreConnectionTenant(graph)
+  const path = `${type.path}/${encodeURIComponent(String(current.id))}/enrollmentProfiles`
+  const records = tenant ? writeRecords().reverse().filter(r => r.tenant.toLowerCase() === tenant.toLowerCase() &&
+    r.method === "POST" && r.path === path && !r.copy && r.sourceId) : []
+  const live = profiles(current)
+  const enrollmentProfiles = profiles(snapshot).map(profile => {
+    const { adminAccountPassword: _password, ...clean } = profile
+    if (!tenant || !supportedProfile(clean) || !isGraphId(clean.id) || live.some(p => p.id === clean.id)) return clean
+    const record = records.find(r => r.sourceId === clean.id)
+    if (records.some(r => r.sourceId === clean.id && r.state === "uncertain")) throw new RestoreReconcileRequired()
+    const id = record?.objectId ?? savedPolicyId(tenant, path, clean.id)
+    const match = id && live.find(p => p.id === id)
+    if (!match && record?.state === "reconciled") throw new RestoreReconcileRequired()
+    if (!match) return clean
+    if (match.displayName !== clean.displayName || match["@odata.type"] !== clean["@odata.type"] ||
+      (record?.state === "reconciled" && !matchesCreationFields(profileBody(clean), profileBody(match)))) throw new RestoreReconcileRequired()
+    return { ...clean, id }
+  })
+  return { ...snapshot, enrollmentProfiles }
+}
+
 /** Preview and execution must agree about an existing replacement before offering recreation. */
-export async function resolveReplacement(graph: GraphCall, type: IntuneType, snapshot: Item, allowAlternate = true) {
+export async function resolveReplacement(graph: GraphCall, type: IntuneType, snapshot: Item, allowAlternate = true): Promise<{ id: string; object: Item; recreated: boolean; profileSource?: Item } | undefined> {
   if (typeof snapshot.id !== "string") return undefined
   const original = await readLive(graph, type, snapshot.id)
+  if (type.folder === "AppleAutomatedEnrollment") {
+    let object = original
+    const matches = (entry: Item) => entry.appleIdentifier === snapshot.appleIdentifier && entry.tokenName === snapshot.tokenName
+    if (!object && allowAlternate && typeof snapshot.appleIdentifier === "string" && snapshot.appleIdentifier.trim() &&
+        typeof snapshot.tokenName === "string" && snapshot.tokenName.trim()) {
+      const found = (await liveReader(graph, type).list(type.path)).filter(matches)
+      if (found.length === 1 && isGraphId(found[0]!.id)) object = await readLive(graph, type, found[0]!.id)
+      if (object && !matches(object)) return undefined
+    }
+    if (!object || !isGraphId(object.id)) return undefined
+    return { id: object.id, object, recreated: false, profileSource: appleProfileSource(graph, type, snapshot, object) }
+  }
   if (original) return { id: snapshot.id, object: original, recreated: false }
   if (!allowAlternate) return undefined
   const located = type.locateBy ? await locateLive(graph, type, snapshot) : undefined
@@ -1083,7 +1151,7 @@ function liveReader(graph: GraphCall, type: IntuneType, primaryPath?: string): G
 export { NotRestorableError }
 
 export function approvalFingerprint(value: Item, assignments = true): string {
-  const snapshot = comparableSnapshot(value) as Item
+  const snapshot = comparableSnapshot(withoutTokenSync(value)) as Item
   if (!assignments) delete snapshot.assignments
   return createHash("sha256").update(stableJson(snapshot)).digest("hex")
 }

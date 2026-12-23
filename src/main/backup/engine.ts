@@ -36,7 +36,7 @@ import { INTUNE_TYPES, itemName, typeForFolder, type GraphVersion, type IntuneTy
 import { GraphResponseValidationError } from "../../shared/graph-response-validation"
 import { credentialExpiry, type ExpiringCredential } from "../../shared/intune/expiring"
 import { readEntries, ExpansionRecoveryError, ScopeDiscoveryError, OrganizationResolutionError, organizationReader, graphVersion, detailPath, listPath, listSnapshot, readObject, withMaskedSecrets, type GraphReader } from "../../shared/intune/read"
-import { comparableSnapshot, roleAssignmentSnapshot } from "../../shared/intune/compare"
+import { comparableSnapshot, roleAssignmentSnapshot, withoutTokenSync } from "../../shared/intune/compare"
 import type { BackupItems } from "../../shared/intune/backup-changes"
 import { EVERYTHING, includedTypes, normalizeScope, restorableFolders, type BackupScope } from "../../shared/intune/scope"
 import { backupNeed, canBackUp, DEFAULT_SELECTION, describeRequirement, disabledFolders, MODULES, OMA_SECRET_RESTORE_SCOPE, moduleForFolder, SERVICES_PAGE, signedInOnly, type Requirement, type ServiceSelection, type SignInMode } from "../../shared/services/modules"
@@ -1345,6 +1345,7 @@ export class BackupEngine {
         items[`${type.folder}/${item.id}`] = {
           file: `${fileName}.json`,
           hash: snapshotHash(detail),
+          ...(type.folder === "AppleAutomatedEnrollment" ? { hashWithoutTokenSync: snapshotHash(withoutTokenSync(detail) as Item) } : {}),
           sha256: createHash("sha256").update(body).digest("hex"),
           // What versions that could not read this type's assignments recorded, to compare with their backups.
           ...(type.assignmentsFormerlyExpanded ? { hashWithEmptyAssignments: snapshotHash({ ...detail, assignments: [] }) } : {}),

@@ -1,4 +1,4 @@
-import { comparableSnapshot, sameSnapshot } from "../../shared/intune/compare"
+import { comparableSnapshot, sameSnapshot, withoutTokenSync } from "../../shared/intune/compare"
 import { compareBackups, comparable, itemsOf, type ItemChange } from "../../shared/intune/backup-changes"
 import { parseBackupName } from "../../shared/intune/backup-names"
 import { manifestStatus, stoppedEarly } from "../../shared/intune/backup-status"
@@ -33,7 +33,7 @@ export function liveFields(before: Item, after: Item, maxBytes = 16 * 1024) {
       }
     } else changes.push({ field, oldValue, newValue })
   }
-  visit(comparableSnapshot(redactMcpPayload(before) as Json), comparableSnapshot(redactMcpPayload(after) as Json), "")
+  visit(comparableSnapshot(redactMcpPayload(withoutTokenSync(before)) as Json), comparableSnapshot(redactMcpPayload(withoutTokenSync(after)) as Json), "")
   if (!changes.length && !sameSnapshot(before, after)) changes.push({ field: "Redacted settings", oldValue: REDACTED, newValue: REDACTED })
   return limitFields(changes, maxBytes)
 }

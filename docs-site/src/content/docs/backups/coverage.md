@@ -152,7 +152,8 @@ Apps are the slowest type to include in a configuration backup. This backup does
 | Windows Autopilot devices | No | Serial number, manufacturer, model, group tag, purchase order, assigned user and device name of every registered device. Hardware hashes are not included: Microsoft Graph does not return them. See [Windows Autopilot devices](#windows-autopilot-devices). |
 | Corporate device identifiers | No | IMEI, serial number, and manufacturer, model and serial number identifiers with their description. A deleted identifier is imported again on restore. Counted as items, not policies. |
 | Apple user enrollment profiles | Yes | |
-| Apple automated device enrollment tokens and profiles | No | Token details and enrollment profiles, kept for reference. Restore does not recreate them; upload the Apple token again in Intune. |
+| Apple automated device enrollment profiles (iOS/iPadOS and macOS) | No | [Restore profiles in place](/restore/intune/#apple-automated-device-enrollment) under an existing token in the same tenant. |
+| Apple automated device enrollment tokens | No | Token details are kept for reference. Upload the token in Intune if it is missing. |
 | Android Enterprise enrollment profiles | No | The profile settings. A restored profile gets a new enrollment token that is valid for 90 days. |
 | Device categories | No | In a scheduled backup made by the [Backup Reader](/backups/backup-reader/), only with its optional device inventory permission; otherwise left out |
 | Terms and conditions | Yes | |
@@ -204,7 +205,7 @@ Entra ID configuration stores people by ID, excluding subject descriptions and r
 * **App installer files in configuration backups.** These backups save app details only. Capture supported Win32 installers separately with [App Backup](/apps/app-backup/).
 * **Built-in objects Intune recreates itself:** remediations provided by Microsoft, built-in app categories, built-in scope tags and the permissions of built-in Intune roles. The assignments of built-in roles are backed up.
 * **The content of imported ADMX files.** File details are kept for reference.
-* **The Apple automated device enrollment token.** Its details and profiles are kept for reference, but the token has to be uploaded again in Intune.
+* **The Apple automated device enrollment token.** Restore leaves the token untouched. Upload it in Intune before restoring its profiles.
 * **Android Enterprise enrollment tokens.** A restored profile gets a new token.
 * **The full inventory of groups that assignments target**, unless the opt-in Groups area of Entra ID is on. Assignments are saved as references to groups, plus a snapshot of each referenced group when group read access is available. See [Entra ID backups](/backups/entra/#groups-assigned-in-intune).
 * **Other tenant-wide Intune settings** that Microsoft Graph returns with the compliance policy settings, such as log collection, Autopilot diagnostics, Android device administrator enrollment and derived credentials.
