@@ -7,7 +7,7 @@ if ($null -ne $fixture.searchSeconds) { $script:AuditArchiveSearchSeconds = $fix
 $script:notes = [System.Collections.Generic.List[string]]::new()
 $script:reads = [System.Collections.Generic.List[string]]::new()
 # Lists ordinary backups only, like the runbook.
-function Get-TvBackupFolders { return @($fixture.folders | Where-Object { $_ -match '^backup-\d' }) }
+function Get-TvBackupFolders { if ($fixture.listMs) { Start-Sleep -Milliseconds $fixture.listMs }; return @($fixture.folders | Where-Object { $_ -match '^backup-\d' }) }
 function Read-TvPlainJson {
     param($Context, $BlobName, $BudgetMs)
     $data = $fixture.files[$BlobName]

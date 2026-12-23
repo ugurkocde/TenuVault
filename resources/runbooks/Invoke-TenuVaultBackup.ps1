@@ -3792,6 +3792,8 @@ function Save-TvIntuneAuditArchive {
     $expired = $null
     $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     # A slow read ends with the search, so there is always time left to read events.
+    # It starts after the listing, like in the app: a slow listing would otherwise leave no time to read any archive.
+    $folders = @(Get-TvBackupFolders $Context -Deadline $Deadline | Sort-Object -Descending -CaseSensitive -Unique)
     $searchEnd = [DateTime]::UtcNow.AddSeconds($script:AuditArchiveSearchSeconds)
     if ($Deadline -lt $searchEnd) { $searchEnd = $Deadline }
     # Saving some events again is better than never getting past a long history without an archive.
@@ -3803,7 +3805,7 @@ function Save-TvIntuneAuditArchive {
         $Notes.Add($(if ($null -eq $checkpoint) { "Stopped looking for an earlier Intune audit archive at $name. The archive starts with the whole history." }
             else { "Stopped looking for Intune audit events that are already saved at $name. Some may be saved again." }))
     }
-    foreach ($name in @(Get-TvBackupFolders $Context -Deadline $Deadline | Sort-Object -Descending -CaseSensitive -Unique)) {
+    foreach ($name in $folders) {
         if ($name -eq $Folder) { continue }
         $date = [DateTimeOffset]::MinValue
         if (-not [DateTimeOffset]::TryParse((Get-TvBackupTimestamp $name), [ref]$date)) { continue }
