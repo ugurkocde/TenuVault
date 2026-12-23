@@ -431,6 +431,20 @@ $output = @(Invoke-TvBackup)
 Write-Output (@{ scenario = "tunnel"; calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
 $script:remoteHelpRefused = $false
 
+[Environment]::SetEnvironmentVariable("TenuVaultIncludeCloudPki", "true")
+$script:listResponses = @{
+    "/beta/deviceManagement/cloudCertificationAuthority" = @{ value = @(@{ id = "ca"; displayName = "Root" }) }
+    "/beta/deviceManagement/cloudCertificationAuthority/ca" = @{ id = "ca"; displayName = "Root"; certificationAuthorityStatus = "active"; validityEndDateTime = "2027-01-01T00:00:00Z"; certificateSigningRequest = "omit"; versions = @("omit"); leafCertificates = @("omit") }
+}
+foreach ($permission in @("DeviceManagementConfiguration.Read.All", "DeviceManagementCloudCA.Read.All")) {
+    $script:calls.Clear()
+    $script:OutcomeSent = $false
+    $script:graphRoles = @($permission)
+    $output = @(Invoke-TvBackup)
+    Write-Output (@{ scenario = "pki-$permission"; calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
+}
+[Environment]::SetEnvironmentVariable("TenuVaultIncludeCloudPki", $null)
+
 # An opted-in tenant without Windows 365 leaves one availability notice and keeps its other coverage.
 $script:calls.Clear()
 $script:OutcomeSent = $false

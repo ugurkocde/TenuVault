@@ -678,7 +678,7 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
 
   it("flags deployed runbooks that predate support for the latest Intune types", () => {
     const version = RUNBOOK_VERSION
-    expect.soft(version).toBe("1.17.0")
+    expect.soft(version).toBe("1.18.0")
     expect.soft(cloudRunbookNeedsUpgrade("1.6.1")).toBe(true)
     expect.soft(cloudRunbookNeedsUpgrade("1.5.0")).toBe(true)
     expect(PLAIN_CLOUD_RUNBOOK).toBe("1.2.0")
@@ -822,6 +822,20 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
       Status: "Success", Coverage: "Complete", SkippedTypes: ["RemoteHelpSettings"],
       Outcomes: expect.arrayContaining([expect.objectContaining({ Folder: "RemoteHelpSettings", Outcome: "skipped", Cause: "license" })]),
     })
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("reads Cloud PKI only with opt-in and consent and excludes signing material", () => {
+    const runs = runPlainFixture()
+    const requests = (run: Run) => run.calls.filter(call => call.uri.includes("/cloudCertificationAuthority"))
+    expect(requests(runs[0]!)).toEqual([])
+    const missing = runs.find(entry => entry.scenario === "pki-DeviceManagementConfiguration.Read.All")!
+    expect(requests(missing)).toEqual([])
+    expect(missing.output!.filter(message => message.includes("DeviceManagementCloudCA.Read.All"))).toHaveLength(1)
+    const allowed = runs.find(entry => entry.scenario === "pki-DeviceManagementCloudCA.Read.All")!
+    expect(requests(allowed)).toHaveLength(2)
+    const saved = allowed.calls.find(call => call.method === "Put" && call.uri.includes("/CloudPkiAuthorities/"))!.body!
+    expect(JSON.parse(saved)).toMatchObject({ id: "ca", displayName: "Root", certificationAuthorityStatus: "active", validityEndDateTime: "2027-01-01T00:00:00Z" })
+    expect(saved).not.toContain("omit")
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("only reads Windows 365 when opted in and keeps other coverage complete when it is unavailable", () => {

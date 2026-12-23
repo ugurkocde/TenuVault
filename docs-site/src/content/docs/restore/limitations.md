@@ -45,6 +45,10 @@ The **Backup & Restore** configuration wizard disables selection for backup-only
 | A file in the backup that is not a known Intune type | "This backup file is not an Intune type TenuVault can restore." | Recreate the object manually in Intune. |
 | A snapshot TenuVault cannot read | "The backup file could not be read." or "This snapshot could not be assessed." | See [Troubleshooting](/troubleshooting/#restore). |
 
+### Cloud PKI
+
+A backup records certification authority settings for comparison. It cannot recover the private signing key, so a restore never creates or changes an authority.
+
 ### Microsoft Tunnel and Remote Help
 
 Restore Microsoft Tunnel configurations before their sites. A site cannot be restored if its configuration is missing or unreadable. Replacing either changes live VPN connections. After recreating a site, install or register its servers again.

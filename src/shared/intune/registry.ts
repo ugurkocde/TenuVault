@@ -31,6 +31,7 @@ export type Area =
   | "App protection and configuration"
   | "Enrollment"
   | "Windows 365"
+  | "Cloud PKI"
   | "Tenant administration"
   | "Conditional Access"
   | "Users and devices"
@@ -1284,6 +1285,26 @@ export const INTUNE_TYPES: IntuneType[] = [
     keep: [
       "displayName", "type", "connectionType", "managedBy", "subscriptionId", "subscriptionName", "resourceGroupId", "virtualNetworkId", "virtualNetworkLocation", "subnetId",
       "adDomainName", "adDomainUsername", "domainJoinCredential.domainUserPrincipalName", "organizationalUnit", "scopeIds",
+    ],
+  },
+
+  {
+    folder: "CloudPkiAuthorities",
+    label: "Cloud PKI certification authorities",
+    area: "Cloud PKI",
+    path: "deviceManagement/cloudCertificationAuthority",
+    detailEnvelope: { beta: "valueObject" },
+    nameKey: "displayName",
+    inventory: true,
+    restore: "metadata",
+    limitation: "A Cloud PKI certification authority depends on a private signing key that the backup cannot recover. Restore never creates or changes an authority.",
+    keep: [
+      "displayName", "description", "cloudCertificationAuthorityType", "certificationAuthorityStatus", "commonName",
+      "organizationName", "organizationUnit", "countryName", "stateName", "localityName",
+      "subjectName", "issuerCommonName", "rootCertificateCommonName", "certificationAuthorityIssuerId", "serialNumber",
+      "thumbprint", "validityStartDateTime", "validityEndDateTime", "validityPeriodInYears", "certificateKeySize",
+      "cloudCertificationAuthorityHashingAlgorithm", "keyPlatform", "extendedKeyUsages", "certificateRevocationListUrl", "ocspResponderUri",
+      "certificateDownloadUrl", "scepServerUrl", "roleScopeTagIds",
     ],
   },
 

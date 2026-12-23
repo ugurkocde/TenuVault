@@ -54,7 +54,7 @@ describe("The three services and their facts", () => {
     const entra = MODULE_BY_ID.get("entra")!
     expect(entra.areas.filter((area) => area.optIn).map((area) => area.id)).toEqual(["groups", "usersAndDevices"])
     expect(entra.areas.filter((area) => area.personalData).map((area) => area.id)).toEqual(["groups", "usersAndDevices"])
-    expect(MODULE_BY_ID.get("intune")!.areas.filter(area => area.optIn).map(area => area.id)).toEqual(["windows365"])
+    expect(MODULE_BY_ID.get("intune")!.areas.filter(area => area.optIn).map(area => area.id)).toEqual(["windows365", "cloudPki"])
     expect(MODULE_BY_ID.get("conditionalAccess")!.areas.some(area => area.optIn)).toBe(false)
   })
 })

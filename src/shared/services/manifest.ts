@@ -315,7 +315,7 @@ export function readerScriptArguments(roles: readonly string[]): string {
  * The parameters for the first setup of a tenant's Backup Reader, with a leading space: the
  * services the tenant backs up. A tenant with Intune, with or without Conditional Access, gets none,
  * so its reader starts with the five Intune permissions as before and Conditional Access stays a
- * permission the admins agree on. The command includes Windows 365 when enabled.
+ * permission the admins agree on. The command includes enabled optional Intune areas.
  */
 export function readerSetupArguments(selection: ServiceSelection): string {
   const on = MODULES.filter((module) => selection.services.includes(module.id) && module.areas.some((area) => area.folders.length)).map((module) => module.id)

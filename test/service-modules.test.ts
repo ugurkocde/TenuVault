@@ -17,7 +17,7 @@ const SETUP_DEFAULT = [
   "DeviceManagementScripts.ReadWrite.All", "DeviceManagementRBAC.ReadWrite.All", "DeviceManagementManagedDevices.Read.All",
 ]
 
-const windows365 = MODULE_BY_ID.get("intune")!.areas.find(area => area.id === "windows365")!
+const optionalIntune = MODULE_BY_ID.get("intune")!.areas.filter(area => area.optIn).flatMap(area => area.folders)
 
 describe("Service modules", () => {
   it("puts every registry type in exactly one module area", () => {
@@ -42,6 +42,13 @@ describe("Service modules", () => {
     expect(intune!.restore).toBe("partial")
     const devices = intune!.areas.find((area) => area.folders.includes("DeviceCategories"))!
     expect(devices).toMatchObject({ backup: true, restore: false, missingRestore: [["DeviceManagementManagedDevices.ReadWrite.All"]] })
+  })
+
+  it("does not require restore permissions for the Cloud PKI inventory", () => {
+    const permissions = delegated(...SETUP_DEFAULT, "DeviceManagementManagedDevices.ReadWrite.All", "DeviceManagementCloudCA.Read.All")
+    const [intune] = checkModules(permissions, MODULES, { services: ["intune"], areas: { intune: ["cloudPki"] } })
+    expect(intune).toMatchObject({ backup: "ready", restore: "ready" })
+    expect(intune!.areas.find(area => area.label === "Cloud PKI")).toMatchObject({ backup: true, restore: false })
   })
 
   it("treats read-only consent as backup without restore, and names what is missing", () => {
@@ -71,12 +78,12 @@ describe("Service modules", () => {
     expect(writePermissionBlocker([], undefined)).toBeUndefined()
   })
 
-  it("leaves only opt-in Windows 365 out of Intune backups for a tenant that has made no choice", () => {
+  it("leaves Windows 365 and Cloud PKI out of Intune backups for a tenant that has made no choice", () => {
     expect(DEFAULT_SELECTION.services).toEqual(["intune"])
-    expect(disabledFolders(DEFAULT_SELECTION).slice(windows365.folders.length, windows365.folders.length + 3)).toEqual(["NamedLocations", "AuthenticationStrengths", "ConditionalAccessPolicies"])
-    expect(disabledFolders(DEFAULT_SELECTION)).toEqual([...windows365.folders, ...MODULES.filter(module => module.id !== "intune").flatMap(module => module.areas.flatMap(area => area.folders))])
+    expect(disabledFolders(DEFAULT_SELECTION).slice(optionalIntune.length, optionalIntune.length + 3)).toEqual(["NamedLocations", "AuthenticationStrengths", "ConditionalAccessPolicies"])
+    expect(disabledFolders(DEFAULT_SELECTION)).toEqual([...optionalIntune, ...MODULES.filter(module => module.id !== "intune").flatMap(module => module.areas.flatMap(area => area.folders))])
     for (const type of INTUNE_TYPES.filter(type => moduleForFolder(type.folder)?.module.id === "intune")) {
-      expect(disabledFolders(DEFAULT_SELECTION).includes(type.folder)).toBe(windows365.folders.includes(type.folder))
+      expect(disabledFolders(DEFAULT_SELECTION).includes(type.folder)).toBe(optionalIntune.includes(type.folder))
     }
   })
 
@@ -88,8 +95,8 @@ describe("Service modules", () => {
     const entra = MODULES.find((module) => module.id === "entra")!
     const optIn = entra.areas.filter((area) => area.optIn)
     expect(optIn.map((area) => area.id)).toEqual(["groups", "usersAndDevices"])
-    expect(disabledFolders({ services: ["intune", "conditionalAccess", "entra"] })).toEqual([...windows365.folders, ...optIn.flatMap((area) => area.folders)])
-    expect(disabledFolders({ services: ["intune", "conditionalAccess", "entra"], areas: { intune: ["windows365"], entra: optIn.map((area) => area.id) } })).toEqual([])
+    expect(disabledFolders({ services: ["intune", "conditionalAccess", "entra"] })).toEqual([...optionalIntune, ...optIn.flatMap((area) => area.folders)])
+    expect(disabledFolders({ services: ["intune", "conditionalAccess", "entra"], areas: { intune: ["windows365", "cloudPki"], entra: optIn.map((area) => area.id) } })).toEqual([])
     // An opt-in area follows its own switch, not only its service.
     expect(disabledFolders({ services: ["entra"] })).toContain("Groups")
     expect(disabledFolders({ services: ["entra"], areas: { entra: ["groups"] } })).not.toContain("Groups")
@@ -137,7 +144,7 @@ describe("Folder names across services", () => {
 describe("Module settings", () => {
   it("keeps Intune on until the admin turns it off, and refuses a service it does not know", () => {
     const settings = new ModuleSettings(memoryStore())
-    expect(settings.get("Tenant").intune).toEqual({ enabled: true, connection: "default", access: "backup", areas: { windows365: false } })
+    expect(settings.get("Tenant").intune).toEqual({ enabled: true, connection: "default", access: "backup", areas: { windows365: false, cloudPki: false } })
     expect(settings.set("tenant", "intune", false).intune.enabled).toBe(false)
     expect(() => settings.set("tenant", "unknown", true)).toThrow(/turned on or off/)
     expect(() => settings.set("tenant", "intune", "no")).toThrow(/turned on or off/)
