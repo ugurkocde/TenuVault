@@ -1,13 +1,13 @@
 "use client"
 
 import { toast } from "@desktop/lib/toast"
-import { uiKnown, useUiText } from "@desktop/lib/i18n"
+import { uiKnown, uiLocale, useUiText } from "@desktop/lib/i18n"
 import { TenantPrompt } from "@desktop/components/TenantPrompt"
 import { LEGACY_COMPARISON_NOTICE } from "../../../../shared/intune/backup-read-coverage"
 
 import { BackupCoverage, BackupTypeDetails } from "@desktop/components/BackupCoverage"
 import { COVERAGE_ISSUE_TEXT, groupBackupCoverage } from "../../../../shared/services/backup-coverage"
-import { LargeContents } from "~/components/backup/large-inventory"
+import { InventoryDialog } from "~/components/backup/large-inventory"
 import { ServiceBackupNotice } from "../../../../renderer/components/ServiceBackupNotice"
 
 import { useEffect, useMemo, useRef, useState } from "react"
@@ -747,6 +747,7 @@ interface BackupDetailsProps {
 /** Everything known about one backup, from its metadata and file listing. */
 function BackupDetails({ credentials, service, backup, first, storageAccountName, downloading, exportingDevices, onChanges, onDownload, onDownloadOrdinary, onExportDevices, onRestore, auditTenant, ref }: BackupDetailsProps) {
   const ui = useUiText()
+  const [browsing, setBrowsing] = useState<string | null>(null)
   const kind = statusKind(backup.status)
   // Damaged or unreadable files of this backup on this device: nothing can be read from it.
   const unavailable = backup.status === "unavailable"
@@ -794,6 +795,10 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
       }
     }),
   }))
+  // Directory objects are saved in their own index instead of the manifest, and only a complete index can be listed.
+  const canBrowse = (type: { folder: string; volume?: "large"; count: number }) => type.volume === "large" && type.count > 0 && !unavailable
+    && Boolean(backup.largeInventory || backup.companionId) && !unread.has(type.folder) && !leftOut(type.folder)
+  const browsable = groups.flatMap(group => group.areas.flatMap(area => area.rows.filter(canBrowse)))
   const failed = new Set(backup.failedTypes ?? [])
   const skipped = new Set(backup.skippedTypes ?? [])
   const recordedCoverage = !unavailable && backup.scope?.included !== undefined && backup.readableTypes !== undefined
@@ -917,7 +922,7 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
         <BackupCoverage coverage={coverage.filter(row => service === "all" || service === row.service)} emptyLabel={ui("backup.notIncluded")} countsOnly />
       </div>}
 
-      {(backup.largeInventory || backup.companionId) && <LargeContents key={`${String(credentials.tenantId)}/${String(credentials.storageAccountName)}/${backup.companionId ?? backup.id}`} credentials={credentials} backupId={backup.companionId ?? backup.id} service={service} />}
+      <InventoryDialog credentials={credentials} backupId={backup.companionId ?? backup.id} timestamp={backup.timestamp} types={browsable} folder={browsing} onFolderChange={setBrowsing} onClose={() => setBrowsing(null)} />
       <div className="grid grid-cols-1 gap-8 md:grid-cols-2">
         <div>
           <h3 className="mb-3 text-xs font-medium text-gray-500">{ui("backup.contents")}</h3>
@@ -934,13 +939,13 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
                 {group.areas
                   .filter((entry) => !entry.excluded)
                   .map((entry) => (
-                    <details key={entry.area} className="group rounded-xl bg-gray-50 px-3 py-2.5 text-sm">
+                    <details key={entry.area} open={entry.rows.some(canBrowse) || undefined} className="group rounded-xl bg-gray-50 px-3 py-2.5 text-sm">
                       <summary className="flex cursor-pointer list-none items-center justify-between">
                         <span className="text-gray-700">{uiKnown(entry.area)}</span>
-                        {entry.count > 0 && <span className="font-medium text-gray-900">{entry.count}</span>}
+                        {entry.count > 0 && <span className="font-medium text-gray-900">{entry.count.toLocaleString(uiLocale())}</span>}
                       </summary>
                       <ul className="mt-2 space-y-1 border-t border-gray-100 pt-2 text-xs">
-                        {entry.rows.map((type) => (
+                        {[...entry.rows].sort((a, b) => Number(canBrowse(b)) - Number(canBrowse(a))).map((type) => (
                           <li key={type.folder} className="flex items-start justify-between gap-2 text-gray-600">
                             <span>{capitalize(uiKnown(type.label))}</span>
                             <span className="min-w-0 text-right">
@@ -949,7 +954,12 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
                                   {exportingDevices ? ui("backup.exporting") : ui("common.exportCsv")}
                                 </button>
                               )}
-                              {type.count > 0 && <span className="ml-2">{type.count}</span>}
+                              {canBrowse(type) && (
+                                <button type="button" className="font-medium text-blue-700 underline" aria-label={ui("largeInventory.browseType", { type: uiKnown(type.label) })} onClick={() => setBrowsing(type.folder)}>
+                                  {ui("largeInventory.browse")}
+                                </button>
+                              )}
+                              {type.count > 0 && <span className="ml-2">{type.count.toLocaleString(uiLocale())}</span>}
                               {type.status && <span className="block break-words text-gray-500">{type.status}</span>}
                             </span>
                           </li>

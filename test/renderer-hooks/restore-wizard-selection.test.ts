@@ -511,6 +511,53 @@ it("shows the chosen backup's items while its linked large backup is still loadi
   expect(container.textContent).toContain("Configuration profile")
 })
 
+it("finds directory objects on every page and lists them for review, not selection", async () => {
+  const companion = { largePage: 0, hasMore: true, content: { groups: [{ folder: "Groups", label: "group", area: "Entra ID", count: 5000, policies: [{ path: "backup-large-1/Groups/g.json", displayName: "Team" }] }] } }
+  const searches: any[] = []
+  let failing = false
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? "{}"))
+    if (String(input).endsWith("/api/list-backup-contents")) {
+      if (body.largeFolder) {
+        searches.push(body)
+        if (failing) return Response.json({ error: "Storage unavailable." }, { status: 500 })
+        return Response.json({ count: 5000, next: null, items: [{ id: "g", name: "Team" }, { id: "far", name: "Team Berlin" }] })
+      }
+      return Response.json(body.backupId === "backup-large-1" ? companion : contents)
+    }
+    if (String(input).endsWith("/api/restore-preview")) return Response.json(body.backupId === "backup-large-1" ? { items: [{ path: "backup-large-1/Groups/g.json", name: "Team" }] } : preview)
+    return Response.json({})
+  }))
+  const container = document.body.appendChild(document.createElement("div"))
+  const root = createRoot(container)
+  roots.push(root)
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(RestoreWizard, {
+    tenant: { name: "Contoso", credentials: { tenantId: "tenant", appId: "app", clientSecret: "" }, storageAccountName: "tvlocal-tenant" },
+    backups: [{ id: "backup-1", companionId: "backup-large-1", timestamp: "2026-10-16T02:00:00Z", type: "manual", status: "Completed", totalPolicies: 3, counts: { Groups: 5000 }, scope: null, size: 1, duration: 4, changes: null, comparedWith: null }],
+    initialBackupId: "backup-1", community: false, canCopyToTenants: false, copyCandidates: [],
+  }))))
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+  const search = async (value: string) => {
+    const input = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 350)) })
+  }
+  await search("team")
+  expect(searches).toMatchObject([{ backupId: "backup-large-1", largeFolder: "Groups", largePage: 0, largeSearch: "team" }])
+  // The match already on this page is listed once.
+  expect(itemBoxes(container).map(box => box.closest("label")!.querySelector("span span")!.textContent)).toEqual(["Team", "Team Berlin"])
+  expect(itemBoxes(container).at(-1)!.disabled).toBe(true)
+  await search("")
+  expect(container.textContent).not.toContain("Team Berlin")
+  failing = true
+  await search("team")
+  expect(container.textContent).toContain("Not every inventory page could be searched.")
+  expect(container.textContent).toContain("Team")
+})
+
 it("keeps the chosen backup's items and selections when a later page of its linked large backup fails", async () => {
   const companion = { largePage: 0, hasMore: true, content: { groups: [{ folder: "Groups", label: "group", area: "Entra ID", count: 5000, policies: [{ path: "backup-large-1/Groups/g.json", displayName: "Team" }] }] } }
   let failSecond!: () => void
@@ -533,7 +580,7 @@ it("keeps the chosen backup's items and selections when a later page of its link
     initialBackupId: "backup-1", community: false, canCopyToTenants: false, copyCandidates: [],
   }))))
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
-  expect(container.textContent).toContain(`Inventory page 1. Directory inventory in this backup: ${(5000).toLocaleString()} objects. Search and selection apply to the 3 items on this page.`)
+  expect(container.textContent).toContain(`Inventory page 1. Directory inventory in this backup: ${(5000).toLocaleString()} objects. Search covers all pages. Selection applies to the 3 items on this page.`)
   expect(container.textContent).toContain("Recovery readiness for 3 items on this page")
   expect(container.textContent).toContain("0 of 3 items on this page selected")
   await act(async () => buttonNamed(container, "Next page")!.click())
@@ -697,10 +744,10 @@ it("keeps later pages of a chosen large backup reachable when its first page can
   const settle = async () => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) }) }
   await settle()
   expect(container.textContent).toContain("Inventory shard 0 is missing.")
-  expect(container.textContent).toContain("Inventory page 1. Search and selection apply to the 0 items on this page.")
+  expect(container.textContent).toContain("Inventory page 1. Search covers all pages. Selection applies to the 0 items on this page.")
   await act(async () => buttonNamed(container, "Next page")!.click())
   await settle()
-  expect(container.textContent).toContain(`Inventory page 2. Directory inventory in this backup: ${(5001).toLocaleString()} objects. Search and selection apply to the 1 item on this page.`)
+  expect(container.textContent).toContain(`Inventory page 2. Directory inventory in this backup: ${(5001).toLocaleString()} objects. Search covers all pages. Selection applies to the 1 item on this page.`)
   expect(container.textContent).toContain("Recovery readiness for 1 item on this page")
   expect(container.textContent).toContain("0 of 1 item on this page selected")
   expect(container.textContent).toContain("Later team")

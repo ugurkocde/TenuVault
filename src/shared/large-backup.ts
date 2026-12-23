@@ -2,6 +2,8 @@
 export const LARGE_SHARD_ITEMS = 1000
 export const LARGE_MAX_ITEMS = 500_000
 export const LARGE_MAX_SHARDS = LARGE_MAX_ITEMS / LARGE_SHARD_ITEMS
+/** A search answer is full at this many objects. */
+export const LARGE_SEARCH_MATCHES = 200
 export const LARGE_DISPLAY_NAME_MAX = 1024
 export const LARGE_TYPE_MS = 2 * 60 * 60_000
 export const LARGE_TYPE_REQUESTS = 250_000
