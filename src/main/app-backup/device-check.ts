@@ -1,3 +1,4 @@
+import { inspectMacDevice } from "./macos-helper"
 import { execFile } from "node:child_process"
 import { join } from "node:path"
 import type { RecoveryDeviceStatus } from "../../shared/app-sources/types"
@@ -56,6 +57,11 @@ export function observeWindowsEnrollment(timeoutMs = 15_000): Promise<Enrollment
 export async function checkRecoveryDevice(tenant: string, account: () => Promise<string>, options: { platform?: RecoveryDeviceStatus["platform"]; probe?: () => Promise<EnrollmentObservation> } = {}): Promise<RecoveryDeviceStatus> {
   const platform = options.platform ?? process.platform as RecoveryDeviceStatus["platform"]
   sourceTenant(tenant)
+  if (platform === "darwin") {
+    const mac = await inspectMacDevice()
+    return { ...unknown(platform), mac, enrollment: mac.mdm === "not-enrolled" ? "not-enrolled" : "unknown",
+      reason: "The local Mac check cannot confirm the selected tenant or authorize installer access." }
+  }
   if (platform !== "win32") return { ...unknown(platform), reason: "Device checks require a Windows PC enrolled in the selected tenant. Installer access is checked when Backup starts." }
   try {
     const id = sourceTenant(await account())

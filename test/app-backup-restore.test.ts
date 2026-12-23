@@ -1,3 +1,5 @@
+import { simulatedAppDestination as destination } from "./helpers/app-restore-destination"
+import { PKG, DMG, installers, type InstallerType } from "../src/shared/app-sources/installers"
 import { afterEach, beforeAll, afterAll, describe, expect, it, vi } from "vitest"
 import { createCipheriv, createHash, createHmac, randomBytes, randomUUID } from "node:crypto"
 import { mkdtemp, readFile, rm, writeFile, readdir, mkdir } from "node:fs/promises"
@@ -40,48 +42,18 @@ const roots: string[] = []
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true }) })
 async function* stream(buffer: Buffer) { for (let i = 0; i < buffer.length; i += 997) yield buffer.subarray(i, i + 997) }
 async function fixture(configuration: AppRestoreSnapshot | null = snapshot, large = false) {
+  const zip = new JSZip(); zip.file("setup.exe", randomBytes(large ? 5 * 1024 ** 2 : 128000)); const plain = await zip.generateAsync({ type: "nodebuffer", compression: "STORE" })
+  return captureFixture(plain, identity.appType, configuration)
+}
+async function captureFixture(plain: Buffer, appType: InstallerType, configuration: AppRestoreSnapshot | null) {
   const root = await mkdtemp(join(tmpdir(), "app-restore-")); roots.push(root)
   const master = randomBytes(32), store = new AppSourceStore(root, () => [master])
-  const zip = new JSZip(); zip.file("setup.exe", randomBytes(large ? 5 * 1024 ** 2 : 128000)); const plain = await zip.generateAsync({ type: "nodebuffer", compression: "STORE" })
   const key = randomBytes(32), iv = randomBytes(16), macKey = randomBytes(32), cipher = createCipheriv("aes-256-cbc", key, iv)
   const encrypted = Buffer.concat([cipher.update(plain), cipher.final()]), mac = createHmac("sha256", macKey).update(iv).update(encrypted).digest()
   const profile: ContentEncryption = { profileIdentifier: "ProfileVersion1", encryptionKey: key.toString("base64"), initializationVector: iv.toString("base64"), macKey: macKey.toString("base64"), mac: mac.toString("base64"), fileDigest: createHash("sha256").update(plain).digest("base64"), fileDigestAlgorithm: "SHA256" }
-  const source = await store.capture(identity, identity, stream(Buffer.concat([mac, iv, encrypted])), profile, plain.length, "Example", undefined, configuration ?? undefined)
+  const expected = { ...identity, appType }
+  const source = await store.capture(expected, expected, stream(Buffer.concat([mac, iv, encrypted])), profile, plain.length, "Example", undefined, configuration ?? undefined)
   return { root, master, store, source, plain }
-}
-function destination() {
-  let app: Record<string, unknown> | null = null, versions = 0, file: Record<string, unknown> | null = null, wire: Buffer = Buffer.alloc(0)
-  let failCreateResponse = false, assigned = false
-  const blocks = new Map<string, Buffer>(), appId = randomUUID(); let fileId = randomUUID()
-  const calls: Array<[string, string, Record<string, unknown> | undefined]> = []
-  const fetcher = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(String(input)); expect(init?.headers).not.toHaveProperty("authorization")
-    if (url.searchParams.get("comp") === "block") blocks.set(url.searchParams.get("blockid")!, Buffer.from(init?.body as Uint8Array))
-    else { const ids = [...String(init?.body).matchAll(/<Latest>([^<]+)<\/Latest>/g)].map(m => m[1]!); wire = Buffer.concat(ids.map(id => blocks.get(id)!)) }
-    return new Response(null, { status: 201 })
-  })
-  const graph: RestoreGraph = vi.fn(async (method, url, body) => {
-    calls.push([method, url, body]); const path = new URL(url).pathname
-    if (path.endsWith("/mobileApps")) {
-      if (method === "POST") { app = { ...body, id: appId }; if (failCreateResponse) { failCreateResponse = false; throw new Error("Lost create response") } return { id: appId } }
-      return { value: app ? [app] : [] }
-    }
-    if (path.endsWith("/assignments")) return { value: assigned ? [{ id: "assigned" }] : [] }
-    if (path.endsWith("/contentVersions")) { if (method === "POST") { versions++; file = null; return { id: String(versions) } } return { value: Array.from({ length: versions }, (_, i) => ({ id: String(i + 1) })) } }
-    if (path.endsWith("/files")) {
-      if (method === "POST") { fileId = randomUUID(); file = { ...body, id: fileId, isCommitted: false, uploadState: "azureStorageUriRequestSuccess", azureStorageUri: "https://example.blob.core.windows.net/upload/file?sig=private" }; return { id: fileId } }
-      return { value: file ? [file] : [] }
-    }
-    if (path.endsWith("/renewUpload")) { file!.uploadState = "azureStorageUriRenewalSuccess"; return {} }
-    if (path.endsWith("/commit")) {
-      await ingestContent(stream(wire), body!.fileEncryptionInfo as ContentEncryption, file!.size as number, async () => {})
-      Object.assign(file!, { uploadState: "commitFileSuccess", isCommitted: true }); return {}
-    }
-    if (path.endsWith(fileId)) return file!
-    if (path.endsWith(appId)) { if (method === "PATCH") Object.assign(app!, body, { publishingState: "published" }); return app! }
-    throw new Error(`Unexpected ${method} ${path}`)
-  })
-  return { graph, fetcher, calls, get app() { return app }, get wire() { return wire }, loseCreate: () => { failCreateResponse = true }, assign: () => { assigned = true } }
 }
 const options = (d: ReturnType<typeof destination>, signal = new AbortController().signal) => ({ graph: d.graph, fetch: d.fetcher as typeof fetch, signal, progress: vi.fn(), wait: async () => {} })
 
@@ -888,4 +860,86 @@ it("checks again for a delayed app after review and never recreates it", async (
   const confirmMissingCreation = async () => { visible = true; return true }
   await expect(restoreCapturedApp(f.store, f.source, snapshot, target, "Restored", { ...options(d), graph, confirmMissingCreation })).resolves.toMatchObject({ tenantId: target })
   expect(d.calls.filter(([method, path]) => method === "POST" && path.endsWith("/mobileApps"))).toHaveLength(1)
+})
+
+describe("macOS installer backup and restore", () => {
+  function macFixture(type: typeof PKG | typeof DMG) {
+    // Minimal container headers for portable tests. No mounting or installation.
+    const plain = Buffer.alloc(1024)
+    if (type === PKG) {
+      plain.write("xar!"); plain.writeUInt16BE(28, 4); plain.writeUInt16BE(1, 6)
+      plain.writeBigUInt64BE(100n, 8); plain.writeBigUInt64BE(128n, 16)
+    } else {
+      const trailer = plain.subarray(-512)
+      trailer.write("koly"); trailer.writeUInt32BE(4, 4); trailer.writeUInt32BE(512, 8)
+      trailer.writeBigUInt64BE(128n, 216); trailer.writeBigUInt64BE(384n, 224)
+    }
+    const file = { id: randomUUID(), name: `Example.${installers[type].extension}`, size: plain.length, sizeEncrypted: plain.length + 64 }
+    const app = {
+      "@odata.type": type, id: appId, displayName: "Example", publisher: "Contoso", fileName: file.name,
+      committedContentVersion: "1", size: file.sizeEncrypted, primaryBundleId: "com.example", primaryBundleVersion: "2.1",
+      includedApps: [{ bundleId: "com.example", bundleVersion: "2.1" }], ignoreVersionDetection: false,
+      minimumSupportedOperatingSystem: { v11_0: true }, roleScopeTagIds: ["55"], assignments: [{}],
+      ...(type === PKG ? { preInstallScript: { scriptContent: Buffer.from("#!/bin/sh\necho hello").toString("base64") } } : {}),
+    }
+    return { plain, app, file, settings: { ...snapshot, app, macFile: file } }
+  }
+
+  it.each([PKG, DMG] as const)("captures, exports and restores %s unassigned with fresh encryption and safe retries", async type => {
+    const { plain, app, file } = macFixture(type)
+    const get = vi.fn().mockResolvedValueOnce(Response.json(app))
+      .mockResolvedValueOnce(Response.json({ value: [{ ...file, isCommitted: true, isDependency: false, isFrameworkFile: false, uploadState: "commitFileSuccess" }] }))
+      .mockResolvedValueOnce(Response.json({ value: [] }))
+    const settings = await readRestoreSnapshot(tenant, appId, "token", get, "capture")
+    expect(get.mock.calls[1]![0]).toContain(`/${type.slice(1)}/contentVersions/1/files?`)
+    const f = await captureFixture(plain, type, settings)
+    const store = new AppSourceStore(f.root, () => [f.master])
+    expect((await store.list(tenant)).sources).toEqual([f.source])
+    expect(f.source.format).toBe(installers[type].format)
+    expect(f.source.fileName).toBe(`${f.source.id}.${installers[type].extension}`)
+    const output = join(f.root, f.source.fileName)
+    await store.export(tenant, f.source.id, output)
+    expect(await readFile(output)).toEqual(plain)
+    const saved = await store.configuration(tenant, f.source.id)
+    expect(saved).toEqual(settings)
+    const d = destination(), opts = options(d)
+    const run = () => restoreCapturedApp(store, f.source, saved!, target, "Restored", opts)
+    const result = await run()
+    expect(await run()).toEqual(result)
+    expect(d.calls.filter(([method, path]) => method === "POST" && path.endsWith("/mobileApps"))).toHaveLength(1)
+    expect(d.app).toMatchObject({ "@odata.type": type, primaryBundleId: app.primaryBundleId, includedApps: app.includedApps, roleScopeTagIds: ["0"], publishingState: "published" })
+    expect(d.app).not.toHaveProperty("assignments")
+    expect(d.app).not.toHaveProperty("installCommandLine")
+    expect(d.app?.preInstallScript).toEqual(app.preInstallScript)
+    const upload = d.calls.find(([m,p]) => m === "POST" && p.endsWith("/files"))!
+    expect(upload[1]).toContain(`/${type.slice(1)}/contentVersions/1/files`)
+    expect(upload[2]).toMatchObject({ name: file.name, size: file.size, sizeEncrypted: file.sizeEncrypted })
+    const profile = d.calls.find(([,p]) => p.endsWith("/commit"))![2]!.fileEncryptionInfo as ContentEncryption
+    expect(profile.fileDigest).toBe(createHash("sha256").update(plain).digest("base64"))
+    expect(createHash("sha256").update(d.wire).digest("hex")).not.toBe(f.source.receipt.encryptedSha256)
+    d.app!.primaryBundleVersion = "changed"
+    await expect(run()).rejects.toThrow("primaryBundleVersion")
+  })
+
+  it.each([PKG, DMG] as const)("rejects a wrong container, mismatched type, inconsistent size and missing settings for %s", async type => {
+    const { plain, settings } = macFixture(type)
+    const other = macFixture(type === PKG ? DMG : PKG)
+    await expect(captureFixture(other.plain, type, settings)).rejects.toThrow("container")
+    await expect(captureFixture(plain, type, other.settings)).rejects.toThrow("match")
+    await expect(captureFixture(plain.subarray(1), type, settings)).rejects.toThrow("size")
+    await expect(captureFixture(plain, type, null)).rejects.toThrow("settings")
+    expect(() => restoreBody({ ...settings, app: { ...settings.app, includedApps: [] } }, "Example")).toThrow("bundle")
+    expect(() => restoreBody({ ...settings, app: { ...settings.app, preInstallScript: {} } }, "Example")).toThrow("scripts")
+  })
+
+  it.each(["uncommitted", "ambiguous", "paged"])("refuses a %s content file read", async mode => {
+    const { app, file } = macFixture(PKG)
+    const committed = { ...file, isCommitted: mode !== "uncommitted", isDependency: false, isFrameworkFile: false, uploadState: "commitFileSuccess" }
+    const get = vi.fn().mockResolvedValueOnce(Response.json(app)).mockResolvedValueOnce(Response.json({
+      value: mode === "ambiguous" ? [committed, committed] : [committed],
+      ...(mode === "paged" ? { "@odata.nextLink": "next" } : {}),
+    }))
+    await expect(readRestoreSnapshot(tenant, appId, "token", get, "capture")).rejects.toThrow("one committed")
+    expect(get).toHaveBeenCalledTimes(2)
+  })
 })

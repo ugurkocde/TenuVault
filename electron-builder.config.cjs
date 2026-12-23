@@ -92,8 +92,11 @@ module.exports = {
       { target: "zip", arch: ["arm64", "x64"] },
     ],
     category: "public.app-category.business",
-    // Both MCP helpers in extraResources are signed with the app (Developer ID + hardened runtime).
-    binaries: ["Contents/Resources/mcp/tenuvault-mcp", "Contents/Resources/mcp/tenuvault-verify"],
+    extraFiles: [
+      { from: "out/helper/tenuvault-capture", to: "MacOS/tenuvault-capture" },
+      { from: "native/app-backup/mac/com.tenuvault.desktop.capture.plist", to: "Library/LaunchDaemons/com.tenuvault.desktop.capture.plist" },
+    ],
+    binaries: ["Contents/MacOS/tenuvault-capture", "Contents/Resources/mcp/tenuvault-mcp", "Contents/Resources/mcp/tenuvault-verify"],
     hardenedRuntime: true,
     gatekeeperAssess: false,
     entitlements: "build/entitlements.mac.plist",

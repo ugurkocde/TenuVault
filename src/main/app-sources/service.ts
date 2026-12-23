@@ -1,3 +1,5 @@
+import { isMacInstaller } from "../../shared/app-sources/installers"
+import { macAppSettings, macAppScripts } from "../app-backup/app-settings"
 import { basename, join } from "node:path"
 import { lstat, readdir } from "node:fs/promises"
 import { randomUUID } from "node:crypto"
@@ -138,7 +140,8 @@ export class AppSourceService {
     const app = snapshot.app, text = (key: string) => typeof app[key] === "string" ? app[key] as string : null
     const rules = Array.isArray(app.rules) ? app.rules as Record<string, unknown>[] : []
     const experience = app.installExperience as Record<string, unknown> | null
-    return { settingsHash: snapshotHash(snapshot), observedAt: snapshot.observedAt, currentSettings: snapshot.origin === "current-settings", name: text("displayName") || captured.appName, version: text("displayVersion"), publisher: text("publisher"), installCommand: text("installCommandLine"), uninstallCommand: text("uninstallCommandLine"), runAs: typeof experience?.runAsAccount === "string" ? experience.runAsAccount : null, detectionRules: rules.filter(r => r.ruleType === "detection").length, requirementRules: rules.filter(r => r.ruleType === "requirement").length, blocker }
+    const mac = isMacInstaller(captured.receipt.appType) ? { ...macAppSettings(app), scripts: macAppScripts(app) } : undefined
+    return { mac, settingsHash: snapshotHash(snapshot), observedAt: snapshot.observedAt, currentSettings: snapshot.origin === "current-settings", name: text("displayName") || captured.appName, version: text(mac ? "primaryBundleVersion" : "displayVersion"), publisher: text("publisher"), installCommand: text("installCommandLine"), uninstallCommand: text("uninstallCommandLine"), runAs: typeof experience?.runAsAccount === "string" ? experience.runAsAccount : null, detectionRules: rules.filter(r => r.ruleType === "detection").length, requirementRules: rules.filter(r => r.ruleType === "requirement").length, blocker }
   }
   async loadRestoreSettings(raw: unknown, source: unknown): Promise<AppRestoreReview> {
     const tenant = this.tenant(raw), id = sourceTenant(source), store = this.store(tenant)

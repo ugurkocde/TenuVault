@@ -1,14 +1,21 @@
+import { simulatedAppDestination } from "./helpers/app-restore-destination"
+import { restoreCapturedApp } from "../src/main/app-backup/restore"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { createCipheriv, createHash, createHmac, randomBytes, randomUUID } from "node:crypto"
-import { realpath, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
+import { createCipheriv, createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto"
+import { realpath, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { spawnSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { build } from "esbuild"
 import JSZip from "jszip"
 import { ingestContent, type ContentEncryption } from "../src/main/app-backup/content-stream"
 import { AppSourceStore } from "../src/main/app-sources/store"
 import { AppSourceService } from "../src/main/app-sources/service"
+import { macDelivery } from "../src/main/app-backup/mac-delivery"
+import { restoreBody } from "../src/main/app-backup/restore-snapshot"
+import { captureMacInstaller, inspectMacDevice, macEnrollment, type MacContentProvider } from "../src/main/app-backup/macos-helper"
+import { DMG, PKG, installers } from "../src/shared/app-sources/installers"
+import { readAppBackupDetails } from "../src/main/app-backup/app-details"
 import { bindCapture } from "../src/main/app-backup/capture-identity"
 import { downloadCapturedContent } from "../src/main/app-backup/capture-download"
 import type { CaptureIdentity } from "../src/shared/app-sources/types"
@@ -201,4 +208,230 @@ describe("content download boundary", () => {
     await expect(downloadCapturedContent(store, identity, content, "Finance", { fetch: fetcher, signal: AbortSignal.abort() })).rejects.toThrow()
     expect(fetcher).not.toHaveBeenCalled()
   })
+})
+
+describe("macOS capture helper", () => {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519")
+  const policy = { keys: [publicKey.export({ type: "spki", format: "pem" }).toString()], appVersion: "1.0.0" }
+  function signedPolicy(nonce: string | null, platform = "darwin") {
+    const purpose = "tenuvault-app-backup-capture-v1", iat = Math.floor(Date.now() / 1000)
+    const claim = { v: 1, purpose, nonce, platform, iat, exp: iat + 120, enabled: true, minimumVersion: "1.0.0" }
+    const body = Buffer.from(JSON.stringify(claim)).toString("base64url")
+    return Response.json({ token: body + "." + sign(null, Buffer.from(purpose + "." + body), privateKey).toString("base64url") })
+  }
+
+  async function macJob(type: typeof PKG | typeof DMG, plain: Buffer) {
+    const { folder, store, master } = await workspace()
+    const { wire, profile } = encrypt(plain)
+    const file = {
+      id: randomUUID(), name: `Example.${installers[type].extension}`, size: plain.length, sizeEncrypted: wire.length,
+      isDependency: false, isFrameworkFile: false, isCommitted: true, uploadState: "commitFileSuccess",
+    }
+    const app = {
+      "@odata.type": type, id: randomUUID(), displayName: "Example", committedContentVersion: "1",
+      fileName: file.name, size: wire.length, primaryBundleId: "com.example", primaryBundleVersion: "1",
+      includedApps: [{ bundleId: "com.example", bundleVersion: "1" }], ignoreVersionDetection: false,
+      minimumSupportedOperatingSystem: { v11_0: true },
+    }
+    const controller = new AbortController()
+    const delivery = { stream: stream(plain), digest: () => Buffer.from(profile.fileDigest, "base64").toString("hex") }
+    const authorize = vi.fn<MacContentProvider["authorize"]>(async () => "operator/device")
+    const open = vi.fn<MacContentProvider["open"]>(async () => delivery)
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      expect(init?.method).toBe("GET")
+      expect(init?.redirect).toBe("error")
+      const parsed = new URL(String(url))
+      if (parsed.origin === "https://www.tenuvault.com") {
+        expect(parsed.searchParams.get("platform")).toBe("darwin")
+        expect(init?.headers).toBeUndefined()
+        return signedPolicy(parsed.searchParams.get("nonce"))
+      }
+      const root = `https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/${app.id}`
+      expect(init?.headers).toMatchObject({ authorization: "Bearer mock-session" })
+      if (url === root) return Response.json(app)
+      if (url === root + "/relationships" || url === root + "/assignments") return Response.json({ value: [] })
+      expect(String(url)).toContain(`${root}/${type.slice(1)}/contentVersions/1/files?$select=`)
+      expect(String(url)).not.toContain("azureStorageUri")
+      return Response.json({ value: [file] })
+    })
+    const options = {
+      tenant, appId: app.id, signal: controller.signal, provider: { authorize, open }, store, policy,
+      inspect: vi.fn(async () => ({ mdm: "enrolled" as const, agentVerified: true })),
+      tokenForTenant: vi.fn(async () => "mock-session"), fetch: fetcher, progress: vi.fn(),
+    }
+    return { options, file, app, delivery, folder, wire, controller, master }
+  }
+
+  it("recognizes only unambiguous macOS enrollment output", () => {
+    expect(macEnrollment("Enrolled via DEP: No\nMDM enrollment: Yes (User Approved)\n")).toBe("enrolled")
+    expect(macEnrollment("MDM enrollment: No")).toBe("not-enrolled")
+    for (const output of ["", "MDM enrollment: Yes\nMDM enrollment: No", "MDM enrollment: Yes?"]) expect(macEnrollment(output)).toBe("unknown")
+  })
+
+  it("does not ask for credentials, check enrollment or create a backup without a provider", async () => {
+    const { options } = await macJob(PKG, randomBytes(100))
+    await expect(captureMacInstaller({ ...options, provider: null })).rejects.toThrow("authorized Intune content source")
+    expect(options.inspect).not.toHaveBeenCalled()
+    expect(options.tokenForTenant).not.toHaveBeenCalled()
+    expect(options.fetch).not.toHaveBeenCalled()
+    expect((await options.store.list(tenant)).sources).toEqual([])
+  })
+
+  it("refuses a signed Windows approval before the first Microsoft request or native check", async () => {
+    const { options } = await macJob(PKG, randomBytes(100))
+    options.fetch.mockImplementationOnce(async url => signedPolicy(new URL(String(url)).searchParams.get("nonce"), "win32"))
+    await expect(captureMacInstaller(options)).rejects.toThrow("unavailable")
+    expect(options.tokenForTenant).not.toHaveBeenCalled()
+    expect(options.inspect).not.toHaveBeenCalled()
+    expect(options.provider.authorize).not.toHaveBeenCalled()
+  })
+
+  it.each(["device", "agent", "cancel", "dependency", "framework", "pending", "wrong file", "wrong tenant", "wrong size", "changed", "corrupt"])("refuses %s without publishing", async reason => {
+    const { options, file, delivery, controller } = await macJob(PKG, randomBytes(200))
+    if (reason === "device") Object.assign(options, { inspect: async () => ({ mdm: "unknown", agentVerified: true }) })
+    if (reason === "agent") options.inspect.mockResolvedValueOnce({ mdm: "enrolled", agentVerified: false })
+    if (reason === "cancel") controller.abort()
+    if (reason === "dependency") file.isDependency = true
+    if (reason === "framework") file.isFrameworkFile = true
+    if (reason === "pending") file.uploadState = "commitFilePending"
+    if (reason === "wrong file") file.name = "Other.pkg"
+    if (reason === "wrong tenant") options.provider.authorize.mockResolvedValueOnce("other/device")
+    if (reason === "wrong size") delivery.stream = stream(randomBytes(199))
+    if (reason === "changed") options.provider.open.mockImplementationOnce(async () => { file.id = randomUUID(); return delivery })
+    if (reason === "corrupt") delivery.digest = () => "0".repeat(64)
+    await expect(captureMacInstaller(options)).rejects.toThrow(reason === "corrupt" ? /digest/ : undefined)
+    if (["device", "agent", "cancel", "dependency", "framework", "pending"].includes(reason)) expect(options.provider.open).not.toHaveBeenCalled()
+    expect((await options.store.list(tenant)).sources).toEqual([])
+  })
+
+  it("shows the committed size and marks an incomplete read as unknown", async () => {
+    const { options, file } = await macJob(DMG, randomBytes(1024))
+    const details = () => readAppBackupDetails(tenant, options.appId, options.tokenForTenant, options.fetch)
+    expect(await details()).toMatchObject({ packageBytes: 1024, macContentVersion: "1" })
+    file.isCommitted = false
+    expect(await details()).toMatchObject({ packageBytes: null, macContentVersion: null, assignments: [] })
+  })
+
+  it("keeps a DMG classified as a PKG exportable but blocks restore before writes", async () => {
+    const plain = Buffer.alloc(1024)
+    plain.write("koly", 512)
+    plain.writeUInt32BE(4, 516)
+    plain.writeUInt32BE(512, 520)
+    plain.writeBigUInt64BE(128n, 728)
+    plain.writeBigUInt64BE(384n, 736)
+    const { options, file, app, folder } = await macJob(PKG, plain)
+    file.name = app.fileName = "Example.dmg"
+    const source = await captureMacInstaller(options)
+    expect(source).toMatchObject({ format: "macos-dmg", receipt: { appType: PKG, schema: 2, container: "dmg" } })
+    const snapshot = await options.store.configuration(tenant, source.id)
+    expect(() => restoreBody(snapshot!, "Example")).toThrow("differs")
+    const dest = join(folder, source.fileName)
+    await options.store.export(tenant, source.id, dest)
+    expect(await readFile(dest)).toEqual(plain)
+  })
+
+  function buildNativeFixture(folder: string) {
+    const helper = join(folder, "stream-fixture")
+    execFileSync("/usr/bin/clang", ["-mmacosx-version-min=13.0", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
+      "-framework", "Security", "-framework", "ServiceManagement", "-framework", "Foundation",
+      "test/native/MacStreamFixture.m", "-o", helper], { timeout: 30000 })
+    return helper
+  }
+
+  it.runIf(process.platform === "darwin")("ends the waiting native broker if its desktop parent exits", async () => {
+    const { folder } = await workspace()
+    const helper = buildNativeFixture(folder)
+    // The fixture inherits a pipe to this test. EOF requires both processes to exit.
+    const output = execFileSync(process.execPath, ["-e", `
+      const { spawn } = require("node:child_process")
+      const child = spawn(process.argv[1], ["--watch-parent"], { stdio: ["ignore", "inherit", "pipe"] })
+      child.stderr.once("data", data => process.stdout.write(data, () => process.exit(0)))
+    `, helper], { encoding: "utf8", timeout: 10000 })
+    expect(output).toBe("watching\n")
+  })
+
+  async function nativeStream(folder: string, plain: Buffer, options: Awaited<ReturnType<typeof macJob>>["options"]) {
+    const helper = buildNativeFixture(folder)
+    await writeFile(join(folder, "fixture"), plain, { mode: 0o600 })
+    options.provider.open.mockImplementationOnce(async request => macDelivery(helper, request, options.signal, options.progress))
+  }
+
+  it.runIf(process.platform === "darwin" && !!process.env.TV_TEST_BRAVE_DMG)("replays the verified Brave 1.77.101 DMG through the native stream and encrypted store", async () => {
+    const plain = await readFile(process.env.TV_TEST_BRAVE_DMG!)
+    const sha256 = "6ee662df9a133910a68c71c36b56ec4c932575200318c615f7c3de1d561f8703"
+    expect(createHash("sha256").update(plain).digest("hex")).toBe(sha256)
+    const { options, file, app, folder, master } = await macJob(PKG, plain)
+    file.name = app.fileName = "Brave-Browser-arm64.dmg"
+    await nativeStream(folder, plain, options)
+    const source = await captureMacInstaller(options)
+    expect(source.sha256).toBe(sha256)
+    await rm(join(folder, "fixture"))
+    const reopened = new AppSourceStore(options.store.root, () => [master])
+    const snapshot = await reopened.configuration(tenant, source.id)
+    expect(() => restoreBody(snapshot!, "Example")).toThrow("differs")
+    const exported = join(folder, source.fileName)
+    await reopened.export(tenant, source.id, exported)
+    expect(createHash("sha256").update(await readFile(exported)).digest("hex")).toBe(sha256)
+  }, 60000)
+
+  it.runIf(process.platform === "darwin").each([PKG, DMG] as const)("round trips a native %s through simulated delivery, encrypted storage and unassigned restore", async type => {
+    const { folder } = await workspace(), input = join(folder, "input"), output = join(folder, "Example." + installers[type].extension)
+    await mkdir(input)
+    await writeFile(join(input, "readme.txt"), "TenuVault test fixture")
+    if (type === PKG) execFileSync("/usr/bin/pkgbuild", ["--root", input, "--identifier", "com.example", "--version", "1", output], { timeout: 30_000 })
+    else execFileSync("/usr/bin/hdiutil", ["create", "-quiet", "-fs", "HFS+", "-format", "UDZO", "-volname", "TVFixture", "-srcfolder", input, output], { timeout: 45_000 })
+    const plain = await readFile(output)
+    const { options, file, master } = await macJob(type, plain)
+    await nativeStream(folder, plain, options)
+    // A developer can include the real read-only Mac checks in the otherwise offline test.
+    const source = await captureMacInstaller({
+      ...options, inspect: process.env.TV_TEST_ENROLLED_MAC === "1" ? inspectMacDevice : options.inspect,
+    })
+    expect(options.provider.open).toHaveBeenCalledExactlyOnceWith({
+      id: file.id, bytes: plain.length, extension: installers[type].extension,
+    }, "Example")
+    expect(source.receipt).toMatchObject({ schema: 2, contentFileId: file.id, delivery: "mac-agent" })
+    expect(source.receipt).not.toHaveProperty("encryptedSha256")
+    expect(options.tokenForTenant).toHaveBeenCalledTimes(2)
+    expect(source.sha256).toBe(createHash("sha256").update(plain).digest("hex"))
+    expect(source.format).toBe(installers[type].format)
+    expect((await options.store.configuration(tenant, source.id))?.macFile?.id).toBe(file.id)
+    const destination = join(folder, source.fileName)
+    await options.store.export(tenant, source.id, destination)
+    expect((await readFile(destination)).equals(plain)).toBe(true)
+
+    // Restore from the reopened encrypted store. The original and export are no longer available.
+    await rm(output)
+    await rm(join(folder, "fixture"))
+    await rm(destination)
+    for (const target of [tenant, other]) {
+      const remote = simulatedAppDestination()
+      const service = new AppSourceService({
+        knownTenant: id => id === tenant || id === other, folder: () => options.store.root, keys: () => [master],
+        setFolder: vi.fn(), pickFolder: vi.fn(), pickExport: vi.fn(), openFolder: vi.fn(), confirmNewStore: vi.fn(),
+        checkDevice: vi.fn(), signIn: vi.fn(), details: vi.fn(), apps: vi.fn(), printDetails: vi.fn(), downloadScript: vi.fn(),
+        restorePlan: async () => "pro",
+        restore: (store, captured, snapshot, tenantId, name, signal, progress) =>
+          restoreCapturedApp(store, captured, snapshot, tenantId, name, {
+            graph: remote.graph, fetch: remote.fetcher, signal, progress, wait: async () => {},
+          }),
+      })
+      const review = await service.restoreReview(tenant, source.id)
+      expect(review).toMatchObject({ blocker: null, mac: { primaryBundleId: "com.example", minimumOS: "11.0" } })
+      const restore = () => service.restore(tenant, randomUUID(), source.id, target, "Restored", review.settingsHash)
+      const result = await restore()
+      expect(result).toMatchObject({ tenantId: target, contentVersion: "1", sourceId: source.id })
+      const count = remote.calls.length
+      expect(await restore()).toEqual(result)
+      expect(remote.calls.slice(count).every(([method]) => method === "GET")).toBe(true)
+      expect(remote.calls.filter(([method, path]) => method === "POST" && path.endsWith("/mobileApps"))).toHaveLength(1)
+      expect(remote.calls.some(([method, path]) => method !== "GET" && path.endsWith("/assignments"))).toBe(false)
+      expect(remote.app).toMatchObject({ "@odata.type": type, fileName: file.name, publishingState: "published", primaryBundleId: "com.example" })
+      expect(remote.app).not.toHaveProperty("assignments")
+      const profile = remote.calls.find(([, path]) => path.endsWith("/commit"))![2]!.fileEncryptionInfo as ContentEncryption
+      const restored: Buffer[] = []
+      await ingestContent(stream(remote.wire), profile, plain.length, async part => { restored.push(Buffer.from(part)) })
+      expect(Buffer.concat(restored).equals(plain)).toBe(true)
+    }
+  }, 60_000)
 })

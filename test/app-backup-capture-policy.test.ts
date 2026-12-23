@@ -82,7 +82,7 @@ describe("free capture policy fetch", () => {
   })
   it("checks the policy before acquiring the Microsoft token or launching the helper", async () => {
     const main = await readFile("src/main/index.ts", "utf8")
-    const capture = main.slice(main.indexOf("capture: async (tenant, appId, jobId"), main.indexOf("details: (tenant, id) =>"))
+    const capture = main.slice(main.indexOf('if (process.platform !== "win32") throw new Error("Back up Win32 installers'), main.indexOf("details: (tenant, id) =>"))
     expect(capture.indexOf("await requireCaptureEnabled")).toBeGreaterThan(0)
     expect(capture.indexOf("await requireCaptureEnabled")).toBeLessThan(capture.indexOf("auth.getAccessToken"))
     expect(capture.indexOf("auth.getAccessToken")).toBeLessThan(capture.indexOf("requestWindowsContent"))

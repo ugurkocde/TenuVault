@@ -1,3 +1,4 @@
+import { installers, WIN32 } from "../../shared/app-sources/installers"
 import { randomUUID } from "node:crypto"
 import { setTimeout as delay } from "node:timers/promises"
 import { beginRestoreAudit, recordRestorePreparationFailure } from "../../portal/lib/audit/restore"
@@ -9,7 +10,7 @@ import { encryptRestoreContent, newRestoreSecrets, type RestoreSecrets } from ".
 import { graphContinuation } from "../../shared/graph-continuation"
 import { FetchPreconditionError } from "../api/network-error"
 import { AppRestoreRejected, putRestoreBlock, restoreGraph, type RestoreGraph } from "./restore-graph"
-import { assertRestoredSettings, restoreBody, snapshotHash, type AppRestoreSnapshot } from "./restore-snapshot"
+import { assertRestoredSettings, restoreBody, snapshotHash, validateSnapshot, type AppRestoreSnapshot } from "./restore-snapshot"
 
 const BASE = "https://graph.microsoft.com/beta/deviceAppManagement/mobileApps"
 const GUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i
@@ -124,7 +125,11 @@ export async function restoreCapturedApp(store: AppSourceStore, source: Captured
 
 async function restoreOwnedApp(store: AppSourceStore, source: CapturedAppSource, snapshot: AppRestoreSnapshot, target: string, name: string, options: RestoreOptions): Promise<AppRestoreResult> {
   const { graph, fetch: fetchImpl, signal, progress } = options, wait = options.wait ?? pause
+  const type = source.receipt.appType
+  validateSnapshot(snapshot, source.receipt)
   const body = restoreBody(snapshot, name), settingsHash = snapshotHash(snapshot)
+  if (installers[type].format !== source.format || (source.configurationSha256 && source.configurationSha256 !== settingsHash) ||
+      (type !== WIN32 && snapshot.macFile?.size !== source.bytes)) throw new Error("The installer does not match the reviewed backup.")
   const totalBytes = 48 + (Math.floor(source.bytes / 16) + 1) * 16
   const report = (phase: AppRestoreProgress["phase"], uploadedBytes = 0) => progress({ phase, uploadedBytes, totalBytes })
   signal.throwIfAborted()
@@ -204,9 +209,9 @@ async function restoreOwnedApp(store: AppSourceStore, source: CapturedAppSource,
     audit()
     await save()
   }
-  const appUrl = `${BASE}/${record.appId}`, contentUrl = `${appUrl}/microsoft.graph.win32LobApp/contentVersions`
+  const appUrl = `${BASE}/${record.appId}`, contentUrl = `${appUrl}/${type.slice(1)}/contentVersions`
   const existing = await graph("GET", appUrl)
-  if (existing["@odata.type"] !== "#microsoft.graph.win32LobApp" || typeof existing.notes !== "string" || !existing.notes.split("\n").includes(marker)) throw new Error("The destination app no longer belongs to this restore. No changes were made to it.")
+  if (existing["@odata.type"] !== type || typeof existing.notes !== "string" || !existing.notes.split("\n").includes(marker)) throw new Error("The destination app no longer belongs to this restore. No changes were made to it.")
   assertRestoredSettings(body, existing)
   audit({ metadataVerified: true })
   if (record.completed) {
@@ -224,7 +229,7 @@ async function restoreOwnedApp(store: AppSourceStore, source: CapturedAppSource,
   if (!record.fileId) {
     const files = await all(graph, filesUrl)
     if (files.length > 1) throw new Error("The destination has unexpected content files. Review it in Intune.")
-    record.fileId = identifier(files[0]?.id ?? (await write(() => graph("POST", filesUrl, { "@odata.type": "#microsoft.graph.mobileAppContentFile", name: `${record.id}.intunewin`, size: source.bytes, sizeEncrypted: totalBytes, manifest: null, isDependency: false }))).id); await save()
+    record.fileId = identifier(files[0]?.id ?? (await write(() => graph("POST", filesUrl, { "@odata.type": "#microsoft.graph.mobileAppContentFile", name: type === WIN32 ? `${record.id}.intunewin` : body.fileName, size: source.bytes, sizeEncrypted: totalBytes, manifest: null, isDependency: false }))).id); await save()
   }
   const fileUrl = `${filesUrl}/${record.fileId}`
   const poll = async (states: string[]) => {
@@ -238,6 +243,9 @@ async function restoreOwnedApp(store: AppSourceStore, source: CapturedAppSource,
     throw new Error("Intune is still processing the installer. Retry this restore to check the same destination app.")
   }
   let file = await graph("GET", fileUrl)
+  if (type !== WIN32 && (file.name !== body.fileName || file.size !== source.bytes || file.sizeEncrypted !== totalBytes)) {
+    throw new Error("The destination content file does not match the reviewed macOS installer.")
+  }
   if (/^azureStorageUri(?:Request|Renewal)(?:Failed|TimedOut)$/.test(String(file.uploadState))) {
     // Intune refuses renewal after a terminal storage failure and its Win32 file
     // DELETE route is unavailable. Keep the journal and draft; never duplicate it.
@@ -286,7 +294,7 @@ async function restoreOwnedApp(store: AppSourceStore, source: CapturedAppSource,
   }
   if (file.isCommitted !== true || Number(file.size) !== source.bytes || Number(file.sizeEncrypted) !== totalBytes) throw new Error("Intune did not confirm the complete installer content.")
   report("publishing", totalBytes)
-  await write(() => graph("PATCH", appUrl, { "@odata.type": "#microsoft.graph.win32LobApp", committedContentVersion: record.version }), { publicationApplied: true })
+  await write(() => graph("PATCH", appUrl, { "@odata.type": type, committedContentVersion: record.version }), { publicationApplied: true })
   for (let attempt = 0; attempt < 90; attempt++) {
     const app = await graph("GET", appUrl)
     if (app.committedContentVersion === record.version && app.publishingState === "published") {

@@ -1,3 +1,4 @@
+import { WIN32, PKG, DMG, type InstallerType } from "../../shared/app-sources/installers"
 import { inflateRawSync } from "node:zlib"
 import { DOMParser } from "@xmldom/xmldom"
 export interface PackageReader {
@@ -18,6 +19,26 @@ export async function inspectIntunewin(file: PackageReader, size: number): Promi
 /** Inspect authenticated source ZIP bytes without extraction or execution. */
 export async function inspectSourceZip(file: PackageReader, size: number): Promise<void> {
   return inspectZip(file, size, true)
+}
+
+/** Identify the authenticated container without mounting, extracting or executing it. */
+export async function inspectCapturedInstaller(file: PackageReader, size: number, type: InstallerType): Promise<void> {
+  if (type === WIN32) return inspectSourceZip(file, size)
+  if (type === PKG && size > 28) {
+    // A flat Apple package is a XAR archive with a compressed table of contents.
+    const header = await readAt(file, 28, 0)
+    const start = header.readUInt16BE(4), length = header.readBigUInt64BE(8)
+    if (header.toString("latin1", 0, 4) === "xar!" && start >= 28 && header.readUInt16BE(6) === 1 &&
+        length > 0n && BigInt(start) + length <= BigInt(size) && header.readBigUInt64BE(16) > 0n) return
+  }
+  if (type === DMG && size > 512) {
+    // UDIF stores its block map in a property list before the final koly trailer.
+    const trailer = await readAt(file, 512, size - 512)
+    const start = trailer.readBigUInt64BE(216), length = trailer.readBigUInt64BE(224)
+    if (trailer.toString("latin1", 0, 4) === "koly" && trailer.readUInt32BE(4) === 4 &&
+        trailer.readUInt32BE(8) === 512 && length > 0n && start + length <= BigInt(size - 512)) return
+  }
+  throw new Error("The installer container does not match the captured macOS app type.")
 }
 
 async function inspectZip(file: PackageReader, size: number, source: boolean): Promise<void> {

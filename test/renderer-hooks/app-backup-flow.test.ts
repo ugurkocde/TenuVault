@@ -81,3 +81,37 @@ it("does not offer Win32 capture on a Mac and points to an enrolled Windows PC",
  expect(capture).not.toHaveBeenCalled()
  expect(api.assignments).not.toHaveBeenCalled()
 })
+
+it.each(["darwin", "win32"])("offers macOS capture only on the correct platform on %s", async platform => {
+  const app = { id: "mac", name: "Example", publisher: "Contoso", appType: "#microsoft.graph.macOSPkgApp" }
+  api.apps.mockResolvedValueOnce({ apps: [app], fetchedAt: new Date().toISOString() })
+  api.details.mockResolvedValueOnce({ ...app, scripts: [], rules: [], assignments: [], packageBytes: null,
+    mac: { primaryBundleId: "com.example", minimumOS: "12.0", includedApps: [], ignoreVersionDetection: false } })
+  const node = document.createElement("div"); document.body.append(node); root = createRoot(node)
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(IntuneAppsView, { tenant: "tenant", busy: false, platform, devicePanel: null }))))
+  expect(node.textContent).toContain("macOS PKG")
+  expect(Boolean(node.querySelector("#backup-app-mac"))).toBe(platform === "darwin")
+  await act(async () => [...node.querySelectorAll("button")].find(b => b.textContent === "Example")!.click())
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain("com.example")
+  expect([...dialog.querySelectorAll("button")].some(b => b.textContent === "Backup")).toBe(platform === "darwin")
+  expect(api.assignments).not.toHaveBeenCalled()
+})
+
+it("waits for explicit Start backup on a Mac without running Windows assignment checks", async () => {
+  const app = { id: "mac", name: "Example", publisher: "Contoso", appType: "#microsoft.graph.macOSDmgApp" }
+  api.apps.mockResolvedValueOnce({ apps: [app], fetchedAt: new Date().toISOString() })
+  const capture = vi.fn(async () => true)
+  const node = document.createElement("div")
+  document.body.append(node)
+  root = createRoot(node)
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(IntuneAppsView, {
+    tenant: "tenant", busy: false, platform: "darwin", devicePanel: null, onCapture: capture,
+  }))))
+  await act(async () => node.querySelector<HTMLButtonElement>("#backup-app-mac")!.click())
+  expect(node.textContent).toContain("Company Portal")
+  expect(capture).not.toHaveBeenCalled()
+  await act(async () => [...node.querySelectorAll("button")].find(b => b.textContent === "Start backup")!.click())
+  expect(capture).toHaveBeenCalledExactlyOnceWith("mac")
+  expect(api.assignments).not.toHaveBeenCalled()
+})

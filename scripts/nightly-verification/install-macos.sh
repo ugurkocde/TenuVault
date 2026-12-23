@@ -30,23 +30,27 @@ trap 'hdiutil detach "$work/mount" -quiet 2>/dev/null || true; rm -rf "$work"' E
 verify() {
   local app="$1"
   codesign --verify --deep --strict "$app"
-  local helper
-  for helper in tenuvault-mcp tenuvault-verify; do
-    local mcp_bridge="$app/Contents/Resources/mcp/$helper"
-    if [ ! -f "$mcp_bridge" ]; then
-      echo "::error::$app is missing the MCP helper $helper at Contents/Resources/mcp/$helper"; exit 1
+  local plist="$app/Contents/Library/LaunchDaemons/com.tenuvault.desktop.capture.plist"
+  plutil -lint "$plist"
+  if [ "$(plutil -extract BundleProgram raw "$plist")" != "Contents/MacOS/tenuvault-capture" ]; then
+    echo "::error::Unexpected capture helper path in $plist"; exit 1
+  fi
+  local helper binary helper_details
+  for helper in MacOS/tenuvault-capture Resources/mcp/tenuvault-mcp Resources/mcp/tenuvault-verify; do
+    binary="$app/Contents/$helper"
+    if [ ! -f "$binary" ] || [ ! -x "$binary" ] || [ -L "$binary" ]; then
+      echo "::error::$app is missing an executable helper at Contents/$helper"; exit 1
     fi
-    codesign --verify --strict "$mcp_bridge"
-    local bridge_details
-    bridge_details=$(codesign -dv --verbose=4 "$mcp_bridge" 2>&1)
-    if ! grep -q '^Authority=Developer ID Application: ' <<< "$bridge_details"; then
-      echo "::error::The MCP helper $helper in $app is not signed with a Developer ID Application certificate"; exit 1
+    codesign --verify --strict --all-architectures "$binary"
+    helper_details=$(codesign -dv --verbose=4 "$binary" 2>&1)
+    if ! grep -q '^Authority=Developer ID Application: ' <<< "$helper_details"; then
+      echo "::error::The helper $helper in $app is missing its Developer ID Application signature"; exit 1
     fi
-    if ! grep -Fxq "TeamIdentifier=$EXPECTED_TEAM_ID" <<< "$bridge_details"; then
-      echo "::error::The MCP helper $helper in $app is not signed by TenuVault's team"; exit 1
+    if ! grep -Fxq "TeamIdentifier=$EXPECTED_TEAM_ID" <<< "$helper_details"; then
+      echo "::error::Unexpected signing team for $helper in $app"; exit 1
     fi
-    if ! grep -E '^CodeDirectory .*flags=.*runtime' <<< "$bridge_details" > /dev/null; then
-      echo "::error::The MCP helper $helper in $app is not signed with the hardened runtime"; exit 1
+    if ! grep -E '^CodeDirectory .*flags=.*runtime' <<< "$helper_details" > /dev/null; then
+      echo "::error::Missing hardened runtime for $helper in $app"; exit 1
     fi
   done
   local details

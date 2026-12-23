@@ -6,7 +6,7 @@ import type { CapturedAppSource } from "../../src/shared/app-sources/types"
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const tenant = "11111111-1111-1111-1111-111111111111", other = "22222222-2222-2222-2222-222222222222"
 const selection = vi.hoisted(() => ({ tenant: "11111111-1111-1111-1111-111111111111" }))
-const api = vi.hoisted(() => ({ info: vi.fn(), accounts: vi.fn(), apps: vi.fn(), list: vi.fn(), assignments: vi.fn(), capture: vi.fn(), captureProgress: vi.fn(), openFolder: vi.fn(), export: vi.fn(), cancel: vi.fn(async () => {}) }))
+const api = vi.hoisted(() => ({ deviceStatus: vi.fn(), info: vi.fn(), accounts: vi.fn(), apps: vi.fn(), list: vi.fn(), assignments: vi.fn(), capture: vi.fn(), captureProgress: vi.fn(), openFolder: vi.fn(), export: vi.fn(), cancel: vi.fn(async () => {}) }))
 vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { app: { info: api.info }, auth: { accounts: api.accounts }, appSources: api } }))
 vi.mock("~/contexts/TenantContext", () => ({ useSelectedTenant: () => ({ selectedTenant: { name: "Contoso", credentials: { tenantId: selection.tenant } } }) }))
 import AppBackupPage from "../../src/renderer/pages/AppBackupPage"
@@ -107,4 +107,19 @@ it("does not expose the previous tenant's completion actions after switching ten
   await act(async () => finish(captured))
   expect(node.textContent).not.toContain("View this backup")
   expect(api.openFolder).not.toHaveBeenCalled()
+})
+
+it("checks this Mac on demand without offering capture or assuming a tenant match", async () => {
+  api.info.mockResolvedValue({ platform: "darwin" })
+  api.apps.mockResolvedValue({ apps: [{ id: other, name: "Example", appType: "#microsoft.graph.macOSDmgApp" }], fetchedAt: new Date().toISOString() })
+  api.deviceStatus.mockResolvedValue({ platform: "darwin", mac: { mdm: "enrolled", agentVerified: true }, captureAvailable: false })
+  const node = await mount()
+  expect(api.deviceStatus).not.toHaveBeenCalled()
+  await click(node, "Check this Mac")
+  expect(api.deviceStatus).toHaveBeenCalledExactlyOnceWith(tenant)
+  expect(node.textContent).toContain("This Mac is enrolled in MDM.")
+  expect(node.textContent).toContain("Intune agent signature is valid")
+  expect(node.textContent).toContain("cannot confirm the selected tenant")
+  expect(node.textContent).not.toContain("Start backup")
+  expect(api.capture).not.toHaveBeenCalled()
 })

@@ -490,8 +490,7 @@ jobs:
         shell: bash
         run: scripts/nightly-verification/install-macos.sh dist "$RUNNER_TEMP/verified-app" --require-all
 
-      - name: Test Windows capture helper
-        if: runner.os == 'Windows'
+      - name: Test native capture helper
         run: node scripts/test-app-backup-helper.mjs
 
       - name: Test Windows certificate helper

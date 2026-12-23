@@ -25,3 +25,12 @@ it("treats picker cancellation neutrally and rejects unavailable scripts before 
   await expect(downloadAppScript({ ...script, content: null }, pick)).rejects.toThrow("unavailable")
   expect(pick).not.toHaveBeenCalled()
 })
+
+it("saves PKG shell scripts without a PowerShell BOM before the shebang", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "app-script-test-")); folders.push(folder)
+  const destination = join(folder, "pre-install-script.sh"), pick = vi.fn(async () => destination)
+  const content = "#!/bin/sh\necho hello"
+  await downloadAppScript({ ...script, kind: "pre-install", content }, pick)
+  expect(pick).toHaveBeenCalledWith("pre-install-script.sh")
+  expect(await readFile(destination, "utf8")).toBe(content)
+})

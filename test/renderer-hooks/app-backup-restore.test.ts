@@ -30,7 +30,7 @@ beforeEach(() => {
   api.restore.mockResolvedValue({ appId: "44444444-4444-4444-4444-444444444444", tenantId: target, name: "Finance (restored)", contentVersion: "1", sourceId: source.id })
 })
 afterEach(() => { act(() => root?.unmount()); root = undefined; document.body.innerHTML = ""; vi.resetAllMocks(); stored.source = tenant })
-async function mount(sourceTenant = tenant) { const node = document.createElement("div"); document.body.append(node); root = createRoot(node); await act(async () => root!.render(createElement(RestoreAppDialog, { tenant: sourceTenant, source, onClose: vi.fn(), onBusy: vi.fn() }))) }
+async function mount(sourceTenant = tenant, installer = source) { const node = document.createElement("div"); document.body.append(node); root = createRoot(node); await act(async () => root!.render(createElement(RestoreAppDialog, { tenant: sourceTenant, source: installer, onClose: vi.fn(), onBusy: vi.fn() }))) }
 const button = (label: string) => [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === label)!
 async function selectTarget() { const select = document.querySelector("select")!; await act(async () => { select.value = target; select.dispatchEvent(new Event("change", { bubbles: true })) }) }
 async function confirm() { await act(async () => (document.querySelector('input[type="checkbox"]') as HTMLInputElement).click()) }
@@ -183,4 +183,20 @@ describe("restore into another tenant on the destination's plan", () => {
     expect(document.body.textContent).toContain("Included in TenuVault Pro and MSP")
     expect(document.body.textContent).not.toContain("No assignments were added")
   })
+})
+
+it("reviews PKG bundles and shell scripts before confirming an unassigned restore", async () => {
+  api.restoreReview.mockResolvedValueOnce({ ...review, mac: {
+    primaryBundleId: "com.example", minimumOS: "12.0", ignoreVersionDetection: false,
+    includedApps: [{ bundleId: "com.example", bundleVersion: "1" }],
+    scripts: [{ kind: "pre-install", name: "pre-install script", content: "#!/bin/sh\necho hello" }],
+  } })
+  await mount(tenant, { ...source, format: "macos-pkg" })
+  const dialog = document.querySelector('[role="dialog"]')!
+  expect(dialog.textContent).toContain("Create a new macOS app")
+  expect(dialog.textContent).toContain("com.example (1)")
+  expect(dialog.textContent).toContain("#!/bin/sh")
+  expect(dialog.textContent).not.toContain("setup.exe")
+  expect(button("Restore unassigned app").disabled).toBe(true)
+  expect(api.restore).not.toHaveBeenCalled()
 })

@@ -1,31 +1,10 @@
-import { createHash } from "node:crypto"
-import type { IntuneAppAssignment, IntuneAppDetails, IntuneAppScript } from "../../shared/app-sources/types"
+import { readMacContentFile } from "./macos-content"
+import { macAppScripts, macAppSettings, object, script } from "./app-settings"
+import { isInstallerType, isMacInstaller, WIN32 } from "../../shared/app-sources/installers"
+import type { IntuneAppAssignment, IntuneAppDetails } from "../../shared/app-sources/types"
 import { sourceTenant } from "../app-sources/store"
 import { appMetadataGet, appText, appIcon, appDate } from "./graph-read"
 
-const TYPE = "#microsoft.graph.win32LobApp"
-const qualified = ["displayVersion", "fileName", "size", "installCommandLine", "uninstallCommandLine", "installExperience", "activeInstallScript", "activeUninstallScript", "committedContentVersion", "rules"].map(field => `microsoft.graph.win32LobApp/${field}`)
-const SELECT = ["id", "displayName", "publisher", "description", "largeIcon", "createdDateTime", "lastModifiedDateTime", ...qualified].join(",")
-function object(value: unknown): Record<string, unknown> { return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {} }
-function scriptText(encoded: unknown): string | null {
-  if (typeof encoded !== "string" || encoded.length > 140000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) return null
-  const bytes = Buffer.from(encoded, "base64")
-  if (bytes.length > 102400 || bytes.toString("base64") !== encoded) return null
-  // UTF-32 is unsupported; its LE BOM otherwise resembles UTF-16LE.
-  if (bytes.subarray(0,4).equals(Buffer.from([0xff,0xfe,0,0])) || bytes.subarray(0,4).equals(Buffer.from([0,0,0xfe,0xff]))) return null
-  const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "utf-8"
-  try {
-    const text = new TextDecoder(encoding, { fatal: true }).decode(bytes)
-    return text.includes("\0") ? null : text
-  } catch { return null }
-}
-function script(value: unknown, kind: IntuneAppScript["kind"]): IntuneAppScript {
-  const row = object(value), encoded = row.content ?? row.scriptContent
-  const content = scriptText(encoded)
-  const name = appText(row.displayName, 300) || `${kind} script`
-  const id = createHash("sha256").update(JSON.stringify([kind,name,content])).digest("hex")
-  return { id, name, kind, content, signatureCheck: typeof row.enforceSignatureCheck === "boolean" ? row.enforceSignatureCheck : null, runAs32Bit: typeof row.runAs32Bit === "boolean" ? row.runAs32Bit : null }
-}
 async function collection(url: string, token: string, fetchImpl: typeof fetch): Promise<unknown[]> {
   const result: unknown[] = [], seen = new Set<string>(), root = new URL(url).pathname
   while (url) {
@@ -46,11 +25,13 @@ export async function readAppBackupDetails(tenant: string, appId: string, tokenF
   const id = sourceTenant(appId), token = await tokenForTenant(sourceTenant(tenant))
   if (!token) throw new Error("Reconnect this tenant's Microsoft session to read app details.")
   const base = `https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/${id}`
-  const row = await appMetadataGet(`${base}?$select=${SELECT}`, token, fetchImpl)
-  if (row["@odata.type"] !== TYPE || sourceTenant(row.id) !== id || typeof row.displayName !== "string") throw new Error("This is not a Win32 app in the selected tenant.")
-  const experience = object(row.installExperience), scripts: IntuneAppScript[] = []
+  // Graph rejects a single-app projection containing casts to sibling app types.
+  const row = await appMetadataGet(base, token, fetchImpl)
+  const appType = row["@odata.type"]
+  if (!isInstallerType(appType) || sourceTenant(row.id) !== id || typeof row.displayName !== "string") throw new Error("This is not a supported installer in the selected tenant.")
+  const experience = object(row.installExperience), scripts = macAppScripts(row)
   const rules: IntuneAppDetails["rules"] = []
-  for (const raw of Array.isArray(row.rules) ? row.rules.slice(0,100) : []) {
+  for (const raw of appType === WIN32 && Array.isArray(row.rules) ? row.rules.slice(0,100) : []) {
     const rule = object(raw), type = appText(rule["@odata.type"], 150).replace("#microsoft.graph.win32LobApp", ""), purpose = appText(rule.ruleType, 40)
     if (type.includes("PowerShellScript") && scripts.length < 8) scripts.push(script(rule, purpose === "requirement" ? "requirement" : "detection"))
     const properties: Record<string, string | number | boolean | null> = Object.create(null)
@@ -62,8 +43,21 @@ export async function readAppBackupDetails(tenant: string, appId: string, tokenF
     rules.push({ type, purpose, properties })
   }
   let scriptWarning: string | null = null, assignments: IntuneAppAssignment[] | null = null, assignmentWarning: string | null = null
+  let macContentVersion: string | null = null
+  let packageBytes = typeof row.size === "number" && Number.isSafeInteger(row.size) && row.size >= 0 ? row.size : null
   await Promise.all([
     (async () => {
+      if (!isMacInstaller(appType)) return
+      // The app size is encrypted. Only report an installer size verified against its committed file.
+      packageBytes = null
+      try {
+        const file = await readMacContentFile(row, token, fetchImpl)
+        packageBytes = file.size
+        macContentVersion = appText(row.committedContentVersion, 20)
+      } catch { /* File access can be denied independently of app and assignment reads. */ }
+    })(),
+    (async () => {
+      if (appType !== WIN32) return
       const references = [[row.activeInstallScript,"install"], [row.activeUninstallScript,"uninstall"]] as const
       if (!references.some(([ref]) => typeof object(ref).targetId === "string")) return
       try {
@@ -90,8 +84,9 @@ export async function readAppBackupDetails(tenant: string, appId: string, tokenF
   ])
   if (!scriptWarning && scripts.some(item => item.content === null)) scriptWarning = "One or more scripts have unavailable content or an unsupported text encoding. They cannot be downloaded."
   return {
-    id, name: appText(row.displayName,300), publisher: appText(row.publisher,300), version: appText(row.displayVersion,200) || null, icon: appIcon(row.largeIcon), modifiedAt: appDate(row.lastModifiedDateTime), installContext: appText(experience.runAsAccount,40) || null,
-    description: appText(row.description,32768), createdAt: appDate(row.createdDateTime), fileName: appText(row.fileName,300) || null, packageBytes: typeof row.size === "number" && Number.isSafeInteger(row.size) && row.size >= 0 ? row.size : null,
+    appType, ...(isMacInstaller(appType) ? { mac: macAppSettings(row), macContentVersion } : {}),
+    id, name: appText(row.displayName,300), publisher: appText(row.publisher,300), version: appText(appType === WIN32 ? row.displayVersion : row.primaryBundleVersion,200) || null, icon: appIcon(row.largeIcon), modifiedAt: appDate(row.lastModifiedDateTime), installContext: appText(experience.runAsAccount,40) || null,
+    description: appText(row.description,32768), createdAt: appDate(row.createdDateTime), fileName: appText(row.fileName,300) || null, packageBytes,
     installCommand: appText(row.installCommandLine) || null, uninstallCommand: appText(row.uninstallCommandLine) || null, restartBehavior: appText(experience.deviceRestartBehavior,100) || null, maxRunTimeMinutes: typeof experience.maxRunTimeInMinutes === "number" ? experience.maxRunTimeInMinutes : null,
     scripts, scriptWarning, assignments, assignmentWarning, rules
   }
