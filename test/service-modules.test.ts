@@ -67,7 +67,7 @@ describe("Service modules", () => {
   })
 
   it.each(["EntraDevices", "UnmappedFolder"])("blocks writes to %s when permissions are unknown", (folder) => {
-    expect(writePermissionBlocker([folder], undefined)).toMatch(/could not check the permissions/)
+    expect(writePermissionBlocker([folder], undefined)).toMatch(/could not verify the permissions/)
     expect(writePermissionBlocker([], undefined)).toBeUndefined()
   })
 

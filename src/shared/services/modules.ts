@@ -357,8 +357,8 @@ export function writePermissionBlocker(folders: readonly string[], granted: Gran
   }
   const needed = [...new Map(groups.map((group) => [group.join("|"), group])).values()]
   if (!granted) {
-    const details = needed.length ? `, which need ${describeRequirement(needed)}` : ""
-    return `TenuVault could not check the permissions for these changes${details}. Nothing was written in this attempt. Sign in to this tenant again and retry.`
+    if (!needed.length) return "TenuVault could not verify the permissions. Try again."
+    return `TenuVault could not check the permissions for these changes, which need ${describeRequirement(needed)}. Nothing was written in this attempt. Sign in to this tenant again and retry.`
   }
   const missing = describeRequirement(needed, granted.permissions)
   return missing ? `These changes need the ${missing} permission. Nothing was written in this attempt. ${restoreAccessGuidance(clientId)}` : undefined
