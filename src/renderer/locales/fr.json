@@ -6675,7 +6675,7 @@
       "notRestored": "Non restauré",
       "notRestoredOrNotFound": "Non restauré ou introuvable",
       "notSetIntuneUses": "Non défini (Intune utilise {{1}})",
-      "offByDefaultRecordsAuthority": "Désactivé par défaut. Enregistre les paramètres des autorités et vérifie l’expiration des autorités actives. Les demandes de signature, les certificats finaux et les versions sont exclus.",
+      "offByDefaultRecordsAuthority": "Désactivé par défaut. Enregistre les paramètres des autorités et vérifie la date d’expiration des autorités actives et expirées. Les demandes de signature, les certificats finaux et les versions sont exclus.",
       "offByDefaultTurnOn": "Désactivé par défaut. Activez Windows 365 sous Services et autorisations.",
       "olderTemplateProfilesAreBacked": "{{1}} Les anciens profils de modèle sont sauvegardés avec les bases de référence de sécurité et les profils de modèle.",
       "oneCollectionHoldsEveryEnrollment": "Une seule collection contient tous les sous-types de configuration d'inscription. Les valeurs par défaut du locataire sont remplacées sur place.",
