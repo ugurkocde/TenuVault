@@ -506,6 +506,10 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
     if (operation.action === "create" && observed.sameNameIds.length) warnings.push(`${observed.sameNameIds.length} object(s) named "${operation.name}" already exist; this creates another one.`)
     if (observed.redacted && operation.action !== "create") warnings.push(`${operation.name} holds values Intune masks. They are not stored in the capture, so a rollback of this object is not supported.`)
     const body = entries[operation.key]?.body ?? null
+    // The rollback holds the values Intune keeps as they were when it was planned. Writing them over a later edit would undo that edit.
+    if (recovery && operation.action === "update" && observed.snapshot && body && record.results[operation.key]?.status !== "verified" && fixedValueChanged(operation.folder, body, observed.snapshot, !!operation.notes?.length)) {
+      blockers.push(`"${operation.name}" changed in Intune after this rollback was planned. Reject this rollback and create it again.`)
+    }
     const diff = operation.action === "update" && observed.snapshot && body ? diffConfigurations(type, observed.snapshot, body) : { entries: operation.diff, truncated: operation.diffTruncated }
     operations.push({
       key: operation.key,
@@ -1012,6 +1016,13 @@ function keepFixedValues(folder: string, name: string, captured: Item, live: Ite
     return { proposed: { ...captured, [fallback]: live[fallback] ?? false }, notes: [`Intune cannot change the Windows 10 fallback of a feature update profile, so "${name}" keeps the current one.`] }
   }
   return { proposed: captured, notes: [] }
+}
+
+/** Whether the live object no longer has the kept values a rollback was planned with. `kept` is true when the plan took them from the live object. */
+function fixedValueChanged(folder: string, planned: Item, live: Item, kept: boolean): boolean {
+  if (folder === "Remediations") return (kept || !planned.description) && (planned.description || null) !== (live.description || null)
+  const fallback = "installLatestWindows10OnWindows11IneligibleDevice"
+  return folder === "FeatureUpdateProfiles" && (planned[fallback] ?? false) !== (live[fallback] ?? false)
 }
 
 function inverseOperations(deps: FeatureDeps, tenantId: string, record: ChangeSetRecord): { inputs: Array<OperationInput & { key: string; blocked: string | null; warnings: string[] }>; manual: string[] } {

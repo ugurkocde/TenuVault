@@ -155,6 +155,23 @@ describe("copying scripts, remediations and feature updates", () => {
   })
 
   it.each([
+    ["Remediations", { description: "Added later" }],
+    ["FeatureUpdateProfiles", { installLatestWindows10OnWindows11IneligibleDevice: true }],
+  ] as const)("never lets a planned rollback of %s undo a later edit it cannot see", async (folder, edit) => {
+    const context = setup(folder, folder === "Remediations" ? { description: "" } : {})
+    await context.apply()
+    Object.assign(context.policy, structuredClone(TYPES[folder].change), folder === "Remediations" ? { description: "From the copy" } : {})
+    const updated = await context.apply()
+    const step = (action: string, body: Record<string, unknown> = {}) => context.sync({ tenantId: TENANT_B, action, id: updated.id, ...body })
+    expect((await step("rollback-create")).status).toBe(200)
+    Object.assign(context.copies()[0]!, edit)
+    const review = (await step("rollback-review")).body
+    expect(review.blockers).toEqual([expect.stringContaining("changed in Intune after this rollback was planned")])
+    expect((await step("rollback-approve", { contentHash: review.contentHash, targetFingerprint: review.targetFingerprint })).status).toBe(409)
+    expect(context.copies()[0]).toMatchObject(edit)
+  })
+
+  it.each([
     ["Remediations", { description: "" }, { description: "Written in the target" }],
     ["FeatureUpdateProfiles", {}, { installLatestWindows10OnWindows11IneligibleDevice: true }],
   ] as const)("needs a new plan when %s changed in the target to what Intune would keep", async (folder, source, edit) => {
@@ -183,9 +200,10 @@ describe("copying scripts, remediations and feature updates", () => {
     const token = (scp: string) => `x.${Buffer.from(JSON.stringify({ scp })).toString("base64url")}.x`
     let scopes = "DeviceManagementConfiguration.ReadWrite.All DeviceManagementScripts.Read.All"
     let refreshed = 0
+    let readable = true
     const access = featureAccess({
       license: { requireEntitlement: async () => "pro", requireRecovery: async () => "pro" } as never, records: context.deps.records, signedInClient: () => "33333333-3333-4333-8333-333333333333",
-      tokenFor: async (_tenant, _client, _scope, fresh) => { if (fresh) refreshed++; return { accessToken: token(scopes) } }, fetch, dispatch: async () => Response.json({}), tenantProfile: () => null,
+      tokenFor: async (_tenant, _client, _scope, fresh) => { if (fresh) refreshed++; return { accessToken: readable ? token(scopes) : "opaque" } }, fetch, dispatch: async () => Response.json({}), tenantProfile: () => null,
     })
     context.deps.graph = async (tenantId, options) => { await access.graph(tenantId, options); return graph(tenantId, options) }
     const apply = () => context.sync({ tenantId: TENANT_B, action: "apply", id: promotion.id, contentHash, confirm: true })
@@ -194,6 +212,13 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(refused.body.error).toContain("These changes need the DeviceManagementScripts.ReadWrite.All permission. Nothing was written.")
     expect(refreshed).toBe(1)
     expect(context.target.writeCount()).toBe(0)
+    // A token nobody can read is refused too, because the copy needs two permissions.
+    readable = false
+    const unknown = await apply()
+    expect(unknown.status).toBe(403)
+    expect(unknown.body.error).toContain("could not check the permissions")
+    expect(context.target.writeCount()).toBe(0)
+    readable = true
     // The approval stays, so the copy can go on once the permission was added.
     scopes = scopes.replace("Scripts.Read.All", "Scripts.ReadWrite.All")
     expect((await apply()).body.changeSet.status).toBe("applied")

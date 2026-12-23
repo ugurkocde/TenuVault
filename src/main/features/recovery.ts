@@ -107,6 +107,8 @@ export interface FeatureAccessOptions {
   fetch: typeof fetch
   dispatch: (request: Request) => Promise<Response>
   restoreAccessRecentlyVerified?: (tenantId: string) => boolean
+  /** The permissions of a Graph token, also of one whose claims cannot be read. */
+  graphGrant?: (token: string) => ReturnType<typeof grantedPermissions>
   tenantProfile: (tenantId: string) => Pick<TenantProfile, "clientId" | "storageAccountName"> | null
 }
 
@@ -129,7 +131,7 @@ export function featureAccess(options: FeatureAccessOptions): Pick<FeatureDeps, 
       const tokenOf = (fresh?: true) => journal || recovery ? asAdministrator(tenantId, () => request(fresh)) : request(fresh)
       let token = await tokenOf()
       if (writes?.length) {
-        const missing = () => writePermissionBlocker(writes, grantedPermissions(token.accessToken), clientId)
+        const missing = () => writePermissionBlocker(writes, (options.graphGrant ?? grantedPermissions)(token.accessToken), clientId)
         // Access that was added a moment ago is not in a token from before.
         if (missing()) token = await tokenOf(true)
         const reason = missing()

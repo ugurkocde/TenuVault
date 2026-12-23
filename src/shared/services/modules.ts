@@ -322,14 +322,18 @@ export function restorePermissionBlocker(folder: string, granted: GrantedPermiss
   return `Restoring ${what} needs the ${describeRequirement(needed, granted.permissions)} permission. ${restoreAccessGuidance(clientId)}`
 }
 
-/** Why the permissions cannot write one of these folders; undefined when they can or are not known. */
+/**
+ * Why the permissions cannot write all of these folders. When they are not known, only folders that need
+ * different permissions are refused: Microsoft could take the first of them and refuse the next.
+ */
 export function writePermissionBlocker(folders: readonly string[], granted: GrantedPermissions | undefined, clientId?: string): string | undefined {
-  if (!granted) return undefined
-  const needed = folders.flatMap((folder) => {
-    const need = moduleForFolder(folder)?.part.restore[granted.kind]
+  const groups = folders.flatMap((folder) => {
+    const need = moduleForFolder(folder)?.part.restore[granted?.kind ?? "delegated"]
     return need && need !== "unsupported" ? need : []
   })
-  const missing = describeRequirement([...new Map(needed.map((group) => [group.join("|"), group])).values()], granted.permissions)
+  const needed = [...new Map(groups.map((group) => [group.join("|"), group])).values()]
+  if (!granted) return needed.length > 1 ? `TenuVault could not check the permissions for these changes, which need ${describeRequirement(needed)}. Nothing was written. Sign in to this tenant again and retry.` : undefined
+  const missing = describeRequirement(needed, granted.permissions)
   return missing ? `These changes need the ${missing} permission. Nothing was written. ${restoreAccessGuidance(clientId)}` : undefined
 }
 
