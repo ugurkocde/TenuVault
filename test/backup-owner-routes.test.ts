@@ -271,6 +271,11 @@ it("exports an owned audit archive as JSON and spreadsheet-safe CSV", async () =
   expect(await validate()).toMatchObject({ ok: false, manifest: { ok: false, detail: expect.stringContaining("audit events are missing or were changed") } })
   blobs[`${backupId}/AuditEvents/auditEvents.json`] = archive
   stubStorage(blobs)
+  // A failed read says nothing about the file.
+  const stubbed = fetch
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input).endsWith("auditEvents.json") ? new Response("", { status: 503 }) : stubbed(input, init)))
+  expect(await validate()).toMatchObject({ ok: false, manifest: { detail: expect.stringContaining("audit events could not be read") } })
+  stubStorage(blobs)
   // A file no manifest names is left out, like the import does.
   blobs[`${backupId}/metadata.json`] = { TenantId: OWN, AuditArchiveWarning: true }
   stubStorage(blobs)

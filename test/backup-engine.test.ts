@@ -325,6 +325,23 @@ describe("BackupEngine", () => {
     })
   })
 
+  it("ends the Intune audit archive at Microsoft's time when the clock of this computer is ahead", async () => {
+    const real = Date.parse("2026-11-23T12:00:00Z")
+    const graph = fakeGraph()
+    const { engine, store, account } = setup((url) => {
+      const response = url.pathname.endsWith("/auditEvents") ? Response.json({ value: [] }) : graph(url)
+      response.headers.set("date", new Date(real).toUTCString())
+      return response
+    }, undefined, undefined, { archiveIntuneAudit: () => true, now: () => new Date(real + 3 * 60 * 60_000), services: () => ({ services: ["intune"] }) })
+    const job = await finished(engine, engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: account }).id)
+    const metadata = JSON.parse((await store.get(account, "intune-backups", `${job.backupFolder}/metadata.json`)).data.toString())
+    const to = Date.parse(metadata.AuditArchive.to)
+    expect(to).toBeLessThanOrEqual(real)
+    expect(to).toBeGreaterThan(real - 60_000)
+    expect(metadata).not.toHaveProperty("AuditArchivePartial")
+    expect(job.log.join("\n")).toContain("clock is ahead of Microsoft's time")
+  })
+
   it("keeps every policy when names and id prefixes repeat", async () => {
     // Intune's default enrollment configurations share a display name and the tenant GUID id prefix.
     const prefix = "7192bb9f-ffa6-4f50-9176-7603cd9450d6"

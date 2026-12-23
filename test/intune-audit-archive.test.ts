@@ -295,6 +295,16 @@ describe("Intune audit checkpoint recovery", () => {
     assertParity(saved, broken)
   }, 30_000)
 
+  it("saves its events although another backup is dated in the future by a wrong clock", async () => {
+    const ahead = "backup-2099-01-01-120000"
+    const window = { from: "2026-11-23T11:29:00.000Z", to: "2099-01-01T12:00:00.000Z", count: 0 }
+    const input: Fixture = { ...fixture, folders: [...fixture.folders, ahead], files: { ...fixture.files, [`${ahead}/metadata.json`]: { TenantId: tenant, Status: "Success", AuditArchive: window }, [`${ahead}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] } } }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from, to: started, count: 2 })
+    expect(result.notes).toEqual([expect.stringContaining("ends after this backup started")])
+    assertParity(result, input)
+  }, 25_000)
+
   it.each(["Failed", "Cancelled"])("never continues from a backup that ended as %s", async (Status) => {
     const input: Fixture = { ...fixture, files: { ...fixture.files, [`${previous}/metadata.json`]: { ...fixture.files[`${previous}/metadata.json`] as Record<string, unknown>, Status } } }
     const { result } = await runDesktop(false, input)
@@ -397,3 +407,28 @@ it.runIf(Boolean(pwsh))("reads a page again in Azure when its connection ends in
   // Without an answer the archive keeps what it has, like the desktop.
   expect(read(3)).toEqual({ sent: 3, text: null, status: 0 })
 })
+
+it.runIf(Boolean(pwsh))("renews an expired token in Azure within the time the archive has left", () => {
+  const script = fileURLToPath(new URL("../resources/runbooks/Invoke-TenuVaultBackup.ps1", import.meta.url))
+  const run = (budgetMs: number, renewal: string) => JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-Command", `
+    . '${script.replace(/'/g, "''")}' -LibraryOnly
+    $script:timeouts = @(); $script:sent = 0
+    function Invoke-RestMethod { param($Uri, $Headers, $Method, $TimeoutSec) $script:timeouts += $TimeoutSec; ${renewal} }
+    $script:TvMintedTokens['old'] = @{ Resource = 'https://graph.microsoft.com/'; At = [DateTime]::UtcNow.AddHours(-2) }
+    $script:HttpClient = [pscustomobject]@{} | Add-Member -PassThru -MemberType ScriptMethod -Name SendAsync -Value {
+      $script:sent++
+      $expired = $args[0].Headers.Authorization.Parameter -eq 'old'
+      $response = [System.Net.Http.HttpResponseMessage]::new($(if ($expired) { 401 } else { 200 }))
+      $response.Content = [System.Net.Http.StringContent]::new('{"value":[]}')
+      return [System.Threading.Tasks.Task[System.Net.Http.HttpResponseMessage]]::FromResult($response)
+    }
+    $text = $null; $failure = $null; $status = $null
+    try { $text = (Invoke-TvHttp -Uri 'https://graph.microsoft.com/beta/x' -Token 'old' -MaxBytes 1000 -BudgetMs ${budgetMs} -RetryWithinBudget).Text }
+    catch { $failure = $_.Exception.GetType().Name; $status = $_.Exception.Status }
+    [Console]::Out.Write((ConvertTo-Json -Compress @{ sent = $script:sent; text = $text; failure = $failure; status = $status; timeouts = @($script:timeouts) }))`], { encoding: "utf8", timeout: 60_000 }))
+  expect(run(10_000, "@{ access_token = 'new' }")).toEqual({ sent: 2, text: '{"value":[]}', failure: null, status: null, timeouts: [9] })
+  // The renewal took what was left, so no second request starts.
+  expect(run(2000, "Start-Sleep -Milliseconds 2100; @{ access_token = 'new' }")).toMatchObject({ sent: 1, text: null, failure: "TvAuditBudgetError" })
+  // A refused renewal is an answer of Graph to the archive, which keeps the slices read before.
+  expect(run(1900, "throw 'refused'")).toEqual({ sent: 1, text: null, failure: "TvHttpError", status: 401, timeouts: [1] })
+}, 60_000)

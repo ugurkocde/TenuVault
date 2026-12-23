@@ -1179,6 +1179,8 @@ export class BackupEngine {
     const items: BackupItems = {}
     const referencedGroupIds = new Set<string>()
     let auditEntry: AuditArchiveEntry | undefined
+    /** Where the audit archive should end: the start of this run, by Microsoft's time when this computer's clock is ahead. */
+    let archiveEnd = started
     let archiveWarning: string | undefined
     let archiveSent = false
     let assignedGroupsManifest: { file: typeof BACKUP_ASSIGNED_GROUPS_FILE; count: number; sha256: string } | undefined
@@ -1238,7 +1240,7 @@ export class BackupEngine {
         // Per item fingerprints (by type folder and Intune ID), so backups can be compared without reading every file.
         Items: large ? {} : sortKeys(items),
         ...(!large && assignedGroupsManifest ? { AssignedGroups: assignedGroupsManifest } : {}),
-        ...(!large && auditEntry ? { AuditArchive: auditEntry, ...(auditEntry.to !== started.toISOString() ? { AuditArchivePartial: true } : {}) } : {}),
+        ...(!large && auditEntry ? { AuditArchive: auditEntry, ...(auditEntry.to !== archiveEnd.toISOString() ? { AuditArchivePartial: true } : {}) } : {}),
         // Also for a run stopped during the upload, whose file may have arrived: retention then knows what it is.
         ...(!large && !auditEntry && (archiveWarning || archiveSent) ? { AuditArchiveWarning: true } : {}),
         ...(large ? { LargeItems: largeItems, LargeSizes: largeSizes, LargeIndexHashes: sortKeys(largeIndexHashes) } : {}),
@@ -1481,6 +1483,12 @@ export class BackupEngine {
     if (archivesAudit && (failures === 0 || Object.values(counts).some(count => count > 0))) {
       // Leaves time for the last write and the manifest.
       const archiveDeadline = Math.min(ordinaryDeadline - 30_000, Date.now() + 120_000)
+      // A window into hours that have not happened would hide their events from every later backup.
+      const microsoftStart = Math.min(...[...observations.values()].map(({ time, tick }) => time + (startedTick - tick)))
+      if (started.getTime() - microsoftStart > 60_000 && Number.isFinite(microsoftStart)) {
+        archiveEnd = new Date(Math.floor(microsoftStart))
+        this.write(job, `This computer's clock is ahead of Microsoft's time, so the Intune audit archive ends at ${archiveEnd.toISOString()}.`, "info")
+      }
       try {
         const archiveSignal = AbortSignal.any([network.signal, AbortSignal.timeout(Math.max(0, archiveDeadline - Date.now()))])
         const archiveNetwork = new NetworkCircuit(3 * concurrency, archiveSignal)
@@ -1498,10 +1506,10 @@ export class BackupEngine {
             },
           },
           new GraphSession(fetchImpl, graphToken, archiveNetwork, { isolated: true, grantForToken: readGrant }),
-          request.tenantId, backupFolder, started,
+          request.tenantId, backupFolder, archiveEnd,
           { signal: archiveSignal, note: message => this.write(job, message, "info") },
         )
-        if (auditEntry && auditEntry.to !== started.toISOString()) this.write(job, auditArchivePartialMessage(auditEntry.to), "info")
+        if (auditEntry && auditEntry.to !== archiveEnd.toISOString()) this.write(job, auditArchivePartialMessage(auditEntry.to), "info")
       } catch (error) {
         // Every policy is saved by now: only a stopped run ends here. An expired sign-in costs the archive alone.
         network.signal.throwIfAborted()

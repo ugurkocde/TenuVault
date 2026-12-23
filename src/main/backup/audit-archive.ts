@@ -115,8 +115,8 @@ export async function archiveIntuneAudit(
       if (checkpoint === undefined) note(`The last Intune audit archive ended ${previous.to}. Intune no longer has the events between then and ${timestamp(start)}, so they are not archived.`)
       break
     }
-    // A backup that started later was faster and saved everything up to its own start.
-    if (to >= end && name > folder && to <= time + 999) {
+    // A backup that started later was faster and saved everything up to its own start. A start that is still ahead comes from a wrong clock.
+    if (to >= end && name > folder && to <= time + 999 && time <= Date.now()) {
       try {
         if ((await inTime(storage.readHashed(`${prefix}${AUDIT_ARCHIVE_FILE}`))).sha256 === (metadata.AuditArchive as { sha256?: unknown }).sha256) {
           note(`${name} started later and already saved the Intune audit events of this backup.`)

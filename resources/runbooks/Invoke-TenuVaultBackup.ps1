@@ -332,7 +332,12 @@ function Get-TvKeys {
 # ---------------------------------------------------------------------------
 
 function Get-TvManagedIdentityToken {
-    param([Parameter(Mandatory)][string]$Resource)
+    param(
+        [Parameter(Mandatory)][string]$Resource,
+        # The time the caller has left, retries included; 0 is no limit. Out of time: TvAuditBudgetError.
+        [int]$BudgetMs = 0
+    )
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
     $identityEndpoint = [Environment]::GetEnvironmentVariable("IDENTITY_ENDPOINT")
     $headers = @{ Metadata = "true" }
     if ($identityEndpoint) {
@@ -345,14 +350,21 @@ function Get-TvManagedIdentityToken {
     }
     $lastError = $null
     foreach ($attempt in 1..3) {
+        $seconds = 30
+        if ($BudgetMs) {
+            # The timeout counts whole seconds, so the last part of one is not enough for a request.
+            $seconds = [int][Math]::Min(30.0, [Math]::Floor(($BudgetMs - $clock.ElapsedMilliseconds) / 1000))
+            if ($seconds -lt 1) { throw [TvAuditBudgetError]::new(401) }
+        }
         try {
-            $response = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get -TimeoutSec 30
+            $response = Invoke-RestMethod -Uri $uri -Headers $headers -Method Get -TimeoutSec $seconds
             if (-not $response.access_token) { throw "The identity endpoint returned no access token." }
             $token = [string]$response.access_token
             $script:TvMintedTokens[$token] = @{ Resource = $Resource; At = [DateTime]::UtcNow }
             return $token
         } catch {
             $lastError = $_
+            if ($BudgetMs -and $clock.ElapsedMilliseconds + 2000 * $attempt -ge $BudgetMs) { break }
             if ($attempt -lt 3) { Start-Sleep -Seconds (2 * $attempt) }
         }
     }
@@ -606,10 +618,20 @@ function Invoke-TvHttp {
         if ($status -eq 401 -and $minted -and ([DateTime]::UtcNow - $minted.At).TotalMinutes -ge 5) {
             # The identity endpoint caches tokens, so a 401 for another reason can return the same one.
             # Only a token never seen before is retried, which also keeps the replacement chain acyclic.
-            $fresh = Get-TvManagedIdentityToken $minted.Resource
+            if ($BudgetMs) {
+                try { $fresh = Get-TvManagedIdentityToken $minted.Resource -BudgetMs ([Math]::Max(1, $BudgetMs - [int]$clock.ElapsedMilliseconds)) }
+                catch [TvAuditBudgetError] { throw }
+                catch { throw [TvHttpError]::new(401, (Get-TvSafeError $_.Exception.Message)) }
+            } else { $fresh = Get-TvManagedIdentityToken $minted.Resource }
             if ($fresh -cne $Token -and -not $script:TvReplacedTokens.ContainsKey($fresh)) {
                 $script:TvReplacedTokens[$Token] = $fresh
                 $PSBoundParameters["Token"] = $fresh
+                if ($BudgetMs) {
+                    # The renewal used some of the time this request has.
+                    $left = $BudgetMs - [int]$clock.ElapsedMilliseconds
+                    if ($left -le 0) { throw [TvAuditBudgetError]::new(401) }
+                    $PSBoundParameters["BudgetMs"] = $left
+                }
                 return Invoke-TvHttp @PSBoundParameters
             }
         }
@@ -3819,8 +3841,8 @@ function Save-TvIntuneAuditArchive {
             if ($null -eq $checkpoint) { $Notes.Add("The last Intune audit archive ended $($previous.to). Intune no longer has the events between then and $(ConvertTo-TvArchiveTime $start), so they are not archived.") }
             break
         }
-        # A backup that started later was faster and saved everything up to its own start.
-        if ($to -ge $end -and [string]::CompareOrdinal($name, $Folder) -gt 0 -and $to -le $time + 999) {
+        # A backup that started later was faster and saved everything up to its own start. A start that is still ahead comes from a wrong clock.
+        if ($to -ge $end -and [string]::CompareOrdinal($name, $Folder) -gt 0 -and $to -le $time + 999 -and $time -le [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) {
             Initialize-TvArchiveOverlapReader
             try {
                 $null = Read-TvArchiveOverlap $Context $name $previous $to $to $searchEnd
