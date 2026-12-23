@@ -132,7 +132,8 @@ describe("Cloud audit contract", () => {
         expect(JSON.parse(auditExportJSON(entries, { tenantId: TENANT, exportedAt: entry.timestamp, pendingCount: 0, filter })).logs[0].job.status).toBe(status)
       } finally { vi.unstubAllGlobals() }
     }
-  }, 60_000)
+  // The first use of the shared fixture runs the whole runbook. CI runners have taken up to 58 seconds for it.
+  }, 120_000)
 
   it.runIf(Boolean(pwsh))("replays a denied audit write and verifies a lost acknowledgement without overwriting", () => {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/audit-replay.ps1", import.meta.url))
