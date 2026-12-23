@@ -4,6 +4,9 @@ import type { ChangeSetPreview, RollbackPreview } from "../../../main/features/c
 
 /** Shared renderer types and helpers for workflows that review and apply change sets. */
 
+/** Types whose values, script and assignments are shown before the approval. */
+export const REVIEWED_IN_FULL: ReadonlySet<string> = new Set(["PowerShellScripts", "ShellScripts", "Remediations", "FeatureUpdateProfiles"])
+
 export type { ChangeSetRecord, ChangeSetPreview, DiffEntry, OperationResult, RollbackPreview }
 
 /** A change set as a workflow route returns it. */

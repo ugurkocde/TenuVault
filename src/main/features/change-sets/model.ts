@@ -372,8 +372,8 @@ function scriptText(value: Json | undefined): { text: string; format: string } |
   return { text: marked ? text.slice(1) : text, format: `${wide ? `UTF-16 ${wide}` : ansi ? "ANSI" : marked ? "UTF-8 BOM" : "UTF-8"}, ${ends}` }
 }
 
-/** Characters nobody sees, or that turn the reading direction, by their code: they can hide what a script does. */
-const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]|(?! )\p{Zs}/gu, (character) =>
+/** Characters nobody sees, or that turn the reading direction, by their code: they can hide what a script does. A text that looks like such a code is told apart. */
+const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]|(?! )\p{Zs}|<(?=U\+)/gu, (character) =>
   character === "\n" || character === "\t" ? character : `<U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`)
 
 /** The first lines, of those both scripts have in common at their start or end, whose line end changed. */

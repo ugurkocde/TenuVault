@@ -13197,6 +13197,7 @@
     "rejectedByReviewerOnDecidedAt": "Rejeté par {{reviewer}} le {{decidedAt}} : {{note}}",
     "rejectedInline": "rejeté",
     "removed": "retiré",
+    "removesAllAssignments": "Cette opération supprime toutes les affectations de cet objet dans ce locataire.",
     "reviewAgainstTheLiveTenant": "Examiner par rapport à l'état actuel du locataire",
     "reviewDiff": "Examiner les différences",
     "reviewer": "Réviseur",

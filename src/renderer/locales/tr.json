@@ -13197,6 +13197,7 @@
     "rejectedByReviewerOnDecidedAt": "Reddeden: {{reviewer}}, tarih: {{decidedAt}}: {{note}}",
     "rejectedInline": "reddedildi",
     "removed": "kaldırıldı",
+    "removesAllAssignments": "Bu işlem, bu nesnenin bu kiracıdaki tüm atamalarını kaldırır.",
     "reviewAgainstTheLiveTenant": "Canlı kiracıyla karşılaştırarak incele",
     "reviewDiff": "Farkları incele",
     "reviewer": "İnceleyen",

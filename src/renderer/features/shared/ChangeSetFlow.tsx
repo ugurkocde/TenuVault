@@ -13,7 +13,7 @@ import type { Item } from "../../../shared/intune/registry"
 import { toast } from "../../lib/toast"
 import { ConfirmWriteDialog } from "./ConfirmWriteDialog"
 import { DiffList } from "./DiffList"
-import { ACTION_LABELS, formatDate, RESULT_LABELS, RESULT_TONE, STATUS_TONE, statusLabel, type ChangeSet, type ChangeSetActions, type ChangeSetPreview, type RollbackPreview } from "./change-set"
+import { ACTION_LABELS, formatDate, REVIEWED_IN_FULL, RESULT_LABELS, RESULT_TONE, STATUS_TONE, statusLabel, type ChangeSet, type ChangeSetActions, type ChangeSetPreview, type RollbackPreview } from "./change-set"
 import type { SettingNames } from "../../../shared/intune/drift"
 import { omittedSettingValues } from "../../../shared/frameworks/cis-display"
 import { changeSetTitle, copyMessage } from "../../../shared/sync-wording"
@@ -174,9 +174,10 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
                     {result?.message && <p className="text-gray-700 dark:text-gray-300 text-pretty">{uiKnown(result.message)}</p>}
                     {live?.blockers.map((line, index) => <p key={`b${index}`} className="text-red-700 dark:text-red-400 text-pretty">{uiKnown(line)}</p>)}
                     {live?.warnings.map((line, index) => <p key={`w${index}`} className="text-amber-800 dark:text-amber-300 text-pretty">{uiKnown(line)}</p>)}
-                    {operation.folder === "Remediations" && live?.assignments && <>
+                    {REVIEWED_IN_FULL.has(operation.folder) && live?.assignments && <>
                       {operation.action === "update" && <p className="text-pretty text-gray-700 dark:text-gray-300">{live.assignments.current ? ui("sync.assignmentsNowTargets", { targets: inWords(live.assignments.current) }) : ui("sync.assignmentsNowUnread")}</p>}
                       <p className="text-pretty text-gray-700 dark:text-gray-300">{ui("sync.assignmentsAfterTargets", { targets: inWords(live.assignments.proposed) })}</p>
+                      {operation.action === "update" && !live.assignments.proposed.length && live.assignments.current?.length !== 0 && <p className="text-pretty text-amber-800 dark:text-amber-300">{ui("shared.removesAllAssignments")}</p>}
                     </>}
                     <p className="text-xs text-gray-500 text-pretty">{live ? ui("shared.differenceAgainstTheLiveTenant") : ui("shared.differenceRecordedWhenTheChange")}</p>
                     <DiffList friendly={changeSet.origin?.workflow === "custom-baseline" || changeSet.origin?.workflow === "baseline-upgrade"} entries={live?.diff ?? operation.diff} truncated={live?.diffTruncated ?? operation.diffTruncated} {...(settingNames ? { names: settingNames } : {})} />

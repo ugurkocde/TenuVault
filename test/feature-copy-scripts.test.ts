@@ -403,6 +403,7 @@ describe("copying scripts, remediations and feature updates", () => {
     // What nobody would see, or what turns the reading direction, is named.
     expect(diff("#!/bin/sh\n\techo a", "#!/bin/sh\n\techo a\u200b\u202e\r")).toEqual({ before: "[2] \techo a", after: "[2] \techo a<U+200B><U+202E><U+000D>", truncated: false })
     expect(diff("echo a", "echo\u2003a\ufe0f\u3164\u2800\u{e0100}")).toEqual({ before: "[1] echo a", after: "[1] echo<U+2003>a<U+FE0F><U+3164><U+2800><U+E0100>", truncated: false })
+    expect(diff("a<U+200B>", "a\u200b")).toEqual({ before: "[1] a<U+003C>U+200B>", after: "[1] a<U+200B>", truncated: false })
     const similar = "y".repeat(300)
     expect(diff(`${similar}1`, `${similar}2\n${similar}1`)).toEqual({ before: "", after: `[1] ${similar}2`, truncated: false })
     // One line of a script that had only LF, and several lines at once.

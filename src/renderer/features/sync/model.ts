@@ -2,7 +2,7 @@ import { type UiKey, uiKnown, uiLanguage, uiSource, uiText } from "@desktop/lib/
 import { adminCenterLink, adminCenterListLink, inTenant } from "../../../shared/intune/admin-links"
 import type { Item } from "../../../shared/intune/registry"
 import { assignmentText } from "../../lib/assignment-text"
-import type { ChangeSet, DiffEntry } from "../shared/change-set"
+import { REVIEWED_IN_FULL, type ChangeSet, type DiffEntry } from "../shared/change-set"
 import { copyMessage } from "../../../shared/sync-wording"
 import type { SyncBackup, SyncPreview, SyncStatusEntry, SyncTarget } from "./api"
 
@@ -77,7 +77,6 @@ export interface ReviewRow {
   changes?: { entries: DiffEntry[]; truncated: boolean }
 }
 
-const SHOWS_CHANGES = new Set(["PowerShellScripts", "ShellScripts", "Remediations", "FeatureUpdateProfiles"])
 
 export const ROW_LABEL: Record<ReviewRow["kind"], { label: UiKey; tone: Tone }> = {
   create: { label: uiSource("common.create"), tone: "coral" },
@@ -114,7 +113,7 @@ export function reviewRows(target: SyncTarget, preview: SyncPreview | null): Rev
     const assignments = !item.blocked && live?.assignments
       ? { current: live.assignments.current && inWords(live.assignments.current), proposed: inWords(live.assignments.proposed), same: live.assignments.same }
       : undefined
-    const changes = !item.blocked && live?.diff.length && SHOWS_CHANGES.has(item.folder) ? { entries: live.diff, truncated: live.diffTruncated } : undefined
+    const changes = !item.blocked && live?.diff.length && REVIEWED_IN_FULL.has(item.folder) ? { entries: live.diff, truncated: live.diffTruncated } : undefined
     return { key: policyKey(item.folder, item.sourceId), name: item.sourceName, kind, notes, ...(assignments ? { assignments } : {}), ...(changes ? { changes } : {}) }
   }), ...skipped]
 }

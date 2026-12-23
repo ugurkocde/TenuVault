@@ -13197,6 +13197,7 @@
     "rejectedByReviewerOnDecidedAt": "Rechazado por {{reviewer}} el {{decidedAt}}: {{note}}",
     "rejectedInline": "rechazado",
     "removed": "quitado",
+    "removesAllAssignments": "Esto quita todas las asignaciones de este objeto en este inquilino.",
     "reviewAgainstTheLiveTenant": "Revisar con el estado actual del inquilino",
     "reviewDiff": "Revisar diferencias",
     "reviewer": "Revisor",

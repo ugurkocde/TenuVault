@@ -13197,6 +13197,7 @@
     "rejectedByReviewerOnDecidedAt": "Abgelehnt von {{reviewer}} am {{decidedAt}}: {{note}}",
     "rejectedInline": "abgelehnt",
     "removed": "entfernt",
+    "removesAllAssignments": "Dadurch werden alle Zuweisungen dieses Objekts in diesem Mandanten entfernt.",
     "reviewAgainstTheLiveTenant": "Mit dem Live-Mandanten abgleichen und prüfen",
     "reviewDiff": "Unterschiede prüfen",
     "reviewer": "Prüfer",

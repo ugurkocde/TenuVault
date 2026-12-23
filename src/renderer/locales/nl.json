@@ -13197,6 +13197,7 @@
     "rejectedByReviewerOnDecidedAt": "Afgewezen door {{reviewer}} op {{decidedAt}}: {{note}}",
     "rejectedInline": "afgewezen",
     "removed": "verwijderd",
+    "removesAllAssignments": "Hiermee worden alle toewijzingen van dit object in deze tenant verwijderd.",
     "reviewAgainstTheLiveTenant": "Controleren aan de hand van de live tenant",
     "reviewDiff": "Verschillen controleren",
     "reviewer": "Controleur",

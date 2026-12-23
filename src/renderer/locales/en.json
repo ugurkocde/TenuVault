@@ -13197,6 +13197,7 @@
     "rejectedByReviewerOnDecidedAt": "Rejected by {{reviewer}} on {{decidedAt}}: {{note}}",
     "rejectedInline": "rejected",
     "removed": "removed",
+    "removesAllAssignments": "This removes all assignments of this object in this tenant.",
     "reviewAgainstTheLiveTenant": "Review against the live tenant",
     "reviewDiff": "Review diff",
     "reviewer": "Reviewer",

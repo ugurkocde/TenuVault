@@ -53,6 +53,29 @@ describe("ChangeSetFlow decision fields and apply wording", () => {
     expect(container.textContent).toContain("every hour, runs the remediation script")
   })
 
+  it.each(["PowerShellScripts", "ShellScripts", "FeatureUpdateProfiles"])("shows whom %s reaches before and after the write", async (folder) => {
+    const pilot = { target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: "pilot-group" } }
+    const everyone = { target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }
+    const show = async (kind: string, proposed: unknown[]) => {
+      const operation = { key: "op-1", folder, action: "update", name: "Example", targetId: "t", source: null, setsAssignments: true, diff: [], diffTruncated: false }
+      const live = { ...operation, blockers: [], warnings: [], assignments: { current: [pilot], proposed, same: false } }
+      const { container, click } = await render({ changeSet: { ...changeSet("in-review"), kind, operations: [operation] }, actions: { preview: async () => ({ ...preview, operations: [live] }) } })
+      await click("Review against the live tenant")
+      if (!container.textContent!.includes("pilot-group")) await click("Example")
+      const text = container.textContent!
+      act(() => roots.pop()!.unmount())
+      container.remove()
+      return text
+    }
+    for (const kind of ["change", "rollback"]) {
+      const wider = await show(kind, [everyone])
+      expect(wider).toContain("pilot-group")
+      expect(wider).toContain("All devices")
+      expect(wider).not.toContain("This removes all assignments of this object in this tenant.")
+    }
+    expect(await show("change", [])).toContain("This removes all assignments of this object in this tenant.")
+  })
+
   it("lets the admin reject what cannot be approved, and a rollback that went stale", async () => {
     const reject = vi.fn(async () => undefined)
     const blocked = await render({ changeSet: { ...changeSet("in-review"), kind: "rollback" }, actions: { preview: async () => ({ ...preview, blockers: ["Changed in Intune."] }), reject } })
