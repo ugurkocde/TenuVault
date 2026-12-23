@@ -57,8 +57,8 @@ jobs:
       - name: Test installer change detection
         run: node --test .github/scripts/ci-packaging.test.mjs
 
-      - name: Test the Microsoft Store upload script
-        run: node --test .github/scripts/store-blob.test.mjs
+      - name: Test the release upload scripts
+        run: node --test .github/scripts/{store,feature}-blob.test.mjs
 
       - name: Test the Homebrew cask script
         run: node --test .github/scripts/homebrew-cask.test.mjs
@@ -91,6 +91,16 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Validate and build the feature catalog
+        run: npx jiti scripts/build-feature-manifest.ts "$(node -p "require('./package.json').version")" "$(date -u +%F)" out/features
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: feature-catalog-preview
+          path: out/features
+          retention-days: 3
+          if-no-files-found: error
 
       - name: Audit dependencies
         run: npm audit --audit-level=high
