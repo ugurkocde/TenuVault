@@ -1005,13 +1005,16 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
 // ---------------------------------------------------------------------------------------------
 // Rollback
 
+/** The description, empty when it holds only spaces, as Intune treats it for a remediation. */
+const described = (object: Item): string => String(object.description ?? "").trim()
+
 /**
  * The captured configuration with the values of the live object that Intune would keep whatever a rollback sends,
  * and a note for each: an empty description of a remediation and the Windows 10 fallback of a feature update profile.
  */
 function keepFixedValues(folder: string, name: string, captured: Item, live: Item): { proposed: Item; notes: string[] } {
-  if (folder === "Remediations" && !captured.description && live.description) {
-    return { proposed: { ...captured, description: live.description }, notes: [`Intune cannot clear the description of a remediation, so "${name}" keeps the current one.`] }
+  if (folder === "Remediations" && !described(captured) && described(live)) {
+    return { proposed: { ...captured, description: live.description ?? "" }, notes: [`Intune cannot clear the description of a remediation, so "${name}" keeps the current one.`] }
   }
   const fallback = "installLatestWindows10OnWindows11IneligibleDevice"
   if (folder === "FeatureUpdateProfiles" && (captured[fallback] ?? false) !== (live[fallback] ?? false)) {
@@ -1022,7 +1025,7 @@ function keepFixedValues(folder: string, name: string, captured: Item, live: Ite
 
 /** Whether the live object no longer has the kept values a rollback was planned with. `kept` is true when the plan took them from the live object. */
 function fixedValueChanged(folder: string, planned: Item, live: Item, kept: boolean): boolean {
-  if (folder === "Remediations") return (kept || !planned.description) && (planned.description || null) !== (live.description || null)
+  if (folder === "Remediations") return (kept || !described(planned)) && described(planned) !== described(live)
   const fallback = "installLatestWindows10OnWindows11IneligibleDevice"
   return folder === "FeatureUpdateProfiles" && (planned[fallback] ?? false) !== (live[fallback] ?? false)
 }

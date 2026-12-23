@@ -124,8 +124,8 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(planned.body.promotion.status).toBe("in-review")
   })
 
-  it("sends an empty description for a remediation that has none", async () => {
-    const context = setup("Remediations", { description: null })
+  it.each([null, "  "])("sends an empty description for a remediation that has none (%j)", async (description) => {
+    const context = setup("Remediations", { description })
     await context.apply()
     Object.assign(context.policy, structuredClone(TYPES.Remediations.change))
     await context.apply()

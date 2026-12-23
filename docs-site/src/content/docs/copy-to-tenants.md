@@ -187,7 +187,7 @@ If the linked policy was deleted in the target, the next copy creates it again a
 
 * Eight policy types: Settings Catalog policies, compliance policies, endpoint security policies, device configuration profiles, Windows PowerShell scripts, macOS shell scripts, custom remediations and Windows feature update profiles.
 * Scripts are copied as they are. TenuVault warns on each one: check it for passwords and for values that belong to the source tenant.
-* Remediations that Microsoft provides are not offered. Intune cannot clear the description of an existing remediation or change the Windows 10 fallback of an existing feature update profile, so such an update is blocked with the reason. Delete the object in the target if the next copy should create it again. For the same reason a rollback keeps a description that the copy added.
+* Remediations that Microsoft provides are not offered. Intune cannot clear the description of an existing remediation or change the Windows 10 fallback of an existing feature update profile, so such an update is blocked with the reason. Delete the object in the target if the next copy should create it again. For the same reason a rollback keeps a description that the copy added and the current Windows 10 fallback. If one of them changes in Intune after the rollback was planned, reject the rollback and create it again.
 * At most 25 policies per copy.
 * At most 25 target tenants per copy.
 * Copying assignments is optional. Secret values must be set again in the destination.
