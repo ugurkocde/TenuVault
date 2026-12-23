@@ -92,7 +92,7 @@ export async function POST(request: NextRequest) {
         const file = await readBlob(`${backupId}/${AUDIT_ARCHIVE_FILE}`)
         const bytes = file.ok ? await readBytesCapped(file, MAX_BACKUP_ARCHIVE_BYTES) : null
         if (file.ok && bytes === null) {
-          detail = "The saved Intune audit events exceed the size limit for validation. This does not affect restoring policies."
+          detail = "The Intune audit archive reached its size limit."
         } else if (bytes !== null || file.status === 404) {
           detail = "The saved Intune audit events are missing or were changed after the backup. This does not affect restoring policies."
         }

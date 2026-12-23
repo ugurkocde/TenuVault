@@ -288,7 +288,7 @@ it("exports an owned audit archive as JSON and spreadsheet-safe CSV", async () =
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input).endsWith("auditEvents.json")
     ? new Response(null, { headers: { "content-length": String(MAX_BACKUP_ARCHIVE_BYTES + 1) } })
     : stubbed(input, init)))
-  expect(await validate()).toMatchObject({ ok: false, manifest: { ok: false, detail: expect.stringContaining("audit events exceed the size limit") } })
+  expect(await validate()).toMatchObject({ ok: false, manifest: { ok: false, detail: expect.stringContaining("The Intune audit archive reached its size limit.") } })
   stubStorage(blobs)
   // A file no manifest names is left out, like the import does.
   blobs[`${backupId}/metadata.json`] = { TenantId: OWN, AuditArchiveWarning: true }
