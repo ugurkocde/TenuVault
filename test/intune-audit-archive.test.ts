@@ -44,6 +44,8 @@ type Fixture = {
   searchSeconds?: number
   /** How long each manifest takes. */
   readMs?: number
+  /** How long the list of backups takes. */
+  listMs?: number
 }
 const query = (url: string) => new URL(url).searchParams.toString()
 const fixture: Fixture = { started, tenant, current, folders, files, pages }
@@ -96,7 +98,10 @@ async function runDesktop(retry: boolean, source = fixture) {
   }) as typeof fetch, async () => "token", new NetworkCircuit(5, deadline.signal))
   const put = vi.fn()
   const window = await archiveIntuneAudit({
-    list: async () => ({ blobs: [], prefixes: input.folders.map((folder) => `${folder}/`) }),
+    list: async () => {
+      if (input.listMs) await new Promise(resolve => setTimeout(resolve, input.listMs))
+      return { blobs: [], prefixes: input.folders.map((folder) => `${folder}/`) }
+    },
     readJson: async (name) => {
       if (input.readMs) await new Promise(resolve => setTimeout(resolve, input.readMs))
       const data = input.files[name]
@@ -182,6 +187,13 @@ describe("Intune audit checkpoint recovery", () => {
     const { result } = await runDesktop(false, input)
     expect(result.window).toEqual({ from: "2026-11-21T11:30:00.000Z", to: started, count: 2 })
     expect(result.notes).toEqual([`Stopped looking for Intune audit events that are already saved at ${bare[0]}. Some may be saved again.`])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("still finds the last archive when the list of backups takes longer than the search may", async () => {
+    const input: Fixture = { ...fixture, searchSeconds: 2, listMs: 2500 }
+    const { result } = await runDesktop(false, input)
+    expect(result).toMatchObject({ window: { from, to: started, count: 2 }, searchIncomplete: false, notes: [] })
     assertParity(result, input)
   }, 25_000)
 

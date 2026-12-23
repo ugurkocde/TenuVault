@@ -9,6 +9,7 @@ import { POST as listBackupContents } from "../src/portal/app/api/list-backup-co
 import { POST as downloadBackup, setAuditArchiveSaver } from "../src/portal/app/api/download-backup/route"
 import { POST as backupChanges } from "../src/portal/app/api/backup-changes/route"
 import { UNTAGGED_BACKUP } from "../src/portal/lib/policies/backup-owner"
+import { DOWNLOAD_CANCELLED_HEADER } from "../src/shared/constants"
 import { INVALID_MANIFEST_TENANT } from "../src/shared/backup-ownership"
 import { AuditSink, setMainAuditSink } from "../src/main/api/audit-sink"
 import { AuditStorageService } from "../src/portal/lib/audit/storage"
@@ -242,6 +243,15 @@ it("exports an owned audit archive as JSON and spreadsheet-safe CSV", async () =
   expect(save).toHaveBeenLastCalledWith(JSON.stringify(archive), `${backupId}-intune-audit.json`)
   expect((await send("csv")).status).toBe(200)
   expect(save).toHaveBeenLastCalledWith(expect.stringContaining("'=Contoso"), `${backupId}-intune-audit.csv`)
+  // Both formats name a cancelled dialog the way the operation history looks for it.
+  expect((await send("csv")).headers.get(DOWNLOAD_CANCELLED_HEADER)).toBeNull()
+  save.mockResolvedValue({ saved: false })
+  for (const format of ["json", "csv"]) {
+    const cancelled = await send(format)
+    expect(await cancelled.json()).toMatchObject({ saved: false })
+    expect(cancelled.headers.get(DOWNLOAD_CANCELLED_HEADER)).toBe("1")
+  }
+  save.mockResolvedValue({ saved: true })
   // An export can serve as evidence, so a file changed after the backup is refused.
   save.mockClear()
   blobs[`${backupId}/AuditEvents/auditEvents.json`] = { window, value: [{ ...archive.value[0]!, id: "other" }] }

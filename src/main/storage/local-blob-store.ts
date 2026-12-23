@@ -1063,8 +1063,8 @@ export class LocalBlobStore {
       return { blob, data: this.decrypt(body, bodyAad(version, account, container, name)) }
     } catch (error) {
       // Inventories check headers only, so a damaged body is found when it is read. Retrying cannot
-      // repair it. It is recorded like other damage: its backup becomes unavailable and nothing is
-      // deleted, until the file changes and the next listing reads the folder again.
+      // repair it. It is recorded like other damage: its backup becomes unavailable (not for the saved
+      // audit events) and nothing is deleted, until the file changes and the next listing reads the folder again.
       const why = unreadable(error)
       const { reason } = why
       const damage = this.damageOf.get(entries)
