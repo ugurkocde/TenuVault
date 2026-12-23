@@ -53,7 +53,7 @@ A backup records certification authority settings for comparison. It cannot reco
 
 Restore Microsoft Tunnel configurations before their sites. A site cannot be restored if its configuration is missing or unreadable. Replacing either changes live VPN connections. After recreating a site, install or register its servers again.
 
-Remote Help settings can only be restored in place. Restore follows Microsoft’s documentation and has not been confirmed in a licensed tenant.
+Remote Help settings can only be restored in place. Restore follows Microsoft’s documentation and has not been confirmed in a tenant.
 
 ### Windows 365
 

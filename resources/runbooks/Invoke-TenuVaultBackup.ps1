@@ -74,7 +74,7 @@ param(
     [switch]$ReplayOlderAudit
 )
 
-$script:RunbookVersion = "1.19.0"
+$script:RunbookVersion = "1.20.0"
 # Managed identity tokens by value, so one that expires during a long run is replaced once.
 $script:TvMintedTokens = @{}
 $script:TvReplacedTokens = @{}
@@ -4518,7 +4518,7 @@ function Invoke-TvBackup {
             }
             if ($status -eq 401) { throw [TvHttpError]::new($status, $reason) }
             if ($type.Folder -eq "RemoteHelpSettings" -and $status -eq 403 -and $_.Exception.GraphCode -eq "Forbidden" -and $answer -like "*RemoteAssistService*") {
-                $reason = "Remote Help is unavailable. Check the tenant's Remote Help license."
+                $reason = "Remote Help settings were not read. The tenant may have no Remote Help license, or Microsoft may not allow this sign-in to read them."
                 $skippedTypes.Add($type.Folder)
                 $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "skipped"; Cause = "license"; Reason = $reason; Status = $status }
                 Write-Output $reason
