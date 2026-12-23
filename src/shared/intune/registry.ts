@@ -791,8 +791,6 @@ export const INTUNE_TYPES: IntuneType[] = [
     expand: "assignments",
     restore: "create",
     assign: { key: "deviceManagementScriptAssignments" },
-    // Intune fails on null as description and takes an empty text. The other script and update types keep null as it is (lab, 2026-12-23).
-    prepare: (payload) => (payload.description === null ? { ...payload, description: "" } : payload),
   },
   {
     folder: "ShellScripts",
@@ -837,12 +835,6 @@ export const INTUNE_TYPES: IntuneType[] = [
     restore: "create",
     assign: { key: "deviceHealthScriptAssignments" },
     readOnly: ["isGlobalScript", "highestAvailableVersion"],
-    // A remediation that only detects has no second script: Graph returns null for some and takes an empty one. It refuses null as description and ignores one of only spaces.
-    prepare: (payload) => ({
-      ...payload,
-      ...(payload.remediationScriptContent === null ? { remediationScriptContent: "" } : {}),
-      ...("description" in payload && !String(payload.description ?? "").trim() ? { description: "" } : {}),
-    }),
     // deviceHealthScriptType is accepted on create but PATCH rejects it. PATCH also ignores an empty description.
     update: (payload) => {
       delete payload.deviceHealthScriptType

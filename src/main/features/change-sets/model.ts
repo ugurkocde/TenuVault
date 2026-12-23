@@ -305,10 +305,22 @@ export function containsRedaction(value: Json | undefined): boolean {
 // ---------------------------------------------------------------------------------------------
 // Bodies, diff and read-back
 
+/**
+ * The content as a change set sends and compares it, with an empty text where Intune does not take null (lab, 2026-12-23):
+ * the description of a PowerShell script or a remediation, which also ignores one of only spaces, and the second script of
+ * a remediation that only detects. Not in the registry, because the normal restore compares with the backup as it is.
+ */
+export function withEmptyTexts(type: IntuneType, content: Item): Item {
+  const blank = (key: string) => key in content && !String(content[key] ?? "").trim()
+  const keys = type.folder === "PowerShellScripts" ? (content.description === null ? ["description"] : [])
+    : type.folder === "Remediations" ? ["description", "remediationScriptContent"].filter(blank) : []
+  return keys.length ? { ...content, ...Object.fromEntries(keys.map((key) => [key, ""])) } : content
+}
+
 /** The body Graph receives for a snapshot: read-only fields and annotations removed. */
 export function writableBody(type: IntuneType, snapshot: Item): Item {
   const { assignments: _assignments, ...rest } = snapshot
-  return buildRestorePlan(type, rest as Item, { includeAssignments: false }).create.body
+  return buildRestorePlan(type, withEmptyTexts(type, rest as Item), { includeAssignments: false }).create.body
 }
 
 /** Settings arrays turned into objects by keyed(): read-back needs the same settings, none extra. */

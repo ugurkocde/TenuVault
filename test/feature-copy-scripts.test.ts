@@ -5,6 +5,7 @@ import { readBack } from "../src/main/features/change-sets/graph"
 import { diffConfigurations, matchesProposed } from "../src/main/features/change-sets/model"
 import { Restorer, type GraphCall } from "../src/portal/lib/policies/graph-restore"
 import { featureAccess } from "../src/main/features/recovery"
+import { buildUpdatePlan } from "../src/shared/intune/restore-plan"
 import { typeForFolder, type Item } from "../src/shared/intune/registry"
 import { call, fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
 import { FakeTenant, wire } from "./feature-change-sets-fakes"
@@ -214,7 +215,15 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(context.copies()[0]!.description).toBe(written)
   })
 
-  it.each(["ShellScripts", "FeatureUpdateProfiles"] as const)("leaves the normal restore of %s without a description as it was", async (folder) => {
+  it("sends the normal restore exactly what the backup holds", () => {
+    for (const folder of FOLDERS) {
+      const snapshot = { id: "1", displayName: "Example", description: null, ...structuredClone(TYPES[folder].object) as unknown as Partial<Item> } as Item
+      const [step] = buildUpdatePlan(typeForFolder(folder)!, snapshot, "1", { current: snapshot })
+      expect(step!.body).toMatchObject({ description: null, ...(folder === "Remediations" ? { remediationScriptContent: null } : {}) })
+    }
+  })
+
+  it.each(["ShellScripts", "FeatureUpdateProfiles"] as const)("ends a second restore of %s without a description as unchanged", async (folder) => {
     const snapshot = { id: "11111111-1111-4111-8111-111111111111", displayName: "Example", description: null, roleScopeTagIds: ["0"], ...structuredClone(TYPES[folder].object) as unknown as Partial<Item>, assignments: [] } as Item
     let live: Item = { ...structuredClone(snapshot), displayName: "Renamed" }
     const graph: GraphCall = async (method, _path, body) => {
