@@ -3820,6 +3820,8 @@
       "pausedCouldNotCheckThe": "En pause : la planification partagée n'a pas pu être vérifiée.",
       "pausedStartNowWasRemoved": "En pause : \"Démarrer maintenant\" a été supprimé dans la version 0.6. Choisissez une méthode de connexion",
       "readingConfiguration": "Lecture de la configuration...",
+      "readingTheIntuneAuditLog": "La lecture du journal d'audit Intune s'est arrêtée avec HTTP {{message1}}. Les événements lus auparavant sont enregistrés et la prochaine sauvegarde reprendra à cet endroit.",
+      "readingTheIntuneAuditLogStopped": "La lecture du journal d'audit Intune s'est arrêtée, car Microsoft Graph n'a pas répondu. Les événements lus auparavant sont enregistrés et la prochaine sauvegarde reprendra à cet endroit.",
       "referencedEntraGroupSnapshotsExceeded": "Les instantanés des groupes Entra référencés ont dépassé la limite de taille et n'ont pas été enregistrés. Les stratégies et les applications ont été sauvegardées normalement.",
       "referencedEntraGroupsWereNot": "Les groupes Entra référencés n'ont pas été sauvegardés : ajoutez GroupMember.Read.All (ou Group.Read.All) pour capturer les instantanés des groupes affectés. Les stratégies et les applications ont été sauvegardées normalement.",
       "remnantCleanupDeletedHalvesBytes": "Nettoyage des restes de sauvegardes : moitiés supprimées : {{1}} ({{2}} octets) ; moitiés détenues conservées pour la récupération ou la protection du stockage : {{3}} ({{4}} octets) ; moitiés non vérifiées conservées pour un examen manuel : {{5}} ({{6}} octets). Le délai de récupération est de {{7}} jours après la durée de conservation de {{8}} jours.",

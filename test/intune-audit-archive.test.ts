@@ -39,7 +39,7 @@ type Fixture = {
   current: string
   folders: string[]
   files: Record<string, Record<string, unknown> | "unreadable">
-  pages: (Page | "timeout")[]
+  pages: (Page | "timeout" | "503")[]
   maxBytes?: number
   searchSeconds?: number
   /** How long each manifest takes. */
@@ -89,7 +89,10 @@ async function runDesktop(retry: boolean, source = fixture) {
   const graph = new GraphSession((async (url: string) => {
     attempts.push(url)
     if (retry && attempts.length === 1) return new Response(null, { status: 429, headers: { "retry-after": "0" } })
+    // Every retry gets the same refusal.
+    if (input.pages[reads.length - 1] === "503") return new Response(null, { status: 503, headers: { "retry-after": "0" } })
     const page = input.pages[reads.push(url) - 1]
+    if (page === "503") return new Response(null, { status: 503, headers: { "retry-after": "0" } })
     if (page === "timeout") deadline.abort(new RequestTimeoutError("timed out"))
     deadline.signal.throwIfAborted()
     if (!page) throw new Error("Unexpected Graph request.")
@@ -298,6 +301,22 @@ describe("Intune audit checkpoint recovery", () => {
     expect(next.archive.body.value).toEqual([dense])
     assertParity(next, again)
   }, 30_000)
+
+  it("keeps the events read before Graph starts to refuse, and fails when it refuses at once", async () => {
+    const window = { from: "2026-11-21T10:00:00.000Z", to: "2026-11-21T12:00:00.000Z", count: 0 }
+    const early = event("early", "2026-11-21T12:10:00.000Z")
+    const input: Fixture = {
+      ...fixture, folders: [previous, current], pages: [{ value: [early] }, "503"],
+      files: { [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] } },
+    }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: "2026-11-21T11:30:00.000Z", to: "2026-11-21T12:15:00.000Z", count: 1 })
+    expect(result.notes).toEqual([expect.stringContaining("stopped with HTTP 503")])
+    assertParity(result, input)
+    const refused: Fixture = { ...input, pages: ["503"] }
+    await expect(runDesktop(false, refused)).rejects.toMatchObject({ status: 503 })
+    if (pwsh) expect(() => runCloud(refused)).toThrow("Busy")
+  }, 60_000)
 
   it("commits completed slices across size and time limits and finishes on the third backup", async () => {
     const date = (day: number, time: string) => `2026-11-${day}T${time}:00.000Z`

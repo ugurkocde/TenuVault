@@ -3820,6 +3820,8 @@
       "pausedCouldNotCheckThe": "Angehalten: Der gemeinsame Zeitplan konnte nicht geprüft werden.",
       "pausedStartNowWasRemoved": "Angehalten: \"Jetzt starten\" wurde in 0.6 entfernt. Wählen Sie eine Anmeldemethode aus",
       "readingConfiguration": "Konfiguration wird gelesen...",
+      "readingTheIntuneAuditLog": "Das Lesen des Intune-Überwachungsprotokolls brach mit HTTP {{message1}} ab. Die davor gelesenen Ereignisse sind gespeichert, und die nächste Sicherung macht dort weiter.",
+      "readingTheIntuneAuditLogStopped": "Das Lesen des Intune-Überwachungsprotokolls brach ab, weil Microsoft Graph nicht geantwortet hat. Die davor gelesenen Ereignisse sind gespeichert, und die nächste Sicherung macht dort weiter.",
       "referencedEntraGroupSnapshotsExceeded": "Die Momentaufnahmen referenzierter Entra-Gruppen haben das Größenlimit überschritten und wurden nicht gespeichert. Richtlinien und Apps wurden normal gesichert.",
       "referencedEntraGroupsWereNot": "Referenzierte Entra-Gruppen wurden nicht gesichert: Fügen Sie GroupMember.Read.All (oder Group.Read.All) hinzu, um Momentaufnahmen der zugewiesenen Gruppen zu erfassen. Richtlinien und Apps wurden normal gesichert.",
       "remnantCleanupDeletedHalvesBytes": "Bereinigung von Sicherungsresten: {{1}} Hälften gelöscht ({{2}} Bytes); {{3}} zugehörige Hälften ({{4}} Bytes) für die Wiederherstellung oder aufgrund des Speicherschutzes beibehalten; {{5}} nicht überprüfte Hälften ({{6}} Bytes) für die manuelle Prüfung beibehalten. Die Wiederherstellungsfrist beträgt {{7}} Tage nach dem Aufbewahrungszeitraum von {{8}} Tagen.",

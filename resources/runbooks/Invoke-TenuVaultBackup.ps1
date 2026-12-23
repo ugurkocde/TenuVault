@@ -810,8 +810,7 @@ function Copy-TvBackupToSecondary {
     if ($AuditArchive) {
         # The manifest names this file with its hash, so the copy is checked against it.
         $blob = Get-TvBlobTarget $Target.Account $audit $Target.Container
-        $budgetMs = Get-TvCopyTimeLeft
-        $copiedAudit = Invoke-TvHttp -Uri $blob.Uri -Token $Context.StorageToken -Headers @{ "x-ms-version" = "2021-12-02" } -MaxBytes $script:MaxBlobBytes -BytesOnly -BudgetMs $(if ($budgetMs) { $budgetMs } else { 300000 })
+        $copiedAudit = Invoke-TvHttp -Uri $blob.Uri -Token $Context.StorageToken -Headers @{ "x-ms-version" = "2021-12-02" } -MaxBytes $script:MaxBlobBytes -BytesOnly
         if ((Get-TvSha256Hex $copiedAudit.Bytes) -cne [string]$AuditArchive.sha256) { throw "Secondary copy verification failed: the Intune audit archive differs." }
     }
     # The final, conditional synchronous copy guarantees the full source manifest was written.
@@ -3878,10 +3877,17 @@ function Save-TvIntuneAuditArchive {
             $null = Get-TvArchiveBudgetMs $Deadline
         } catch {
             $size = $_.Exception -is [TvOversizedError]
-            if (-not $size -and $_.Exception -isnot [TvAuditBudgetError]) { throw }
+            $refused = $_.Exception -is [TvHttpError]
+            if (-not $size -and -not $refused -and $_.Exception -isnot [TvAuditBudgetError]) { throw }
             $events.SetLength($sliceStart)
             $count = $sliceCount
-            if ($cursor -gt [Math]::Max($start, [long]$checkpoint)) { break }
+            if ($cursor -gt [Math]::Max($start, [long]$checkpoint)) {
+                if ($refused) {
+                    $reason = if ($_.Exception.Status) { "with HTTP $($_.Exception.Status)" } else { "because Microsoft Graph did not answer" }
+                    $Notes.Add("Reading the Intune audit log stopped $reason. The events read before that are saved, and the next backup continues from there.")
+                }
+                break
+            }
             if (-not $size -or $sliceEnd - $cursor -le 1000) { throw }
             $sliceMs = [Math]::Max(1000L, [long][Math]::Floor(($sliceEnd - $cursor) / 2))
             continue

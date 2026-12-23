@@ -95,6 +95,8 @@ function Invoke-TvHttp {
                 if ($script:leftover) { throw [TvHttpError]::new(500, "HTTP 500") }
             }
         } elseif ($Method -eq "Get" -and $targetUri.AbsolutePath -like "*/auditEvents.json") {
+            # Storage is busy once, so a request with a single attempt fails here.
+            if ($BudgetMs -and -not $RetryWithinBudget) { throw [TvHttpError]::new(503, "HTTP 503 ServerBusy") }
             # Another file of the same length, which names and sizes cannot tell apart.
             $bytes = [byte[]]$script:auditBody.Clone()
             if ($script:copyScenario -eq "audit-changed") { $bytes[$bytes.Length - 1] = 32 }

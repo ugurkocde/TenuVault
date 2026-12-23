@@ -3820,6 +3820,8 @@
       "pausedCouldNotCheckThe": "Paused: could not check the shared schedule.",
       "pausedStartNowWasRemoved": "Paused: Start now was removed in 0.6. Choose a sign-in method",
       "readingConfiguration": "Reading configuration...",
+      "readingTheIntuneAuditLog": "Reading the Intune audit log stopped with HTTP {{message1}}. The events read before that are saved, and the next backup continues from there.",
+      "readingTheIntuneAuditLogStopped": "Reading the Intune audit log stopped because Microsoft Graph did not answer. The events read before that are saved, and the next backup continues from there.",
       "referencedEntraGroupSnapshotsExceeded": "Referenced Entra group snapshots exceeded the size limit and were not saved. Policies and apps were backed up normally.",
       "referencedEntraGroupsWereNot": "Referenced Entra groups were not backed up: add GroupMember.Read.All (or Group.Read.All) to capture assigned group snapshots. Policies and apps were backed up normally.",
       "remnantCleanupDeletedHalvesBytes": "Remnant cleanup: deleted {{1}} halves ({{2}} bytes); kept {{3}} owned halves ({{4}} bytes) for recovery or storage protection; kept {{5}} unverified halves ({{6}} bytes) for manual review. Recovery grace is {{7}} days after the {{8}}-day retention period.",

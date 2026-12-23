@@ -3820,6 +3820,8 @@
       "pausedCouldNotCheckThe": "Duraklatıldı: paylaşılan zamanlama denetlenemedi.",
       "pausedStartNowWasRemoved": "Duraklatıldı: \"Şimdi başla\" 0.6 sürümünde kaldırıldı. Bir oturum açma yöntemi seçin",
       "readingConfiguration": "Yapılandırma okunuyor...",
+      "readingTheIntuneAuditLog": "Intune denetim günlüğünün okunması HTTP {{message1}} ile durdu. O ana kadar okunan olaylar kaydedildi ve sonraki yedekleme oradan devam edecek.",
+      "readingTheIntuneAuditLogStopped": "Microsoft Graph yanıt vermediği için Intune denetim günlüğünün okunması durdu. O ana kadar okunan olaylar kaydedildi ve sonraki yedekleme oradan devam edecek.",
       "referencedEntraGroupSnapshotsExceeded": "Başvurulan Entra gruplarının anlık görüntüleri boyut sınırını aştı ve kaydedilmedi. İlkeler ve uygulamalar normal şekilde yedeklendi.",
       "referencedEntraGroupsWereNot": "Başvurulan Entra grupları yedeklenmedi: atanan grupların anlık görüntülerini yakalamak için GroupMember.Read.All (veya Group.Read.All) iznini ekleyin. İlkeler ve uygulamalar normal şekilde yedeklendi.",
       "remnantCleanupDeletedHalvesBytes": "Kalıntı temizliği: {{1}} yarım yedek silindi ({{2}} bayt); {{3}} sahipli yarım yedek ({{4}} bayt) kurtarma veya depolama koruması için tutuldu; {{5}} doğrulanmamış yarım yedek ({{6}} bayt) el ile inceleme için tutuldu. Kurtarma için ek süre, {{8}} günlük saklama süresinden sonra {{7}} gündür.",

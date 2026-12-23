@@ -120,3 +120,26 @@ it("lets a large Intune audit archive upload as long as any other file", async (
   expect(metadata.AuditArchive).toMatchObject({ count: 0 })
   expect(metadata).not.toHaveProperty("AuditArchiveWarning")
 })
+
+it("marks an archive upload that a cancelled run left unconfirmed", async () => {
+  undo = registerTestTypes([testType("AuthorizationPolicy", "synthetic", { listOnly: true as const, apiVersion: "v1.0" as const })])
+  const files = new Map<string, string>()
+  const engine: BackupEngine = new BackupEngine({ getToken: async () => jwt({ scp: "Policy.Read.All" }), services: () => ({ services: ["intune", "entra"] }), archiveIntuneAudit: () => true, fetch: (async (input, init) => {
+    const url = new URL(String(input))
+    if (url.hostname === "graph.microsoft.com") return Response.json({ value: url.pathname.endsWith("/synthetic") ? [{ id: "policy" }] : [] })
+    if (url.searchParams.get("comp") === "list") return new Response("<EnumerationResults><Blobs></Blobs><NextMarker></NextMarker></EnumerationResults>")
+    if (init?.method !== "PUT") return new Response(null, { status: 404 })
+    files.set(url.pathname, String(init.body))
+    if (url.pathname.endsWith("/auditEvents.json")) {
+      engine.cancel(job.id)
+      throw new TypeError("connection lost")
+    }
+    return new Response(null, { status: 201 })
+  }) as typeof fetch })
+  const job = engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: "contoso" })
+  await engine.waitForJob(job)
+  expect(job.status).toBe("Cancelled")
+  const metadata = JSON.parse([...files].find(([name]) => name.endsWith("metadata.json"))![1])
+  expect(metadata).toMatchObject({ Status: "Cancelled", AuditArchiveWarning: true })
+  expect(metadata).not.toHaveProperty("AuditArchive")
+})

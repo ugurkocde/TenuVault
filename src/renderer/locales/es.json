@@ -3820,6 +3820,8 @@
       "pausedCouldNotCheckThe": "En pausa: no se pudo comprobar la programación compartida.",
       "pausedStartNowWasRemoved": "En pausa: \"Empezar ahora\" se quitó en la versión 0.6. Elija un método de inicio de sesión",
       "readingConfiguration": "Leyendo la configuración...",
+      "readingTheIntuneAuditLog": "La lectura del registro de auditoría de Intune se detuvo con HTTP {{message1}}. Los eventos leídos hasta entonces se han guardado y la próxima copia de seguridad continuará desde ahí.",
+      "readingTheIntuneAuditLogStopped": "La lectura del registro de auditoría de Intune se detuvo porque Microsoft Graph no respondió. Los eventos leídos hasta entonces se han guardado y la próxima copia de seguridad continuará desde ahí.",
       "referencedEntraGroupSnapshotsExceeded": "Las instantáneas de los grupos de Entra a los que se hace referencia superaron el límite de tamaño y no se guardaron. La copia de seguridad de las directivas y aplicaciones se hizo con normalidad.",
       "referencedEntraGroupsWereNot": "No se hizo copia de seguridad de los grupos de Entra a los que se hace referencia: agregue GroupMember.Read.All (o Group.Read.All) para capturar las instantáneas de los grupos asignados. La copia de seguridad de las directivas y aplicaciones se hizo con normalidad.",
       "remnantCleanupDeletedHalvesBytes": "Limpieza de restos: se eliminaron {{1}} mitades ({{2}} bytes); se conservaron {{3}} mitades propias ({{4}} bytes) para la recuperación o por la protección del almacenamiento; se conservaron {{5}} mitades sin verificar ({{6}} bytes) para su revisión manual. El período de gracia para la recuperación es de {{7}} días tras el período de retención de {{8}} días.",

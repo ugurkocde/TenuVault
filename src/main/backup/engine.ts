@@ -1179,6 +1179,7 @@ export class BackupEngine {
     const referencedGroupIds = new Set<string>()
     let auditEntry: AuditArchiveEntry | undefined
     let archiveWarning: string | undefined
+    let archiveSent = false
     let assignedGroupsManifest: { file: typeof BACKUP_ASSIGNED_GROUPS_FILE; count: number; sha256: string } | undefined
     const largeItems: LargeIndexes = {}
     const largeSizes: Record<string, number> = {}
@@ -1237,7 +1238,8 @@ export class BackupEngine {
         Items: large ? {} : sortKeys(items),
         ...(!large && assignedGroupsManifest ? { AssignedGroups: assignedGroupsManifest } : {}),
         ...(!large && auditEntry ? { AuditArchive: auditEntry, ...(auditEntry.to !== started.toISOString() ? { AuditArchivePartial: true } : {}) } : {}),
-        ...(!large && archiveWarning ? { AuditArchiveWarning: true } : {}),
+        // Also for a run stopped during the upload, whose file may have arrived: retention then knows what it is.
+        ...(!large && !auditEntry && (archiveWarning || archiveSent) ? { AuditArchiveWarning: true } : {}),
         ...(large ? { LargeItems: largeItems, LargeSizes: largeSizes, LargeIndexHashes: sortKeys(largeIndexHashes) } : {}),
         ...(itemTimeoutWarnings.length || (!large && archiveWarning) ? { Warnings: [...itemTimeoutWarnings, ...(!large && archiveWarning ? [archiveWarning] : [])] } : {}),
         ...extra,
@@ -1488,6 +1490,7 @@ export class BackupEngine {
             readJson: name => reader.readJson(name),
             readHashed: name => reader.readForRetention(name),
             put: (name, body) => {
+              archiveSent = true
               // As long as any upload may take, within what the ordinary half has left for it.
               const writeSignal = AbortSignal.any([network.signal, AbortSignal.timeout(Math.max(0, Math.min(REQUEST_TIMEOUT_MS, ordinaryDeadline - 10_000 - Date.now())))])
               return new BlobWriter(fetchImpl, request.storageAccountName, storageToken, new NetworkCircuit(3 * concurrency, writeSignal)).put(name, body)
