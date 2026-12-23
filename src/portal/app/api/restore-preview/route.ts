@@ -1,14 +1,20 @@
+import { backupStoragePath } from "../../../../shared/backup-storage"
 import { recoveryReadiness, type RecoveryReadiness } from "../../../../shared/intune/recovery"
 import { type NextRequest, NextResponse } from "next/server"
+import { previewAssignedGroups, readAssignedGroups } from "~/lib/policies/group-restore"
+import { identityRestoreBlocker } from "~/lib/policies/identity-order"
+import { mapLimit } from "../../../../shared/map-limit"
 import { validPolicyPath } from "~/lib/policies/restore"
 import { readOwnedBackup, UNTAGGED_BACKUP } from "~/lib/policies/backup-owner"
-import { graphCaller, locateLive, readLive } from "~/lib/policies/graph-restore"
+import { graphCaller, resolveReplacement } from "~/lib/policies/graph-restore"
 import { itemName, typeForFolder, type Item, type ReviewChange } from "../../../../shared/intune/registry"
+import { backupOnlyRestoreMessage } from "../../../../shared/intune/restore-availability"
 import { restoreCapabilities } from "../../../../shared/intune/restore-plan"
 import { sameSnapshot } from "../../../../shared/intune/compare"
 import { assignmentsUnread } from "../../../../shared/intune/read"
-import { moduleForFolder, restorePermissionBlocker } from "../../../../shared/services/modules"
+import { checksRestorePermission, restorePermissionBlocker } from "../../../../shared/services/modules"
 import { grantedPermissions } from "../../../../shared/services/token"
+import { LOCAL_STORAGE_PREFIX } from "../../../../shared/constants"
 import { isLegacySealedError } from "../../../../shared/legacy-sealed"
 
 const MAX_ITEMS = 2000
@@ -17,7 +23,7 @@ const CONCURRENCY = 6
 export interface PreviewItem {
   path: string
   folder: string
-  name: string
+  name?: string
   /** Why the item cannot be recreated from the backup, when it cannot. */
   blocker?: string
   replaceBlocker?: string
@@ -28,6 +34,7 @@ export interface PreviewItem {
   /** Only the assignments differ from the backup. */
   assignmentsOnly?: boolean
   liveName?: string
+  liveId?: string
   /** For types that describe it (IntuneType.review): what replacing the live item changes, setting by setting. */
   changes?: ReviewChange[]
   error?: string
@@ -45,15 +52,16 @@ async function token(tenantId: string, appId: string, clientSecret: string, scop
 
 /**
  * What restoring items from a backup would do, without changing anything:
- *   POST /api/restore-preview { tenantId, appId, clientSecret, storageAccountName, backupId, paths, live? }
+ *   POST /api/restore-preview { tenantId, appId, clientSecret, storageAccountName, backupId, paths, live?, assignments? }
  * Reads each snapshot for its name and restore blockers and, with `live`, the object in the tenant.
  */
 export async function POST(request: NextRequest) {
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
-  const { tenantId, appId, clientSecret, storageAccountName, backupId, paths, live } = body as {
-    tenantId?: string; appId?: string; clientSecret?: string; storageAccountName?: string; backupId?: string; paths?: unknown; live?: unknown
+  const { tenantId, appId, clientSecret, storageAccountName, backupId, paths, live, assignments } = body as {
+    tenantId?: string; appId?: string; clientSecret?: string; storageAccountName?: string; backupId?: string; paths?: unknown; live?: unknown; assignments?: boolean
   }
-  if (!tenantId || !appId || !clientSecret || !storageAccountName || !backupId || !/^[a-zA-Z0-9_-]+$/.test(backupId)) {
+  const local = typeof storageAccountName === "string" && storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)
+  if (!tenantId || (!local && (!appId || !clientSecret)) || !storageAccountName || !backupId || !/^[a-zA-Z0-9_-]+$/.test(backupId)) {
     return NextResponse.json({ error: "Missing required parameters" }, { status: 400 })
   }
   if (!Array.isArray(paths) || paths.length > MAX_ITEMS || !paths.every((path) => validPolicyPath(path, backupId))) {
@@ -61,43 +69,56 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    const client = appId ?? ""
+    const secret = clientSecret ?? ""
+    const reviewable = paths.filter(path => !backupOnlyRestoreMessage(String(path).split("/")[1] ?? ""))
     const [storageToken, graphToken] = await Promise.all([
-      token(tenantId, appId, clientSecret, "https://storage.azure.com/.default"),
-      // An opt-in service's items are checked against the app registration's permissions, so a restore
-      // that would be refused shows as not restorable here instead of failing when it starts.
-      live === true
-        ? token(tenantId, appId, clientSecret, "https://graph.microsoft.com/.default")
-        : paths.some((path) => moduleForFolder(String(path).split("/")[1] ?? "")?.module.optIn)
+      token(tenantId, client, secret, "https://storage.azure.com/.default"),
+      // Check the app registration's permissions for these folders even without a live comparison.
+      (live === true || assignments === true) && reviewable.length > 0 && client && secret
+        ? token(tenantId, client, secret, "https://graph.microsoft.com/.default")
+        : client && secret && reviewable.some((path) => checksRestorePermission(String(path).split("/")[1] ?? ""))
           // Without the token the restore still checks the permission before its first write.
-          ? token(tenantId, appId, clientSecret, "https://graph.microsoft.com/.default").catch(() => "")
+          ? token(tenantId, client, secret, "https://graph.microsoft.com/.default").catch(() => "")
           : Promise.resolve(""),
     ])
-    const granted = grantedPermissions(graphToken)
-    const owned = await readOwnedBackup((name) => fetch(`https://${storageAccountName}.blob.core.windows.net/intune-backups/${name.split("/").map(encodeURIComponent).join("/")}`, {
+    // With app sign-in the app may read this preview. It can never restore, so its permissions say
+    // nothing about the admin who will, whose token the restore checks before its first write.
+    const permissions = grantedPermissions(graphToken)
+    const granted = permissions?.kind === "application" ? undefined : permissions
+    const readBlob = (name: string) => fetch(`https://${storageAccountName}.blob.core.windows.net/${backupStoragePath(name)}`, {
       headers: { "x-ms-version": "2021-12-02", Authorization: `Bearer ${storageToken}` },
-    }), backupId, tenantId, storageAccountName)
+    })
+    const owned = await readOwnedBackup(readBlob, backupId, tenantId, storageAccountName)
     if (!owned.ok) return NextResponse.json({ error: owned.error }, { status: owned.status })
     // A backup that records no tenant cannot change live policies; it can still be restored as a copy.
     const ownership = owned.owned ? undefined : UNTAGGED_BACKUP
-    const graph = graphCaller(graphToken, fetch, { tenant: tenantId, refreshToken: () => token(tenantId, appId, clientSecret, "https://graph.microsoft.com/.default", true) })
+    const graph = graphCaller(graphToken, fetch, { tenant: tenantId, refreshToken: () => token(tenantId, client, secret, "https://graph.microsoft.com/.default", true) })
 
     const preview = async (path: string): Promise<PreviewItem> => {
       const folder = path.split("/")[1] ?? ""
       const type = typeForFolder(folder === "DeviceCompliancePolicies" ? "CompliancePolicies" : folder)
       const fallbackName = (path.split("/")[2] ?? "").replace(/\.json$/, "")
+      const backupOnly = backupOnlyRestoreMessage(folder)
+      if (backupOnly && type?.volume !== "large") return { path, folder: type?.folder ?? folder, name: fallbackName, blocker: backupOnly, replaceBlocker: backupOnly }
       if (!type) return { path, folder, name: fallbackName, blocker: "This backup file is not an Intune type TenuVault can restore.", replaceBlocker: "This type cannot be replaced." }
-      const response = await fetch(`https://${storageAccountName}.blob.core.windows.net/intune-backups/${path.split("/").map(encodeURIComponent).join("/")}`, {
-        headers: { "x-ms-version": "2021-12-02", Authorization: `Bearer ${storageToken}` },
-      })
+      if (type.volume === "large") {
+        const blocker = backupOnly ?? type.limitation ?? "This inventory cannot be restored."
+        return { path, folder: type.folder, blocker, replaceBlocker: blocker }
+      }
+      const response = await readBlob(path)
       if (!response.ok) return { path, folder: type.folder, name: fallbackName, live: "error", error: "The backup file could not be read.", blocker: "The backup file could not be read.", replaceBlocker: "The backup file could not be read." }
       const snapshot = (await response.json()) as Item
-      const item: PreviewItem = { path, folder: type.folder, name: itemName(type, snapshot), snapshot, readiness: recoveryReadiness(type, snapshot), ...restoreCapabilities(type, snapshot) }
+      const details = { path, folder: type.folder, name: itemName(type, snapshot), snapshot, readiness: recoveryReadiness(type, snapshot) }
+      const item: PreviewItem = { ...details, ...restoreCapabilities(type, snapshot) }
       if (ownership) item.replaceBlocker = ownership
       if (live !== true || typeof snapshot.id !== "string") return item
       try {
         // An object added again under a new ID (such as an Autopilot device imported again) is found by the type's locateBy property.
-        const current = (await readLive(graph, type, snapshot.id)) ?? (ownership ? undefined : await locateLive(graph, type, snapshot))
-        if (!current) return { ...item, live: "missing" }
+        const resolved = await resolveReplacement(graph, type, snapshot, !ownership)
+        if (!resolved) return { ...item, live: "missing" }
+        const current = resolved.object
+        item.liveId = resolved.id
         Object.assign(item, restoreCapabilities(type, snapshot, current))
         if (ownership) item.replaceBlocker = ownership
         const name = current[type.nameKey] ?? current.displayName ?? current.name
@@ -115,28 +136,29 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const items: PreviewItem[] = new Array(paths.length)
-    let next = 0
-    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, paths.length) }, async () => {
-      while (next < paths.length) {
-        const index = next++
-        const path = paths[index] as string
-        try { items[index] = withPermission(await preview(path), granted) }
-        catch (error) {
-          // A backup sealed by an earlier version says which key it needs.
-          const sealed = isLegacySealedError(error) ? (error as Error).message : null
-          items[index] = { path, folder: path.split("/")[1] ?? "", name: path.split("/").pop() ?? path, live: "error", error: sealed ?? "This snapshot could not be read or assessed.", blocker: sealed ?? "This snapshot could not be assessed.", replaceBlocker: sealed ?? "This snapshot could not be assessed." }
-        }
+    const items = await mapLimit(paths as string[], CONCURRENCY, async (path): Promise<PreviewItem> => {
+      try { return withPermission(await preview(path), granted, client) }
+      catch (error) {
+        // A backup sealed by an earlier version says which key it needs.
+        const sealed = isLegacySealedError(error) ? (error as Error).message : null
+        return { path, folder: path.split("/")[1] ?? "", name: path.split("/").pop() ?? path, live: "error", error: sealed ?? "This snapshot could not be read or assessed.", blocker: sealed ?? "This snapshot could not be assessed.", replaceBlocker: sealed ?? "This snapshot could not be assessed." }
       }
-    }))
-    return NextResponse.json({ backupId, items })
+    })
+    const groupPreview = assignments === true && graphToken && owned.owned
+      ? await previewAssignedGroups(graph, items.flatMap(item => item.snapshot ? [item.snapshot] : []), await readAssignedGroups(readBlob, backupId, owned.metadata), granted, tenantId)
+      : undefined
+    if (groupPreview?.groups.some(group => group.status === "remap" || group.status === "recreate")) {
+      const identityWarning = await identityRestoreBlocker(tenantId)
+      if (identityWarning) groupPreview.identityWarning = identityWarning
+    }
+    return NextResponse.json({ backupId, items, ...(groupPreview ? { groupPreview } : {}) })
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "The restore preview failed." }, { status: 500 })
   }
 }
 
-/** Marks an item not restorable when the app registration lacks its opt-in service's write permission. */
-function withPermission(item: PreviewItem, granted: ReturnType<typeof grantedPermissions>): PreviewItem {
-  const blocker = restorePermissionBlocker(item.folder, granted)
+/** Adds connection guidance to actions the snapshot can support. */
+function withPermission(item: PreviewItem, granted: ReturnType<typeof grantedPermissions>, appId: string): PreviewItem {
+  const blocker = restorePermissionBlocker(item.folder, granted, appId)
   return blocker ? { ...item, blocker: item.blocker ?? blocker, replaceBlocker: item.replaceBlocker ?? blocker } : item
 }

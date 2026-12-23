@@ -1,3 +1,5 @@
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
+import { DEFAULT_SELECTION, type ServiceSelection } from "../../shared/services/modules"
 import { useEffect, useState } from "react"
 import { Loader2, Play } from "lucide-react"
 import { Button } from "~/components/ui/button"
@@ -27,6 +29,8 @@ const same = (a: BackupScope, b: BackupScope) => normalizeScope(a).excluded.join
 
 /** Asks what to back up, starting from the tenant's saved choice, then starts the backup. */
 export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted, onStarted }: RunBackupDialogProps) {
+  const ui = useUiText()
+  const [selection, setSelection] = useState<ServiceSelection>(DEFAULT_SELECTION)
   const [scope, setScope] = useState<BackupScope | null>(null)
   const [saved, setSaved] = useState<BackupScope | null>(null)
   const [remember, setRemember] = useState(false)
@@ -47,6 +51,7 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
     setLoadError("")
     bridge.backups.scope(tenantId).then((setting) => {
       if (!current) return
+      setSelection(setting.selection ?? DEFAULT_SELECTION)
       setScope(setting.scope)
       setSaved(setting.scope)
     }, (failure: unknown) => {
@@ -69,7 +74,7 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
         body: JSON.stringify({ ...tenant.credentials, storageAccountName: tenant.storageAccountName, scope }),
       })
       const data = (await response.json()) as { jobId?: string; status?: string; error?: string }
-      if (!response.ok || !data.jobId) throw new Error(data.error ?? "The backup could not start.")
+      if (!response.ok || !data.jobId) throw new Error(data.error ?? ui("common.theBackupCouldNotStart"))
       onOpenChange(false)
       onStarted(data.jobId, data.status)
     } catch (failure) {
@@ -79,51 +84,51 @@ export function RunBackupDialog({ open, onOpenChange, tenant, counts, uncounted,
     }
   }
 
-  const empty = scope !== null && includedTypes(scope).length === 0
+  const empty = scope !== null && includedTypes(scope, selection).length === 0
   const changed = scope !== null && saved !== null && !same(scope, saved)
 
   return (
     <Dialog open={open} onOpenChange={(next) => !starting && onOpenChange(next)}>
       <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Back up {tenant?.name}</DialogTitle>
-          <DialogDescription>Choose what this backup covers. Fewer types make the backup faster.</DialogDescription>
+          <DialogTitle>{ui("runBackupDialog.backUpTenant", { tenant: tenant?.name ?? "" })}</DialogTitle>
+          <DialogDescription>{ui("runBackupDialog.chooseWhatThisBackupCovers")}</DialogDescription>
         </DialogHeader>
 
         {scope ? (
-          <BackupScopePicker value={scope} onChange={setScope} counts={counts} uncounted={uncounted} disabled={starting} />
+          <BackupScopePicker selection={selection} value={scope} onChange={setScope} counts={counts} uncounted={uncounted} disabled={starting} />
         ) : loadError ? (
           <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">
-            <p className="min-w-0 flex-1">This tenant's backup settings could not be loaded: {loadError}</p>
+            <p className="min-w-0 flex-1">{ui("runBackupDialog.thisTenantsBackupSettingsCould", { error: uiKnown(loadError) })}</p>
             <Button variant="outline" size="sm" onClick={() => setAttempt((count) => count + 1)}>
-              Try again
+              {ui("common.tryAgain")}
             </Button>
           </div>
         ) : (
           <div className="flex items-center gap-2 py-8 text-sm text-gray-500">
-            <Loader2 className="h-4 w-4 animate-spin" /> Loading this tenant's backup settings...
+            <Loader2 className="h-4 w-4 animate-spin" /> {ui("runBackupDialog.loadingThisTenantsBackupSettings")}
           </div>
         )}
 
         {changed && (
           <label className="flex items-center gap-3 text-sm text-gray-700">
             <input type="checkbox" className="h-4 w-4" checked={remember} disabled={starting} onChange={(event) => setRemember(event.target.checked)} />
-            Also use this for automatic backups of {tenant?.name}
+            {ui("runBackupDialog.alsoUseThisForAutomatic", { tenant: tenant?.name ?? "" })}
           </label>
         )}
 
-        {error && <p className="rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{error}</p>}
+        {error && <p className="rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700" role="alert">{uiKnown(error)}</p>}
 
         <div className="flex justify-end gap-3">
           <Button variant="outline" disabled={starting} onClick={() => onOpenChange(false)}>
-            Cancel
+            {ui("common.cancel")}
           </Button>
           <Button className="bg-coral-600 text-white hover:bg-coral-700" disabled={!scope || empty || starting} onClick={() => void start()}>
             {starting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
-            Start backup
+            {ui("common.startBackup")}
           </Button>
         </div>
-        {empty && <p className="text-right text-xs text-red-600">Choose at least one type.</p>}
+        {empty && <p className="text-right text-xs text-red-600">{ui("common.chooseAtLeastOneType")}</p>}
       </DialogContent>
     </Dialog>
   )

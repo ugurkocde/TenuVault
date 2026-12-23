@@ -1,3 +1,6 @@
+import type { ExpiringCredential } from "../intune/expiring"
+import { comparisonReadDetails, type ComparisonCoverageNotice } from "../intune/backup-read-coverage"
+
 /**
  * The one notification event model shared by the desktop app and the Azure watcher
  * runbook. Producers build envelopes; channels only render them. The PowerShell watcher
@@ -33,6 +36,9 @@ export const NOTIFICATION_EVENT_TYPES = [
 ] as const
 
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number]
+
+/** The actor shown for a change whose audit event names nobody. The Azure watcher uses the same text. */
+export const UNKNOWN_ACTOR = "unknown app"
 
 export interface NotificationItem {
   title: string
@@ -170,8 +176,10 @@ export interface BackupEventInput {
   tenantId: string
   tenantName?: string | null
   status: "Success" | "CompletedWithWarnings" | "Failed"
+  coverage?: "complete" | "incomplete"
   /** The backup folder, when the run got far enough to claim one. */
   backupFolder?: string | null
+  profile?: string
   /**
    * The delivery identity of this outcome. Defaults to the folder. Scheduled runs pass their
    * slot, so the up to three attempts of one failing slot send one alert, not three.
@@ -188,10 +196,13 @@ export interface BackupEventInput {
 
 export function backupEvent(input: BackupEventInput): NotificationEnvelope {
   const type: NotificationEventType = input.status === "Failed" ? "backup.failed" : input.status === "CompletedWithWarnings" ? "backup.warning" : "backup.succeeded"
+  const incomplete = input.coverage === "incomplete" && type !== "backup.failed"
   const details: Array<{ label: string; value: string }> = [
     ...(input.backupFolder ? [{ label: "Backup", value: input.backupFolder }] : []),
-    { label: "Result", value: input.status },
+    ...(input.profile ? [{ label: "Backup profile", value: input.profile }] : []),
+    incomplete ? { label: "Run status", value: "Finished" } : { label: "Result", value: input.status },
   ]
+  if (incomplete) details.push({ label: "Coverage", value: "Incomplete" })
   if (input.totalPolicies !== null && input.totalPolicies !== undefined) details.push({ label: "Policies saved", value: String(input.totalPolicies) })
   if (input.failures) details.push({ label: "Item failures", value: String(input.failures) })
   if (input.failedTypes?.length) details.push({ label: "Failed types", value: input.failedTypes.slice(0, 10).join(", ") })
@@ -204,8 +215,8 @@ export function backupEvent(input: BackupEventInput): NotificationEnvelope {
     tenantName: input.tenantName,
     occurredAt: input.occurredAt,
     naturalKey: input.naturalKey || input.backupFolder || `${input.trigger ?? "backup"}:${input.occurredAt}`,
-    title: type === "backup.failed" ? `Backup failed: ${tenantLabel}` : type === "backup.warning" ? `Backup completed with warnings: ${tenantLabel}` : `Backup succeeded: ${tenantLabel}`,
-    summary: input.message || (type === "backup.succeeded" ? "The backup completed successfully." : "Open TenuVault to see what could not be saved."),
+    title: type === "backup.failed" ? `Backup failed: ${tenantLabel}` : incomplete ? `Backup finished with incomplete coverage: ${tenantLabel}` : type === "backup.warning" ? `Backup completed with warnings: ${tenantLabel}` : `Backup succeeded: ${tenantLabel}`,
+    summary: input.message || (incomplete ? "Open TenuVault to see which types could not be read in full." : type === "backup.succeeded" ? "The backup completed successfully." : "Open TenuVault to see what could not be saved."),
     details,
     source: input.source,
   })
@@ -230,7 +241,7 @@ export function missedBackupEvent(input: { tenantId: string; tenantName?: string
   })
 }
 
-export interface DriftEventInput {
+export interface DriftEventInput extends ComparisonCoverageNotice {
   tenantId: string
   tenantName?: string | null
   occurredAt: string
@@ -245,19 +256,21 @@ export interface DriftEventInput {
 export function driftEvent(input: DriftEventInput): NotificationEnvelope {
   const total = input.added + input.modified + input.deleted
   const tenantLabel = input.tenantName ?? "your tenant"
+  const coverage = comparisonReadDetails(input)
   return buildEnvelope({
     type: "drift.detected",
-    severity: input.deleted > 0 ? "warning" : "info",
+    severity: input.deleted > 0 || coverage.length ? "warning" : "info",
     tenantId: input.tenantId,
     tenantName: input.tenantName,
     occurredAt: input.occurredAt,
     naturalKey: input.jobId,
-    title: `Drift detected: ${tenantLabel}`,
+    title: total === 0 && coverage.length ? `Incomplete drift comparison: ${tenantLabel}` : `Drift detected: ${tenantLabel}`,
     summary: `${total} ${total === 1 ? "change" : "changes"} between the compared backups (${input.added} added, ${input.modified} modified, ${input.deleted} deleted).`,
     details: [
       { label: "Added", value: String(input.added) },
       { label: "Modified", value: String(input.modified) },
       { label: "Deleted", value: String(input.deleted) },
+      ...coverage,
     ],
     items: input.items,
     moreCount: Math.max(0, total - (input.items?.length ?? 0)),
@@ -328,8 +341,8 @@ export function credentialExpiringEvent(input: CredentialExpiringInput): Notific
   const expired = band === "expired"
   const when = expired ? "has expired" : `expires in ${input.daysLeft} ${input.daysLeft === 1 ? "day" : "days"}`
   const next = input.renewalPending
-    ? "A renewal certificate is waiting: upload it with the setup script, then verify it in Settings > Background runner."
-    : "Renew it in Settings > Background runner so scheduled backups keep running without an admin sign-in."
+    ? "A renewal certificate is waiting: upload it with the setup script, then verify it in Settings > Background backups."
+    : "Renew it in Settings > Background backups so scheduled backups keep running without an admin sign-in."
   return buildEnvelope({
     type: "credential.expiring",
     severity: band === "30" ? "warning" : "critical",
@@ -342,6 +355,75 @@ export function credentialExpiringEvent(input: CredentialExpiringInput): Notific
     details: [
       { label: "Expires", value: input.notAfter },
       { label: "Renewal waiting", value: input.renewalPending ? "Yes" : "No" },
+    ],
+    source: input.source,
+  })
+}
+
+export interface TenantCredentialExpiringInput {
+  tenantId: string
+  tenantName?: string | null
+  occurredAt: string
+  credential: ExpiringCredential
+  daysLeft: number
+  source: "desktop" | "azure-watcher"
+}
+
+const TENANT_CREDENTIALS: Record<ExpiringCredential["folder"], {
+  label: string
+  namedSubject: boolean
+  detailLabel: string
+  renew: string
+  expired: string
+}> = {
+  ApplePushCertificate: {
+    label: "Apple MDM push certificate",
+    namedSubject: false,
+    detailLabel: "Certificate",
+    renew: "Renew it in the Intune admin center under Devices > Enrollment > Apple > Apple MDM Push certificate, signed in to Apple with the same Apple ID that created it.",
+    expired: "Apple devices no longer check in with Intune. A certificate from another Apple ID means enrolling every Apple device again.",
+  },
+  VppTokens: {
+    label: "Apple VPP token",
+    namedSubject: true,
+    detailLabel: "Token",
+    renew: "Download a new token from Apple Business Manager and upload it in the Intune admin center under Tenant administration > Connectors and tokens > Apple VPP tokens.",
+    expired: "Apps bought with this token no longer get licenses or updates until a renewed token is uploaded.",
+  },
+  IosProvisioningProfiles: {
+    label: "iOS app provisioning profile",
+    namedSubject: true,
+    detailLabel: "Profile",
+    renew: "Upload a renewed profile in the Intune admin center under Apps > iOS app provisioning profiles.",
+    expired: "Apps signed with this profile no longer open on devices until a renewed profile is uploaded.",
+  },
+}
+
+/**
+ * An Apple credential the tenant depends on is near or past its expiry, as the latest backup recorded it.
+ * One alert per credential, expiry date and band, so renewing it (a new date) starts over. Null outside the
+ * 30 day window. Names and dates only: never the Apple ID or the credential.
+ */
+export function tenantCredentialExpiringEvent(input: TenantCredentialExpiringInput): NotificationEnvelope | null {
+  const band = expiryBand(input.daysLeft)
+  if (!band) return null
+  const kind = TENANT_CREDENTIALS[input.credential.folder]
+  const tenantLabel = input.tenantName ?? "your tenant"
+  const expired = band === "expired"
+  const when = expired ? "has expired" : `expires in ${input.daysLeft} ${input.daysLeft === 1 ? "day" : "days"}`
+  const subject = kind.namedSubject ? `${kind.label} ${input.credential.name}` : kind.label
+  return buildEnvelope({
+    type: "credential.expiring",
+    severity: band === "30" ? "warning" : "critical",
+    tenantId: input.tenantId,
+    tenantName: input.tenantName,
+    occurredAt: input.occurredAt,
+    naturalKey: `${input.credential.folder}:${input.credential.id}:${input.credential.expiresAt}:${band}`,
+    title: `${subject} ${when}: ${tenantLabel}`,
+    summary: expired ? `${kind.expired} ${kind.renew}` : kind.renew,
+    details: [
+      { label: "Expires", value: input.credential.expiresAt },
+      { label: kind.detailLabel, value: input.credential.name },
     ],
     source: input.source,
   })
@@ -383,7 +465,7 @@ export function watcherStaleEvent(input: WatcherStaleInput): NotificationEnvelop
 }
 
 /** A scheduled backup slot passed while TenuVault was not running; it is caught up now. */
-export function lateBackupEvent(input: { tenantId: string; tenantName?: string | null; occurredAt: string; slot: string; source: "desktop" | "azure-watcher" }): NotificationEnvelope {
+export function lateBackupEvent(input: { tenantId: string; tenantName?: string | null; occurredAt: string; slot: string; skipReason?: string; source: "desktop" | "azure-watcher" }): NotificationEnvelope {
   const tenantLabel = input.tenantName ?? "your tenant"
   return buildEnvelope({
     type: "backup.missed",
@@ -392,8 +474,8 @@ export function lateBackupEvent(input: { tenantId: string; tenantName?: string |
     tenantName: input.tenantName,
     occurredAt: input.occurredAt,
     naturalKey: `missed:slot:${input.slot}`,
-    title: `Scheduled backup missed its time: ${tenantLabel}`,
-    summary: "TenuVault was not running when this backup was due, so it runs now. A separate alert follows if it fails. For backups while this computer is off, use cloud backups.",
+    title: input.skipReason ? `Scheduled backup skipped: ${tenantLabel}` : `Scheduled backup missed its time: ${tenantLabel}`,
+    summary: input.skipReason ?? "TenuVault was not running when this backup was due, so it runs now. A separate alert follows if it fails. For backups while this computer is off, use cloud backups.",
     details: [{ label: "Scheduled for", value: input.slot }],
     source: input.source,
   })

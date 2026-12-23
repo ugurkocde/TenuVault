@@ -1,4 +1,5 @@
 import type { jsPDF } from 'jspdf'
+import { sayLocale } from '../localize'
 
 // Adapted from the Intune Documentation compliance report kit, in the TenuVault palette.
 // Geometry is in millimetres, type in points. Only built-in Helvetica, solid fills, lines,
@@ -130,7 +131,7 @@ export function wrapLines(doc: jsPDF, text: string, width: number, size: number,
 export function drawEyebrow(doc: jsPDF, text: string, x: number, y: number, options: { color?: RgbColor; size?: number; charSpace?: number; align?: 'left' | 'right' } = {}): number {
   const size = options.size ?? 6.5
   const charSpace = options.charSpace ?? 0.25
-  const label = text.toUpperCase()
+  const label = text.toLocaleUpperCase(sayLocale())
   const width = textWidth(doc, label, size, 'bold', charSpace)
   setFont(doc, size, 'bold', options.color ?? PALETTE.muted)
   doc.text(label, options.align === 'right' ? x - width : x, y, { charSpace })
@@ -335,7 +336,7 @@ export interface KpiTile {
 export function drawKpiTile(doc: jsPDF, x: number, top: number, width: number, height: number, tile: KpiTile) {
   drawCard(doc, x, top, width, height, { stroke: PALETTE.border })
   drawMarker(doc, x + 5.1, top + 5.6, tile.marker, tile.markerColor, 1.1)
-  const label = tile.label.toUpperCase()
+  const label = tile.label.toLocaleUpperCase(sayLocale())
   const labelWidth = width - 10.5
   let labelSize = 6.2
   while (labelSize > 5.4 && textWidth(doc, label, labelSize, 'bold', 0.15) > labelWidth) labelSize -= 0.2

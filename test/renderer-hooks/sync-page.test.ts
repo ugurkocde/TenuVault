@@ -1,11 +1,12 @@
-import { act, createElement, type ReactNode } from "react"
+import { PACK_REQUIRED } from "../../src/shared/services/modules"
+import { TENUVAULT_CLIENT_ID } from "../../src/shared/tenant-connection"
+import { servicePack } from "../../src/shared/services/permission-packs"
+import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { readFileSync } from "node:fs"
 import { MemoryRouter } from "react-router-dom"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { SyncTarget } from "../../src/renderer/features/sync/api"
-import { ReviewStep } from "../../src/renderer/features/sync/SyncSteps"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -24,6 +25,7 @@ const plan = vi.hoisted(() => ({ current: "msp" as "community" | "pro" | "msp" }
 const opened = vi.hoisted(() => [] as unknown[])
 vi.mock("~/contexts/TenantContext", () => ({
   useTenants: () => TENANTS,
+  useTenantById: () => undefined,
   useSelectedTenant: () => ({ selectedTenant: TENANTS[0], selectedTenantId: 1, setSelectedTenantId: () => undefined }),
 }))
 vi.mock("../../src/renderer/lib/license", async (original) => ({
@@ -31,7 +33,35 @@ vi.mock("../../src/renderer/lib/license", async (original) => ({
   useLicense: () => ({ status: { plan: plan.current, tenants: [] }, signedInTenantIds: new Set(), error: null, refresh: async () => undefined }),
   useTenantPlan: () => plan.current,
 }))
-vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: { license: { open: async (...args: unknown[]) => { opened.push(args) } }, app: { info: async () => ({}) } } }))
+const access = vi.hoisted(() => ({
+  scopes: [] as string[], refresh: vi.fn(async (_tenant: string) => {}), consent: vi.fn(), failure: "",
+}))
+vi.mock("../../src/renderer/lib/bridge", () => ({
+  bridge: {
+    license: { open: async (...args: unknown[]) => { opened.push(args) } },
+    app: { info: async () => ({}) },
+    get health() {
+      if (access.failure === "unavailable health bridge") return undefined
+      return { check: async (tenantId: string) => {
+        if (access.failure === "health check rejection") throw new Error("Health check failed")
+        return {
+          tenantId, clientId: TENANTS.find(tenant => tenant.credentials.tenantId === tenantId)?.credentials.appId,
+          graph: access.failure === "reported sign-in failure" ? { class: "unreachable" } : undefined,
+          granted: null, services: [{ id: "intune", enabled: true, areas: [] }],
+        }
+      } }
+    },
+    auth: {
+      refreshRestoreAccess: access.refresh,
+      connection: async (tenantId: string) => {
+        if (access.failure === "connection read rejection") throw new Error("Connection read failed")
+        if (access.failure === "missing connection") return null
+        return { clientId: TENANTS.find(tenant => tenant.credentials.tenantId === tenantId)?.credentials.appId, graphScopes: access.scopes }
+      },
+      restorePackConsent: access.consent,
+    },
+  },
+}))
 vi.mock("../../src/renderer/lib/plan-dialog", () => ({ showFeaturePlanError: () => false }))
 
 import SyncPage from "../../src/renderer/pages/SyncPage"
@@ -43,8 +73,15 @@ interface Scenario {
   targets: Array<{ tenantId: string; eligible: boolean; multiple: boolean; reason: string | null }>
   /** Per target: the item action, and findings by acknowledgement. */
   items: Record<string, { action: "create" | "update"; same?: boolean; inSync?: boolean; findings?: (acknowledged: boolean) => Array<{ code: string; severity: string; message: string }>; warnings?: string[] }>
+  /** Group references of the source policy, planned when assignments are included. */
+  references?: (confirmed: string[]) => Array<Record<string, unknown>>
+  /** Lists the references also without assignments; an open one blocks nothing there, as a scope tag. */
+  referencesAlways?: boolean
+  /** Assignments of the linked policy, compared when assignments are included. */
+  assignments?: { current: Array<Record<string, unknown>>; proposed: Array<Record<string, unknown>>; same: boolean }
   /** Targets whose first apply fails after writing nothing. */
   failFirstApply: string[]
+  applyFailureMessage?: string
   /** Targets whose approval is refused; their change set stays in review. */
   failApprove?: string[]
   /** Targets whose first apply fails at the backup, before anything is captured or written. */
@@ -55,6 +92,7 @@ interface Scenario {
   conflictApply?: string[]
   /** Holds the next plan until the test releases it. */
   holdPlan?: Promise<void>
+  failPlan?: boolean
   /** Holds the policy list until the test releases it. */
   holdPolicies?: Promise<void>
   /** Holds every preview of these targets until the test releases it. */
@@ -90,6 +128,7 @@ function server(tenantId: string, action: string, body: Record<string, unknown>)
       return { status: 200, body: { run: entry.run } }
     }
     case "plan": {
+      if (scenario.failPlan) return { status: 500, body: { error: "Could not plan this copy." } }
       const id = `${runs.size + 1}`.padStart(8, "0") + "-0000-4000-8000-000000000000"
       const acknowledged = body.acknowledgeRedacted === true
       // Promotion IDs are unique per run, as the engine's records are.
@@ -98,11 +137,13 @@ function server(tenantId: string, action: string, body: Record<string, unknown>)
         const item = scenario.items[target]!
         // The engine leaves a policy out of a target where it is already in sync; with nothing left, no promotion.
         if (item.inSync) return { targetTenantId: target, promotionId: null, error: null, skipped: [{ folder: "ConfigurationPolicies", sourceId: P1, sourceName: "Windows Defender Antivirus", reason: "already in sync" }], promotion: null, changeSet: null, rollbackChangeSet: null }
-        const findings = item.findings?.(acknowledged) ?? []
+        const confirmed = ((body.mappings as Record<string, Array<{ targetId: string }>> | undefined)?.[target] ?? []).map((mapping) => mapping.targetId)
+        const references = body.includeAssignments || scenario.referencesAlways ? scenario.references?.(confirmed) ?? [] : []
+        const findings = [...(item.findings?.(acknowledged) ?? []), ...(body.includeAssignments && references.some((reference) => reference.state === "missing") ? [{ code: "missing-mapping", severity: "blocking", message: "A group has no mapping." }] : [])]
         const blocked = findings.some((finding) => finding.severity === "blocking")
         return {
           targetTenantId: target, promotionId: pr(target), error: null,
-          promotion: { id: pr(target), status: blocked ? "blocked" : "in-review", sourceTenantId: A, items: [{ folder: "ConfigurationPolicies", sourceId: P1, sourceName: "Windows Defender Antivirus", action: item.action, blocked, findings, destinationId: item.action === "update" ? "linked-1" : null }] },
+          promotion: { id: pr(target), status: blocked ? "blocked" : "in-review", sourceTenantId: A, items: [{ folder: "ConfigurationPolicies", sourceId: P1, sourceName: "Windows Defender Antivirus", action: item.action, blocked, findings, references, destinationId: item.action === "update" ? "linked-1" : null }] },
           changeSet: blocked ? null : changeSetOf(target, item.action, "in-review"),
           rollbackChangeSet: null,
           skipped: [],
@@ -112,6 +153,7 @@ function server(tenantId: string, action: string, body: Record<string, unknown>)
       runs.set(id, { run, targets })
       return { status: 200, body: { run, targets } }
     }
+    case "target-objects": return { status: 200, body: { readable: true, objects: [{ id: "filter-2", name: "Corporate devices" }, { id: "filter-3", name: "Kiosks" }] } }
     case "get-run": {
       const entry = runs.get(body.id as string)!
       return { status: 200, body: { run: entry.run, targets: entry.targets } }
@@ -119,7 +161,7 @@ function server(tenantId: string, action: string, body: Record<string, unknown>)
     case "preview": {
       const target = findTarget()
       const item = scenario.items[tenantId]!
-      return { status: 200, body: { promotion: target.promotion, sourceChanges: [], changeSet: { id: `cs-${tenantId}`, status: "in-review", contentHash: HASH, targetFingerprint: FINGERPRINT, observedAt: "2026-11-09T10:01:00Z", operations: [{ key: "op-1", folder: "ConfigurationPolicies", action: item.action, name: "Windows Defender Antivirus", targetId: null, targetState: "present", fingerprint: FINGERPRINT, diff: item.same ? [] : [{ path: "settings", change: "changed" }], diffTruncated: false, blockers: [], warnings: item.warnings ?? [], irreversible: [], result: { status: "pending" } }], affectedObjects: [], blockers: [], irreversible: [], unsupportedRecovery: [], approval: { valid: false, reason: null }, notice: "" } } }
+      return { status: 200, body: { promotion: target.promotion, sourceChanges: [], changeSet: { id: `cs-${tenantId}`, status: "in-review", contentHash: HASH, targetFingerprint: FINGERPRINT, observedAt: "2026-11-09T10:01:00Z", operations: [{ key: "op-1", folder: "ConfigurationPolicies", action: item.action, name: "Windows Defender Antivirus", targetId: null, targetState: "present", fingerprint: FINGERPRINT, diff: item.same ? [] : [{ path: "settings", change: "changed" }], diffTruncated: false, blockers: [], warnings: item.warnings ?? [], irreversible: [], ...(scenario.assignments ? { assignments: scenario.assignments } : {}), result: { status: "pending" } }], affectedObjects: [], blockers: [], irreversible: [], unsupportedRecovery: [], approval: { valid: false, reason: null }, notice: "" } } }
     }
     case "approve": {
       const target = findTarget()
@@ -155,8 +197,9 @@ function server(tenantId: string, action: string, body: Record<string, unknown>)
       changeSet.preChange = { capturedAt: "2026-11-09T10:02:00Z", backupFolder: choice === "none" ? null : "backup-1", captureId: "c", objects: [] }
       if (scenario.failFirstApply.includes(tenantId) && !failed.has(tenantId)) {
         failed.add(tenantId)
-        Object.assign(changeSet, { status: "failed", lastError: "Intune answered 403: the account cannot create this policy type.", results: { "op-1": { status: "failed", objectId: null, message: "Intune answered 403: the account cannot create this policy type.", readBack: null, attempts: 1, at: "2026-11-09T10:03:00Z" } } })
-        return { status: 502, body: { error: "Intune answered 403: the account cannot create this policy type." } }
+        const message = scenario.applyFailureMessage ?? "Intune answered 403: the account cannot create this policy type."
+        Object.assign(changeSet, { status: "failed", lastError: message, results: { "op-1": { status: "failed", objectId: null, message, readBack: null, attempts: 1, at: "2026-11-09T10:03:00Z" } } })
+        return { status: 502, body: { error: message } }
       }
       Object.assign(changeSet, { status: "applied", lastError: null, results: { "op-1": { status: "verified", objectId: `new-${tenantId.slice(0, 4)}`, message: null, readBack: "match", attempts: 1, at: "2026-11-09T10:03:00Z" } } })
       return { status: 200, body: { promotion: target.promotion, changeSet } }
@@ -167,6 +210,11 @@ function server(tenantId: string, action: string, body: Record<string, unknown>)
 
 beforeEach(() => {
   plan.current = "msp"
+  TENANTS[1]!.credentials.appId = "app"
+  access.scopes = []
+  access.failure = ""
+  access.refresh.mockReset()
+  access.consent.mockReset()
   opened.length = 0
   calls = []
   runs = new Map()
@@ -208,12 +256,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function render(content: ReactNode = createElement(SyncPage)): Promise<HTMLDivElement> {
+async function render(): Promise<HTMLDivElement> {
   const container = document.body.appendChild(document.createElement("div"))
   const root = createRoot(container)
   roots.push(root)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  act(() => root.render(createElement(QueryClientProvider, { client }, createElement(MemoryRouter, { initialEntries: ["/portal/sync"] }, content))))
+  act(() => root.render(createElement(QueryClientProvider, { client }, createElement(MemoryRouter, { initialEntries: ["/portal/sync"] }, createElement(SyncPage)))))
   await settle()
   return container
 }
@@ -251,21 +299,144 @@ async function toReview(container: HTMLElement, names: string[]) {
   await until(() => !!button(container, /^(Approve and copy|Continue: nothing to write)/) && !container.textContent?.includes("Checking"), "review")
 }
 
+describe("Copying assignments", () => {
+  it("stays off until chosen, asks for a mapping per target and plans again with the confirmed one", async () => {
+    scenario.references = (confirmed) => [{ kind: "filter", sourceId: "filter-1", sourceName: "Corporate devices", targetId: confirmed[0] ?? null, targetName: null, state: confirmed.length ? "mapped" : "missing", suggestion: null }]
+    const container = await render()
+    await until(() => !!container.querySelector('input[type="checkbox"]'), "policies")
+    await click(container.querySelector<HTMLInputElement>('section[aria-label="Choose settings"] input[type="checkbox"]')!)
+    await click(button(container, "Copy 1 policy"))
+    await until(() => !!container.querySelector('section[aria-label="Choose targets"] button[aria-pressed]'), "target cards")
+    await click(card(container, "Contoso France"))
+    const include = [...container.querySelectorAll("label")].find((label) => label.textContent?.startsWith("Include assignments"))!.querySelector("input")!
+    expect(include.checked).toBe(false)
+    await click(include)
+    await click(button(container, "Review 1 tenant"))
+    await until(() => !!container.querySelector("select option[value='filter-2']"), "the mapping")
+    const plans = () => calls.filter((call) => call.action === "plan").map((call) => call.body)
+    expect(plans()).toEqual([expect.objectContaining({ includeAssignments: true, mappings: { [C]: [] } })])
+    expect(button(container, /^Approve and copy/)?.disabled).toBe(true)
+
+    const select = container.querySelector<HTMLSelectElement>("fieldset select")!
+    act(() => { select.value = "filter-2"; select.dispatchEvent(new Event("change", { bubbles: true })) })
+    await click(container.querySelector<HTMLInputElement>('input[aria-label^="Confirm mapping"]')!)
+    // A mapping changed since the plan has to be reviewed first.
+    expect(button(container, /^Approve and copy/)?.disabled).toBe(true)
+    await click(button(container, "Review updated mappings"))
+    await until(() => plans().length === 2 && button(container, /^Approve and copy/)?.disabled === false, "the second plan")
+    expect(plans()[1]!.mappings).toEqual({ [C]: [{ kind: "filter", sourceId: "filter-1", targetId: "filter-2", confirmed: true }] })
+  })
+
+  it("shows what a copy with the same settings does to the assignments", async () => {
+    scenario.assignments = { current: [{ target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }], proposed: [], same: false }
+    const container = await render()
+    await toReview(container, ["Contoso Germany"])
+    expect(container.textContent).toContain("Assignments now: All devices")
+    expect(container.textContent).toContain("Assignments after the copy: none")
+    expect(container.textContent).toContain("removes all assignments of this policy in this tenant")
+  })
+
+  /** Plans the policy to Germany and France, with or without its assignments, up to Review. */
+  async function planBoth(include: boolean) {
+    const container = await render()
+    await until(() => !!container.querySelector('input[type="checkbox"]'), "policies")
+    await click(container.querySelector<HTMLInputElement>('section[aria-label="Choose settings"] input[type="checkbox"]')!)
+    await click(button(container, "Copy 1 policy"))
+    await until(() => !!container.querySelector('section[aria-label="Choose targets"] button[aria-pressed]'), "target cards")
+    await click(card(container, "Contoso Germany"))
+    await click(card(container, "Contoso France"))
+    if (include) await click([...container.querySelectorAll("label")].find((label) => label.textContent?.startsWith("Include assignments"))!.querySelector("input")!)
+    await click(button(container, "Review 2 tenants"))
+    await until(() => !!button(container, /^Approve and copy/) && !container.textContent?.includes("Checking"), "review")
+    return container
+  }
+  /** Maps the reference of every target to `filter` and confirms it. */
+  async function confirmAll(container: HTMLElement, filter: string) {
+    await until(() => container.querySelectorAll(`select option[value='${filter}']`).length === 2, "the mappings")
+    for (const index of [0, 1]) {
+      const select = container.querySelectorAll<HTMLSelectElement>("fieldset select")[index]!
+      act(() => { select.value = filter; select.dispatchEvent(new Event("change", { bubbles: true })) })
+      await click(container.querySelectorAll<HTMLInputElement>('input[aria-label^="Confirm mapping"]')[index]!)
+    }
+  }
+  /** Leaves the page and continues the run at this place of Recent copies, newest first. */
+  async function reopen(place = 0) {
+    for (const root of roots.splice(0)) act(() => root.unmount())
+    document.body.replaceChildren()
+    const container = await render()
+    const recent = () => container.querySelectorAll<HTMLButtonElement>('section[aria-label="Recent copies"] li button')
+    await until(() => !!recent()[place], "recent copies")
+    await click(recent()[place])
+    await until(() => !!button(container, /Continue to review/), "planned run")
+    await click(button(container, /Continue to review/))
+    await until(() => !!button(container, /^Approve and copy/) && !container.textContent?.includes("Checking"), "review again")
+    return container
+  }
+  const filterReference = (sourceId: string) => (confirmed: string[]) => [{ kind: "filter", sourceId, sourceName: "Corporate devices", targetId: confirmed.at(-1) ?? null, targetName: null, state: confirmed.length ? "mapped" : "missing", suggestion: null }]
+
+  it("asks for a new review when a mapping was confirmed or changed after the plan that is continued", async () => {
+    scenario.references = filterReference("filter-9")
+    await confirmAll(await planBoth(true), "filter-2")
+    let container = await reopen()
+    expect(button(container, "Review updated mappings")!.disabled).toBe(false)
+    expect(button(container, /^Approve and copy/)!.disabled).toBe(true)
+
+    await click(button(container, "Review updated mappings"))
+    await until(() => button(container, /^Approve and copy/)?.disabled === false, "the second plan")
+    // Continued as it was planned, it can be approved.
+    container = await reopen()
+    expect(button(container, /^Approve and copy/)!.disabled).toBe(false)
+    // Another filter confirmed after that plan stays chosen and needs a new review.
+    await confirmAll(container, "filter-3")
+    container = await reopen()
+    await until(() => !!container.querySelector("select option[value='filter-3']"), "the mapping")
+    expect(container.querySelector<HTMLSelectElement>("fieldset select")!.value).toBe("filter-3")
+    expect(button(container, /^Approve and copy/)!.disabled).toBe(true)
+  })
+
+  it("asks for a new review when a mapping of the plan that is continued was withdrawn", async () => {
+    scenario.references = filterReference("filter-7")
+    let container = await planBoth(true)
+    await confirmAll(container, "filter-2")
+    await click(button(container, "Review updated mappings"))
+    await until(() => button(container, /^Approve and copy/)?.disabled === false, "the second plan")
+    await until(() => !!container.querySelector("select option[value='filter-3']"), "the mapping")
+    const select = container.querySelector<HTMLSelectElement>("fieldset select")!
+    act(() => { select.value = ""; select.dispatchEvent(new Event("change", { bubbles: true })) })
+    await settle()
+    container = await reopen()
+    await until(() => !!container.querySelector("select option[value='filter-3']"), "the mapping")
+    expect(container.querySelector<HTMLSelectElement>("fieldset select")!.value).toBe("")
+    expect(button(container, /^Approve and copy/)!.disabled).toBe(true)
+    expect(button(container, "Review updated mappings")!.disabled).toBe(false)
+  })
+
+  it("never lets a mapping of another copy hold back a copy without assignments", async () => {
+    scenario.references = filterReference("filter-8")
+    scenario.referencesAlways = true
+    await planBoth(false)
+    await confirmAll(await planBoth(true), "filter-2")
+    const container = await reopen(1)
+    expect(container.textContent).not.toContain("Assignment and scope tag mappings")
+    expect(button(container, /^Approve and copy/)!.disabled).toBe(false)
+  })
+})
+
 describe("Sync page plans", () => {
   it("B2: shows Community only the locked preview", async () => {
     plan.current = "community"
     const container = await render()
     expect(container.querySelector('section[aria-label="Copy to Tenants preview"]')).not.toBeNull()
-    expect(container.textContent).toContain("Pro copies between the two tenants of your license, or between two tenants that each run a Pro trial. Copying to more tenants is part of MSP.")
+    expect(container.textContent).toContain("Each copy goes to one tenant on Pro, a Pro trial or MSP. Copying to several tenants at once needs MSP on every tenant in the run.")
     expect(container.querySelector('ol[aria-label="Steps"]')).toBeNull()
     expect(container.querySelector('section[aria-label="Recent copies"]')).toBeNull()
     expect(container.querySelector('section[aria-label="Choose settings"]')).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it("B3: on Pro only the tenant sharing the license can be chosen; the others show MSP and the neutral notice", async () => {
+  it("B3: shows plan and availability reasons separately from the multi-target MSP requirement", async () => {
     plan.current = "pro"
-    scenario.targets = [{ tenantId: B, eligible: true, multiple: false, reason: null }, { tenantId: C, eligible: false, multiple: false, reason: "msp" }, { tenantId: D, eligible: false, multiple: false, reason: "msp" }]
+    scenario.targets = [{ tenantId: B, eligible: true, multiple: false, reason: null }, { tenantId: C, eligible: false, multiple: false, reason: "plan" }, { tenantId: D, eligible: false, multiple: false, reason: "unavailable" }]
     const container = await render()
     await until(() => !!container.querySelector('section[aria-label="Choose settings"] input[type="checkbox"]'), "policies")
     await click(container.querySelector<HTMLInputElement>('section[aria-label="Choose settings"] input[type="checkbox"]')!)
@@ -273,24 +444,24 @@ describe("Sync page plans", () => {
     await until(() => !!container.querySelector('section[aria-label="Choose targets"] button[aria-pressed]'), "target cards")
     expect(card(container, "Contoso Germany").textContent).toContain("Available on Pro")
     expect(card(container, "Contoso Germany").textContent).toContain("1 policy linked")
-    for (const name of ["Contoso France", "Contoso Japan"]) {
-      expect(card(container, name).textContent).toContain("MSP")
+    for (const [name, reason] of [["Contoso France", "Not in plan"], ["Contoso Japan", "Not available"]] as const) {
+      expect(card(container, name).textContent).toContain(reason)
       expect(card(container, name).getAttribute("aria-disabled")).toBe("true")
       await click(card(container, name))
       expect(card(container, name).getAttribute("aria-pressed")).toBe("false")
     }
     await click(card(container, "Contoso Germany"))
     expect(card(container, "Contoso Germany").getAttribute("aria-pressed")).toBe("true")
-    expect(container.textContent).toContain("Pro copies between the two tenants of your license, or between two tenants that each run a Pro trial. Copying to more tenants is part of MSP.")
+    expect(container.textContent).toContain("Each copy goes to one tenant on Pro, a Pro trial or MSP. Copying to several tenants at once needs MSP on every tenant in the run.")
     expect(container.textContent).not.toMatch(/upsell|upgrade now|unlock/i)
     await click(button(container, "See plans"))
     expect(opened).toEqual([["buy", { source: "sync-targets" }]])
     expect(button(container, "Review 1 tenant")?.disabled).toBe(false)
   })
 
-  it("B4: on Pro with two other trial tenants, reads each target's status on its own and lets only one be chosen", async () => {
+  it("B4: on Pro with two other eligible tenants, reads each target's status on its own and lets only one be chosen", async () => {
     plan.current = "pro"
-    scenario.targets = [{ tenantId: B, eligible: true, multiple: false, reason: null }, { tenantId: C, eligible: true, multiple: false, reason: null }, { tenantId: D, eligible: false, multiple: false, reason: "msp" }]
+    scenario.targets = [{ tenantId: B, eligible: true, multiple: false, reason: null }, { tenantId: C, eligible: true, multiple: false, reason: null }, { tenantId: D, eligible: false, multiple: false, reason: "plan" }]
     const container = await render()
     await until(() => !!container.querySelector('section[aria-label="Choose settings"] input[type="checkbox"]'), "policies")
     await until(() => calls.filter((call) => call.action === "status").length === 2, "status reads")
@@ -307,9 +478,68 @@ describe("Sync page plans", () => {
     expect(card(container, "Contoso France").getAttribute("aria-pressed")).toBe("true")
     expect(card(container, "Contoso Germany").getAttribute("aria-pressed")).toBe("false")
   })
+  it("on MSP with a Pro target among MSP targets, reads the MSP targets together and the Pro target on its own", async () => {
+    plan.current = "msp"
+    scenario.targets = [{ tenantId: B, eligible: true, multiple: true, reason: null }, { tenantId: C, eligible: true, multiple: true, reason: null }, { tenantId: D, eligible: true, multiple: false, reason: null }]
+    const container = await render()
+    await until(() => !!container.querySelector('section[aria-label="Choose settings"] input[type="checkbox"]'), "policies")
+    await until(() => calls.filter((call) => call.action === "status").length === 2, "status reads")
+    const reads = calls.filter((call) => call.action === "status").map((call) => (call.body.targetTenants as Array<{ tenantId: string }>).map((target) => target.tenantId).sort())
+    expect(reads).toEqual(expect.arrayContaining([[B, C].sort(), [D]]))
+    expect(reads).toHaveLength(2)
+  })
 })
 
 describe("Sync review", () => {
+  it.each([
+    "health check rejection", "reported sign-in failure", "connection read rejection", "missing connection", "unavailable health bridge",
+  ])("blocks a TenuVault-app target after %s and lets the reviewer check again", async failure => {
+    const target = TENANTS[1]!
+    target.credentials.appId = TENUVAULT_CLIENT_ID
+    access.scopes = servicePack("intune", "restore").scopes
+    access.failure = failure
+    const container = await render()
+    await toReview(container, [target.name])
+    const approve = () => button(container, /^Approve and copy/)!
+    await until(() => !!button(container, "Check again"), "restore access check failure")
+    expect(container.textContent).toContain("Could not check restore access. Try again.")
+    expect(approve().disabled).toBe(true)
+    expect(button(container, "Check again")?.disabled).toBe(false)
+    access.failure = ""
+    await click(button(container, "Check again"))
+    await until(() => !approve().disabled, "restore access verified")
+    expect(container.textContent).not.toContain("Could not check restore access.")
+  })
+
+  it("allows an own-app target to proceed when the health bridge is unavailable", async () => {
+    access.failure = "unavailable health bridge"
+    const container = await render()
+    await toReview(container, ["Contoso Germany"])
+    await until(() => button(container, /^Approve and copy/)?.disabled === false, "own-app review ready")
+    expect(button(container, "Check again")).toBeUndefined()
+  })
+
+  it("blocks approval until a target has restore access and opens its restore consent from Add access", async () => {
+    TENANTS[1]!.credentials.appId = TENUVAULT_CLIENT_ID
+    const target = TENANTS[1]!
+    access.consent.mockResolvedValue({ status: "verified" })
+    const container = await render()
+    await toReview(container, [target.name])
+    const approve = () => button(container, /^Approve and copy/)!
+    expect(approve().disabled).toBe(true)
+    expect(access.refresh).toHaveBeenCalledWith(B)
+    expect(container.querySelector("a[href*='sign-in']")).toBeNull()
+    await click(button(container, "Add access"))
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(dialog.textContent).toContain("Allow restore for Intune")
+    expect(dialog.querySelector("select")?.value).toBe("intune-restore")
+    access.refresh.mockImplementation(async () => { access.scopes = servicePack("intune", "restore").scopes })
+    await click(button(dialog, "Check again"))
+    await until(() => !approve().disabled, "restore access verified")
+    expect(access.consent).toHaveBeenCalledExactlyOnceWith(B, "intune", "check")
+    expect(container.textContent).not.toContain("Needs restore access")
+  })
+
   it("B1 status chip and B4: per-target rows and warnings, no reviewer or note, OIB backup wording", async () => {
     const container = await render()
     await until(() => container.textContent?.includes("Up to date in Contoso Germany") === true, "status chip")
@@ -329,29 +559,13 @@ describe("Sync review", () => {
     expect(review.textContent).toContain("Back up first")
     expect(review.textContent).toContain("Each target is backed up first, using that tenant's backup settings. If the backup does not cover every policy type this copy changes, or fails, nothing is changed in that tenant.")
     expect(review.textContent).toContain("Skip the backup")
-    expect(review.textContent).toContain("Rollback still works from the saved versions")
     expect(review.querySelector<HTMLInputElement>('input[value="new"]')!.checked).toBe(true)
     expect(button(container, "Approve and copy to 2 tenants")?.disabled).toBe(false)
     // Nothing was approved or written by the review.
     expect(calls.map((call) => call.action)).not.toContain("approve")
   })
 
-  it("qualifies the skip-backup wording when the plan includes a script", async () => {
-    const changeSet = changeSetOf(B, "create", "in-review")
-    changeSet.operations[0]!.folder = "PowerShellScripts"
-    const target = { targetTenantId: B, promotionId: "promotion", promotion: { status: "in-review", items: [] }, changeSet, error: null } as unknown as SyncTarget
-    const container = await render(createElement(ReviewStep, {
-      targets: [target], reviews: {}, planning: false, reading: { source: "Contoso Lab", targets: 1 },
-      planError: null, tenantOf: () => undefined, backup: "none", onBackup: () => {},
-      secrets: { needed: false, acknowledged: false }, ack: false, onAck: () => {},
-      onBack: () => {}, onApprove: () => {}, mappingsDirty: false, busy: false,
-    }))
-    expect(container.textContent).toContain("Automatic rollback is available only for supported policy types and requires backup storage in the target tenant. Undo the other changes in Intune.")
-    expect(container.textContent).not.toContain("Rollback still works from the saved versions")
-    expect(container.textContent).toContain("No backup is taken. Saved versions are kept on this device.")
-  })
-
-  it("B4: secrets gate Approve until acknowledged, which plans again with the acknowledgement", async () => {
+  it("B4: secrets gate Approve until acknowledgement succeeds and can be retried", async () => {
     scenario.items[B] = { action: "create", findings: (acknowledged) => [{ code: "secret-values", severity: acknowledged ? "warning" : "blocking", message: "The source policy holds values Intune masks." }] }
     const container = await render()
     await toReview(container, ["Contoso Germany"])
@@ -359,14 +573,21 @@ describe("Sync review", () => {
     const approve = () => button(container, /^Approve and copy/)!
     expect(approve().disabled).toBe(true)
     const ack = [...container.querySelectorAll<HTMLInputElement>('section[aria-label="Review"] input[type="checkbox"]')].find((input) => input.parentElement?.textContent?.includes("secrets in these policies are not copied"))!
+    scenario.failPlan = true
     await click(ack)
-    await until(() => calls.filter((call) => call.action === "plan").length === 2 && approve().textContent === "Approve and copy to 1 tenant" && !approve().disabled, "plan with acknowledgement")
-    expect(calls.filter((call) => call.action === "plan")[1]!.body.acknowledgeRedacted).toBe(true)
+    await until(() => container.textContent!.includes("Could not plan this copy."), "plan error")
+    expect(ack.checked).toBe(false)
+    expect(approve().disabled).toBe(true)
+    scenario.failPlan = false
+    await click(ack)
+    await until(() => calls.filter((call) => call.action === "plan").length === 3 && approve().textContent === "Approve and copy to 1 tenant" && !approve().disabled, "plan with acknowledgement")
+    expect(calls.filter((call) => call.action === "plan").at(-1)!.body.acknowledgeRedacted).toBe(true)
     await click(ack)
     expect(approve().disabled).toBe(true)
   })
 
   it("shows a target already in sync as skipped, writes nothing there and shows it green in the result", async () => {
+    TENANTS[1]!.credentials.appId = TENUVAULT_CLIENT_ID
     scenario.items[B] = { action: "update", inSync: true }
     const container = await render()
     await toReview(container, ["Contoso Germany", "Contoso France"])
@@ -375,6 +596,7 @@ describe("Sync review", () => {
     expect(review.textContent).toContain("Nothing is written.")
     expect(review.textContent).toContain("Already up to date")
     expect(calls.filter((call) => call.action === "preview").map((call) => call.tenantId)).toEqual([C])
+    expect(access.refresh).not.toHaveBeenCalledWith(B)
     await click(button(container, "Approve and copy to 1 tenant"))
     await until(() => node(container, "Contoso France")?.className.includes("border-green-600") === true, "result")
     const germany = node(container, "Contoso Germany")
@@ -386,6 +608,7 @@ describe("Sync review", () => {
   })
 
   it("lets the admin finish when every target is already in sync, without writing", async () => {
+    TENANTS[1]!.credentials.appId = TENUVAULT_CLIENT_ID
     scenario.items[B] = { action: "update", inSync: true }
     const container = await render()
     await toReview(container, ["Contoso Germany"])
@@ -394,6 +617,8 @@ describe("Sync review", () => {
     expect(review.querySelector("legend")).toBeNull()
     expect(review.textContent).not.toContain("Each target is backed up before anything is written.")
     expect(review.textContent).toContain("Nothing is written.")
+    expect(button(container, "Continue: nothing to write")?.disabled).toBe(false)
+    expect(access.refresh).not.toHaveBeenCalled()
     await click(button(container, "Continue: nothing to write"))
     await until(() => !!node(container, "Contoso Germany"), "result")
     expect(container.querySelector('[role="status"]')?.textContent).toBe("Already up to date. Nothing was written.")
@@ -412,6 +637,23 @@ describe("Sync review", () => {
 })
 
 describe("Sync apply and result", () => {
+  it("offers restore access and keeps Retry failed after a target write is refused before dispatch", async () => {
+    const target = TENANTS[1]!
+    target.credentials.appId = TENUVAULT_CLIENT_ID
+    access.scopes = servicePack("intune", "restore").scopes
+    scenario.failFirstApply = [B]
+    scenario.applyFailureMessage = `Not sent, nothing was changed. ${PACK_REQUIRED}`
+    const container = await render()
+    await toReview(container, [target.name])
+    access.scopes = []
+    await click(button(container, "Approve and copy to 1 tenant"))
+    await until(() => !!button(container, "Add access"), "restore access on the result")
+    expect(button(container, "Retry failed")).toBeDefined()
+    await click(button(container, "Add access"))
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+    expect(dialog.querySelector("select")?.value).toBe("intune-restore")
+  })
+
   it("B5 and B6: approves and applies each target on its own; a failed target offers Retry failed and never affects the other", async () => {
     scenario.failFirstApply = [C]
     const container = await render()

@@ -1,4 +1,6 @@
+import { LOCAL_STORAGE_PREFIX } from "../../../../../shared/constants"
 import { isGuid } from "../../../../../shared/security"
+import { known, say, sayLocale } from "../../../../../shared/localize"
 import { mainAuditSink } from "../../../../../main/api/audit-sink"
 import { type NextRequest, NextResponse } from "next/server"
 import { AuditStorageService, AuditRangeError } from "~/lib/audit/storage"
@@ -32,14 +34,38 @@ async function getAccessToken(tenantId: string, appId: string, clientSecret: str
 
 const escape = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 
+function severityText(severity: string): string {
+  switch (severity) {
+    case 'INFO': return say("INFO")
+    case 'WARNING': return say("WARNING")
+    case 'ERROR': return say("ERROR")
+    case 'CRITICAL': return say("CRITICAL")
+    default: return severity
+  }
+}
+
+function outcomeText(result: unknown): string {
+  switch (outcomeLabel(result)) {
+    case 'Succeeded': return say("Succeeded")
+    case 'Failed': return say("Failed")
+    case 'Partial': return say("Partial")
+    case 'Unknown': return say("Unknown")
+  }
+}
+
+function actorText(log: AuditLogEntry): string {
+  const actor = actorLabel(log)
+  return actor === 'Not recorded' ? say("Not recorded") : actor
+}
+
 function generatePDFContent(logs: AuditLogEntry[]): string {
   // For now, return a simple HTML that can be converted to PDF client-side
   // In production, you might want to use a proper PDF generation library
   const html = `
     <!DOCTYPE html>
-    <html>
+    <html lang="${escape(sayLocale("en"))}">
     <head>
-      <title>Audit Log Export</title>
+      <title>${escape(say("Audit Log Export"))}</title>
       <style>
         body { font-family: Arial, sans-serif; font-size: 12px; }
         h1 { color: #333; }
@@ -57,35 +83,35 @@ function generatePDFContent(logs: AuditLogEntry[]): string {
       </style>
     </head>
     <body>
-      <h1>TenuVault Audit Log Export</h1>
+      <h1>${escape(say("TenuVault Audit Log Export"))}</h1>
       <div class="metadata">
-        <p>Generated: ${new Date().toISOString()}</p>
-        <p>Total Records: ${logs.length}</p>
-        <p>${escape(OWN_OPERATION_NOTICE)}</p>
+        <p>${escape(say("Generated: {{time}}", { time: new Date().toISOString() }))}</p>
+        <p>${escape(say("Total Records: {{count}}", { count: logs.length }))}</p>
+        <p>${escape(known(OWN_OPERATION_NOTICE))}</p>
       </div>
       <table>
         <thead>
           <tr>
-            <th>Timestamp</th>
-            <th>Event Type</th>
-            <th>Severity</th>
-            <th>User</th>
-            <th>Action</th>
-            <th>Resource</th>
-            <th>Result</th>
-            <th>Duration</th>
+            <th>${escape(say("Timestamp"))}</th>
+            <th>${escape(say("Event Type"))}</th>
+            <th>${escape(say("Severity"))}</th>
+            <th>${escape(say("User"))}</th>
+            <th>${escape(say("Action"))}</th>
+            <th>${escape(say("Resource"))}</th>
+            <th>${escape(say("Result"))}</th>
+            <th>${escape(say("Duration"))}</th>
           </tr>
         </thead>
         <tbody>
           ${logs.map(log => `
             <tr>
-              <td>${escape(new Date(log.timestamp).toLocaleString())}</td>
+              <td>${escape(new Date(log.timestamp).toLocaleString(sayLocale("") || undefined))}</td>
               <td>${escape(log.eventType)}</td>
-              <td class="severity-${escape(log.severity)}">${escape(log.severity)}</td>
-              <td>${escape(actorLabel(log))}</td>
-              <td>${escape(log.action)}</td>
+              <td class="severity-${escape(log.severity)}">${escape(severityText(log.severity))}</td>
+              <td>${escape(actorText(log))}</td>
+              <td>${escape(known(log.action))}</td>
               <td>${escape(log.resource.type)}: ${escape(log.resource.name)}</td>
-              <td class="result-${escape(log.result)}">${escape(outcomeLabel(log.result))}</td>
+              <td class="result-${escape(log.result)}">${escape(outcomeText(log.result))}</td>
               <td>${log.duration ? `${log.duration}ms` : '-'}</td>
             </tr>
           `).join('')}
@@ -108,7 +134,8 @@ export async function POST(request: NextRequest) {
       exportOptions
     } = body
 
-    if (!tenantId || !appId || !clientSecret || !storageAccountName || !exportOptions) {
+    const local = typeof storageAccountName === "string" && storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)
+    if (!tenantId || (!local && (!appId || !clientSecret)) || !storageAccountName || !exportOptions) {
       return NextResponse.json(
         { error: "Missing required parameters" },
         { status: 400 }
@@ -119,7 +146,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Get access token for Azure Storage
-    const accessToken = await getAccessToken(tenantId, appId, clientSecret)
+    const accessToken = await getAccessToken(tenantId, appId ?? "", clientSecret ?? "")
 
     // Create storage service
     const storageService = new AuditStorageService({

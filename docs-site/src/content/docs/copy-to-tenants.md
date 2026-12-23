@@ -25,10 +25,10 @@ Copy to Tenants works like [Dev to Prod](/changes/#dev-to-prod), with more than 
 
 | | Community | Pro | MSP |
 | --- | --- | --- | --- |
-| Copy settings to other tenants | | Yes (the two tenants of your license, or two tenants on a Pro trial) | Yes |
+| Copy settings to other tenants | | Yes, one target per run | Yes |
 
-* **Pro** copies between the two tenants of your license, in either direction. During a Pro trial, two tenants that each run a Pro trial on this computer can copy to each other the same way, one target per copy.
-* **MSP** copies from one tenant to several tenants at once. Every tenant in the copy needs MSP.
+* A copy with one target can run between any two connected tenants with Pro, a Pro trial or MSP. Each tenant can have its own license.
+* A copy with several targets needs **MSP** on every tenant in the run.
 * **Community** sees a preview of what Copy to Tenants does, with **See plans**.
 
 When the selected tenant's plan does not include Copy to Tenants, the **Copy to Tenants** entry in the sidebar shows a **Pro** badge. It still opens the page. See [Plans and features](/licensing/).
@@ -42,7 +42,7 @@ The page leads you through four steps: **Choose settings**, **Choose targets**, 
 ### 1. Choose settings
 
 1. Choose the **Source tenant**. It starts as the tenant selected in the tenant switcher; you can choose any connected tenant whose plan includes Copy to Tenants (Pro or MSP).
-2. Choose a policy type from the [supported types](#supported-types). Policies are read live from the source tenant. Placeholder rows show while they load, and each status appears as soon as it is read.
+2. Choose a policy type: **Settings Catalog**, **Compliance**, **Endpoint security**, **Device configuration**, **PowerShell scripts**, **macOS scripts**, **Remediations** or **Feature updates**. Policies are read live from the source tenant; placeholder rows show while they load, and each status appears as soon as it is read.
 3. Tick the policies to copy. You can select policies of several types; the type buttons show how many you selected of each. Each policy shows its status:
    * **Not copied yet**: no earlier copy wrote this policy to a target you can choose.
    * **Up to date in** a tenant: neither the source policy nor the copied policy changed since the last copy.
@@ -65,7 +65,7 @@ The status is read again when you start a new copy, after a copy or rollback fin
 Every other connected tenant shows as a card with its name and domain.
 
 * Click a card to choose it. A card shows **N policies linked** when earlier copies from this source wrote policies to it.
-* On Pro, only the other tenant of your license can be chosen. It shows **Available on Pro**. When the source runs a Pro trial, every other tenant that runs a Pro trial can be chosen in the same way. The other tenants show **MSP** and the note "Pro copies between the two tenants of your license, or between two tenants that each run a Pro trial. Copying to more tenants is part of MSP."
+* Targets that can be chosen only one at a time show **Available on Pro**. You can choose several targets together when the source and all selected targets have MSP.
 * A tenant whose plan does not include Copy to Tenants, or that you are not signed in to, cannot be chosen.
 
 To copy assignment targeting, turn on **Include assignments**. This is off by default. With it off, new copies are unassigned and linked policies keep their current assignments. With it on, a linked policy’s current assignments are replaced by the reviewed source assignments.
@@ -81,8 +81,10 @@ The review shows one block per target. Each selected policy shows what happens i
 * **Create**: the policy does not exist in the target yet, or was never copied to it, and is created in the target.
 * **Update**: an earlier copy linked this policy, and the linked policy in the target is updated. It keeps its assignments unless **Include assignments** is on.
 * **Skip: already up to date**: neither the source policy nor its copy in the target changed since the last copy, and this copy uses the same options for that target as the copy that wrote it (whether assignments are included and the confirmed mappings). Nothing is written for it. If TenuVault cannot read the source to check, or the options differ, the policy is planned as an update instead.
-* **No change**: the policy is updated, but no setting differs from the policy in the target, for example when the target was not read back after an earlier copy and a change there cannot be ruled out. It is written again unchanged.
+* **No change**: the policy is updated, but no setting differs from the policy in the target, and with **Include assignments** on no assignment either, for example when the target was not read back after an earlier copy and a change there cannot be ruled out. It is written again unchanged.
 * **Blocked**: the policy cannot be copied to this target. The finding below it says why, and nothing is written to that target.
+
+With **Include assignments** on, each policy also shows its assignments. A new policy lists what it will be assigned to. A linked policy shows **Assignments now** and **Assignments after the copy** when they differ, and a warning when the source policy has no direct assignments, because the copy then removes every current assignment in that target.
 
 When every selected policy is already up to date in a target, that target shows **Already up to date**. Nothing is planned or written there and no backup is taken. When every target is already up to date, the backup choice is not shown, the review says **Nothing is written.** and the button reads **Continue: nothing to write**.
 
@@ -92,6 +94,8 @@ Warnings show under the policy they concern, for example:
 * **Earlier copy unconfirmed**: an earlier copy of this policy to this target has an unconfirmed result, so copying again may create a second policy. Retry that earlier copy first so TenuVault can check.
 * **Same name**: a policy with the same name already exists in the target, and this copy creates another one. A matching name never links policies. The warning shows once per policy, with the count read from the live tenant.
 * **Secrets**: the policy holds values Intune masks. They are not copied and must be set again in the target.
+* **Script content**: a script or remediation is copied as it is, so check it for passwords and for values of the source tenant. When a script changes, the review shows its text from the first different line.
+* **Feature update dates**: the Windows version is past its end of support, or a rollout date is in the past.
 * **Assignments not copied**: **Include assignments** is off. A new policy is created unassigned and an existing one keeps its assignments.
 * **Default scope tag**: with **Include assignments** off, a new policy uses Default when a source scope tag has no matching tag in the target.
 
@@ -101,7 +105,7 @@ When a selected policy holds secrets, tick **I understand that secrets in these 
 
 #### Map assignments and scope tags
 
-With **Include assignments** on, review the mapping table for each target. Search for a destination group by name or object ID, then select the named result. Choose target filters and scope tags from the lists. A unique display-name match is offered as a candidate. If TenuVault cannot read a mapped group, the target is blocked until you grant [Group read access](/security/permissions/#group-read-groupmemberreadall) and review the mappings again. Tick **Confirmed** for each mapping, then select **Review updated mappings**. A target with unresolved assignments is left out. The built-in Default scope tag is portable. New policies can use confirmed scope tag mappings and linked policies keep their existing scope tags.
+With **Include assignments** on, review the mapping table for each target. Search for a destination group by name or object ID, then select the named result. Choose target filters and scope tags from the lists. A filter has to be for the same platform and management type as the one in the source. A unique display-name match is offered as a candidate. If TenuVault cannot read a mapped group, the target is blocked until you grant [Group read access](/security/permissions/#group-read-groupmemberreadall) and review the mappings again. A filter, scope tag or reusable setting that cannot be read in the target blocks it as well. Tick **Confirmed** for each mapping, then select **Review updated mappings**. A target with unresolved assignments is left out, and so is one where two different assignments would go to the same group. The built-in Default scope tag is portable. New policies can use confirmed scope tag mappings and linked policies keep their existing scope tags.
 
 Confirmed mappings are remembered per source and target tenant for the current app session. Include and exclude targeting and filter intent are carried over as reviewed. Only direct assignments are copied.
 
@@ -179,18 +183,11 @@ When a copy verifies a write, TenuVault links the source policy to the policy it
 
 If the linked policy was deleted in the target, the next copy creates it again and says so in the review.
 
-## Supported types
-
-* Settings Catalog policies, compliance policies, endpoint security policies, and device configuration profiles, including Windows update rings.
-* Administrative templates that use built-in ADMX definitions.
-* Windows PowerShell scripts, macOS shell scripts, and custom remediations.
-* Windows feature update profiles.
-* Assignment filters and custom scope tags.
-
-TenuVault blocks templates with uploaded ADMX definitions and scripts whose content Intune did not return. Assignment filters use scope tag mappings. Their rules are copied as written, so review any tenant-specific values in those rules before applying.
-
 ## Limits
 
+* Eight policy types: Settings Catalog policies, compliance policies, endpoint security policies, device configuration profiles, Windows PowerShell scripts, macOS shell scripts, custom remediations and Windows feature update profiles.
+* Scripts are copied as they are. TenuVault warns on each one: check it for passwords and for values that belong to the source tenant.
+* Remediations that Microsoft provides are not offered. Intune cannot clear the description of an existing remediation or change the Windows 10 fallback of an existing feature update profile, so such an update is blocked with the reason.
 * At most 25 policies per copy.
 * At most 25 target tenants per copy.
 * Copying assignments is optional. Secret values must be set again in the destination.

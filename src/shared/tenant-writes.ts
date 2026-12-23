@@ -9,7 +9,6 @@ export function tenantWriteTargets(pathname: string, body: Record<string, unknow
   const action = typeof body.action === "string" ? body.action : ""
   switch (pathname) {
     case "/api/restore-backup": {
-      if (action === "assignment-review" && !body.approvalAction) return []
       if (["detect", "list", "dismiss"].includes(String(body.approvalAction))) return []
       // A copy to other tenants writes only to them; tenantId then just names the backup's tenant.
       if (body.targetTenants === undefined) return tenant
@@ -17,6 +16,9 @@ export function tenantWriteTargets(pathname: string, body: Record<string, unknow
         ? body.targetTenants.map((target: { tenantId?: unknown }) => target?.tenantId).filter((id): id is string => typeof id === "string")
         : []
     }
+    case "/api/restore-directory":
+    case "/api/restore-configuration":
+      return action === "restore" ? tenant : []
     case "/api/revert-policy":
       return action === "revert" || action === "restore" ? tenant : []
     case "/api/oib":
@@ -33,6 +35,16 @@ export function tenantWriteTargets(pathname: string, body: Record<string, unknow
       return action === "standard-change-apply" ? tenant : []
     case "/api/cis-remediation":
       return WRITE_ACTIONS.cisRemediation.has(action) ? tenant : []
+    // A drill restores into its target tenant and deletes its copies there; tenantId names the backup's tenant.
+    case "/api/recovery-drill": {
+      if (action !== "run" && action !== "delete-copies") return []
+      if (body.targetTenants === undefined) return tenant
+      const targets = Array.isArray(body.targetTenants)
+        ? body.targetTenants.map((target: { tenantId?: unknown }) => target?.tenantId).filter((id): id is string => typeof id === "string")
+        : []
+      // An empty or unreadable target list never skips the disclaimer: it falls back to the tenant itself.
+      return targets.length ? targets : tenant
+    }
     default:
       return []
   }

@@ -23,7 +23,7 @@ const assignment = (groupId: string, filterId: string | null = null): Item => ({
 } as unknown as Item)
 
 function setup() {
-  const deps = fakeDeps({ plans: { [TENANT_A]: "pro", [TENANT_B]: "pro" }, sameLicense: () => true })
+  const deps = fakeDeps({ plans: { [TENANT_A]: "pro", [TENANT_B]: "pro" } })
   const dev = new FakeTenant(TENANT_A)
   const prod = new FakeTenant(TENANT_B)
   const wired = wire(deps, [dev, prod])
@@ -138,13 +138,13 @@ describe("promotion of compliance, endpoint security and device configuration po
       expect(listed.body.source.map((entry: { name: string }) => entry.name)).toContain(name)
       expect(listed.body.source[0].folder).toBe(folder)
     }
-    const rejected = await context.post({ action: "policies", folder: "HardwareConfigurations" })
+    const rejected = await context.post({ action: "policies", folder: "GroupPolicyConfigurations" })
     expect(rejected.status).toBe(400)
   })
 
   it("blocks a type promotion cannot handle explicitly and writes nothing", async () => {
     const context = setup()
-    const source = context.dev.addGroupPolicy({ displayName: "Uploaded ADMX", roleScopeTagIds: ["0"], policyConfigurationIngestionType: "custom" })
+    const source = context.dev.addGroupPolicy({ displayName: "ADMX A", roleScopeTagIds: ["0"] })
     const response = await context.post({ action: "plan", title: "x", items: [{ sourceId: source.id, folder: "GroupPolicyConfigurations" }], mappings: [] })
     expect(response.status).toBe(200)
     const promotion = response.body.promotion as PromotionRecord & { id: string }

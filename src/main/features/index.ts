@@ -11,8 +11,9 @@ import * as standards from "./standards"
 import * as customBaselines from "./custom-baselines"
 import * as cisRemediation from "./cis-remediation"
 import * as reports from "./reports"
+import * as drills from "./drills"
 
-const MODULES = [scores, hygiene, baselineUpgrades, promotion, sync, healthReview, notifications, standards, customBaselines, cisRemediation, reports]
+const MODULES = [scores, hygiene, baselineUpgrades, promotion, sync, healthReview, notifications, standards, customBaselines, cisRemediation, reports, drills]
 
 /** Every roadmap workflow route, merged into the API host next to the file routes. */
 export function featureRoutes(deps: FeatureDeps): Record<string, RouteModule> {

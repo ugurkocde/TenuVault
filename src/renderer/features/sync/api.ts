@@ -1,7 +1,6 @@
-import { PROMOTION_TYPES } from "../../../shared/intune/promotion-types"
+import { uiSource, uiText } from "@desktop/lib/i18n"
 import type { GroupCounts, GroupSearchResult } from "../../../shared/group-access"
 import type { Mapping, ReferenceKind } from "../promotion/api"
-import type { MappingObjects } from "../promotion/MappingEditor"
 import type { Tenant } from "~/contexts/TenantContext"
 import { featureCall } from "../../lib/feature-api"
 import type { SyncRunRecord, SyncSkip } from "../../../main/features/sync/engine"
@@ -23,10 +22,20 @@ export type SyncRun = SyncRunRecord & { id: string; createdAt: string; updatedAt
 /** One target of a run with its stored records; promotion and change set are null when it could not be planned. */
 export type SyncTarget = SyncRunRecord["targets"][number] & { promotion: Promotion | null; changeSet: ChangeSet | null; rollbackChangeSet: ChangeSet | null }
 export type SyncBackup = "new" | "none"
-export interface SyncTargetOption { tenantId: string; eligible: boolean; multiple: boolean; reason: "msp" | "plan" | "unavailable" | null }
+export interface SyncTargetOption { tenantId: string; eligible: boolean; multiple: boolean; reason: "plan" | "unavailable" | null }
 export type SyncPreview = Omit<PromotionPreview, "promotion"> & { promotion: Promotion }
 
-export const SYNC_TYPES = PROMOTION_TYPES.map(({ folder, shortLabel }) => ({ folder, label: shortLabel }))
+/** The policy types Sync writes, by the folder the engine uses. */
+export const SYNC_TYPES = [
+  { folder: "ConfigurationPolicies", label: uiSource("sync.settingsCatalog") },
+  { folder: "CompliancePolicies", label: uiSource("common.compliance") },
+  { folder: "EndpointSecurityIntents", label: uiSource("sync.endpointSecurity") },
+  { folder: "DeviceConfigurations", label: uiSource("sync.deviceConfiguration") },
+  { folder: "PowerShellScripts", label: uiSource("sync.powerShellScripts") },
+  { folder: "ShellScripts", label: uiSource("sync.macosShellScripts") },
+  { folder: "Remediations", label: uiSource("sync.remediations") },
+  { folder: "FeatureUpdateProfiles", label: uiSource("sync.featureUpdates") },
+] as const
 
 export const MAX_SYNC_POLICIES = 25
 
@@ -46,7 +55,7 @@ export const syncTargets = (source: Tenant) => featureCall<{ multiple: boolean; 
 export const syncStatus = (source: Tenant, targetTenantIds: string[]) => featureCall<SyncStatus>(PATH, source, "status", { targetTenants: named(targetTenantIds) })
 
 export const syncTargetObjects = (source: Tenant, targetTenantId: string, kind: Exclude<ReferenceKind, "group">) =>
-  featureCall<NonNullable<MappingObjects[ReferenceKind]>>(PATH, source, "target-objects", { targetTenantId, kind })
+  featureCall<{ readable: boolean; objects: Array<{ id: string; name: string }>; reason?: string }>(PATH, source, "target-objects", { targetTenantId, kind })
 
 export const syncTargetGroups = (source: Tenant, targetTenantId: string, query: string) =>
   featureCall<GroupSearchResult>(PATH, source, "target-groups", { targetTenantId, query })
@@ -96,7 +105,7 @@ export function syncTargetActions(target: Tenant, id: string, backup: SyncBackup
 /** Review and apply calls of a Sync target's rollback. A rollback always backs up first. */
 export function syncRollbackActions(target: Tenant, id: string): ChangeSetActions {
   const base = { id }
-  const none = () => Promise.reject(new Error("A rollback is itself undone by a new reviewed copy, not by a rollback of a rollback."))
+  const none = () => Promise.reject(new Error(uiText("sync.aRollbackIsItselfUndone")))
   return {
     preview: () => featureCall<ChangeSetPreview>(PATH, target, "rollback-review", base),
     approve: (input) => featureCall(PATH, target, "rollback-approve", { ...base, contentHash: input.contentHash, targetFingerprint: input.targetFingerprint }),

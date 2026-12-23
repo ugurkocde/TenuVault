@@ -1,3 +1,4 @@
+import { emptyIntuneRead, withServerDate } from "./helpers"
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -132,7 +133,7 @@ describe('backup routes', () => {
   it('refuses to build an archive with entries that escape the extraction folder', async () => {
     const calls = stubFetch((url) => url.searchParams.get('comp') === 'list'
       ? new Response('<Blobs><Blob><Name>backup-2026-09-01-020000/DeviceConfigurations/A.json</Name></Blob><Blob><Name>backup-2026-09-01-020000/../../evil.json</Name></Blob></Blobs>')
-      : Response.json({}))
+      : Response.json({ TenantId: TENANT }))
     const response = await downloadBackup(post('/api/download-backup', { tenantId: TENANT, ...credentials, backupId: 'backup-2026-09-01-020000' }))
     expect(response.status).toBe(502)
     expect((await response.json()).error).toContain('not a safe archive path')
@@ -257,8 +258,8 @@ describe('pagination guards', () => {
         if (url.searchParams.get('comp') === 'list' && url.searchParams.get('prefix') === 'backup-') return new Response(listing(url.searchParams.get('marker') ?? ''))
         return handleLocalBlobRequest(store, request)
       }
-      if (graph) return graph(url)
-      return Response.json(url.pathname.split('/').length <= 4 ? { value: [] } : { id: 'x' })
+      if (graph) return withServerDate(graph(url), new Date('2026-09-24T12:00:00Z'))
+      return withServerDate(url.pathname.split('/').length <= 4 ? emptyIntuneRead(url.pathname) : Response.json({ id: 'x' }), new Date('2026-09-24T12:00:00Z'))
     }) as typeof fetch
     const engine = new BackupEngine({ fetch: fetchImpl, getToken: async () => 'token', retentionDays: () => 30, now: () => new Date('2026-09-24T12:00:00Z') })
     const { id } = engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: account })
@@ -282,7 +283,7 @@ describe('pagination guards', () => {
     const { job, requested } = await backupWithListing(() => '<EnumerationResults><Blobs></Blobs></EnumerationResults>', (url) => {
       if (url.pathname === '/beta/deviceManagement/configurationPolicies') return Response.json({ value: [{ id: 'sc1', name: 'A' }] })
       if (url.pathname === '/beta/deviceManagement/configurationPolicies/sc1') return Response.json({ id: 'sc1', name: 'A', settings: [], 'settings@odata.nextLink': 'https://graph.microsoft.com.evil.test/beta/x' })
-      return Response.json(url.pathname.split('/').length <= 4 ? { value: [] } : { id: 'x' })
+      return url.pathname.split('/').length <= 4 ? emptyIntuneRead(url.pathname) : Response.json({ id: 'x' })
     })
     expect(job.log.join('\n')).toContain('Invalid Graph continuation link')
     expect(requested.some((url) => url.includes('evil.test'))).toBe(false)

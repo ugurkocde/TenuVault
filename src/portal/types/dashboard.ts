@@ -30,6 +30,8 @@ export interface DashboardActivity {
   tenantId: number
   time: Date
   message: string
+  /** `tenant` holds the action of TenuVault instead of a name, so it is translated. */
+  actionHeading?: boolean
   details?: any
 }
 
@@ -58,6 +60,7 @@ export interface BackupHistoryItem {
   tenantName: string
   timestamp: Date
   status: BackupState
+  inventoryBackedUp?: number
   policiesBackedUp: number
   duration: number // in seconds
   size: number // in bytes
@@ -68,7 +71,7 @@ export interface ScheduleInfo {
   id: string
   tenantId: number
   tenantName: string
-  frequency: "daily" | "weekly" | "monthly"
+  frequency: "daily" | "weekly" | "monthly" | "interval"
   nextRun: Date
   lastRun: Date | null
   isEnabled: boolean

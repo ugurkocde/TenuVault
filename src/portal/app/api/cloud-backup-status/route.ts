@@ -1,6 +1,6 @@
 import { blobPath, isGuid } from "../../../../shared/security"
 import { assertStorageAccountName } from "../../../../shared/storage-account"
-import { cloudAuditStatusBlobName, cloudStatusBlobName, parseCloudStatus } from "../../../../shared/cloud-backup"
+import { cloudAuditStatusBlobName, cloudCopyStatusBlobName, cloudStatusBlobName, parseCloudStatus, parseSecondaryCopy } from "../../../../shared/cloud-backup"
 import { BACKUP_CONTAINER } from "../../../../shared/constants"
 import { CLOUD_OUTCOME_CONTAINER } from "../../../../shared/notifications/cloud-outcome"
 import { type NextRequest, NextResponse } from "next/server"
@@ -10,7 +10,8 @@ const storageHeaders = (token: string) => ({ 'x-ms-version': '2021-12-02', 'x-ms
 /**
  * The last cloud backup run for a tenant, read from the status blob the Azure Automation
  * runbook writes to the backup container. Audit delivery health comes from the results
- * container for the same run, when available.
+ * container for the same run, when available. The result of the last second copy has a blob of
+ * its own, because backup profiles make copies too.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -43,9 +44,19 @@ export async function POST(request: NextRequest) {
     }
     const accessToken = (await tokenResponse.json()).access_token
 
-    const blob = cloudStatusBlobName(tenantId)
-    const response = await fetch(`https://${storageAccountName}.blob.core.windows.net/${BACKUP_CONTAINER}/${blobPath(blob)}`, { headers: storageHeaders(accessToken) })
-    if (response.status === 404) return NextResponse.json({ cloudStatus: null })
+    const read = (blob: string) => fetch(`https://${storageAccountName}.blob.core.windows.net/${BACKUP_CONTAINER}/${blobPath(blob)}`, { headers: storageHeaders(accessToken) })
+    // The run's status never depends on this second read. A copy result that cannot be read says so.
+    const readCopy = async () => {
+      try {
+        const answer = await read(cloudCopyStatusBlobName(tenantId))
+        if (answer.status === 404) return { secondaryCopy: null }
+        return answer.ok ? { secondaryCopy: parseSecondaryCopy(await answer.json(), tenantId) } : { secondaryCopyUnavailable: true }
+      } catch {
+        return { secondaryCopyUnavailable: true }
+      }
+    }
+    const [response, copy] = await Promise.all([read(cloudStatusBlobName(tenantId)), readCopy()])
+    if (response.status === 404) return NextResponse.json({ cloudStatus: null, ...copy })
     if (!response.ok) {
       return NextResponse.json(
         { error: `Cloud backup status is unavailable (${response.status}). Check storage access and try again.` },
@@ -56,7 +67,7 @@ export async function POST(request: NextRequest) {
     try {
       parsed = await response.json()
     } catch {
-      return NextResponse.json({ cloudStatus: null })
+      return NextResponse.json({ cloudStatus: null, ...copy })
     }
     const auditBlob = cloudAuditStatusBlobName(parsed, tenantId)
     let auditStatus: unknown
@@ -71,7 +82,7 @@ export async function POST(request: NextRequest) {
         // Schedule status is still usable if the audit status cannot be read.
       }
     }
-    return NextResponse.json({ cloudStatus: parseCloudStatus(parsed, tenantId, auditStatus) })
+    return NextResponse.json({ cloudStatus: parseCloudStatus(parsed, tenantId, auditStatus), ...copy })
   } catch (error) {
     if (error instanceof Error && (error.name === 'FetchApplicationError' || error.name === 'FetchPreconditionError')) {
       return NextResponse.json({ error: error.message }, { status: 502 })

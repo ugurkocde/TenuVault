@@ -49,9 +49,9 @@ describe("tenantStorage", () => {
     ["a draft older than three days", true, 3 * 86_400_000 + 1, false],
     ["a draft without a save time", true, null, false],
   ] as const)("protects the sign-in of %s: %s", async (_name, hasAccount, age, protectedTenant) => {
-    const draft = { step: 2, tenant: "ORPHANED-TENANT", clientId: "client", displayName: "",
+    const draft = { method: "ownApp", step: 2, tenant: "ORPHANED-TENANT", clientId: "client", displayName: "",
       account: hasAccount ? { tenantId: "ORPHANED-TENANT", clientId: "client", username: "admin" } : null,
-      ...(age === null ? {} : { signedInAt: Date.now() - age }) }
+      ...(age === null ? {} : { signedInAt: Date.now() - age, savedAt: Date.now() - age }) }
     bridge.storage.getItemSync.mockImplementation(key => key === "tenuvault.onboarding.draft" ? JSON.stringify(draft) : null)
     const { tenantStorage } = await import("../src/renderer/overrides/tenant-storage")
     tenantStorage.getItem(TENANTS_KEY)
@@ -139,6 +139,22 @@ describe("tenantStorage", () => {
     expect(bridge.license.releaseTenant).toHaveBeenCalledExactlyOnceWith("orphaned-tenant")
     expect(console.error).toHaveBeenCalledWith("Could not release removed tenant:", error)
     expect(bridge.storage.setItem).toHaveBeenCalledWith(TENANTS_KEY, next)
+  })
+
+  it("releases every listed tenant when the list is removed", async () => {
+    bridge.storage.getItemSync.mockReturnValue(JSON.stringify([
+      { credentials: { tenantId: "saved-tenant" } }, { credentials: { tenantId: "orphaned-tenant" } },
+    ]))
+    const { tenantStorage } = await import("../src/renderer/overrides/tenant-storage")
+    tenantStorage.getItem(TENANTS_KEY)
+    await setImmediate()
+    bridge.license.releaseTenant.mockClear()
+
+    tenantStorage.removeItem(TENANTS_KEY)
+    await setImmediate()
+
+    expect(bridge.license.releaseTenant.mock.calls).toEqual([["saved-tenant"], ["orphaned-tenant"]])
+    expect(bridge.storage.removeItem).toHaveBeenCalledWith(TENANTS_KEY)
   })
 
   it("does not release tenants when a replacement list is unreadable", async () => {

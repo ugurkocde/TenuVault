@@ -1,3 +1,7 @@
+import { useUiText } from "@desktop/lib/i18n"
+import { TenantPrompt } from "../components/TenantPrompt"
+import { IntunePageGuard } from "../components/IntunePageGuard"
+import { RequestedTenant } from "../components/RequestedTenant"
 import { Suspense, useEffect } from "react"
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom"
 import { useSelectedTenant, useTenants } from "~/contexts/TenantContext"
@@ -13,6 +17,11 @@ import { useLicense, useTenantPlan } from "../lib/license"
  * below it, whatever that screen stored on an earlier plan.
  */
 export default function HubPage({ hubId }: { hubId: string }) {
+  return <RequestedTenant><HubContent hubId={hubId} /></RequestedTenant>
+}
+
+function HubContent({ hubId }: { hubId: string }) {
+  const ui = useUiText()
   const { tabId } = useParams()
   const { selectedTenant, setSelectedTenantId } = useSelectedTenant()
   const tenants = useTenants()
@@ -34,19 +43,26 @@ export default function HubPage({ hubId }: { hubId: string }) {
   if (!hub) return <Navigate to="/portal/dashboard" replace />
   const tab = hub.tabs.find((candidate) => candidate.id === tabId) ?? hub.tabs[0]!
   const allowed = canUse(plan, tab.feature)
+  const intune = hubId === "changes" || (hubId === "governance" && !["deviations", "customizations"].includes(tab.id))
+  const content = selectedTenant && <>
+    {known && !allowed && <LockedPreview feature={tab.feature} summary={ui(tab.summary)} points={tab.points.map((point) => ui(point))} />}
+    <Suspense fallback={<div className="h-24 animate-pulse rounded-3xl bg-card" />}>
+      <tab.Component key={`${tab.id}:${selectedTenant.id}`} tenant={selectedTenant} plan={plan} allowed={allowed} />
+    </Suspense>
+  </>
 
   return (
     <div className="mx-auto max-w-[1600px] space-y-6 p-6 lg:p-8">
       <div>
-        <h1 className="text-4xl font-light tracking-tight text-gray-900">{hub.title}</h1>
+        <h1 className="text-4xl font-light tracking-tight text-gray-900">{ui(hub.title)}</h1>
         <p className="mt-2 text-sm text-gray-600">
-          {hub.description}
-          {selectedTenant ? ` Tenant: ${selectedTenant.name}.` : ""}
+          {ui(hub.description)}
+          {selectedTenant ? ` ${ui("hub.tenantTenantName", { tenantName: selectedTenant.name })}` : ""}
         </p>
       </div>
 
       {hub.tabs.length > 1 && (
-      <nav aria-label={`${hub.title} sections`} className="flex flex-wrap gap-2">
+      <nav aria-label={ui("hub.pageSections", { page: ui(hub.title) })} className="flex flex-wrap gap-2">
         {hub.tabs.map((candidate) => (
           <Link
             key={candidate.id}
@@ -57,7 +73,7 @@ export default function HubPage({ hubId }: { hubId: string }) {
               candidate.id === tab.id ? "bg-primary text-primary-foreground" : "bg-card text-gray-700 hover:bg-secondary",
             )}
           >
-            {candidate.label}
+            {ui(candidate.label)}
             {known && !canUse(plan, candidate.feature) && <PlanBadge feature={candidate.feature} />}
           </Link>
         ))}
@@ -65,14 +81,9 @@ export default function HubPage({ hubId }: { hubId: string }) {
       )}
 
       {!selectedTenant ? (
-        <p className="rounded-3xl bg-card p-6 text-sm text-gray-600">Connect or select a tenant to use {hub.title.toLowerCase()}.</p>
+        <TenantPrompt />
       ) : (
-        <>
-          {known && !allowed && <LockedPreview feature={tab.feature} summary={tab.summary} points={tab.points} />}
-          <Suspense fallback={<div className="h-24 animate-pulse rounded-3xl bg-card" />}>
-            <tab.Component key={`${tab.id}:${selectedTenant.id}`} tenant={selectedTenant} plan={plan} allowed={allowed} />
-          </Suspense>
-        </>
+        intune ? <IntunePageGuard>{content}</IntunePageGuard> : content
       )}
     </div>
   )

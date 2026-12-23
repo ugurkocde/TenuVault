@@ -1,5 +1,10 @@
 "use client"
 
+import { type UiKey, uiKnown, uiSource, useUiText } from "@desktop/lib/i18n"
+import { AppMetadataRemovalNotice } from "~/components/tenants/app-metadata-removal-notice"
+import { Link } from "react-router-dom"
+import { BACKUP_SERVICES } from "@desktop/lib/backup-service"
+import { ServiceBackupNotice } from "@desktop/components/ServiceBackupNotice"
 import { useBackupProgress } from "~/contexts/BackupProgressContext"
 import { trackBackup } from "@desktop/lib/backups"
 import { RunBackupDialog } from "@desktop/components/RunBackupDialog"
@@ -43,6 +48,7 @@ import { tenantPlanName, tenantLicense, tenantPlan, useLicense } from "@desktop/
 import { GatedButton } from "@desktop/components/PlanGate"
 import { PlanBadge } from "@desktop/components/UpgradeNote"
 import { allows, type Plan } from "../../../../shared/plans"
+import { comparisonTypeText, LEGACY_COMPARISON_NOTICE, type ComparisonCoverageNotice } from "../../../../shared/intune/backup-read-coverage"
 import { Badge } from "~/components/ui/badge"
 import { Checkbox } from "~/components/ui/checkbox"
 import {
@@ -55,13 +61,29 @@ import {
 } from "~/lib/tenant-selection"
 
 
+const statusLabels: Record<string, UiKey> = { healthy: uiSource("tenants.healthy"), warning: uiSource("common.warningInline"), critical: uiSource("common.criticalInline") }
+
 // Inner component that uses useSearchParams
 /** A count read from Microsoft Graph, or n/a when Graph could not read it: never a made-up zero. */
 function GraphCount({ value }: { value: number | null | undefined }) {
-  return typeof value === "number" ? <>{value}</> : <span title="Microsoft Graph could not read this count">n/a</span>
+  const ui = useUiText()
+  return typeof value === "number" ? <>{value}</> : <span title={ui("tenants.microsoftGraphCouldNotRead")}>{ui("tenants.nA")}</span>
+}
+
+function TenantBackupLinks({ tenant }: { tenant: Tenant }) {
+  const ui = useUiText()
+  const tenantId = tenant.credentials?.tenantId
+  if (!tenantId) return null
+  return <div className="flex flex-wrap gap-2" role="group" aria-label={ui("tenants.backupServicesForTenantName", { tenantName: tenant.name })} data-no-select>
+    {BACKUP_SERVICES.map(service => <Link key={service.id}
+      to={`/portal/backup?service=${service.id}&tenant=${encodeURIComponent(tenantId)}`}
+      className="rounded-lg border border-border px-2 py-1 text-xs text-blue-700 hover:underline"
+      aria-label={ui("tenants.viewServiceLabelBackupsFor", { serviceLabel: uiKnown(service.label), tenantName: tenant.name })}>{uiKnown(service.label)}</Link>)}
+  </div>
 }
 
 function TenantsPageContent() {
+  const ui = useUiText()
   const { confirm, confirmDialog } = useConfirm()
   const { schedules, error: schedulesError } = useSchedules()
   const { status: licenseStatus } = useLicense()
@@ -70,7 +92,7 @@ function TenantsPageContent() {
   const portfolioPlan: Plan | null = !licenseStatus ? null
     : licenseStatus.tenants.some((t) => t.entitled && t.plan === "msp") ? "msp"
     : licenseStatus.tenants.some((t) => t.entitled && t.plan === "pro") ? "pro" : "community"
-  const [driftByTenant, setDriftByTenant] = useState<Record<string, { total: number; critical: number } | { error: string }>>({})
+  const [driftByTenant, setDriftByTenant] = useState<Record<string, ({ total: number; critical: number } & ComparisonCoverageNotice) | { error: string }>>({})
   const [checkingDrift, setCheckingDrift] = useState(false)
   const searchParams = useSearchParams()
   const [searchQuery, setSearchQuery] = useState("")
@@ -235,8 +257,8 @@ function TenantsPageContent() {
   }
 
   const deleteTenant = async (tenantId: number) => {
-    const name = getTenant(tenantId)?.name ?? "this tenant"
-    const shouldDelete = await confirm({ title: `Remove ${name} from TenuVault?`, description: "This signs you out of the tenant, stops its scheduled backups and frees its license slot. Existing backups are kept, and nothing in the tenant itself is changed.", confirmLabel: "Remove tenant", destructive: true })
+    const name = getTenant(tenantId)?.name ?? ui("common.thisTenant")
+    const shouldDelete = await confirm({ title: ui("tenants.removeNameFromTenuvault", { name }), description: ui("tenants.thisSignsYouOutOf"), confirmLabel: ui("tenants.removeTenant"), destructive: true })
 
     if (shouldDelete) {
       // The desktop tenant store releases the license, sign-in and schedule; backups are kept
@@ -265,7 +287,7 @@ function TenantsPageContent() {
     if (firstSelectedTenant) {
       setTagModalTenant({
         ...firstSelectedTenant,
-        name: `${selectedTenants.length} tenants`,
+        name: ui("tenants.totalTenants", { total: selectedTenants.length }),
         id: -1 // Special ID to indicate bulk operation
       } as Tenant)
       setShowTagModal(true)
@@ -290,7 +312,7 @@ function TenantsPageContent() {
     const selectedTenantObjects = tenants.filter(t => selectedTenants.includes(t.id))
 
     // Confirm with user
-    const shouldBackup = await confirm({ title: "Start backups?", description: `Are you sure you want to trigger a backup for ${selectedTenants.length} tenant${selectedTenants.length > 1 ? 's' : ''}? Backups run one at a time, in the order shown.`, confirmLabel: "Start backup" })
+    const shouldBackup = await confirm({ title: ui("tenants.startBackups"), description: ui("tenants.areYouSureYouWant", { count: selectedTenants.length }), confirmLabel: ui("common.startBackup") })
 
     if (!shouldBackup) return
 
@@ -317,7 +339,7 @@ function TenantsPageContent() {
         // A plan refusal applies to the whole bulk run, so nothing further starts.
         if (typeof (error as { upgrade?: unknown })?.upgrade === "string") {
           refused = true
-          alert(error instanceof Error ? error.message : "This bulk backup needs the MSP plan on every selected tenant.")
+          alert(error instanceof Error ? error.message : ui("tenants.thisBulkBackupNeedsThe"))
           break
         }
       }
@@ -356,16 +378,21 @@ function TenantsPageContent() {
           const data = await response.json()
           // A plan refusal applies to the whole run, so no further tenant is checked.
           if (response.status === 402 && typeof data.upgrade === "string") {
-            setDriftByTenant((current) => ({ ...current, [tenantId]: { error: data.error ?? "Drift check failed" } }))
-            alert(data.error ?? "Checking drift across tenants needs the MSP plan on every tenant.")
+            setDriftByTenant((current) => ({ ...current, [tenantId]: { error: data.error ?? ui("tenants.driftCheckFailed") } }))
+            alert((data.error as string | undefined) ?? ui("tenants.checkingDriftAcrossTenantsNeeds"))
             break
           }
           setDriftByTenant((current) => ({
             ...current,
-            [tenantId]: response.ok ? { total: data.summary?.total ?? 0, critical: data.summary?.critical ?? 0 } : { error: data.error ?? "Drift check failed" },
+            [tenantId]: response.ok ? {
+              total: data.summary?.total ?? 0,
+              critical: data.summary?.critical ?? 0,
+              unknownTypes: data.unknownTypes,
+              legacyReadFailure: data.legacyReadFailure,
+            } : { error: data.error ?? ui("tenants.driftCheckFailed") },
           }))
         } catch (error) {
-          setDriftByTenant((current) => ({ ...current, [tenantId]: { error: error instanceof Error ? error.message : "Drift check failed" } }))
+          setDriftByTenant((current) => ({ ...current, [tenantId]: { error: error instanceof Error ? error.message : ui("tenants.driftCheckFailed") } }))
         }
       }
     } finally {
@@ -377,7 +404,7 @@ function TenantsPageContent() {
   const triggerBackup = async (tenant: Tenant, bulkTenantIds?: string[]): Promise<void> => {
     if (!tenant.credentials || !tenant.resources?.storageAccountName) {
 
-      return Promise.reject(new Error("Backup storage is not configured"))
+      return Promise.reject(new Error(ui("tenants.backupStorageIsNotConfigured")))
     }
 
     updateTenant(tenant.id, { syncStatus: "pending" })
@@ -398,7 +425,7 @@ function TenantsPageContent() {
       })
       const data = await response.json()
       if (!response.ok || typeof data.jobId !== "string" || !data.jobId) {
-        const failure = new Error(data.error || "Failed to start the backup") as Error & { upgrade?: unknown }
+        const failure = new Error(data.error || ui("tenants.failedToStartTheBackup")) as Error & { upgrade?: unknown }
         failure.upgrade = data.upgrade
         throw failure
       }
@@ -415,7 +442,7 @@ function TenantsPageContent() {
   const [scopeTenant, setScopeTenant] = useState<Tenant | null>(null)
   const chooseBackup = (tenant: Tenant) => {
     if (!tenant.credentials || !tenant.resources?.storageAccountName) {
-      alert("Choose where backups for this tenant are stored in Settings first.")
+      alert(ui("common.chooseWhereBackupsForThis"))
       return
     }
     setScopeTenant(tenant)
@@ -434,7 +461,7 @@ function TenantsPageContent() {
     const resourceLocation = credentials.resourceGroupLocation ?? ""
       const newTenant: Tenant = {
       id: Date.now(),
-      name: credentials.displayName || "New tenant",
+      name: credentials.displayName || "New tenant", // i18n-ignore: stored tenant name
       domain: "",
       status: "healthy",
       lastBackup: "",
@@ -472,14 +499,16 @@ function TenantsPageContent() {
     addTenant(newTenant)
 
     // Try to load metadata from Azure if it exists
-    let finalName = credentials.displayName || "New Tenant"
+    let finalName = credentials.displayName || "New Tenant" // i18n-ignore: stored placeholder that nameAfterRefresh compares
+    // Restored fields go into the sync below too, so it never overwrites them with empty values.
+    let restored: Partial<Tenant> = {}
     try {
       const metadata = await loadTenantFromAzure(credentials, credentials.storageAccountName ?? "")
       if (metadata) {
         console.log("Found existing metadata, updating tenant with restored data...")
         // Prioritize custom name from metadata
-        finalName = metadata.customName || credentials.displayName || "New Tenant"
-        updateTenant(newTenant.id, {
+        finalName = metadata.customName || credentials.displayName || "New Tenant" // i18n-ignore: stored placeholder that nameAfterRefresh compares
+        restored = {
           name: finalName,
           domain: metadata.domain || newTenant.domain,
           tags: metadata.tags || newTenant.tags,
@@ -494,7 +523,8 @@ function TenantsPageContent() {
             ...newTenant.resources,
             resourceGroupLocation: metadata.azureResources.resourceGroupLocation
           } : newTenant.resources
-        })
+        }
+        updateTenant(newTenant.id, restored)
       } else {
         // No metadata found, use displayName from credentials
         updateTenant(newTenant.id, {
@@ -513,6 +543,7 @@ function TenantsPageContent() {
     // Create an updated tenant object with the final name
     const tenantWithCorrectName = {
       ...newTenant,
+      ...restored,
       name: finalName
     }
     setTimeout(() => {
@@ -585,7 +616,7 @@ function TenantsPageContent() {
           isLoading: false
         })
       } else {
-        throw new Error("Failed to fetch tenant details")
+        throw new Error(ui("tenants.failedToFetchTenantDetails"))
       }
     } catch (error) {
       console.error("Error refreshing tenant data:", error)
@@ -599,14 +630,14 @@ function TenantsPageContent() {
 
   const getRelativeTime = (dateString: string) => {
     const date = new Date(dateString)
-    if (!dateString || !Number.isFinite(date.getTime())) return "Never"
+    if (!dateString || !Number.isFinite(date.getTime())) return ui("common.never")
     const now = new Date()
     const diffInHours = Math.floor((now.getTime() - date.getTime()) / (1000 * 60 * 60))
 
-    if (diffInHours < 1) return "Just now"
-    if (diffInHours < 24) return `${diffInHours}h ago`
-    if (diffInHours < 48) return "Yesterday"
-    return `${Math.floor(diffInHours / 24)}d ago`
+    if (diffInHours < 1) return ui("common.justNow")
+    if (diffInHours < 24) return ui("common.hoursHAgo", { hours: diffInHours })
+    if (diffInHours < 48) return ui("tenants.yesterday")
+    return ui("common.daysDAgo", { days: Math.floor(diffInHours / 24) })
   }
 
   const getTagColor = (tag: string): any => {
@@ -662,31 +693,11 @@ function TenantsPageContent() {
   const formatAzureRegion = (region: string) => {
     // Format Azure region names to be more readable
     const regionMap: Record<string, string> = {
-      "westeurope": "EU West",
-      "northeurope": "EU North",
-      "eastus": "US East",
-      "eastus2": "US East 2",
-      "westus": "US West",
-      "westus2": "US West 2",
-      "centralus": "US Central",
-      "uksouth": "UK South",
-      "ukwest": "UK West",
-      "australiaeast": "Australia East",
-      "southeastasia": "Southeast Asia",
-      "eastasia": "East Asia",
-      "japaneast": "Japan East",
-      "japanwest": "Japan West",
-      "canadacentral": "Canada Central",
-      "canadaeast": "Canada East",
-      "germanywestcentral": "Germany West",
-      "francecentral": "France Central",
-      "norwayeast": "Norway East",
-      "switzerlandnorth": "Switzerland North",
-      "brazilsouth": "Brazil South",
-      "southafricanorth": "South Africa North",
-      "uaenorth": "UAE North",
-      "centralindia": "India Central",
-      "koreacentral": "Korea Central"
+      "westeurope": "EU West", "northeurope": "EU North", "eastus": "US East", "eastus2": "US East 2", "westus": "US West", // i18n-ignore: stored region name, shown through uiKnown
+      "westus2": "US West 2", "centralus": "US Central", "uksouth": "UK South", "ukwest": "UK West", "australiaeast": "Australia East", // i18n-ignore: stored region name, shown through uiKnown
+      "southeastasia": "Southeast Asia", "eastasia": "East Asia", "japaneast": "Japan East", "japanwest": "Japan West", "canadacentral": "Canada Central", // i18n-ignore: stored region name, shown through uiKnown
+      "canadaeast": "Canada East", "germanywestcentral": "Germany West", "francecentral": "France Central", "norwayeast": "Norway East", "switzerlandnorth": "Switzerland North", // i18n-ignore: stored region name, shown through uiKnown
+      "brazilsouth": "Brazil South", "southafricanorth": "South Africa North", "uaenorth": "UAE North", "centralindia": "India Central", "koreacentral": "Korea Central", // i18n-ignore: stored region name, shown through uiKnown
     }
     return regionMap[region.toLowerCase()] || region
   }
@@ -697,8 +708,8 @@ function TenantsPageContent() {
       {/* Header */}
       <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h1 className="text-4xl font-medium tracking-tight text-gray-900">Tenant Management</h1>
-          <p className="mt-2 text-base text-gray-500">Manage and monitor all your Intune tenants</p>
+          <h1 className="text-4xl font-medium tracking-tight text-gray-900">{ui("tenants.tenantManagement")}</h1>
+          <p className="mt-2 text-base text-gray-500">{ui("tenants.manageAndMonitorYourMicrosoft")}</p>
         </div>
         <div className="flex gap-3">
           <Button
@@ -707,7 +718,7 @@ function TenantsPageContent() {
             onClick={() => setShowAddTenantModal(true)}
           >
             <Plus className="h-4 w-4" />
-            Connect tenant
+            {ui("common.connectTenant")}
           </Button>
         </div>
       </div>
@@ -719,7 +730,7 @@ function TenantsPageContent() {
           <input
             ref={searchInputRef}
             type="text"
-            aria-label="Search tenants" placeholder="Search by name or domain..."
+            aria-label={ui("tenants.searchTenants")} placeholder={ui("tenants.searchByNameOrDomain")}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="h-11 w-full rounded-full border border-gray-200 bg-white pl-11 pr-4 text-sm placeholder:text-gray-400 focus:outline-none focus:border-blue-500 transition-colors"
@@ -729,7 +740,7 @@ function TenantsPageContent() {
           <Button
             variant="ghost"
             size="icon"
-            aria-label="Grid view" aria-pressed={viewMode === "grid"}
+            aria-label={ui("tenants.gridView")} aria-pressed={viewMode === "grid"}
             onClick={() => setViewMode("grid")}
             className={cn(
               "size-9",
@@ -741,7 +752,7 @@ function TenantsPageContent() {
           <Button
             variant="ghost"
             size="icon"
-            aria-label="List view" aria-pressed={viewMode === "list"}
+            aria-label={ui("tenants.listView")} aria-pressed={viewMode === "list"}
             onClick={() => setViewMode("list")}
             className={cn(
               "size-9",
@@ -776,7 +787,7 @@ function TenantsPageContent() {
           >
             <Checkbox
               ref={selectAllRef}
-              aria-label="Select all matching tenants"
+              aria-label={ui("tenants.selectAllMatchingTenants")}
               checked={visibleSelection === "all" ? true : visibleSelection === "some" ? "indeterminate" : false}
               indeterminate={visibleSelection === "some"}
               onCheckedChange={toggleVisibleSelection}
@@ -787,19 +798,19 @@ function TenantsPageContent() {
               {selectedTenants.length > 0 ? (
                 <>
                   <span className="font-medium text-blue-800">
-                    {selectedTenants.length} tenant{selectedTenants.length > 1 ? "s" : ""} selected
+                    {ui("tenants.countTenantsSelected", { count: selectedTenants.length })}
                   </span>
                   {hiddenSelected > 0 && (
                     <span className="font-normal text-blue-800">
-                      {" "}({hiddenSelected} not shown by search)
+                      {" "}{ui("tenants.hiddenSelectedNotShownBy", { hiddenSelected })}
                     </span>
                   )}
                 </>
               ) : (
                 <span className="text-gray-500">
-                  Select tenants to back up or tag several at once
+                  {ui("tenants.selectTenantsToBackUp")}
                   {portfolioPlan !== null && !allows(portfolioPlan, "bulkActions") && (
-                    <span className="ml-2 inline-flex items-center gap-1.5 text-xs">Backing up several at once<PlanBadge feature="bulkActions" /></span>
+                    <span className="ml-2 inline-flex items-center gap-1.5 text-xs">{ui("tenants.backingUpSeveralAtOnce")}<PlanBadge feature="bulkActions" /></span>
                   )}
                 </span>
               )}
@@ -811,11 +822,11 @@ function TenantsPageContent() {
                 variant="ghost"
                 size="sm"
                 onClick={clearSelectionFromBar}
-                title="Clear selection (Esc)"
+                title={ui("tenants.clearSelectionEsc")}
                 className="text-blue-800 hover:bg-gray-100"
               >
                 <X className="h-4 w-4 mr-1" />
-                Clear
+                {ui("common.clear")}
               </Button>
               <GatedButton
                 feature="bulkActions"
@@ -826,14 +837,14 @@ function TenantsPageContent() {
                 disabled={isBulkBackup}
               >
                 <Download className="h-4 w-4 mr-1" />
-                Backup Selected
+                {ui("tenants.backupSelected")}
               </GatedButton>
               <Button
                 size="sm"
                 onClick={handleBulkTagUpdate}
               >
                 <Tag className="h-4 w-4 mr-1" />
-                Tag Selected
+                {ui("tenants.tagSelected")}
               </Button>
             </div>
           )}
@@ -846,9 +857,9 @@ function TenantsPageContent() {
           <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-gray-100">
             <Database className="h-7 w-7 text-gray-500" />
           </div>
-          <h3 className="text-xl font-medium tracking-tight text-gray-900 mb-2">{tenants.length ? "No matching tenants" : "No tenants configured"}</h3>
-          <p className="text-gray-500">{tenants.length ? "Try a different name or domain." : "Get started by connecting your first Intune tenant"}</p>
-          {tenants.length > 0 && <Button className="mt-6" onClick={() => setSearchQuery("")}>Clear search</Button>}
+          <h3 className="text-xl font-medium tracking-tight text-gray-900 mb-2">{tenants.length ? ui("tenants.noMatchingTenants") : ui("tenants.noTenantsConfigured")}</h3>
+          <p className="text-gray-500">{tenants.length ? ui("tenants.tryADifferentNameOr") : ui("tenants.getStartedByConnectingYour")}</p>
+          {tenants.length > 0 && <Button className="mt-6" onClick={() => setSearchQuery("")}>{ui("common.clearSearch")}</Button>}
         </div>
       ) : viewMode === "grid" ? (
       <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
@@ -875,18 +886,18 @@ function TenantsPageContent() {
               }}
             >
               <Checkbox
-                aria-label={`Select ${tenant.name}`}
+                aria-label={ui("tenants.selectTenantName", { tenantName: tenant.name })}
                 checked={selectedTenants.includes(tenant.id)}
                 onCheckedChange={() => toggleTenantSelection(tenant.id)}
                 disabled={editingTenantId === tenant.id}
                 className="h-5 w-5 rounded-md"
               />
               <span className={selectedTenants.includes(tenant.id) ? "font-medium text-blue-700" : "text-gray-500"}>
-                {selectedTenants.includes(tenant.id) ? "Selected" : "Select tenant"}
+                {selectedTenants.includes(tenant.id) ? ui("common.selected") : ui("common.selectTenant")}
               </span>
             </div>
             {/* Status dot */}
-            <div title={tenant.status} className={cn(
+            <div title={uiKnown(statusLabels[tenant.status] ?? tenant.status)} className={cn(
               "absolute top-6 right-6 h-2 w-2 rounded-full",
               tenant.status === "healthy" && "bg-green-500",
               tenant.status === "warning" && "bg-amber-500",
@@ -915,7 +926,7 @@ function TenantsPageContent() {
                           autoFocus
                           onClick={(e) => e.stopPropagation()}
                         />
-                        <Button aria-label="Save tenant name" title="Save"
+                        <Button aria-label={ui("tenants.saveTenantName")} title={ui("common.save")}
                           variant="ghost"
                           size="sm"
                           onClick={(e) => {
@@ -926,7 +937,7 @@ function TenantsPageContent() {
                         >
                           <Check className="h-4 w-4 text-green-600" />
                         </Button>
-                        <Button aria-label={`Cancel editing tenant name: ${tenant.name}`} title="Cancel"
+                        <Button aria-label={ui("tenants.cancelEditingTenantNameTenant", { tenantName: tenant.name })} title={ui("common.cancel")}
                           variant="ghost"
                           size="sm"
                           onClick={(e) => {
@@ -944,7 +955,7 @@ function TenantsPageContent() {
                           {tenant.isLoading ? (
                             <span className="flex items-center gap-2">
                               <Loader2 className="h-4 w-4 animate-spin" />
-                              Loading...
+                              {ui("common.loading2")}
                             </span>
                           ) : (
                             <span className="flex items-center gap-2">
@@ -952,13 +963,13 @@ function TenantsPageContent() {
                               {savedTenants.has(tenant.id) && (
                                 <span role="status" aria-live="polite" className="inline-flex items-center gap-1 text-xs font-normal text-green-700">
                                   <Check aria-hidden="true" className="h-3 w-3" />
-                                  Saved
+                                  {ui("tenants.saved")}
                                 </span>
                               )}
                             </span>
                           )}
                         </h3>
-                        <Button aria-label={`Rename tenant: ${tenant.name}`}
+                        <Button aria-label={ui("tenants.renameTenantTenantName", { tenantName: tenant.name })}
                           variant="ghost"
                           size="sm"
                           onClick={(e) => {
@@ -973,12 +984,12 @@ function TenantsPageContent() {
                     )}
                     <div className="flex items-center gap-2 mt-1 text-sm text-gray-500">
                       <Globe className="h-3 w-3" />
-                      <span>{tenant.isLoading ? "loading..." : tenant.domain}</span>
+                      <span>{tenant.isLoading ? ui("tenants.loading") : tenant.domain}</span>
                     </div>
                     {tenant.region && (
                       <div className="flex items-center gap-2 mt-2">
                         <span className="px-2.5 py-0.5 text-xs font-medium rounded-full border bg-white text-gray-700 border-gray-200">
-                          {formatAzureRegion(tenant.region)}
+                          {uiKnown(formatAzureRegion(tenant.region))}
                         </span>
                       </div>
                     )}
@@ -986,7 +997,7 @@ function TenantsPageContent() {
                 </div>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <Button aria-label={`Tenant actions: ${tenant.name}`}
+                    <Button aria-label={ui("tenants.tenantActionsTenantName", { tenantName: tenant.name })}
                       variant="outline"
                       size="icon"
                       className="size-9 text-gray-500 hover:text-gray-700"
@@ -1003,7 +1014,7 @@ function TenantsPageContent() {
                       }}
                     >
                       <Pencil className="mr-2 h-4 w-4" />
-                      Edit Name
+                      {ui("tenants.editName")}
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       onClick={(e) => {
@@ -1012,7 +1023,7 @@ function TenantsPageContent() {
                       }}
                     >
                       <Tag className="mr-2 h-4 w-4" />
-                      Manage Tags
+                      {ui("tenants.manageTags")}
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       onClick={(e) => {
@@ -1022,7 +1033,7 @@ function TenantsPageContent() {
                       className="text-red-600 focus:text-red-600"
                     >
                       <X className="mr-2 h-4 w-4" />
-                      Delete Tenant
+                      {ui("tenants.deleteTenant")}
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
@@ -1048,14 +1059,15 @@ function TenantsPageContent() {
                 </div>
               )}
 
-              {/* Policy Breakdown */}
+              <div className="mb-4"><TenantBackupLinks tenant={tenant} /></div>
+              <p className="mb-2 text-xs font-medium text-gray-500">{ui("tenants.liveIntuneCounts")}</p>
               <div className="grid grid-cols-2 gap-3 mb-4">
                 <div className="flex flex-col justify-between gap-1 rounded-2xl bg-gray-50 p-4">
-                  <span className="block text-xs text-gray-500">Compliance Policies</span>
+                  <span className="block text-xs text-gray-500">{ui("tenants.compliancePolicies")}</span>
                   <span className="mt-1 block text-2xl font-medium tracking-tight text-gray-900"><GraphCount value={tenant.policies.compliance} /></span>
                 </div>
                 <div className="flex flex-col justify-between gap-1 rounded-2xl bg-gray-50 p-4">
-                  <span className="block text-xs text-gray-500">Configuration Profiles</span>
+                  <span className="block text-xs text-gray-500">{ui("tenants.configurationProfiles")}</span>
                   <span className="mt-1 block text-2xl font-medium tracking-tight text-gray-900"><GraphCount value={tenant.policies.configuration} /></span>
                 </div>
               </div>
@@ -1063,7 +1075,7 @@ function TenantsPageContent() {
               {/* Azure Resources (if available) */}
               {tenant.resources && (
                 <div className="pt-1 mb-4">
-                  <p className="text-xs font-medium text-gray-500 mb-2">Backup storage</p>
+                  <p className="text-xs font-medium text-gray-500 mb-2">{ui("common.backupStorage")}</p>
                   <div className="space-y-1 text-xs">
                     <div className="flex items-center gap-1">
                       <Database className="h-3 w-3 text-gray-400" />
@@ -1090,10 +1102,10 @@ function TenantsPageContent() {
                   )} />
                   <div>
                     <p className="text-sm font-medium text-gray-900">
-                      {tenant.isLoading ? "Syncing..." : `Last sync ${getRelativeTime(tenant.lastSync)}`}
+                      {tenant.isLoading ? ui("tenants.syncing") : ui("tenants.lastSyncLastSync", { lastSync: getRelativeTime(tenant.lastSync) })}
                     </p>
                     <p className="text-xs text-gray-500">
-                      {tenant.isLoading ? "Fetching latest data..." : schedulesError ? "Automatic backups could not be loaded" : (() => { const schedule = schedules.find(s => s.tenantId === tenant.credentials?.tenantId.toLowerCase()); return schedule?.enabled ? `Next backup: ${formatWhen(schedule.nextRunAt)}` : "Automatic backups off" })()}
+                      {tenant.isLoading ? ui("tenants.fetchingLatestData") : schedulesError ? ui("tenants.automaticBackupsCouldNotBe") : (() => { const schedule = schedules.find(s => s.tenantId === tenant.credentials?.tenantId.toLowerCase()); return schedule?.enabled ? ui("tenants.nextBackupNextRunAt", { nextRunAt: formatWhen(schedule.nextRunAt, schedule.fallbackWeekday === undefined ? schedule.timeZone : undefined) }) : ui("tenants.automaticBackupsOff") })()}
                     </p>
                   </div>
                 </div>
@@ -1107,7 +1119,7 @@ function TenantsPageContent() {
                         refreshTenantData(tenant)
                       }}
                       className="h-8 w-8 p-0 rounded-full"
-                      title="Refresh data"
+                      title={ui("tenants.refreshData2")}
                     >
                       <RefreshCw className="h-3 w-3" />
                     </Button>
@@ -1140,11 +1152,12 @@ function TenantsPageContent() {
                   ) : (
                     <>
                       <Download className="h-4 w-4 mr-1" />
-                      Backup Now
+                      {ui("tenants.backupNow")}
                     </>
                   )}
                 </Button>
               </div>
+              {tenant.credentials && <div className="mt-3"><ServiceBackupNotice key={tenant.credentials.appId} tenantId={tenant.credentials.tenantId} showCoverage /><AppMetadataRemovalNotice tenantId={tenant.credentials.tenantId} /></div>}
             </div>
           </div>
         ))}
@@ -1158,7 +1171,7 @@ function TenantsPageContent() {
                 <tr>
                   <th className="px-6 py-4 text-left text-xs font-medium text-gray-500">
                     <Checkbox
-                      aria-label="Select all matching tenants in the list"
+                      aria-label={ui("tenants.selectAllMatchingTenantsIn")}
                       checked={visibleSelection === "all" ? true : visibleSelection === "some" ? "indeterminate" : false}
                       indeterminate={visibleSelection === "some"}
                       onCheckedChange={toggleVisibleSelection}
@@ -1167,29 +1180,29 @@ function TenantsPageContent() {
                     />
                   </th>
                   <th className="px-6 py-4 text-left text-xs font-medium text-gray-500">
-                    Tenant
+                    {ui("common.tenant")}
                   </th>
                   <th className="px-6 py-4 text-left text-xs font-medium text-gray-500">
-                    Status
+                    {ui("common.status")}
                   </th>
                   <th className="px-6 py-4 text-left text-xs font-medium text-gray-500">
-                    Region
+                    {ui("common.region")}
                   </th>
                   <th className="px-6 py-4 text-left text-xs font-medium text-gray-500">
-                    Policies
+                    {ui("common.policies")}
                   </th>
                   <th className="px-6 py-4 text-left text-xs font-medium text-gray-500">
-                    Tags
+                    {ui("tenants.tags")}
                   </th>
                   <th className="px-6 py-4 text-left text-xs font-medium text-gray-500">
-                    Last Backup
+                    {ui("tenants.lastBackup")}
                   </th>
                   <th className="px-6 py-4 text-left text-xs font-medium text-gray-500">
-                    Plan
+                    {ui("tenants.plan")}
                   </th>
                   <th className="px-6 py-4 text-left text-xs font-medium text-gray-500">
                     <span className="flex items-center gap-2">
-                      Drift
+                      {ui("common.drift")}
                       <GatedButton
                         feature="bulkActions"
                         plan={portfolioPlan}
@@ -1198,14 +1211,14 @@ function TenantsPageContent() {
                         className="h-7 px-2 text-xs"
                         onClick={() => void checkAllDrift()}
                         disabled={checkingDrift}
-                        title="Compare each tenant's two latest backups"
+                        title={ui("tenants.compareEachTenantsTwoLatest")}
                       >
-                        {checkingDrift ? <Loader2 className="h-3 w-3 animate-spin" /> : "Check all"}
+                        {checkingDrift ? <Loader2 className="h-3 w-3 animate-spin" /> : ui("tenants.checkAll")}
                       </GatedButton>
                     </span>
                   </th>
                   <th className="px-6 py-4 text-left text-xs font-medium text-gray-500">
-                    Actions
+                    {ui("common.actions")}
                   </th>
                 </tr>
               </thead>
@@ -1223,7 +1236,7 @@ function TenantsPageContent() {
                   >
                     <td className="px-6 py-4 whitespace-nowrap">
                       <Checkbox
-                        aria-label={`Select ${tenant.name}`}
+                        aria-label={ui("tenants.selectTenantName", { tenantName: tenant.name })}
                         checked={selectedTenants.includes(tenant.id)}
                         onCheckedChange={() => toggleTenantSelection(tenant.id)}
                         disabled={editingTenantId === tenant.id}
@@ -1250,7 +1263,7 @@ function TenantsPageContent() {
                                   className="px-3 py-1 text-sm font-medium border border-gray-300 rounded-full focus:outline-none focus:border-blue-500"
                                   autoFocus
                                 />
-                                <Button aria-label="Save tenant name" title="Save"
+                                <Button aria-label={ui("tenants.saveTenantName")} title={ui("common.save")}
                                   variant="ghost"
                                   size="sm"
                                   onClick={saveTenantName}
@@ -1258,7 +1271,7 @@ function TenantsPageContent() {
                                 >
                                   <Check className="h-3 w-3 text-green-600" />
                                 </Button>
-                                <Button aria-label={`Cancel editing tenant name: ${tenant.name}`} title="Cancel"
+                                <Button aria-label={ui("tenants.cancelEditingTenantNameTenant", { tenantName: tenant.name })} title={ui("common.cancel")}
                                   variant="ghost"
                                   size="sm"
                                   onClick={cancelEditingTenant}
@@ -1273,7 +1286,7 @@ function TenantsPageContent() {
                                   {tenant.isLoading ? (
                                     <span className="flex items-center gap-2">
                                       <Loader2 className="h-3 w-3 animate-spin" />
-                                      Loading...
+                                      {ui("common.loading2")}
                                     </span>
                                   ) : (
                                     <span className="flex items-center gap-2">
@@ -1281,13 +1294,13 @@ function TenantsPageContent() {
                                       {savedTenants.has(tenant.id) && (
                                         <span role="status" aria-live="polite" className="inline-flex items-center gap-1 text-xs font-normal text-green-700">
                                           <Check aria-hidden="true" className="h-3 w-3" />
-                                          Saved
+                                          {ui("tenants.saved")}
                                         </span>
                                       )}
                                     </span>
                                   )}
                                 </div>
-                                <Button aria-label={`Rename tenant: ${tenant.name}`}
+                                <Button aria-label={ui("tenants.renameTenantTenantName", { tenantName: tenant.name })}
                                   variant="ghost"
                                   size="sm"
                                   onClick={() => startEditingTenant(tenant)}
@@ -1301,6 +1314,7 @@ function TenantsPageContent() {
                           <div className="text-sm text-gray-500">{tenant.domain}</div>
                         </div>
                       </div>
+                      {tenant.credentials && <div className="mt-3 w-64 space-y-2 whitespace-normal"><TenantBackupLinks tenant={tenant} /><ServiceBackupNotice key={tenant.credentials.appId} tenantId={tenant.credentials.tenantId} showCoverage /><AppMetadataRemovalNotice tenantId={tenant.credentials.tenantId} /></div>}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
                       <span className={cn(
@@ -1315,21 +1329,21 @@ function TenantsPageContent() {
                           tenant.status === "warning" && "bg-amber-500",
                           tenant.status === "critical" && "bg-red-500"
                         )} />
-                        {tenant.status}
+                        {uiKnown(statusLabels[tenant.status] ?? tenant.status)}
                       </span>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
                       {tenant.region && (
                         <span className="px-2.5 py-0.5 text-xs font-medium rounded-full border bg-white text-gray-700 border-gray-200">
-                          {formatAzureRegion(tenant.region)}
+                          {uiKnown(formatAzureRegion(tenant.region))}
                         </span>
                       )}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                       <div className="flex items-center gap-4">
-                        <span title="Compliance Policies"><GraphCount value={tenant.policies.compliance} /></span>
-                        <span title="Configuration Profiles"><GraphCount value={tenant.policies.configuration} /></span>
-                        <span title="App Protection"><GraphCount value={tenant.policies.apps} /></span>
+                        <span title={ui("tenants.compliancePolicies")}><GraphCount value={tenant.policies.compliance} /></span>
+                        <span title={ui("tenants.configurationProfiles")}><GraphCount value={tenant.policies.configuration} /></span>
+                        <span title={ui("tenants.appProtection")}><GraphCount value={tenant.policies.apps} /></span>
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
@@ -1351,7 +1365,7 @@ function TenantsPageContent() {
                           </span>
                         )}
                         {(!tenant.tags || tenant.tags.length === 0) && (
-                          <span className="text-xs text-gray-400">No tags</span>
+                          <span className="text-xs text-gray-400">{ui("tenants.noTags")}</span>
                         )}
                       </div>
                     </td>
@@ -1365,16 +1379,27 @@ function TenantsPageContent() {
                       {(() => {
                         const license = tenantLicense(licenseStatus, tenant.credentials?.tenantId)
                         const plan = tenantPlan(license)
-                        return plan && license ? tenantPlanName(license) : <span className="text-gray-400">Not licensed</span>
+                        return plan && license ? tenantPlanName(license) : <span className="text-gray-400">{ui("common.notLicensed")}</span>
                       })()}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm">
                       {(() => {
                         const drift = driftByTenant[tenant.credentials?.tenantId?.toLowerCase() ?? ""]
-                        if (!drift) return <span className="text-gray-400">Not checked</span>
-                        if ("error" in drift) return <span className="text-amber-700" title={drift.error}>Not available</span>
-                        if (drift.total === 0) return <span className="text-green-700">No drift</span>
-                        return <span className={drift.critical > 0 ? "text-red-700" : "text-amber-800"}>{drift.total} change{drift.total === 1 ? "" : "s"}{drift.critical > 0 ? `, ${drift.critical} critical` : ""}</span>
+                        if (!drift) return <span className="text-gray-400">{ui("common.notChecked")}</span>
+                        if ("error" in drift) return <span className="text-amber-700" title={uiKnown(drift.error)}>{ui("common.notAvailable")}</span>
+                        const unknown = drift.unknownTypes?.length ?? 0
+                        if (drift.total === 0 && !unknown && !drift.legacyReadFailure) return <span className="text-green-700">{ui("tenants.noDrift")}</span>
+                        return <div className="space-y-1">
+                          <p className={drift.critical > 0 ? "text-red-700" : drift.total > 0 ? "text-amber-800" : "text-gray-700"}>
+                            {ui("common.countChanges", { count: drift.total })}{drift.critical > 0 ? `, ${ui("tenants.countCritical", { count: drift.critical })}` : ""}
+                          </p>
+                          {unknown > 0 && <p className="text-xs text-amber-700" title={drift.unknownTypes?.map(folder => comparisonTypeText(folder)).join(", ")}>
+                            {ui("common.countTypesNotCompared", { count: unknown })}
+                          </p>}
+                          {drift.legacyReadFailure && <p className="max-w-40 whitespace-normal text-xs text-amber-700" title={uiKnown(LEGACY_COMPARISON_NOTICE)}>
+                            {ui("tenants.olderBackupHasAnUnassigned")}
+                          </p>}
+                        </div>
                       })()}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
@@ -1383,7 +1408,7 @@ function TenantsPageContent() {
                           size="icon"
                           variant="outline"
                           className="size-9"
-                          aria-label={backupPending(tenant) ? `${tenant.name}: ${backupButtonLabel(backupJobFor(tenant))}` : `Back up ${tenant.name}`} title={backupPending(tenant) ? backupButtonLabel(backupJobFor(tenant)) : undefined} onClick={() => chooseBackup(tenant)}
+                          aria-label={backupPending(tenant) ? `${tenant.name}: ${backupButtonLabel(backupJobFor(tenant))}` : ui("tenants.backUpTenantName", { tenantName: tenant.name })} title={backupPending(tenant) ? backupButtonLabel(backupJobFor(tenant)) : undefined} onClick={() => chooseBackup(tenant)}
                           disabled={backupPending(tenant) || tenant.isLoading}
                         >
                           {backupPending(tenant) ? (
@@ -1394,32 +1419,32 @@ function TenantsPageContent() {
                         </Button>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button aria-label={`Tenant actions: ${tenant.name}`} variant="ghost" size="icon" className="size-9">
+                            <Button aria-label={ui("tenants.tenantActionsTenantName", { tenantName: tenant.name })} variant="ghost" size="icon" className="size-9">
                               <MoreVertical className="h-4 w-4" />
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
                             <DropdownMenuItem onClick={() => startEditingTenant(tenant)}>
                               <Pencil className="mr-2 h-4 w-4" />
-                              Edit Name
+                              {ui("tenants.editName")}
                             </DropdownMenuItem>
                             <DropdownMenuItem onClick={() => openTagManagement(tenant)}>
                               <Tag className="mr-2 h-4 w-4" />
-                              Manage Tags
+                              {ui("tenants.manageTags")}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               onClick={() => refreshTenantData(tenant)}
                               disabled={!tenant.credentials || tenant.isLoading}
                             >
                               <RefreshCw className="mr-2 h-4 w-4" />
-                              Refresh Data
+                              {ui("tenants.refreshData")}
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               onClick={() => deleteTenant(tenant.id)}
                               className="text-red-600 focus:text-red-600"
                             >
                               <X className="mr-2 h-4 w-4" />
-                              Delete Tenant
+                              {ui("tenants.deleteTenant")}
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>

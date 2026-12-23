@@ -51,6 +51,7 @@ export interface SettingsFileTenant {
   services?: unknown
   backupScope?: unknown
   schedule?: unknown
+  notifications?: unknown
   cloudBackup?: unknown
   connection?: unknown
   /** Fields this version does not know, listed in the preview under the tenant's name. */
@@ -74,7 +75,7 @@ export interface SettingsFile {
 
 const TOP_LEVEL = new Set(["kind", "schemaVersion", "exportedAt", "appVersion", "app", "tenants"])
 const APP_FIELDS = new Set(["preferences", "appearance", "pdfBranding"])
-const TENANT_FIELDS = new Set(["tenantId", "name", "domain", "services", "backupScope", "schedule", "cloudBackup", "connection"])
+const TENANT_FIELDS = new Set(["tenantId", "name", "domain", "services", "backupScope", "schedule", "cloudBackup", "notifications", "connection"])
 /** More tenants than any license covers; keeps a crafted file from building a huge preview. */
 const MAX_TENANTS = 1000
 const LABEL_LIMIT = 256

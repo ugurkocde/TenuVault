@@ -1,6 +1,8 @@
+import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useRef, useState } from "react"
 import type { Plan } from "../../shared/plans"
 import { bridge } from "../lib/bridge"
+import { NoticeCard } from "./NoticeCard"
 import { firstBackupNote } from "../lib/plan-notes"
 
 // Several manual backups can finish together; only one completion shows this machine's note.
@@ -12,6 +14,7 @@ let reserved = false
 
 /** Mounted only beside a successful manual backup's completion summary. */
 export function FirstBackupNote({ plan }: { plan: Plan | null }) {
+  const ui = useUiText()
   const [shown, setShown] = useState(false)
   // A ref rather than a per-run flag, so the development double mount does not consume the note unseen.
   const mounted = useRef(false)
@@ -54,5 +57,5 @@ export function FirstBackupNote({ plan }: { plan: Plan | null }) {
   }, [shown])
 
   const message = shown ? firstBackupNote(plan, false) : null
-  return message ? <p className="text-sm text-gray-500">{message}</p> : null
+  return message ? <NoticeCard summary={ui("onboarding.thisBackupIsStoredOn")} details={uiKnown(message)} /> : null
 }

@@ -2,9 +2,8 @@ import { GROUP_CHECK_REQUIRED } from "../../../shared/group-access"
 import { usableReference, type Mapping, type ReferenceKind, type ReferenceResolution } from "../../../shared/intune/reference-mapping"
 import type { IntuneType, Item, Json } from "../../../shared/intune/registry"
 import { cleanAssignment } from "../../../shared/intune/registry"
-import { isScopeTagGroupTarget, isLegacyScopeTagAssignment, LEGACY_SCOPE_TAG_ASSIGNMENT_WARNING } from "../../../shared/intune/restore-assignments"
-import { isGraphId, isGuid } from "../../../shared/security"
-import { containsRedaction, containsSecret } from "../change-sets/model"
+import { isGraphId } from "../../../shared/security"
+import { canonicalJson, containsRedaction, containsSecret } from "../change-sets/model"
 
 /**
  * Pure model of promotion target resolution (#145): which tenant-specific references a
@@ -19,7 +18,7 @@ import { containsRedaction, containsSecret } from "../change-sets/model"
 export { resolveReferences, type Mapping, type ReferenceKind, type ReferenceResolution } from "../../../shared/intune/reference-mapping"
 
 export interface DependencyFinding {
-  code: "missing-mapping" | "rejected-mapping" | "unsupported-type" | "unsupported-target" | "ordering" | "unknown-membership" | "exclusion-unsupported" | "exclusion-dropped" | "display-name-only" | "assignments-excluded" | "secret-values" | "scope-tags-kept" | "scope-tag-default" | "sync-link-missing" | "sync-unconfirmed" | "legacy-scope-tag-assignment" | "feature-update-dates"
+  code: "missing-mapping" | "rejected-mapping" | "unsupported-type" | "unsupported-target" | "ordering" | "unknown-membership" | "exclusion-unsupported" | "exclusion-dropped" | "display-name-only" | "assignments-excluded" | "secret-values" | "scope-tags-kept" | "scope-tag-default" | "sync-link-missing" | "sync-unconfirmed" | "script-content" | "feature-update-dates"
   severity: "blocking" | "warning" | "info"
   message: string
 }
@@ -63,28 +62,20 @@ export function directAssignments(snapshot: Item | null): Item[] {
   return (Array.isArray(snapshot?.assignments) ? (snapshot!.assignments as Item[]) : []).filter((assignment) => typeof assignment.source !== "string" || assignment.source === "direct")
 }
 
-/** Assignment filters use a different property name for the same Intune scope tag IDs. */
-export function scopeTagKey(type: IntuneType): "roleScopeTags" | "roleScopeTagIds" {
-  return type.folder === "AssignmentFilters" ? "roleScopeTags" : "roleScopeTagIds"
-}
-
-/** Every tenant-specific reference in a policy snapshot, deduplicated. */
-export function extractReferences(type: IntuneType, snapshot: Item, includeAssignments: boolean): Array<{ kind: ReferenceKind; sourceId: string }> {
+/** Every tenant-specific reference in a Settings Catalog snapshot, deduplicated. */
+export function extractReferences(snapshot: Item, includeAssignments: boolean): Array<{ kind: ReferenceKind; sourceId: string }> {
   const found = new Map<string, { kind: ReferenceKind; sourceId: string }>()
   const add = (kind: ReferenceKind, id: string | null) => {
     if (id) found.set(`${kind}:${id.toLowerCase()}`, { kind, sourceId: id })
   }
-  const tags = snapshot[scopeTagKey(type)]
-  for (const tag of Array.isArray(tags) ? tags : []) add("scopeTag", str(tag))
+  for (const tag of Array.isArray(snapshot.roleScopeTagIds) ? snapshot.roleScopeTagIds : []) add("scopeTag", str(tag))
   visit(snapshot.settings ?? null, (object) => {
     if (object["@odata.type"] === REFERENCE_VALUE) add("reusableSetting", str(object.value))
   })
   if (includeAssignments) {
     for (const assignment of directAssignments(snapshot)) {
-      if (isLegacyScopeTagAssignment(type, assignment)) continue
       const target = (assignment.target ?? {}) as Item
-      const scopeTagGroup = type.folder === "ScopeTags" && isScopeTagGroupTarget(target)
-      add("group", str(scopeTagGroup ? target.entraObjectId : target.groupId))
+      add("group", str(target.groupId))
       const filterType = str(target.deviceAndAppManagementAssignmentFilterType)
       if (filterType && filterType !== "none") add("filter", str(target.deviceAndAppManagementAssignmentFilterId))
     }
@@ -101,8 +92,11 @@ export function hasSecretValues(snapshot: Item): boolean {
   return found
 }
 
-/** Findings about references: missing, rejected, name-only suggestions and ordering prerequisites. */
-export function referenceFindings(references: ReferenceResolution[]): DependencyFinding[] {
+/**
+ * Findings about references: missing, rejected, name-only suggestions and ordering prerequisites.
+ * With `verify`, a mapping that could not be read in the target blocks, whatever its kind.
+ */
+export function referenceFindings(references: ReferenceResolution[], verify = false): DependencyFinding[] {
   const label: Record<ReferenceKind, string> = { group: "group", filter: "assignment filter", scopeTag: "scope tag", reusableSetting: "reusable setting" }
   const findings: DependencyFinding[] = []
   for (const reference of references) {
@@ -117,7 +111,7 @@ export function referenceFindings(references: ReferenceResolution[]): Dependency
       : `The mapped target of the ${label[reference.kind]} ${name} does not exist in the target tenant.` })
     if (reference.state === "mapped-unverified" && reference.kind === "group") {
       if (!findings.some(finding => finding.message === GROUP_CHECK_REQUIRED)) findings.push({ code: "unknown-membership", severity: "blocking", message: GROUP_CHECK_REQUIRED })
-    } else if (reference.state === "mapped-unverified") findings.push({ code: "unknown-membership", severity: "warning", message: `The mapped ${label[reference.kind]} ${reference.targetName ? `"${reference.targetName}"` : reference.targetId} could not be read in the target tenant; its existence and membership are unknown.` })
+    } else if (reference.state === "mapped-unverified") findings.push({ code: "unknown-membership", severity: verify ? "blocking" : "warning", message: `The mapped ${label[reference.kind]} ${reference.targetName ? `"${reference.targetName}"` : reference.targetId} could not be read in the target tenant; its existence and membership are unknown.` })
   }
   return findings
 }
@@ -128,36 +122,35 @@ export function referenceFindings(references: ReferenceResolution[]): Dependency
  * Returns null for the body when another tenant-specific reference is unresolved, so a source
  * GUID is never written. Assignments are translated only when included; exclusions keep their
  * exclusion target type, and on types that store exclusions as includes they are blocked
- * unless `dropUnsupportedExclusions` explicitly drops them.
+ * unless `dropUnsupportedExclusions` explicitly drops them. With `verifyReferences`, only a
+ * target that was read counts, and a scope tag without one never falls back to Default.
  */
 export function translate(
   type: IntuneType,
   source: Item,
   references: ReferenceResolution[],
-  options: { includeAssignments: boolean; dropUnsupportedExclusions: boolean; destinationSnapshot?: Item | null; acknowledgeRedacted?: boolean; verifyScopeTags?: boolean },
+  options: { includeAssignments: boolean; dropUnsupportedExclusions: boolean; destinationSnapshot?: Item | null; acknowledgeRedacted?: boolean; verifyReferences?: boolean },
 ): { body: Item | null; assignments: Item[] | null; findings: DependencyFinding[] } {
   const findings: DependencyFinding[] = []
   const usable = (kind: ReferenceKind, id: string): string | null => {
     // The built-in Default scope tag has the same ID in every tenant.
     if (kind === "scopeTag" && id === "0") return "0"
     const reference = references.find((entry) => entry.kind === kind && entry.sourceId.toLowerCase() === id.toLowerCase())
+    if (options.verifyReferences && reference?.state === "mapped-unverified") return null
     return reference && usableReference(reference) && reference.targetId && isGraphId(reference.targetId) ? reference.targetId : null
   }
   let unresolved = false
   const { assignments: _assignments, ...rest } = structuredClone(source)
   const body = rest as Item
-  const tagKey = scopeTagKey(type)
-  const sourceTags = body[tagKey]
   if (options.destinationSnapshot !== undefined) {
-    delete body[tagKey]
+    delete body.roleScopeTagIds
     // PUT resets omitted tags to Default, so send the live destination array explicitly.
-    const destinationTags = options.destinationSnapshot?.[tagKey]
-    if (Array.isArray(destinationTags)) body[tagKey] = structuredClone(destinationTags)
-  } else if (Array.isArray(sourceTags)) {
-    body[tagKey] = [...new Set(sourceTags.map((tag) => {
+    if (Array.isArray(options.destinationSnapshot?.roleScopeTagIds)) body.roleScopeTagIds = structuredClone(options.destinationSnapshot.roleScopeTagIds)
+  } else if (Array.isArray(body.roleScopeTagIds)) {
+    body.roleScopeTagIds = [...new Set((body.roleScopeTagIds as Json[]).map((tag) => {
       const mapped = typeof tag === "string" ? usable("scopeTag", tag) : null
-      if (!mapped && options.verifyScopeTags) unresolved = true
-      if (!mapped && !options.verifyScopeTags) {
+      if (!mapped && options.verifyReferences) unresolved = true
+      if (!mapped && !options.verifyReferences) {
         const reference = references.find((entry) => entry.kind === "scopeTag" && entry.sourceId === tag)
         findings.push({ code: "scope-tag-default", severity: "warning", message: `The source scope tag ${reference?.sourceName ? `"${reference.sourceName}"` : String(tag)} has no usable destination mapping. The new policy uses Default (0) for this tag.` })
       }
@@ -185,17 +178,11 @@ export function translate(
   let assignments: Item[] | null = null
   if (options.includeAssignments) {
     assignments = []
-    let legacySkipped = false
     for (const assignment of directAssignments(source)) {
-      if (isLegacyScopeTagAssignment(type, assignment)) {
-        legacySkipped = true
-        continue
-      }
       const clean = cleanAssignment(assignment)
       const target = { ...((clean.target ?? {}) as Item) }
-      const scopeTagGroup = type.folder === "ScopeTags" && isScopeTagGroupTarget(target)
       const odataType = str(target["@odata.type"]) ?? "unknown"
-      const kind = scopeTagGroup ? { target: "group", intent: "include" } : TARGET_KINDS[odataType.toLowerCase()]
+      const kind = TARGET_KINDS[odataType.toLowerCase()]
       if (!kind) {
         findings.push({ code: "unsupported-target", severity: "blocking", message: `An assignment target of type ${odataType.replace("#microsoft.graph.", "")} is not supported by promotion.` })
         unresolved = true
@@ -210,13 +197,9 @@ export function translate(
         continue
       }
       if (kind.target === "group") {
-        const key = scopeTagGroup ? "entraObjectId" : "groupId"
-        const sourceId = str(target[key])
-        const mapped = sourceId ? usable("group", sourceId) : null
-        const invalidScopeGroup = scopeTagGroup && (!isGuid(sourceId) || (mapped !== null && !isGuid(mapped)))
-        if (invalidScopeGroup) findings.push({ code: "unsupported-target", severity: "blocking", message: "The scope tag assignment needs valid source and destination Entra group IDs." })
-        if (!mapped || invalidScopeGroup) unresolved = true
-        target[key] = mapped ?? ""
+        const mapped = str(target.groupId) ? usable("group", target.groupId as string) : null
+        if (!mapped) unresolved = true
+        target.groupId = mapped ?? ""
       }
       const filterType = str(target.deviceAndAppManagementAssignmentFilterType)
       if (filterType && filterType !== "none") {
@@ -225,15 +208,21 @@ export function translate(
         target.deviceAndAppManagementAssignmentFilterId = mapped ?? ""
         // The filter type (include or exclude) is preserved exactly.
         target.deviceAndAppManagementAssignmentFilterType = filterType
-      } else if (!scopeTagGroup || "deviceAndAppManagementAssignmentFilterType" in target || "deviceAndAppManagementAssignmentFilterId" in target) {
+      } else {
         target.deviceAndAppManagementAssignmentFilterId = null
         target.deviceAndAppManagementAssignmentFilterType = "none"
       }
+      // Two source groups can be mapped to one: the same assignment is written once.
+      if (options.verifyReferences && assignments.some((known) => canonicalJson(known) === canonicalJson({ ...clean, target }))) continue
       assignments.push({ ...clean, target })
     }
-    if (legacySkipped) {
-      findings.push({ code: "legacy-scope-tag-assignment", severity: "warning", message: LEGACY_SCOPE_TAG_ASSIGNMENT_WARNING })
-      if (!assignments.length) assignments = null
+    if (options.verifyReferences) {
+      const groups = assignments.flatMap((assignment) => str((assignment.target as Item).groupId)?.toLowerCase() ?? [])
+      for (const id of new Set(groups.filter((group, index) => groups.indexOf(group) !== index))) {
+        const name = references.find((reference) => reference.kind === "group" && reference.targetId?.toLowerCase() === id)?.targetName ?? id
+        findings.push({ code: "unsupported-target", severity: "blocking", message: `More than one assignment goes to the group "${name}". Map each source group to a different group.` })
+        unresolved = true
+      }
     }
   } else if (directAssignments(source).length) {
     findings.push({ code: "assignments-excluded", severity: "info", message: "Assignments are not copied. The object is created unassigned (or keeps its current assignments) until targeting is reviewed separately." })

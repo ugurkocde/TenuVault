@@ -87,17 +87,13 @@ export function openCheckout(source: string, options: { plan?: "pro" | "msp" } =
   return opening
 }
 
-/**
- * What a plan prompt offers: the no-card trial while the machine has no license and the
- * feature is in Pro, the checkout once the trial was used (its owner has tried Pro and the
- * pricing page would only offer the trial again), otherwise the plans page.
- */
+/** The purchase action alongside any tenant-specific trial options. */
 export function planPromptAction(
   status: LicenseStatus | null | undefined,
   plan: "pro" | "msp",
-): "trial" | "checkout" | "plans" {
+): "checkout" | "plans" {
   if (!status) return "plans"
-  if (plan === "pro" && isUnlicensed(status)) return "trial"
+  if (plan === "pro" && isUnlicensed(status)) return "checkout"
   if (trialUsed(status)) return "checkout"
   return "plans"
 }

@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest"
+import { PACK_REQUIRED } from "../src/shared/services/modules"
+import { describe, expect, it, vi } from "vitest"
 import { applyChangeSet, approveChangeSet, CONTENT_DOMAIN, createChangeSet, KEPT_CHANGE_SETS, createRollbackChangeSet, getChangeSet, listChangeSets, previewChangeSet, previewRollback, rejectChangeSet, reviseChangeSet } from "../src/main/features/change-sets/engine"
 import type { FeatureDeps } from "../src/main/features/deps"
 import { FeatureError } from "../src/main/features/route"
-import { containsExpected, contentHashOf, diffConfigurations, REDACTED, sanitizeSnapshot, statusFromResults, type ChangeSetContent, type ChangeSetRecord } from "../src/main/features/change-sets/model"
+import { containsExpected, contentHashOf, diffConfigurations, matchesProposed, REDACTED, sanitizeSnapshot, statusFromResults, type ChangeSetContent, type ChangeSetRecord } from "../src/main/features/change-sets/model"
 import { typeForFolder, type Item } from "../src/shared/intune/registry"
 import { DOMAINS } from "../src/main/features/domains"
 import { MAX_RECORDS } from "../src/main/features/records"
@@ -10,6 +11,7 @@ import { GROUP_CHECK_REQUIRED } from "../src/shared/group-access"
 import { fakeDeps, seedRecords, TENANT_A, TENANT_B } from "./feature-helpers"
 import { COMPLETE_BACKUP_METADATA, FakeTenant, setting, wire } from "./feature-change-sets-fakes"
 import { writeOperation } from "../src/main/features/change-sets/graph"
+import { graphCaller } from "../src/portal/lib/policies/graph-restore"
 
 const POLICIES = typeForFolder("ConfigurationPolicies")!
 
@@ -103,6 +105,12 @@ describe("change-set model", () => {
   it("treats null members as absent when comparing a read-back", () => {
     expect(containsExpected({ a: 1, b: null, c: [] }, { a: 1, d: 2 })).toBe(true)
     expect(containsExpected({ a: 1 }, { a: 2 })).toBe(false)
+  })
+
+  it("treats a setting left in Intune after its removal as a mismatch", () => {
+    const proposed = { name: "A", settings: [setting("a", "a_1")] }
+    expect(matchesProposed(POLICIES, proposed, { name: "A", settings: [setting("a", "a_1")] })).toBe(true)
+    expect(matchesProposed(POLICIES, proposed, { name: "A", settings: [setting("a", "a_1"), setting("b", "b_1")] })).toBe(false)
   })
 
   it("derives the change set status from per-operation outcomes", () => {
@@ -318,6 +326,30 @@ describe("change-set engine", () => {
     expect(context.tenant.writeCount()).toBe(0)
   })
 
+  it("saves a pre-dispatch refusal as failed and retries it after consent", async () => {
+    const context = setup()
+    const { record } = await threeOperations(context)
+    const preview = await approve(context, record.id)
+    const originalGraph = context.deps.graph
+    const refusal = Object.assign(new Error(PACK_REQUIRED), { name: "FetchPreconditionError" })
+    context.deps.graph = async (...options) => {
+      const graph = await originalGraph(...options)
+      return async (method, ...args) => {
+        if (method !== "GET") throw new Error("Write refused", { cause: refusal })
+        return graph(method, ...args)
+      }
+    }
+    const input = { id: record.id, contentHash: preview.contentHash, confirm: true }
+    const { body: first } = await context.post({ action: "apply", ...input })
+    expect(first.changeSet).toMatchObject({ status: "failed", results: {
+      "op-1": { status: "failed", message: `Not sent, nothing was changed. ${PACK_REQUIRED}` },
+    } })
+    expect(context.tenant.writeCount()).toBe(0)
+    context.deps.graph = originalGraph
+    const { body: retried } = await context.post({ action: "retry", ...input })
+    expect(retried.changeSet.status).toBe("applied")
+  })
+
   it("keeps interrupted writes uncertain and reconciles them on retry without repeating verified writes", async () => {
     const context = setup()
     const { record, existing } = await threeOperations(context)
@@ -364,7 +396,7 @@ describe("change-set engine", () => {
       const retried = (await context.post({ action: "retry", id: record.id, contentHash: preview.contentHash, confirm: true })).body.changeSet as ChangeSetRecord
       expect(retried.status).toBe("uncertain")
       expect(retried.results["op-1"]!.status).toBe("uncertain")
-      expect(retried.results["op-1"]!.message).toContain("may have written part of the update")
+      expect(retried.results["op-1"]!.message).toContain("The configuration matches the review, but the live assignments differ.")
       expect(retried.results["op-1"]!.message).not.toContain("Nothing was written")
     }
 
@@ -435,7 +467,7 @@ describe("change-set engine", () => {
 
   it("rejects unsupported operation types and redacted content", async () => {
     const context = setup()
-    await expect(createChangeSet(context.deps, TENANT_A, { title: "x", operations: [{ folder: "HardwareConfigurations", action: "create", proposed: { displayName: "x" } }] }, null)).rejects.toThrow(/do not support/)
+    await expect(createChangeSet(context.deps, TENANT_A, { title: "x", operations: [{ folder: "GroupPolicyConfigurations", action: "create", proposed: { displayName: "x" } }] }, null)).rejects.toThrow(/do not support/)
     await expect(createChangeSet(context.deps, TENANT_A, { title: "x", operations: [{ folder: "ConfigurationPolicies", action: "create", proposed: { name: "x", secret: REDACTED } }] }, null)).rejects.toThrow(/redacted/)
   })
 
@@ -634,6 +666,22 @@ describe("rollback assignment checks across operations", () => {
 })
 
 describe("change-set Graph writes against recorded lab responses", () => {
+  it("does not retry a forbidden write after recent consent", async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ error: { message: "Forbidden" } }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ id: "00000000-0000-0000-0000-00000000e2e1" }, { status: 201 }))
+    const refreshToken = vi.fn(async () => "fresh-token")
+    const sleep = vi.fn(async () => {})
+    const graph = graphCaller("token", fetcher, { refreshToken, sleep, retryForbiddenWrite: () => true })
+    const outcome = await writeOperation(graph, POLICIES, {
+      action: "create", targetId: null, proposed: { name: "Example" }, assignments: null, current: null,
+    }, () => {})
+    expect(outcome).toMatchObject({ state: "rejected", message: "Forbidden" })
+    expect(fetcher).toHaveBeenCalledOnce()
+    expect(refreshToken).not.toHaveBeenCalled()
+    expect(sleep).not.toHaveBeenCalled()
+  })
+
   // Recorded in the lab (redacted): deleting a Settings Catalog policy that is already gone answers
   // 400 ResourceNotFound, not 404, like the detail read does.
   const alreadyDeleted = { status: 400, body: { error: { code: "ResourceNotFound", message: JSON.stringify({ _version: 3, Message: "An error has occurred - Operation ID (for customer support): 00000000-0000-0000-0000-000000000000 - Activity ID: redacted - Url: https://proxy.redacted/DeviceConfigV2/DCV2GraphService/redacted/deviceManagement/configurationPolicies('00000000-0000-0000-0000-00000000e2e1')?api-version=5026-05-26", CustomApiErrorPhrase: "", RetryAfter: null, ErrorSourceService: "", HttpHeaders: "{}" }) } } }
@@ -646,6 +694,13 @@ describe("change-set Graph writes against recorded lab responses", () => {
     }, POLICIES, { action: "delete", targetId: "00000000-0000-0000-0000-00000000e2e1", proposed: null, assignments: null, current: null }, () => {})
     expect(outcome).toEqual({ state: "written", objectId: "00000000-0000-0000-0000-00000000e2e1" })
     expect(calls).toEqual(["DELETE deviceManagement/configurationPolicies/00000000-0000-0000-0000-00000000e2e1"])
+  })
+
+  it("identifies a nested fetch precondition as a write that was never sent", async () => {
+    const refusal = Object.assign(new Error(PACK_REQUIRED), { name: "FetchPreconditionError" })
+    const outcome = await writeOperation(async () => { throw new Error("Request refused", { cause: refusal }) },
+      POLICIES, { action: "delete", targetId: "00000000-0000-0000-0000-00000000e2e1", proposed: null, assignments: null, current: null }, () => {})
+    expect(outcome).toMatchObject({ state: "rejected", notSent: true, message: PACK_REQUIRED })
   })
 
   it("still rejects other 400 answers to a delete", async () => {

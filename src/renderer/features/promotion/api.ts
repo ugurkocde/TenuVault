@@ -1,3 +1,4 @@
+import { type UiKey, uiSource, uiText } from "@desktop/lib/i18n"
 import type { GroupCounts, GroupSearchResult } from "../../../shared/group-access"
 import type { Tenant } from "~/contexts/TenantContext"
 import { featureCall } from "../../lib/feature-api"
@@ -9,7 +10,16 @@ export type { Mapping, ReferenceKind, ReferenceResolution }
 
 export type Promotion = PromotionRecord & { id: string; createdAt: string; updatedAt: string }
 export interface PolicyOption { id: string; name: string; folder: string; platforms: string | null; lastModifiedDateTime: string | null }
-export { PROMOTION_TYPES as PROMOTION_TYPE_OPTIONS } from "../../../shared/intune/promotion-types"
+export const PROMOTION_TYPE_OPTIONS = [
+  { folder: "ConfigurationPolicies", label: uiSource("promotion.settingsCatalogPolicies") },
+  { folder: "CompliancePolicies", label: uiSource("common.compliancePolicies") },
+  { folder: "DeviceConfigurations", label: uiSource("promotion.deviceConfigurationProfiles") },
+  { folder: "EndpointSecurityIntents", label: uiSource("promotion.endpointSecurityPolicies") },
+  { folder: "PowerShellScripts", label: uiSource("promotion.windowsPowerShellScripts") },
+  { folder: "ShellScripts", label: uiSource("promotion.macosShellScripts") },
+  { folder: "Remediations", label: uiSource("promotion.customRemediations") },
+  { folder: "FeatureUpdateProfiles", label: uiSource("promotion.featureUpdateProfiles") },
+] as const
 
 const PATH = "/api/promotion"
 /** The source is named in targetTenants on every paid call, so its license is checked each time. */
@@ -19,8 +29,8 @@ export const listPromotions = (tenant: Tenant) => featureCall<{ promotions: Prom
 export const getPromotion = (tenant: Tenant, id: string) => featureCall<{ promotion: Promotion; changeSet: ChangeSet | null; rollbackChangeSet: ChangeSet | null }>(PATH, tenant, "get", { id })
 export const promotionPolicies = (tenant: Tenant, sourceTenantId: string, folder: string) => featureCall<{ source: PolicyOption[]; destination: PolicyOption[] }>(PATH, tenant, "policies", { ...source(sourceTenantId), folder })
 export const targetObjects = (tenant: Tenant, kind: Exclude<ReferenceKind, "group">) => featureCall<{ objects: Array<{ id: string; name: string }>; readable: boolean; reason?: string }>(PATH, tenant, "target-objects", { kind })
-export const targetGroups = (tenantId: string, query: string) => featureCall<GroupSearchResult>(PATH, { credentials: { tenantId } }, "target-groups", { query })
-export const targetGroupCounts = (tenantId: string, ids: string[]) => featureCall<{ counts: Record<string, GroupCounts> }>(PATH, { credentials: { tenantId } }, "target-group-counts", { ids })
+export const targetGroups = (tenant: Tenant, query: string) => featureCall<GroupSearchResult>(PATH, tenant, "target-groups", { query })
+export const targetGroupCounts = (tenant: Tenant, ids: string[]) => featureCall<{ counts: Record<string, GroupCounts> }>(PATH, tenant, "target-group-counts", { ids })
 export const planPromotion = (tenant: Tenant, input: { sourceTenantId: string; title: string; ticket: string; includeAssignments: boolean; acknowledgeRedacted: boolean; items: Array<{ sourceId: string; destinationId: string | null; folder: string }>; mappings: Mapping[] }) =>
   featureCall<{ promotion: Promotion }>(PATH, tenant, "plan", { ...input, ...source(input.sourceTenantId) })
 
@@ -34,9 +44,17 @@ export function promotionActions(tenant: Tenant, promotion: Promotion, onSourceC
       return result.changeSet
     },
     approve: (input) => featureCall(PATH, tenant, "approve", { ...base, ...input }),
-    reject: (input) => featureCall(PATH, tenant, "reject", { ...base, ...input }),
+    // Reject names no source tenant, so a pending promotion can be cancelled after the source's plan lapses.
+    reject: (input) => featureCall(PATH, tenant, "reject", { id: promotion.id, ...input }),
     apply: (contentHash) => featureCall(PATH, tenant, "apply", { ...base, contentHash, confirm: true }),
     retry: (contentHash) => featureCall(PATH, tenant, "retry", { ...base, contentHash, confirm: true }),
+    ...promotionRecoveryActions(tenant, promotion),
+  }
+}
+
+export function promotionRecoveryActions(tenant: Tenant, promotion: Promotion): Pick<ChangeSetActions, "rollbackPreview" | "rollbackCreate"> {
+  const base = { id: promotion.id }
+  return {
     rollbackPreview: () => featureCall<RollbackPreview>(PATH, tenant, "rollback-preview", base),
     rollbackCreate: () => featureCall<{ changeSet: ChangeSet }>(PATH, tenant, "rollback-create", base),
   }
@@ -48,7 +66,7 @@ export function promotionActions(tenant: Tenant, promotion: Promotion, onSourceC
  */
 export function rollbackActions(tenant: Tenant, promotion: Promotion): ChangeSetActions {
   const base = { id: promotion.id }
-  const none = () => Promise.reject(new Error("A rollback is itself undone by a new reviewed promotion, not by a rollback of a rollback."))
+  const none = () => Promise.reject(new Error(uiText("promotion.aRollbackIsItselfUndone")))
   return {
     preview: () => featureCall<ChangeSetPreview>(PATH, tenant, "rollback-review", base),
     approve: (input) => featureCall(PATH, tenant, "rollback-approve", { ...base, ...input }),
@@ -60,5 +78,5 @@ export function rollbackActions(tenant: Tenant, promotion: Promotion): ChangeSet
   }
 }
 
-export const KIND_LABEL: Record<ReferenceKind, string> = { group: "Group", filter: "Assignment filter", scopeTag: "Scope tag", reusableSetting: "Reusable setting" }
+export const KIND_LABEL: Record<ReferenceKind, UiKey> = { group: uiSource("common.group"), filter: uiSource("promotion.assignmentFilter"), scopeTag: uiSource("promotion.scopeTag"), reusableSetting: uiSource("promotion.reusableSetting") }
 export const STATE_TONE: Record<ReferenceResolution["state"], "success" | "warning" | "danger" | "neutral"> = { portable: "neutral", mapped: "success", "mapped-unverified": "warning", missing: "danger", rejected: "danger" }

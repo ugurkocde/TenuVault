@@ -58,6 +58,11 @@ describe("cloud backup result notes", () => {
     expect(events[22]!.details).toContainEqual({ label: "Backup", value: "backup-2026-11-13-101500" })
   })
 
+  it("keeps the primary warning summary when the note also reports a secondary copy failure", () => {
+    expect(events[26]!.summary).toContain("secondary copy could not be verified")
+    expect(events[27]!.summary).toBe(events[1]!.summary)
+  })
+
   it("writes fixed result notes to the dedicated results container", () => {
     expect(backupRunbook.match(/Invoke-TvHttp -Uri \$target\.Uri -Token \$Token -Method "Put"/g)).toHaveLength(1)
     const sendOutcome = backupRunbook.slice(backupRunbook.indexOf("function Send-TvBackupOutcome"), backupRunbook.indexOf("# Audit receipts live"))
@@ -96,6 +101,19 @@ describe("cloud backup result notes", () => {
     const missing = Array.isArray(second.calls) ? second.calls : [second.calls]
     expect(missing[0].uri).toContain("/cloud-backup-outcomes/run-a1b2c3d4-0000-4000-8000-000000000009.json")
     expect(JSON.stringify(second.output)).toContain("No tenuvault-backup-results container")
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("records a backup with zero saved policies as failed once", () => {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/plain-run.ps1", import.meta.url))
+    const run = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script, "-ZeroSaved"], { encoding: "utf8" }))
+    const writes = run.calls.filter((call: { method: string }) => call.method === "Put") as Array<{ uri: string; body: string }>
+    const metadata = writes.filter((call) => call.uri.endsWith("/metadata.json"))
+    expect(run.error).toContain("The backup saved no policies.")
+    expect(metadata).toHaveLength(1)
+    expect(JSON.parse(metadata[0]!.body)).toMatchObject({ Status: "Failed", ItemCounts: { TotalPolicies: 0 } })
+    expect(writes.filter((call) => call.uri.includes("/cloud-backup-status-"))).toHaveLength(1)
+    expect(writes.filter((call) => call.uri.includes("/cloud-backup-outcomes/"))).toHaveLength(1)
+    expect(run.output.join("\n")).not.toContain("It is listed as incomplete.")
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("the watcher reads notes across list pages, alerts on valid ones and remembers failed folders", () => {

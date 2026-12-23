@@ -16,6 +16,11 @@ export class FetchPreconditionError extends FetchApplicationError {
   }
 }
 
+export function asPrecondition(error: unknown, fallbackMessage?: string): FetchPreconditionError {
+  if (error instanceof FetchPreconditionError) return error
+  return new FetchPreconditionError(fallbackMessage === undefined ? error : new Error(fallbackMessage))
+}
+
 /**
  * A backup blob sealed by an earlier version that no key on this device opens for this tenant, or
  * (`otherTenant`) that opens only for another tenant signed in on this device. It keeps the
@@ -52,6 +57,15 @@ export class ProxyAuthRequiredError extends Error {
     super("The proxy requires authentication (HTTP 407).")
     this.name = "ProxyAuthRequiredError"
   }
+}
+
+/** Only an explicit proxy HTTP response proves the request never reached the destination. */
+export function isProxyAuthResponse(error: unknown): boolean {
+  const seen = new Set<unknown>()
+  while (error instanceof NetworkUnreachableError && !seen.has(error)) {
+    seen.add(error); error = error.cause
+  }
+  return error instanceof ProxyAuthRequiredError
 }
 
 /** Chromium's codes for a proxy that asked for credentials it did not get or did not accept. */

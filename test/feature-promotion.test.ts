@@ -20,8 +20,8 @@ const PROD_REUSABLE = "bbbbbbbb-0000-0000-0000-00000000000b"
 const DEV_GROUP = "aaaaaaaa-0000-0000-0000-00000000000c"
 
 /** TENANT_A is development (source), TENANT_B production (destination). */
-function setup(options: { plans?: Record<string, Plan>; sameLicense?: boolean; backup?: "ok" | "fail" } = {}) {
-  const deps = fakeDeps({ plans: options.plans ?? { [TENANT_A]: "pro", [TENANT_B]: "pro" }, sameLicense: () => options.sameLicense ?? true })
+function setup(options: { plans?: Record<string, Plan>; proPair?: boolean; backup?: "ok" | "fail" } = {}) {
+  const deps = fakeDeps({ plans: options.plans ?? { [TENANT_A]: "pro", [TENANT_B]: "pro" }, proPair: () => options.proPair ?? true })
   const dev = new FakeTenant(TENANT_A)
   const prod = new FakeTenant(TENANT_B)
   const wired = wire(deps, [dev, prod], { backup: options.backup })
@@ -41,25 +41,6 @@ const MAPPINGS: Mapping[] = [
   { kind: "scopeTag", sourceId: "4", targetId: "9", confirmed: true },
   { kind: "reusableSetting", sourceId: DEV_REUSABLE, targetId: PROD_REUSABLE, confirmed: true },
 ]
-
-it.each([false, true])("blocks a scope tag selected with a policy in Dev to Prod (linked update: %s)", async (update) => {
-  const context = setup()
-  context.dev.collection(typeForFolder("ScopeTags")!.path).set("4", { id: "4", displayName: "Pilot", assignments: [] })
-  const destinationId = update ? context.prod.addPolicy({ name: "Existing policy", roleScopeTagIds: ["0"] }).id : undefined
-  const response = await context.post({
-    action: "plan",
-    title: "Promote tagged policy",
-    items: [{ sourceId: context.simple.id, destinationId }, { folder: "ScopeTags", sourceId: "4" }],
-    mappings: [],
-  })
-  expect(response.status).toBe(200)
-  const promotion = response.body.promotion as PromotionRecord
-  expect(promotion).toMatchObject({ status: "blocked", changeSetId: null })
-  expect(promotion.items[0]?.findings).toContainEqual({
-    code: "ordering", severity: "blocking", message: 'Copy the scope tag "Pilot" first, then copy this policy in a second run.',
-  })
-  expect(promotion.items[0]?.findings).not.toContainEqual(expect.objectContaining({ code: "scope-tag-default" }))
-})
 
 async function planned(context: ReturnType<typeof setup>, items?: Array<{ sourceId: unknown; destinationId?: unknown }>) {
   const response = await context.post({ action: "plan", title: "Promote OIB", ticket: "CHG-7", items: items ?? [{ sourceId: context.simple.id }, { sourceId: context.withReference.id }], mappings: MAPPINGS })
@@ -111,8 +92,8 @@ describe("/api/promotion", () => {
     expect(context.prod.writeCount()).toBe(2)
   })
 
-  it("allows Pro only between the two tenants of the same license", async () => {
-    const context = setup({ sameLicense: false })
+  it("requires two entitled tenants and checks that the distinct source was named", async () => {
+    const context = setup({ proPair: false })
     const response = await context.post({ action: "plan", title: "x", items: [{ sourceId: context.simple.id }], mappings: MAPPINGS })
     expect(response.status).toBe(403)
     // The source must be named in targetTenants so its license is checked.
@@ -655,28 +636,6 @@ describe("promotion dependency mapping", () => {
     expect(group.sourceName).toBeNull()
     expect(promotion.status).toBe("blocked")
     expect(promotion.items[0]!.findings).toContainEqual({ code: "unknown-membership", severity: "blocking", message: GROUP_CHECK_REQUIRED })
-    expect(context.prod.writeCount()).toBe(0)
-  })
-
-  it("blocks scope tag promotion when the mapped group cannot be read", async () => {
-    const context = targeted()
-    const folder = "ScopeTags"
-    context.dev.collection(typeForFolder(folder)!.path).set("4", {
-      id: "4", displayName: "Pilot",
-      assignments: [{ target: { "@odata.type": "#microsoft.graph.scopeTagGroupAssignmentTarget", entraObjectId: SOURCE_GROUP, targetType: "device" } }],
-    })
-    context.prod.groupsForbidden = true
-    const response = await context.post({
-      action: "plan", title: "Promote scope tag", includeAssignments: true,
-      items: [{ sourceId: "4", folder }], mappings: TARGETING_MAPPINGS,
-    })
-    expect(response.status).toBe(200)
-    const promotion = response.body.promotion as PromotionRecord
-    expect(promotion).toMatchObject({ status: "blocked", changeSetId: null })
-    expect(promotion.items[0]).toMatchObject({
-      references: [expect.objectContaining({ kind: "group", sourceId: SOURCE_GROUP, targetId: TARGET_GROUP, state: "mapped-unverified" })],
-      findings: expect.arrayContaining([{ code: "unknown-membership", severity: "blocking", message: GROUP_CHECK_REQUIRED }]),
-    })
     expect(context.prod.writeCount()).toBe(0)
   })
 

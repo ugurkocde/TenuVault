@@ -1,10 +1,10 @@
+import { bindRestoreConnection } from "../../restore/dispatch"
 import { AuditEventType, AuditResult, AuditSeverity, type CreateAuditLogInput } from "../../../portal/lib/audit/types"
 import type { GraphCall } from "../../../portal/lib/policies/graph-restore"
 import { GROUP_CHECK_GUIDANCE, GROUP_CHECK_REQUIRED } from "../../../shared/group-access"
 import { changeSetTitle } from "../../../shared/sync-wording"
+import { assignmentsUnread } from "../../../shared/intune/read"
 import { typeForFolder, type IntuneType, type Item } from "../../../shared/intune/registry"
-import { isScopeTagGroupTarget } from "../../../shared/intune/restore-assignments"
-import { manualRollbackNote } from "../../../shared/intune/rollback-support"
 import { isGraphId } from "../../../shared/security"
 import { replaceTenantVariables } from "../../../shared/oib/variables"
 import { PlanRequired } from "../../../shared/plans"
@@ -144,6 +144,8 @@ export interface OperationPreview {
   blockers: string[]
   warnings: string[]
   irreversible: string[]
+  /** Direct assignments now and after the write, when the operation sets them. `current` is null when they could not be read. */
+  assignments?: { current: Item[] | null; proposed: Item[]; same: boolean }
   result: OperationResult
 }
 
@@ -244,8 +246,8 @@ function recoveryScope(record: Pick<ChangeSetRecord, "kind" | "rollbackOf">): Re
 
 /** Checks the CIS Benchmarks plan immediately before every Graph attempt made through this caller. */
 function gatedGraph(graph: GraphCall, workflow: string, tenantId: string, recovery = false): GraphCall {
-  if (workflow !== "cis-remediation" || recovery) return graph
-  return async (method, path, body, callOptions) => {
+  if (workflow !== "cis-remediation" || recovery) return bindRestoreConnection(graph, tenantId)
+  return bindRestoreConnection(async (method, path, body, callOptions) => {
     requireCisChangeSetEnabled(workflow, tenantId)
     return graph(method, path, body, {
       ...callOptions,
@@ -254,7 +256,7 @@ function gatedGraph(graph: GraphCall, workflow: string, tenantId: string, recove
         requireCisChangeSetEnabled(workflow, tenantId)
       },
     })
-  }
+  }, tenantId)
 }
 
 /** Graph failures become plain 502 answers; plan and feature errors pass through. */
@@ -326,9 +328,8 @@ export async function createChangeSet(deps: FeatureDeps, tenantId: string, input
   const operations: ChangeOperation[] = []
   const entries: ChangeSetContent["entries"] = {}
   const seenTargets = new Set<string>()
-  const isPromotion = input.kind !== "rollback" && (input.origin?.workflow === "promotion" || input.origin?.workflow === "sync")
   for (const [index, operation] of input.operations.entries()) {
-    const unsupported = unsupportedReason(operation.folder, operation.action, isPromotion)
+    const unsupported = unsupportedReason(operation.folder, operation.action)
     if (unsupported) throw new FeatureError(unsupported)
     const type = typeOf(operation.folder)
     const key = `op-${index + 1}`
@@ -445,8 +446,7 @@ function integrity(deps: FeatureDeps, tenantId: string, record: ChangeSetRecord)
 async function rollbackGroupBlockers(graph: GraphCall, tenant: string, assignments: Item[] | null | undefined, permissionMessage = GROUP_CHECK_REQUIRED): Promise<string[]> {
   const ids = new Set<string>()
   for (const assignment of assignments ?? []) {
-    const target = assignment.target as Item | undefined
-    const groupId = target && (isScopeTagGroupTarget(target) ? target.entraObjectId : target.groupId)
+    const groupId = (assignment.target as Item | undefined)?.groupId
     if (typeof groupId === "string" && groupId) ids.add(groupId.toLowerCase())
   }
   const groups = await Promise.all([...ids].map(async (id) => ({ id, ...await groupState(graph, id) })))
@@ -454,14 +454,20 @@ async function rollbackGroupBlockers(graph: GraphCall, tenant: string, assignmen
   if (groups.some((group) => group.state === "unknown")) blockers.push(permissionMessage)
   const missing = groups.filter((group) => group.state === "missing").map((group) => group.id)
   if (missing.length) {
-    const subject = missing.length === 1 ? "1 group" : `${missing.length} groups`
-    const verb = missing.length === 1 ? "exists" : "exist"
-    blockers.push(`${subject} this policy was assigned to before no longer ${verb} in ${tenant}: ${missing.join(", ")}. Restore any recoverable groups in Entra (eligible groups keep their ID for 30 days), or restore this policy and its assignments manually.`)
+    blockers.push(missing.length === 1
+      ? `1 group this policy was assigned to before no longer exists in ${tenant}: ${missing[0]}. Restore any recoverable groups in Entra (eligible groups keep their ID for 30 days), or restore this policy and its assignments manually.`
+      : `${missing.length} groups this policy was assigned to before no longer exist in ${tenant}: ${missing.join(", ")}. Restore any recoverable groups in Entra (eligible groups keep their ID for 30 days), or restore this policy and its assignments manually.`)
   }
   for (const group of groups) {
     if (group.state === "unassignable") blockers.push(`Intune cannot assign "${group.name ?? group.id}": it is a distribution list.`)
   }
   return blockers
+}
+
+/** What a write does to the direct assignments. A new object has none yet. */
+function previewAssignments(type: IntuneType, live: Item | null, reviewed: Item[]): NonNullable<OperationPreview["assignments"]> {
+  const current = live && (assignmentsUnread(type, live) || !Array.isArray(live.assignments)) ? null : assignmentTargets(live?.assignments)
+  return { current, proposed: assignmentTargets(reviewed), same: current !== null && sameAssignments(reviewed, current) }
 }
 
 /**
@@ -510,6 +516,7 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
       blockers,
       warnings,
       irreversible: irreversibleSteps(operation),
+      ...(operation.setsAssignments ? { assignments: previewAssignments(type, observed.snapshot, entries[operation.key]?.assignments ?? []) } : {}),
       result: record.results[operation.key] ?? emptyResult(),
     })
   }
@@ -684,7 +691,7 @@ async function reconcile(graph: GraphCall, type: IntuneType, operation: ChangeOp
   const reconcileProposed = (id: string, live: Item, previousAssignments: Item[] | null): Reconciled | undefined => {
     if (!matchesProposed(type, entry.body ?? {}, live)) return
     if (entry.assignments === null || sameAssignments(entry.assignments, live.assignments)) return { decision: "verified", objectId: id, readBack: "match", readBackHash: snapshotHash(type, live) }
-    if (!recovery) return
+    if (!recovery) return { decision: "stop", status: "uncertain", message: "The configuration matches the review, but the live assignments differ. Review the assignments in Intune.", objectId: id }
     if (previousAssignments && Array.isArray(live.assignments) && sameAssignments(previousAssignments, live.assignments)) return { decision: "write", resumeAssignmentId: id }
     return { decision: "stop", status: "uncertain", message: "The configuration matches the review, but the live assignments could not be confirmed as unchanged. Review the policy in Intune and restore its assignments manually.", objectId: id }
   }
@@ -711,8 +718,8 @@ async function reconcile(graph: GraphCall, type: IntuneType, operation: ChangeOp
       if (proposed) return proposed
     }
     const sanitized = sanitizeSnapshot(type, live!).snapshot
-    const before = captured.body ? operationFingerprint(operation.action, { snapshot: captured.body, sameNameIds: [] }, type.folder) : "missing"
-    if (operationFingerprint(operation.action, { snapshot: sanitized, sameNameIds: [] }, type.folder) === before) return { decision: "write" }
+    const before = captured.body ? operationFingerprint(operation.action, { snapshot: captured.body, sameNameIds: [] }) : "missing"
+    if (operationFingerprint(operation.action, { snapshot: sanitized, sameNameIds: [] }) === before) return { decision: "write" }
     if (operation.action === "update") return { decision: "stop", status: "uncertain", message: "The object holds neither the captured nor the proposed state, so an earlier attempt may have written part of the update. It is not written again; review it in Intune or roll it back to the captured state.", objectId: operation.targetId }
     return { decision: "stop", status: "failed", message: "The object changed after the review and holds neither the captured nor the proposed state. Create a fresh review.", objectId: operation.targetId }
   } catch (error) {
@@ -766,6 +773,11 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
     if (record.status === "applied") throw new FeatureError("This change set was already applied and verified.", 409)
     const review = record.review
     if (!review || review.decision !== "approved") throw new FeatureError("This change set is not approved.", 409)
+    // A change set approved before a type lost its restore capability is refused whole, before anything is claimed or written.
+    for (const operation of record.operations) {
+      const unsupported = unsupportedReason(operation.folder, operation.action)
+      if (unsupported) throw new FeatureError(unsupported, 409)
+    }
     if (input.contentHash !== record.contentHash || review.contentHash !== record.contentHash) markStale(deps, tenant, id, "The content changed after approval.", actor)
     const { entries, problem } = integrity(deps, tenant, record)
     if (problem) markStale(deps, tenant, id, problem, actor)
@@ -935,7 +947,7 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
         continue
       }
       if (outcome.state === "rejected") {
-        saveResult(deps, tenant, id, operation.key, { ...attempt, status: "failed", objectId: outcome.objectId, message: `Microsoft Graph rejected the write; nothing was changed. ${outcome.message}`, at: at() }, actor, `${operation.name} was rejected`)
+        saveResult(deps, tenant, id, operation.key, { ...attempt, status: "failed", objectId: outcome.objectId, message: outcome.notSent ? `Not sent, nothing was changed. ${outcome.message}` : `Microsoft Graph rejected the write; nothing was changed. ${outcome.message}`, at: at() }, actor, `${operation.name} was rejected`)
         continue
       }
       if (outcome.state === "unknown") {
@@ -990,11 +1002,6 @@ function inverseOperations(deps: FeatureDeps, tenantId: string, record: ChangeSe
     const object = record.preChange.objects.find((entry) => entry.key === operation.key)
     const snapshot = captured[operation.key]?.body ?? null
     if (result.status === "pending" || result.status === "failed") continue
-    const inverseAction = operation.action === "create" ? "delete" : operation.action === "update" ? "update" : "create"
-    if (unsupportedReason(operation.folder, inverseAction)) {
-      manual.push(manualRollbackNote(operation.name))
-      continue
-    }
     const warnings = result.status === "verified" ? [] : [`The outcome of "${operation.name}" was ${result.status}; the rollback is based on the captured state and live state is re-read at review.`]
     const source = { tenantId: record.targetTenantId, objectId: operation.targetId, version: record.preChange.capturedAt, label: `Pre-change capture of "${record.title}"` }
     if (operation.action === "create") {
@@ -1033,7 +1040,6 @@ export async function previewRollback(deps: FeatureDeps, tenantId: string, id: s
   const graph = await reader(deps, tenantId, { changeSetId: record.id })
   const tenantName = deps.tenant(tenantId)?.name || tenantId
   const operations: RollbackPreview["operations"] = []
-  const irreversible: string[] = []
   for (const input of inputs) {
     const type = typeOf(input.folder)
     let live: Item | null = null
@@ -1053,15 +1059,13 @@ export async function previewRollback(deps: FeatureDeps, tenantId: string, id: s
         asFeatureError(error, "The destination groups could not be read.")
       }
     }
-    const name = input.name ?? String(input.proposed?.[type.nameKey] ?? "")
-    operations.push({ key: input.key, action: input.action, name, targetId: input.targetId ?? null, blocked, warnings, diff })
-    if (!blocked) irreversible.push(...irreversibleSteps({ folder: input.folder, action: input.action, name, setsAssignments: false }))
+    operations.push({ key: input.key, action: input.action, name: input.name ?? String(input.proposed?.[type.nameKey] ?? ""), targetId: input.targetId ?? null, blocked, warnings, diff })
   }
   return {
     changeSetId: record.id,
     operations,
     manual,
-    irreversible,
+    irreversible: operations.filter((operation) => !operation.blocked).flatMap((operation) => irreversibleSteps({ action: operation.action, name: operation.name, setsAssignments: false })),
     unsupportedRecovery: UNSUPPORTED_RECOVERY,
     notice: "Rollback writes the captured pre-change state back as a new reviewed change set. It is not an atomic transaction and does not guarantee the previous state on devices.",
   }

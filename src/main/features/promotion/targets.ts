@@ -6,12 +6,11 @@ import { GROUP_CHECK_REQUIRED } from "../../../shared/group-access"
 import { toGroup } from "../../oib/assignments"
 import { itemName, typeForFolder, type IntuneType, type Item } from "../../../shared/intune/registry"
 import { isGraphId, isGuid } from "../../../shared/security"
-import type { Plan } from "../../../shared/plans"
 import type { FeatureDeps } from "../deps"
 import { FeatureError } from "../route"
 import { createListingMemo, GraphReadError, getOne, listAll, readCurrent, sameNameIds, type ListingMemo } from "../change-sets/graph"
 import { containsRedaction, hashOf, sanitizeSnapshot, unsupportedReason } from "../change-sets/model"
-import { extractReferences, referenceFindings, resolveReferences, scopeTagKey, translate, type DependencyFinding, type Mapping, type ReferenceKind, type ReferenceResolution, type TargetReads } from "./mapping"
+import { extractReferences, referenceFindings, resolveReferences, translate, type DependencyFinding, type Mapping, type ReferenceKind, type ReferenceResolution, type TargetReads } from "./mapping"
 
 /**
  * Destination resolution for promotion (#145) against live destination objects.
@@ -33,8 +32,6 @@ export interface ResolveInput {
   dropUnsupportedExclusions: boolean
   acknowledgeRedacted?: boolean
   mappings: Mapping[]
-  /** Folder and source ID keys for items being written in this plan. */
-  selectedItems?: ReadonlySet<string>
   /** A source snapshot already read and sanitized. */
   sourceSnapshot: Item
 }
@@ -56,20 +53,19 @@ const LISTS: Record<Exclude<ReferenceKind, "group">, { path: string; select: str
   reusableSetting: { path: "deviceManagement/reusablePolicySettings", select: "id,displayName,settingDefinitionId,lastModifiedDateTime,version" },
 }
 
-/**
- * Checks the source tenant of a two-tenant action. The source must be passed in
- * `targetTenants` so the route checked its license; on Pro both tenants must be covered by
- * the same license, or each by a Pro trial. MSP bulk or portfolio endpoints are not involved.
- */
-export function requireSourceTenant(context: { tenantId: string; plan: Plan; deps: FeatureDeps; targetTenants: string[] }, sourceTenantId: unknown, options: { distinct?: boolean } = {}): string {
+/** Requires a distinct source whose feature access the route has checked. */
+export function requireOtherTenant(context: { tenantId: string; targetTenants: string[] }, sourceTenantId: unknown): string {
   if (!isGuid(sourceTenantId)) throw new FeatureError("Choose the source tenant.")
   const source = sourceTenantId.toLowerCase()
-  if (source === context.tenantId) {
-    if (options.distinct) throw new FeatureError("Choose a source tenant different from the destination.")
-    return source
-  }
+  if (source === context.tenantId) throw new FeatureError("Choose a source tenant different from the destination.")
   if (!context.targetTenants.includes(source)) throw new FeatureError("The source tenant must be named in targetTenants so its license is checked.")
-  if (context.plan === "pro" && !context.deps.sameLicense(source, context.tenantId)) throw new FeatureError("On Pro, both tenants must be the two tenants covered by the same license, or two tenants that each run a Pro trial.", 403)
+  return source
+}
+
+/** Dev to Prod checks the same entitlement rule as single-target Copy to Tenants. */
+export function requireSourceTenant(context: { tenantId: string; deps: FeatureDeps; targetTenants: string[] }, sourceTenantId: unknown): string {
+  const source = requireOtherTenant(context, sourceTenantId)
+  if (!context.deps.proPair(source, context.tenantId)) throw new FeatureError("Both tenants need an active Pro or MSP plan, including Pro trials.", 403)
   return source
 }
 
@@ -99,6 +95,45 @@ async function names(graph: GraphCall, kind: Exclude<ReferenceKind, "group">, me
     if (error instanceof GraphReadError && (error.status === 401 || error.status === 403)) return null
     throw error
   }
+}
+
+/**
+ * Findings for mapped filters of another platform or management type than the source's: Intune refuses
+ * them after the settings are written. A source filter that cannot be read cannot be compared, so it blocks too.
+ */
+async function filterKindFindings(source: GraphCall, target: GraphCall, references: ReferenceResolution[], listings: TargetListings): Promise<DependencyFinding[]> {
+  const mapped = references.filter((reference) => reference.kind === "filter" && reference.state === "mapped")
+  if (!mapped.length) return []
+  const kinds = async (graph: GraphCall, memo: ListingMemo) => new Map((await listAll(graph, `${LISTS.filter.path}?$select=id,platform,assignmentFilterManagementType`, memo)).flatMap((item) => typeof item.platform === "string" ? [[String(item.id).toLowerCase(), `${item.platform}/${item.assignmentFilterManagementType === "apps" ? "apps" : "devices"}`] as const] : []))
+  const [from, to] = await Promise.all([kinds(source, listings.source).catch((error: unknown) => {
+    if (error instanceof GraphReadError && (error.status === 401 || error.status === 403)) return new Map<string, string>()
+    throw error
+  }), kinds(target, listings.target)])
+  return mapped.flatMap((reference): DependencyFinding[] => {
+    const wanted = from.get(reference.sourceId.toLowerCase())
+    if (!wanted) return [{ code: "rejected-mapping", severity: "blocking", message: `The assignment filter "${reference.sourceName ?? reference.sourceId}" could not be read in the source tenant, so its mapping cannot be checked.` }]
+    if (wanted === to.get(reference.targetId!.toLowerCase())) return []
+    return [{ code: "rejected-mapping", severity: "blocking", message: `The assignment filter "${reference.targetName ?? reference.targetId}" is for another platform or management type than "${reference.sourceName ?? reference.sourceId}". Map a filter of the same kind.` }]
+  })
+}
+
+/** Names of the groups and filters these assignments use, by lower-case ID. An ID that cannot be read has none. */
+export async function assignmentNames(graph: GraphCall, assignments: Item[], known: ReferenceResolution[]): Promise<Record<string, string>> {
+  const found = new Map(known.flatMap((reference) => reference.targetId && reference.targetName ? [[reference.targetId.toLowerCase(), reference.targetName] as const] : []))
+  const ids = (field: string) => [...new Set(assignments.flatMap((assignment) => {
+    const id = (assignment.target as Item | undefined)?.[field]
+    return typeof id === "string" && id && !found.has(id.toLowerCase()) ? [id.toLowerCase()] : []
+  }))]
+  const [groups, filters] = [ids("groupId"), ids("deviceAndAppManagementAssignmentFilterId")]
+  const [states, filterNames] = await Promise.all([
+    groups.length ? readGroupStates(graph, groups) : new Map<string, GroupState>(),
+    filters.length ? names(graph, "filter").catch(() => null) : null,
+  ])
+  for (const id of groups) if (states.get(id)?.name) found.set(id, states.get(id)!.name!)
+  for (const id of filters) if (filterNames?.get(id)) found.set(id, filterNames.get(id)!)
+  // Two objects can share a name; then a part of the ID tells them apart.
+  const shared = [...found.values()].filter((name, index, all) => all.indexOf(name) !== index)
+  return Object.fromEntries([...found].map(([id, name]) => [id, shared.includes(name) ? `${name} (${id.slice(0, 8)})` : name]))
 }
 
 /** Whether the tenant can verify the group and whether Intune can assign it. */
@@ -132,7 +167,7 @@ export async function targetStateHash(graph: GraphCall, reads: TargetReads, poli
   if (reads.policyId && reads.policyFolder) {
     const type = typeForFolder(reads.policyFolder)!
     const policy = policySnapshot === undefined ? await readCurrent(graph, type, reads.policyId) : policySnapshot
-    state.policyScopeTags = policy ? policy[scopeTagKey(type)] ?? null : "missing"
+    state.policyScopeTags = policy ? policy.roleScopeTagIds ?? null : "missing"
     if (reads.requireUnredacted) {
       const sanitized = policy ? sanitizeSnapshot(type, policy) : null
       state.policyRedacted = sanitized ? sanitized.redacted || containsRedaction(sanitized.snapshot) : null
@@ -166,66 +201,37 @@ export async function targetStateHash(graph: GraphCall, reads: TargetReads, poli
   return hashOf(state)
 }
 
-/** Refuse a copy or replacement whose complete configuration this workflow cannot replay. */
+const SCRIPT_TYPES = new Set(["PowerShellScripts", "ShellScripts", "Remediations"])
+const filled = (value: unknown): boolean => typeof value === "string" && !!value.trim()
+
+/** Why the object's whole configuration cannot be copied or replaced. */
 function portabilityBlocker(type: IntuneType, snapshot: Item): string | undefined {
-  if (type.folder === "ScopeTags" || type.folder === "Remediations") {
-    const skipped = type.skip?.(snapshot)
-    if (skipped) return `${skipped} cannot be copied or replaced.`
-  }
-  if (type.folder === "PowerShellScripts" || type.folder === "ShellScripts") {
-    if (typeof snapshot.scriptContent !== "string" || !snapshot.scriptContent.trim()) return "Intune did not provide the script content."
-  }
   if (type.folder === "Remediations") {
-    if (snapshot.deviceHealthScriptType !== "deviceHealthScript") return "Only custom remediation scripts can be copied."
-    if (typeof snapshot.detectionScriptContent !== "string" || !snapshot.detectionScriptContent.trim()
-      || (snapshot.remediationScriptContent !== null && typeof snapshot.remediationScriptContent !== "string")) {
-      return "Intune did not provide the complete remediation script content."
-    }
+    if (type.skip?.(snapshot) || snapshot.deviceHealthScriptType !== "deviceHealthScript") return "Only custom remediations can be copied."
+    if (!filled(snapshot.detectionScriptContent)) return "Intune did not return the detection script."
   }
-  if (type.folder === "GroupPolicyConfigurations") {
-    const values = snapshot.definitionValues
-    if (snapshot.policyConfigurationIngestionType === "custom" || snapshot.policyConfigurationIngestionType === "mixed"
-      || !Array.isArray(values) || (values as Item[]).some((value) => {
-        const definition = value.definition as Item | undefined
-        return definition?.policyType !== "admxBacked" || !isGraphId(definition.id)
-          || (value.configurationType != null && value.configurationType !== "policy")
-      })) {
-      return "Only administrative templates with confirmed built-in definitions can be copied."
-    }
-    if ((values as Item[]).some(({ presentationValues }) => presentationValues != null
-      && (!Array.isArray(presentationValues) || (presentationValues as Array<Item | null>).some((value) =>
-        !isGraphId((value?.presentation as Item | undefined)?.id))))) {
-      return "Every administrative template presentation value needs a valid built-in presentation ID."
-    }
+  if ((type.folder === "PowerShellScripts" || type.folder === "ShellScripts") && !filled(snapshot.scriptContent)) return "Intune did not return the script."
+  return undefined
+}
+
+/** What Intune does not change on an existing object, checked in a lab tenant on 2026-12-23. */
+function immutableDifference(type: IntuneType, source: Item, target: Item): string | undefined {
+  if (type.folder === "FeatureUpdateProfiles" && (source.installLatestWindows10OnWindows11IneligibleDevice ?? false) !== (target.installLatestWindows10OnWindows11IneligibleDevice ?? false)) {
+    return "Intune cannot change the Windows 10 fallback of an existing feature update profile. Set it to the same value in both tenants by creating the profile again."
+  }
+  if (type.folder === "Remediations" && !filled(source.description) && filled(target.description)) {
+    return "Intune cannot clear the description of an existing remediation. Add a description in the source, or clear it in the target first."
   }
   return undefined
 }
 
 function featureUpdateWarnings(snapshot: Item, now: number): DependencyFinding[] {
-  const findings: DependencyFinding[] = []
   const past = (date: unknown) => typeof date === "string" && Date.parse(date) < now
-  if (past(snapshot.endOfSupportDate)) {
-    findings.push({ code: "feature-update-dates", severity: "warning", message: `"${snapshot.featureUpdateVersion}" is past its end of support (${snapshot.endOfSupportDate}). Review the Windows version before copying.` })
-  }
-  const rollout = snapshot.rolloutSettings as Item | undefined
-  for (const [field, label] of [["offerStartDateTimeInUTC", "start"], ["offerEndDateTimeInUTC", "end"]] as const) {
-    const date = rollout?.[field]
-    if (past(date)) findings.push({ code: "feature-update-dates", severity: "warning", message: `The rollout ${label} date (${date}) is in the past. Review the rollout schedule before copying.` })
-  }
+  const findings: DependencyFinding[] = []
+  if (past(snapshot.endOfSupportDate)) findings.push({ code: "feature-update-dates", severity: "warning", message: `"${String(snapshot.featureUpdateVersion)}" is past its end of support. Check the Windows version before you copy the profile.` })
+  const rollout = (snapshot.rolloutSettings ?? {}) as Item
+  if (past(rollout.offerStartDateTimeInUTC) || past(rollout.offerEndDateTimeInUTC)) findings.push({ code: "feature-update-dates", severity: "warning", message: "A rollout date of this feature update profile is in the past. Check the schedule before you copy the profile." })
   return findings
-}
-
-function immutableDifference(type: IntuneType, source: Item, target: Item): string | undefined {
-  if (type.folder === "AssignmentFilters" && (source.platform !== target.platform || source.assignmentFilterManagementType !== target.assignmentFilterManagementType)) {
-    return "The assignment filter must have the same platform and management type. Choose a matching filter or create a new one."
-  }
-  if (type.folder === "FeatureUpdateProfiles" && (source.installLatestWindows10OnWindows11IneligibleDevice ?? false) !== (target.installLatestWindows10OnWindows11IneligibleDevice ?? false)) {
-    return "Intune cannot change the Windows 10 fallback on an existing feature update profile. Choose a profile with the same fallback setting or create a new one."
-  }
-  if (type.folder === "Remediations" && source.deviceHealthScriptType !== target.deviceHealthScriptType) {
-    return "Intune cannot change the script type of an existing remediation. Choose the same script type or create a new item."
-  }
-  return undefined
 }
 
 /**
@@ -258,28 +264,18 @@ export async function resolveTarget(deps: FeatureDeps, destinationTenantId: stri
   const sanitized = sanitizeSnapshot(type, input.sourceSnapshot)
   const sourceSnapshot = sanitized.snapshot
   const findings: DependencyFinding[] = []
-  const unsupported = unsupportedReason(type.folder, input.targetObjectId ? "update" : "create", true)
+  const unsupported = unsupportedReason(type.folder, input.targetObjectId ? "update" : "create")
   if (unsupported) findings.push({ code: "unsupported-type", severity: "blocking", message: unsupported })
+
   if (type.folder === "FeatureUpdateProfiles") findings.push(...featureUpdateWarnings(sourceSnapshot, deps.now().getTime()))
+  if (SCRIPT_TYPES.has(type.folder)) findings.push({ code: "script-content", severity: "warning", message: "The script is copied as it is. Check it for passwords and for values that belong to the source tenant." })
 
   const targetPolicy = input.targetObjectId ? await read("The destination object", () => readCurrent(targetGraph, type, input.targetObjectId!)) : null
-  const sourceBlocker = portabilityBlocker(type, sourceSnapshot)
-  const destinationBlocker = targetPolicy && portabilityBlocker(type, targetPolicy)
-  const updateBlocker = targetPolicy && immutableDifference(type, sourceSnapshot, targetPolicy)
-  for (const [side, blocker] of [["Source", sourceBlocker], ["Destination", destinationBlocker ?? updateBlocker]]) {
-    if (blocker) findings.push({ code: "unsupported-type", severity: "blocking", message: `${side}: ${blocker}` })
-  }
-  const tagKey = scopeTagKey(type)
-  const tags = sourceSnapshot[tagKey]
-  const targetTags = targetPolicy?.[tagKey]
-  const sourceTags = Array.isArray(tags) ? tags.map(String) : []
-  const destinationTags = Array.isArray(targetTags) ? targetTags.map(String) : []
-  const extracted = extractReferences(type, sourceSnapshot, input.includeAssignments)
-  const sameRun = extracted.flatMap(({ kind, sourceId }) => {
-    const folder = kind === "filter" ? "assignmentfilters" : kind === "scopeTag" ? "scopetags" : null
-    return folder && input.selectedItems?.has(`${folder}:${sourceId.toLowerCase()}`) ? [{ kind, sourceId }] : []
-  })
-  const references = extracted.filter((reference) => !input.targetObjectId || reference.kind !== "scopeTag")
+  const blocker = portabilityBlocker(type, sourceSnapshot) ?? (targetPolicy ? portabilityBlocker(type, targetPolicy) ?? immutableDifference(type, sourceSnapshot, targetPolicy) : undefined)
+  if (blocker) findings.push({ code: "unsupported-type", severity: "blocking", message: blocker })
+  const sourceTags = Array.isArray(sourceSnapshot.roleScopeTagIds) ? sourceSnapshot.roleScopeTagIds.map(String) : []
+  const destinationTags = Array.isArray(targetPolicy?.roleScopeTagIds) ? targetPolicy.roleScopeTagIds.map(String) : []
+  const references = extractReferences(sourceSnapshot, input.includeAssignments).filter((reference) => !input.targetObjectId || reference.kind !== "scopeTag")
   const kinds = new Set(references.map((reference) => reference.kind))
   const targetObjects: Partial<Record<ReferenceKind, Map<string, string> | null>> = {}
   const sourceNames: Partial<Record<ReferenceKind, Map<string, string>>> = {}
@@ -309,21 +305,14 @@ export async function resolveTarget(deps: FeatureDeps, destinationTenantId: stri
       return new Map(groups.flatMap((group) => typeof group.id === "string" ? [[group.id.toLowerCase(), String(group.displayName ?? "")]] : []))
     })
   }
-  findings.push(...referenceFindings(resolutions.filter(({ kind, sourceId, state }) =>
-    !sameRun.some((reference) => reference.kind === kind && reference.sourceId === sourceId)
-      && (input.verifyAssignments || kind !== "scopeTag" || state === "mapped-unverified"))))
+  findings.push(...referenceFindings(resolutions.filter((reference) => input.verifyAssignments || reference.kind !== "scopeTag" || reference.state === "mapped-unverified"), input.verifyAssignments))
   if (input.verifyAssignments) {
-    if (type.assign && (assignmentsUnread(type, sourceSnapshot) || !Array.isArray(sourceSnapshot.assignments))) {
+    findings.push(...await read("Assignment filters", () => filterKindFindings(sourceGraph, targetGraph, resolutions, { source: sourceListings, target: targetListings })))
+    if (assignmentsUnread(type, sourceSnapshot) || !Array.isArray(sourceSnapshot.assignments)) {
       findings.push({ code: "unsupported-target", severity: "blocking", message: "Source assignments could not be read. Check the source policy before copying its assignments." })
     }
   }
-  for (const { kind, sourceId } of sameRun) {
-    const name = sourceNames[kind]?.get(sourceId.toLowerCase()) || sourceId
-    findings.push({ code: "ordering", severity: "blocking", message: `Copy the ${kind === "filter" ? "assignment filter" : "scope tag"} "${name}" first, then copy this policy in a second run.` })
-  }
-  const translated = sameRun.length
-    ? { body: null, assignments: null, findings: [] }
-    : translate(type, sourceSnapshot, resolutions, { includeAssignments: input.includeAssignments, dropUnsupportedExclusions: input.dropUnsupportedExclusions, destinationSnapshot: input.targetObjectId ? targetPolicy : undefined, acknowledgeRedacted: input.acknowledgeRedacted, verifyScopeTags: input.verifyAssignments })
+  const translated = translate(type, sourceSnapshot, resolutions, { includeAssignments: input.includeAssignments, dropUnsupportedExclusions: input.dropUnsupportedExclusions, destinationSnapshot: input.targetObjectId ? targetPolicy : undefined, acknowledgeRedacted: input.acknowledgeRedacted, verifyReferences: input.verifyAssignments })
   findings.push(...translated.findings)
 
   if (input.targetObjectId && !targetPolicy) findings.push({ code: "missing-mapping", severity: "blocking", message: "The chosen destination object does not exist in the destination tenant." })

@@ -1,6 +1,7 @@
+import { uiText } from "@desktop/lib/i18n"
 import { useCallback, useEffect, useState } from "react"
 import type { Tenant } from "~/contexts/TenantContext"
-import { parseCloudSetup, type CloudBackupConfig, type CloudBackupStatus } from "../../shared/cloud-backup"
+import { parseCloudSetup, type CloudBackupConfig, type CloudBackupStatus, type SecondaryCopyStatus } from "../../shared/cloud-backup"
 import { bridge } from "./bridge"
 
 /**
@@ -36,6 +37,8 @@ export async function clearCloudConfig(tenantId: string): Promise<void> {
 export interface CloudBackupState {
   config: CloudBackupConfig | null
   status: CloudBackupStatus | null
+  /** The newest second copy of any run, also when only backup profiles have run. */
+  secondaryCopy: SecondaryCopyStatus | "unavailable" | null
   /** The last status read failure. While set, `status` may be stale, never "no cloud backups". */
   statusError: string | null
   refresh: () => void
@@ -48,14 +51,25 @@ export function useCloudBackup(tenant: Tenant | null | undefined, explicitTenant
   const tenantId = tenant?.credentials?.tenantId ?? explicitTenantId ?? ""
   const [config, setConfig] = useState<CloudBackupConfig | null>(null)
   const [status, setStatus] = useState<CloudBackupStatus | null>(null)
+  const [secondaryCopy, setSecondaryCopy] = useState<CloudBackupState["secondaryCopy"]>(null)
   const [statusError, setStatusError] = useState<string | null>(null)
   const [refreshes, setRefreshes] = useState(0)
 
   useEffect(() => {
     setConfig(tenantId ? readCloudConfig(tenantId) : null)
     setStatus(null)
+    setSecondaryCopy(null)
     setStatusError(null)
   }, [tenantId])
+
+  useEffect(() => bridge.hostedSettings?.onApplied((event) => {
+    if (event.tenantId === tenantId.toLowerCase() && event.result.items.some(({ id }) => id === `${event.tenantId}:cloudBackup`)) {
+      setConfig(readCloudConfig(tenantId))
+      setStatus(null)
+      setSecondaryCopy(null)
+      setStatusError(null)
+    }
+  }), [tenantId])
 
   useEffect(() => {
     if (!tenant?.credentials || !tenant.resources?.storageAccountName || !config) return
@@ -67,10 +81,11 @@ export function useCloudBackup(tenant: Tenant | null | undefined, explicitTenant
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ...tenant.credentials, ...tenant.resources }),
         })
-        const data = (await response.json()) as { cloudStatus?: CloudBackupStatus | null; error?: string }
+        const data = (await response.json()) as { cloudStatus?: CloudBackupStatus | null; secondaryCopy?: SecondaryCopyStatus | null; secondaryCopyUnavailable?: boolean; error?: string }
         if (cancelled) return
-        if (!response.ok) throw new Error(data.error ?? "Cloud backup status could not be read.")
+        if (!response.ok) throw new Error(data.error ?? uiText("cloudBackup.cloudBackupStatusCouldNot"))
         setStatus(data.cloudStatus ?? null)
+        setSecondaryCopy(data.secondaryCopyUnavailable ? "unavailable" : data.secondaryCopy ?? null)
         setStatusError(null)
       } catch (error) {
         if (!cancelled) setStatusError(error instanceof Error ? error.message : String(error))
@@ -88,7 +103,8 @@ export function useCloudBackup(tenant: Tenant | null | undefined, explicitTenant
     await clearCloudConfig(tenantId)
     setConfig(null)
     setStatus(null)
+    setSecondaryCopy(null)
   }, [tenantId])
 
-  return { config, status, statusError, refresh: () => setRefreshes((count) => count + 1), save, clear }
+  return { config, status, secondaryCopy, statusError, refresh: () => setRefreshes((count) => count + 1), save, clear }
 }

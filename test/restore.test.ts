@@ -33,6 +33,9 @@ describe('Policy copies', () => {
   it('accepts literal URL punctuation in filenames because fetch encodes each segment', () => {
     expect(validPolicyPath(`${backupId}/DeviceConfigurations/100% #policy.json`, backupId)).toBe(true)
   })
+  it.each(["\\", "\0", "\n", "\u001f"])("rejects backslashes and control characters in policy paths (%j)", char => {
+    expect(validPolicyPath(`${backupId}/DeviceConfigurations/name${char}.json`, backupId)).toBe(false)
+  })
   it('preserves nested polymorphic types without mutating snapshots', () => {
     const policy = { id: 'original', name: 'Catalog', settings: [{ id: '0', settingInstance: { '@odata.type': '#microsoft.graph.deviceManagementConfigurationChoiceSettingInstance', choiceSettingValue: { value: 'choice', children: [{ '@odata.type': '#microsoft.graph.deviceManagementConfigurationSimpleSettingInstance', simpleSettingValue: { '@odata.type': '#microsoft.graph.deviceManagementConfigurationIntegerSettingValue', value: 8 } }] } } }], assignments: [{ target: 'allDevices' }] }
     const original = structuredClone(policy)
@@ -90,6 +93,29 @@ describe('Restore results', () => {
     const result = await (await POST(request(body))).json()
     expect(result).toMatchObject({ success: false, status: mixed ? 'PartiallyCompleted' : 'AwaitingApproval', details: { failedCount: 0, approvalCount: mixed ? 1 : 2 } })
     expect(result.details.results.filter((item: { approval?: unknown }) => item.approval).every((item: { retryable?: boolean }) => item.retryable === false)).toBe(true)
+  })
+  it('names recovery drill copies with the [Drill] prefix', async () => {
+    mock(false)
+    const data = await (await POST(request({ ...body, prefix: '[Drill]', progressId: 'drill-progress-test' }))).json()
+    expect(data.message).toBe('Created 2 unassigned [Drill] copies; 0 failed')
+    expect(data.details.results.map((result: { policyId: string }) => result.policyId)).toEqual(['[Drill] One', '[Drill] Two'])
+    // Each copy is listed in the progress as soon as Graph returns its ID.
+    const { readProgress } = await import('../src/portal/lib/policies/restore-progress')
+    expect(readProgress('drill-progress-test')?.created).toEqual([
+      { path: `${backupId}/DeviceConfigurations/1.json`, policyId: '[Drill] One', policyName: '[Drill] One' },
+      { path: `${backupId}/DeviceConfigurations/2.json`, policyId: '[Drill] Two', policyName: '[Drill] Two' },
+    ])
+    for (const refused of [{ prefix: '' }, { prefix: '   ' }, { prefix: ' Prod' }, { prefix: 'x'.repeat(41) }, { prefix: 'Pro\nd' }, { prefix: 'Pro\u2028d' }, { prefix: '\u200b' }, { prefix: '\u3164' }, { prefix: 'Pro\u202ed' }, { prefix: '[Drill] June' }, { prefix: '[drill]' }, { prefix: '[Drill]June' }, { prefix: '\u200b[Drill]' }, { prefix: 42 }, { prefix: 'Prod', mode: 'replace' },
+      { prefix: 'Prod', targetTenants: [{ tenantId: '00000000-0000-0000-0000-000000000001', appId: '00000000-0000-0000-0000-000000000002' }] }, { prefix: '[Drill]', mode: 'replace' }, { prefix: '[Drill]', assignments: true }]) {
+      const response = await POST(request({ ...body, ...refused }))
+      expect(response.status).toBe(400)
+    }
+  })
+  it('names copies with the prefix the admin chose', async () => {
+    mock(false)
+    const data = await (await POST(request({ ...body, prefix: '[Restore 2026-12]' }))).json()
+    expect(data.message).toBe('Created 2 unassigned [Restore 2026-12] copies; 0 failed')
+    expect(data.details.results.map((result: { policyId: string }) => result.policyId)).toEqual(['[Restore 2026-12] One', '[Restore 2026-12] Two'])
   })
   it('follows all storage pages and reports complete success', async () => {
     mock(false)
@@ -170,7 +196,8 @@ describe('Copy to other tenants', () => {
       }
       throw new Error(`Unexpected request ${url}`)
     }))
-    const response = await POST(request({ ...body, restoreType: 'selective', selectedPolicies: [{ path }], mode: 'copy', targetTenants: targets.map(tenantId => ({ tenantId, appId: tenantId })) }))
+    const copyAll = (prefix?: string) => POST(request({ ...body, restoreType: 'selective', selectedPolicies: [{ path }], mode: 'copy', targetTenants: targets.map(tenantId => ({ tenantId, appId: tenantId })), prefix }))
+    const response = await copyAll()
     const data = await response.json()
     expect(data.message).toMatch(/^Copied 2 items to 2 tenants/)
     expect(data.details.results.map((r: any) => r.targetTenantId)).toEqual(targets)
@@ -182,61 +209,18 @@ describe('Copy to other tenants', () => {
       expect(copy).toMatchObject({ displayName: 'Firewall', roleScopeTagIds: ['0'] })
       expect(copy).not.toHaveProperty('assignments')
     }
+    // Only a recovery drill names its copies in another tenant.
+    expect((await copyAll('Prod')).status).toBe(400)
+    created.length = 0
+    expect((await copyAll('[Drill]')).status).toBe(200)
+    expect(created.map(copy => copy.body.displayName)).toEqual(['[Drill] Firewall', '[Drill] Firewall'])
   })
 
-  it('copies assignments only after each destination reference has a confirmed live mapping', async () => {
-    const targetTenantId = '33333333-3333-4333-8333-333333333333'
-    const sourceId = '11111111-1111-4111-8111-111111111111'
-    const targetId = '22222222-2222-4222-8222-222222222222'
-    const writes: Array<{ route: string; token: string; payload: unknown }> = []
-    let destinationSecurityGroup = false
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input))
-      if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: `token-${url.pathname.split('/')[1]}` })
-      if (url.hostname.endsWith('.blob.core.windows.net')) {
-        if (url.pathname.endsWith('/metadata.json')) return Response.json({ Status: 'Success', TenantId: body.tenantId })
-        return Response.json({ id: 'firewall', displayName: 'Firewall', '@odata.type': '#microsoft.graph.windows10CustomConfiguration', omaSettings: [], roleScopeTagIds: ['7'],
-          assignments: [{ target: { '@odata.type': '#microsoft.graph.groupAssignmentTarget', groupId: sourceId } }] })
-      }
-      const token = new Headers(init?.headers).get('Authorization') ?? ''
-      const destination = token === `Bearer token-${targetTenantId}`
-      if (url.pathname.startsWith('/beta/groups/')) {
-        const id = destination ? targetId : sourceId
-        return url.pathname.endsWith(`/${id}`)
-          ? Response.json({ id, displayName: 'Contoso pilot', securityEnabled: !destination || destinationSecurityGroup, groupTypes: [] })
-          : new Response(null, { status: 404 })
-      }
-      if (url.pathname === '/beta/deviceManagement/roleScopeTags') return Response.json({ value: [{ id: destination ? '8' : '7', displayName: 'Contoso IT' }] })
-      writes.push({ route: url.pathname, token, payload: JSON.parse(String(init?.body)) })
-      return Response.json({ id: 'copied-firewall' }, { status: 201 })
-    }))
-    const copy = (extra: object = {}) => POST(request({
-      ...body, restoreType: 'selective', selectedPolicies: [{ path }], mode: 'copy', assignments: true,
-      targetTenants: [{ tenantId: targetTenantId, appId: targetTenantId }], ...extra,
-    }))
-    expect((await copy()).status).toBe(409)
-    expect(writes).toEqual([])
-    const mapped = { assignmentMappings: { [targetTenantId]: [
-      { kind: 'group', sourceId, targetId, confirmed: true },
-      { kind: 'scopeTag', sourceId: '7', targetId: '8', confirmed: true },
-    ] } }
-    expect((await copy(mapped)).status).toBe(409)
-    expect(writes).toEqual([])
-    destinationSecurityGroup = true
-    const response = await copy(mapped)
-    expect(await response.json()).toMatchObject({ success: true, details: { restoredCount: 1 } })
-    expect(writes).toMatchObject([
-      { route: '/beta/deviceManagement/deviceConfigurations', token: `Bearer token-${targetTenantId}`, payload: { displayName: 'Firewall', roleScopeTagIds: ['8'] } },
-      { route: '/beta/deviceManagement/deviceConfigurations/copied-firewall/assign', token: `Bearer token-${targetTenantId}`,
-        payload: { assignments: [{ target: { groupId: targetId } }] } },
-    ])
-  })
-
-  it('refuses to copy to the source tenant or replace policies in another tenant', async () => {
+  it('refuses to copy to the source tenant or with assignments', async () => {
     vi.stubGlobal('fetch', vi.fn())
     const copy = (extra: object) => POST(request({ ...body, restoreType: 'selective', selectedPolicies: [{ path }], mode: 'copy', ...extra }))
     expect((await copy({ targetTenants: [{ tenantId: body.tenantId, appId: body.tenantId }] })).status).toBe(400)
-    expect((await copy({ mode: 'replace', targetTenants: [{ tenantId: '33333333-3333-3333-3333-333333333333', appId: '33333333-3333-3333-3333-333333333333' }] })).status).toBe(400)
+    expect((await copy({ assignments: true, targetTenants: [{ tenantId: '33333333-3333-3333-3333-333333333333', appId: '33333333-3333-3333-3333-333333333333' }] })).status).toBe(400)
   })
 })
 
@@ -275,6 +259,8 @@ describe('Replace in place with progress', () => {
     expect(graph).toContain('PATCH /beta/deviceManagement/deviceConfigurations/original')
     expect(result.details.results[0]).toMatchObject({ success: true, action: 'updated' })
     expect(readProgress('progress-test-1')).toMatchObject({ total: 1, done: 1, finished: true, current: null, results: [{ path, action: 'updated' }] })
+    // Only created objects are listed early; an update in place creates nothing.
+    expect(readProgress('progress-test-1')?.created).toEqual([])
   })
 
   it('rejects malformed progress IDs', async () => {

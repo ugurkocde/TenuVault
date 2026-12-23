@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 vi.mock("../../src/renderer/lib/toast", () => ({ toast: () => undefined }))
 vi.mock("../../src/renderer/lib/plan-dialog", () => ({ showFeaturePlanError: () => false }))
 
+vi.mock("@desktop/lib/bridge", () => ({ bridge: {} }))
 import { ChangeSetFlow } from "../../src/renderer/features/shared/ChangeSetFlow"
 import type { ChangeSet, ChangeSetActions } from "../../src/renderer/features/shared/change-set"
 
@@ -46,6 +47,18 @@ describe("ChangeSetFlow decision fields and apply wording", () => {
     await click("Review against the live tenant")
     expect(container.textContent).not.toMatch(/Reviewer|Decision note/)
     expect(container.textContent).toContain("Approve this content and target state")
+  })
+
+  it("keeps a later review free of confirmation after an apply preview fails", async () => {
+    const failedThenReviewed = vi.fn().mockRejectedValueOnce(new Error("Cannot read preview")).mockResolvedValue(preview)
+    const { click } = await render({ changeSet: changeSet("approved"), actions: { preview: failedThenReviewed } })
+    await click("Apply to tenant")
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    await click("Review against the live tenant")
+    expect(document.querySelector('[aria-label="Review"]')).toBeTruthy()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    await click("Apply to tenant")
+    expect(document.body.querySelector('[role="dialog"]')).toBeTruthy()
   })
 
   it("words the apply from the stored backup choice", async () => {

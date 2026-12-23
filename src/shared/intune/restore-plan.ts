@@ -1,6 +1,6 @@
-import { cleanAssignment, COMMON_READ_ONLY, itemName, type IntuneType, type Item, type Json, type Step } from "./registry"
-import { hasLegacyScopeTagAssignments, isLegacyScopeTagAssignment } from "./restore-assignments"
+import { cleanAssignment, COMMON_READ_ONLY, itemName, restoreCapability, type IntuneType, type Item, type Json, type Step } from "./registry"
 import { isGraphId } from "../security"
+import { DRILL_PREFIX } from "./drill"
 
 /**
  * Turns a backed-up snapshot into the Graph requests that recreate it.
@@ -23,15 +23,53 @@ export interface PlanOptions {
   includeAssignments?: boolean
 }
 
+/** The name prefix of a copy restored in the same tenant, unless the admin chooses another. */
+export const RESTORED_COPY_PREFIX = "[Restored]"
+export const MAX_COPY_PREFIX_LENGTH = 40
+
+/**
+ * Why a copy name prefix the admin typed cannot be used, or null when it can. A prefix is required
+ * so a copy stays recognisable next to the object it was restored from.
+ */
+export function copyPrefixProblem(prefix: unknown): string | null {
+  // Blank characters alone would leave the copy looking like the original. Some of them count as letters or symbols.
+  if (typeof prefix !== "string" || !/[\p{L}\p{N}\p{P}\p{S}]/u.test(prefix.replace(/[\u115f\u1160\u2800\u3164\uffa0]/g, ""))) return "Enter a prefix so the copies can be told apart from the current items."
+  if (prefix !== prefix.trim()) return "Remove the spaces at the start or end of the prefix."
+  if (prefix.length > MAX_COPY_PREFIX_LENGTH) return `Use at most ${MAX_COPY_PREFIX_LENGTH} characters for the prefix.`
+  // Copies of a drill are deleted afterwards, so no other copy may look like one.
+  if (prefix.replace(/[\p{C}\p{Z}]/gu, "").toLowerCase().startsWith(DRILL_PREFIX.toLowerCase())) return "This prefix is reserved for recovery drills. Choose another one."
+  // Format characters include text direction overrides, which garble the name.
+  if (/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(prefix)) return "The prefix cannot contain line breaks or control characters."
+  return null
+}
+
 export class NotRestorableError extends Error {}
 
 const SINGLETON = "This is a tenant-wide setting, not a policy. Restore replaces it in place in the same tenant; it cannot be created as a copy or copied to another tenant."
+const NOT_WRITTEN = "TenuVault backs this type up and compares it, and never writes it to a tenant."
+
+/** What a request does to a tenant: create an object, change or delete an existing one, or set its assignments. */
+export type WriteOperation = "create" | "update" | "delete" | "assign"
+
+/**
+ * Why a type's restore capability does not allow a write, or undefined when it does. A type that
+ * declares no capability allows none. Everything that can change a tenant asks here before it sends
+ * a request: restore, revert, change sets with their rollback, Sync, baselines and the copy to
+ * another tenant. A type is never written because it merely looks like the others.
+ */
+export function writeBlocker(type: Pick<IntuneType, "restore" | "limitation" | "restoreSafety">, operation: WriteOperation): string | undefined {
+  const capability = restoreCapability(type)
+  if (capability === "none") return type.limitation ?? NOT_WRITTEN
+  if (capability === "metadata") return type.limitation ?? "This type is backed up for reference only."
+  if (type.restoreSafety === "identity") return "This type requires a signed-in admin and the journaled restore safety checks before it can be written."
+  // A tenant-wide setting always exists: it is replaced in place, never created or deleted.
+  if (capability === "singleton" && (operation === "create" || operation === "delete")) return SINGLETON
+  return undefined
+}
 
 /** Why a snapshot cannot be recreated, or undefined when it can. */
 export function restoreBlocker(type: IntuneType, snapshot: Item): string | undefined {
-  if (type.restore === "metadata") return type.limitation ?? "This type is backed up for reference only."
-  if (type.restore === "singleton") return SINGLETON
-  return type.restorable?.(snapshot)
+  return writeBlocker(type, "create") ?? type.restorable?.(snapshot)
 }
 
 const MAC_PASSWORD_RESET = "Macs that get this policy make every local account, including LAPS and Platform SSO accounts, set a new password at the next sign-in. Tell those users before you restore it."
@@ -68,11 +106,6 @@ export function passwordResetWarning(snapshot: unknown): string | undefined {
   return undefined
 }
 
-/** The same eligibility rule for the wizard and assignment preflight. */
-export function restoreItemBlocker(mode: "copy" | "replace", item: { blocker?: string; replaceBlocker?: string; live?: string }): string | undefined {
-  return mode === "replace" && item.live !== "missing" ? item.replaceBlocker : item.blocker
-}
-
 /** Separate creation from replacement; defaults can only be updated in place. */
 export function restoreCapabilities(type: IntuneType, snapshot: Item, current: Item = snapshot): { blocker?: string; replaceBlocker?: string } {
   let blocker = restoreBlocker(type, snapshot)
@@ -100,7 +133,13 @@ export function buildRestorePlan(type: IntuneType, snapshot: Item, options: Plan
   if (blocker) throw new NotRestorableError(blocker)
 
   const payload = cleanPayload(type, snapshot)
-  if (options.prefix) {
+  // An inventory record is identified by what its name holds, such as a device identifier: a copy keeps it.
+  if (options.prefix && !type.inventory) {
+    // The name is cut at the end. A prefix that takes most of it would make copies of different items look the same.
+    const longest = type.maxNameLength ? Math.floor(type.maxNameLength / 2) : undefined
+    if (longest !== undefined && options.prefix.length > longest) {
+      throw new NotRestorableError(`Use a prefix of at most ${longest} characters for this item type, because its names are limited to ${type.maxNameLength} characters.`)
+    }
     const key = type.nameKey in payload ? type.nameKey : "displayName"
     payload[key] = `${options.prefix} ${itemName(type, snapshot)}`
   }
@@ -123,7 +162,8 @@ export function buildRestorePlan(type: IntuneType, snapshot: Item, options: Plan
  * Assignments are replaced as a whole when requested.
  */
 export function buildUpdatePlan(type: IntuneType, snapshot: Item, id: string, options: PlanOptions & { current?: Item } = {}): Step[] {
-  if (type.restore === "metadata") throw new NotRestorableError(type.limitation ?? "This type is backed up for reference only.")
+  const blocked = writeBlocker(type, "update")
+  if (blocked) throw new NotRestorableError(blocked)
   if (options.includeAssignments && (type.assign === "post" || type.folder === "RoleDefinitions")) {
     throw new NotRestorableError(`Assignment replacement is not supported for ${type.label}. Turn off Restore assignments and reconcile assignments in Intune.`)
   }
@@ -153,10 +193,9 @@ function assignmentSteps(type: IntuneType, snapshot: Item, replace = false): Ste
   const assignments = (Array.isArray(snapshot.assignments) ? (snapshot.assignments as Item[]) : [])
     // Assignments inherited from a policy set come back with the set; copying them would make them direct.
     .filter((assignment) => typeof assignment.source !== "string" || assignment.source === "direct")
-    .filter((assignment) => !isLegacyScopeTagAssignment(type, assignment))
     .map(cleanAssignment)
     .filter((assignment) => !(type.exclusionsUnsupported && isExclusion(assignment)))
-  if (!type.assign || (!assignments.length && (!replace || hasLegacyScopeTagAssignments(type, snapshot)))) return []
+  if (!type.assign || (!assignments.length && !replace)) return []
   if (type.assign === "post") {
     return assignments.map((body) => ({ method: "POST", path: `${type.path}/{id}/assignments`, body, kind: "assignments" }))
   }

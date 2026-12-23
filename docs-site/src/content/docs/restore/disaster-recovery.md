@@ -1,9 +1,9 @@
 ---
-title: "Disaster recovery: recover Intune configuration"
-description: "Intune disaster recovery with TenuVault: prepare for and recover from deleted Intune policies, a lost admin device, or a rebuild in another tenant."
+title: "Disaster recovery for tenant configuration"
+description: "Prepare to recover supported configuration after a lost device, policy change or tenant rebuild."
 faq:
   - question: "What should I do before I need to recover Intune configuration?"
-    answer: "Schedule backups, keep backups off the admin device (in an Azure storage account on Pro and MSP, or on a network share), save the recovery key in your password manager when backups stay on the device, keep an independent copy of important backups, check recovery readiness and practice a restore with Create copies."
+    answer: "Schedule backups, keep backups off the admin device (in an Azure storage account on Pro and MSP, or on a network share), save the recovery key in your password manager when backups stay on the device, keep an independent copy of important backups, check recovery readiness and practice a restore with a recovery drill (Pro and MSP) or with Create copies."
   - question: "How do I restore Intune items that were deleted?"
     answer: "Go to Backup & Restore > Backup History, pick the last backup from before the problem and click Restore from this backup. Select the items and choose Replace in place, which needs Pro or MSP. Deleted items are recreated under their original names. Turn on Restore assignments if their assignments must come back too."
   - question: "Can I read my backups on a new or reinstalled computer?"
@@ -11,10 +11,15 @@ faq:
   - question: "What cannot be recovered automatically?"
     answer: "Anything Microsoft Graph does not export: app installer files, Apple automated device enrollment tokens, and private keys or other secret material. Upload the original installer again, renew the Apple token through Apple Business Manager or Apple School Manager, and run a new backup for profiles that hold a masked OMA-URI value."
   - question: "Can I rebuild Intune configuration in another tenant?"
-    answer: "Yes, with the MSP plan. You can copy items from a backup of one connected tenant into another connected tenant. Copies keep their original names. By default, they are unassigned and use the Default scope tag. Turn on Restore assignments and confirm the reference mappings to include assignments."
+    answer: "Yes. Pro restores a backup into the other tenant of the same license, for example a replacement tenant licensed by the same key; MSP restores into any number of connected tenants. Copies keep their original names, get the Default scope tag and are never assigned, so you recreate groups, exclusions and filters and then assign the copies."
 ---
 
-Intune disaster recovery means getting Microsoft Intune configuration back after policies are deleted or changed, an admin device is lost, or a tenant has to be rebuilt. A backup is only useful if you can restore from it when things go wrong. This page shows how to prepare, and which TenuVault workflow to use for each recovery scenario. For the planning checklist, see the [Intune disaster recovery plan](https://www.tenuvault.com/intune-disaster-recovery) on the product site.
+Plan how to recover from deleted or changed configuration, a lost admin device or a tenant rebuild. Use the workflow that matches the service and the types saved in your backup.
+
+Check what the service can recover before starting an exercise:
+
+* [Entra ID](/restore/identity/) supports Conditional Access and selected, individually reviewed changes.
+* [Intune](/restore/intune/) supports standard policy restore and eligible tenant-to-tenant copies.
 
 ## Prepare before you need it
 
@@ -26,9 +31,7 @@ Work through this checklist for every tenant you protect:
 4. **Keep an independent copy.** A storage administrator can delete or lock a storage account. Keep a second copy of important backups under your own recovery policy.
 5. **Check recovery readiness.** Open a backup in the restore wizard and expand **Recovery readiness** to see which items restore automatically and which need manual work. See [Check recovery readiness](#check-recovery-readiness).
 6. **Keep installer backups and external artifacts.** Capture supported Win32 installers from Intune with [free App Backup](/apps/app-backup/) before they are needed, and keep a separate copy of its encrypted folder and recovery key. For unsupported installers and Apple tokens, record their trusted source and who can obtain or renew them.
-7. **Practice a restore.** Restore a few items with **Create copies**. Copies are unassigned by default and never change existing items, so a test is safe.
-
-For a rehearsal checklist, follow the guide to [practice an Intune restore](https://www.tenuvault.com/guides/intune-restore-drill).
+7. **Practice a restore.** [Run a recovery drill](/restore/recovery-drill/) (Pro and MSP): it restores chosen policies as unassigned `[Drill]` copies, times the restore, checks every copy against the backup and saves a PDF log as evidence. On Community, restore an item with **Create copies**. Copies are unassigned by default and never change existing items, so a test is safe.
 
 ## Choose the right workflow
 
@@ -38,8 +41,9 @@ For a rehearsal checklist, follow the guide to [practice an Intune restore](http
 | Items were deleted | **Replace in place**. Deleted items are recreated under their original names. |
 | Many items were changed or deleted | **Replace in place** with several items selected (Pro and MSP). Add **Restore assignments** if assignments must come back too. |
 | You want to inspect an old version without touching the current one | **Create copies**, unassigned |
+| You want to rehearse a recovery and keep evidence of it | [Run a recovery drill](/restore/recovery-drill/) (Pro and MSP) |
 | The admin device was lost or reinstalled | [Recover on a new device](#recover-on-a-new-device) |
-| Configuration must be rebuilt in another tenant | [Restore to another tenant](/restore/cross-tenant/) (MSP) |
+| Configuration must be rebuilt in another tenant | [Restore to another tenant](/restore/cross-tenant/): the other tenant of your Pro license, or any tenant with MSP |
 
 ## Recover lost or changed configuration
 
@@ -47,13 +51,13 @@ For a rehearsal checklist, follow the guide to [practice an Intune restore](http
 2. Go to **Backup & Restore** > **Backup History** and pick the last backup from before the problem. Use **View Changes** in **Backup Details** to see what changed between backups.
 3. Click **Restore from this backup**.
 4. Select the affected items. On **How to restore**, choose **Replace in place**.
-5. Decide on **Restore assignments**. With it on, each item's assignments are replaced with the reviewed assignments from the backup. If you skip every assignment for an item, it keeps its live assignments. Restore Windows Autopilot profiles, Apple user enrollment profiles, terms and conditions and Intune roles in a separate selection with assignments off. See [Restore modes and assignments](/restore/modes/).
+5. Decide on **Restore assignments**. With it on, each item's assignments are replaced with the ones in the backup. Restore Windows Autopilot profiles, Apple user enrollment profiles, terms and conditions and Intune roles in a separate selection with assignments off. See [Restore modes and assignments](/restore/modes/).
 6. On **Review**, check the labels. Items that already match are skipped, deleted items show **Recreate: deleted from the tenant**, and changed items show **Overwrite the current version**.
 7. Tick the confirmation, click **Restore N items**, and check each result.
 8. Resolve any **Incomplete object** or unknown outcomes as described in [What cannot be restored and restore write history](/restore/limitations/).
 9. Complete the items that cannot be restored automatically. See [Handle external artifacts](#handle-external-artifacts).
 
-TenuVault restores dependencies such as scope tags, assignment filters and categories before the items that use them, and policy sets last. Recreated items get new IDs, and later items in the same restore are pointed to them. Restore dependencies and the items that use them in the same selection. When restoring with assignments, restore any missing groups, filters and scope tags first so you can confirm their mappings in Review.
+TenuVault restores dependencies such as scope tags, assignment filters and categories before the items that use them, and policy sets last. Recreated items get new IDs, and later items in the same restore are pointed to them. Restore dependencies and the items that use them in the same selection.
 
 ## Recover on a new device
 
@@ -89,7 +93,7 @@ ZIP exports are not encrypted and can contain secrets such as OMA-URI values. Pr
 
 ## Rebuild in another tenant
 
-With MSP you can copy items from a backup of one connected tenant into another connected tenant. Copies keep their original names. By default, they are unassigned and use the Default scope tag. Turn on **Restore assignments** and confirm the group, filter and scope tag mappings in each destination to include assignments. See [Restore to another tenant](/restore/cross-tenant/) for the full procedure, including dependency mappings for apps and app categories.
+You can copy items from a backup of one connected tenant into another connected tenant. With Pro, the target is the other tenant of the same license: license the replacement tenant with the same key (a Pro key covers two tenants), connect it, and restore the backup into it. With MSP, the target can be any connected tenant with MSP. Copies keep their original names, get the Default scope tag and are never assigned. See [Restore to another tenant](/restore/cross-tenant/) for the full procedure, including dependency mappings for apps and app categories.
 
 After the copy:
 
@@ -130,7 +134,7 @@ The full list is in [What cannot be restored](/restore/limitations/).
 ## Related pages
 
 * [Intune disaster recovery plan](https://www.tenuvault.com/intune-disaster-recovery): the preparation checklist, on the product site
-* [Intune restore drill](https://www.tenuvault.com/guides/intune-restore-drill): practice a restore before you need one
+* [Run a recovery drill](/restore/recovery-drill/): practice a restore before you need one, with measured times and a PDF log
 * [Restore Intune policies](/restore/)
 * [Restore modes and assignments](/restore/modes/)
 * [Encryption and recovery key](/security/encryption/)

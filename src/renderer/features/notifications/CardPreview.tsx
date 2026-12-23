@@ -1,3 +1,4 @@
+import { useUiText } from "@desktop/lib/i18n"
 import type { CSSProperties, ReactNode } from "react"
 import { ExternalLink } from "lucide-react"
 
@@ -82,6 +83,7 @@ function FactSet({ element, palette }: { element: Element; palette: Palette }) {
 }
 
 function Elements({ items, palette, inset }: { items: Element[]; palette: Palette; inset: number }): ReactNode {
+  const ui = useUiText()
   return items.map((element, index) => {
     const marginTop = spacingOf(element, index === 0)
     let content: ReactNode
@@ -104,7 +106,7 @@ function Elements({ items, palette, inset }: { items: Element[]; palette: Palett
         </div>
       )
     } else {
-      content = <div style={{ border: `1px dashed ${palette.colors.Attention}`, color: palette.colors.Attention, fontSize: 12, padding: 6 }}>Unsupported element: {String(element.type)}</div>
+      content = <div style={{ border: `1px dashed ${palette.colors.Attention}`, color: palette.colors.Attention, fontSize: 12, padding: 6 }}>{ui("notifications.unsupportedElementType", { type: String(element.type) })}</div>
     }
     return (
       <div key={index} style={{ marginTop }}>
@@ -116,17 +118,18 @@ function Elements({ items, palette, inset }: { items: Element[]; palette: Palett
 
 /** One Workflows message holding the card, on a Teams-like canvas. */
 export function CardPreview({ card, theme, time = "10:04", compact = false }: { card: Record<string, unknown>; theme: PreviewTheme; time?: string; compact?: boolean }) {
+  const ui = useUiText()
   const palette = PALETTES[theme]
   const body = Array.isArray(card.body) ? (card.body as Element[]) : []
   const actions = Array.isArray(card.actions) ? (card.actions as Array<{ title?: string; url?: string }>) : []
   const inset = 16
   return (
-    <div style={{ background: palette.canvas, padding: compact ? 12 : 20, borderRadius: 16, fontFamily: "'Segoe UI', 'Segoe UI Web', system-ui, sans-serif" }} aria-label="Teams card preview" role="img">
+    <div style={{ background: palette.canvas, padding: compact ? 12 : 20, borderRadius: 16, fontFamily: "'Segoe UI', 'Segoe UI Web', system-ui, sans-serif" }} aria-label={ui("notifications.teamsCardPreview")} role="img">
       <div style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
         <div aria-hidden="true" style={{ flex: "none", width: 32, height: 32, borderRadius: 8, background: "#5b5fc7", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 14 }}>W</div>
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ display: "flex", gap: 8, alignItems: "baseline", marginBottom: 6 }}>
-            <span style={{ fontSize: 13, fontWeight: 600, color: palette.text }}>Workflows</span>
+            <span style={{ fontSize: 13, fontWeight: 600, color: palette.text }}>{ui("notifications.workflows")}</span>
             <span style={{ fontSize: 12, color: palette.subtle }}>{time}</span>
           </div>
           <div style={{ maxWidth: 450, background: palette.card, border: `1px solid ${palette.border}`, borderRadius: 8, padding: `0 ${inset}px ${inset}px`, overflow: "hidden", boxShadow: theme === "light" ? "0 1px 2px rgba(0,0,0,0.06)" : "none" }}>

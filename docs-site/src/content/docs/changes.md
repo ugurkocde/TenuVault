@@ -14,7 +14,7 @@ Open **Changes** in the sidebar, then choose a screen at the top of the page. Wi
 | Dev to Prod | No | Yes | Yes |
 | Baseline upgrades | No | Yes | Yes |
 
-On Pro, Dev to Prod runs between the two tenants of your license, or between two tenants that each run a Pro trial on this computer. When the selected tenant's plan includes none of these screens, the **Changes** entry in the sidebar shows a **Pro** badge. It still opens Changes. On a plan that does not include a screen, the tab shows a plan badge and a locked preview that describes what the screen does, with **See plans**. Promotions and upgrades that were already created and stored on an earlier plan stay readable after a downgrade; only creating new ones needs the plan. See [Plans and features](/licensing/).
+Dev to Prod runs between any two connected tenants with Pro, a Pro trial or MSP. Each tenant can have its own license. When the selected tenant's plan includes none of these screens, the **Changes** entry in the sidebar shows a **Pro** badge. It still opens Changes. On a plan that does not include a screen, the tab shows a plan badge and a locked preview that describes what the screen does, with **See plans**. Promotions and upgrades that were already created and stored on an earlier plan stay readable after a downgrade; only creating new ones needs the plan. See [Plans and features](/licensing/).
 
 Every approval, rejection, apply and rollback from this hub is recorded in the [audit log](/audit-log/): approvals and rejections with the reviewer and decision note, applies and rollbacks as applied or rolled back change sets.
 
@@ -36,24 +36,15 @@ To copy policies to several tenants, or to keep updating the same policies in a 
 
 ### Before you start
 
-* Connect both tenants and make sure one license covers both, or that each of them runs a Pro trial. On Pro the source must be the other tenant of the same license, or, during a trial, another tenant that also runs a Pro trial; the app enforces this. If no other tenant is connected, the screen says "Connect the development tenant covered by the same license to promote from it. Two tenants that each run a Pro trial also work."
-
-### Supported types
-
-* Settings Catalog policies, compliance policies, endpoint security policies, and device configuration profiles, including Windows update rings.
-* Administrative templates that use built-in ADMX definitions.
-* Windows PowerShell scripts, macOS shell scripts, and custom remediations.
-* Windows feature update profiles.
-* Assignment filters and custom scope tags.
-
-TenuVault blocks templates with uploaded ADMX definitions and scripts whose content Intune did not return. Assignment filters use scope tag mappings. Their rules are copied as written, so review any tenant-specific values in those rules before applying.
+* Connect the development and production tenants. Each needs Pro, a Pro trial or MSP.
+* Supported types are Settings Catalog policies, compliance policies, endpoint security policies, device configuration profiles, Windows PowerShell scripts, macOS shell scripts, custom remediations and Windows feature update profiles. Other policy types cannot be promoted and are blocked with an explicit finding when planned.
 
 ### Plan a promotion
 
 1. Select the production tenant in the tenant switcher.
 2. Open **Changes** in the sidebar and choose **Dev to Prod**.
 3. In **Promote settings into** the destination tenant, choose the **Source (development) tenant**. The **Destination (production) tenant** is the selected tenant and cannot be changed here; select another tenant in the switcher to promote into it instead.
-4. Choose the **Policy type** from the supported types above.
+4. Choose the **Policy type**.
 5. In the policy list, tick **Promote** for each source policy to include. For each one, choose **Create a new policy**, or **Update:** an existing destination policy. A destination policy with the same name is only marked as "same name, confirm it is the same policy"; a matching name never selects the target for you.
 6. Leave **Promote assignments too, after reviewing their mapped groups and filters (default: created unassigned, existing assignments untouched)** unticked to keep assignments out, or tick it to include assignments after review. By default new policies are created unassigned and existing assignments stay untouched.
 7. Tick **I understand that secrets in this policy are not promoted and must be set again in the destination** when the policies carry secret values. Secrets are never promoted.
@@ -80,6 +71,7 @@ Stored promotions stay listed under **Promotions** with their status, and open r
 
 ### Limits
 
+* Only the types listed under [Before you start](#before-you-start) are supported. Scripts are promoted as they are: check them for passwords and for values of the source tenant. Remediations that Microsoft provides cannot be promoted.
 * Promotion is one way and runs only when you start it. It never synchronizes later source edits.
 * Secret values are not promoted and must be set again in the destination.
 * Assignments stay out unless you include them and review their mapped groups and filters.

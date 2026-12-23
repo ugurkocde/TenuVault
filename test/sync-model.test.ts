@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { SyncStatusEntry, SyncTarget } from "../src/renderer/features/sync/api"
-import { applyStage, discardable, excludedReason, failedItems, initials, intuneLink, linkPath, outcomeCounts, policyStatus, possibleWrites, progress, readiness, relativeTime, reviewRows, runOutcome, targetPhase } from "../src/renderer/features/sync/model"
+import { applyStage, discardable, excludedReason, failedItems, initials, intuneLink, linkPath, mayHaveWritten, outcomeCounts, policyStatus, progress, readiness, relativeTime, reviewRows, runOutcome, targetPhase } from "../src/renderer/features/sync/model"
 import { stillReading } from "../src/renderer/features/sync/loading"
 
 const TARGET = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -55,11 +55,11 @@ describe("Sync result states", () => {
 
   it("counts a write whose outcome is unknown as possibly written, for rollback availability", () => {
     const ops = [{ key: "op-1", folder: "ConfigurationPolicies", name: "A" }]
-    expect(possibleWrites(target("failed", { "op-1": { status: "uncertain" } }, ops))).toMatchObject(ops)
-    expect(possibleWrites(target("applying", { "op-1": { status: "writing" } }, ops))).toMatchObject(ops)
-    expect(possibleWrites(target("partial", { "op-1": { status: "verified" } }, ops))).toMatchObject(ops)
-    expect(possibleWrites(target("failed", { "op-1": { status: "failed", message: "403" } }, ops))).toEqual([])
-    expect(possibleWrites(target(null))).toEqual([])
+    expect(mayHaveWritten(target("failed", { "op-1": { status: "uncertain" } }, ops))).toBe(true)
+    expect(mayHaveWritten(target("applying", { "op-1": { status: "writing" } }, ops))).toBe(true)
+    expect(mayHaveWritten(target("partial", { "op-1": { status: "verified" } }, ops))).toBe(true)
+    expect(mayHaveWritten(target("failed", { "op-1": { status: "failed", message: "403" } }, ops))).toBe(false)
+    expect(mayHaveWritten(target(null))).toBe(false)
     expect(progress(target("failed", { "op-1": { status: "uncertain" } }, ops)).done).toBe(0)
   })
 
@@ -116,6 +116,32 @@ describe("Sync review rows", () => {
     const notes = reviewRows(planned, preview)[0]!.notes.map((note) => note.message)
     expect(notes).toEqual(["1 object(s) named \"Defender\" already exist; this creates another one."])
     expect(reviewRows(planned, null)[0]!.notes.map((note) => note.message)).toEqual(["1 object(s) named \"Defender\" already exist in the destination. A name match is not a mapping."])
+  })
+})
+
+describe("Sync review of assignments", () => {
+  const devices = { target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }
+  const group = { target: { "@odata.type": "#microsoft.graph.exclusionGroupAssignmentTarget", groupId: "G-1", deviceAndAppManagementAssignmentFilterType: "include", deviceAndAppManagementAssignmentFilterId: "F-1" } }
+  const row = (assignments: unknown, setsAssignments = true, names: Record<string, string> = { "g-1": "Pilot", "f-1": "Corporate" }) => {
+    const planned = target("in-review")
+    planned.promotion = { id: "pr", status: "in-review", items: [{ folder: "ConfigurationPolicies", sourceId: SOURCE_POLICY, sourceName: "Defender", action: "update", blocked: false, findings: [] }] } as unknown as SyncTarget["promotion"]
+    planned.changeSet!.operations[0]!.setsAssignments = setsAssignments
+    return reviewRows(planned, { assignmentNames: names, changeSet: { operations: [{ key: "op-1", diff: [], diffTruncated: false, blockers: [], warnings: [], ...(assignments ? { assignments } : {}) }] } } as never)[0]!
+  }
+
+  it("never calls a copy that changes only the assignments unchanged, and names what it writes", () => {
+    expect(row({ current: [devices], proposed: [group], same: false })).toMatchObject({
+      kind: "update", assignments: { current: ["All devices"], proposed: ["Excluded: Pilot, filter Corporate (include)"], same: false },
+    })
+    expect(row({ current: [devices], proposed: [], same: false })).toMatchObject({ kind: "update", assignments: { proposed: [] } })
+    expect(row({ current: [devices], proposed: [devices], same: true }).kind).toBe("same")
+    // A group named like a built-in target never looks like it.
+    const named = (name: string) => ({ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: name } })
+    expect(row({ current: [named("aaaaaaaa-1111")], proposed: [devices], same: false }, true, { "aaaaaaaa-1111": "All devices" }).assignments).toMatchObject({ current: ["All devices (aaaaaaaa)"], proposed: ["All devices"] })
+    expect(row({ current: [named("bbbbbbbb-1111")], proposed: [], same: false }, true, { "bbbbbbbb-1111": "all users" }).assignments).toMatchObject({ current: ["all users (bbbbbbbb)"] })
+    // Without a comparison nothing is claimed about the assignments.
+    expect(row(null).kind).toBe("update")
+    expect(row(null, false)).toMatchObject({ kind: "same" })
   })
 })
 

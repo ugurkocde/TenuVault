@@ -1,4 +1,4 @@
-import { PROMOTION_FOLDERS } from "../../../shared/intune/promotion-types"
+import { comparableSnapshot } from "../../../shared/intune/compare"
 import { typeForFolder } from "../../../shared/intune/registry"
 import { isGraphId } from "../../../shared/security"
 import type { ListedRecord } from "../contracts"
@@ -8,13 +8,14 @@ import type { Stored } from "../records"
 import { FeatureError } from "../route"
 import { applyChangeSet, approveChangeSet, createChangeSet, getChangeSet, previewChangeSet, type ApplyInput, type ChangeSetPreview, type OperationInput } from "../change-sets/engine"
 import { createListingMemo, readCurrent } from "../change-sets/graph"
-import { snapshotHash, sanitizeSnapshot, type ChangeSetRecord } from "../change-sets/model"
+import { hashOf, sanitizeSnapshot, type ChangeSetRecord } from "../change-sets/model"
 import type { DependencyFinding, Mapping, ReferenceResolution, TargetReads } from "./mapping"
-import { resolveTarget, staleTargets } from "./targets"
+import { assignmentNames, resolveTarget, staleTargets } from "./targets"
 
 /**
  * Dev to Prod promotion (#145): a deliberate, one-way, administrator-started copy of selected
- * policies from a source tenant into a destination tenant.
+ * policies from a source tenant into a destination tenant. PROMOTION_FOLDERS has the
+ * supported types.
  *
  * Planning resolves every tenant-specific reference of each policy against the destination
  * through confirmed mappings and, when nothing blocks, freezes one change set in the
@@ -25,7 +26,8 @@ import { resolveTarget, staleTargets } from "./targets"
  */
 
 export const PROMOTION_FOLDER = "ConfigurationPolicies"
-export { PROMOTION_FOLDERS }
+export const PROMOTION_FOLDERS = ["ConfigurationPolicies", "CompliancePolicies", "DeviceConfigurations", "EndpointSecurityIntents", "PowerShellScripts", "ShellScripts", "Remediations", "FeatureUpdateProfiles"] as const
+export type PromotionFolder = (typeof PROMOTION_FOLDERS)[number]
 export const MAX_PROMOTION_ITEMS = 25
 
 export interface PromotionItem {
@@ -152,11 +154,10 @@ export async function planPromotion(deps: FeatureDeps, destinationTenantId: stri
       folder: type.folder,
       sourceObjectId: item.sourceId,
       targetObjectId: item.destinationId,
-      includeAssignments: input.includeAssignments && !!type.assign,
+      includeAssignments: input.includeAssignments,
       dropUnsupportedExclusions: input.dropUnsupportedExclusions,
       acknowledgeRedacted: input.acknowledgeRedacted,
       mappings: input.mappings,
-      selectedItems: seen,
       sourceSnapshot: snapshot,
       verifyAssignments: input.workflow === "sync" && input.includeAssignments,
     }, listings)
@@ -166,7 +167,7 @@ export async function planPromotion(deps: FeatureDeps, destinationTenantId: stri
     const notes = (item.notes ?? []).map((note) => ({ ...note, severity: note.severity === "blocking" ? "warning" as const : note.severity }))
     const blocked = resolved.blocked || !promotable
     const proposed = blocked ? { body: null, assignments: null } : resolved.proposed
-    items.push({ folder: type.folder, sourceId: item.sourceId, sourceName: resolved.sourceName, sourceVersion, sourceHash: snapshotHash(type, raw), destinationId: item.destinationId, action: item.destinationId ? "update" : "create", blocked, findings: [...findings, ...notes], references: resolved.references, targetReads: resolved.targetReads, targetStateHash: resolved.targetStateHash })
+    items.push({ folder: type.folder, sourceId: item.sourceId, sourceName: resolved.sourceName, sourceVersion, sourceHash: hashOf(comparableSnapshot(snapshot)), destinationId: item.destinationId, action: item.destinationId ? "update" : "create", blocked, findings: [...findings, ...notes], references: resolved.references, targetReads: resolved.targetReads, targetStateHash: resolved.targetStateHash })
     if (!blocked) operations.push({ folder: type.folder, action: item.destinationId ? "update" : "create", targetId: item.destinationId, proposed: proposed.body, assignments: input.includeAssignments ? proposed.assignments : null, source: { tenantId: source, objectId: item.sourceId, version: sourceVersion, label: resolved.sourceName } })
   }
   const blockedCount = items.filter((item) => item.blocked).length
@@ -211,6 +212,8 @@ export interface PromotionPreview {
   changeSet: ChangeSetPreview
   /** Source policies edited after planning. They are promoted as reviewed; later edits are not propagated. */
   sourceChanges: string[]
+  /** Names of the groups and filters in the assignments shown for a copy, by ID. */
+  assignmentNames?: Record<string, string>
 }
 
 /** Reasons the destination objects a promotion's plan relied on, or the caller's check, changed; empty when unchanged. */
@@ -234,12 +237,14 @@ export async function previewPromotion(deps: FeatureDeps, tenantId: string, id: 
       const type = typeForFolder(item.folder ?? PROMOTION_FOLDER)!
       const live = await readCurrent(graph, type, item.sourceId)
       if (!live) sourceChanges.push(`"${item.sourceName}" was deleted in the source after planning. The reviewed version is still ${promotion.sync ? "copied" : "promoted"}.`)
-      else if (snapshotHash(type, live) !== item.sourceHash) sourceChanges.push(`"${item.sourceName}" changed in the source after planning. Only the reviewed version is ${promotion.sync ? "copied" : "promoted"}; plan again to include later edits.`)
+      else if (hashOf(comparableSnapshot(sanitizeSnapshot(type, live).snapshot)) !== item.sourceHash) sourceChanges.push(`"${item.sourceName}" changed in the source after planning. Only the reviewed version is ${promotion.sync ? "copied" : "promoted"}; plan again to include later edits.`)
     }
   } catch (error) {
     sourceChanges.push(`The source tenant could not be re-read: ${error instanceof Error ? error.message : String(error)}`)
   }
-  return { promotion, changeSet, sourceChanges }
+  if (!promotion.sync || !promotion.includeAssignments) return { promotion, changeSet, sourceChanges }
+  const shown = preview.operations.flatMap((operation) => [...(operation.assignments?.current ?? []), ...(operation.assignments?.proposed ?? [])])
+  return { promotion, changeSet, sourceChanges, assignmentNames: await assignmentNames(await deps.graph(tenantId), shown, promotion.items.flatMap((item) => item.references)) }
 }
 
 /** What a promotion's messages call it: Copy to Tenants plans a copy per target, Dev to Prod a promotion. */

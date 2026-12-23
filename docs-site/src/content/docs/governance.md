@@ -161,6 +161,8 @@ With MSP, the **Fleet summary** section shows stored findings per customer tenan
 
 **Accepted deviations** is one read-only register of what this tenant knowingly does differently: active customizations, hygiene findings a reviewer acknowledged or marked false positive, and approved standard exceptions. Each entry shows its setting, policy, owner or approver, reason, when it was decided, the age of its evidence, and its expiry where one is recorded. Expired entries sort first and are marked **Expired**; they need a new decision on their owning screen. Filter by **Kind** or **Expired only**, and use **Export CSV** or **Export JSON** to save the register as shown. The register changes nothing itself.
 
+OpenIntuneBaseline adds a documented customization when you accept a setting in **Policy Validation** or select **Keep this version** in **Existing Deployment**. Open the linked workflow to review or undo the decision. Accepted settings count as matching in the OpenIntuneBaseline score when the saved validation shows the accepted value.
+
 ## Customizations and golden standards
 
 These are two screens. **Customizations** (Pro and MSP) records where this tenant deliberately differs from its installed baseline. **Golden standards** (MSP) keeps reusable, versioned standards that you adopt per customer tenant through reviewed change sets.

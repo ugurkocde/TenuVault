@@ -1,3 +1,4 @@
+import { EMPTY_TENANT_SINGLETONS } from "./helpers"
 import { mkdtempSync } from "node:fs"
 import { randomBytes } from "node:crypto"
 import { tmpdir } from "node:os"
@@ -25,6 +26,7 @@ function graphFor(displayName: string, id: string) {
     if (url.pathname.endsWith("/assignments")) return Response.json({ value: [] })
     // Tenant-wide settings are left out (denied, so skipped) to keep each run to one policy.
     if (INTUNE_TYPES.some((type) => type.singleton && url.pathname === `/beta/${type.path}`)) return Response.json({ error: { message: "Forbidden" } }, { status: 403 })
+    if (url.pathname in EMPTY_TENANT_SINGLETONS) return EMPTY_TENANT_SINGLETONS[url.pathname]!()
     if (INTUNE_TYPES.some((type) => url.pathname === `/beta/${type.path}`)) return Response.json({ value: [] })
     return Response.json({ id: url.pathname.split("/").pop(), detail: true })
   }
