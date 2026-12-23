@@ -23,6 +23,10 @@ export const SUPPORTED_OPERATIONS: Readonly<Record<string, readonly OperationAct
   CompliancePolicies: ["create", "update", "delete"],
   DeviceConfigurations: ["create", "update", "delete"],
   EndpointSecurityIntents: ["create", "update", "delete"],
+  PowerShellScripts: ["create", "update", "delete"],
+  ShellScripts: ["create", "update", "delete"],
+  Remediations: ["create", "update", "delete"],
+  FeatureUpdateProfiles: ["create", "update", "delete"],
 }
 
 /** Most operations in one change set; keeps review, capture and storage bounded. */
@@ -89,6 +93,8 @@ export interface ChangeOperation {
   /** Proposed diff against the target state seen when the change set was created. */
   diff: DiffEntry[]
   diffTruncated: boolean
+  /** What the write cannot do, for the review. */
+  notes?: string[]
 }
 
 /** A reference to a dependency the operations rely on, already resolved in the target. */
@@ -299,10 +305,22 @@ export function containsRedaction(value: Json | undefined): boolean {
 // ---------------------------------------------------------------------------------------------
 // Bodies, diff and read-back
 
+/**
+ * The content as a change set sends and compares it, with an empty text where Intune does not take null (lab, 2026-12-23):
+ * the description of a PowerShell script or a remediation, which also ignores one of only spaces, and the second script of
+ * a remediation that only detects. Not in the registry, because the normal restore compares with the backup as it is.
+ */
+export function withEmptyTexts(type: IntuneType, content: Item): Item {
+  const blank = (key: string) => key in content && !String(content[key] ?? "").trim()
+  const keys = type.folder === "PowerShellScripts" ? (content.description === null ? ["description"] : [])
+    : type.folder === "Remediations" ? ["description", "remediationScriptContent"].filter(blank) : []
+  return keys.length ? { ...content, ...Object.fromEntries(keys.map((key) => [key, ""])) } : content
+}
+
 /** The body Graph receives for a snapshot: read-only fields and annotations removed. */
 export function writableBody(type: IntuneType, snapshot: Item): Item {
   const { assignments: _assignments, ...rest } = snapshot
-  return buildRestorePlan(type, rest as Item, { includeAssignments: false }).create.body
+  return buildRestorePlan(type, withEmptyTexts(type, rest as Item), { includeAssignments: false }).create.body
 }
 
 /** Settings arrays turned into objects by keyed(): read-back needs the same settings, none extra. */
@@ -323,6 +341,113 @@ function keyed(value: Json): Json {
   if (Array.isArray(value)) return value.map(keyed)
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, keyed(entry)]))
   return value
+}
+
+/** Scripts and feature updates: reviewed property by property when new, and checked for their write permission first. */
+export const READ_IN_FULL = new Set(["PowerShellScripts", "ShellScripts", "Remediations", "FeatureUpdateProfiles"])
+
+/** What Microsoft Graph always returns for these types, so a missing one means an incomplete answer (lab, 2026-12-23). */
+const ALWAYS_RETURNED: Readonly<Record<string, readonly string[]>> = {
+  PowerShellScripts: ["displayName", "description", "roleScopeTagIds", "fileName", "scriptContent", "runAsAccount", "enforceSignatureCheck", "runAs32Bit"],
+  ShellScripts: ["displayName", "description", "roleScopeTagIds", "fileName", "scriptContent", "runAsAccount", "executionFrequency", "retryCount", "blockExecutionNotifications"],
+  Remediations: ["displayName", "description", "roleScopeTagIds", "publisher", "detectionScriptContent", "remediationScriptContent", "runAsAccount", "enforceSignatureCheck", "runAs32Bit"],
+  FeatureUpdateProfiles: ["displayName", "description", "roleScopeTagIds", "featureUpdateVersion", "installFeatureUpdatesOptional", "installLatestWindows10OnWindows11IneligibleDevice", "rolloutSettings"],
+}
+
+/**
+ * Why an object of these types cannot be copied, replaced or put back: an update leaves out what the
+ * snapshot lacks, so the old value would stay although the review shows it as removed.
+ */
+export function incompleteReason(folder: string, name: string, snapshot: Item): string | undefined {
+  // A script is never empty, apart from the second one of a remediation that only detects.
+  const blank = (key: string) => (key === "scriptContent" || key === "detectionScriptContent") && !String(snapshot[key] ?? "").trim()
+  const missing = (ALWAYS_RETURNED[folder] ?? []).filter((key) => snapshot[key] === undefined || blank(key))
+  return missing.length ? `Intune did not return every value of "${name}" (${missing.join(", ")}). Try again later.` : undefined
+}
+
+/** Longest part of a script shown on one side of a difference. */
+const MAX_SCRIPT_DIFF = 1500
+
+/** A script Graph holds as base64, as text with its encoding and line ends; undefined for anything else. */
+function scriptText(value: Json | undefined): { text: string; format: string } | undefined {
+  if (typeof value !== "string" || !value) return undefined
+  const bytes = Buffer.from(value, "base64")
+  if (bytes.toString("base64").replace(/=+$/, "") !== value.replace(/=+$/, "")) return undefined
+  const wide = bytes[0] === 0xff && bytes[1] === 0xfe ? "LE" : bytes[0] === 0xfe && bytes[1] === 0xff ? "BE" : undefined
+  let text = wide ? new TextDecoder(`utf-16${wide.toLowerCase()}`).decode(bytes) : bytes.toString("utf8")
+  // An older Windows script in the system code page. Other binary content is not shown as text.
+  const ansi = !wide && !Buffer.from(text, "utf8").equals(bytes)
+  if (ansi && bytes.includes(0)) return undefined
+  if (ansi) text = new TextDecoder("windows-1252").decode(bytes)
+  const marked = text.startsWith("\ufeff")
+  const ends = text.includes("\r\n") ? /(?<!\r)\n/.test(text) ? "CRLF/LF" : "CRLF" : "LF"
+  return { text: marked ? text.slice(1) : text, format: `${wide ? `UTF-16 ${wide}` : ansi ? "ANSI" : marked ? "UTF-8 BOM" : "UTF-8"}, ${ends}` }
+}
+
+/** Characters nobody sees, or that turn the reading direction, by their code: they can hide what a script does. A text that looks like such a code is told apart. */
+const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u240d\u2800]|(?! )\p{Zs}|<(?=U\+)/gu, (character) =>
+  character === "\n" || character === "\t" ? character : `<U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`)
+
+/** The first lines, of those both scripts have in common at their start or end, whose line end changed. */
+function changedEnding(before: string, after: string, start: number, end: number): { before: string; after: string } | undefined {
+  const [was, is] = [before.match(/\r?\n/g) ?? [], after.match(/\r?\n/g) ?? []] as [string[], string[]]
+  const pairs: Array<[number, number]> = []
+  const head = Math.min(start, was.length, is.length)
+  for (let index = 0; index < head; index++) pairs.push([index, index])
+  for (let offset = Math.min(end - 1, was.length - head, is.length - head); offset > 0; offset--) pairs.push([was.length - offset, is.length - offset])
+  const changed = pairs.filter(([a, b]) => was[a] !== is[b])
+  if (!changed.length) return undefined
+  const names = (all: string[], side: 0 | 1) => [...changed.slice(0, 3).map((pair) => `[${pair[side] + 1}] ${all[pair[side]] === "\r\n" ? "CRLF" : "LF"}`), ...(changed.length > 3 ? ["..."] : [])].join(", ")
+  return { before: names(was, 0), after: names(is, 1) }
+}
+
+/**
+ * Both sides of a changed script as text, because the encoded content says nothing in a review:
+ * the lines from the first to the last difference, with their numbers. `cut` is true when a side is longer than what is shown.
+ */
+function scriptDifference(before: Json | undefined, after: Json | undefined): { before?: string; after?: string; cut: boolean } | undefined {
+  const sides = [before, after].map(scriptText)
+  const [a, b] = sides
+  if ((!a && before) || (!b && after) || (!a && !b)) return undefined
+  const lines = sides.map((side) => side?.text.split(/\r?\n/) ?? [])
+  const [from, to] = lines as [string[], string[]]
+  // Whether the format alone would not say which line end changed: both use the same kind, or one mixes them.
+  const sameEnds = !!a && !!b && (a.format.split(", ").at(-1) === b.format.split(", ").at(-1) || [a, b].some((side) => side.format.endsWith("CRLF/LF")))
+  // The same lines: only the encoding or the line ends differ, which can stop a script on macOS.
+  if (a && b && from.length === to.length && from.every((line, index) => line === to[index])) {
+    const ending = sameEnds ? changedEnding(a.text, b.text, from.length, 0) : undefined
+    if (a.format !== b.format) return { before: [a.format, ending?.before].filter(Boolean).join(", "), after: [b.format, ending?.after].filter(Boolean).join(", "), cut: false }
+    return ending ? { ...ending, cut: false } : undefined
+  }
+  let first = 0
+  let last = 0
+  if (a && b) {
+    while (first < Math.min(from.length, to.length) && from[first] === to[first]) first++
+    while (last < Math.min(from.length, to.length) - first && from.at(-1 - last) === to.at(-1 - last)) last++
+  }
+  // The first different character of a long line is never cut away.
+  let skip = 0
+  if (a && b && first < from.length - last && first < to.length - last) {
+    const [was, is] = [visible(from[first] ?? ""), visible(to[first] ?? "")]
+    while (skip < was.length && was[skip] === is[skip]) skip++
+  }
+  skip = skip > 200 ? skip - 100 : 0
+  let cut = false
+  const ending = a && b && sameEnds ? changedEnding(a.text, b.text, from.length === to.length ? from.length : first, last) : undefined
+  const shown = (all: string[], side: { format: string; text: string }, end: string | undefined) => {
+    // In a script that mixes line ends, the lines that end in CRLF carry a sign.
+    const ends: string[] = side.format.endsWith("CRLF/LF") ? side.text.match(/\r?\n/g) ?? [] : []
+    const part = all.map((line, index) => index < first || index >= all.length - last ? line : `${visible(line)}${ends[index] === "\r\n" ? "\u240d" : ""}`).slice(first, all.length - last)
+    // A changed encoding or line end is named with the text, because it can stop the whole script.
+    const label = [a && b && a.format !== b.format ? side.format : "", end ?? ""].filter(Boolean).join(", ")
+    const format = label ? `(${label}) ` : ""
+    if (!part.length) return format.trim()
+    const text = `${skip ? "..." : ""}${part.join("\n").slice(skip)}`
+    if (text.length > MAX_SCRIPT_DIFF) cut = true
+    return `${format}[${first + 1}${part.length > 1 ? `-${first + part.length}` : ""}] ${text.length > MAX_SCRIPT_DIFF ? `${text.slice(0, MAX_SCRIPT_DIFF)}...` : text}`
+  }
+  const result = { ...(a ? { before: shown(from, a, ending?.before) } : {}), ...(b ? { after: shown(to, b, ending?.after) } : {}) }
+  return { ...result, cut }
 }
 
 const short = (value: Json | undefined): string => {
@@ -356,6 +481,17 @@ export function diffConfigurations(type: IntuneType, before: Item | null, after:
   const sideOf = (side: "before" | "after", found: { leaves: SettingLeaf[]; total: number }) => found.total ? { [`${side}Settings`]: found.leaves, [`${side}SettingsTotal`]: found.total } : {}
   const walk = (a: Json | undefined, b: Json | undefined, path: string, definition: string | undefined): void => {
     if (canonicalJson(a ?? null) === canonicalJson(b ?? null)) return
+    if (/^(?:detection|remediation)?scriptContent$/i.test(path)) {
+      const script = scriptDifference(a, b)
+      if (script) {
+        const { cut, ...text } = script
+        push({ path, change: text.before === undefined ? "added" : text.after === undefined ? "removed" : "changed", ...text })
+        if (cut) truncated = true
+        return
+      }
+      // What cannot be shown as text is never the whole change. An empty second script is no script.
+      if (a || b) truncated = true
+    }
     const objectA = a && typeof a === "object" && !Array.isArray(a)
     const objectB = b && typeof b === "object" && !Array.isArray(b)
     const inside = definitionOf(b) ?? definitionOf(a) ?? definition
@@ -376,7 +512,9 @@ export function diffConfigurations(type: IntuneType, before: Item | null, after:
     else if (b === undefined || b === null) push({ ...where, change: "removed", before: short(a), ...sideOf("before", before), ...token("before", a) })
     else push({ ...where, change: "changed", before: short(a), after: short(b), ...sideOf("before", before), ...sideOf("after", after), ...token("before", a), ...token("after", b) })
   }
-  walk(left ?? undefined, right ?? undefined, "", undefined)
+  // A new script or feature update is reviewed property by property, so its script is there to read.
+  const created = !left && right && READ_IN_FULL.has(type.folder)
+  walk(created ? {} : left ?? undefined, right ?? undefined, "", undefined)
   return { entries, truncated }
 }
 
@@ -398,14 +536,23 @@ export function containsExpected(expected: Json | undefined, actual: Json | unde
 
 /** Whether the live object matches the proposed configuration (assignments compared separately). */
 export function matchesProposed(type: IntuneType, proposed: Item, live: Item): boolean {
+  // An incomplete answer proves nothing about what was written.
+  if (incompleteReason(type.folder, "", live)) return false
   return containsExpected(keyed(comparableSnapshot(writableBody(type, proposed))), keyed(comparableSnapshot(writableBody(type, live))))
+}
+
+/** Intune returns "no filter" of a remediation as an all-zero ID, whatever was sent (lab, 2026-12-23). */
+const EMPTY_FILTER = "00000000-0000-0000-0000-000000000000"
+function withoutEmptyFilter(assignment: Item): Item {
+  const target = assignment.target as Item | null | undefined
+  return target?.deviceAndAppManagementAssignmentFilterId === EMPTY_FILTER ? { ...assignment, target: { ...target, deviceAndAppManagementAssignmentFilterId: null } } : assignment
 }
 
 /** Assignment targets only, comparable across reads (IDs Intune assigns are dropped). */
 export function assignmentTargets(assignments: Json | undefined): Item[] {
   return (Array.isArray(assignments) ? (assignments as Item[]) : [])
     .filter((assignment) => typeof assignment.source !== "string" || assignment.source === "direct")
-    .map((assignment) => cleanAssignment(assignment))
+    .map((assignment) => withoutEmptyFilter(cleanAssignment(assignment)))
     .map((assignment) => comparableSnapshot(assignment) as Item)
     .sort((a, b) => canonicalJson(a).localeCompare(canonicalJson(b)))
 }
