@@ -228,7 +228,7 @@ export function SidebarPages() {
     return <>
       <div className="tv-rows">{home.map(row)}</div>
       {pinned.length > 0 && <section aria-label={ui("shell.pinned")}>
-        <h2 className="mt-2 border-t px-2.5 pb-1 pt-2 text-xs font-semibold">{ui("shell.pinned")}</h2>
+        <h2 className="mt-2 px-2.5 pb-1 pt-2 text-xs font-semibold">{ui("shell.pinned")}</h2>
         <div className="tv-rows">{pinned.map(row)}</div>
       </section>}
       {groups.map(group => {
