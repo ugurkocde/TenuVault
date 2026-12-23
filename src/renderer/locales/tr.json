@@ -177,7 +177,7 @@
     "noDetectionOrRequirementRules": "Algılama veya gereksinim kuralı döndürülmedi.",
     "noInstallUninstallDetectionOr": "Yükleme, kaldırma, algılama veya gereksinim betiği içeriği döndürülmedi. Bu uygulama bunun yerine komut satırları kullanıyor olabilir.",
     "noInstallerApps": "Intune hiçbir Win32, PKG veya DMG uygulaması döndürmedi.",
-    "noIntuneBackupsYetChoose": "Henüz Intune yedeği yok. Başlamak için Intune uygulamaları sekmesinde bir Win32 uygulaması seçin.",
+    "noIntuneBackupsYetChoose": "Henüz Intune yedeği yok. Başlamak için Intune uygulamaları sekmesinde bir Win32, PKG veya DMG uygulaması seçin.",
     "noMatchingCertificateFound": "Eşleşen sertifika bulunamadı",
     "noMatchingEnrollmentFound": "Eşleşen kayıt bulunamadı",
     "noMicrosoftSessionIsAvailable": "Bu kiracı için kullanılabilir Microsoft oturumu yok. Uygulamalarını yüklemek için yeniden bağlanın; mevcut yedekler ve arşivler çevrimdışı kullanılabilir.",

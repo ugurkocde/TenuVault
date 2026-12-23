@@ -177,7 +177,7 @@
     "noDetectionOrRequirementRules": "Er zijn geen detectie- of vereisteregels geretourneerd.",
     "noInstallUninstallDetectionOr": "Er is geen inhoud van installatie-, verwijderings-, detectie- of vereistescripts geretourneerd. Mogelijk gebruikt deze app in plaats daarvan opdrachtregels.",
     "noInstallerApps": "Intune heeft geen Win32-, PKG- of DMG-apps geretourneerd.",
-    "noIntuneBackupsYetChoose": "Nog geen Intune-back-ups. Kies een Win32-app op het tabblad Intune-apps om te beginnen.",
+    "noIntuneBackupsYetChoose": "Nog geen Intune-back-ups. Kies een Win32-, PKG- of DMG-app op het tabblad Intune-apps om te beginnen.",
     "noMatchingCertificateFound": "Geen overeenkomend certificaat gevonden",
     "noMatchingEnrollmentFound": "Geen overeenkomende inschrijving gevonden",
     "noMicrosoftSessionIsAvailable": "Er is geen Microsoft-sessie beschikbaar voor deze tenant. Maak opnieuw verbinding om de apps te laden; bestaande back-ups en archieven blijven offline beschikbaar.",

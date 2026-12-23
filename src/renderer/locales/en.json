@@ -177,7 +177,7 @@
     "noDetectionOrRequirementRules": "No detection or requirement rules returned.",
     "noInstallUninstallDetectionOr": "No install, uninstall, detection or requirement script content was returned. This app may use command lines instead.",
     "noInstallerApps": "Intune returned no Win32, PKG or DMG apps.",
-    "noIntuneBackupsYetChoose": "No Intune backups yet. Choose a Win32 app in the Intune apps tab to start.",
+    "noIntuneBackupsYetChoose": "No Intune backups yet. Choose a Win32, PKG or DMG app in the Intune apps tab to start.",
     "noMatchingCertificateFound": "No matching certificate found",
     "noMatchingEnrollmentFound": "No matching enrollment found",
     "noMicrosoftSessionIsAvailable": "No Microsoft session is available for this tenant. Reconnect to load its apps; existing backups and archives remain available offline.",

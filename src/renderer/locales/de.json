@@ -177,7 +177,7 @@
     "noDetectionOrRequirementRules": "Es wurden keine Erkennungs- oder Anforderungsregeln zurückgegeben.",
     "noInstallUninstallDetectionOr": "Es wurden keine Inhalte von Installations-, Deinstallations-, Erkennungs- oder Anforderungsskripts zurückgegeben. Diese App verwendet möglicherweise stattdessen Befehlszeilen.",
     "noInstallerApps": "Intune hat keine Win32-, PKG- oder DMG-Apps zurückgegeben.",
-    "noIntuneBackupsYetChoose": "Noch keine Intune-Sicherungen. Wählen Sie zum Starten auf der Registerkarte \"Intune-Apps\" eine Win32-App aus.",
+    "noIntuneBackupsYetChoose": "Noch keine Intune-Sicherungen. Wählen Sie zum Starten auf der Registerkarte „Intune-Apps“ eine Win32-, PKG- oder DMG-App aus.",
     "noMatchingCertificateFound": "Kein passendes Zertifikat gefunden",
     "noMatchingEnrollmentFound": "Keine passende Registrierung gefunden",
     "noMicrosoftSessionIsAvailable": "Für diesen Mandanten ist keine Microsoft-Sitzung verfügbar. Stellen Sie die Verbindung wieder her, um die Apps zu laden. Vorhandene Sicherungen und Archive bleiben offline verfügbar.",

@@ -1174,7 +1174,7 @@ await check("secondary copies expose offline recovery and AWS destination settin
 
 await check("App Backup keeps stored access independent of sign-in and exposes guarded capture", async () => {
   await go("#/portal/app-backup", "Installer backups from Intune")
-  await assertPageInMain("Your Win32 apps in Intune", "App Backup")
+  await assertPageInMain("Win32 and macOS apps in Intune", "App Backup")
   await go("#/portal/app-backup/versions", "Installer backups")
   await assertPageInMain("Free on every plan. Restoring into another tenant needs Pro or MSP for that tenant.", "free App Backup")
   assert(!(await evaluate(`document.body.innerText.includes("Choose your Community tenant") || document.body.innerText.includes("Try Pro free with no card or email")`)), "App Backup displayed license-selection or upgrade prompts")

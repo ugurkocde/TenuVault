@@ -177,7 +177,7 @@
     "noDetectionOrRequirementRules": "Aucune règle de détection ou de configuration requise renvoyée.",
     "noInstallUninstallDetectionOr": "Aucun contenu de script d'installation, de désinstallation, de détection ou de configuration requise n'a été renvoyé. Cette application utilise peut-être des lignes de commande à la place.",
     "noInstallerApps": "Intune n’a renvoyé aucune application Win32, PKG ou DMG.",
-    "noIntuneBackupsYetChoose": "Aucune sauvegarde Intune pour le moment. Choisissez une application Win32 dans l'onglet Applications Intune pour commencer.",
+    "noIntuneBackupsYetChoose": "Aucune sauvegarde Intune pour le moment. Choisissez une application Win32, PKG ou DMG dans l’onglet Applications Intune pour commencer.",
     "noMatchingCertificateFound": "Aucun certificat correspondant trouvé",
     "noMatchingEnrollmentFound": "Aucune inscription correspondante trouvée",
     "noMicrosoftSessionIsAvailable": "Aucune session Microsoft n'est disponible pour ce locataire. Reconnectez-vous pour charger ses applications ; les sauvegardes et archives existantes restent disponibles hors connexion.",
