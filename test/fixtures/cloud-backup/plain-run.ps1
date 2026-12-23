@@ -95,6 +95,7 @@ function Invoke-TvHttp {
                 }
                 return @{ Status = 201 }
             }
+            if ($script:copyScenario -eq "audit-manifest-lost" -and $targetUri.AbsolutePath -like "*/metadata.json" -and -not $Headers["If-None-Match"]) { throw [TvHttpError]::new(503, "HTTP 503") }
             $script:backupBlobs[$Uri] = $BodyBytes.Length
             if ($targetUri.AbsolutePath -like "*/auditEvents.json") {
                 $script:auditBody = $BodyBytes
@@ -224,7 +225,7 @@ if ($SecondaryCopyTests) {
         return $task.Task
     }
     [Environment]::SetEnvironmentVariable("TenuVaultProfileFolders-daily", "DeviceConfigurations")
-    foreach ($scenario in "verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "audit-leftover", "audit-late", "audit-ca-only", "off") {
+    foreach ($scenario in "verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "audit-leftover", "audit-late", "audit-ca-only", "audit-manifest-lost", "off") {
         $script:ArchiveLimitMinutes = if ($scenario -eq "audit-late") { -1 } else { 170 }
         $script:leftover = $scenario -eq "audit-leftover"
         [Environment]::SetEnvironmentVariable("TenuVaultIncludeConditionalAccess", $(if ($scenario -eq "audit-ca-only") { "true" } else { $null }))

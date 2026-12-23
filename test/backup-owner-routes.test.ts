@@ -259,6 +259,18 @@ it("exports an owned audit archive as JSON and spreadsheet-safe CSV", async () =
   blobs[`${backupId}/AuditEvents/auditEvents.json`] = archive
   stubStorage(blobs)
   expect((await zip()).status).toBe(200)
+  // The validation of a backup checks the file too, apart from the policies.
+  const validate = async () => (await restoreValidate(request("/api/restore-validate", base) as never)).json()
+  const intact = await validate()
+  expect(intact.manifest.detail).not.toContain("audit events")
+  blobs[`${backupId}/AuditEvents/auditEvents.json`] = { window, value: [] }
+  stubStorage(blobs)
+  expect(await validate()).toMatchObject({ ok: false, manifest: { ok: false, detail: expect.stringContaining("audit events are missing or were changed") } })
+  delete blobs[`${backupId}/AuditEvents/auditEvents.json`]
+  stubStorage(blobs)
+  expect(await validate()).toMatchObject({ ok: false, manifest: { ok: false, detail: expect.stringContaining("audit events are missing or were changed") } })
+  blobs[`${backupId}/AuditEvents/auditEvents.json`] = archive
+  stubStorage(blobs)
   // A file no manifest names is left out, like the import does.
   blobs[`${backupId}/metadata.json`] = { TenantId: OWN, AuditArchiveWarning: true }
   stubStorage(blobs)
