@@ -55,7 +55,7 @@ export async function publicSha256(fetchImpl, url) {
 
 /**
  * Uploads each file unless its object exists, then checks every public URL. `blob` provides
- * head(pathname), which resolves to null when the object does not exist, and put(pathname, path).
+ * head(pathname), which resolves to null when the object does not exist, and put(pathname, path, options).
  * Returns the public URLs.
  */
 export async function publishToStore({ files, blob, fetchImpl, log = console.log }) {
@@ -75,7 +75,7 @@ export async function publishToStore({ files, blob, fetchImpl, log = console.log
       log(`${file.pathname} already holds this release's file.`)
       url = existing.url
     } else {
-      url = (await blob.put(file.pathname, file.path)).url
+      url = (await blob.put(file.pathname, file.path, file.options)).url
       log(`Uploaded ${file.pathname}.`)
     }
     if (new URL(url).pathname !== `/${file.pathname}`) throw new Error(`${file.pathname} was stored as ${url}`)
@@ -93,19 +93,17 @@ export function summary(version, urls) {
   return [`## Microsoft Store package URLs for ${version}`, "", ...urls.map((url) => `- ${url}`), ""].join("\n")
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [version, dir, assetsPath] = process.argv.slice(2)
+export async function blobClient() {
   const token = process.env.BLOB_READ_WRITE_TOKEN
   if (!token) throw new Error("Stable releases need the VERCEL_BLOB_READ_WRITE_TOKEN secret")
-  const { head, put, BlobNotFoundError } = await import("@vercel/blob")
-  const assets = JSON.parse(readFileSync(assetsPath, "utf8"))
-  const files = storeFiles(version).map((file) => ({ ...file, path: join(dir, file.name), sha256: assetDigest(assets, file.name) }))
-  const blob = {
+  const { get, head, put, BlobNotFoundError } = await import("@vercel/blob")
+  return {
+    get: (pathname) => get(pathname, { token, access: "public", headers: { "cache-control": "no-cache" } }),
     head: (pathname) => head(pathname, { token }).catch((error) => {
       if (error instanceof BlobNotFoundError) return null
       throw error
     }),
-    put: (pathname, path) => put(pathname, createReadStream(path), {
+    put: (pathname, path, options) => put(pathname, createReadStream(path), {
       token,
       access: "public",
       addRandomSuffix: false,
@@ -113,8 +111,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       contentType: "application/octet-stream",
       cacheControlMaxAge: CACHE_MAX_AGE,
       multipart: true,
+      ...options,
     }),
   }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [version, dir, assetsPath] = process.argv.slice(2)
+  const blob = await blobClient()
+  const assets = JSON.parse(readFileSync(assetsPath, "utf8"))
+  const files = storeFiles(version).map((file) => ({ ...file, path: join(dir, file.name), sha256: assetDigest(assets, file.name) }))
   const urls = await publishToStore({ files, blob, fetchImpl: fetch })
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary(version, urls))
 }

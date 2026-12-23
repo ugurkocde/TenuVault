@@ -546,6 +546,14 @@ git tag v0.1.0 && git push origin v0.1.0
 
 For a minor or major release, raise the version in `package.json` first; nightlies then preview it.
 
+## Feature catalog
+
+Stable releases attach `TenuVault-<version>-features.json` and `TenuVault-<version>-features.pdf`
+built from the release commit. A commit without the builder skips this step with a warning.
+A separate job uses the Store Blob secret to verify and publish the [catalog](docs/feature-manifest.md).
+Re-run that job if publication fails. It keeps newer aliases and never replaces versioned files.
+Nightlies omit both files. CI keeps `feature-catalog-preview` for three days.
+
 ## Microsoft Store
 
 TenuVault is listed in the Microsoft Store as an EXE app (Partner Center, Ugurlabs account).

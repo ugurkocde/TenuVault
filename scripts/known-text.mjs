@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url"
 const root = fileURLToPath(new URL("../", import.meta.url))
 // CIS certification and licensed content, exported data files, messages sent in English, the answers of the MCP
 // server and lab builds keep their English text. say() marks text of these files that is translated anyway.
-const excluded = /report-html|report-pdf|drill-pdf|compliance\/export|cis-(certification|sample|internal)|main\/(mcp\/(?!client-|action|pending-actions)|cli)|notifications\/(envelope|card|email|teams|audit)|directory-9b|app-metadata-(access|removal)|(^|\/)lab|-lab\b|lab-folder/i
+const excluded = /report-html|report-pdf|drill-pdf|^src\/shared\/(feature-manifest|pdf\/features)\.ts$|compliance\/export|cis-(certification|sample|internal)|main\/(mcp\/(?!client-|action|pending-actions)|cli)|notifications\/(envelope|card|email|teams|audit)|directory-9b|app-metadata-(access|removal)|(^|\/)lab|-lab\b|lab-folder/i
 /** Explanations and results of framework comparisons. Titles of official controls are not collected. */
 const compliance = /^src\/shared\/compliance\/(?!frameworks\/)/
 const displayed = /^(title|label|name|displayName|description|message|detail|reason|summary|text|hint|note|error|warning|action|heading|body|status|progressMessage|consequence|impact|why|fix|remedy|limitation|scope|area|group|category|short|long|help|steps?|noun|subtitle|notice|statement)$/

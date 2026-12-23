@@ -150,6 +150,8 @@ jobs:
 
   checks:
     name: Typecheck and test
+    outputs:
+      catalog: ${{ steps.catalog.outputs.built }}
     needs: meta
     # Nightlies follow a passing CI run already; tag and manual releases check here.
     if: github.event_name != 'workflow_run'
@@ -164,6 +166,28 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci
+      - name: Build the stable feature catalog
+        if: needs.meta.outputs.channel == 'stable'
+        id: catalog
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          if [ ! -f scripts/build-feature-manifest.ts ]; then
+            echo "::warning::Release commit predates the feature catalog, skipping it."
+            exit 0
+          fi
+          npx jiti scripts/build-feature-manifest.ts "$VERSION" "$(date -u +%F)" out/features
+          mv out/features/features.json "out/features/TenuVault-$VERSION-features.json"
+          mv out/features/tenuvault-features.pdf "out/features/TenuVault-$VERSION-features.pdf"
+          echo "built=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.catalog.outputs.built == 'true'
+        with:
+          name: release-features
+          path: |
+            out/features/TenuVault-*-features.json
+            out/features/TenuVault-*-features.pdf
+          if-no-files-found: error
       - run: npm run typecheck
       - name: Install zsh for the remediation command tests
         run: |
@@ -443,7 +467,7 @@ jobs:
 
   publish:
     name: Publish ${{ needs.meta.outputs.channel }} release
-    needs: [meta, package]
+    needs: [meta, checks, package]
     # Nightlies skip the checks job (CI ran it), and a skipped ancestor would skip this job by default.
     if: ${{ !cancelled() && needs.meta.result == 'success' && needs.package.result == 'success' }}
     runs-on: ubuntu-latest
@@ -465,6 +489,12 @@ jobs:
           pattern: release-macOS
           path: artifacts
           merge-multiple: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.checks.outputs.catalog == 'true'
+        with:
+          name: release-features
+          path: artifacts
 
       # Cancelling an upload can leave a draft with no git tag.
       - name: Remove orphan nightly drafts
@@ -574,6 +604,40 @@ jobs:
         run: |
           set -euo pipefail
           node .github/scripts/store-blob.mjs "$VERSION" "$RUNNER_TEMP/store" "$RUNNER_TEMP/assets.json"
+
+  feature-catalog:
+    name: Publish the stable feature catalog
+    needs: [meta, checks, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.meta.outputs.channel == 'stable' && needs.checks.outputs.catalog == 'true' }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: stable-feature-catalog
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: npm ci --prefix .github/scripts --ignore-scripts --no-audit --no-fund
+      - name: Download the published catalog and GitHub digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/features" \
+            -p "TenuVault-$VERSION-features.pdf" -p "TenuVault-$VERSION-features.json"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .assets > "$RUNNER_TEMP/assets.json"
+      - name: Verify the catalog and publish to Vercel Blob
+        env:
+          BLOB_READ_WRITE_TOKEN: ${{ secrets.VERCEL_BLOB_READ_WRITE_TOKEN }}
+        run: node .github/scripts/feature-blob.mjs "$VERSION" "$RUNNER_TEMP/features" "$RUNNER_TEMP/assets.json"
 
   # WinGet (UgurLabs.TenuVault) and Homebrew (ugurkocde/UgurLabs/tenuvault) follow every stable release.
   package-managers:
