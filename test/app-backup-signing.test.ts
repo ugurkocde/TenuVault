@@ -9,6 +9,11 @@ it("packages the signed macOS helper at the path registered with launchd", () =>
   const plist = "com.tenuvault.desktop.capture.plist"
   const binary = "Contents/MacOS/tenuvault-capture"
   expect(mac.binaries).toContain(binary)
+  const skipFirstPass = (path: string) => mac.signIgnore.some((pattern: string) => new RegExp(pattern).test(path))
+  const bundle = "/dist/mac-arm64/TenuVault.app"
+  expect(skipFirstPass(`${bundle}/Contents/MacOS/TenuVault`)).toBe(true)
+  expect(skipFirstPass(bundle)).toBe(false)
+  for (const helper of mac.binaries) expect(skipFirstPass(`${bundle}/${helper}`)).toBe(false)
   expect(mac.extraFiles).toEqual(expect.arrayContaining([
     { from: "out/helper/tenuvault-capture", to: "MacOS/tenuvault-capture" },
     { from: `native/app-backup/mac/${plist}`, to: `Library/LaunchDaemons/${plist}` },
