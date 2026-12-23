@@ -342,7 +342,7 @@ describe("trusted local source actions", () => {
     const { host, service } = await setup(), operation = randomUUID(), source = randomUUID(), appId = randomUUID()
     const snapshot: AppRestoreSnapshot = { schema: 1, tenantId: tenant, appId, contentVersion: "1",
       observedAt: new Date().toISOString(), origin: "capture", relationships: [],
-      app: { fileName: "app.intunewin", setupFilePath: "setup.exe", installCommandLine: "install", uninstallCommandLine: "uninstall",
+      app: { "@odata.type": "#microsoft.graph.win32LobApp", fileName: "app.intunewin", setupFilePath: "setup.exe", installCommandLine: "install", uninstallCommandLine: "uninstall",
         rules: [{}], returnCodes: [{}], installExperience: {} } }
     const captured = vi.spyOn(AppSourceStore.prototype, "capturedSource").mockResolvedValueOnce({ receipt: { tenantId: tenant } } as Awaited<ReturnType<AppSourceStore["capturedSource"]>>)
     const configuration = vi.spyOn(AppSourceStore.prototype, "configuration").mockResolvedValueOnce(snapshot)

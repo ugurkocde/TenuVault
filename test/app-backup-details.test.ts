@@ -20,7 +20,7 @@ describe("read-only Intune app details",()=>{
   expect(details.scripts.map(s=>s.content)).toEqual(expect.arrayContaining(["Write-Output 'detected'","Write-Output '<install>'"]))
   expect(token).toHaveBeenCalledExactlyOnceWith(tenant)
   for(const [url,options] of get.mock.calls as unknown as Array<[string,RequestInit]>) {expect(url).toContain('https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/');expect(options).toMatchObject({method:"GET",redirect:"error"})}
-  expect(String(get.mock.calls[0]![0])).toContain('microsoft.graph.win32LobApp/displayVersion')
+  expect(String(get.mock.calls[0]![0])).toBe(`https://graph.microsoft.com/beta/deviceAppManagement/mobileApps/${appId}`)
  })
  it.each(["permission","foreign-page"])("keeps base details available after a script %s failure",async mode=>{
   const get=fetcher({scriptFail:mode==="permission",foreignPage:mode==="foreign-page"})
@@ -33,7 +33,7 @@ describe("read-only Intune app details",()=>{
   await expect(readAppBackupDetails(tenant,"invalid",token,get)).rejects.toThrow();expect(token).not.toHaveBeenCalled()
   await expect(readAppBackupDetails(tenant,appId,async()=>"",get)).rejects.toThrow('Reconnect');expect(get).not.toHaveBeenCalled()
   await expect(readAppBackupDetails(tenant,appId,token,get)).rejects.toThrow('selected tenant')
-  get.mockResolvedValueOnce(Response.json({...row,"@odata.type":"#microsoft.graph.macOSDmgApp"}))
+  get.mockResolvedValueOnce(Response.json({...row,"@odata.type":"#microsoft.graph.iosLobApp"}))
   await expect(readAppBackupDetails(tenant,appId,token,get)).rejects.toThrow('selected tenant')
  })
  it("does not confuse an assignment read failure with no assignments",async()=>{
@@ -69,4 +69,25 @@ describe("read-only Intune app details",()=>{
  it.each(["https://evil.test/beta/deviceAppManagement/mobileApps","https://graph.microsoft.com/v1.0/deviceAppManagement/mobileApps"])("refuses untrusted metadata URLs %s before sending a token",async url=>{
   const get=vi.fn();await expect(appMetadataGet(url,'token',get)).rejects.toThrow('Invalid');expect(get).not.toHaveBeenCalled()
  })
+})
+
+it.each(["Pkg", "Dmg"])("reads macOS %s bundle detection and inline scripts without Win32 lookups", async kind => {
+  const pkg = kind === "Pkg"
+  const app = {
+    id: appId, "@odata.type": `#microsoft.graph.macOS${kind}App`, displayName: "Example",
+    primaryBundleId: "com.example.app", primaryBundleVersion: "4.2", ignoreVersionDetection: false,
+    includedApps: [{ bundleId: "com.example.app", bundleVersion: "4.2" }],
+    minimumSupportedOperatingSystem: { v10_15: false, v11_0: true },
+    preInstallScript: { scriptContent: Buffer.from("#!/bin/sh\necho hello").toString("base64") },
+    postInstallScript: { scriptContent: "invalid!" },
+  }
+  const get = vi.fn().mockResolvedValueOnce(Response.json(app)).mockResolvedValueOnce(Response.json({ value: [] }))
+  const details = await readAppBackupDetails(tenant, appId, async () => "token", get)
+  expect(details).toMatchObject({ version: "4.2", mac: { primaryBundleId: "com.example.app", minimumOS: "11.0", includedApps: app.includedApps }, assignments: [] })
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(details.scripts.map(s => s.content)).toEqual(pkg ? ["#!/bin/sh\necho hello", null] : [])
+  expect(!!details.scriptWarning).toBe(pkg)
+  const report = appDetailsHtml(details)
+  expect(report).toContain("com.example.app")
+  expect(report).not.toContain("Win32")
 })

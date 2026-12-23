@@ -49,7 +49,7 @@ export function requestWindowsContent(executable: string, request: CaptureHelper
         if (!output.length && code === 3) { finish(new Error("Windows approval timed out. Start Backup again when you can approve the prompt.")); return }
         const result = JSON.parse(output.toString("utf8")) as AuthorizedDeviceContent & { error?: unknown }
         if (typeof result.error === "string" && result.error.length <= 500) { finish(new Error(result.error)); return }
-        if (code !== 0 || typeof result.appName !== "string" || result.appName.length > 300 || typeof result.downloadUrl !== "string" || result.downloadUrl.length > 16384 || !result.encryption || result.identity.tenantId !== request.tenantId || result.identity.appId !== request.appId) throw new Error()
+        if (code !== 0 || typeof result.appName !== "string" || result.appName.length > 300 || typeof result.downloadUrl !== "string" || result.downloadUrl.length > 16384 || !result.encryption || result.identity.appType !== "#microsoft.graph.win32LobApp" || result.identity.tenantId !== request.tenantId || result.identity.appId !== request.appId) throw new Error()
         bindCapture(result.identity, result.identity)
         finish(undefined, result)
       } catch { finish(new Error("The Windows capture helper returned an invalid response. No backup was created.")) }

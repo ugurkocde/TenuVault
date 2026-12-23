@@ -31,9 +31,9 @@ it("passes the request over bounded stdin and never puts secrets in arguments", 
  process.stdout.end(JSON.stringify({ error: "Intune refused the request." })); process.emit("close", 1)
  await expect(result).rejects.toThrow("Intune refused")
 })
-it.each(["tenant", "app", "malformed", "oversized"])("rejects %s helper output without exposing it", async mode => {
+it.each(["tenant", "app", "macOS", "malformed", "oversized"])("rejects %s helper output without exposing it", async mode => {
  const process = child(), result = requestWindowsContent("helper.exe", request, new AbortController().signal, own)
- const payload = { appName: "App", downloadUrl: "https://cdn.manage.microsoft.com/private", bytes: 100, encryption: {}, identity: { tenantId: mode === "tenant" ? app : tenant, appId: mode === "app" ? tenant : app, contentFileId: job, contentVersion: "1", appType: "#microsoft.graph.win32LobApp" } }
+ const payload = { appName: "App", downloadUrl: "https://cdn.manage.microsoft.com/private", bytes: 100, encryption: {}, identity: { tenantId: mode === "tenant" ? app : tenant, appId: mode === "app" ? tenant : app, contentFileId: job, contentVersion: "1", appType: mode === "macOS" ? "#microsoft.graph.macOSPkgApp" : "#microsoft.graph.win32LobApp" } }
  process.stdout.write(mode === "oversized" ? Buffer.alloc(512*1024+1) : mode === "malformed" ? "private-secret" : JSON.stringify(payload)); process.emit("close", 0)
  await expect(result).rejects.toThrow(mode === "oversized" ? "oversized" : "invalid response")
  expect(process.kill).toHaveBeenCalled()

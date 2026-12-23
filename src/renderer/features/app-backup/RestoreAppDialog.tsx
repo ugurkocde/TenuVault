@@ -1,3 +1,4 @@
+import { MacDetection } from "./AppDetailsDialog"
 import { UiText, uiKnown, uiLocale, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useRef, useState } from "react"
 import { CheckCircle2, ExternalLink } from "lucide-react"
@@ -137,7 +138,7 @@ export function RestoreAppDialog({ tenant: sourceTenantId, source, onClose, onBu
   const phase = progress?.phase === "uploading" ? ui("appBackup.uploadingInstallerUploadedOfTotal", { uploaded: Math.floor(progress.uploadedBytes / 1024 ** 2), total: Math.ceil(progress.totalBytes / 1024 ** 2) }) : progress?.phase === "creating" ? ui("appBackup.creatingTheUnassignedApp") : progress?.phase === "committing" ? ui("appBackup.intuneIsVerifyingTheUploaded") : progress?.phase === "publishing" ? ui("appBackup.verifyingThePublishedApp") : ui("appBackup.verifyingBackupAndDestinationAccess")
   return <Dialog open onOpenChange={open => { if (!open && !running && !loading && !signingIn) onClose() }}>
     <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl" onInteractOutside={event => { if (running) event.preventDefault() }}>
-      <DialogHeader><DialogTitle>{ui("appBackup.restoreToTenant")}</DialogTitle><DialogDescription>{ui("appBackup.createANewWin32App", { appName: source.appName })}</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>{ui("appBackup.restoreToTenant")}</DialogTitle><DialogDescription>{(source.format === "macos-pkg" || source.format === "macos-dmg") ? ui("appBackup.createMacApp", { appName: source.appName }) : ui("appBackup.createANewWin32App", { appName: source.appName })}</DialogDescription></DialogHeader>
       {result ? <div className="space-y-4 py-4">
         <div role="status" className="flex items-start gap-3 rounded-2xl border p-4"><CheckCircle2 aria-hidden="true" className="size-6 shrink-0" /><div><p className="font-medium">{ui("appBackup.appRestoredToTenant", { app: result.name, tenant: destination?.name || ui("appBackup.theDestinationTenant") })}</p><p className="mt-2 text-sm text-muted-foreground">{ui("appBackup.intuneConfirmedTheInstallerAnd")}</p></div></div>
         <Button onClick={() => void bridge.app.openExternal(`https://intune.microsoft.com/#@${result.tenantId}/view/Microsoft_Intune_Apps/SettingsMenu/~/0/appId/${result.appId}`)}><ExternalLink className="mr-2 size-4" aria-hidden="true" />{ui("appBackup.openRestoredApp")}</Button>
@@ -145,8 +146,17 @@ export function RestoreAppDialog({ tenant: sourceTenantId, source, onClose, onBu
         {loading ? <p role="status">{ui("appBackup.readingBackupSettings")}</p> : review && !review.settingsHash ? <div className="space-y-3 rounded-2xl border p-4"><p className="font-medium">{ui("appBackup.thisEarlierBackupContainsThe")}</p><p className="text-sm text-muted-foreground">{ui("appBackup.loadTheAppsCurrentSettings")}</p><Button onClick={() => void loadSettings()}>{ui("appBackup.loadCurrentAppSettings")}</Button>{(!!error || !signedIn.includes(tenant)) && <Button variant="outline" onClick={() => void loadSettings(true)}>{ui("appBackup.reconnectSourceAndLoadSettings")}</Button>}</div> : review && <>
           <section aria-label={ui("appBackup.appSettings")} className="space-y-3 rounded-2xl border p-4">
             <p className="font-medium">{review.name} · {review.version || ui("appBackup.versionNotSpecified")}</p>
+            {review.mac ? <>
+              <p className="break-all text-sm">{review.publisher} · {review.mac.primaryBundleId} · {ui("appBackup.minimumMacOS")} {review.mac.minimumOS}</p>
+              <MacDetection mac={review.mac}/>
+              {review.mac.scripts.map(script => <details key={script.kind}>
+                <summary className="cursor-pointer text-sm">{script.name}</summary>
+                <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-secondary p-3 text-xs">{script.content ?? ui("appBackup.scriptContentIsUnavailable")}</pre>
+              </details>)}
+            </> : <>
             <p className="text-sm text-muted-foreground">{review.publisher} · {ui("appBackup.installAsContext", { context: uiKnown(review.runAs) || ui("appBackup.unspecified") })} · {ui("appBackup.detectionDetectionAndRequirementRequirement", { detection: review.detectionRules, requirement: review.requirementRules })}</p>
             <details><summary className="cursor-pointer text-sm">{ui("appBackup.reviewInstallAndUninstallCommands")}</summary><pre className="mt-3 whitespace-pre-wrap break-all rounded-xl bg-secondary p-3 text-xs">{review.installCommand}{"\n\n"}{review.uninstallCommand}</pre></details>
+            </>}
             <p className="text-xs text-muted-foreground">{review.currentSettings ? ui("appBackup.currentSourceSettingsLoaded") : ui("appBackup.settingsCapturedWithThisBackup")} {review.observedAt ? new Date(review.observedAt).toLocaleString(uiLocale()) : ""}.</p>
           </section>
           {review.blocker ? <p role="alert" className="rounded-xl bg-secondary p-4 text-sm">{uiKnown(review.blocker)}</p> : <>
@@ -155,7 +165,7 @@ export function RestoreAppDialog({ tenant: sourceTenantId, source, onClose, onBu
             {target && (!authenticated || !!error) && <div className="space-y-2"><p className="text-sm text-muted-foreground">{ui("appBackup.useADestinationAccountWith")}</p><Button variant="outline" disabled={signingIn || running || deviceStarting || !!deviceCode} onClick={() => void signIn()}>{signingIn ? ui("appBackup.signingIn") : authenticated ? ui("appBackup.reconnectDestination") : ui("appBackup.signInToDestination")}</Button><Button variant="ghost" disabled={running || deviceStarting || !!deviceCode} onClick={() => void startDeviceCode()}>{deviceStarting ? ui("appBackup.gettingMicrosoftCode") : ui("appBackup.useADeviceCode")}</Button></div>}
             {deviceCode && <div role="status" className="space-y-3 rounded-xl border p-4 text-sm"><p><UiText id="appBackup.onYourMacOrAnother" values={{ verificationUri: deviceCode.verificationUri }} components={{ button: <button type="button" className="underline underline-offset-4" onClick={() => void bridge.app.openExternal(deviceCode.verificationUri)} /> }} /></p><p className="font-mono text-2xl font-semibold tracking-widest select-all">{deviceCode.userCode}</p><p>{ui("appBackup.signInToDestinationName", { destinationName: destination?.name, expiresAt: new Date(deviceCode.expiresAt).toLocaleTimeString(uiLocale()) })}</p><p className="text-xs text-muted-foreground">{ui("appBackup.microsoftMfaAndConditionalAccess")}</p><Button variant="outline" onClick={() => void cancelCode().catch(e => setError(e instanceof Error ? uiKnown(e.message) : ui("appBackup.signInCancellationFailed")))}>{ui("appBackup.cancelDeviceSignIn")}</Button></div>}
             <div><label htmlFor="restore-name" className="mb-2 block text-sm font-medium">{ui("appBackup.newAppName")}</label><Input id="restore-name" name="restoreName" autoComplete="off" maxLength={200} value={name} disabled={running} onChange={e => { setName(e.target.value); setConfirmed(false) }} /></div>
-            <div className="rounded-xl bg-secondary p-4 text-sm"><p>{ui("appBackup.theAppWillBeUnassigned")}</p></div>
+            <div className="rounded-xl bg-secondary p-4 text-sm"><p>{review.mac ? ui("appBackup.macUnassigned") : ui("appBackup.theAppWillBeUnassigned")}</p></div>
             <label className="flex items-start gap-3 text-sm"><input type="checkbox" className="mt-1" checked={confirmed} disabled={running || !target || targetPlan === "excluded"} onChange={e => setConfirmed(e.target.checked)} /><span><UiText id="appBackup.createThisAppInTenant" values={{ tenant: destination?.name || ui("appBackup.theSelectedTenant") }} components={{ strong: <strong /> }} /></span></label>
           </>}
         </>}

@@ -1,11 +1,13 @@
+import { DMG, PKG, installers, isMacInstaller } from "../../shared/app-sources/installers"
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, randomUUID } from "node:crypto"
 import { constants } from "node:fs"
 import { hostname } from "node:os"
 import { basename, join, dirname } from "node:path"
 import { mkdir, open, readdir, rename, rm, link, lstat, realpath, unlink, rmdir, type FileHandle } from "node:fs/promises"
 import type { StoredAppSource, LocalAppArchive, CapturedAppSource, CaptureIdentity } from "../../shared/app-sources/types"
-import { inspectIntunewin, inspectSourceZip, type PackageReader } from "./package"
+import { inspectIntunewin, inspectCapturedInstaller, type PackageReader } from "./package"
 import { SNAPSHOT_LIMIT, snapshotHash, validateSnapshot, type AppRestoreSnapshot } from "../app-backup/restore-snapshot"
+import { macContainer } from "../app-backup/macos-content"
 import { bindCapture } from "../app-backup/capture-identity"
 import { ingestContent, type ContentEncryption } from "../app-backup/content-stream"
 
@@ -141,8 +143,18 @@ export class AppSourceStore {
     if (v.provenance === "administrator-selected") {
       if (v.format !== "intunewin" || !/\.intunewin$/i.test(v.fileName) || (v.appName.length > 200 && v.appName !== basename(v.fileName, ".intunewin"))) throw new Error("The source manifest is invalid.")
     } else if (v.provenance === "intune-capture") {
-      if (v.format !== "win32-source-zip" || v.fileName !== `${v.id}.zip` || v.appName.length > 200 || !v.receipt || v.receipt.schema !== 1 || v.receipt.tenantId !== tenant || v.bytes < 22 || v.receipt.encryptedBytes !== 48 + (Math.floor(v.bytes / 16) + 1) * 16 || !/^[a-f0-9]{64}$/.test(v.receipt.encryptedSha256)) throw new Error("The capture receipt is invalid.")
-      bindCapture(v.receipt, v.receipt)
+      if (v.appName.length > 200 || !v.receipt || v.receipt.tenantId !== tenant || v.bytes < 22) throw new Error("The capture receipt is invalid.")
+      const { appType } = bindCapture(v.receipt, v.receipt)
+      const receipt = v.receipt
+      let installer = installers[appType]
+      if (receipt.schema === 2) {
+        if (!isMacInstaller(appType) || receipt.delivery !== "mac-agent" || !UUID.test(receipt.contentFileId) ||
+            (receipt.container !== "pkg" && receipt.container !== "dmg")) throw new Error("The capture receipt is invalid.")
+        installer = installers[receipt.container === "pkg" ? PKG : DMG]
+      } else if (receipt.schema !== 1 || receipt.encryptedBytes !== 48 + (Math.floor(v.bytes / 16) + 1) * 16 ||
+          !/^[a-f0-9]{64}$/.test(receipt.encryptedSha256)) throw new Error("The capture receipt is invalid.")
+      if (v.format !== installer.format || v.fileName !== `${id}.${installer.extension}` ||
+          (isMacInstaller(appType) && !/^[a-f0-9]{64}$/.test(v.configurationSha256 ?? ""))) throw new Error("The capture receipt is invalid.")
     } else throw new Error("The source provenance is invalid.")
     // Earlier builds used an unbounded filename-derived label. Normalize only that
     // authenticated legacy value in memory, keeping retained/read-only stores usable.
@@ -231,11 +243,48 @@ export class AppSourceStore {
    * this store verifies binding and content integrity, not Microsoft permissions.
    */
   async capture(expected: CaptureIdentity, returned: CaptureIdentity, content: AsyncIterable<Uint8Array>, encryption: ContentEncryption, bytes: number, appName: string, signal?: AbortSignal, snapshot?: AppRestoreSnapshot): Promise<CapturedAppSource> {
-    const identity = bindCapture(expected, returned), tenant = identity.tenantId
+    const identity = bindCapture(expected, returned), profile = { ...encryption }
+    return this.saveCapture(identity, bytes, appName, signal, snapshot, async writePlain => {
+      const integrity = await ingestContent(content, profile, bytes, writePlain, signal)
+      return { ...integrity, receipt: { schema: 1, ...identity, encryptedSha256: integrity.encryptedSha256, encryptedBytes: integrity.encryptedBytes } }
+    })
+  }
+
+  /** Only the authenticated native delivery adapter supplies this stream. No local file or renderer input. */
+  async captureMacDelivery(identity: CaptureIdentity, snapshot: AppRestoreSnapshot, content: AsyncIterable<Buffer>,
+    verify: (digest: string) => Promise<void>, signal: AbortSignal): Promise<CapturedAppSource> {
+    const bound = bindCapture(identity, identity)
+    const file = snapshot.macFile
+    if (!isMacInstaller(bound.appType) || !file || bound.contentFileId !== file.id.toLowerCase() || typeof snapshot.app.displayName !== "string") {
+      throw new Error("The macOS delivery does not match the selected installer.")
+    }
+    const container = installers[macContainer(file.name)].extension
+    const size = file.size
+    return this.saveCapture(bound, size, snapshot.app.displayName.slice(0, 200), signal, snapshot, async writePlain => {
+      const hash = createHash("sha256")
+      let bytes = 0
+      for await (const part of content) {
+        signal.throwIfAborted()
+        bytes += part.length
+        if (bytes > size) throw new Error("The installer exceeded the committed size.")
+        hash.update(part)
+        await writePlain(part)
+      }
+      if (bytes !== size) throw new Error("The macOS installer was incomplete.")
+      const sha256 = hash.digest("hex")
+      await verify(sha256)
+      return { bytes, sha256, receipt: { ...bound, schema: 2, delivery: "mac-agent", container } }
+    })
+  }
+
+  private async saveCapture(identity: CaptureIdentity, bytes: number, appName: string, signal: AbortSignal | undefined,
+    snapshot: AppRestoreSnapshot | undefined, ingest: (writePlain: (data: Buffer) => Promise<void>) =>
+      Promise<Pick<CapturedAppSource, "bytes" | "sha256" | "receipt">>): Promise<CapturedAppSource> {
+    const tenant = identity.tenantId
+    if (isMacInstaller(identity.appType) && snapshot?.macFile?.size !== bytes) throw new Error("The macOS installer size or capture settings do not match.")
     const configuration = snapshot ? structuredClone(validateSnapshot(snapshot, identity)) : undefined
     if (typeof appName !== "string" || !appName.trim() || appName.trim().length > 200) throw new Error("Invalid captured app name.")
-    // Snapshot the helper metadata before any asynchronous work.
-    const profile = { ...encryption }
+
     abort(signal)
     if ((await this.list(tenant)).unreadableSources) throw new Error("Import the matching recovery key before capturing into this source store.")
     abort(signal)
@@ -249,24 +298,26 @@ export class AppSourceStore {
       await this.privateWrite(join(stage, "owner.tvm"), this.encode(owner(), tenant, id, "owner", master))
       artifact = await open(join(stage, "artifact.tvs"), "wx+", 0o600)
       await write(artifact, MAGIC)
-      const integrity = await ingestContent(content, profile, bytes, async plain => {
+      const integrity = await ingest(async plain => {
         for (let offset = 0; offset < plain.length;) {
           abort(signal)
           const count = Math.min(CHUNK - used, plain.length - offset)
           plain.copy(pending, used, offset, offset + count); used += count; offset += count
           if (used === CHUNK) { await this.frame(artifact!, pending, secret, tenant, id, 1, index++); pending.fill(0); used = 0 }
         }
-      }, signal)
+      })
       if (used) await this.frame(artifact, pending.subarray(0, used), secret, tenant, id, 1, index++)
       pending.fill(0)
       await this.frame(artifact, Buffer.from(JSON.stringify({ size: integrity.bytes, sha256: integrity.sha256, chunks: index })), secret, tenant, id, 2, index)
       await artifact.sync(); abort(signal)
-      await inspectSourceZip(snapshotReader(artifact, integrity.bytes, secret, tenant, id, signal), integrity.bytes)
+      const type = integrity.receipt.schema === 2 ? macContainer(configuration!.macFile!.name) : identity.appType
+      const installer = installers[type]
+      await inspectCapturedInstaller(snapshotReader(artifact, integrity.bytes, secret, tenant, id, signal), integrity.bytes, type)
       const manifest: CapturedAppSource = {
-        id, tenantId: tenant, fileName: `${id}.zip`, appName: appName.trim(), bytes: integrity.bytes, sha256: integrity.sha256,
+        id, tenantId: tenant, fileName: `${id}.${installer.extension}`, appName: appName.trim(), bytes: integrity.bytes, sha256: integrity.sha256,
         createdAt: new Date().toISOString(), keyId: createHmac("sha256", master).update("TenuVault/app-sources/key-id/v1").digest("hex").slice(0, 24),
-        provenance: "intune-capture", format: "win32-source-zip",
-        receipt: { schema: 1, ...identity, encryptedSha256: integrity.encryptedSha256, encryptedBytes: integrity.encryptedBytes },
+        provenance: "intune-capture", format: installer.format,
+        receipt: integrity.receipt,
         ...(configuration ? { configurationSha256: snapshotHash(configuration) } : {}),
       }
       abort(signal)
@@ -293,6 +344,11 @@ export class AppSourceStore {
     try { data = await readMetadata(join(manifest.directory, "configuration.tvm"), SNAPSHOT_LIMIT) }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT" && !manifest.value.configurationSha256) return null; throw error }
     const value = validateSnapshot(this.decode<AppRestoreSnapshot>(data, tenant, id, "configuration", SNAPSHOT_LIMIT).value, manifest.value.receipt)
+    const receipt = manifest.value.receipt
+    if (receipt.schema === 2 && (!value.macFile || value.macFile.id.toLowerCase() !== receipt.contentFileId ||
+      value.macFile.size !== manifest.value.bytes || installers[macContainer(value.macFile.name)].extension !== receipt.container)) {
+      throw new Error("The captured app settings failed their integrity check.")
+    }
     if (manifest.value.configurationSha256 && snapshotHash(value) !== manifest.value.configurationSha256) throw new Error("The captured app settings failed their integrity check.")
     return value
   }

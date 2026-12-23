@@ -1,3 +1,4 @@
+import type { InstallerType, installers } from "./installers"
 import type { AcknowledgementRequired } from "../disclaimer"
 
 interface SourceDescriptor {
@@ -20,22 +21,31 @@ export interface LocalAppArchive extends SourceDescriptor {
 export interface CaptureIdentity {
   tenantId: string
   appId: string
-  appType: "#microsoft.graph.win32LobApp"
+  appType: InstallerType
   contentVersion: string
-  /** SHA-256 of the opaque device service DoFileId, prefixed sha256:. Never a Graph file-ID claim. */
+  /** Windows uses a prefixed DoFileId fingerprint. Mac delivery receipts use the committed Graph file ID. */
   contentFileId: string
 }
 
 export interface CapturedAppSource extends SourceDescriptor {
   provenance: "intune-capture"
-  format: "win32-source-zip"
+  format: (typeof installers)[InstallerType]["format"]
   configurationSha256?: string
-  receipt: CaptureIdentity & { schema: 1; encryptedSha256: string; encryptedBytes: number }
+  receipt: CaptureIdentity & (
+    | { schema: 1; encryptedSha256: string; encryptedBytes: number }
+    | { schema: 2; delivery: "mac-agent"; container: "pkg" | "dmg"; encryptedSha256?: never; encryptedBytes?: never }
+  )
 }
 
 export type StoredAppSource = LocalAppArchive | CapturedAppSource
 
+export interface MacDeviceCheck {
+  mdm: "enrolled" | "not-enrolled" | "unknown"
+  agentVerified: boolean
+}
+
 export interface RecoveryDeviceStatus {
+  mac?: MacDeviceCheck
   platform: "win32" | "darwin" | "linux"
   enrollment: "matched" | "different-tenant" | "not-enrolled" | "unknown"
   certificate: "matched" | "missing" | "ambiguous" | "access-denied" | "unknown"
@@ -79,7 +89,7 @@ export interface AppAssignmentCheck {
   }>
 }
 
-export type AppCapturePhase = "authorizing" | "windows-approval" | "downloading" | "verifying"
+export type AppCapturePhase = "authorizing" | "mac-approval" | "mac-waiting" | "windows-approval" | "downloading" | "verifying"
 export interface AppCaptureProgress { phase: AppCapturePhase; receivedBytes: number; totalBytes: number | null }
 
 export interface AppSourcesBridge {
@@ -109,7 +119,15 @@ export interface AppSourcesBridge {
 export interface AppDeviceCode { verificationUri: string; userCode: string; expiresAt: string }
 export interface AppDeviceSignInStatus { status: "waiting" | "completed" | "failed"; error?: string }
 
+export interface MacAppSettings {
+  primaryBundleId: string
+  minimumOS: string | null
+  ignoreVersionDetection: boolean | null
+  includedApps: Array<{ bundleId: string; bundleVersion: string }>
+}
+
 export interface AppRestoreReview {
+  mac?: MacAppSettings & { scripts: IntuneAppScript[] }
   settingsHash: string | null
   observedAt: string | null
   currentSettings: boolean
@@ -131,6 +149,7 @@ export interface AppRestoreProgress {
 }
 
 export interface IntuneBackupApp {
+  appType?: InstallerType
   id: string
   name: string
   publisher: string
@@ -143,7 +162,7 @@ export interface IntuneBackupApp {
 export interface IntuneAppScript {
   id: string
   name: string
-  kind: "install" | "uninstall" | "detection" | "requirement"
+  kind: "install" | "uninstall" | "detection" | "requirement" | "pre-install" | "post-install"
   content: string | null
   signatureCheck: boolean | null
   runAs32Bit: boolean | null
@@ -156,6 +175,8 @@ export interface IntuneAppAssignment {
   filterType: string | null
 }
 export interface IntuneAppDetails extends IntuneBackupApp {
+  mac?: MacAppSettings
+  macContentVersion?: string | null
   description: string
   createdAt: string | null
   fileName: string | null

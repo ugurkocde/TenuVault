@@ -1,3 +1,4 @@
+import { installers, isMacInstaller } from "../../../shared/app-sources/installers"
 import { type UiKey, uiKnown, uiLocale, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useId, useRef, useState } from "react"
 import { Printer, ExternalLink, Package, Download } from "lucide-react"
@@ -5,7 +6,7 @@ import { Button } from "~/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { bridge } from "../../lib/bridge"
 import { adminCenterLink } from "../../../shared/intune/admin-links"
-import type { IntuneAppDetails, IntuneBackupApp } from "../../../shared/app-sources/types"
+import type { IntuneAppDetails, IntuneBackupApp, MacAppSettings } from "../../../shared/app-sources/types"
 
 export function AppIcon({ app }: {app: IntuneBackupApp}) {
   return <span className="relative flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border bg-secondary text-sm font-semibold text-muted-foreground" aria-hidden="true">
@@ -21,7 +22,7 @@ function Fields({items}: {items: Array<[string, string | number | null | undefin
   return <dl className="grid gap-x-8 gap-y-4 text-sm sm:grid-cols-2">{items.map(([label,value])=><div key={label} className="min-w-0"><dt className="text-muted-foreground">{label}</dt><dd className="mt-1 break-words font-medium">{value ?? ui("appBackup.notSpecified")}</dd></div>)}</dl>
 }
 
-export function AppDetailsDialog({tenant,app,onClose,onBackup,returnFocus}: {tenant:string;app:IntuneBackupApp|null;onClose:()=>void;onBackup:(app:IntuneBackupApp)=>void;returnFocus:()=>void}) {
+export function AppDetailsDialog({tenant,app,onClose,onBackup,returnFocus,macCapture}: {macCapture?:boolean;tenant:string;app:IntuneBackupApp|null;onClose:()=>void;onBackup:(app:IntuneBackupApp)=>void;returnFocus:()=>void}) {
   const ui = useUiText()
   const [section,setSection] = useState("overview")
   const tabsId = useId()
@@ -51,9 +52,10 @@ export function AppDetailsDialog({tenant,app,onClose,onBackup,returnFocus}: {ten
     catch(e){if(alive.current&&generation===sequence.current)setDownloadNotice(e instanceof Error ? uiKnown(e.message) :ui("appBackup.scriptCouldNotBeSaved"))}
     finally{if(alive.current&&generation===sequence.current)setDownloading(null)}
   }
+  const appType = details?.appType ?? app?.appType
   return <Dialog open={!!app} onOpenChange={open=>{if(!open)onClose()}}>
     <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-[920px]" onCloseAutoFocus={event=>{event.preventDefault();returnFocus()}}>
-      <DialogHeader><div className="flex items-start gap-4"><AppIcon app={details??app??{id:"",name:"App",publisher:""}}/><div className="min-w-0"><DialogTitle className="break-words text-2xl">{app?.name}</DialogTitle><DialogDescription className="mt-1">{app?.publisher || ui("appBackup.publisherNotSpecified")} · {ui("appBackup.win32AppDetailsFromIntune")}</DialogDescription></div></div></DialogHeader>
+      <DialogHeader><div className="flex items-start gap-4"><AppIcon app={details??app??{id:"",name:"App",publisher:""}}/><div className="min-w-0"><DialogTitle className="break-words text-2xl">{app?.name}</DialogTitle><DialogDescription className="mt-1">{app?.publisher || ui("appBackup.publisherNotSpecified")} · {isMacInstaller(appType) ? installers[appType].label : ui("appBackup.win32AppDetailsFromIntune")}</DialogDescription></div></div></DialogHeader>
       {loading&&<p role="status" className="py-8 text-sm text-muted-foreground">{ui("appBackup.loadingAppDetailsFromThe")}</p>}
       {error&&<div role="alert" className="rounded-xl bg-secondary p-4 text-sm"><p>{error}</p><Button variant="outline" className="mt-3" onClick={()=>void load()}>{ui("appBackup.retryDetails")}</Button></div>}
       {details&&<div className="min-w-0">
@@ -64,22 +66,26 @@ export function AppDetailsDialog({tenant,app,onClose,onBackup,returnFocus}: {ten
         }}>{label}</Button>)}</div>
         <section hidden={section!=="overview"} role="tabpanel" id={`${tabsId}-overview-panel`} aria-labelledby={`${tabsId}-overview-tab`} tabIndex={0} aria-label={ui("appBackup.overview")} className="space-y-6 pt-4">
           <Fields items={[[ui("common.version"),details.version],[ui("appBackup.publisher"),details.publisher],[ui("appBackup.lastModified"),date(details.modifiedAt)],[ui("common.created"),date(details.createdAt)],[ui("appBackup.installerFilename"),details.fileName],[ui("appBackup.packageSize"),details.packageBytes===null?null:new Intl.NumberFormat(uiLocale(), {style:"unit",unit:"megabyte",maximumFractionDigits:1}).format(details.packageBytes/1024**2)]]}/>
+          {details.mac && <Fields items={[[ui("appBackup.macContentVersion"), details.macContentVersion ?? ui("appBackup.couldNotBeConfirmed")]]}/>}
           <div><h3 className="font-medium">{ui("appBackup.description")}</h3><p className="mt-2 whitespace-pre-wrap break-words text-sm text-muted-foreground">{details.description||ui("appBackup.noDescriptionProvidedInIntune")}</p></div>
           <div><h3 className="font-medium">{ui("appBackup.intuneAppId")}</h3><p className="mt-2 break-all font-mono text-xs text-muted-foreground">{details.id}</p></div>
         </section>
         <section hidden={section!=="program"} role="tabpanel" id={`${tabsId}-program-panel`} aria-labelledby={`${tabsId}-program-tab`} tabIndex={0} aria-label={ui("appBackup.program")} className="space-y-5 pt-4">
+          {details.mac ? <Fields items={[[ui("appBackup.primaryBundle"), details.mac.primaryBundleId], [ui("appBackup.minimumMacOS"), details.mac.minimumOS]]}/> : <>
           <Fields items={[[ui("appBackup.installContext"),uiKnown(details.installContext)],[ui("appBackup.restartBehavior"),uiKnown(details.restartBehavior)],[ui("appBackup.maximumRuntimeMinutes"),details.maxRunTimeMinutes]]}/>
           {[[ui("appBackup.installCommand"),details.installCommand],[ui("appBackup.uninstallCommand"),details.uninstallCommand]].map(([label,value])=><div key={label}><h3 className="font-medium">{label}</h3><pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-secondary p-4 text-xs">{value||ui("appBackup.noCommandLineProvidedCheck")}</pre></div>)}
           <p className="text-xs text-muted-foreground">{ui("appBackup.installationInformationIsReadOnly")}</p>
+          </>}
         </section>
         <section hidden={section!=="scripts"} role="tabpanel" id={`${tabsId}-scripts-panel`} aria-labelledby={`${tabsId}-scripts-tab`} tabIndex={0} aria-label={ui("appBackup.scripts")} className="space-y-4 pt-4">
           {details.scriptWarning&&<p role="status" className="rounded-xl bg-secondary p-4 text-sm">{uiKnown(details.scriptWarning)}</p>}
-          {!details.scripts.length&&<p className="text-sm text-muted-foreground">{ui("appBackup.noInstallUninstallDetectionOr")}</p>}
-          {details.scripts.map((script,index)=><section key={`${script.kind}-${index}`}><div className="flex items-center justify-between gap-3"><h3 className="min-w-0 break-words font-medium">{script.name}</h3><Button variant="outline" size="sm" disabled={script.content===null||downloading!==null} aria-label={ui("appBackup.downloadScriptName", { scriptName: script.name })} onClick={()=>void download(index)}><Download className="mr-2 size-4" aria-hidden="true"/>{downloading===index?ui("appBackup.saving"):ui("common.download")}</Button></div><p className="mt-1 text-xs text-muted-foreground">{uiKnown(script.kind)} · {ui("appBackup.signatureCheckValue", { value: script.signatureCheck===null?ui("appBackup.notSpecified"):script.signatureCheck?ui("common.required"):ui("appBackup.notRequired") })} · {ui("appBackup.32BitValue", { value: script.runAs32Bit===null?ui("appBackup.notSpecified"):script.runAs32Bit?ui("common.yes"):ui("common.no") })}</p><pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-secondary p-4 text-xs">{script.content===null?ui("appBackup.scriptContentIsUnavailable"):script.content||ui("appBackup.emptyScript")}</pre></section>)}
-          <p className="text-xs text-muted-foreground">{ui("appBackup.scriptsAreDisplayedAsText")}</p>{downloadNotice&&<p role="status" className="rounded-xl bg-secondary p-3 text-sm">{downloadNotice}</p>}
+          {!details.scripts.length&&<p className="text-sm text-muted-foreground">{details.mac ? ui("appBackup.noShellScripts") : ui("appBackup.noInstallUninstallDetectionOr")}</p>}
+          {details.scripts.map((script,index)=><section key={`${script.kind}-${index}`}><div className="flex items-center justify-between gap-3"><h3 className="min-w-0 break-words font-medium">{script.name}</h3><Button variant="outline" size="sm" disabled={script.content===null||downloading!==null} aria-label={ui("appBackup.downloadScriptName", { scriptName: script.name })} onClick={()=>void download(index)}><Download className="mr-2 size-4" aria-hidden="true"/>{downloading===index?ui("appBackup.saving"):ui("common.download")}</Button></div>{!details.mac && <p className="mt-1 text-xs text-muted-foreground">{uiKnown(script.kind)} · {ui("appBackup.signatureCheckValue", { value: script.signatureCheck===null?ui("appBackup.notSpecified"):script.signatureCheck?ui("common.required"):ui("appBackup.notRequired") })} · {ui("appBackup.32BitValue", { value: script.runAs32Bit===null?ui("appBackup.notSpecified"):script.runAs32Bit?ui("common.yes"):ui("common.no") })}</p>}<pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-secondary p-4 text-xs">{script.content===null?ui("appBackup.scriptContentIsUnavailable"):script.content||ui("appBackup.emptyScript")}</pre></section>)}
+          <p className="text-xs text-muted-foreground">{details.mac ? ui("appBackup.macShellScripts") : ui("appBackup.scriptsAreDisplayedAsText")}</p>{downloadNotice&&<p role="status" className="rounded-xl bg-secondary p-3 text-sm">{downloadNotice}</p>}
         </section>
         <section hidden={section!=="rules"} role="tabpanel" id={`${tabsId}-rules-panel`} aria-labelledby={`${tabsId}-rules-tab`} tabIndex={0} aria-label={ui("appBackup.rules")} className="space-y-4 pt-4">
-          {!details.rules.length&&<p className="text-sm text-muted-foreground">{ui("appBackup.noDetectionOrRequirementRules")}</p>}
+          {details.mac && <MacDetection mac={details.mac}/>}
+          {!details.mac && !details.rules.length&&<p className="text-sm text-muted-foreground">{ui("appBackup.noDetectionOrRequirementRules")}</p>}
           {details.rules.map((rule,index)=><section key={index} className="rounded-xl border p-4"><h3 className="font-medium">{uiKnown(rule.purpose)||ui("common.rule")} · {uiKnown(friendly(rule.type))}</h3><dl className="mt-3 grid gap-2 text-xs">{Object.entries(rule.properties).map(([key,value])=><div key={key} className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-3"><dt className="break-words text-muted-foreground">{friendly(key)}</dt><dd className="break-all">{typeof value==="boolean"?(value?ui("common.yes"):ui("common.no")):String(value??ui("appBackup.notSpecified"))}</dd></div>)}</dl></section>)}
         </section>
         <section hidden={section!=="assignments"} role="tabpanel" id={`${tabsId}-assignments-panel`} aria-labelledby={`${tabsId}-assignments-tab`} tabIndex={0} aria-label={ui("appBackup.assignments")} className="space-y-4 pt-4">
@@ -93,8 +99,17 @@ export function AppDetailsDialog({tenant,app,onClose,onBackup,returnFocus}: {ten
       {printNotice&&<p role="status" className="rounded-xl bg-secondary p-3 text-sm">{printNotice}</p>}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
         <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={!details||printing} onClick={()=>void print()}><Printer className="mr-2 size-4" aria-hidden="true"/>{ui("appBackup.print")}</Button><Button variant="ghost" onClick={()=>{if(app){const link=adminCenterLink("Apps",app.id);if(link)void bridge.app.openExternal(link.url)}}}><ExternalLink className="mr-2 size-4" aria-hidden="true"/>{ui("common.intune")}</Button></div>
-        <Button disabled={printing} onClick={()=>{if(app)onBackup(app)}}>{ui("common.backup")}</Button>
+        {isMacInstaller(appType) && !macCapture ? <span className="text-xs text-muted-foreground">{ui("appBackup.macReadOnly")}</span>
+          : <Button disabled={printing} onClick={()=>{if(app)onBackup(app)}}>{ui("common.backup")}</Button>}
       </div>
     </DialogContent>
   </Dialog>
+}
+
+export function MacDetection({ mac }: { mac: MacAppSettings }) {
+  const ui = useUiText()
+  return <Fields items={[
+    [ui("appBackup.ignoreBundleVersion"), mac.ignoreVersionDetection === null ? null : mac.ignoreVersionDetection ? ui("common.yes") : ui("common.no")],
+    [ui("appBackup.includedApps"), mac.includedApps.map(item => `${item.bundleId} (${item.bundleVersion})`).join(", ") || null],
+  ]}/>
 }

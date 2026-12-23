@@ -11,3 +11,12 @@ if (process.platform === 'win32') {
     execFileSync(output, [], { stdio: 'inherit', timeout: 10000 })
   } finally { rmSync(folder, { recursive: true, force: true }) }
 }
+if (process.platform === 'darwin') {
+  const root = resolve(import.meta.dirname, '..'), folder = mkdtempSync(join(tmpdir(), 'tenuvault-mac-helper-'))
+  try {
+    const output = join(folder, 'delivery-tests')
+    execFileSync('/usr/bin/clang', ['-Wall', '-Wextra', '-Werror', '-o', output,
+      join(root, 'test/native/MacDeliveryTests.c')], { stdio: 'inherit' })
+    execFileSync(output, [], { cwd: folder, stdio: 'inherit', timeout: 10000 })
+  } finally { rmSync(folder, { recursive: true, force: true }) }
+}

@@ -1,5 +1,5 @@
 const GUID = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"
-const allowed = new RegExp(`^/beta/(?:deviceAppManagement/mobileApps/${GUID}/assignments|devices\\(deviceId='${GUID}'\\)/transitiveMemberOf|users/${GUID}/transitiveMemberOf|groups/${GUID}|deviceManagement/(?:assignmentFilters/${GUID}|managedDevices(?:/${GUID}/users)?))$`)
+const allowed = new RegExp(`^/beta/(?:me|deviceAppManagement/mobileApps/${GUID}/assignments|devices\\(deviceId='${GUID}'\\)/transitiveMemberOf|users/${GUID}/transitiveMemberOf|groups/${GUID}|deviceManagement/(?:assignmentFilters/${GUID}|managedDevices(?:/${GUID}/users)?))$`)
 const guid = new RegExp(`^${GUID}$`, "i")
 export const assignmentId = (value: unknown) => typeof value === "string" && value.length === 36 && guid.test(value) ? value.toLowerCase() : null
 export const assignmentText = (value: unknown, max = 300) => typeof value === "string" ? value.slice(0, max) : ""

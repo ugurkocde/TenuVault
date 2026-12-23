@@ -1,8 +1,25 @@
 import { createRequire } from "node:module"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { expect, it, vi } from "vitest"
 
 const signCaptureHelper = createRequire(import.meta.url)("../scripts/sign-capture-helper.cjs")
+it("packages the signed macOS helper at the path registered with launchd", () => {
+  const { mac } = createRequire(import.meta.url)("../electron-builder.config.cjs")
+  const plist = "com.tenuvault.desktop.capture.plist"
+  const binary = "Contents/MacOS/tenuvault-capture"
+  expect(mac.binaries).toContain(binary)
+  expect(mac.extraFiles).toEqual(expect.arrayContaining([
+    { from: "out/helper/tenuvault-capture", to: "MacOS/tenuvault-capture" },
+    { from: `native/app-backup/mac/${plist}`, to: `Library/LaunchDaemons/${plist}` },
+  ]))
+  const source = readFileSync(join(import.meta.dirname, "../native/app-backup/mac", plist), "utf8")
+  expect(source).toContain(`<key>BundleProgram</key><string>${binary}</string>`)
+  const verify = readFileSync(join(import.meta.dirname, "../scripts/nightly-verification/install-macos.sh"), "utf8")
+  expect(verify).toContain(binary)
+  expect(verify).toContain(plist)
+})
+
 function context(platform = "win32", signed = true) {
   return { electronPlatformName: platform, appOutDir: "/build/win-unpacked", packager: {
     platformSpecificBuildOptions: { azureSignOptions: signed ? { endpoint: "configured" } : undefined },

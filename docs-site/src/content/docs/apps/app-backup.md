@@ -1,26 +1,26 @@
 ---
 title: "App Backup: Intune installers"
-description: Back up Win32 installer content from Intune on an enrolled Windows PC, keep it encrypted, export it offline and restore it to the same or another tenant. App Backup is free on every plan; restoring into another tenant needs Pro or MSP for that tenant.
+description: Back up Intune installers with encryption, export installers offline and restore to a connected tenant. Learn how Windows capture works and what the macOS PKG and DMG preview requires.
 faq:
   - question: "Is TenuVault App Backup free?"
     answer: "Yes. App Backup is free on every plan, Community included: listing apps, details, print, script download, the enrollment and assignment checks, installer capture, export and Restore to tenant into the tenant the installer was captured from. Restoring a captured installer into another tenant needs Pro, MSP or a running Pro trial on record for that destination tenant. Microsoft authentication and Intune permissions still apply to tenant reads."
   - question: "Do I need to choose an installer from my computer?"
     answer: "No. App Backup is intended to retrieve installer content from Intune. Selecting an existing local file is not an Intune backup. The manual attachment action has been removed."
   - question: "Can this build retrieve Windows or macOS installers from Intune?"
-    answer: "The Windows preview retrieves system-context Win32 installer content on a PC enrolled in the selected tenant. It requires Windows approval and an active Intune Administrator or Global Administrator session. macOS installer capture is not available yet."
+    answer: "The Windows preview retrieves system-context Win32 installer content on a PC enrolled in the selected tenant. It requires Windows approval and an active Intune Administrator or Global Administrator session. The macOS preview requires a signed build and an enabled macOS capture policy. It waits for the Intune agent to deliver the selected file."
   - question: "Can I still export a file saved by an earlier version?"
     answer: "Yes. Earlier administrator-selected files remain available as legacy local archives. You can export them offline with the matching recovery key, but they are not captured Intune backups and cannot be used for restore."
   - question: "Can App Backup restore apps?"
-    answer: "Yes. Restore to tenant creates a new, unassigned Win32 app in a connected tenant using an earlier captured installer and reviewed app settings. Arbitrary local packages and metadata-only backups do not qualify. Apps with dependencies, supersedence or Intune-hosted install scripts are not supported yet."
+    answer: "Yes. Restore to tenant creates a new, unassigned Win32, macOS PKG or macOS DMG app in a connected tenant using an earlier captured installer and reviewed app settings. Arbitrary local packages and metadata-only backups do not qualify. Apps with dependencies, supersedence or Intune-hosted install scripts are not supported yet."
   - question: "Does the app have to finish installing before I can back it up?"
-    answer: "No installation-completion step is required by TenuVault. Backup requests the installer content from Intune using the enrolled PC's identity. Intune must authorize that request. A Required assignment can independently install the app on the PC, but installation itself does not create a backup."
+    answer: "No. Windows capture requests the installer directly from Intune using the enrolled PC's identity. On macOS, start backup before Intune downloads the installer. TenuVault can save a complete download even if installation fails. A Required assignment can independently install the app on either device."
   - question: "Does TenuVault change app assignments for me?"
     answer: "No. TenuVault checks device targeting and explains exclusions, filters and missing information. If a targeting change is needed, the administrator makes it in Intune, syncs the PC and selects Recheck assignments. Use a dedicated device group because Required targeting can install the app automatically."
 ---
 
 **App Backup is free on every plan**, Community included. Restoring a captured installer into a tenant other than the one it was captured from needs Pro, MSP or a Pro trial on record for that destination tenant. Open App Backup below **Backup & Restore** in the desktop sidebar.
 
-App Backup's purpose is to retrieve installer content from Intune and retain an encrypted backup. The **Windows capture preview** retrieves system-context Win32 installers on an enrolled Windows PC. Restore can upload a captured Win32 installer to the same or another connected tenant. macOS installer capture is not available yet.
+App Backup's purpose is to retrieve installer content from Intune and retain an encrypted backup. The **Windows capture preview** retrieves system-context Win32 installers on an enrolled Windows PC. Restore can upload a supported captured installer to the same or another connected tenant. The macOS preview requires a signed build and an enabled macOS capture policy. It waits for the Intune agent to deliver the selected file.
 
 The earlier manual-file workflow has been removed. Files already saved by an earlier build remain available as **Legacy local archive**, with an export action. They are not counted as Intune captures.
 
@@ -28,23 +28,27 @@ The earlier manual-file workflow has been removed. Files already saved by an ear
 
 | Action | Availability |
 | --- | --- |
-| List and search the tenant's Windows Win32 apps | Available using your existing Microsoft session |
+| List and search Win32, macOS PKG and macOS DMG apps | Available using your existing Microsoft session |
 | View version, logo, description, installation settings, rules and assignments | Available when Intune returns the information |
 | Print app details or download available script content | Available; scripts are never executed |
 | Read public Windows enrollment metadata | Available on Windows; does not establish installer access |
 | Check this PC's app assignments before capture | Automatic on Windows; group membership needs optional directory-read permissions |
 | Browse, reconnect and export legacy archives | Available offline with the matching recovery key |
 | Retrieve Windows installer content from Intune | Windows preview, system context, up to 2 GiB |
-| Retrieve macOS PKG or DMG installer content from Intune | Not available in this build |
-| Restore an app using a captured installer | Create a new, unassigned Win32 app in a connected tenant; restrictions below. Into the source tenant on every plan; into another tenant with Pro or MSP for that tenant |
+| Retrieve macOS PKG or DMG installer content from Intune | Preview requires signed macOS policy approval and a fresh delivery on this Mac |
+| Restore an app using a captured installer | Create a new, unassigned Win32, macOS PKG or macOS DMG app in a connected tenant; restrictions below. Into the source tenant on every plan; into another tenant with Pro or MSP for that tenant |
 
-macOS support means retrieving the installer from Intune, not downloading a substitute from a vendor or copying an installed `.app` directory. It needs its own tested device adapter. Windows app metadata can be viewed on a Mac; a Mac cannot perform the Windows enrollment check.
+Open **Details** to review bundle IDs, included apps, version detection, minimum macOS version and assignments. You can also review and save available PKG pre-install and post-install scripts as UTF-8 `.sh` files. TenuVault does not run them. These details alone cannot restore an installer. The Windows enrollment and capture checks only apply to Win32 apps.
+
+On a Mac, select **Check this Mac** in the app list to check local MDM enrollment and verify the Microsoft signature on the Intune agent. This check does not need a keychain password. It cannot confirm which tenant manages the Mac or grant access to installers. The button appears when the list includes a PKG or DMG app.
+
+For macOS apps, **Details** shows the committed content version and installer size when Intune reports one matching, fully uploaded file. If the file cannot be verified, those fields stay unavailable. You can still review the other app settings.
 
 ## Browse your tenant's apps
 
 1. Select a configured tenant and open **App Backup → Intune apps**.
 2. The app table uses the Microsoft session already connected to that tenant. Use **Reconnect Microsoft** only if it is missing or expired.
-3. Search by name, publisher or version, then open **Details**.
+3. Search by name, publisher, version or installer type, then open **Details**.
 4. Review the app's overview, installation settings, scripts, detection and requirement rules, and assignments. Values that Intune does not return stay unspecified.
 
 **Download** appears only when a script's actual content can be retrieved and decoded. A command line referring to a script inside the installer does not make that file available for download. Downloading a script does not execute it or back up the installer payload. Print uses the operating system's printer dialog.
@@ -55,6 +59,19 @@ macOS support means retrieving the installer from Intune, not downloading a subs
   </a>
   <figcaption>App Backup lists the selected tenant&#x27;s Win32 apps separately from its stored installers. Fictional inventory; capture requires an enrolled Windows PC. Select the image to view it full size.</figcaption>
 </figure>
+
+## Back up a macOS installer
+
+The macOS preview is pending activation of the signed capture policy. While the service cannot issue a macOS approval, **Start backup** reports that capture is unavailable. Browsing, script downloads and export stay available.
+
+When enabled, use a signed TenuVault build on macOS 13 or later with the Microsoft Intune agent installed. Connect your own app registration with delegated `DeviceManagementApps.ReadWrite.All`, `DeviceManagementManagedDevices.Read.All` and `User.Read`. Sign in as an active Intune Administrator or Global Administrator. TenuVault checks the local enrollment and matches the Mac to one managed device in the selected tenant.
+
+1. Choose a PKG or DMG app with one committed installer up to 2 GiB. Start backup **before** the next download.
+2. Review the selected app and tenant. Allow TenuVault to register its signed helper on first use. If macOS requests approval, enable TenuVault in **System Settings → General → Login Items & Extensions** and retry. Each job requires local administrator authorization.
+3. Once TenuVault is waiting, use **Check status** in Company Portal for a Required app or choose **Install** for an available app. Intune can skip an app it already detects. TenuVault neither assigns nor installs software. Intune can install it independently.
+4. Keep App Backup open. The helper waits up to 15 minutes. A complete delivery can be saved even if installation fails. If the file never arrives, check targeting before retrying.
+
+TenuVault verifies the delivery against the committed file ID, size and container type, compares the SHA-256 calculated on each side of the local stream and checks the app settings again. Graph does not supply an independent publisher checksum. A DMG uploaded under a PKG app, or the reverse, is export-only. **Restore to tenant** would recreate the incorrect deployment settings.
 
 ## Back up a Windows installer
 
@@ -134,7 +151,7 @@ The Microsoft sign-in and the PC's enrollment have different jobs:
 
 The stored Windows payload is the **source ZIP contained in the Intune package**, not an exact copy of the outer `.intunewin` upload. It contains the packaged installer files and any files bundled with them. It does not contain the installed program's current state, user data or a copy of the whole PC. Capture is an explicit action for the selected app, not a scheduled sweep of every app in the tenant.
 
-This Windows preview depends on Intune's device-content integration, not a general Microsoft Graph installer-download API. It therefore requires an enrolled Windows PC and can be paused through the signed capture control if the integration needs updating. A Mac can browse Windows app details and export existing backups, but it cannot run Windows capture. macOS installer capture is not implemented yet.
+This Windows preview depends on Intune's device-content integration, not a general Microsoft Graph installer-download API. It therefore requires an enrolled Windows PC and can be paused through the signed capture control if the integration needs updating. A Mac can browse Windows app details and export existing backups, but it cannot run Windows capture.
 
 ## Backups and legacy archives
 
@@ -142,7 +159,7 @@ Open **Backups** to view the encrypted folder for the selected tenant. Intune ca
 
 Each stored item also offers **Open local folder**. This folder contains encrypted backup files; use **Export installer** in TenuVault to produce a usable installer payload. When viewing one completed backup, **View all backups** returns to the full catalog.
 
-An installer capture must match the requested tenant, live app and committed version, then pass HMAC, size and plaintext SHA-256 checks before publication. Its receipt retains a hash of the opaque device content service identifier; that fingerprint is not a Microsoft Graph file ID. Interrupted or failed staging is not listed as a backup. The Windows payload is a source ZIP, not a byte-identical copy of the outer `.intunewin` originally uploaded to Intune. New captures also retain encrypted app settings. Restore verifies the captured ZIP, encrypts it with fresh upload keys, uploads it to the Azure Storage address that Intune returns through Microsoft Graph beta and checks Intune’s content commit and app publication before reporting success.
+A Windows installer capture must match the requested tenant, live app and committed version, then pass HMAC, size and plaintext SHA-256 checks before publication. Its receipt retains a hash of the opaque device content service identifier; that fingerprint is not a Microsoft Graph file ID. Interrupted or failed staging is not listed as a backup. The Windows payload is a source ZIP, not a byte-identical copy of the outer `.intunewin` originally uploaded to Intune. New captures also retain encrypted app settings. Restore verifies the captured installer, encrypts it with fresh upload keys, uploads it to the Azure Storage address that Intune returns through Microsoft Graph beta and checks Intune’s content commit and app publication before reporting success.
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/app-backup-installers.webp" aria-label="Open full-size screenshot: app backup installers">
@@ -174,11 +191,13 @@ If you are operating TenuVault remotely, choose **Use a device code** in the des
 
 Device-code authentication requires **Allow public client flows** to be enabled under the destination app registration's **Authentication** settings in Entra. TenuVault does not change that setting automatically. If Microsoft accepts the user sign-in but TenuVault reports `invalid_client`, check that setting or use browser sign-in. See [Microsoft's public-client configuration guidance](https://learn.microsoft.com/en-us/entra/identity-platform/scenario-desktop-app-configuration).
 
+Mac restore preserves the included apps, bundle versions, version detection, minimum OS and supported inline PKG scripts. Review these settings before assigning the app.
+
 Restore creates a new app; it does not overwrite an existing destination app or install anything. It copies supported app metadata, the logo, install/uninstall commands, detection and requirement rules (including inline scripts), installation settings, return codes and MSI information. Review tenant-specific URLs, commands and script contents before deployment.
 
 Assignments, group IDs, assignment filters, categories and custom scope tags are not copied. The new app uses the destination's default scope tag. Apps with dependencies, supersedence or Intune-hosted install/uninstall script references require additional mapping or script-upload support and are blocked before creation. This is a deliberate restore operation, not continuous synchronization.
 
-Capture requires an enrolled Windows PC. Restoring an existing supported Win32 backup uses Microsoft Graph and the Azure Storage upload address that Intune returns. It does not require enrollment in the destination or Windows elevation. The source tenant can be offline when the backup already contains its settings; destination access is always required.
+Windows capture requires an enrolled Windows PC. Mac capture requires an enrolled Mac. Restoring an existing supported backup uses Microsoft Graph and the Azure Storage upload address that Intune returns. It does not require enrollment in the destination or Windows elevation. The source tenant can be offline when the backup already contains its settings; destination access is always required.
 
 ### Verify a restored app before deploying broadly
 

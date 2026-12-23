@@ -56,6 +56,8 @@ import { BackupRunHistory } from "./backup/run-history"
 import { POST as listBackups } from "../portal/app/api/list-backups/route"
 import { auditUserFromToken, AuditSink, setMainAuditSink } from "./api/audit-sink"
 import { AuditContainerMissingError, AuditStorageService } from "../portal/lib/audit/storage"
+import { captureMacInstaller } from "./app-backup/macos-helper"
+import { authorizeMacSession, macDelivery } from "./app-backup/mac-delivery"
 import { requestWindowsContent } from "./app-backup/windows-helper"
 import { requireCaptureEnabled } from "./app-backup/capture-policy"
 import { checkCaptureMetadata } from "./app-backup/capture-preflight"
@@ -3359,6 +3361,35 @@ async function bootstrap(): Promise<void> {
     ensureKeys: () => { backupKeys.keyring() },
     capture: async (tenant, appId, jobId, store, signal, progress) => {
       capabilities.requireInteractive(tenant)
+      if (process.platform === "darwin") {
+        const client = signedInClient(tenant)
+        return captureMacInstaller({
+          tenant, appId, store, signal, progress, fetch: bridgedFetch,
+          policy: { keys: LICENSE_PUBLIC_KEYS, appVersion: app.getVersion() },
+          tokenForTenant: async id => {
+            capabilities.requireInteractive(id)
+            if (signedInClient(id) !== client) throw new Error("The Microsoft connection changed during capture.")
+            return (await auth.getAccessToken(id, client, RESOURCE_SCOPES.graph, true)).accessToken
+          },
+          provider: {
+            authorize: (token, fetchForJob) => authorizeMacSession(tenant, client, token, fetchForJob),
+            open: async (request, name) => {
+              if (!mainWindow || mainWindow.isDestroyed()) throw new Error("App Backup is unavailable.")
+              signal.throwIfAborted()
+              const review = await dialog.showMessageBox(mainWindow, {
+                type: "question", title: "Back up a macOS installer",
+                message: `Allow TenuVault to wait for “${name.replace(/[\p{Cc}\p{Cf}]/gu, "")}”?`,
+                detail: `Tenant ${tenant}\nApp ${appId}\n\nTenuVault registers a signed background helper on first use. With administrator approval it waits up to 15 minutes for this installer from Intune. You can disable the helper in Login Items & Extensions. Backup does not change assignments or start installation.`,
+                buttons: ["Cancel", "Allow backup"], defaultId: 0, cancelId: 0,
+              })
+              if (review.response !== 1) throw new Error("Source operation cancelled.")
+              signal.throwIfAborted()
+              capabilities.requireInteractive(tenant)
+              return macDelivery(join(process.resourcesPath, "..", "MacOS", "tenuvault-capture"), request, signal, progress)
+            },
+          },
+        })
+      }
       if (process.platform !== "win32") throw new Error("Back up Win32 installers on a Windows PC enrolled in this Intune tenant.")
       progress({ phase: "authorizing", receivedBytes: 0, totalBytes: null })
       await requireCaptureEnabled({ keys: LICENSE_PUBLIC_KEYS, appVersion: app.getVersion(), signal, fetch: bridgedFetch })
@@ -3367,6 +3398,7 @@ async function bootstrap(): Promise<void> {
       signal.throwIfAborted()
       await checkCaptureMetadata(appId, token.accessToken, bridgedFetch)
       const snapshot = await readRestoreSnapshot(tenant, appId, token.accessToken, bridgedFetch, "capture")
+      if (snapshot.app["@odata.type"] !== "#microsoft.graph.win32LobApp") throw new Error("Select a Win32 app in this tenant.")
       signal.throwIfAborted()
       progress({ phase: "windows-approval", receivedBytes: 0, totalBytes: null })
       const helper = app.isPackaged ? join(process.resourcesPath, "app-backup", "TenuVault.Capture.exe") : join(app.getAppPath(), "out", "helper", "TenuVault.Capture.exe")
@@ -3380,7 +3412,7 @@ async function bootstrap(): Promise<void> {
     details: (tenant, id) => readAppBackupDetails(tenant, id, async tid => (await auth.getAccessToken(tid, signedInClient(tid), RESOURCE_SCOPES.graph)).accessToken, bridgedFetch),
     printDetails: details => printAppDetails(appDetailsHtml(details), options => new BrowserWindow(options)),
     downloadScript: script => downloadAppScript(script, async fileName => {
-      const result = await dialog.showSaveDialog(mainWindow!, { title: "Download app script", defaultPath: fileName, filters: [{ name: "PowerShell script", extensions: ["ps1"] }] })
+      const result = await dialog.showSaveDialog(mainWindow!, { title: "Download app script", defaultPath: fileName, filters: [fileName.endsWith(".sh") ? { name: "Shell script", extensions: ["sh"] } : { name: "PowerShell script", extensions: ["ps1"] }] })
       return result.canceled ? null : result.filePath ?? null
     }, saveLabDownload),
     assignments: (tenant, appId, selection) => checkAppAssignments(tenant, appId,
@@ -3402,7 +3434,7 @@ async function bootstrap(): Promise<void> {
       return result.response === 1
     },
     pickExport: async (fileName) => {
-      const result = await dialog.showSaveDialog(mainWindow!, { title: "Export installer, choose a new file name", defaultPath: join(app.getPath("documents"), fileName), filters: [{ name: "Installer payload", extensions: [fileName.endsWith(".zip") ? "zip" : "intunewin"] }] })
+      const result = await dialog.showSaveDialog(mainWindow!, { title: "Export installer, choose a new file name", defaultPath: join(app.getPath("documents"), fileName), filters: [{ name: "Installer payload", extensions: [fileName.split(".").pop()!.toLowerCase()] }] })
       return result.canceled ? null : result.filePath ?? null
     },
     saveExport: guardBackupWrites && (async (destination, write, signal) => {
@@ -3437,6 +3469,7 @@ async function bootstrap(): Promise<void> {
   }))
   handleTrusted("appSources:restoreProgress", (_event, tenant: unknown, operation: unknown) => appSources.restoreProgress(tenant, operation))
   handleTrusted("appSources:capture", (_event, tenant: unknown, operation: unknown, id: unknown) => {
+    if (process.platform === "darwin" && (!app.isPackaged || __TV_LAB_BUILD__)) throw new Error("macOS installer capture requires the signed TenuVault app.")
     if (isGuid(tenant)) capabilities.requireInteractive(tenant)
     return appSources.capture(tenant, operation, id)
   })

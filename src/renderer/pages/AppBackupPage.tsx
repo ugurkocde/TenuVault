@@ -10,8 +10,10 @@ import { cn } from "~/lib/utils"
 import { RestoreAppDialog } from "../features/app-backup/RestoreAppDialog"
 import { IntuneAppsView } from "../features/app-backup/IntuneAppsView"
 import { bridge } from "../lib/bridge"
+import { installers } from "../../shared/app-sources/installers"
 import type { AppCaptureProgress, AppSourceState, CapturedAppSource, RecoveryDeviceStatus } from "../../shared/app-sources/types"
 
+const formatMismatch = (source: CapturedAppSource) => source.receipt.schema === 2 && installers[source.receipt.appType].format !== source.format
 const size = (bytes: number) => new Intl.NumberFormat(uiLocale(), { style: "unit", unit: bytes >= 1024 ** 2 ? "megabyte" : "kilobyte", maximumFractionDigits: 1 }).format(bytes / (bytes >= 1024 ** 2 ? 1024 ** 2 : 1024))
 const enrollmentLabels: Record<RecoveryDeviceStatus["enrollment"], UiKey> = { matched: uiSource("appBackup.matchesSelectedTenant"), "different-tenant": uiSource("appBackup.enrolledInAnotherTenant"), "not-enrolled": uiSource("appBackup.noMatchingEnrollmentFound"), unknown: uiSource("appBackup.couldNotBeConfirmed") }
 const certificateLabels: Record<RecoveryDeviceStatus["certificate"], UiKey> = { matched: uiSource("appBackup.matchingCertificateFound"), missing: uiSource("appBackup.noMatchingCertificateFound"), ambiguous: uiSource("appBackup.multipleMatchesFound"), "access-denied": uiSource("appBackup.windowsDeniedMetadataAccess"), unknown: uiSource("appBackup.couldNotBeConfirmed") }
@@ -145,7 +147,7 @@ export function SourceWorkspace({ tenant }: { tenant: string }) {
   async function checkDevice(signIn = false) {
     setDeviceBusy(true); setDevice(null); setDeviceError("")
     try {
-      if (platform !== "win32") return
+      if (platform !== "win32" && platform !== "darwin") return
       if (signIn && !(await bridge.auth.accounts()).some(account => !account.app && account.tenantId.toLowerCase() === tenant.toLowerCase())) await bridge.appSources.signIn(tenant)
       if (!alive.current) return
       const value = await bridge.appSources.deviceStatus(tenant)
@@ -154,7 +156,19 @@ export function SourceWorkspace({ tenant }: { tenant: string }) {
     finally { if (alive.current) setDeviceBusy(false) }
   }
   const sources = (state?.sources ?? []).filter(source => selectedSource ? source.id === selectedSource : `${source.appName} ${source.fileName}`.toLowerCase().includes(search.toLowerCase()))
-  const devicePanel = (
+  const devicePanel = platform === "darwin" ? (
+    <div className="space-y-2 text-sm text-muted-foreground">
+      <Button variant="outline" disabled={deviceBusy || busy} onClick={() => void checkDevice()}>
+        {deviceBusy ? ui("appBackup.checking") : ui("appBackup.checkMac")}
+      </Button>
+      {device?.mac && <div role="status" className="space-y-1">
+        <p>{device.mac.mdm === "enrolled" ? ui("appBackup.macEnrolled") : device.mac.mdm === "not-enrolled" ? ui("appBackup.macUnenrolled") : ui("appBackup.macUnknown")}</p>
+        <p>{device.mac.agentVerified ? ui("appBackup.agentVerified") : ui("appBackup.agentUnverified")}</p>
+        <p>{ui("appBackup.macLocalOnly")}</p>
+      </div>}
+      {deviceError && <p role="alert" className="text-red-800">{deviceError}</p>}
+    </div>
+  ) : (
     <section aria-labelledby="device-heading" className="border-l-2 pl-4">
       <div className="flex flex-wrap items-start justify-between gap-4"><div className="flex items-start gap-3"><Shield className="mt-1 size-5 text-gray-600" aria-hidden="true" /><div><h4 id="device-heading" className="text-base font-semibold text-gray-900">{ui("appBackup.checkThisPc")}</h4><p className="mt-1 max-w-3xl text-sm text-gray-600">{ui("appBackup.checkWindowsEnrollmentForThe")}</p></div></div><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={deviceBusy || platform !== "win32"} onClick={() => void checkDevice(true)}>{deviceBusy ? ui("appBackup.checking") : ui("appBackup.checkWindowsEnrollment")}</Button></div></div>
       {device ? <div role="status" className="mt-4 space-y-2 rounded-2xl bg-secondary/50 p-4 text-sm text-gray-700"><p>{ui("appBackup.enrollmentEnrollmentCertificateCertificate", { enrollment: ui(enrollmentLabels[device.enrollment]), certificate: ui(certificateLabels[device.certificate]) })}</p><p>{uiKnown(device.reason)}</p></div> : <p className="mt-4 text-sm text-gray-600">{deviceBusy ? ui("appBackup.checkingDeviceMetadata") : platform && platform !== "win32" ? ui("appBackup.windowsOnlyInstallerCaptureIs") : ui("appBackup.deviceNotChecked")}</p>}
@@ -163,7 +177,7 @@ export function SourceWorkspace({ tenant }: { tenant: string }) {
   )
   const feedback = restoringSource ? null : <>
     {busy && <div role="status" className="mt-4 space-y-2 rounded-2xl bg-secondary p-4 text-sm">
-      <div className="flex flex-wrap items-center justify-between gap-3"><span>{capturing ? cancelling ? ui("appBackup.cancellationRequestedDismissAnyWindows") : progress?.phase === "downloading" ? progress.totalBytes ? ui("appBackup.downloadingInstallerReceivedOfTotal", { received: size(progress.receivedBytes), total: size(progress.totalBytes) }) : ui("appBackup.downloadingInstallerReceived", { received: size(progress.receivedBytes) }) : progress?.phase === "verifying" ? ui("appBackup.verifyingAndSavingEncryptedBackup") : progress?.phase === "windows-approval" ? ui("appBackup.approveWindowsAccessThenChecking") : ui("appBackup.checkingMicrosoftAuthorization") : ui("appBackup.exportingInstaller")}</span><Button variant="outline" disabled={cancelling} onClick={() => void cancel()}>{cancelling ? ui("common.cancelling") : ui("appBackup.cancelOperation")}</Button></div>
+      <div className="flex flex-wrap items-center justify-between gap-3"><span>{capturing ? cancelling ? platform === "darwin" ? ui("common.cancelling") : ui("appBackup.cancellationRequestedDismissAnyWindows") : progress?.phase === "mac-approval" ? ui("appBackup.macApproval") : progress?.phase === "mac-waiting" ? ui("appBackup.macWaiting") : progress?.phase === "downloading" ? progress.totalBytes ? ui("appBackup.downloadingInstallerReceivedOfTotal", { received: size(progress.receivedBytes), total: size(progress.totalBytes) }) : ui("appBackup.downloadingInstallerReceived", { received: size(progress.receivedBytes) }) : progress?.phase === "verifying" ? ui("appBackup.verifyingAndSavingEncryptedBackup") : progress?.phase === "windows-approval" ? ui("appBackup.approveWindowsAccessThenChecking") : ui("appBackup.checkingMicrosoftAuthorization") : ui("appBackup.exportingInstaller")}</span><Button variant="outline" disabled={cancelling} onClick={() => void cancel()}>{cancelling ? ui("common.cancelling") : ui("appBackup.cancelOperation")}</Button></div>
       <p>{ui("appBackup.leavingAppBackupOrChanging")}</p>
     </div>}
     {(error || catalogError) && <div role="alert" className="mt-4 rounded-2xl bg-red-50 p-4 text-sm text-red-900">
@@ -204,14 +218,14 @@ export function SourceWorkspace({ tenant }: { tenant: string }) {
           <p className="mt-2 text-xs text-gray-600">{source.provenance === "intune-capture" ? ui("appBackup.capturedFromIntune") : ui("appBackup.legacyLocalArchive")} · {size(source.bytes)} · {new Date(source.createdAt).toLocaleString(uiLocale())}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {source.provenance === "intune-capture" && <Button disabled={busy} onClick={() => setRestoringSource(source)}>{ui("appBackup.restoreToTenant2")}</Button>}
+          {source.provenance === "intune-capture" && !formatMismatch(source) && <Button disabled={busy} onClick={() => setRestoringSource(source)}>{ui("appBackup.restoreToTenant2")}</Button>}
           <Button variant="outline" disabled={busy} onClick={() => void run(id => bridge.appSources.export(tenant, id, source.id), ui("appBackup.installerExported"), source.id)}><ArrowDownToLine className="mr-2 size-4" aria-hidden="true" />{source.provenance === "intune-capture" ? ui("appBackup.exportInstaller") : ui("appBackup.exportArchive")}</Button>
           <Button variant="outline" disabled={busy || openingFolder !== null} onClick={() => void openFolder(source.id)}><FolderOpen className="mr-2 size-4" aria-hidden="true" />{openingFolder === source.id ? ui("appBackup.openingFolder") : ui("appBackup.openLocalFolder")}</Button>
         </div>
         <details open={selectedSource === source.id || undefined} className="min-w-0 basis-full text-xs text-gray-600">
           <summary className="cursor-pointer rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">{ui("appBackup.fileDetails")}</summary>
           <p className="mt-2 break-all font-mono">{ui("appBackup.sha256Sha256", { sha256: source.sha256 })}</p>
-          <p className="mt-1">{source.provenance === "intune-capture" ? ui("appBackup.contentVersionContentVersionCaptured", { contentVersion: source.receipt.contentVersion }) : ui("appBackup.previouslySelectedLocalFileNot")}</p>
+          <p className="mt-1">{source.provenance === "intune-capture" ? formatMismatch(source) ? ui("appBackup.macFormatMismatch") : ui("appBackup.contentVersionContentVersionCaptured", { contentVersion: source.receipt.contentVersion }) : ui("appBackup.previouslySelectedLocalFileNot")}</p>
         </details>
         {feedbackSource === source.id && <div className="min-w-0 basis-full">{feedback}</div>}
       </li>)}</ul> : <p className="py-8 text-sm text-gray-600">{!state ? ui("appBackup.theSourceStoreIsUnavailable") : selectedSource ? ui("appBackup.thisBackupIsUnavailableIn") : search ? ui("appBackup.noStoredPackagesMatchYour") : ui("appBackup.noIntuneBackupsYetChoose")}</p>}
