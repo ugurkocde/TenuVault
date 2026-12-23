@@ -6675,7 +6675,7 @@
       "notRestored": "Not restored",
       "notRestoredOrNotFound": "Not restored or not found",
       "notSetIntuneUses": "Not set (Intune uses {{1}})",
-      "offByDefaultRecordsAuthority": "Off by default. Records authority settings and checks active authorities for expiry. Signing requests, leaf certificates and versions are excluded.",
+      "offByDefaultRecordsAuthority": "Off by default. Records authority settings and checks expiry dates for active and expired authorities. Signing requests, leaf certificates and versions are excluded.",
       "offByDefaultTurnOn": "Off by default. Turn on Windows 365 under Services and permissions.",
       "olderTemplateProfilesAreBacked": "{{1}} Older template profiles are backed up with Security baselines and template profiles.",
       "oneCollectionHoldsEveryEnrollment": "One collection holds every enrollment configuration subtype. Tenant defaults are replaced in place.",

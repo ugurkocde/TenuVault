@@ -56,10 +56,22 @@ describe("Cloud PKI", () => {
     expect(() => buildUpdatePlan(type, saved, "ca", {})).toThrow(/private signing key/)
   })
 
-  it("alerts only for active authorities at the standard thresholds", () => {
-    for (const certificationAuthorityStatus of ["paused", "revoked", "unknown", "signingPending"]) {
-      expect(credentialExpiry(type.folder, { ...authority, certificationAuthorityStatus }, "Root")).toBeUndefined()
-    }
+  it.each(["paused", "revoked", "unknown", "signingPending", "unknownFutureValue"])("ignores authorities with status %s", certificationAuthorityStatus => {
+    expect(credentialExpiry(type.folder, { ...authority, certificationAuthorityStatus }, "Root")).toBeUndefined()
+  })
+
+  it("ignores authorities without a status", () => {
+    expect(credentialExpiry(type.folder, { id: authority.id, validityEndDateTime: authority.validityEndDateTime }, "Root")).toBeUndefined()
+  })
+
+  it("sends a critical expired alert for an expired authority", () => {
+    const credential = credentialExpiry(type.folder, { ...authority, certificationAuthorityStatus: "expired" }, "Root")!
+    expect(credential.expiresAt).toBe(authority.validityEndDateTime)
+    const event = tenantCredentialExpiringEvent({ credential, daysLeft: -1, tenantId: TENANT, occurredAt: "2027-01-02T00:00:00Z", source: "desktop" })
+    expect(event).toMatchObject({ severity: "critical", title: expect.stringContaining("has expired") })
+  })
+
+  it("alerts for active authorities at the standard thresholds", () => {
     const credential = credentialExpiry(type.folder, authority, "Root")!
     const event = (daysLeft: number) => tenantCredentialExpiringEvent({ credential, daysLeft, tenantId: TENANT, occurredAt: "2026-12-01T00:00:00Z", source: "desktop" })
     expect(event(31)).toBeNull()

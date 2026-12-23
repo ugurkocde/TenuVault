@@ -6675,7 +6675,7 @@
       "notRestored": "Nicht wiederhergestellt",
       "notRestoredOrNotFound": "Nicht wiederhergestellt oder nicht gefunden",
       "notSetIntuneUses": "Nicht festgelegt (Intune verwendet {{1}})",
-      "offByDefaultRecordsAuthority": "Standardmäßig deaktiviert. Erfasst die Einstellungen der Zertifizierungsstellen und prüft das Ablaufdatum aktiver Stellen. Signaturanforderungen, Endzertifikate und Versionen sind ausgeschlossen.",
+      "offByDefaultRecordsAuthority": "Standardmäßig deaktiviert. Erfasst die Einstellungen der Zertifizierungsstellen und prüft das Ablaufdatum aktiver und abgelaufener Stellen. Signaturanforderungen, Endzertifikate und Versionen sind ausgeschlossen.",
       "offByDefaultTurnOn": "Standardmäßig aus. Schalten Sie Windows 365 unter Dienste und Berechtigungen ein.",
       "olderTemplateProfilesAreBacked": "{{1}} Ältere Vorlagenprofile werden mit den Sicherheitsbaselines und Vorlagenprofilen gesichert.",
       "oneCollectionHoldsEveryEnrollment": "Eine Sammlung enthält alle Untertypen der Registrierungskonfiguration. Mandantenstandards werden direkt ersetzt.",
