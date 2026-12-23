@@ -1,4 +1,5 @@
 import { parseConditions, parseDelivery } from "../../shared/notifications/alerts"
+import { MASS_CHANGE_EVENT, parseMassChange } from "../../shared/notifications/mass-change"
 import { canonicalJson, type NotificationSeverity } from "../../shared/notifications/envelope"
 import { DEFAULT_CARD_LAYOUT, isDefaultLayout, parseCardLayout, styleIssues } from "../../shared/notifications/layout"
 import type { FeatureDeps } from "../features/deps"
@@ -7,7 +8,7 @@ import { ruleSummary } from "../features/notifications"
 import { isEventType, MAX_RULES, type CardLayoutRecord, type ChannelKind, type RuleRecord } from "../features/notifications/model"
 import { auditWatchOf, cardLayoutOf, channelsOf, defaultAuditWatch, layoutOf, rulesOf, saveAuditWatch } from "../features/notifications/service"
 
-const KINDS: readonly ChannelKind[] = ["local", "webhook", "teams", "email"]
+const KINDS: readonly ChannelKind[] = ["local", "webhook", "teams", "email", "syslog"]
 const SEVERITIES: readonly NotificationSeverity[] = ["info", "warning", "critical"]
 
 function object(value: unknown): Record<string, unknown> | null {
@@ -15,7 +16,9 @@ function object(value: unknown): Record<string, unknown> | null {
 }
 
 function ruleFields(rule: RuleRecord) {
+  const massChange = rule.eventTypes.includes(MASS_CHANGE_EVENT) ? parseMassChange(rule.massChange) : null
   return {
+    ...(massChange && { massChange }),
     title: rule.title, enabled: rule.enabled, eventTypes: rule.eventTypes, minSeverity: rule.minSeverity,
     mode: rule.mode, conditions: parseConditions(rule.conditions), delivery: parseDelivery(rule.delivery),
   }
@@ -87,6 +90,8 @@ export function notificationImportItems(deps: FeatureDeps, tenantId: string, val
         if (!rule || !title || title.length > 120 || typeof rule.enabled !== "boolean" ||
             !Array.isArray(rule.eventTypes) || !rule.eventTypes.length || !rule.eventTypes.every(isEventType) ||
             !SEVERITIES.includes(rule.minSeverity as NotificationSeverity) ||
+            // Without its thresholds this alert would never fire.
+            (rule.eventTypes.includes(MASS_CHANGE_EVENT) && !parseMassChange(rule.massChange)) ||
             !Array.isArray(rule.channels) || rule.channels.length > 100) {
           result.push(invalid(id, "Alert rule"))
           return
@@ -104,7 +109,9 @@ export function notificationImportItems(deps: FeatureDeps, tenantId: string, val
           else missing.push(`${channel.title} (${channel.kind})`)
         }
         const enabled = rule.enabled && channelIds.length > 0
+        const massChange = rule.eventTypes.includes(MASS_CHANGE_EVENT) ? parseMassChange(rule.massChange) : null
         const next: RuleRecord = {
+          ...(massChange && { massChange }),
           title, enabled, eventTypes: [...new Set(rule.eventTypes)], minSeverity: rule.minSeverity as NotificationSeverity,
           channelIds: [...new Set(channelIds)], mode: rule.mode === "digest" ? "digest" : "immediate",
           conditions: parseConditions(rule.conditions), delivery: parseDelivery(rule.delivery), status: enabled ? "enabled" : "disabled", summary: "",

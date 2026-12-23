@@ -1,5 +1,7 @@
 import { type UiKey, uiKnown, uiLanguage, uiSource, uiText } from "@desktop/lib/i18n"
 import { adminCenterLink, adminCenterListLink, inTenant } from "../../../shared/intune/admin-links"
+import type { Item } from "../../../shared/intune/registry"
+import { assignmentText } from "../../lib/assignment-text"
 import type { ChangeSet } from "../shared/change-set"
 import { copyMessage } from "../../../shared/sync-wording"
 import type { SyncBackup, SyncPreview, SyncStatusEntry, SyncTarget } from "./api"
@@ -69,6 +71,8 @@ export interface ReviewRow {
   name: string
   kind: "create" | "update" | "same" | "skip" | "blocked"
   notes: Array<{ tone: "danger" | "warning" | "neutral"; message: string }>
+  /** What the copy does to the assignments; absent when it leaves them alone. `current` is null when they could not be read. */
+  assignments?: { current: string[] | null; proposed: string[]; same: boolean }
 }
 
 export const ROW_LABEL: Record<ReviewRow["kind"], { label: UiKey; tone: Tone }> = {
@@ -81,7 +85,7 @@ export const ROW_LABEL: Record<ReviewRow["kind"], { label: UiKey; tone: Tone }> 
 
 /**
  * Per selected policy of one target: create, update, no change (an update whose live difference
- * is empty), blocked, or skipped because the plan found it already in sync, with every finding
+ * and assignments are the same), blocked, or skipped because the plan found it already in sync, with every finding
  * of the plan and every blocker and warning of the live preview under it.
  */
 export function reviewRows(target: SyncTarget, preview: SyncPreview | null): ReviewRow[] {
@@ -91,7 +95,8 @@ export function reviewRows(target: SyncTarget, preview: SyncPreview | null): Rev
   return [...promotion.items.map((item): ReviewRow => {
     const operation = target.changeSet?.operations.find((entry) => entry.folder === item.folder && entry.source?.objectId?.toLowerCase() === item.sourceId.toLowerCase())
     const live = operation ? preview?.changeSet.operations.find((entry) => entry.key === operation.key) : undefined
-    const kind: ReviewRow["kind"] = item.blocked ? "blocked" : item.action === "create" ? "create" : live && !live.diff.length && !live.diffTruncated ? "same" : "update"
+    const unchanged = live && !live.diff.length && !live.diffTruncated && (!operation?.setsAssignments || live.assignments?.same)
+    const kind: ReviewRow["kind"] = item.blocked ? "blocked" : item.action === "create" ? "create" : unchanged ? "same" : "update"
     // The live preview names objects of the same name with the current count; the plan's
     // display-name finding says the same, so it is shown once, from the preview.
     const liveSameName = (live?.warnings ?? []).some((message) => SAME_NAME.test(message))
@@ -100,7 +105,12 @@ export function reviewRows(target: SyncTarget, preview: SyncPreview | null): Rev
       ...(live?.blockers ?? []).map((message) => ({ tone: "danger" as const, message: copyMessage(message) })),
       ...(live?.warnings ?? []).map((message) => ({ tone: "warning" as const, message: copyMessage(message) })),
     ]
-    return { key: policyKey(item.folder, item.sourceId), name: item.sourceName, kind, notes }
+    const names = preview?.assignmentNames ?? {}
+    const inWords = (list: Item[]) => list.map((assignment) => assignmentText(assignment, names, names))
+    const assignments = !item.blocked && live?.assignments
+      ? { current: live.assignments.current && inWords(live.assignments.current), proposed: inWords(live.assignments.proposed), same: live.assignments.same }
+      : undefined
+    return { key: policyKey(item.folder, item.sourceId), name: item.sourceName, kind, notes, ...(assignments ? { assignments } : {}) }
   }), ...skipped]
 }
 

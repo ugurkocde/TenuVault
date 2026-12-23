@@ -1,0 +1,351 @@
+import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { existsSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { describe, expect, it, vi } from "vitest"
+import { archiveIntuneAudit } from "../src/main/backup/audit-archive"
+import { GraphSession } from "../src/main/backup/graph-session"
+import { RequestTimeoutError } from "../src/main/backup/request"
+import { NetworkCircuit } from "../src/main/backup/engine"
+import { AUDIT_ARCHIVE_FILE } from "../src/shared/intune/audit-archive"
+
+const pwsh = ["/usr/local/bin/pwsh", "/opt/homebrew/bin/pwsh", "/usr/bin/pwsh", `${process.env.HOME}/.local/bin/pwsh`].find(existsSync)
+const started = "2026-11-23T12:00:00.000Z"
+const tenant = "11111111-2222-3333-4444-555555555555"
+const current = "backup-2026-11-23-120000"
+const previous = "backup-2026-11-23-115900"
+const earlier = "backup-2026-11-23-115800"
+const other = "backup-2026-11-23-115930"
+const from = "2026-11-23T11:29:00.000Z"
+const next = "https://graph.microsoft.com/beta/deviceManagement/auditEvents?$skiptoken=page2"
+const event = (id: string, activityDateTime: string) => ({ id, activityDateTime, actor: { applicationDisplayName: "Contoso IT" }, resources: [{ modifiedProperties: [{ oldValue: null, newValue: "updated" }] }] })
+const alreadySaved = event("saved", "2026-11-23T11:57:00Z")
+const late = event("late", "2026-11-23T11:53:00Z")
+const fresh = event("fresh", "2026-11-23T11:59:30Z")
+const pages = [{ value: [alreadySaved, late], "@odata.nextLink": next }, { value: [late, fresh] }]
+const olderWindow = { from: "2025-11-23T11:58:00.000Z", to: "2026-11-23T11:58:00.000Z", count: 1 }
+const files: Record<string, Record<string, unknown>> = {
+  [`${other}/metadata.json`]: { TenantId: "other", AuditArchive: { ...olderWindow, to: started } },
+  [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: { from: "2026-11-23T11:48:00.000Z", to: "2026-11-23T11:59:00.000Z", count: 0 } },
+  [`${earlier}/metadata.json`]: { TenantId: tenant, AuditArchive: olderWindow },
+  [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window: { from: "2026-11-23T11:48:00.000Z", to: "2026-11-23T11:59:00.000Z", count: 0 }, value: [] },
+  [`${earlier}/${AUDIT_ARCHIVE_FILE}`]: { window: olderWindow, value: [alreadySaved] },
+}
+const folders = [earlier, current, previous, other]
+type Page = { value: ReturnType<typeof event>[]; "@odata.nextLink"?: string }
+type Fixture = {
+  started: string
+  tenant: string
+  current: string
+  folders: string[]
+  files: Record<string, Record<string, unknown> | "unreadable">
+  pages: (Page | "timeout" | "503")[]
+  maxBytes?: number
+  searchSeconds?: number
+  /** How long each manifest takes. */
+  readMs?: number
+}
+// The desktop puts the filter back on a continuation link that left it out; the runbook follows the link as it is.
+const query = (url: string) => {
+  const { searchParams } = new URL(url)
+  if (searchParams.has("$skiptoken")) searchParams.delete("$filter")
+  return searchParams.toString()
+}
+const fixture: Fixture = { started, tenant, current, folders, files, pages }
+
+/** The answers for 365 days: five growing slices, then whole days. */
+const wholeYear = (last: Page["value"] = []): Page[] => Array.from({ length: 370 }, (_, slice) => ({ value: slice === 369 ? last : [] }))
+const none: Page = { value: [] }
+
+const sha256Of = (text: string) => createHash("sha256").update(text).digest("hex")
+/** Names each saved archive in its manifest with the hash of its bytes, as a backup does. */
+function hashed(input: Fixture): Fixture {
+  const files = Object.fromEntries(Object.entries(input.files).map(([name, data]) => {
+    const archive = input.files[name.replace("metadata.json", AUDIT_ARCHIVE_FILE)]
+    if (!name.endsWith("/metadata.json") || typeof data === "string" || !data.AuditArchive || !archive) return [name, data]
+    return [name, { ...data, AuditArchive: { sha256: sha256Of(JSON.stringify(archive)), ...data.AuditArchive } }]
+  }))
+  return { ...input, files }
+}
+
+function runCloud(fixture: Fixture) {
+  const input = { ...hashed(fixture), raw: Object.fromEntries(Object.entries(fixture.files).map(([name, data]) => [name, JSON.stringify(data)])) }
+  const script = fileURLToPath(new URL("./fixtures/cloud-backup/audit-archive.ps1", import.meta.url))
+  const output = execFileSync(pwsh!, ["-NoProfile", "-File", script], { input: JSON.stringify(input), encoding: "utf8", timeout: 15_000 })
+  const { window, ...rest } = JSON.parse(output)
+  if (!window) return { window: null, ...rest }
+  const { sha256, ...saved } = window
+  expect(sha256).toBe(rest.archive.sha256)
+  const { sha256: _hash, ...archive } = rest.archive
+  return { ...rest, window: saved, archive }
+}
+
+async function runDesktop(retry: boolean, source = fixture) {
+  const input = hashed(source)
+  const reads: string[] = []
+  const attempts: string[] = []
+  const notes: string[] = []
+  const deadline = new AbortController()
+  const graph = new GraphSession((async (url: string) => {
+    attempts.push(url)
+    if (retry && attempts.length === 1) return new Response(null, { status: 429, headers: { "retry-after": "0" } })
+    // Every retry gets the same refusal.
+    if (input.pages[reads.length - 1] === "503") return new Response(null, { status: 503, headers: { "retry-after": "0" } })
+    const page = input.pages[reads.push(url) - 1]
+    if (page === "503") return new Response(null, { status: 503, headers: { "retry-after": "0" } })
+    if (page === "timeout") deadline.abort(new RequestTimeoutError("timed out"))
+    deadline.signal.throwIfAborted()
+    if (!page) throw new Error("Unexpected Graph request.")
+    return Response.json(page)
+  }) as typeof fetch, async () => "token", new NetworkCircuit(5, deadline.signal))
+  const put = vi.fn()
+  const window = await archiveIntuneAudit({
+    list: async () => ({ blobs: [], prefixes: input.folders.map((folder) => `${folder}/`) }),
+    readJson: async (name) => {
+      if (input.readMs) await new Promise(resolve => setTimeout(resolve, input.readMs))
+      const data = input.files[name]
+      if (data === "unreadable") throw new Error("Unreadable")
+      return data ?? null
+    },
+    readHashed: async (name) => {
+      const data = input.files[name]
+      if (!data || data === "unreadable") throw new Error("Unreadable")
+      return { value: data, sha256: sha256Of(JSON.stringify(data)) }
+    },
+    put,
+  }, graph, input.tenant, input.current, new Date(input.started), { signal: deadline.signal, maxBytes: input.maxBytes, ...(input.searchSeconds === undefined ? {} : { searchMs: input.searchSeconds * 1000 }), note: message => notes.push(message) })
+  if (!window) return { result: { window: null!, reads, notes, archive: null! }, attempts }
+  const [name, body] = put.mock.calls[0]!
+  // Each runner writes its own JSON spacing, so the hash is checked here and left out of the comparison.
+  const { sha256, ...saved } = window
+  expect(sha256).toBe(createHash("sha256").update(body).digest("hex"))
+  return { result: { window: saved, reads, notes, archive: { name, body: JSON.parse(body) } }, attempts }
+}
+
+describe("Intune audit backup archive", () => {
+  it("follows continuations, retries throttling and deduplicates within and across overlapping backups", async () => {
+    const { result, attempts } = await runDesktop(true)
+    expect(attempts.map(query)).toEqual([result.reads[0]!, result.reads[0]!, next].map(query))
+    expect(new URL(result.reads[0]!).searchParams.get("$filter")).toBe(`activityDateTime ge ${from} and activityDateTime le ${started}`)
+    const window = { from, to: started, count: 2 }
+    expect(result).toMatchObject({ window, archive: { name: `${current}/${AUDIT_ARCHIVE_FILE}`, body: { window, value: [late, fresh] } } })
+  })
+
+  it.runIf(Boolean(pwsh))("writes the same archive file, window and raw events in PowerShell", async () => {
+    const cloud = runCloud(fixture)
+    const { result: desktop } = await runDesktop(false)
+    expect(cloud.reads.map(query)).toEqual(desktop.reads.map(query))
+    expect(cloud.window).toEqual(desktop.window)
+    expect(cloud.archive).toEqual(desktop.archive)
+  }, 30_000)
+})
+
+describe("Intune audit checkpoint recovery", () => {
+  function assertParity(desktop: Awaited<ReturnType<typeof runDesktop>>["result"], input: Fixture) {
+    if (!pwsh) return
+    const cloud = runCloud(input)
+    expect(cloud.archive).toEqual(desktop.archive)
+    expect(cloud.window).toEqual(desktop.window)
+    expect(cloud.notes).toEqual(desktop.notes)
+    expect(cloud.reads.map(query)).toEqual(desktop.reads.map(query))
+  }
+
+  it.each(["deleted", "missing archive", "invalid window", "unreadable metadata"])("uses the earlier checkpoint when the latest backup has %s", async problem => {
+    const input = { ...fixture, files: { ...fixture.files } }
+    if (problem === "invalid window") input.files[`${previous}/metadata.json`] = { TenantId: tenant, AuditArchive: { ...olderWindow, to: "invalid" } }
+    if (problem === "unreadable metadata") input.files[`${previous}/metadata.json`] = "unreadable"
+    if (problem === "deleted") input.folders = input.folders.filter(folder => folder !== previous)
+    delete input.files[`${previous}/${AUDIT_ARCHIVE_FILE}`]
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: "2026-11-23T11:28:00.000Z", to: started, count: 2 })
+    expect(result.archive.body.value).toEqual([late, fresh])
+    if (problem !== "deleted") expect(result.notes).toEqual([expect.stringContaining(`Skipped ${previous}`)])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("starts with the whole history when the search for an archive takes too long", async () => {
+    const input = { ...fixture, searchSeconds: 0, pages: wholeYear([late, fresh]) }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: "2025-11-23T12:00:00.000Z", to: started, count: 2 })
+    expect(result.notes).toEqual([expect.stringContaining("Stopped looking for an earlier Intune audit archive")])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("goes on from an archive far behind although many backups after its end hold none", async () => {
+    const window = { from: "2026-11-21T11:40:00.000Z", to: "2026-11-21T12:00:00.000Z", count: 0 }
+    const bare = ["backup-2026-11-22-120000", "backup-2026-11-21-130000"]
+    const input: Fixture = {
+      ...fixture, searchSeconds: 4, readMs: 2500, folders: [previous, ...bare, current],
+      files: {
+        [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] },
+        ...Object.fromEntries(bare.map(name => [`${name}/metadata.json`, { TenantId: tenant }])),
+      },
+      pages: [none, none, none, none, none, none, { value: [late, fresh] }],
+    }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: "2026-11-21T11:30:00.000Z", to: started, count: 2 })
+    expect(result.notes).toEqual([`Stopped looking for Intune audit events that are already saved at ${bare[0]}. Some may be saved again.`])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("leaves a stalled read to the search, not to the events", async () => {
+    const input: Fixture = { ...fixture, searchSeconds: 1, readMs: 60_000, folders: [previous, current], pages: wholeYear() }
+    const { result } = await runDesktop(false, input)
+    expect(result.window.from).toBe("2025-11-23T12:00:00.000Z")
+    expect(result.notes).toEqual([expect.stringContaining(`Stopped looking for an earlier Intune audit archive at ${previous}`)])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("says which events were gone before they could be archived", async () => {
+    const window = { from: "2025-10-01T00:00:00.000Z", to: "2025-11-17T00:00:00.000Z", count: 0 }
+    const input: Fixture = { ...fixture, folders: [previous, current], files: { [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] } }, pages: wholeYear() }
+    const { result } = await runDesktop(false, input)
+    expect(result.notes).toEqual(["The last Intune audit archive ended 2025-11-17T00:00:00.000Z. Intune no longer has the events between then and 2025-11-23T12:00:00.000Z, so they are not archived."])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("says so as well when the last backup itself is older than the history", async () => {
+    const old = "backup-2025-11-01-120000"
+    const window = { from: "2025-10-01T00:00:00.000Z", to: "2025-11-01T12:00:00.000Z", count: 0 }
+    const input: Fixture = { ...fixture, folders: [old, current], files: { [`${old}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${old}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] } }, pages: wholeYear([fresh]) }
+    const { result } = await runDesktop(false, input)
+    expect(result.window.from).toBe("2025-11-23T12:00:00.000Z")
+    expect(result.notes).toEqual([expect.stringContaining("The last Intune audit archive ended 2025-11-01T12:00:00.000Z")])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("skips an event of the very first moment of the overlap that only an older archive holds", async () => {
+    // Backups every 30 minutes: the middle one starts where the first ended and leaves that event out.
+    const edge = event("edge", "2026-11-23T11:00:00.000Z")
+    const [first, middle] = ["backup-2026-11-23-110000", "backup-2026-11-23-113000"]
+    const windows = [{ from: "2026-11-23T10:00:00.000Z", to: "2026-11-23T11:00:00.000Z", count: 1 }, { from: "2026-11-23T10:30:00.000Z", to: "2026-11-23T11:30:00.000Z", count: 0 }] as const
+    const input: Fixture = {
+      ...fixture, folders: [first, middle, current], pages: [{ value: [edge] }, { value: [fresh] }],
+      files: {
+        [`${first}/metadata.json`]: { TenantId: tenant, AuditArchive: windows[0] }, [`${first}/${AUDIT_ARCHIVE_FILE}`]: { window: windows[0], value: [edge] },
+        [`${middle}/metadata.json`]: { TenantId: tenant, AuditArchive: windows[1] }, [`${middle}/${AUDIT_ARCHIVE_FILE}`]: { window: windows[1], value: [] },
+      },
+    }
+    const { result } = await runDesktop(false, input)
+    expect(result.archive.body.value).toEqual([fresh])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("reads no older backup once the last archive covers the overlap on its own", async () => {
+    const window = { from: "2026-11-23T10:50:00.000Z", to: "2026-11-23T11:59:00.000Z", count: 1 }
+    const input: Fixture = { ...fixture, files: { ...fixture.files, [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [alreadySaved] }, [`${earlier}/metadata.json`]: "unreadable" } }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from, to: started, count: 2 })
+    expect(result.notes).toEqual([])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("looks past old item retries for the checkpoint", async () => {
+    const input = { ...fixture, folders: [...folders, "backup-retry-2024-01-01-120000"] }
+    const { result } = await runDesktop(false, input)
+    expect(result.window.from).toBe(from)
+    assertParity(result, input)
+  }, 25_000)
+
+  it.each([
+    ["an empty continuation link", { value: [late], "@odata.nextLink": "" }],
+    ["a link to another collection", { value: [late], "@odata.nextLink": "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations?$skiptoken=2" }],
+    ["a link to another period", { value: [late], "@odata.nextLink": `https://graph.microsoft.com/beta/deviceManagement/auditEvents?$filter=${encodeURIComponent("activityDateTime lt 2020-01-01T00:00:00Z")}&$skiptoken=2` }],
+  ])("never takes %s for the end of the events", async (_name, page) => {
+    const input = { ...fixture, pages: [page, { value: [] }] }
+    await expect(runDesktop(false, input)).rejects.toThrow()
+    if (pwsh) expect(() => runCloud(input)).toThrow("invalid Intune audit collection")
+  }, 25_000)
+
+  it.each([
+    ["an imported backup", { Import: { sha256: "zip" } }, null],
+    ["a changed archive", { AuditArchive: { from: "2026-11-23T11:48:00.000Z", to: "2026-11-23T11:59:00.000Z", count: 0, sha256: "0".repeat(64) } }, "missing or unreadable"],
+    ["a window that ends in the future", { AuditArchive: { from: "2026-11-23T11:48:00.000Z", to: "2027-01-01T00:00:00.000Z", count: 0 } }, "ends after this backup started"],
+  ])("never lets %s decide which events are saved", async (_name, extra, note) => {
+    const input = { ...fixture, files: { ...fixture.files, [`${previous}/metadata.json`]: { ...fixture.files[`${previous}/metadata.json`] as Record<string, unknown>, ...extra } } }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: "2026-11-23T11:28:00.000Z", to: started, count: 2 })
+    expect(result.notes).toEqual(note ? [expect.stringContaining(note)] : [])
+    assertParity(result, input)
+  }, 25_000)
+
+  it("leaves the audit log to an unfinished backup that started earlier, and never waits for a later one", async () => {
+    const claimed = (folder: string): Fixture => ({ ...fixture, folders: [...fixture.folders, folder], files: { ...fixture.files, [`${folder}/.tenuvault-owner.json`]: { TenantId: tenant } } })
+    const later = claimed("backup-2026-11-23-120005")
+    const { result } = await runDesktop(false, later)
+    expect(result.window).toEqual({ from, to: started, count: 2 })
+    assertParity(result, later)
+    const before = claimed("backup-2026-11-23-115958")
+    const { result: skipped } = await runDesktop(false, before)
+    expect(skipped).toMatchObject({ window: null, reads: [], notes: [expect.stringContaining("Another backup is still running")] })
+    assertParity(skipped, before)
+  }, 30_000)
+
+  it("moves past a busy start on every run, even when time runs out", async () => {
+    const window = { from: "2026-11-21T10:00:00.000Z", to: "2026-11-21T12:00:00.000Z", count: 0 }
+    const early = event("early", "2026-11-21T12:10:00.000Z")
+    const dense = { ...event("dense", "2026-11-21T13:00:00.000Z"), activity: "x".repeat(450) }
+    const input: Fixture = {
+      ...fixture, maxBytes: 1000, folders: [previous, current], pages: [{ value: [early] }, { value: [dense] }],
+      files: { [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] } },
+    }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: "2026-11-21T11:30:00.000Z", to: "2026-11-21T12:15:00.000Z", count: 1 })
+    assertParity(result, input)
+    const again: Fixture = {
+      ...input, current: "backup-2026-11-23-120100", started: "2026-11-23T12:01:00.000Z", folders: [previous, current, "backup-2026-11-23-120100"], pages: [{ value: [early] }, { value: [dense] }, "timeout"],
+      files: { ...input.files, [`${current}/metadata.json`]: { TenantId: tenant, AuditArchive: result.window }, [`${current}/${AUDIT_ARCHIVE_FILE}`]: result.archive.body },
+    }
+    const { result: next } = await runDesktop(false, again)
+    expect(next.window.to).toBe("2026-11-21T14:00:00.000Z")
+    expect(next.archive.body.value).toEqual([dense])
+    assertParity(next, again)
+  }, 30_000)
+
+  it("keeps the events read before Graph starts to refuse, and fails when it refuses at once", async () => {
+    const window = { from: "2026-11-21T10:00:00.000Z", to: "2026-11-21T12:00:00.000Z", count: 0 }
+    const early = event("early", "2026-11-21T12:10:00.000Z")
+    const input: Fixture = {
+      ...fixture, folders: [previous, current], pages: [{ value: [early] }, "503"],
+      files: { [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] } },
+    }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: "2026-11-21T11:30:00.000Z", to: "2026-11-21T12:15:00.000Z", count: 1 })
+    expect(result.notes).toEqual([expect.stringContaining("stopped with HTTP 503")])
+    assertParity(result, input)
+    const refused: Fixture = { ...input, pages: ["503"] }
+    await expect(runDesktop(false, refused)).rejects.toMatchObject({ status: 503 })
+    if (pwsh) expect(() => runCloud(refused)).toThrow("Busy")
+  }, 60_000)
+
+  it("commits completed slices across size and time limits and finishes on the third backup", async () => {
+    const date = (day: number, time: string) => `2026-11-${day}T${time}:00.000Z`
+    const folder = (day: number, clock = "120000") => `backup-2026-11-${day}-${clock}`
+    const seed = folder(20)
+    const window = { from: date(20, "11:00"), to: date(20, "12:00"), count: 0 }
+    const history: Fixture["files"] = {
+      [`${seed}/metadata.json`]: { TenantId: tenant, AuditArchive: window },
+      [`${seed}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] },
+    }
+    const first = event("first", date(20, "14:00"))
+    const second = { ...event("second", date(21, "14:00")), activity: "x".repeat(500) }
+    const third = event("third", date(22, "14:00"))
+
+    async function backup(current: string, started: string, pages: Fixture["pages"], to: string, events: Page["value"]) {
+      const input = { ...fixture, files: { ...history }, folders: [...Object.keys(history).filter(key => key.endsWith("/metadata.json")).map(key => key.split("/")[0]!), current], current, started, pages, maxBytes: 1000 }
+      const { result } = await runDesktop(false, input)
+      expect(result.window.to).toBe(to)
+      expect(result.archive.body.value).toEqual(events)
+      assertParity(result, input)
+      history[`${current}/metadata.json`] = { TenantId: tenant, AuditArchive: result.window }
+      history[result.archive.name] = result.archive.body
+      return result.window
+    }
+
+    await backup(folder(23), date(23, "12:00"), [none, none, { value: [first] }, none, none, { value: [second] }], date(21, "10:45"), [first])
+    await backup(folder(23, "120100"), date(23, "12:01"), [none, none, { value: [second] }, "timeout"], date(21, "15:30"), [second])
+    const finalEnd = date(23, "12:02")
+    const final = await backup(folder(23, "120200"), finalEnd, [none, none, none, none, { value: [third] }, none], finalEnd, [third])
+    expect(final.from).toBe(date(21, "15:00"))
+  }, 30_000)
+})

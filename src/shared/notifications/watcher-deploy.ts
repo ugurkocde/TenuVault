@@ -7,6 +7,7 @@
  */
 import { WATCHER_STALE_HOURS, type WatcherDestination } from "./alerts"
 import { canonicalJson, sha256Hex } from "./envelope"
+import { MASS_CHANGE_RUNBOOK_VERSION } from "./mass-change"
 
 export type WatcherDeployMode = "adopt" | "create"
 export type WatcherDeployState = "running" | "blocked" | "failed" | "cancelled" | "complete" | "interrupted"
@@ -268,6 +269,7 @@ export interface WatcherHandoverEvidence {
   failureAlertOk: boolean
   destinationOk: boolean
   needsConditionalAccess: boolean
+  needsMassChange: boolean
   watchConditionalAccess: boolean | null
   /** The copied webhook uses a secret header, a preset or another body format. */
   copiedWebhookSettings?: boolean
@@ -293,6 +295,17 @@ export function versionAtLeast(version: string, minimum: string): boolean {
   return true
 }
 
+export function minimumWatcherRunbookVersion(needsMassChange: boolean, copiedWebhookSettings = false): string {
+  return needsMassChange ? MASS_CHANGE_RUNBOOK_VERSION : copiedWebhookSettings ? WEBHOOK_SETTINGS_RUNBOOK_VERSION : MIN_WATCHER_RUNBOOK_VERSION
+}
+
+export function watcherRunbookUpgradeMessage(version: string | null, needsMassChange: boolean, copiedWebhookSettings = false): string {
+  const minimum = minimumWatcherRunbookVersion(needsMassChange, copiedWebhookSettings)
+  return version
+    ? `The watcher runs runbook ${version}. These alerts need ${minimum} or later. Run the current setup script to upgrade it, then continue here.`
+    : `The watcher runs an older runbook. These alerts need ${minimum} or later. Run the current setup script to upgrade it, then continue here.`
+}
+
 /**
  * Everything that must be true before this computer stands down for the watcher. The
  * heartbeat is the functional proof: a current run by the selected identity after the
@@ -306,7 +319,8 @@ export function handoverGate(evidence: WatcherHandoverEvidence): { ok: boolean; 
   if (!evidence.accountExists) missing.push("account")
   if (evidence.identityTenantMatches !== true) missing.push("identity-tenant")
   if (evidence.runbookPublished !== true) missing.push("runbook")
-  if (!evidence.runbookVersion || !versionAtLeast(evidence.runbookVersion, evidence.copiedWebhookSettings ? WEBHOOK_SETTINGS_RUNBOOK_VERSION : MIN_WATCHER_RUNBOOK_VERSION)) missing.push("runbook-version")
+  const required = minimumWatcherRunbookVersion(Boolean(evidence.needsMassChange), Boolean(evidence.copiedWebhookSettings))
+  if (!evidence.runbookVersion || !versionAtLeast(evidence.runbookVersion, required)) missing.push("runbook-version")
   if (evidence.scheduleLinked !== true) missing.push("schedule")
   if (!evidence.failureAlertOk) missing.push("failure-alert")
   if (!evidence.destinationOk) missing.push("destination")

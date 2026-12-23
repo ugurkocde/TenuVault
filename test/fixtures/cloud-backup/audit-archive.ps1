@@ -1,0 +1,47 @@
+$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "../../../resources/runbooks/Invoke-TenuVaultBackup.ps1") -LibraryOnly
+
+$fixture = ConvertFrom-TvJson ([Console]::In.ReadToEnd())
+if ($fixture.maxBytes) { $script:AuditArchiveMaxBytes = $fixture.maxBytes }
+if ($null -ne $fixture.searchSeconds) { $script:AuditArchiveSearchSeconds = $fixture.searchSeconds }
+$script:notes = [System.Collections.Generic.List[string]]::new()
+$script:reads = [System.Collections.Generic.List[string]]::new()
+# Lists ordinary backups only, like the runbook.
+function Get-TvBackupFolders { return @($fixture.folders | Where-Object { $_ -match '^backup-\d' }) }
+function Read-TvPlainJson {
+    param($Context, $BlobName, $BudgetMs)
+    $data = $fixture.files[$BlobName]
+    if ($fixture.readMs) {
+        Start-Sleep -Milliseconds ([Math]::Min($fixture.readMs, $BudgetMs))
+        if ($BudgetMs -lt $fixture.readMs) { throw [TvAuditBudgetError]::new() }
+    }
+    if ($data -eq "unreadable") { throw [InvalidOperationException]::new("Unreadable") }
+    return $data
+}
+function Invoke-TvHttp {
+    param($Uri, $Token, $Headers, $MaxBytes, [switch]$BytesOnly, $BudgetMs)
+    if (-not $BytesOnly -or $BudgetMs -le 0) { throw "Expected a bounded UTF-8 read." }
+    $name = ([uri]$Uri).AbsolutePath.Substring("/intune-backups/".Length)
+    $data = $fixture.files[$name]
+    if (-not $data) { throw [TvHttpError]::new(404, "missing") }
+    return @{ Bytes = [Text.Encoding]::UTF8.GetBytes($fixture.raw[$name]) }
+}
+function Invoke-TvGraphGet {
+    param($Path, $Token, $BudgetMs)
+    if ($BudgetMs -le 0) { throw "Expected a bounded Graph read." }
+    $script:reads.Add($Path)
+    $page = $fixture.pages[$script:reads.Count - 1]
+    if ($page -eq "timeout") { throw [TvAuditBudgetError]::new() }
+    if ($page -eq "503") { throw [TvHttpError]::new(503, "Busy") }
+    if (-not $page) { throw "Unexpected Graph request." }
+    return $page
+}
+function Set-TvBlob {
+    param($Account, $BlobName, [byte[]]$BodyBytes, $Token, $BudgetMs)
+    if ($BudgetMs -ne 90000) { throw "Expected the time of a normal upload." }
+    $sha = [Security.Cryptography.SHA256]::HashData($BodyBytes)
+    $script:written = @{ name = $BlobName; body = ConvertFrom-TvJson ([Text.Encoding]::UTF8.GetString($BodyBytes)); sha256 = [Convert]::ToHexString($sha).ToLowerInvariant() }
+}
+
+$window = Save-TvIntuneAuditArchive @{ TenantId = $fixture.tenant; StorageAccount = "stcontoso"; StorageToken = "storage" } $fixture.current ([DateTime]::Parse($fixture.started).ToUniversalTime()) "graph" -Notes $script:notes
+ConvertTo-Json -InputObject @{ window = $window; archive = $script:written; reads = $script:reads; notes = $script:notes } -Depth 100 -Compress

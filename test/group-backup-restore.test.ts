@@ -301,6 +301,7 @@ describe("Assigned group preview", () => {
         const query = new URL(`https://graph.microsoft.com/v1.0/${path}`).searchParams.get("$filter")
         if (query === "displayName eq 'Pilot Devices'") return respond(200, { value: [
           { id: TARGET, displayName: "PILOT DEVICES", groupTypes: [], securityEnabled: true },
+          { id: CREATED, displayName: "Pilot Devices", groupTypes: [], securityEnabled: false },
           { id: LIVE, displayName: "Pilot Devices - Similar", groupTypes: [], securityEnabled: true },
         ] })
         expect(query).toMatch(/^(displayName eq 'Pilot''s Dynamic Devices'|displayName eq 'Synced Devices')$/)
@@ -667,7 +668,7 @@ describe("Group resolution through restore", () => {
     const calls = routeFixture(snapshot, { graph: async (method, path, body, options) => {
       if (path.startsWith(`groups/${TARGET}?`)) {
         expect(options).toEqual(V1)
-        return respond(200, { id: TARGET, displayName: staticGroup.displayName })
+        return respond(200, { id: TARGET, displayName: staticGroup.displayName, securityEnabled: true, groupTypes: [] })
       }
       return restore(method, path, body, options)
     } })
@@ -675,6 +676,18 @@ describe("Group resolution through restore", () => {
     expect(await response.json()).toMatchObject({ success: true, details: { results: [{ action: "updated" }], groupResults: [{ action: "remapped", targetGroupId: TARGET }], groupWarnings: [] } })
     expect(assignments).toEqual([{ assignments: [assignment(TARGET)] }])
     expect(calls.some(call => call.method === "POST" && call.path === "groups")).toBe(false)
+  })
+
+  it("refuses a distribution list as the replacement and changes nothing", async () => {
+    const snapshot = policy(STATIC)
+    const assignments: Item[] = []
+    const restore = intuneRestore(snapshot, assignments)
+    routeFixture(snapshot, { graph: async (method, path, body, options) => path.startsWith(`groups/${TARGET}?`)
+      ? respond(200, { id: TARGET, displayName: "All staff", securityEnabled: false, groupTypes: [] })
+      : restore(method, path, body, options) })
+    const response = await restoreBackup(request({ ...restoreRequest, confirmGroupChanges: true, groupResolutions: [{ sourceGroupId: STATIC, action: "remap", targetGroupId: TARGET }] }))
+    expect(await response.json()).toMatchObject({ success: false, details: { groupResults: [{ action: "failed", error: expect.stringContaining("distribution list") }] } })
+    expect(assignments).toEqual([])
   })
 
   it.each([
@@ -842,7 +855,7 @@ describe("Group resolution through restore", () => {
     const snapshot = policy(STATIC, DYNAMIC)
     const restore = intuneRestore({ ...snapshot, displayName: "Old name", assignments: [] }, [])
     const calls = routeFixture(snapshot, { graph: async (method, path, body, options) => {
-      if (path.startsWith(`groups/${TARGET}?`)) return respond(200, { id: TARGET })
+      if (path.startsWith(`groups/${TARGET}?`)) return respond(200, { id: TARGET, securityEnabled: true, groupTypes: [] })
       if (path.startsWith(`groups/${MISSING}?`)) return respond(404)
       return restore(method, path, body, options)
     } })
@@ -955,7 +968,7 @@ describe("membership admission and ordering", () => {
     } }
     const graph = vi.fn<GraphCall>(async (_method, path, body) => {
       if (path === "groups") return respond(201, { id: body?.displayName === "Child" ? TARGET : CREATED })
-      if (path.startsWith(`groups/${TARGET}?`)) return respond(200, { id: TARGET })
+      if (path.startsWith(`groups/${TARGET}?`)) return respond(200, { id: TARGET, securityEnabled: true, groupTypes: [] })
       if (path.startsWith("identity/conditionalAccess/policies")) return respond(200, { value: [] })
       if (path === "directoryObjects/getByIds") return byIds(TARGET, ...(order === "other" ? [NESTED] : []))(body)
       if (path.endsWith("members/$ref")) return respond(204)

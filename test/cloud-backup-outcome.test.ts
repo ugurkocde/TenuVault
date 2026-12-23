@@ -42,6 +42,14 @@ describe("cloud backup result notes", () => {
     expect(events[21]).toBeNull()
   })
 
+  it("names the audit log when archiving was the only warning", () => {
+    const note = outcomeFixture.notes.find((note) => note.runId === "audit-archive-warning")!
+    const outcome = parseCloudOutcome(note, TENANT)!
+    expect(cloudOutcomeEvent(outcome, TENANT, "Contoso").summary).toContain("the Intune audit log could not be archived")
+    expect(events[1]!.summary).toContain("some could not be read")
+    expect(parseCloudOutcome({ ...note, auditArchiveOnlyWarning: "true" }, TENANT)!.auditArchiveOnlyWarning).toBe(false)
+  })
+
   it("name a run started by hand in the alert, and count older notes without a trigger as scheduled", () => {
     const trigger = (index: number) => events[index]!.details.find((entry) => entry.label === "Trigger")?.value
     // Notes from backup runbooks before 1.4.0 carry no trigger: their alert reads as it always did.
@@ -56,6 +64,11 @@ describe("cloud backup result notes", () => {
     expect(trigger(25)).toBe("Cloud backup schedule")
     // A different trigger is a different alert detail, but the same backup: the event key is the folder.
     expect(events[22]!.details).toContainEqual({ label: "Backup", value: "backup-2026-11-13-101500" })
+  })
+
+  it("keeps the primary warning summary when the note also reports a secondary copy failure", () => {
+    expect(events[26]!.summary).toContain("secondary copy could not be verified")
+    expect(events[27]!.summary).toBe(events[1]!.summary)
   })
 
   it("writes fixed result notes to the dedicated results container", () => {

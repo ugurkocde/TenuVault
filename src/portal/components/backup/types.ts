@@ -1,5 +1,6 @@
 import type { RetentionQuality } from "../../../shared/backup-retention"
 import type { BackupCoverageIssue } from "../../../shared/tenant-connection"
+import type { AuditArchiveWindow } from "../../../shared/intune/audit-archive"
 
 /** A backup as /api/list-backups describes it. */
 export interface BackupSummary {
@@ -39,6 +40,9 @@ export interface BackupSummary {
   notReadCauses?: Record<string, BackupCoverageIssue>
   readableTypes?: string[]
   emptyTypes?: string[]
+  auditArchive?: AuditArchiveWindow
+  auditArchivePartial?: boolean
+  auditArchiveWarning?: boolean
   size: number
   /** Seconds, or a preformatted string from older backups; null when unknown. */
   duration: number | string | null

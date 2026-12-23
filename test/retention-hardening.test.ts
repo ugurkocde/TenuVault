@@ -797,6 +797,32 @@ describe("candidate-local failures, discovery budget, and newest-backup progress
   })
 })
 
+describe("retention of the Intune audit archive in Azure backups", () => {
+  const file = "AuditEvents/auditEvents.json"
+  const window = { from: "2026-07-31T02:00:00.000Z", to: "2026-08-01T02:00:00.000Z", count: 1 }
+  const data = { window, value: [{ id: "event", activityDateTime: window.to }] }
+  const older = "backup-2026-08-01-020000/", newer = "backup-2026-10-01-020000/"
+
+  it.each([
+    ["a named archive", { AuditArchive: { ...window, sha256: sha256(data) } }, true],
+    ["a file left by a failed write", { AuditArchiveWarning: true }, true],
+    ["an archive that does not match", { AuditArchive: { ...window, sha256: "0".repeat(64) } }, false],
+    ["a file nobody names", {}, false],
+    ["another file next to a failed write", { AuditArchiveWarning: true }, false, { notes: "ours" }],
+  ] as Array<[string, object, boolean, object?]>)("treats %s like any other file of the backup", async (_name, extra, deleted, content = data) => {
+    const azure = setupAzure({})
+    for (const prefix of [older, newer]) {
+      azure.folder(prefix)
+      azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
+    }
+    azure.seed(older + file, content)
+    azure.seed(`${older}metadata.json`, { ...COMPLETE_MANIFEST, ...extra })
+    const job = await runBackup(azure.createEngine())
+    expect(azure.has(`${older}metadata.json`), job.log.join("\n")).toBe(!deleted)
+    expect(azure.has(older + file)).toBe(!deleted)
+  })
+})
+
 describe("retention of assigned groups in Azure backups", () => {
   const pilot = "aaaa0000-0000-4000-8000-000000000001"
   const broad = "aaaa0000-0000-4000-8000-000000000002"

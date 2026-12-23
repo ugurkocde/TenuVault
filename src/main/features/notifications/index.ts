@@ -5,6 +5,7 @@ import { allows } from "../../../shared/plans"
 import { typeForFolder } from "../../../shared/intune/registry"
 import { NOTIFICATION_EVENT_TYPES, testEvent } from "../../../shared/notifications/envelope"
 import { changeEvent } from "../../../shared/notifications/audit"
+import { MASS_CHANGE_EVENT, MASS_CHANGE_RUNBOOK_VERSION, massChangeEnvelope, parseMassChange } from "../../../shared/notifications/mass-change"
 import { describeConditions, hasConditions, isChangeEventType, parseConditions, parseDelivery, watcherAlertsHash } from "../../../shared/notifications/alerts"
 import { DEFAULT_CARD_LAYOUT, isDefaultLayout, parseCardLayout, styleIssues } from "../../../shared/notifications/layout"
 import { isWebhookFormat, WEBHOOK_FORMATS, webhookBody } from "../../../shared/notifications/formats"
@@ -31,8 +32,10 @@ import {
   type RuleRecord,
 } from "./model"
 import { watcherPreflight } from "./watcher-deploy/preflight"
+import { validateSyslogSettings, type SyslogSettingsInput } from "./syslog"
+import { publicSyslogSettings, SYSLOG_FORMAT_LABELS, type SyslogSettings } from "../../../shared/notifications/syslog"
 import { cancelWatcherDeploy, confirmWatcherDeploy, markInterruptedWatcherDeploys, publicWatcherDeploy, resumePendingWatcherHandovers, resumeWatcherDeploy, startWatcherDeploy, watcherDeployOf, WatcherDeployError } from "./watcher-deploy/engine"
-import { EMPTY_WATCHER_DEPLOY_ACK, type WatcherDeployAck, type WatcherDeployPlanInput } from "../../../shared/notifications/watcher-deploy"
+import { EMPTY_WATCHER_DEPLOY_ACK, versionAtLeast, type WatcherDeployAck, type WatcherDeployPlanInput } from "../../../shared/notifications/watcher-deploy"
 import {
   alertMatcher,
   auditWatchOf,
@@ -40,6 +43,8 @@ import {
   channelsOf,
   layoutOf,
   checkWatcher,
+  syslogMessageOf,
+  channelLogEntry,
   copyRulesToTenants,
   defaultAuditWatch,
   envelopeForChannel,
@@ -74,6 +79,10 @@ export const KNOWN_AUDIT_CATEGORIES = [
   "Role", "SoftwareUpdates",
 ] as const
 
+/** Shown with every syslog channel: it never runs anywhere but here. */
+export const SYSLOG_RUNTIME_NOTE =
+  "Syslog channels send only while TenuVault runs on this computer, and only to a collector this computer can reach. The Azure watcher does not send to them."
+
 export const RUNTIME_NOTE =
   "Desktop alerts and change watching run only while TenuVault is running on this computer and you are signed in to the tenant. For alerts while this computer is off, set up the Azure watcher runbook and copy your alerts to it. Undelivered notifications stay queued and retry on the next launch."
 
@@ -102,6 +111,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
     "get-status": ({ tenantId, deps, plan }) => ({
       licensed: allows(plan, "notifications"),
       runtimeNote: RUNTIME_NOTE,
+      syslogNote: SYSLOG_RUNTIME_NOTE,
       channels: channelsOf(deps, tenantId).map((channel) => publicChannel(channel, auditWatchOf(deps, tenantId)?.includeActor)),
       rules: rulesOf(deps, tenantId).map(publicRule),
       auditWatch: publicAuditWatch(auditWatchOf(deps, tenantId)),
@@ -112,10 +122,11 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       ...deliveryStatus(deps, tenantId),
     }),
 
-    "add-channel": ({ tenantId, body, deps, actor }) => {
+    "add-channel": async ({ tenantId, body, deps, actor }) => {
       const channels = channelsOf(deps, tenantId)
-      if (channels.length >= MAX_CHANNELS) throw new FeatureError("Remove a channel before adding another.")
-      if (!isChannelKind(body.kind)) throw new FeatureError("kind must be local, webhook, teams or email")
+      const requireRoom = () => { if (channelsOf(deps, tenantId).length >= MAX_CHANNELS) throw new FeatureError("Remove a channel before adding another.") }
+      requireRoom()
+      if (!isChannelKind(body.kind)) throw new FeatureError("kind must be local, webhook, teams, email or syslog")
       const kind = body.kind
       if (kind === "local" && channels.some((channel) => channel.kind === "local")) throw new FeatureError("Local notifications are already set up for this tenant.", 409)
       let url: string | null = null
@@ -140,13 +151,15 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         if (!parsed.ok) throw new FeatureError(parsed.error)
         recipients = parsed.recipients
       }
-      const fallbackTitle = kind === "local" ? "This computer" : kind === "email" ? "Email" : kind === "teams" ? "Teams channel" : new URL(url!).hostname
+      let syslog: SyslogSettings | null = null
+      if (kind === "syslog") syslog = await syslogSettings(deps, body, null)
+      const fallbackTitle = kind === "local" ? "This computer" : kind === "email" ? "Email" : kind === "teams" ? "Teams channel" : kind === "syslog" ? syslog!.host.slice(0, 120) : new URL(url!).hostname
       const value: ChannelRecord = {
         kind,
         includeActor: resolveIncludeActor({ kind, includeActor: bool(body, "includeActor") }),
         title: optionalText(body, "title", 120) ?? fallbackTitle,
         status: "enabled",
-        summary: summaryFor(kind, url, { format, preset }),
+        summary: kind === "syslog" ? summaryFor(kind, url, undefined, syslog) : summaryFor(kind, url, { format, preset }),
         enabled: true,
         url,
         headerName,
@@ -154,14 +167,17 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         signRequests,
         ...(kind === "webhook" ? { format, preset } : {}),
         recipients,
+        ...(syslog ? { syslog } : {}),
         lastDelivery: null,
         deliveries: [],
       }
+      // Another channel can have been added during the address lookup.
+      requireRoom()
       const created = deps.records.create<ChannelRecord>(DOMAINS.notificationChannels, tenantId, value, { actor, reason: `Notification channel added (${kind})` })
       return { channel: publicChannel(created) }
     },
 
-    "update-channel": ({ tenantId, body, deps, actor }) => {
+    "update-channel": async ({ tenantId, body, deps, actor }) => {
       const channel = requireChannel(deps, tenantId, body)
       const changes: Partial<ChannelRecord> = {}
       const notes: string[] = []
@@ -223,6 +239,16 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         if (settings.format !== before.format) notes.push(`format ${WEBHOOK_FORMAT_INFO[settings.format].label}`)
         changes.summary = summaryFor(channel.kind, changes.url ?? channel.url, settings)
       }
+      if (channel.kind === "syslog" && SYSLOG_FIELDS.some((key) => body[key] !== undefined)) {
+        const syslog = await syslogSettings(deps, body, channel.syslog ?? null)
+        // The address lookup takes time. Settings saved meanwhile are newer than the ones merged here.
+        const current = channelsOf(deps, tenantId).find((entry) => entry.id === channel.id)
+        const settings = (value: ChannelRecord | undefined) => JSON.stringify([value?.syslog, value?.title, value?.enabled, value?.includeActor])
+        if (settings(current) !== settings(channel)) throw new FeatureError("The channel changed while these settings were being checked. Open the channel again and repeat the change.", 412)
+        changes.syslog = syslog
+        changes.summary = summaryFor("syslog", null, undefined, syslog)
+        notes.push("collector settings changed")
+      }
       if (channel.kind === "email" && body.recipients !== undefined) {
         const parsed = parseRecipients(body.recipients)
         if (!parsed.ok) throw new FeatureError(parsed.error)
@@ -268,9 +294,11 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       // The layout editor sends a test with the layout being edited, before it is saved.
       const layout = body.layout !== undefined ? parseCardLayout(body.layout) : undefined
       if (layout && styleIssues(layout.base).length) throw new FeatureError(styleIssues(layout.base)[0]!.message)
-      const delivery = await deliverToChannel(deps, tenantId, channel, envelope, layout)
+      const delivery = channelLogEntry(await deliverToChannel(deps, tenantId, channel, envelope, layout))
       const updated = deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channel.id, (value) => ({ ...value, lastDelivery: delivery, deliveries: [...value.deliveries, delivery].slice(-20) }), { actor, reason: delivery.ok ? "Test delivery succeeded" : `Test delivery failed: ${delivery.error ?? "unknown error"}` })
-      return { delivery, channel: publicChannel(updated!, auditWatchOf(deps, tenantId)?.includeActor) }
+      // A collector can take its time, and the channel can be removed meanwhile.
+      if (!updated) throw new FeatureError("Channel not found", 404)
+      return { delivery, channel: publicChannel(updated, auditWatchOf(deps, tenantId)?.includeActor) }
     },
 
     "preview-event": ({ tenantId, body, deps }) => {
@@ -281,7 +309,9 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         const built = webhookBody(envelope, { format: sentAs.format, datadog: sentAs.preset === "datadog", deviceVersion: sentAs.deviceVersion })
         return { body: built.contentType === "application/json" ? JSON.stringify(JSON.parse(built.body), null, 2) : built.body, envelope, format: sentAs.format }
       }
-      return { body: JSON.stringify(envelope, null, 2), envelope }
+      // A syslog channel shows the exact message it sends (without the octet count in front).
+      const syslog = channel?.kind === "syslog" ? syslogMessageOf(deps, channel, envelope) : null
+      return { body: JSON.stringify(envelope, null, 2), envelope, ...(syslog ? { syslogLine: syslog.message, syslogBytes: syslog.bytes } : {}) }
     },
 
     "add-rule": ({ tenantId, body, deps, actor }) => {
@@ -297,7 +327,9 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
         mode: body.mode === "digest" ? "digest" : "immediate",
         conditions: conditions(body.conditions),
         delivery: delivery(body.delivery),
+        ...(body.massChange !== undefined ? { massChange: massChange(body.massChange) } : {}),
       }
+      requireMassChangeThresholds(value)
       value.summary = ruleSummary(value)
       value.status = value.enabled ? "enabled" : "disabled"
       const created = deps.records.create<RuleRecord>(DOMAINS.notificationRules, tenantId, value, { actor, reason: "Alert added" })
@@ -317,6 +349,8 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if (body.mode !== undefined) changes.mode = body.mode === "digest" ? "digest" : "immediate"
       if (body.conditions !== undefined) changes.conditions = conditions(body.conditions)
       if (body.delivery !== undefined) changes.delivery = delivery(body.delivery)
+      if (body.massChange !== undefined) changes.massChange = massChange(body.massChange)
+      requireMassChangeThresholds({ ...rule, ...changes })
       const updated = deps.records.update<RuleRecord>(DOMAINS.notificationRules, tenantId, rule.id, (value) => {
         const next = { ...value, ...changes }
         next.summary = ruleSummary(next)
@@ -332,8 +366,12 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if (channels.length === 0) throw new FeatureError("This alert sends to no channel. Edit it and pick one.")
       const envelope = sampleAlertEnvelope(deps, tenantId, rule)
       const results = []
+      // A collector can take seconds, so its test starts right away and holds up no other channel.
+      const syslogTests = new Map(channels.filter((channel) => channel.kind === "syslog").map((channel) => [channel.id, deliverToChannel(deps, tenantId, channel, envelope)]))
+      const others = new Map<string, Awaited<ReturnType<typeof deliverToChannel>>>()
+      for (const channel of channels) if (!syslogTests.has(channel.id)) others.set(channel.id, await deliverToChannel(deps, tenantId, channel, envelope))
       for (const channel of channels) {
-        const delivery = await deliverToChannel(deps, tenantId, channel, envelope)
+        const delivery = channelLogEntry(others.get(channel.id) ?? await syslogTests.get(channel.id)!)
         deps.records.update<ChannelRecord>(DOMAINS.notificationChannels, tenantId, channel.id, (value) => ({ ...value, lastDelivery: delivery, deliveries: [...value.deliveries, delivery].slice(-20) }), { actor, reason: delivery.ok ? `Alert test for ${rule.title} delivered` : `Alert test for ${rule.title} failed: ${delivery.error ?? "unknown error"}` })
         results.push({ channelId: channel.id, channelTitle: channel.title, ok: delivery.ok, error: delivery.error })
       }
@@ -408,10 +446,11 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
 
     // The alerts and channel bindings as the Azure watcher reads them (setup -AlertRulesPath).
     "export-watcher-alerts": ({ tenantId, deps }) => {
-      const { document, skipped } = watcherAlertsDocument(deps, tenantId)
+      // For a run of the setup script, which brings the current runbook.
+      const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId, { requireOwnership: false })
       // Events the watcher produces that no copied alert takes stop reaching any destination.
       const uncovered = uncoveredWatcherEvents(document)
-      return { document, json: JSON.stringify(document, null, 2), skipped, uncovered }
+      return { document, json: JSON.stringify(document, null, 2), skipped, uncovered, desktopOnlySyslog }
     },
 
     // Policy names from the newest backup and setting names seen in recent alerts, for the
@@ -461,10 +500,10 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
     // audit logs; nothing is queued, sent or remembered.
     "preview-rule": async ({ tenantId, body, deps }) => {
       const types = eventTypes(body.eventTypes)
-      if (!types.some(isChangeEventType)) throw new FeatureError("A preview reads the audit logs, so the alert needs Intune change or Conditional Access change.")
+      if (!types.some((type) => type === MASS_CHANGE_EVENT || isChangeEventType(type))) throw new FeatureError("A preview reads the audit logs, so the alert needs Intune change or Conditional Access change.")
       if (!canRead(deps, tenantId)) throw new FeatureError("Sign in to this tenant to read its audit logs.")
       const days = Math.min(30, Math.max(1, Math.round(Number(body.days ?? 7)) || 7))
-      return previewChangeAlert(deps, tenantId, { id: "preview", enabled: true, eventTypes: types, minSeverity: severity(body.minSeverity), conditions: conditions(body.conditions), delivery: delivery(body.delivery) }, days)
+      return previewChangeAlert(deps, tenantId, { id: "preview", enabled: true, eventTypes: types, minSeverity: severity(body.minSeverity), conditions: conditions(body.conditions), delivery: delivery(body.delivery), massChange: massChange(body.massChange) }, days)
     },
 
     // One delivery with the event it carried, for the delivery view. Stored data only.
@@ -478,7 +517,10 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const actorAllowed = Boolean(channel && resolveIncludeActor(channel, auditWatchOf(deps, tenantId)?.includeActor))
       const queued = !entry.sentAs && entry.attempts === 0 && entry.lastStatus === null
       const request = sentAs ? { ...describeWebhookRequest(entry.envelope, sentAs, actorAllowed, !entry.sentAs && !queued), queued } : null
-      return { id: entry.id, state: entry.state, attempts: entry.attempts, lastError: entry.lastError, sentAt: entry.sentAt, channelTitle: entry.channelTitle, channelKind: channel?.kind ?? null, envelope, request }
+      // The message of the last attempt as sent, unless it names who made a change and the channel no longer does.
+      const sent = entry.syslogSent && (envelope === entry.envelope || !entry.syslogSent.actor) ? entry.syslogSent : null
+      const syslog = sent ?? (channel?.kind === "syslog" ? syslogMessageOf(deps, channel, envelope) : null)
+      return { id: entry.id, state: entry.state, attempts: entry.attempts, lastError: entry.lastError, sentAt: entry.sentAt, channelTitle: entry.channelTitle, channelKind: channel?.kind ?? null, envelope, request, ...(syslog ? { syslogLine: syslog.message, syslogBytes: syslog.bytes, syslogRebuilt: !sent } : {}) }
     },
 
     "retry-delivery": async ({ tenantId, body, deps, actor }) => {
@@ -504,7 +546,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       return { removed: rule.id }
     },
 
-    "update-audit-watch": ({ tenantId, body, deps, actor }) => {
+    "update-audit-watch": async ({ tenantId, body, deps, actor }) => {
       const change: AuditWatchChange = {}
       const enabled = bool(body, "enabled")
       if (enabled !== undefined) change.enabled = enabled
@@ -523,6 +565,13 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if (includeActor !== undefined) change.includeActor = includeActor
       const externalWatcher = bool(body, "externalWatcher")
       if (externalWatcher !== undefined) change.externalWatcher = externalWatcher
+      // This computer stops polling for the mass change alert, so the watcher has to know it. Asked now: the last check can be of an older runbook.
+      if (externalWatcher && !auditWatchOf(deps, tenantId)?.externalWatcher && deps.watcherHeartbeat && rulesOf(deps, tenantId).some((rule) => rule.enabled && rule.eventTypes.includes(MASS_CHANGE_EVENT))) {
+        const heartbeat = await deps.watcherHeartbeat(tenantId).catch(() => null)
+        if (heartbeat?.status !== "ok" || !heartbeat.runbookVersion || !versionAtLeast(heartbeat.runbookVersion, MASS_CHANGE_RUNBOOK_VERSION)) {
+          throw new FeatureError("The mass change alert needs a watcher with runbook 1.9.0 or later, and that could not be confirmed. Run the watcher setup again and start it once, or turn the alert off first.", 409)
+        }
+      }
       const current = auditWatchOf(deps, tenantId)
       // Conditional Access keeps its own position in the Entra audit log, and like Intune
       // starts from now when it is turned on (keeping its dedupe ids for the overlap).
@@ -676,6 +725,7 @@ function watcherAlertsStatus(deps: FeatureDeps, tenantId: string) {
     source: watch?.watcherCheck?.alertsSource ?? null,
     runbookVersion,
     // Null while the heartbeat has not said which runbook runs.
+    supportsMassChange: runbookVersion === null ? null : versionAtLeast(runbookVersion, MASS_CHANGE_RUNBOOK_VERSION),
     readsAlertsFile: runbookVersion === null ? null : versionAtLeast(runbookVersion, WATCHER_ALERTS_FILE_RUNBOOK),
     auto: sync?.auto ?? false,
     paused: sync?.paused ?? false,
@@ -689,15 +739,6 @@ function watcherAlertsStatus(deps: FeatureDeps, tenantId: string) {
   }
 }
 
-function versionAtLeast(version: string, minimum: string): boolean {
-  const parts = (value: string) => value.split(".").map((part) => Number.parseInt(part, 10) || 0)
-  const [a, b] = [parts(version), parts(minimum)]
-  for (let index = 0; index < Math.max(a.length, b.length); index++) {
-    if ((a[index] ?? 0) !== (b[index] ?? 0)) return (a[index] ?? 0) > (b[index] ?? 0)
-  }
-  return true
-}
-
 /** Background work while the app runs: outbox retries and due audit polls every minute. */
 export function start(deps: FeatureDeps): () => void {
   markInterruptedWatcherDeploys(deps)
@@ -709,8 +750,29 @@ export function start(deps: FeatureDeps): () => void {
   return () => clearInterval(timer)
 }
 
-function summaryFor(kind: ChannelRecord["kind"], url: string | null, webhook?: Pick<ChannelRecord, "format" | "preset">): string {
+/** The request fields of a syslog channel. */
+const SYSLOG_FIELDS = ["host", "port", "format", "facility", "appName", "allowPrivate", "caPem", "clearCa"] as const
+
+/** Syslog settings from a request, merged into the current ones on edit, with the address rule applied. */
+async function syslogSettings(deps: FeatureDeps, body: Body, current: SyslogSettings | null): Promise<SyslogSettings> {
+  const input: SyslogSettingsInput = {
+    host: body.host === undefined ? undefined : text(body, "host", 300),
+    port: body.port,
+    format: body.format,
+    facility: body.facility,
+    appName: body.appName === undefined ? undefined : optionalText(body, "appName", 100),
+    allowPrivate: bool(body, "allowPrivate"),
+    caPem: body.caPem === undefined || body.caPem === null ? undefined : typeof body.caPem === "string" ? body.caPem : (() => { throw new FeatureError("caPem must be text") })(),
+    clearCa: bool(body, "clearCa"),
+  }
+  const checked = await validateSyslogSettings(input, current, { now: deps.now(), lookup: deps.syslog?.lookup })
+  if (!checked.ok) throw new FeatureError(checked.error, checked.status)
+  return checked.settings
+}
+
+function summaryFor(kind: ChannelRecord["kind"], url: string | null, webhook?: Pick<ChannelRecord, "format" | "preset">, syslog: SyslogSettings | null = null): string {
   if (kind === "local") return "System notifications on this computer."
+  if (kind === "syslog") return syslog ? `${SYSLOG_FORMAT_LABELS[syslog.format].split(" (")[0]} over TLS to ${syslog.host.includes(":") ? `[${syslog.host}]` : syslog.host}:${syslog.port}.` : "Syslog over TLS."
   if (kind === "email") return "Email through Microsoft Graph."
   if (kind === "teams") return "Adaptive Card to a Teams Workflows webhook."
   const { format, preset } = channelFormat(webhook ?? {})
@@ -797,6 +859,19 @@ function conditions(value: unknown): RuleRecord["conditions"] {
   return hasConditions(parsed) ? parsed : null
 }
 
+function massChange(value: unknown) {
+  if (value === undefined || value === null) return null
+  const parsed = parseMassChange(value)
+  if (!parsed) throw new FeatureError("Set at least one positive whole-number threshold. A changed policy threshold needs a change type.")
+  return parsed
+}
+
+function requireMassChangeThresholds(rule: RuleRecord) {
+  if (rule.eventTypes.includes(MASS_CHANGE_EVENT) && !parseMassChange(rule.massChange)) {
+    throw new FeatureError("Set a threshold for the mass Intune policy change alert.")
+  }
+}
+
 function delivery(value: unknown): RuleRecord["delivery"] {
   if (value === undefined || value === null) return "digest"
   if (value !== "digest" && value !== "each") throw new FeatureError("delivery must be digest or each")
@@ -806,6 +881,16 @@ function delivery(value: unknown): RuleRecord["delivery"] {
 /** A made up change that passes the alert's conditions, so a test shows what the alert sends. */
 function sampleAlertEnvelope(deps: FeatureDeps, tenantId: string, rule: Stored<RuleRecord>) {
   const matcher = alertMatcher(rule)
+  if (rule.eventTypes.includes(MASS_CHANGE_EVENT) && matcher.massChange) {
+    const occurredAt = deps.now().toISOString()
+    const deleted = matcher.massChange.deleted ?? 0
+    const changed = matcher.massChange.changed ?? 0
+    const sample = massChangeEnvelope({ tenantId, tenantName: deps.tenant(tenantId)?.name, occurredAt, source: "desktop" },
+      `test:${occurredAt}:${rule.id}`, "audit",
+      { count: deleted, items: deleted ? [{ title: "Contoso Windows compliance", detail: "deleted" }] : [] },
+      { count: changed, items: changed ? [{ title: "Contoso device encryption", detail: matcher.massChange.changeTypes[0] }] : [] })
+    return { ...sample, title: `Test: ${sample.title}`, summary: `This is a test of the alert "${rule.title}". ${sample.summary}`, test: true as const }
+  }
   const service = rule.eventTypes.includes("entra.change") && !rule.eventTypes.includes("intune.change") ? "conditionalAccess" : "intune"
   const c = matcher.conditions
   const settingHint = c?.settingNames[0]
@@ -926,6 +1011,7 @@ export function publicChannel(channel: Stored<ChannelRecord>, legacyPreference?:
     signRequests: channel.signRequests,
     ...(channel.kind === "webhook" ? channelFormat(channel) : {}),
     recipients: channel.recipients,
+    syslog: channel.syslog ? publicSyslogSettings(channel.syslog) : null,
     lastDelivery: channel.lastDelivery,
     deliveries: channel.deliveries,
     history: channel.history.map(({ at, actor, reason }) => ({ at, actor, reason })),
@@ -934,7 +1020,7 @@ export function publicChannel(channel: Stored<ChannelRecord>, legacyPreference?:
 
 export function publicRule(rule: Stored<RuleRecord>) {
   const { history, ...rest } = rule
-  return { ...rest, conditions: parseConditions(rule.conditions), delivery: parseDelivery(rule.delivery), history: history.map(({ at, actor, reason }) => ({ at, actor, reason })) }
+  return { ...rest, conditions: parseConditions(rule.conditions), delivery: parseDelivery(rule.delivery), massChange: parseMassChange(rule.massChange), history: history.map(({ at, actor, reason }) => ({ at, actor, reason })) }
 }
 
 export function publicAuditWatch(watch: Stored<AuditWatchRecord> | null) {

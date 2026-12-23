@@ -29,6 +29,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   "drift.detected",
   "health.finding",
   "intune.change",
+  "intune.massChange",
   "entra.change",
   "credential.expiring",
   "watcher.stale",
@@ -36,6 +37,9 @@ export const NOTIFICATION_EVENT_TYPES = [
 ] as const
 
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number]
+
+/** The actor shown for a change whose audit event names nobody. The Azure watcher uses the same text. */
+export const UNKNOWN_ACTOR = "unknown app"
 
 export interface NotificationItem {
   title: string

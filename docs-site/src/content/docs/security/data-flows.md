@@ -5,7 +5,7 @@ description: Every outbound connection TenuVault makes, what it sends, and what 
 
 TenuVault connects to Microsoft for your tenant and storage, tenuvault.com for app services, GitHub for updates and baseline content, and notification destinations you configure. [Hosted settings sync](#hosted-settings-sync) is **optional and off by default for each tenant**. Use the destinations below to review the data flows and configure your firewall or proxy.
 
-Remote services use HTTPS on TCP port 443. The optional [Local MCP server](#local-mcp-access) listens on the loopback interface of this computer only. During browser sign-in, Microsoft redirects your browser to `http://localhost` on your own machine, where TenuVault receives the sign-in result.
+Remote services use HTTPS on TCP port 443. A [syslog over TLS](#syslog-over-tls-notifications-optional) alert channel you add uses TLS on the port you enter, 6514 by default. The optional [Local MCP server](#local-mcp-access) listens on the loopback interface of this computer only. During browser sign-in, Microsoft redirects your browser to `http://localhost` on your own machine, where TenuVault receives the sign-in result.
 
 ## Optional destinations
 
@@ -37,6 +37,7 @@ Each feature below is **off by default**.
 | `api.github.com` | Release notes for What's new | No |
 | A webhook URL you configure (optional) | Health review notifications | Counts, severities, finding keys and timestamps only |
 | Webhook and Teams Workflows URLs you configure (optional) | [Alerts](#alerts-optional) from the desktop app or Azure watcher | Alert events to your webhook, as Standard JSON, flat JSON or one CEF line (also Splunk, Datadog, Sumo Logic and Elastic), Adaptive Cards to your Teams workflow |
+| A syslog collector you configure (optional) | [Syslog over TLS](#syslog-over-tls-notifications-optional) alert channel, from this computer only | The same allowlisted event content as the other alert channels: names, ids, counts, statuses, timestamps and changed setting names. Never setting values or secrets |
 | `graph.microsoft.com` (optional) | Alerts audit reads, email recipient lookup and mail delivery | Audit events, recipient addresses and alert content |
 | `management.azure.com`, Azure Automation and your Blob storage (optional) | Azure watcher setup and operation | Watcher configuration, alert rules, state, heartbeat and backup result notes |
 
@@ -382,6 +383,16 @@ You choose which [alerts](/notifications/) go to each channel. **This computer**
 * **Azure watcher storage:** `tenuvault-notification-state` stores alert rules in `alerts.json`, audit watermarks, deduplication IDs and queued envelopes in `state.json`, and the last run status in `heartbeat.json`. The watcher reads backup metadata from `intune-backups` and consumes cloud backup result and report notes from `tenuvault-backup-results`. The desktop app writes rules and reads the heartbeat using your sign-in.
 * **Azure watcher delivery:** the runbook uses its own managed identity to read Intune and, when enabled, Conditional Access audit events from Microsoft Graph. It posts to its configured webhook and Teams URLs and sends email through Graph as the verified sender mailbox when configured.
 
+## Syslog over TLS notifications (optional)
+
+Off until you add a **Syslog over TLS** channel under **Alerts** > **Channels**. TenuVault then opens a TLS connection from this computer to the collector host and port you entered, for each delivery and each **Send test**, writes one syslog message and closes the connection. The Azure watcher never connects to it.
+
+* **Connection:** TLS 1.2 or later, certificate and host name always checked against this computer's certificate store, the built-in public certificate authorities and the CA certificates you added to the channel. No plain TCP or UDP. Connect and write each time out after 10 seconds.
+* **Address checks:** the host is resolved for every delivery and every address is checked before connecting. Private, loopback and internal addresses need the channel's **Allow a private network address** confirmation. Link-local addresses, including the cloud metadata address `169.254.169.254`, and unspecified, multicast and broadcast addresses are always refused.
+* **Sent:** one RFC 5424 syslog message per event in CEF or LEEF, at most 4,096 bytes, with this computer's name as HOSTNAME. It carries the same allowlisted event content as the other alert channels: names, ids, counts, statuses, timestamps, the names of changed settings and, when you opted in, who made a change.
+* **Never sent:** policy content, setting values, tokens, credentials or your backup recovery key.
+* **Stored:** the collector settings and the CA certificates you added, on this computer with the other channel settings. A CA certificate is public, so nothing secret is stored for this channel.
+
 ## Links that open in your browser
 
 Some buttons open a web page in your default browser instead of making a request from the app, for example **Buy now**, **Buy Pro**, **Compare plans**, **Manage subscription**, **Setup guide**, **Free setup call** and **Book a free setup call**. These pages are visited by your browser only when you click them. TenuVault only opens `https` and `mailto` links, and never loads external pages inside the app window.
@@ -409,7 +420,7 @@ raw.githubusercontent.com
 codeload.github.com
 ```
 
-`management.azure.com` and your storage account are needed only for backups in Azure. The GitHub hosts are needed only for updates and baseline packs. If you configure a health review or Alerts webhook or a Teams Workflows URL, also allow its host. The Azure watcher needs these connections from the Automation environment or its Hybrid Runbook Worker.
+`management.azure.com` and your storage account are needed only for backups in Azure. The GitHub hosts are needed only for updates and baseline packs. If you configure a health review or Alerts webhook or a Teams Workflows URL, also allow its host. The Azure watcher needs these connections from the Automation environment or its Hybrid Runbook Worker. A syslog over TLS channel needs TLS from this computer to the collector's host and port.
 
 `manage.microsoft.com`, `*.manage.microsoft.com` and `*.blob.core.windows.net` are needed only for [App Backup](#app-backup), and each for one action only:
 

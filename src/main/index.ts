@@ -116,6 +116,7 @@ import { createBridgedFetch } from "./api/fetch-bridge"
 import { rejectProxyAuthResponses, withNetworkErrors } from "./api/network-error"
 import { ApiHost } from "./api/host"
 import { routes } from "./api/routes"
+import { setAuditArchiveSaver } from "../portal/app/api/download-backup/route"
 import { isFreshIdToken, AuthManager, isResourceScope, requireOwnReauthenticationClient } from "./auth/msal"
 import { TenantConnections } from "./auth/tenant-connections"
 import { buildPackReviewPlan, createRestoreAccessRefresh, createRestorePackVerification } from "./auth/restore-access-refresh"
@@ -209,7 +210,7 @@ import { backupAuthorization, featureAccess, withRecoveryBackups } from "./featu
 import { TenantRecords } from "./features/records"
 import { DriftJobs, driftScanRoutes } from "./drift/jobs"
 import { driftAttributionRoutes } from "./drift/attribution"
-import { afterScheduledBackup } from "./features/reports"
+import { afterScheduledBackup, alertOnBackupComparison } from "./features/reports"
 import { MODULES, MODULE_BY_ID, type ModuleId } from "../shared/services/modules"
 import type { PackConsentResult } from "../shared/pack-consent"
 import { ModuleSettings } from "./services/settings"
@@ -985,6 +986,10 @@ async function bootstrap(): Promise<void> {
         if (!headless) void health.check(request.tenantId, "beforeBackup", { reader: job.authMode === "app-only" }).catch(() => undefined)
       }
     },
+    archiveIntuneAudit: (tenantId) => {
+      const plan = license.plan(tenantId)
+      return plan !== null && allows(plan, "auditLog")
+    },
     onStarted: (job, request, tokens) => {
       runHistory.remember([job])
       checkpointBackupAudit(auditSink, job, request, tokens, backupAuditActor(job.tenantId), app.getVersion())
@@ -1011,6 +1016,11 @@ async function bootstrap(): Promise<void> {
         if ((request.trigger ?? "manual") === "manual") void notifyBackupOutcome(job, "manual")
         // Check the Apple push certificate, VPP tokens and iOS app provisioning profiles saved by this backup.
         if (job.expiringCredentials?.length) finishRunWork(emitTenantCredentialsExpiring(featureDeps, job.tenantId, job.expiringCredentials, new Date().toISOString()).catch(() => undefined))
+        // A complete backup is compared for mass change alerts, whatever started it.
+        if (job.status === "Completed" && job.backupFolder && !job.failures && !/completed with \d+ warnings?/i.test(job.progressMessage)) {
+          finishRunWork(alertOnBackupComparison(featureDeps, job.tenantId, job.backupFolder)
+            .catch(() => console.warn("[notifications] The backup could not be compared for mass change alerts")))
+        }
         // Every trigger counts, until the first backup that works.
         diagnostics?.record(firstBackupEvent(job))
         tallyBackup(job, request)
@@ -1142,6 +1152,7 @@ async function bootstrap(): Promise<void> {
   setCisBenchmarksPlanProvider((tenantId) => license.plan(tenantId))
   setCisEntitlementProvider((tenantId) => license.entitlementToken(tenantId))
   // Framework exports the main process built are saved here directly, so they never round-trip through the renderer.
+  setAuditArchiveSaver((data, fileName) => saveFileWithDialog(prepareGeneratedFile(data, fileName, "utf8")))
   setFrameworkExportSaver((file) => saveFileWithDialog(prepareGeneratedFile(file.data, file.name, file.encoding)))
   setCisContentFallbackBaseUrl(LICENSE_API_BASE)
   // A packaged build sends the CIS entitlement token only to the built-in origin above.

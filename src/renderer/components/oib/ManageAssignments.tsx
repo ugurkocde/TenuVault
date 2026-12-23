@@ -5,12 +5,13 @@ import { useEffect, useRef, useState } from "react"
 import { AlertTriangle, ArrowRight, CheckCircle2, RefreshCw, Search, Users, XCircle } from "lucide-react"
 import { cn } from "~/lib/utils"
 import { typeForFolder, type Item } from "../../../shared/intune/registry"
-import { assignmentsFor, assignsAnything, excludesFor, mergeAssignments, REPORTS_SET_AS_DIRECT, sameAssignments, targetOfAssignment } from "../../../shared/oib/assignments"
+import { assignmentsFor, assignsAnything, excludesFor, mergeAssignments, REPORTS_SET_AS_DIRECT, sameAssignments } from "../../../shared/oib/assignments"
 import { deployedConflictPairs, overlappingConflictAssignments } from "../../../shared/oib/conflicts"
 import { policyTypeName } from "../../../shared/oib/licensing"
 import { OIB_PLATFORMS, type OibAssignMode, type OibAssignmentSnapshot, type OibPlatform, type OibPolicyAssignments, type OibRun } from "../../../shared/oib/types"
 import { PlanBadge } from "../UpgradeNote"
 import { AssignmentEditor, assignmentReady, assignmentSummary, assignmentTargets, groupNames, newAssignment, specFor, unknownGroups, type AssignmentData } from "./AssignmentEditor"
+import { assignmentText } from "../../lib/assignment-text"
 import { button, card, errorText, listJoin, minutesAgo, oibRequest, PlatformPicker, platformsLabel, primary, Toggle, useOibTenant, versionsLabel, type Selections } from "./common"
 import { RunsList } from "./DeployPanel"
 import { batchFolders, batchFor, deployToTenant, type BackupRequest, type DeployBatch } from "./deploy-sequence"
@@ -39,21 +40,6 @@ const FILTER_LABEL = { all: uiSource("common.all"), device: uiSource("oib.device
 const assignable = (r: MatchRow) => !!r.match.tenant && r.match.tenant.folder === r.policy.folder && (r.match.status === "current" || r.match.status === "outdated" || r.match.status === "newer")
 
 const chosenPlatforms = new Map<string, OibPlatform[]>()
-
-/** One assignment in words, like describeAssignment but in the interface language. */
-function assignmentText(assignment: Item, names: Record<string, string>, filters: Record<string, string>): string {
-  const target = (assignment.target ?? {}) as Item
-  const type = String(target["@odata.type"] ?? "").replace("#microsoft.graph.", "")
-  const id = targetOfAssignment(assignment)
-  const name = id === "all-devices" ? uiText("common.allDevices") : id === "all-users" ? uiText("common.allUsers") : id ? names[id] ?? id : type || uiText("oib.unknownTarget")
-  const filterId = typeof target.deviceAndAppManagementAssignmentFilterId === "string" ? target.deviceAndAppManagementAssignmentFilterId.toLowerCase() : ""
-  const filter = filters[filterId] ?? filterId
-  const mode = filterId && target.deviceAndAppManagementAssignmentFilterType
-  return [
-    type === "exclusionGroupAssignmentTarget" ? uiText("oib.excludedGroup", { group: name }) : name,
-    mode === "include" ? uiText("oib.filterFilterInclude", { filter }) : mode === "exclude" ? uiText("oib.filterFilterExclude", { filter }) : "",
-  ].filter(Boolean).join(", ") + (assignment.intent === "remove" ? ` ${uiText("oib.removeIntent")}` : "")
-}
 
 interface Current { policies: OibPolicyAssignments[]; groupNames: Record<string, string>; filterNames: Record<string, string>; groupsReadable: boolean }
 

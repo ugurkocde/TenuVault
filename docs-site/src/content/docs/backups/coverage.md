@@ -27,6 +27,10 @@ With every service and opt-in area selected, TenuVault backs up 73 types. To loo
 
 **Backup Details** counts the selected types that were read in full in that backup, including permission skips in the total selected. **Run status** shows **Finished** when the run ended with incomplete coverage and **Complete** when full coverage is recorded. An empty list or an unset configuration counts as read. A partial read can still show how many policies were saved. **Not included** means the backup scope left the type out. **Unknown** means the read or coverage could not be confirmed. Expand **Coverage details** to see the affected types and any known reason.
 
+## Intune audit events
+
+Each Pro or MSP desktop or cloud configuration backup that includes Intune also saves an [Intune audit archive](/audit-log/#archived-intune-audit-events) when Microsoft Graph returns the events. Backups made by the [shared Windows service](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) do not include it. The configured backup scope applies to policies and inventory. The audit archive covers tenant-wide events within its recorded window and can be exported from **Backup Details**. The Backup Reader and cloud managed identity already use the application permission required to read these events, `DeviceManagementApps.Read.All`.
+
 ## How to read the tables
 
 * **Assignments**: whether the backup holds the object's assignments (the groups and filters it targets). Restoring assignments is a separate choice. See [Restore modes and assignments](/restore/modes/).

@@ -1,5 +1,6 @@
 import type { GraphCall } from "../src/portal/lib/policies/graph-restore"
 import { describe, expect, it, vi } from "vitest"
+import { GROUP_CHECK_REQUIRED } from "../src/shared/group-access"
 import { routes as syncRoutes } from "../src/main/features/sync"
 import { routes as promotionRoutes } from "../src/main/features/promotion"
 import { applyChangeSet, approveChangeSet, createChangeSet, previewChangeSet } from "../src/main/features/change-sets/engine"
@@ -1168,6 +1169,25 @@ describe("Sync and Dev to Prod stay apart", () => {
     context.setProPair(false)
     expect((await context.post({ tenantId: TENANT_A, action: "target-objects", targetTenantId: TENANT_B, kind: "filter" })).status).toBe(402)
   })
+
+  it("looks up destination groups for the picker under the Copy to Tenants plan rules", async () => {
+    const context = setup()
+    const destination = context.targets[TENANT_B]!
+    const id = "bbbbbbbb-0000-4000-8000-000000000015"
+    const group = { id, displayName: "Pilot devices", securityEnabled: true, groupTypes: [] }
+    destination.groups.set(id, group)
+    const search = (query: string) => context.post({ tenantId: TENANT_A, action: "target-groups", targetTenantId: TENANT_B, query })
+    for (const query of ["Pilot", id]) {
+      const answer = await search(query)
+      expect(answer.status).toBe(200)
+      expect(answer.body).toEqual({ readable: true, groups: [{ id, displayName: group.displayName, kind: "security", dynamic: false }] })
+    }
+    destination.groupsForbidden = true
+    expect((await search("Pilot")).body).toEqual({ readable: false, groups: [] })
+    context.setProPair(false)
+    expect((await search("Pilot")).status).toBe(402)
+    expect((await context.post({ tenantId: TENANT_A, action: "target-group-counts", targetTenantId: TENANT_B, ids: [id] })).status).toBe(402)
+  })
 })
 
 describe("Sync targets", () => {
@@ -1527,4 +1547,209 @@ it.each(["Promotion", "Sync"] as const)("stops %s writes in the bridge when the 
     expect(context.targets[TENANT_B]!.writeCount(), `${feature}: ${reason}`).toBe(0)
     expect(await response.text()).toContain(reason === "switch" ? START_NOW_REMOVED_REASON : "temporarily unavailable")
   }
+})
+
+describe("Copy to Tenants assignment option", () => {
+  const groupId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+  const filterId = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+  const newGroup = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+  const newFilter = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+  const assignment = { target: { "@odata.type": "#microsoft.graph.exclusionGroupAssignmentTarget", groupId, deviceAndAppManagementAssignmentFilterType: "include", deviceAndAppManagementAssignmentFilterId: filterId } }
+  const entries = [
+    { kind: "group", sourceId: groupId, targetId: newGroup, confirmed: true },
+    { kind: "filter", sourceId: filterId, targetId: newFilter, confirmed: true },
+    { kind: "scopeTag", sourceId: "2", targetId: "7", confirmed: true },
+  ]
+
+  it("defaults to unassigned copies and preserves existing target assignments on update", async () => {
+    const context = setup()
+    context.policy.assignments = [assignment]
+    await synced(context)
+    const target = [...context.targets[TENANT_B]!.policies.values()][0]!
+    expect(target.assignments ?? []).toEqual([])
+    const existing = { target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }
+    target.assignments = [existing]
+    editSource(context)
+    await synced(context)
+    expect(context.targets[TENANT_B]!.policies.get(String(target.id))?.assignments).toEqual([existing])
+    expect(context.targets[TENANT_B]!.writeCount((write) => write.path.endsWith("/assign"))).toBe(0)
+  })
+
+  it("blocks a linked policy update until the confirmed destination group can be read", async () => {
+    const context = setup()
+    await synced(context)
+    const destination = context.targets[TENANT_B]!
+    const target = [...destination.policies.values()][0]!
+    const existing = [{ target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }]
+    target.assignments = existing
+    const writes = destination.writeCount()
+    context.source.groupsForbidden = true
+    context.source.filters = [{ id: filterId, displayName: "Corporate devices", platform: "windows10AndLater" }]
+    destination.groupsForbidden = true
+    destination.filters = [{ id: newFilter, displayName: "Corporate devices", platform: "windows10AndLater" }]
+    context.policy.assignments = [assignment]
+    const planAssignments = () => plan(context, [TENANT_B], { includeAssignments: true, mappings: { [TENANT_B]: entries.slice(0, 2) } })
+    const response = await planAssignments()
+    expect(response.status).toBe(200)
+    const promotion = response.body.targets[0].promotion
+    expect(promotion.items[0]).toMatchObject({
+      action: "update", destinationId: target.id,
+      references: expect.arrayContaining([expect.objectContaining({ kind: "group", targetId: newGroup, state: "mapped-unverified" })]),
+      findings: expect.arrayContaining([{ code: "unknown-membership", severity: "blocking", message: GROUP_CHECK_REQUIRED }]),
+    })
+    expect(promotion).toMatchObject({ status: "blocked", changeSetId: null })
+    expect(destination.policies.get(String(target.id))?.assignments).toEqual(existing)
+    expect(destination.writeCount()).toBe(writes)
+
+    destination.groupsForbidden = false
+    destination.groups.set(newGroup, { id: newGroup, displayName: "Windows pilot", securityEnabled: true, groupTypes: [] })
+    const ready = (await planAssignments()).body.targets[0].promotion
+    expect((await applied(context, TENANT_B, ready.id)).body.changeSet.status).toBe("applied")
+    expect(destination.policies.size).toBe(1)
+    expect(destination.policies.get(String(target.id))?.assignments).toMatchObject([
+      { target: { ...assignment.target, groupId: newGroup, deviceAndAppManagementAssignmentFilterId: newFilter } },
+    ])
+    expect(destination.writeCount((write) => write.path.endsWith("/assign"))).toBe(1)
+  })
+
+  it.each(["assignmentFilters", "roleScopeTags"])("blocks a copy whose confirmed mapping cannot be read in the target (%s)", async (list) => {
+    const context = setup()
+    context.policy.assignments = [assignment]
+    context.policy.roleScopeTagIds = ["2"]
+    context.source.groups.set(groupId, { id: groupId, displayName: "Windows pilot" })
+    context.source.filters = [{ id: filterId, displayName: "Corporate devices", platform: "windows10AndLater" }]
+    const destination = context.targets[TENANT_B]!
+    destination.groups.set(newGroup, { id: newGroup, displayName: "Windows pilot", securityEnabled: true, groupTypes: [] })
+    destination.filters = [{ id: newFilter, displayName: "Corporate devices", platform: "windows10AndLater" }]
+    destination.scopeTags.push({ id: "7", displayName: "IT" })
+    let refused = true
+    const graph = context.deps.graph
+    context.deps.graph = async (tenantId) => {
+      const reader = await graph(tenantId)
+      return (method, path, body, options) => refused && tenantId === TENANT_B && path.startsWith(`deviceManagement/${list}`)
+        ? Promise.resolve({ status: 403, body: { error: { message: "Forbidden" } } }) : reader(method, path, body, options)
+    }
+    const planAssignments = async () => (await plan(context, [TENANT_B], { includeAssignments: true, mappings: { [TENANT_B]: entries } })).body.targets[0].promotion
+    const blocked = await planAssignments()
+    expect(blocked).toMatchObject({ status: "blocked", changeSetId: null })
+    expect(blocked.items[0].findings).toContainEqual(expect.objectContaining({ code: "unknown-membership", severity: "blocking" }))
+
+    // Readable for the plan and refused again before the approval.
+    refused = false
+    const ready = await planAssignments()
+    expect(ready.status).toBe("in-review")
+    const preview = await context.post({ tenantId: TENANT_B, action: "preview", id: ready.id })
+    refused = true
+    const approval = await context.post({ tenantId: TENANT_B, action: "approve", id: ready.id, contentHash: preview.body.changeSet.contentHash, targetFingerprint: preview.body.changeSet.targetFingerprint, backup: "none" })
+    expect(approval.status).toBe(409)
+    expect(destination.writeCount()).toBe(0)
+  })
+
+  it("blocks a filter of another platform or management type before anything is written", async () => {
+    const context = setup()
+    context.policy.assignments = [assignment]
+    context.source.groups.set(groupId, { id: groupId, displayName: "Windows pilot" })
+    context.source.filters = [{ id: filterId, displayName: "Corporate devices", platform: "windows10AndLater", assignmentFilterManagementType: "devices" }]
+    const destination = context.targets[TENANT_B]!
+    destination.groups.set(newGroup, { id: newGroup, displayName: "Windows pilot", securityEnabled: true, groupTypes: [] })
+    const planned = async (kind: object) => {
+      destination.filters = [{ id: newFilter, displayName: "Corporate", ...kind }]
+      return (await plan(context, [TENANT_B], { includeAssignments: true, mappings: { [TENANT_B]: entries.slice(0, 2) } })).body.targets[0].promotion
+    }
+    for (const kind of [{ platform: "iOS", assignmentFilterManagementType: "devices" }, { platform: "windows10AndLater", assignmentFilterManagementType: "apps" }]) {
+      const blocked = await planned(kind)
+      expect(blocked).toMatchObject({ status: "blocked", changeSetId: null })
+      expect(blocked.items[0].findings).toContainEqual({ code: "rejected-mapping", severity: "blocking", message: 'The assignment filter "Corporate" is for another platform or management type than "Corporate devices". Map a filter of the same kind.' })
+    }
+    expect(destination.writeCount()).toBe(0)
+    const same = { platform: "windows10AndLater", assignmentFilterManagementType: "devices" }
+    expect((await planned(same)).status).toBe("in-review")
+    // A filter the source no longer has, or refuses to show, cannot be compared.
+    const unread = expect.objectContaining({ code: "rejected-mapping", severity: "blocking", message: expect.stringContaining("could not be read in the source tenant") })
+    context.source.filters = []
+    expect((await planned(same)).items[0].findings).toContainEqual(unread)
+    context.source.filters = [{ id: filterId, displayName: "Corporate devices" }]
+    expect((await planned(same)).items[0].findings).toContainEqual(unread)
+    const graph = context.deps.graph
+    context.deps.graph = async (tenantId) => {
+      const reader = await graph(tenantId)
+      return (method, path, body, options) => tenantId === TENANT_A && path.startsWith("deviceManagement/assignmentFilters") ? Promise.resolve({ status: 403, body: {} }) : reader(method, path, body, options)
+    }
+    expect((await planned(same)).items[0].findings).toContainEqual(unread)
+    expect(destination.writeCount()).toBe(0)
+  })
+
+  it("writes one assignment for two groups mapped to one, and blocks two different ones", async () => {
+    const context = setup()
+    const second = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    const include = (id: string) => ({ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: id } })
+    context.source.groups.set(groupId, { id: groupId, displayName: "Windows pilot" }).set(second, { id: second, displayName: "Windows ring 2" })
+    const destination = context.targets[TENANT_B]!
+    destination.groups.set(newGroup, { id: newGroup, displayName: "Windows", securityEnabled: true, groupTypes: [] })
+    const planned = async () => (await plan(context, [TENANT_B], { includeAssignments: true, mappings: { [TENANT_B]: [groupId, second].map((sourceId) => ({ kind: "group", sourceId, targetId: newGroup, confirmed: true })) } })).body.targets[0].promotion
+    context.policy.assignments = [include(groupId), { target: { "@odata.type": "#microsoft.graph.exclusionGroupAssignmentTarget", groupId: second } }]
+    const blocked = await planned()
+    expect(blocked.status).toBe("blocked")
+    expect(blocked.items[0].findings).toContainEqual({ code: "unsupported-target", severity: "blocking", message: "More than one assignment goes to the group \"Windows\". Map each source group to a different group." })
+    context.policy.assignments = [include(groupId), include(second)]
+    expect((await applied(context, TENANT_B, (await planned()).id)).body.changeSet.status).toBe("applied")
+    expect([...destination.policies.values()][0]!.assignments).toHaveLength(1)
+  })
+
+  it("previews the assignments a linked policy has now and after the copy, by name", async () => {
+    const context = setup()
+    await synced(context)
+    const destination = context.targets[TENANT_B]!
+    const target = [...destination.policies.values()][0]!
+    const pilot = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+    destination.groups.set(pilot, { id: pilot, displayName: "Old pilot", securityEnabled: true, groupTypes: [] })
+    const old = { target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: pilot } }
+    target.assignments = [old]
+    const previewed = async () => {
+      const promotion = (await plan(context, [TENANT_B], { includeAssignments: true })).body.targets[0].promotion
+      return (await context.post({ tenantId: TENANT_B, action: "preview", id: promotion.id })).body
+    }
+    const removal = await previewed()
+    expect(removal.changeSet.operations[0]).toMatchObject({ action: "update", diff: [], assignments: { current: [old], proposed: [], same: false } })
+    expect(removal.assignmentNames).toEqual({ [pilot]: "Old pilot" })
+    // Two groups of the same name are told apart.
+    const twin = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+    destination.groups.set(twin, { id: twin, displayName: "Old pilot", securityEnabled: true, groupTypes: [] })
+    target.assignments = [old, { target: { ...old.target, groupId: twin } }]
+    expect((await previewed()).assignmentNames).toEqual({ [pilot]: "Old pilot (cccccccc)", [twin]: "Old pilot (dddddddd)" })
+
+    context.policy.assignments = [{ target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }]
+    target.assignments = [{ id: "live-id", source: "direct", target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget", deviceAndAppManagementAssignmentFilterId: null, deviceAndAppManagementAssignmentFilterType: "none" } }]
+    expect((await previewed()).changeSet.operations[0].assignments).toMatchObject({ same: true })
+  })
+
+  it("uses confirmed mappings independently in each destination and blocks an unconfirmed group", async () => {
+    const context = setup({ plans: MSP })
+    context.policy.assignments = [assignment]
+    context.policy.roleScopeTagIds = ["2"]
+    context.source.groups.set(groupId, { id: groupId, displayName: "Windows pilot" })
+    context.source.filters = [{ id: filterId, displayName: "Corporate devices", platform: "windows10AndLater" }]
+    context.source.scopeTags.push({ id: "2", displayName: "IT" })
+    for (const id of [TENANT_B, TENANT_C]) {
+      context.targets[id]!.groups.set(newGroup, { id: newGroup, displayName: "Windows pilot", securityEnabled: true, groupTypes: [] })
+      context.targets[id]!.filters = [{ id: newFilter, displayName: "Corporate devices", platform: "windows10AndLater" }]
+      context.targets[id]!.scopeTags.push({ id: "7", displayName: "IT" })
+    }
+    const response = await plan(context, [TENANT_B, TENANT_C], {
+      includeAssignments: true,
+      mappings: { [TENANT_B]: entries, [TENANT_C]: entries.map((entry) => ({ ...entry, confirmed: entry.kind !== "group" })) },
+    })
+    expect(response.status).toBe(200)
+    const [ready, blocked] = response.body.targets
+    expect(ready.promotion.status).toBe("in-review")
+    expect(blocked.promotion.status).toBe("blocked")
+    expect(blocked.promotion.items[0].references).toContainEqual(expect.objectContaining({
+      kind: "group", state: "missing", suggestion: { targetId: newGroup, targetName: "Windows pilot" },
+    }))
+    expect((await applied(context, TENANT_B, ready.promotion.id)).body.changeSet.status).toBe("applied")
+    const target = [...context.targets[TENANT_B]!.policies.values()][0]!
+    expect(target.roleScopeTagIds).toEqual(["7"])
+    expect(target.assignments).toMatchObject([{ target: { ...assignment.target, groupId: newGroup, deviceAndAppManagementAssignmentFilterId: newFilter } }])
+    expect(context.targets[TENANT_C]!.writeCount()).toBe(0)
+  })
 })

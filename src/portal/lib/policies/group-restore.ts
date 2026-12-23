@@ -3,7 +3,7 @@ import { graphContinuation } from "../../../shared/graph-continuation"
 import { createHash } from "node:crypto"
 import { BACKUP_ASSIGNED_GROUPS_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../../shared/constants"
 import { readBytesCapped } from "../../../shared/capped-body"
-import { GROUP_CHECK_GUIDANCE, GROUP_WRITE_PERMISSION, hasGroupReadPermission, hasGroupWritePermission } from "../../../shared/group-access"
+import { groupKind, GROUP_CHECK_GUIDANCE, GROUP_WRITE_PERMISSION, hasGroupReadPermission, hasGroupWritePermission } from "../../../shared/group-access"
 import {
   buildGroupCreatePayload, extractAssignmentGroupIds, groupCreateBlocker, isDynamicGroup, parseAssignedGroupsFile,
   type AssignedGroupMember, type AssignedGroupSnapshot, type MissingGroupMember, type MissingMemberReason, type AssignedGroupsFile, type GroupMatchCandidate,
@@ -52,12 +52,14 @@ function groupMatches(value: Item["value"], name: string): GroupMatchCandidate[]
   if (!Array.isArray(value)) return []
   return value.flatMap((group): GroupMatchCandidate[] => {
     if (!isItem(group) || !isGuid(group.id) || typeof group.displayName !== "string" || group.displayName.toLowerCase() !== name.toLowerCase()) return []
-    const unified = Array.isArray(group.groupTypes) && group.groupTypes.includes("Unified")
+    // Intune cannot assign a distribution list, so one with the same name is no match.
+    const kind = groupKind(group.securityEnabled, group.groupTypes)
+    if (kind === "other") return []
     return [{
       id: normalizeGuid(group.id),
       displayName: group.displayName,
       dynamic: dynamic(group),
-      kind: unified ? "microsoft365" : group.securityEnabled === true ? "security" : "other",
+      kind,
     }]
   })
 }
@@ -240,7 +242,7 @@ export async function previewAssignedGroups(
   return preview
 }
 
-const groupPath = (id: string) => `groups/${encodeURIComponent(id)}?$select=id,displayName`
+const groupPath = (id: string) => `groups/${encodeURIComponent(id)}?$select=id,displayName,securityEnabled,groupTypes`
 const succeeded = (status: number) => status >= 200 && status < 300
 
 function graphError(body: Item): Item | undefined {
@@ -358,6 +360,10 @@ export async function applyGroupResolutions(
       const id = action === "remap" ? decision.targetGroupId : sourceGroupId
       const current = await graph("GET", groupPath(id), undefined, V1)
       if (current.status === 200 && isGuid(current.body.id) && normalizeGuid(current.body.id) === normalizeGuid(id)) {
+        if (action === "remap" && groupKind(current.body.securityEnabled, current.body.groupTypes) === "other") {
+          fail("The target Entra group is a distribution list. Intune can only assign security and Microsoft 365 groups.")
+          continue
+        }
         mappings.push({ sourceId: sourceGroupId, targetId: id })
         results.push({
           ...base, targetGroupId: id, action: action === "remap" ? "remapped" : "reused",

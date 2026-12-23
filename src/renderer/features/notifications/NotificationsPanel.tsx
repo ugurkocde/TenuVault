@@ -1,5 +1,7 @@
 import { type UiKey, UiText, uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { resolveIncludeActor } from "../../../shared/notifications/actors"
+import { DEFAULT_MASS_CHANGE, MASS_CHANGE_EVENT, MASS_CHANGE_CLOUD_RUNBOOK_VERSION, MASS_CHANGE_RUNBOOK_VERSION, MASS_CHANGE_TYPES, MAX_MASS_CHANGE_THRESHOLD, parseMassChange, type MassChangeThresholds, type MassChangeType } from "../../../shared/notifications/mass-change"
+import { cloudRunbookNeedsUpgrade } from "../../../shared/cloud-backup"
 import { PausedOnCommunity } from "../../components/PausedOnCommunity"
 import { useEffect, useState, type ReactNode } from "react"
 import { Link, useSearchParams } from "react-router-dom"
@@ -14,6 +16,7 @@ import { channelFormat, WEBHOOK_FORMAT_INFO, WEBHOOK_PRESET_INFO, WEBHOOK_PRESET
 import { canUse } from "../../components/PlanGate"
 import { PlanBadge, UpgradeNote } from "../../components/UpgradeNote"
 import { settingsHref } from "../../lib/settings-section"
+import { useCloudBackup } from "../../lib/cloud-backup"
 import { CardPreview } from "./CardPreview"
 import type { Tenant } from "~/contexts/TenantContext"
 import { Chip, Tile } from "~/components/dashboard/tiles"
@@ -29,6 +32,9 @@ import type { FeatureTabProps } from "../types"
 import { TeamsCardTile } from "./CardLayoutEditor"
 import { SetupStatusCard, SetupWizardButton } from "./AlertsSetupWizard"
 import { useOptionalPermission } from "./optional-permissions"
+import { privateAddressConfirmation, SyslogChannelFields } from "./SyslogChannelFields"
+import { syslogNoteFor, useSyslogForm } from "./syslog-form"
+import { useConfirm } from "~/components/ConfirmDialog"
 import type { OptionalPermissionStatus } from "../../../shared/services/optional-permissions"
 import {
   categoryLabel,
@@ -122,7 +128,7 @@ function watcherStale(check: { stale: boolean; lastRunAt: string | null; alertsS
 /** The Alerts guide on the docs site; each link opens the section about what it sits next to. */
 export const ALERTS_DOCS_URL = "https://docs.tenuvault.com/notifications/"
 
-export type AlertsDocsSection = "alerts" | "which-changes-an-alert-sends" | "channels" | "change-watching" | "alerts-while-this-computer-is-off-the-azure-watcher" | "alerts-in-the-watcher" | "troubleshooting"
+export type AlertsDocsSection = "alerts" | "mass-intune-policy-change" | "which-changes-an-alert-sends" | "channels" | "change-watching" | "alerts-while-this-computer-is-off-the-azure-watcher" | "alerts-in-the-watcher" | "troubleshooting"
 
 function DocsLink({ section, children }: { section: AlertsDocsSection; children: ReactNode }) {
   const url = `${ALERTS_DOCS_URL}#${section}`
@@ -179,7 +185,7 @@ export function ChannelsTab({ tenant, plan, allowed }: FeatureTabProps) {
 export function WatchingTab({ tenant, plan, allowed }: FeatureTabProps) {
   return (
     <WithStatus tenant={tenant} plan={plan}>
-      {(data, refresh) => !allowed && !hasStored(data) ? null : <AuditWatchTile tenant={tenant} auditWatch={data.auditWatch} licensed={data.licensed} onChanged={refresh} />}
+      {(data, refresh) => !allowed && !hasStored(data) ? null : <AuditWatchTile tenant={tenant} auditWatch={data.auditWatch} licensed={data.licensed} onChanged={refresh} syslogChangeAlerts={syslogChangeAlertTitles(data)} />}
     </WithStatus>
   )
 }
@@ -262,13 +268,14 @@ function DeliveryDialog({ tenant, deliveryId, onClose }: { tenant: Tenant; deliv
   // Not kept after closing: the main process leaves names out as soon as the channel's setting says so.
   const detail = useQuery({ queryKey: ["notifications-delivery", tenant.credentials?.tenantId, deliveryId], queryFn: () => notificationsApi.getDelivery(tenant, deliveryId), staleTime: 0, gcTime: 0 })
   const layout = useQuery({ queryKey: ["notifications-card-layout", tenant.credentials?.tenantId], queryFn: () => notificationsApi.getCardLayout(tenant), staleTime: 60_000 })
-  const [view, setView] = useState<"message" | "teams" | "json">("message")
+  const [view, setView] = useState<"message" | "teams" | "json" | "syslog">("message")
   const envelope = detail.data?.envelope
   const status = ({ state, attempts }: { state: keyof typeof DELIVERY_STATES; attempts: number }) => (attempts > 1 ? ui(DELIVERY_STATES[state].afterAttempts, { attempts }) : ui(DELIVERY_STATES[state].label))
   useEffect(() => {
     if (detail.data?.channelKind === "teams") setView("teams")
     else if (detail.data?.channelKind === "webhook") setView("json")
-  }, [detail.data?.channelKind])
+    else if (detail.data?.syslogLine) setView("syslog")
+  }, [detail.data?.channelKind, detail.data?.syslogLine])
   return (
     <Dialog open onOpenChange={(next) => !next && onClose()}>
       <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
@@ -287,15 +294,21 @@ function DeliveryDialog({ tenant, deliveryId, onClose }: { tenant: Tenant; deliv
         {envelope && (
           <div className="space-y-3">
             <div className="flex flex-wrap gap-2" role="group" aria-label={ui("notifications.showAs")}>
-              {(["message", "teams", "json"] as const).map((entry) => (
-                <button key={entry} type="button" className={pillClass(view === entry)} aria-pressed={view === entry} onClick={() => setView(entry)}>{entry === "message" ? ui("notifications.email") : entry === "teams" ? ui("notifications.teamsCard") : detail.data?.request ? ui("notifications.webhookRequest") : ui("notifications.webhookJson")}</button>
+              {([...(detail.data?.syslogLine ? ["syslog"] as const : []), "message", "teams", "json"] as const).map((entry) => (
+                <button key={entry} type="button" className={pillClass(view === entry)} aria-pressed={view === entry} onClick={() => setView(entry)}>{entry === "syslog" ? ui("notifications.syslogMessage") : entry === "message" ? ui("notifications.email") : entry === "teams" ? ui("notifications.teamsCard") : detail.data?.request ? ui("notifications.webhookRequest") : ui("notifications.webhookJson")}</button>
               ))}
             </div>
             {view === "message" && <iframe title={ui("notifications.emailAsSent")} sandbox="" className="h-[520px] w-full rounded-2xl border border-gray-200 bg-white" srcDoc={`<!doctype html><meta charset="utf-8">${emailHtml(envelope)}`} />}
             {view === "teams" && <div className="rounded-2xl bg-gray-50 p-4 dark:bg-gray-900"><CardPreview card={cardOf(teamsWorkflowsPayload(envelope, styleFor(layout.data?.layout ?? DEFAULT_CARD_LAYOUT, envelope.type)))} theme="light" /></div>}
+            {view === "syslog" && detail.data?.syslogLine && (
+              <div className="space-y-1">
+                <pre className="max-h-[520px] overflow-auto whitespace-pre-wrap break-all rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0}>{detail.data.syslogLine}</pre>
+                <p className="text-xs text-gray-500">{ui(detail.data.syslogRebuilt ? "notifications.notSentYetBuiltFrom" : detail.data.sentAt ? "notifications.asSentOnTheLast" : "notifications.messageOfTheFailedAttempt", { bytes: detail.data.syslogBytes ?? 0 })}</p>
+              </div>
+            )}
             {view === "json" && detail.data?.request && <WebhookRequestPanel request={detail.data.request} />}
             {view === "json" && !detail.data?.request && <pre className="max-h-[520px] overflow-auto rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0}>{JSON.stringify(envelope, null, 2)}</pre>}
-            <p className="text-xs text-gray-500">{ui("notifications.builtAgainFromTheStored")}</p>
+            {view !== "syslog" && !(view === "json" && detail.data?.request) && <p className="text-xs text-gray-500">{ui("notifications.builtAgainFromTheStored")}</p>}
           </div>
         )}
       </DialogContent>
@@ -337,10 +350,10 @@ function ChannelsTile({ tenant, channels, rules, licensed, active, onChanged }: 
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<PublicChannel | null>(null)
   const [removing, setRemoving] = useState<PublicChannel | null>(null)
-  const [preview, setPreview] = useState<string | null>(null)
+  const [preview, setPreview] = useState<{ body: string; syslogLine?: string; syslogBytes?: number } | null>(null)
   const hasLocal = channels.some((channel) => channel.kind === "local")
   const addLocal = useMutation({ mutationFn: () => notificationsApi.addChannel(tenant, { kind: "local" }), onSuccess: () => { toast(ui("notifications.localNotificationsOn"), "success"); onChanged() }, onError: failed })
-  const showPreview = useMutation({ mutationFn: (channelId: string) => notificationsApi.previewEvent(tenant, channelId), onSuccess: (result) => setPreview(result.body), onError: failed })
+  const showPreview = useMutation({ mutationFn: (channelId: string) => notificationsApi.previewEvent(tenant, channelId), onSuccess: (result) => setPreview(result), onError: failed })
   const rulesUsing = (channel: PublicChannel) => rules.filter((rule) => rule.channelIds.includes(channel.id))
 
   return (
@@ -382,9 +395,9 @@ function ChannelsTile({ tenant, channels, rules, licensed, active, onChanged }: 
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>{ui("notifications.eventPreview")}</DialogTitle>
-            <DialogDescription>{ui("notifications.thisIsTheTestEvent")}</DialogDescription>
+            <DialogDescription>{preview?.syslogLine ? ui("notifications.theSyslogMessageThisChannel", { bytes: preview.syslogBytes ?? 0 }) : ui("notifications.thisIsTheTestEvent")}</DialogDescription>
           </DialogHeader>
-          <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0}>{preview}</pre>
+          <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-2xl bg-gray-50 p-4 text-xs text-gray-800 dark:bg-gray-900 dark:text-gray-100" tabIndex={0}>{preview?.syslogLine ?? preview?.body}</pre>
         </DialogContent>
       </Dialog>
     </Tile>
@@ -393,6 +406,7 @@ function ChannelsTile({ tenant, channels, rules, licensed, active, onChanged }: 
 
 function channelTarget(channel: PublicChannel): string {
   if (channel.kind === "local") return uiText("notifications.systemNotificationOnThisComputer")
+  if (channel.kind === "syslog" && channel.syslog) return `${channel.syslog.host.includes(":") ? `[${channel.syslog.host}]` : channel.syslog.host}:${channel.syslog.port}, ${channel.syslog.format.toUpperCase()}`
   if (channel.kind === "email") return channel.recipients.map((recipient) => (recipient.type === "address" ? recipient.address : recipient.displayName ?? uiText("notifications.groupGroupId", { groupId: recipient.groupId }))).join(", ")
   return channel.urlHost ?? uiText(CHANNEL_KIND_LABELS[channel.kind])
 }
@@ -449,6 +463,7 @@ function ChannelRow({ tenant, channel, licensed, ruleCount, onChanged, onEdit, o
         {last ? lastDeliveryText(last) : ui("common.nothingDeliveredYet")}
       </p>
       {mailWarning && <p className="text-xs text-amber-700" role="status">{mailWarning}</p>}
+      {channel.kind === "syslog" && <p className="text-xs text-gray-500">{ui("notifications.sendsOnlyWhileTenuvaultRuns")}</p>}
       <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="outline" onClick={() => update.mutate(!channel.enabled)} disabled={update.isPending || (!licensed && !channel.enabled)}>{channel.enabled ? ui("common.turnOff") : ui("common.turnOn")}</Button>
         <Button type="button" size="sm" variant="outline" onClick={onEdit} disabled={!licensed}><Pencil className="h-4 w-4" aria-hidden="true" />{ui("common.edit")}</Button>
@@ -604,6 +619,8 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
   const [kind, setKind] = useState<ChannelKind>(channel?.kind ?? "teams")
   const [actorChoices, setActorChoices] = useState<Partial<Record<ChannelKind, boolean>>>({})
   const includeActor = actorChoices[kind] ?? resolveIncludeActor(channel ?? { kind })
+  const syslog = useSyslogForm(channel)
+  const { confirm, confirmDialog } = useConfirm()
   const [title, setTitle] = useState(channel?.title ?? "")
   const [url, setUrl] = useState("")
   const [headerName, setHeaderName] = useState(channel?.headerName ?? "")
@@ -666,7 +683,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
             ? ui("notifications.addTheSecretValueFor")
             : null
   const needsUrl = (kind === "webhook" || kind === "teams") && (!editing || preset !== stored.preset)
-  const valid = kind === "email" ? recipients.length > 0 : kind === "local" ? true : (!needsUrl || Boolean(url.trim())) && (!signs || hasSecretValue) && !headerPairIncomplete && !needsPresetSecret && !(kind === "webhook" && signingKeyAsHeader)
+  const valid = kind === "syslog" ? syslog.valid : kind === "email" ? recipients.length > 0 : kind === "local" ? true : (!needsUrl || Boolean(url.trim())) && (!signs || hasSecretValue) && !headerPairIncomplete && !needsPresetSecret && !(kind === "webhook" && signingKeyAsHeader)
   const save = useMutation({
     mutationFn: () => {
       if (!channel) {
@@ -674,7 +691,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
           kind,
           includeActor,
           title: title.trim() || undefined,
-          ...(kind === "email"
+          ...(kind === "syslog" ? syslog.request() : kind === "email"
             ? { recipients }
             : {
                 url: url.trim(),
@@ -703,10 +720,12 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
         }
       }
       if (kind === "email") body.recipients = recipients
+      if (kind === "syslog") Object.assign(body, syslog.request())
       return notificationsApi.updateChannel(tenant, channel.id, body)
     },
     onSuccess: (result) => { toast(editing ? ui("notifications.channelSaved") : ui("notifications.channelAdded"), "success"); onSaved(result.channel) },
-    onError: failed,
+    // Syslog errors belong next to the field they are about; the others keep the toast.
+    onError: (error) => (kind === "syslog" ? syslog.fail(error) : failed(error)),
   })
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
@@ -715,7 +734,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
           <DialogTitle>{editing ? ui("notifications.editChannelTitle", { channelTitle: channel!.title }) : ui("notifications.addAChannel")}</DialogTitle>
           <DialogDescription>
             {editing
-              ? ui("notifications.urlsAndSecretsAreNever")
+              ? kind === "syslog" ? ui("notifications.changesApplyToQueuedDeliveries") : ui("notifications.urlsAndSecretsAreNever")
               : ui("notifications.notificationsCarryNamesCountsStatuses")}
           </DialogDescription>
         </DialogHeader>
@@ -729,6 +748,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
                 <option value="teams">{ui("notifications.teamsChannelWorkflows")}</option>
                 <option value="email">{ui("notifications.email")}</option>
                 <option value="webhook">{ui("notifications.webhookHttpsPost")}</option>
+                <option value="syslog">{ui("notifications.syslogOverTlsCollector")}</option>
               </select>
             </label>
           )}
@@ -797,6 +817,8 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
               <p className="text-xs text-gray-500">{signs ? ui("notifications.theSecretIsOnlyUsed") : ui("notifications.theSecretValueIsStored")}</p>
             </>
           )}
+          {kind === "syslog" && <SyslogChannelFields form={syslog} channel={channel} confirmPrivate={() => confirm(privateAddressConfirmation())} />}
+          {kind === "syslog" && syslog.formError && <p className="text-sm text-red-700" role="alert">{uiKnown(syslog.formError)}</p>}
           {kind === "email" && (
             <>
               <RecipientRows tenant={tenant} rows={rows} onChange={setRows} />
@@ -814,6 +836,7 @@ function ChannelDialog({ tenant, channel, open, onClose, onSaved }: { tenant: Te
             <Button type="submit" disabled={save.isPending || !valid}>{save.isPending ? ui("common.saving") : editing ? ui("notifications.saveChannel") : ui("notifications.addChannel")}</Button>
           </div>
         </form>
+        {confirmDialog}
       </DialogContent>
     </Dialog>
   )
@@ -845,9 +868,15 @@ function useAlertBlockers(tenant: Tenant, data: NotificationsStatus, onChanged: 
     }
   }
   return (rule) => {
-    if (!rule.enabled || watch?.externalWatcher) return []
+    if (!rule.enabled) return []
+    if (watch?.externalWatcher) {
+      if (rule.eventTypes.includes(MASS_CHANGE_EVENT) && data.watcherAlerts?.supportsMassChange === false) {
+        return [{ message: ui("notifications.updateTheAzureWatcherForMass", { minimum: MASS_CHANGE_RUNBOOK_VERSION }) }]
+      }
+      return []
+    }
     const blockers: AlertBlocker[] = []
-    const intune = rule.eventTypes.includes("intune.change")
+    const intune = rule.eventTypes.includes("intune.change") || rule.eventTypes.includes(MASS_CHANGE_EVENT)
     const ca = rule.eventTypes.includes("entra.change")
     if (intune && !watch?.enabled) blockers.push({ message: ui("notifications.intuneChangeWatchingIsOffSo"), fix: { label: ui("notifications.turnOnIntuneWatching"), run: turnOn({ enabled: true }, ui("notifications.intuneChangeWatchingIsOn")) } })
     else if (intune && watch?.lastError) blockers.push({ message: ui("notifications.theLastIntuneCheckFailed", { lastError: uiKnown(watch.lastError) }), href: { label: ui("notifications.openChangeWatching"), to: ALERTS_TAB_HREF.watching } })
@@ -882,8 +911,10 @@ function BlockerList({ blockers }: { blockers: AlertBlocker[] }) {
 }
 
 /** What the Azure watcher will not send, as whole sentences after the success message. */
-function watcherNotes({ skipped = [], uncovered = [] }: { skipped?: string[]; uncovered?: NotificationEventType[] }): string[] {
+function watcherNotes({ skipped = [], uncovered = [], desktopOnlySyslog = [], needsNewerRunbook = [] }: { skipped?: string[]; uncovered?: NotificationEventType[]; desktopOnlySyslog?: string[]; needsNewerRunbook?: string[] }): string[] {
   return [
+    ...(desktopOnlySyslog.length ? [uiText("notifications.syslogChannelsStayOnThis")] : []),
+    ...(needsNewerRunbook.length ? [uiText("notifications.leftOutUntilTheWatcher", { alerts: needsNewerRunbook.join(", "), minimum: MASS_CHANGE_RUNBOOK_VERSION })] : []),
     ...(skipped.length ? [uiText("notifications.leftOutInWholeOr", { skipped: skipped.join(", ") })] : []),
     ...(uncovered.length ? [uiText("notifications.theWatcherWillNotSend", { uncovered: uncovered.map((type) => uiText(EVENT_TYPE_LABELS[type] ?? type)).join(", ") })] : []),
   ]
@@ -896,7 +927,7 @@ function useCopyForWatcher(tenant: Tenant) {
     mutationFn: () => notificationsApi.exportWatcherAlerts(tenant),
     onSuccess: async (result) => {
       if (result.document.alerts.length === 0) {
-        toast(ui("notifications.noAlertSendsToA"), "error")
+        toast([ui("notifications.noAlertSendsToA"), ...(result.desktopOnlySyslog?.length ? [ui("notifications.syslogChannelsStayOnThis")] : [])].join(" "), "error")
         return
       }
       try {
@@ -1056,7 +1087,7 @@ function RulesTile({ tenant, data, plan, prefill, onPrefillUsed, onChanged }: { 
       )}
       <ul className="divide-y divide-gray-100 dark:divide-gray-800">
         {rules.map((rule) => (
-          <RuleRow key={rule.id} tenant={tenant} rule={rule} licensed={licensed} blockers={blockersOf(rule)} onChanged={onChanged} onEdit={() => setEditing(rule)} channelTitle={channelTitle} removedChannels={rule.channelIds.filter((id) => !known.has(id)).length} />
+          <RuleRow key={rule.id} tenant={tenant} rule={rule} licensed={licensed} blockers={blockersOf(rule)} onChanged={onChanged} onEdit={() => setEditing(rule)} channelTitle={channelTitle} removedChannels={rule.channelIds.filter((id) => !known.has(id)).length} syslogNote={syslogNoteFor(rule, channels, Boolean(data.auditWatch?.externalWatcher))} />
         ))}
       </ul>
       {adding && <RuleDialog tenant={tenant} data={data} draft={adding} open onClose={() => setAdding(null)} onSaved={() => { setAdding(null); onChanged() }} onChannelAdded={onChanged} />}
@@ -1082,7 +1113,7 @@ function conditionsText(conditions: AlertConditions | null | undefined): string 
 
 const watchesChanges = (types: NotificationEventType[]) => types.some((type) => type === "intune.change" || type === "entra.change")
 
-function RuleRow({ tenant, rule, licensed, blockers, onChanged, onEdit, channelTitle, removedChannels }: { tenant: Tenant; rule: NotificationRule; licensed: boolean; blockers: AlertBlocker[]; onChanged: () => void; onEdit: () => void; channelTitle: (id: string) => string; removedChannels: number }) {
+function RuleRow({ tenant, rule, licensed, blockers, onChanged, onEdit, channelTitle, removedChannels, syslogNote }: { tenant: Tenant; rule: NotificationRule; licensed: boolean; blockers: AlertBlocker[]; onChanged: () => void; onEdit: () => void; channelTitle: (id: string) => string; removedChannels: number; syslogNote?: string | null }) {
   const ui = useUiText()
   const update = useMutation({ mutationFn: (enabled: boolean) => notificationsApi.updateRule(tenant, rule.id, { enabled }), onSuccess: onChanged, onError: failed })
   const revoke = useMutation({ mutationFn: () => notificationsApi.revokeRule(tenant, rule.id), onSuccess: () => { toast(ui("notifications.alertRemoved"), "success"); onChanged() }, onError: failed })
@@ -1110,8 +1141,16 @@ function RuleRow({ tenant, rule, licensed, blockers, onChanged, onEdit, channelT
         {liveChannels === 0 && <Chip tone="danger">{ui("notifications.sendsNowhere")}</Chip>}
       </div>
       <p className="text-sm text-gray-600">{rule.eventTypes.map((type) => ui(EVENT_TYPE_LABELS[type] ?? type)).join(", ")}</p>
+      {rule.eventTypes.includes(MASS_CHANGE_EVENT) && rule.massChange && (
+        <p className="text-xs text-gray-600">
+          {rule.massChange.deleted && rule.massChange.changed ? ui("notifications.massDeletedOrChanged", { deleted: rule.massChange.deleted, changed: rule.massChange.changed })
+            : rule.massChange.deleted ? ui("notifications.massDeleted", { deleted: rule.massChange.deleted })
+              : ui("notifications.massChanged", { changed: rule.massChange.changed ?? 0 })}
+        </p>
+      )}
       {narrowed && <p className="text-sm text-gray-600">{ui("notifications.changesNarrowed", { narrowed })}</p>}
       <p className="text-sm text-gray-500">{rule.channelIds.length ? ui("notifications.toChannels", { channels: rule.channelIds.map(channelTitle).join(", ") }) : ui("notifications.toNoChannels")}</p>
+      {syslogNote && <p className="text-xs text-gray-600">{syslogNote}</p>}
       <BlockerList blockers={blockers} />
       {(removedChannels > 0 || liveChannels === 0) && <p className="text-xs text-amber-700" role="status">{ui("notifications.editTheAlertToPick")}</p>}
       <div className="flex flex-wrap gap-2">
@@ -1131,7 +1170,7 @@ const INERT_EVENT_TYPES: ReadonlySet<NotificationEventType> = new Set(["test", "
 const EVENT_TYPE_GROUPS: Array<{ label: UiKey; types: NotificationEventType[] }> = [
   { label: uiSource("common.backups"), types: ["backup.failed", "backup.warning", "backup.succeeded", "backup.missed"] },
   { label: uiSource("notifications.restoresAndDrift"), types: ["restore.completed", "restore.partial", "restore.failed", "drift.detected"] },
-  { label: uiSource("notifications.policyChanges"), types: ["intune.change", "entra.change"] },
+  { label: uiSource("notifications.policyChanges"), types: ["intune.change", MASS_CHANGE_EVENT, "entra.change"] },
   { label: uiSource("notifications.expiringAndWatcher"), types: ["credential.expiring", "watcher.stale", "health.finding", "test"] },
 ]
 
@@ -1168,14 +1207,16 @@ export interface AlertDraft {
   minSeverity?: NotificationSeverity
   delivery?: AlertDelivery
   conditions?: Partial<AlertConditions> | null
+  massChange?: MassChangeThresholds | null
 }
 
-const PICKABLE_TYPES = NOTIFICATION_EVENT_TYPES.filter((type) => !INERT_EVENT_TYPES.has(type))
+const PICKABLE_TYPES = NOTIFICATION_EVENT_TYPES.filter((type) => !INERT_EVENT_TYPES.has(type) && type !== MASS_CHANGE_EVENT)
 
 /** Starting points for a first alert. Each fills the dialog; everything stays editable. */
 export const ALERT_TEMPLATES: Array<{ id: string; label: UiKey; draft: AlertDraft }> = [
   { id: "backups", label: uiSource("notifications.backupProblems"), draft: { title: "Backup problems", eventTypes: ["backup.failed", "backup.warning", "backup.missed", "restore.failed", "restore.partial"], minSeverity: "info", delivery: "digest", conditions: null } }, // i18n-ignore: the draft title is stored
   { id: "intune", label: uiSource("notifications.everyIntuneChangeOneBy"), draft: { title: "Intune changes", eventTypes: ["intune.change"], minSeverity: "info", delivery: "each", conditions: null } }, // i18n-ignore: the draft title is stored
+  { id: "mass-change", label: uiSource("notifications.massIntunePolicyChange"), draft: { title: "Mass Intune policy change", eventTypes: [MASS_CHANGE_EVENT], minSeverity: "critical", massChange: DEFAULT_MASS_CHANGE } }, // i18n-ignore: the draft title is stored
   { id: "compliance", label: uiSource("notifications.compliancePolicyChanges"), draft: { title: "Compliance policy changes", eventTypes: ["intune.change"], minSeverity: "info", delivery: "each", conditions: { categories: ["Compliance"], changeTypes: ["updated", "deleted", "unassigned"] } } }, // i18n-ignore: the draft title is stored
   { id: "ca", label: uiSource("notifications.conditionalAccessChanges"), draft: { title: "Conditional Access changes", eventTypes: ["entra.change"], minSeverity: "info", delivery: "each", conditions: null } }, // i18n-ignore: the draft title is stored
   { id: "deletions", label: uiSource("notifications.deletionsAndRemovedAssignments"), draft: { title: "Deletions and removed assignments", eventTypes: ["intune.change", "entra.change"], minSeverity: "info", delivery: "each", conditions: { changeTypes: ["deleted", "unassigned"] } } }, // i18n-ignore: the draft title is stored
@@ -1215,7 +1256,7 @@ function RuleDialog({ tenant, data, rule, draft, open, onClose, onSaved, onChann
   const known = new Set(channels.map((channel) => channel.id))
   // Types a rule can no longer pick stay on the rule untouched when it is edited.
   const keptInert = (rule?.eventTypes ?? []).filter((type) => INERT_EVENT_TYPES.has(type))
-  const start: AlertDraft = rule ? { title: rule.title, eventTypes: rule.eventTypes, minSeverity: rule.minSeverity, delivery: rule.delivery, conditions: rule.conditions } : draft ?? {}
+  const start: AlertDraft = rule ? { title: rule.title, eventTypes: rule.eventTypes, minSeverity: rule.minSeverity, delivery: rule.delivery, conditions: rule.conditions, massChange: rule.massChange } : draft ?? {}
   const [title, setTitle] = useState(start.title ?? "")
   const [eventTypes, setEventTypes] = useState<NotificationEventType[]>((start.eventTypes ?? ["backup.failed"]).filter((type) => !INERT_EVENT_TYPES.has(type)))
   const [minSeverity, setMinSeverity] = useState<NotificationSeverity>(start.minSeverity ?? "info")
@@ -1227,10 +1268,17 @@ function RuleDialog({ tenant, data, rule, draft, open, onClose, onSaved, onChann
   const [settingNames, setSettingNames] = useState((start.conditions?.settingNames ?? []).join("\n"))
   const [excludeActors, setExcludeActors] = useState((start.conditions?.excludeActors ?? []).join("\n"))
   const [delivery, setDelivery] = useState<AlertDelivery>(start.delivery ?? "digest")
+  const [deletedThreshold, setDeletedThreshold] = useState((start.massChange ?? DEFAULT_MASS_CHANGE).deleted?.toString() ?? "")
+  const [changedThreshold, setChangedThreshold] = useState((start.massChange ?? DEFAULT_MASS_CHANGE).changed?.toString() ?? "")
+  const [massChangeTypes, setMassChangeTypes] = useState<MassChangeType[]>((start.massChange ?? DEFAULT_MASS_CHANGE).changeTypes)
   const [addingChannel, setAddingChannel] = useState(false)
   const [preview, setPreview] = useState<AlertPreview | null>(null)
   const applyTemplate = (template: AlertDraft) => {
     setTitle(template.title ?? "")
+    const thresholds = template.massChange ?? DEFAULT_MASS_CHANGE
+    setDeletedThreshold(thresholds.deleted?.toString() ?? "")
+    setChangedThreshold(thresholds.changed?.toString() ?? "")
+    setMassChangeTypes(thresholds.changeTypes)
     setEventTypes(template.eventTypes ?? [])
     setMinSeverity(template.minSeverity ?? "info")
     setDelivery(template.delivery ?? "digest")
@@ -1243,15 +1291,18 @@ function RuleDialog({ tenant, data, rule, draft, open, onClose, onSaved, onChann
     setPreview(null)
   }
   const changes = watchesChanges(eventTypes)
+  const mass = eventTypes.includes(MASS_CHANGE_EVENT)
+  const { status: cloudBackupStatus } = useCloudBackup(mass ? tenant : null)
+  const thresholds = mass ? parseMassChange({ deleted: Number(deletedThreshold), changed: Number(changedThreshold), changeTypes: massChangeTypes }) : null
   const intune = eventTypes.includes("intune.change")
   const ca = eventTypes.includes("entra.change")
   const watch = data.auditWatch
   // Saving a change alert while its watching is off offers to switch watching on with it.
-  const watchingOff: WatchedService[] = [...(intune && !watch?.externalWatcher && !watch?.enabled ? ["intune" as const] : []), ...(ca && !watch?.externalWatcher && !watch?.conditionalAccess?.enabled ? ["conditionalAccess" as const] : [])]
+  const watchingOff: WatchedService[] = [...((intune || mass) && !watch?.externalWatcher && !watch?.enabled ? ["intune" as const] : []), ...(ca && !watch?.externalWatcher && !watch?.conditionalAccess?.enabled ? ["conditionalAccess" as const] : [])]
   const [turnOnWatching, setTurnOnWatching] = useState(true)
   const categoryList = useQuery({ queryKey: ["notifications-audit-categories", tenant.credentials?.tenantId], queryFn: () => notificationsApi.listAuditCategories(tenant), staleTime: 60 * 60_000, enabled: open && intune && !!tenant.credentials?.tenantId })
   const suggestions = useQuery({ queryKey: ["notifications-alert-suggestions", tenant.credentials?.tenantId], queryFn: () => notificationsApi.listAlertSuggestions(tenant), staleTime: 10 * 60_000, enabled: open && changes && !!tenant.credentials?.tenantId })
-  const valid = eventTypes.length + keptInert.length > 0 && channelIds.length > 0
+  const valid = eventTypes.length + keptInert.length > 0 && channelIds.length > 0 && (!mass || Boolean(thresholds))
   const conditions = (): AlertConditions | null => {
     if (!changes) return null
     const value: AlertConditions = { changeTypes, categories: intune ? categories : [], policyNames: lines(policyNames), settingNames: lines(settingNames), excludeActors: lines(excludeActors) }
@@ -1260,7 +1311,7 @@ function RuleDialog({ tenant, data, rule, draft, open, onClose, onSaved, onChann
   }
   const save = useMutation({
     mutationFn: async () => {
-      const body = { title: title.trim() || undefined, eventTypes: [...eventTypes, ...keptInert], minSeverity, channelIds, conditions: conditions(), delivery: changes ? delivery : "digest" as const }
+      const body = { title: title.trim() || undefined, eventTypes: [...eventTypes, ...keptInert], minSeverity, channelIds, conditions: conditions(), delivery: changes ? delivery : "digest" as const, ...(mass || rule?.massChange ? { massChange: thresholds } : {}) }
       if (rule) await notificationsApi.updateRule(tenant, rule.id, body)
       else await notificationsApi.addRule(tenant, { ...body, mode: "immediate" })
       // The alert is saved now. Turning watching on is a second step: its failure must not
@@ -1287,7 +1338,7 @@ function RuleDialog({ tenant, data, rule, draft, open, onClose, onSaved, onChann
     onError: failed,
   })
   const check = useMutation({
-    mutationFn: () => notificationsApi.previewRule(tenant, { eventTypes, minSeverity, conditions: conditions(), delivery }),
+    mutationFn: () => notificationsApi.previewRule(tenant, { eventTypes, minSeverity, conditions: conditions(), delivery, massChange: thresholds }),
     onSuccess: setPreview,
     onError: failed,
   })
@@ -1350,6 +1401,40 @@ function RuleDialog({ tenant, data, rule, draft, open, onClose, onSaved, onChann
               </select>
             </label>
           </div>
+          {mass && (
+            <fieldset className="space-y-3 rounded-2xl border border-gray-200 p-4 dark:border-gray-800">
+              <legend className="px-1 text-sm font-medium text-gray-900">{ui("notifications.massChangeThresholds")}</legend>
+              <p className="text-sm text-gray-600">{ui("notifications.sendACriticalAlertWhen")}</p>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="text-sm text-gray-700">{ui("notifications.deletedPolicies")}
+                  <Input className="mt-1" type="number" min={1} max={MAX_MASS_CHANGE_THRESHOLD} step={1} value={deletedThreshold} onChange={(event) => { setPreview(null); setDeletedThreshold(event.target.value) }} />
+                </label>
+                <label className="text-sm text-gray-700">{ui("notifications.changedPolicies")}
+                  <Input className="mt-1" type="number" min={1} max={MAX_MASS_CHANGE_THRESHOLD} step={1} value={changedThreshold} onChange={(event) => { setPreview(null); setChangedThreshold(event.target.value) }} />
+                </label>
+              </div>
+              <p className="text-sm text-gray-700" id="mass-change-types">{ui("notifications.countAsChanged")}</p>
+              <div className="flex flex-wrap gap-2" role="group" aria-labelledby="mass-change-types">
+                {MASS_CHANGE_TYPES.map((type) => (
+                  <button key={type} type="button" className={pillClass(massChangeTypes.includes(type))} aria-pressed={massChangeTypes.includes(type)} disabled={!changedThreshold} onClick={() => {
+                    setPreview(null)
+                    setMassChangeTypes((current) => current.includes(type) ? current.filter((entry) => entry !== type) : [...current, type])
+                  }}>{ui(CHANGE_TYPE_TEXT[type].label)}</button>
+                ))}
+              </div>
+              <p className="text-xs text-gray-600">{ui("notifications.backupComparisonsCountCreations")} <DocsLink section="mass-intune-policy-change">{ui("notifications.massChangeAlertGuide")}</DocsLink></p>
+              <p className="text-xs text-gray-600">{ui("notifications.eachAuditCheckReadsUpTo")}</p>
+              {cloudBackupStatus && cloudRunbookNeedsUpgrade(cloudBackupStatus.runbookVersion, MASS_CHANGE_CLOUD_RUNBOOK_VERSION) && (
+                <p className="text-sm text-amber-800 dark:text-amber-300">{ui("notifications.cloudBackupRunbookNeedsUpgrade", { version: cloudBackupStatus.runbookVersion, minimum: MASS_CHANGE_CLOUD_RUNBOOK_VERSION })}</p>
+              )}
+            </fieldset>
+          )}
+          {mass && !changes && (
+            <div className="space-y-2">
+              <Button type="button" variant="outline" size="sm" disabled={check.isPending || !thresholds || data.signedIn === false} onClick={() => check.mutate()}><Search className="h-4 w-4" aria-hidden="true" />{check.isPending ? ui("notifications.readingTheAuditLogs") : ui("notifications.checkTheLast7Days")}</Button>
+              {preview && <PreviewResult preview={preview} />}
+            </div>
+          )}
           {changes && (
             <fieldset className="space-y-3 rounded-2xl border border-gray-200 p-4 dark:border-gray-800">
               <legend className="px-1 text-sm font-medium text-gray-900">{ui("notifications.whichChanges")}</legend>
@@ -1573,7 +1658,13 @@ const SKIPPED_POLL = {
   busy: uiSource("notifications.aPollIsAlreadyRunning"),
 } as const
 
-function AuditWatchTile({ tenant, auditWatch, licensed, onChanged }: { tenant: Tenant; auditWatch: AuditWatch | null; licensed: boolean; onChanged: () => void }) {
+/** Change alerts that send to a syslog collector, which only this computer can reach. */
+function syslogChangeAlertTitles(data: NotificationsStatus): string[] {
+  const syslog = new Set(data.channels.filter((channel) => channel.kind === "syslog" && channel.enabled).map((channel) => channel.id))
+  return data.rules.filter((rule) => rule.enabled && rule.eventTypes.some((type) => type === "intune.change" || type === MASS_CHANGE_EVENT || type === "entra.change") && rule.channelIds.some((id) => syslog.has(id))).map((rule) => rule.title)
+}
+
+function AuditWatchTile({ tenant, auditWatch, licensed, onChanged, syslogChangeAlerts }: { tenant: Tenant; auditWatch: AuditWatch | null; licensed: boolean; onChanged: () => void; syslogChangeAlerts: string[] }) {
   const ui = useUiText()
   const [enabled, setEnabled] = useState(false)
   const [caEnabled, setCaEnabled] = useState(false)
@@ -1687,6 +1778,12 @@ function AuditWatchTile({ tenant, auditWatch, licensed, onChanged }: { tenant: T
             {ui("notifications.anAzureWatcherOwnsChange")}
           </label>
           <p className="text-xs text-gray-500">{ui("notifications.withThisOnDesktopPolling", { hours: WATCHER_STALE_HOURS })}</p>
+          {externalWatcher && syslogChangeAlerts.length > 0 && (
+            <p className="flex gap-2 text-sm text-amber-800 dark:text-amber-200" role="status">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{ui("notifications.syslogGetsNoChangesFromAzure", { alerts: syslogChangeAlerts.join(", ") })}</span>
+            </p>
+          )}
           {auditWatch?.externalWatcher && (
             <div className="flex flex-wrap items-center gap-2 pt-1 text-sm">
               {!check && <span className="text-gray-500">{ui("notifications.theWatcherHeartbeatHasNot")}</span>}

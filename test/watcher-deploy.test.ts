@@ -327,6 +327,33 @@ describe("watcher deployment preflight", () => {
     expect(codes).not.toContain("runbook-version")
   })
 
+  it("blocks adoption of a pre-1.9 watcher when a mass change alert is enabled", async () => {
+    const w = await world()
+    w.arm.runbookVersion = "1.8.0"
+    w.heartbeat.current = { runAt: NOW.toISOString(), lastError: null, alertsHash: "matching" }
+    const added = await call(w.api, PATH, {
+      tenantId: TENANT_A, action: "add-rule", title: "Mass Intune change", eventTypes: ["intune.massChange"], channelIds: [w.channel.id],
+      massChange: { deleted: 5, changed: null, changeTypes: [] },
+    })
+    expect(added.body.rule.enabled).toBe(true)
+    const check = () => call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody })
+    expect((await check()).body.findings).toEqual(expect.arrayContaining([expect.objectContaining({
+      severity: "block", code: "runbook-version", message: expect.stringContaining("1.9.0"),
+    })]))
+    w.arm.runbookVersion = "1.9.0"
+    expect((await check()).body.findings.map((finding: { code: string }) => finding.code)).not.toContain("runbook-version")
+  })
+
+  it("writes no mass change alert to an older watcher whose last run is too old for the setup check", async () => {
+    const w = await world({ graph: graphVerified() })
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "Mass Intune change", eventTypes: ["intune.massChange"], channelIds: [w.channel.id], massChange: { deleted: 5, changed: null, changeTypes: [] } })
+    w.arm.runbookVersion = "1.8.0"
+    w.heartbeat.current = { runAt: "2026-10-01T00:00:00.000Z", lastError: null, alertsHash: "old" }
+    await startDeploy(w, { destinationConfirmed: true, copyDestinationKinds: [], grantRoles: false, rolesConfirmed: true })
+    expect(await drive(w)).toMatchObject({ state: "blocked", blockedReason: "runbook-version", error: expect.stringContaining("1.9.0") })
+    expect(w.arm.order).not.toContain("alerts")
+  })
+
   it("keeps watcher email creation on the script path", async () => {
     const w = await world({ accountExists: false })
     const result = await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody, destinationKinds: ["mail"] })

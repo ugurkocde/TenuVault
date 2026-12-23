@@ -1,0 +1,200 @@
+import { AUDIT_ARCHIVE_FILE, AUDIT_ARCHIVE_FIRST_SLICE_MS, AUDIT_ARCHIVE_HISTORY_MS, AUDIT_ARCHIVE_MAX_BYTES, AUDIT_ARCHIVE_OVERLAP_MS, AUDIT_ARCHIVE_SEARCH_MS, auditArchive, auditArchiveWindow, type AuditArchive, type AuditArchiveEntry } from "../../shared/intune/audit-archive"
+import { BACKUP_OWNER_FILE } from "../../shared/constants"
+import { parseBackupName } from "../../shared/intune/backup-names"
+import { createHash } from "node:crypto"
+import type { BlobListing, BlobWriter } from "./blob-writer"
+import type { GraphSession } from "./graph-session"
+import { GRAPH, GraphError, GraphUnansweredError, RequestTimeoutError, StorageError, TokenError } from "./request"
+
+const DAY_MS = 24 * 60 * 60_000
+const MIN_SLICE_MS = 1_000
+const timestamp = (time: number) => new Date(time).toISOString()
+
+class ArchiveError extends Error {}
+class ArchiveSizeError extends ArchiveError {
+  constructor() { super("The Intune audit archive reached its size limit.") }
+}
+
+class SearchEndedError extends Error {}
+
+/** The archive a manifest names, or an error when the file is missing, changed or invalid. */
+export function verifiedAuditArchive(bytes: Buffer | null | undefined, entry: unknown): AuditArchive {
+  if (!bytes || createHash("sha256").update(bytes).digest("hex") !== (entry as { sha256?: unknown } | null)?.sha256) throw new Error("The Intune audit archive does not match the backup manifest")
+  return auditArchive(JSON.parse(bytes.toString("utf8")), entry)
+}
+
+export function auditArchiveFailure(error: unknown): string {
+  if (error instanceof GraphError) {
+    if (error.status === 403) return "Microsoft Graph returned 403 for the Intune audit log. The app needs DeviceManagementApps.Read.All and your account an Intune role that can read it."
+    return `Microsoft Graph returned HTTP ${error.status} for the Intune audit log.`
+  }
+  if (error instanceof RequestTimeoutError || (error instanceof Error && error.name === "TimeoutError")) return "The Intune audit archive timed out."
+  if (error instanceof ArchiveError) return error.message
+  if (error instanceof StorageError) return "The audit archive could not access backup storage."
+  if (error instanceof TokenError) return "The audit archive could not sign in."
+  return "The Intune audit archive could not be read or saved."
+}
+
+export async function archiveIntuneAudit(
+  storage: Pick<BlobWriter, "readJson"> & { readHashed(name: string): Promise<{ value: unknown; sha256: string }>; list(prefix: string): Promise<Pick<BlobListing, "prefixes">>; put(name: string, body: string): Promise<void> },
+  graph: Pick<GraphSession, "pages">,
+  tenantId: string,
+  folder: string,
+  started: Date,
+  options: { signal?: AbortSignal; maxBytes?: number; searchMs?: number; note?: (message: string) => void } = {},
+): Promise<AuditArchiveEntry | undefined> {
+  const { signal, maxBytes = AUDIT_ARCHIVE_MAX_BYTES, searchMs = AUDIT_ARCHIVE_SEARCH_MS, note = () => {} } = options
+  const end = started.getTime()
+  const historyStart = end - AUDIT_ARCHIVE_HISTORY_MS
+  let start = historyStart
+  let checkpoint: number | undefined
+  const seen = new Set<string>()
+  const { prefixes } = await storage.list("backup-")
+  // Ordinary backups only, as in the runbook: item retries never hold an archive, and their names do not sort by time.
+  const candidates = [...new Set(prefixes)].filter(prefix => /^backup-\d/.test(prefix)).sort().reverse()
+  const searchEnd = Date.now() + searchMs
+  /** A slow read ends with the search, so there is always time left to read events. */
+  const inTime = <T>(read: Promise<T>) => new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new SearchEndedError()), Math.max(0, searchEnd - Date.now()))
+    read.then(resolve, reject).finally(() => clearTimeout(timer))
+  })
+  // Saving some events again is better than never getting past a long history without an archive.
+  const stopped = (name: string) => note(checkpoint === undefined
+    ? `Stopped looking for an earlier Intune audit archive at ${name}. The archive starts with the whole history.`
+    : `Stopped looking for Intune audit events that are already saved at ${name}. Some may be saved again.`)
+  for (const prefix of candidates) {
+    const name = prefix.replace(/\/$/, "")
+    if (name === folder) continue
+    const time = Date.parse(parseBackupName(name)?.timestamp ?? "")
+    if (!Number.isFinite(time)) continue
+    // Without a checkpoint the search goes on past the history, to say which events were missed since the last archive.
+    if (time + 999 < start && checkpoint !== undefined) break
+    signal?.throwIfAborted()
+    if (Date.now() >= searchEnd) {
+      stopped(name)
+      break
+    }
+
+    let metadata: Record<string, unknown> | null
+    try {
+      metadata = await inTime(storage.readJson(`${prefix}metadata.json`))
+    } catch (error) {
+      if (error instanceof SearchEndedError) {
+        stopped(name)
+        break
+      }
+      note(`Skipped ${name} for the Intune audit checkpoint: its backup metadata could not be read.`)
+      continue
+    }
+    if (!metadata) {
+      // A recent claim from this tenant can still commit a competing checkpoint.
+      if (time >= end - 6 * 60 * 60_000) {
+        const owner = await inTime(storage.readJson(`${prefix}${BACKUP_OWNER_FILE}`)).catch(() => null)
+        if (String(owner?.TenantId).toLowerCase() === tenantId.toLowerCase()) {
+          // Of two runs at the same time the one that started first keeps the audit log, so they never save it twice.
+          if (name > folder) continue
+          note("Another backup is still running, so this one leaves the Intune audit log to it.")
+          return undefined
+        }
+      }
+      note(`Skipped ${name} for the Intune audit checkpoint: its backup metadata is missing.`)
+      continue
+    }
+    // An imported backup comes from a file somebody chose, so it never decides which events count as saved.
+    if (String(metadata.TenantId).toLowerCase() !== tenantId.toLowerCase() || metadata.AuditArchive === undefined || metadata.Import !== undefined) continue
+    const previous = auditArchiveWindow(metadata.AuditArchive)
+    if (!previous) {
+      note(`Skipped ${name} for the Intune audit checkpoint: its archive window is invalid.`)
+      continue
+    }
+    const to = Date.parse(previous.to)
+    if (to < start) {
+      if (checkpoint === undefined) note(`The last Intune audit archive ended ${previous.to}. Intune no longer has the events between then and ${timestamp(start)}, so they are not archived.`)
+      break
+    }
+    if (to >= end) {
+      note(`Skipped ${name} for the Intune audit checkpoint: its archive window ends after this backup started.`)
+      continue
+    }
+    const overlapStart = checkpoint === undefined ? Math.max(historyStart, to - AUDIT_ARCHIVE_OVERLAP_MS) : start
+    try {
+      const saved = await inTime(storage.readHashed(`${prefix}${AUDIT_ARCHIVE_FILE}`))
+      if (saved.sha256 !== (metadata.AuditArchive as { sha256?: unknown }).sha256) throw new ArchiveError("The saved Intune audit archive was changed.")
+      const archive = auditArchive(saved.value, previous)
+      const ids = []
+      for (const event of archive.value) {
+        const at = Date.parse(String(event.activityDateTime))
+        if (!Number.isFinite(at)) throw new ArchiveError("Invalid saved Intune audit event.")
+        if (at >= overlapStart && at <= to) ids.push(String(event.id))
+      }
+      for (const id of ids) seen.add(id)
+    } catch (error) {
+      if (error instanceof SearchEndedError) {
+        stopped(name)
+        break
+      }
+      note(`Skipped ${name} for the Intune audit checkpoint: its archive is missing or unreadable.`)
+      continue
+    }
+    if (checkpoint === undefined) {
+      checkpoint = to
+      start = overlapStart
+      // It holds every saved event of the overlap itself, the first moment included, so older archives add nothing.
+      if (Date.parse(previous.from) + AUDIT_ARCHIVE_OVERLAP_MS < start) break
+    }
+  }
+
+  const events: string[] = []
+  let bytes = 256 // Reserve space for the JSON envelope and its window.
+  let cursor = start
+  // Slices start small and double, so a busy first day still leaves something saved for the next backup to go on from.
+  let sliceMs = AUDIT_ARCHIVE_FIRST_SLICE_MS
+  while (cursor < end) {
+    const sliceEnd = Math.min(cursor + sliceMs, end)
+    const upper = sliceEnd === end ? "le" : "lt"
+    const filter = encodeURIComponent(`activityDateTime ge ${timestamp(cursor)} and activityDateTime ${upper} ${timestamp(sliceEnd)}`)
+    const slice = new Map<string, string>()
+    let sliceBytes = 0
+    try {
+      signal?.throwIfAborted()
+      for await (const page of graph.pages(`${GRAPH}/beta/deviceManagement/auditEvents?$filter=${filter}&$top=200`)) {
+        signal?.throwIfAborted()
+        for (const event of page) {
+          const at = Date.parse(String(event?.activityDateTime))
+          if (typeof event?.id !== "string" || !event.id || !Number.isFinite(at)) throw new ArchiveError("Invalid Intune audit event.")
+          if (at < cursor || (upper === "lt" ? at >= sliceEnd : at > sliceEnd) || seen.has(event.id) || slice.has(event.id)) continue
+          const json = JSON.stringify(event)
+          sliceBytes += Buffer.byteLength(json) + 1
+          if (bytes + sliceBytes > maxBytes) throw new ArchiveSizeError()
+          slice.set(event.id, json)
+        }
+      }
+      signal?.throwIfAborted()
+    } catch (error) {
+      const size = error instanceof ArchiveSizeError
+      const timedOut = signal?.aborted || error instanceof RequestTimeoutError || (error instanceof Error && error.name === "TimeoutError")
+      const refused = !timedOut && (error instanceof GraphError || error instanceof GraphUnansweredError)
+      if (!size && !timedOut && !refused) throw error
+      if (cursor > Math.max(start, checkpoint ?? start)) {
+        if (refused) note(`Reading the Intune audit log stopped ${error instanceof GraphError ? `with HTTP ${error.status}` : "because Microsoft Graph did not answer"}. The events read before that are saved, and the next backup continues from there.`)
+        break
+      }
+      if (!size || sliceEnd - cursor <= MIN_SLICE_MS) throw error
+      // An unusually dense start can still advance the checkpoint in a smaller interval.
+      sliceMs = Math.max(MIN_SLICE_MS, Math.floor((sliceEnd - cursor) / 2))
+      continue
+    }
+    for (const [id, json] of slice) {
+      seen.add(id)
+      events.push(json)
+    }
+    bytes += sliceBytes
+    cursor = sliceEnd
+    sliceMs = Math.min(DAY_MS, sliceMs * 2)
+  }
+
+  const window = { from: timestamp(start), to: timestamp(cursor), count: events.length }
+  const body = `{"window":${JSON.stringify(window)},"value":[${events.join(",")}]}`
+  await storage.put(`${folder}/${AUDIT_ARCHIVE_FILE}`, body)
+  return { ...window, sha256: createHash("sha256").update(body).digest("hex") }
+}

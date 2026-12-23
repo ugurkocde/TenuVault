@@ -4,7 +4,7 @@
     and writes one JSON line per scenario with every HTTP call the run made.
 #>
 [CmdletBinding()]
-param([string]$RunbookPath, [switch]$ZeroSaved)
+param([string]$RunbookPath, [switch]$ZeroSaved, [switch]$SecondaryCopyTests)
 
 $ErrorActionPreference = "Stop"
 if (-not $RunbookPath) {
@@ -12,6 +12,7 @@ if (-not $RunbookPath) {
     $RunbookPath = Join-Path $repoRoot "resources/runbooks/Invoke-TenuVaultBackup.ps1"
 }
 . $RunbookPath -LibraryOnly
+$invokeRunbookHttp = ${function:Invoke-TvHttp}
 
 [Environment]::SetEnvironmentVariable("TenuVaultTenantId", "11111111-2222-3333-4444-555555555555")
 [Environment]::SetEnvironmentVariable("TenuVaultStorageAccount", "stcontoso")
@@ -34,6 +35,17 @@ $script:windows365DeniedPaths = @()
 $script:graphRoles = $null
 $expansions = Get-Content (Join-Path $PSScriptRoot "expanded-assignments.json") -Raw | ConvertFrom-Json -AsHashtable
 $script:baselineAssignments = ConvertTo-Json -InputObject $expansions.assignments -Compress -Depth 5
+$script:comparisonBlobs = $null
+$script:policyNumbers = @(1)
+$script:policyRevision = "before"
+$script:previousFolder = "backup-2025-01-01-000000"
+
+function Get-FixturePolicyName([int]$Number) {
+    if ($null -eq $script:comparisonBlobs) { return "Baseline Wi-Fi" }
+    # Three-byte characters make the full set of samples exceed the 4 KiB outcome limit.
+    return "Profile $Number " + ([string][char]0x653f * 100)
+}
+$script:failIntuneAudit = $false
 
 function Get-TvManagedIdentityToken {
     param([string]$Resource)
@@ -48,7 +60,7 @@ function Get-TvManagedIdentityToken {
 }
 
 function Invoke-TvHttp {
-    param([string]$Uri, [string]$Token, [string]$Method = "Get", [hashtable]$Headers, [byte[]]$BodyBytes, [string]$ContentType, [long]$MaxBytes = 0)
+    param([string]$Uri, [string]$Token, [string]$Method = "Get", [hashtable]$Headers, [byte[]]$BodyBytes, [string]$ContentType, [long]$MaxBytes = 0, [int]$BudgetMs = 0, [switch]$RetryWithinBudget)
     if ($script:failReportList -and $Uri -like "*/intune-backups?*comp=list*") { throw [InvalidOperationException]::new("storage listing is unavailable") }
     if ($script:failCompliance -and $Uri -like "https://graph.microsoft.com/beta/deviceManagement/deviceCompliancePolicies*") { throw [TvHttpError]::new(500, "HTTP 500") }
     $body = if ($null -ne $BodyBytes) { [Text.Encoding]::UTF8.GetString($BodyBytes) } else { $null }
@@ -57,7 +69,65 @@ function Invoke-TvHttp {
         if ($Uri -like "*/intune-backups/backup-*/*/*.json") { throw [TvHttpError]::new(500, "Policy upload failed") }
         if ($Uri -like "*/metadata.json" -and $Headers["If-None-Match"] -eq "*") { throw [TvHttpError]::new(409, "Metadata already exists") }
     }
+    if ($SecondaryCopyTests -and $Uri -like "*.blob.core.windows.net/*") {
+        $targetUri = [uri]$Uri
+        if ($Method -eq "Put" -and $targetUri.AbsolutePath -match "/backup-") {
+            if ($Headers["x-ms-copy-source"]) {
+                if ($Token -ne "token" -or $Headers["x-ms-copy-source-authorization"] -ne "Bearer token" -or
+                    $Headers["x-ms-source-if-match"] -ne '"0x8D9126CC8255C5D"' -or $Headers["If-None-Match"] -ne "*" -or $BodyBytes.Length -ne 0) {
+                    throw "Unexpected copy authentication or conditions."
+                }
+                if ($script:copyScenario -eq "denied" -and $targetUri.AbsolutePath -like "*/Baseline*") {
+                    throw [TvHttpError]::new(403, "HTTP 403 AuthorizationPermissionMismatch")
+                }
+                if ($script:copyScenario -eq "manifest-denied" -and $targetUri.AbsolutePath -like "*/metadata.json") {
+                    throw [TvHttpError]::new(403, "HTTP 403 AuthorizationPermissionMismatch")
+                }
+                $length = $script:backupBlobs[$Headers["x-ms-copy-source"]]
+                if ($script:copyScenario -eq "wrong-size" -and $targetUri.AbsolutePath -like "*/Baseline*") { $length++ }
+                $script:backupBlobs[$Uri] = $length
+                if (($script:copyScenario -in @("data-retry", "slow-retry") -and $targetUri.AbsolutePath -like "*/Baseline*") -or
+                    ($script:copyScenario -eq "manifest-retry" -and $targetUri.AbsolutePath -like "*/metadata.json") -or
+                    ($script:copyScenario -eq "owner-retry" -and $targetUri.AbsolutePath -like "*/.tenuvault-owner.json")) {
+                    # The service committed the blob before reporting a retryable error. Run the
+                    # real HTTP retry code, with Azure rejecting the retried create-only request.
+                    return & $invokeRunbookHttp @PSBoundParameters
+                }
+                return @{ Status = 201 }
+            }
+            $script:backupBlobs[$Uri] = $BodyBytes.Length
+            if ($targetUri.AbsolutePath -like "*/auditEvents.json") {
+                $script:auditBody = $BodyBytes
+                # The file arrived and its answer was lost.
+                if ($script:leftover) { throw [TvHttpError]::new(500, "HTTP 500") }
+            }
+        } elseif ($Method -eq "Get" -and $targetUri.AbsolutePath -like "*/auditEvents.json") {
+            # Storage is busy once, so a request with a single attempt fails here.
+            if ($BudgetMs -and -not $RetryWithinBudget) { throw [TvHttpError]::new(503, "HTTP 503 ServerBusy") }
+            # Another file of the same length, which names and sizes cannot tell apart.
+            $bytes = [byte[]]$script:auditBody.Clone()
+            if ($script:copyScenario -eq "audit-changed") { $bytes[$bytes.Length - 1] = 32 }
+            return @{ Status = 200; Bytes = $bytes }
+        } elseif ($targetUri.Query -like "*comp=list&prefix=*") {
+            $container = $targetUri.GetLeftPart([UriPartial]::Path) + "/"
+            $prefix = [uri]::UnescapeDataString(($targetUri.Query -split "prefix=")[1].Split("&")[0])
+            $matching = @($script:backupBlobs.Keys | Where-Object { $_.StartsWith($container + $prefix) } | Sort-Object)
+            $next = ""
+            if ($targetUri.Query -like "*&marker=page%2B2*") {
+                $matching = @($matching | Select-Object -Skip 1)
+            } elseif ($matching.Count -gt 1) {
+                $matching = @($matching[0])
+                $next = "page+2"
+            }
+            $blobs = foreach ($key in $matching) {
+                $name = [Security.SecurityElement]::Escape([uri]::UnescapeDataString($key.Substring($container.Length)))
+                "<Blob><Name>$name</Name><Properties><Content-Length>$($script:backupBlobs[$key])</Content-Length><Etag>0x8D9126CC8255C5D</Etag></Properties></Blob>"
+            }
+            return @{ Status = 200; Text = "$([char]0xFEFF)<?xml version=`"1.0`" encoding=`"utf-8`"?><EnumerationResults><Blobs>$blobs</Blobs><NextMarker>$next</NextMarker></EnumerationResults>" }
+        }
+    }
     if ($script:failAuditReceipt -and $Uri -like "*/tenuvault-backup-results/audit-receipts/*") { throw [TvHttpError]::new(403, "Audit receipt denied") }
+    if ($script:failIntuneAudit -and $Uri -like "*/deviceManagement/auditEvents?*") { throw [TvHttpError]::new(403, "HTTP 403 private Graph message") }
     $text = '{"value":[]}'
     $graphPrefix = "https://graph.microsoft.com"
     if ($Uri.StartsWith($graphPrefix)) {
@@ -75,8 +145,16 @@ function Invoke-TvHttp {
             return @{ Status = 200; Bytes = [Text.Encoding]::UTF8.GetBytes($text); Text = $text }
         }
     }
+    if ($null -ne $script:comparisonBlobs -and $Uri -like "*/intune-backups/backup-*") {
+        if ($Method -eq "Put") { $script:comparisonBlobs[$Uri] = $body }
+        elseif ($script:comparisonBlobs.ContainsKey($Uri)) { $text = $script:comparisonBlobs[$Uri] }
+        else { throw [TvHttpError]::new(404, "HTTP 404") }
+        return @{ Status = 200; Bytes = [Text.Encoding]::UTF8.GetBytes($text); Text = $text }
+    }
     if ($Uri -like "*/tenuvault-backup-results?*comp=list*") {
-        $text = "<EnumerationResults><Blobs /><NextMarker /></EnumerationResults>"
+        $text = "$([char]0xFEFF)<EnumerationResults><Blobs /><NextMarker /></EnumerationResults>"
+    } elseif ($Uri -like "*/intune-backups?*comp=list*" -and $null -ne $script:comparisonBlobs) {
+        $text = "$([char]0xFEFF)<EnumerationResults><Blobs><BlobPrefix><Name>$script:previousFolder/</Name></BlobPrefix></Blobs><NextMarker /></EnumerationResults>"
     } elseif (($Uri -like "*/tenuvault-backup-results/audit-*/*" -or $Uri -like "*/intune-backups/cloud-backup-status-*") -and $Method -eq "Get") {
         throw [TvHttpError]::new(404, "HTTP 404")
     } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/applePushNotificationCertificate") {
@@ -88,6 +166,9 @@ function Invoke-TvHttp {
         $text = '{"deviceComplianceCheckinThresholdDays":0,"isScheduledActionEnabled":true,"secureByDefault":false,"enhancedJailBreak":false}'
     } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations") {
         $text = '{"value":[{"id":"cfg-1","displayName":"Baseline Wi-Fi"}]}'
+        if ($null -ne $script:comparisonBlobs) {
+            $text = @{ value = @($script:policyNumbers | ForEach-Object { @{ id = "cfg-$_"; displayName = Get-FixturePolicyName $_ } }) } | ConvertTo-Json -Compress
+        }
         if ($script:privateDetail) { $text = '{"value":[{"id":"cfg-1","displayName":"Private Ada admin+lab@example.test"}]}' }
         if ($null -ne $script:secondListPage) {
             $text = '{"value":[],"@odata.nextLink":"https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations?page=2"}'
@@ -99,6 +180,9 @@ function Invoke-TvHttp {
         $text = '{"value":[{"id":"ap-1","serialNumber":"SN-0001","manufacturer":"Contoso","model":"Laptop 7","groupTag":"Sales","displayName":null,"userPrincipalName":"","lastContactedDateTime":"2026-11-01T10:00:00Z","enrollmentState":"enrolled","deviceAccountPassword":"secret","productKey":"PK-1","managedDeviceId":"md-1"}]}'
     } elseif ($Uri -like "*getOmaSettingPlainTextValue*") {
         throw [TvHttpError]::new(403, "No access to plaintext")
+    } elseif ($null -ne $script:comparisonBlobs -and $Uri -match '^https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations/cfg-(\d+)') {
+        $number = [int]$Matches[1]
+        $text = @{ id = "cfg-$number"; displayName = Get-FixturePolicyName $number; passwordRequired = $script:policyRevision -eq "after"; assignments = @() } | ConvertTo-Json -Compress
     } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations/cfg-1/assignments") {
         $text = '{"value":[]}'
     } elseif ($Uri -like "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations/cfg-2*") {
@@ -122,10 +206,61 @@ if ($ZeroSaved) {
     return
 }
 
+if ($SecondaryCopyTests) {
+    $secondaryId = "/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy/providers/Microsoft.Storage/storageAccounts/stcontosorecovery/blobServices/default/containers/backup-copies"
+    $script:CopyHttpClient = [pscustomobject]@{ Attempts = 0 }
+    $script:CopyHttpClient | Add-Member -MemberType ScriptMethod -Name SendAsync -Value {
+        $this.Attempts++
+        # Azure answers 409 or 412 for a blob that exists, and 403 to an identity that may only create.
+        $exists = switch ($script:copyScenario) { "manifest-retry" { 409, "BlobAlreadyExists" } "owner-retry" { 403, "UnauthorizedBlobOverwrite" } default { 412, "ConditionNotMet" } }
+        $status = if ($this.Attempts -eq 1) { 503 } else { $exists[0] }
+        $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]$status)
+        if ($script:copyScenario -eq "slow-retry") { $response.Headers.RetryAfter = [System.Net.Http.Headers.RetryConditionHeaderValue]::new([TimeSpan]::FromSeconds(60)) }
+        if ($status -ne 503) {
+            $response.Content = [System.Net.Http.StringContent]::new("<Error><Code>$($exists[1])</Code></Error>")
+        }
+        $task = [System.Threading.Tasks.TaskCompletionSource[System.Net.Http.HttpResponseMessage]]::new()
+        $task.SetResult($response)
+        return $task.Task
+    }
+    [Environment]::SetEnvironmentVariable("TenuVaultProfileFolders-daily", "DeviceConfigurations")
+    foreach ($scenario in "verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "audit-leftover", "audit-late", "audit-ca-only", "off") {
+        $script:ArchiveLimitMinutes = if ($scenario -eq "audit-late") { -1 } else { 170 }
+        $script:leftover = $scenario -eq "audit-leftover"
+        [Environment]::SetEnvironmentVariable("TenuVaultIncludeConditionalAccess", $(if ($scenario -eq "audit-ca-only") { "true" } else { $null }))
+        [Environment]::SetEnvironmentVariable("TenuVaultProfileFolders-caonly", "ConditionalAccessPolicies")
+        [Environment]::SetEnvironmentVariable("TenuVaultArchiveIntuneAudit", $(if ($scenario -like "audit*") { "true" } else { $null }))
+        # The answer of the slow retry asks for 60 seconds, more than the copy has left.
+        $script:CopyLimitMinutes = if ($scenario -eq "no-time") { -1 } elseif ($scenario -eq "slow-retry") { 0.75 } else { 150 }
+        $BackupProfile = if ($scenario -eq "profile") { "daily" } elseif ($scenario -eq "audit-ca-only") { "caonly" } else { "" }
+        $target = switch ($scenario) {
+            "malformed" { $secondaryId.Replace("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", ("-" * 36)) }
+            "off" { "off" }
+            default { $secondaryId }
+        }
+        [Environment]::SetEnvironmentVariable("TenuVaultSecondaryStorage", $target)
+        $script:copyScenario = $scenario
+        $script:CopyHttpClient.Attempts = 0
+        $script:backupBlobs = @{}
+        $script:calls.Clear()
+        $script:OutcomeSent = $false
+        $script:failCompliance = $scenario -eq "primary-warnings"
+        $errorText = $null
+        $output = @()
+        try { $output = @(Invoke-TvBackup 3>&1) } catch { $errorText = $_.Exception.Message }
+        @{ scenario = $scenario; calls = @($script:calls.ToArray()); error = $errorText; copyAttempts = $script:CopyHttpClient.Attempts
+           output = @($output | ForEach-Object { [string]$_ }) } | ConvertTo-Json -Compress -Depth 5
+    }
+    return
+}
+
 # 1. A successful run.
+# 1. A successful run with archiving enabled.
+[Environment]::SetEnvironmentVariable("TenuVaultArchiveIntuneAudit", "true")
 $output = @(Invoke-TvBackup)
 $baselineCalls = $script:calls.ToArray()
 $baselineManifestWrite = $baselineCalls | Where-Object { $_.method -eq "Put" -and $_.uri -like "*/metadata.json" }
+[Environment]::SetEnvironmentVariable("TenuVaultArchiveIntuneAudit", $null)
 Write-Output (@{ calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
 
 # 2. The Graph token fails: the run still records its status and leaves a note.
@@ -157,7 +292,8 @@ $output = @()
 try { $output = @(Invoke-TvBackup) } catch { $errorText = $_.Exception.Message }
 Write-Output (@{ calls = @($script:calls.ToArray()); output = @($output | ForEach-Object { [string]$_ }); error = $errorText } | ConvertTo-Json -Compress -Depth 5)
 
-# 5. Change reports on and a backup with warnings: no report, and the job output says so.
+# 5. Change reports and archiving on: warnings skip the report but still save the archive.
+[Environment]::SetEnvironmentVariable("TenuVaultArchiveIntuneAudit", "true")
 $script:calls.Clear()
 $script:OutcomeSent = $false
 $script:failReportList = $false
@@ -166,6 +302,7 @@ $errorText = $null
 $output = @()
 try { $output = @(Invoke-TvBackup) } catch { $errorText = $_.Exception.Message }
 [Environment]::SetEnvironmentVariable("TenuVaultChangeReport", $null)
+[Environment]::SetEnvironmentVariable("TenuVaultArchiveIntuneAudit", $null)
 Write-Output (@{ calls = @($script:calls.ToArray()); output = @($output | ForEach-Object { [string]$_ }); error = $errorText } | ConvertTo-Json -Compress -Depth 5)
 
 # 6. and 7. Started by hand with TRIGGER Manual, and with a value that is neither Manual nor
@@ -265,6 +402,7 @@ foreach ($scenario in $scenarios) {
     }
     Write-Output (@{ scenario = $scenario.Name; calls = @($script:calls.ToArray()); output = $output.ToArray(); error = $errorText; compared = $compared } | ConvertTo-Json -Compress -Depth 10)
 }
+<<<<<<< HEAD
 
 # An opted-in tenant without Windows 365 leaves one availability notice and keeps its other coverage.
 $script:calls.Clear()
@@ -293,3 +431,71 @@ $script:graphRoles = @("CloudPC.Read.All")
 $script:windows365DeniedPaths = @("/beta/deviceManagement/virtualEndpoint/provisioningPolicies")
 $output = @(Invoke-TvBackup)
 Write-Output (@{ scenario = "windows365-partial"; calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
+||||||| 889cd5e2a
+=======
+
+# Graph denies the Intune audit read, while the policy backup succeeds.
+$script:listResponses = @{}
+$script:timeoutDetail = $false
+$script:secondListPage = $null
+$script:privateDetail = $false
+$script:relationshipStatus = $null
+$script:calls.Clear()
+$script:OutcomeSent = $false
+$script:failAuditReceipt = $false
+$script:failIntuneAudit = $true
+[Environment]::SetEnvironmentVariable("TenuVaultArchiveIntuneAudit", "true")
+[Environment]::SetEnvironmentVariable("TenuVaultChangeReport", $null)
+$output = @(Invoke-TvBackup 3>&1 | ForEach-Object { [string]$_ })
+Write-Output (@{ scenario = "archive-denied"; calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
+
+# Restored permissions let the next run archive normally.
+$script:calls.Clear()
+$script:OutcomeSent = $false
+$script:failIntuneAudit = $false
+$output = @(Invoke-TvBackup 3>&1 | ForEach-Object { [string]$_ })
+Write-Output (@{ scenario = "archive-restored"; calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
+[Environment]::SetEnvironmentVariable("TenuVaultArchiveIntuneAudit", $null)
+
+# Last: compare two complete cloud backups with five deletions, updates and creations each.
+$script:listResponses = @{}
+$script:timeoutDetail = $false
+$script:secondListPage = $null
+$script:privateDetail = $false
+$script:relationshipStatus = $null
+$script:calls.Clear()
+$script:OutcomeSent = $false
+$script:failAuditReceipt = $false
+$script:comparisonBlobs = @{}
+$script:policyNumbers = 1..10
+[Environment]::SetEnvironmentVariable("TenuVaultChangeReport", $null)
+$null = @(Invoke-TvBackup)
+foreach ($uri in @($script:comparisonBlobs.Keys)) {
+    $previousUri = $uri -replace '/backup-\d{4}-\d{2}-\d{2}-\d{6}/', "/$script:previousFolder/"
+    $script:comparisonBlobs[$previousUri] = $script:comparisonBlobs[$uri]
+    $script:comparisonBlobs.Remove($uri)
+}
+$script:calls.Clear()
+$script:OutcomeSent = $false
+$script:policyNumbers = 6..15
+$script:policyRevision = "after"
+[Environment]::SetEnvironmentVariable("TenuVaultChangeReport", "names")
+$output = @(Invoke-TvBackup)
+Write-Output (@{ calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
+
+# After a long run the result goes out before the report, so a slow report cannot cost it.
+$script:calls.Clear()
+$script:OutcomeSent = $false
+$script:ReportFirstMinutes = 0
+$script:policyRevision = "before"
+$output = @(Invoke-TvBackup)
+Write-Output (@{ calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
+
+# A report that runs out of time ends without costing the result, and never compares half of the files.
+$script:calls.Clear()
+$script:OutcomeSent = $false
+$script:ReportFirstMinutes = 120
+$script:ReportLimitMinutes = -1
+$output = @(Invoke-TvBackup)
+Write-Output (@{ calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
+>>>>>>> 854f071a7

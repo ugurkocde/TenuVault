@@ -1,10 +1,12 @@
 import type { ChannelKind } from "../../../shared/notifications/actors"
 import type { CardLayout } from "../../../shared/notifications/layout"
 import type { AlertConditions, AlertDelivery, WatcherAlertsState, WatcherBindings } from "../../../shared/notifications/alerts"
+import type { MassChangeThresholds } from "../../../shared/notifications/mass-change"
 import type { ExistingWatcher, WatcherDeployAck, WatcherDeployCapabilities, WatcherDeployMode, WatcherDeployPlan, WatcherDeployState, WatcherDeployStep, WatcherDeployStepId, WatcherFinding, WatcherGraphRoleStatus } from "../../../shared/notifications/watcher-deploy"
 import { NOTIFICATION_EVENT_TYPES, type NotificationEnvelope, type NotificationEventType, type NotificationSeverity } from "../../../shared/notifications/envelope"
 import type { WebhookFormat } from "../../../shared/notifications/formats"
 import type { WebhookPreset } from "../../../shared/notifications/webhook-presets"
+import type { SyslogSettings } from "../../../shared/notifications/syslog"
 
 /** Stored notification records. Secret values live only in these records and never reach the renderer. */
 
@@ -21,6 +23,18 @@ export interface DeliveryResult {
   status: number | null
   error: string | null
   test: boolean
+  /** The failure will not go away by itself (a certificate or address problem), so the outbox does not retry it. */
+  permanent?: boolean
+  /** Syslog only: the message of this attempt, kept on the outbox record and never in the channel's delivery log. */
+  syslogSent?: SyslogSent
+}
+
+/** The syslog message as it went on the wire (without the octet count), so the Deliveries view shows what was sent. */
+export interface SyslogSent {
+  message: string
+  bytes: number
+  /** Whether the message names who made a change. */
+  actor?: boolean
 }
 
 export interface ChannelRecord {
@@ -46,6 +60,8 @@ export interface ChannelRecord {
   /** Webhook preset that filled in the header and format. Missing reads as generic. */
   preset?: WebhookPreset
   recipients: EmailRecipient[]
+  /** Syslog over TLS collector settings; null or missing for other kinds. */
+  syslog?: SyslogSettings | null
   lastDelivery: DeliveryResult | null
   deliveries: DeliveryResult[]
 }
@@ -82,6 +98,7 @@ export interface RuleRecord {
    * like rules did before conditions existed.
    */
   conditions?: AlertConditions | null
+  massChange?: MassChangeThresholds | null
   /** For change events only: one summary per check (the default) or one alert per change. */
   delivery?: AlertDelivery
 }
@@ -107,6 +124,10 @@ export interface OutboxRecord {
   sentAt: string | null
   /** Webhooks only: the request of the last attempt. */
   sentAs?: SentAs
+  /** Set for a syslog channel, also after the channel is gone: these have a limit and a history of their own. */
+  syslog?: true
+  /** Syslog only: the message of the last attempt. */
+  syslogSent?: SyslogSent
 }
 
 /** Conditional Access change watching: its own position in the Entra audit log. */
@@ -251,7 +272,7 @@ export function isEventType(value: unknown): value is NotificationEventType {
 }
 
 export function isChannelKind(value: unknown): value is ChannelKind {
-  return value === "local" || value === "webhook" || value === "teams" || value === "email"
+  return value === "local" || value === "webhook" || value === "teams" || value === "email" || value === "syslog"
 }
 
 const EMAIL_LOCAL = /^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~]+(?:\.[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~]+)*$/

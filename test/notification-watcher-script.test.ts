@@ -391,7 +391,7 @@ describe("Azure notification watcher scripts", () => {
 
   it.runIf(Boolean(pwsh))("routes v2 with the configured layout, actor visibility and watch filters", () => {
     const result = runWatcher(JSON.stringify(watcherDocument))
-    expect(result.heartbeat).toMatchObject({ alertsSource: "storage", alertsState: "active", alertsHash: watcherAlertsHash(watcherDocument), runbookVersion: "1.7.0", watcherAlertsSchema: WATCHER_ALERTS_SCHEMA, lastError: null, identityPrincipalId: "33333333-3333-4333-8333-333333333333", jobId: "55555555-5555-4555-8555-555555555555" })
+    expect(result.heartbeat).toMatchObject({ alertsSource: "storage", alertsState: "active", alertsHash: watcherAlertsHash(watcherDocument), runbookVersion: "1.10.0", watcherAlertsSchema: WATCHER_ALERTS_SCHEMA, lastError: null, identityPrincipalId: "33333333-3333-4333-8333-333333333333", jobId: "55555555-5555-4555-8555-555555555555" })
     expect(JSON.parse(result.lastGood)).toEqual(watcherDocument)
     expect(result.posts.map((post) => post.host)).toEqual(["hooks.example.test", "contoso.webhook.office.com"])
     const webhook = JSON.parse(result.posts[0]!.body)
@@ -462,6 +462,12 @@ describe("Azure notification watcher scripts", () => {
     expect(result.posts).toEqual([])
     expect(result.leaseActions).toContain("renew")
   }, 60_000)
+
+  it.runIf(Boolean(pwsh))("leaves names out of a waiting alert once they are turned off", () => {
+    const result = runWatcher(null, "", false, undefined, ["-Scenario", "names-turned-off"])
+    expect(result.posts.filter((post) => post.body.includes("2 policies deleted")).map((post) => post.host)).toEqual(["hooks.example.test", "contoso.webhook.office.com"])
+    expect(JSON.stringify(result.posts)).not.toContain("megan@contoso.example")
+  })
 
   it.runIf(Boolean(pwsh)).each([true, false])("preserves fallback and delivery errors on every heartbeat (one destination %s)", (one) => {
     const cached = one ? { ...watcherDocument, alerts: [{ ...watcherDocument.alerts[0]!, destinations: ["webhook-id"] }] } : watcherDocument

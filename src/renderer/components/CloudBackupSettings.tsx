@@ -21,6 +21,7 @@ import { LOCAL_STORAGE_PREFIX } from "../../shared/constants"
 import { scheduleDraft, validateScheduleDraft } from "../lib/schedule-draft"
 import { ScheduleFields } from "./ScheduleFields"
 import { normalizeScope, presetOf } from "../../shared/intune/scope"
+import type { Plan } from "../../shared/plans"
 import { bridge } from "../lib/bridge"
 import type { CloudBackupState } from "../lib/cloud-backup"
 import { describeCloudSchedule, describeRecurrence, formatWhen, weekdayName } from "../lib/schedules"
@@ -85,12 +86,13 @@ function RunsCalendar({ runs, timeZone, hourly }: { runs: Date[]; timeZone: stri
  * the printed result back), then the recorded schedule, its next runs and the runbook's last
  * reported result. The app itself never creates or edits the Azure resources.
  */
-export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0 }: { tenant: Tenant | null | undefined; community: boolean; cloud: CloudBackupState; scopeVersion?: number }) {
+export function CloudBackupSettings({ tenant, plan, cloud, scopeVersion = 0 }: { tenant: Tenant | null | undefined; plan: Plan | null; cloud: CloudBackupState; scopeVersion?: number }) {
   const ui = useUiText()
   const tenantId = tenant?.credentials?.tenantId ?? ""
   const sharedSetup = useHostedSetup(tenantId)
   const tenantName = tenant?.name ?? ui("common.thisTenant")
   const storageAccount = tenant?.resources?.storageAccountName ?? ""
+  const community = plan === "community"
   const localStorage = !storageAccount || storageAccount.startsWith(LOCAL_STORAGE_PREFIX)
   const [pasted, setPasted] = useState("")
   const [pasteError, setPasteError] = useState<string | null>(null)
@@ -137,6 +139,7 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
       storageAccount,
       timeZone,
       scope: preset === "everything" ? "everything" : "policies",
+      plan,
       changeReport: changeReport === "keep" ? undefined : changeReport,
       withoutActors,
       tenantName: tenant?.name,
@@ -145,7 +148,7 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
       subscriptionId: tenant?.resources?.subscriptionId || undefined,
     })
     return preset === "custom" ? `${base} -ExcludedFolders "${excluded.join(",")}"` : base
-  }, [localStorage, checked.schedule, storageAccount, timeZone, preset, excluded, changeReport, withoutActors, tenant])
+  }, [localStorage, checked.schedule, storageAccount, timeZone, preset, excluded, plan, changeReport, withoutActors, tenant])
 
   const applyPaste = async () => {
     const config = parseCloudSetup(pasted)
@@ -178,6 +181,12 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
   }
 
   const config = cloud.config
+  const secondaryAccount = config?.secondaryStorageAccount
+  const secondaryContainer = config?.secondaryContainer
+  const lastCopy = cloud.statusError ? "unavailable" : cloud.secondaryCopy
+  const secondaryCopy = lastCopy === "unavailable" ? lastCopy
+    : lastCopy?.storageAccount === secondaryAccount && lastCopy?.container === secondaryContainer ? lastCopy?.result : undefined
+  const viewingSecondary = storageAccount === secondaryAccount && secondaryContainer === "intune-backups"
   const runs = useMemo(
     () => (config?.linked && config.time ? nextRunsInZone(config, config.timeZone || computerZone, new Date(), 31 * 4) : []),
     [config, computerZone],
@@ -237,14 +246,27 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
                   )}
                 </dd>
               </div>
+              {!community && secondaryAccount && secondaryContainer && (
+                <div>
+                  <dt className="text-xs text-gray-500">{ui("settings.secondaryCopy")}</dt>
+                  <dd className="mt-0.5 break-words text-base text-gray-900">{secondaryAccount} / {secondaryContainer}</dd>
+                  <dd className={`text-xs ${secondaryCopy === "Failed" ? "text-amber-800" : "text-gray-500"}`}>
+                    {secondaryCopy === "Verified" ? ui("settings.lastCopyVerified")
+                      : secondaryCopy === "Failed" ? ui("settings.lastCopyCouldNotBeVerified")
+                        : secondaryCopy === "Skipped" ? ui("settings.copySkippedPrimaryIncomplete")
+                          : secondaryCopy === "unavailable" ? ui("settings.lastCopyResultNotRead")
+                            : ui("settings.noCopyResultForThisTarget")}
+                  </dd>
+                </div>
+              )}
             </dl>
             {(storageMoved || oldRunbook || !config.linked) && <NoticeCard
               tone={storageMoved || oldRunbook ? "warning" : "neutral"}
-              summary={storageMoved ? ui("settings.theAzureRunnerWritesTo")
+              summary={viewingSecondary ? ui("settings.showingTheSecondaryAccount", { storageAccount: config.storageAccount }) : storageMoved ? ui("settings.theAzureRunnerWritesTo")
                 : oldRunbook ? ui("settings.updateTheAzureBackupRunbook") : ui("settings.theAzureRunnersManagedIdentity")}
               action={<button type="button" className={noticeActionClass} onClick={() => void bridge.app.openExternal(CLOUD_BACKUP_GUIDE_URL)}>{ui("settings.openCloudBackupGuide")}</button>}
               details={<>
-                {storageMoved && <p>{ui("settings.theRunnerWritesToStorage", { storageAccount: config.storageAccount, tenantStorageAccount: storageAccount })}</p>}
+                {storageMoved && !viewingSecondary && <p>{ui("settings.theRunnerWritesToStorage", { storageAccount: config.storageAccount, tenantStorageAccount: storageAccount })}</p>}
                 {oldRunbook && audit && (cloudRunbookNeedsUpgrade(audit.runbookVersion, PLAIN_CLOUD_RUNBOOK)
                   ? <p>{ui("settings.theRunnerUsesRunbookRunbook", { runbookVersion: audit.runbookVersion })}</p>
                   : <p>{ui("settings.theRunnerUsesRunbookRunbookVersion", { runbookVersion: audit.runbookVersion })}</p>)}

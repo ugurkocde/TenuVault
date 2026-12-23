@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { fileURLToPath } from "node:url"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
@@ -19,8 +20,15 @@ import { comparisonCoverage } from "../src/shared/intune/backup-read-coverage"
 import { comparableSnapshot } from "../src/shared/intune/compare"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
 import { COMPLIANCE_SETTING_KEYS, COMPLIANCE_SETTINGS_ID } from "../src/shared/intune/compliance-settings"
+<<<<<<< HEAD
 import { manifestCoverage, skipReason, WINDOWS_365_CLOUD_PERMISSION } from "../src/shared/backup-outcomes"
 import { PLAIN_CLOUD_RUNBOOK, cloudRunbookNeedsUpgrade, cloudStatusBlobName, parseCloudSetup, parseCloudStatus } from "../src/shared/cloud-backup"
+||||||| 889cd5e2a
+import { PLAIN_CLOUD_RUNBOOK, cloudRunbookNeedsUpgrade, cloudStatusBlobName, parseCloudSetup, parseCloudStatus } from "../src/shared/cloud-backup"
+=======
+import { PLAIN_CLOUD_RUNBOOK, cloudCopyStatusBlobName, cloudRunbookNeedsUpgrade, cloudStatusBlobName, parseCloudSetup, parseCloudStatus, parseSecondaryCopy } from "../src/shared/cloud-backup"
+import { cloudOutcomeEvent, parseCloudOutcome } from "../src/shared/notifications/cloud-outcome"
+>>>>>>> 854f071a7
 import { resolveBackupOwnership } from "../src/shared/backup-ownership"
 import { BACKUP_OWNER_FILE } from "../src/shared/constants"
 import { OTHER_TENANT_BACKUP, readOwnedBackup } from "../src/portal/lib/policies/backup-owner"
@@ -42,7 +50,7 @@ let plainRuns: Run[] | undefined
 /** The scenarios of the plain-run fixture, in the order printed by the PowerShell harness. */
 function runPlainFixture(): Run[] {
   const script = fileURLToPath(new URL("./fixtures/cloud-backup/plain-run.ps1", import.meta.url))
-  plainRuns ??= execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }).trim().split(/\r?\n/).map((line) => JSON.parse(line) as Run)
+  plainRuns ??= execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }).trim().split(/\r?\n/).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line) as Run)
   return plainRuns
 }
 const TENANT = "11111111-2222-3333-4444-555555555555"
@@ -57,7 +65,7 @@ const folderOf = (blobs: Map<string, string>) => [...blobs.keys()].find((name) =
 
 const template = JSON.parse(readFileSync(new URL("../resources/cloud-backup/azuredeploy.json", import.meta.url), "utf8")) as {
   parameters: Record<string, unknown>
-  resources: Array<{ type: string }>
+  resources: Array<{ type: string; name: string }>
   variables: Record<string, unknown> & { variableValues: Array<{ name: string }> }
   outputs: Record<string, unknown>
 }
@@ -449,6 +457,11 @@ describe("Cloud audit contract", () => {
     }, 60_000,
   )
 
+  it("omits the Intune archive setting from the Deploy to Azure template", () => {
+    expect(template.parameters).not.toHaveProperty("archiveIntuneAudit")
+    expect(template.resources.some(resource => resource.name.includes("TenuVaultArchiveIntuneAudit-"))).toBe(false)
+  })
+
   it("offers an ARM upgrade that leaves a PowerShell setup's backup writer, variables and schedule in place", () => {
     const resources = template.resources as Array<{ type: string; name: string; condition?: string; dependsOn?: string[] }>
     const audit = resources.filter(resource => resource.name.includes("audit"))
@@ -671,7 +684,13 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
 
   it("flags deployed runbooks that predate support for the latest Intune types", () => {
     const version = RUNBOOK_VERSION
+<<<<<<< HEAD
     expect.soft(version).toBe("1.15.0")
+||||||| 889cd5e2a
+    expect.soft(version).toBe("1.11.0")
+=======
+    expect.soft(version).toBe("1.14.0")
+>>>>>>> 854f071a7
     expect.soft(cloudRunbookNeedsUpgrade("1.6.1")).toBe(true)
     expect.soft(cloudRunbookNeedsUpgrade("1.5.0")).toBe(true)
     expect(PLAIN_CLOUD_RUNBOOK).toBe("1.2.0")
@@ -704,7 +723,7 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
     expect(runbook).toContain('    [string]$TenantKey = "",')
     expect(runbook).toContain('    [string]$Trigger = "",')
     expect(runbook).toContain("$runInfo = Get-TvRunTrigger $Trigger")
-    expect(runbook.match(/Trigger += \$runTrigger|Trigger = \$runTrigger/g)).toHaveLength(2)
+    expect(runbook.match(/Trigger += \$runTrigger|Trigger = \$runTrigger/g)).toHaveLength(3)
     expect(runbook).toContain("-RunTrigger $runTrigger")
     expect(runbook).not.toContain('Trigger        = "scheduled"')
     expect(runbook).not.toMatch(/startedBy"|TenuVaultAutomationAccountId|management\.azure\.com/)
@@ -740,7 +759,70 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
     // A backup with warnings gets no report, and the job output says so.
     expect(warnings!.error).toBeNull()
     expect(warnings!.output).toContain("No change report: the backup completed with warnings.")
-    expect(warnings!.calls.some((call) => call.uri.includes("/intune-backups?") && call.uri.includes("comp=list"))).toBe(false)
+    const archive = warnings!.calls.find((call) => call.uri.endsWith("/AuditEvents/auditEvents.json"))
+    expect(archive?.method).toBe("Put")
+    expect(warnings!.calls.filter((call) => call.uri.includes("/intune-backups?") && call.uri.includes("comp=list"))).toHaveLength(1)
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("sends the result before the report once a run has taken long", () => {
+    const run = runPlainFixture().at(-2)!
+    const at = (part: string) => run.calls.findIndex((call) => call.method === "Put" && call.uri.includes(part))
+    expect(at("/cloud-backup-outcomes/")).toBeGreaterThanOrEqual(0)
+    expect(at("/cloud-change-reports/")).toBeGreaterThan(at("/cloud-backup-outcomes/"))
+    expect(run.calls.filter((call) => call.method === "Put" && call.uri.includes("/cloud-backup-outcomes/"))).toHaveLength(1)
+    expect(JSON.parse(run.calls[at("/cloud-backup-outcomes/")]!.body!)).not.toHaveProperty("comparison")
+  })
+
+  it.runIf(Boolean(pwsh))("ends a change report that takes too long and still sends the result", () => {
+    const run = runPlainFixture().at(-1)!
+    const puts = run.calls.filter((call) => call.method === "Put")
+    expect(puts.some((call) => call.uri.includes("/cloud-change-reports/"))).toBe(false)
+    expect(run.output!.join("\n")).toContain("so the change report was stopped")
+    const note = JSON.parse(puts.find((call) => call.uri.includes("/cloud-backup-outcomes/"))!.body!)
+    expect(note.status).toBe("Success")
+    expect(note).not.toHaveProperty("comparison")
+  })
+
+  it.runIf(Boolean(pwsh))("preserves comparison counts in the bounded outcome note and sends them through the watcher", () => {
+    const run = runPlainFixture().at(-3)!
+    const report = run.calls.findIndex((call) => call.method === "Put" && call.uri.includes("/cloud-change-reports/"))
+    const outcome = run.calls.findIndex((call) => call.method === "Put" && call.uri.includes("/cloud-backup-outcomes/"))
+    expect(report).toBeGreaterThanOrEqual(0)
+    expect(outcome).toBeGreaterThan(report)
+    const body = run.calls[outcome]!.body!
+    expect(Buffer.byteLength(body)).toBeLessThanOrEqual(4096)
+    const note = JSON.parse(body)
+    expect(note.status).toBe("Success")
+    for (const type of ["deleted", "updated", "created"]) {
+      expect(note.comparison[type].count).toBe(5)
+      expect(note.comparison[type].items).toHaveLength(1)
+    }
+
+    const dir = mkdtempSync(join(tmpdir(), "tv-backup-comparison-"))
+    try {
+      const blobPath = join(dir, "alerts.json")
+      const variablePath = join(dir, "variable.json")
+      const outcomePath = join(dir, "outcome.json")
+      writeFileSync(blobPath, JSON.stringify({ schema: "tenuvault.watcher-alerts/v1", alerts: [{
+        id: "mass", title: "Mass change", eventTypes: ["intune.massChange"], minSeverity: "critical",
+        destinations: ["webhook"], delivery: "digest", conditions: null,
+        massChange: { deleted: 5, changed: 10, changeTypes: ["updated", "created"] },
+      }] }))
+      writeFileSync(variablePath, "")
+      writeFileSync(outcomePath, body)
+      const script = fileURLToPath(new URL("./fixtures/notifications/run-watcher.ps1", import.meta.url))
+      const watcher = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script, "-AlertsBlobPath", blobPath, "-AlertsVariablePath", variablePath, "-BackupOutcomePath", outcomePath], { encoding: "utf8" }))
+      expect(watcher.heartbeat.lastError).toBeNull()
+      expect(watcher.outcomeConsumed).toBe(true)
+      expect(watcher.posts).toHaveLength(1)
+      expect(watcher.webhookEnvelopes.map((envelope: string) => JSON.parse(envelope))).toEqual([expect.objectContaining({
+        type: "intune.massChange", severity: "critical", occurredAt: note.finishedAt, moreCount: 12,
+        summary: "One backup comparison found 5 deleted and 10 changed policies.",
+        items: ["deleted", "updated", "created"].map((type) => ({ title: note.comparison[type].items[0].title, detail: type })),
+      })])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("only reads Windows 365 when opted in and keeps other coverage complete when it is unavailable", () => {
@@ -803,6 +885,26 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
     expect(policy["@odata.context"]).toBeUndefined()
     const metadata = JSON.parse(puts.find((call) => call.uri.endsWith("/metadata.json"))!.body!)
     expect(metadata).toMatchObject({ Status: "Success", RunbookVersion: RUNBOOK_VERSION, Source: "TenuVault Cloud Backup", TenantId: "11111111-2222-3333-4444-555555555555" })
+    const archive = JSON.parse(puts.find((call) => call.uri.endsWith("/AuditEvents/auditEvents.json"))!.body!)
+    const archiveBody = puts.find((call) => call.uri.endsWith("/AuditEvents/auditEvents.json"))!.body!
+    expect(metadata.AuditArchive).toEqual({ ...archive.window, sha256: createHash("sha256").update(archiveBody).digest("hex") })
+    expect(archive.value).toEqual([])
+    const denied = runPlainFixture().find((entry) => entry.scenario === "archive-denied")!
+    expect(denied.output!.join(" ")).toContain("The cloud backup identity needs DeviceManagementApps.Read.All.")
+    expect(denied.output!.join(" ")).not.toContain("private Graph message")
+    expect(JSON.parse(denied.calls.find((call) => call.method === "Put" && call.uri.includes("/cloud-backup-outcomes/"))!.body!)).toMatchObject({ status: "CompletedWithWarnings", auditArchiveOnlyWarning: true })
+    expect(JSON.parse(denied.calls.find((call) => call.method === "Put" && call.uri.includes("/cloud-backup-status-"))!.body!)).toMatchObject({ LastStatus: "CompletedWithWarnings" })
+    const recovered = runPlainFixture().find((entry) => entry.scenario === "archive-restored")!
+    const recoveredMetadata = JSON.parse(recovered.calls.find((call) => call.method === "Put" && call.uri.endsWith("/metadata.json"))!.body!)
+    expect(recoveredMetadata.AuditArchive).toMatchObject({ count: 0 })
+    expect(recoveredMetadata).not.toHaveProperty("AuditArchiveWarning")
+    const off = runPlainFixture()[5]!
+    expect(off.calls.some((call) => call.uri.includes("/deviceManagement/auditEvents"))).toBe(false)
+    expect(off.output!.join(" ")).not.toContain("Intune audit")
+    expect(JSON.parse(off.calls.find((call) => call.method === "Put" && call.uri.endsWith("/metadata.json"))!.body!)).not.toHaveProperty("AuditArchiveWarning")
+    expect(denied.calls.some((call) => call.method === "Put" && call.uri.endsWith("/AuditEvents/auditEvents.json"))).toBe(false)
+    const auditFailed = denied.calls.find((call) => call.method === "Put" && call.uri.endsWith("/metadata.json"))
+    expect(JSON.parse(auditFailed!.body!)).toMatchObject({ Status: "Success", AuditArchiveWarning: true })
     const status = JSON.parse(puts.find((call) => call.uri.endsWith("/cloud-backup-status-11111111.json"))!.body!)
     expect(parseCloudStatus(status, "11111111-2222-3333-4444-555555555555")).toMatchObject({ lastStatus: "Success", runbookVersion: RUNBOOK_VERSION })
     // A run that fails before any backup write still records why, in the status blob and the note.
@@ -1101,6 +1203,184 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
   })
 })
 
+describe("Secondary cloud backup copies", () => {
+  it.runIf(Boolean(pwsh))("copies one complete folder, verifies paged listings and reports copy failures as backup warnings", () => {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/plain-run.ps1", import.meta.url))
+    const runs = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-SecondaryCopyTests"], { encoding: "utf8", timeout: 60_000 })
+      .trim().split(/\r?\n/).map((line) => JSON.parse(line) as Run & { scenario: string; copyAttempts: number })
+    expect(runs.map((run) => run.scenario)).toEqual(["verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "audit-leftover", "audit-late", "audit-ca-only", "off"])
+    // A lost answer for the claim or the manifest does not turn a complete copy into a failed one.
+    for (const name of ["manifest-retry", "owner-retry"]) {
+      const run = runs.find((entry) => entry.scenario === name)!
+      expect(run).toMatchObject({ error: null, copyAttempts: 2 })
+      expect(run.output!.join("\n")).toContain("Secondary backup copy verified.")
+    }
+    // Without a confirmed archive the policies are saved and copied, and a leftover file never reaches the copy.
+    for (const [name, reads] of [["audit-leftover", true], ["audit-late", false], ["audit-ca-only", false]] as const) {
+      const run = runs.find((entry) => entry.scenario === name)!
+      expect(run.error, name).toBeNull()
+      const manifest = JSON.parse(run.calls.find((call) => call.uri.startsWith(BACKUP_CONTAINER_URL) && call.uri.endsWith("/metadata.json"))!.body!)
+      expect(manifest, name).toMatchObject({ Status: "Success" })
+      expect(manifest, name).not.toHaveProperty("AuditArchive")
+      expect("AuditArchiveWarning" in manifest, name).toBe(name !== "audit-ca-only")
+      expect(run.output!.join("\n"), name).toContain("Secondary backup copy verified.")
+      expect(run.calls.some((call) => call.uri.includes("/deviceManagement/auditEvents?")), name).toBe(reads)
+      expect(run.calls.some((call) => call.uri.includes("stcontosorecovery") && call.uri.includes("auditEvents.json")), name).toBe(false)
+    }
+    for (const run of runs.filter((entry) => !["manifest-retry", "owner-retry", "audit-leftover", "audit-late", "audit-ca-only"].includes(entry.scenario))) {
+      const profile = run.scenario === "profile"
+      const verified = run.scenario === "verified" || run.scenario === "data-retry" || run.scenario === "audit" || profile
+      const primaryWarnings = run.scenario === "primary-warnings"
+      const malformed = run.scenario === "malformed"
+      const off = run.scenario === "off"
+      const noTime = run.scenario === "no-time"
+      const skipped = primaryWarnings || malformed || noTime
+      const copy = verified ? "Verified" : primaryWarnings ? "Skipped" : off ? undefined : "Failed"
+      const statusName = primaryWarnings || copy === "Failed" ? "CompletedWithWarnings" : "Success"
+      const slowRetry = run.scenario === "slow-retry"
+      expect(run.copyAttempts).toBe(run.scenario === "data-retry" ? 2 : slowRetry ? 1 : 0)
+      expect(run.error).toBeNull()
+      const manifest = run.calls.find((call) => call.uri.startsWith(BACKUP_CONTAINER_URL) && call.uri.endsWith("/metadata.json"))!
+      expect(JSON.parse(manifest.body!)).toMatchObject({ Status: primaryWarnings ? "CompletedWithWarnings" : "Success" })
+      const status = run.calls.find((call) => call.uri.endsWith(cloudStatusBlobName(TENANT, profile ? "daily" : undefined)) && call.method === "Put")!
+      const rawStatus = JSON.parse(status.body!)
+      const parsedStatus = parseCloudStatus(rawStatus, TENANT)!
+      expect(parsedStatus.lastStatus).toBe(statusName)
+      // Regular and profile runs share one blob for the last copy, so neither hides the other's result.
+      const copyWrites = run.calls.filter((call) => call.uri.endsWith(cloudCopyStatusBlobName(TENANT)) && call.method === "Put")
+      expect(copyWrites).toHaveLength(off ? 0 : 1)
+      const lastCopy = off ? null : parseSecondaryCopy(JSON.parse(copyWrites[0]!.body!), TENANT)
+      if (off || malformed) {
+        expect(lastCopy).toBeNull()
+        expect(run.output!.join("\n").includes("must name a container in a separate storage account")).toBe(malformed)
+      } else {
+        expect(lastCopy).toMatchObject({ storageAccount: "stcontosorecovery", container: "backup-copies", result: copy, lastRunAt: rawStatus.LastRunAt })
+      }
+      const note = run.calls.find((call) => call.uri.includes("/cloud-backup-outcomes/"))!
+      const outcome = parseCloudOutcome(JSON.parse(note.body!), TENANT)!
+      expect(outcome.secondaryCopy).toBe(copy)
+      const alert = cloudOutcomeEvent(outcome, TENANT, "Contoso")
+      expect(alert.type).toBe(statusName === "Success" ? "backup.succeeded" : "backup.warning")
+      if (copy === "Failed") {
+        expect(outcome.failures).toBe(0)
+        expect(alert.summary).toContain("secondary copy could not be verified")
+        expect(run.output!.join("\n")).toContain(run.scenario === "wrong-size" ? "blob names or sizes differ" : run.scenario === "audit-changed" ? "the Intune audit archive differs" : malformed ? "separate storage account" : noTime || slowRetry ? "the second copy was stopped" : "HTTP 403")
+      }
+      const secondary = run.calls.filter((call) => call.uri.includes("stcontosorecovery.blob.core.windows.net"))
+      const copies = secondary.filter((call) => call.method === "Put")
+      if (skipped || off) expect(secondary).toHaveLength(0)
+      else {
+        expect(run.calls.indexOf(copies[0]!)).toBeGreaterThan(run.calls.indexOf(manifest))
+        expect(copies[0]!.uri).toMatch(/\/\.tenuvault-owner\.json$/)
+        expect(copies.every((call) => call.ifNoneMatch === "*")).toBe(true)
+      }
+      if (verified || run.scenario === "manifest-denied") {
+        expect(secondary.filter((call) => call.uri.includes("&marker=page%2B2"))).toHaveLength(1)
+        expect(secondary.at(-2)!.method).toBe("Get")
+        expect(secondary.at(-1)!.uri).toMatch(/\/metadata\.json$/)
+        expect(run.calls.indexOf(status)).toBeGreaterThan(run.calls.indexOf(secondary.at(-1)!))
+      } else expect(copies.some((call) => call.uri.endsWith("/metadata.json"))).toBe(false)
+    }
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("validates the target and assigns the same managed identity to the secondary container across subscriptions", () => {
+    const script = fileURLToPath(new URL("./fixtures/cloud-backup/setup-upgrade.ps1", import.meta.url))
+    type Setup = { scenario: string; error: string | null; actions: string[]; assignment: object | null; subscriptionAfter: string; primary: string; saved: string; writes: string[]; output: string[]; assignmentAttempts: number; secondaryPrincipals: string[]; copyRole: { id: string; roleName: string; assignableScopes: string[]; permissions: Array<{ actions: string[]; dataActions: string[] }> } | null }
+    const rows = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-SecondaryCopyTests"], { encoding: "utf8", timeout: 60_000 })
+      .trim().split(/\r?\n/).map((line) => JSON.parse(line) as Setup)
+    const run = (name: string) => rows.find((row) => row.scenario === name)!
+    const copyRole = run("default").copyRole!
+    // Create and read only: the backup identity can neither overwrite nor delete the copies.
+    expect(copyRole.permissions).toEqual([{ actions: [], notActions: [], notDataActions: [], dataActions: [
+      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read",
+      "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action",
+    ] }])
+    expect(copyRole.assignableScopes).toEqual(["/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy"])
+    for (const [name, container] of [["default", "intune-backups"], ["custom", "backup-copies"]] as const) {
+      const row = run(name)
+      expect(row.error).toBeNull()
+      expect(row.assignment).toEqual({
+        Subscription: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        ObjectId: "00000000-0000-0000-0000-00000000aaaa", ObjectType: "ServicePrincipal",
+        Scope: `/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy/providers/Microsoft.Storage/storageAccounts/stcontosorecovery/blobServices/default/containers/${container}`,
+        RoleDefinitionId: copyRole.id,
+      })
+      expect(row.actions).toContain(`create ${container} with access None`)
+      expect(row.actions).toContain("create copy role")
+      expect(row.saved).toBe((row.assignment as { Scope: string }).Scope)
+      expect(parseCloudSetup(row.output.join("\n"))).toMatchObject({ secondaryStorageAccount: "stcontosorecovery", secondaryContainer: container })
+    }
+    expect(rows.every((row) => row.subscriptionAfter === "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee")).toBe(true)
+    expect(run("rerun").actions).not.toContain("grant secondary")
+    expect(run("omitted").saved).toBe(run("custom").saved)
+    expect(run("omitted").writes).not.toContain("TenuVaultSecondaryStorage-11111111")
+    expect(run("disable").saved).toBe("off")
+    expect(parseCloudSetup(run("disable").output.join("\n"))).not.toHaveProperty("secondaryContainer")
+    expect(run("denied")).toMatchObject({ error: expect.stringContaining("-AllowSecondaryDeleteRole"), assignment: null })
+    expect(run("denied").writes).not.toContain("TenuVaultSecondaryStorage-11111111")
+    expect(run("fallback").assignment).toMatchObject({ RoleDefinitionId: "ba92f5b4-2d11-453d-a403-e96b0029c9fe" })
+    expect(run("fallback").output.join("\n")).toContain("This role can overwrite and delete blobs")
+    for (const name of ["fallback-omitted", "fallback-rerun"]) {
+      expect(run(name).error).toBeNull()
+      expect(run(name).output.join("\n")).toContain("Remove-AzRoleAssignment -ObjectId '00000000-0000-0000-0000-00000000aaaa' -RoleDefinitionId 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'")
+    }
+    expect(run("fallback-rerun").assignment).toMatchObject({ RoleDefinitionId: copyRole.id })
+    // A hybrid worker can supply the token of another identity, so both get access.
+    expect(run("two-identities")).toMatchObject({ error: null, secondaryPrincipals: ["00000000-0000-0000-0000-00000000aaaa", "00000000-0000-0000-0000-00000000bbbb"] })
+    expect(run("propagation")).toMatchObject({ error: null, assignmentAttempts: 3 })
+    expect(run("propagation").actions.filter((action) => action.startsWith("retry"))).toEqual(["retry after 2s", "retry after 4s"])
+    expect(run("missing-role-definition-write")).toMatchObject({ error: expect.stringContaining("Missing: Microsoft.Authorization/roleDefinitions/write"), assignment: null, actions: [] })
+    expect(run("missing-role-definition-write").error).toContain("TenuVault Copy Writer role")
+    expect(run("container-forbidden")).toMatchObject({ error: "Forbidden reading secondary container", assignment: null })
+    expect(run("container-forbidden").actions).not.toContain("create intune-backups with access None")
+    expect(run("unexpected")).toMatchObject({ error: "The TenuVault Copy Writer role could not be created (Azure status 500).", assignment: null })
+    expect(run("public-container")).toMatchObject({ error: expect.stringContaining("allows anonymous access"), assignment: null })
+    expect(run("public-container").writes).not.toContain("TenuVaultSecondaryStorage-11111111")
+    // An account that was a primary target before keeps the overwriting role until an administrator removes it.
+    expect(run("former-primary")).toMatchObject({ error: null, assignment: { RoleDefinitionId: copyRole.id } })
+    expect(run("former-primary").output.join("\n")).toContain("Remove-AzRoleAssignment -ObjectId '00000000-0000-0000-0000-00000000aaaa' -RoleDefinitionId 'former-writer-role'")
+    expect(run("former-primary").output.join("\n")).toContain("also has 'Storage Blob Data Contributor' at /subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy")
+    expect(run("default").output.join("\n")).not.toContain("Remove-AzRoleAssignment")
+    expect(run("default").output.join("\n")).not.toContain("also has")
+    expect(run("saved-is-primary")).toMatchObject({ error: expect.stringContaining("would now be the primary storage account"), actions: [] })
+    // A rerun without the secondary parameters checks the saved container and gives a new identity access.
+    expect(run("saved-public")).toMatchObject({ error: expect.stringContaining("allows anonymous access"), actions: [] })
+    // The limits of the second copy apply to a saved target too, and turning it off is always possible.
+    expect(run("saved-data-lake")).toMatchObject({ error: expect.stringContaining("primary storage account has a hierarchical namespace"), actions: [] })
+    expect(run("data-lake").error).toContain("secondary storage account has a hierarchical namespace")
+    expect(run("off-data-lake")).toMatchObject({ error: null, saved: "off" })
+    expect(run("saved-copy-data-lake")).toMatchObject({ error: expect.stringContaining("storage account of the second copy has a hierarchical namespace"), actions: [] })
+    // An unreadable account does not hide that the container is public.
+    expect(run("saved-account-forbidden")).toMatchObject({ error: expect.stringContaining("allows anonymous access"), actions: [] })
+    // A refused new second copy leaves the primary account as it is, or it would be its own second copy.
+    expect(run("move")).toMatchObject({ error: null, primary: "stcontoso", saved: expect.stringContaining("/stcontosorecovery/") })
+    expect(run("move").writes.indexOf("TenuVaultSecondaryStorage-11111111")).toBeLessThan(run("move").writes.indexOf("TenuVaultStorageAccount-11111111"))
+    // Nor does the backup identity get the role that overwrites on what is still the second copy.
+    expect(run("move-denied").actions.filter((action) => action.startsWith("grant") && action !== "grant audit-logs")).toEqual([])
+    expect(run("move").actions.indexOf("grant secondary")).toBeLessThan(run("move").actions.indexOf("grant intune-backups"))
+    expect(run("move-denied")).toMatchObject({ error: expect.any(String), primary: "stcontosoold", saved: expect.stringContaining("/stcontoso/") })
+    // A declined change of the second copy is no different from a refused one.
+    for (const [name, reason] of [["move-declined", "still goes to 'stcontoso'"], ["move-unread", "could not be read back"]] as const) {
+      expect(run(name)).toMatchObject({ error: expect.stringContaining(reason), primary: "stcontosoold" })
+      expect(run(name).actions, name).not.toContain("grant intune-backups")
+    }
+    expect(run("move-off")).toMatchObject({ error: null, primary: "stcontoso", saved: "off" })
+    // A profile can be removed whatever became of the second copy.
+    expect(run("remove-profile-public")).toMatchObject({ error: null })
+    for (const name of ["profile-target", "profile-off"]) expect(run(name)).toMatchObject({ error: expect.stringContaining("without -Profile"), actions: [], writes: [] })
+    expect(run("saved-new-identity")).toMatchObject({ error: null, secondaryPrincipals: ["00000000-0000-0000-0000-00000000bbbb"] })
+    expect(run("saved-new-identity").writes).not.toContain("TenuVaultSecondaryStorage-11111111")
+    // The first listing failed, so setup went on and says so at the end.
+    expect(run("saved-is-primary-unread").error).toBeNull()
+    expect(run("saved-is-primary-unread").output.join("\n")).toContain("so every second copy will fail")
+    // Declining the grant for one identity cannot be answered here, so the rule is read from the script.
+    expect(setup).toContain("$secondaryReady = $granted.Count -gt 0 -and $granted -notcontains $false")
+    for (const name of ["bad-id", "bad-container", "container-only", "same-account", "different-tenant", "data-lake"]) {
+      expect(run(name)).toMatchObject({ error: expect.any(String), assignment: null, actions: [] })
+    }
+  }, 60_000)
+})
+
 describe("New-TenuVaultCloudBackup.ps1", () => {
   const setupLookup = (scenario: string) => {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/setup-lookup.ps1", import.meta.url))
@@ -1326,6 +1606,14 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
     expect(setup).toContain('$changeReportActorsPassed = $PSBoundParameters.ContainsKey("ChangeReportWithoutActors")')
   }, 60_000)
 
+  it.runIf(Boolean(pwsh))("turns off a saved Intune archive when the setup switch is explicitly false", () => {
+    expect(setupRun("rerun-disables-audit-archive")).toMatchObject({
+      error: null,
+      archiveIntuneAudit: "false",
+      variableWrites: expect.arrayContaining(["TenuVaultArchiveIntuneAudit-11111111"]),
+    })
+  }, 60_000)
+
   it.runIf(Boolean(pwsh))("follows main for disabled schedules, including stale markers and partial overrides", () => {
     expect(setup).not.toContain("TenuVaultAuditPausedSchedule")
     const baseline = mainSetup()
@@ -1528,6 +1816,12 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
     expect(advice).toContain("Delete the vault once no TenuVault setup in this or any other Automation account still has a TenuVaultKeyVault variable")
     expect(advice).not.toContain("is no longer read")
   }, 60_000)
+
+  it("keeps the positions of the parameters that existed before the second copy", () => {
+    const names = [...setup.slice(setup.indexOf("param("), setup.indexOf('$ErrorActionPreference = "Stop"')).matchAll(/\$([A-Z]\w+)(?: =.*)?,?$/gm)].map((match) => match[1])
+    expect(names.slice(0, 6)).toEqual(["TenantId", "StorageAccountName", "SubscriptionId", "ResourceGroupName", "Location", "AutomationAccountName"])
+    expect(names.slice(-3)).toEqual(["SecondaryStorageAccountId", "SecondaryContainerName", "AllowSecondaryDeleteRole"])
+  })
 
   it("scopes the writer role to the container without delete and prints the paste block", () => {
     expect(setup).toContain('"TenuVault Backup Writer"')

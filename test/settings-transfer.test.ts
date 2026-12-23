@@ -129,6 +129,22 @@ describe("settings file export", () => {
     }, null, 2)}\n`)
   })
 
+  it("round trips the cloud backup second copy target", () => {
+    const a = configured()
+    const b = configured()
+    const key = `renderer.tenuvault_cloud_backup_${TENANT}`
+    const secondary = { secondaryStorageAccount: "contosorecovery", secondaryContainer: "backup-copies" }
+    a.store.set(key, JSON.stringify({ ...CLOUD, ...secondary }))
+    const exported = a.transfer.exportFile({ app: false, tenantIds: [TENANT], connection: false, appearance: "system" })
+    expect(JSON.parse(exported).tenants[0].cloudBackup).toMatchObject(secondary)
+    const preview = b.transfer.open(exported, "system")
+    const id = `${TENANT}:cloudBackup`
+    expect(find(preview, id)).toMatchObject({ status: "change", note: expect.stringMatching(/secondary storage account.*secondary container/) })
+    expect(preview.skipped).toEqual([])
+    b.transfer.apply(preview.importId, [id], "system")
+    expect(JSON.parse(b.store.get(key)!)).toMatchObject(secondary)
+  })
+
   it("writes a readable, versioned file with only the chosen parts and the preferences the admin set", () => {
     const a = configured()
     const exported = JSON.parse(a.transfer.exportFile({ app: true, tenantIds: [TENANT], connection: false, appearance: "dark" }))
@@ -174,6 +190,8 @@ describe("settings file export", () => {
     const add = (title: string, channelIds: string[]) => notify(source, { action: "add-rule", title, channelIds, eventTypes: ["intune.change"], delivery: "each", conditions: { policyNames: ["Compliance"], policyNameMatch: "exact" } })
     expect((await add("Changes", [teams.id, signing.id, header.id])).status).toBe(200)
     expect((await add("Mail only", [mail.id])).status).toBe(200)
+    const massChange = { deleted: 3, changed: null, changeTypes: ["updated"] }
+    expect((await notify(source, { action: "add-rule", title: "Mass", channelIds: [teams.id], eventTypes: ["intune.massChange"], minSeverity: "critical", massChange })).status).toBe(200)
     await notify(source, { action: "update-audit-watch", enabled: true, conditionalAccessEnabled: true, intervalMinutes: 45, categories: ["Compliance"], ignoreOwnChanges: false, includeActor: true })
     await notify(source, { action: "save-card-layout", layout })
     saveAuditWatch(source.notifications, TENANT, { externalWatcher: true, watermark: "2026-01-02T03:04:05Z" }, { actor: null, reason: "test" })
@@ -188,13 +206,14 @@ describe("settings file export", () => {
     const preview = target.transfer.open(serialized, "system")
     const selected = everyItem(preview).filter(({ id }) => id.includes(":notification-"))
     const applied = target.transfer.apply(preview.importId, selected.map(({ id }) => id), "system")
-    expect(applied.items).toHaveLength(4)
+    expect(applied.items).toHaveLength(5)
     expect(applied.items.every(({ outcome }) => outcome === "applied")).toBe(true)
     expect(applied.items.find(({ label }) => label === "Alert: Changes")?.message).toContain("Signing (webhook)")
     expect(applied.items.find(({ label }) => label === "Alert: Mail only")?.message).toContain("Imported disabled")
     expect(rulesOf(target.notifications, TENANT)).toEqual(expect.arrayContaining([
       expect.objectContaining({ title: "Changes", enabled: true, channelIds: [mapped.id], delivery: "each", conditions: expect.objectContaining({ policyNameMatch: "exact" }) }),
       expect.objectContaining({ title: "Mail only", enabled: false, channelIds: [] }),
+      expect.objectContaining({ title: "Mass", enabled: true, channelIds: [mapped.id], massChange }),
     ]))
     expect(auditWatchOf(target.notifications, TENANT)).toMatchObject({
       enabled: true, externalWatcher: false, conditionalAccess: { enabled: true }, categories: ["Compliance"],
@@ -552,6 +571,10 @@ describe("review integrity", () => {
       { ...CLOUD, weekday: 9 },
       { ...CLOUD, time: "25:00" },
       { ...CLOUD, subscriptionId: "not-a-guid" },
+      { ...CLOUD, secondaryStorageAccount: "contosorecovery", secondaryContainer: "copies\nkeyVault=injected" },
+      { ...CLOUD, secondaryStorageAccount: 1, secondaryContainer: "copies" },
+      { ...CLOUD, secondaryStorageAccount: "contosorecovery", secondaryContainer: "bad--container" },
+      { ...CLOUD, secondaryStorageAccount: "contosorecovery" },
     ]) {
       const preview = b.transfer.open(file({ tenants: [{ tenantId: TENANT, cloudBackup }] }), "system")
       expect(find(preview, `${TENANT}:cloudBackup`)).toMatchObject({ status: "blocked", reason: "The value in the file is not valid." })

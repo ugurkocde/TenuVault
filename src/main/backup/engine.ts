@@ -17,6 +17,8 @@ import { createHash, randomUUID } from "node:crypto"
 import { BACKUP_ASSIGNED_GROUPS_FILE, BACKUP_FORMAT_VERSION, BACKUP_CANCELLED_MESSAGE, BACKUP_CONTAINER, BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
 import { datedInFuture, retentionBackupTime, type RetentionPolicy } from "../../shared/backup-retention"
 import { resolveBackupOwnership, type OwnershipFile } from "../../shared/backup-ownership"
+import { archiveIntuneAudit, auditArchiveFailure } from "./audit-archive"
+import { AUDIT_ARCHIVE_FILE, AUDIT_ARCHIVE_WARNING, auditArchivePartialMessage, type AuditArchiveEntry } from "../../shared/intune/audit-archive"
 import { BlobLeaseError, BlobWriter, type BlobProtection, type ContainerProtection, ReplacementChangedError, wasDeleteConfirmedUnchanged, type ExpectedReplacement } from "./blob-writer"
 import { createRetentionLeaseManager, hardLinksUnsupportedWarning, LEASE_DURATION_MS, LEASE_DURATION_SECONDS, leaseFailureKey, PERMANENT_LEASE_FAILURE_RUNS, permanentLeaseFailureWarning } from "./retention-lease"
 import { RetentionBudget, RetentionBudgetError, RETENTION_LIMITS, type RetentionLimits } from "./retention-budget"
@@ -25,7 +27,7 @@ import { selectTierCopies, type TierCopies } from "./retention-tiers"
 import { RetentionManifestMismatch, verifyHalf, type VerifiedHalf } from "./retention-verification"
 import { GraphSession, type GraphItem, type ReadControl } from "./graph-session"
 import { ReadBudgetError, typeReadBudget, withReadBudget } from "./read-budget"
-import { GRAPH, BlobClaimError, DeleteConditionError, ImmutableBlobError, GraphError, GraphUnansweredError, InventoryDamagedError, ProtectedBlobError, RequestTimeoutError, RetryableStorageError, StorageError, StorageResponseError, LargeStorageError, TokenError, isUnreachable, providerErrorCode, providerStatus, requestFailure, withAbort, withRequestTimeout } from "./request"
+import { GRAPH, REQUEST_TIMEOUT_MS, BlobClaimError, DeleteConditionError, ImmutableBlobError, GraphError, GraphUnansweredError, InventoryDamagedError, ProtectedBlobError, RequestTimeoutError, RetryableStorageError, StorageError, StorageResponseError, LargeStorageError, TokenError, isUnreachable, providerErrorCode, providerStatus, requestFailure, withAbort, withRequestTimeout } from "./request"
 import { RetryDelayError, sleep } from "../graph-retry"
 import { isLocalAccount } from "../storage/blob-emulator"
 import { releaseLocalRetentionGuard } from "../storage/local-blob-store"
@@ -220,6 +222,8 @@ export interface BackupEngineDeps {
   retentionLimits?: RetentionLimits
   retentionProgress?: RetentionProgressStore
   recoveryKeyFingerprint?: () => string
+  /** Whether each backup also saves the tenant's Intune audit events. */
+  archiveIntuneAudit?: (tenantId: string) => boolean
   now?: () => Date
   /** Items read at the same time. Graph throttling (429) pauses every reader. */
   concurrency?: number
@@ -607,8 +611,9 @@ export class BackupEngine {
       timer = setTimeout(() => controller.abort(jobDeadlineError(duration)), duration)
       timer.unref?.()
       // The existing phase keeps its original deadline even in a mixed backup.
+      const ordinaryDeadline = deadline - duration + JOB_DEADLINE_MS
       if (large) { legacyTimer = setTimeout(() => controller.abort(jobDeadlineError()), JOB_DEADLINE_MS); legacyTimer.unref?.() }
-      await this.run(job, request, tokens, controller.signal, deadline, outcome, stopped, () => { if (legacyTimer) clearTimeout(legacyTimer); releaseTurn() }, failedItems, retry)
+      await this.run(job, request, tokens, controller.signal, deadline, outcome, stopped, () => { if (legacyTimer) clearTimeout(legacyTimer); releaseTurn() }, failedItems, retry, ordinaryDeadline)
     }
     // A queued backup cancelled before its turn settles at once instead of holding its tenant
     // until every backup ahead of it has finished. Its place in the chain still waits for those
@@ -702,7 +707,7 @@ export class BackupEngine {
     if (job.results) job.results.coverage = outcomes.coverage
   }
 
-  private async run(job: BackupJob, request: BackupRequest, tokens: RunTokens, signal: AbortSignal, deadline: number, outcome: RunOutcome, stopped: StoppedRun, releaseTurn: () => void, failedItems: FailedItems, retry?: BackupRetry): Promise<void> {
+  private async run(job: BackupJob, request: BackupRequest, tokens: RunTokens, signal: AbortSignal, deadline: number, outcome: RunOutcome, stopped: StoppedRun, releaseTurn: () => void, failedItems: FailedItems, retry?: BackupRetry, ordinaryDeadline = deadline): Promise<void> {
     const started = this.now()
     const startedTick = performance.now()
     const readVersion = (type: IntuneType) => graphVersion(type)
@@ -1207,6 +1212,9 @@ export class BackupEngine {
     const remaining = new Map(lists.filter((list) => list !== null).map((list) => [list.type.folder, list.items.length]))
     const items: BackupItems = {}
     const referencedGroupIds = new Set<string>()
+    let auditEntry: AuditArchiveEntry | undefined
+    let archiveWarning: string | undefined
+    let archiveSent = false
     let assignedGroupsManifest: { file: typeof BACKUP_ASSIGNED_GROUPS_FILE; count: number; sha256: string } | undefined
     const largeItems: LargeIndexes = {}
     const largeSizes: Record<string, number> = {}
@@ -1264,8 +1272,11 @@ export class BackupEngine {
         // Per item fingerprints (by type folder and Intune ID), so backups can be compared without reading every file.
         Items: large ? {} : sortKeys(items),
         ...(!large && assignedGroupsManifest ? { AssignedGroups: assignedGroupsManifest } : {}),
+        ...(!large && auditEntry ? { AuditArchive: auditEntry, ...(auditEntry.to !== started.toISOString() ? { AuditArchivePartial: true } : {}) } : {}),
+        // Also for a run stopped during the upload, whose file may have arrived: retention then knows what it is.
+        ...(!large && !auditEntry && (archiveWarning || archiveSent) ? { AuditArchiveWarning: true } : {}),
         ...(large ? { LargeItems: largeItems, LargeSizes: largeSizes, LargeIndexHashes: sortKeys(largeIndexHashes) } : {}),
-        ...(itemTimeoutWarnings.length ? { Warnings: itemTimeoutWarnings } : {}),
+        ...(itemTimeoutWarnings.length || (!large && archiveWarning) ? { Warnings: [...itemTimeoutWarnings, ...(!large && archiveWarning ? [archiveWarning] : [])] } : {}),
         ...extra,
       }
     }
@@ -1496,6 +1507,40 @@ export class BackupEngine {
             assignedGroupsManifest = { file: BACKUP_ASSIGNED_GROUPS_FILE, count, sha256: createHash("sha256").update(body).digest("hex") }
           }
         }
+      }
+    }
+
+    // Optional, and before the first manifest names it. It has its own circuit and time limit, so a slow
+    // or refused audit log never costs the backup.
+    if (!retry && !isLargeBackup(backupFolder) && types.some(type => moduleForFolder(type.folder)?.module.id === "intune") && (failures === 0 || Object.values(counts).some(count => count > 0)) && this.deps.archiveIntuneAudit?.(request.tenantId)) {
+      // Leaves time for the last write and the manifest.
+      const archiveDeadline = Math.min(ordinaryDeadline - 30_000, Date.now() + 120_000)
+      try {
+        const archiveSignal = AbortSignal.any([network.signal, AbortSignal.timeout(Math.max(0, archiveDeadline - Date.now()))])
+        const archiveNetwork = new NetworkCircuit(3 * concurrency, archiveSignal)
+        const reader = new BlobWriter(fetchImpl, request.storageAccountName, storageToken, archiveNetwork)
+        auditEntry = await archiveIntuneAudit(
+          {
+            list: prefix => reader.list(prefix, "/"),
+            readJson: name => reader.readJson(name),
+            readHashed: name => reader.readForRetention(name),
+            put: (name, body) => {
+              archiveSent = true
+              // As long as any upload may take, within what the ordinary half has left for it.
+              const writeSignal = AbortSignal.any([network.signal, AbortSignal.timeout(Math.max(0, Math.min(REQUEST_TIMEOUT_MS, ordinaryDeadline - 10_000 - Date.now())))])
+              return new BlobWriter(fetchImpl, request.storageAccountName, storageToken, new NetworkCircuit(3 * concurrency, writeSignal)).put(name, body)
+            },
+          },
+          new GraphSession(fetchImpl, graphToken, archiveNetwork, { isolated: true, grantForToken: readGrant }),
+          request.tenantId, backupFolder, started,
+          { signal: archiveSignal, note: message => this.write(job, message, "info") },
+        )
+        if (auditEntry && auditEntry.to !== started.toISOString()) this.write(job, auditArchivePartialMessage(auditEntry.to), "info")
+      } catch (error) {
+        // Every policy is saved by now: only a stopped run ends here. An expired sign-in costs the archive alone.
+        network.signal.throwIfAborted()
+        archiveWarning = `${AUDIT_ARCHIVE_WARNING} ${auditArchiveFailure(error)}`
+        this.write(job, archiveWarning, "warning")
       }
     }
 
@@ -1837,7 +1882,7 @@ export class BackupEngine {
     if (maskedForReader.length) {
       this.write(job, `Saved ${maskedForReader.length} object${maskedForReader.length === 1 ? "" : "s"} with encrypted OMA-URI values masked (****): Microsoft refused the plain-text read, so these copies cannot be restored. A manual backup with your sign-in captures them when Microsoft returns the values.`, "warning")
     }
-    const warnings = failures + retentionWarnings + (groupWarning ? 1 : 0) + (maskedForReader.length ? 1 : 0)
+    const warnings = failures + retentionWarnings + (groupWarning ? 1 : 0) + (archiveWarning ? 1 : 0) + (maskedForReader.length ? 1 : 0)
     results.warnings = warnings
     if (groupWarning) results.assignedGroupsIncomplete = true
     if (unread) {
@@ -2615,7 +2660,7 @@ export class BackupEngine {
       if (!name.startsWith(prefix)) return { kind: "invalid" }
       const rel = name.slice(prefix.length)
       if (!rel || !isSafeArchivePath(rel)) return { kind: "invalid" }
-      if (rel === "metadata.json" || rel === BACKUP_OWNER_FILE || rel === BACKUP_RUN_RECORD_FILE || rel === BACKUP_ASSIGNED_GROUPS_FILE) return { kind: "root" }
+      if (rel === "metadata.json" || rel === BACKUP_OWNER_FILE || rel === BACKUP_RUN_RECORD_FILE || rel === BACKUP_ASSIGNED_GROUPS_FILE || rel === AUDIT_ARCHIVE_FILE) return { kind: "root" }
       const parts = rel.split("/")
       if ((parts[0] === "_index" || parts[0] === "_relations") && parts.length >= 3 && parts[1]) return { kind: "folder", folder: parts[1] }
       if (parts.length === 2 && parts[0] && parts[1] && parts[0] !== "_index" && parts[0] !== "_relations") return { kind: "folder", folder: parts[0] }
