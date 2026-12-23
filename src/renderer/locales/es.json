@@ -4387,6 +4387,7 @@
       "theTenuvaultAppRegistrationMay": "es posible que al registro de aplicación de TenuVault le falte el permiso o su consentimiento del administrador",
       "thisTenantIsNotSet": "Este inquilino no está configurado para ello. Microsoft responde así cuando el producto no tiene licencia en el inquilino o nunca se configuró.",
       "thisTypeNeedsTheBackup": "Este tipo necesita Backup Reader; un administrador que haya iniciado sesión no puede leerlo.",
+      "windows365WasNotRead": "No se ha leído Windows 365. La identidad administrada necesita CloudPC.Read.All.",
       "yourAccountMayHaveNo": "es posible que su cuenta no tenga ningún rol que pueda leerlo"
     },
     "backupOwnership": {

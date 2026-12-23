@@ -1,6 +1,8 @@
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { manifestCoverage } from "../../src/shared/backup-outcomes"
+import { backupReadCoverage, recordedBackupTypes } from "../../src/shared/intune/backup-read-coverage"
 import type { BackupSummary } from "../../src/portal/components/backup/types"
 
 vi.mock("../../src/renderer/components/ServiceBackupNotice", () => ({ ServiceBackupNotice: () => null }))
@@ -119,9 +121,14 @@ describe("Backup Details and coverage", () => {
 
   it("explains the alert rules a Backup Reader leaves out without asking for access", () => {
     const reason = "Microsoft Graph lets only a signed-in admin read this type, so the Backup Reader leaves it out. Manual backups include it."
+    // As the backup list builds it from the manifest of a Backup Reader run.
+    const metadata = {
+      Status: "Success", Coverage: "Complete", Failures: 0, SkippedTypes: ["CloudPcAlertRules"], FailedTypes: [], Scope: { Excluded: [], Included: ["CloudPcProvisioningPolicies"] },
+      Outcomes: [{ Folder: "CloudPcProvisioningPolicies", Outcome: "saved", Saved: 0 }, { Folder: "CloudPcAlertRules", Outcome: "skipped", Cause: "signedIn", Reason: reason, Reader: true }],
+    }
     const text = details(backup({
-      scope: { excluded: [], included: ["CloudPcProvisioningPolicies"], description: "Custom" },
-      coverage: "complete", readableTypes: ["CloudPcProvisioningPolicies"], skippedTypes: ["CloudPcAlertRules"], notRead: ["CloudPcAlertRules"], notReadReasons: { CloudPcAlertRules: reason },
+      scope: { excluded: [], included: recordedBackupTypes(metadata), description: "Custom" }, skippedTypes: metadata.SkippedTypes,
+      ...manifestCoverage(metadata), readableTypes: [...backupReadCoverage(metadata).readable],
     }))
     expect(text).toContain(`Windows 365 alert rules${reason}`)
     expect(text).not.toContain("Needs access")

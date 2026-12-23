@@ -4387,6 +4387,7 @@
       "theTenuvaultAppRegistrationMay": "il manque peut-être à l'inscription d'application TenuVault l'autorisation ou son consentement administrateur",
       "thisTenantIsNotSet": "Ce locataire n'est pas configuré pour cela. Microsoft renvoie cette réponse lorsque le produit n'a pas de licence dans le locataire ou n'a jamais été configuré.",
       "thisTypeNeedsTheBackup": "Ce type nécessite le Backup Reader ; un administrateur connecté ne peut pas le lire.",
+      "windows365WasNotRead": "Windows 365 n'a pas été lu. L'identité managée a besoin de CloudPC.Read.All.",
       "yourAccountMayHaveNo": "votre compte n'a peut-être aucun rôle permettant de le lire"
     },
     "backupOwnership": {

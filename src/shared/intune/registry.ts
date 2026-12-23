@@ -1206,12 +1206,14 @@ export const INTUNE_TYPES: IntuneType[] = [
     // Read-only or derived values, and the deprecated forms of domainJoinConfigurations and windowsSetting.
     readOnly: ["alternateResourceUrl", "cloudPcGroupDisplayName", "createdBy", "lastModifiedBy", "gracePeriodInHours", "scopeIds", "domainJoinConfiguration", "onPremisesConnectionId", "windowsSettings"],
     restorable: cloudPcCreateBlocker,
-    update: (payload) => [patch(Object.fromEntries(PROVISIONING_POLICY_CHANGEABLE.filter((key) => key in payload && !hasUnknownEnum(payload[key]!)).map((key) => [key, payload[key] ?? null])) as Item)],
-    // Graph derives the geography and region group of a named Azure region. With an automatic region they are the
+    // Both need a further role to change, so they are only sent when they differ.
+    update: (payload, _snapshot, current) => [patch(Object.fromEntries(PROVISIONING_POLICY_CHANGEABLE.filter((key) => key in payload && !hasUnknownEnum(payload[key]!)
+      && !((key === "autopatch" || key === "autopilotConfiguration") && key in current && JSON.stringify(payload[key] ?? null) === JSON.stringify(current[key] ?? null))).map((key) => [key, payload[key] ?? null])) as Item)],
+    // Graph derives the geography and region group of a named Azure region or a network connection. With an automatic region they are the
     // admin's own choice, such as for data residency, and the only record of it.
     prepare: (payload) => Array.isArray(payload.domainJoinConfigurations)
       ? { ...payload, domainJoinConfigurations: collection(payload.domainJoinConfigurations).map((join) => {
-        if (!str(join.regionName) || str(join.regionName)!.toLowerCase() === "automatic") return join
+        if (!str(join.onPremisesConnectionId) && (!str(join.regionName) || str(join.regionName).toLowerCase() === "automatic")) return join
         const { geographicLocationType: _location, regionGroup: _group, ...named } = join
         return named
       }) } : payload,

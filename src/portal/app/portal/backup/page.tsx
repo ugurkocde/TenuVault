@@ -757,7 +757,8 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
   const isReadable = (folder: string) => !unavailable && !largeReasons.has(folder) && !unread.has(folder)
     && (!typeForFolder(folder)?.optionalAvailabilityReason || backup.scope?.included?.includes(folder))
     && (readable?.has(folder) ?? (empty.has(folder) || backup.coverage === "complete" || (backup.scope != null && !backup.scope.included && kind === "success" && backup.coverage == null)))
-  const selected = [...included].filter(folder => !excluded.has(folder))
+  const signedInOnly = new Set(backup.signedInOnly ?? [])
+  const selected = [...included].filter(folder => !excluded.has(folder) && !signedInOnly.has(folder))
   const optionalRefusal = (folder: string) => {
     const cause = backup.notReadCauses?.[folder]
     return typeForFolder(folder)?.optionalAvailabilityReason && (cause === "license" || cause === "permission") && backup.notReadReasons?.[folder]
@@ -767,7 +768,8 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
   const leftOut = (folder: string) => excluded.has(folder) || Boolean(backup.scope && !included.has(folder))
   const statusFor = (folder: string, count: number) => {
     // What only a signed-in admin can read is left out with its reason; no permission changes that.
-    if (leftOut(folder)) return (typeForFolder(folder)?.optionalAvailabilityReason && !excluded.has(folder) && uiKnown(backup.notReadReasons?.[folder])) || ui("backup.notIncludedInThisBackup")
+    if (signedInOnly.has(folder)) return uiKnown(backup.notReadReasons?.[folder]) ?? ui("backup.notIncludedInThisBackup")
+    if (leftOut(folder)) return ui("backup.notIncludedInThisBackup")
     if (isReadable(folder)) return count > 0 ? null : ui("backup.noneInTheTenant")
     const reason = largeReasons.get(folder) ?? backup.notReadReasons?.[folder]
     const cause = backup.notReadCauses?.[folder] ?? "unknown"
@@ -792,7 +794,7 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
   const skipped = new Set(backup.skippedTypes ?? [])
   const recordedCoverage = !unavailable && backup.scope?.included !== undefined && backup.readableTypes !== undefined
   const omitted = [...new Set([...unread, ...(recordedCoverage ? selected.filter(folder => !isReadable(folder)) : [])])]
-    .filter(folder => !excluded.has(folder) && !optionalRefusal(folder) && !(typeForFolder(folder)?.optionalAvailabilityReason && leftOut(folder)) && (service === "all" || matchesBackupService(folder, service)))
+    .filter(folder => !excluded.has(folder) && !optionalRefusal(folder) && !signedInOnly.has(folder) && (service === "all" || matchesBackupService(folder, service)))
     .map(folder => {
       const cause = backup.notReadCauses?.[folder]
       const category = cause && cause !== "unknown" ? "access"

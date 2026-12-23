@@ -200,6 +200,12 @@ describe("Windows 365 restore plans", () => {
     const limited = { ...snapshot, domainJoinConfigurations: [residency] }
     expect(buildRestorePlan(types[0]!, limited).create.body).toMatchObject({ domainJoinConfigurations: [residency] })
     expect(buildUpdatePlan(types[0]!, limited, "current")[0]!.body).toMatchObject({ domainJoinConfigurations: [residency] })
+    const hybrid = { ...snapshot, domainJoinConfigurations: [{ domainJoinType: "hybridAzureADJoin", onPremisesConnectionId: "connection", regionName: null, regionGroup: "default", geographicLocationType: null }] }
+    expect(buildRestorePlan(types[0]!, hybrid).create.body.domainJoinConfigurations).toEqual([{ domainJoinType: "hybridAzureADJoin", onPremisesConnectionId: "connection", regionName: null }])
+    // Autopatch and Autopilot settings need a further role, so they are sent only when they change.
+    const autopatch = { ...snapshot, autopatch: { autopatchGroupId: null } }
+    expect(buildUpdatePlan(types[0]!, autopatch, "current", { current: autopatch })[0]!.body).toEqual({ displayName: "Example" })
+    expect(buildUpdatePlan(types[0]!, autopatch, "current", { current: { ...autopatch, autopatch: { autopatchGroupId: "group" } } })[0]!.body).toEqual({ displayName: "Example", autopatch: { autopatchGroupId: null } })
     expect(types[2]!.warnings!({ conditions: [{ conditionCategory: "unknownFutureValue" }] }, {}, {})).toHaveLength(1)
     const setting = { ...snapshot, resetEnabled: true, provisioningSourceType: "unknownFutureValue", crossRegionDisasterRecoverySetting: { crossRegionDisasterRecoveryEnabled: true, disasterRecoveryType: "unknownFutureValue" } }
     expect(restoreBlocker(types[1]!, setting)).toContain("does not hold every value")

@@ -4387,6 +4387,7 @@
       "theTenuvaultAppRegistrationMay": "the TenuVault app registration may lack the permission or its admin consent",
       "thisTenantIsNotSet": "This tenant is not set up for it. Microsoft answers this when the product has no license in the tenant or was never set up.",
       "thisTypeNeedsTheBackup": "This type needs the Backup Reader; a signed-in admin cannot read it.",
+      "windows365WasNotRead": "Windows 365 was not read. The managed identity needs CloudPC.Read.All.",
       "yourAccountMayHaveNo": "your account may have no role that can read it"
     },
     "backupOwnership": {

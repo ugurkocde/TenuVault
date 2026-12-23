@@ -33,6 +33,8 @@ export interface BackupSummary {
   /** Folders of the selected types that were not read in full. */
   maskedItems?: Array<{ Folder: string; Id: string; Name: string }>
   notRead?: string[]
+  /** Folders only a signed-in admin can read, left out by the Backup Reader as documented. */
+  signedInOnly?: string[]
   notReadReasons?: Record<string, string>
   notReadCauses?: Record<string, BackupCoverageIssue>
   readableTypes?: string[]

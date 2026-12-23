@@ -4387,6 +4387,7 @@
       "theTenuvaultAppRegistrationMay": "de TenuVault-app-registratie mist mogelijk de machtiging of de beheerderstoestemming ervoor",
       "thisTenantIsNotSet": "Deze tenant is er niet voor geconfigureerd. Microsoft geeft dit antwoord wanneer het product geen licentie in de tenant heeft of nooit is geconfigureerd.",
       "thisTypeNeedsTheBackup": "Voor dit type is de Backup Reader nodig; een aangemelde beheerder kan het niet lezen.",
+      "windows365WasNotRead": "Windows 365 is niet gelezen. De beheerde identiteit heeft CloudPC.Read.All nodig.",
       "yourAccountMayHaveNo": "uw account heeft mogelijk geen rol die het kan lezen"
     },
     "backupOwnership": {

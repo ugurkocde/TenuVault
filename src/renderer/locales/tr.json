@@ -4387,6 +4387,7 @@
       "theTenuvaultAppRegistrationMay": "TenuVault uygulama kaydında izin veya izin için yönetici onayı eksik olabilir",
       "thisTenantIsNotSet": "Bu kiracı bunun için kurulmamış. Microsoft, ürünün kiracıda lisansı olmadığında veya hiç kurulmadığında bu yanıtı verir.",
       "thisTypeNeedsTheBackup": "Bu tür için Backup Reader gerekir; oturum açmış bir yönetici bu türü okuyamaz.",
+      "windows365WasNotRead": "Windows 365 okunmadı. Yönetilen kimliğin CloudPC.Read.All iznine ihtiyacı var.",
       "yourAccountMayHaveNo": "hesabınızın bunu okuyabilecek bir rolü olmayabilir"
     },
     "backupOwnership": {
