@@ -8,7 +8,7 @@ export class RestoreWriteDeferredError extends RestoreSafetyError {
   constructor(message: string, readonly retryAt?: number, readonly deferralCause?: "throttle" | "proxy" | "role" | "authentication" | "replication") { super(message) }
 }
 export class RestoreWriteRefusedError extends RestoreSafetyError {
-  constructor(status: number) { super(`Microsoft Graph refused this write (${status}). Review restore access in Services in Settings and preview this item again.`) }
+  constructor(readonly status: number) { super(`Microsoft Graph refused this write (${status}). Review restore access in Services in Settings and preview this item again.`) }
 }
 
 export type RestoreOrigin = "restore" | "repair" | "drift" | "sync" | "import" | "cross-tenant"

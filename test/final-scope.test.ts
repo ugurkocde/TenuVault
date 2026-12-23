@@ -8,6 +8,7 @@ import { backupNeed } from "../src/shared/services/modules"
 import { servicePack } from "../src/shared/services/permission-packs"
 import { ModuleSettings } from "../src/main/services/settings"
 import { DirectoryRestoreService, type DirectoryPage } from "../src/main/restore/directory-service"
+import { configurationPayload } from "../src/main/restore/entra-configuration"
 import { restoreFingerprint } from "../src/main/restore/guarded-run"
 import { RecoveryAccounts } from "../src/main/restore/safety-resolvers"
 import { DEFERRED_RESTORE_MESSAGE } from "../src/shared/intune/directory-review-folders"
@@ -47,11 +48,17 @@ it("ignores a retired service setting and extra backup data without reporting de
   expect(restoreMatrixRow(retiredFolder)).toBeUndefined()
 })
 
-it.each([retiredFolder, extraFolder])("refuses restore for %s before connecting", async folder => {
+it.each([retiredFolder, extraFolder, "MdmEnrollmentPolicies", "MamEnrollmentPolicies"])("refuses restore for %s before connecting", async folder => {
   const connection = vi.fn()
   const service = new IdentityRestoreService({} as never, {} as never, connection)
   await expect(service.prepare("tenant", { path: "backup/" + folder + "/item.json" } as never, "update")).rejects.toThrow("backup-only")
   expect(connection).not.toHaveBeenCalled()
+})
+
+it.each(["MdmEnrollmentPolicies", "MamEnrollmentPolicies"])("keeps %s staged without consent or a release builder", folder => {
+  expect(moduleForFolder(folder)!.part.restore.delegated).toBe("unsupported")
+  expect(restoreMatrixRow(folder)?.update?.blockedReason).toContain("signed-in admin")
+  expect(() => configurationPayload(folder, "update", { appliesTo: "none", includedGroups: [] })).toThrow("signed-in admin")
 })
 
 const tenant = "00000000-0000-4000-8000-000000000001"
