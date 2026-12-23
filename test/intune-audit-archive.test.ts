@@ -201,6 +201,16 @@ describe("Intune audit checkpoint recovery", () => {
     assertParity(result, input)
   }, 25_000)
 
+  it("says so as well when the last backup itself is older than the history", async () => {
+    const old = "backup-2025-11-01-120000"
+    const window = { from: "2025-10-01T00:00:00.000Z", to: "2025-11-01T12:00:00.000Z", count: 0 }
+    const input: Fixture = { ...fixture, folders: [old, current], files: { [`${old}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${old}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] } }, pages: wholeYear([fresh]) }
+    const { result } = await runDesktop(false, input)
+    expect(result.window.from).toBe("2025-11-23T12:00:00.000Z")
+    expect(result.notes).toEqual([expect.stringContaining("The last Intune audit archive ended 2025-11-01T12:00:00.000Z")])
+    assertParity(result, input)
+  }, 25_000)
+
   it("skips an event of the very first moment of the overlap that only an older archive holds", async () => {
     // Backups every 30 minutes: the middle one starts where the first ended and leaves that event out.
     const edge = event("edge", "2026-11-23T11:00:00.000Z")
@@ -237,6 +247,7 @@ describe("Intune audit checkpoint recovery", () => {
   it.each([
     ["an empty continuation link", { value: [late], "@odata.nextLink": "" }],
     ["a link to another collection", { value: [late], "@odata.nextLink": "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations?$skiptoken=2" }],
+    ["a link to another period", { value: [late], "@odata.nextLink": `https://graph.microsoft.com/beta/deviceManagement/auditEvents?$filter=${encodeURIComponent("activityDateTime lt 2020-01-01T00:00:00Z")}&$skiptoken=2` }],
   ])("never takes %s for the end of the events", async (_name, page) => {
     const input = { ...fixture, pages: [page, { value: [] }] }
     await expect(runDesktop(false, input)).rejects.toThrow()

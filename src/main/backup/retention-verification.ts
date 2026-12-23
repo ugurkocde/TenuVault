@@ -157,6 +157,8 @@ export async function verifyHalf(storage: BlobWriter, prefix: string, manifest: 
       if (Array.isArray(value)) reject(name)
     } else if (name === AUDIT_ARCHIVE_FILE && manifest?.AuditArchiveWarning === true) {
       // A write without an answer left a file the manifest never named. The backup itself does not need it.
+      // Anything but an archive of this app was put there by somebody else and is never deleted.
+      try { auditArchive(value, (value as { window?: unknown } | null)?.window) } catch { reject(name) }
     } else {
       authenticate(name)
       if (name === BACKUP_ASSIGNED_GROUPS_FILE) continue

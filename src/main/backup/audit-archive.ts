@@ -62,13 +62,13 @@ export async function archiveIntuneAudit(
   const stopped = (name: string) => note(checkpoint === undefined
     ? `Stopped looking for an earlier Intune audit archive at ${name}. The archive starts with the whole history.`
     : `Stopped looking for Intune audit events that are already saved at ${name}. Some may be saved again.`)
-  let gap = false
   for (const prefix of candidates) {
     const name = prefix.replace(/\/$/, "")
     if (name === folder) continue
     const time = Date.parse(parseBackupName(name)?.timestamp ?? "")
     if (!Number.isFinite(time)) continue
-    if (time + 999 < start) break
+    // Without a checkpoint the search goes on past the history, to say which events were missed since the last archive.
+    if (time + 999 < start && checkpoint !== undefined) break
     signal?.throwIfAborted()
     if (Date.now() >= searchEnd) {
       stopped(name)
@@ -109,9 +109,8 @@ export async function archiveIntuneAudit(
     }
     const to = Date.parse(previous.to)
     if (to < start) {
-      if (checkpoint === undefined && !gap) note(`The last Intune audit archive ended ${previous.to}. Intune no longer has the events between then and ${timestamp(start)}, so they are not archived.`)
-      gap = true
-      continue
+      if (checkpoint === undefined) note(`The last Intune audit archive ended ${previous.to}. Intune no longer has the events between then and ${timestamp(start)}, so they are not archived.`)
+      break
     }
     if (to >= end) {
       note(`Skipped ${name} for the Intune audit checkpoint: its archive window ends after this backup started.`)

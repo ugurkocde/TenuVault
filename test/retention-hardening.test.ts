@@ -808,13 +808,14 @@ describe("retention of the Intune audit archive in Azure backups", () => {
     ["a file left by a failed write", { AuditArchiveWarning: true }, true],
     ["an archive that does not match", { AuditArchive: { ...window, sha256: "0".repeat(64) } }, false],
     ["a file nobody names", {}, false],
-  ])("treats %s like any other file of the backup", async (_name, extra, deleted) => {
+    ["another file next to a failed write", { AuditArchiveWarning: true }, false, { notes: "ours" }],
+  ] as Array<[string, object, boolean, object?]>)("treats %s like any other file of the backup", async (_name, extra, deleted, content = data) => {
     const azure = setupAzure({})
     for (const prefix of [older, newer]) {
       azure.folder(prefix)
       azure.seed(`${prefix}metadata.json`, COMPLETE_MANIFEST)
     }
-    azure.seed(older + file, data)
+    azure.seed(older + file, content)
     azure.seed(`${older}metadata.json`, { ...COMPLETE_MANIFEST, ...extra })
     const job = await runBackup(azure.createEngine())
     expect(azure.has(`${older}metadata.json`), job.log.join("\n")).toBe(!deleted)

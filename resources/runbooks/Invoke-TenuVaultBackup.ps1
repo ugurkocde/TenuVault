@@ -3759,13 +3759,13 @@ function Save-TvIntuneAuditArchive {
         $Notes.Add($(if ($null -eq $checkpoint) { "Stopped looking for an earlier Intune audit archive at $name. The archive starts with the whole history." }
             else { "Stopped looking for Intune audit events that are already saved at $name. Some may be saved again." }))
     }
-    $gap = $false
     foreach ($name in @(Get-TvBackupFolders $Context -Deadline $Deadline | Sort-Object -Descending -CaseSensitive -Unique)) {
         if ($name -eq $Folder) { continue }
         $date = [DateTimeOffset]::MinValue
         if (-not [DateTimeOffset]::TryParse((Get-TvBackupTimestamp $name), [ref]$date)) { continue }
         $time = $date.ToUnixTimeMilliseconds()
-        if ($time + 999 -lt $start) { break }
+        # Without a checkpoint the search goes on past the history, to say which events were missed since the last archive.
+        if ($time + 999 -lt $start -and $null -ne $checkpoint) { break }
         if ([DateTime]::UtcNow -ge $searchEnd) { & $addStopped; break }
         $metadata = $null
         try { $metadata = Read-TvPlainJson $Context "$name/metadata.json" -BudgetMs (Get-TvArchiveBudgetMs $searchEnd) }
@@ -3803,9 +3803,8 @@ function Save-TvIntuneAuditArchive {
         }
         $to = $previousTo.ToUnixTimeMilliseconds()
         if ($to -lt $start) {
-            if ($null -eq $checkpoint -and -not $gap) { $Notes.Add("The last Intune audit archive ended $($previous.to). Intune no longer has the events between then and $(ConvertTo-TvArchiveTime $start), so they are not archived.") }
-            $gap = $true
-            continue
+            if ($null -eq $checkpoint) { $Notes.Add("The last Intune audit archive ended $($previous.to). Intune no longer has the events between then and $(ConvertTo-TvArchiveTime $start), so they are not archived.") }
+            break
         }
         if ($to -ge $end) {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive window ends after this backup started.")
@@ -3851,8 +3850,16 @@ function Save-TvIntuneAuditArchive {
                 if ($links.Count -gt 10000) { throw [TvAuditArchiveError]::new("Intune audit listing did not finish.") }
                 $page = Invoke-TvGraphGet $next $GraphToken -BudgetMs (Get-TvArchiveBudgetMs $Deadline)
                 # A page that is not a full answer never counts as the end of the listing.
-                try { $next = Test-TvGraphListPage $page $first $links }
-                catch { throw [TvAuditArchiveError]::new("Graph returned an invalid Intune audit collection.") }
+                try {
+                    $next = Test-TvGraphListPage $page $first $links
+                    # A link to another period would look like the end of this one.
+                    if ($next) {
+                        foreach ($part in ([uri]$next).Query.TrimStart("?").Split("&")) {
+                            $key, $text = $part.Split("=", 2)
+                            if ([uri]::UnescapeDataString($key) -match '^\$?filter$' -and [uri]::UnescapeDataString(([string]$text).Replace("+", " ")) -cne [uri]::UnescapeDataString($filter)) { throw "Another filter." }
+                        }
+                    }
+                } catch { throw [TvAuditArchiveError]::new("Graph returned an invalid Intune audit collection.") }
                 foreach ($event in $page["value"]) {
                     $date = [DateTimeOffset]::MinValue
                     if ($event.id -isnot [string] -or -not $event.id -or $event.activityDateTime -isnot [string] -or
