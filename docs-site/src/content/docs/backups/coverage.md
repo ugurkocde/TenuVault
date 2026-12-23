@@ -3,7 +3,7 @@ title: "What gets backed up"
 description: Backup coverage and exclusions for Entra ID and Intune.
 faq:
   - question: "Which Intune objects does TenuVault back up?"
-    answer: "60 Intune object types in ten areas, including four Windows 365 types available by opt-in. The other areas are device configuration, compliance, endpoint security, scripts and remediations, Windows updates, apps, app protection and configuration, enrollment, and tenant administration. Each object is saved as it is in Microsoft Graph (beta for Intune, v1.0 or beta as declared for Entra), with its settings and, where Intune has them, its assignments. Directory snapshots retain only the documented property allowlists."
+    answer: "64 Intune object types in ten areas, including four Windows 365 types available by opt-in. The other areas are device configuration, compliance, endpoint security, scripts and remediations, Windows updates, apps, app protection and configuration, enrollment, and tenant administration. Each object is saved as it is in Microsoft Graph (beta for Intune, v1.0 or beta as declared for Entra), with its settings and, where Intune has them, its assignments. Directory snapshots retain only the documented property allowlists."
   - question: "Does TenuVault back up app installer files?"
     answer: "Configuration backups save app details, assignments, categories, and dependency and supersedence links, not installers. The separate, free App Backup Windows preview retrieves supported Win32 installer content on an enrolled Windows PC. A captured installer can be restored as a new, unassigned app in the same tenant on every plan, or in another connected tenant with Pro or MSP for that tenant."
   - question: "Are the groups that assignments target backed up?"
@@ -14,12 +14,12 @@ faq:
     answer: "TenuVault skips types it is denied access to, for example when the app registration lacks a permission or its admin consent, or when your Intune role excludes the type. A scheduled backup made by the optional Backup Reader also leaves out device categories and device clean-up rules unless the reader has the optional device inventory permission. The backup log and Backup Details say which types were skipped."
 ---
 
-With every service and opt-in area selected, TenuVault backs up 73 types. To look up an Intune admin center feature by its own name, such as antivirus, Windows LAPS or the Enrollment Status Page, see [Intune admin center coverage](/backups/admin-center-coverage/); the same table is in the app under **Backup & Restore** > **What's covered**. Open **Settings > Services and permissions** to see which types your tenant can read. In **Backup & Restore**, use **Custom** to choose types within the enabled services.
+With every service and opt-in area selected, TenuVault backs up 77 types. To look up an Intune admin center feature by its own name, such as antivirus, Windows LAPS or the Enrollment Status Page, see [Intune admin center coverage](/backups/admin-center-coverage/); the same table is in the app under **Backup & Restore** > **What's covered**. Open **Settings > Services and permissions** to see which types your tenant can read. In **Backup & Restore**, use **Custom** to choose types within the enabled services.
 
 | Service | Available types | Coverage |
 | --- | ---: | --- |
 | Entra ID | 13 | [Device, authentication and terms of use settings](/backups/entra/), opt-in groups and devices, and three [Conditional Access](/backups/conditional-access/) types. |
-| Intune | 60 | [Intune configuration](/backups/intune/) covers policies, updates, scripts, apps, enrollment and tenant administration. |
+| Intune | 64 | [Intune configuration](/backups/intune/) covers policies, updates, scripts, apps, enrollment and tenant administration. |
 
 ## Read the coverage count
 
@@ -167,6 +167,10 @@ Devices are counted as items of the backup, not as policies, and hygiene checks 
 
 | Type | Assignments | Notes |
 | --- | --- | --- |
+| Microsoft Tunnel configurations | No | Replacing a configuration changes live VPN connections. |
+| Microsoft Tunnel sites | No | Restore the configuration first. Servers register through their own agents and are excluded. Install or register them again after recreating a site. |
+| Remote Help settings | No | In-place restore follows Microsoft’s documentation and has not been confirmed in a licensed tenant. |
+| Windows data processor settings | No | A record only. An administrator must personally confirm the Windows license and consent to data processing. |
 | Assignment filters | No | |
 | Scope tags | Yes | Built-in scope tags are skipped |
 | Intune roles | Yes | Custom roles with their role assignments, including members and scopes. Desktop and cloud backups read each assignment separately. If an assignment cannot be read, the role is left out and coverage for Intune roles is incomplete. Built-in roles are under **Built-in Intune roles**. |

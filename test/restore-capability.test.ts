@@ -50,6 +50,10 @@ const ADDED_CAPABILITIES: Record<string, string> = {
   CloudPcUserSettings: "create",
   CloudPcAlertRules: "singleton",
   CloudPcNetworkConnections: "metadata",
+  MicrosoftTunnelConfigurations: "create",
+  MicrosoftTunnelSites: "create",
+  RemoteHelpSettings: "singleton",
+  WindowsDataProcessorSettings: "metadata",
 }
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 

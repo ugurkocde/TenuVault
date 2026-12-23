@@ -678,7 +678,7 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
 
   it("flags deployed runbooks that predate support for the latest Intune types", () => {
     const version = RUNBOOK_VERSION
-    expect.soft(version).toBe("1.16.0")
+    expect.soft(version).toBe("1.17.0")
     expect.soft(cloudRunbookNeedsUpgrade("1.6.1")).toBe(true)
     expect.soft(cloudRunbookNeedsUpgrade("1.5.0")).toBe(true)
     expect(PLAIN_CLOUD_RUNBOOK).toBe("1.2.0")
@@ -811,6 +811,17 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("keeps Tunnel references and records unavailable Remote Help without losing coverage", () => {
+    const run = runPlainFixture().find(entry => entry.scenario === "tunnel")!
+    const saved = (part: string) => JSON.parse(run.calls.find(call => call.method === "Put" && call.uri.includes(part))!.body!)
+    expect(saved("/MicrosoftTunnelConfigurations/")).toEqual({ id: "cfg", displayName: "VPN", ipv6Network: null, routeIncludes: ["route"] })
+    expect(saved("/MicrosoftTunnelSites/")).toEqual({ id: "site", displayName: "Office", microsoftTunnelConfiguration: { id: "cfg", displayName: "VPN" } })
+    expect(saved("/metadata.json")).toMatchObject({
+      Status: "Success", Coverage: "Complete", SkippedTypes: ["RemoteHelpSettings"],
+      Outcomes: expect.arrayContaining([expect.objectContaining({ Folder: "RemoteHelpSettings", Outcome: "skipped", Cause: "license" })]),
+    })
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("only reads Windows 365 when opted in and keeps other coverage complete when it is unavailable", () => {
@@ -1136,7 +1147,7 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
     const desktopHash = createHash("sha256").update(JSON.stringify(comparableSnapshot(expected))).digest("base64").slice(0, 22)
     expect(metadata.Items["AutopilotDevices/ap-1"].hash).toBe(desktopHash)
     // Devices are counted under their own folder, not as policies.
-    expect(metadata.ItemCounts).toMatchObject({ AutopilotDevices: 1, DeviceConfigurations: 1, CompliancePolicySettings: 1, TotalPolicies: 2 })
+    expect(metadata.ItemCounts).toMatchObject({ AutopilotDevices: 1, DeviceConfigurations: 1, CompliancePolicySettings: 1, RemoteHelpSettings: 1, WindowsDataProcessorSettings: 1, TotalPolicies: 4 })
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("leaves the tenant evidence the app's ownership check needs, in complete, failed and in-flight backups", async () => {

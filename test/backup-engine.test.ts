@@ -377,8 +377,8 @@ describe("BackupEngine", () => {
     expect(saved).toMatchObject({ id: "ap-1", serialNumber: "SN-0001", groupTag: "Sales", displayName: "", userPrincipalName: "" })
     for (const left of ["productKey", "deviceAccountPassword", "lastContactedDateTime"]) expect(saved).not.toHaveProperty(left)
     const metadata = JSON.parse((await store.get(account, "intune-backups", `${job.backupFolder}/metadata.json`)).data.toString())
-    expect(metadata.ItemCounts).toMatchObject({ AutopilotDevices: 2, TotalPolicies: 5 })
-    expect(job.totalPolicies).toBe(5)
+    expect(metadata.ItemCounts).toMatchObject({ AutopilotDevices: 2, TotalPolicies: 7 })
+    expect(job.totalPolicies).toBe(7)
   })
 
   it("reads no Autopilot device by ID", async () => {
@@ -403,11 +403,13 @@ describe("BackupEngine", () => {
       "/beta/deviceManagement/configurationPolicies/sc1?$expand=settings": denied,
       // A denied tenant-wide setting is skipped like a denied list, not counted as a failure.
       "/beta/deviceManagement/settings": denied,
+      "/beta/deviceManagement/remoteAssistanceSettings": denied,
+      "/beta/deviceManagement/dataProcessorServiceForWindowsFeaturesOnboarding": denied,
     }))
     const job = await finished(engine, engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: account }).id)
     expect(job.status).toBe("Failed")
     const metadata = JSON.parse((await store.get(account, "intune-backups", `${job.backupFolder}/metadata.json`)).data.toString())
-    expect(metadata).toMatchObject({ Status: "Failed", Failures: 4, SkippedTypes: ["CompliancePolicySettings"] })
+    expect(metadata).toMatchObject({ Status: "Failed", Failures: 4, SkippedTypes: ["CompliancePolicySettings", "RemoteHelpSettings", "WindowsDataProcessorSettings"] })
   })
 
   it("writes the runbook's backup layout to local encrypted storage", async () => {
@@ -423,6 +425,8 @@ describe("BackupEngine", () => {
       "ConfigurationPolicies/Settings catalog.json",
       "DeviceConfigurations/Win_ BitLocker_Encryption (dc2).json",
       "DeviceConfigurations/Win_ BitLocker_Encryption.json",
+      "RemoteHelpSettings/Remote Help settings.json",
+      "WindowsDataProcessorSettings/Windows data processor settings.json",
       "metadata.json",
     ])
     const metadata = JSON.parse(
@@ -435,7 +439,9 @@ describe("BackupEngine", () => {
       CompliancePolicies: 1,
       CompliancePolicySettings: 1,
       ConfigurationPolicies: 1,
-      TotalPolicies: 5,
+      RemoteHelpSettings: 1,
+      WindowsDataProcessorSettings: 1,
+      TotalPolicies: 7,
     })
     expect(metadata.Status).toBe("Success")
     const detail = JSON.parse((await store.get(account, "intune-backups", `${job.backupFolder}/CompliancePolicies/Compliance.json`)).data.toString())

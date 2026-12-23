@@ -135,6 +135,8 @@ export interface IntuneType {
    * `extras` read is stored next to the kept properties, and `neverStored` is removed from them too.
    */
   keep?: string[]
+  /** Preserve explicit nulls and omit absent properties for settings sent back on restore. */
+  keepAsRead?: true
   /** Why a type that always exists is only restored in place, when that is not because it is a tenant-wide setting. */
   inPlaceOnly?: string
   /** The list GET returns every property `keep` names, so backups store the list entry and skip the detail GET. */
@@ -567,6 +569,21 @@ const CLOUD_PC_AVAILABILITY = {
   unavailable: [{ status: 403, code: "accessDenied", message: "Access is denied to the requested resource." }],
   optionalAvailabilityReason: "Windows 365 is not available. The tenant may have no Windows 365 license, or the role may not include Windows 365.",
 }
+
+const TUNNEL_SETTINGS = [
+  "displayName", "description", "network", "ipv6Network", "dnsServers", "defaultDomainSuffix", "routeIncludes", "routeExcludes",
+  "splitDNS", "listenPort", "advancedSettings", "roleScopeTagIds", "disableUdpConnections",
+]
+const TUNNEL_SITE = [
+  "displayName", "description", "publicAddress", "upgradeWindowUtcOffsetInMinutes", "upgradeWindowStartTime",
+  "upgradeWindowEndTime", "upgradeAutomatically", "internalNetworkProbeUrl", "roleScopeTagIds",
+]
+const TUNNEL_WARNING = "Replacing a Microsoft Tunnel configuration or site changes live VPN connections."
+const TUNNEL_REGISTER = "After recreating a site, install or register its servers again."
+export const TUNNEL_MISSING = "The Microsoft Tunnel configuration could not be verified. Restore the configuration before restoring its site."
+export const tunnelConfigurationId = (item: Item) => str((item.microsoftTunnelConfiguration as Item | undefined)?.id).trim()
+const REMOTE_HELP = ["remoteAssistanceState", "allowSessionsToUnenrolledDevices", "blockChat"]
+const selectedProperties = (item: Item, keys: string[]): Item => Object.fromEntries(Object.entries(item).filter(([key]) => keys.includes(key)))
 
 export const INTUNE_TYPES: IntuneType[] = [
   // Device configuration
@@ -1427,6 +1444,65 @@ export const INTUNE_TYPES: IntuneType[] = [
 
   // Tenant administration
   {
+    folder: "MicrosoftTunnelConfigurations",
+    label: "Microsoft Tunnel configurations",
+    area: "Tenant administration",
+    path: "deviceManagement/microsoftTunnelConfigurations",
+    detailEnvelope: { beta: "valueObject" },
+    nameKey: "displayName",
+    // Omit the deprecated routesInclude and routesExclude mirrors and the volatile lastUpdateDateTime.
+    keep: TUNNEL_SETTINGS,
+    keepAsRead: true,
+    restore: "create",
+    prepare: payload => selectedProperties(payload, TUNNEL_SETTINGS),
+    previewWarning: () => TUNNEL_WARNING,
+    warnings: (_snapshot, _written, current) => current ? [TUNNEL_WARNING] : [],
+  },
+  {
+    folder: "MicrosoftTunnelSites",
+    label: "Microsoft Tunnel sites",
+    area: "Tenant administration",
+    path: "deviceManagement/microsoftTunnelSites",
+    detailEnvelope: { beta: "valueObject" },
+    nameKey: "displayName",
+    expand: "microsoftTunnelConfiguration",
+    expandedCollections: [],
+    keep: [...TUNNEL_SITE, "microsoftTunnelConfiguration.id", "microsoftTunnelConfiguration.displayName"],
+    keepAsRead: true,
+    restore: "create",
+    restorable: item => tunnelConfigurationId(item) ? undefined : TUNNEL_MISSING,
+    prepare: payload => {
+      const id = tunnelConfigurationId(payload)
+      if (!id) throw new Error(TUNNEL_MISSING)
+      // The containment property takes a nested reference on both POST and PATCH.
+      return { ...selectedProperties(payload, TUNNEL_SITE), microsoftTunnelConfiguration: { "@odata.type": "#microsoft.graph.microsoftTunnelConfiguration", id } }
+    },
+    previewWarning: () => `${TUNNEL_WARNING} ${TUNNEL_REGISTER}`,
+    warnings: (_snapshot, _written, current) => [current ? TUNNEL_WARNING : TUNNEL_REGISTER],
+  },
+  {
+    folder: "RemoteHelpSettings",
+    label: "Remote Help settings",
+    area: "Tenant administration",
+    path: "deviceManagement/remoteAssistanceSettings",
+    nameKey: "displayName",
+    singleton: { id: "remoteAssistanceSettings", name: "Remote Help settings", properties: REMOTE_HELP },
+    unavailable: [{ status: 403, code: "Forbidden", message: "RemoteAssistService" }],
+    optionalAvailabilityReason: "Remote Help is unavailable. Check the tenant's Remote Help license.",
+    restore: "singleton",
+    update: payload => [{ method: "PATCH", path: "{collection}", body: selectedProperties(payload, REMOTE_HELP), kind: "content" }],
+  },
+  {
+    folder: "WindowsDataProcessorSettings",
+    label: "Windows data processor settings",
+    area: "Tenant administration",
+    path: "deviceManagement/dataProcessorServiceForWindowsFeaturesOnboarding",
+    nameKey: "displayName",
+    singleton: { id: "dataProcessorServiceForWindowsFeaturesOnboarding", name: "Windows data processor settings", properties: ["hasValidWindowsLicense", "areDataProcessorServiceForWindowsFeaturesEnabled"] },
+    restore: "metadata",
+    limitation: "An administrator must personally confirm the Windows license and consent to data processing in Intune.",
+  },
+  {
     folder: "AssignmentFilters",
     detailEnvelope: { beta: "valueObject" },
     label: "assignment filters",
@@ -1747,7 +1823,7 @@ export function itemName(type: IntuneType, item: Item): string {
  * named locations and authentication strengths Conditional Access policies use), and policy sets last
  * because they list other objects. Objects recreated with a new ID are remapped in later snapshots.
  */
-const FIRST = ["ScopeTags", "AssignmentFilters", "RoleDefinitions", "AppCategories", "DeviceCategories", "NotificationTemplates", "ReusablePolicySettings", "NamedLocations", "AuthenticationStrengths"]
+const FIRST = ["ScopeTags", "AssignmentFilters", "RoleDefinitions", "AppCategories", "DeviceCategories", "NotificationTemplates", "ReusablePolicySettings", "NamedLocations", "AuthenticationStrengths", "MicrosoftTunnelConfigurations"]
 const LAST = ["PolicySets"]
 
 export function restoreOrder(paths: string[]): string[] {

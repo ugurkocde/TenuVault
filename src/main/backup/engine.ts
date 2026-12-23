@@ -914,7 +914,7 @@ export class BackupEngine {
       const reason = applicationOnly(type) ? skipReason("appOnly", { service: entry.module.label, mode: tokens.mode, settingsPage: SERVICES_PAGE }) : needed === "unsupported"
         // No permission lets this sign-in read the type, so there is nothing to add.
         ? skipReason("signedIn", { service: entry.module.label, mode: tokens.mode, settingsPage: SERVICES_PAGE })
-        : type.optionalAvailabilityReason ? windows365Permission : missingReadPermission(needed, entry.module.label)
+        : type.area === "Windows 365" ? windows365Permission : missingReadPermission(needed, entry.module.label)
       Object.assign(result(type.folder), { state: "skipped", reason })
       settle(type.folder, { outcome: "skipped", cause: applicationOnly(type) ? "appOnly" : needed === "unsupported" ? "signedIn" : "permission", reason })
       if (reason === windows365Permission) optionalReadNotice(reason)
@@ -938,15 +938,15 @@ export class BackupEngine {
       const checked = moduleForFolder(folder)
       const needed = checked?.part.backup.application
       const reason = cause === "signedIn" ? skipReason("signedIn", { service: "", mode: tokens.mode, settingsPage: SERVICES_PAGE })
-        : type?.optionalAvailabilityReason ? windows365Permission
+        : type?.area === "Windows 365" ? windows365Permission
         : checked?.part.backupPrecheck && needed && needed !== "unsupported" ? missingReadPermission(needed, checked.module.label)
           : "The Backup Reader has no permission for this type. Manual backups include it."
       Object.assign(result(folder), { state: "skipped", reason })
       settle(folder, { outcome: "skipped", cause, reason, reader: true })
       if (reason === windows365Permission) optionalReadNotice(reason)
-      else if (cause === "signedIn" && type?.optionalAvailabilityReason) this.write(job, `Leaving out ${type.label}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`)
+      else if (cause === "signedIn" && type?.area === "Windows 365") this.write(job, `Leaving out ${type.label}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`)
     }
-    const otherReaderExcluded = notReadable.filter(folder => !typeForFolder(folder)?.optionalAvailabilityReason)
+    const otherReaderExcluded = notReadable.filter(folder => typeForFolder(folder)?.area !== "Windows 365")
     if (otherReaderExcluded.length) this.write(job, `Leaving out ${otherReaderExcluded.length} type${otherReaderExcluded.length === 1 ? "" : "s"} the Backup Reader has no permission for: ${otherReaderExcluded.join(", ")}. Manual backups include them.`)
     const expiringCredentials: ExpiringCredential[] = []
     // Each service reads through its own session, so a pause or a refusal of one never holds up another.
@@ -1131,7 +1131,8 @@ export class BackupEngine {
         if (!network.signal.aborted && !resolverFailed && type.optionalAvailabilityReason && error instanceof GraphError && !error.continuationPage) {
           const verdict = classifyAnswer({ status: error.status, ...error.answer }, { mode: tokens.mode, unavailable: type.unavailable ?? [] })
           if (verdict.outcome === "skipped" && verdict.cause === "license") {
-            windows365Refusals.set(type.folder, error)
+            if (type.area === "Windows 365") windows365Refusals.set(type.folder, error)
+            else endType(type, error, true, true, true)
             return
           }
         }
@@ -1179,7 +1180,7 @@ export class BackupEngine {
       }
     }, network.signal)
 
-    const windows365Types = types.filter(type => type.optionalAvailabilityReason)
+    const windows365Types = types.filter(type => type.area === "Windows 365")
     const allWindows365Refused = windows365Refusals.size === windows365Types.length
     for (const type of windows365Types) {
       const error = windows365Refusals.get(type.folder)

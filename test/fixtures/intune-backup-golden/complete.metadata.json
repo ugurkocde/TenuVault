@@ -46,6 +46,10 @@
     "AndroidEnrollmentProfiles": 0,
     "DeviceCategories": 1,
     "TermsAndConditions": 0,
+    "MicrosoftTunnelConfigurations": 0,
+    "MicrosoftTunnelSites": 0,
+    "RemoteHelpSettings": 1,
+    "WindowsDataProcessorSettings": 1,
     "AssignmentFilters": 0,
     "ScopeTags": 1,
     "RoleDefinitions": 0,
@@ -63,7 +67,7 @@
     "ComplianceManagementPartners": 0,
     "RemoteAssistancePartners": 0,
     "ManagedGooglePlay": 0,
-    "TotalPolicies": 8
+    "TotalPolicies": 10
   },
   "Status": "Success",
   "RunbookVersion": "desktop",
@@ -114,6 +118,10 @@
       "AndroidEnrollmentProfiles",
       "DeviceCategories",
       "TermsAndConditions",
+      "MicrosoftTunnelConfigurations",
+      "MicrosoftTunnelSites",
+      "RemoteHelpSettings",
+      "WindowsDataProcessorSettings",
       "AssignmentFilters",
       "ScopeTags",
       "RoleDefinitions",
@@ -171,9 +179,17 @@
       "file": "Script.json",
       "hash": "m5vDYKiHkXZkzRl3+1OaHt"
     },
+    "RemoteHelpSettings/remoteAssistanceSettings": {
+      "file": "Remote Help settings.json",
+      "hash": "AYuWz7aJ/hPD+cAKpybGS3"
+    },
     "ScopeTags/7": {
       "file": "Berlin.json",
       "hash": "lvJFj99DvPg4Hz2yuM3mIt"
+    },
+    "WindowsDataProcessorSettings/dataProcessorServiceForWindowsFeaturesOnboarding": {
+      "file": "Windows data processor settings.json",
+      "hash": "3idWQAFmHTwUJp0xzqczfX"
     }
   }
 }

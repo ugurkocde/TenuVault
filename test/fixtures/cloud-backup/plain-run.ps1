@@ -31,6 +31,7 @@ $script:failReportList = $false
 $script:failCompliance = $false
 $script:maskOma = $false
 $script:failAuditReceipt = $false
+$script:remoteHelpRefused = $false
 $script:windows365DeniedPaths = @()
 $script:graphRoles = $null
 $expansions = Get-Content (Join-Path $PSScriptRoot "expanded-assignments.json") -Raw | ConvertFrom-Json -AsHashtable
@@ -135,6 +136,11 @@ function Invoke-TvHttp {
     $graphPrefix = "https://graph.microsoft.com"
     if ($Uri.StartsWith($graphPrefix)) {
         $endpoint = $Uri.Substring($graphPrefix.Length)
+        if ($script:remoteHelpRefused -and $endpoint -eq "/beta/deviceManagement/remoteAssistanceSettings") {
+            $errorResponse = [TvHttpError]::new(403, "HTTP 403 RemoteAssistService")
+            $errorResponse.GraphCode = "Forbidden"
+            throw $errorResponse
+        }
         if ($script:windows365DeniedPaths -contains $endpoint) {
             $errorResponse = [TvHttpError]::new(403, "HTTP 403 Access is denied to the requested resource.")
             $errorResponse.GraphCode = "accessDenied"
@@ -165,6 +171,10 @@ function Invoke-TvHttp {
         throw [TvHttpError]::new(404, "HTTP 404")
     } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/androidManagedStoreAccountEnterpriseSettings") {
         $text = '{"id":"androidManagedStoreAccountEnterpriseSettings","bindStatus":"notBound"}'
+    } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/remoteAssistanceSettings") {
+        $text = '{"remoteAssistanceState":"disabled","allowSessionsToUnenrolledDevices":false,"blockChat":false}'
+    } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/dataProcessorServiceForWindowsFeaturesOnboarding") {
+        $text = '{"hasValidWindowsLicense":false,"areDataProcessorServiceForWindowsFeaturesEnabled":false}'
     } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/settings") {
         $text = '{"deviceComplianceCheckinThresholdDays":0,"isScheduledActionEnabled":true,"secureByDefault":false,"enhancedJailBreak":false}'
     } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/deviceConfigurations") {
@@ -407,6 +417,19 @@ foreach ($scenario in $scenarios) {
     }
     Write-Output (@{ scenario = $scenario.Name; calls = @($script:calls.ToArray()); output = $output.ToArray(); error = $errorText; compared = $compared } | ConvertTo-Json -Compress -Depth 10)
 }
+
+$script:calls.Clear()
+$script:OutcomeSent = $false
+$script:remoteHelpRefused = $true
+$script:listResponses = @{
+    "/beta/deviceManagement/microsoftTunnelConfigurations" = @{ value = @(@{ id = "cfg"; displayName = "VPN" }) }
+    "/beta/deviceManagement/microsoftTunnelConfigurations/cfg" = @{ id = "cfg"; displayName = "VPN"; ipv6Network = $null; routeIncludes = @("route"); routesInclude = @("route"); lastUpdateDateTime = "today" }
+    "/beta/deviceManagement/microsoftTunnelSites" = @{ value = @(@{ id = "site"; displayName = "Office" }) }
+    '/beta/deviceManagement/microsoftTunnelSites/site?$expand=microsoftTunnelConfiguration' = @{ id = "site"; displayName = "Office"; upgradeAvailable = $true; microsoftTunnelConfiguration = @{ id = "cfg"; displayName = "VPN"; network = "hidden" } }
+}
+$output = @(Invoke-TvBackup)
+Write-Output (@{ scenario = "tunnel"; calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
+$script:remoteHelpRefused = $false
 
 # An opted-in tenant without Windows 365 leaves one availability notice and keeps its other coverage.
 $script:calls.Clear()

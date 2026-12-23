@@ -62,6 +62,8 @@ function tenant(routes: Record<string, GraphRoute> = {}) {
   })
 }
 
+// Keep the cross-version fixtures readable by release 0.5, which rejects files in newer folders.
+const newerSettings = ["RemoteHelpSettings", "WindowsDataProcessorSettings"]
 const INTUNE: ModuleId[] = ["intune"]
 const ALL: ModuleId[] = ["intune", "entra"]
 const reader = (roles: string[], excluded: string[] = []): Partial<BackupEngineDeps> => ({
@@ -175,7 +177,7 @@ const ROWS: Row[] = [
 
 async function seedOld(store: LocalBlobStore, account: string, services: ModuleId[]): Promise<void> {
   await store.createContainer(account, "intune-backups")
-  const held = INTUNE_TYPES.map((type) => type.folder).filter((folder) => services.includes(moduleForFolder(folder)!.module.id) && moduleForFolder(folder)!.area.id !== "windows365")
+  const held = INTUNE_TYPES.map((type) => type.folder).filter((folder) => services.includes(moduleForFolder(folder)!.module.id) && !newerSettings.includes(folder) && moduleForFolder(folder)!.area.id !== "windows365")
   const metadata = { BackupFolder: OLD, Status: "Success", Failures: 0, TenantId: TENANT, Scope: { Excluded: [], Included: held }, SkippedTypes: [], FailedTypes: [] }
   await store.put(account, "intune-backups", `${OLD}/metadata.json`, Buffer.from(JSON.stringify(metadata)), "application/json")
   await store.put(account, "intune-backups", `${OLD}/CompliancePolicies/Compliance.json`, Buffer.from("{}"), "application/json")
@@ -214,7 +216,7 @@ describe("every outcome combination against what reads a backup's result", () =>
     const handed: RunOutcomes[] = []
     const setup = fixture(tenant(row.routes), { services: () => ({ services: row.services }), retentionDays: () => 30, now: () => NOW, onOutcomes: (outcomes) => handed.push(outcomes), ...row.deps })
     await seedOld(setup.store, setup.account, row.oldHolds ?? row.services)
-    const job = await setup.run(row.request)
+    const job = await setup.run({ ...row.request, scope: { excluded: [...newerSettings, ...row.request?.scope?.excluded ?? []] } })
     const metadata = await setup.manifest(job)
 
     // The manifest: the fields release 0.5.x reads, and coverage next to them.
@@ -382,7 +384,7 @@ describe("a run that stops before it finished", () => {
 describe("a backup that crosses versions", () => {
   it("written by this version imports into release 0.5.x with its added fields, and those fields are all it added", async () => {
     const setup = fixture(tenant({ "/beta/deviceManagement/deviceManagementScripts": denied }), { services: () => ({ services: INTUNE }) })
-    const job = await setup.run()
+    const job = await setup.run({ scope: { excluded: newerSettings } })
     const files = await exported(setup, job)
     const metadata = JSON.parse(files.get("metadata.json")!.toString())
     expect(Object.keys(metadata)).toEqual([
@@ -399,7 +401,7 @@ describe("a backup that crosses versions", () => {
 
   it("written by release 0.5.x imports here, and its coverage reads as not recorded instead of incomplete", async () => {
     const setup = fixture(tenant(), { services: () => ({ services: INTUNE }) })
-    const job = await setup.run()
+    const job = await setup.run({ scope: { excluded: newerSettings } })
     // A manifest as the release writes it: the same fields, without the two this version adds.
     const files = await exported(setup, job, ({ Coverage: _coverage, Outcomes: _outcomes, ...release }) => release)
     const reviewed = await reviewArchive(await zipped(files))

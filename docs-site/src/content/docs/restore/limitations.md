@@ -45,6 +45,12 @@ The **Backup & Restore** configuration wizard disables selection for backup-only
 | A file in the backup that is not a known Intune type | "This backup file is not an Intune type TenuVault can restore." | Recreate the object manually in Intune. |
 | A snapshot TenuVault cannot read | "The backup file could not be read." or "This snapshot could not be assessed." | See [Troubleshooting](/troubleshooting/#restore). |
 
+### Microsoft Tunnel and Remote Help
+
+Restore Microsoft Tunnel configurations before their sites. A site cannot be restored if its configuration is missing or unreadable. Replacing either changes live VPN connections. After recreating a site, install or register its servers again.
+
+Remote Help settings can only be restored in place. Restore follows Microsoft’s documentation and has not been confirmed in a licensed tenant.
+
 ### Windows 365
 
 Windows 365 restore requires TenuVault 0.7 or later.

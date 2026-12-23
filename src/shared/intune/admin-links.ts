@@ -183,6 +183,10 @@ export function adminCenterLink(folder: string, id: string, item: Item = {}): Ad
     case "QualityUpdateProfiles":
     case "QualityUpdatePolicies":
     case "DriverUpdateProfiles": return DEVICES("windows10Update")
+    case "MicrosoftTunnelConfigurations":
+    case "MicrosoftTunnelSites":
+    case "RemoteHelpSettings":
+    case "WindowsDataProcessorSettings":
     case "CloudPcProvisioningPolicies":
     case "CloudPcUserSettings":
     case "CloudPcNetworkConnections":

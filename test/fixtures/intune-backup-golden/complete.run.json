@@ -9,7 +9,9 @@
     "DeviceConfigurations/Win_ BitLocker_Encryption (dc2).json": "79c4c63bb59afe67c43f333adbe1b2270253e23e7d59695496c6aa0e32ba97d3",
     "DeviceConfigurations/Win_ BitLocker_Encryption.json": "e2166abee7a82914c5aa610eac640ef275f9dce3f5ebdb71f350a3ba74f2c001",
     "PowerShellScripts/Script.json": "7ecdc6fe6630b8759cea9fb474be77def3b4729ce051b0ed38733d9624422c48",
-    "ScopeTags/Berlin.json": "53d895ea31c7a8727963acbd366699ac0c9eda939c97193363ee1a6cb01c41a6"
+    "RemoteHelpSettings/Remote Help settings.json": "95bf9847840f8af9b1195624cce5ba5ba26543f1ba0d65e14cff459f0a23421f",
+    "ScopeTags/Berlin.json": "53d895ea31c7a8727963acbd366699ac0c9eda939c97193363ee1a6cb01c41a6",
+    "WindowsDataProcessorSettings/Windows data processor settings.json": "e23b1c5e479779c00ce79a66d1d0c38ea21fd2c6acb3977ea034132057ad425b"
   },
   "job": {
     "tenantId": "11111111-1111-1111-1111-111111111111",
@@ -61,6 +63,10 @@
       "Found 0 Android Enterprise enrollment profiles.",
       "Found 1 device categories.",
       "Found 0 terms and conditions.",
+      "Found 0 Microsoft Tunnel configurations.",
+      "Found 0 Microsoft Tunnel sites.",
+      "Found 1 Remote Help settings.",
+      "Found 1 Windows data processor settings.",
       "Found 0 assignment filters.",
       "Found 1 scope tags (1 built-in skipped).",
       "Found 0 Intune roles.",
@@ -85,9 +91,11 @@
       "Backed up 1 Windows PowerShell scripts.",
       "Backed up 1 Windows Autopilot devices.",
       "Backed up 1 device categories.",
+      "Backed up 1 Remote Help settings.",
+      "Backed up 1 Windows data processor settings.",
       "Backed up 1 scope tags.",
       "Removed 1 backup older than 30 days.",
-      "Backup completed: 8 policies and 1 Windows Autopilot devices in 0s."
+      "Backup completed: 10 policies and 1 Windows Autopilot devices in 0s."
     ],
     "backupFolder": "backup-2026-11-10-020000",
     "results": {
@@ -446,6 +454,42 @@
           "found": 0
         },
         {
+          "folder": "MicrosoftTunnelConfigurations",
+          "label": "Microsoft Tunnel configurations",
+          "area": "Tenant administration",
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "MicrosoftTunnelSites",
+          "label": "Microsoft Tunnel sites",
+          "area": "Tenant administration",
+          "state": "empty",
+          "saved": 0,
+          "failed": 0,
+          "found": 0
+        },
+        {
+          "folder": "RemoteHelpSettings",
+          "label": "Remote Help settings",
+          "area": "Tenant administration",
+          "state": "saved",
+          "saved": 1,
+          "failed": 0,
+          "found": 1
+        },
+        {
+          "folder": "WindowsDataProcessorSettings",
+          "label": "Windows data processor settings",
+          "area": "Tenant administration",
+          "state": "saved",
+          "saved": 1,
+          "failed": 0,
+          "found": 1
+        },
+        {
           "folder": "AssignmentFilters",
           "label": "assignment filters",
           "area": "Tenant administration",
@@ -614,11 +658,11 @@
           "message": "Removed 1 backup older than 30 days."
         }
       ],
-      "totalPolicies": 8,
+      "totalPolicies": 10,
       "warnings": 0
     },
     "failures": 0,
-    "totalPolicies": 8,
+    "totalPolicies": 10,
     "failedTypes": [],
     "endTime": "2026-11-10T02:00:00.000Z"
   },
