@@ -191,9 +191,28 @@ describe("Intune audit checkpoint recovery", () => {
     expect(result.archive.body.value).toEqual([one])
     expect(result.reads.map(url => new URL(url).searchParams.get("$top"))).toEqual(["200", "200", "200", "200", "200", "200", "500", "200", "200"])
     assertParity(result, input)
-    // A page that is too large for the memory in Azure shortens the slice as well.
-    if (pwsh) expect(runCloud({ ...input, pages: [...quiet, "oversized", { value: [one] }, { value: [two] }] }).window).toEqual(result.window)
+    if (!pwsh) return
+    // A page too large for the memory in Azure comes in smaller ones, in a short slice without shortening it further.
+    const cloud = runCloud({ ...input, pages: [...quiet, "oversized", "oversized", { value: [one] }, "oversized", { value: [two] }] })
+    expect(cloud.window).toEqual(result.window)
+    expect(cloud.reads.slice(6).map((url: string) => new URL(url).searchParams.get("$top"))).toEqual(["500", "125", "31", "31", "10"])
   }, 40_000)
+
+  it("shortens a crowded long slice before Graph refuses, so a quiet day in it is still saved", async () => {
+    const window = { from: "2026-11-01T10:00:00.000Z", to: "2026-11-01T12:00:00.000Z", count: 0 }
+    const early = event("early", "2026-11-04T00:00:00.000Z")
+    const busy = (page: number): Page => ({ value: [event(`busy-${page}`, "2026-11-05T00:00:00.000Z")], "@odata.nextLink": `${next}${page}` })
+    const input: Fixture = {
+      ...fixture, folders: [previous, current],
+      pages: [...Array.from({ length: 6 }, () => none), busy(1), busy(2), busy(3), busy(4), busy(5), { value: [early] }, busy(6), "503"],
+      files: { [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] } },
+    }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: "2026-11-01T11:30:00.000Z", to: "2026-11-04T10:45:00.000Z", count: 1 })
+    expect(result.archive.body.value).toEqual([early])
+    expect(result.notes).toEqual([expect.stringContaining("stopped with HTTP 503")])
+    assertParity(result, input)
+  }, 30_000)
 
   it("goes on from an archive far behind although many backups after its end hold none", async () => {
     const window = { from: "2026-11-21T11:40:00.000Z", to: "2026-11-21T12:00:00.000Z", count: 0 }

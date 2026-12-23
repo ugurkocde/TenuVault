@@ -29,7 +29,7 @@ function Invoke-TvHttp {
 function Invoke-TvGraphGet {
     param($Path, $Token, $BudgetMs, $MaxBytes)
     if ($BudgetMs -le 0) { throw "Expected a bounded Graph read." }
-    if ($MaxBytes -ne $(if ($Path -match 'top=500$') { 8MB } else { 32MB })) { throw "Expected a page that fits in memory." }
+    if ($MaxBytes -ne 5MB) { throw "Expected a page that fits in memory." }
     $script:reads.Add($Path)
     $page = $fixture.pages[$script:reads.Count - 1]
     if ($page -eq "timeout") { throw [TvAuditBudgetError]::new() }

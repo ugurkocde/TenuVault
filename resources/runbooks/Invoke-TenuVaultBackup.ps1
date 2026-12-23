@@ -85,7 +85,9 @@ $script:AuditArchiveFile = "AuditEvents/auditEvents.json"
 $script:AuditArchiveMaxBytes = 16MB
 $script:AuditArchiveSearchSeconds = 45
 # A page takes about 20 times its size in memory while it is read, and a worker in Azure has 400 MB.
-$script:AuditArchiveLongPageMaxBytes = 8MB
+$script:AuditArchivePageMaxBytes = 5MB
+# A slice longer than a day that needs more pages is read in shorter ones, before Graph refuses and all of it is lost.
+$script:AuditArchiveLongSlicePages = 4
 $script:AuditArchiveWarning = "Intune audit log not archived. The next backup will retry from the last saved archive."
 $script:GraphBeta = "https://graph.microsoft.com/beta"
 $script:Container = "intune-backups"
@@ -3967,14 +3969,15 @@ function Save-TvIntuneAuditArchive {
     # Graph refuses the audit log for about a minute after some 20 to 30 requests, so whole days
     # would need more requests for a quiet month than one backup gets.
     $maxSliceMs = 30 * $dayMs
+    $maxPageSize = 500
     while ($cursor -lt $end) {
         $sliceEnd = [Math]::Min($cursor + $sliceMs, $end)
         $upper = if ($sliceEnd -eq $end) { "le" } else { "lt" }
         $filter = [uri]::EscapeDataString("activityDateTime ge $(ConvertTo-TvArchiveTime $cursor) and activityDateTime $upper $(ConvertTo-TvArchiveTime $sliceEnd)")
-        # Larger pages save requests on long slices. Busy days keep small ones, which need less memory.
         $long = $sliceEnd - $cursor -gt $dayMs
-        $pageSize = if ($long) { 500 } else { 200 }
-        $pageMaxBytes = if ($long) { $script:AuditArchiveLongPageMaxBytes } else { $script:MaxBlobBytes }
+        $pageSize = [Math]::Min($maxPageSize, $(if ($long) { 500 } else { 200 }))
+        $pages = 0
+        $reading = $false
         $next = "$script:GraphBeta/deviceManagement/auditEvents?`$filter=$filter&`$top=$pageSize"
         $first = [uri]$next
         $links = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -3986,7 +3989,11 @@ function Save-TvIntuneAuditArchive {
         try {
             while ($next) {
                 if ($links.Count -gt 10000) { throw [TvAuditArchiveError]::new("Intune audit listing did not finish.") }
-                $page = Invoke-TvGraphGet $next $GraphToken -BudgetMs (Get-TvArchiveBudgetMs $Deadline) -MaxBytes $pageMaxBytes
+                $reading = $true
+                $page = Invoke-TvGraphGet $next $GraphToken -BudgetMs (Get-TvArchiveBudgetMs $Deadline) -MaxBytes $script:AuditArchivePageMaxBytes
+                $reading = $false
+                $pages++
+                if ($long -and $pages -gt $script:AuditArchiveLongSlicePages) { throw [TvOversizedError]::new("The slice has too many pages.") }
                 # A page that is not a full answer never counts as the end of the listing.
                 try {
                     $next = Test-TvGraphListPage $page $first $links
@@ -4024,9 +4031,15 @@ function Save-TvIntuneAuditArchive {
             if (-not $size -and -not $refused -and $_.Exception -isnot [TvAuditBudgetError]) { throw }
             $events.SetLength($sliceStart)
             $count = $sliceCount
-            # A long slice that does not fit is read again in shorter ones, down to a day, so the archive still fills up.
-            $shorten = $size -and $long
-            if (-not $shorten -and $cursor -gt [Math]::Max($start, [long]$checkpoint)) {
+            # Not the slice but one page was too large for the memory: the same events come in smaller pages.
+            $smallerPages = $size -and $reading -and $pageSize -gt 10
+            if ($smallerPages) { $maxPageSize = [Math]::Max(10, [int][Math]::Floor($pageSize / 4)) }
+            if ($size -and $long) {
+                $sliceMs = $maxSliceMs = [Math]::Max($dayMs, [long][Math]::Floor(($sliceEnd - $cursor) / 4))
+                continue
+            }
+            if ($smallerPages) { continue }
+            if ($cursor -gt [Math]::Max($start, [long]$checkpoint)) {
                 if ($refused) {
                     $reason = if ($_.Exception.Status) { "with HTTP $($_.Exception.Status)" } else { "because Microsoft Graph did not answer" }
                     $Notes.Add("Reading the Intune audit log stopped $reason. The events read before that are saved, and the next backup continues from there.")
@@ -4035,7 +4048,7 @@ function Save-TvIntuneAuditArchive {
             }
             if (-not $size -or $sliceEnd - $cursor -le 1000) { throw }
             $sliceMs = [Math]::Max(1000L, [long][Math]::Floor(($sliceEnd - $cursor) / 2))
-            $maxSliceMs = [Math]::Max($dayMs, $sliceMs)
+            $maxSliceMs = $dayMs
             continue
         }
         $seen.UnionWith($sliceIds)

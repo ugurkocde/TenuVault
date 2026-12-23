@@ -10,6 +10,8 @@ import { GRAPH, GraphError, GraphUnansweredError, RequestTimeoutError, StorageEr
 
 const DAY_MS = 24 * 60 * 60_000
 const MIN_SLICE_MS = 1_000
+/** A slice longer than a day that needs more pages is read in shorter ones, before Graph refuses and all of it is lost. */
+const LONG_SLICE_PAGES = 4
 const timestamp = (time: number) => new Date(time).toISOString()
 
 class ArchiveError extends Error {}
@@ -213,14 +215,16 @@ export async function archiveIntuneAudit(
     const sliceEnd = Math.min(cursor + sliceMs, end)
     const upper = sliceEnd === end ? "le" : "lt"
     const filter = encodeURIComponent(`activityDateTime ge ${timestamp(cursor)} and activityDateTime ${upper} ${timestamp(sliceEnd)}`)
-    // Larger pages save requests on long slices. Azure Automation has too little memory for them on busy days.
-    const pageSize = sliceEnd - cursor > DAY_MS ? 500 : 200
+    const long = sliceEnd - cursor > DAY_MS
+    const pageSize = long ? 500 : 200
+    let pages = 0
     const slice = new Map<string, string>()
     let sliceBytes = 0
     try {
       signal?.throwIfAborted()
       for await (const page of graph.pages(`${GRAPH}/beta/deviceManagement/auditEvents?$filter=${filter}&$top=${pageSize}`)) {
         signal?.throwIfAborted()
+        if (long && ++pages > LONG_SLICE_PAGES) throw new ArchiveSizeError()
         for (const event of page) {
           const at = Date.parse(String(event?.activityDateTime))
           if (typeof event?.id !== "string" || !event.id || !Number.isFinite(at)) throw new ArchiveError("Invalid Intune audit event.")
@@ -237,16 +241,18 @@ export async function archiveIntuneAudit(
       const timedOut = signal?.aborted || error instanceof RequestTimeoutError || (error instanceof Error && error.name === "TimeoutError")
       const refused = !timedOut && (error instanceof GraphError || error instanceof GraphUnansweredError || error instanceof RetryDelayError || error instanceof TokenError)
       if (!size && !timedOut && !refused) throw error
-      // A long slice that does not fit is read again in shorter ones, down to a day, so the archive still fills up.
-      const shorten = size && sliceEnd - cursor > DAY_MS
-      if (!shorten && cursor > Math.max(start, checkpoint ?? start)) {
+      if (size && long) {
+        sliceMs = maxSliceMs = Math.max(DAY_MS, Math.floor((sliceEnd - cursor) / 4))
+        continue
+      }
+      if (cursor > Math.max(start, checkpoint ?? start)) {
         if (refused) note(`Reading the Intune audit log stopped ${error instanceof GraphError ? `with HTTP ${error.status}` : error instanceof RetryDelayError ? "because Microsoft Graph asked for a longer pause" : error instanceof TokenError ? "because the sign-in ended" : "because Microsoft Graph did not answer"}. The events read before that are saved, and the next backup continues from there.`)
         break
       }
       if (!size || sliceEnd - cursor <= MIN_SLICE_MS) throw error
       // An unusually dense start can still advance the checkpoint in a smaller interval.
       sliceMs = Math.max(MIN_SLICE_MS, Math.floor((sliceEnd - cursor) / 2))
-      maxSliceMs = Math.max(DAY_MS, sliceMs)
+      maxSliceMs = DAY_MS
       continue
     }
     for (const [id, json] of slice) {
