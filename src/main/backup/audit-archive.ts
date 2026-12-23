@@ -4,6 +4,7 @@ import { parseBackupName } from "../../shared/intune/backup-names"
 import { createHash } from "node:crypto"
 import type { BlobListing, BlobWriter } from "./blob-writer"
 import type { GraphSession } from "./graph-session"
+import { RetryDelayError } from "../graph-retry"
 import { GRAPH, GraphError, GraphUnansweredError, RequestTimeoutError, StorageError, TokenError } from "./request"
 
 const DAY_MS = 24 * 60 * 60_000
@@ -173,10 +174,10 @@ export async function archiveIntuneAudit(
     } catch (error) {
       const size = error instanceof ArchiveSizeError
       const timedOut = signal?.aborted || error instanceof RequestTimeoutError || (error instanceof Error && error.name === "TimeoutError")
-      const refused = !timedOut && (error instanceof GraphError || error instanceof GraphUnansweredError)
+      const refused = !timedOut && (error instanceof GraphError || error instanceof GraphUnansweredError || error instanceof RetryDelayError || error instanceof TokenError)
       if (!size && !timedOut && !refused) throw error
       if (cursor > Math.max(start, checkpoint ?? start)) {
-        if (refused) note(`Reading the Intune audit log stopped ${error instanceof GraphError ? `with HTTP ${error.status}` : "because Microsoft Graph did not answer"}. The events read before that are saved, and the next backup continues from there.`)
+        if (refused) note(`Reading the Intune audit log stopped ${error instanceof GraphError ? `with HTTP ${error.status}` : error instanceof RetryDelayError ? "because Microsoft Graph asked for a longer pause" : error instanceof TokenError ? "because the sign-in ended" : "because Microsoft Graph did not answer"}. The events read before that are saved, and the next backup continues from there.`)
         break
       }
       if (!size || sliceEnd - cursor <= MIN_SLICE_MS) throw error

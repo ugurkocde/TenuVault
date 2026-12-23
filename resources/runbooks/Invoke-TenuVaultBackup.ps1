@@ -3851,12 +3851,16 @@ function Save-TvIntuneAuditArchive {
                 # A page that is not a full answer never counts as the end of the listing.
                 try {
                     $next = Test-TvGraphListPage $page $first $links
-                    # A link to another period would look like the end of this one.
+                    # A link to another period would look like the end of this one, and one without the filter gets it back.
                     if ($next) {
+                        $filtered = $false
                         foreach ($part in ([uri]$next).Query.TrimStart("?").Split("&")) {
                             $key, $text = $part.Split("=", 2)
-                            if ([uri]::UnescapeDataString($key) -match '^\$?filter$' -and [uri]::UnescapeDataString(([string]$text).Replace("+", " ")) -cne [uri]::UnescapeDataString($filter)) { throw "Another filter." }
+                            if ([uri]::UnescapeDataString($key) -notmatch '^\$?filter$') { continue }
+                            if ([uri]::UnescapeDataString(([string]$text).Replace("+", " ")) -cne [uri]::UnescapeDataString($filter)) { throw "Another filter." }
+                            $filtered = $true
                         }
+                        if (-not $filtered) { $next += "$(if (([uri]$next).Query) { "&" } else { "?" })`$filter=$filter" }
                     }
                 } catch { throw [TvAuditArchiveError]::new("Graph returned an invalid Intune audit collection.") }
                 foreach ($event in $page["value"]) {
@@ -4524,6 +4528,8 @@ function Invoke-TvBackup {
                     AuthMode = "app-only"; Items = $sortedItems; Error = $reason
                 }
                 if ($BackupProfile) { $failed.Profile = $BackupProfile }
+                # The audit archive may be there. A failed backup is never where the next archive continues, so it is only marked for retention.
+                if ($archive -or $archiveWarning) { $failed.AuditArchiveWarning = $true }
                 if ($notReadable.Count) { $failed.AppOnlyExcludedTypes = $notReadable }
                 if ($maskedItems.Count) { $failed.MaskedSecretItems = @($maskedItems) }
                 Set-TvBlob $storageAccount "$backupFolder/metadata.json" ($failed | ConvertTo-Json -Depth 100) $storageToken -CreateOnly

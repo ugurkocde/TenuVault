@@ -32,6 +32,7 @@ function Invoke-TvGraphGet {
     $script:reads.Add($Path)
     $page = $fixture.pages[$script:reads.Count - 1]
     if ($page -eq "timeout") { throw [TvAuditBudgetError]::new() }
+    if ($page -eq "429") { throw [TvHttpError]::new(429, "Too many requests") }
     if ($page -eq "503") { throw [TvHttpError]::new(503, "Busy") }
     if (-not $page) { throw "Unexpected Graph request." }
     return $page

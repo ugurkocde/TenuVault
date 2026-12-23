@@ -1164,7 +1164,7 @@ describe("Secondary cloud backup copies", () => {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/plain-run.ps1", import.meta.url))
     const runs = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-SecondaryCopyTests"], { encoding: "utf8", timeout: 60_000 })
       .trim().split(/\r?\n/).map((line) => JSON.parse(line) as Run & { scenario: string; copyAttempts: number })
-    expect(runs.map((run) => run.scenario)).toEqual(["verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "audit-leftover", "audit-late", "audit-ca-only", "off"])
+    expect(runs.map((run) => run.scenario)).toEqual(["verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "audit-leftover", "audit-late", "audit-ca-only", "audit-manifest-lost", "off"])
     // A lost answer for the claim or the manifest does not turn a complete copy into a failed one.
     for (const name of ["manifest-retry", "owner-retry"]) {
       const run = runs.find((entry) => entry.scenario === name)!
@@ -1183,7 +1183,12 @@ describe("Secondary cloud backup copies", () => {
       expect(run.calls.some((call) => call.uri.includes("/deviceManagement/auditEvents?")), name).toBe(reads)
       expect(run.calls.some((call) => call.uri.includes("stcontosorecovery") && call.uri.includes("auditEvents.json")), name).toBe(false)
     }
-    for (const run of runs.filter((entry) => !["manifest-retry", "owner-retry", "audit-leftover", "audit-late", "audit-ca-only"].includes(entry.scenario))) {
+    // The archive is there, but the backup that should name it failed: retention still knows the file.
+    const lost = runs.find((entry) => entry.scenario === "audit-manifest-lost")!.calls.filter((call) => call.method === "Put" && call.uri.startsWith(BACKUP_CONTAINER_URL) && call.uri.endsWith("/metadata.json"))
+    const failed = JSON.parse(lost.at(-1)!.body!)
+    expect(failed).toMatchObject({ Status: "Failed", AuditArchiveWarning: true })
+    expect(failed).not.toHaveProperty("AuditArchive")
+    for (const run of runs.filter((entry) => !["manifest-retry", "owner-retry", "audit-leftover", "audit-late", "audit-ca-only", "audit-manifest-lost"].includes(entry.scenario))) {
       const profile = run.scenario === "profile"
       const verified = run.scenario === "verified" || run.scenario === "data-retry" || run.scenario === "audit" || profile
       const primaryWarnings = run.scenario === "primary-warnings"
