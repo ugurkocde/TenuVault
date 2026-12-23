@@ -6695,7 +6695,7 @@
       "notRestored": "Niet hersteld",
       "notRestoredOrNotFound": "Niet hersteld of niet gevonden",
       "notSetIntuneUses": "Niet ingesteld (Intune gebruikt {{1}})",
-      "offByDefaultRecordsAuthority": "Standaard uitgeschakeld. Legt de instellingen van instanties vast en controleert de vervaldatum van actieve instanties. Ondertekeningsaanvragen, eindcertificaten en versies zijn uitgesloten.",
+      "offByDefaultRecordsAuthority": "Standaard uitgeschakeld. Legt de instellingen van instanties vast en controleert de vervaldatum van actieve en verlopen instanties. Ondertekeningsaanvragen, eindcertificaten en versies zijn uitgesloten.",
       "offByDefaultTurnOn": "Standaard uitgeschakeld. Schakel Windows 365 in onder Services en machtigingen.",
       "olderTemplateProfilesAreBacked": "{{1}} Van oudere sjabloonprofielen wordt een back-up gemaakt bij Beveiligingsbasislijnen en sjabloonprofielen.",
       "oneCollectionHoldsEveryEnrollment": "Eén verzameling bevat elk subtype van de inschrijvingsconfiguratie. Tenantstandaarden worden ter plaatse vervangen.",

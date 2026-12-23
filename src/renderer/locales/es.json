@@ -6695,7 +6695,7 @@
       "notRestored": "No restaurado",
       "notRestoredOrNotFound": "No restaurado o no encontrado",
       "notSetIntuneUses": "Sin establecer (Intune usa {{1}})",
-      "offByDefaultRecordsAuthority": "Desactivado de forma predeterminada. Registra la configuración de las entidades y comprueba la caducidad de las activas. Se excluyen solicitudes de firma, certificados de entidad final y versiones.",
+      "offByDefaultRecordsAuthority": "Desactivado de forma predeterminada. Registra la configuración de las entidades y comprueba la caducidad de las activas y las caducadas. Se excluyen solicitudes de firma, certificados de entidad final y versiones.",
       "offByDefaultTurnOn": "Desactivado de forma predeterminada. Active Windows 365 en Servicios y permisos.",
       "olderTemplateProfilesAreBacked": "{{1}} Los perfiles de plantilla anteriores se incluyen en la copia de seguridad con las líneas base de seguridad y los perfiles de plantilla.",
       "oneCollectionHoldsEveryEnrollment": "Una sola colección contiene todos los subtipos de configuración de inscripción. Los valores predeterminados del inquilino se reemplazan directamente.",

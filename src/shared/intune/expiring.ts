@@ -1,7 +1,7 @@
 import type { Item } from "./registry"
 
 /**
- * Backups check the Apple MDM push certificate, Apple VPP tokens, iOS app provisioning profiles and active Cloud PKI authorities
+ * Backups check the Apple MDM push certificate, Apple VPP tokens, iOS app provisioning profiles and active or expired Cloud PKI authorities
  * for expiry. Alerts include names and expiry dates and omit the credentials themselves.
  * An expired push certificate stops Apple devices from checking in until it is renewed with the same
  * Apple ID. An expired VPP token stops app licensing and updates. An expired provisioning profile
@@ -24,7 +24,8 @@ const FOLDERS = new Set<string>(["ApplePushCertificate", "VppTokens", "IosProvis
 export function credentialExpiry(folder: string, snapshot: Item, name: string): ExpiringCredential | undefined {
   if (!FOLDERS.has(folder)) return undefined
   const authority = folder === "CloudPkiAuthorities"
-  if (authority && snapshot.certificationAuthorityStatus !== "active") return undefined
+  const status = snapshot.certificationAuthorityStatus
+  if (authority && status !== "active" && status !== "expired") return undefined
   const expiresAt = authority ? snapshot.validityEndDateTime : snapshot.expirationDateTime
   const id = snapshot.id
   if (typeof expiresAt !== "string" || expiresAt.startsWith("0001-01-01") || !Number.isFinite(Date.parse(expiresAt))) return undefined

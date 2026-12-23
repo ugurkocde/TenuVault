@@ -59,7 +59,7 @@ In TenuVault 0.7 or later, turn on **Include Cloud PKI in backups** under **Sett
 
 | Type | Assignments | Notes |
 | --- | --- | --- |
-| Cloud PKI certification authorities | No | A record of authority settings, status and validity dates for comparison. Backups exclude signing requests, leaf certificates and versions. Desktop backups [warn about expiry](/notifications/) for active authorities only. |
+| Cloud PKI certification authorities | No | A record of authority settings, status and validity dates for comparison. Backups exclude signing requests, leaf certificates and versions. Desktop backups [warn about expiry](/notifications/) only for authorities with an active or expired status. |
 
 ### Windows 365
 

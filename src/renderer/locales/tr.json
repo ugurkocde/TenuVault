@@ -6695,7 +6695,7 @@
       "notRestored": "Geri yüklenmedi",
       "notRestoredOrNotFound": "Geri yüklenmedi veya bulunamadı",
       "notSetIntuneUses": "Ayarlanmamış (Intune şunu kullanır: {{1}})",
-      "offByDefaultRecordsAuthority": "Varsayılan olarak kapalıdır. Yetkili ayarlarını kaydeder ve etkin yetkililerin geçerlilik süresini denetler. İmzalama istekleri, uç sertifikalar ve sürümler dahil edilmez.",
+      "offByDefaultRecordsAuthority": "Varsayılan olarak kapalıdır. Yetkili ayarlarını kaydeder ve etkin veya süresi dolmuş yetkililerin geçerlilik süresini denetler. İmzalama istekleri, uç sertifikalar ve sürümler dahil edilmez.",
       "offByDefaultTurnOn": "Varsayılan olarak kapalıdır. Windows 365'i Hizmetler ve izinler altında açın.",
       "olderTemplateProfilesAreBacked": "{{1}} Eski şablon profilleri, güvenlik temelleri ve şablon profilleriyle birlikte yedeklenir.",
       "oneCollectionHoldsEveryEnrollment": "Tüm kayıt yapılandırması alt türleri tek bir koleksiyonda bulunur. Kiracı varsayılanları yerinde değiştirilir.",
