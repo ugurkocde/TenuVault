@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
 import { backupHealth, latestComplete, normalizeBackupStatus, type BackupState } from "../../../portal/lib/backup-health"
+import { isAllowedWebhookHeaderName } from "../../../shared/notifications/webhook-presets"
 import type { WorkSignal } from "../contracts"
 
 /**
@@ -362,8 +363,6 @@ export function localNotificationText(tenantName: string | null, findings: Healt
   }
 }
 
-const FORBIDDEN_HEADERS = new Set(["host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect"])
-
 /** Whether a dotted IPv4 address is loopback, private (RFC 1918), CGNAT, link-local (including cloud metadata) or "this network". */
 function privateIpv4(address: string): boolean {
   const [a = 0, b = 0] = address.split(".").map(Number)
@@ -415,7 +414,7 @@ export function validateWebhookUrl(value: string): { ok: true; url: string } | {
 export function validateHeader(name: string | null, value: string | null): { ok: true } | { ok: false; error: string } {
   if (!name && !value) return { ok: true }
   if (!name || !value) return { ok: false, error: "Enter both the header name and its value, or neither." }
-  if (!/^[A-Za-z0-9-]{1,64}$/.test(name) || FORBIDDEN_HEADERS.has(name.toLowerCase())) return { ok: false, error: "The header name is not allowed." }
+  if (!isAllowedWebhookHeaderName(name)) return { ok: false, error: "The header name is not allowed." }
   if (value.length > 2000 || /[\r\n\0]/.test(value)) return { ok: false, error: "The header value is invalid." }
   return { ok: true }
 }

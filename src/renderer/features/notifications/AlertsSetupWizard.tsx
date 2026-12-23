@@ -438,7 +438,7 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
   const portalDestination =
     watcherDestination === "teams" ? ui("notifications.theSameTeamsWorkflowsUrl")
     : watcherDestination === "email" ? ui("notifications.theSameMailSenderRecipients")
-    : watcherDestination === "webhook" ? ui("notifications.theSameWebhookUrlAs", { settings: webhookTemplateValues(reusedChannel) })
+    : watcherDestination === "webhook" ? ui("notifications.theSameWebhookUrlAs", { settings: webhookTemplateValues(reusedChannel) ?? "" })
     : ui("notifications.theSameDestinationAsHere")
   const portalValues = {
     resourceGroup: tenant.resources?.resourceGroupName && tenant.resources.resourceGroupName !== "local" ? tenant.resources.resourceGroupName : ui("notifications.theStorageAccountsResourceGroup"),
@@ -660,8 +660,8 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
                   <Input className="mt-1" type="email" autoComplete="email" spellCheck={false} placeholder={destination === "email" && email.trim() ? email.trim() : "name@contoso.com"} value={alertEmail} onChange={(event) => setAlertEmail(event.target.value)} />
                   <span className="mt-1 block text-xs text-gray-600">{ui("notifications.azureMonitorMailsThisAddressWhen")}</span>
                 </label>
-                {watcherDestination === "webhook" && usesReservedHeader(reusedChannel) ? (
-                  <p className="text-sm text-red-700" role="alert">{uiKnown(RESERVED_HEADER_MESSAGE)}</p>
+                {command === null || (watcherDestination === "webhook" && usesReservedHeader(reusedChannel)) ? (
+                  <p className="text-sm text-red-700" role="alert">{uiKnown(command === null ? "The header name is not allowed." : RESERVED_HEADER_MESSAGE)}</p>
                 ) : (<>
                 <div className="space-y-2">
                   <p className="text-sm text-gray-800">

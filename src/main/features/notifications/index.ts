@@ -566,8 +566,8 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const externalWatcher = bool(body, "externalWatcher")
       if (externalWatcher !== undefined) change.externalWatcher = externalWatcher
       // This computer stops polling for the mass change alert, so the watcher has to know it. Asked now: the last check can be of an older runbook.
-      if (externalWatcher && !auditWatchOf(deps, tenantId)?.externalWatcher && deps.watcherHeartbeat && rulesOf(deps, tenantId).some((rule) => rule.enabled && rule.eventTypes.includes(MASS_CHANGE_EVENT))) {
-        const heartbeat = await deps.watcherHeartbeat(tenantId).catch(() => null)
+      if (externalWatcher && !auditWatchOf(deps, tenantId)?.externalWatcher && rulesOf(deps, tenantId).some((rule) => rule.enabled && rule.eventTypes.includes(MASS_CHANGE_EVENT))) {
+        const heartbeat = await deps.watcherHeartbeat?.(tenantId).catch(() => null)
         if (heartbeat?.status !== "ok" || !heartbeat.runbookVersion || !versionAtLeast(heartbeat.runbookVersion, MASS_CHANGE_RUNBOOK_VERSION)) {
           throw new FeatureError("The mass change alert needs a watcher with runbook 1.9.0 or later, and that could not be confirmed. Run the watcher setup again and start it once, or turn the alert off first.", 409)
         }

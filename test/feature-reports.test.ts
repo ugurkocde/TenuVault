@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { afterScheduledBackup, alertOnBackupComparison, MAX_AUDIT_PAGES, MAX_REPORTS, readAudit, retentionStart, routes } from "../src/main/features/reports"
 import { routes as notificationRoutes } from "../src/main/features/notifications"
-import { outboxOf } from "../src/main/features/notifications/service"
+import { outboxOf, saveAuditWatch } from "../src/main/features/notifications/service"
 import { DOMAINS } from "../src/main/features/domains"
 import type { Drift, DriftResult } from "../src/shared/intune/drift"
 import { fillText, setSpeaker } from "../src/shared/localize"
@@ -588,6 +588,18 @@ describe("mass change alerts after backup", () => {
     }])
     expect(w.apiCalls[0]).toEqual({ path: "/api/detect-drifts", body: { comparison: backup, documentItems: false } })
     expect(w.graphCalls).toEqual([])
+  })
+
+  it("skips backup mass change alerts when an Azure watcher owns alerts", async () => {
+    const w = world()
+    const notifications = notificationRoutes(w.deps)
+    const request = (action: string, body: Record<string, unknown>) => call(notifications, "/api/notifications", { action, tenantId: TENANT_A, ...body })
+    const channel = (await request("add-channel", { title: "Local", kind: "local" })).body.channel
+    expect((await request("add-rule", { title: "Mass change", eventTypes: ["intune.massChange"], channelIds: [channel.id], massChange: { deleted: null, changed: 1, changeTypes: ["updated"] } })).status).toBe(200)
+    saveAuditWatch(w.deps, TENANT_A, { externalWatcher: true }, { actor: null, reason: "setup" })
+    await alertOnBackupComparison(w.deps, TENANT_A, "backup-2026-11-06-020000")
+    expect(outboxOf(w.deps, TENANT_A)).toEqual([])
+    expect(w.apiCalls).toEqual([])
   })
 
   it("does not count Entra ID policies as Intune policies", async () => {

@@ -7,7 +7,7 @@
  * and the app records the result.
  */
 import type { WebhookFormat } from "./formats"
-import { channelFormat, isReservedHeader, WEBHOOK_PRESET_INFO, type WebhookPreset } from "./webhook-presets"
+import { channelFormat, isAllowedWebhookHeaderName, isReservedHeader, WEBHOOK_PRESET_INFO, type WebhookPreset } from "./webhook-presets"
 import type { AlertConditions, AlertDelivery } from "./alerts"
 import { EMPTY_CONDITIONS } from "./alerts"
 import type { NotificationEventType, NotificationSeverity } from "./envelope"
@@ -164,10 +164,15 @@ export interface WatcherSetupWebhook { preset?: WebhookPreset; format?: WebhookF
 /** The kind of destination the Azure watcher must be given to send where the desktop sends. */
 export type WatcherSetupDestination = "teams" | "email" | "webhook"
 
-/** The template parameters that make a new watcher send like this webhook channel, besides its address and secret. */
-export function webhookTemplateValues(webhook: WatcherSetupWebhook = {}): string {
+function webhookSetupHeader(webhook: WatcherSetupWebhook, preset: WebhookPreset): string | null {
+  return webhook.hasSecret && !webhook.signRequests && WEBHOOK_PRESET_INFO[preset].headerEditable ? webhook.headerName ?? null : null
+}
+
+/** The template parameters that make a new watcher send like this webhook channel, or null for an invalid header name. */
+export function webhookTemplateValues(webhook: WatcherSetupWebhook = {}): string | null {
   const { preset, format } = channelFormat(webhook)
-  const header = webhook.hasSecret && !webhook.signRequests && WEBHOOK_PRESET_INFO[preset].headerEditable ? webhook.headerName : null
+  const header = webhookSetupHeader(webhook, preset)
+  if (header !== null && !isAllowedWebhookHeaderName(header)) return null
   return [`webhookPreset = ${preset}`, `webhookFormat = ${format}`, ...(header ? [`webhookHeaderName = ${header}`] : [])].join(", ")
 }
 
@@ -181,16 +186,18 @@ function askHidden(label: string): string {
   return `([Net.NetworkCredential]::new('', (Read-Host '${label}' -AsSecureString)).Password)`
 }
 
-/** The setup script's parameters for this webhook channel. They replace the watcher's webhook as a whole, so none may be left out. */
-export function webhookSetupArguments(webhook: WatcherSetupWebhook = {}): string {
+/** The setup script's parameters for this webhook channel, or null for an invalid header name. */
+export function webhookSetupArguments(webhook: WatcherSetupWebhook = {}): string | null {
   const { preset, format } = channelFormat(webhook)
+  const header = webhookSetupHeader(webhook, preset)
+  if (header !== null && !isAllowedWebhookHeaderName(header)) return null
   // Asked for when the command runs, and hidden while typed: in a quoted placeholder an apostrophe would
   // change the value, and the secret would stay in the command history.
   const parts = [`-WebhookUrl ${askHidden("Webhook URL")}`]
   if (WEBHOOK_PRESET_INFO[preset].usesSecret) parts.push(webhook.hasSecret === false ? "-WebhookSecret ''" : `-WebhookSecret ${askHidden("Webhook secret")}`)
   if (preset !== "generic") parts.push(`-WebhookPreset ${psValue(preset)}`)
   if (preset !== "generic" || format !== "envelope-v1") parts.push(`-WebhookFormat ${psValue(format)}`)
-  if (webhook.hasSecret && webhook.headerName && !webhook.signRequests && WEBHOOK_PRESET_INFO[preset].headerEditable) parts.push(`-WebhookHeaderName '${webhook.headerName.replace(/[^A-Za-z0-9-]/g, "")}'`)
+  if (header) parts.push(`-WebhookHeaderName '${header}'`)
   return parts.join(" ")
 }
 
@@ -217,7 +224,7 @@ export function watcherSetupCommand(options: {
   destination?: WatcherSetupDestination
   /** The webhook channel the watcher sends like: its settings go on the command, its address and secret never. */
   webhook?: WatcherSetupWebhook
-}): string {
+}): string | null {
   const parts = [
     "./New-TenuVaultNotificationWatcher.ps1",
     `-TenantId ${psValue(options.tenantId)}`,
@@ -232,7 +239,11 @@ export function watcherSetupCommand(options: {
   // in its query, say) stays one literal instead of starting a second command.
   parts.push(`-AlertEmail ${COMMAND_EMAIL.test(alertEmail) ? psValue(alertEmail) : "'<failure-alert-email>'"}`)
   if (options.destination === "teams") parts.push("-TeamsWebhookUrl '<teams-workflows-url>'")
-  if (options.destination === "webhook") parts.push(webhookSetupArguments(options.webhook))
+  if (options.destination === "webhook") {
+    const args = webhookSetupArguments(options.webhook)
+    if (args === null) return null
+    parts.push(args)
+  }
   if (options.destination === "email") parts.push("-IncludeMailSend", "-MailSender '<sender-mailbox>'", `-MailRecipients ${COMMAND_EMAIL.test(mailRecipient) ? psValue(mailRecipient) : "'<recipient-email>'"}`)
   parts.push("-GrantGraphRoles")
   if (options.includeConditionalAccess) parts.push("-IncludeConditionalAccess")

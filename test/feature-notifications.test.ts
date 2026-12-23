@@ -1071,6 +1071,18 @@ describe("Backup Reader certificate expiry", () => {
 })
 
 describe("Azure watcher heartbeat", () => {
+  it("refuses to hand over an enabled mass change alert without a heartbeat reader", async () => {
+    const w = world()
+    const channel = await addWebhook(w)
+    await addRule(w, [channel.id], { eventTypes: ["intune.massChange"], massChange: { deleted: 1, changed: null, changeTypes: [] } })
+
+    const response = await call(w.routes, PATH, { tenantId: TENANT_A, action: "update-audit-watch", externalWatcher: true })
+    expect(response.status).toBe(409)
+    expect(response.body.error).toContain("The mass change alert needs a watcher with runbook 1.9.0 or later, and that could not be confirmed.")
+    const status = await call(w.routes, PATH, { tenantId: TENANT_A, action: "get-status" })
+    expect(status.body.auditWatch.externalWatcher).toBe(false)
+  })
+
   async function watcherWorld(heartbeat: () => ReturnType<NonNullable<ReturnType<typeof world>["deps"]["watcherHeartbeat"]>>) {
     const w = world()
     w.deps.watcherHeartbeat = heartbeat

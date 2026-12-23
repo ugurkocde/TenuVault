@@ -189,6 +189,7 @@ export async function emitChangeAlerts(deps: FeatureDeps, tenantId: string, serv
 }
 
 export function backupMassChangeRules(deps: FeatureDeps, tenant: string) {
+  if (auditWatchOf(deps, tenant)?.externalWatcher) return []
   return rulesOf(deps, tenant).filter((rule) => rule.enabled && rule.eventTypes.includes(MASS_CHANGE_EVENT) && parseMassChange(rule.massChange))
 }
 
