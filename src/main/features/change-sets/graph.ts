@@ -260,6 +260,6 @@ export async function readBack(graph: GraphCall, type: IntuneType, input: { acti
   if (input.action === "delete") return { state: live ? "differs" : "match", live }
   if (!live) return { state: "missing", live: null }
   const content = matchesProposed(type, input.proposed ?? {}, live)
-  const assignments = input.assignments === null || sameAssignments(input.assignments, live.assignments)
+  const assignments = input.assignments === null || (Array.isArray(live.assignments) && sameAssignments(input.assignments, live.assignments))
   return { state: content && assignments ? "match" : "differs", live }
 }

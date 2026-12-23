@@ -353,6 +353,17 @@ function scriptText(value: Json | undefined): { text: string; format: string } |
   return { text: marked ? text.slice(1) : text, format: `${wide ? `UTF-16 ${wide}` : ansi ? "ANSI" : marked ? "UTF-8 BOM" : "UTF-8"}, ${ends}` }
 }
 
+/** The first line, of those both scripts have in common at their start or end, whose line end changed. */
+function changedEnding(before: string, after: string, start: number, end: number): { before: string; after: string } | undefined {
+  const [was, is] = [before.match(/\r?\n/g) ?? [], after.match(/\r?\n/g) ?? []] as [string[], string[]]
+  const name = (all: string[], index: number) => `[${index + 1}] ${all[index] === "\r\n" ? "CRLF" : "LF"}`
+  for (let index = 0; index < Math.min(start, was.length, is.length); index++) if (was[index] !== is[index]) return { before: name(was, index), after: name(is, index) }
+  for (let offset = Math.min(end - 1, was.length, is.length); offset > 0; offset--) {
+    if (was.at(-offset) !== is.at(-offset)) return { before: name(was, was.length - offset), after: name(is, is.length - offset) }
+  }
+  return undefined
+}
+
 /**
  * Both sides of a changed script as text, because the encoded content says nothing in a review:
  * the lines from the first to the last difference, with their numbers. `cut` is true when a side is longer than what is shown.
@@ -366,12 +377,8 @@ function scriptDifference(before: Json | undefined, after: Json | undefined): { 
   // The same lines: only the encoding or the line ends differ, which can stop a script on macOS.
   if (a && b && from.length === to.length && from.every((line, index) => line === to[index])) {
     if (a.format !== b.format) return { before: a.format, after: b.format, cut: false }
-    // Mixed line ends on both sides: name the first line whose end changed.
-    const endings = (side: { text: string }): string[] => side.text.match(/\r?\n/g) ?? []
-    const [was, is] = [endings(a), endings(b)]
-    const line = was.findIndex((end, index) => end !== is[index])
-    const name = (end: string | undefined) => `[${line + 1}] ${end === "\r\n" ? "CRLF" : "LF"}`
-    return line < 0 ? undefined : { before: name(was[line]), after: name(is[line]), cut: false }
+    const ending = changedEnding(a.text, b.text, from.length, 0)
+    return ending ? { ...ending, cut: false } : undefined
   }
   let first = 0
   let last = 0
@@ -384,16 +391,17 @@ function scriptDifference(before: Json | undefined, after: Json | undefined): { 
   if (a && b && first < from.length - last && first < to.length - last) while (skip < (from[first]?.length ?? 0) && from[first]![skip] === to[first]?.[skip]) skip++
   skip = skip > 200 ? skip - 100 : 0
   let cut = false
-  const shown = (all: string[], side: { format: string }) => {
+  const ending = a && b && a.format === b.format ? changedEnding(a.text, b.text, from.length === to.length ? from.length : first, last) : undefined
+  const shown = (all: string[], side: { format: string }, end: string | undefined) => {
     const part = all.slice(first, all.length - last)
     // A changed encoding or line end is named with the text, because it can stop the whole script.
-    const format = a && b && a.format !== b.format ? `(${side.format}) ` : ""
+    const format = a && b && a.format !== b.format ? `(${side.format}) ` : end ? `(${end}) ` : ""
     if (!part.length) return format.trim()
     const text = `${skip ? "..." : ""}${part.join("\n").slice(skip)}`
     if (text.length > MAX_SCRIPT_DIFF) cut = true
     return `${format}[${first + 1}${part.length > 1 ? `-${first + part.length}` : ""}] ${text.length > MAX_SCRIPT_DIFF ? `${text.slice(0, MAX_SCRIPT_DIFF)}...` : text}`
   }
-  const result = { ...(a ? { before: shown(from, a) } : {}), ...(b ? { after: shown(to, b) } : {}) }
+  const result = { ...(a ? { before: shown(from, a, ending?.before) } : {}), ...(b ? { after: shown(to, b, ending?.after) } : {}) }
   return { ...result, cut }
 }
 

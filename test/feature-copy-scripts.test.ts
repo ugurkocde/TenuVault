@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { routes as promotionRoutes } from "../src/main/features/promotion"
 import { routes as syncRoutes } from "../src/main/features/sync"
+import { readBack } from "../src/main/features/change-sets/graph"
 import { diffConfigurations } from "../src/main/features/change-sets/model"
 import { featureAccess } from "../src/main/features/recovery"
 import { typeForFolder, type Item } from "../src/shared/intune/registry"
@@ -81,6 +82,39 @@ describe("copying scripts, remediations and feature updates", () => {
     const context = setup(folder)
     await context.apply({ includeAssignments: true, mappings: { [TENANT_B]: [{ kind: "group", sourceId: DEV_GROUP, targetId: PROD_GROUP, confirmed: true }] } })
     expect(context.copies()[0]!.assignments).toMatchObject([{ target: { groupId: PROD_GROUP } }])
+  })
+
+  it("replaces assignments only when it can read them, and never takes a missing list for an empty one", async () => {
+    const context = setup("ShellScripts")
+    const mapped = { includeAssignments: true, mappings: { [TENANT_B]: [{ kind: "group", sourceId: DEV_GROUP, targetId: PROD_GROUP, confirmed: true }] } }
+    await context.apply(mapped)
+    Object.assign(context.policy, structuredClone(TYPES.ShellScripts.change))
+    const { promotion } = await context.plan(mapped)
+    const copy = context.copies()[0]!
+    const before = copy.assignments
+    const graph = context.deps.graph
+    let hidden = true
+    context.deps.graph = async (tenantId, options) => {
+      const run = await graph(tenantId, options)
+      return async (method, path, body, extra) => {
+        const response = await run(method, path, body, extra)
+        if (!hidden || method !== "GET" || !path.includes(String(copy.id))) return response
+        const { assignments: _left, ...rest } = response.body
+        return { ...response, body: rest }
+      }
+    }
+    const step = async (action: string, body: Record<string, unknown> = {}) => context.sync({ tenantId: TENANT_B, action, id: promotion.id, ...body })
+    const preview = (await step("preview")).body.changeSet
+    expect(preview.blockers).toEqual([expect.stringContaining("could not be read, so they are not replaced")])
+    expect((await step("approve", { contentHash: preview.contentHash, targetFingerprint: preview.targetFingerprint, backup: "new" })).status).toBe(409)
+    expect(copy.assignments).toEqual(before)
+    // A list that is missing after the write proves nothing either.
+    const type = typeForFolder("ShellScripts")!
+    const live = structuredClone(copy)
+    expect(await readBack(await context.deps.graph(TENANT_B), type, { action: "update", objectId: String(copy.id), proposed: live, assignments: [] })).toMatchObject({ state: "differs" })
+    hidden = false
+    copy.assignments = []
+    expect(await readBack(await context.deps.graph(TENANT_B), type, { action: "update", objectId: String(copy.id), proposed: live, assignments: [] })).toMatchObject({ state: "match" })
   })
 
   it.each(FOLDERS)("offers and plans %s in Dev to Prod", async (folder) => {
@@ -256,6 +290,8 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(diff("#!/bin/sh\necho\r\nexit", "#!/bin/sh\r\necho\nexit")).toEqual({ before: "[1] LF", after: "[1] CRLF", truncated: false })
     // Text and line ends changed together, and a line inserted before a similar one.
     expect(diff("#!/bin/sh\necho a", "#!/bin/sh\r\necho b")).toEqual({ before: "(UTF-8, LF) [2] echo a", after: "(UTF-8, CRLF) [2] echo b", truncated: false })
+    expect(diff("#!/bin/sh\necho a\r\nexit 0", "#!/bin/sh\r\necho b\nexit 0")).toEqual({ before: "([1] LF) [2] echo a", after: "([1] CRLF) [2] echo b", truncated: false })
+    expect(diff("a\r\nb\nc\nd", "a\r\nx\ny\nc\r\nd")).toEqual({ before: "([3] LF) [2] b", after: "([4] CRLF) [2-3] x\ny", truncated: false })
     const similar = "y".repeat(300)
     expect(diff(`${similar}1`, `${similar}2\n${similar}1`)).toEqual({ before: "", after: `[1] ${similar}2`, truncated: false })
     // A script in the system code page, as older editors save it.

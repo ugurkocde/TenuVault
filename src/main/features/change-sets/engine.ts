@@ -505,6 +505,8 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
     if (operation.action !== "create" && !observed.snapshot) blockers.push(`${operation.name} no longer exists in the target tenant.`)
     if (operation.action === "create" && observed.sameNameIds.length) warnings.push(`${observed.sameNameIds.length} object(s) named "${operation.name}" already exist; this creates another one.`)
     if (observed.redacted && operation.action !== "create") warnings.push(`${operation.name} holds values Intune masks. They are not stored in the capture, so a rollback of this object is not supported.`)
+    // What the write replaces could then neither be shown nor put back.
+    if (operation.action === "update" && operation.setsAssignments && observed.snapshot && !Array.isArray(observed.snapshot.assignments)) blockers.push(`The current assignments of "${operation.name}" could not be read, so they are not replaced. Try again later.`)
     const body = entries[operation.key]?.body ?? null
     // The rollback holds the values Intune keeps as they were when it was planned. Writing them over a later edit would undo that edit.
     if (recovery && operation.action === "update" && observed.snapshot && body && record.results[operation.key]?.status !== "verified" && fixedValueChanged(operation.folder, body, observed.snapshot, !!operation.notes?.length)) {
@@ -698,7 +700,7 @@ type Reconciled = { decision: "verified"; objectId: string; readBack: OperationR
 async function reconcile(graph: GraphCall, type: IntuneType, operation: ChangeOperation, result: OperationResult, entry: { body: Item | null; assignments: Item[] | null }, captured: { body: Item | null; assignments: Item[] | null; sameNameIds: string[] }, recovery: boolean): Promise<Reconciled> {
   const reconcileProposed = (id: string, live: Item, previousAssignments: Item[] | null): Reconciled | undefined => {
     if (!matchesProposed(type, entry.body ?? {}, live)) return
-    if (entry.assignments === null || sameAssignments(entry.assignments, live.assignments)) return { decision: "verified", objectId: id, readBack: "match", readBackHash: snapshotHash(type, live) }
+    if (entry.assignments === null || (Array.isArray(live.assignments) && sameAssignments(entry.assignments, live.assignments))) return { decision: "verified", objectId: id, readBack: "match", readBackHash: snapshotHash(type, live) }
     if (!recovery) return { decision: "stop", status: "uncertain", message: "The configuration matches the review, but the live assignments differ. Review the assignments in Intune.", objectId: id }
     if (previousAssignments && Array.isArray(live.assignments) && sameAssignments(previousAssignments, live.assignments)) return { decision: "write", resumeAssignmentId: id }
     return { decision: "stop", status: "uncertain", message: "The configuration matches the review, but the live assignments could not be confirmed as unchanged. Review the policy in Intune and restore its assignments manually.", objectId: id }
@@ -1050,7 +1052,8 @@ function inverseOperations(deps: FeatureDeps, tenantId: string, record: ChangeSe
       manual.push(`"${operation.name}" did not exist when the change set was applied; nothing was captured for it.`)
       continue
     }
-    const blocked = redacted ? `"${operation.name}" holds values Intune masks; they were not stored, so it cannot be written back automatically.` : null
+    const blocked = redacted ? `"${operation.name}" holds values Intune masks; they were not stored, so it cannot be written back automatically.`
+      : operation.action === "update" && operation.setsAssignments && !Array.isArray(snapshot.assignments) ? `The assignments of "${operation.name}" before the change could not be read, so they cannot be written back automatically.` : null
     if (operation.action === "update") {
       inputs.push({ key: operation.key, folder: operation.folder, action: "update", targetId: operation.targetId, proposed: snapshot, assignments: operation.setsAssignments ? assignmentTargets(snapshot.assignments) : null, source, blocked, warnings })
     } else {
