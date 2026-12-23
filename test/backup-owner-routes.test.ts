@@ -9,7 +9,7 @@ import { POST as listBackupContents } from "../src/portal/app/api/list-backup-co
 import { POST as downloadBackup, setAuditArchiveSaver } from "../src/portal/app/api/download-backup/route"
 import { POST as backupChanges } from "../src/portal/app/api/backup-changes/route"
 import { UNTAGGED_BACKUP } from "../src/portal/lib/policies/backup-owner"
-import { DOWNLOAD_CANCELLED_HEADER } from "../src/shared/constants"
+import { DOWNLOAD_CANCELLED_HEADER, MAX_BACKUP_ARCHIVE_BYTES } from "../src/shared/constants"
 import { INVALID_MANIFEST_TENANT } from "../src/shared/backup-ownership"
 import { AuditSink, setMainAuditSink } from "../src/main/api/audit-sink"
 import { AuditStorageService } from "../src/portal/lib/audit/storage"
@@ -285,6 +285,10 @@ it("exports an owned audit archive as JSON and spreadsheet-safe CSV", async () =
   const stubbed = fetch
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input).endsWith("auditEvents.json") ? new Response("", { status: 503 }) : stubbed(input, init)))
   expect(await validate()).toMatchObject({ ok: false, manifest: { detail: expect.stringContaining("audit events could not be read") } })
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input).endsWith("auditEvents.json")
+    ? new Response(null, { headers: { "content-length": String(MAX_BACKUP_ARCHIVE_BYTES + 1) } })
+    : stubbed(input, init)))
+  expect(await validate()).toMatchObject({ ok: false, manifest: { ok: false, detail: expect.stringContaining("The Intune audit archive reached its size limit.") } })
   stubStorage(blobs)
   // A file no manifest names is left out, like the import does.
   blobs[`${backupId}/metadata.json`] = { TenantId: OWN, AuditArchiveWarning: true }

@@ -87,16 +87,17 @@ export async function POST(request: NextRequest) {
       report.manifest = { ok: false, detail: report.manifest.ok ? detail : `${report.manifest.detail} ${detail}` }
     }
     if (metadata?.AuditArchive !== undefined) {
-      let read = false
+      let detail = "The saved Intune audit events could not be read. Validate the backup again later. This does not affect restoring policies."
       try {
         const file = await readBlob(`${backupId}/${AUDIT_ARCHIVE_FILE}`)
         const bytes = file.ok ? await readBytesCapped(file, MAX_BACKUP_ARCHIVE_BYTES) : null
-        read = file.ok || file.status === 404
+        if (file.ok && bytes === null) {
+          detail = "The Intune audit archive reached its size limit."
+        } else if (bytes !== null || file.status === 404) {
+          detail = "The saved Intune audit events are missing or were changed after the backup. This does not affect restoring policies."
+        }
         verifiedAuditArchive(bytes && Buffer.from(bytes), metadata.AuditArchive)
       } catch {
-        const detail = read
-          ? "The saved Intune audit events are missing or were changed after the backup. This does not affect restoring policies."
-          : "The saved Intune audit events could not be read. Validate the backup again later. This does not affect restoring policies."
         report.ok = false
         report.manifest = { ok: false, detail: report.manifest.ok ? detail : `${report.manifest.detail} ${detail}` }
       }

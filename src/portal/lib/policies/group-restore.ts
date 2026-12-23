@@ -360,7 +360,7 @@ export async function applyGroupResolutions(
       const id = action === "remap" ? decision.targetGroupId : sourceGroupId
       const current = await graph("GET", groupPath(id), undefined, V1)
       if (current.status === 200 && isGuid(current.body.id) && normalizeGuid(current.body.id) === normalizeGuid(id)) {
-        if (action === "remap" && groupKind(current.body.securityEnabled, current.body.groupTypes) === "other") {
+        if (groupKind(current.body.securityEnabled, current.body.groupTypes) === "other") {
           fail("The target Entra group is a distribution list. Intune can only assign security and Microsoft 365 groups.")
           continue
         }
