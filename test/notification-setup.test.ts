@@ -125,7 +125,7 @@ describe("the Azure watcher setup command", () => {
     expect(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "teams" })).toContain("-TeamsWebhookUrl '<teams-workflows-url>'")
     expect(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook" })).toContain("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookSecret ([Net.NetworkCredential]::new('', (Read-Host 'Webhook secret' -AsSecureString)).Password)")
     // The watcher sends like the chosen channel, whose secret is never on the command.
-    const webhook = (channel: Parameters<typeof watcherSetupCommand>[0]["webhook"]) => /-WebhookUrl.*(?= -GrantGraphRoles)/.exec(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook", webhook: channel }))![0]
+    const webhook = (channel: Parameters<typeof watcherSetupCommand>[0]["webhook"]) => /-WebhookUrl.*(?= -GrantGraphRoles)/.exec(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook", webhook: channel })!)![0]
     expect(webhook({ preset: "splunk-raw", format: "cef", headerName: "Authorization", hasSecret: true })).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookSecret ([Net.NetworkCredential]::new('', (Read-Host 'Webhook secret' -AsSecureString)).Password) -WebhookPreset splunk-raw -WebhookFormat cef")
     expect(webhook({ preset: "sumo", format: "flat-json", hasSecret: false })).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookPreset sumo -WebhookFormat flat-json")
     expect(webhook({ headerName: "X-Key", hasSecret: true })).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookSecret ([Net.NetworkCredential]::new('', (Read-Host 'Webhook secret' -AsSecureString)).Password) -WebhookHeaderName 'X-Key'")
@@ -141,9 +141,15 @@ describe("the Azure watcher setup command", () => {
     expect(mail).toContain("-IncludeMailSend -MailSender '<sender-mailbox>' -MailRecipients ops@contoso.com")
   })
 
+  it.each(["X_Key", "X".repeat(65), "Host"])("refuses an invalid webhook header name in both setup paths (%s)", (headerName) => {
+    const webhook = { hasSecret: true, headerName }
+    expect(watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook", webhook })).toBeNull()
+    expect(webhookTemplateValues(webhook)).toBeNull()
+  })
+
   it.runIf(Boolean(pwsh))("parses as exactly one PowerShell statement, payloads and filled placeholders included", () => {
     const curly = "\u2019"
-    const command = watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", resourceGroup: `rg${curly};Write-Output(42);#`, includeConditionalAccess: true, destination: "teams" })
+    const command = watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", resourceGroup: `rg${curly};Write-Output(42);#`, includeConditionalAccess: true, destination: "teams" })!
       .replace("<teams-workflows-url>", "https://example.com/workflows/triggers/manual/paths/invoke?api-version=2016-06-01&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=abc")
     const dir = mkdtempSync(join(tmpdir(), "tv-setup-parse-"))
     const file = join(dir, "command.ps1")
@@ -153,7 +159,7 @@ describe("the Azure watcher setup command", () => {
   })
 
   it.runIf(Boolean(pwsh))("passes a webhook address and secret with quotes to the setup script unchanged", () => {
-    const command = watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook", webhook: { hasSecret: true, headerName: "-Verbose" } })
+    const command = watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook", webhook: { hasSecret: true, headerName: "-Verbose" } })!
     const args = command.slice(command.indexOf("-WebhookUrl"), command.indexOf(" -GrantGraphRoles"))
     const script = `function Read-Host { param($Prompt, [switch]$AsSecureString) if (-not $AsSecureString) { throw 'shown while typed' }; $s = [Security.SecureString]::new(); foreach ($c in $(if ($Prompt -eq 'Webhook URL') { "https://example.test/hooks/a''b" } else { "it''s \`$x" }).ToCharArray()) { $s.AppendChar($c) }; $s }
       function Setup { param($WebhookUrl, $WebhookSecret, $WebhookHeaderName) "$WebhookUrl|$WebhookSecret|$WebhookHeaderName" }

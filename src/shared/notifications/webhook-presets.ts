@@ -111,6 +111,12 @@ export function channelFormat(channel: { format?: unknown; preset?: unknown }): 
   return { format, preset }
 }
 
+const FORBIDDEN_HEADERS = new Set(["host", "content-length", "content-type", "connection", "transfer-encoding", "cookie", "origin", "referer", "user-agent", "te", "upgrade", "expect"])
+
+export function isAllowedWebhookHeaderName(name: string): boolean {
+  return /^[A-Za-z0-9-]{1,64}$/.test(name) && !FORBIDDEN_HEADERS.has(name.toLowerCase())
+}
+
 /** Headers TenuVault keeps for itself (event id, signature, Splunk's channel) or that Windows PowerShell cannot set. The watcher refuses them for a secret. */
 export function isReservedHeader(name: string | null | undefined): boolean {
   return /^(x-tenuvault-.*|x-splunk-request-channel|accept|date|if-modified-since|range|proxy-connection)$/i.test(name ?? "")

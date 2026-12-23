@@ -54,6 +54,7 @@ export function WatcherDeployProgress({ tenant, job, webhook, onJob, onChanged }
   const blocked = job.state === "blocked" || job.state === "failed" || job.state === "interrupted"
   // The setup script writes the webhook as one variable, so it is not set by hand like the others.
   const byHand = job.plan.destinationKinds.filter((kind) => kind !== "webhook")
+  const webhookArgs = webhookSetupArguments(webhook)
   const variables = new Intl.ListFormat(uiLanguage(), { type: "conjunction" }).format(byHand.map((kind) => ui(VARIABLE_NAMES[kind]!)))
   const findings = job.findings.filter((finding) => finding.severity !== "info")
   return (
@@ -127,12 +128,12 @@ export function WatcherDeployProgress({ tenant, job, webhook, onJob, onChanged }
 
       {job.blockedReason === "needs-destination" && (
         <div className="space-y-2">
-          {byHand.length < job.plan.destinationKinds.length && (usesReservedHeader(webhook) ? (
-            <p className="text-sm text-red-700" role="alert">{uiKnown(RESERVED_HEADER_MESSAGE)}</p>
+          {byHand.length < job.plan.destinationKinds.length && (webhookArgs === null || usesReservedHeader(webhook) ? (
+            <p className="text-sm text-red-700" role="alert">{uiKnown(webhookArgs === null ? "The header name is not allowed." : RESERVED_HEADER_MESSAGE)}</p>
           ) : (
             <>
               <p className="text-sm text-gray-800">{ui("notifications.setTheWebhookWithTheScript")}</p>
-              <pre className="overflow-auto whitespace-pre-wrap break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{webhookSetupArguments(webhook)}</pre>
+              <pre className="overflow-auto whitespace-pre-wrap break-all rounded-lg bg-secondary px-3 py-2 font-mono text-xs">{webhookArgs}</pre>
             </>
           ))}
           <p className="text-sm text-gray-800">
