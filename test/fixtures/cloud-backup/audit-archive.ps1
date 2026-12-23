@@ -27,12 +27,14 @@ function Invoke-TvHttp {
     return @{ Bytes = [Text.Encoding]::UTF8.GetBytes($fixture.raw[$name]) }
 }
 function Invoke-TvGraphGet {
-    param($Path, $Token, $BudgetMs)
+    param($Path, $Token, $BudgetMs, $MaxBytes)
     if ($BudgetMs -le 0) { throw "Expected a bounded Graph read." }
+    if ($MaxBytes -ne $(if ($Path -match 'top=500$') { 8MB } else { 32MB })) { throw "Expected a page that fits in memory." }
     $script:reads.Add($Path)
     $page = $fixture.pages[$script:reads.Count - 1]
     if ($page -eq "timeout") { throw [TvAuditBudgetError]::new() }
     if ($page -eq "429") { throw [TvHttpError]::new(429, "Too many requests") }
+    if ($page -eq "oversized") { throw [TvOversizedError]::new("Too large") }
     if ($page -eq "503") { throw [TvHttpError]::new(503, "Busy") }
     if (-not $page) { throw "Unexpected Graph request." }
     return $page
