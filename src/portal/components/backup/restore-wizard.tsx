@@ -14,7 +14,7 @@ import { DIRECTORY_REVIEW_FOLDERS } from "../../../shared/intune/directory-revie
 import { backupOnlyRestoreMessage } from "../../../shared/intune/restore-availability"
 import { DirectoryRestore } from "./directory-restore"
 import { IdentityRecoveryOverview } from "./identity-recovery-overview"
-import { expandedEntraScope } from "../../../shared/intune/entra-scope"
+import { enrollmentPolicy, expandedEntraScope } from "../../../shared/intune/entra-scope"
 import { RECOVERY_FOLDERS } from "../../../shared/intune/identity-recovery"
 import { ConfigurationRestore } from "./configuration-restore"
 import { INTUNE_TYPES, restoreCapability } from "../../../shared/intune/registry"
@@ -574,7 +574,7 @@ export function RestoreWizard({ tenant, backups, initialBackupId, plan, communit
   const selectionBlocker = (item: BackupItem) =>
     backupOnlyRestoreMessage(item.folder) || (needsRestoreAccess(item) ? ui("restoreWizard.restoreAccessIsRequired") : itemBlocker(item))
 
-  const nothingSelectable = items !== null && !itemsError && !pageLoading && !items.some(item => !isBlocked(item))
+  const nothingSelectable = items !== null && !itemsError && !pageLoading && !items.some(item => !isBlocked(item) || (!copying && enrollmentPolicy(item.folder)))
 
   const itemByPath = useMemo(() => new Map((items ?? []).map((item) => [item.path, item])), [items])
   // The backups that hold users, groups or devices: the chosen one or its large companion.

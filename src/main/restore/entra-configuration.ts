@@ -1,4 +1,5 @@
-import { enrollmentPayload, enrollmentPolicy } from "./enrollment-scope"
+import { enrollmentPolicy } from "../../shared/intune/entra-scope"
+import { enrollmentPayload } from "./enrollment-scope"
 import { isConfiguration8c, configuration8cPayload } from "./configuration-8c"
 import { ENTRA_AREAS } from "../../shared/services/entra"
 import { restoreMatrixRow } from "../../shared/intune/restore-matrix"

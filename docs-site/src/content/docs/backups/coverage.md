@@ -39,7 +39,7 @@ Each Pro or MSP desktop or cloud configuration backup that includes Intune also 
 
 ## Entra ID
 
-See [Entra ID coverage](/backups/entra/#coverage) for configuration and [opt-in directory inventories](/backups/entra/#opt-in-directory-inventories).
+The two automatic enrollment policy types support [in-place restore of MDM and MAM user scopes](/restore/identity/#automatic-enrollment). A signed-in admin needs an extra delegated permission. See [Entra ID coverage](/backups/entra/#coverage) for configuration and [opt-in directory inventories](/backups/entra/#opt-in-directory-inventories).
 
 ### Conditional Access
 

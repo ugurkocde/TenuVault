@@ -10,7 +10,7 @@
  */
 
 import { area, part, type FolderPermissions, type Need, type PermissionArea, type Requirement, type SignInMode } from "./areas"
-import { expandedEntraScope } from "../intune/entra-scope"
+import { enrollmentPolicy, expandedEntraScope } from "../intune/entra-scope"
 import { ENTRA_AREAS } from "./entra"
 import { isTenuVaultApp } from "../tenant-connection"
 
@@ -359,9 +359,11 @@ export function restorePermissionBlocker(folder: string, granted: GrantedPermiss
 
 function restoreBlockerForEntry(folder: string, entry: NonNullable<ReturnType<typeof moduleForFolder>>, granted: GrantedPermissions, clientId?: string): string | undefined {
   const needed = entry.part.restore[granted.kind]
+  if (enrollmentPolicy(folder) && granted.kind === "application") return "Automatic enrollment requires a signed-in admin. App-only connections cannot restore it."
   const what = folder === "PolicySets" ? "Intune policy sets" : `${entry.module.label} ${entry.area.label.toLowerCase()}`
   if (needed === "unsupported") return `${what} ${granted.kind === "application" ? "can only be restored by a signed-in admin" : "cannot be restored through Microsoft Graph"}.`
   if (satisfied(needed, granted.permissions)) return undefined
+  if (enrollmentPolicy(folder)) return `To restore automatic enrollment, add the delegated ${describeRequirement(needed, granted.permissions)} permission to your own app registration in Entra, grant admin consent and sign in again.`
   return `Restoring ${what} needs the ${describeRequirement(needed, granted.permissions)} permission. ${restoreAccessGuidance(clientId)}`
 }
 

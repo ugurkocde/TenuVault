@@ -18,8 +18,8 @@ import { LAB_8B_TENANT as tenant } from "./helpers/entra-configuration-lab"
 
 const approved = expandedEntraScope && process.env.TENUVAULT_LAB_WRITE_ENROLLMENT === "owner-approved-round-trip"
 it.skipIf(!approved)("changes one lab enrollment scope and restores the original", async () => {
-  const { TENUVAULT_E2E_CLIENT_ID: clientId, TENUVAULT_LAB_POLICY: id, TENUVAULT_LAB_GROUP: group, TENUVAULT_LAB_FOLDER: folder } = process.env
-  if (!isGuid(id) || !isGuid(group) || !isGuid(clientId) || (folder !== "MdmEnrollmentPolicies" && folder !== "MamEnrollmentPolicies")) throw new Error("Specify a lab public client, policy, test group and enrollment folder.")
+  const { TENUVAULT_E2E_CLIENT_ID: clientId, TENUVAULT_LAB_POLICY: id, TENUVAULT_LAB_GROUP: group, TENUVAULT_LAB_GROUP_2: second, TENUVAULT_LAB_FOLDER: folder } = process.env
+  if (!isGuid(id) || !isGuid(group) || !isGuid(second) || group.toLowerCase() === second.toLowerCase() || !isGuid(clientId) || (folder !== "MdmEnrollmentPolicies" && folder !== "MamEnrollmentPolicies")) throw new Error("Specify a lab public client, policy, two test groups and enrollment folder.")
   const app = new PublicClientApplication({ auth: { clientId } })
   const result = await deviceCodeSignIn(tenant, request => app.acquireTokenByDeviceCode({ ...request, scopes: ["Policy.ReadWrite.MobilityManagement", "Directory.Read.All"] }),
     code => writeFileSync(process.platform === "win32" ? "CONOUT$" : "/dev/tty", `Open ${code.verificationUri} and enter ${code.userCode}\n`), AbortSignal.timeout(240_000))
@@ -30,8 +30,11 @@ it.skipIf(!approved)("changes one lab enrollment scope and restores the original
     return { id, appliesTo: policy.appliesTo!, includedGroups: policy.includedGroups! }
   }
   const original = await read()
-  if (original.appliesTo === "all" || !Array.isArray(original.includedGroups) || original.includedGroups.includes(group)) throw new Error("Choose none or selected and a new test group.")
-  if ((await reader.list(`groups/${group}/members?$select=id`)).length) throw new Error("Use an empty lab group.")
+  if (original.appliesTo !== "none") throw new Error("Choose a lab policy with automatic enrollment off.")
+  const groups = [group.toLowerCase(), second.toLowerCase()].sort()
+  for (const groupId of groups) {
+    if ((await reader.list(`groups/${groupId}/members?$select=id`)).length) throw new Error("Use two empty lab groups.")
+  }
   const apply = async (snapshot: Item) => {
     const store = memoryStore()
     const service = new IdentityRestoreService(new GuardedRunJournal(store), new RecoveryAccounts(store), async () => connection)
@@ -45,8 +48,14 @@ it.skipIf(!approved)("changes one lab enrollment scope and restores the original
   }
   const file = join(homedir(), `.tenuvault-${folder}-original.json`)
   writeFileSync(file, JSON.stringify({ tenant, original }), { flag: "wx", mode: 0o600, flush: true })
-  try { await apply({ id, appliesTo: "selected", includedGroups: [group] }) }
-  finally {
+  try {
+    const one = { id, appliesTo: "selected", includedGroups: [groups[0]!] }
+    await apply(one)
+    await apply(original)
+    await apply({ ...one, includedGroups: groups })
+    await apply(one)
+    await apply({ id, appliesTo: "all", includedGroups: [] })
+  } finally {
     await apply(original)
     unlinkSync(file)
   }

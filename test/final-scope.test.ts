@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs"
 import { expect, it, vi } from "vitest"
 import { compareBackups } from "../src/shared/intune/backup-changes"
-import { INTUNE_TYPES, typeForFolder } from "../src/shared/intune/registry"
+import { backupOnlyRestoreMessage } from "../src/shared/intune/restore-availability"
+import { graphPermissions, missingForChoice } from "../src/shared/services/manifest"
+import { INTUNE_TYPES, restoreCapability, typeForFolder } from "../src/shared/intune/registry"
 import { restoreMatrixRow } from "../src/shared/intune/restore-matrix"
 import { MODULES, moduleForFolder } from "../src/shared/services/modules"
 import { backupNeed } from "../src/shared/services/modules"
@@ -48,17 +50,24 @@ it("ignores a retired service setting and extra backup data without reporting de
   expect(restoreMatrixRow(retiredFolder)).toBeUndefined()
 })
 
-it.each([retiredFolder, extraFolder, "MdmEnrollmentPolicies", "MamEnrollmentPolicies"])("refuses restore for %s before connecting", async folder => {
+it.each([retiredFolder, extraFolder])("refuses restore for %s before connecting", async folder => {
   const connection = vi.fn()
   const service = new IdentityRestoreService({} as never, {} as never, connection)
   await expect(service.prepare("tenant", { path: "backup/" + folder + "/item.json" } as never, "update")).rejects.toThrow("backup-only")
   expect(connection).not.toHaveBeenCalled()
 })
 
-it.each(["MdmEnrollmentPolicies", "MamEnrollmentPolicies"])("keeps %s staged without consent or a release builder", folder => {
-  expect(moduleForFolder(folder)!.part.restore.delegated).toBe("unsupported")
-  expect(restoreMatrixRow(folder)?.update?.blockedReason).toContain("signed-in admin")
-  expect(() => configurationPayload(folder, "update", { appliesTo: "none", includedGroups: [] })).toThrow("signed-in admin")
+it.each(["MdmEnrollmentPolicies", "MamEnrollmentPolicies"])("admits %s only in place and keeps access manual in release builds", folder => {
+  const permission = "Policy.ReadWrite.MobilityManagement"
+  expect(restoreCapability(typeForFolder(folder)!)).toBe("singleton")
+  expect(backupOnlyRestoreMessage(folder)).toBeUndefined()
+  expect(moduleForFolder(folder)!.part).toMatchObject({ restoreNotRequested: true, restore: { delegated: [[permission]], application: "unsupported" } })
+  expect(restoreMatrixRow(folder)?.update?.properties).toEqual(["appliesTo"])
+  expect(configurationPayload(folder, "update", { appliesTo: "none", includedGroups: [] })).toEqual({ appliesTo: "none", includedGroups: [] })
+  const choice = { entra: { access: "restore", areas: ["groups", "usersAndDevices"] } } as const
+  expect(graphPermissions(choice, "delegated")).not.toContain(permission)
+  expect(missingForChoice(choice, { kind: "delegated", permissions: new Set() })).not.toContain(permission)
+  expect(servicePack("entra", "restore", choice.entra.areas).scopes).not.toContain(permission)
 })
 
 const tenant = "00000000-0000-4000-8000-000000000001"

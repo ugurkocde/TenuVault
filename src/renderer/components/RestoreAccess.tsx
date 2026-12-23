@@ -2,6 +2,7 @@ import { type UiKey, uiKnown, uiSource, useUiText } from "@desktop/lib/i18n"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { Button } from "~/components/ui/button"
+import { enrollmentPolicy } from "../../shared/intune/entra-scope"
 import { restoreCapability, typeForFolder } from "../../shared/intune/registry"
 import type { ConnectionHealthReport } from "../../shared/connection-health/model"
 import { moduleForFolder, MODULE_BY_ID, type ModuleId } from "../../shared/services/modules"
@@ -72,6 +73,8 @@ export function useRestoreAccess(credentials: Credentials | undefined, active: b
     const type = typeForFolder(folder)
     const entry = moduleForFolder(folder)
     if (!entry || !type || ["none", "metadata"].includes(restoreCapability(type))) return
+    // The per-policy preview explains how to add this permission manually. No pack requests it.
+    if (enrollmentPolicy(folder)) return
     const id = entry.module.id
     const label = BACKUP_SERVICES.find(service => service.id === backupServiceForFolder(folder))?.label ?? entry.module.label
     if (method === "tenuvaultApp" && current && sharedScopes) {

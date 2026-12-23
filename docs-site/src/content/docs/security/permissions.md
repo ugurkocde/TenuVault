@@ -107,6 +107,7 @@ The default setup includes the Intune permission pack, shared profile reads and 
 | `DeviceManagementScripts.ReadWrite.All` | Backs up and restores Windows PowerShell scripts, macOS shell scripts, macOS custom attributes, remediations and compliance scripts. |
 | `DeviceManagementRBAC.ReadWrite.All` | Backs up and restores Intune roles, role assignments, scope tags and multi admin approval policies. |
 | `DeviceManagementManagedDevices.Read.All` | Reads device categories and device clean-up rules for backups, and the managed device count and compliance rate shown in the tenant overview. Read only: TenuVault cannot change or wipe devices. |
+| `Policy.ReadWrite.MobilityManagement` (optional, added manually) | Lets a signed-in admin [restore MDM and MAM automatic enrollment scopes](/restore/identity/#automatic-enrollment) in place. |
 | `Device.Read.All` (optional, added manually) | Lets App Backup read the capture PC's transitive Entra group memberships before backup. Not requested by default. Missing permission leaves device-group targeting unknown; it does not prevent offline export or an explicit capture attempt. |
 | `Policy.ReadWrite.ConditionalAccess` (optional, only with `-IncludeConditionalAccessRestore`) | Restores Conditional Access policies, named locations and authentication strengths. Not requested by default, so the default permission set cannot change Conditional Access. A restore also needs the Conditional Access Administrator or Security Administrator role, and restored policies start in report-only mode. |
 | `Mail.Send` (optional, only with `-IncludeNotifications`) | Sends notification email and [change reports](/reports/) as the signed-in admin (`POST /me/sendMail`). Not requested by default. Only notification channels of kind email and reports sent by email use it. |
@@ -133,6 +134,8 @@ Choose services during setup or use `-Services` with the [setup script](/getting
 | Groups (only when you turn the area on) | `Group.Read.All`, `Directory.Read.All` | `Group.ReadWrite.All`, `GroupMember.ReadWrite.All`, `User.Read.All`, `Application.Read.All`, `Policy.Read.All`, `RoleManagement.Read.Directory` |
 | Devices (only when you turn the area on) | `Device.Read.All` | None |
 <!-- permissions:entra:end -->
+
+Setup and permission packs leave out `Policy.ReadWrite.MobilityManagement`, including for existing registrations. To restore automatic enrollment, open **Entra admin center > App registrations > your registration > API permissions > Add a permission > Microsoft Graph > Delegated permissions**. Add `Policy.ReadWrite.MobilityManagement`, grant admin consent and sign in again with that registration. TenuVault must also be able to verify every selected group.
 
 Conditional Access has an independent switch under Entra ID. See its [backup and restore permissions](/backups/conditional-access/#permissions).
 

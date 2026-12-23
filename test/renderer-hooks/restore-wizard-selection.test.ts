@@ -206,7 +206,7 @@ it.each([
 
 async function renderPartialBackup(
   service: "intune" | "entra",
-  files: Array<{ folder: string; name: string; error?: true }>,
+  files: Array<{ folder: string; name: string; error?: true; blocker?: string }>,
 ) {
   const policies = files.map(item => ({ ...item, path: `backup-1/${item.folder}/contoso.json` }))
   const metadata = { Status: "CompletedWithWarnings", FailedTypes: ["MdmEnrollmentPolicies"], Outcomes: [{ Folder: "MdmEnrollmentPolicies", Outcome: "failed" }] }
@@ -216,7 +216,7 @@ async function renderPartialBackup(
       folder: item.folder, label: item.name, area: "Policies", policies: [{ path: item.path, displayName: item.name }],
     })) } })
     if (url.endsWith("/api/restore-preview")) return Response.json({ items: policies.map(item => ({
-      path: item.path, name: item.name, ...(item.error && { live: "error", blocker: "The backup file could not be read." }),
+      path: item.path, name: item.name, blocker: item.blocker, ...(item.error && { live: "error", blocker: "The backup file could not be read." }),
     })) })
     return Response.json({})
   }))
@@ -230,6 +230,16 @@ async function renderPartialBackup(
   }))))
   return container
 }
+
+it("keeps the separate enrollment review available when no items support bulk restore", async () => {
+  fixture.check.mockResolvedValue({ tenantId: "tenant", clientId: "app", granted: ["Policy.Read.All"], services: [] })
+  const container = await renderPartialBackup("entra", [{ folder: "MamEnrollmentPolicies", name: "Enrollment", blocker: "Review separately" }])
+  await act(async () => buttonNamed(container, "Enrollment")!.click())
+  expect(buttonNamed(container, "Review this configuration")).toBeDefined()
+  expect(buttonNamed(container, "Next")?.disabled).toBe(true)
+  expect(container.textContent).not.toContain("Nothing in this backup can be restored here yet.")
+  expect(fixture.consent).not.toHaveBeenCalled()
+})
 
 it("explains backup-only readiness and why Next is disabled", async () => {
   const container = await renderPartialBackup("entra", [

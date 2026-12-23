@@ -14,20 +14,21 @@ export function ConfigurationRestore({ tenant, backupId, path, singleton }: { te
   const [allowRemoval, setAllowRemoval] = useState(false)
   const [review, setReview] = useState<Review | null>(null)
   const [busy, setBusy] = useState(false)
+  const [notices, setNotices] = useState<string[]>([])
   const [message, setMessage] = useState("")
   const hintOnly = path.split("/")[1] === "EntraCompanyBranding"
   const generation = useRef(0)
   useEffect(() => () => { generation.current++ }, [])
   const send = async (action: "preview" | "restore") => {
     const run = ++generation.current
-    setBusy(true); setMessage("")
+    setBusy(true); setMessage(""); setNotices([])
     try {
       const response = await fetch("/api/restore-configuration", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...tenant.credentials, storageAccountName: tenant.storageAccountName, backupId, path, action, operation, mode: operation === "update" ? "replace" : "copy", restoreType: "selective", selectedPolicies: [path], allowRemoval, ...(action === "restore" ? { runId: review?.runId, fingerprint: review?.fingerprint } : {}) }) })
       const data = await response.json()
       if (generation.current !== run) return
       if (!response.ok) throw new Error(data.error ?? ui("configurationRestore.thisRestoreCouldNotFinish"))
       if (action === "preview") setReview(data)
-      else { setReview(null); setMessage(data.success ? ui("configurationRestore.restoreCompletedTheSavedResult") : data.error ?? ui("configurationRestore.restoreIsPartialReviewThe")) }
+      else { setReview(null); setNotices(data.warnings ?? []); setMessage(data.success ? ui("configurationRestore.restoreCompletedTheSavedResult") : data.error ?? ui("configurationRestore.restoreIsPartialReviewThe")) }
     } catch (error) { if (generation.current === run) { setReview(null); setMessage(error instanceof Error ? error.message : ui("configurationRestore.thisRestoreCouldNotFinish")) } }
     finally { if (generation.current === run) setBusy(false) }
   }
@@ -39,7 +40,7 @@ export function ConfigurationRestore({ tenant, backupId, path, singleton }: { te
       {!singleton && <label className="block">{ui("configurationRestore.operation")}{" "}<select className="ml-2 rounded border bg-white p-1 text-gray-900" value={operation} disabled={busy} onChange={event => { setOperation(event.target.value as "create" | "update"); setReview(null) }}><option value="update">{ui("common.replaceTheExistingPolicy")}</option><option value="create">{ui("configurationRestore.recreateAMissingPolicy")}</option></select></label>}
       <label className="flex items-start gap-2"><input type="checkbox" checked={allowRemoval} disabled={busy} onChange={event => { setAllowRemoval(event.target.checked); setReview(null) }} />{ui("configurationRestore.allowRemovalOfCollectionEntries")}</label>
       <Button size="sm" variant="outline" disabled={busy} onClick={() => void send("preview")}>{busy ? ui("common.working2") : ui("configurationRestore.previewExactChanges")}</Button>
-      {review?.warnings?.map(warning => <p role="alert" key={warning}>{uiKnown(warning)}</p>)}
+      {(review?.warnings ?? notices).map(warning => <p role="alert" key={warning}>{uiKnown(warning)}</p>)}
       {review && <><p>{ui("configurationRestore.confirmationKindCountPropertiesChange", { count: review.changes.length, kind: review.kind === "automatic-enrollment" ? ui("configurationRestore.automaticEnrollment") : uiKnown(review.kind) })}</p><div className="max-h-72 space-y-2 overflow-auto">{review.changes.map(change => <div key={change.property}><strong>{change.property}</strong><p className="break-all">{ui("configurationRestore.currentBefore", { before: JSON.stringify(change.before) })}</p><p className="break-all">{ui("configurationRestore.restoreAfter", { after: JSON.stringify(change.after) })}</p></div>)}</div><Button size="sm" disabled={busy} onClick={() => void send("restore")}>{ui("configurationRestore.confirmAndRestoreThisPolicy")}</Button></>}
       <p role="status" aria-live="polite">{uiKnown(message)}</p>
     </div>}

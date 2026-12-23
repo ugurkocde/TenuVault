@@ -2,6 +2,8 @@ import { createHash, randomUUID } from "node:crypto"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
+import { enrollmentPolicy } from "../../shared/intune/entra-scope"
+import { enrollmentOff, keepRegistration, keepUrls } from "../restore/enrollment-scope"
 import { isLargeBackup } from "../../shared/backup-storage"
 import { isBackupName } from "../../shared/intune/backup-names"
 import { typeForFolder } from "../../shared/intune/registry"
@@ -141,6 +143,11 @@ function mcpMapRestoreResults(routeResult: McpRestoreRouteResult, plan: McpPrevi
   const results = raw.map(entry => {
     const item = byPath.get(String(entry.path ?? ""))
     const errorText = typeof entry.error === "string" ? entry.error : undefined
+    // Only relay fixed enrollment notices. Never return raw errors or arbitrary warning text.
+    const notices = item && enrollmentPolicy(item.mcpFolderName)
+      ? [keepUrls, keepRegistration].filter(text => Array.isArray(entry.warnings) && entry.warnings.includes(text)) : []
+    if (item && enrollmentPolicy(item.mcpFolderName) && errorText?.endsWith(enrollmentOff)) notices.push(enrollmentOff)
+    else if (errorText) notices.push("Review this item in TenuVault for details.")
     const drifted = errorText?.startsWith("skipped_drifted") === true
     const approval = entry.approval != null || typeof entry.approvalId === "string"
     const mcpOutcome: McpOutcomeName = drifted ? "skipped_drifted"
@@ -155,7 +162,7 @@ function mcpMapRestoreResults(routeResult: McpRestoreRouteResult, plan: McpPrevi
       mcpFolderName: item?.mcpFolderName ?? String(entry.path ?? "").split("/")[1] ?? "",
       mcpItemRef: item?.mcpItemRef ?? "", mcpOutcome,
       ...(typeof entry.approvalId === "string" ? { mcpApprovalRef: entry.approvalId } : {}),
-      ...(drifted ? { mcpMessage: "The live policy changed since the preview. Run preview_restore again." } : errorText ? { mcpMessage: "Review this item in TenuVault for details." } : {}),
+      ...(drifted ? { mcpMessage: "The live policy changed since the preview. Run preview_restore again." } : notices.length ? { mcpMessage: notices.join(" ") } : {}),
     }
   })
   const approvalRef = results.find(r => r.mcpApprovalRef)?.mcpApprovalRef

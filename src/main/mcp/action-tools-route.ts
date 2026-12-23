@@ -7,7 +7,7 @@ import { assignmentsUnread } from "../../shared/intune/read"
 import { itemName, typeForFolder, type Item } from "../../shared/intune/registry"
 import { backupOnlyRestoreMessage } from "../../shared/intune/restore-availability"
 import { restoreCapabilities } from "../../shared/intune/restore-plan"
-import { moduleForFolder } from "../../shared/services/modules"
+import { moduleForFolder, restorePermissionBlocker } from "../../shared/services/modules"
 import { restoreApprovals } from "../storage/restore-approvals"
 import { executionMetadata } from "../api/execution-metadata"
 import type { RouteModule } from "../api/host"
@@ -80,7 +80,7 @@ async function previewRestore(ctx: ReadContext, body: McpActionToolsBody) {
         if (crossTenant || body.items.length !== 1 || body.includeAssignments) {
           blocker ??= "Review one Entra configuration at a time in its original tenant, without assignments."
         }
-        if (missingScopes.length) blocker ??= "Grant restore access in TenuVault, then preview this configuration again."
+        if (missingScopes.length) blocker ??= restorePermissionBlocker(found.folder, grant, target.appId) ?? "Grant restore access in TenuVault, then preview this configuration again."
         if (!blocker && graph) {
           try {
             const review = await previewIdentityRestore(graph,
@@ -88,6 +88,7 @@ async function previewRestore(ctx: ReadContext, body: McpActionToolsBody) {
             const safe = redactMcpPayload(review.changes) as typeof review.changes
             diffSummary = safe.map(change =>
               `${change.property}: ${JSON.stringify(change.before) ?? "—"} → ${JSON.stringify(change.after) ?? "—"}`)
+            diffSummary.unshift(...(review.warnings ?? []))
             // A configuration confirmation must cover the exact difference in the desktop dialog.
             if (diffSummary.length > 20 || diffSummary.some(line => plainText(line, 300) !== line || line.includes(REDACTED))) {
               blocker = "Review the complete configuration difference in TenuVault."

@@ -5,7 +5,15 @@ description: Review the available Entra ID restores and the safeguards that appl
 
 ## Coverage
 
-Restore supported [Conditional Access policies, named locations and authentication strengths](/backups/conditional-access/#how-restores-stay-safe) through the Conditional Access area. Device registration and enrollment, authentication methods and contexts, terms of use, group lifecycle policies, ownerless group policy and Entra device inventory are available for backup and comparison.
+Restore supported [Conditional Access policies, named locations and authentication strengths](/backups/conditional-access/#how-restores-stay-safe) through the Conditional Access area. Device registration, authentication methods and contexts, terms of use, group lifecycle policies, ownerless group policy and Entra device inventory are available for backup and comparison.
+
+## Automatic enrollment
+
+With Pro or MSP, a signed-in admin can restore the MDM or MAM user scope on the original policy. [Add the extra delegated permission](/security/permissions/#entra-id) first. App-only connections cannot restore these policies.
+
+In the backup’s **Restore** tab, expand **MDM enrollment policies** or **MAM enrollment policies** and choose **Review this configuration**. Allow removal if the restore will remove groups. Choose **Preview exact changes**, check who can enroll and select **Confirm and restore this policy**. This changes only the scope and its selected groups. TenuVault compares the service URLs and the MDM setting for enrollment during registration and leaves them unchanged.
+
+When switching from **All** to **Selected**, TenuVault verifies every group, sets the scope to **None**, then adds the selected groups. No new device can enroll automatically during the pause. This prevents additional users from enrolling. If the restore stops at **None**, automatic enrollment stays off. Preview the policy again and confirm the restore to continue from the current scope.
 
 ## Groups
 

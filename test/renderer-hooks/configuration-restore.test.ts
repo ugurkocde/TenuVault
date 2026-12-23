@@ -41,3 +41,18 @@ it("names the username-hint scope before previewing a company branding backup", 
   expect(document.body.textContent).toContain("Only the default username hint is restored")
   expect(document.body.textContent).toContain("Other branding properties and localizations stay as configured")
 })
+
+it("shows the enrollment pause only in review and keeps the URL notice in the result", async () => {
+  const notice = "The service URLs differ from the backup. TenuVault keeps the current URLs."
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ kind: "automatic-enrollment", changes: [], warnings: [notice, "Temporary pause"] }))
+    .mockResolvedValueOnce(Response.json({ success: true, warnings: [notice] })))
+  root = createRoot(document.body.appendChild(document.createElement("div")))
+  await act(async () => root.render(createElement(ConfigurationRestore, { tenant, backupId: "backup", path: "backup/MdmEnrollmentPolicies/Policy.json", singleton: true })))
+  await act(async () => button("Review this configuration").click())
+  await act(async () => button("Preview exact changes").click())
+  expect(document.body.textContent).toContain("Temporary pause")
+  expect(document.body.textContent).toContain(notice)
+  await act(async () => button("Confirm and restore this policy").click())
+  expect(document.body.textContent).not.toContain("Temporary pause")
+  expect(document.body.textContent).toContain(notice)
+})

@@ -327,8 +327,17 @@ describe("a type without a restore capability is refused by every path that can 
   })
 })
 
+it.each(["MdmEnrollmentPolicies", "MamEnrollmentPolicies"])("names the manual permission in the %s preview", async folder => {
+  const type = typeForFolder(folder)!
+  const seen = world(type, {}, `header.${Buffer.from(JSON.stringify({ scp: "Policy.Read.All" })).toString("base64url")}.sig`)
+  const response = await restorePreview(post("restore-preview", { ...credentials, backupId: BACKUP, paths: [fileOf(type)] }))
+  const blocker = expect.stringMatching(/Policy.ReadWrite.MobilityManagement.*app registration.*admin consent/)
+  expect(await response.json()).toMatchObject({ items: [{ blocker, replaceBlocker: blocker }] })
+  expect(writes(seen)).toEqual([])
+})
+
 describe("backup-only requests", () => {
-  const type = typeForFolder("MdmEnrollmentPolicies")!
+  const type = typeForFolder("DeviceRegistrationPolicy")!
   const path = fileOf(type)
 
   it.each(["revert", "restore"] as const)("refuses drift %s before requesting tokens", async (action) => {
