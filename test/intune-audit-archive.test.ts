@@ -68,11 +68,11 @@ function runCloud(fixture: Fixture) {
   const script = fileURLToPath(new URL("./fixtures/cloud-backup/audit-archive.ps1", import.meta.url))
   const output = execFileSync(pwsh!, ["-NoProfile", "-File", script], { input: JSON.stringify(input), encoding: "utf8", timeout: 15_000 })
   const { window, ...rest } = JSON.parse(output)
-  if (!window) return { window: null, ...rest }
-  const { sha256, ...saved } = window
+  if (!window) return { window: null, searchIncomplete: false, ...rest }
+  const { sha256, searchIncomplete = false, ...saved } = window
   expect(sha256).toBe(rest.archive.sha256)
   const { sha256: _hash, ...archive } = rest.archive
-  return { ...rest, window: saved, archive }
+  return { ...rest, window: saved, searchIncomplete, archive }
 }
 
 async function runDesktop(retry: boolean, source = fixture) {
@@ -110,12 +110,12 @@ async function runDesktop(retry: boolean, source = fixture) {
     },
     put,
   }, graph, input.tenant, input.current, new Date(input.started), { signal: deadline.signal, maxBytes: input.maxBytes, ...(input.searchSeconds === undefined ? {} : { searchMs: input.searchSeconds * 1000 }), note: message => notes.push(message) })
-  if (!window) return { result: { window: null!, reads, notes, archive: null! }, attempts }
+  if (!window) return { result: { window: null!, searchIncomplete: false, reads, notes, archive: null! }, attempts }
   const [name, body] = put.mock.calls[0]!
   // Each runner writes its own JSON spacing, so the hash is checked here and left out of the comparison.
-  const { sha256, ...saved } = window
+  const { sha256, searchIncomplete = false, ...saved } = window
   expect(sha256).toBe(createHash("sha256").update(body).digest("hex"))
-  return { result: { window: saved, reads, notes, archive: { name, body: JSON.parse(body) } }, attempts }
+  return { result: { window: saved, searchIncomplete, reads, notes, archive: { name, body: JSON.parse(body) } }, attempts }
 }
 
 describe("Intune audit backup archive", () => {
@@ -142,6 +142,7 @@ describe("Intune audit checkpoint recovery", () => {
     const cloud = runCloud(input)
     expect(cloud.archive).toEqual(desktop.archive)
     expect(cloud.window).toEqual(desktop.window)
+    expect(cloud.searchIncomplete).toBe(desktop.searchIncomplete)
     expect(cloud.notes).toEqual(desktop.notes)
     expect(cloud.reads.map(query)).toEqual(desktop.reads.map(query))
   }
@@ -332,6 +333,24 @@ describe("Intune audit checkpoint recovery", () => {
     expect(result.archive.body.value).toEqual([added])
     assertParity(result, input)
   }, 25_000)
+
+  it("goes back to the archive that reaches furthest once a failed read is over", async () => {
+    const [good, partial, now] = ["backup-2026-11-23-110000", "backup-2026-11-23-113000", current]
+    const goodWindow = { from: "2026-11-23T09:30:00.000Z", to: "2026-11-23T11:00:00.000Z", count: 0 }
+    const goodFiles: Fixture["files"] = { [`${good}/metadata.json`]: { TenantId: tenant, AuditArchive: goodWindow }, [`${good}/${AUDIT_ARCHIVE_FILE}`]: { window: goodWindow, value: [] } }
+    // Storage does not answer for the last archive, so this one starts over and stops early.
+    const during: Fixture = { ...fixture, started: "2026-11-23T11:30:00.000Z", current: partial, folders: [good, partial], files: { ...goodFiles, [`${good}/metadata.json`]: "unreadable" }, pages: [none, none, "timeout"] }
+    const { result: first } = await runDesktop(false, during)
+    expect(first).toMatchObject({ window: { from: "2025-11-23T11:30:00.000Z", to: "2025-11-23T13:45:00.000Z" }, searchIncomplete: true })
+    assertParity(first, during)
+    const after: Fixture = {
+      ...fixture, current: now, folders: [good, partial, now], pages: [none, { value: [late] }],
+      files: { ...goodFiles, [`${partial}/metadata.json`]: { TenantId: tenant, AuditArchive: { ...first.window, searchIncomplete: true }, AuditArchivePartial: true }, [`${partial}/${AUDIT_ARCHIVE_FILE}`]: first.archive.body },
+    }
+    const { result: second } = await runDesktop(false, after)
+    expect(second).toMatchObject({ window: { from: "2026-11-23T10:30:00.000Z", to: started, count: 1 }, searchIncomplete: false, notes: [] })
+    assertParity(second, after)
+  }, 30_000)
 
   it.each(["Failed", "Cancelled"])("never continues from a backup that ended as %s", async (Status) => {
     const input: Fixture = { ...fixture, files: { ...fixture.files, [`${previous}/metadata.json`]: { ...fixture.files[`${previous}/metadata.json`] as Record<string, unknown>, Status } } }

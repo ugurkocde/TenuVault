@@ -50,6 +50,10 @@ export async function archiveIntuneAudit(
   const historyStart = end - AUDIT_ARCHIVE_HISTORY_MS
   let start = historyStart
   let checkpoint: number | undefined
+  /** Whether no older archive can reach further than the checkpoint. Not after a wrong clock or a search that missed some. */
+  let settled = false
+  let searchIncomplete = false as boolean
+  const unchecked = () => { if (!settled) searchIncomplete = true }
   const seen = new Set<string>()
   const { prefixes } = await storage.list("backup-")
   // Ordinary backups only, as in the runbook: item retries never hold an archive, and their names do not sort by time.
@@ -61,9 +65,12 @@ export async function archiveIntuneAudit(
     read.then(resolve, reject).finally(() => clearTimeout(timer))
   })
   // Saving some events again is better than never getting past a long history without an archive.
-  const stopped = (name: string) => note(checkpoint === undefined
-    ? `Stopped looking for an earlier Intune audit archive at ${name}. The archive starts with the whole history.`
-    : `Stopped looking for Intune audit events that are already saved at ${name}. Some may be saved again.`)
+  const stopped = (name: string) => {
+    unchecked()
+    note(checkpoint === undefined
+      ? `Stopped looking for an earlier Intune audit archive at ${name}. The archive starts with the whole history.`
+      : `Stopped looking for Intune audit events that are already saved at ${name}. Some may be saved again.`)
+  }
   for (const prefix of candidates) {
     const name = prefix.replace(/\/$/, "")
     if (name === folder) continue
@@ -86,6 +93,7 @@ export async function archiveIntuneAudit(
         break
       }
       note(`Skipped ${name} for the Intune audit checkpoint: its backup metadata could not be read.`)
+      unchecked()
       continue
     }
     if (!metadata) {
@@ -113,6 +121,7 @@ export async function archiveIntuneAudit(
     const to = Date.parse(previous.to)
     if (to < start) {
       if (checkpoint === undefined) note(`The last Intune audit archive ended ${previous.to}. Intune no longer has the events between then and ${timestamp(start)}, so they are not archived.`)
+      if (checkpoint !== undefined && !settled) continue
       break
     }
     // A backup that started later was faster and saved everything up to its own start. A start that is still ahead comes from a wrong clock.
@@ -130,6 +139,7 @@ export async function archiveIntuneAudit(
         }
       }
       note(`Skipped ${name} for the Intune audit checkpoint: its archive is missing or unreadable.`)
+      unchecked()
       continue
     }
     if (to >= end) {
@@ -156,13 +166,15 @@ export async function archiveIntuneAudit(
         break
       }
       note(`Skipped ${name} for the Intune audit checkpoint: its archive is missing or unreadable.`)
+      unchecked()
       continue
     }
     if (latest) {
       checkpoint = to
       start = overlapStart
+      settled = metadata.AuditArchiveClockAhead !== true && (metadata.AuditArchive as AuditArchiveEntry).searchIncomplete !== true
       // It holds every saved event of the overlap itself, the first moment included, so older archives add nothing.
-      if (metadata.AuditArchiveClockAhead !== true && Date.parse(previous.from) + AUDIT_ARCHIVE_OVERLAP_MS < start) break
+      if (settled && Date.parse(previous.from) + AUDIT_ARCHIVE_OVERLAP_MS < start) break
     }
   }
 
@@ -218,5 +230,5 @@ export async function archiveIntuneAudit(
   const window = { from: timestamp(start), to: timestamp(cursor), count: events.length }
   const body = `{"window":${JSON.stringify(window)},"value":[${events.join(",")}]}`
   await storage.put(`${folder}/${AUDIT_ARCHIVE_FILE}`, body)
-  return { ...window, sha256: createHash("sha256").update(body).digest("hex") }
+  return { ...window, sha256: createHash("sha256").update(body).digest("hex"), ...(searchIncomplete ? { searchIncomplete } : {}) }
 }

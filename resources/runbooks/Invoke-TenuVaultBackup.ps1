@@ -818,7 +818,8 @@ function Copy-TvBackupToSecondary {
     $source = Get-TvCopyFolderBlobs $Context.StorageAccount $script:Container $prefix $Context.StorageToken
     # Left over from an upload the backup never confirmed: nothing names it, so nothing could check it.
     if (-not $AuditArchive) { [void]$source.Remove($audit) }
-    if ($source.Count -lt ($Saved + 2) -or -not $source.ContainsKey($manifest) -or -not $source.ContainsKey($owner) -or
+    # Every policy, the claim, the manifest and the archive when there is one: a missing policy is never made up for by another file.
+    if ($source.Count -lt ($Saved + 2 + [int][bool]$AuditArchive) -or -not $source.ContainsKey($manifest) -or -not $source.ContainsKey($owner) -or
         ($AuditArchive -and -not $source.ContainsKey($audit))) {
         throw "The primary backup listing does not match the completed backup."
     }
@@ -3786,7 +3787,10 @@ function Save-TvIntuneAuditArchive {
     $searchEnd = [DateTime]::UtcNow.AddSeconds($script:AuditArchiveSearchSeconds)
     if ($Deadline -lt $searchEnd) { $searchEnd = $Deadline }
     # Saving some events again is better than never getting past a long history without an archive.
+    # Settled: no older archive can reach further than the checkpoint. Not after a wrong clock or a search that missed some.
+    $search = @{ Settled = $false; Incomplete = $false }
     $addStopped = {
+        if (-not $search.Settled) { $search.Incomplete = $true }
         $Notes.Add($(if ($null -eq $checkpoint) { "Stopped looking for an earlier Intune audit archive at $name. The archive starts with the whole history." }
             else { "Stopped looking for Intune audit events that are already saved at $name. Some may be saved again." }))
     }
@@ -3803,12 +3807,14 @@ function Save-TvIntuneAuditArchive {
         catch [TvHttpError] {
             if ($_.Exception.Status -ne 404) {
                 $Notes.Add("Skipped $name for the Intune audit checkpoint: its backup metadata could not be read.")
+                if (-not $search.Settled) { $search.Incomplete = $true }
                 continue
             }
         }
         catch [TvAuditBudgetError] { & $addStopped; break }
         catch {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its backup metadata could not be read.")
+            if (-not $search.Settled) { $search.Incomplete = $true }
             continue
         }
         if (-not $metadata) {
@@ -3840,6 +3846,7 @@ function Save-TvIntuneAuditArchive {
         $to = $previousTo.ToUnixTimeMilliseconds()
         if ($to -lt $start) {
             if ($null -eq $checkpoint) { $Notes.Add("The last Intune audit archive ended $($previous.to). Intune no longer has the events between then and $(ConvertTo-TvArchiveTime $start), so they are not archived.") }
+            elseif (-not $search.Settled) { continue }
             break
         }
         # A backup that started later was faster and saved everything up to its own start. A start that is still ahead comes from a wrong clock.
@@ -3853,6 +3860,7 @@ function Save-TvIntuneAuditArchive {
             catch [TvAuditBudgetError] { & $addStopped; break }
             catch {
                 $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive is missing or unreadable.")
+                if (-not $search.Settled) { $search.Incomplete = $true }
                 continue
             }
         }
@@ -3868,13 +3876,15 @@ function Save-TvIntuneAuditArchive {
         catch [TvAuditBudgetError] { & $addStopped; break }
         catch {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive is missing or unreadable.")
+            if (-not $search.Settled) { $search.Incomplete = $true }
             continue
         }
         if ($latest) {
             $checkpoint = $to
             $start = $overlapStart
+            $search.Settled = $metadata["AuditArchiveClockAhead"] -ne $true -and $previous.searchIncomplete -ne $true
             # It holds every saved event of the overlap itself, the first moment included, so older archives add nothing.
-            if ($metadata["AuditArchiveClockAhead"] -ne $true -and $previousFrom.ToUnixTimeMilliseconds() + 30 * 60000 -lt $start) { break }
+            if ($search.Settled -and $previousFrom.ToUnixTimeMilliseconds() + 30 * 60000 -lt $start) { break }
         }
     }
 
@@ -3971,6 +3981,8 @@ function Save-TvIntuneAuditArchive {
     }
     # The manifest names the file with its hash, like the desktop engine, so retention and copies can check it.
     $window.sha256 = Get-TvSha256Hex $body
+    # The next backup then goes on looking for an archive that reaches further.
+    if ($search.Incomplete) { $window.searchIncomplete = $true }
     return $window
 }
 
