@@ -3,6 +3,8 @@ import { redactAuditActor, resolveIncludeActor } from "../../../shared/notificat
 import { canonicalJson, SEVERITY_RANK, watcherStaleEvent, type NotificationEnvelope } from "../../../shared/notifications/envelope"
 import { emailHtml, emailSubject, localText, teamsWorkflowsPayload } from "../../../shared/notifications/render"
 import { AUDIT_EVENT_SELECT, filterAuditChanges, mapAuditEvent, type AuditChange, type AuditEventRaw, type ChangeService } from "../../../shared/notifications/audit"
+import { backupMassChangeEnvelope, MASS_CHANGE_EVENT, MASS_CHANGE_RUNBOOK_VERSION, parseMassChange, type BackupMassChange } from "../../../shared/notifications/mass-change"
+import { versionAtLeast } from "../../../shared/notifications/watcher-deploy"
 import { hasConditions, isChangeEventType, parseConditions, parseDelivery, planChangeAlerts, WATCHER_ALERTS_SCHEMA, watcherAlertsHash, type AlertMatcher, type WatcherAlert, type WatcherAlerts, type WatcherBindings, type WatcherDestination } from "../../../shared/notifications/alerts"
 import { DEFAULT_CARD_LAYOUT, parseCardLayout, styleFor, type CardLayout } from "../../../shared/notifications/layout"
 import { ENTRA_AUDIT_FILTER, ENTRA_AUDIT_SELECT, mapEntraAuditEvent, type EntraAuditRaw } from "../../../shared/notifications/entra"
@@ -141,7 +143,7 @@ export function saveAuditWatch(deps: FeatureDeps, tenantId: string, change: Audi
 
 /** A stored alert as the shared matcher reads it, with its conditions validated again on read. */
 export function alertMatcher(rule: Stored<RuleRecord> | (RuleRecord & { id: string })): AlertMatcher {
-  return { id: rule.id, enabled: rule.enabled, eventTypes: rule.eventTypes, minSeverity: rule.minSeverity, conditions: parseConditions(rule.conditions), delivery: parseDelivery(rule.delivery) }
+  return { id: rule.id, enabled: rule.enabled, eventTypes: rule.eventTypes, minSeverity: rule.minSeverity, conditions: parseConditions(rule.conditions), delivery: parseDelivery(rule.delivery), massChange: parseMassChange(rule.massChange) }
 }
 
 /**
@@ -152,6 +154,7 @@ export function alertMatcher(rule: Stored<RuleRecord> | (RuleRecord & { id: stri
 export function matchingChannelIds(rules: Array<RuleRecord & { id?: string }>, channels: Array<ChannelRecord & { id: string }>, envelope: NotificationEnvelope): string[] {
   const enabledChannels = new Set(channels.filter((channel) => channel.enabled).map((channel) => channel.id))
   const selected = new Set<string>()
+  if (envelope.type === MASS_CHANGE_EVENT) return []
   for (const rule of rules) {
     if (!rule.enabled) continue
     if (!rule.eventTypes.includes(envelope.type)) continue
@@ -182,6 +185,29 @@ export async function emitChangeAlerts(deps: FeatureDeps, tenantId: string, serv
   const rules = rulesOf(deps, tenant)
   const channels = channelsOf(deps, tenant)
   const plan = planChangeAlerts(service, changes, rules.map(alertMatcher), { tenantId: tenant, tenantName: deps.tenant(tenant)?.name ?? null, includeActor: true, source: "desktop", gapNotice: context.gapNotice })
+  return emitAlertPlan(deps, tenant, rules, channels, plan, options)
+}
+
+export function backupMassChangeRules(deps: FeatureDeps, tenant: string) {
+  return rulesOf(deps, tenant).filter((rule) => rule.enabled && rule.eventTypes.includes(MASS_CHANGE_EVENT) && parseMassChange(rule.massChange))
+}
+
+export async function emitBackupMassChange(deps: FeatureDeps, tenant: string, comparison: BackupMassChange, backup: string, occurredAt: string): Promise<void> {
+  const rules = backupMassChangeRules(deps, tenant)
+  const plan = rules.flatMap((rule) => {
+    const thresholds = parseMassChange(rule.massChange)!
+    const envelope = backupMassChangeEnvelope(comparison, thresholds, {
+      tenantId: tenant, tenantName: deps.tenant(tenant)?.name ?? null, occurredAt, source: "desktop",
+    }, backup)
+    return envelope ? [{ envelope, alertIds: [rule.id] }] : []
+  })
+  await emitAlertPlan(deps, tenant, rules, channelsOf(deps, tenant), plan)
+}
+
+async function emitAlertPlan(
+  deps: FeatureDeps, tenant: string, rules: Stored<RuleRecord>[], channels: Array<Stored<ChannelRecord>>,
+  plan: ReturnType<typeof planChangeAlerts>, options: NotificationOptions & { deferFlush?: boolean } = {},
+): Promise<number> {
   let enqueued = 0
   for (const { envelope, alertIds } of plan) {
     const channelIds = channelsOfAlerts(rules, channels, alertIds)
@@ -940,11 +966,13 @@ export async function checkWatcher(deps: FeatureDeps, tenantId: string, options:
     enqueued = await emit(deps, tenant, envelope, options)
   }
   saveAuditWatch(deps, tenant, { watcherCheck: { checkedAt: now.toISOString(), lastRunAt, stale, error: null, alertsHash: read.status === "ok" ? read.alertsHash ?? null : null, runbookVersion: read.status === "ok" ? read.runbookVersion ?? null : null, alertsSource: read.status === "ok" ? read.alertsSource ?? null : null, alertsState: read.status === "ok" ? read.alertsState ?? null : null, supportsAlertsV2: read.status === "ok" ? read.supportsAlertsV2 : undefined, lastError: read.status === "ok" ? read.lastError : null } }, { actor: null, reason: stale ? "Azure watcher heartbeat is stale" : "Azure watcher heartbeat is fresh" })
+  // Another runbook can take other alerts: the mass change alert reaches the watcher after its upgrade.
+  if (read.status === "ok" && (read.runbookVersion ?? null) !== (watch.watcherCheck?.runbookVersion ?? null)) await syncWatcherAlerts(deps, tenant, null, await licensed(deps, tenant)).catch(() => undefined)
   return { stale, enqueued, error: null }
 }
 
 export type WatcherPushResult =
-  | { ok: true; hash: string; pushedAt: string; alerts: number; skipped: string[]; uncovered: string[]; desktopOnlySyslog: string[] }
+  | { ok: true; hash: string; pushedAt: string; alerts: number; skipped: string[]; uncovered: string[]; desktopOnlySyslog: string[]; needsNewerRunbook: string[] }
   | { ok: false; error: string; status: number }
 
 const WATCHER_DESTINATIONS: WatcherDestination[] = ["webhook", "teams", "mail"]
@@ -955,39 +983,64 @@ const WATCHER_EVENT_TYPES = ["intune.change", "entra.change", "backup.failed", "
 /** This computer and a syslog collector inside the network cannot be reached from Azure, so they have no watcher destination. */
 const watcherKind = (kind: ChannelRecord["kind"]): WatcherDestination | null => kind === "email" ? "mail" : kind === "local" || kind === "syslog" ? null : kind
 
+/** A watcher before the mass change alert, or one not heard from yet, may refuse the whole alerts file when it names that event. */
+function watcherLacksMassChange(deps: FeatureDeps, tenantId: string): boolean {
+  const watch = auditWatchOf(deps, tenantId)
+  return Boolean(watch?.externalWatcher) && !versionAtLeast(watch?.watcherCheck?.runbookVersion ?? "0", MASS_CHANGE_RUNBOOK_VERSION)
+}
+
 /** Use copied IDs when available. Legacy and manually configured destinations can be
  * associated only when exactly one enabled channel of that kind is used by alerts.
  * Persist that decision so removing a channel never transfers its Azure destination. */
-export function watcherBindings(deps: FeatureDeps, tenantId: string, deployment?: WatcherDeployRecord): WatcherBindings {
+export function watcherBindings(deps: FeatureDeps, tenantId: string, options: { deployment?: WatcherDeployRecord; requireOwnership?: boolean } = {}): WatcherBindings {
+  const { deployment } = options
   const watch = auditWatchOf(deps, tenantId)
-  if (!deployment && watch?.watcherAlertsSync?.bindings) return watch.watcherAlertsSync.bindings
+  const stored = deployment ? undefined : watch?.watcherAlertsSync?.bindings
   const completed = deployment ?? deps.records.list<WatcherDeployRecord>(DOMAINS.notificationWatcherDeploy, tenantId)
     .filter((record) => record.state === "complete").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
-  const used = new Set(rulesOf(deps, tenantId).filter((rule) => rule.enabled).flatMap((rule) => rule.channelIds))
-  const channels = channelsOf(deps, tenantId).filter((channel) => channel.enabled && used.has(channel.id))
-  const bindings: WatcherBindings = {}
+  const rules = rulesOf(deps, tenantId).filter((rule) => rule.enabled)
+  const channelsUsedBy = (selected: typeof rules) => {
+    const used = new Set(selected.flatMap((rule) => rule.channelIds))
+    return channelsOf(deps, tenantId).filter((channel) => channel.enabled && used.has(channel.id))
+  }
+  // The other alerts decide first: a mass change alert on a second channel must not leave them without a destination.
+  const channels = channelsUsedBy(rules.filter((rule) => rule.eventTypes.some((type) => type !== "test" && type !== MASS_CHANGE_EVENT)))
+  // A new setup or an upgrade brings a runbook that knows it.
+  const massChannels = deployment || options.requireOwnership === false || !watcherLacksMassChange(deps, tenantId) ? channelsUsedBy(rules) : []
+  const bindings: WatcherBindings = { ...stored }
   for (const kind of completed?.plan.destinationKinds ?? WATCHER_DESTINATIONS) {
     const copied = completed?.copiedChannels.find((channel) => channel.kind === kind)
-    const matching = channels.filter((channel) => watcherKind(channel.kind) === kind)
-    if (copied) bindings[kind] = copied.channelId
+    const ofKind = (list: typeof channels) => list.filter((channel) => watcherKind(channel.kind) === kind)
+    const matching = ofKind(channels).length ? ofKind(channels) : ofKind(massChannels)
+    if (bindings[kind]) continue
+    if (stored) {
+      // Stored while the watcher did not know the mass change alert. Only a kind no other alert uses is still open.
+      const [only, ...others] = ofKind(channels).length ? [] : ofKind(massChannels)
+      if (only && !others.length) bindings[kind] = only.id
+    } else if (copied) bindings[kind] = copied.channelId
     else if (matching.length === 1) bindings[kind] = matching[0]!.id
   }
   return bindings
 }
 
-export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, options: { paused?: boolean; bindings?: WatcherBindings; conditionalAccessEnabled?: boolean } = {}): { document: WatcherAlerts; skipped: string[]; desktopOnlySyslog: string[] } {
+export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, options: { paused?: boolean; bindings?: WatcherBindings; conditionalAccessEnabled?: boolean; requireOwnership?: boolean } = {}): { document: WatcherAlerts; skipped: string[]; desktopOnlySyslog: string[]; needsNewerRunbook: string[] } {
   const channels = channelsOf(deps, tenantId)
   const watch = auditWatchOf(deps, tenantId)
-  const bindings = options.bindings ?? watcherBindings(deps, tenantId)
+  const bindings = options.bindings ?? watcherBindings(deps, tenantId, { requireOwnership: options.requireOwnership })
   const destinations: WatcherAlerts["destinations"] = {}
   const alerts: WatcherAlert[] = []
   const skipped: string[] = []
   /** Alerts that also send to a syslog collector, which only this computer can reach. */
   const desktopOnlySyslog: string[] = []
+  /** Mass change alerts the watcher's runbook does not know yet. */
+  const needsNewerRunbook: string[] = []
   const paused = options.paused ?? watch?.watcherAlertsSync?.paused ?? false
+  // A new setup requires the newer runbook instead.
+  const olderRunbook = options.requireOwnership !== false && watcherLacksMassChange(deps, tenantId)
   for (const rule of rulesOf(deps, tenantId)) {
     if (!rule.enabled || paused) continue
-    const eventTypes = rule.eventTypes.filter((type) => type !== "test")
+    const eventTypes = rule.eventTypes.filter((type) => type !== "test" && !(type === MASS_CHANGE_EVENT && olderRunbook))
+    if (olderRunbook && rule.eventTypes.includes(MASS_CHANGE_EVENT)) needsNewerRunbook.push(rule.title)
     if (!eventTypes.length) continue
     const selected = channels.filter((channel) => channel.enabled && rule.channelIds.includes(channel.id))
     if (selected.some((channel) => channel.kind === "syslog")) desktopOnlySyslog.push(rule.title)
@@ -1000,7 +1053,8 @@ export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, optio
     }
     if (!ids.length || selected.some((channel) => watcherKind(channel.kind) && !ids.includes(channel.id))) skipped.push(rule.title)
     if (!ids.length) continue
-    alerts.push({ id: rule.id, title: rule.title, eventTypes, minSeverity: rule.minSeverity, destinations: ids, delivery: parseDelivery(rule.delivery), conditions: parseConditions(rule.conditions) })
+    const massChange = eventTypes.includes(MASS_CHANGE_EVENT) ? parseMassChange(rule.massChange) : null
+    alerts.push({ ...(massChange ? { massChange } : {}), id: rule.id, title: rule.title, eventTypes, minSeverity: rule.minSeverity, destinations: ids, delivery: parseDelivery(rule.delivery), conditions: parseConditions(rule.conditions) })
   }
   const clientId = deps.tenant(tenantId)?.clientId
   return { document: {
@@ -1015,7 +1069,7 @@ export function watcherAlertsDocument(deps: FeatureDeps, tenantId: string, optio
       conditionalAccessEnabled: options.conditionalAccessEnabled ?? (Boolean(watch?.conditionalAccess?.enabled) || alerts.some((alert) => alert.eventTypes.includes("entra.change"))),
     },
     alerts,
-  }, skipped, desktopOnlySyslog }
+  }, skipped, desktopOnlySyslog, needsNewerRunbook }
 }
 
 export function uncoveredWatcherEvents(document: WatcherAlerts): string[] {
@@ -1067,9 +1121,14 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
     if (heartbeat.status !== "ok" || !heartbeat.supportsAlertsV2) {
       return fail("Run the current watcher setup script to update the Azure runbook, then run it once before updating or pausing alerts.", 409)
     }
+    // The alerts are written for the runbook that runs now, not for the one of the last check.
+    const check = auditWatchOf(deps, tenantId)?.watcherCheck
+    if ((heartbeat.runbookVersion ?? null) !== (check?.runbookVersion ?? null)) {
+      saveAuditWatch(deps, tenantId, { watcherCheck: { ...(check ?? { checkedAt: deps.now().toISOString(), lastRunAt: heartbeat.runAt, stale: false, error: null }), runbookVersion: heartbeat.runbookVersion ?? null, supportsAlertsV2: heartbeat.supportsAlertsV2 } }, { actor: null, reason: "Azure watcher runbook version read" })
+    }
   }
-  const bindings = options.bindings ?? watcherBindings(deps, tenantId)
-  const { document, skipped, desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId, { ...options, bindings })
+  const bindings = options.bindings ?? watcherBindings(deps, tenantId, { requireOwnership: options.requireOwnership })
+  const { document, skipped, desktopOnlySyslog, needsNewerRunbook } = watcherAlertsDocument(deps, tenantId, { ...options, bindings })
   const json = JSON.stringify(document, null, 2)
   if (json.length > MAX_WATCHER_ALERTS_LENGTH) return fail("The alerts are larger than 500 KB. Shorten their conditions.")
   let written: Awaited<ReturnType<NonNullable<FeatureDeps["watcherAlertsWrite"]>>>
@@ -1082,7 +1141,7 @@ async function writeWatcherAlertsNow(deps: FeatureDeps, tenantId: string, actor:
   const hash = watcherAlertsHash(document)
   const pushedAt = deps.now().toISOString()
   saveWatcherSync(deps, tenantId, { pushedAt, pushedHash: hash, error: null, errorAt: null, bindings, ...(options.paused !== undefined && { paused: options.paused }) }, actor, `Watcher alerts updated: ${document.alerts.length} alert${document.alerts.length === 1 ? "" : "s"}`)
-  return { ok: true, hash, pushedAt, alerts: document.alerts.length, skipped, uncovered: uncoveredWatcherEvents(document), desktopOnlySyslog }
+  return { ok: true, hash, pushedAt, alerts: document.alerts.length, skipped, uncovered: uncoveredWatcherEvents(document), desktopOnlySyslog, needsNewerRunbook }
 }
 
 /**
@@ -1177,13 +1236,20 @@ export async function previewChangeAlert(deps: FeatureDeps, tenantId: string, al
   const watch = auditWatchOf(deps, tenant) ?? { ...defaultAuditWatch(), id: "", tenantId: tenant, createdAt: "", updatedAt: "", history: [] }
   const profile = deps.tenant(tenant)
   const since = new Date(deps.now().getTime() - days * 24 * 3_600_000).toISOString()
-  const services = (["intune", "conditionalAccess"] as ChangeService[]).filter((service) => alert.eventTypes.includes(service === "intune" ? "intune.change" : "entra.change"))
+  const services = (["intune", "conditionalAccess"] as ChangeService[]).filter((service) => (service === "intune" ? alert.eventTypes.includes("intune.change") || alert.eventTypes.includes(MASS_CHANGE_EVENT) : alert.eventTypes.includes("entra.change")))
   const result: AlertPreview = { days, services: [], messages: [], total: 0 }
   const envelopes: NotificationEnvelope[] = []
   const graph = services.length ? await deps.graph(tenant) : null
   for (const service of services) {
     const source = SOURCES[service]
     const collected: AuditChange[] = []
+    // Watching plans each check on its own, so the week is planned in check sized batches: one summary per
+    // batch, or each change on its own up to the limit of one check. A check takes a limited number of
+    // changes, counted as watching counts them: each audit event once, only if it is a change, before any filter.
+    const windowMs = Math.max(5, watch.intervalMinutes) * 60_000
+    const inWindow = new Map<number, number>()
+    const batchOf = new Map<AuditChange, string>()
+    const seen = new Set<string>()
     let read = 0
     let pages = 0
     let path: string | null = source.freshPath(since)
@@ -1197,7 +1263,13 @@ export async function previewChangeAlert(deps: FeatureDeps, tenantId: string, al
         for (const raw of Array.isArray(response.body.value) ? (response.body.value as Array<Record<string, unknown>>) : []) {
           read++
           const change = source.map(raw)
-          if (change) collected.push(change)
+          if (!change || seen.has(change.auditId)) continue
+          seen.add(change.auditId)
+          const window = Math.floor(Date.parse(change.at) / windowMs)
+          const before = inWindow.get(window) ?? 0
+          inWindow.set(window, before + 1)
+          collected.push(change)
+          batchOf.set(change, `${window}:${Math.floor(before / MAX_AUDIT_EVENTS_PER_POLL)}`)
         }
         path = nextPath(response.body)
       }
@@ -1207,15 +1279,14 @@ export async function previewChangeAlert(deps: FeatureDeps, tenantId: string, al
     const filtered = filterAuditChanges(collected, { categories: service === "intune" ? watch.categories : [], ownAppId: profile?.clientId ?? null, ignoreOwnChanges: watch.ignoreOwnChanges })
     filtered.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
     result.services.push({ service, read, changes: filtered.length, capped: Boolean(path), error })
-    // Watching plans each poll on its own, so the week is planned in poll sized windows: one
-    // summary per window, or each change on its own up to the per-check limit of each window.
-    const windowMs = Math.max(5, watch.intervalMinutes) * 60_000
-    const windows = new Map<number, AuditChange[]>()
+    const batches = new Map<string, AuditChange[]>()
     for (const change of filtered) {
-      const key = Math.floor(Date.parse(change.at) / windowMs)
-      windows.set(key, [...(windows.get(key) ?? []), change])
+      const key = batchOf.get(change)!
+      const batch = batches.get(key)
+      if (batch) batch.push(change)
+      else batches.set(key, [change])
     }
-    for (const changes of windows.values()) {
+    for (const changes of batches.values()) {
       for (const planned of planChangeAlerts(service, changes, [{ ...alert, enabled: true }], { tenantId: tenant, tenantName: profile?.name ?? null, includeActor: false, source: "desktop" })) envelopes.push(planned.envelope)
     }
   }

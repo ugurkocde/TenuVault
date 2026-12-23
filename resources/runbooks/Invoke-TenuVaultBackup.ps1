@@ -72,7 +72,7 @@ param(
     [switch]$ReplayOlderAudit
 )
 
-$script:RunbookVersion = "1.12.0"
+$script:RunbookVersion = "1.13.0"
 # Managed identity tokens by value, so one that expires during a long run is replaced once.
 $script:TvMintedTokens = @{}
 $script:TvReplacedTokens = @{}
@@ -683,7 +683,14 @@ function ConvertFrom-TvBlobListing {
 # before that, so the primary backup's result is always reported.
 $script:CopyLimitMinutes = 150
 $script:CopyDeadline = $null
-function Get-TvCopyTimeError { "The run took more than $script:CopyLimitMinutes minutes, so the second copy was stopped." }
+$script:ReportFirstMinutes = 120
+# The change report has a limit of its own, which leaves time to report the backup's result.
+$script:ReportLimitMinutes = 165
+$script:LimitedStep = "copy"
+function Get-TvCopyTimeError {
+    if ($script:LimitedStep -eq "report") { return "The run took more than $script:ReportLimitMinutes minutes, so the change report was stopped." }
+    return "The run took more than $script:CopyLimitMinutes minutes, so the second copy was stopped."
+}
 function Get-TvCopyTimeLeft {
     if (-not $script:CopyDeadline) { return $null }
     $left = ($script:CopyDeadline - [DateTime]::UtcNow).TotalMilliseconds
@@ -788,7 +795,8 @@ function Copy-TvBackupToSecondary {
 # out of its reach. So it alerts on this note. The note goes to a container of its
 # own, never to intune-backups and never to the watcher's state container (where this
 # identity could otherwise rewrite the watcher's state), and carries a fixed set of fields: status, folder
-# name, counts, failed type names, run id and time. No policy content, names or messages.
+# name, counts, failed type names, run id and time. When change reports are enabled,
+# the note can also carry policy counts and a small sample of names for mass change alerts.
 # It is best effort: a missing container (no watcher set up) or a missing role never
 # changes the backup's own result.
 
@@ -808,7 +816,9 @@ function Send-TvBackupOutcome {
         [string[]]$FailedTypes = @(),
         # How the run started (Get-TvRunTrigger), so the watcher's alert names a run started by hand.
         [ValidateSet("scheduled", "manual")][string]$Trigger = "scheduled",
-        [ValidateSet("Verified", "Failed", "Skipped")][string]$SecondaryCopy
+        [ValidateSet("Verified", "Failed", "Skipped")][string]$SecondaryCopy,
+        [AllowNull()][object]$Comparison,
+        [DateTime]$FinishedAt = [DateTime]::UtcNow
     )
     # One note per run: the failure path can follow a Failed result that was already noted.
     if ($script:OutcomeSent) { return }
@@ -819,7 +829,7 @@ function Send-TvBackupOutcome {
         runId         = $RunId
         status        = $Status
         backupFolder  = if ($BackupFolder) { $BackupFolder } else { $null }
-        finishedAt    = [DateTime]::UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", [Globalization.CultureInfo]::InvariantCulture)
+        finishedAt    = $FinishedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", [Globalization.CultureInfo]::InvariantCulture)
         totalPolicies = if ($null -ne $TotalPolicies) { [int]$TotalPolicies } else { $null }
         failures      = [int]$Failures
         failedTypes   = @($FailedTypes | Where-Object { $_ } | Select-Object -First 10 | ForEach-Object { [string]$_ })
@@ -836,7 +846,13 @@ function Send-TvBackupOutcome {
         "If-None-Match"  = "*"
     }
     try {
-        $body = [Text.Encoding]::UTF8.GetBytes(($note | ConvertTo-Json -Compress))
+        # Made only for a complete primary backup, also when its second copy failed.
+        if ($Comparison) { $note.comparison = $Comparison }
+        $body = [Text.Encoding]::UTF8.GetBytes(($note | ConvertTo-Json -Compress -Depth 8))
+        if ($body.Length -gt 4096 -and $Comparison) {
+            foreach ($group in $Comparison.Values) { $group.items = @($group.items | Select-Object -First 1) }
+            $body = [Text.Encoding]::UTF8.GetBytes(($note | ConvertTo-Json -Compress -Depth 8))
+        }
         [void](Invoke-TvHttp -Uri $uri -Token $Token -Method "Put" -Headers $headers -BodyBytes $body -ContentType "application/json")
         Write-Output "Left the result ($Status) for the notification watcher."
     } catch [TvHttpError] {
@@ -3344,6 +3360,14 @@ function ConvertFrom-TvAuditEvent {
     }
     $resource = $null
     foreach ($entry in $resources) { if (Get-TvAuditText (Get-TvProp $entry "displayName")) { $resource = $entry; break } }
+    if (-not $resource) {
+        # Without any name, the policy says more than the assignment listed with it, as in the watcher.
+        foreach ($entry in $resources) {
+            $entryType = Get-TvAuditText (Get-TvProp $entry "type")
+            if (-not $entryType) { $entryType = Get-TvAuditText (Get-TvProp $entry "auditResourceType") }
+            if ($entryType -notmatch 'assignment(?!filter)') { $resource = $entry; break }
+        }
+    }
     if (-not $resource -and $resources.Count -gt 0) { $resource = $resources[0] }
     $resourceName = if ($resource) { Get-TvAuditText (Get-TvProp $resource "displayName") } else { $null }
     if ($resourceName -and $resourceName.Length -gt 200) { $resourceName = $resourceName.Substring(0, 200) }
@@ -3613,8 +3637,29 @@ function Get-TvReportLargeFolders {
     return ,@($folders | Sort-Object)
 }
 
+# Counts and bounded samples only. The watcher applies the alert's thresholds on receipt.
+function Get-TvMassChangeComparison {
+    param([object]$Report)
+    $comparison = [ordered]@{}
+    $kinds = [ordered]@{ deleted = "deleted"; updated = "modified"; created = "added" }
+    $policies = @($Report.items | Where-Object {
+        $_.type -match 'polic(?:y|ies)|configuration|intent|(?:update|enrollment|deployment|template) ?profiles?|security baselines|administrative templates|managedAppProtection' -and $_.type -notmatch 'conditional ?access|unknown policy'
+    })
+    foreach ($kind in $kinds.Keys) {
+        $group = @($policies | Where-Object { $_.change -eq $kinds[$kind] })
+        $items = @($group | Select-Object -First 5 | ForEach-Object {
+            $sample = [ordered]@{ title = Get-TvEmailText $_.name 100 }
+            $first = $_.activity | Where-Object { $_.who } | Select-Object -First 1
+            if ($first) { $sample.actor = Get-TvEmailText $first.who 80 }
+            $sample
+        })
+        $comparison[$kind] = @{ count = $group.Count; items = $items }
+    }
+    return $comparison
+}
+
 function Invoke-TvChangeReport {
-    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$BackupFolder, [Parameter(Mandatory)][object]$Metadata, [Parameter(Mandatory)][object[]]$Types, [Parameter(Mandatory)][string]$GraphToken, [Parameter(Mandatory)][string]$RunId, [string]$RunTrigger = "scheduled")
+    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$BackupFolder, [Parameter(Mandatory)][object]$Metadata, [Parameter(Mandatory)][object[]]$Types, [Parameter(Mandatory)][string]$GraphToken, [Parameter(Mandatory)][string]$RunId, [string]$RunTrigger = "scheduled", [ref]$ComparisonResult)
     $level = Get-TvChangeReportLevel
     if ($level -eq "off") { return }
     try {
@@ -3660,7 +3705,10 @@ function Invoke-TvChangeReport {
             Trigger = $RunTrigger
             IncludeValues = $level -eq "full"; IncludeActors = ([string](Get-TvAutomationVariable "TenuVaultChangeReportActors")).Trim().ToLowerInvariant() -ne "false"
         }
+        # Reads that failed because the time was up would look like missing data.
+        [void](Get-TvCopyTimeLeft)
         $report = New-TvChangeReport -Drift $drift -Audit $audit -Options $options
+        if ($ComparisonResult) { $ComparisonResult.Value = Get-TvMassChangeComparison $report }
         $fileName = Get-TvReportFileName $report
         $note = [ordered]@{
             schema = "tenuvault.cloud-change-report/v1"
@@ -4045,17 +4093,29 @@ function Invoke-TvBackup {
             "Primary backup succeeded, $totalPolicies policies. Secondary copy could not be verified."
         } else { "Backup $status, $totalPolicies policies." }
         Set-TvCloudStatus $context $reportedStatus $message $backupFolder
-        $outcomeArgs = if ($context.SecondaryCopy) { @{ SecondaryCopy = $context.SecondaryCopy } } else { @{} }
-        Send-TvBackupOutcome -Account $storageAccount -Token $storageToken -TenantId $tenantId -RunId $runId -Status $reportedStatus -BackupFolder $backupFolder -TotalPolicies $totalPolicies -Failures $failures -FailedTypes @($failedTypes) -Trigger $runTrigger @outcomeArgs
-        if ($status -eq "Failed") { throw "The backup saved no policies. See the runbook output above." }
+        $comparison = $null
+        $outcomeArgs = @{ Account = $storageAccount; Token = $storageToken; TenantId = $tenantId; RunId = $runId; Status = $reportedStatus; BackupFolder = $backupFolder; TotalPolicies = $totalPolicies; Failures = $failures; FailedTypes = @($failedTypes); Trigger = $runTrigger; FinishedAt = $ended }
+        if ($context.SecondaryCopy) { $outcomeArgs.SecondaryCopy = $context.SecondaryCopy }
+        # Azure stops a cloud job after three hours. After a long run the result goes first, because a slow
+        # report must not cost it. The comparison is then missing from the note.
+        if (([DateTime]::UtcNow - $started).TotalMinutes -ge $script:ReportFirstMinutes) {
+            Write-Output "The run took more than $script:ReportFirstMinutes minutes, so its result goes out before the change report and mass change alerts skip this backup."
+            Send-TvBackupOutcome @outcomeArgs
+        }
         # Automatic reports run after a successful backup, like scheduled desktop reports.
         # The report is optional: nothing it does may change the backup's result.
         if ($status -eq "Success") {
-            try { Invoke-TvChangeReport -Context $context -BackupFolder $backupFolder -Metadata $metadata -Types $allTypes -GraphToken $graphToken -RunId $runId -RunTrigger $runTrigger }
+            $script:LimitedStep = "report"
+            $script:CopyDeadline = $started.AddMinutes($script:ReportLimitMinutes)
+            try { Invoke-TvChangeReport -Context $context -BackupFolder $backupFolder -Metadata $metadata -Types $allTypes -GraphToken $graphToken -RunId $runId -RunTrigger $runTrigger -ComparisonResult ([ref]$comparison) }
             catch { Write-Output "No change report was made: $(Get-TvSafeError $_.Exception.Message)" }
+            finally { $script:CopyDeadline = $null; $script:LimitedStep = "copy" }
         } else {
             try { if ((Get-TvChangeReportLevel) -ne "off") { Write-Output "No change report: the backup completed with warnings." } } catch { }
         }
+        # Otherwise the result goes out after the report, so the watcher can read its comparison counts.
+        Send-TvBackupOutcome @outcomeArgs -Comparison $comparison
+        if ($status -eq "Failed") { throw "The backup saved no policies. See the runbook output above." }
     } catch {
         $reason = Get-TvSafeError $_.Exception.Message
         if (-not $metadataWritten) {

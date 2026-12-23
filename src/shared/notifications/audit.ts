@@ -91,8 +91,14 @@ function changeTypeOf(raw: AuditEventRaw, resources: Array<Record<string, unknow
   return "changed"
 }
 
+/** The assignment of an object, such as DeviceConfigurationAssignment. An assignment filter is an object of its own. */
+export function isAssignmentType(type: string): boolean {
+  return /assignment(?!filter)/i.test(type)
+}
+
 function resourceOf(resources: Array<Record<string, unknown>>): Record<string, unknown> | null {
-  return resources.find((resource) => text(resource.displayName)) ?? resources[0] ?? null
+  // Without any name, the policy says more than the assignment listed with it.
+  return resources.find((resource) => text(resource.displayName)) ?? resources.find((resource) => !isAssignmentType(text(resource.type) ?? text(resource.auditResourceType) ?? "")) ?? resources[0] ?? null
 }
 
 /** Maps one raw audit event, or null when it lacked identity fields, did not succeed, or only read data. */
