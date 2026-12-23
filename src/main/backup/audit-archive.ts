@@ -67,7 +67,9 @@ export async function archiveIntuneAudit(
     read.then(resolve, reject).finally(() => clearTimeout(timer))
   })
   // Saving some events again is better than never getting past a long history without an archive.
+  let endedEarly = false as boolean
   const stopped = (name: string) => {
+    endedEarly = true
     unchecked()
     note(checkpoint === undefined
       ? `Stopped looking for an earlier Intune audit archive at ${name}. The archive starts with the whole history.`
@@ -122,7 +124,23 @@ export async function archiveIntuneAudit(
     }
     const to = Date.parse(previous.to)
     if (to < start) {
-      if (checkpoint === undefined && (expired === undefined || to > expired)) expired = to
+      if (checkpoint === undefined) {
+        // Only an intact file shows until when events were saved.
+        try {
+          const saved = await inTime(storage.readHashed(`${prefix}${AUDIT_ARCHIVE_FILE}`))
+          if (saved.sha256 !== (metadata.AuditArchive as { sha256?: unknown }).sha256) throw new ArchiveError("The saved Intune audit archive was changed.")
+          auditArchive(saved.value, previous)
+        } catch (error) {
+          if (error instanceof SearchEndedError) {
+            stopped(name)
+            break
+          }
+          note(`Skipped ${name} for the Intune audit checkpoint: its archive is missing or unreadable.`)
+          unchecked()
+          continue
+        }
+        if (expired === undefined || to > expired) expired = to
+      }
       // Its name says more than its archive holds, so older names can still reach further.
       const misleading = metadata.AuditArchiveClockAhead === true || (metadata.AuditArchive as AuditArchiveEntry).searchIncomplete === true
       if (misleading || (checkpoint !== undefined && !settled)) continue
@@ -182,7 +200,8 @@ export async function archiveIntuneAudit(
     }
   }
 
-  if (checkpoint === undefined && expired !== undefined) note(`The last Intune audit archive ended ${timestamp(expired)}. Intune no longer has the events between then and ${timestamp(start)}, so they are not archived.`)
+  // Not when the search ended early: an archive nobody read can still hold those events.
+  if (checkpoint === undefined && expired !== undefined && !endedEarly) note(`The last Intune audit archive ended ${timestamp(expired)}. Intune no longer has the events between then and ${timestamp(start)}, so they are not archived.`)
 
   const events: string[] = []
   let bytes = 256 // Reserve space for the JSON envelope and its window.

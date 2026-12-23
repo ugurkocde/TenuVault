@@ -3796,8 +3796,9 @@ function Save-TvIntuneAuditArchive {
     if ($Deadline -lt $searchEnd) { $searchEnd = $Deadline }
     # Saving some events again is better than never getting past a long history without an archive.
     # Settled: no older archive can reach further than the checkpoint. Not after a wrong clock or a search that missed some.
-    $search = @{ Settled = $false; Incomplete = $false }
+    $search = @{ Settled = $false; Incomplete = $false; EndedEarly = $false }
     $addStopped = {
+        $search.EndedEarly = $true
         if (-not $search.Settled) { $search.Incomplete = $true }
         $Notes.Add($(if ($null -eq $checkpoint) { "Stopped looking for an earlier Intune audit archive at $name. The archive starts with the whole history." }
             else { "Stopped looking for Intune audit events that are already saved at $name. Some may be saved again." }))
@@ -3853,7 +3854,18 @@ function Save-TvIntuneAuditArchive {
         }
         $to = $previousTo.ToUnixTimeMilliseconds()
         if ($to -lt $start) {
-            if ($null -eq $checkpoint -and ($null -eq $expired -or $to -gt $expired)) { $expired = $to }
+            if ($null -eq $checkpoint) {
+                # Only an intact file shows until when events were saved.
+                Initialize-TvArchiveOverlapReader
+                try { $null = Read-TvArchiveOverlap $Context $name $previous $to $to $searchEnd }
+                catch [TvAuditBudgetError] { & $addStopped; break }
+                catch {
+                    $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive is missing or unreadable.")
+                    if (-not $search.Settled) { $search.Incomplete = $true }
+                    continue
+                }
+                if ($null -eq $expired -or $to -gt $expired) { $expired = $to }
+            }
             # Its name says more than its archive holds, so older names can still reach further.
             $misleading = $metadata["AuditArchiveClockAhead"] -eq $true -or $previous.searchIncomplete -eq $true
             if ($misleading -or ($null -ne $checkpoint -and -not $search.Settled)) { continue }
@@ -3898,7 +3910,8 @@ function Save-TvIntuneAuditArchive {
         }
     }
 
-    if ($null -eq $checkpoint -and $null -ne $expired) { $Notes.Add("The last Intune audit archive ended $(ConvertTo-TvArchiveTime $expired). Intune no longer has the events between then and $(ConvertTo-TvArchiveTime $start), so they are not archived.") }
+    # Not when the search ended early: an archive nobody read can still hold those events.
+    if ($null -eq $checkpoint -and $null -ne $expired -and -not $search.EndedEarly) { $Notes.Add("The last Intune audit archive ended $(ConvertTo-TvArchiveTime $expired). Intune no longer has the events between then and $(ConvertTo-TvArchiveTime $start), so they are not archived.") }
 
     # The events are written as bytes right away: a worker in Azure has 400 MB for everything.
     $events = [IO.MemoryStream]::new()

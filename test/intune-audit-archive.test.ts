@@ -376,6 +376,22 @@ describe("Intune audit checkpoint recovery", () => {
     assertParity(second, after)
   }, 30_000)
 
+  it.each(["missing", "changed"])("reports the whole gap when the last expired archive is %s", async (problem) => {
+    const [intact, broken] = ["backup-2025-11-01-000000", "backup-2025-11-17-000000"]
+    const window = (from: string, to: string) => ({ from: `2025-${from}T00:00:00.000Z`, to: `2025-${to}T00:00:00.000Z`, count: 0 })
+    const input: Fixture = {
+      ...fixture, folders: [intact, broken, current], pages: wholeYear(),
+      files: {
+        [`${intact}/metadata.json`]: { TenantId: tenant, AuditArchive: window("10-01", "11-01") }, [`${intact}/${AUDIT_ARCHIVE_FILE}`]: { window: window("10-01", "11-01"), value: [] },
+        [`${broken}/metadata.json`]: { TenantId: tenant, AuditArchive: { ...window("11-01", "11-17"), ...(problem === "changed" ? { sha256: "0".repeat(64) } : {}) } },
+        ...(problem === "changed" ? { [`${broken}/${AUDIT_ARCHIVE_FILE}`]: { window: window("11-01", "11-17"), value: [] } } : {}),
+      },
+    }
+    const { result } = await runDesktop(false, input)
+    expect(result.notes).toEqual([expect.stringContaining(`Skipped ${broken}`), expect.stringContaining("The last Intune audit archive ended 2025-11-01T00:00:00.000Z")])
+    assertParity(result, input)
+  }, 40_000)
+
   it("looks behind an archive that started over and is already too old", async () => {
     const [good, restarted] = ["backup-2026-11-21-120000", "backup-2026-11-22-120000"]
     const goodWindow = { from: "2026-11-20T11:30:00.000Z", to: "2026-11-21T12:00:00.000Z", count: 0 }
@@ -390,6 +406,12 @@ describe("Intune audit checkpoint recovery", () => {
     const { result: gap } = await runDesktop(false, alone)
     expect(gap.notes).toEqual([expect.stringContaining("The last Intune audit archive ended 2025-11-22T14:15:00.000Z")])
     assertParity(gap, alone)
+    // But not when the time ended before the better one was read.
+    const slow: Fixture = { ...input, searchSeconds: 4, readMs: 2500, pages: wholeYear() }
+    const { result: early } = await runDesktop(false, slow)
+    expect(early.notes).toEqual([expect.stringContaining("Stopped looking for an earlier Intune audit archive")])
+    expect(early.searchIncomplete).toBe(true)
+    assertParity(early, slow)
   }, 40_000)
 
   it.each(["Failed", "Cancelled"])("never continues from a backup that ended as %s", async (Status) => {
