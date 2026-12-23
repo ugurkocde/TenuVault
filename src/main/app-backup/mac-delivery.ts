@@ -87,7 +87,7 @@ export function macDelivery(executable: string, request: MacRequest, signal: Abo
       }
       const code = await closed
       signal.throwIfAborted()
-      if (code === 12) throw new Error("Allow TenuVault under System Settings > General > Login Items & Extensions, then retry Backup.")
+      if (code === 12) throw new Error("Allow TenuVault under System Settings → General → Login Items & Extensions, then retry Backup.")
       if (code === 13) throw new Error("Mac administrator approval was cancelled or denied.")
       if (code === 14) throw new Error("Intune did not deliver this installer in time. Check targeting and retry before the next download.")
       if (code !== 0 || !ready || receivedBytes !== bytes || used !== 32) throw new Error("The signed macOS helper could not complete the installer capture.")
