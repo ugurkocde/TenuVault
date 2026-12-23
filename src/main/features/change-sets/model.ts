@@ -416,8 +416,8 @@ function scriptDifference(before: Json | undefined, after: Json | undefined): { 
   let cut = false
   const ending = a && b && a.format === b.format ? changedEnding(a.text, b.text, from.length === to.length ? from.length : first, last) : undefined
   const shown = (all: string[], side: { format: string; text: string }, end: string | undefined) => {
-    // With mixed line ends on both sides, the lines that end in CRLF carry a sign.
-    const ends: string[] = a && b && a.format === b.format && a.format.endsWith("CRLF/LF") ? side.text.match(/\r?\n/g) ?? [] : []
+    // In a script that mixes line ends, the lines that end in CRLF carry a sign.
+    const ends: string[] = side.format.endsWith("CRLF/LF") ? side.text.match(/\r?\n/g) ?? [] : []
     const part = all.map((line, index) => ends[index] === "\r\n" ? `${line}\u240d` : line).slice(first, all.length - last)
     // A changed encoding or line end is named with the text, because it can stop the whole script.
     const format = a && b && a.format !== b.format ? `(${side.format}) ` : end ? `(${end}) ` : ""

@@ -179,6 +179,23 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(context.copies()[0]!.description).toBe("")
   })
 
+  it("writes one assignment per group in Dev to Prod, and refuses two different ones", async () => {
+    const OTHER_GROUP = "aaaaaaaa-0000-0000-0000-00000000000d"
+    const plan = async (secondInterval: number) => {
+      const assignment = (id: string, groupId: string, interval: number) => ({ id, runRemediationScript: true, runSchedule: { "@odata.type": "#microsoft.graph.deviceHealthScriptHourlySchedule", interval }, target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId, deviceAndAppManagementAssignmentFilterId: null, deviceAndAppManagementAssignmentFilterType: "none" } })
+      const context = setup("Remediations", { assignments: [assignment("a1", DEV_GROUP, 1), assignment("a2", OTHER_GROUP, secondInterval)] })
+      context.source.groups.set(OTHER_GROUP, { id: OTHER_GROUP, displayName: "Second", securityEnabled: true, groupTypes: [] })
+      const mappings = [DEV_GROUP, OTHER_GROUP].map((sourceId) => ({ kind: "group", sourceId, targetId: PROD_GROUP, confirmed: true }))
+      const planned = await context.promote({ action: "plan", title: "Promote", includeAssignments: true, mappings, items: [{ sourceId: context.policy.id, folder: "Remediations" }] })
+      return { context, promotion: planned.body.promotion }
+    }
+    expect((await plan(1)).promotion.status).toBe("in-review")
+    const { context, promotion } = await plan(24)
+    expect(promotion.status).toBe("blocked")
+    expect(promotion.items[0].findings).toContainEqual(expect.objectContaining({ severity: "blocking", message: expect.stringContaining("More than one assignment goes to the group") }))
+    expect(context.target.writeCount()).toBe(0)
+  })
+
   it("blocks source assignments Dev to Prod could not read", async () => {
     const context = setup("ShellScripts", { assignments: undefined })
     const planned = await context.promote({ action: "plan", title: "Promote", includeAssignments: true, items: [{ sourceId: context.policy.id, folder: "ShellScripts" }] })
@@ -335,6 +352,11 @@ describe("copying scripts, remediations and feature updates", () => {
     const { entries, truncated } = diffConfigurations(typeForFolder("Remediations")!, null, { displayName: "A", detectionScriptContent: base64("exit 0"), remediationScriptContent } as Item)
     expect(truncated).toBe(false)
     expect(entries).toContainEqual({ path: "detectionScriptContent", change: "added", after: "[1] exit 0" })
+  })
+
+  it("marks the CRLF lines of a new script that mixes line ends", () => {
+    const { entries } = diffConfigurations(typeForFolder("ShellScripts")!, null, { displayName: "A", scriptContent: base64("#!/bin/sh\r\necho a\nexit") } as Item)
+    expect(entries).toContainEqual({ path: "scriptContent", change: "added", after: "[1-3] #!/bin/sh\u240d\necho a\nexit" })
   })
 
   it("shows every kind of script change", () => {

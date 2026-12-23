@@ -3,7 +3,7 @@ import { usableReference, type Mapping, type ReferenceKind, type ReferenceResolu
 import type { IntuneType, Item, Json } from "../../../shared/intune/registry"
 import { cleanAssignment } from "../../../shared/intune/registry"
 import { isGraphId } from "../../../shared/security"
-import { canonicalJson, containsRedaction, containsSecret } from "../change-sets/model"
+import { canonicalJson, containsRedaction, containsSecret, READ_IN_FULL } from "../change-sets/model"
 
 /**
  * Pure model of promotion target resolution (#145): which tenant-specific references a
@@ -180,6 +180,8 @@ export function translate(
   let assignments: Item[] | null = null
   if (options.includeAssignments) {
     assignments = []
+    // Always in Copy to Tenants. In Dev to Prod for the types that came with this check, whose assignments can hold different schedules.
+    const onePerGroup = options.verifyReferences || READ_IN_FULL.has(type.folder)
     for (const assignment of directAssignments(source)) {
       const clean = cleanAssignment(assignment)
       const target = { ...((clean.target ?? {}) as Item) }
@@ -215,10 +217,10 @@ export function translate(
         target.deviceAndAppManagementAssignmentFilterType = "none"
       }
       // Two source groups can be mapped to one: the same assignment is written once.
-      if (options.verifyReferences && assignments.some((known) => canonicalJson(known) === canonicalJson({ ...clean, target }))) continue
+      if (onePerGroup && assignments.some((known) => canonicalJson(known) === canonicalJson({ ...clean, target }))) continue
       assignments.push({ ...clean, target })
     }
-    if (options.verifyReferences) {
+    if (onePerGroup) {
       const groups = assignments.flatMap((assignment) => str((assignment.target as Item).groupId)?.toLowerCase() ?? [])
       for (const id of new Set(groups.filter((group, index) => groups.indexOf(group) !== index))) {
         const name = references.find((reference) => reference.kind === "group" && reference.targetId?.toLowerCase() === id)?.targetName ?? id
