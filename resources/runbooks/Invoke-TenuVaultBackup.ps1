@@ -74,7 +74,7 @@ param(
     [switch]$ReplayOlderAudit
 )
 
-$script:RunbookVersion = "1.17.0"
+$script:RunbookVersion = "1.18.0"
 # Managed identity tokens by value, so one that expires during a long run is replaced once.
 $script:TvMintedTokens = @{}
 $script:TvReplacedTokens = @{}
@@ -1891,6 +1891,7 @@ function Get-TvTypes {
     @{ Windows365 = $true; Folder = 'CloudPcUserSettings'; DetailValueObject = $true; Label = 'Windows 365 user settings'; Path = 'deviceManagement/virtualEndpoint/userSettings'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Windows365 = $true; SignedInOnly = $true; Folder = 'CloudPcAlertRules'; DetailValueObject = $true; Label = 'Windows 365 alert rules'; Path = 'deviceManagement/monitoring/alertRules'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Windows365 = $true; Folder = 'CloudPcNetworkConnections'; DetailValueObject = $true; Label = 'Windows 365 Azure network connections'; Path = 'deviceManagement/virtualEndpoint/onPremisesConnections'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Inventory = $true; Keep = @('displayName','type','connectionType','managedBy','subscriptionId','subscriptionName','resourceGroupId','virtualNetworkId','virtualNetworkLocation','subnetId','adDomainName','adDomainUsername','domainJoinCredential.domainUserPrincipalName','organizationalUnit','scopeIds') }
+    @{ CloudPki = $true; Folder = 'CloudPkiAuthorities'; DetailValueObject = $true; Label = 'Cloud PKI certification authorities'; Path = 'deviceManagement/cloudCertificationAuthority'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); Inventory = $true; Keep = @('displayName','description','cloudCertificationAuthorityType','certificationAuthorityStatus','commonName','organizationName','organizationUnit','countryName','stateName','localityName','subjectName','issuerCommonName','rootCertificateCommonName','certificationAuthorityIssuerId','serialNumber','thumbprint','validityStartDateTime','validityEndDateTime','validityPeriodInYears','certificateKeySize','cloudCertificationAuthorityHashingAlgorithm','keyPlatform','extendedKeyUsages','certificateRevocationListUrl','ocspResponderUri','certificateDownloadUrl','scepServerUrl','roleScopeTagIds') }
     @{ Folder = 'EnrollmentConfigurations'; DetailValueObject = $true; Label = 'enrollment configurations'; Path = 'deviceManagement/deviceEnrollmentConfigurations'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'AutopilotProfiles'; DetailValueObject = $true; Label = 'Windows Autopilot deployment profiles'; Path = 'deviceManagement/windowsAutopilotDeploymentProfiles'; NameKey = 'displayName'; Expand = 'assignments'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'AutopilotDevices'; Label = 'Windows Autopilot devices'; Path = 'deviceManagement/windowsAutopilotDeviceIdentities'; NameKey = 'serialNumber'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); ListOnly = $true; Inventory = $true; Keep = @('serialNumber','manufacturer','model','systemFamily','skuNumber','groupTag','purchaseOrderIdentifier','userPrincipalName','addressableUserName','displayName','resourceName','deviceAccountUpn','deviceFriendlyName') }
@@ -4385,7 +4386,8 @@ function Invoke-TvBackup {
     Write-TvAuditStart $context $started $runTrigger
     try {
         $includeWindows365 = [string](Get-TvAutomationVariable "TenuVaultIncludeWindows365") -eq "true"
-        $allTypes = @(Get-TvTypes | Where-Object { $includeWindows365 -or -not $_.Windows365 })
+        $includeCloudPki = [string](Get-TvAutomationVariable "TenuVaultIncludeCloudPki") -eq "true"
+        $allTypes = @(Get-TvTypes | Where-Object { ($includeWindows365 -or -not $_.Windows365) -and ($includeCloudPki -or -not $_.CloudPki) })
         $known = @($allTypes | ForEach-Object { $_.Folder })
         if ($BackupProfile) {
             $name = Get-TvProfileVariableName "TenuVaultProfileFolders"
@@ -4435,12 +4437,20 @@ function Invoke-TvBackup {
     $failedTypes = [System.Collections.Generic.List[string]]::new()
     $failures = 0
     $consecutiveAuth = 0
-    $windows365Grant = if ($includeWindows365) { Get-TvTokenClaims $graphToken }
-    $windows365ConsentMissing = $windows365Grant -and $windows365Grant.roles -notcontains "CloudPC.Read.All" -and $windows365Grant.roles -notcontains "CloudPC.ReadWrite.All"
+    $grant = if ($includeWindows365 -or $includeCloudPki) { Get-TvTokenClaims $graphToken }
+    $windows365ConsentMissing = $grant -and $grant.roles -notcontains "CloudPC.Read.All" -and $grant.roles -notcontains "CloudPC.ReadWrite.All"
+    $cloudPkiConsentMissing = $grant -and $grant.roles -notcontains "DeviceManagementCloudCA.Read.All" -and $grant.roles -notcontains "DeviceManagementCloudCA.ReadWrite.All"
     $windows365Notice = $false
     $windows365Types = @($types | Where-Object Windows365)
     $windows365Refusals = [System.Collections.Generic.List[object]]::new()
     foreach ($type in $types) {
+        if ($type.CloudPki -and $cloudPkiConsentMissing) {
+            $reason = "Cloud PKI was not read. The managed identity needs DeviceManagementCloudCA.Read.All."
+            $skippedTypes.Add([string]$type.Folder)
+            $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "skipped"; Cause = "permission"; Reason = $reason }
+            Write-Output $reason
+            continue
+        }
         if ($type.Windows365 -and $windows365ConsentMissing) {
             $reason = "Windows 365 was not read. The managed identity needs CloudPC.Read.All."
             $skippedTypes.Add([string]$type.Folder)
@@ -4506,7 +4516,7 @@ function Invoke-TvBackup {
                 $consecutiveAuth = 0
                 continue
             }
-            if ($status -eq 403 -and $script:OriginalFolders -notcontains $type.Folder -and -not ($type.Windows365 -and $_.Exception.ContinuationPage)) {
+            if ($status -eq 403 -and $script:OriginalFolders -notcontains $type.Folder -and -not (($type.Windows365 -or $type.CloudPki) -and $_.Exception.ContinuationPage)) {
                 $skippedTypes.Add([string]$type.Folder)
                 $reason = "Access was denied. The managed identity may lack the permission or admin consent."
                 $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "skipped"; Cause = "permission"; Reason = $reason; Status = $status }
@@ -4644,8 +4654,8 @@ function Invoke-TvBackup {
         $sortedItems = [ordered]@{}
         foreach ($key in @($items.Keys | Sort-Object)) { $sortedItems[$key] = $items[$key] }
         $status = if ($failures -gt 0) { if ($saved -eq 0) { "Failed" } else { "CompletedWithWarnings" } } else { "Success" }
-        # With Windows 365 every selected type can be left out without a failed read. Such a backup holds nothing, like in the desktop app.
-        $unread = if ($failures -eq 0 -and $includeWindows365) { Get-TvNothingReadReason @($outcomes.Values) }
+        # With optional areas every selected type can be left out without a failed read. Such a backup holds nothing, like in the desktop app.
+        $unread = if ($failures -eq 0 -and ($includeWindows365 -or $includeCloudPki)) { Get-TvNothingReadReason @($outcomes.Values) }
         if ($unread) { $status = "Failed" }
         $archive = $null
         $archivePartial = $false

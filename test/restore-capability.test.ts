@@ -50,6 +50,7 @@ const ADDED_CAPABILITIES: Record<string, string> = {
   CloudPcUserSettings: "create",
   CloudPcAlertRules: "singleton",
   CloudPcNetworkConnections: "metadata",
+  CloudPkiAuthorities: "metadata",
   MicrosoftTunnelConfigurations: "create",
   MicrosoftTunnelSites: "create",
   RemoteHelpSettings: "singleton",

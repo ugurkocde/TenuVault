@@ -43,6 +43,7 @@ Microsoft Graph application permissions, read-only:
 | `DeviceManagementRBAC.Read.All` | Intune roles, role assignments, scope tags, multi admin approval policies. |
 | `DeviceManagementManagedDevices.Read.All` (optional) | Device categories and device clean-up rules. Off by default, because it also exposes the managed device inventory (device names, serial numbers, primary users). Add it with `-IncludeDeviceCategories`. |
 | `CloudPC.Read.All` (optional) | Windows 365 provisioning policies, user settings and Azure network connections. Enable the Windows 365 area in **Services and permissions** and set up the reader with `-Areas Windows365`. |
+| `DeviceManagementCloudCA.Read.All` (optional) | Cloud PKI authority records. Enable Cloud PKI in **Services and permissions** and set up the reader with `-Areas CloudPki`. |
 | `Policy.Read.All` (optional) | Entra Conditional Access policies, named locations and authentication strengths, when the [Conditional Access service](/backups/conditional-access/) is on for the tenant. Off by default, because it reads every policy of the organization. Add it with `-IncludeConditionalAccess`. The reader never gets permission to change Conditional Access. |
 
 Windows 365 backups require TenuVault 0.7 or later. Windows 365 alert rules require a signed-in admin and are included in manual backups when the Windows 365 area is enabled.

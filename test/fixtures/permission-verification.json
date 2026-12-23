@@ -6,6 +6,11 @@
     "model": "Microsoft's permission model for Microsoft Graph (github.com/microsoftgraph/microsoft-graph-devx-content, permissions/new/permissions.json, commit 9f88bf8f23a5), from which the permission tables on Microsoft Learn are generated: whether it lists the permission for the endpoint, method and sign-in mode (listed, not listed, or no entry when it does not know the endpoint).",
     "index": "The local Microsoft Graph documentation index (msgraph api-docs-search): whether it lists the permission for the endpoint, method and sign-in mode, in the same three words.",
     "live": "Read-only requests against the lab tenant with an app-only token on 2026-11-14 (tasks/0.6-research/entra-inventory.md). No write was made, so no restore permission is confirmed live.",
+    "cloudPki": {
+      "reference": "https://learn.microsoft.com/graph/permissions-reference#devicemanagementcloudcareadall",
+      "writeReference": "https://learn.microsoft.com/graph/permissions-reference#devicemanagementcloudcareadwriteall",
+      "note": "Microsoft publishes both delegated and application IDs. A supplied lab refusal named both permissions. Setup requests read access only."
+    },
     "windows365": {
       "reference": "https://learn.microsoft.com/graph/permissions-reference#cloudpcreadall",
       "overview": "https://learn.microsoft.com/graph/api/resources/cloudpc-api-overview?view=graph-rest-beta",
@@ -115,6 +120,14 @@
     "DeviceManagementApps.ReadWrite.All": {
       "delegated": "7b3f05d5-f68c-4b8d-8c59-a2ecd12f24af",
       "application": null
+    },
+    "DeviceManagementCloudCA.Read.All": {
+      "delegated": "ac5c8443-d999-471f-9247-ce92cf5c5560",
+      "application": "315b6e8c-d92a-4691-919d-00ce76d1344a"
+    },
+    "DeviceManagementCloudCA.ReadWrite.All": {
+      "delegated": "93028c58-65aa-48db-a706-1fe4ada325ec",
+      "application": "f15eb2ba-ef8a-4f70-991d-da5d045154e2"
     },
     "DeviceManagementConfiguration.Read.All": {
       "delegated": "f1493658-876a-4c87-8fa7-edb559b3476a",

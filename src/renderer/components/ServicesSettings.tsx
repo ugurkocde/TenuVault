@@ -20,7 +20,7 @@ import type { ServicesStatus } from "../../shared/ipc"
 import type { AreaHealth, ConnectionHealthReport, ServiceHealth, SignInHealth } from "../../shared/connection-health/model"
 import { PERSONAL_DATA } from "../../shared/services/onboarding"
 import { BACKUP_SERVICES } from "../../shared/services/presentation"
-import { MODULE_BY_ID, entraApiPermissionsUrl } from "../../shared/services/modules"
+import { MODULE_BY_ID, backupOnlyArea, entraApiPermissionsUrl } from "../../shared/services/modules"
 import { optionalPermissionStatus, type OptionalPermissionStatus } from "../../shared/services/optional-permissions"
 import { HEALTH_CAUSE_TEXT, READER_HEALTH_TEXT, SIGN_IN_HEALTH_TEXT, STORAGE_HEALTH_TEXT, changeText, healthDate, permissionRemediation, verificationText } from "../lib/connection-health-view"
 import { bridge } from "../lib/bridge"
@@ -88,6 +88,7 @@ function deferredEntraArea(service: ServiceHealth, area: AreaHealth) {
 function Area({ area, service, report, busy, run }: { area: AreaHealth; service: ServiceHealth; report: ConnectionHealthReport; busy: boolean; run: (action: () => Promise<ConnectionHealthReport>) => void }) {
   const ui = useUiText()
   const deferred = deferredEntraArea(service, area)
+  const backupOnly = backupOnlyArea(service.id, area.id)
   return <div className="space-y-2 border-t border-border py-3" data-area={area.id}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h4 className="text-sm font-medium text-gray-900">{uiKnown(area.label)} <span className="text-xs font-normal text-gray-500">{area.enabled ? ui("common.on") : ui("common.off")}</span></h4>
@@ -97,8 +98,8 @@ function Area({ area, service, report, busy, run }: { area: AreaHealth; service:
     {service.id === "entra" && area.id === "governance" && area.hasTypes && <p className="text-xs text-gray-600">{/* i18n-ignore: lab builds only */ expandedEntraScope ? "Access packages, review definitions, lifecycle workflows and terms of use. PDFs, review decisions and workflow history are excluded." : ui("settings.agreementSettingsAndFileMetadata")}</p>}
     {privilegedRestoreEnabled && service.id === "entra" && area.id === "applications" && <ApplicationRestoreDisclosure />}
     {area.personalData && <p className="text-xs text-gray-600">{uiKnown(PERSONAL_DATA[area.id]) ?? ui("settings.storesPersonalDataInBackup")}</p>}
-    {(area.id !== "windows365" || area.enabled) && <p className="text-xs text-gray-600"><UiText id="settings.backupBackupRestoreRestore" values={{ backup: <PermissionState state={area.permissions} />, restore: deferred ? ui("settings.availableInALaterVersion") : <PermissionState state={area.restore} /> }} /></p>}
-    {!deferred && area.enabled && area.permissions === "present" && area.restore === "missing" && service.access === "restore" && <p className="text-xs text-gray-600">{ui("settings.backupPermissionsArePresentRestore", { missing: area.missing.join(", ") })}</p>}
+    {(!(service.id === "intune" && area.optIn) || area.enabled) && <p className="text-xs text-gray-600"><UiText id="settings.backupBackupRestoreRestore" values={{ backup: <PermissionState state={area.permissions} />, restore: backupOnly ? ui("restoreWizard.cannotBeRestored") : deferred ? ui("settings.availableInALaterVersion") : <PermissionState state={area.restore} /> }} /></p>}
+    {!backupOnly && !deferred && area.enabled && area.permissions === "present" && area.restore === "missing" && service.access === "restore" && <p className="text-xs text-gray-600">{ui("settings.backupPermissionsArePresentRestore", { missing: area.missing.join(", ") })}</p>}
     {!area.hasTypes ? <p className="text-xs text-gray-500">{ui("settings.notVerifiedThisVersionHas")}</p> : area.enabled ? <Verification value={area.verified} /> : <p className="text-xs text-gray-500">{ui("settings.notIncludedInBackups")}</p>}
     {area.losses.length > 0 && <NoticeCard summary={ui("settings.backupAccessWasLostFor", { count: new Set(area.losses.map(loss => loss.folder)).size })}
       details={<ul className="space-y-1">{area.losses.map(loss => <li key={`${loss.mode}/${loss.folder}`}>
@@ -114,7 +115,7 @@ function Service({ service, conditionalAccess, report, busy, toggle, run }: { se
   const ui = useUiText()
   const label = service.id === "conditionalAccess" ? ui("common.conditionalAccess") : uiKnown(service.label)
   const losses = service.areas.flatMap(area => area.losses)
-  const included = service.areas.filter(area => area.enabled && !deferredEntraArea(service, area))
+  const included = service.areas.filter(area => area.enabled && !deferredEntraArea(service, area) && !backupOnlyArea(service.id, area.id))
   const restore = !included.length ? "unknown" : included.every(area => area.restore === "present") ? "present" : included.some(area => area.restore === "missing") ? "missing" : "unknown"
   const coverage = report.coverage?.find(row => row.service === service.id)
   const signInNeedsAccess = needsBackupAccess(coverage) && (service.enabled || conditionalAccess?.enabled)

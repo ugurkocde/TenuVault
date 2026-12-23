@@ -187,6 +187,7 @@ export function adminCenterLink(folder: string, id: string, item: Item = {}): Ad
     case "MicrosoftTunnelSites":
     case "RemoteHelpSettings":
     case "WindowsDataProcessorSettings":
+    case "CloudPkiAuthorities":
     case "CloudPcProvisioningPolicies":
     case "CloudPcUserSettings":
     case "CloudPcNetworkConnections":

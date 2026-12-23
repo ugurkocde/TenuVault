@@ -220,7 +220,7 @@ describe("What a choice of services, areas and access levels asks for", () => {
   it("keeps the opt-in areas of all services apart by name, so one -Areas parameter can name them", () => {
     const optIn = MODULES.flatMap((module) => module.areas.filter((area) => area.optIn).map((area) => area.id))
     expect(new Set(optIn).size).toBe(optIn.length)
-    expect(optIn).toEqual(["windows365", "groups", "usersAndDevices", "applications"])
+    expect(optIn).toEqual(["windows365", "cloudPki", "groups", "usersAndDevices", "applications"])
     expect(MODULES.flatMap((module) => module.areas.filter((area) => area.personalData).map((area) => area.id))).toEqual(["windows365", "groups", "usersAndDevices", "applications"])
   })
 })

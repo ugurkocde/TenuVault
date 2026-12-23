@@ -119,6 +119,11 @@
 .PARAMETER Scope
     everything, or policies (everything except apps, the desktop default). Default policies.
 
+.PARAMETER IncludeCloudPki
+    Include Cloud PKI authority records and add DeviceManagementCloudCA.Read.All to the managed identity
+    role setup. Pass -IncludeCloudPki:$false to stop these reads. Omit the switch to keep the current
+    choice. New setups leave Cloud PKI off.
+
 .PARAMETER IncludeWindows365
     Opt into Windows 365 configuration backups and include CloudPC.Read.All in the managed identity
     role setup. Pass -IncludeWindows365:$false to switch off Windows 365 reads. Omit the switch to
@@ -209,6 +214,7 @@ param(
     [switch]$NoFailureAlert,
     [switch]$IncludeDeviceCategories,
     [switch]$IncludeWindows365,
+    [switch]$IncludeCloudPki,
     [switch]$GrantGraphRoles,
     [switch]$GraphRolesGranted,
     [switch]$AuditRoleOnly,
@@ -310,12 +316,14 @@ $graphRoleNames = @(
     "DeviceManagementRBAC.Read.All"
 )
 if ($IncludeDeviceCategories) { $graphRoleNames += "DeviceManagementManagedDevices.Read.All" }
+if ($IncludeCloudPki) { $graphRoleNames += "DeviceManagementCloudCA.Read.All" }
 if ($IncludeWindows365) { $graphRoleNames += "CloudPC.Read.All" }
 $appOnlyExcluded = if ($IncludeDeviceCategories) { "" } else { "DeviceCategories,DeviceCleanupRules" }
 
 $variableNames = @(
     "TenuVaultTenantId-$tenantKey", "TenuVaultStorageAccount-$tenantKey",
     "TenuVaultIncludeWindows365-$tenantKey",
+    "TenuVaultIncludeCloudPki-$tenantKey",
     "TenuVaultScope-$tenantKey", "TenuVaultExcludedFolders-$tenantKey", "TenuVaultAppOnlyExcluded-$tenantKey",
     "TenuVaultChangeReport-$tenantKey", "TenuVaultChangeReportActors-$tenantKey", "TenuVaultTenantName-$tenantKey", "TenuVaultArchiveIntuneAudit-$tenantKey",
     $secondaryVariable
@@ -1410,6 +1418,9 @@ if ($HybridWorkerGroup) {
     Set-TenuVaultAutomationVariable -Name "TenuVaultHybridWorkerGroup-$tenantKey" -Value $HybridWorkerGroup
     Write-Host "The backup worker needs PowerShell 7.2 and network access to the Blob private endpoint, login.microsoftonline.com and graph.microsoft.com."
     Write-Host "The runbook uses IDENTITY_ENDPOINT when provided, otherwise the worker's managed identity endpoint (IMDS). Grant the Graph roles and storage roles to the identity that supplies the token. Use -GrantToPrincipalId for the worker identity when it supplies the token."
+}
+if ($PSBoundParameters.ContainsKey("IncludeCloudPki")) {
+    Set-TenuVaultAutomationVariable -Name "TenuVaultIncludeCloudPki-$tenantKey" -Value $(if ($IncludeCloudPki) { "true" } else { "false" })
 }
 if ($PSBoundParameters.ContainsKey("IncludeWindows365")) {
     Set-TenuVaultAutomationVariable -Name "TenuVaultIncludeWindows365-$tenantKey" -Value $(if ($IncludeWindows365) { "true" } else { "false" })

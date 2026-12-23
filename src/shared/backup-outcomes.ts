@@ -71,7 +71,8 @@ export interface RunOutcomes {
   types: TypeOutcome[]
 }
 
-/** What the cloud backup runbook records when its identity lacks the Windows 365 permission, here so it is translated. */
+/** What the cloud backup runbook records when its identity lacks an optional Intune permission, here so it is translated. */
+export const CLOUD_PKI_CLOUD_PERMISSION = "Cloud PKI was not read. The managed identity needs DeviceManagementCloudCA.Read.All."
 export const WINDOWS_365_CLOUD_PERMISSION = "Windows 365 was not read. The managed identity needs CloudPC.Read.All."
 
 /** What says nothing about a run: an optional product the tenant does not have, or the part of it that only a signed-in admin can read. */

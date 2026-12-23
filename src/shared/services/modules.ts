@@ -163,6 +163,15 @@ export const MODULES: readonly ServiceModule[] = [
           { backupPrecheck: true, restorePrecheck: true },
         ),
       ]),
+      area({ id: "cloudPki", label: "Cloud PKI", optIn: true }, [
+        part(
+          ["CloudPkiAuthorities"],
+          [["DeviceManagementCloudCA.Read.All", "DeviceManagementCloudCA.ReadWrite.All"]],
+          [["DeviceManagementCloudCA.Read.All", "DeviceManagementCloudCA.ReadWrite.All"]],
+          "unsupported",
+          { backupPrecheck: true },
+        ),
+      ]),
       area({ id: "roles", label: "Roles and scope tags" }, [
         intune("DeviceManagementRBAC", ["ScopeTags", "RoleDefinitions", "BuiltInRoleAssignments", "MultiAdminApprovalPolicies"]),
       ]),
@@ -296,10 +305,14 @@ const missingGroups = (needed: Requirement, granted: ReadonlySet<string>): Requi
 export const describeRequirement = (needed: Requirement, granted: ReadonlySet<string> = new Set()) =>
   missingGroups(needed, granted).map((group) => group.join(" or ")).join(" and ")
 
+/** Inventory-only areas have no restore permissions to grant. */
+export const backupOnlyArea = (module: ModuleId, area: string) => module === "intune" && area === "cloudPki"
+
 /** Readiness includes selected areas. */
 export function checkModules(granted: GrantedPermissions, modules: readonly ServiceModule[] = MODULES, selection: ServiceSelection = DEFAULT_SELECTION): ModuleCheck[] {
   return modules.map((module) => {
-    const areas = module.areas.filter(area => !area.optIn || selection.areas?.[module.id]?.includes(area.id)).map((area): AreaCheck => {
+    const selected = module.areas.filter(area => !area.optIn || selection.areas?.[module.id]?.includes(area.id))
+    const areas = selected.map((area): AreaCheck => {
       const needed = { backup: areaNeed(area, "backup", granted.kind), restore: areaNeed(area, "restore", granted.kind) }
       const backup = satisfied(needed.backup, granted.permissions)
       const restore = area.parts.some(part => part.restore[granted.kind] !== "unsupported") && satisfied(needed.restore, granted.permissions)
@@ -312,7 +325,10 @@ export function checkModules(granted: GrantedPermissions, modules: readonly Serv
         ...(restore ? {} : { missingRestore: missingGroups(needed.restore, granted.permissions) }),
       }
     })
-    const readiness = (key: "backup" | "restore"): Readiness => (areas.every((area) => area[key]) ? "ready" : areas.some((area) => area[key]) ? "partial" : "missing")
+    const readiness = (key: "backup" | "restore"): Readiness => {
+      const included = key === "backup" ? areas : areas.filter((_, index) => !backupOnlyArea(module.id, selected[index]!.id))
+      return included.every(area => area[key]) ? "ready" : included.some(area => area[key]) ? "partial" : "missing"
+    }
     return { id: module.id, label: module.label, backup: readiness("backup"), restore: readiness("restore"), areas }
   })
 }

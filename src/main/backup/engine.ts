@@ -907,17 +907,19 @@ export class BackupEngine {
       optionalReadNotices.add(reason)
       this.write(job, reason, "info")
     }
-    const windows365Permission = "Windows 365 was not read. Add CloudPC.Read.All under Services and permissions in Settings."
+    const optionalPermission = (type?: IntuneType) => type?.area === "Windows 365"
+      ? "Windows 365 was not read. Add CloudPC.Read.All under Services and permissions in Settings."
+      : type?.area === "Cloud PKI" ? "Cloud PKI was not read. Add DeviceManagementCloudCA.Read.All under Services and permissions in Settings." : undefined
     for (const type of unpermitted) {
       const entry = moduleForFolder(type.folder)!
       const needed = entry.part.backup[granted?.kind ?? signIn]
       const reason = applicationOnly(type) ? skipReason("appOnly", { service: entry.module.label, mode: tokens.mode, settingsPage: SERVICES_PAGE }) : needed === "unsupported"
         // No permission lets this sign-in read the type, so there is nothing to add.
         ? skipReason("signedIn", { service: entry.module.label, mode: tokens.mode, settingsPage: SERVICES_PAGE })
-        : type.area === "Windows 365" ? windows365Permission : missingReadPermission(needed, entry.module.label)
+        : optionalPermission(type) ?? missingReadPermission(needed, entry.module.label)
       Object.assign(result(type.folder), { state: "skipped", reason })
       settle(type.folder, { outcome: "skipped", cause: applicationOnly(type) ? "appOnly" : needed === "unsupported" ? "signedIn" : "permission", reason })
-      if (reason === windows365Permission) optionalReadNotice(reason)
+      if (reason === optionalPermission(type)) optionalReadNotice(reason)
       else this.write(job, `Leaving out ${type.label}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`)
     }
     // A service that is normally on but was turned off for the tenant is named, so a smaller or empty backup explains itself.
@@ -938,15 +940,14 @@ export class BackupEngine {
       const checked = moduleForFolder(folder)
       const needed = checked?.part.backup.application
       const reason = cause === "signedIn" ? skipReason("signedIn", { service: "", mode: tokens.mode, settingsPage: SERVICES_PAGE })
-        : type?.area === "Windows 365" ? windows365Permission
-        : checked?.part.backupPrecheck && needed && needed !== "unsupported" ? missingReadPermission(needed, checked.module.label)
-          : "The Backup Reader has no permission for this type. Manual backups include it."
+        : optionalPermission(type) ?? (checked?.part.backupPrecheck && needed && needed !== "unsupported" ? missingReadPermission(needed, checked.module.label)
+          : "The Backup Reader has no permission for this type. Manual backups include it.")
       Object.assign(result(folder), { state: "skipped", reason })
       settle(folder, { outcome: "skipped", cause, reason, reader: true })
-      if (reason === windows365Permission) optionalReadNotice(reason)
+      if (reason === optionalPermission(type)) optionalReadNotice(reason)
       else if (cause === "signedIn" && type?.area === "Windows 365") this.write(job, `Leaving out ${type.label}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`)
     }
-    const otherReaderExcluded = notReadable.filter(folder => typeForFolder(folder)?.area !== "Windows 365")
+    const otherReaderExcluded = notReadable.filter(folder => !optionalPermission(typeForFolder(folder)))
     if (otherReaderExcluded.length) this.write(job, `Leaving out ${otherReaderExcluded.length} type${otherReaderExcluded.length === 1 ? "" : "s"} the Backup Reader has no permission for: ${otherReaderExcluded.join(", ")}. Manual backups include them.`)
     const expiringCredentials: ExpiringCredential[] = []
     // Each service reads through its own session, so a pause or a refusal of one never holds up another.

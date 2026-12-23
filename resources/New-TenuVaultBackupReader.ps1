@@ -72,7 +72,7 @@
     empty list is refused; leave the parameter out to get the default.
 
 .PARAMETER Areas
-    Areas included only on request: Windows365 for Intune, and Groups and UsersAndDevices for Entra.
+    Areas included only on request: Windows365 and CloudPki for Intune, and Groups and UsersAndDevices for Entra.
     Groups and UsersAndDevices hold personal data and need Entra in -Services. An empty list is
     refused; leave the parameter out to read none of these areas.
 
@@ -118,7 +118,7 @@ param(
     [Parameter(ParameterSetName = 'Certificate')][string]$AppId,
     [Parameter(ParameterSetName = 'Certificate')][string]$DisplayName = "TenuVault Backup Reader",
     [ValidateSet('Intune', 'ConditionalAccess', 'Entra')][string[]]$Services,
-    [ValidateSet('Windows365', 'Groups', 'UsersAndDevices')][string[]]$Areas,
+    [ValidateSet('Windows365', 'CloudPki', 'Groups', 'UsersAndDevices')][string[]]$Areas,
     [string[]]$Permissions,
     [switch]$IncludeDeviceCategories,
     [switch]$IncludeConditionalAccess
@@ -156,6 +156,7 @@ $permissionTable = @(
     @{ Service = 'Intune'; Area = 'Scripts'; OptIn = $false; Roles = @('DeviceManagementScripts.Read.All') }
     @{ Service = 'Intune'; Area = 'Connectors'; OptIn = $false; Roles = @('DeviceManagementServiceConfig.Read.All', 'DeviceManagementConfiguration.Read.All') }
     @{ Service = 'Intune'; Area = 'Windows365'; OptIn = $true; Roles = @('CloudPC.Read.All') }
+    @{ Service = 'Intune'; Area = 'CloudPki'; OptIn = $true; Roles = @('DeviceManagementCloudCA.Read.All') }
     @{ Service = 'Intune'; Area = 'Roles'; OptIn = $false; Roles = @('DeviceManagementRBAC.Read.All') }
     @{ Service = 'Entra'; Area = 'TenantSettings'; OptIn = $false; Roles = @('Policy.Read.DeviceConfiguration') }
     @{ Service = 'Entra'; Area = 'Authentication'; OptIn = $false; Roles = @('Policy.Read.All', 'AuthenticationContext.Read.All') }

@@ -109,6 +109,19 @@ it("shows all services, Conditional Access separately and the personal data stat
   await toggle("Include Conditional Access in backups")
   expect(mocks.setEnabled).toHaveBeenCalledWith(HEALTH_TENANT, HEALTH_CLIENT, "conditionalAccess", false, undefined)
 })
+it("shows Cloud PKI as backup only without reporting a restore permission gap", async () => {
+  const report = healthFixture()
+  const intune = report.services.find(service => service.id === "intune")!
+  intune.access = "restore"
+  intune.areas.find(area => area.id === "cloudPki")!.enabled = true
+  mocks.check.mockResolvedValue(report)
+  await render()
+  const service = container.querySelector('[data-service="intune"]')!
+  expect(service.querySelector('[data-area="cloudPki"]')?.textContent).toContain("Cannot be restored")
+  expect(service.textContent).not.toContain("Permissions missing")
+  expect(service.textContent).not.toContain("Backup permissions are present")
+})
+
 it("offers eligible group restore and hides deferred areas", async () => {
   const report = healthScene("entra-all-areas")
   const entra = report.services.find(service => service.id === "entra")!

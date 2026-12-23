@@ -391,6 +391,13 @@ const TENANT_CREDENTIALS: Record<ExpiringCredential["folder"], {
     renew: "Download a new token from Apple Business Manager and upload it in the Intune admin center under Tenant administration > Connectors and tokens > Apple VPP tokens.",
     expired: "Apps bought with this token no longer get licenses or updates until a renewed token is uploaded.",
   },
+  CloudPkiAuthorities: {
+    label: "Cloud PKI certification authority",
+    namedSubject: true,
+    detailLabel: "Certification authority",
+    renew: "Review the authority and its certificate profiles in Intune under Tenant administration > Cloud PKI.",
+    expired: "Certificates that depend on this authority may no longer be trusted.",
+  },
   IosProvisioningProfiles: {
     label: "iOS app provisioning profile",
     namedSubject: true,
@@ -401,7 +408,7 @@ const TENANT_CREDENTIALS: Record<ExpiringCredential["folder"], {
 }
 
 /**
- * An Apple credential the tenant depends on is near or past its expiry, as the latest backup recorded it.
+ * A credential the tenant depends on is near or past its expiry, as the latest backup recorded it.
  * One alert per credential, expiry date and band, so renewing it (a new date) starts over. Null outside the
  * 30 day window. Names and dates only: never the Apple ID or the credential.
  */
