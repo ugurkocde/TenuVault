@@ -3861,6 +3861,7 @@
       "skippedForTheIntuneAuditCheckpointItsArchive": "{{1}}, Intune denetimi kontrol noktası için atlandı: arşiv eksik veya okunamıyor.",
       "skippedForTheIntuneAuditCheckpointItsArchiveWindow": "{{1}}, Intune denetimi kontrol noktası için atlandı: arşivin zaman aralığı bu yedekleme başladıktan sonra bitiyor.",
       "someDirectoryRelationshipsCouldNot": "Bazı dizin ilişkileri tam olarak okunamadı.",
+      "startedLaterAndAlreadySaved": "{{1}} daha sonra başladı ve bu yedeklemenin Intune denetim olaylarını zaten kaydetti.",
       "statusAnUnknownNumberOf": "durum: {{1}}, hata sayısı bilinmiyor",
       "statusFailureS": "durum: {{1}}, {{2}} hata",
       "stoppedLookingForAnEarlier": "Daha eski bir Intune denetim arşivi araması {{1}} yedeğinde durduruldu. Arşiv tüm geçmişle başlar.",

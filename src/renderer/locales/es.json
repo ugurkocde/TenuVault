@@ -3861,6 +3861,7 @@
       "skippedForTheIntuneAuditCheckpointItsArchive": "Se omitió {{1}} para el punto de control de la auditoría de Intune: su archivo falta o no se puede leer.",
       "skippedForTheIntuneAuditCheckpointItsArchiveWindow": "Se omitió {{1}} para el punto de control de la auditoría de Intune: el período de su archivo termina después del inicio de esta copia de seguridad.",
       "someDirectoryRelationshipsCouldNot": "Algunas relaciones del directorio no se pudieron leer por completo.",
+      "startedLaterAndAlreadySaved": "{{1}} se inició más tarde y ya guardó los eventos de auditoría de Intune de esta copia de seguridad.",
       "statusAnUnknownNumberOf": "estado {{1}}, número de errores desconocido",
       "statusFailureS": "estado {{1}}, {{2}} error(es)",
       "stoppedLookingForAnEarlier": "La búsqueda de un archivo de auditoría de Intune anterior se detuvo en {{1}}. El archivo comienza con el historial completo.",

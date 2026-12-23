@@ -3789,8 +3789,8 @@ function Save-TvIntuneAuditArchive {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its backup metadata is missing.")
             continue
         }
-        # An imported backup comes from a file somebody chose, so it never decides which events count as saved.
-        if ([string]$metadata.TenantId -ne $Context.TenantId -or -not $metadata.Contains("AuditArchive") -or $metadata.Contains("Import")) { continue }
+        # An imported backup comes from a file somebody chose, and a failed one can be cleaned up, so neither decides which events count as saved.
+        if ([string]$metadata.Status -match 'fail|^\s*cancelled\s*$' -or [string]$metadata.TenantId -ne $Context.TenantId -or -not $metadata.Contains("AuditArchive") -or $metadata.Contains("Import")) { continue }
         $previous = $metadata.AuditArchive
         $previousFrom = $previousTo = [DateTimeOffset]::MinValue
         if ($previous.from -isnot [string] -or $previous.to -isnot [string] -or
@@ -3804,6 +3804,20 @@ function Save-TvIntuneAuditArchive {
         if ($to -lt $start) {
             if ($null -eq $checkpoint) { $Notes.Add("The last Intune audit archive ended $($previous.to). Intune no longer has the events between then and $(ConvertTo-TvArchiveTime $start), so they are not archived.") }
             break
+        }
+        # A backup that started later was faster and saved everything up to its own start.
+        if ($to -ge $end -and [string]::CompareOrdinal($name, $Folder) -gt 0 -and $to -le $time + 999) {
+            Initialize-TvArchiveOverlapReader
+            try {
+                $null = Read-TvArchiveOverlap $Context $name $previous $to $to $searchEnd
+                $Notes.Add("$name started later and already saved the Intune audit events of this backup.")
+                return
+            }
+            catch [TvAuditBudgetError] { & $addStopped; break }
+            catch {
+                $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive is missing or unreadable.")
+                continue
+            }
         }
         if ($to -ge $end) {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive window ends after this backup started.")

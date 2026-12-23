@@ -277,6 +277,26 @@ describe("Intune audit checkpoint recovery", () => {
     assertParity(skipped, before)
   }, 30_000)
 
+  it("leaves the audit log to a faster backup that started later, but only with its intact archive", async () => {
+    const faster = "backup-2026-11-23-120100"
+    const window = { from: "2026-11-23T11:29:00.000Z", to: "2026-11-23T12:01:00.500Z", count: 1 }
+    const input: Fixture = { ...fixture, folders: [...fixture.folders, faster], files: { ...fixture.files, [`${faster}/metadata.json`]: { TenantId: tenant, Status: "Success", AuditArchive: window }, [`${faster}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [late] } } }
+    const { result } = await runDesktop(false, input)
+    expect(result).toMatchObject({ window: null, reads: [], notes: [expect.stringContaining("started later and already saved")] })
+    assertParity(result, input)
+    const broken: Fixture = { ...input, files: { ...input.files, [`${faster}/${AUDIT_ARCHIVE_FILE}`]: "unreadable" } }
+    const { result: saved } = await runDesktop(false, broken)
+    expect(saved.window).toEqual({ from, to: started, count: 2 })
+    assertParity(saved, broken)
+  }, 30_000)
+
+  it.each(["Failed", "Cancelled"])("never continues from a backup that ended as %s", async (Status) => {
+    const input: Fixture = { ...fixture, files: { ...fixture.files, [`${previous}/metadata.json`]: { ...fixture.files[`${previous}/metadata.json`] as Record<string, unknown>, Status } } }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: "2026-11-23T11:28:00.000Z", to: started, count: 2 })
+    assertParity(result, input)
+  }, 25_000)
+
   it("moves past a busy start on every run, even when time runs out", async () => {
     const window = { from: "2026-11-21T10:00:00.000Z", to: "2026-11-21T12:00:00.000Z", count: 0 }
     const early = event("early", "2026-11-21T12:10:00.000Z")

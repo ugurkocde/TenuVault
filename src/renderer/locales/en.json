@@ -3861,6 +3861,7 @@
       "skippedForTheIntuneAuditCheckpointItsArchive": "Skipped {{1}} for the Intune audit checkpoint: its archive is missing or unreadable.",
       "skippedForTheIntuneAuditCheckpointItsArchiveWindow": "Skipped {{1}} for the Intune audit checkpoint: its archive window ends after this backup started.",
       "someDirectoryRelationshipsCouldNot": "Some directory relationships could not be read in full.",
+      "startedLaterAndAlreadySaved": "{{1}} started later and already saved the Intune audit events of this backup.",
       "statusAnUnknownNumberOf": "status {{1}}, an unknown number of failures",
       "statusFailureS": "status {{1}}, {{2}} failure(s)",
       "stoppedLookingForAnEarlier": "Stopped looking for an earlier Intune audit archive at {{1}}. The archive starts with the whole history.",

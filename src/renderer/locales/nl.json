@@ -3861,6 +3861,7 @@
       "skippedForTheIntuneAuditCheckpointItsArchive": "{{1}} overgeslagen voor het controlepunt van de Intune-audit: het archief ontbreekt of is onleesbaar.",
       "skippedForTheIntuneAuditCheckpointItsArchiveWindow": "{{1}} overgeslagen voor het controlepunt van de Intune-audit: de periode van het archief eindigt na de start van deze back-up.",
       "someDirectoryRelationshipsCouldNot": "Sommige directoryrelaties konden niet volledig worden gelezen.",
+      "startedLaterAndAlreadySaved": "{{1}} is later gestart en heeft de Intune-auditgebeurtenissen van deze back-up al opgeslagen.",
       "statusAnUnknownNumberOf": "status {{1}}, onbekend aantal fouten",
       "statusFailureS": "status {{1}}, {{2}} fout(en)",
       "stoppedLookingForAnEarlier": "Het zoeken naar een eerder Intune-auditarchief is gestopt bij {{1}}. Het archief begint met de volledige geschiedenis.",
