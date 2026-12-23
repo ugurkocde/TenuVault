@@ -397,10 +397,12 @@ function scriptDifference(before: Json | undefined, after: Json | undefined): { 
   if ((!a && before) || (!b && after) || (!a && !b)) return undefined
   const lines = sides.map((side) => side?.text.split(/\r?\n/) ?? [])
   const [from, to] = lines as [string[], string[]]
+  // Whether the format alone would not show a changed line end: both use the same kind, or both mix them.
+  const sameEnds = !!a && !!b && a.format.split(", ").at(-1) === b.format.split(", ").at(-1)
   // The same lines: only the encoding or the line ends differ, which can stop a script on macOS.
   if (a && b && from.length === to.length && from.every((line, index) => line === to[index])) {
-    if (a.format !== b.format) return { before: a.format, after: b.format, cut: false }
-    const ending = changedEnding(a.text, b.text, from.length, 0)
+    const ending = sameEnds ? changedEnding(a.text, b.text, from.length, 0) : undefined
+    if (a.format !== b.format) return { before: [a.format, ending?.before].filter(Boolean).join(", "), after: [b.format, ending?.after].filter(Boolean).join(", "), cut: false }
     return ending ? { ...ending, cut: false } : undefined
   }
   let first = 0
@@ -414,13 +416,14 @@ function scriptDifference(before: Json | undefined, after: Json | undefined): { 
   if (a && b && first < from.length - last && first < to.length - last) while (skip < (from[first]?.length ?? 0) && from[first]![skip] === to[first]?.[skip]) skip++
   skip = skip > 200 ? skip - 100 : 0
   let cut = false
-  const ending = a && b && a.format === b.format ? changedEnding(a.text, b.text, from.length === to.length ? from.length : first, last) : undefined
+  const ending = a && b && sameEnds ? changedEnding(a.text, b.text, from.length === to.length ? from.length : first, last) : undefined
   const shown = (all: string[], side: { format: string; text: string }, end: string | undefined) => {
     // In a script that mixes line ends, the lines that end in CRLF carry a sign.
     const ends: string[] = side.format.endsWith("CRLF/LF") ? side.text.match(/\r?\n/g) ?? [] : []
     const part = all.map((line, index) => ends[index] === "\r\n" ? `${line}\u240d` : line).slice(first, all.length - last)
     // A changed encoding or line end is named with the text, because it can stop the whole script.
-    const format = a && b && a.format !== b.format ? `(${side.format}) ` : end ? `(${end}) ` : ""
+    const label = [a && b && a.format !== b.format ? side.format : "", end ?? ""].filter(Boolean).join(", ")
+    const format = label ? `(${label}) ` : ""
     if (!part.length) return format.trim()
     const text = `${skip ? "..." : ""}${visible(part.join("\n").slice(skip))}`
     if (text.length > MAX_SCRIPT_DIFF) cut = true

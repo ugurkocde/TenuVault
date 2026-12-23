@@ -328,7 +328,7 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(refused.body.error).toContain("These changes need the DeviceManagementScripts.ReadWrite.All permission. Nothing was written in this attempt.")
     expect(refreshed).toBe(1)
     expect(context.target.writeCount()).toBe(0)
-    // A token nobody can read is refused too, because the copy needs two permissions.
+    // A token nobody can read is refused too.
     readable = false
     const unknown = await apply()
     expect(unknown.status).toBe(403)
@@ -338,6 +338,18 @@ describe("copying scripts, remediations and feature updates", () => {
     // The approval stays, so the copy can go on once the permission was added.
     scopes = scopes.replace("Scripts.Read.All", "Scripts.ReadWrite.All")
     expect((await apply()).body.changeSet.status).toBe("applied")
+  })
+
+  it("does not start a copy of scripts alone when nobody can tell the permissions", async () => {
+    let refreshed = 0
+    const access = featureAccess({
+      license: { requireEntitlement: async () => "pro", requireRecovery: async () => "pro" } as never, records: setup("ShellScripts").deps.records, signedInClient: () => "33333333-3333-4333-8333-333333333333",
+      tokenFor: async (_tenant, _client, _scope, fresh) => { if (fresh) refreshed++; return { accessToken: "opaque" } }, fetch, dispatch: async () => Response.json({}), tenantProfile: () => null,
+    })
+    await expect(access.graph(TENANT_B, { journal: true, writes: ["ShellScripts"] })).rejects.toThrow("which need DeviceManagementScripts.ReadWrite.All")
+    expect(refreshed).toBe(1)
+    // Work that names nothing to write is as before.
+    await expect(access.graph(TENANT_B, { journal: true })).resolves.toBeTypeOf("function")
   })
 
   it("lists a new script property by property, with its text", async () => {
@@ -383,6 +395,9 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(diff("echo a", "echo\u2003a\ufe0f\u3164\u2800\u{e0100}")).toEqual({ before: "[1] echo a", after: "[1] echo<U+2003>a<U+FE0F><U+3164><U+2800><U+E0100>", truncated: false })
     const similar = "y".repeat(300)
     expect(diff(`${similar}1`, `${similar}2\n${similar}1`)).toEqual({ before: "", after: `[1] ${similar}2`, truncated: false })
+    // Encoding and line ends changed together, both sides mixed.
+    expect(diff("a\r\nb\nc", "\ufeffa\nb\r\nc")).toEqual({ before: "UTF-8, CRLF/LF, [1] CRLF", after: "UTF-8 BOM, CRLF/LF, [1] LF", truncated: false })
+    expect(diff("a\r\nb\nc", "\ufeffa\nx\r\nc")).toEqual({ before: "(UTF-8, CRLF/LF, [1] CRLF) [2] b", after: "(UTF-8 BOM, CRLF/LF, [1] LF) [2] x\u240d", truncated: false })
     // A script in the system code page, as older editors save it.
     const ansi = (last: string) => Buffer.from(`# Ger\xe4t\n${last}`, "latin1")
     expect(diff(ansi("exit 0"), ansi("exit 1"))).toEqual({ before: "[2] exit 0", after: "[2] exit 1", truncated: false })
