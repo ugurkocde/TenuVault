@@ -134,10 +134,24 @@ describe("copying scripts, remediations and feature updates", () => {
     const updated = await context.apply()
     expect((await context.sync({ tenantId: TENANT_B, action: "rollback-create", id: updated.id })).status).toBe(200)
     const review = (await context.sync({ tenantId: TENANT_B, action: "rollback-review", id: updated.id })).body
-    expect(JSON.stringify(review)).toContain("keeps the one this change wrote")
+    expect(JSON.stringify(review)).toContain("so \\\"Example Remediations\\\" keeps the current one")
     expect((await context.sync({ tenantId: TENANT_B, action: "rollback-approve", id: updated.id, contentHash: review.contentHash, targetFingerprint: review.targetFingerprint })).status).toBe(200)
     expect((await context.sync({ tenantId: TENANT_B, action: "rollback-apply", id: updated.id, contentHash: review.contentHash, confirm: true })).body.changeSet.status).toBe("applied")
     expect(context.copies()[0]).toMatchObject({ description: "Now described", detectionScriptContent: base64("exit 0") })
+  })
+
+  it.each([
+    ["Remediations", { description: "" }, { description: "Written later" }],
+    ["FeatureUpdateProfiles", {}, { installLatestWindows10OnWindows11IneligibleDevice: true }],
+  ] as const)("rolls %s back around a value that changed in the target and that Intune keeps", async (folder, source, edit) => {
+    const context = setup(folder, source)
+    await context.apply()
+    const [key, before] = Object.entries(structuredClone(TYPES[folder].object) as unknown as Item).find(([name]) => name in TYPES[folder].change)!
+    Object.assign(context.policy, structuredClone(TYPES[folder].change))
+    const updated = await context.apply()
+    Object.assign(context.copies()[0]!, edit)
+    await context.rollback(updated.id)
+    expect(context.copies()[0]).toMatchObject({ ...edit, [key]: before })
   })
 
   it.each([
@@ -207,6 +221,12 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(diff("a\nb", "a\r\nb")).toEqual({ before: "UTF-8, LF", after: "UTF-8, CRLF", truncated: false })
     expect(diff("a", Buffer.from("\ufeffa", "utf16le"))).toEqual({ before: "UTF-8, LF", after: "UTF-16 LE, LF", truncated: false })
     expect(diff("#!/bin/sh\necho\r\nexit", "#!/bin/sh\r\necho\nexit")).toEqual({ before: "[1] LF", after: "[1] CRLF", truncated: false })
+    // A script in the system code page, as older editors save it.
+    const ansi = (last: string) => Buffer.from(`# Ger\xe4t\n${last}`, "latin1")
+    expect(diff(ansi("exit 0"), ansi("exit 1"))).toEqual({ before: "[2] exit 0", after: "[2] exit 1", truncated: false })
+    expect(diff("# Ger\u00e4t", Buffer.from("# Ger\xe4t", "latin1"))).toEqual({ before: "UTF-8, LF", after: "ANSI, LF", truncated: false })
+    expect(diff("a", Buffer.from([0xfe, 0xff, 0, 0x62]))).toEqual({ before: "[1] a", after: "[1] b", truncated: false })
+    expect(diff("a", Buffer.from([0, 0xff, 0xfd, 1])).truncated).toBe(true)
     // A difference late in a long line stays visible.
     const long = "x".repeat(3000)
     expect(diff(`${long}1`, `${long}2`)).toEqual({ before: `[1] ...${"x".repeat(100)}1`, after: `[1] ...${"x".repeat(100)}2`, truncated: false })

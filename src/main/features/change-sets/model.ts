@@ -342,12 +342,15 @@ function scriptText(value: Json | undefined): { text: string; format: string } |
   if (typeof value !== "string" || !value) return undefined
   const bytes = Buffer.from(value, "base64")
   if (bytes.toString("base64").replace(/=+$/, "") !== value.replace(/=+$/, "")) return undefined
-  const wide = bytes[0] === 0xff && bytes[1] === 0xfe
-  const text = wide ? bytes.subarray(2).toString("utf16le") : bytes.toString("utf8")
-  if (!wide && !Buffer.from(text, "utf8").equals(bytes)) return undefined
+  const wide = bytes[0] === 0xff && bytes[1] === 0xfe ? "LE" : bytes[0] === 0xfe && bytes[1] === 0xff ? "BE" : undefined
+  let text = wide ? new TextDecoder(`utf-16${wide.toLowerCase()}`).decode(bytes) : bytes.toString("utf8")
+  // An older Windows script in the system code page. Other binary content is not shown as text.
+  const ansi = !wide && !Buffer.from(text, "utf8").equals(bytes)
+  if (ansi && bytes.includes(0)) return undefined
+  if (ansi) text = new TextDecoder("windows-1252").decode(bytes)
   const marked = text.startsWith("\ufeff")
   const ends = text.includes("\r\n") ? /(?<!\r)\n/.test(text) ? "CRLF/LF" : "CRLF" : "LF"
-  return { text: marked ? text.slice(1) : text, format: `${wide ? "UTF-16 LE" : marked ? "UTF-8 BOM" : "UTF-8"}, ${ends}` }
+  return { text: marked ? text.slice(1) : text, format: `${wide ? `UTF-16 ${wide}` : ansi ? "ANSI" : marked ? "UTF-8 BOM" : "UTF-8"}, ${ends}` }
 }
 
 /**
@@ -431,6 +434,8 @@ export function diffConfigurations(type: IntuneType, before: Item | null, after:
         if (cut) truncated = true
         return
       }
+      // What cannot be shown as text is never the whole change.
+      truncated = true
     }
     const objectA = a && typeof a === "object" && !Array.isArray(a)
     const objectB = b && typeof b === "object" && !Array.isArray(b)
