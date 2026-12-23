@@ -11,7 +11,7 @@ import { GRAPH, GraphError, GraphUnansweredError, RequestTimeoutError, StorageEr
 const DAY_MS = 24 * 60 * 60_000
 const MIN_SLICE_MS = 1_000
 /** A slice longer than a day that needs more pages is read in shorter ones, before Graph refuses and all of it is lost. */
-const LONG_SLICE_PAGES = 4
+const LONG_SLICE_PAGES = 3
 const timestamp = (time: number) => new Date(time).toISOString()
 
 class ArchiveError extends Error {}
@@ -216,13 +216,12 @@ export async function archiveIntuneAudit(
     const upper = sliceEnd === end ? "le" : "lt"
     const filter = encodeURIComponent(`activityDateTime ge ${timestamp(cursor)} and activityDateTime ${upper} ${timestamp(sliceEnd)}`)
     const long = sliceEnd - cursor > DAY_MS
-    const pageSize = long ? 500 : 200
     let pages = 0
     const slice = new Map<string, string>()
     let sliceBytes = 0
     try {
       signal?.throwIfAborted()
-      for await (const page of graph.pages(`${GRAPH}/beta/deviceManagement/auditEvents?$filter=${filter}&$top=${pageSize}`)) {
+      for await (const page of graph.pages(`${GRAPH}/beta/deviceManagement/auditEvents?$filter=${filter}&$top=1000`)) {
         signal?.throwIfAborted()
         if (long && ++pages > LONG_SLICE_PAGES) throw new ArchiveSizeError()
         for (const event of page) {
