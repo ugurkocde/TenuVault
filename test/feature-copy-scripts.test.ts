@@ -158,6 +158,12 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(matchesProposed(typeForFolder("ShellScripts")!, proposed, proposed)).toBe(true)
   })
 
+  it.each(FOLDERS)("blocks a source of %s that came back without its description", async (folder) => {
+    const { promotion } = await setup(folder, { description: undefined }).plan()
+    expect(promotion.status).toBe("blocked")
+    expect(promotion.items[0].findings).toContainEqual(expect.objectContaining({ severity: "blocking", message: expect.stringContaining("(description)") }))
+  })
+
   it.each(FOLDERS)("offers and plans %s in Dev to Prod", async (folder) => {
     const context = setup(folder)
     expect((await context.promote({ action: "policies", folder })).body.source).toEqual([expect.objectContaining({ id: context.policy.id, folder })])
@@ -313,6 +319,12 @@ describe("copying scripts, remediations and feature updates", () => {
       { path: "scriptContent", change: "added", after: "[1] Write-Output 'hello'" },
       { path: "runAsAccount", change: "added", after: "system" },
     ]))
+  })
+
+  it.each([null, ""])("lists a new remediation that only detects without a truncation notice (%j)", (remediationScriptContent) => {
+    const { entries, truncated } = diffConfigurations(typeForFolder("Remediations")!, null, { displayName: "A", detectionScriptContent: base64("exit 0"), remediationScriptContent } as Item)
+    expect(truncated).toBe(false)
+    expect(entries).toContainEqual({ path: "detectionScriptContent", change: "added", after: "[1] exit 0" })
   })
 
   it("shows every kind of script change", () => {

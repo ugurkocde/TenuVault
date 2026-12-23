@@ -336,10 +336,10 @@ export const READ_IN_FULL = new Set(["PowerShellScripts", "ShellScripts", "Remed
 
 /** What Microsoft Graph always returns for these types, so a missing one means an incomplete answer (lab, 2026-12-23). */
 const ALWAYS_RETURNED: Readonly<Record<string, readonly string[]>> = {
-  PowerShellScripts: ["scriptContent", "runAsAccount", "enforceSignatureCheck", "runAs32Bit"],
-  ShellScripts: ["scriptContent", "runAsAccount", "executionFrequency", "retryCount", "blockExecutionNotifications"],
-  Remediations: ["detectionScriptContent", "remediationScriptContent", "runAsAccount", "enforceSignatureCheck", "runAs32Bit"],
-  FeatureUpdateProfiles: ["featureUpdateVersion", "installFeatureUpdatesOptional", "installLatestWindows10OnWindows11IneligibleDevice", "rolloutSettings"],
+  PowerShellScripts: ["displayName", "description", "roleScopeTagIds", "fileName", "scriptContent", "runAsAccount", "enforceSignatureCheck", "runAs32Bit"],
+  ShellScripts: ["displayName", "description", "roleScopeTagIds", "fileName", "scriptContent", "runAsAccount", "executionFrequency", "retryCount", "blockExecutionNotifications"],
+  Remediations: ["displayName", "description", "roleScopeTagIds", "publisher", "detectionScriptContent", "remediationScriptContent", "runAsAccount", "enforceSignatureCheck", "runAs32Bit"],
+  FeatureUpdateProfiles: ["displayName", "description", "roleScopeTagIds", "featureUpdateVersion", "installFeatureUpdatesOptional", "installLatestWindows10OnWindows11IneligibleDevice", "rolloutSettings"],
 }
 
 /**
@@ -465,8 +465,8 @@ export function diffConfigurations(type: IntuneType, before: Item | null, after:
         if (cut) truncated = true
         return
       }
-      // What cannot be shown as text is never the whole change.
-      truncated = true
+      // What cannot be shown as text is never the whole change. An empty second script is no script.
+      if (a || b) truncated = true
     }
     const objectA = a && typeof a === "object" && !Array.isArray(a)
     const objectB = b && typeof b === "object" && !Array.isArray(b)
