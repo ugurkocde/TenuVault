@@ -1,3 +1,4 @@
+import { enrollmentOff } from "./enrollment-scope"
 import { restoreTenantKey } from "./restore-tenant-key"
 import { isProxyAuthResponse } from "../api/network-error"
 import { DirectoryRetryPersistenceError, DirectoryWriteUncertainError, persistDirectoryRetry, waitForDirectoryRetry } from "./directory-retry"
@@ -16,6 +17,7 @@ import { dependencyOrder, mappedReference, rememberMapping, type ReferenceKind, 
 
 export interface GuardedStep {
   enrollmentSources?: string[]
+  enrollmentNotices?: string[]
   directory?: import("./directory-9a").DirectoryIntent
   directoryApprovals?: Record<string, string>
   key: string
@@ -266,7 +268,8 @@ export async function executeGuardedRun(journal: GuardedRunJournal, input: Guard
             journal.save(run); continue
           }
           if (step.enrollmentSources && !matchesSent(step, matches[0]!, step.desired)) {
-            entry.state = "failed"; entry.reason = "The last enrollment change was verified. Preview again to finish the restore."
+            entry.state = "failed"
+            entry.reason = matches[0]!.appliesTo === "none" ? enrollmentOff : "The last enrollment change was verified. Preview again to finish the restore."
             journal.save(run); continue
           }
           const id = step.operation === "create" ? matches[0]!.id : entry.targetId

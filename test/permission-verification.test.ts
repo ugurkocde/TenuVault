@@ -40,8 +40,8 @@ function named(): Map<string, Set<SignInMode>> {
   return names
 }
 
-/** A need as the record writes it: each group's permissions in order, the first one marked as asked for. */
-const shape = (needed: Need) => (needed === "unsupported" ? "unsupported" : needed.flatMap((group) => group.map((permission, position) => `${permission}${position === 0 ? " (asked)" : ""}`)))
+/** A need as the record writes it: each group's permissions in order, the first one marked as asked for unless the admin adds it manually. */
+const shape = (needed: Need, manual: boolean) => (needed === "unsupported" ? "unsupported" : needed.flatMap((group) => group.map((permission, position) => `${permission}${!manual && position === 0 ? " (asked)" : ""}`)))
 const recorded = (entries: Recorded) => (entries === "unsupported" ? "unsupported" : entries.map((entry) => `${entry.permission}${entry.asked ? " (asked)" : ""}`))
 
 describe("The record of checked permissions", () => {
@@ -59,7 +59,7 @@ describe("The record of checked permissions", () => {
     expect(record.parts.map((part) => `${part.service}/${part.area}/${part.folders.join(",")}`)).toEqual(parts.map(({ service, area, part }) => `${service}/${area}/${part.folders.join(",")}`))
     parts.forEach(({ part }, position) => {
       const entry = record.parts[position]!
-      for (const access of ["backup", "restore"] as const) for (const mode of MODES) expect(recorded(entry[access][mode]), `${entry.folders[0]} ${access} ${mode}`).toEqual(shape(part[access][mode]))
+      for (const access of ["backup", "restore"] as const) for (const mode of MODES) expect(recorded(entry[access][mode]), `${entry.folders[0]} ${access} ${mode}`).toEqual(shape(part[access][mode], access === "restore" && !!part.restoreNotRequested))
       // Each part names the requests its permissions were looked up for.
       expect(entry.read.length, entry.folders[0]).toBeGreaterThan(0)
       expect(entry.write.length > 0, entry.folders[0]).toBe(part.restore.delegated !== "unsupported")

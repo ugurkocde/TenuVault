@@ -1,14 +1,27 @@
-import { expandedEntraScope } from "../../shared/intune/entra-scope"
+import { enrollmentPolicy } from "../../shared/intune/entra-scope"
 import { readObject } from "../../shared/intune/read"
 import { typeForFolder, type Item } from "../../shared/intune/registry"
-import { RestoreSafetyError, writableSnapshot } from "../../shared/intune/restore-guards"
+import { RestoreSafetyError } from "../../shared/intune/restore-guards"
 import { restoreMatrixRow } from "../../shared/intune/restore-matrix"
 import { isGuid, normalizeGuid } from "../../shared/security"
 import { resolveObjectIds } from "./object-id-map"
 import { safetyReader } from "./safety-reader"
 import type { GuardedStep } from "./guarded-run"
 
-export const enrollmentPolicy = (folder: string) => folder === "MdmEnrollmentPolicies" || folder === "MamEnrollmentPolicies"
+const urls = ["complianceUrl", "discoveryUrl", "termsOfUseUrl"]
+const registration = "isMdmEnrollmentDuringRegistrationDisabled"
+
+export const keepUrls = "The service URLs differ from the backup. TenuVault keeps the current URLs."
+export const keepRegistration = "The MDM enrollment setting for device registration differs from the backup. TenuVault keeps the current setting."
+export function enrollmentNotices(snapshot: Item, live: Item): string[] {
+  const differs = (key: string) => Object.hasOwn(snapshot, key) && snapshot[key] !== live[key]
+  const notices = []
+  if (urls.some(differs)) notices.push(keepUrls)
+  if (differs(registration)) notices.push(keepRegistration)
+  return notices
+}
+
+export const enrollmentOff = "Automatic enrollment is now off. Preview this policy again and confirm the restore to add the selected groups."
 const root = "https://graph.microsoft.com/beta/"
 const metadata = ["id", "displayName", "description", "isValid", "@odata.context", "@odata.type", "@odata.etag"]
 const refuse = (message: string): never => { throw new RestoreSafetyError(message) }
@@ -24,17 +37,14 @@ function groupIds(item: Item): string[] {
 // The reviewed state includes the relationship. Only the planner can turn it into requests.
 export function enrollmentPayload(folder: string, operation: GuardedStep["operation"], snapshot: Item): Item {
   const row = restoreMatrixRow(folder)
-  if (!expandedEntraScope || !enrollmentPolicy(folder) || !row?.update) return refuse(row?.reason ?? "Enrollment restore requires a lab build.")
-  if (operation !== "update" || snapshot.isValid === false) return refuse("Choose an existing, valid enrollment policy to update.")
+  if (!enrollmentPolicy(folder) || !row?.update || operation !== "update" || snapshot.isValid === false) return refuse("Choose an existing, valid enrollment policy to update.")
   const { appliesTo } = snapshot
   if (appliesTo !== "selected" && appliesTo !== "all" && appliesTo !== "none") return refuse("Unknown enrollment scope.")
-  const desired: Item = { appliesTo, includedGroups: groupIds(snapshot) }
-  for (const [key, value] of Object.entries(snapshot)) {
-    if (metadata.includes(key) || Object.hasOwn(desired, key)) continue
-    if (!row.update.properties.includes(key) || (key.endsWith("Url") ? typeof value !== "string" && value !== null : typeof value !== "boolean")) return refuse("TenuVault cannot restore one of the enrollment settings.")
-    desired[key] = value
+  for (const key of Object.keys(snapshot)) {
+    if (metadata.includes(key) || urls.includes(key) || key === registration || key === "appliesTo" || key === "includedGroups") continue
+    return refuse("TenuVault cannot restore one of the enrollment settings.")
   }
-  return desired
+  return { appliesTo, includedGroups: groupIds(snapshot) }
 }
 
 export async function resolveEnrollmentGroups(token: string, fetchImpl: typeof fetch, tenant: string, ids: string[]) {
@@ -57,20 +67,17 @@ export function enrollmentPlan(step: GuardedStep, current: Item) {
   const desired = enrollmentPayload(step.folder, step.operation, step.desired)
   const before = groupIds(current), after = groupIds(desired)
   const add = after.filter(id => !before.includes(id)), remove = before.filter(id => !after.includes(id))
-  if (current.appliesTo === "all" && desired.appliesTo === "selected") return refuse("TenuVault cannot safely switch from all users to selected groups.")
+  const pause = current.appliesTo === "all" && desired.appliesTo === "selected"
   if (remove.length && !step.allowRemoval) return refuse("Allow removal before replacing enrollment groups.")
   const changes: Change[] = []
-  const properties = Object.fromEntries(Object.entries(desired).filter(([key, value]) => key !== "appliesTo" && key !== "includedGroups" && current[key] !== value))
-  // Persist the expected state of each request, excluding read-only values such as a changing ETag.
-  const base = { ...writableSnapshot(current, ["appliesTo", "includedGroups"]), ...properties }
-  if (Object.keys(properties).length) changes.push({ method: "PATCH", suffix: "", body: properties, label: Object.keys(properties).join(", "), expected: base })
+  if (pause) changes.push({ method: "PATCH", suffix: "", body: { appliesTo: "none" }, label: "Turn off automatic enrollment", expected: { appliesTo: "none", includedGroups: [] } })
   if (desired.appliesTo === "selected") {
     const groups = new Set(before)
     for (const id of [...add, ...remove]) {
       const adding = !groups.has(id)
       if (adding) groups.add(id)
       else groups.delete(id)
-      const expected = { ...base, appliesTo: "selected", includedGroups: [...groups].sort() }
+      const expected = { appliesTo: "selected", includedGroups: [...groups].sort() }
       changes.push(adding
         ? { method: "POST", suffix: "/includedGroups/$ref", body: { "@odata.id": root + "groups/" + id }, label: `Add group ${id}`, expected }
         : { method: "DELETE", suffix: `/includedGroups/${id}/$ref`, label: `Remove group ${id}`, expected })
@@ -78,14 +85,15 @@ export function enrollmentPlan(step: GuardedStep, current: Item) {
   } else if (current.appliesTo !== desired.appliesTo) {
     changes.push({ method: "PATCH", suffix: "", body: { appliesTo: desired.appliesTo! }, label: desired.appliesTo === "all" ? "Enable enrollment for all users" : "Turn off automatic enrollment", expected: desired })
   }
-  const warnings = []
-  if (add.length || (desired.appliesTo === "all" && current.appliesTo !== "all")) warnings.push("Confirm that more users can enroll devices automatically.")
+  const warnings = [...(step.enrollmentNotices ?? [])]
+  if (pause) warnings.push("For a moment, no new device can enroll automatically. TenuVault turns enrollment off before adding the selected groups so that no additional users can enroll.")
+  else if (add.length || (desired.appliesTo === "all" && current.appliesTo !== "all")) warnings.push("Confirm that more users can enroll devices automatically.")
   if (desired.appliesTo !== "all" && (remove.length || current.appliesTo === "all")) warnings.push("New devices for users you remove from the scope will no longer enroll automatically.")
   return { changes, warnings, mixed: !!add.length && !!remove.length }
 }
 
 export async function readEnrollment(token: string, fetchImpl: typeof fetch, tenant: string, step: GuardedStep, target?: string) {
-  if (!expandedEntraScope || !enrollmentPolicy(step.folder) || !isGuid(target) || target !== step.sourceId || step.operation !== "update") return refuse("The policy ID must match the original enrollment policy.")
+  if (!enrollmentPolicy(step.folder) || !isGuid(target) || target !== step.sourceId || step.operation !== "update") return refuse("The policy ID must match the original enrollment policy.")
   const reader = safetyReader(token, fetchImpl, "beta")
   const type = typeForFolder(step.folder)!
   const live = await readObject(type, target, { ...reader, detailVersion: "beta", get: async path => {

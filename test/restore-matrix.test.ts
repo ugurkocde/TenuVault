@@ -24,7 +24,11 @@ describe("restore write matrix", () => {
       expect(row.verification.resourceDocumentation).toMatch(/^https:\/\/learn.microsoft.com\/en-us\/graph\/api\/resources\//)
       for (const supplemental of row.supplementalWrites) {
         expect(supplemental.documentation).toMatch(/^https:\/\/learn.microsoft.com\/en-us\/graph\/api\//)
-        expect(supplemental.blockedReason).toContain("Evidence only")
+        if (row.configurationRestore?.confirmation === "automatic-enrollment") {
+          expect(row.configurationRestore.builder).toBe("enabled-closed-subset")
+          expect(row.configurationRestore.lab).toContain("DELETE $ref")
+          expect(supplemental.blockedReason).toBeUndefined()
+        } else expect(supplemental.blockedReason).toContain("Evidence only")
       }
       for (const write of [row.create, row.update].filter(value => value !== null)) {
         expect(write.propertyAudit?.date).toBe(row.configurationRestore?.confirmation === "automatic-enrollment" ? "2026-12-23" : "2026-11-17")

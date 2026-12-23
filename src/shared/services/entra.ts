@@ -30,7 +30,7 @@ const allEntraAreas: readonly PermissionArea[] = [
     part(["ActivityBasedTimeoutPolicies"], [["Policy.Read.All", "Policy.ReadWrite.ApplicationConfiguration"]], [["Policy.Read.All"]], [["Policy.ReadWrite.ApplicationConfiguration"]]),
     // For app-only access Microsoft lists Policy.Read.DeviceConfiguration only, so the Backup Reader gets that one.
     part(["DeviceRegistrationPolicy"], [["Policy.Read.All", "Policy.Read.DeviceConfiguration", "Policy.ReadWrite.DeviceConfiguration"]], [["Policy.Read.DeviceConfiguration"]], "unsupported"),
-    part(["MdmEnrollmentPolicies", "MamEnrollmentPolicies"], [["Policy.Read.All", "Policy.ReadWrite.MobilityManagement"]], "unsupported", expandedEntraScope ? [["Policy.ReadWrite.MobilityManagement"]] : "unsupported", { restoreNotRequested: true }),
+    part(["MdmEnrollmentPolicies", "MamEnrollmentPolicies"], [["Policy.Read.All", "Policy.ReadWrite.MobilityManagement"]], "unsupported", [["Policy.ReadWrite.MobilityManagement"]], { restoreNotRequested: true }),
     // The lab token held Directory.Read.All, so GroupSettings.Read.All is from Microsoft's permission model, not a live read.
     part(["DirectorySettings"], [["GroupSettings.Read.All", "GroupSettings.ReadWrite.All", "Directory.Read.All", "Directory.ReadWrite.All"]], [["GroupSettings.Read.All"]], "unsupported"),
     part(["Organization"], [["Organization.Read.All", "Directory.Read.All", "Directory.ReadWrite.All"]], [["Organization.Read.All"]], "unsupported"),

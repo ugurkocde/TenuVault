@@ -1,3 +1,5 @@
+export const enrollmentPolicy = (folder: string) => folder === "MdmEnrollmentPolicies" || folder === "MamEnrollmentPolicies"
+
 const stableFolders = [
   "DeviceRegistrationPolicy", "MdmEnrollmentPolicies", "MamEnrollmentPolicies",
   "AuthenticationMethodsPolicy", "AuthenticationContexts", "TermsOfUseAgreements",

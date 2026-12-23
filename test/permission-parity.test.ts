@@ -107,6 +107,11 @@ describe("The setup in the app", () => {
 })
 
 describe("Optional permissions and restore access", () => {
+  it("documents automatic enrollment as a manual grant outside both setup scripts", () => {
+    const permission = "Policy.ReadWrite.MobilityManagement"
+    expect(permissionsPage).toContain(`\`${permission}\` (optional, added manually)`)
+    for (const script of [desktopScript, readerScript, setupHandoffText()]) expect(script).not.toContain(permission)
+  })
   it("are permissions the manifest knows, included by default or added with a setup switch", () => {
     const known = knownPermissions("delegated")[0]!.permissions
     for (const entry of OPTIONAL_PERMISSIONS) {

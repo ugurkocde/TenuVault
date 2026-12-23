@@ -45,6 +45,9 @@ it("compares first releases numerically and rejects malformed versions and dupli
 
 it("counts the release registry by service, including Conditional Access in Entra ID", () => {
   const modules = INTUNE_TYPES.map(type => moduleForFolder(type.folder)!.module.id)
+  expect(manifest.coverage).toHaveLength(39)
+  expect(manifest.coverage).toContainEqual(expect.objectContaining({ id: "automatic-enrollment", since: "0.7.0", backup: true, compare: true, restore: true }))
+  expect(buildFeatureManifest("0.6.9", date).coverage.some(row => row.id === "automatic-enrollment")).toBe(false)
   expect(manifest.counts).toEqual({
     coverageFeatures: manifest.coverage.length,
     backedUpIntuneObjectTypes: modules.filter(id => id === "intune").length,

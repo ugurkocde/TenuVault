@@ -8,6 +8,7 @@ import { validPolicyPath } from "~/lib/policies/restore"
 import { readOwnedBackup, UNTAGGED_BACKUP } from "~/lib/policies/backup-owner"
 import { graphCaller, resolveReplacement } from "~/lib/policies/graph-restore"
 import { itemName, typeForFolder, type Item, type ReviewChange } from "../../../../shared/intune/registry"
+import { enrollmentPolicy } from "../../../../shared/intune/entra-scope"
 import { backupOnlyRestoreMessage } from "../../../../shared/intune/restore-availability"
 import { restoreCapabilities } from "../../../../shared/intune/restore-plan"
 import { sameSnapshot } from "../../../../shared/intune/compare"
@@ -166,5 +167,9 @@ export async function POST(request: NextRequest) {
 /** Adds connection guidance to actions the snapshot can support. */
 function withPermission(item: PreviewItem, granted: ReturnType<typeof grantedPermissions>, appId: string): PreviewItem {
   const blocker = restorePermissionBlocker(item.folder, granted, appId)
+  if (enrollmentPolicy(item.folder) && item.snapshot) {
+    const reason = blocker ?? "Review this policy separately to restore its automatic enrollment scope."
+    return { ...item, blocker: reason, replaceBlocker: reason, readiness: item.readiness && { ...item.readiness, manualActions: [reason] } }
+  }
   return blocker ? { ...item, blocker: item.blocker ?? blocker, replaceBlocker: item.replaceBlocker ?? blocker } : item
 }

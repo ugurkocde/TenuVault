@@ -1,4 +1,5 @@
-import { enrollmentPolicy, enrollmentPlan, resolveEnrollmentGroups } from "./enrollment-scope"
+import { enrollmentPolicy } from "../../shared/intune/entra-scope"
+import { enrollmentNotices, enrollmentPlan, resolveEnrollmentGroups } from "./enrollment-scope"
 import { isTenuVaultApp } from "../../shared/tenant-connection"
 import { configurationPayload, isEntraConfiguration, configurationApproval, configurationConfirmation, configurationDifference } from "./entra-configuration"
 import { randomUUID } from "node:crypto"
@@ -25,14 +26,15 @@ export class IdentityRestoreService {
     if (connection.tenantId.toLowerCase() !== tenant.toLowerCase()) throw new RestoreSafetyError("This connection belongs to another tenant.")
     const reader = safetyReader(connection.token, this.fetchImpl)
     // Refuse app-only tokens before even the safety reads.
+    const granted = restorePermissions(connection.token, connection.authorization?.scopes)
+    const permissionBlocker = !readOnly && folder ? restorePermissionBlocker(folder, granted, connection.clientId) : undefined
+    if (folder && enrollmentPolicy(folder) && granted?.kind === "application" && permissionBlocker) throw new RestoreSafetyError(permissionBlocker)
     requireRestoreActor(connection.token, connection, connection.authorization)
-    const permissionBlocker = !readOnly && folder ? restorePermissionBlocker(folder, restorePermissions(connection.token, connection.authorization?.scopes), connection.clientId) : undefined
     if (permissionBlocker) throw new RestoreSafetyError(permissionBlocker)
     const protections = folder ? operationProtections(folder, operation) : undefined
     const actorReader = isTenuVaultApp(connection.clientId) ? safetyReader(connection.token, this.fetchImpl, "beta") : reader
     const actor = await resolveRestoreActor(actorReader, connection, readOnly || protections?.length === 0 ? [] : this.recovery.get(tenant), protections)
     const io = guardedGraphIO(connection.token, actor, (step, current, desired) => resolveSafetyReferences(reader, step, current, desired), this.fetchImpl, (mappings, signal) => {
-      const granted = restorePermissions(connection.token, connection.authorization?.scopes)
       // Reference reporting is advisory. Do not probe unrelated services outside the token's scopes.
       const types = referenceScanTypes(this.selection?.(tenant), folder => !!granted && canBackUp(folder, granted))
       if (!granted || types.some(type => !canBackUp(type.folder, granted))) throw new Error("Reference scan read access is unavailable")
@@ -62,7 +64,9 @@ export class IdentityRestoreService {
       step.enrollmentSources = step.desired.includedGroups as string[]
       step.desired.includedGroups = await resolveEnrollmentGroups(io.token, this.fetchImpl, tenant, step.enrollmentSources)
     }
-    step.preview = restoreFingerprint(await io.read(step, step.targetId))
+    const live = await io.read(step, step.targetId)
+    if (enrollmentPolicy(folder) && live) step.enrollmentNotices = enrollmentNotices(request.snapshot, live)
+    step.preview = restoreFingerprint(live)
     const run: GuardedRun = { version: 1, id: randomUUID(), tenant, actor, origin: request.origin, source: { path: request.path, fingerprint: restoreFingerprint(request.snapshot) }, entries: [{ step, state: "pending" }], mappings }
     this.journal.save(run)
     return run
@@ -94,9 +98,16 @@ export class IdentityRestoreService {
     if (!run || run.source?.path !== request.path || (request.origin !== "repair" && run.source.fingerprint !== restoreFingerprint(request.snapshot)) || (request.origin !== "repair" && run.origin !== request.origin) || run.entries.length !== 1 || run.entries[0]!.step.folder !== folder || (request.origin !== "repair" && run.entries[0]!.step.sourceId !== request.snapshot.id)) return { success: false, path: request.path, retryable: false, error: "Preview this identity restore before continuing." }
     if (run.entries[0]!.step.operation === "update") await this.requireUpdate?.(tenant)
     const { actor, io } = await this.context(tenant, false, folder, run.entries[0]!.step.operation)
-    const result = await executeGuardedRun(this.journal, { ...run, actor }, io)
+    let result = await executeGuardedRun(this.journal, { ...run, actor }, io)
+    const pending = result.run.entries[0]!
+    // If the pause response was lost, verify None before advising a new preview. Never resend it.
+    if (enrollmentPolicy(folder) && pending.state === "uncertain" && pending.sent?.appliesTo === "none" && pending.step.desired.appliesTo === "selected") {
+      result = await executeGuardedRun(this.journal, result.run, io, undefined, true)
+    }
     const entry = result.run.entries[0]!
-    return { success: result.status === "complete", path: request.path, policyId: entry.targetId, partial: result.status === "partial", retryable: false, error: entry.reason, guardedRunId: run.id, replacedReferences: result.run.replacedReferences, warnings: result.run.referenceWarning ? [result.run.referenceWarning] : [] }
+    const warnings = [...(entry.step.enrollmentNotices ?? [])]
+    if (result.run.referenceWarning) warnings.push(result.run.referenceWarning)
+    return { success: result.status === "complete", path: request.path, policyId: entry.targetId, partial: result.status === "partial", retryable: false, error: entry.reason, guardedRunId: run.id, replacedReferences: result.run.replacedReferences, warnings }
   }
   /** Read-back only: history cannot resend a write, reset a step or mark it absent. */
   async reconcile(tenant: string, id: string): Promise<void> {

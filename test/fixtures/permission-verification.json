@@ -767,7 +767,7 @@
       "folders": ["MdmEnrollmentPolicies", "MamEnrollmentPolicies"],
       "read": ["GET /policies/mobileDeviceManagementPolicies", "GET /policies/mobileAppManagementPolicies"],
       "write": ["PATCH /policies/mobileDeviceManagementPolicies/{id}", "PATCH /policies/mobileAppManagementPolicies/{id}", "POST includedGroups/$ref", "DELETE includedGroups/{groupId}/$ref"],
-      "live": "401 Unsupported app-only call",
+      "live": "401 Unsupported app-only call. Delegated scope round trips on 2026-12-23 with empty groups. See the restore matrix for the tested policies and limits.",
       "backup": {
         "delegated": [
           {"permission": "Policy.Read.All", "asked": true, "model": "listed", "index": "listed", "status": "confirmed"},
@@ -777,7 +777,7 @@
       },
       "restore": {
         "delegated": [
-          {"permission": "Policy.ReadWrite.MobilityManagement", "asked": true, "model": "listed", "index": "listed", "status": "confirmed"}
+          {"permission": "Policy.ReadWrite.MobilityManagement", "asked": false, "model": "listed", "index": "listed", "status": "confirmed"}
         ],
         "application": "unsupported"
       }

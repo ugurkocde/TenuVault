@@ -1696,11 +1696,7 @@
       "method": "PATCH",
       "path": "policies/mobileDeviceManagementPolicies/{id}",
       "properties": [
-        "appliesTo",
-        "complianceUrl",
-        "discoveryUrl",
-        "termsOfUseUrl",
-        "isMdmEnrollmentDuringRegistrationDisabled"
+        "appliesTo"
       ],
       "permissions": [
         "Policy.ReadWrite.MobilityManagement"
@@ -1710,10 +1706,9 @@
         "https://learn.microsoft.com/en-us/graph/api/mobiledevicemanagementpolicies-update?view=graph-rest-beta#permissions"
       ],
       "index": "matched",
-      "blockedReason": "Automatic enrollment restore is waiting for a lab run with a signed-in admin.",
       "version": "beta",
       "propertyEvidence": "request-body-table",
-      "propertyCoverage": "top-level",
+      "propertyCoverage": "partial",
       "propertyAudit": {
         "date": "2026-12-23",
         "sources": [
@@ -1730,7 +1725,7 @@
     },
     "builtIn": "Update the existing mobility application policy by its original ID only.",
     "dependsOn": [],
-    "reason": "Automatic enrollment restore is waiting for a lab run with a signed-in admin.",
+    "reason": "Restore the user scope in place on the original policy. Service URLs and registration settings are compared only.",
     "indexWrites": {
       "POST": [
         {
@@ -1754,8 +1749,8 @@
       "method": "local-graph-index-and-microsoft-documentation",
       "resourceFound": true,
       "resourceDocumentation": "https://learn.microsoft.com/en-us/graph/api/resources/mobiledevicemanagementpolicy?view=graph-rest-beta",
-      "live": "not-run",
-      "notes": "App-only read refused with HTTP 401. Delegated writes await a lab run."
+      "live": "2026-12-23 delegated scope round trips",
+      "notes": "App-only returned 401 \"Unsupported app-only call\"."
     },
     "disposition": "configuration",
     "supplementalWrites": [
@@ -1772,8 +1767,7 @@
         "permissionDocumentation": [
           "https://learn.microsoft.com/en-us/graph/api/mobiledevicemanagementpolicies-post-includedgroups?view=graph-rest-beta#permissions"
         ],
-        "index": "matched",
-        "blockedReason": "Evidence only. Automatic enrollment restore is waiting for a lab run with a signed-in admin."
+        "index": "matched"
       },
       {
         "method": "DELETE",
@@ -1786,16 +1780,15 @@
         "permissionDocumentation": [
           "https://learn.microsoft.com/en-us/graph/api/mobiledevicemanagementpolicies-delete-includedgroups?view=graph-rest-beta#permissions"
         ],
-        "index": "not-matched",
-        "blockedReason": "Evidence only. Automatic enrollment restore is waiting for a lab run with a signed-in admin."
+        "index": "not-matched"
       }
     ],
     "configurationRestore": {
       "phase": "8b-phase2",
       "confirmation": "automatic-enrollment",
-      "blockedReason": "Automatic enrollment restore is waiting for a lab run with a signed-in admin.",
-      "builder": "staged-closed-subset",
-      "lab": "Delegated enrollment scope round trip pending."
+      "builder": "enabled-closed-subset",
+      "lab": "2026-12-23, delegated admin through IdentityRestoreService, Microsoft Intune Enrollment. Read back after each step. None -> Selected (one empty group) -> None. None -> Selected (two empty groups) -> remove one group (DELETE $ref) -> All -> None. App-only returned 401 \"Unsupported app-only call\". No tests with groups containing members or changes to complianceUrl, discoveryUrl, termsOfUseUrl or isMdmEnrollmentDuringRegistrationDisabled. The MDM policy Microsoft Intune was set to All and was not changed.",
+      "capability": "singleton"
     }
   },
   {
@@ -1807,10 +1800,7 @@
       "method": "PATCH",
       "path": "policies/mobileAppManagementPolicies/{id}",
       "properties": [
-        "appliesTo",
-        "complianceUrl",
-        "discoveryUrl",
-        "termsOfUseUrl"
+        "appliesTo"
       ],
       "permissions": [
         "Policy.ReadWrite.MobilityManagement"
@@ -1820,10 +1810,9 @@
         "https://learn.microsoft.com/en-us/graph/api/mobileappmanagementpolicies-update?view=graph-rest-beta#permissions"
       ],
       "index": "matched",
-      "blockedReason": "Automatic enrollment restore is waiting for a lab run with a signed-in admin.",
       "version": "beta",
       "propertyEvidence": "request-body-table",
-      "propertyCoverage": "top-level",
+      "propertyCoverage": "partial",
       "propertyAudit": {
         "date": "2026-12-23",
         "sources": [
@@ -1840,7 +1829,7 @@
     },
     "builtIn": "Update the existing mobility application policy by its original ID only.",
     "dependsOn": [],
-    "reason": "Automatic enrollment restore is waiting for a lab run with a signed-in admin.",
+    "reason": "Restore the user scope in place on the original policy. Service URLs and registration settings are compared only.",
     "indexWrites": {
       "POST": [
         {
@@ -1864,8 +1853,8 @@
       "method": "local-graph-index-and-microsoft-documentation",
       "resourceFound": true,
       "resourceDocumentation": "https://learn.microsoft.com/en-us/graph/api/resources/mobileappmanagementpolicy?view=graph-rest-beta",
-      "live": "not-run",
-      "notes": "App-only read refused with HTTP 401. Delegated writes await a lab run."
+      "live": "2026-12-23 delegated scope round trips",
+      "notes": "App-only returned 401 \"Unsupported app-only call\"."
     },
     "disposition": "configuration",
     "supplementalWrites": [
@@ -1882,8 +1871,7 @@
         "permissionDocumentation": [
           "https://learn.microsoft.com/en-us/graph/api/mobileappmanagementpolicies-post-includedgroups?view=graph-rest-beta#permissions"
         ],
-        "index": "matched",
-        "blockedReason": "Evidence only. Automatic enrollment restore is waiting for a lab run with a signed-in admin."
+        "index": "matched"
       },
       {
         "method": "DELETE",
@@ -1896,16 +1884,15 @@
         "permissionDocumentation": [
           "https://learn.microsoft.com/en-us/graph/api/mobileappmanagementpolicies-delete-includedgroups?view=graph-rest-beta#permissions"
         ],
-        "index": "not-matched",
-        "blockedReason": "Evidence only. Automatic enrollment restore is waiting for a lab run with a signed-in admin."
+        "index": "not-matched"
       }
     ],
     "configurationRestore": {
       "phase": "8b-phase2",
       "confirmation": "automatic-enrollment",
-      "blockedReason": "Automatic enrollment restore is waiting for a lab run with a signed-in admin.",
-      "builder": "staged-closed-subset",
-      "lab": "Delegated enrollment scope round trip pending."
+      "builder": "enabled-closed-subset",
+      "lab": "2026-12-23, delegated admin through IdentityRestoreService, Microsoft Intune. Read back after each step. None -> Selected (one empty group) -> None. None -> Selected (two empty groups) -> remove one group (DELETE $ref) -> All -> None. App-only returned 401 \"Unsupported app-only call\". No tests with groups containing members or changes to complianceUrl, discoveryUrl, termsOfUseUrl or isMdmEnrollmentDuringRegistrationDisabled.",
+      "capability": "singleton"
     }
   },
   {

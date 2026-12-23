@@ -12,7 +12,10 @@ describe("Intune admin center coverage table", () => {
     expect(INTUNE_TYPES).toHaveLength(78)
     const named = new Set(COVERAGE_ROWS.flatMap((row) => row.folders))
     for (const folder of named) expect(typeForFolder(folder), folder).toBeDefined()
-    expect(intuneFolders.filter((folder) => !named.has(folder))).toEqual([])
+    const enrollment = ["MdmEnrollmentPolicies", "MamEnrollmentPolicies"]
+    expect(COVERAGE_ROWS.find(row => row.id === "automatic-enrollment")?.folders).toEqual(enrollment)
+    for (const folder of enrollment) expect(moduleForFolder(folder)?.module.id).toBe("entra")
+    expect(named).toEqual(new Set([...intuneFolders, ...enrollment]))
   })
 
   it("says not backed up only for features without a type, and a reason for everything not fully covered", () => {

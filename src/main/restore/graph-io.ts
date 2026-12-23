@@ -1,4 +1,5 @@
-import { enrollmentPolicy, enrollmentPlan, readEnrollment } from "./enrollment-scope"
+import { enrollmentPolicy } from "../../shared/intune/entra-scope"
+import { enrollmentOff, enrollmentPlan, readEnrollment } from "./enrollment-scope"
 import { accessPackageCatalogReply, accessPackageCatalogWrite } from "../../shared/intune/entra-snapshot"
 import { checkConfigurationLockout, configurationPayload, isEntraConfiguration, requireConfigurationApproval } from "./entra-configuration"
 import { safetyReader } from "./safety-reader"
@@ -130,7 +131,7 @@ export function guardedGraphIO(token: string, actor: RestoreActor, references: G
               const live = await readEnrollment(token, fetchImpl, actor.tenantId, step, targetId).catch(() => null)
               if (live && restoreFingerprint({ ids: live.includedGroups! }) === restoreFingerprint({ ids: change.expected.includedGroups! })) continue
             }
-            error.message = progress(error.message)
+            error.message = progress(changes[index - 1]?.expected.appliesTo === "none" ? enrollmentOff : error.message)
             throw error
           }
         }
