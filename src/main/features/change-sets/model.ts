@@ -23,6 +23,10 @@ export const SUPPORTED_OPERATIONS: Readonly<Record<string, readonly OperationAct
   CompliancePolicies: ["create", "update", "delete"],
   DeviceConfigurations: ["create", "update", "delete"],
   EndpointSecurityIntents: ["create", "update", "delete"],
+  PowerShellScripts: ["create", "update", "delete"],
+  ShellScripts: ["create", "update", "delete"],
+  Remediations: ["create", "update", "delete"],
+  FeatureUpdateProfiles: ["create", "update", "delete"],
 }
 
 /** Most operations in one change set; keeps review, capture and storage bounded. */
@@ -325,6 +329,21 @@ function keyed(value: Json): Json {
   return value
 }
 
+/** The text of a script Graph holds as base64; anything else as it is. */
+const scriptText = (value: string): string => {
+  const text = Buffer.from(value, "base64").toString("utf8")
+  return Buffer.from(text, "utf8").toString("base64").replace(/=+$/, "") === value.replace(/=+$/, "") ? text : value
+}
+/** Scripts are compared as text from their first different line on, because the encoded content says nothing in a review. */
+function readableScripts(before: Json | undefined, after: Json | undefined): [Json | undefined, Json | undefined] {
+  const lines = [before, after].map((value) => typeof value === "string" ? scriptText(value).split(/\r?\n/) : undefined)
+  const [a, b] = lines
+  let first = 0
+  if (a && b) while (first < Math.min(a.length, b.length) - 1 && a[first] === b[first]) first++
+  const from = (text: string[] | undefined, value: Json | undefined) => text ? `${first ? `(line ${first + 1}) ` : ""}${text.slice(first).join("\n")}` : value
+  return [from(a, before), from(b, after)]
+}
+
 const short = (value: Json | undefined): string => {
   const text = typeof value === "string" ? value : JSON.stringify(value ?? null)
   return text.length > MAX_DIFF_VALUE ? `${text.slice(0, MAX_DIFF_VALUE)}...` : text
@@ -356,6 +375,7 @@ export function diffConfigurations(type: IntuneType, before: Item | null, after:
   const sideOf = (side: "before" | "after", found: { leaves: SettingLeaf[]; total: number }) => found.total ? { [`${side}Settings`]: found.leaves, [`${side}SettingsTotal`]: found.total } : {}
   const walk = (a: Json | undefined, b: Json | undefined, path: string, definition: string | undefined): void => {
     if (canonicalJson(a ?? null) === canonicalJson(b ?? null)) return
+    if (/^(?:detection|remediation)?scriptContent$/i.test(path)) [a, b] = readableScripts(a, b)
     const objectA = a && typeof a === "object" && !Array.isArray(a)
     const objectB = b && typeof b === "object" && !Array.isArray(b)
     const inside = definitionOf(b) ?? definitionOf(a) ?? definition

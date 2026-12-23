@@ -4,7 +4,7 @@ import { assignmentsUnread } from "../../../shared/intune/read"
 import type { GraphCall } from "../../../portal/lib/policies/graph-restore"
 import { GROUP_CHECK_REQUIRED } from "../../../shared/group-access"
 import { toGroup } from "../../oib/assignments"
-import { itemName, typeForFolder, type Item } from "../../../shared/intune/registry"
+import { itemName, typeForFolder, type IntuneType, type Item } from "../../../shared/intune/registry"
 import { isGraphId, isGuid } from "../../../shared/security"
 import type { FeatureDeps } from "../deps"
 import { FeatureError } from "../route"
@@ -201,6 +201,39 @@ export async function targetStateHash(graph: GraphCall, reads: TargetReads, poli
   return hashOf(state)
 }
 
+const SCRIPT_TYPES = new Set(["PowerShellScripts", "ShellScripts", "Remediations"])
+const filled = (value: unknown): boolean => typeof value === "string" && !!value.trim()
+
+/** Why the object's whole configuration cannot be copied or replaced. */
+function portabilityBlocker(type: IntuneType, snapshot: Item): string | undefined {
+  if (type.folder === "Remediations") {
+    if (type.skip?.(snapshot) || snapshot.deviceHealthScriptType !== "deviceHealthScript") return "Only custom remediations can be copied."
+    if (!filled(snapshot.detectionScriptContent)) return "Intune did not return the detection script."
+  }
+  if ((type.folder === "PowerShellScripts" || type.folder === "ShellScripts") && !filled(snapshot.scriptContent)) return "Intune did not return the script."
+  return undefined
+}
+
+/** What Intune does not change on an existing object, checked in a lab tenant on 2026-12-23. */
+function immutableDifference(type: IntuneType, source: Item, target: Item): string | undefined {
+  if (type.folder === "FeatureUpdateProfiles" && (source.installLatestWindows10OnWindows11IneligibleDevice ?? false) !== (target.installLatestWindows10OnWindows11IneligibleDevice ?? false)) {
+    return "Intune cannot change the Windows 10 fallback of an existing feature update profile. Set it to the same value in both tenants by creating the profile again."
+  }
+  if (type.folder === "Remediations" && !filled(source.description) && filled(target.description)) {
+    return "Intune cannot clear the description of an existing remediation. Add a description in the source, or clear it in the target first."
+  }
+  return undefined
+}
+
+function featureUpdateWarnings(snapshot: Item, now: number): DependencyFinding[] {
+  const past = (date: unknown) => typeof date === "string" && Date.parse(date) < now
+  const findings: DependencyFinding[] = []
+  if (past(snapshot.endOfSupportDate)) findings.push({ code: "feature-update-dates", severity: "warning", message: `"${String(snapshot.featureUpdateVersion)}" is past its end of support. Check the Windows version before you copy the profile.` })
+  const rollout = (snapshot.rolloutSettings ?? {}) as Item
+  if (past(rollout.offerStartDateTimeInUTC) || past(rollout.offerEndDateTimeInUTC)) findings.push({ code: "feature-update-dates", severity: "warning", message: "A rollout date of this feature update profile is in the past. Check the schedule before you copy the profile." })
+  return findings
+}
+
 /**
  * Resolves one source policy against the destination: references through confirmed mappings,
  * blocking findings, the translated content and the destination state it relied on. Reads only.
@@ -234,7 +267,12 @@ export async function resolveTarget(deps: FeatureDeps, destinationTenantId: stri
   const unsupported = unsupportedReason(type.folder, input.targetObjectId ? "update" : "create")
   if (unsupported) findings.push({ code: "unsupported-type", severity: "blocking", message: unsupported })
 
+  if (type.folder === "FeatureUpdateProfiles") findings.push(...featureUpdateWarnings(sourceSnapshot, deps.now().getTime()))
+  if (SCRIPT_TYPES.has(type.folder)) findings.push({ code: "script-content", severity: "warning", message: "The script is copied as it is. Check it for passwords and for values that belong to the source tenant." })
+
   const targetPolicy = input.targetObjectId ? await read("The destination object", () => readCurrent(targetGraph, type, input.targetObjectId!)) : null
+  const blocker = portabilityBlocker(type, sourceSnapshot) ?? (targetPolicy ? portabilityBlocker(type, targetPolicy) ?? immutableDifference(type, sourceSnapshot, targetPolicy) : undefined)
+  if (blocker) findings.push({ code: "unsupported-type", severity: "blocking", message: blocker })
   const sourceTags = Array.isArray(sourceSnapshot.roleScopeTagIds) ? sourceSnapshot.roleScopeTagIds.map(String) : []
   const destinationTags = Array.isArray(targetPolicy?.roleScopeTagIds) ? targetPolicy.roleScopeTagIds.map(String) : []
   const references = extractReferences(sourceSnapshot, input.includeAssignments).filter((reference) => !input.targetObjectId || reference.kind !== "scopeTag")

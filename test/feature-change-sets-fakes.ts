@@ -15,6 +15,8 @@ export class FakeTenant {
   deviceConfigs = new Map<string, Item>()
   intents = new Map<string, Item>()
   groupPolicies = new Map<string, Item>()
+  /** Types read and written the same way, by the collection under deviceManagement. */
+  others = new Map<string, Map<string, Item>>([["deviceManagementScripts", new Map()], ["deviceShellScripts", new Map()], ["deviceHealthScripts", new Map()], ["windowsFeatureUpdateProfiles", new Map()]])
   filters: Item[] = []
   scopeTags: Item[] = [{ id: "0", displayName: "Default", isBuiltIn: true }]
   reusable: Item[] = []
@@ -107,7 +109,16 @@ export class FakeTenant {
     return full
   }
 
+  addOther(collection: string, object: Partial<Item> & { displayName: string }): Item {
+    const id = (object.id as string | undefined) ?? randomUUID()
+    const full: Item = { id, description: "", roleScopeTagIds: ["0"], assignments: [], lastModifiedDateTime: "2026-09-01T10:00:00Z", createdDateTime: "2026-09-01T10:00:00Z", ...object }
+    this.others.get(collection)!.set(id, full)
+    return full
+  }
+
   collectionForPath(path: string): Map<string, Item> | null {
+    const other = this.others.get(path.split(/[/?]/)[1] ?? "")
+    if (other) return other
     if (path.startsWith("deviceManagement/deviceCompliancePolicies")) return this.compliance
     if (path.startsWith("deviceManagement/deviceConfigurations")) return this.deviceConfigs
     if (path.startsWith("deviceManagement/intents")) return this.intents
@@ -219,6 +230,8 @@ export class FakeTenant {
     if ((method === "PUT" || method === "PATCH") && id && collection) {
       const current = collection.get(id)
       if (!current) return { status: 404, body: { error: { code: "ResourceNotFound", message: "Not found" } } }
+      // Intune keeps the description of a remediation when it is sent empty (lab, 2026-12-23).
+      if (segments[1] === "deviceHealthScripts" && body?.description === "") body = { ...body, description: current.description ?? "" }
       collection.set(id, { ...structuredClone(current), ...structuredClone(body ?? {}), id, assignments: current.assignments ?? [], lastModifiedDateTime: "2026-09-30T12:05:00Z" })
       return { status: 204, body: {} }
     }

@@ -42,7 +42,7 @@ The page leads you through four steps: **Choose settings**, **Choose targets**, 
 ### 1. Choose settings
 
 1. Choose the **Source tenant**. It starts as the tenant selected in the tenant switcher; you can choose any connected tenant whose plan includes Copy to Tenants (Pro or MSP).
-2. Choose a policy type: **Settings Catalog**, **Compliance**, **Endpoint security** or **Device configuration**. Policies are read live from the source tenant; placeholder rows show while they load, and each status appears as soon as it is read.
+2. Choose a policy type: **Settings Catalog**, **Compliance**, **Endpoint security**, **Device configuration**, **PowerShell scripts**, **macOS scripts**, **Remediations** or **Feature updates**. Policies are read live from the source tenant; placeholder rows show while they load, and each status appears as soon as it is read.
 3. Tick the policies to copy. You can select policies of several types; the type buttons show how many you selected of each. Each policy shows its status:
    * **Not copied yet**: no earlier copy wrote this policy to a target you can choose.
    * **Up to date in** a tenant: neither the source policy nor the copied policy changed since the last copy.
@@ -94,6 +94,8 @@ Warnings show under the policy they concern, for example:
 * **Earlier copy unconfirmed**: an earlier copy of this policy to this target has an unconfirmed result, so copying again may create a second policy. Retry that earlier copy first so TenuVault can check.
 * **Same name**: a policy with the same name already exists in the target, and this copy creates another one. A matching name never links policies. The warning shows once per policy, with the count read from the live tenant.
 * **Secrets**: the policy holds values Intune masks. They are not copied and must be set again in the target.
+* **Script content**: a script or remediation is copied as it is, so check it for passwords and for values of the source tenant. When a script changes, the review shows its text from the first different line.
+* **Feature update dates**: the Windows version is past its end of support, or a rollout date is in the past.
 * **Assignments not copied**: **Include assignments** is off. A new policy is created unassigned and an existing one keeps its assignments.
 * **Default scope tag**: with **Include assignments** off, a new policy uses Default when a source scope tag has no matching tag in the target.
 
@@ -183,7 +185,9 @@ If the linked policy was deleted in the target, the next copy creates it again a
 
 ## Limits
 
-* Four policy types: Settings Catalog policies, compliance policies, endpoint security policies and device configuration profiles.
+* Eight policy types: Settings Catalog policies, compliance policies, endpoint security policies, device configuration profiles, Windows PowerShell scripts, macOS shell scripts, custom remediations and Windows feature update profiles.
+* Scripts are copied as they are. TenuVault warns on each one: check it for passwords and for values that belong to the source tenant.
+* Remediations that Microsoft provides are not offered. Intune cannot clear the description of an existing remediation or change the Windows 10 fallback of an existing feature update profile, so such an update is blocked with the reason.
 * At most 25 policies per copy.
 * At most 25 target tenants per copy.
 * Copying assignments is optional. Secret values must be set again in the destination.
