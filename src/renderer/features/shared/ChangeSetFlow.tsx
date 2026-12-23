@@ -97,6 +97,12 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
     return review.note ? ui("shared.rejectedByReviewerOnDecidedAt", values) : ui("shared.rejectedByReviewerOnDecided", values)
   }
   const canReview = !!reviewActions && ["in-review", "approved"].includes(changeSet.status)
+  // A rollback that went stale stays open until it is rejected, and only then can a new one be created.
+  const staleRollback = !!reviewActions && changeSet.kind === "rollback" && changeSet.status === "stale"
+  const rejectButton = <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={() => void run("reject", () => reviewActions!.reject({ reviewer, note }), ui("shared.rejected"))}>
+    <XCircle className="h-4 w-4" />
+    {ui("shared.reject")}
+  </Button>
   const credentials = useTenantById(changeSet.tenantId)?.credentials
   const access = useRestoreAccess(credentials, Boolean(actions))
   const issues = actions ? access.issuesFor(changeSet.operations.map(operation => operation.folder)) : []
@@ -132,6 +138,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
       </ol>
 
       {changeSet.status === "stale" && <p className="rounded-2xl bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 text-pretty">{ui("shared.thisChangeSetIsStale")}</p>}
+      {staleRollback && rejectButton}
       {changeSet.lastError && <p className="rounded-2xl bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950/40 dark:text-red-300 text-pretty">{uiKnown(copyMessage(changeSet.lastError))}</p>}
 
       <section aria-label={ui("common.operations")} className="space-y-2">
@@ -197,21 +204,18 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
             const omitted = changeSet.operations.reduce((sum, operation) => sum + omittedSettingValues(preview.operations.find(entry => entry.key === operation.key)?.diff ?? operation.diff), 0)
             return omitted > 0 && <p role="alert" className="font-medium text-amber-800 dark:text-amber-300 text-pretty">{ui("shared.countSettingValuesAreNot", { count: omitted })}</p>
           })()}
-          {canReview && preview.blockers.length === 0 && (
+          {canReview && (
             <div className="grid gap-2 sm:grid-cols-2">
               {decisionFields && <label className="flex flex-col gap-1 text-xs text-gray-500">{ui("shared.reviewer")}<input className={inputClass} value={reviewer} maxLength={200} onChange={(event) => setReviewer(event.target.value)} placeholder={ui("shared.nameOfTheReviewer")} /></label>}
               {decisionFields && <label className="flex flex-col gap-1 text-xs text-gray-500">{ui("shared.decisionNote")}<input className={inputClass} value={note} maxLength={2000} onChange={(event) => setNote(event.target.value)} placeholder={ui("shared.whyThisChangeIsApproved")} /></label>}
               <div className="flex flex-wrap gap-2 sm:col-span-2">
-                {!preview.approval.valid && (
+                {!preview.approval.valid && preview.blockers.length === 0 && (
                   <Button type="button" size="sm" disabled={!!busy} onClick={() => void run("approve", async () => { await reviewActions!.approve({ contentHash: preview.contentHash, targetFingerprint: preview.targetFingerprint, reviewer, note }); await refreshPreview() }, ui("shared.approvedTheApprovalIsBound"))}>
                     <ShieldCheck className="h-4 w-4" />
                     {ui("shared.approveThisContentAndTarget")}
                   </Button>
                 )}
-                <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={() => void run("reject", () => reviewActions!.reject({ reviewer, note }), ui("shared.rejected"))}>
-                  <XCircle className="h-4 w-4" />
-                  {ui("shared.reject")}
-                </Button>
+                {rejectButton}
               </div>
             </div>
           )}

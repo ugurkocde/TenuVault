@@ -179,6 +179,12 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(context.copies()[0]!.description).toBe("")
   })
 
+  it("blocks source assignments Dev to Prod could not read", async () => {
+    const context = setup("ShellScripts", { assignments: undefined })
+    const planned = await context.promote({ action: "plan", title: "Promote", includeAssignments: true, items: [{ sourceId: context.policy.id, folder: "ShellScripts" }] })
+    expect(planned.body.promotion.items[0].findings).toContainEqual(expect.objectContaining({ severity: "blocking", message: expect.stringContaining("Source assignments could not be read") }))
+  })
+
   it("leaves Microsoft's own remediations out", async () => {
     const context = setup("Remediations", { isGlobalScript: true })
     expect((await context.promote({ action: "policies", folder: "Remediations" })).body.source).toEqual([])
@@ -257,6 +263,10 @@ describe("copying scripts, remediations and feature updates", () => {
     const review = (await step("rollback-review")).body
     expect(review.blockers).toEqual([expect.stringContaining("changed in Intune after this rollback was planned")])
     expect((await step("rollback-approve", { contentHash: review.contentHash, targetFingerprint: review.targetFingerprint })).status).toBe(409)
+    expect(context.copies()[0]).toMatchObject(edit)
+    // Rejected and created again, it goes around the edit.
+    expect((await step("rollback-reject")).status).toBe(200)
+    await context.rollback(updated.id)
     expect(context.copies()[0]).toMatchObject(edit)
   })
 

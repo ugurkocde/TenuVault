@@ -53,6 +53,23 @@ describe("ChangeSetFlow decision fields and apply wording", () => {
     expect(container.textContent).toContain("every hour, runs the remediation script")
   })
 
+  it("lets the admin reject what cannot be approved, and a rollback that went stale", async () => {
+    const reject = vi.fn(async () => undefined)
+    const blocked = await render({ changeSet: { ...changeSet("in-review"), kind: "rollback" }, actions: { preview: async () => ({ ...preview, blockers: ["Changed in Intune."] }), reject } })
+    await blocked.click("Review against the live tenant")
+    expect(blocked.container.textContent).toContain("Changed in Intune.")
+    expect(blocked.container.textContent).not.toContain("Approve this content")
+    await blocked.click("Reject")
+    expect(reject).toHaveBeenCalledTimes(1)
+    act(() => roots.pop()!.unmount())
+    const stale = await render({ changeSet: { ...changeSet("stale"), kind: "rollback" }, actions: { preview: async () => preview, reject } })
+    await stale.click("Reject")
+    expect(reject).toHaveBeenCalledTimes(2)
+    act(() => roots.pop()!.unmount())
+    // Any other stale change set is finished.
+    expect((await render({ changeSet: changeSet("stale"), actions: { preview: async () => preview, reject } })).container.textContent).not.toContain("Reject")
+  })
+
   it("leaves both out with decisionFields false", async () => {
     const { container, click } = await render({ changeSet: changeSet("in-review"), decisionFields: false })
     await click("Review against the live tenant")

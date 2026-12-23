@@ -316,9 +316,10 @@ export async function resolveTarget(deps: FeatureDeps, destinationTenantId: stri
   findings.push(...referenceFindings(resolutions.filter((reference) => input.verifyAssignments || reference.kind !== "scopeTag" || reference.state === "mapped-unverified"), input.verifyAssignments))
   if (input.verifyAssignments) {
     findings.push(...await read("Assignment filters", () => filterKindFindings(sourceGraph, targetGraph, resolutions, { source: sourceListings, target: targetListings })))
-    if (assignmentsUnread(type, sourceSnapshot) || !Array.isArray(sourceSnapshot.assignments)) {
-      findings.push({ code: "unsupported-target", severity: "blocking", message: "Source assignments could not be read. Check the source policy before copying its assignments." })
-    }
+  }
+  // Taken for none, a missing list would remove the assignments of the target.
+  if (input.includeAssignments && (assignmentsUnread(type, sourceSnapshot) || !Array.isArray(sourceSnapshot.assignments))) {
+    findings.push({ code: "unsupported-target", severity: "blocking", message: "Source assignments could not be read. Check the source policy before copying its assignments." })
   }
   const translated = translate(type, sourceSnapshot, resolutions, { includeAssignments: input.includeAssignments, dropUnsupportedExclusions: input.dropUnsupportedExclusions, destinationSnapshot: input.targetObjectId ? targetPolicy : undefined, acknowledgeRedacted: input.acknowledgeRedacted, verifyReferences: input.verifyAssignments })
   findings.push(...translated.findings)
