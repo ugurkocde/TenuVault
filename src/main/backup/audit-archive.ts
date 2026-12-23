@@ -50,6 +50,8 @@ export async function archiveIntuneAudit(
   const historyStart = end - AUDIT_ARCHIVE_HISTORY_MS
   let start = historyStart
   let checkpoint: number | undefined
+  /** The latest end of archives from before the history Intune keeps. */
+  let expired: number | undefined
   /** Whether no older archive can reach further than the checkpoint. Not after a wrong clock or a search that missed some. */
   let settled = false
   let searchIncomplete = false as boolean
@@ -120,10 +122,10 @@ export async function archiveIntuneAudit(
     }
     const to = Date.parse(previous.to)
     if (to < start) {
+      if (checkpoint === undefined && (expired === undefined || to > expired)) expired = to
       // Its name says more than its archive holds, so older names can still reach further.
-      if (metadata.AuditArchiveClockAhead === true) continue
-      if (checkpoint === undefined) note(`The last Intune audit archive ended ${previous.to}. Intune no longer has the events between then and ${timestamp(start)}, so they are not archived.`)
-      if (checkpoint !== undefined && !settled) continue
+      const misleading = metadata.AuditArchiveClockAhead === true || (metadata.AuditArchive as AuditArchiveEntry).searchIncomplete === true
+      if (misleading || (checkpoint !== undefined && !settled)) continue
       break
     }
     // A backup that started later was faster and saved everything up to its own start. A start that is still ahead comes from a wrong clock.
@@ -179,6 +181,8 @@ export async function archiveIntuneAudit(
       if (settled && Date.parse(previous.from) + AUDIT_ARCHIVE_OVERLAP_MS < start) break
     }
   }
+
+  if (checkpoint === undefined && expired !== undefined) note(`The last Intune audit archive ended ${timestamp(expired)}. Intune no longer has the events between then and ${timestamp(start)}, so they are not archived.`)
 
   const events: string[] = []
   let bytes = 256 // Reserve space for the JSON envelope and its window.

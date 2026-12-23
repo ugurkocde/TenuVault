@@ -613,7 +613,7 @@ export class BackupEngine {
       // The existing phase keeps its original deadline even in a mixed backup.
       const ordinaryDeadline = deadline - duration + JOB_DEADLINE_MS
       if (large) { legacyTimer = setTimeout(() => controller.abort(jobDeadlineError()), JOB_DEADLINE_MS); legacyTimer.unref?.() }
-      await this.run(job, request, tokens, controller.signal, deadline, outcome, stopped, () => { if (legacyTimer) clearTimeout(legacyTimer); releaseTurn() }, failedItems, retry, ordinaryDeadline)
+      await this.run(job, request, tokens, controller.signal, deadline, outcome, stopped, () => { if (legacyTimer) clearTimeout(legacyTimer); releaseTurn() }, failedItems, retry, ordinaryDeadline, () => { if (legacyTimer) clearTimeout(legacyTimer) })
     }
     // A queued backup cancelled before its turn settles at once instead of holding its tenant
     // until every backup ahead of it has finished. Its place in the chain still waits for those
@@ -707,7 +707,7 @@ export class BackupEngine {
     if (job.results) job.results.coverage = outcomes.coverage
   }
 
-  private async run(job: BackupJob, request: BackupRequest, tokens: RunTokens, signal: AbortSignal, deadline: number, outcome: RunOutcome, stopped: StoppedRun, releaseTurn: () => void, failedItems: FailedItems, retry?: BackupRetry, ordinaryDeadline = deadline): Promise<void> {
+  private async run(job: BackupJob, request: BackupRequest, tokens: RunTokens, signal: AbortSignal, deadline: number, outcome: RunOutcome, stopped: StoppedRun, releaseTurn: () => void, failedItems: FailedItems, retry?: BackupRetry, ordinaryDeadline = deadline, endOrdinary: () => void = () => {}): Promise<void> {
     const started = this.now()
     const startedTick = performance.now()
     const readVersion = (type: IntuneType) => graphVersion(type)
@@ -1248,11 +1248,11 @@ export class BackupEngine {
         ...extra,
       }
     }
-    const commitManifest = async (folder: string, metadata: Record<string, unknown>, trackCommit = true, file = "metadata.json") => {
+    const commitManifest = async (folder: string, metadata: Record<string, unknown>, trackCommit = true, file = "metadata.json", end = deadline) => {
       // The dispatched manifest may land despite cancellation. Give it the existing commit grace
       // and never follow an ambiguous commit with a failed manifest for the same folder.
       network.signal.throwIfAborted()
-      const commitDeadline = deadline + MANIFEST_COMMIT_GRACE_MS
+      const commitDeadline = end + MANIFEST_COMMIT_GRACE_MS
       const controller = new AbortController()
       const timer = setTimeout(() => controller.abort(jobDeadlineError()), Math.max(0, commitDeadline - Date.now()))
       timer.unref?.()
@@ -1522,8 +1522,11 @@ export class BackupEngine {
     // before streaming, then yields to queued tenants before each Graph page. A throttle in
     // this run cannot hold the legacy queue for the large type's two-hour allowance.
     if (mixed) {
+      // Everything ordinary is saved. The manifest has its own time from here, so a slow answer to it cannot end the large phase.
+      network.signal.throwIfAborted()
+      endOrdinary()
       // Publish ordinary coverage before the large phase, even if that phase crashes or is cancelled.
-      await commitManifest(ordinaryFolder, manifest(failures ? "CompletedWithWarnings" : "Success", this.now(), outcomesNow("Success", this.now(), true)), false)
+      await commitManifest(ordinaryFolder, manifest(failures ? "CompletedWithWarnings" : "Success", this.now(), outcomesNow("Success", this.now(), true)), false, "metadata.json", ordinaryDeadline)
     }
     let largeClaimed = false
     // Large types failed only because their inventory commit failed, while the ordinary half stands.

@@ -376,6 +376,22 @@ describe("Intune audit checkpoint recovery", () => {
     assertParity(second, after)
   }, 30_000)
 
+  it("looks behind an archive that started over and is already too old", async () => {
+    const [good, restarted] = ["backup-2026-11-21-120000", "backup-2026-11-22-120000"]
+    const goodWindow = { from: "2026-11-20T11:30:00.000Z", to: "2026-11-21T12:00:00.000Z", count: 0 }
+    const oldWindow = { from: "2025-11-22T12:00:00.000Z", to: "2025-11-22T14:15:00.000Z", count: 0 }
+    const saved = (name: string, window: typeof goodWindow, extra = {}): Fixture["files"] => ({ [`${name}/metadata.json`]: { TenantId: tenant, AuditArchive: { ...window, ...extra } }, [`${name}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] } })
+    const input: Fixture = { ...fixture, folders: [good, restarted, current], files: { ...saved(good, goodWindow), ...saved(restarted, oldWindow, { searchIncomplete: true }) }, pages: [none, none, none, none, none, none, { value: [late] }] }
+    const { result } = await runDesktop(false, input)
+    expect(result).toMatchObject({ window: { from: "2026-11-21T11:30:00.000Z", to: started, count: 1 }, notes: [] })
+    assertParity(result, input)
+    // Without a better one the gap is still named.
+    const alone: Fixture = { ...input, folders: [restarted, current], files: saved(restarted, oldWindow, { searchIncomplete: true }), pages: wholeYear() }
+    const { result: gap } = await runDesktop(false, alone)
+    expect(gap.notes).toEqual([expect.stringContaining("The last Intune audit archive ended 2025-11-22T14:15:00.000Z")])
+    assertParity(gap, alone)
+  }, 40_000)
+
   it.each(["Failed", "Cancelled"])("never continues from a backup that ended as %s", async (Status) => {
     const input: Fixture = { ...fixture, files: { ...fixture.files, [`${previous}/metadata.json`]: { ...fixture.files[`${previous}/metadata.json`] as Record<string, unknown>, Status } } }
     const { result } = await runDesktop(false, input)
@@ -474,7 +490,7 @@ it.runIf(Boolean(pwsh))("reads a page again in Azure when its connection ends in
     $text = $null; $status = $null
     try { $text = (Invoke-TvHttp -Uri 'https://graph.microsoft.com/beta/x' -Token 't' -MaxBytes 1000 -BudgetMs 30000 -RetryWithinBudget).Text }
     catch { $status = $_.Exception.Status }
-    [Console]::Out.Write((ConvertTo-Json -Compress @{ sent = $script:sent; text = $text; status = $status; ahead = [Math]::Round($script:ClockAheadMs / 60000) }))`], { encoding: "utf8", timeout: 60_000 }))
+    [Console]::Out.Write((ConvertTo-Json -Compress @{ sent = $script:sent; text = $text; status = $status; ahead = [Math]::Round(([DateTime]::UtcNow - $script:MicrosoftZero.AddMilliseconds($script:RunClock.ElapsedMilliseconds)).TotalMinutes) }))`], { encoding: "utf8", timeout: 60_000 }))
   expect(read(1)).toEqual({ sent: 2, text: '{"value":[]}', status: null, ahead: 180 })
   // Without an answer the archive keeps what it has, like the desktop.
   expect(read(3)).toEqual({ sent: 3, text: null, status: 0, ahead: 180 })

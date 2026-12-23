@@ -78,7 +78,9 @@ $script:RunbookVersion = "1.14.0"
 # Managed identity tokens by value, so one that expires during a long run is replaced once.
 $script:TvMintedTokens = @{}
 $script:TvReplacedTokens = @{}
-$script:ClockAheadMs = 0.0
+# Microsoft's time at the start of this clock, which a corrected system clock does not change.
+$script:RunClock = [System.Diagnostics.Stopwatch]::StartNew()
+$script:MicrosoftZero = $null
 $script:AuditArchiveFile = "AuditEvents/auditEvents.json"
 $script:AuditArchiveMaxBytes = 16MB
 $script:AuditArchiveSearchSeconds = 45
@@ -548,6 +550,7 @@ function Invoke-TvHttp {
             $request.Content = $content
         }
         $response = $null
+        $sentMs = $script:RunClock.ElapsedMilliseconds
         $completion = if ($MaxBytes -gt 0) { [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead } else { [System.Net.Http.HttpCompletionOption]::ResponseContentRead }
         $cancel = if ($BudgetMs) { [System.Threading.CancellationTokenSource]::new([Math]::Max(1, $BudgetMs - [int]$clock.ElapsedMilliseconds)) } elseif ($copyMs) { [System.Threading.CancellationTokenSource]::new($copyMs) }
         try {
@@ -570,8 +573,8 @@ function Invoke-TvHttp {
             }
         }
         $status = [int]$response.StatusCode
-        # How far the clock of this worker is ahead of Microsoft's, for the end of the audit archive.
-        if ($response.Headers.Date) { $script:ClockAheadMs = ([DateTimeOffset]::UtcNow - $response.Headers.Date).TotalMilliseconds }
+        # For the end of the audit archive. Counted from when the request was sent, so a slow answer never looks like a wrong clock.
+        if ($response.Headers.Date) { $script:MicrosoftZero = $response.Headers.Date.UtcDateTime.AddMilliseconds(-$sentMs) }
         $storageForbidden = $status -eq 403 -and ([uri]$Uri).Host.EndsWith(".blob.core.windows.net")
         $storageCode = $null
         if ($storageForbidden) {
@@ -3785,6 +3788,8 @@ function Save-TvIntuneAuditArchive {
     $historyStart = $end - 365 * $dayMs
     $start = $historyStart
     $checkpoint = $null
+    # The latest end of archives from before the history Intune keeps.
+    $expired = $null
     $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     # A slow read ends with the search, so there is always time left to read events.
     $searchEnd = [DateTime]::UtcNow.AddSeconds($script:AuditArchiveSearchSeconds)
@@ -3848,10 +3853,10 @@ function Save-TvIntuneAuditArchive {
         }
         $to = $previousTo.ToUnixTimeMilliseconds()
         if ($to -lt $start) {
+            if ($null -eq $checkpoint -and ($null -eq $expired -or $to -gt $expired)) { $expired = $to }
             # Its name says more than its archive holds, so older names can still reach further.
-            if ($metadata["AuditArchiveClockAhead"] -eq $true) { continue }
-            if ($null -eq $checkpoint) { $Notes.Add("The last Intune audit archive ended $($previous.to). Intune no longer has the events between then and $(ConvertTo-TvArchiveTime $start), so they are not archived.") }
-            elseif (-not $search.Settled) { continue }
+            $misleading = $metadata["AuditArchiveClockAhead"] -eq $true -or $previous.searchIncomplete -eq $true
+            if ($misleading -or ($null -ne $checkpoint -and -not $search.Settled)) { continue }
             break
         }
         # A backup that started later was faster and saved everything up to its own start. A start that is still ahead comes from a wrong clock.
@@ -3892,6 +3897,8 @@ function Save-TvIntuneAuditArchive {
             if ($search.Settled -and $previousFrom.ToUnixTimeMilliseconds() + 30 * 60000 -lt $start) { break }
         }
     }
+
+    if ($null -eq $checkpoint -and $null -ne $expired) { $Notes.Add("The last Intune audit archive ended $(ConvertTo-TvArchiveTime $expired). Intune no longer has the events between then and $(ConvertTo-TvArchiveTime $start), so they are not archived.") }
 
     # The events are written as bytes right away: a worker in Azure has 400 MB for everything.
     $events = [IO.MemoryStream]::new()
@@ -4226,6 +4233,7 @@ function Invoke-TvBackup {
         throw "BackupProfile must be 1 to 24 lowercase letters, digits or hyphens and start with a letter or digit."
     }
     $started = [DateTime]::UtcNow
+    $startedMs = $script:RunClock.ElapsedMilliseconds
     $runId = [guid]::NewGuid().ToString()
     $runInfo = Get-TvRunTrigger $Trigger
     $runTrigger = $runInfo.Trigger
@@ -4475,8 +4483,9 @@ function Invoke-TvBackup {
             $archiveNotes = [System.Collections.Generic.List[string]]::new()
             try {
                 # A window into hours that have not happened would hide their events from every later backup.
-                if ($script:ClockAheadMs -gt 60000) {
-                    $archiveEnd = $started.AddMilliseconds(-$script:ClockAheadMs)
+                $microsoftStart = if ($script:MicrosoftZero) { $script:MicrosoftZero.AddMilliseconds($startedMs) }
+                if ($microsoftStart -and ($started - $microsoftStart).TotalMinutes -gt 1) {
+                    $archiveEnd = $microsoftStart
                     Write-Output "This computer's clock is ahead of Microsoft's time, so the Intune audit archive ends at $(ConvertTo-TvArchiveTime ([DateTimeOffset]$archiveEnd).ToUnixTimeMilliseconds())."
                 }
                 $archive = Save-TvIntuneAuditArchive $context $backupFolder $archiveEnd $graphToken -Notes $archiveNotes -JobDeadline $started.AddMinutes($script:ArchiveLimitMinutes)

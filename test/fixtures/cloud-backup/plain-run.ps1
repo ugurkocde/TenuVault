@@ -219,7 +219,7 @@ if ($SecondaryCopyTests) {
         $script:ArchiveLimitMinutes = if ($scenario -eq "audit-late") { -1 } else { 170 }
         $script:leftover = $scenario -eq "audit-leftover"
         # Three hours ahead, as the answers of Microsoft would show it.
-        $script:ClockAheadMs = if ($scenario -eq "audit-clock-ahead") { 10800000.0 } else { 0.0 }
+        $script:MicrosoftZero = if ($scenario -eq "audit-clock-ahead") { [DateTime]::UtcNow.AddHours(-3).AddMilliseconds(-$script:RunClock.ElapsedMilliseconds) } else { $null }
         [Environment]::SetEnvironmentVariable("TenuVaultIncludeConditionalAccess", $(if ($scenario -eq "audit-ca-only") { "true" } else { $null }))
         [Environment]::SetEnvironmentVariable("TenuVaultProfileFolders-caonly", "ConditionalAccessPolicies")
         [Environment]::SetEnvironmentVariable("TenuVaultArchiveIntuneAudit", $(if ($scenario -like "audit*") { "true" } else { $null }))
