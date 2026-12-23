@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
 import { LEGACY_FOLDERS } from "../src/shared/intune/scope"
-import { checkModules, MODULE_BY_ID, DEFAULT_SELECTION, disabledFolders, missingPermissions, MODULES, moduleForFolder, restorePermissionBlocker, type GrantedPermissions, type ServiceModule } from "../src/shared/services/modules"
+import { checkModules, MODULE_BY_ID, DEFAULT_SELECTION, disabledFolders, missingPermissions, MODULES, moduleForFolder, restorePermissionBlocker, writePermissionBlocker, type GrantedPermissions, type ServiceModule } from "../src/shared/services/modules"
 import { grantedPermissions } from "../src/shared/services/token"
 import { ModuleSettings } from "../src/main/services/settings"
 import { servicesStatus } from "../src/main/services/status"
@@ -56,6 +56,19 @@ describe("Service modules", () => {
     expect(moduleForFolder("deviceconfigurations")?.module.id).toBe("intune")
     expect(restorePermissionBlocker("DeviceConfigurations", delegated())).toBeUndefined()
     expect(restorePermissionBlocker("DeviceConfigurations", undefined)).toBeUndefined()
+  })
+
+  it("blocks an unsupported folder in a write batch with the restore message", () => {
+    const granted = delegated(...SETUP_DEFAULT)
+    const folder = "EntraDevices"
+    const message = restorePermissionBlocker(folder, granted)
+    expect(message).toMatch(/cannot be restored through Microsoft Graph/)
+    expect(writePermissionBlocker(["DeviceConfigurations", folder], granted)).toBe(message)
+  })
+
+  it.each(["EntraDevices", "UnmappedFolder"])("blocks writes to %s when permissions are unknown", (folder) => {
+    expect(writePermissionBlocker([folder], undefined)).toMatch(/could not check the permissions/)
+    expect(writePermissionBlocker([], undefined)).toBeUndefined()
   })
 
   it("leaves only opt-in Windows 365 out of Intune backups for a tenant that has made no choice", () => {
