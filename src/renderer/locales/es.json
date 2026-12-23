@@ -4578,6 +4578,7 @@
       "intuneCannotAssignItIs": "Intune no puede asignar \"{{1}}\": es una lista de distribución.",
       "intuneCannotChangeTheWindows": "Intune no puede cambiar la alternativa de Windows 10 de un perfil de actualización de características, por lo que \"{{1}}\" conserva la actual.",
       "intuneCannotClearTheDescription": "Intune no puede borrar la descripción de una corrección, por lo que \"{{1}}\" conserva la actual.",
+      "intuneDidNotReturnEvery": "Intune no devolvió todos los valores de \"{{1}}\" ({{2}}). Vuelva a intentarlo más tarde.",
       "isNotAnIntuneType": "{{1}} no es un tipo de Intune que TenuVault conozca.",
       "isNotSupported": "{{1}} no se admite.",
       "isRecreatedWithANew": "\"{{1}}\" se vuelve a crear con un id. nuevo y sin asignaciones. Revise los destinos por separado.",

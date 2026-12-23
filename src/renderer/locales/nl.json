@@ -4578,6 +4578,7 @@
       "intuneCannotAssignItIs": "Intune kan niets toewijzen aan \"{{1}}\": dat is een distributielijst.",
       "intuneCannotChangeTheWindows": "Intune kan de Windows 10-terugval van een profiel voor onderdelenupdates niet wijzigen, dus \"{{1}}\" houdt de huidige waarde.",
       "intuneCannotClearTheDescription": "Intune kan de beschrijving van een herstelbewerking niet wissen, dus \"{{1}}\" houdt de huidige.",
+      "intuneDidNotReturnEvery": "Intune heeft niet alle waarden van \"{{1}}\" geretourneerd ({{2}}). Probeer het later opnieuw.",
       "isNotAnIntuneType": "{{1}} is geen Intune-type dat TenuVault kent.",
       "isNotSupported": "{{1}} wordt niet ondersteund.",
       "isRecreatedWithANew": "\"{{1}}\" wordt opnieuw gemaakt met een nieuwe id en zonder toewijzingen. Controleer de doelgroepen afzonderlijk.",

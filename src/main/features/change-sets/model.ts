@@ -334,6 +334,23 @@ function keyed(value: Json): Json {
 /** Scripts and feature updates: reviewed property by property when new, and checked for their write permission first. */
 export const READ_IN_FULL = new Set(["PowerShellScripts", "ShellScripts", "Remediations", "FeatureUpdateProfiles"])
 
+/** What Microsoft Graph always returns for these types, so a missing one means an incomplete answer (lab, 2026-12-23). */
+const ALWAYS_RETURNED: Readonly<Record<string, readonly string[]>> = {
+  PowerShellScripts: ["scriptContent", "runAsAccount", "enforceSignatureCheck", "runAs32Bit"],
+  ShellScripts: ["scriptContent", "runAsAccount", "executionFrequency", "retryCount", "blockExecutionNotifications"],
+  Remediations: ["detectionScriptContent", "remediationScriptContent", "runAsAccount", "enforceSignatureCheck", "runAs32Bit"],
+  FeatureUpdateProfiles: ["featureUpdateVersion", "installFeatureUpdatesOptional", "installLatestWindows10OnWindows11IneligibleDevice", "rolloutSettings"],
+}
+
+/**
+ * Why an object of these types cannot be copied, replaced or put back: an update leaves out what the
+ * snapshot lacks, so the old value would stay although the review shows it as removed.
+ */
+export function incompleteReason(folder: string, name: string, snapshot: Item): string | undefined {
+  const missing = (ALWAYS_RETURNED[folder] ?? []).filter((key) => snapshot[key] === undefined)
+  return missing.length ? `Intune did not return every value of "${name}" (${missing.join(", ")}). Try again later.` : undefined
+}
+
 /** Longest part of a script shown on one side of a difference. */
 const MAX_SCRIPT_DIFF = 1500
 

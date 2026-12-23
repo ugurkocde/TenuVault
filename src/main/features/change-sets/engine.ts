@@ -19,6 +19,7 @@ import { groupState } from "../promotion/targets"
 import { requirePreChangeBackup } from "./backup"
 import { createListingMemo, GraphReadError, observe, readBack, readCurrent, sameNameIds, writeOperation, type Observation } from "./graph"
 import {
+  incompleteReason,
   READ_IN_FULL,
   assignmentTargets,
   combinedFingerprint,
@@ -505,6 +506,8 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
     if (operation.action !== "create" && !observed.snapshot) blockers.push(`${operation.name} no longer exists in the target tenant.`)
     if (operation.action === "create" && observed.sameNameIds.length) warnings.push(`${observed.sameNameIds.length} object(s) named "${operation.name}" already exist; this creates another one.`)
     if (observed.redacted && operation.action !== "create") warnings.push(`${operation.name} holds values Intune masks. They are not stored in the capture, so a rollback of this object is not supported.`)
+    const incomplete = operation.action === "update" && observed.snapshot ? incompleteReason(operation.folder, operation.name, observed.snapshot) : undefined
+    if (incomplete) blockers.push(incomplete)
     // What the write replaces could then neither be shown nor put back.
     if (operation.action === "update" && operation.setsAssignments && observed.snapshot && !Array.isArray(observed.snapshot.assignments)) blockers.push(`The current assignments of "${operation.name}" could not be read, so they are not replaced. Try again later.`)
     const body = entries[operation.key]?.body ?? null
@@ -1056,7 +1059,8 @@ function inverseOperations(deps: FeatureDeps, tenantId: string, record: ChangeSe
       continue
     }
     const blocked = redacted ? `"${operation.name}" holds values Intune masks; they were not stored, so it cannot be written back automatically.`
-      : operation.action === "update" && operation.setsAssignments && !Array.isArray(snapshot.assignments) ? `The assignments of "${operation.name}" before the change could not be read, so they cannot be written back automatically.` : null
+      : operation.action === "update" && operation.setsAssignments && !Array.isArray(snapshot.assignments) ? `The assignments of "${operation.name}" before the change could not be read, so they cannot be written back automatically.`
+      : incompleteReason(operation.folder, operation.name, snapshot) ?? null
     if (operation.action === "update") {
       inputs.push({ key: operation.key, folder: operation.folder, action: "update", targetId: operation.targetId, proposed: snapshot, assignments: operation.setsAssignments ? assignmentTargets(snapshot.assignments) : null, source, blocked, warnings })
     } else {

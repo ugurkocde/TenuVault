@@ -4578,6 +4578,7 @@
       "intuneCannotAssignItIs": "Intune cannot assign \"{{1}}\": it is a distribution list.",
       "intuneCannotChangeTheWindows": "Intune cannot change the Windows 10 fallback of a feature update profile, so \"{{1}}\" keeps the current one.",
       "intuneCannotClearTheDescription": "Intune cannot clear the description of a remediation, so \"{{1}}\" keeps the current one.",
+      "intuneDidNotReturnEvery": "Intune did not return every value of \"{{1}}\" ({{2}}). Try again later.",
       "isNotAnIntuneType": "{{1}} is not an Intune type TenuVault knows.",
       "isNotSupported": "{{1}} is not supported.",
       "isRecreatedWithANew": "\"{{1}}\" is recreated with a new ID and without assignments. Review targeting separately.",

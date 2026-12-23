@@ -9,7 +9,7 @@ import { isGraphId, isGuid } from "../../../shared/security"
 import type { FeatureDeps } from "../deps"
 import { FeatureError } from "../route"
 import { createListingMemo, GraphReadError, getOne, listAll, readCurrent, sameNameIds, type ListingMemo } from "../change-sets/graph"
-import { containsRedaction, hashOf, sanitizeSnapshot, unsupportedReason } from "../change-sets/model"
+import { containsRedaction, hashOf, incompleteReason, sanitizeSnapshot, unsupportedReason } from "../change-sets/model"
 import { extractReferences, referenceFindings, resolveReferences, translate, type DependencyFinding, type Mapping, type ReferenceKind, type ReferenceResolution, type TargetReads } from "./mapping"
 
 /**
@@ -207,6 +207,8 @@ const filled = (value: unknown): boolean => typeof value === "string" && !!value
 
 /** Why the object's whole configuration cannot be copied or replaced. */
 function portabilityBlocker(type: IntuneType, snapshot: Item): string | undefined {
+  const incomplete = incompleteReason(type.folder, itemName(type, snapshot), snapshot)
+  if (incomplete) return incomplete
   if (type.folder === "Remediations") {
     if (type.skip?.(snapshot) || snapshot.deviceHealthScriptType !== "deviceHealthScript") return "Only custom remediations can be copied."
     if (!filled(snapshot.detectionScriptContent)) return "Intune did not return the detection script."

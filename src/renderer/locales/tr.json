@@ -4578,6 +4578,7 @@
       "intuneCannotAssignItIs": "Intune \"{{1}}\" için atama yapamaz: bu bir dağıtım listesidir.",
       "intuneCannotChangeTheWindows": "Intune bir özellik güncelleştirme profilinin Windows 10 geri dönüşünü değiştiremez; bu nedenle \"{{1}}\" geçerli değeri korur.",
       "intuneCannotClearTheDescription": "Intune bir düzeltmenin açıklamasını silemez; bu nedenle \"{{1}}\" geçerli açıklamayı korur.",
+      "intuneDidNotReturnEvery": "Intune, \"{{1}}\" için tüm değerleri döndürmedi ({{2}}). Daha sonra yeniden deneyin.",
       "isNotAnIntuneType": "{{1}}, TenuVault'un tanıdığı bir Intune türü değil.",
       "isNotSupported": "{{1}} desteklenmiyor.",
       "isRecreatedWithANew": "\"{{1}}\" yeni bir kimlikle ve atamalar olmadan yeniden oluşturulur. Hedeflemeyi ayrıca inceleyin.",

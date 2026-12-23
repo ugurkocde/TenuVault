@@ -4578,6 +4578,7 @@
       "intuneCannotAssignItIs": "Intune kann keine Zuweisung an \"{{1}}\" vornehmen: Es handelt sich um eine Verteilerliste.",
       "intuneCannotChangeTheWindows": "Intune kann den Windows 10-Fallback eines Featureupdateprofils nicht ändern, daher behält \"{{1}}\" den aktuellen Wert.",
       "intuneCannotClearTheDescription": "Intune kann die Beschreibung einer Behebung nicht löschen, daher behält \"{{1}}\" die aktuelle.",
+      "intuneDidNotReturnEvery": "Intune hat nicht alle Werte von \"{{1}}\" zurückgegeben ({{2}}). Versuchen Sie es später noch einmal.",
       "isNotAnIntuneType": "{{1}} ist kein Intune-Typ, den TenuVault kennt.",
       "isNotSupported": "{{1}} wird nicht unterstützt.",
       "isRecreatedWithANew": "\"{{1}}\" wird mit einer neuen ID und ohne Zuweisungen neu erstellt. Prüfen Sie die Zielgruppen separat.",

@@ -117,6 +117,25 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(await readBack(await context.deps.graph(TENANT_B), type, { action: "update", objectId: String(copy.id), proposed: live, assignments: [] })).toMatchObject({ state: "match" })
   })
 
+  it.each(FOLDERS)("never takes a value Graph left out of %s for a removed one", async (folder) => {
+    const left = { PowerShellScripts: "runAsAccount", ShellScripts: "retryCount", Remediations: "remediationScriptContent", FeatureUpdateProfiles: "rolloutSettings" }[folder]
+    const reason = expect.stringContaining(`did not return every value of "Example ${folder}" (${left})`)
+    // In the source.
+    expect((await setup(folder, { [left]: undefined }).plan()).promotion.items[0].findings).toContainEqual({ code: "unsupported-type", severity: "blocking", message: reason })
+    // In the target, at the plan and in the review.
+    const context = setup(folder, folder === "Remediations" ? { remediationScriptContent: base64("repair") } : {})
+    await context.apply()
+    Object.assign(context.policy, structuredClone(TYPES[folder].change))
+    const { promotion } = await context.plan()
+    const copy = context.copies()[0]!
+    const value = copy[left]
+    delete copy[left]
+    expect((await context.plan()).promotion.status).toBe("blocked")
+    const review = (await context.sync({ tenantId: TENANT_B, action: "preview", id: promotion.id })).body.changeSet
+    expect(review.blockers).toEqual([reason])
+    copy[left] = value ?? null
+  })
+
   it.each(FOLDERS)("offers and plans %s in Dev to Prod", async (folder) => {
     const context = setup(folder)
     expect((await context.promote({ action: "policies", folder })).body.source).toEqual([expect.objectContaining({ id: context.policy.id, folder })])
