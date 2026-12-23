@@ -15,7 +15,7 @@ import type { Stored } from "../records"
 import { FeatureError } from "../route"
 import { withTenantWrite } from "../write-lock"
 import { cisBenchmarksAllowed } from "../../frameworks/service"
-import { groupState } from "../promotion/targets"
+import { assignmentNames, groupState } from "../promotion/targets"
 import { requirePreChangeBackup } from "./backup"
 import { createListingMemo, GraphReadError, observe, readBack, readCurrent, sameNameIds, writeOperation, type Observation } from "./graph"
 import {
@@ -158,6 +158,8 @@ export interface ChangeSetPreview {
   targetFingerprint: string
   observedAt: string
   operations: OperationPreview[]
+  /** Names of the groups and filters in the assignments of scripts, remediations and feature updates, by lower-case ID. */
+  assignmentNames?: Record<string, string>
   affectedObjects: Array<{ name: string; id: string | null; action: OperationAction }>
   blockers: string[]
   irreversible: string[]
@@ -534,6 +536,9 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
     })
   }
   const blockers = [...new Set([...(problem ? [problem] : []), ...operations.flatMap((operation) => operation.blockers)])]
+  // The review of these types names whom a write reaches. Without the names it shows the IDs.
+  const reached = operations.filter((operation) => READ_IN_FULL.has(operation.folder)).flatMap((operation) => [...(operation.assignments?.current ?? []), ...(operation.assignments?.proposed ?? [])])
+  const names = reached.length ? await assignmentNames(graph, reached, []).catch(() => ({})) : undefined
   const targetFingerprint = combinedFingerprint(fingerprints)
   const review = record.review
   let reason: string | null = null
@@ -548,6 +553,7 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
     targetFingerprint,
     observedAt: deps.now().toISOString(),
     operations,
+    ...(names ? { assignmentNames: names } : {}),
     affectedObjects: record.operations.map((operation) => ({ name: operation.name, id: operation.targetId ?? record.results[operation.key]?.objectId ?? null, action: operation.action })),
     blockers,
     irreversible: operations.flatMap((operation) => operation.irreversible),

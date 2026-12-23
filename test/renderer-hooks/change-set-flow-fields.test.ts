@@ -59,9 +59,9 @@ describe("ChangeSetFlow decision fields and apply wording", () => {
     const show = async (kind: string, proposed: unknown[]) => {
       const operation = { key: "op-1", folder, action: "update", name: "Example", targetId: "t", source: null, setsAssignments: true, diff: [], diffTruncated: false }
       const live = { ...operation, blockers: [], warnings: [], assignments: { current: [pilot], proposed, same: false } }
-      const { container, click } = await render({ changeSet: { ...changeSet("in-review"), kind, operations: [operation] }, actions: { preview: async () => ({ ...preview, operations: [live] }) } })
+      const { container, click } = await render({ changeSet: { ...changeSet("in-review"), kind, operations: [operation] }, actions: { preview: async () => ({ ...preview, operations: [live], assignmentNames: { "pilot-group": "Pilot group" } }) } })
       await click("Review against the live tenant")
-      if (!container.textContent!.includes("pilot-group")) await click("Example")
+      if (!container.textContent!.includes("Pilot group")) await click("Example")
       const text = container.textContent!
       act(() => roots.pop()!.unmount())
       container.remove()
@@ -69,7 +69,7 @@ describe("ChangeSetFlow decision fields and apply wording", () => {
     }
     for (const kind of ["change", "rollback"]) {
       const wider = await show(kind, [everyone])
-      expect(wider).toContain("pilot-group")
+      expect(wider).toContain("Pilot group")
       expect(wider).toContain("All devices")
       expect(wider).not.toContain("This removes all assignments of this object in this tenant.")
     }

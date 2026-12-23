@@ -341,6 +341,17 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(context.copies()[0]).toMatchObject(edit)
   })
 
+  it("names the groups in the review and in the review of a rollback", async () => {
+    const context = setup("ShellScripts")
+    const mapped = { includeAssignments: true, mappings: { [TENANT_B]: [{ kind: "group", sourceId: DEV_GROUP, targetId: PROD_GROUP, confirmed: true }] } }
+    await context.apply(mapped)
+    Object.assign(context.policy, structuredClone(TYPES.ShellScripts.change))
+    const updated = await context.apply(mapped)
+    expect(updated.preview.assignmentNames).toEqual({ [PROD_GROUP]: "Pilot" })
+    expect((await context.sync({ tenantId: TENANT_B, action: "rollback-create", id: updated.id })).status).toBe(200)
+    expect((await context.sync({ tenantId: TENANT_B, action: "rollback-review", id: updated.id })).body.assignmentNames).toEqual({ [PROD_GROUP]: "Pilot" })
+  })
+
   it("writes nothing of a mixed copy when the permission for scripts is missing", async () => {
     const context = setup("PowerShellScripts")
     const other = context.source.addOther("windowsFeatureUpdateProfiles", { displayName: "First", ...structuredClone(TYPES.FeatureUpdateProfiles.object) as unknown as Partial<Item> })
@@ -429,6 +440,11 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(diff("#!/bin/sh\n\techo a", "#!/bin/sh\n\techo a\u200b\u202e\r")).toEqual({ before: "[2] \techo a", after: "[2] \techo a<U+200B><U+202E><U+000D>", truncated: false })
     expect(diff("echo a", "echo\u2003a\ufe0f\u3164\u2800\u{e0100}")).toEqual({ before: "[1] echo a", after: "[1] echo<U+2003>a<U+FE0F><U+3164><U+2800><U+E0100>", truncated: false })
     expect(diff("a<U+200B>", "a\u200b")).toEqual({ before: "[1] a<U+003C>U+200B>", after: "[1] a<U+200B>", truncated: false })
+    // A sign that is part of the script, and a difference behind many characters that need a code.
+    expect(diff("a\u240d", "a")).toEqual({ before: "[1] a<U+240D>", after: "[1] a", truncated: false })
+    const hidden = "\u200b".repeat(190)
+    const late = diff(`${hidden}1`, `${hidden}2`)
+    expect([late.before!.slice(-9), late.after!.slice(-9), late.truncated]).toEqual(["<U+200B>1", "<U+200B>2", false])
     const similar = "y".repeat(300)
     expect(diff(`${similar}1`, `${similar}2\n${similar}1`)).toEqual({ before: "", after: `[1] ${similar}2`, truncated: false })
     // One line of a script that had only LF, and several lines at once.

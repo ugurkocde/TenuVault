@@ -385,7 +385,7 @@ function scriptText(value: Json | undefined): { text: string; format: string } |
 }
 
 /** Characters nobody sees, or that turn the reading direction, by their code: they can hide what a script does. A text that looks like such a code is told apart. */
-const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]|(?! )\p{Zs}|<(?=U\+)/gu, (character) =>
+const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u240d\u2800]|(?! )\p{Zs}|<(?=U\+)/gu, (character) =>
   character === "\n" || character === "\t" ? character : `<U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`)
 
 /** The first lines, of those both scripts have in common at their start or end, whose line end changed. */
@@ -427,19 +427,22 @@ function scriptDifference(before: Json | undefined, after: Json | undefined): { 
   }
   // The first different character of a long line is never cut away.
   let skip = 0
-  if (a && b && first < from.length - last && first < to.length - last) while (skip < (from[first]?.length ?? 0) && from[first]![skip] === to[first]?.[skip]) skip++
+  if (a && b && first < from.length - last && first < to.length - last) {
+    const [was, is] = [visible(from[first] ?? ""), visible(to[first] ?? "")]
+    while (skip < was.length && was[skip] === is[skip]) skip++
+  }
   skip = skip > 200 ? skip - 100 : 0
   let cut = false
   const ending = a && b && sameEnds ? changedEnding(a.text, b.text, from.length === to.length ? from.length : first, last) : undefined
   const shown = (all: string[], side: { format: string; text: string }, end: string | undefined) => {
     // In a script that mixes line ends, the lines that end in CRLF carry a sign.
     const ends: string[] = side.format.endsWith("CRLF/LF") ? side.text.match(/\r?\n/g) ?? [] : []
-    const part = all.map((line, index) => ends[index] === "\r\n" ? `${line}\u240d` : line).slice(first, all.length - last)
+    const part = all.map((line, index) => index < first || index >= all.length - last ? line : `${visible(line)}${ends[index] === "\r\n" ? "\u240d" : ""}`).slice(first, all.length - last)
     // A changed encoding or line end is named with the text, because it can stop the whole script.
     const label = [a && b && a.format !== b.format ? side.format : "", end ?? ""].filter(Boolean).join(", ")
     const format = label ? `(${label}) ` : ""
     if (!part.length) return format.trim()
-    const text = `${skip ? "..." : ""}${visible(part.join("\n").slice(skip))}`
+    const text = `${skip ? "..." : ""}${part.join("\n").slice(skip)}`
     if (text.length > MAX_SCRIPT_DIFF) cut = true
     return `${format}[${first + 1}${part.length > 1 ? `-${first + part.length}` : ""}] ${text.length > MAX_SCRIPT_DIFF ? `${text.slice(0, MAX_SCRIPT_DIFF)}...` : text}`
   }

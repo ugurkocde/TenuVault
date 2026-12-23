@@ -87,7 +87,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
     try { setPreview(await reviewActions!.preview()) } catch { setPreview(null) }
   }
   const step = stepOf(changeSet, preview)
-  const inWords = (list: Item[]) => list.map((assignment) => assignmentText(assignment, {}, {})).join("; ") || ui("common.noneInline")
+  const inWords = (list: Item[]) => list.map((assignment) => assignmentText(assignment, preview?.assignmentNames ?? {}, preview?.assignmentNames ?? {})).join("; ") || ui("common.noneInline")
   const creator = changeSetCreator(changeSet)
   const sourceVersion = sourceLabel ?? changeSet.sourceVersion
   // A stale change set is finished; only a new preview of the change creates a reviewable one.
