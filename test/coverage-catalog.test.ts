@@ -8,8 +8,8 @@ const intuneFolders = INTUNE_TYPES.filter((type) => moduleForFolder(type.folder)
 
 describe("Intune admin center coverage table", () => {
   it("names only registry types, and every Intune type at least once", () => {
-    expect(intuneFolders).toHaveLength(56)
-    expect(INTUNE_TYPES).toHaveLength(69)
+    expect(intuneFolders).toHaveLength(60)
+    expect(INTUNE_TYPES).toHaveLength(73)
     const named = new Set(COVERAGE_ROWS.flatMap((row) => row.folders))
     for (const folder of named) expect(typeForFolder(folder), folder).toBeDefined()
     expect(intuneFolders.filter((folder) => !named.has(folder))).toEqual([])

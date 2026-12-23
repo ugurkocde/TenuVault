@@ -51,8 +51,8 @@
     two, because they reach far beyond those settings.
 
 .PARAMETER Areas
-    Areas of Entra that are backed up only on request: Groups and UsersAndDevices.
-    Groups and UsersAndDevices hold personal data. Needs Entra in -Services. An empty list is
+    Areas included only on request: Windows365 for Intune, and Groups and UsersAndDevices for Entra.
+    Groups and UsersAndDevices hold personal data and need Entra in -Services. An empty list is
     refused; leave the parameter out to back up none of these areas.
 
 .PARAMETER IncludeGroupRead
@@ -116,7 +116,7 @@ param(
     [string]$AllowedGroupId,
     [ValidateSet('Intune', 'ConditionalAccess', 'Entra')][string[]]$Services,
     [ValidateSet('Intune', 'ConditionalAccess', 'Entra', 'None')][string[]]$RestoreAccess,
-    [ValidateSet('Groups', 'UsersAndDevices')][string[]]$Areas,
+    [ValidateSet('Windows365', 'Groups', 'UsersAndDevices')][string[]]$Areas,
     [switch]$IncludeGroupRead,
     [switch]$IncludeNotifications,
     [switch]$IncludeAuditLog,
@@ -156,6 +156,7 @@ $permissionTable = @(
     @{ Service = 'Intune'; Area = 'Enrollment'; OptIn = $false; Backup = @('DeviceManagementServiceConfig.Read.All'); Restore = @('DeviceManagementServiceConfig.ReadWrite.All') }
     @{ Service = 'Intune'; Area = 'Scripts'; OptIn = $false; Backup = @('DeviceManagementScripts.Read.All'); Restore = @('DeviceManagementScripts.ReadWrite.All') }
     @{ Service = 'Intune'; Area = 'Connectors'; OptIn = $false; Backup = @('DeviceManagementServiceConfig.Read.All', 'DeviceManagementConfiguration.Read.All'); Restore = @('DeviceManagementServiceConfig.ReadWrite.All', 'DeviceManagementConfiguration.ReadWrite.All') }
+    @{ Service = 'Intune'; Area = 'Windows365'; OptIn = $true; Backup = @('CloudPC.Read.All'); Restore = @('CloudPC.ReadWrite.All') }
     @{ Service = 'Intune'; Area = 'Roles'; OptIn = $false; Backup = @('DeviceManagementRBAC.Read.All'); Restore = @('DeviceManagementRBAC.ReadWrite.All') }
     @{ Service = 'Intune'; Area = 'Devices'; OptIn = $false; Backup = @('DeviceManagementManagedDevices.Read.All'); Restore = @('DeviceManagementManagedDevices.Read.All') }
     @{ Service = 'Entra'; Area = 'TenantSettings'; OptIn = $false; Backup = @('Policy.Read.All'); Restore = @('Policy.Read.All') }

@@ -371,10 +371,17 @@ export async function locateObject(type: IntuneType, snapshot: Item, graph: Grap
   return type.listOnly ? listSnapshot(type, found[0]!) : readObject(type, found[0]!.id, graph)
 }
 
-/** The object's ID and the properties its type keeps, with values Graph leaves out or returns as null stored as "". */
+/**
+ * The object's ID and the properties its type keeps, with values Graph leaves out or returns as null stored as "".
+ * `parent.child` keeps one value of a nested object and nothing else of it.
+ */
 function keptSnapshot(keep: string[], detail: Item): Item {
   const snapshot: Item = { id: detail.id ?? null }
-  for (const key of keep) snapshot[key] = detail[key] ?? ""
+  for (const key of keep) {
+    const [parent, child] = key.split(".") as [string, string | undefined]
+    if (child) snapshot[parent] = { [child]: (detail[parent] as Item | null | undefined)?.[child] ?? "" }
+    else snapshot[key] = detail[key] ?? ""
+  }
   return snapshot
 }
 

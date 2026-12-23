@@ -109,6 +109,8 @@ describe("hygiene rules", () => {
     expect(unknown.unknowns.find((u) => u.ruleId === "missing-group")?.count).toBe(1)
     const resolved = detect([item], COVERED, new Map([[G1, "exists"], [G2, "missing"]]))
     expect(resolved.findings.find((f) => f.ruleId === "missing-group")?.details.groupId).toBe(G2)
+    const cloudPc = catalog("p2", "B", [], [{ target: { "@odata.type": "#microsoft.graph.cloudPcManagementGroupAssignmentTarget", groupId: G1 } }])
+    expect(detect([cloudPc], COVERED, new Map([[G1, "missing"]])).findings.find((f) => f.ruleId === "missing-group")?.details.groupId).toBe(G1)
   })
 
   it("names the GroupMember.Read.All permission in the unresolved groups rule limits only", () => {
@@ -270,6 +272,53 @@ describe("/api/hygiene", () => {
     expect(scan.notCollected.find((n: { folder: string }) => n.folder === "ConditionalAccessPolicies")?.reason).toBe("excluded")
     expect(scan.covered).not.toContain("ConditionalAccessPolicies")
     expect(scan.covered).toContain("ConfigurationPolicies")
+  })
+
+  it.each([{ included: undefined }, { included: ["ConfigurationPolicies"] }])("omits unselected Windows 365 coverage (%j)", async ({ included }) => {
+    const { api } = backupApi({ metadata: { Status: "Success", Scope: { ...(included ? { Included: included } : {}), Excluded: ["CloudPcAlertRules"] } } })
+    const scan = (await call(routes(fakeDeps({ api })), "/api/hygiene", { tenantId: TENANT_A, action: "scan" })).body.scans[0]
+    expect(scan.covered.filter((folder: string) => folder.startsWith("CloudPc"))).toEqual([])
+    expect(scan.notCollected.filter(({ folder }: { folder: string }) => folder.startsWith("CloudPc"))).toEqual([])
+    expect(scan.covered).toContain("ConfigurationPolicies")
+  })
+
+  it("uses recorded Windows 365 scope and skips when the area was enabled", async () => {
+    const { api } = backupApi({ metadata: {
+      Status: "Success",
+      Scope: { Included: ["ConfigurationPolicies", "CloudPcProvisioningPolicies"], Excluded: ["CloudPcAlertRules"] },
+      Outcomes: [{ Folder: "CloudPcUserSettings", Outcome: "skipped", Cause: "permission" }],
+      SkippedTypes: ["CloudPcUserSettings"],
+    } })
+    const scan = (await call(routes(fakeDeps({ api })), "/api/hygiene", { tenantId: TENANT_A, action: "scan" })).body.scans[0]
+    expect(scan.covered).toContain("CloudPcProvisioningPolicies")
+    expect(scan.notCollected).toEqual(expect.arrayContaining([
+      expect.objectContaining({ folder: "CloudPcAlertRules", reason: "excluded" }),
+      expect.objectContaining({ folder: "CloudPcUserSettings", reason: "skipped" }),
+    ]))
+  })
+
+  it("does not call a scan partial for Windows 365 without a license", async () => {
+    const outcome = (folder: string, cause: string) => ({ Folder: folder, Outcome: "skipped", Cause: cause })
+    const scan = async (...outcomes: Item[]) => {
+      const { api } = backupApi({ metadata: { Status: "Success", Scope: { Included: ["ConfigurationPolicies"], Excluded: [] }, Outcomes: outcomes, SkippedTypes: outcomes.map(entry => String(entry.Folder)) } })
+      return (await call(routes(fakeDeps({ api })), "/api/hygiene", { tenantId: TENANT_A, action: "scan" })).body.scans[0]
+    }
+    const expected = await scan(outcome("CloudPcUserSettings", "license"), outcome("CloudPcAlertRules", "signedIn"))
+    expect(expected).toMatchObject({ completeness: "complete", partialReason: null })
+    expect(expected.notCollected).toEqual(expect.arrayContaining([
+      expect.objectContaining({ folder: "CloudPcUserSettings", reason: "unlicensed" }),
+      expect.objectContaining({ folder: "CloudPcAlertRules", reason: "signedIn" }),
+    ]))
+    // The Backup Reader and the runbook name what they leave out before the first request in AppOnlyExcludedTypes.
+    const reader = async (...outcomes: Item[]) => {
+      const { api } = backupApi({ metadata: { Status: "Success", Scope: { Included: ["ConfigurationPolicies"], Excluded: [] }, Outcomes: outcomes, SkippedTypes: [], AppOnlyExcludedTypes: ["CloudPcAlertRules", "CloudPcUserSettings", "TermsAndConditions"] } })
+      return (await call(routes(fakeDeps({ api })), "/api/hygiene", { tenantId: TENANT_A, action: "scan" })).body.scans[0]
+    }
+    const signedIn = await reader(outcome("CloudPcAlertRules", "signedIn"), outcome("CloudPcUserSettings", "license"))
+    expect(signedIn.completeness).toBe("complete")
+    expect(signedIn.notCollected).toEqual(expect.arrayContaining([expect.objectContaining({ folder: "CloudPcAlertRules", reason: "signedIn" })]))
+    expect(await reader(outcome("CloudPcAlertRules", "signedIn"), outcome("CloudPcUserSettings", "permission"))).toMatchObject({ completeness: "partial", partialReason: "1 types were skipped for missing permissions." })
+    expect(await scan(outcome("CloudPcUserSettings", "license"), outcome("CloudPcAlertRules", "permission"))).toMatchObject({ completeness: "partial", partialReason: "1 types were skipped for missing permissions." })
   })
 
   it("fails without storing anything when backup storage denies the read", async () => {

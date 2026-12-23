@@ -38,7 +38,7 @@ export async function servicesStatus(
     const token = await graphToken(refresh)
     const granted = readGrant(token)
     if (granted) {
-      checks = checkModules(granted, listed)
+      checks = checkModules(granted, listed, settings.selection(tenantId))
       if (granted.kind === "delegated") {
         const choice: PermissionChoice = Object.fromEntries(listed.filter(module => enabled[module.id].enabled).map(module => {
           const { access, areas } = enabled[module.id]

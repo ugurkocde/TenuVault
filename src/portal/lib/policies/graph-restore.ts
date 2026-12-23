@@ -560,13 +560,13 @@ export class Restorer {
     const written = plan[0]!.body
     const references = await this.policyReferences(type, written)
     if (references.blocking.length) return { success: false, path, policyId: id, action: "skipped", retryable: false, error: references.blocking.join(" ") }
-    return this.withWarnings(await this.complete(type, path, id, source, "updated", plan, current), type, source, written, references.warnings)
+    return this.withWarnings(await this.complete(type, path, id, source, "updated", plan, current), type, source, written, references.warnings, current)
   }
 
   /** Adds what the type says about the written object, and the reference warnings, to a successful outcome. */
-  private withWarnings(outcome: RestoreOutcome, type: IntuneType, source: Item, written: Item, references: string[]): RestoreOutcome {
+  private withWarnings(outcome: RestoreOutcome, type: IntuneType, source: Item, written: Item, references: string[], current?: Item): RestoreOutcome {
     if (!outcome.success) return outcome
-    const warnings = [...(type.warnings?.(source, written) ?? []), ...references]
+    const warnings = [...(type.warnings?.(source, written, current) ?? []), ...references]
     return warnings.length ? { ...outcome, warnings: [...(outcome.warnings ?? []), ...warnings] } : outcome
   }
 

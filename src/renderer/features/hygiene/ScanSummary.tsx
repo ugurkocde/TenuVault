@@ -2,7 +2,7 @@ import { type UiKey, uiKnown, uiSource, useUiText } from "@desktop/lib/i18n"
 import { Chip, Fact } from "~/components/dashboard/tiles"
 import { formatDate, HYGIENE_GROUP_READ_HINT, type Scan } from "./api"
 
-const REASONS: Record<string, UiKey> = { excluded: uiSource("hygiene.leftOutOfTheBackup"), skipped: uiSource("hygiene.skippedMissingPermission"), failed: uiSource("hygiene.couldNotBeRead"), unreadable: uiSource("hygiene.backupFilesUnreadable") }
+const REASONS: Record<string, UiKey> = { excluded: uiSource("hygiene.leftOutOfTheBackup"), skipped: uiSource("hygiene.skippedMissingPermission"), unlicensed: uiSource("hygiene.skippedNoLicense"), signedIn: uiSource("hygiene.skippedSignedInOnly"), failed: uiSource("hygiene.couldNotBeRead"), unreadable: uiSource("hygiene.backupFilesUnreadable") }
 
 /** The latest scan: source backup, collection date, coverage and the checks that could not be made. */
 export function ScanSummary({ scan, ruleName }: { scan: Scan; ruleName: (id: string) => string }) {

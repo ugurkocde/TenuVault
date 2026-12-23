@@ -1,6 +1,8 @@
 import { act, createElement } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { manifestCoverage } from "../../src/shared/backup-outcomes"
+import { backupReadCoverage, recordedBackupTypes } from "../../src/shared/intune/backup-read-coverage"
 import type { BackupSummary } from "../../src/portal/components/backup/types"
 
 vi.mock("../../src/renderer/components/ServiceBackupNotice", () => ({ ServiceBackupNotice: () => null }))
@@ -97,6 +99,41 @@ describe("Backup Details and coverage", () => {
     const text = details(backup({ coverage: null, readableTypes: ["DeviceConfigurations"], skippedTypes: ["PowerShellScripts"] }))
     expect(text).toContain("Needs access for 1 backup type.")
     expect(text).not.toContain("Coverage unknown for")
+  })
+
+  it.each([{ included: undefined }, { included: ["DeviceConfigurations"] }])("omits Windows 365 from Details when the backup did not select it (%j)", ({ included }) => {
+    const text = details(backup({
+      scope: { excluded: ["CloudPcAlertRules"], included, description: "Custom" },
+      coverage: "complete", readableTypes: included,
+    }))
+    expect(text).toContain("Backup Details")
+    expect(text).not.toContain("Windows 365")
+  })
+
+  it("shows selected Windows 365 coverage and any exclusions in the area", () => {
+    const text = details(backup({
+      scope: { excluded: ["CloudPcAlertRules"], included: ["CloudPcProvisioningPolicies"], description: "Custom" },
+      coverage: "complete", readableTypes: ["CloudPcProvisioningPolicies"],
+    }))
+    expect(text).toContain("Windows 365 provisioning policiesNone in the tenant")
+    expect(text).toContain("Windows 365 alert rulesNot included in this backup")
+  })
+
+  it("explains the alert rules a Backup Reader leaves out without asking for access", () => {
+    const reason = "Microsoft Graph lets only a signed-in admin read this type, so the Backup Reader leaves it out. Manual backups include it."
+    // As the backup list builds it from the manifest of a Backup Reader run.
+    const metadata = {
+      Status: "Success", Coverage: "Complete", Failures: 0, SkippedTypes: ["CloudPcAlertRules"], FailedTypes: [], Scope: { Excluded: [], Included: ["CloudPcProvisioningPolicies"] },
+      Outcomes: [{ Folder: "CloudPcProvisioningPolicies", Outcome: "saved", Saved: 0 }, { Folder: "CloudPcAlertRules", Outcome: "skipped", Cause: "signedIn", Reason: reason, Reader: true }],
+    }
+    const text = details(backup({
+      scope: { excluded: [], included: recordedBackupTypes(metadata), description: "Custom" }, skippedTypes: metadata.SkippedTypes,
+      ...manifestCoverage(metadata), readableTypes: [...backupReadCoverage(metadata).readable],
+    }))
+    expect(text).toContain(`Windows 365 alert rules${reason}`)
+    expect(text).not.toContain("Needs access")
+    expect(text).not.toContain("Coverage unknown")
+    expect(text).not.toContain("Add access")
   })
 
   it("shows nothing about coverage for a complete backup, or for one made before coverage was recorded", () => {

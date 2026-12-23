@@ -45,6 +45,11 @@ const ADDED_CAPABILITIES: Record<string, string> = {
   ComplianceManagementPartners: "metadata",
   RemoteAssistancePartners: "metadata",
   ManagedGooglePlay: "metadata",
+  // From Microsoft's documentation only: the lab tenant has no Windows 365 license.
+  CloudPcProvisioningPolicies: "create",
+  CloudPcUserSettings: "create",
+  CloudPcAlertRules: "singleton",
+  CloudPcNetworkConnections: "metadata",
 }
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 

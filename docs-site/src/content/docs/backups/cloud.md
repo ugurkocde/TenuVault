@@ -5,6 +5,8 @@ description: Scheduled Intune backups that run in an Azure Automation runbook in
 
 Scheduled backups normally run in the TenuVault app on an admin's computer. That computer has to be on, signed in, and still hold a valid Microsoft session. **Cloud backups** move the schedule into your own Azure subscription: a PowerShell runbook in an Azure Automation account reads Intune with a managed identity and writes the backup to the same storage account as your other backups. Nothing runs in a TenuVault tenant and no backup reaches a TenuVault server.
 
+To include the optional Windows 365 area in cloud backups, run the PowerShell cloud setup with `-IncludeWindows365`. It grants the cloud identity `CloudPC.Read.All` and enables backup of provisioning policies, user settings and Azure network connections in the scheduled runbook. Back up alert rules with a signed-in admin using a manual desktop backup. To turn the area off, rerun with `-IncludeWindows365:$false`.
+
 ## Computer, Backup Reader or cloud: which runner when
 
 |  | On this computer (your sign-in) | On this computer (Backup Reader) | In Azure (cloud backups) |

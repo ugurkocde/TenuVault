@@ -1,8 +1,9 @@
-import { INTUNE_TYPES, type IntuneType } from "../../shared/intune/registry"
+import { INTUNE_TYPES, type IntuneType, type Item } from "../../shared/intune/registry"
 import { graphVersion, readObject, listPath } from "../../shared/intune/read"
 import { graphContinuation } from "../../shared/graph-continuation"
 import { replacedReferenceReport, type RestoreMapping, type ReplacedReference } from "../../shared/intune/restore-references"
 import { safetyReader } from "./safety-reader"
+import { DEFAULT_SELECTION, disabledFolders, type ServiceSelection } from "../../shared/services/modules"
 
 export const REFERENCE_SCAN_BUDGET = { requests: 500, milliseconds: 30_000, bytes: 16 * 1024 * 1024 } as const
 // These policy payloads can embed directory IDs in settings or configuration values. Other
@@ -33,14 +34,21 @@ async function readWithin(response: Response, allowance: number): Promise<string
   return Buffer.concat(chunks).toString("utf8")
 }
 
-export interface ReferenceScanOptions { signal?: AbortSignal; requests?: number; milliseconds?: number; bytes?: number }
+/** The types to look through. An optional product the token cannot read is left out instead of ending the scan. */
+export function referenceScanTypes(selection: ServiceSelection = DEFAULT_SELECTION, readable: (folder: string) => boolean = () => true): IntuneType[] {
+  const disabled = new Set(disabledFolders(selection))
+  return INTUNE_TYPES.filter(type => type.restoreSafety !== "identity" && !type.singleton && !type.staticIds
+    && !REFERENCE_SCAN_EXCLUDED.has(type.folder) && !(type.optionalAvailabilityReason && (disabled.has(type.folder) || !readable(type.folder))))
+}
+
+export interface ReferenceScanOptions { signal?: AbortSignal; requests?: number; milliseconds?: number; bytes?: number; types?: readonly IntuneType[] }
 
 /** Keep matches from each policy, then release its payload. Incomplete or cancelled scans throw. */
 export async function referenceMatches(token: string, mappings: readonly RestoreMapping[], fetchImpl: typeof fetch = fetch, options: ReferenceScanOptions = {}): Promise<ReplacedReference[]> {
   const expires = Date.now() + (options.milliseconds ?? REFERENCE_SCAN_BUDGET.milliseconds)
   const deadline = AbortSignal.timeout(options.milliseconds ?? REFERENCE_SCAN_BUDGET.milliseconds)
   const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline
-  let requests = 0, bytes = 0
+  let requests = 0, bytes = 0, refused = false
   const check = () => { signal.throwIfAborted(); if (Date.now() >= expires) throw new Error("Reference scan time budget exceeded") }
   const boundedFetch: typeof fetch = async (input, init) => {
     check()
@@ -51,6 +59,7 @@ export async function referenceMatches(token: string, mappings: readonly Restore
     const cancelled = new Promise<never>((_resolve, reject) => { abort = () => reject(signal.reason); signal.addEventListener("abort", abort, { once: true }) })
     try {
       const response = await Promise.race([fetchImpl(input, { ...init, signal: requestSignal }), cancelled])
+      refused = response.status === 403
       const body = await Promise.race([readWithin(response, (options.bytes ?? REFERENCE_SCAN_BUDGET.bytes) - bytes), cancelled])
       bytes += Buffer.byteLength(body)
       check()
@@ -58,7 +67,7 @@ export async function referenceMatches(token: string, mappings: readonly Restore
     } finally { signal.removeEventListener("abort", abort) }
   }
   const matches: ReplacedReference[] = []
-  for (const type of INTUNE_TYPES.filter(type => type.restoreSafety !== "identity" && !type.singleton && !type.staticIds && !REFERENCE_SCAN_EXCLUDED.has(type.folder))) {
+  for (const type of options.types ?? referenceScanTypes()) {
     check()
     const full = configuration.has(type.folder)
     const expanded = (type.expand ?? "").split(",").filter(property => /^(assignments|apps|items|settings)(?:$|\()/.test(property)).join(",")
@@ -70,7 +79,14 @@ export async function referenceMatches(token: string, mappings: readonly Restore
     const seen = new Set<string>()
     while (next) {
       check()
-      const page = await reader.get(graphContinuation(start, next, seen, type.filter))
+      let page: Item
+      try {
+        page = await reader.get(graphContinuation(start, next, seen, type.filter))
+      } catch (error) {
+        // Without a license there is nothing of the optional product to look through.
+        if (type.optionalAvailabilityReason && next === start && refused) break
+        throw error
+      }
       if (!Array.isArray(page.value)) throw new Error("Reference scan returned an incomplete collection")
       for (const item of page.value) {
         check()

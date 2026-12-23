@@ -1,4 +1,4 @@
-import { recordedCoverage } from "./backup-outcomes"
+import { expectedOptionalSkip, recordedCoverage } from "./backup-outcomes"
 import { isLargeBackup } from "./backup-storage"
 import { isBackupName, isFailedItemBackup } from "./intune/backup-names"
 
@@ -45,7 +45,10 @@ export function copyableHalf(metadata: RunManifest | null | undefined): boolean 
   if (recordedCoverage(metadata) === "Complete") return true
   if (metadata.Coverage !== "Incomplete" || metadata.AuthMode !== "app-only" ||
       !Array.isArray(metadata.AppOnlyExcludedTypes) || !Array.isArray(metadata.Outcomes) ||
-      metadata.FailedTypes?.length || metadata.SkippedTypes?.length) return false
+      metadata.FailedTypes?.length) return false
+  // Windows 365 without a license or its permission is as expected as a permission the Reader never had.
+  const optional = new Set(metadata.Outcomes.filter(expectedOptionalSkip).map(entry => entry.Folder))
+  if (metadata.SkippedTypes?.some((folder: unknown) => !optional.has(folder))) return false
   const masks = metadata.MaskedSecretItems ?? []
   if (!Array.isArray(masks) || masks.some(item => item?.NeedsRestoreAccess)) return false
 
@@ -53,6 +56,7 @@ export function copyableHalf(metadata: RunManifest | null | undefined): boolean 
   let skipped = false, read = false
   for (const entry of metadata.Outcomes) {
     if (entry?.Outcome === "saved" || entry?.Outcome === "notConfigured") read = true
+    else if (optional.has(entry?.Folder)) skipped = true
     else if (entry?.Outcome === "skipped" && entry.Cause === "permission" && entry.Reader === true &&
         typeof entry.Folder === "string" && excluded.has(entry.Folder) && entry.Saved === undefined && entry.Status === undefined) skipped = true
     else return false

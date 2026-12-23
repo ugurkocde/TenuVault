@@ -119,6 +119,11 @@
 .PARAMETER Scope
     everything, or policies (everything except apps, the desktop default). Default policies.
 
+.PARAMETER IncludeWindows365
+    Opt into Windows 365 configuration backups and include CloudPC.Read.All in the managed identity
+    role setup. Pass -IncludeWindows365:$false to switch off Windows 365 reads. Omit the switch to
+    keep the tenant's current choice. New setups leave the area off by default.
+
 .PARAMETER ExcludedFolders
     Comma separated type folders to leave out. Wins over -Scope.
 
@@ -203,6 +208,7 @@ param(
     [string]$AlertEmail,
     [switch]$NoFailureAlert,
     [switch]$IncludeDeviceCategories,
+    [switch]$IncludeWindows365,
     [switch]$GrantGraphRoles,
     [switch]$GraphRolesGranted,
     [switch]$AuditRoleOnly,
@@ -304,10 +310,12 @@ $graphRoleNames = @(
     "DeviceManagementRBAC.Read.All"
 )
 if ($IncludeDeviceCategories) { $graphRoleNames += "DeviceManagementManagedDevices.Read.All" }
+if ($IncludeWindows365) { $graphRoleNames += "CloudPC.Read.All" }
 $appOnlyExcluded = if ($IncludeDeviceCategories) { "" } else { "DeviceCategories,DeviceCleanupRules" }
 
 $variableNames = @(
     "TenuVaultTenantId-$tenantKey", "TenuVaultStorageAccount-$tenantKey",
+    "TenuVaultIncludeWindows365-$tenantKey",
     "TenuVaultScope-$tenantKey", "TenuVaultExcludedFolders-$tenantKey", "TenuVaultAppOnlyExcluded-$tenantKey",
     "TenuVaultChangeReport-$tenantKey", "TenuVaultChangeReportActors-$tenantKey", "TenuVaultTenantName-$tenantKey", "TenuVaultArchiveIntuneAudit-$tenantKey",
     $secondaryVariable
@@ -1402,6 +1410,9 @@ if ($HybridWorkerGroup) {
     Set-TenuVaultAutomationVariable -Name "TenuVaultHybridWorkerGroup-$tenantKey" -Value $HybridWorkerGroup
     Write-Host "The backup worker needs PowerShell 7.2 and network access to the Blob private endpoint, login.microsoftonline.com and graph.microsoft.com."
     Write-Host "The runbook uses IDENTITY_ENDPOINT when provided, otherwise the worker's managed identity endpoint (IMDS). Grant the Graph roles and storage roles to the identity that supplies the token. Use -GrantToPrincipalId for the worker identity when it supplies the token."
+}
+if ($PSBoundParameters.ContainsKey("IncludeWindows365")) {
+    Set-TenuVaultAutomationVariable -Name "TenuVaultIncludeWindows365-$tenantKey" -Value $(if ($IncludeWindows365) { "true" } else { "false" })
 }
 if ($PSBoundParameters.ContainsKey("ArchiveIntuneAudit")) {
     if (-not $ArchiveIntuneAudit) { Set-TenuVaultAutomationVariable -Name "TenuVaultArchiveIntuneAudit-$tenantKey" -Value "false" }

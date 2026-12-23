@@ -10,7 +10,7 @@ import { LARGE_STORAGE_UNAVAILABLE } from "./backup-storage"
  * Pure, so the engine, the result views and tests read the same rules.
  */
 
-import type { AnswerPattern } from "./intune/registry"
+import { typeForFolder, type AnswerPattern } from "./intune/registry"
 import type { BackupCoverageIssue } from "./tenant-connection"
 import type { ModuleId } from "./services/modules"
 
@@ -53,7 +53,7 @@ export type TypeOutcome =
   /** The type, or some of its objects, could not be read; `saved` is what the backup holds of it. */
   | (OutcomeOf<"failed"> & Answered & { error: string; saved: number })
 
-/** Whether every selected type was read: saved, or found not configured. */
+/** Whether every selected type was read, found not configured, or belongs to an unavailable optional product. */
 export type Coverage = "complete" | "incomplete"
 
 /** The outcomes of one backup run. The run ID is the one in the backup's manifest and ownership marker. */
@@ -71,8 +71,20 @@ export interface RunOutcomes {
   types: TypeOutcome[]
 }
 
+/** What the cloud backup runbook records when its identity lacks the Windows 365 permission, here so it is translated. */
+export const WINDOWS_365_CLOUD_PERMISSION = "Windows 365 was not read. The managed identity needs CloudPC.Read.All."
+
+/** What says nothing about a run: an optional product the tenant does not have, or the part of it that only a signed-in admin can read. */
+const optionalSkip = (type: TypeOutcome) => type.outcome === "skipped" && (type.cause === "license" || type.cause === "signedIn") && !!typeForFolder(type.folder)?.optionalAvailabilityReason
+
+/** The same in a manifest entry, and an optional product left out for a permission nobody granted, before any request. */
+export function expectedOptionalSkip(entry: { Folder?: unknown; Outcome?: unknown; Cause?: unknown; Status?: unknown; Saved?: unknown } | null | undefined): boolean {
+  return entry?.Outcome === "skipped" && typeof entry.Folder === "string" && !!typeForFolder(entry.Folder)?.optionalAvailabilityReason && !entry.Saved
+    && (entry.Cause === "license" || entry.Cause === "signedIn" || (entry.Cause === "permission" && entry.Status === undefined))
+}
+
 export function coverageOf(types: readonly TypeOutcome[]): Coverage {
-  return types.every((type) => type.outcome === "saved" || type.outcome === "notConfigured") ? "complete" : "incomplete"
+  return types.every(type => type.outcome === "saved" || type.outcome === "notConfigured" || optionalSkip(type)) ? "complete" : "incomplete"
 }
 
 /**
@@ -82,7 +94,11 @@ export function coverageOf(types: readonly TypeOutcome[]): Coverage {
  * empty or not configured did read the tenant, and a run without a selected type had nothing to read.
  */
 export function nothingRead(types: readonly TypeOutcome[]): boolean {
-  return types.length > 0 && types.every((type) => (type.outcome === "skipped" || type.outcome === "failed") && !type.saved)
+  // A run that could read none of its types by design holds nothing either.
+  if (types.length > 0 && types.every((type) => type.outcome === "skipped" && type.cause === "signedIn")) return true
+  // An optional product hides nothing of the rest.
+  const rest = types.filter((type) => !optionalSkip(type))
+  return rest.length > 0 && rest.every((type) => (type.outcome === "skipped" || type.outcome === "failed") && !type.saved)
 }
 
 /** The outcomes as a backup's manifest records them, in the manifest's own naming. */
@@ -107,7 +123,7 @@ export function recordedCoverage(metadata: { Coverage?: unknown; MaskedSecretIte
   return maskedItemsNeedingRestoreAccess(metadata?.MaskedSecretItems).length ? "Incomplete" : metadata?.Coverage
 }
 
-export function manifestCoverage(metadata: { Coverage?: unknown; Outcomes?: unknown; MaskedSecretItems?: unknown } | null | undefined): { coverage: Coverage | null; notRead: string[]; notReadReasons?: Record<string, string>; notReadCauses?: Record<string, BackupCoverageIssue>; emptyTypes?: string[] } {
+export function manifestCoverage(metadata: { Coverage?: unknown; Outcomes?: unknown; MaskedSecretItems?: unknown } | null | undefined): { coverage: Coverage | null; notRead: string[]; notReadReasons?: Record<string, string>; notReadCauses?: Record<string, BackupCoverageIssue>; emptyTypes?: string[]; signedInOnly?: string[] } {
   const recorded = recordedCoverage(metadata)
   const coverage = recorded === "Complete" ? "complete" : recorded === "Incomplete" ? "incomplete" : null
   const entries = Array.isArray(metadata?.Outcomes) ? metadata.Outcomes : []
@@ -115,12 +131,14 @@ export function manifestCoverage(metadata: { Coverage?: unknown; Outcomes?: unkn
   const reasons: Array<[string, string]> = []
   const causes: Array<[string, BackupCoverageIssue]> = []
   const emptyTypes: string[] = []
+  const signedInOnly: string[] = []
   for (const entry of entries) {
     const { Folder, Outcome, Saved, Reason, Error, Cause } = entry && typeof entry === "object" ? (entry as { Folder?: unknown; Outcome?: unknown; Saved?: unknown; Reason?: unknown; Error?: unknown; Cause?: unknown }) : {}
     if (typeof Folder !== "string") continue
     if (Outcome === "notConfigured" || (Outcome === "saved" && Saved === 0)) emptyTypes.push(Folder)
     if (Outcome !== "skipped" && Outcome !== "failed") continue
     notRead.push(Folder)
+    if (Outcome === "skipped" && Cause === "signedIn" && typeForFolder(Folder)?.optionalAvailabilityReason) signedInOnly.push(Folder)
     if (Outcome === "skipped" && (Cause === "permission" || Cause === "role" || Cause === "license")) causes.push([Folder, Cause])
     const reason = Outcome === "skipped" ? Reason : Error
     if (typeof reason === "string" && reason.trim()) reasons.push([Folder, reason])
@@ -130,6 +148,8 @@ export function manifestCoverage(metadata: { Coverage?: unknown; Outcomes?: unkn
     ...(reasons.length ? { notReadReasons: Object.fromEntries(reasons) } : {}),
     ...(causes.length ? { notReadCauses: Object.fromEntries(causes) } : {}),
     ...(emptyTypes.length ? { emptyTypes } : {}),
+    // A documented exception: no permission changes it, and it does not make the coverage incomplete.
+    ...(signedInOnly.length ? { signedInOnly } : {}),
   }
 }
 

@@ -20,6 +20,7 @@ import { comparisonCoverage } from "../src/shared/intune/backup-read-coverage"
 import { comparableSnapshot } from "../src/shared/intune/compare"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
 import { COMPLIANCE_SETTING_KEYS, COMPLIANCE_SETTINGS_ID } from "../src/shared/intune/compliance-settings"
+import { manifestCoverage, skipReason, WINDOWS_365_CLOUD_PERMISSION } from "../src/shared/backup-outcomes"
 import { PLAIN_CLOUD_RUNBOOK, cloudCopyStatusBlobName, cloudRunbookNeedsUpgrade, cloudStatusBlobName, parseCloudSetup, parseCloudStatus, parseSecondaryCopy } from "../src/shared/cloud-backup"
 import { cloudOutcomeEvent, parseCloudOutcome } from "../src/shared/notifications/cloud-outcome"
 import { resolveBackupOwnership } from "../src/shared/backup-ownership"
@@ -677,7 +678,7 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
 
   it("flags deployed runbooks that predate support for the latest Intune types", () => {
     const version = RUNBOOK_VERSION
-    expect.soft(version).toBe("1.14.0")
+    expect.soft(version).toBe("1.15.0")
     expect.soft(cloudRunbookNeedsUpgrade("1.6.1")).toBe(true)
     expect.soft(cloudRunbookNeedsUpgrade("1.5.0")).toBe(true)
     expect(PLAIN_CLOUD_RUNBOOK).toBe("1.2.0")
@@ -810,6 +811,41 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("only reads Windows 365 when opted in and keeps other coverage complete when it is unavailable", () => {
+    const runs = runPlainFixture()
+    const windows365Requests = (run: Run) => run.calls.filter(call => call.uri.includes("/virtualEndpoint/") || call.uri.includes("/monitoring/alertRules"))
+    expect(windows365Requests(runs[0]!)).toEqual([])
+    const run = runs.find(entry => entry.scenario === "windows365-unavailable")!
+    expect(windows365Requests(run)).toHaveLength(3)
+    expect(windows365Requests(run).some(call => call.uri.includes("/monitoring/alertRules"))).toBe(false)
+    expect(run.output).toContain("Leaving out Windows 365 alert rules: only a signed-in admin can read this type. Manual backups include it.")
+    expect(run.output!.filter(message => message.includes("Windows 365 is not available"))).toHaveLength(1)
+    const metadata = JSON.parse(run.calls.find(call => call.method === "Put" && call.uri.endsWith("/metadata.json"))!.body!)
+    const folders = ["CloudPcProvisioningPolicies", "CloudPcUserSettings", "CloudPcNetworkConnections"]
+    expect(metadata).toMatchObject({ Status: "Success", Coverage: "Complete", Failures: 0, SkippedTypes: folders, AppOnlyExcludedTypes: expect.arrayContaining(["CloudPcAlertRules"]) })
+    expect(metadata.Outcomes.filter((outcome: { Folder: string }) => folders.includes(outcome.Folder))).toEqual(folders.map(Folder => expect.objectContaining({ Folder, Outcome: "skipped", Cause: "license" })))
+    expect(manifestCoverage(metadata)).toMatchObject({ coverage: "complete", signedInOnly: ["CloudPcAlertRules"], notReadReasons: { CloudPcAlertRules: skipReason("signedIn", { service: "", mode: "app-only", settingsPage: "" }) } })
+    const withoutConsent = runs.find(entry => entry.scenario === "windows365-no-consent")!
+    expect(windows365Requests(withoutConsent)).toEqual([])
+    expect(withoutConsent.output).toContain(WINDOWS_365_CLOUD_PERMISSION)
+    expect(withoutConsent.output!.filter(message => message.includes("CloudPC.Read.All"))).toHaveLength(1)
+    const skipped = JSON.parse(withoutConsent.calls.find(call => call.method === "Put" && call.uri.endsWith("/metadata.json"))!.body!)
+    expect(skipped).toMatchObject({ Status: "Success", Coverage: "Incomplete", Failures: 0, SkippedTypes: folders })
+    expect(skipped.Outcomes.filter((outcome: { Folder: string }) => folders.includes(outcome.Folder))).toEqual(folders.map(Folder => expect.objectContaining({ Folder, Outcome: "skipped", Cause: "permission" })))
+    const alone = runs.find(entry => entry.scenario === "windows365-only-no-consent")!
+    expect(alone.error).toContain("saved no policies")
+    expect(JSON.parse(alone.calls.find(call => call.method === "Put" && call.uri.endsWith("/metadata.json"))!.body!)).toMatchObject({ Status: "Failed", Error: WINDOWS_365_CLOUD_PERMISSION, Coverage: "Incomplete" })
+    expect(JSON.parse(alone.calls.findLast(call => call.method === "Put" && call.uri.endsWith(cloudStatusBlobName(TENANT, "cloudpc")))!.body!)).toMatchObject({ LastStatus: "Failed" })
+    const partial = runs.find(entry => entry.scenario === "windows365-partial")!
+    expect(partial.output!.some(message => message.includes("Windows 365 is not available"))).toBe(false)
+    const partialMetadata = JSON.parse(partial.calls.find(call => call.method === "Put" && call.uri.endsWith("/metadata.json"))!.body!)
+    expect(partialMetadata).toMatchObject({ Status: "Success", Coverage: "Incomplete", Failures: 0, SkippedTypes: [folders[0]] })
+    expect(partialMetadata.Outcomes).toEqual(expect.arrayContaining([
+      expect.objectContaining({ Folder: folders[0], Outcome: "skipped", Cause: "permission" }),
+      expect.objectContaining({ Folder: folders[1], Outcome: "saved", Saved: 0 }),
+    ]))
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("puts only plain JSON blobs during a run, records early failures and never calls Key Vault", () => {

@@ -22,7 +22,9 @@ export function dependencyReferences(body: Item): DependencyReference[] {
   const check = (value: Json, key: string, path: string): void => {
     if (Array.isArray(value)) { value.forEach((entry, index) => check(entry, key, `${path}[${index}]`)); return }
     if (value && typeof value === 'object') {
-      for (const [child, entry] of Object.entries(value)) check(entry, child, `${path}.${child}`)
+      // A gallery image is Microsoft's own and has the same ID in every tenant; a custom image has not.
+      const galleryImage = value.imageType === 'gallery'
+      for (const [child, entry] of Object.entries(value)) if (!(galleryImage && child === 'imageId')) check(entry, child, `${path}.${child}`)
       return
     }
     if (typeof value !== 'string' || !value || value === '0') return
