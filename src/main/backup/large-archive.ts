@@ -7,6 +7,8 @@ import type { SaveDownload } from "./lab-download"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { createWriteStream } from "node:fs"
+import { AUDIT_ARCHIVE_FILE } from "../../shared/intune/audit-archive"
+import { verifiedAuditArchive } from "./audit-archive"
 import { largeIndexes } from "../../shared/large-backup"
 import { checkedLargeInventory, largeFiles, LARGE_ENTRY_MAX as ENTRY_MAX, type JsonFileReader } from "./large-files"
 import type { LocalBlobStore } from "../storage/local-blob-store"
@@ -14,12 +16,16 @@ import type { LocalBlobStore } from "../storage/local-blob-store"
 const BLOCK = 512
 const FILES_MAX = 5_000_000
 export const LARGE_ARCHIVE_MAX = 32 * 1024 * 1024 * 1024
-const entryLimit = (name: string) => (name === "metadata.json" || name.endsWith("/metadata.json") || name.endsWith(`/${BACKUP_ASSIGNED_GROUPS_FILE}`)) ? MAX_BACKUP_ARCHIVE_BYTES : ENTRY_MAX
+const entryLimit = (name: string) => (name === "metadata.json" || name.endsWith("/metadata.json") || name.endsWith(`/${BACKUP_ASSIGNED_GROUPS_FILE}`) || name.endsWith(`/${AUDIT_ARCHIVE_FILE}`)) ? MAX_BACKUP_ARCHIVE_BYTES : ENTRY_MAX
 function verifyAssignedGroupsEntry(value: { file?: unknown; sha256?: unknown } | null, bytes: Buffer | null): Buffer {
   if (!bytes || value?.file !== BACKUP_ASSIGNED_GROUPS_FILE || createHash("sha256").update(bytes).digest("hex") !== value.sha256) {
     throw new Error("Assigned groups do not match the backup manifest")
   }
   return bytes
+}
+function verifyAuditArchiveEntry(entry: { sha256?: unknown } | null, bytes: Buffer | null): Buffer {
+  verifiedAuditArchive(bytes, entry)
+  return bytes!
 }
 
 const identity = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
@@ -116,9 +122,14 @@ export async function* exportMixedArchive(tenantId: string, ordinaryId: string, 
         yield chunk
       }
     }
-    if (half.metadata.AssignedGroups !== undefined) {
-      const name = `${half.id}/${BACKUP_ASSIGNED_GROUPS_FILE}`
-      const content = verifyAssignedGroupsEntry(half.metadata.AssignedGroups, await readBytes?.(name) ?? null)
+    // Files beside the snapshots, each named by the manifest with its hash.
+    for (const [file, entry, verify] of [
+      [BACKUP_ASSIGNED_GROUPS_FILE, half.metadata.AssignedGroups, verifyAssignedGroupsEntry],
+      [AUDIT_ARCHIVE_FILE, half.metadata.AuditArchive, verifyAuditArchiveEntry],
+    ] as const) {
+      if (entry === undefined) continue
+      const name = `${half.id}/${file}`
+      const content = verify(entry, await readBytes?.(name) ?? null)
       if (++totalFiles > FILES_MAX) throw new Error("Archive file count exceeds the inventory allowance")
       for await (const chunk of record(name, content)) {
         bytes += chunk.length; total += chunk.length
@@ -262,6 +273,11 @@ async function visitArchive(path: string, visit?: (name: string, value: unknown)
       if (mixed && metadata.AssignedGroups !== undefined) {
         const name = prefix + BACKUP_ASSIGNED_GROUPS_FILE
         const bytes = verifyAssignedGroupsEntry(metadata.AssignedGroups, await tar.next(name, true))
+        await visit?.(name, bytes)
+      }
+      if (mixed && metadata.AuditArchive !== undefined) {
+        const name = prefix + AUDIT_ARCHIVE_FILE
+        const bytes = verifyAuditArchiveEntry(metadata.AuditArchive, await tar.next(name, true))
         await visit?.(name, bytes)
       }
       if (tar.offset - start > limits.bytes) throw new Error("Archive exceeds the inventory size allowance")

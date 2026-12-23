@@ -1628,6 +1628,7 @@ $script:TvOutcomeSummary = @{
     CompletedWithWarnings = "The cloud backup in Azure saved policies, but some could not be read. Open TenuVault for the details."
     Failed = "The cloud backup in Azure failed, so this backup is incomplete. Open the runbook job in the Automation account for the reason."
 }
+$script:TvAuditArchiveWarningSummary = "The cloud backup in Azure saved policies, but the Intune audit log could not be archived. Open TenuVault for the details."
 
 # Mirrors backupEvent in envelope.ts.
 function New-TenuVaultBackupEvent {
@@ -1764,6 +1765,7 @@ function ConvertFrom-TenuVaultBackupOutcome {
     $trigger = (Get-TvNoteField $Note "trigger").Value
     $typeList = (Get-TvNoteField $Note "failedTypes").Value
     $failedTypes = @(@(if ($typeList -is [array]) { $typeList }) | Where-Object { $_ -is [string] -and $_ -cmatch '^[A-Za-z]{1,64}\z' } | Select-Object -First 10)
+    $auditArchiveOnlyWarning = (Get-TvNoteField $Note "auditArchiveOnlyWarning").Value
     $outcome = [pscustomobject][ordered]@{
         status = [string]$status
         runId = [string]$runId
@@ -1774,6 +1776,7 @@ function ConvertFrom-TenuVaultBackupOutcome {
         failures = if ($null -ne $failures) { $failures } else { 0 }
         failedTypes = $failedTypes
         comparison = ConvertTo-TvBackupMassChange (Get-TvNoteField $Note "comparison").Value
+        auditArchiveOnlyWarning = $auditArchiveOnlyWarning -is [bool] -and $auditArchiveOnlyWarning
         trigger = if ($trigger -is [string] -and $trigger -ceq "manual") { "manual" } else { "scheduled" }
     }
     $secondaryCopy = (Get-TvNoteField $Note "secondaryCopy").Value
@@ -1875,7 +1878,7 @@ function New-TenuVaultCloudOutcomeEvent {
     $key = if ($Outcome.backupFolder) { [string]$Outcome.backupFolder } else { "run:$($Outcome.runId)" }
     $summary = if ($Outcome.status -eq "CompletedWithWarnings" -and $Outcome.failures -eq 0 -and (Get-TvProp $Outcome "secondaryCopy") -eq "Failed") {
         "The primary cloud backup completed, but the secondary copy could not be verified. Check the Azure Automation job for details."
-    } else { $script:TvOutcomeSummary[[string]$Outcome.status] }
+    } elseif ($Outcome.status -eq "CompletedWithWarnings" -and (Get-TvProp $Outcome "auditArchiveOnlyWarning")) { $script:TvAuditArchiveWarningSummary } else { $script:TvOutcomeSummary[[string]$Outcome.status] }
     return New-TenuVaultBackupEvent -TenantId $TenantId -TenantName $TenantName -Status $Outcome.status `
         -BackupFolder $Outcome.backupFolder -BackupProfile $Outcome.profile -NaturalKey $key -OccurredAt $Outcome.finishedAt `
         -TotalPolicies $Outcome.totalPolicies -Failures $Outcome.failures -FailedTypes @($Outcome.failedTypes) `
@@ -3639,7 +3642,7 @@ if ($LibraryOnly) { return }
 # ---------------------------------------------------------------------------
 
 $ErrorActionPreference = "Stop"
-$runbookVersion = "1.9.0"
+$runbookVersion = "1.10.0"
 $runAt = [DateTime]::UtcNow
 $runAtIso = ConvertTo-TvIso $runAt
 $eventsSent = 0

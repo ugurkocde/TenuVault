@@ -1,12 +1,15 @@
+import { createHash } from "node:crypto"
+import JSZip from "jszip"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "../src/main/api/next-server-shim"
 import { POST as restoreBackup } from "../src/portal/app/api/restore-backup/route"
 import { POST as restoreValidate } from "../src/portal/app/api/restore-validate/route"
 import { POST as restorePreview } from "../src/portal/app/api/restore-preview/route"
 import { POST as listBackupContents } from "../src/portal/app/api/list-backup-contents/route"
-import { POST as downloadBackup } from "../src/portal/app/api/download-backup/route"
+import { POST as downloadBackup, setAuditArchiveSaver } from "../src/portal/app/api/download-backup/route"
 import { POST as backupChanges } from "../src/portal/app/api/backup-changes/route"
 import { UNTAGGED_BACKUP } from "../src/portal/lib/policies/backup-owner"
+import { DOWNLOAD_CANCELLED_HEADER } from "../src/shared/constants"
 import { INVALID_MANIFEST_TENANT } from "../src/shared/backup-ownership"
 import { AuditSink, setMainAuditSink } from "../src/main/api/audit-sink"
 import { AuditStorageService } from "../src/portal/lib/audit/storage"
@@ -21,6 +24,7 @@ const base = { tenantId: OWN, appId: "app", clientSecret: "placeholder", storage
 const request = (path: string, data: object) => new NextRequest(`http://tenuvault.internal${path}`, { method: "POST", body: JSON.stringify(data) })
 afterEach(() => {
   setMainAuditSink(undefined)
+  setAuditArchiveSaver(undefined)
   vi.unstubAllGlobals()
 })
 
@@ -223,4 +227,71 @@ describe("ownership is settled before other files are read", () => {
     expect(response.status).toBe(200)
     expect((await response.json()).comparedWith).toBe(legacy)
   })
+})
+
+it("exports an owned audit archive as JSON and spreadsheet-safe CSV", async () => {
+  const window = { from: "2026-09-25T11:00:00.000Z", to: "2026-09-25T12:00:00.000Z", count: 1 }
+  const archive = { window, value: [{ id: "event", activityDateTime: window.to, activity: "Change policy", actor: { userPrincipalName: "=Contoso" }, resources: [] }] }
+  const save = vi.fn(async (_content: string, _filename: string) => ({ saved: true }))
+  setAuditArchiveSaver(save)
+  const blobs: Record<string, unknown> = { [`${backupId}/metadata.json`]: { TenantId: OWN, AuditArchive: { ...window, sha256: createHash("sha256").update(JSON.stringify(archive)).digest("hex") } }, [`${backupId}/AuditEvents/auditEvents.json`]: archive }
+  stubStorage(blobs)
+  const send = (format: string, tenantId = OWN) => downloadBackup(request("/api/download-backup", { ...base, tenantId, auditArchiveFormat: format }))
+  expect((await send("json", OTHER)).status).toBe(403)
+  expect(save).not.toHaveBeenCalled()
+  expect((await send("json")).status).toBe(200)
+  expect(save).toHaveBeenLastCalledWith(JSON.stringify(archive), `${backupId}-intune-audit.json`)
+  expect((await send("csv")).status).toBe(200)
+  expect(save).toHaveBeenLastCalledWith(expect.stringContaining("'=Contoso"), `${backupId}-intune-audit.csv`)
+  // Both formats name a cancelled dialog the way the operation history looks for it.
+  expect((await send("csv")).headers.get(DOWNLOAD_CANCELLED_HEADER)).toBeNull()
+  save.mockResolvedValue({ saved: false })
+  for (const format of ["json", "csv"]) {
+    const cancelled = await send(format)
+    expect(await cancelled.json()).toMatchObject({ saved: false })
+    expect(cancelled.headers.get(DOWNLOAD_CANCELLED_HEADER)).toBe("1")
+  }
+  save.mockResolvedValue({ saved: true })
+  // An export can serve as evidence, so a file changed after the backup is refused.
+  save.mockClear()
+  blobs[`${backupId}/AuditEvents/auditEvents.json`] = { window, value: [{ ...archive.value[0]!, id: "other" }] }
+  stubStorage(blobs)
+  expect((await send("json")).status).toBe(500)
+  expect(save).not.toHaveBeenCalled()
+  // The same holds for a ZIP of the whole backup, which the import would refuse.
+  const zip = () => downloadBackup(request("/api/download-backup", base))
+  expect((await zip()).status).toBe(502)
+  delete blobs[`${backupId}/AuditEvents/auditEvents.json`]
+  stubStorage(blobs)
+  const missing = await zip()
+  expect(missing.status).toBe(502)
+  expect((await missing.json()).error).toContain("Intune audit events are missing or were changed")
+  blobs[`${backupId}/AuditEvents/auditEvents.json`] = archive
+  stubStorage(blobs)
+  expect((await zip()).status).toBe(200)
+  // The validation of a backup checks the file too, apart from the policies.
+  const validate = async () => (await restoreValidate(request("/api/restore-validate", base) as never)).json()
+  const intact = await validate()
+  expect(intact.manifest.detail).not.toContain("audit events")
+  blobs[`${backupId}/AuditEvents/auditEvents.json`] = { window, value: [] }
+  stubStorage(blobs)
+  expect(await validate()).toMatchObject({ ok: false, manifest: { ok: false, detail: expect.stringContaining("audit events are missing or were changed") } })
+  delete blobs[`${backupId}/AuditEvents/auditEvents.json`]
+  stubStorage(blobs)
+  expect(await validate()).toMatchObject({ ok: false, manifest: { ok: false, detail: expect.stringContaining("audit events are missing or were changed") } })
+  blobs[`${backupId}/AuditEvents/auditEvents.json`] = archive
+  stubStorage(blobs)
+  // A failed read says nothing about the file.
+  const stubbed = fetch
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => String(input).endsWith("auditEvents.json") ? new Response("", { status: 503 }) : stubbed(input, init)))
+  expect(await validate()).toMatchObject({ ok: false, manifest: { detail: expect.stringContaining("audit events could not be read") } })
+  stubStorage(blobs)
+  // A file no manifest names is left out, like the import does.
+  blobs[`${backupId}/metadata.json`] = { TenantId: OWN, AuditArchiveWarning: true }
+  stubStorage(blobs)
+  const leftover = await zip()
+  expect(leftover.status).toBe(200)
+  const names = Object.keys((await JSZip.loadAsync(await leftover.arrayBuffer())).files)
+  expect(names).toContain("metadata.json")
+  expect(names).not.toContain("AuditEvents/auditEvents.json")
 })

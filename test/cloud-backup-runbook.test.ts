@@ -43,7 +43,7 @@ let plainRuns: Run[] | undefined
 /** The scenarios of the plain-run fixture, in the order printed by the PowerShell harness. */
 function runPlainFixture(): Run[] {
   const script = fileURLToPath(new URL("./fixtures/cloud-backup/plain-run.ps1", import.meta.url))
-  plainRuns ??= execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }).trim().split(/\r?\n/).map((line) => JSON.parse(line) as Run)
+  plainRuns ??= execFileSync(pwsh!, ["-NoProfile", "-File", script], { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }).trim().split(/\r?\n/).filter((line) => line.startsWith("{")).map((line) => JSON.parse(line) as Run)
   return plainRuns
 }
 const TENANT = "11111111-2222-3333-4444-555555555555"
@@ -58,7 +58,7 @@ const folderOf = (blobs: Map<string, string>) => [...blobs.keys()].find((name) =
 
 const template = JSON.parse(readFileSync(new URL("../resources/cloud-backup/azuredeploy.json", import.meta.url), "utf8")) as {
   parameters: Record<string, unknown>
-  resources: Array<{ type: string }>
+  resources: Array<{ type: string; name: string }>
   variables: Record<string, unknown> & { variableValues: Array<{ name: string }> }
   outputs: Record<string, unknown>
 }
@@ -450,6 +450,11 @@ describe("Cloud audit contract", () => {
     }, 60_000,
   )
 
+  it("omits the Intune archive setting from the Deploy to Azure template", () => {
+    expect(template.parameters).not.toHaveProperty("archiveIntuneAudit")
+    expect(template.resources.some(resource => resource.name.includes("TenuVaultArchiveIntuneAudit-"))).toBe(false)
+  })
+
   it("offers an ARM upgrade that leaves a PowerShell setup's backup writer, variables and schedule in place", () => {
     const resources = template.resources as Array<{ type: string; name: string; condition?: string; dependsOn?: string[] }>
     const audit = resources.filter(resource => resource.name.includes("audit"))
@@ -672,7 +677,7 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
 
   it("flags deployed runbooks that predate support for the latest Intune types", () => {
     const version = RUNBOOK_VERSION
-    expect.soft(version).toBe("1.13.0")
+    expect.soft(version).toBe("1.14.0")
     expect.soft(cloudRunbookNeedsUpgrade("1.6.1")).toBe(true)
     expect.soft(cloudRunbookNeedsUpgrade("1.5.0")).toBe(true)
     expect(PLAIN_CLOUD_RUNBOOK).toBe("1.2.0")
@@ -741,7 +746,9 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
     // A backup with warnings gets no report, and the job output says so.
     expect(warnings!.error).toBeNull()
     expect(warnings!.output).toContain("No change report: the backup completed with warnings.")
-    expect(warnings!.calls.some((call) => call.uri.includes("/intune-backups?") && call.uri.includes("comp=list"))).toBe(false)
+    const archive = warnings!.calls.find((call) => call.uri.endsWith("/AuditEvents/auditEvents.json"))
+    expect(archive?.method).toBe("Put")
+    expect(warnings!.calls.filter((call) => call.uri.includes("/intune-backups?") && call.uri.includes("comp=list"))).toHaveLength(1)
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("sends the result before the report once a run has taken long", () => {
@@ -834,6 +841,26 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
     expect(policy["@odata.context"]).toBeUndefined()
     const metadata = JSON.parse(puts.find((call) => call.uri.endsWith("/metadata.json"))!.body!)
     expect(metadata).toMatchObject({ Status: "Success", RunbookVersion: RUNBOOK_VERSION, Source: "TenuVault Cloud Backup", TenantId: "11111111-2222-3333-4444-555555555555" })
+    const archive = JSON.parse(puts.find((call) => call.uri.endsWith("/AuditEvents/auditEvents.json"))!.body!)
+    const archiveBody = puts.find((call) => call.uri.endsWith("/AuditEvents/auditEvents.json"))!.body!
+    expect(metadata.AuditArchive).toEqual({ ...archive.window, sha256: createHash("sha256").update(archiveBody).digest("hex") })
+    expect(archive.value).toEqual([])
+    const denied = runPlainFixture().find((entry) => entry.scenario === "archive-denied")!
+    expect(denied.output!.join(" ")).toContain("The cloud backup identity needs DeviceManagementApps.Read.All.")
+    expect(denied.output!.join(" ")).not.toContain("private Graph message")
+    expect(JSON.parse(denied.calls.find((call) => call.method === "Put" && call.uri.includes("/cloud-backup-outcomes/"))!.body!)).toMatchObject({ status: "CompletedWithWarnings", auditArchiveOnlyWarning: true })
+    expect(JSON.parse(denied.calls.find((call) => call.method === "Put" && call.uri.includes("/cloud-backup-status-"))!.body!)).toMatchObject({ LastStatus: "CompletedWithWarnings" })
+    const recovered = runPlainFixture().find((entry) => entry.scenario === "archive-restored")!
+    const recoveredMetadata = JSON.parse(recovered.calls.find((call) => call.method === "Put" && call.uri.endsWith("/metadata.json"))!.body!)
+    expect(recoveredMetadata.AuditArchive).toMatchObject({ count: 0 })
+    expect(recoveredMetadata).not.toHaveProperty("AuditArchiveWarning")
+    const off = runPlainFixture()[5]!
+    expect(off.calls.some((call) => call.uri.includes("/deviceManagement/auditEvents"))).toBe(false)
+    expect(off.output!.join(" ")).not.toContain("Intune audit")
+    expect(JSON.parse(off.calls.find((call) => call.method === "Put" && call.uri.endsWith("/metadata.json"))!.body!)).not.toHaveProperty("AuditArchiveWarning")
+    expect(denied.calls.some((call) => call.method === "Put" && call.uri.endsWith("/AuditEvents/auditEvents.json"))).toBe(false)
+    const auditFailed = denied.calls.find((call) => call.method === "Put" && call.uri.endsWith("/metadata.json"))
+    expect(JSON.parse(auditFailed!.body!)).toMatchObject({ Status: "Success", AuditArchiveWarning: true })
     const status = JSON.parse(puts.find((call) => call.uri.endsWith("/cloud-backup-status-11111111.json"))!.body!)
     expect(parseCloudStatus(status, "11111111-2222-3333-4444-555555555555")).toMatchObject({ lastStatus: "Success", runbookVersion: RUNBOOK_VERSION })
     // A run that fails before any backup write still records why, in the status blob and the note.
@@ -1135,18 +1162,46 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
 describe("Secondary cloud backup copies", () => {
   it.runIf(Boolean(pwsh))("copies one complete folder, verifies paged listings and reports copy failures as backup warnings", () => {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/plain-run.ps1", import.meta.url))
-    const runs = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-SecondaryCopyTests"], { encoding: "utf8", timeout: 60_000 })
+    const runs = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-SecondaryCopyTests"], { encoding: "utf8", timeout: 60_000, maxBuffer: 8 * 1024 * 1024 })
       .trim().split(/\r?\n/).map((line) => JSON.parse(line) as Run & { scenario: string; copyAttempts: number })
-    expect(runs.map((run) => run.scenario)).toEqual(["verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "off"])
+    expect(runs.map((run) => run.scenario)).toEqual(["verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "audit-leftover", "audit-late", "audit-ca-only", "audit-manifest-lost", "audit-policy-lost", "audit-clock-ahead", "off"])
     // A lost answer for the claim or the manifest does not turn a complete copy into a failed one.
     for (const name of ["manifest-retry", "owner-retry"]) {
       const run = runs.find((entry) => entry.scenario === name)!
       expect(run).toMatchObject({ error: null, copyAttempts: 2 })
       expect(run.output!.join("\n")).toContain("Secondary backup copy verified.")
     }
-    for (const run of runs.filter((entry) => !["manifest-retry", "owner-retry"].includes(entry.scenario))) {
+    // Without a confirmed archive the policies are saved and copied, and a leftover file never reaches the copy.
+    for (const [name, reads] of [["audit-leftover", true], ["audit-late", false], ["audit-ca-only", false]] as const) {
+      const run = runs.find((entry) => entry.scenario === name)!
+      expect(run.error, name).toBeNull()
+      const manifest = JSON.parse(run.calls.find((call) => call.uri.startsWith(BACKUP_CONTAINER_URL) && call.uri.endsWith("/metadata.json"))!.body!)
+      expect(manifest, name).toMatchObject({ Status: "Success" })
+      expect(manifest, name).not.toHaveProperty("AuditArchive")
+      expect("AuditArchiveWarning" in manifest, name).toBe(name !== "audit-ca-only")
+      expect(run.output!.join("\n"), name).toContain("Secondary backup copy verified.")
+      expect(run.calls.some((call) => call.uri.includes("/deviceManagement/auditEvents?")), name).toBe(reads)
+      expect(run.calls.some((call) => call.uri.includes("stcontosorecovery") && call.uri.includes("auditEvents.json")), name).toBe(false)
+    }
+    // The archive is there, but the backup that should name it failed: retention still knows the file.
+    const lost = runs.find((entry) => entry.scenario === "audit-manifest-lost")!.calls.filter((call) => call.method === "Put" && call.uri.startsWith(BACKUP_CONTAINER_URL) && call.uri.endsWith("/metadata.json"))
+    const failed = JSON.parse(lost.at(-1)!.body!)
+    expect(failed).toMatchObject({ Status: "Failed", AuditArchiveWarning: true })
+    expect(failed).not.toHaveProperty("AuditArchive")
+    // The archive ends at Microsoft's time when the clock of the worker is ahead.
+    const ahead = runs.find((entry) => entry.scenario === "audit-clock-ahead")!
+    const shifted = JSON.parse(ahead.calls.find((call) => call.method === "Put" && call.uri.startsWith(BACKUP_CONTAINER_URL) && call.uri.endsWith("/metadata.json"))!.body!)
+    expect(shifted).toMatchObject({ Status: "Success", AuditArchiveClockAhead: true })
+    expect(shifted).not.toHaveProperty("AuditArchivePartial")
+    expect(Date.now() - Date.parse(shifted.AuditArchive.to)).toBeGreaterThan(3 * 60 * 60_000 - 1000)
+    expect(ahead.output!.join("\n")).toContain("clock is ahead of Microsoft's time")
+    // The archive never makes up for a missing policy.
+    const short = runs.find((entry) => entry.scenario === "audit-policy-lost")!
+    expect(short.output!.join("\n")).toContain("does not match the completed backup")
+    expect(short.output!.join("\n")).not.toContain("Secondary backup copy verified.")
+    for (const run of runs.filter((entry) => !["manifest-retry", "owner-retry", "audit-leftover", "audit-late", "audit-ca-only", "audit-manifest-lost", "audit-policy-lost", "audit-clock-ahead"].includes(entry.scenario))) {
       const profile = run.scenario === "profile"
-      const verified = run.scenario === "verified" || run.scenario === "data-retry" || profile
+      const verified = run.scenario === "verified" || run.scenario === "data-retry" || run.scenario === "audit" || profile
       const primaryWarnings = run.scenario === "primary-warnings"
       const malformed = run.scenario === "malformed"
       const off = run.scenario === "off"
@@ -1181,7 +1236,7 @@ describe("Secondary cloud backup copies", () => {
       if (copy === "Failed") {
         expect(outcome.failures).toBe(0)
         expect(alert.summary).toContain("secondary copy could not be verified")
-        expect(run.output!.join("\n")).toContain(run.scenario === "wrong-size" ? "blob names or sizes differ" : malformed ? "separate storage account" : noTime || slowRetry ? "the second copy was stopped" : "HTTP 403")
+        expect(run.output!.join("\n")).toContain(run.scenario === "wrong-size" ? "blob names or sizes differ" : run.scenario === "audit-changed" ? "the Intune audit archive differs" : malformed ? "separate storage account" : noTime || slowRetry ? "the second copy was stopped" : "HTTP 403")
       }
       const secondary = run.calls.filter((call) => call.uri.includes("stcontosorecovery.blob.core.windows.net"))
       const copies = secondary.filter((call) => call.method === "Put")
@@ -1203,7 +1258,7 @@ describe("Secondary cloud backup copies", () => {
   it.runIf(Boolean(pwsh))("validates the target and assigns the same managed identity to the secondary container across subscriptions", () => {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/setup-upgrade.ps1", import.meta.url))
     type Setup = { scenario: string; error: string | null; actions: string[]; assignment: object | null; subscriptionAfter: string; primary: string; saved: string; writes: string[]; output: string[]; assignmentAttempts: number; secondaryPrincipals: string[]; copyRole: { id: string; roleName: string; assignableScopes: string[]; permissions: Array<{ actions: string[]; dataActions: string[] }> } | null }
-    const rows = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-SecondaryCopyTests"], { encoding: "utf8", timeout: 60_000 })
+    const rows = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-SecondaryCopyTests"], { encoding: "utf8", timeout: 60_000, maxBuffer: 8 * 1024 * 1024 })
       .trim().split(/\r?\n/).map((line) => JSON.parse(line) as Setup)
     const run = (name: string) => rows.find((row) => row.scenario === name)!
     const copyRole = run("default").copyRole!
@@ -1521,6 +1576,23 @@ describe("New-TenuVaultCloudBackup.ps1", () => {
     expect(setupRun("rerun-sets-report")).toMatchObject({ error: null, changeReport: "full", changeReportActors: "true", tenantName: "11111111-2222-3333-4444-555555555555" })
     expect(setup).toContain('$changeReportPassed = $PSBoundParameters.ContainsKey("ChangeReport")')
     expect(setup).toContain('$changeReportActorsPassed = $PSBoundParameters.ContainsKey("ChangeReportWithoutActors")')
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("turns off a saved Intune archive when the setup switch is explicitly false", () => {
+    expect(setupRun("rerun-disables-audit-archive")).toMatchObject({
+      error: null,
+      archiveIntuneAudit: "false",
+      variableWrites: expect.arrayContaining(["TenuVaultArchiveIntuneAudit-11111111"]),
+    })
+  }, 60_000)
+
+  it.runIf(Boolean(pwsh))("turns the Intune archive on only with a runbook that has it", () => {
+    const current = setupRun("enables-audit-archive")
+    expect(current).toMatchObject({ error: null, archiveIntuneAudit: "true" })
+    expect(current.output.join("\n")).not.toContain("was left as it was")
+    const older = setupRun("enables-audit-archive-older")
+    expect(older).toMatchObject({ error: null, archiveIntuneAudit: null })
+    expect(older.output.join("\n")).toContain("could not be verified as version 1.14.0 or later, so the setting for archiving the Intune audit log was left as it was")
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("follows main for disabled schedules, including stale markers and partial overrides", () => {

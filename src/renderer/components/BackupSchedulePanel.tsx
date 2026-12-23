@@ -255,7 +255,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           details={ui("settings.thisComputerComputerScheduleAnd", { computerSchedule: describeSchedule(current!), azureSchedule: describeCloudSchedule(cloud.config) })} />}
 
         {runnerKind === "azure" ? (
-          <CloudBackupSettings tenant={tenant} community={community} cloud={cloud} scopeVersion={scopeVersion} />
+          <CloudBackupSettings tenant={tenant} plan={plan} cloud={cloud} scopeVersion={scopeVersion} />
         ) : waiting ? <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
           {sharedSetup?.scheduleUsesValidatedStorage ? ui("settings.confirmAzureAccessBeforeEditing") : uiKnown(SHARED_ACCESS_PAUSE)}
         </p> : (

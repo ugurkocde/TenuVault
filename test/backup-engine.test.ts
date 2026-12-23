@@ -1,8 +1,8 @@
 import { AuthError } from "@azure/msal-node"
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 import { mkdtempSync, rmSync } from "node:fs"
-import { DEFAULT_SELECTION, disabledFolders } from "../src/shared/services/modules"
-import { randomBytes } from "node:crypto"
+import { DEFAULT_SELECTION, disabledFolders, type ServiceSelection } from "../src/shared/services/modules"
+import { createHash, randomBytes } from "node:crypto"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
@@ -60,7 +60,7 @@ function fakeGraph(overrides: Record<string, Response | (() => Response)> = {}) 
   }
 }
 
-function setup(graph = fakeGraph(), concurrency?: number, unattendedTokens?: ConstructorParameters<typeof BackupEngine>[0]["unattendedTokens"]) {
+function setup(graph = fakeGraph(), concurrency?: number, unattendedTokens?: ConstructorParameters<typeof BackupEngine>[0]["unattendedTokens"], options?: Pick<ConstructorParameters<typeof BackupEngine>[0], "archiveIntuneAudit" | "now" | "services">) {
   const store = new LocalBlobStore(mkdtempSync(join(tmpdir(), "tv-engine-")), [randomBytes(32)])
   const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(input, init)
@@ -70,7 +70,7 @@ function setup(graph = fakeGraph(), concurrency?: number, unattendedTokens?: Con
     throw new Error(`unexpected ${url}`)
   }) as unknown as typeof fetch
   const getToken = vi.fn(async () => "token")
-  const engine = new BackupEngine({ fetch: fetchImpl, getToken, unattendedTokens, ...(concurrency === undefined ? {} : { concurrency }) })
+  const engine = new BackupEngine({ fetch: fetchImpl, getToken, unattendedTokens, ...options, ...(concurrency === undefined ? {} : { concurrency }) })
   return { engine, store, getToken, account: localStorageAccountName(TENANT) }
 }
 
@@ -266,6 +266,81 @@ describe("BackupEngine", () => {
     expect.soft(errors).toEqual([reason])
     expect.soft(manifestCoverage(metadata).notReadReasons?.DeviceConfigurations).toContain(reason)
     expect(JSON.stringify({ log: job.log, errors, metadata })).not.toContain(name)
+  })
+
+  it("records the Intune audit window and keeps a denied archive read as a warning", async () => {
+    let now = new Date("2026-11-23T12:00:00Z")
+    let denied: number | false = false
+    let enabled = false
+    let services: ServiceSelection["services"] = ["intune"]
+    const auditCalls = vi.fn()
+    const event = { id: "audit-1", activityDateTime: "2026-11-23T11:58:00Z", actor: { userPrincipalName: "megan@contoso.example" } }
+    const otherGraph = fakeGraph()
+    const { engine, store, account } = setup((url) => {
+      if (!url.pathname.endsWith("/auditEvents")) return otherGraph(url)
+      auditCalls()
+      return denied ? Response.json({ error: { code: "InvalidAuthenticationToken", message: "private Graph message" } }, { status: denied }) : Response.json({ value: [event] })
+    }, undefined, undefined, { archiveIntuneAudit: () => enabled, now: () => now, services: () => ({ services }) })
+    const request = { tenantId: TENANT, clientId: CLIENT, storageAccountName: account }
+    const body = async (folder: string, name: string) => JSON.parse((await store.get(account, "intune-backups", `${folder}/${name}`)).data.toString())
+    const off = await finished(engine, engine.start(request).id)
+    enabled = true
+    services = ["conditionalAccess"]
+    now = new Date("2026-11-23T11:59:59Z")
+    // Nothing of Intune is read for a tenant that turned it off.
+    expect((await finished(engine, engine.start(request).id)).results?.warnings).toBe(0)
+    services = ["intune"]
+    enabled = false
+    expect(auditCalls).not.toHaveBeenCalled()
+    expect(await body(off.backupFolder!, "metadata.json")).not.toHaveProperty("AuditArchiveWarning")
+    now = new Date("2026-11-23T12:00:01Z")
+    enabled = true
+    const saved = await finished(engine, engine.start(request).id)
+    const window = { from: "2025-11-23T12:00:01.000Z", to: now.toISOString(), count: 1 }
+    expect(await body(saved.backupFolder!, "metadata.json")).toMatchObject({ Status: "Success", AuditArchive: window })
+    expect(await body(saved.backupFolder!, "AuditEvents/auditEvents.json")).toEqual({ window, value: [event] })
+    const file = (await store.get(account, "intune-backups", `${saved.backupFolder}/AuditEvents/auditEvents.json`)).data
+    expect((await body(saved.backupFolder!, "metadata.json")).AuditArchive.sha256).toBe(createHash("sha256").update(file).digest("hex"))
+    now = new Date("2026-11-23T12:01:00Z")
+    denied = 403
+    const warned = await finished(engine, engine.start(request).id)
+    expect(warned).toMatchObject({ status: "Completed", failures: 0, results: { warnings: 1 } })
+    const metadata = await body(warned.backupFolder!, "metadata.json")
+    expect(metadata).toMatchObject({ Status: "Success", AuditArchiveWarning: true, Warnings: [expect.stringContaining("audit log not archived")] })
+    expect(metadata).not.toHaveProperty("AuditArchive")
+    expect(metadata.Warnings[0]).toContain("DeviceManagementApps.Read.All")
+    expect(metadata.Warnings[0]).not.toContain("private Graph message")
+    // An expired sign-in this late costs the archive, never the policies that are already saved.
+    now = new Date("2026-11-23T12:01:30Z")
+    denied = 401
+    const expired = await finished(engine, engine.start(request).id)
+    expect(expired).toMatchObject({ status: "Completed", failures: 0, results: { warnings: 1 } })
+    expect(await body(expired.backupFolder!, "metadata.json")).toMatchObject({ Status: "Success", AuditArchiveWarning: true })
+    denied = false
+    now = new Date("2026-11-23T12:02:00Z")
+    const recovered = await finished(engine, engine.start(request).id)
+    expect(await body(recovered.backupFolder!, "metadata.json")).toMatchObject({
+      Status: "Success",
+      AuditArchive: { from: "2026-11-23T11:30:01.000Z", to: now.toISOString(), count: 0 },
+    })
+  })
+
+  it("ends the Intune audit archive at Microsoft's time when the clock of this computer is ahead", async () => {
+    const real = Date.parse("2026-11-23T12:00:00Z")
+    const graph = fakeGraph()
+    const { engine, store, account } = setup((url) => {
+      const response = url.pathname.endsWith("/auditEvents") ? Response.json({ value: [] }) : graph(url)
+      response.headers.set("date", new Date(real).toUTCString())
+      return response
+    }, undefined, undefined, { archiveIntuneAudit: () => true, now: () => new Date(real + 3 * 60 * 60_000), services: () => ({ services: ["intune"] }) })
+    const job = await finished(engine, engine.start({ tenantId: TENANT, clientId: CLIENT, storageAccountName: account }).id)
+    const metadata = JSON.parse((await store.get(account, "intune-backups", `${job.backupFolder}/metadata.json`)).data.toString())
+    const to = Date.parse(metadata.AuditArchive.to)
+    expect(to).toBeLessThanOrEqual(real)
+    expect(to).toBeGreaterThan(real - 60_000)
+    expect(metadata).not.toHaveProperty("AuditArchivePartial")
+    expect(metadata.AuditArchiveClockAhead).toBe(true)
+    expect(job.log.join("\n")).toContain("clock is ahead of Microsoft's time")
   })
 
   it("keeps every policy when names and id prefixes repeat", async () => {

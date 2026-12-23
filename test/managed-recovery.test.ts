@@ -6,7 +6,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { BackupKeys } from "../src/main/backup/keys"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
-import { CopyQueue, recoveryIndex, reviewStoredCopy } from "../src/main/managed-backup/copies"
+import { AUDIT_ARCHIVE_FILE } from "../src/shared/intune/audit-archive"
+import { CopyQueue, recoverCopy, recoveryIndex, reviewStoredCopy } from "../src/main/managed-backup/copies"
 import { copyHoldAlerts, DesktopCopies } from "../src/main/managed-backup/desktop"
 import { folderTarget } from "../src/main/managed-backup/targets"
 import { stageCopy } from "../src/main/managed-backup/stage"
@@ -29,15 +30,18 @@ it.each([true, false])("streams encrypted recovery and imports without a plainte
     const target = folderTarget(id, root)
     const groups = Buffer.from(JSON.stringify({ version: 1, groups: {}, capturedAt: new Date().toISOString() }))
     const item = { id: "sample", displayName: "Example" }
+    const window = { from: "2026-12-21T00:00:00.000Z", to: "2026-12-22T00:00:00.000Z", count: 1 }
+    const audit = Buffer.from(JSON.stringify({ window, value: [{ id: "event", activityDateTime: window.to }] }))
     const manifest = { ...base, BackupFolder: backup, CompanionBackup: large, RunStatus: "Success",
       AssignedGroups: { file: BACKUP_ASSIGNED_GROUPS_FILE, sha256: createHash("sha256").update(groups).digest("hex"), count: 0 },
+      AuditArchive: { ...window, sha256: createHash("sha256").update(audit).digest("hex") },
       ItemCounts: { DeviceConfigurations: 1, TotalPolicies: 1 },
       Items: { "DeviceConfigurations/sample": { file: "sample.json", hash: snapshotHash(item) } } }
     const backupId = mixed ? backup : large
     await stageCopy(queue, tenant, account, id, key)({ jobId: "test", tenantId: tenant, storageAccountName: account, backupId,
       manifest: JSON.stringify(mixed ? manifest : inventory),
       companion: mixed ? JSON.stringify({ ...inventory, CompanionBackup: backup }) : undefined,
-      read: async path => path.endsWith(BACKUP_ASSIGNED_GROUPS_FILE) ? groups : Buffer.from(JSON.stringify(item)),
+      read: async path => path.endsWith(BACKUP_ASSIGNED_GROUPS_FILE) ? groups : path.endsWith(AUDIT_ARCHIVE_FILE) ? audit : Buffer.from(JSON.stringify(item)),
     })
     const name = await queue.deliverNext(target, tenant)
     expect(name).toBeTruthy()
@@ -45,12 +49,30 @@ it.each([true, false])("streams encrypted recovery and imports without a plainte
     if (!("path" in reviewed)) throw new Error("Missing archive stream")
     const store = new LocalBlobStore(join(root, "imported"), [randomBytes(32)])
     await importLargeArchive(store, reviewed)
-    if (mixed) expect((await store.get("tvlocal-" + tenant, BACKUP_CONTAINER, backup + "/" + BACKUP_ASSIGNED_GROUPS_FILE)).data.equals(groups)).toBe(true)
+    if (mixed) for (const [name, body] of [[BACKUP_ASSIGNED_GROUPS_FILE, groups], [AUDIT_ARCHIVE_FILE, audit]] as const) {
+      expect((await store.get("tvlocal-" + tenant, BACKUP_CONTAINER, `${backup}/${name}`)).data.equals(body), name).toBe(true)
+    }
     const names = await readdir(root)
     expect(names.some(name => name.endsWith(".tar"))).toBe(false)
     await unlink(join(root, names.find(name => name.endsWith(".part"))!))
     await expect(reviewStoredCopy(target, name!, [key], tenant, backupId)).rejects.toThrow()
   } finally { db.close(); await rm(root, { force: true, recursive: true }) }
+})
+
+it("copies the Intune audit archive with an ordinary backup and refuses a changed one", async () => {
+  const db = new DatabaseSync(":memory:")
+  try {
+    const queue = new CopyQueue(db), key = randomBytes(32), id = randomUUID()
+    const window = { from: "2026-12-21T00:00:00.000Z", to: "2026-12-22T00:00:00.000Z", count: 0 }
+    const audit = Buffer.from(JSON.stringify({ window, value: [] }))
+    const manifest = { ...base, BackupFolder: backup, Items: {}, ItemCounts: { TotalPolicies: 0 }, AuditArchive: { ...window, sha256: createHash("sha256").update(audit).digest("hex") } }
+    const stage = (body: Buffer) => stageCopy(queue, tenant, account, id, key)({ jobId: "test", tenantId: tenant, storageAccountName: account, backupId: backup, manifest: JSON.stringify(manifest), companion: undefined, read: async () => body })
+    await expect(stage(Buffer.from("{}"))).rejects.toThrow("changed before staging")
+    await stage(audit)
+    let stored: Buffer | undefined
+    await queue.deliverNext({ id, putOnce: async (_, data) => { stored = data }, read: async () => stored! }, tenant)
+    expect((await recoverCopy(stored!, key, tenant, backup)).files.get(AUDIT_ARCHIVE_FILE)?.equals(audit)).toBe(true)
+  } finally { db.close() }
 })
 
 it("pins the selected destination, checks recovery export, and refuses a partial source", async () => {

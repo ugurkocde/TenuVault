@@ -13,6 +13,7 @@ import { IncompleteInventoryError, LocalBlobStore } from "../src/main/storage/lo
 import { BACKUP_OWNER_FILE, localStorageAccountName } from "../src/shared/constants"
 import { backupBlobName, LARGE_BACKUP_CONTAINER, untrustedTimeMarker } from "../src/shared/backup-storage"
 import { INTUNE_TYPES } from "../src/shared/intune/registry"
+import { AUDIT_ARCHIVE_FILE } from "../src/shared/intune/audit-archive"
 import { indexPath, relationPath } from "../src/shared/large-backup"
 
 const TENANT = "11111111-1111-1111-1111-111111111111"
@@ -250,6 +251,30 @@ describe("damaged local backup files", () => {
     await expect(store.get(account, CONTAINER, `${NEW}/CompliancePolicies/a.json`)).rejects.toThrow("could not be read")
     await expect(store.list(account, CONTAINER, `${NEW}/`)).rejects.toThrow(`Backup ${NEW} is unavailable`)
     await expect(store.delete(account, CONTAINER, `${OLD}/metadata.json`)).rejects.toThrow("Nothing in the backup folder is deleted")
+  })
+
+  it.each([["body", false], ["header", true]] as const)("keeps the policies usable when the %s of the saved Intune audit events is damaged", async (_part, header) => {
+    const { store, dir, root, key } = await setup()
+    // One without a manifest too: it must not be blamed for a file nobody can trace.
+    await backup(store, OLD, false)
+    await backup(store, NEW)
+    const audit = `${NEW}/${AUDIT_ARCHIVE_FILE}`
+    await store.put(account, CONTAINER, audit, Buffer.from('{"window":{},"value":[]}'), "application/json")
+    const file = await fileOf(store, audit)
+    const original = damage(dir, file, header)
+    const check = async (from: LocalBlobStore) => {
+      await expect(from.get(account, CONTAINER, audit)).rejects.toThrow()
+      expect(await text(from, `${NEW}/CompliancePolicies/a.json`)).toBe('{"id":"a"}')
+      expect(await text(from, `${OLD}/CompliancePolicies/a.json`)).toBe('{"id":"a"}')
+      expect((await from.list(account, CONTAINER, `${NEW}/CompliancePolicies/`))).toHaveLength(2)
+      expect((await from.damage(account, CONTAINER)).files).toMatchObject([{ file, backup: NEW }])
+      // It can be the only copy of those events, so nothing is deleted meanwhile.
+      await expect(from.delete(account, CONTAINER, `${OLD}/metadata.json`)).rejects.toThrow("Nothing in the backup folder is deleted")
+    }
+    await check(store)
+    await check(new LocalBlobStore(root, [key]))
+    writeFileSync(join(dir, file), original)
+    expect(await text(new LocalBlobStore(root, [key]), audit)).toContain("window")
   })
 
   it("still knows a damaged body after a restart, until the file is restored", async () => {

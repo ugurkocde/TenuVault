@@ -3,6 +3,7 @@ import JSZip from "jszip"
 import type { CopyIntent } from "../backup/engine"
 import { BACKUP_ASSIGNED_GROUPS_FILE, MAX_BACKUP_ARCHIVE_BYTES, MAX_BACKUP_ARCHIVE_FILES, MAX_BACKUP_ARCHIVE_TOTAL_BYTES } from "../../shared/constants"
 
+import { AUDIT_ARCHIVE_FILE } from "../../shared/intune/audit-archive"
 import { exportLargeArchive, exportMixedArchive } from "../backup/large-archive"
 import type { CopyQueue } from "./copies"
 
@@ -38,6 +39,7 @@ export function stageCopy(queue: CopyQueue, tenant: string, account: string, des
       await addVerified(identity.split("/")[0] + "/" + item.file, item.sha256)
     }
     if (metadata.AssignedGroups) await addVerified(BACKUP_ASSIGNED_GROUPS_FILE, metadata.AssignedGroups.sha256)
+    if (metadata.AuditArchive) await addVerified(AUDIT_ARCHIVE_FILE, metadata.AuditArchive.sha256)
     await queue.enqueue(destination, tenant, await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" }), key)
   }
 }
