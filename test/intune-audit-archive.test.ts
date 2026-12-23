@@ -293,6 +293,11 @@ describe("Intune audit checkpoint recovery", () => {
     const { result: saved } = await runDesktop(false, broken)
     expect(saved.window).toEqual({ from, to: started, count: 2 })
     assertParity(saved, broken)
+    // An intact file of another period proves nothing about this one.
+    const elsewhere: Fixture = { ...input, files: { ...input.files, [`${faster}/${AUDIT_ARCHIVE_FILE}`]: { window: { ...window, to: "2026-11-23T11:30:00.000Z" }, value: [late] } } }
+    const { result: own } = await runDesktop(false, elsewhere)
+    expect(own.window).toEqual({ from, to: started, count: 2 })
+    assertParity(own, elsewhere)
   }, 30_000)
 
   it("saves its events although another backup is dated in the future by a wrong clock", async () => {
@@ -302,6 +307,29 @@ describe("Intune audit checkpoint recovery", () => {
     const { result } = await runDesktop(false, input)
     expect(result.window).toEqual({ from, to: started, count: 2 })
     expect(result.notes).toEqual([expect.stringContaining("ends after this backup started")])
+    assertParity(result, input)
+  }, 25_000)
+
+  it.each(["2026-11-23T12:20:00.000Z", "2026-11-23T15:10:00.000Z"])("continues from the latest saved event after a clock was corrected (%s)", async (now) => {
+    const at = Date.parse(now)
+    const iso = (minutes: number) => new Date(at - minutes * 60_000).toISOString()
+    const name = (minutes: number) => `backup-${iso(minutes).slice(0, 19).replace("T", "-").replaceAll(":", "")}`
+    // Its clock was three hours ahead, so its name is later than what it saved.
+    const ahead = "backup-2026-11-23-150000"
+    const aheadWindow = { from: "2026-11-23T10:00:00.000Z", to: "2026-11-23T12:00:00.000Z", count: 0 }
+    const known = event("known", iso(15))
+    const added = event("added", iso(5))
+    const lastWindow = { from: iso(120), to: iso(10), count: 1 }
+    const input: Fixture = {
+      ...fixture, started: now, current: name(0), folders: [ahead, name(10), name(0)], pages: [{ value: [known, added] }],
+      files: {
+        [`${ahead}/metadata.json`]: { TenantId: tenant, AuditArchive: aheadWindow, AuditArchiveClockAhead: true }, [`${ahead}/${AUDIT_ARCHIVE_FILE}`]: { window: aheadWindow, value: [] },
+        [`${name(10)}/metadata.json`]: { TenantId: tenant, AuditArchive: lastWindow }, [`${name(10)}/${AUDIT_ARCHIVE_FILE}`]: { window: lastWindow, value: [known] },
+      },
+    }
+    const { result } = await runDesktop(false, input)
+    expect(result.window).toEqual({ from: iso(40), to: now, count: 1 })
+    expect(result.archive.body.value).toEqual([added])
     assertParity(result, input)
   }, 25_000)
 

@@ -339,6 +339,7 @@ describe("BackupEngine", () => {
     expect(to).toBeLessThanOrEqual(real)
     expect(to).toBeGreaterThan(real - 60_000)
     expect(metadata).not.toHaveProperty("AuditArchivePartial")
+    expect(metadata.AuditArchiveClockAhead).toBe(true)
     expect(job.log.join("\n")).toContain("clock is ahead of Microsoft's time")
   })
 

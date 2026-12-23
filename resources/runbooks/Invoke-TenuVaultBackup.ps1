@@ -3859,7 +3859,9 @@ function Save-TvIntuneAuditArchive {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive window ends after this backup started.")
             continue
         }
-        $overlapStart = if ($null -eq $checkpoint) { [Math]::Max($historyStart, $to - 30 * 60000) } else { $start }
+        # Usually the first one found. A backup made with a clock that was ahead has a later name than its archive reaches.
+        $latest = $null -eq $checkpoint -or $to -gt $checkpoint
+        $overlapStart = if ($latest) { [Math]::Max($historyStart, $to - 30 * 60000) } else { $start }
         Initialize-TvArchiveOverlapReader
         try { $seen.UnionWith((Read-TvArchiveOverlap $Context $name $previous $overlapStart $to $searchEnd)) }
         catch [TvAuditBudgetError] { & $addStopped; break }
@@ -3867,11 +3869,11 @@ function Save-TvIntuneAuditArchive {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive is missing or unreadable.")
             continue
         }
-        if ($null -eq $checkpoint) {
+        if ($latest) {
             $checkpoint = $to
             $start = $overlapStart
             # It holds every saved event of the overlap itself, the first moment included, so older archives add nothing.
-            if ($previousFrom.ToUnixTimeMilliseconds() + 30 * 60000 -lt $start) { break }
+            if ($metadata["AuditArchiveClockAhead"] -ne $true -and $previousFrom.ToUnixTimeMilliseconds() + 30 * 60000 -lt $start) { break }
         }
     }
 

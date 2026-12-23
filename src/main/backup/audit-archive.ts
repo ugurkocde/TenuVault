@@ -118,10 +118,11 @@ export async function archiveIntuneAudit(
     // A backup that started later was faster and saved everything up to its own start. A start that is still ahead comes from a wrong clock.
     if (to >= end && name > folder && to <= time + 999 && time <= Date.now()) {
       try {
-        if ((await inTime(storage.readHashed(`${prefix}${AUDIT_ARCHIVE_FILE}`))).sha256 === (metadata.AuditArchive as { sha256?: unknown }).sha256) {
-          note(`${name} started later and already saved the Intune audit events of this backup.`)
-          return undefined
-        }
+        const saved = await inTime(storage.readHashed(`${prefix}${AUDIT_ARCHIVE_FILE}`))
+        if (saved.sha256 !== (metadata.AuditArchive as { sha256?: unknown }).sha256) throw new ArchiveError("The saved Intune audit archive was changed.")
+        auditArchive(saved.value, previous)
+        note(`${name} started later and already saved the Intune audit events of this backup.`)
+        return undefined
       } catch (error) {
         if (error instanceof SearchEndedError) {
           stopped(name)
@@ -135,7 +136,9 @@ export async function archiveIntuneAudit(
       note(`Skipped ${name} for the Intune audit checkpoint: its archive window ends after this backup started.`)
       continue
     }
-    const overlapStart = checkpoint === undefined ? Math.max(historyStart, to - AUDIT_ARCHIVE_OVERLAP_MS) : start
+    // Usually the first one found. A backup made with a clock that was ahead has a later name than its archive reaches.
+    const latest = checkpoint === undefined || to > checkpoint
+    const overlapStart = latest ? Math.max(historyStart, to - AUDIT_ARCHIVE_OVERLAP_MS) : start
     try {
       const saved = await inTime(storage.readHashed(`${prefix}${AUDIT_ARCHIVE_FILE}`))
       if (saved.sha256 !== (metadata.AuditArchive as { sha256?: unknown }).sha256) throw new ArchiveError("The saved Intune audit archive was changed.")
@@ -155,11 +158,11 @@ export async function archiveIntuneAudit(
       note(`Skipped ${name} for the Intune audit checkpoint: its archive is missing or unreadable.`)
       continue
     }
-    if (checkpoint === undefined) {
+    if (latest) {
       checkpoint = to
       start = overlapStart
       // It holds every saved event of the overlap itself, the first moment included, so older archives add nothing.
-      if (Date.parse(previous.from) + AUDIT_ARCHIVE_OVERLAP_MS < start) break
+      if (metadata.AuditArchiveClockAhead !== true && Date.parse(previous.from) + AUDIT_ARCHIVE_OVERLAP_MS < start) break
     }
   }
 

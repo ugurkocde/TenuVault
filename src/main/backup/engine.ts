@@ -1240,7 +1240,7 @@ export class BackupEngine {
         // Per item fingerprints (by type folder and Intune ID), so backups can be compared without reading every file.
         Items: large ? {} : sortKeys(items),
         ...(!large && assignedGroupsManifest ? { AssignedGroups: assignedGroupsManifest } : {}),
-        ...(!large && auditEntry ? { AuditArchive: auditEntry, ...(auditEntry.to !== archiveEnd.toISOString() ? { AuditArchivePartial: true } : {}) } : {}),
+        ...(!large && auditEntry ? { AuditArchive: auditEntry, ...(auditEntry.to !== archiveEnd.toISOString() ? { AuditArchivePartial: true } : {}), ...(archiveEnd !== started ? { AuditArchiveClockAhead: true } : {}) } : {}),
         // Also for a run stopped during the upload, whose file may have arrived: retention then knows what it is.
         ...(!large && !auditEntry && (archiveWarning || archiveSent) ? { AuditArchiveWarning: true } : {}),
         ...(large ? { LargeItems: largeItems, LargeSizes: largeSizes, LargeIndexHashes: sortKeys(largeIndexHashes) } : {}),
