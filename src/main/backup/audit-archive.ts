@@ -4,14 +4,14 @@ import { stoppedEarly } from "../../shared/intune/backup-status"
 import { parseBackupName } from "../../shared/intune/backup-names"
 import { createHash } from "node:crypto"
 import type { BlobListing, BlobWriter } from "./blob-writer"
-import type { GraphSession } from "./graph-session"
+import { ListPageLimitError, type GraphSession } from "./graph-session"
 import { RetryDelayError } from "../graph-retry"
 import { GRAPH, GraphError, GraphUnansweredError, RequestTimeoutError, StorageError, TokenError } from "./request"
 
 const DAY_MS = 24 * 60 * 60_000
 const MIN_SLICE_MS = 1_000
 /** A slice longer than a day that needs more pages is read in shorter ones, before Graph refuses and all of it is lost. */
-const LONG_SLICE_PAGES = 3
+const LONG_SLICE_PAGES = 4
 const timestamp = (time: number) => new Date(time).toISOString()
 
 class ArchiveError extends Error {}
@@ -216,14 +216,12 @@ export async function archiveIntuneAudit(
     const upper = sliceEnd === end ? "le" : "lt"
     const filter = encodeURIComponent(`activityDateTime ge ${timestamp(cursor)} and activityDateTime ${upper} ${timestamp(sliceEnd)}`)
     const long = sliceEnd - cursor > DAY_MS
-    let pages = 0
     const slice = new Map<string, string>()
     let sliceBytes = 0
     try {
       signal?.throwIfAborted()
-      for await (const page of graph.pages(`${GRAPH}/beta/deviceManagement/auditEvents?$filter=${filter}&$top=1000`)) {
+      for await (const page of graph.pages(`${GRAPH}/beta/deviceManagement/auditEvents?$filter=${filter}&$top=1000`, long ? { maxPages: LONG_SLICE_PAGES } : {})) {
         signal?.throwIfAborted()
-        if (long && ++pages > LONG_SLICE_PAGES) throw new ArchiveSizeError()
         for (const event of page) {
           const at = Date.parse(String(event?.activityDateTime))
           if (typeof event?.id !== "string" || !event.id || !Number.isFinite(at)) throw new ArchiveError("Invalid Intune audit event.")
@@ -236,12 +234,13 @@ export async function archiveIntuneAudit(
       }
       signal?.throwIfAborted()
     } catch (error) {
-      const size = error instanceof ArchiveSizeError
+      const size = error instanceof ArchiveSizeError || error instanceof ListPageLimitError
       const timedOut = signal?.aborted || error instanceof RequestTimeoutError || (error instanceof Error && error.name === "TimeoutError")
       const refused = !timedOut && (error instanceof GraphError || error instanceof GraphUnansweredError || error instanceof RetryDelayError || error instanceof TokenError)
       if (!size && !timedOut && !refused) throw error
       if (size && long) {
-        sliceMs = maxSliceMs = Math.max(DAY_MS, Math.floor((sliceEnd - cursor) / 4))
+        // Whole days, so a busy day ends the archive no earlier than it has to.
+        sliceMs = maxSliceMs = Math.max(1, Math.floor((sliceEnd - cursor) / 4 / DAY_MS)) * DAY_MS
         continue
       }
       if (cursor > Math.max(start, checkpoint ?? start)) {

@@ -85,7 +85,7 @@ $script:AuditArchiveFile = "AuditEvents/auditEvents.json"
 $script:AuditArchiveMaxBytes = 16MB
 $script:AuditArchiveSearchSeconds = 45
 # A slice longer than a day that needs more pages is read in shorter ones, before Graph refuses and all of it is lost.
-$script:AuditArchiveLongSlicePages = 3
+$script:AuditArchiveLongSlicePages = 4
 $script:AuditArchiveWarning = "Intune audit log not archived. The next backup will retry from the last saved archive."
 $script:GraphBeta = "https://graph.microsoft.com/beta"
 $script:Container = "intune-backups"
@@ -3830,7 +3830,7 @@ function Read-TvAuditEventPage {
                 $events = [System.Collections.Generic.List[object]]::new()
                 foreach ($element in $property.Value.EnumerateArray()) {
                     if ($element.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) { $events.Add($null); continue }
-                    $event = [ordered]@{ json = $element.GetRawText() }
+                    $event = [ordered]@{ json = [Text.Encoding]::UTF8.GetBytes($element.GetRawText()) }
                     foreach ($name in "id", "activityDateTime") {
                         $field = [System.Text.Json.JsonElement]::new()
                         if ($element.TryGetProperty($name, [ref]$field)) { $event[$name] = ConvertFrom-TvJsonElement $field }
@@ -4012,9 +4012,10 @@ function Save-TvIntuneAuditArchive {
         try {
             while ($next) {
                 if ($links.Count -gt 10000) { throw [TvAuditArchiveError]::new("Intune audit listing did not finish.") }
+                # The page before must not stay in memory while the next one is read.
+                $page = $event = $null
                 $page = Read-TvAuditEventPage $next $GraphToken (Get-TvArchiveBudgetMs $Deadline)
                 $pages++
-                if ($long -and $pages -gt $script:AuditArchiveLongSlicePages) { throw [TvOversizedError]::new("The slice has too many pages.") }
                 # A page that is not a full answer never counts as the end of the listing.
                 try {
                     $next = Test-TvGraphListPage $page $first $links
@@ -4030,6 +4031,7 @@ function Save-TvIntuneAuditArchive {
                         if (-not $filtered) { $next += "$(if (([uri]$next).Query) { "&" } else { "?" })`$filter=$filter" }
                     }
                 } catch { throw [TvAuditArchiveError]::new("Graph returned an invalid Intune audit collection.") }
+                if ($next -and $long -and $pages -ge $script:AuditArchiveLongSlicePages) { throw [TvOversizedError]::new("The slice has too many pages.") }
                 foreach ($event in $page["value"]) {
                     $date = [DateTimeOffset]::MinValue
                     if ($event.id -isnot [string] -or -not $event.id -or $event.activityDateTime -isnot [string] -or
@@ -4037,7 +4039,7 @@ function Save-TvIntuneAuditArchive {
                     $time = $date.ToUnixTimeMilliseconds()
                     if ($time -lt $cursor -or $time -gt $sliceEnd -or ($upper -eq "lt" -and $time -eq $sliceEnd) -or
                         $seen.Contains($event.id) -or -not $sliceIds.Add($event.id)) { continue }
-                    $json = [Text.Encoding]::UTF8.GetBytes($event.json)
+                    $json = $event.json
                     $sliceBytes += $json.Length + 1
                     if ($bytes + $sliceBytes -gt $script:AuditArchiveMaxBytes) { throw [TvOversizedError]::new("The Intune audit archive reached its size limit.") }
                     if ($events.Length) { $events.WriteByte(44) }
@@ -4053,7 +4055,8 @@ function Save-TvIntuneAuditArchive {
             $events.SetLength($sliceStart)
             $count = $sliceCount
             if ($size -and $long) {
-                $sliceMs = $maxSliceMs = [Math]::Max($dayMs, [long][Math]::Floor(($sliceEnd - $cursor) / 4))
+                # Whole days, so a busy day ends the archive no earlier than it has to.
+                $sliceMs = $maxSliceMs = [Math]::Max(1L, [long][Math]::Floor(($sliceEnd - $cursor) / 4 / $dayMs)) * $dayMs
                 continue
             }
             if ($cursor -gt [Math]::Max($start, [long]$checkpoint)) {

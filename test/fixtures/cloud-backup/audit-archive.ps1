@@ -19,8 +19,8 @@ function Read-TvPlainJson {
     return $data
 }
 function Invoke-TvHttp {
-    param($Uri, $Token, $Headers, $MaxBytes, [switch]$BytesOnly, $BudgetMs)
-    if (-not $BytesOnly -or $BudgetMs -le 0) { throw "Expected a bounded UTF-8 read." }
+    param($Uri, $Token, $Headers, $MaxBytes, [switch]$BytesOnly, $BudgetMs, [switch]$RetryWithinBudget)
+    if (-not $BytesOnly -or $BudgetMs -le 0 -or -not $RetryWithinBudget) { throw "Expected a bounded UTF-8 read." }
     if ($MaxBytes -ne 32MB) { throw "Expected a read with a size limit." }
     if (([uri]$Uri).Host -eq "graph.microsoft.com") {
         $script:reads.Add($Uri)

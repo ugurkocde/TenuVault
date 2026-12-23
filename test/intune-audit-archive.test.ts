@@ -209,6 +209,26 @@ describe("Intune audit checkpoint recovery", () => {
     expect(result.archive.body.value).toEqual([early])
     expect(result.notes).toEqual([expect.stringContaining("stopped with HTTP 503")])
     assertParity(result, input)
+    // The fourth page was already paid for, so an interval that ends with it is saved as it is.
+    const last = { value: [event("busy-4", "2026-11-05T00:00:00.000Z")] }
+    const complete: Fixture = { ...input, started: "2026-11-05T10:45:00.000Z", pages: [...Array.from({ length: 6 }, () => none), busy(1), busy(2), busy(3), last] }
+    const { result: whole } = await runDesktop(false, complete)
+    expect(whole).toMatchObject({ window: { to: complete.started, count: 4 }, notes: [] })
+    assertParity(whole, complete)
+  }, 45_000)
+
+  it("shortens to whole days, so a burst ends the archive no earlier than the day it is in", async () => {
+    const window = { from: "2026-11-01T10:00:00.000Z", to: "2026-11-01T12:00:00.000Z", count: 0 }
+    const dense = (id: string) => ({ ...event(id, "2026-11-11T15:30:00.000Z"), activity: "x".repeat(450) })
+    const burst = { value: [dense("one"), dense("two")] }
+    // Six days are left for the ninth slice. A quarter of them would be a day and a half.
+    const input: Fixture = {
+      ...fixture, started: "2026-11-15T10:45:00.000Z", maxBytes: 1000, folders: [previous, current], pages: [...Array.from({ length: 8 }, () => none), burst, none, none, burst],
+      files: { [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] } },
+    }
+    const { result } = await runDesktop(false, input)
+    expect(result.window.to).toBe("2026-11-11T10:45:00.000Z")
+    assertParity(result, input)
   }, 30_000)
 
   it("goes on from an archive far behind although many backups after its end hold none", async () => {
