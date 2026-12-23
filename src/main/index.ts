@@ -1058,6 +1058,7 @@ async function bootstrap(): Promise<void> {
       dispatch: (request) => host.dispatch(request),
       tenantProfile: (tenantId) => tenantProfile(tenantId),
       restoreAccessRecentlyVerified: tenant => restoreAccessRecentlyVerified(tenant),
+      graphGrant: token => capabilities.graphGrant(token),
     }),
     // Outside the bridge: only customer-configured endpoints use it.
     externalFetch: withNetworkErrors(chromiumFetch),

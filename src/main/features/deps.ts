@@ -55,8 +55,9 @@ export interface FeatureDeps {
    *
    * With app sign-in on, reading uses the tenant's app instead, and `journal` and `recovery` still
    * use the admin. `person` is for what only a signed-in person can do, such as sending mail as them.
+   * `writes` names the folders the caller is about to change: a missing permission is refused here, before the first write.
    */
-  graph: (tenantId: string, options?: { journal?: boolean; recovery?: RecoveryScope; person?: boolean }) => Promise<GraphCall>
+  graph: (tenantId: string, options?: { journal?: boolean; recovery?: RecoveryScope; person?: boolean; writes?: readonly string[] }) => Promise<GraphCall>
   /**
    * Calls one of the app's own API routes with the tenant's credentials filled in
    * (see apiBody). With `recovery`, only the pre-change backup of a rollback, under the same

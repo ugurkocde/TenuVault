@@ -25,12 +25,16 @@ export type SyncBackup = "new" | "none"
 export interface SyncTargetOption { tenantId: string; eligible: boolean; multiple: boolean; reason: "plan" | "unavailable" | null }
 export type SyncPreview = Omit<PromotionPreview, "promotion"> & { promotion: Promotion }
 
-/** The four policy types Sync writes, by the folder the engine uses. */
+/** The policy types Sync writes, by the folder the engine uses. */
 export const SYNC_TYPES = [
   { folder: "ConfigurationPolicies", label: uiSource("sync.settingsCatalog") },
   { folder: "CompliancePolicies", label: uiSource("common.compliance") },
   { folder: "EndpointSecurityIntents", label: uiSource("sync.endpointSecurity") },
   { folder: "DeviceConfigurations", label: uiSource("sync.deviceConfiguration") },
+  { folder: "PowerShellScripts", label: uiSource("sync.powerShellScripts") },
+  { folder: "ShellScripts", label: uiSource("sync.macosShellScripts") },
+  { folder: "Remediations", label: uiSource("sync.remediations") },
+  { folder: "FeatureUpdateProfiles", label: uiSource("sync.featureUpdates") },
 ] as const
 
 export const MAX_SYNC_POLICIES = 25
