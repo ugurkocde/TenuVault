@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { routes as promotionRoutes } from "../src/main/features/promotion"
 import { routes as syncRoutes } from "../src/main/features/sync"
 import { readBack } from "../src/main/features/change-sets/graph"
-import { diffConfigurations } from "../src/main/features/change-sets/model"
+import { diffConfigurations, matchesProposed } from "../src/main/features/change-sets/model"
 import { featureAccess } from "../src/main/features/recovery"
 import { typeForFolder, type Item } from "../src/shared/intune/registry"
 import { call, fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
@@ -133,7 +133,29 @@ describe("copying scripts, remediations and feature updates", () => {
     expect((await context.plan()).promotion.status).toBe("blocked")
     const review = (await context.sync({ tenantId: TENANT_B, action: "preview", id: promotion.id })).body.changeSet
     expect(review.blockers).toEqual([reason])
+    // An answer after the write that lacks it proves nothing.
+    const type = typeForFolder(folder)!
+    const live = structuredClone(copy)
+    const read = async () => (await readBack(await context.deps.graph(TENANT_B), type, { action: "update", objectId: String(copy.id), proposed: { ...live, [left]: null }, assignments: null })).state
+    expect(await read()).toBe("differs")
     copy[left] = value ?? null
+    if (folder === "FeatureUpdateProfiles") return
+    // An empty script in the review is an incomplete answer as well, so nothing is replaced that could not be put back.
+    const script = folder === "Remediations" ? "detectionScriptContent" : "scriptContent"
+    copy[script] = ""
+    const empty = (await context.sync({ tenantId: TENANT_B, action: "preview", id: promotion.id })).body.changeSet
+    expect(empty.blockers).toEqual([expect.stringContaining(`(${script})`)])
+  })
+
+  it("does not take an incomplete answer for a finished write when a copy is retried", async () => {
+    const context = setup("ShellScripts")
+    await context.apply()
+    Object.assign(context.policy, structuredClone(TYPES.ShellScripts.change))
+    const copy = context.copies()[0]!
+    const proposed = { ...structuredClone(copy), executionFrequency: null }
+    const { executionFrequency: _left, ...live } = proposed
+    expect(matchesProposed(typeForFolder("ShellScripts")!, proposed, live)).toBe(false)
+    expect(matchesProposed(typeForFolder("ShellScripts")!, proposed, proposed)).toBe(true)
   })
 
   it.each(FOLDERS)("offers and plans %s in Dev to Prod", async (folder) => {
@@ -162,8 +184,8 @@ describe("copying scripts, remediations and feature updates", () => {
       expect(target.promotion.status).toBe("blocked")
       return target.promotion.items[0]!.findings.filter((finding) => finding.severity === "blocking").map((finding) => finding.message)
     }
-    expect(blocked(await setup("PowerShellScripts", { scriptContent: "" }).plan())).toEqual(["Intune did not return the script."])
-    expect(blocked(await setup("Remediations", { detectionScriptContent: null }).plan())).toEqual(["Intune did not return the detection script."])
+    expect(blocked(await setup("PowerShellScripts", { scriptContent: "" }).plan())).toEqual([expect.stringContaining("(scriptContent)")])
+    expect(blocked(await setup("Remediations", { detectionScriptContent: null }).plan())).toEqual([expect.stringContaining("(detectionScriptContent)")])
 
     const remediation = setup("Remediations")
     await remediation.apply()

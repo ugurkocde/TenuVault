@@ -211,9 +211,7 @@ function portabilityBlocker(type: IntuneType, snapshot: Item): string | undefine
   if (incomplete) return incomplete
   if (type.folder === "Remediations") {
     if (type.skip?.(snapshot) || snapshot.deviceHealthScriptType !== "deviceHealthScript") return "Only custom remediations can be copied."
-    if (!filled(snapshot.detectionScriptContent)) return "Intune did not return the detection script."
   }
-  if ((type.folder === "PowerShellScripts" || type.folder === "ShellScripts") && !filled(snapshot.scriptContent)) return "Intune did not return the script."
   return undefined
 }
 

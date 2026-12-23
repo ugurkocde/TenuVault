@@ -7860,8 +7860,6 @@
       "intuneCannotAssignTheDistribution": "Intune cannot assign the distribution list \"{{1}}\". Choose a security or Microsoft 365 group.",
       "intuneCannotChangeTheWindows": "Intune cannot change the Windows 10 fallback of an existing feature update profile. Set the same value in the source, or delete the profile in the target so that the next copy creates it again.",
       "intuneCannotClearTheDescription": "Intune cannot clear the description of an existing remediation. Add a description in the source, or delete the remediation in the target so that the next copy creates it again.",
-      "intuneDidNotReturnThe": "Intune did not return the detection script.",
-      "intuneDidNotReturnTheScript": "Intune did not return the script.",
       "invalidDestinationPolicy": "Invalid destination policy",
       "invalidPolicyId": "Invalid policy ID",
       "invalidPolicySelection": "Invalid policy selection",

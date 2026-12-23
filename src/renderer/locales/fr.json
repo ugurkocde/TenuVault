@@ -7860,8 +7860,6 @@
       "intuneCannotAssignTheDistribution": "Intune ne peut pas effectuer d'affectation à la liste de distribution \"{{1}}\". Choisissez un groupe de sécurité ou Microsoft 365.",
       "intuneCannotChangeTheWindows": "Intune ne peut pas modifier le repli vers Windows 10 d'un profil de mise à jour des fonctionnalités existant. Définissez la même valeur dans la source ou supprimez le profil dans la cible pour que la prochaine copie le recrée.",
       "intuneCannotClearTheDescription": "Intune ne peut pas effacer la description d'une correction existante. Ajoutez une description dans la source ou supprimez la correction dans la cible pour que la prochaine copie la recrée.",
-      "intuneDidNotReturnThe": "Intune n'a pas renvoyé le script de détection.",
-      "intuneDidNotReturnTheScript": "Intune n'a pas renvoyé le script.",
       "invalidDestinationPolicy": "Stratégie de destination non valide",
       "invalidPolicyId": "ID de stratégie non valide",
       "invalidPolicySelection": "Sélection de stratégies non valide",

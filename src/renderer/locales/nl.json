@@ -7860,8 +7860,6 @@
       "intuneCannotAssignTheDistribution": "Intune kan de distributielijst \"{{1}}\" niet toewijzen. Kies een beveiligingsgroep of Microsoft 365-groep.",
       "intuneCannotChangeTheWindows": "Intune kan de Windows 10-terugval van een bestaand profiel voor onderdelenupdates niet wijzigen. Stel in de bron dezelfde waarde in of verwijder het profiel in het doel, zodat de volgende kopie het opnieuw maakt.",
       "intuneCannotClearTheDescription": "Intune kan de beschrijving van een bestaande herstelbewerking niet wissen. Voeg in de bron een beschrijving toe of verwijder de herstelbewerking in het doel, zodat de volgende kopie deze opnieuw maakt.",
-      "intuneDidNotReturnThe": "Intune heeft het detectiescript niet geretourneerd.",
-      "intuneDidNotReturnTheScript": "Intune heeft het script niet geretourneerd.",
       "invalidDestinationPolicy": "Ongeldig doelbeleid",
       "invalidPolicyId": "Ongeldige beleids-id",
       "invalidPolicySelection": "Ongeldige beleidsselectie",

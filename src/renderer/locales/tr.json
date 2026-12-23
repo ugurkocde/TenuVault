@@ -7860,8 +7860,6 @@
       "intuneCannotAssignTheDistribution": "Intune, \"{{1}}\" dağıtım listesine atama yapamaz. Bir güvenlik grubu veya Microsoft 365 grubu seçin.",
       "intuneCannotChangeTheWindows": "Intune mevcut bir özellik güncelleştirme profilinin Windows 10 geri dönüşünü değiştiremez. Kaynakta aynı değeri ayarlayın veya sonraki kopyanın yeniden oluşturması için hedefteki profili silin.",
       "intuneCannotClearTheDescription": "Intune mevcut bir düzeltmenin açıklamasını silemez. Kaynağa bir açıklama ekleyin veya sonraki kopyanın yeniden oluşturması için hedefteki düzeltmeyi silin.",
-      "intuneDidNotReturnThe": "Intune algılama betiğini döndürmedi.",
-      "intuneDidNotReturnTheScript": "Intune betiği döndürmedi.",
       "invalidDestinationPolicy": "Geçersiz hedef ilke",
       "invalidPolicyId": "Geçersiz ilke kimliği",
       "invalidPolicySelection": "Geçersiz ilke seçimi",

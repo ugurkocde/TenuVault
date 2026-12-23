@@ -7860,8 +7860,6 @@
       "intuneCannotAssignTheDistribution": "Intune kann keine Zuweisung an die Verteilerliste \"{{1}}\" vornehmen. Wählen Sie eine Sicherheitsgruppe oder eine Microsoft 365-Gruppe.",
       "intuneCannotChangeTheWindows": "Intune kann den Windows 10-Fallback eines vorhandenen Featureupdateprofils nicht ändern. Legen Sie in der Quelle denselben Wert fest, oder löschen Sie das Profil im Ziel, damit die nächste Kopie es neu erstellt.",
       "intuneCannotClearTheDescription": "Intune kann die Beschreibung einer vorhandenen Behebung nicht löschen. Fügen Sie in der Quelle eine Beschreibung hinzu, oder löschen Sie die Behebung im Ziel, damit die nächste Kopie sie neu erstellt.",
-      "intuneDidNotReturnThe": "Intune hat das Erkennungsskript nicht zurückgegeben.",
-      "intuneDidNotReturnTheScript": "Intune hat das Skript nicht zurückgegeben.",
       "invalidDestinationPolicy": "Ungültige Zielrichtlinie",
       "invalidPolicyId": "Ungültige Richtlinien-ID",
       "invalidPolicySelection": "Ungültige Richtlinienauswahl",

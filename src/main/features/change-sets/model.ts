@@ -347,7 +347,9 @@ const ALWAYS_RETURNED: Readonly<Record<string, readonly string[]>> = {
  * snapshot lacks, so the old value would stay although the review shows it as removed.
  */
 export function incompleteReason(folder: string, name: string, snapshot: Item): string | undefined {
-  const missing = (ALWAYS_RETURNED[folder] ?? []).filter((key) => snapshot[key] === undefined)
+  // A script is never empty, apart from the second one of a remediation that only detects.
+  const blank = (key: string) => (key === "scriptContent" || key === "detectionScriptContent") && !String(snapshot[key] ?? "").trim()
+  const missing = (ALWAYS_RETURNED[folder] ?? []).filter((key) => snapshot[key] === undefined || blank(key))
   return missing.length ? `Intune did not return every value of "${name}" (${missing.join(", ")}). Try again later.` : undefined
 }
 
@@ -510,6 +512,8 @@ export function containsExpected(expected: Json | undefined, actual: Json | unde
 
 /** Whether the live object matches the proposed configuration (assignments compared separately). */
 export function matchesProposed(type: IntuneType, proposed: Item, live: Item): boolean {
+  // An incomplete answer proves nothing about what was written.
+  if (incompleteReason(type.folder, "", live)) return false
   return containsExpected(keyed(comparableSnapshot(writableBody(type, proposed))), keyed(comparableSnapshot(writableBody(type, live))))
 }
 
