@@ -47,11 +47,13 @@ const mockAction = (mode) => ({
 })
 
 const port = 9300 + Math.floor(Math.random() * 400)
-const inspectPort = port + 400
+// Keep the inspector range above port 10080, which fetch rejects even on loopback.
+const inspectPort = port + 1000
 const profile = mkdtempSync(join(tmpdir(), "tenuvault-mcp-shots-"))
 mkdirSync(shotsDir, { recursive: true })
 
 const args = [desktopDir, `--remote-debugging-port=${port}`, `--inspect=${inspectPort}`, `--user-data-dir=${profile}`]
+if (process.platform === "darwin") args.push("--use-mock-keychain")
 if (process.platform === "linux") args.push("--no-sandbox", "--ozone-platform=x11")
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE

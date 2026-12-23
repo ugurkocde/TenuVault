@@ -91,7 +91,8 @@ if (updatePolicy?.error) {
 
 const licenseKey = process.argv[3] ? readFileSync(process.argv[3], "utf8").trim() : null
 const port = 9300 + Math.floor(Math.random() * 500)
-const inspectorPort = port + 500
+// Keep the inspector range above port 10080, which fetch rejects even on loopback.
+const inspectorPort = port + 1000
 const profile = mkdtempSync(join(tmpdir(), "tenuvault-smoke-"))
 mkdirSync(shotsDir, { recursive: true })
 
