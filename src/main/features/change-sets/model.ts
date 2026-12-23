@@ -331,8 +331,8 @@ function keyed(value: Json): Json {
   return value
 }
 
-/** Types whose new objects are listed property by property. */
-const READ_IN_FULL = new Set(["PowerShellScripts", "ShellScripts", "Remediations", "FeatureUpdateProfiles"])
+/** Scripts and feature updates: reviewed property by property when new, and checked for their write permission first. */
+export const READ_IN_FULL = new Set(["PowerShellScripts", "ShellScripts", "Remediations", "FeatureUpdateProfiles"])
 
 /** Longest part of a script shown on one side of a difference. */
 const MAX_SCRIPT_DIFF = 1500
@@ -361,7 +361,15 @@ function scriptDifference(before: Json | undefined, after: Json | undefined): { 
   const lines = sides.map((side) => side?.text.split(/\r?\n/) ?? [])
   const [from, to] = lines as [string[], string[]]
   // The same lines: only the encoding or the line ends differ, which can stop a script on macOS.
-  if (a && b && from.length === to.length && from.every((line, index) => line === to[index])) return { before: a.format, after: b.format, cut: false }
+  if (a && b && from.length === to.length && from.every((line, index) => line === to[index])) {
+    if (a.format !== b.format) return { before: a.format, after: b.format, cut: false }
+    // Mixed line ends on both sides: name the first line whose end changed.
+    const endings = (side: { text: string }): string[] => side.text.match(/\r?\n/g) ?? []
+    const [was, is] = [endings(a), endings(b)]
+    const line = was.findIndex((end, index) => end !== is[index])
+    const name = (end: string | undefined) => `[${line + 1}] ${end === "\r\n" ? "CRLF" : "LF"}`
+    return line < 0 ? undefined : { before: name(was[line]), after: name(is[line]), cut: false }
+  }
   let first = 0
   let last = 0
   if (a && b) {

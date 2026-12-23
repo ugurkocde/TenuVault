@@ -8,6 +8,8 @@ import { Link } from "react-router-dom"
 import { CheckCircle2, ChevronDown, ChevronRight, Eye, History, RotateCcw, ShieldCheck, XCircle } from "lucide-react"
 import { Button } from "~/components/ui/button"
 import { Chip } from "~/components/dashboard/tiles"
+import { assignmentText } from "../../lib/assignment-text"
+import type { Item } from "../../../shared/intune/registry"
 import { toast } from "../../lib/toast"
 import { ConfirmWriteDialog } from "./ConfirmWriteDialog"
 import { DiffList } from "./DiffList"
@@ -85,6 +87,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
     try { setPreview(await reviewActions!.preview()) } catch { setPreview(null) }
   }
   const step = stepOf(changeSet, preview)
+  const inWords = (list: Item[]) => list.map((assignment) => assignmentText(assignment, {}, {})).join("; ") || ui("common.noneInline")
   const creator = changeSetCreator(changeSet)
   const sourceVersion = sourceLabel ?? changeSet.sourceVersion
   // A stale change set is finished; only a new preview of the change creates a reviewable one.
@@ -164,6 +167,10 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
                     {result?.message && <p className="text-gray-700 dark:text-gray-300 text-pretty">{uiKnown(result.message)}</p>}
                     {live?.blockers.map((line, index) => <p key={`b${index}`} className="text-red-700 dark:text-red-400 text-pretty">{uiKnown(line)}</p>)}
                     {live?.warnings.map((line, index) => <p key={`w${index}`} className="text-amber-800 dark:text-amber-300 text-pretty">{uiKnown(line)}</p>)}
+                    {operation.folder === "Remediations" && live?.assignments && <>
+                      {operation.action === "update" && <p className="text-pretty text-gray-700 dark:text-gray-300">{live.assignments.current ? ui("sync.assignmentsNowTargets", { targets: inWords(live.assignments.current) }) : ui("sync.assignmentsNowUnread")}</p>}
+                      <p className="text-pretty text-gray-700 dark:text-gray-300">{ui("sync.assignmentsAfterTargets", { targets: inWords(live.assignments.proposed) })}</p>
+                    </>}
                     <p className="text-xs text-gray-500 text-pretty">{live ? ui("shared.differenceAgainstTheLiveTenant") : ui("shared.differenceRecordedWhenTheChange")}</p>
                     <DiffList friendly={changeSet.origin?.workflow === "custom-baseline" || changeSet.origin?.workflow === "baseline-upgrade"} entries={live?.diff ?? operation.diff} truncated={live?.diffTruncated ?? operation.diffTruncated} {...(settingNames ? { names: settingNames } : {})} />
                   </div>

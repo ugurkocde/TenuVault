@@ -322,6 +322,17 @@ export function restorePermissionBlocker(folder: string, granted: GrantedPermiss
   return `Restoring ${what} needs the ${describeRequirement(needed, granted.permissions)} permission. ${restoreAccessGuidance(clientId)}`
 }
 
+/** Why the permissions cannot write one of these folders; undefined when they can or are not known. */
+export function writePermissionBlocker(folders: readonly string[], granted: GrantedPermissions | undefined, clientId?: string): string | undefined {
+  if (!granted) return undefined
+  const needed = folders.flatMap((folder) => {
+    const need = moduleForFolder(folder)?.part.restore[granted.kind]
+    return need && need !== "unsupported" ? need : []
+  })
+  const missing = describeRequirement([...new Map(needed.map((group) => [group.join("|"), group])).values()], granted.permissions)
+  return missing ? `These changes need the ${missing} permission. Nothing was written. ${restoreAccessGuidance(clientId)}` : undefined
+}
+
 /**
  * What the sign-in mode needs to read this folder: "unsupported" when only the other mode can read
  * it, and undefined for a folder that belongs to no module.

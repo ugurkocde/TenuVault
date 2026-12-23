@@ -141,6 +141,19 @@ describe("Sync review of assignments", () => {
     return reviewRows(planned, { assignmentNames: names, changeSet: { operations: [{ key: "op-1", diff: [], diffTruncated: false, blockers: [], warnings: [], ...(assignments ? { assignments } : {}) }] } } as never)[0]!
   }
 
+  it("names when a remediation runs, so a changed schedule shows", () => {
+    const remediation = (runRemediationScript: boolean, runSchedule: Record<string, unknown> | null) => ({ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: "g-1" }, runRemediationScript, runSchedule })
+    const kind = (name: string, rest: Record<string, unknown>) => ({ "@odata.type": `#microsoft.graph.deviceHealthScript${name}Schedule`, ...rest })
+    const shown = row({
+      current: [remediation(false, kind("Daily", { interval: 1, time: "01:00:00.0000000", useUtc: false })), remediation(true, null)],
+      proposed: [remediation(true, kind("Hourly", { interval: 2 })), remediation(true, kind("RunOnce", { interval: 1, date: "2026-12-24", time: "02:30:00.0000000", useUtc: true }))], same: false,
+    })
+    expect(shown.assignments).toEqual({
+      current: ["Pilot, every day at 01:00 device time, detection only", "Pilot, no schedule, runs the remediation script"],
+      proposed: ["Pilot, every 2 hours, runs the remediation script", "Pilot, once on 2026-12-24 at 02:30 UTC, runs the remediation script"], same: false,
+    })
+  })
+
   it("never calls a copy that changes only the assignments unchanged, and names what it writes", () => {
     expect(row({ current: [devices], proposed: [group], same: false })).toMatchObject({
       kind: "update", assignments: { current: ["All devices"], proposed: ["Excluded: Pilot, filter Corporate (include)"], same: false },

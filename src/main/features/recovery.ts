@@ -1,6 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { GraphCall } from "../../portal/lib/policies/graph-restore"
 import { graphCaller } from "../../portal/lib/policies/graph-restore"
+import { writePermissionBlocker } from "../../shared/services/modules"
+import { grantedPermissions } from "../../shared/services/token"
 import { INTERNAL_API_ORIGIN } from "../../shared/constants"
 import type { Plan } from "../../shared/plans"
 import type { ChangeSetRecord } from "./change-sets/model"
@@ -8,6 +10,7 @@ import { asAdministrator } from "../api/execution-metadata"
 import { apiBody, type FeatureDeps, type RecoveryScope, type TenantProfile } from "./deps"
 import { DOMAINS } from "./domains"
 import type { TenantRecords } from "./records"
+import { FeatureError } from "./route"
 
 /**
  * Recovery authorization: rolling back a change set that was applied while the tenant was
@@ -112,7 +115,7 @@ const GRAPH_SCOPE = "https://graph.microsoft.com/.default"
 /** The Graph and app route dependencies of the roadmap workflows, with recovery authorization. */
 export function featureAccess(options: FeatureAccessOptions): Pick<FeatureDeps, "graph" | "api"> {
   return {
-    graph: async (tenantId, { journal, recovery, person } = {}): Promise<GraphCall> => {
+    graph: async (tenantId, { journal, recovery, person, writes } = {}): Promise<GraphCall> => {
       if (recovery) {
         if (!recoverable(options.records, tenantId, recovery)) refuse()
         await options.license.requireRecovery(tenantId)
@@ -124,7 +127,14 @@ export function featureAccess(options: FeatureAccessOptions): Pick<FeatureDeps, 
       const source = person && options.personToken ? options.personToken : options.tokenFor
       const request = (fresh?: true) => fresh ? source(tenantId, clientId, GRAPH_SCOPE, fresh) : source(tenantId, clientId, GRAPH_SCOPE)
       const tokenOf = (fresh?: true) => journal || recovery ? asAdministrator(tenantId, () => request(fresh)) : request(fresh)
-      const token = await tokenOf()
+      let token = await tokenOf()
+      if (writes?.length) {
+        const missing = () => writePermissionBlocker(writes, grantedPermissions(token.accessToken), clientId)
+        // Access that was added a moment ago is not in a token from before.
+        if (missing()) token = await tokenOf(true)
+        const reason = missing()
+        if (reason) throw new FeatureError(reason, 403)
+      }
       return graphCaller(token.accessToken, options.fetch, {
         tenant: journal ? tenantId.toLowerCase() : undefined,
         retryForbiddenWrite: () => options.restoreAccessRecentlyVerified?.(tenantId) === true,

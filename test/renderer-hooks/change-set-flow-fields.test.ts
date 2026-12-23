@@ -42,6 +42,17 @@ describe("ChangeSetFlow decision fields and apply wording", () => {
     expect(container.textContent).toContain("Decision note")
   })
 
+  it("shows when a remediation runs before and after the write", async () => {
+    const assignment = (interval: number) => ({ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: "g-1" }, runRemediationScript: true, runSchedule: { "@odata.type": "#microsoft.graph.deviceHealthScriptHourlySchedule", interval } })
+    const operation = { key: "op-1", folder: "Remediations", action: "update", name: "Fix it", targetId: "t", source: null, setsAssignments: true, diff: [], diffTruncated: false }
+    const live = { ...operation, blockers: [], warnings: [], assignments: { current: [assignment(24)], proposed: [assignment(1)], same: false } }
+    const { container, click } = await render({ changeSet: { ...changeSet("in-review"), operations: [operation] }, actions: { preview: async () => ({ ...preview, operations: [live] }) } })
+    await click("Review against the live tenant")
+    if (!container.textContent!.includes("every 24 hours")) await click("Fix it")
+    expect(container.textContent).toContain("every 24 hours")
+    expect(container.textContent).toContain("every hour, runs the remediation script")
+  })
+
   it("leaves both out with decisionFields false", async () => {
     const { container, click } = await render({ changeSet: changeSet("in-review"), decisionFields: false })
     await click("Review against the live tenant")

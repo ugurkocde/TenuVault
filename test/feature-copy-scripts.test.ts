@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { routes as promotionRoutes } from "../src/main/features/promotion"
 import { routes as syncRoutes } from "../src/main/features/sync"
 import { diffConfigurations } from "../src/main/features/change-sets/model"
+import { featureAccess } from "../src/main/features/recovery"
 import { typeForFolder, type Item } from "../src/shared/intune/registry"
 import { call, fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
 import { FakeTenant, wire } from "./feature-change-sets-fakes"
@@ -49,7 +50,7 @@ function setup(folder: Folder, extra: Partial<Item> = {}) {
     expect((await sync({ tenantId: TENANT_B, action: "rollback-approve", id, contentHash: review.contentHash, targetFingerprint: review.targetFingerprint })).status).toBe(200)
     expect((await sync({ tenantId: TENANT_B, action: "rollback-apply", id, contentHash: review.contentHash, confirm: true })).body.changeSet.status).toBe("applied")
   }
-  return { source, target, policy, copies, plan, apply, rollback, promote, sync }
+  return { deps, source, target, policy, copies, plan, apply, rollback, promote, sync }
 }
 
 describe("copying scripts, remediations and feature updates", () => {
@@ -158,6 +159,32 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(context.copies()[0]).toMatchObject(edit)
   })
 
+  it("writes nothing of a mixed copy when the permission for scripts is missing", async () => {
+    const context = setup("PowerShellScripts")
+    const other = context.source.addOther("windowsFeatureUpdateProfiles", { displayName: "First", ...structuredClone(TYPES.FeatureUpdateProfiles.object) as unknown as Partial<Item> })
+    const { promotion } = await context.plan({ items: [{ sourceId: other.id, folder: "FeatureUpdateProfiles" }, { sourceId: context.policy.id, folder: "PowerShellScripts" }] })
+    const { contentHash, targetFingerprint } = (await context.sync({ tenantId: TENANT_B, action: "preview", id: promotion.id })).body.changeSet
+    expect((await context.sync({ tenantId: TENANT_B, action: "approve", id: promotion.id, contentHash, targetFingerprint, backup: "new" })).status).toBe(200)
+    const graph = context.deps.graph
+    const token = (scp: string) => `x.${Buffer.from(JSON.stringify({ scp })).toString("base64url")}.x`
+    let scopes = "DeviceManagementConfiguration.ReadWrite.All DeviceManagementScripts.Read.All"
+    let refreshed = 0
+    const access = featureAccess({
+      license: { requireEntitlement: async () => "pro", requireRecovery: async () => "pro" } as never, records: context.deps.records, signedInClient: () => "33333333-3333-4333-8333-333333333333",
+      tokenFor: async (_tenant, _client, _scope, fresh) => { if (fresh) refreshed++; return { accessToken: token(scopes) } }, fetch, dispatch: async () => Response.json({}), tenantProfile: () => null,
+    })
+    context.deps.graph = async (tenantId, options) => { await access.graph(tenantId, options); return graph(tenantId, options) }
+    const apply = () => context.sync({ tenantId: TENANT_B, action: "apply", id: promotion.id, contentHash, confirm: true })
+    const refused = await apply()
+    expect(refused.status).toBe(403)
+    expect(refused.body.error).toContain("These changes need the DeviceManagementScripts.ReadWrite.All permission. Nothing was written.")
+    expect(refreshed).toBe(1)
+    expect(context.target.writeCount()).toBe(0)
+    // The approval stays, so the copy can go on once the permission was added.
+    scopes = scopes.replace("Scripts.Read.All", "Scripts.ReadWrite.All")
+    expect((await apply()).body.changeSet.status).toBe("applied")
+  })
+
   it("lists a new script property by property, with its text", async () => {
     const { preview } = await setup("PowerShellScripts").apply()
     expect(preview.operations[0].diff).toEqual(expect.arrayContaining([
@@ -179,6 +206,7 @@ describe("copying scripts, remediations and feature updates", () => {
     // Line ends and encoding are invisible in the text.
     expect(diff("a\nb", "a\r\nb")).toEqual({ before: "UTF-8, LF", after: "UTF-8, CRLF", truncated: false })
     expect(diff("a", Buffer.from("\ufeffa", "utf16le"))).toEqual({ before: "UTF-8, LF", after: "UTF-16 LE, LF", truncated: false })
+    expect(diff("#!/bin/sh\necho\r\nexit", "#!/bin/sh\r\necho\nexit")).toEqual({ before: "[1] LF", after: "[1] CRLF", truncated: false })
     // A difference late in a long line stays visible.
     const long = "x".repeat(3000)
     expect(diff(`${long}1`, `${long}2`)).toEqual({ before: `[1] ...${"x".repeat(100)}1`, after: `[1] ...${"x".repeat(100)}2`, truncated: false })

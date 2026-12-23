@@ -19,6 +19,7 @@ import { groupState } from "../promotion/targets"
 import { requirePreChangeBackup } from "./backup"
 import { createListingMemo, GraphReadError, observe, readBack, readCurrent, sameNameIds, writeOperation, type Observation } from "./graph"
 import {
+  READ_IN_FULL,
   assignmentTargets,
   combinedFingerprint,
   containsRedaction,
@@ -810,7 +811,10 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
       graph = await reader(deps, tenant, recoveryScope(record))
       // Acquired before anything is marked as applying: a sign-in or plan failure here hands
       // the change set back through the catch below instead of leaving it stuck in "applying".
-      writer = gatedGraph(await deps.graph(tenant, recovery ? { journal: true, recovery: recoveryScope(record) } : { journal: true }), record.origin.workflow, tenantId, recovery)
+      // Scripts need a permission of their own, so without this check a mixed change set could stop halfway.
+      const folders = [...new Set(record.operations.map((operation) => operation.folder))]
+      const writes = folders.some((folder) => READ_IN_FULL.has(folder)) ? { writes: folders } : {}
+      writer = gatedGraph(await deps.graph(tenant, recovery ? { journal: true, recovery: recoveryScope(record), ...writes } : { journal: true, ...writes }), record.origin.workflow, tenantId, recovery)
       requireCisChangeSetEnabled(record.origin.workflow, tenantId, recovery)
       gated = gatedGraph(graph, record.origin.workflow, tenantId, recovery)
       const checkGroups = async () => {
