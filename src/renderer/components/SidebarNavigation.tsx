@@ -68,7 +68,7 @@ export function NavFoldGroup({ id: group, label, open, holdsActive, activeLabel,
         aria-expanded={open}
         aria-controls={`nav-items-${group}`}
         onClick={onToggle}
-        className="relative z-[1] mt-2 flex min-h-6 w-full items-center gap-1 border-t px-2.5 pb-1 pt-2 text-left text-xs font-semibold text-foreground motion-safe:transition-colors hover:text-foreground"
+        className="relative z-[1] mt-2 flex min-h-6 w-full items-center gap-1 px-2.5 pb-1 pt-2 text-left text-xs font-semibold text-foreground motion-safe:transition-colors hover:text-foreground"
       >
         {ui(label)}
         {!open && holdsActive && activeLabel && <span className="ml-1 truncate rounded-full bg-primary px-2 py-0.5 font-medium text-primary-foreground"> {activeLabel}</span>}

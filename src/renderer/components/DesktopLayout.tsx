@@ -506,7 +506,7 @@ export function DesktopLayout() {
 
         <SidebarPages />
         <OibJobIndicator />
-        <div className="mx-3 border-t pb-2 pt-1">
+        <div className="mx-3 pb-2 pt-1">
           <UpdateSidebarLabel />
           <div className="tv-footer flex items-center justify-between gap-1">
             <Link to="/portal/settings" className={sidebarLinkClass(pathname === "/portal/settings" || pathname.startsWith("/portal/settings/"))}>
