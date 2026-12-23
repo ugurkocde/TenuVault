@@ -8,6 +8,7 @@ import { deferredPrivilegedRestore, DEFERRED_RESTORE_MESSAGE } from "./directory
  * Paths are relative to https://graph.microsoft.com/beta/, or to the version a type names.
  */
 
+import { sameSnapshot } from "./compare"
 import { ENTRA_TYPES } from "./entra"
 import { COMPLIANCE_SETTING_KEYS, COMPLIANCE_SETTINGS_ID, complianceSettingChanges, complianceSettingsUpdate } from "./compliance-settings"
 import { createState, isMicrosoftManaged, MICROSOFT_MANAGED, policyBody, policyChanges, policyWarnings, replaceState, strengthBody, strengthUpdate } from "./conditional-access"
@@ -1208,7 +1209,7 @@ export const INTUNE_TYPES: IntuneType[] = [
     restorable: cloudPcCreateBlocker,
     // Both need a further role to change, so they are only sent when they differ.
     update: (payload, _snapshot, current) => [patch(Object.fromEntries(PROVISIONING_POLICY_CHANGEABLE.filter((key) => key in payload && !hasUnknownEnum(payload[key]!)
-      && !((key === "autopatch" || key === "autopilotConfiguration") && key in current && JSON.stringify(payload[key] ?? null) === JSON.stringify(current[key] ?? null))).map((key) => [key, payload[key] ?? null])) as Item)],
+      && !((key === "autopatch" || key === "autopilotConfiguration") && key in current && sameSnapshot(payload[key], current[key]))).map((key) => [key, payload[key] ?? null])) as Item)],
     // Graph derives the geography and region group of a named Azure region or a network connection. With an automatic region they are the
     // admin's own choice, such as for data residency, and the only record of it.
     prepare: (payload) => Array.isArray(payload.domainJoinConfigurations)

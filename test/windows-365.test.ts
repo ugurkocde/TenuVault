@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+import { copyableHalf } from "../src/shared/backup-companion"
+import { managedResult } from "../src/main/managed-backup/worker"
 import { manifestCoverage } from "../src/shared/backup-outcomes"
 import { INTUNE_TYPES, typeForFolder } from "../src/shared/intune/registry"
 import { unresolvedDependencies } from "../src/shared/intune/dependencies"
@@ -65,6 +67,28 @@ describe("Windows 365 backups", () => {
     })
     const job = await run.run({ scope: { excluded: [...scope.excluded, "DeviceConfigurations"] }, trigger: "scheduled" })
     expect(await run.manifest(job)).toMatchObject({ Status: "Success", Failures: 0, Coverage: "Complete" })
+  })
+
+  it.each([
+    ["licensed", ["CloudPC.Read.All"], {}],
+    ["without a license", ["CloudPC.Read.All"], Object.fromEntries(paths.map(path => [path, accessDenied]))],
+    ["without the permission", [], {}],
+  ] as Array<[string, string[], Record<string, GraphRoute>]>)("keeps secondary copies of a default Backup Reader with Windows 365 on, %s", async (_name, roles, routes) => {
+    const reader = jwt({ roles: [...roles, "DeviceManagementConfiguration.Read.All"] })
+    const prepareCopy = vi.fn()
+    const run = fixture(scriptedGraph(routes), {
+      services: () => enabled, prepareCopy,
+      unattendedTokens: () => ({ mode: "app-only", graph: async () => reader, storage: async () => reader, excludedTypes: async () => ["DeviceCategories"] }),
+    })
+    const job = await run.run({ scope: { excluded: scope.excluded.filter(folder => folder !== "DeviceCategories") }, trigger: "scheduled" })
+    const manifest = await run.manifest(job)
+    expect(manifest).toMatchObject({ Status: "Success", Coverage: "Incomplete" })
+    expect(copyableHalf(manifest)).toBe(true)
+    expect(managedResult(job)).toBe("Completed")
+    expect(prepareCopy).toHaveBeenCalledOnce()
+    // A refusal of one list only is still a gap.
+    const refused = { Folder: types[0]!.folder, Outcome: "skipped", Cause: "permission", Reason: "Refused.", Status: 403 }
+    expect(copyableHalf({ ...manifest, SkippedTypes: [types[0]!.folder], Outcomes: [...manifest.Outcomes.filter((entry: { Folder: string }) => entry.Folder !== types[0]!.folder), refused] })).toBe(false)
   })
 
   it("reports a role skip when another Windows 365 list was read, even if it was empty", async () => {
@@ -206,6 +230,9 @@ describe("Windows 365 restore plans", () => {
     const autopatch = { ...snapshot, autopatch: { autopatchGroupId: null } }
     expect(buildUpdatePlan(types[0]!, autopatch, "current", { current: autopatch })[0]!.body).toEqual({ displayName: "Example" })
     expect(buildUpdatePlan(types[0]!, autopatch, "current", { current: { ...autopatch, autopatch: { autopatchGroupId: "group" } } })[0]!.body).toEqual({ displayName: "Example", autopatch: { autopatchGroupId: null } })
+    const settings = { devicePreparationProfileId: "profile", applicationTimeoutInMinutes: 30, onFailureDeviceAccessDenied: false }
+    const reordered = { onFailureDeviceAccessDenied: false, devicePreparationProfileId: "profile", applicationTimeoutInMinutes: 30 }
+    expect(buildUpdatePlan(types[0]!, { ...snapshot, autopilotConfiguration: settings }, "current", { current: { ...snapshot, autopilotConfiguration: reordered } })[0]!.body).toEqual({ displayName: "Example" })
     expect(types[2]!.warnings!({ conditions: [{ conditionCategory: "unknownFutureValue" }] }, {}, {})).toHaveLength(1)
     const setting = { ...snapshot, resetEnabled: true, provisioningSourceType: "unknownFutureValue", crossRegionDisasterRecoverySetting: { crossRegionDisasterRecoveryEnabled: true, disasterRecoveryType: "unknownFutureValue" } }
     expect(restoreBlocker(types[1]!, setting)).toContain("does not hold every value")

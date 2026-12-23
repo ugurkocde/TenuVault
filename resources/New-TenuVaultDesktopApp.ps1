@@ -52,7 +52,7 @@
 
 .PARAMETER Areas
     Areas included only on request: Windows365 for Intune, and Groups and UsersAndDevices for Entra.
-    Groups and UsersAndDevices hold personal data. Needs Entra in -Services. An empty list is
+    Groups and UsersAndDevices hold personal data and need Entra in -Services. An empty list is
     refused; leave the parameter out to back up none of these areas.
 
 .PARAMETER IncludeGroupRead

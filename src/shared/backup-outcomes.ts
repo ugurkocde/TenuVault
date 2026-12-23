@@ -77,6 +77,12 @@ export const WINDOWS_365_CLOUD_PERMISSION = "Windows 365 was not read. The manag
 /** What says nothing about a run: an optional product the tenant does not have, or the part of it that only a signed-in admin can read. */
 const optionalSkip = (type: TypeOutcome) => type.outcome === "skipped" && (type.cause === "license" || type.cause === "signedIn") && !!typeForFolder(type.folder)?.optionalAvailabilityReason
 
+/** The same in a manifest entry, and an optional product left out for a permission nobody granted, before any request. */
+export function expectedOptionalSkip(entry: { Folder?: unknown; Outcome?: unknown; Cause?: unknown; Status?: unknown; Saved?: unknown } | null | undefined): boolean {
+  return entry?.Outcome === "skipped" && typeof entry.Folder === "string" && !!typeForFolder(entry.Folder)?.optionalAvailabilityReason && !entry.Saved
+    && (entry.Cause === "license" || entry.Cause === "signedIn" || (entry.Cause === "permission" && entry.Status === undefined))
+}
+
 export function coverageOf(types: readonly TypeOutcome[]): Coverage {
   return types.every(type => type.outcome === "saved" || type.outcome === "notConfigured" || optionalSkip(type)) ? "complete" : "incomplete"
 }

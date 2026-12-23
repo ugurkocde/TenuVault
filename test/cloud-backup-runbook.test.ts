@@ -19,7 +19,7 @@ import { comparisonCoverage } from "../src/shared/intune/backup-read-coverage"
 import { comparableSnapshot } from "../src/shared/intune/compare"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
 import { COMPLIANCE_SETTING_KEYS, COMPLIANCE_SETTINGS_ID } from "../src/shared/intune/compliance-settings"
-import { WINDOWS_365_CLOUD_PERMISSION } from "../src/shared/backup-outcomes"
+import { manifestCoverage, skipReason, WINDOWS_365_CLOUD_PERMISSION } from "../src/shared/backup-outcomes"
 import { PLAIN_CLOUD_RUNBOOK, cloudRunbookNeedsUpgrade, cloudStatusBlobName, parseCloudSetup, parseCloudStatus } from "../src/shared/cloud-backup"
 import { resolveBackupOwnership } from "../src/shared/backup-ownership"
 import { BACKUP_OWNER_FILE } from "../src/shared/constants"
@@ -756,6 +756,7 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
     const folders = ["CloudPcProvisioningPolicies", "CloudPcUserSettings", "CloudPcNetworkConnections"]
     expect(metadata).toMatchObject({ Status: "Success", Coverage: "Complete", Failures: 0, SkippedTypes: folders, AppOnlyExcludedTypes: expect.arrayContaining(["CloudPcAlertRules"]) })
     expect(metadata.Outcomes.filter((outcome: { Folder: string }) => folders.includes(outcome.Folder))).toEqual(folders.map(Folder => expect.objectContaining({ Folder, Outcome: "skipped", Cause: "license" })))
+    expect(manifestCoverage(metadata)).toMatchObject({ coverage: "complete", signedInOnly: ["CloudPcAlertRules"], notReadReasons: { CloudPcAlertRules: skipReason("signedIn", { service: "", mode: "app-only", settingsPage: "" }) } })
     const withoutConsent = runs.find(entry => entry.scenario === "windows365-no-consent")!
     expect(windows365Requests(withoutConsent)).toEqual([])
     expect(withoutConsent.output).toContain(WINDOWS_365_CLOUD_PERMISSION)

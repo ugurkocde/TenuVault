@@ -3695,6 +3695,10 @@ function Invoke-TvBackup {
     foreach ($type in $types) {
         $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "failed"; Saved = 0; Error = "The backup stopped before this type was read in full." }
     }
+    # Left out by design, with the reason the app shows for a Backup Reader. It does not count as a gap.
+    foreach ($type in $signedInOnly) {
+        $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "skipped"; Cause = "signedIn"; Reason = "Microsoft Graph lets only a signed-in admin read this type, so the Backup Reader leaves it out. Manual backups include it." }
+    }
     $skippedTypes = [System.Collections.Generic.List[string]]::new()
     $failedTypes = [System.Collections.Generic.List[string]]::new()
     $failures = 0
