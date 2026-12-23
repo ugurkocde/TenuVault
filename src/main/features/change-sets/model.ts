@@ -373,7 +373,7 @@ function scriptText(value: Json | undefined): { text: string; format: string } |
 }
 
 /** Characters nobody sees, or that turn the reading direction, by their code: they can hide what a script does. */
-const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\u00a0\u2028\u2029]/gu, (character) =>
+const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]|(?! )\p{Zs}/gu, (character) =>
   character === "\n" || character === "\t" ? character : `<U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`)
 
 /** The first line, of those both scripts have in common at their start or end, whose line end changed. */

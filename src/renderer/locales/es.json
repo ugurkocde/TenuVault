@@ -13217,6 +13217,7 @@
     "targetObjectNewObject": "Objeto de destino: objeto nuevo.",
     "theTargetIsReadAgain": "Primero se vuelve a leer el destino; cualquier cambio posterior a la aprobación detiene la aplicación y requiere una nueva revisión.",
     "thisChangeSetIsStale": "Este conjunto de cambios está obsoleto y ya no se puede aprobar ni aplicar. Vuelva a obtener la vista previa del cambio para crear un nuevo conjunto de cambios.",
+    "thisRollbackIsStale": "El inquilino cambió después de aprobar esta reversión, por lo que no se aplicó. Rechácela y créela de nuevo.",
     "thisWritesToTheTenant": "Esto escribe en el inquilino <strong>{{tenantName}}</strong>.",
     "ticketTicket": "Ticket {{ticket}}.",
     "verifiedOperationsAreNeverWritten": "Las operaciones verificadas nunca se vuelven a escribir. Las inciertas se concilian con el estado actual antes de cualquier escritura.",

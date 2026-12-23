@@ -380,6 +380,7 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(diff("#!/bin/sh\r\necho a\nexit 0", "#!/bin/sh\r\necho a\ncurl x\r\nexit 0")).toEqual({ before: "", after: "[3] curl x\u240d", truncated: false })
     // What nobody would see, or what turns the reading direction, is named.
     expect(diff("#!/bin/sh\n\techo a", "#!/bin/sh\n\techo a\u200b\u202e\r")).toEqual({ before: "[2] \techo a", after: "[2] \techo a<U+200B><U+202E><U+000D>", truncated: false })
+    expect(diff("echo a", "echo\u2003a\ufe0f\u3164\u2800\u{e0100}")).toEqual({ before: "[1] echo a", after: "[1] echo<U+2003>a<U+FE0F><U+3164><U+2800><U+E0100>", truncated: false })
     const similar = "y".repeat(300)
     expect(diff(`${similar}1`, `${similar}2\n${similar}1`)).toEqual({ before: "", after: `[1] ${similar}2`, truncated: false })
     // A script in the system code page, as older editors save it.

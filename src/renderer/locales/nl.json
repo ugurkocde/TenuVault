@@ -13217,6 +13217,7 @@
     "targetObjectNewObject": "Doelobject: nieuw object.",
     "theTargetIsReadAgain": "Het doel wordt eerst opnieuw gelezen; elke wijziging sinds de goedkeuring stopt het toepassen en vereist een nieuwe controle.",
     "thisChangeSetIsStale": "Deze wijzigingenset is verouderd en kan niet meer worden goedgekeurd of toegepast. Bekijk opnieuw een voorbeeld van de wijziging om een nieuwe wijzigingenset te maken.",
+    "thisRollbackIsStale": "De tenant is gewijzigd nadat deze terugdraaiing was goedgekeurd, dus deze is niet toegepast. Wijs deze af en maak deze opnieuw.",
     "thisWritesToTheTenant": "Hiermee wordt naar de tenant <strong>{{tenantName}}</strong> geschreven.",
     "ticketTicket": "Ticket {{ticket}}.",
     "verifiedOperationsAreNeverWritten": "Geverifieerde bewerkingen worden nooit opnieuw geschreven. Onzekere bewerkingen worden aan de hand van de livestatus afgestemd voordat er iets wordt geschreven.",

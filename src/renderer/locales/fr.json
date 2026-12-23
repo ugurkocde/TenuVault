@@ -13217,6 +13217,7 @@
     "targetObjectNewObject": "Objet cible : nouvel objet.",
     "theTargetIsReadAgain": "La cible est d'abord relue ; toute modification depuis l'approbation arrête l'application et nécessite un nouvel examen.",
     "thisChangeSetIsStale": "Cet ensemble de modifications est obsolète et ne peut plus être approuvé ni appliqué. Affichez à nouveau l'aperçu de la modification pour créer un nouvel ensemble de modifications.",
+    "thisRollbackIsStale": "Le locataire a changé après l'approbation de cette restauration ; elle n'a donc pas été appliquée. Refusez-la, puis créez-la de nouveau.",
     "thisWritesToTheTenant": "Cette action écrit dans le locataire <strong>{{tenantName}}</strong>.",
     "ticketTicket": "Ticket {{ticket}}.",
     "verifiedOperationsAreNeverWritten": "Les opérations vérifiées ne sont jamais réécrites. Les opérations incertaines sont rapprochées de l'état actuel avant toute écriture.",

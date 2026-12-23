@@ -13217,6 +13217,7 @@
     "targetObjectNewObject": "Hedef nesne: yeni nesne.",
     "theTargetIsReadAgain": "Önce hedef yeniden okunur; onaydan sonraki herhangi bir değişiklik uygulamayı durdurur ve yeni bir inceleme gerektirir.",
     "thisChangeSetIsStale": "Bu değişiklik kümesi eski ve artık onaylanamaz veya uygulanamaz. Yeni bir değişiklik kümesi oluşturmak için değişikliği yeniden önizleyin.",
+    "thisRollbackIsStale": "Bu geri alma onaylandıktan sonra kiracı değişti; bu nedenle uygulanmadı. Reddedin ve yeniden oluşturun.",
     "thisWritesToTheTenant": "Bu işlem şu kiracıya yazar: <strong>{{tenantName}}</strong>.",
     "ticketTicket": "Bilet {{ticket}}.",
     "verifiedOperationsAreNeverWritten": "Doğrulanmış işlemler hiçbir zaman yeniden yazılmaz. Belirsiz olanlar, herhangi bir yazmadan önce canlı duruma göre uzlaştırılır.",

@@ -137,7 +137,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
         ))}
       </ol>
 
-      {changeSet.status === "stale" && <p className="rounded-2xl bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 text-pretty">{ui("shared.thisChangeSetIsStale")}</p>}
+      {changeSet.status === "stale" && <p className="rounded-2xl bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 text-pretty">{staleRollback ? ui("shared.thisRollbackIsStale") : ui("shared.thisChangeSetIsStale")}</p>}
       {staleRollback && rejectButton}
       {changeSet.lastError && <p className="rounded-2xl bg-red-50 p-3 text-sm text-red-800 dark:bg-red-950/40 dark:text-red-300 text-pretty">{uiKnown(copyMessage(changeSet.lastError))}</p>}
 

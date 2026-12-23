@@ -63,6 +63,7 @@ describe("ChangeSetFlow decision fields and apply wording", () => {
     expect(reject).toHaveBeenCalledTimes(1)
     act(() => roots.pop()!.unmount())
     const stale = await render({ changeSet: { ...changeSet("stale"), kind: "rollback" }, actions: { preview: async () => preview, reject } })
+    expect(stale.container.textContent).toContain("Reject it, then create it again.")
     await stale.click("Reject")
     expect(reject).toHaveBeenCalledTimes(2)
     act(() => roots.pop()!.unmount())

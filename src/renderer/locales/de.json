@@ -13217,6 +13217,7 @@
     "targetObjectNewObject": "Zielobjekt: neues Objekt.",
     "theTargetIsReadAgain": "Das Ziel wird zuerst erneut gelesen. Jede Änderung seit der Genehmigung stoppt das Anwenden und erfordert eine neue Prüfung.",
     "thisChangeSetIsStale": "Dieser Änderungssatz ist veraltet und kann nicht mehr genehmigt oder angewendet werden. Zeigen Sie die Vorschau der Änderung erneut an, um einen neuen Änderungssatz zu erstellen.",
+    "thisRollbackIsStale": "Der Mandant wurde geändert, nachdem dieses Rollback genehmigt wurde, daher wurde es nicht angewendet. Lehnen Sie es ab, und erstellen Sie es neu.",
     "thisWritesToTheTenant": "Dadurch wird in den Mandanten <strong>{{tenantName}}</strong> geschrieben.",
     "ticketTicket": "Ticket {{ticket}}.",
     "verifiedOperationsAreNeverWritten": "Überprüfte Vorgänge werden nie erneut geschrieben. Ungewisse Vorgänge werden vor jedem Schreibvorgang mit dem Livezustand abgeglichen.",

@@ -13217,6 +13217,7 @@
     "targetObjectNewObject": "Target object: new object.",
     "theTargetIsReadAgain": "The target is read again first; any change since approval stops the apply and needs a fresh review.",
     "thisChangeSetIsStale": "This change set is stale and can no longer be approved or applied. Preview the change again to create a new change set.",
+    "thisRollbackIsStale": "The tenant changed after this rollback was approved, so it was not applied. Reject it, then create it again.",
     "thisWritesToTheTenant": "This writes to the tenant <strong>{{tenantName}}</strong>.",
     "ticketTicket": "Ticket {{ticket}}.",
     "verifiedOperationsAreNeverWritten": "Verified operations are never written again. Uncertain ones are reconciled from live state before any write.",
