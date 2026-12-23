@@ -1164,7 +1164,7 @@ describe("Secondary cloud backup copies", () => {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/plain-run.ps1", import.meta.url))
     const runs = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-SecondaryCopyTests"], { encoding: "utf8", timeout: 60_000, maxBuffer: 8 * 1024 * 1024 })
       .trim().split(/\r?\n/).map((line) => JSON.parse(line) as Run & { scenario: string; copyAttempts: number })
-    expect(runs.map((run) => run.scenario)).toEqual(["verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "audit-leftover", "audit-late", "audit-ca-only", "audit-manifest-lost", "off"])
+    expect(runs.map((run) => run.scenario)).toEqual(["verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "audit-leftover", "audit-late", "audit-ca-only", "audit-manifest-lost", "audit-policy-lost", "audit-clock-ahead", "off"])
     // A lost answer for the claim or the manifest does not turn a complete copy into a failed one.
     for (const name of ["manifest-retry", "owner-retry"]) {
       const run = runs.find((entry) => entry.scenario === name)!
@@ -1188,7 +1188,18 @@ describe("Secondary cloud backup copies", () => {
     const failed = JSON.parse(lost.at(-1)!.body!)
     expect(failed).toMatchObject({ Status: "Failed", AuditArchiveWarning: true })
     expect(failed).not.toHaveProperty("AuditArchive")
-    for (const run of runs.filter((entry) => !["manifest-retry", "owner-retry", "audit-leftover", "audit-late", "audit-ca-only", "audit-manifest-lost"].includes(entry.scenario))) {
+    // The archive ends at Microsoft's time when the clock of the worker is ahead.
+    const ahead = runs.find((entry) => entry.scenario === "audit-clock-ahead")!
+    const shifted = JSON.parse(ahead.calls.find((call) => call.method === "Put" && call.uri.startsWith(BACKUP_CONTAINER_URL) && call.uri.endsWith("/metadata.json"))!.body!)
+    expect(shifted).toMatchObject({ Status: "Success", AuditArchiveClockAhead: true })
+    expect(shifted).not.toHaveProperty("AuditArchivePartial")
+    expect(Date.now() - Date.parse(shifted.AuditArchive.to)).toBeGreaterThan(3 * 60 * 60_000 - 1000)
+    expect(ahead.output!.join("\n")).toContain("clock is ahead of Microsoft's time")
+    // The archive never makes up for a missing policy.
+    const short = runs.find((entry) => entry.scenario === "audit-policy-lost")!
+    expect(short.output!.join("\n")).toContain("does not match the completed backup")
+    expect(short.output!.join("\n")).not.toContain("Secondary backup copy verified.")
+    for (const run of runs.filter((entry) => !["manifest-retry", "owner-retry", "audit-leftover", "audit-late", "audit-ca-only", "audit-manifest-lost", "audit-policy-lost", "audit-clock-ahead"].includes(entry.scenario))) {
       const profile = run.scenario === "profile"
       const verified = run.scenario === "verified" || run.scenario === "data-retry" || run.scenario === "audit" || profile
       const primaryWarnings = run.scenario === "primary-warnings"

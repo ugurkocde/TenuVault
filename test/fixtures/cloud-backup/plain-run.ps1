@@ -106,6 +106,8 @@ function Invoke-TvHttp {
             $container = $targetUri.GetLeftPart([UriPartial]::Path) + "/"
             $prefix = [uri]::UnescapeDataString(($targetUri.Query -split "prefix=")[1].Split("&")[0])
             $matching = @($script:backupBlobs.Keys | Where-Object { $_.StartsWith($container + $prefix) } | Sort-Object)
+            # A policy that disappeared from the primary backup before its copy.
+            if ($script:copyScenario -eq "audit-policy-lost" -and $container -notlike "*stcontosorecovery*") { $matching = @($matching | Where-Object { $_ -notlike "*/Baseline*" }) }
             $next = ""
             if ($targetUri.Query -like "*&marker=page%2B2*") {
                 $matching = @($matching | Select-Object -Skip 1)
@@ -213,9 +215,11 @@ if ($SecondaryCopyTests) {
         return $task.Task
     }
     [Environment]::SetEnvironmentVariable("TenuVaultProfileFolders-daily", "DeviceConfigurations")
-    foreach ($scenario in "verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "audit-leftover", "audit-late", "audit-ca-only", "audit-manifest-lost", "off") {
+    foreach ($scenario in "verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "audit", "audit-changed", "audit-leftover", "audit-late", "audit-ca-only", "audit-manifest-lost", "audit-policy-lost", "audit-clock-ahead", "off") {
         $script:ArchiveLimitMinutes = if ($scenario -eq "audit-late") { -1 } else { 170 }
         $script:leftover = $scenario -eq "audit-leftover"
+        # Three hours ahead, as the answers of Microsoft would show it.
+        $script:ClockAheadMs = if ($scenario -eq "audit-clock-ahead") { 10800000.0 } else { 0.0 }
         [Environment]::SetEnvironmentVariable("TenuVaultIncludeConditionalAccess", $(if ($scenario -eq "audit-ca-only") { "true" } else { $null }))
         [Environment]::SetEnvironmentVariable("TenuVaultProfileFolders-caonly", "ConditionalAccessPolicies")
         [Environment]::SetEnvironmentVariable("TenuVaultArchiveIntuneAudit", $(if ($scenario -like "audit*") { "true" } else { $null }))

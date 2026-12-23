@@ -22,6 +22,8 @@ export interface AuditArchiveWindow {
 /** The archive as the backup manifest names it, so retention and copies can check the file like any other. */
 export interface AuditArchiveEntry extends AuditArchiveWindow {
   sha256: string
+  /** The search for the archive to continue from could not check every one, so a later one may reach further. */
+  searchIncomplete?: true
 }
 
 export interface AuditArchive {
