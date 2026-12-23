@@ -1689,17 +1689,48 @@
   },
   {
     "folder": "MdmEnrollmentPolicies",
-    "resource": "mobilitymanagementpolicy",
+    "resource": "mobiledevicemanagementpolicy",
     "readPath": "policies/mobileDeviceManagementPolicies",
     "create": null,
-    "update": null,
-    "detection": {
-      "kind": "properties",
-      "properties": []
+    "update": {
+      "method": "PATCH",
+      "path": "policies/mobileDeviceManagementPolicies/{id}",
+      "properties": [
+        "appliesTo",
+        "complianceUrl",
+        "discoveryUrl",
+        "termsOfUseUrl",
+        "isMdmEnrollmentDuringRegistrationDisabled"
+      ],
+      "permissions": [
+        "Policy.ReadWrite.MobilityManagement"
+      ],
+      "documentation": "https://learn.microsoft.com/en-us/graph/api/mobiledevicemanagementpolicies-update?view=graph-rest-beta",
+      "permissionDocumentation": [
+        "https://learn.microsoft.com/en-us/graph/api/mobiledevicemanagementpolicies-update?view=graph-rest-beta#permissions"
+      ],
+      "index": "matched",
+      "blockedReason": "Automatic enrollment restore is waiting for a lab run with a signed-in admin.",
+      "version": "beta",
+      "propertyEvidence": "request-body-table",
+      "propertyCoverage": "top-level",
+      "propertyAudit": {
+        "date": "2026-12-23",
+        "sources": [
+          "https://learn.microsoft.com/en-us/graph/api/mobiledevicemanagementpolicies-update?view=graph-rest-beta",
+          "https://learn.microsoft.com/en-us/graph/api/resources/mobiledevicemanagementpolicy?view=graph-rest-beta"
+        ],
+        "result": "Send appliesTo alone for none or all. Only includedGroups references can select groups."
+      },
+      "protections": [],
+      "protectionReason": "Only the existing mobility policy and its enrollment scope change. Group membership, credentials and directory roles are untouched."
     },
-    "builtIn": "Microsoft-managed or built-in objects are never recreated or overwritten.",
+    "detection": {
+      "kind": "id"
+    },
+    "builtIn": "Update the existing mobility application policy by its original ID only.",
     "dependsOn": [],
-    "reason": "No documented parent write contract and stable create key have been settled.",
+    "reason": "Automatic enrollment restore is waiting for a lab run with a signed-in admin.",
     "indexWrites": {
       "POST": [
         {
@@ -1719,36 +1750,97 @@
       ]
     },
     "verification": {
-      "date": "2026-11-17",
+      "date": "2026-12-23",
       "method": "local-graph-index-and-microsoft-documentation",
       "resourceFound": true,
-      "resourceDocumentation": "https://learn.microsoft.com/en-us/graph/api/resources/mobilitymanagementpolicy?view=graph-rest-beta",
+      "resourceDocumentation": "https://learn.microsoft.com/en-us/graph/api/resources/mobiledevicemanagementpolicy?view=graph-rest-beta",
       "live": "not-run",
-      "notes": "Rechecked current Microsoft resource methods, operation request-body tables and public delegated permission includes. Supplemental actions and sub-resources are evidence only and remain blocked. Nested schemas and required-only property tables have explicit blockers. No write support is inferred from the backup path."
+      "notes": "App-only read refused with HTTP 401. Delegated writes await a lab run."
     },
-    "disposition": "unverified",
-    "supplementalWrites": [],
+    "disposition": "configuration",
+    "supplementalWrites": [
+      {
+        "method": "POST",
+        "path": "policies/mobileDeviceManagementPolicies/{id}/includedGroups/$ref",
+        "properties": [
+          "@odata.id"
+        ],
+        "permissions": [
+          "Policy.ReadWrite.MobilityManagement"
+        ],
+        "documentation": "https://learn.microsoft.com/en-us/graph/api/mobiledevicemanagementpolicies-post-includedgroups?view=graph-rest-beta",
+        "permissionDocumentation": [
+          "https://learn.microsoft.com/en-us/graph/api/mobiledevicemanagementpolicies-post-includedgroups?view=graph-rest-beta#permissions"
+        ],
+        "index": "matched",
+        "blockedReason": "Evidence only. Automatic enrollment restore is waiting for a lab run with a signed-in admin."
+      },
+      {
+        "method": "DELETE",
+        "path": "policies/mobileDeviceManagementPolicies/{id}/includedGroups/{groupId}/$ref",
+        "properties": [],
+        "permissions": [
+          "Policy.ReadWrite.MobilityManagement"
+        ],
+        "documentation": "https://learn.microsoft.com/en-us/graph/api/mobiledevicemanagementpolicies-delete-includedgroups?view=graph-rest-beta",
+        "permissionDocumentation": [
+          "https://learn.microsoft.com/en-us/graph/api/mobiledevicemanagementpolicies-delete-includedgroups?view=graph-rest-beta#permissions"
+        ],
+        "index": "not-matched",
+        "blockedReason": "Evidence only. Automatic enrollment restore is waiting for a lab run with a signed-in admin."
+      }
+    ],
     "configurationRestore": {
       "phase": "8b-phase2",
-      "confirmation": "configuration",
-      "blockedReason": "No documented parent write contract and stable create key have been settled.",
-      "builder": "blocked",
-      "lab": "not-prepared: resolve payload, identity or recycle-bin contract first"
+      "confirmation": "automatic-enrollment",
+      "blockedReason": "Automatic enrollment restore is waiting for a lab run with a signed-in admin.",
+      "builder": "staged-closed-subset",
+      "lab": "Delegated enrollment scope round trip pending."
     }
   },
   {
     "folder": "MamEnrollmentPolicies",
-    "resource": "mobilitymanagementpolicy",
+    "resource": "mobileappmanagementpolicy",
     "readPath": "policies/mobileAppManagementPolicies",
     "create": null,
-    "update": null,
-    "detection": {
-      "kind": "properties",
-      "properties": []
+    "update": {
+      "method": "PATCH",
+      "path": "policies/mobileAppManagementPolicies/{id}",
+      "properties": [
+        "appliesTo",
+        "complianceUrl",
+        "discoveryUrl",
+        "termsOfUseUrl"
+      ],
+      "permissions": [
+        "Policy.ReadWrite.MobilityManagement"
+      ],
+      "documentation": "https://learn.microsoft.com/en-us/graph/api/mobileappmanagementpolicies-update?view=graph-rest-beta",
+      "permissionDocumentation": [
+        "https://learn.microsoft.com/en-us/graph/api/mobileappmanagementpolicies-update?view=graph-rest-beta#permissions"
+      ],
+      "index": "matched",
+      "blockedReason": "Automatic enrollment restore is waiting for a lab run with a signed-in admin.",
+      "version": "beta",
+      "propertyEvidence": "request-body-table",
+      "propertyCoverage": "top-level",
+      "propertyAudit": {
+        "date": "2026-12-23",
+        "sources": [
+          "https://learn.microsoft.com/en-us/graph/api/mobileappmanagementpolicies-update?view=graph-rest-beta",
+          "https://learn.microsoft.com/en-us/graph/api/resources/mobileappmanagementpolicy?view=graph-rest-beta"
+        ],
+        "result": "Send appliesTo alone for none or all. Only includedGroups references can select groups."
+      },
+      "protections": [],
+      "protectionReason": "Only the existing mobility policy and its enrollment scope change. Group membership, credentials and directory roles are untouched."
     },
-    "builtIn": "Microsoft-managed or built-in objects are never recreated or overwritten.",
+    "detection": {
+      "kind": "id"
+    },
+    "builtIn": "Update the existing mobility application policy by its original ID only.",
     "dependsOn": [],
-    "reason": "No documented parent write contract and stable create key have been settled.",
+    "reason": "Automatic enrollment restore is waiting for a lab run with a signed-in admin.",
     "indexWrites": {
       "POST": [
         {
@@ -1768,21 +1860,52 @@
       ]
     },
     "verification": {
-      "date": "2026-11-17",
+      "date": "2026-12-23",
       "method": "local-graph-index-and-microsoft-documentation",
       "resourceFound": true,
-      "resourceDocumentation": "https://learn.microsoft.com/en-us/graph/api/resources/mobilitymanagementpolicy?view=graph-rest-beta",
+      "resourceDocumentation": "https://learn.microsoft.com/en-us/graph/api/resources/mobileappmanagementpolicy?view=graph-rest-beta",
       "live": "not-run",
-      "notes": "Rechecked current Microsoft resource methods, operation request-body tables and public delegated permission includes. Supplemental actions and sub-resources are evidence only and remain blocked. Nested schemas and required-only property tables have explicit blockers. No write support is inferred from the backup path."
+      "notes": "App-only read refused with HTTP 401. Delegated writes await a lab run."
     },
-    "disposition": "unverified",
-    "supplementalWrites": [],
+    "disposition": "configuration",
+    "supplementalWrites": [
+      {
+        "method": "POST",
+        "path": "policies/mobileAppManagementPolicies/{id}/includedGroups/$ref",
+        "properties": [
+          "@odata.id"
+        ],
+        "permissions": [
+          "Policy.ReadWrite.MobilityManagement"
+        ],
+        "documentation": "https://learn.microsoft.com/en-us/graph/api/mobileappmanagementpolicies-post-includedgroups?view=graph-rest-beta",
+        "permissionDocumentation": [
+          "https://learn.microsoft.com/en-us/graph/api/mobileappmanagementpolicies-post-includedgroups?view=graph-rest-beta#permissions"
+        ],
+        "index": "matched",
+        "blockedReason": "Evidence only. Automatic enrollment restore is waiting for a lab run with a signed-in admin."
+      },
+      {
+        "method": "DELETE",
+        "path": "policies/mobileAppManagementPolicies/{id}/includedGroups/{groupId}/$ref",
+        "properties": [],
+        "permissions": [
+          "Policy.ReadWrite.MobilityManagement"
+        ],
+        "documentation": "https://learn.microsoft.com/en-us/graph/api/mobileappmanagementpolicies-delete-includedgroups?view=graph-rest-beta",
+        "permissionDocumentation": [
+          "https://learn.microsoft.com/en-us/graph/api/mobileappmanagementpolicies-delete-includedgroups?view=graph-rest-beta#permissions"
+        ],
+        "index": "not-matched",
+        "blockedReason": "Evidence only. Automatic enrollment restore is waiting for a lab run with a signed-in admin."
+      }
+    ],
     "configurationRestore": {
       "phase": "8b-phase2",
-      "confirmation": "configuration",
-      "blockedReason": "No documented parent write contract and stable create key have been settled.",
-      "builder": "blocked",
-      "lab": "not-prepared: resolve payload, identity or recycle-bin contract first"
+      "confirmation": "automatic-enrollment",
+      "blockedReason": "Automatic enrollment restore is waiting for a lab run with a signed-in admin.",
+      "builder": "staged-closed-subset",
+      "lab": "Delegated enrollment scope round trip pending."
     }
   },
   {

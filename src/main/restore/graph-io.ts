@@ -1,3 +1,4 @@
+import { enrollmentPolicy, enrollmentPlan, readEnrollment } from "./enrollment-scope"
 import { accessPackageCatalogReply, accessPackageCatalogWrite } from "../../shared/intune/entra-snapshot"
 import { checkConfigurationLockout, configurationPayload, isEntraConfiguration, requireConfigurationApproval } from "./entra-configuration"
 import { safetyReader } from "./safety-reader"
@@ -22,8 +23,9 @@ export function guardedGraphIO(token: string, actor: RestoreActor, references: G
     const manifestBlocker = restorePermissionBlocker(step.folder, granted, actor.clientId)
     if (manifestBlocker) throw new RestoreSafetyError(manifestBlocker)
     if (granted?.kind !== "delegated" || !write.permissions.some(permission => granted.permissions.has(permission))) throw new RestoreSafetyError(`This restore needs the ${write.permissions.join(" or ")} permission. ${restoreAccessGuidance(actor.clientId)}`)
-    if (step.properties.some(key => !write.properties.includes(key)) || Object.keys(step.desired).some(key => !write.properties.includes(key))) throw new RestoreSafetyError("The write contains properties outside the verified Graph contract.")
-    return { row, write }
+    const allowed = enrollmentPolicy(step.folder) ? [...write.properties, "includedGroups"] : write.properties
+    if ([...step.properties, ...Object.keys(step.desired)].some(key => !allowed.includes(key))) throw new RestoreSafetyError("The write contains properties outside the verified Graph contract.")
+    return { row, write, allowed }
   }
   const request = async (url: string, method = "GET", body?: Item, etag?: string, beforeSend?: () => void | Promise<void>): Promise<Item | null> => {
     requireRestoreActor(token, actor, authorization)
@@ -41,11 +43,11 @@ export function guardedGraphIO(token: string, actor: RestoreActor, references: G
     return currentEtag ? { ...snapshot, "@odata.etag": currentEtag } : snapshot
   }
   const pathOf = (step: GuardedStep, targetId?: string) => {
-    const { row, write } = contract(step)
+    const { row, write, allowed } = contract(step)
     if (targetId !== undefined && !isGraphId(targetId)) throw new RestoreSafetyError("The target object ID is invalid.")
     const root = `https://graph.microsoft.com/${write.version}/`
     const path = row.detection.kind === "singleton" ? row.readPath : targetId ? `${row.readPath}/${encodeURIComponent(targetId)}` : undefined
-    return { row, write, root, path }
+    return { row, write, allowed, root, path }
   }
   const resolvedPathOf = async (step: GuardedStep, targetId?: string) => {
     const result = pathOf(step, targetId)
@@ -68,6 +70,7 @@ export function guardedGraphIO(token: string, actor: RestoreActor, references: G
     },
     read: async (step, targetId) => {
       const { root, path } = await resolvedPathOf(step, targetId ?? step.targetId ?? (step.operation === "update" ? step.sourceId : undefined))
+      if (enrollmentPolicy(step.folder)) return readEnrollment(token, fetchImpl, actor.tenantId, step, targetId ?? step.targetId)
       if (!path) {
         const matches = await find(step)
         if (matches.length > 1) throw new RestoreSafetyError("Create detection found an ambiguous match.")
@@ -86,12 +89,14 @@ export function guardedGraphIO(token: string, actor: RestoreActor, references: G
       if (["Users", "Groups"].includes(step.folder)) throw new RestoreSafetyError("Use the separate directory review and batch executor.")
       const type = typeForFolder(step.folder)
       if (!type || ["none", "metadata"].includes(restoreCapability(type)) || (restoreCapability(type) === "singleton" && step.operation === "create")) throw new RestoreSafetyError(type?.limitation ?? "This type cannot be restored.")
-      const { row, write, root, path: readPath } = await resolvedPathOf(step, targetId)
-      if (Object.keys(body).some(key => !write.properties.includes(key))) throw new RestoreSafetyError("The write body contains properties outside the verified Graph contract.")
+      const { row, write, allowed, root, path: readPath } = await resolvedPathOf(step, targetId)
+      if (Object.keys(body).some(key => !allowed.includes(key))) throw new RestoreSafetyError("The write body contains properties outside the verified Graph contract.")
       if (isEntraConfiguration(step.folder)) {
         requireConfigurationApproval(step, run)
-        const rebuilt = configurationPayload(step.folder, step.operation, body)
-        if (restoreFingerprint(rebuilt) !== restoreFingerprint(body)) throw new RestoreSafetyError("Configuration activation requires separate approval. Restore must keep execution disabled.")
+        // Enrollment plans use the confirmed set order, independent of the adds-only merge order.
+        const candidate = enrollmentPolicy(step.folder) ? step.desired : body
+        const rebuilt = configurationPayload(step.folder, step.operation, candidate)
+        if (restoreFingerprint(rebuilt) !== restoreFingerprint(candidate)) throw new RestoreSafetyError("Configuration activation requires separate approval. Restore must keep execution disabled.")
       }
       // Directory and action-specific writers are intentionally deferred. This adapter cannot turn
       // a research row or a caller-provided path into permission to write them.
@@ -105,11 +110,31 @@ export function guardedGraphIO(token: string, actor: RestoreActor, references: G
         path = path.replace(placeholders[0]![0], encodeURIComponent(targetId))
       }
       if (step.operation === "update" && !readPath) throw new RestoreSafetyError("The update path has no resolved target identity.")
-      const current = step.operation === "update" ? await request(root + readPath!) : null
+      const enrollment = enrollmentPolicy(step.folder)
+      const current = enrollment ? await readEnrollment(token, fetchImpl, actor.tenantId, step, targetId) : step.operation === "update" ? await request(root + readPath!) : null
       if (step.folder === "UserFlowAttributes" && step.operation === "update" && current?.userFlowAttributeType !== "custom") throw new RestoreSafetyError("The live attribute is built-in or its custom type could not be resolved.")
       if (step.operation === "update" && restoreFingerprint(current) !== step.preview) throw new RestoreSafetyError("The tenant changed after this preview. Preview this item again.")
       if (isEntraConfiguration(step.folder) && restoreFingerprint(body) !== restoreFingerprint(addsOnlyPayload(current, step.desired, step.allowRemoval))) throw new RestoreSafetyError("The write no longer matches the confirmed configuration difference.")
       await checkConfigurationLockout(safetyReader(token, fetchImpl), step, current, body)
+      if (enrollment && current) {
+        const { changes } = enrollmentPlan(step, current)
+        for (const [index, change] of changes.entries()) {
+          const label = `Enrollment change ${index + 1} of ${changes.length} (${change.label}), ${index} completed.`
+          await beforeSend({ expected: change.expected, reason: label + " Awaiting read-back." })
+          try {
+            await request(root + path + change.suffix, change.method, change.body)
+          } catch (error) {
+            if (!(error instanceof RestoreWriteRefusedError)) throw error
+            if (change.method === "POST" && [400, 409].includes(error.status)) {
+              const live = await readEnrollment(token, fetchImpl, actor.tenantId, step, targetId).catch(() => null)
+              if (live && restoreFingerprint({ ids: live.includedGroups! }) === restoreFingerprint({ ids: change.expected.includedGroups! })) continue
+            }
+            error.message = label + " " + error.message
+            throw error
+          }
+        }
+        return { id: targetId }
+      }
       const wireBody = step.folder === "AccessPackageCatalogs" ? accessPackageCatalogWrite(body) : body
       const response = await request(root + path, write.method, wireBody, typeof current?.["@odata.etag"] === "string" ? current["@odata.etag"] : undefined, beforeSend)
       return { id: typeof response?.id === "string" ? response.id : targetId ?? (row.detection.kind === "singleton" ? step.sourceId : undefined) }

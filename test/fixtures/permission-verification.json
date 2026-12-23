@@ -753,7 +753,7 @@
       "area": "tenantSettings",
       "folders": ["MdmEnrollmentPolicies", "MamEnrollmentPolicies"],
       "read": ["GET /policies/mobileDeviceManagementPolicies", "GET /policies/mobileAppManagementPolicies"],
-      "write": [],
+      "write": ["PATCH /policies/mobileDeviceManagementPolicies/{id}", "PATCH /policies/mobileAppManagementPolicies/{id}", "POST includedGroups/$ref", "DELETE includedGroups/{groupId}/$ref"],
       "live": "401 Unsupported app-only call",
       "backup": {
         "delegated": [
@@ -763,7 +763,9 @@
         "application": "unsupported"
       },
       "restore": {
-        "delegated": "unsupported",
+        "delegated": [
+          {"permission": "Policy.ReadWrite.MobilityManagement", "asked": true, "model": "listed", "index": "listed", "status": "confirmed"}
+        ],
         "application": "unsupported"
       }
     },

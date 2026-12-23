@@ -145,7 +145,8 @@ describe("What a choice of services, areas and access levels asks for", () => {
     }
     // Both stay named, so Settings can say what restoring those types needs and a consented one counts as TenuVault's.
     expect(knownPermissions("delegated")[0]!.permissions).toEqual(expect.arrayContaining(["DeviceManagementManagedDevices.ReadWrite.All"]))
-    expect(MODULES.flatMap((module) => module.areas.flatMap((area) => area.parts.filter((part) => part.restoreNotRequested).flatMap((part) => part.folders)))).toEqual(["DeviceCategories", "DeviceCleanupRules"])
+    expect(MODULES.flatMap((module) => module.areas.flatMap((area) => area.parts.filter((part) => part.restoreNotRequested).flatMap((part) => part.folders)))).toEqual(["DeviceCategories", "DeviceCleanupRules", "MdmEnrollmentPolicies", "MamEnrollmentPolicies"])
+    expect(graphPermissions({ entra: { access: "restore" } }, "delegated")).not.toContain("Policy.ReadWrite.MobilityManagement")
     // Restoring Entra ID never brings the permission that changes Conditional Access policies.
     expect(graphPermissions({ entra: { access: "restore", areas: ["groups", "usersAndDevices", "applications"] } }, "delegated")).not.toContain("Policy.ReadWrite.ConditionalAccess")
   })

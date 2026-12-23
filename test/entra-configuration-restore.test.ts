@@ -34,8 +34,8 @@ describe("phase 1 configuration staging", () => {
   it("accounts for every type in exactly the two requested areas without enabling an unverified write or access request", () => {
     expect(ENTRA_CONFIGURATION_FOLDERS).toEqual(ENTRA_AREAS.slice(0, 2).flatMap(area => area.folders))
     for (const folder of ENTRA_CONFIGURATION_FOLDERS) {
-      expect(cases[folder] || CONFIGURATION_BLOCKERS[folder], folder).toBeTruthy()
-      expect(restoreCapability(typeForFolder(folder)!)).toBe(["AuthenticationFlowsPolicy", "EntraCompanyBranding"].includes(folder) ? "singleton" : ["TokenLifetimePolicies", "ActivityBasedTimeoutPolicies"].includes(folder) ? "create" : "none")
+      expect(cases[folder] || CONFIGURATION_BLOCKERS[folder] || restoreMatrixRow(folder)?.configurationRestore?.builder === "staged-closed-subset", folder).toBeTruthy()
+      expect(restoreCapability(typeForFolder(folder)!)).toBe(["AuthenticationFlowsPolicy", "EntraCompanyBranding", "MdmEnrollmentPolicies", "MamEnrollmentPolicies"].includes(folder) ? "singleton" : ["TokenLifetimePolicies", "ActivityBasedTimeoutPolicies"].includes(folder) ? "create" : "none")
     }
     expect(canRequestRestore("entra")).toBe(true)
   })

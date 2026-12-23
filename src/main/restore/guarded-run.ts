@@ -15,6 +15,7 @@ import { addsOnlyPayload, RestoreSafetyError, RestoreWriteDeferredError, Restore
 import { dependencyOrder, mappedReference, rememberMapping, type ReferenceKind, type ReplacedReference, type RestoreMapping } from "../../shared/intune/restore-references"
 
 export interface GuardedStep {
+  enrollmentSources?: string[]
   directory?: import("./directory-9a").DirectoryIntent
   directoryApprovals?: Record<string, string>
   key: string
@@ -80,7 +81,7 @@ export interface GuardedIO {
   /** Complete descriptor-based lookup. Must reject an incomplete list, never match a guessed name. */
   findCreated: (step: GuardedStep, sent: Item, signal?: AbortSignal) => Promise<Item[]>
   references: (step: GuardedStep, current: Item | null, desired: Item, signal?: AbortSignal) => Promise<SafetyReferences>
-  write: (step: GuardedStep, body: Item, targetId: string | undefined, beforeSend: () => void | Promise<void>, run?: GuardedRun, signal?: AbortSignal, onUnapplied?: (retryAt: number, cause?: RestoreWriteDeferredError["deferralCause"]) => void) => Promise<{ id?: string }>
+  write: (step: GuardedStep, body: Item, targetId: string | undefined, beforeSend: (progress?: { expected: Item; reason: string }) => void | Promise<void>, run?: GuardedRun, signal?: AbortSignal, onUnapplied?: (retryAt: number, cause?: RestoreWriteDeferredError["deferralCause"]) => void) => Promise<{ id?: string }>
 }
 /** The closed directory adapter refuses privileged links and state changes at its final send boundary.
  * Other writers retain the full descriptor protections, including remaining administrators. */
@@ -264,6 +265,10 @@ export async function executeGuardedRun(journal: GuardedRunJournal, input: Guard
             entry.reason = "A recent acknowledged write in the opposite direction means this read may predate that write. Confirm again after the 30 minute replication window."
             journal.save(run); continue
           }
+          if (step.enrollmentSources && !matchesSent(step, matches[0]!, step.desired)) {
+            entry.state = "failed"; entry.reason = "The last enrollment change was verified. Preview again to finish the remaining changes."
+            journal.save(run); continue
+          }
           const id = step.operation === "create" ? matches[0]!.id : entry.targetId
           if (!isGraphId(id)) throw new RestoreSafetyError("The reconciled object has no identity.")
           entry.targetId = id
@@ -322,7 +327,8 @@ export async function executeGuardedRun(journal: GuardedRunJournal, input: Guard
         if (signal?.aborted) { entry.state = step.directory ? "deferred" : "captured"; journal.save(run); break }
         let result: { id?: string }
         try {
-          result = await io.write(step, desired, entry.targetId, () => {
+          result = await io.write(step, desired, entry.targetId, progress => {
+            if (progress) { entry.sent = progress.expected; entry.reason = progress.reason }
             if (signal?.aborted) throw new RestoreWriteDeferredError("The directory write was cancelled before sending.")
             const retryAt = entry.retryAt
             if (step.directory) entry.attempt = (entry.attempt ?? 0) + 1
@@ -368,7 +374,7 @@ export async function executeGuardedRun(journal: GuardedRunJournal, input: Guard
             entry.reason = "The write was not sent. Preview this item again."
           } else if (error instanceof RestoreWriteRefusedError) {
             entry.state = "failed"; entry.reason = error.message
-          } else entry.reason = "The write did not return a confirmed result. It must be read back before any retry."
+          } else if (!step.enrollmentSources || !entry.reason) entry.reason = "The write did not return a confirmed result. It must be read back before any retry."
           if (step.directory && ["captured", "deferred", "failed", "failed-before-send"].includes(entry.state)) saveConfirmed(step)
           else journal.save(run)
           continue

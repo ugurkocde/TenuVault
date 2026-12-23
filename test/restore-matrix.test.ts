@@ -27,7 +27,7 @@ describe("restore write matrix", () => {
         expect(supplemental.blockedReason).toContain("Evidence only")
       }
       for (const write of [row.create, row.update].filter(value => value !== null)) {
-        expect(write.propertyAudit?.date).toBe("2026-11-17")
+        expect(write.propertyAudit?.date).toBe(row.configurationRestore?.confirmation === "automatic-enrollment" ? "2026-12-23" : "2026-11-17")
         expect(write.propertyAudit?.sources).toEqual([write.documentation, row.verification.resourceDocumentation])
         for (const property of Object.keys(write.propertyAudit?.excluded ?? {})) expect(write.properties).not.toContain(property)
         expect(write.documentation).toMatch(/^https:\/\/learn.microsoft.com\/en-us\/graph\/api\//)

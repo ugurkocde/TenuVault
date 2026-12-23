@@ -71,7 +71,7 @@ const backupOnlyTypes = INTUNE_TYPES.filter(type => {
 })
 it("makes backup-only Intune and Entra types unavailable in either preview mode without live reads", async () => {
   const folders = backupOnlyTypes.map(type => type.folder)
-  expect(folders).toEqual(expect.arrayContaining(["DeviceRegistrationPolicy", "MdmEnrollmentPolicies", "MamEnrollmentPolicies", "Organization"]))
+  expect(folders).toEqual(expect.arrayContaining(["DeviceRegistrationPolicy", "Organization"]))
   expect(backupOnlyTypes.some(type => restoreCapability(type) === "metadata")).toBe(true)
   const blockers = new Map(backupOnlyTypes.map(type => [
     `backup/${type.folder}/fixture.json`,

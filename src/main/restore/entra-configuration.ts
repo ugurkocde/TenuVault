@@ -1,3 +1,4 @@
+import { enrollmentPayload, enrollmentPolicy } from "./enrollment-scope"
 import { isConfiguration8c, configuration8cPayload } from "./configuration-8c"
 import { ENTRA_AREAS } from "../../shared/services/entra"
 import { restoreMatrixRow } from "../../shared/intune/restore-matrix"
@@ -10,6 +11,7 @@ export const ENTRA_CONFIGURATION_FOLDERS = ENTRA_AREAS.filter(area => ["tenantSe
 export const isEntraConfiguration = (folder: string): boolean => ENTRA_CONFIGURATION_FOLDERS.includes(folder) || isConfiguration8c(folder)
 
 export function configurationConfirmation(folder: string): string {
+  if (enrollmentPolicy(folder)) return "automatic-enrollment"
   if (folder.startsWith("CrossTenantAccess")) return "cross-tenant-access"
   if (["LifecycleWorkflows", "AccessReviewDefinitions"].includes(folder)) return "disabled-configuration"
   if (folder === "AuthenticationMethodsPolicy") return "authentication-methods"
@@ -34,8 +36,6 @@ export const CONFIGURATION_BLOCKERS: Readonly<Record<string, string>> = {
   ClaimsMappingPolicies: "Claims transformations, signing-key requirements and application bindings need verification.",
   HomeRealmDiscoveryPolicies: "Home realm discovery definitions and federation relationships need verification.",
   DeviceRegistrationPolicy: "Device registration selectors, local administrator settings and lock-out effects need verification.",
-  MdmEnrollmentPolicies: "No documented parent write contract and stable create key have been settled.",
-  MamEnrollmentPolicies: "No documented parent write contract and stable create key have been settled.",
   Domains: "Domains cannot be restored. Federation configurations need separate verified child contracts.",
   OnPremisesSynchronization: "On-premises synchronization flags belong to the synchronization server and are never restored.",
   AuthenticationMethodsPolicy: "Authentication methods and method configurations remain blocked: a change affecting the signed-in admin is refused until usable-method and target resolution is proven. Lab verification is identical-value-only.",
@@ -78,6 +78,7 @@ const emptyExtras = new Set(["appliesTo", "includes", "excludes", "localizations
 
 /** Closed, deliberately partial builders. Unsupported children are refused rather than silently lost. */
 export function configurationPayload(folder: string, operation: GuardedStep["operation"], snapshot: Item): Item {
+  if (enrollmentPolicy(folder)) return enrollmentPayload(folder, operation, snapshot)
   if (isConfiguration8c(folder)) return configuration8cPayload(folder, operation, snapshot)
   const blocked = CONFIGURATION_BLOCKERS[folder]
   if (blocked) throw new RestoreSafetyError(blocked)

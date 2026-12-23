@@ -1,6 +1,6 @@
 import { PRIVILEGED_WRITES } from "../services/privileged-writes"
 import { deferredPrivilegedRestore, privilegedRestoreEnabled } from "./directory-review-folders"
-import { includesEntraFolder } from "./entra-scope"
+import { expandedEntraScope, includesEntraFolder } from "./entra-scope"
 import rows from "./restore-matrix.json"
 import type { GraphVersion } from "./registry"
 
@@ -47,6 +47,11 @@ export interface RestoreMatrixRow {
 /** Research is deliberately separate from registry capability. A documented API never enables restore. */
 const hasPrivilegedWrite = (permissions: readonly string[]) => permissions.some(scope => PRIVILEGED_WRITES.includes(scope))
 export const RESTORE_MATRIX = (rows as RestoreMatrixRow[]).filter(row => !deferredPrivilegedRestore(row.folder) && (row.readPath.startsWith("deviceManagement/") || row.readPath.startsWith("deviceAppManagement/") || ["NamedLocations", "ConditionalAccessPolicies", "AuthenticationStrengths"].includes(row.folder) || includesEntraFolder(row.folder))).map(row => {
+  // Lab-only in-place review. The collection still reads by policy ID and has no create contract.
+  if (expandedEntraScope && ["MdmEnrollmentPolicies", "MamEnrollmentPolicies"].includes(row.folder) &&
+    row.configurationRestore?.builder === "staged-closed-subset" && row.update && !row.create) {
+    return { ...row, configurationRestore: { ...row.configurationRestore, capability: "singleton" as const, blockedReason: "" }, update: { ...row.update, blockedReason: undefined } }
+  }
   if (privilegedRestoreEnabled) return row
   const contract = (write: WriteContract | null) => write && !hasPrivilegedWrite(write.permissions) ? write : null
   const directory = row.directoryRestore

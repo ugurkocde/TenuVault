@@ -9,6 +9,7 @@ import { restoreMatrixRow } from "../src/shared/intune/restore-matrix"
 
 it("requests restore permissions only for enabled types, with exactly their least-privileged write permission", () => {
   const expected: Record<string, string> = {
+    MdmEnrollmentPolicies: "Policy.ReadWrite.MobilityManagement", MamEnrollmentPolicies: "Policy.ReadWrite.MobilityManagement",
     TokenLifetimePolicies: "Policy.ReadWrite.ApplicationConfiguration", ActivityBasedTimeoutPolicies: "Policy.ReadWrite.ApplicationConfiguration",
     AccessReviewPolicy: "Policy.ReadWrite.AccessReview", CrossTenantAccessPolicy: "Policy.ReadWrite.CrossTenantAccess", AccessPackageCatalogs: "EntitlementManagement.ReadWrite.All",
     EntraCompanyBranding: "OrganizationalBranding.ReadWrite.All", AuthenticationFlowsPolicy: "Policy.ReadWrite.AuthenticationFlows",

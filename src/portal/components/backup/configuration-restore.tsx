@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react"
 import { Button } from "~/components/ui/button"
 import type { BackupTenant } from "./types"
 
-interface Review { runId: string; fingerprint: string; kind: string; changes: Array<{ property: string; before: unknown; after: unknown }> }
+interface Review { warnings?: string[]; runId: string; fingerprint: string; kind: string; changes: Array<{ property: string; before: unknown; after: unknown }> }
 /** Separate from selection and restore all: each policy gets its own reviewed run. */
 export function ConfigurationRestore({ tenant, backupId, path, singleton }: { tenant: BackupTenant; backupId: string; path: string; singleton: boolean }) {
   const ui = useUiText()
@@ -39,6 +39,7 @@ export function ConfigurationRestore({ tenant, backupId, path, singleton }: { te
       {!singleton && <label className="block">{ui("configurationRestore.operation")}{" "}<select className="ml-2 rounded border bg-white p-1 text-gray-900" value={operation} disabled={busy} onChange={event => { setOperation(event.target.value as "create" | "update"); setReview(null) }}><option value="update">{ui("common.replaceTheExistingPolicy")}</option><option value="create">{ui("configurationRestore.recreateAMissingPolicy")}</option></select></label>}
       <label className="flex items-start gap-2"><input type="checkbox" checked={allowRemoval} disabled={busy} onChange={event => { setAllowRemoval(event.target.checked); setReview(null) }} />{ui("configurationRestore.allowRemovalOfCollectionEntries")}</label>
       <Button size="sm" variant="outline" disabled={busy} onClick={() => void send("preview")}>{busy ? ui("common.working2") : ui("configurationRestore.previewExactChanges")}</Button>
+      {review?.warnings?.map(warning => <p role="alert" key={warning}>{warning}</p>)}
       {review && <><p>{ui("configurationRestore.confirmationKindCountPropertiesChange", { count: review.changes.length, kind: uiKnown(review.kind) })}</p><div className="max-h-72 space-y-2 overflow-auto">{review.changes.map(change => <div key={change.property}><strong>{change.property}</strong><p className="break-all">{ui("configurationRestore.currentBefore", { before: JSON.stringify(change.before) })}</p><p className="break-all">{ui("configurationRestore.restoreAfter", { after: JSON.stringify(change.after) })}</p></div>)}</div><Button size="sm" disabled={busy} onClick={() => void send("restore")}>{ui("configurationRestore.confirmAndRestoreThisPolicy")}</Button></>}
       <p role="status" aria-live="polite">{uiKnown(message)}</p>
     </div>}

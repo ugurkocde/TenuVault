@@ -1,3 +1,4 @@
+import { enrollmentPolicy, enrollmentPlan, resolveEnrollmentGroups } from "./enrollment-scope"
 import { isTenuVaultApp } from "../../shared/tenant-connection"
 import { configurationPayload, isEntraConfiguration, configurationApproval, configurationConfirmation, configurationDifference } from "./entra-configuration"
 import { randomUUID } from "node:crypto"
@@ -56,6 +57,11 @@ export class IdentityRestoreService {
     if (operation === "create" && isEntraConfiguration(folder) && await io.read({ ...step, targetId: step.sourceId }, step.sourceId)) throw new RestoreSafetyError("The original policy still exists. Choose replacement and review its current values instead of recreating it.")
     const mappings = this.journal.mappings(tenant)
     step.targetId = mappedReference(mappings, "objectId", folder, step.sourceId) ?? targetId ?? (operation === "update" ? step.sourceId : undefined)
+    if (enrollmentPolicy(folder)) {
+      step.properties = [...contract.properties, "includedGroups"]
+      step.enrollmentSources = step.desired.includedGroups as string[]
+      step.desired.includedGroups = await resolveEnrollmentGroups(io.token, this.fetchImpl, tenant, step.enrollmentSources)
+    }
     step.preview = restoreFingerprint(await io.read(step, step.targetId))
     const run: GuardedRun = { version: 1, id: randomUUID(), tenant, actor, origin: request.origin, source: { path: request.path, fingerprint: restoreFingerprint(request.snapshot) }, entries: [{ step, state: "pending" }], mappings }
     this.journal.save(run)
@@ -69,7 +75,8 @@ export class IdentityRestoreService {
     const { io } = await this.context(tenant, false, step.folder, step.operation)
     const current = await io.read(step, step.targetId)
     if (restoreFingerprint(current) !== step.preview) throw new RestoreSafetyError("The tenant changed after this preview. Preview this item again.")
-    return { kind: configurationConfirmation(step.folder), fingerprint: configurationApproval(step, run), changes: configurationDifference(step, current) }
+    const warnings = enrollmentPolicy(step.folder) && current ? enrollmentPlan(step, current).warnings : undefined
+    return { warnings, kind: configurationConfirmation(step.folder), fingerprint: configurationApproval(step, run), changes: configurationDifference(step, current) }
   }
   async confirm(tenant: string, id: string, fingerprint: string): Promise<void> {
     const review = await this.review(tenant, id)
