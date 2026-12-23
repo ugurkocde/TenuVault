@@ -31,6 +31,7 @@ import {
   buildGroupCreatePayload, extractAssignmentGroupIds, groupCreateBlocker, parseAssignedGroupsFile, parseGroupResolutions, sanitizeMailNickname,
   type AssignedGroupsFile,
 } from "../src/shared/intune/assigned-groups"
+import { readGroupStates } from "../src/shared/intune/group-reads"
 import { INTUNE_TYPES, type Item } from "../src/shared/intune/registry"
 import { memoryStore } from "./helpers"
 import { fixture, CLIENT, jwt, scriptedGraph, TENANT } from "./helpers/backup-fixture"
@@ -623,6 +624,13 @@ const intuneRestore = (snapshot: Item, assignments: Item[], live = true): GraphC
 }
 
 describe("Group resolution through restore", () => {
+  it("marks every requested group unknown when a successful batch has no body", async () => {
+    const graph = vi.fn(async () => respond(200, null as unknown as Item))
+    const ids = [STATIC, DYNAMIC, LIVE, MISSING, TARGET]
+    expect(await readGroupStates(graph, ids)).toEqual(new Map(ids.map(id => [id, { state: "unknown", name: null }])))
+    expect(graph).toHaveBeenCalledExactlyOnceWith("POST", "$batch", expect.any(Object))
+  })
+
   it.each(["remap", "recreate"])("requires confirmation for %s before making Graph calls", async action => {
     const graph = vi.fn<GraphCall>(async () => respond(404))
     const calls = routeFixture(policy(STATIC), { graph })
@@ -678,16 +686,19 @@ describe("Group resolution through restore", () => {
     expect(calls.some(call => call.method === "POST" && call.path === "groups")).toBe(false)
   })
 
-  it("refuses a distribution list as the replacement and changes nothing", async () => {
+  it.each([
+    { action: "remap", id: TARGET, targetGroupId: TARGET },
+    { action: "recreate", id: STATIC },
+  ])("refuses a distribution list before policy writes during $action", async ({ action, id, targetGroupId }) => {
     const snapshot = policy(STATIC)
     const assignments: Item[] = []
     const restore = intuneRestore(snapshot, assignments)
-    routeFixture(snapshot, { graph: async (method, path, body, options) => path.startsWith(`groups/${TARGET}?`)
-      ? respond(200, { id: TARGET, displayName: "All staff", securityEnabled: false, groupTypes: [] })
+    const calls = routeFixture(snapshot, { graph: async (method, path, body, options) => path.startsWith(`groups/${id}?`)
+      ? respond(200, { id, displayName: "All staff", securityEnabled: false, groupTypes: [] })
       : restore(method, path, body, options) })
-    const response = await restoreBackup(request({ ...restoreRequest, confirmGroupChanges: true, groupResolutions: [{ sourceGroupId: STATIC, action: "remap", targetGroupId: TARGET }] }))
+    const response = await restoreBackup(request({ ...restoreRequest, confirmGroupChanges: true, groupResolutions: [{ sourceGroupId: STATIC, action, targetGroupId }] }))
     expect(await response.json()).toMatchObject({ success: false, details: { groupResults: [{ action: "failed", error: expect.stringContaining("distribution list") }] } })
-    expect(assignments).toEqual([])
+    expect(calls.every(call => call.method === "GET")).toBe(true)
   })
 
   it.each([
@@ -730,7 +741,7 @@ describe("Group resolution through restore", () => {
 
   it("retries duplicate nicknames once, and reuses an original group that has returned", async () => {
     const graph = vi.fn<GraphCall>(async (_method, path) => {
-      if (path.startsWith(`groups/${STATIC}?`)) return respond(200, { id: STATIC, displayName: staticGroup.displayName })
+      if (path.startsWith(`groups/${STATIC}?`)) return respond(200, { id: STATIC, displayName: staticGroup.displayName, securityEnabled: true })
       if (path.startsWith("groups/")) return respond(404)
       return respond(400, { error: { message: "Another object with the same value for property mailNickname already exists." } })
     })

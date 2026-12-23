@@ -32,7 +32,7 @@ export async function readGroupStates(graph: GroupGraph, ids: Iterable<string>):
     const response = await graph("POST", "$batch", {
       requests: chunk.map((id, index) => ({ id: String(index), method: "GET", url: `/${groupPath(id)}` })),
     }).catch(() => undefined)
-    const responses = response?.status === 200 && Array.isArray(response.body.responses) ? response.body.responses as Item[] : []
+    const responses = response?.status === 200 && Array.isArray(response.body?.responses) ? response.body.responses as Item[] : []
     const byId = new Map(responses.flatMap((entry) => typeof entry?.id === "string" ? [[entry.id, entry]] as const : []))
     for (const [index, id] of chunk.entries()) {
       const entry = byId.get(String(index))
