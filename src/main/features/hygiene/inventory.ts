@@ -86,9 +86,10 @@ export async function collectFromBackup(deps: FeatureDeps, tenantId: string, bac
   // An optional product the tenant does not have, or the part of it that only a signed-in admin can read.
   const expected = new Map((Array.isArray(metadata.Outcomes) ? metadata.Outcomes as Item[] : []).flatMap((entry) =>
     expectedOptionalSkip(entry) && entry.Cause !== "permission" ? [[String(entry.Folder), entry.Cause === "license" ? "unlicensed" : "signedIn"] as const] : []))
-  const missed = [...skipped].filter((folder) => !expected.has(folder)).length
   const failed = new Set(strings(metadata.FailedTypes))
   const readerExcluded = new Set(strings(metadata.AppOnlyExcludedTypes))
+  // A Backup Reader names what it left out before the first request in its own list. For Windows 365, which was turned on, that is a gap too.
+  const missed = new Set([...skipped, ...[...readerExcluded].filter((folder) => moduleForFolder(folder)?.area.id === "windows365")].filter((folder) => !expected.has(folder))).size
   const windows365Selected = [...recorded, ...skipped, ...failed, ...readerExcluded].some(folder => moduleForFolder(folder)?.area.id === "windows365")
   const notCollected: NotCollected[] = []
   const covered: string[] = []
@@ -101,7 +102,7 @@ export async function collectFromBackup(deps: FeatureDeps, tenantId: string, bac
       ? !recorded.has(type.folder) && !skipped.has(type.folder) && !failed.has(type.folder) && !readerExcluded.has(type.folder)
       : included && !included.has(type.folder))
     const reason = outsideScope ? "excluded"
-      : skipped.has(type.folder) && expected.has(type.folder) ? expected.get(type.folder)!
+      : expected.has(type.folder) ? expected.get(type.folder)!
       : skipped.has(type.folder) || (windows365 && readerExcluded.has(type.folder)) ? "skipped"
       : failed.has(type.folder) ? "failed" : null
     if (reason) notCollected.push({ folder: type.folder, label: type.label, reason })

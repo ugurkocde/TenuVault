@@ -2499,6 +2499,7 @@ function Format-TvValue {
 
 $script:AssignmentTargets = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
 $script:AssignmentTargets["#microsoft.graph.groupAssignmentTarget"] = "Included group"
+$script:AssignmentTargets["#microsoft.graph.cloudPcManagementGroupAssignmentTarget"] = "Included group"
 $script:AssignmentTargets["#microsoft.graph.exclusionGroupAssignmentTarget"] = "Excluded group"
 $script:AssignmentTargets["#microsoft.graph.allDevicesAssignmentTarget"] = "All devices"
 $script:AssignmentTargets["#microsoft.graph.allLicensedUsersAssignmentTarget"] = "All users"
@@ -4186,6 +4187,18 @@ function Set-TvCloudStatus {
     }
 }
 
+# Why a backup read none of its types, or nothing when it did (mirror nothingRead in src/shared/backup-outcomes.ts).
+# A missing license hides nothing, because the rest of the backup still counts.
+function Get-TvNothingReadReason {
+    param([object[]]$Outcomes)
+    if (-not $Outcomes.Count) { return }
+    $skipped = @($Outcomes | Where-Object { $_.Outcome -eq "skipped" })
+    $rest = @($Outcomes | Where-Object { -not ($_.Folder -clike "CloudPc*" -and $_.Outcome -eq "skipped" -and $_.Cause -in @("license", "signedIn")) })
+    $signedInOnly = @($skipped | Where-Object { $_.Cause -eq "signedIn" }).Count -eq $Outcomes.Count
+    if (-not $signedInOnly -and (-not $rest.Count -or @($rest | Where-Object { $_.Outcome -ne "skipped" }).Count)) { return }
+    return [string]$(if ($signedInOnly) { $skipped[0] } else { $rest[0] }).Reason
+}
+
 function Invoke-TvBackup {
     if ($BackupProfile -and $BackupProfile -cnotmatch '^[a-z0-9][a-z0-9-]{0,23}\z') {
         throw "BackupProfile must be 1 to 24 lowercase letters, digits or hyphens and start with a letter or digit."
@@ -4468,6 +4481,9 @@ function Invoke-TvBackup {
         $sortedItems = [ordered]@{}
         foreach ($key in @($items.Keys | Sort-Object)) { $sortedItems[$key] = $items[$key] }
         $status = if ($failures -gt 0) { if ($saved -eq 0) { "Failed" } else { "CompletedWithWarnings" } } else { "Success" }
+        # With Windows 365 every selected type can be left out without a failed read. Such a backup holds nothing, like in the desktop app.
+        $unread = if ($failures -eq 0 -and $includeWindows365) { Get-TvNothingReadReason @($outcomes.Values) }
+        if ($unread) { $status = "Failed" }
         $archive = $null
         $archivePartial = $false
         $archiveWarning = $null
@@ -4515,6 +4531,7 @@ function Invoke-TvBackup {
         if ($BackupProfile) { $metadata.Profile = $BackupProfile }
         if ($notReadable.Count) { $metadata.AppOnlyExcludedTypes = $notReadable }
         if ($maskedItems.Count) { $metadata.MaskedSecretItems = @($maskedItems) }
+        if ($unread) { $metadata.Error = $unread }
         if ($archive) { $metadata.AuditArchive = $archive }
         if ($archivePartial) { $metadata.AuditArchivePartial = $true }
         if ($archiveWarning) {
@@ -4550,7 +4567,7 @@ function Invoke-TvBackup {
         if ($auditArchiveOnlyWarning) { $reportedStatus = "CompletedWithWarnings" }
         $message = if ($copyFailed) {
             "Primary backup succeeded, $totalPolicies policies. Secondary copy could not be verified."
-        } else { "Backup $reportedStatus, $totalPolicies policies." }
+        } elseif ($unread) { $unread } else { "Backup $reportedStatus, $totalPolicies policies." }
         Set-TvCloudStatus $context $reportedStatus $message $backupFolder
         $comparison = $null
         $outcomeArgs = @{ Account = $storageAccount; Token = $storageToken; TenantId = $tenantId; RunId = $runId; Status = $reportedStatus; BackupFolder = $backupFolder; TotalPolicies = $totalPolicies; Failures = $failures; FailedTypes = @($failedTypes); Trigger = $runTrigger; FinishedAt = $ended }

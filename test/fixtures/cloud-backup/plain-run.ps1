@@ -431,6 +431,18 @@ $script:windows365DeniedPaths = @("/beta/deviceManagement/virtualEndpoint/provis
 $output = @(Invoke-TvBackup)
 Write-Output (@{ scenario = "windows365-partial"; calls = @($script:calls.ToArray()); output = $output } | ConvertTo-Json -Compress -Depth 5)
 
+# A profile of Windows 365 alone without consent read nothing, so it must not pass for a backup.
+$script:calls.Clear()
+$script:OutcomeSent = $false
+$script:graphRoles = @("DeviceManagementConfiguration.Read.All")
+[Environment]::SetEnvironmentVariable("TenuVaultProfileFolders-cloudpc", "CloudPcProvisioningPolicies,CloudPcUserSettings")
+$BackupProfile = "cloudpc"
+$errorText = $null
+$output = @()
+try { $output = @(Invoke-TvBackup) } catch { $errorText = $_.Exception.Message }
+$BackupProfile = ""
+Write-Output (@{ scenario = "windows365-only-no-consent"; calls = @($script:calls.ToArray()); output = $output; error = $errorText } | ConvertTo-Json -Compress -Depth 5)
+
 $script:windows365DeniedPaths = @()
 $script:graphRoles = $null
 [Environment]::SetEnvironmentVariable("TenuVaultIncludeWindows365", $null)

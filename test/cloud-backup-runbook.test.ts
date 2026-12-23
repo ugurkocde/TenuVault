@@ -834,6 +834,10 @@ describe("Invoke-TenuVaultBackup.ps1 format", () => {
     const skipped = JSON.parse(withoutConsent.calls.find(call => call.method === "Put" && call.uri.endsWith("/metadata.json"))!.body!)
     expect(skipped).toMatchObject({ Status: "Success", Coverage: "Incomplete", Failures: 0, SkippedTypes: folders })
     expect(skipped.Outcomes.filter((outcome: { Folder: string }) => folders.includes(outcome.Folder))).toEqual(folders.map(Folder => expect.objectContaining({ Folder, Outcome: "skipped", Cause: "permission" })))
+    const alone = runs.find(entry => entry.scenario === "windows365-only-no-consent")!
+    expect(alone.error).toContain("saved no policies")
+    expect(JSON.parse(alone.calls.find(call => call.method === "Put" && call.uri.endsWith("/metadata.json"))!.body!)).toMatchObject({ Status: "Failed", Error: WINDOWS_365_CLOUD_PERMISSION, Coverage: "Incomplete" })
+    expect(JSON.parse(alone.calls.findLast(call => call.method === "Put" && call.uri.endsWith(cloudStatusBlobName(TENANT, "cloudpc")))!.body!)).toMatchObject({ LastStatus: "Failed" })
     const partial = runs.find(entry => entry.scenario === "windows365-partial")!
     expect(partial.output!.some(message => message.includes("Windows 365 is not available"))).toBe(false)
     const partialMetadata = JSON.parse(partial.calls.find(call => call.method === "Put" && call.uri.endsWith("/metadata.json"))!.body!)

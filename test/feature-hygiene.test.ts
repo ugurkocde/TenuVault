@@ -309,6 +309,15 @@ describe("/api/hygiene", () => {
       expect.objectContaining({ folder: "CloudPcUserSettings", reason: "unlicensed" }),
       expect.objectContaining({ folder: "CloudPcAlertRules", reason: "signedIn" }),
     ]))
+    // The Backup Reader and the runbook name what they leave out before the first request in AppOnlyExcludedTypes.
+    const reader = async (...outcomes: Item[]) => {
+      const { api } = backupApi({ metadata: { Status: "Success", Scope: { Included: ["ConfigurationPolicies"], Excluded: [] }, Outcomes: outcomes, SkippedTypes: [], AppOnlyExcludedTypes: ["CloudPcAlertRules", "CloudPcUserSettings", "TermsAndConditions"] } })
+      return (await call(routes(fakeDeps({ api })), "/api/hygiene", { tenantId: TENANT_A, action: "scan" })).body.scans[0]
+    }
+    const signedIn = await reader(outcome("CloudPcAlertRules", "signedIn"), outcome("CloudPcUserSettings", "license"))
+    expect(signedIn.completeness).toBe("complete")
+    expect(signedIn.notCollected).toEqual(expect.arrayContaining([expect.objectContaining({ folder: "CloudPcAlertRules", reason: "signedIn" })]))
+    expect(await reader(outcome("CloudPcAlertRules", "signedIn"), outcome("CloudPcUserSettings", "permission"))).toMatchObject({ completeness: "partial", partialReason: "1 types were skipped for missing permissions." })
     expect(await scan(outcome("CloudPcUserSettings", "license"), outcome("CloudPcAlertRules", "permission"))).toMatchObject({ completeness: "partial", partialReason: "1 types were skipped for missing permissions." })
   })
 

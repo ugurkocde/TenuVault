@@ -285,6 +285,7 @@ function reportSetting(change: DriftChange, kind: ReportChange, names: SettingNa
 
 const TARGETS: Record<string, string> = {
   "#microsoft.graph.groupAssignmentTarget": "Included group",
+  "#microsoft.graph.cloudPcManagementGroupAssignmentTarget": "Included group",
   "#microsoft.graph.exclusionGroupAssignmentTarget": "Excluded group",
   "#microsoft.graph.allDevicesAssignmentTarget": "All devices",
   "#microsoft.graph.allLicensedUsersAssignmentTarget": "All users",
