@@ -376,15 +376,17 @@ function scriptText(value: Json | undefined): { text: string; format: string } |
 const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]|(?! )\p{Zs}/gu, (character) =>
   character === "\n" || character === "\t" ? character : `<U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}>`)
 
-/** The first line, of those both scripts have in common at their start or end, whose line end changed. */
+/** The first lines, of those both scripts have in common at their start or end, whose line end changed. */
 function changedEnding(before: string, after: string, start: number, end: number): { before: string; after: string } | undefined {
   const [was, is] = [before.match(/\r?\n/g) ?? [], after.match(/\r?\n/g) ?? []] as [string[], string[]]
-  const name = (all: string[], index: number) => `[${index + 1}] ${all[index] === "\r\n" ? "CRLF" : "LF"}`
-  for (let index = 0; index < Math.min(start, was.length, is.length); index++) if (was[index] !== is[index]) return { before: name(was, index), after: name(is, index) }
-  for (let offset = Math.min(end - 1, was.length, is.length); offset > 0; offset--) {
-    if (was.at(-offset) !== is.at(-offset)) return { before: name(was, was.length - offset), after: name(is, is.length - offset) }
-  }
-  return undefined
+  const pairs: Array<[number, number]> = []
+  const head = Math.min(start, was.length, is.length)
+  for (let index = 0; index < head; index++) pairs.push([index, index])
+  for (let offset = Math.min(end - 1, was.length - head, is.length - head); offset > 0; offset--) pairs.push([was.length - offset, is.length - offset])
+  const changed = pairs.filter(([a, b]) => was[a] !== is[b])
+  if (!changed.length) return undefined
+  const names = (all: string[], side: 0 | 1) => [...changed.slice(0, 3).map((pair) => `[${pair[side] + 1}] ${all[pair[side]] === "\r\n" ? "CRLF" : "LF"}`), ...(changed.length > 3 ? ["..."] : [])].join(", ")
+  return { before: names(was, 0), after: names(is, 1) }
 }
 
 /**
@@ -397,8 +399,8 @@ function scriptDifference(before: Json | undefined, after: Json | undefined): { 
   if ((!a && before) || (!b && after) || (!a && !b)) return undefined
   const lines = sides.map((side) => side?.text.split(/\r?\n/) ?? [])
   const [from, to] = lines as [string[], string[]]
-  // Whether the format alone would not show a changed line end: both use the same kind, or both mix them.
-  const sameEnds = !!a && !!b && a.format.split(", ").at(-1) === b.format.split(", ").at(-1)
+  // Whether the format alone would not say which line end changed: both use the same kind, or one mixes them.
+  const sameEnds = !!a && !!b && (a.format.split(", ").at(-1) === b.format.split(", ").at(-1) || [a, b].some((side) => side.format.endsWith("CRLF/LF")))
   // The same lines: only the encoding or the line ends differ, which can stop a script on macOS.
   if (a && b && from.length === to.length && from.every((line, index) => line === to[index])) {
     const ending = sameEnds ? changedEnding(a.text, b.text, from.length, 0) : undefined

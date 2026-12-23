@@ -202,6 +202,16 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(planned.body.promotion.items[0].findings).toContainEqual(expect.objectContaining({ severity: "blocking", message: expect.stringContaining("Source assignments could not be read") }))
   })
 
+  it.each(FOLDERS)("copies %s without a description, also over one that has one", async (folder) => {
+    const context = setup(folder, { description: null })
+    await context.apply()
+    expect(context.copies()[0]!.description).toBe("")
+    Object.assign(context.policy, structuredClone(TYPES[folder].change))
+    if (folder !== "Remediations") context.copies()[0]!.description = "Written in the target"
+    await context.apply()
+    expect(context.copies()[0]!.description).toBe("")
+  })
+
   it("leaves Microsoft's own remediations out", async () => {
     const context = setup("Remediations", { isGlobalScript: true })
     expect((await context.promote({ action: "policies", folder: "Remediations" })).body.source).toEqual([])
@@ -384,10 +394,10 @@ describe("copying scripts, remediations and feature updates", () => {
     // Line ends and encoding are invisible in the text.
     expect(diff("a\nb", "a\r\nb")).toEqual({ before: "UTF-8, LF", after: "UTF-8, CRLF", truncated: false })
     expect(diff("a", Buffer.from("\ufeffa", "utf16le"))).toEqual({ before: "UTF-8, LF", after: "UTF-16 LE, LF", truncated: false })
-    expect(diff("#!/bin/sh\necho\r\nexit", "#!/bin/sh\r\necho\nexit")).toEqual({ before: "[1] LF", after: "[1] CRLF", truncated: false })
+    expect(diff("#!/bin/sh\necho\r\nexit", "#!/bin/sh\r\necho\nexit")).toEqual({ before: "[1] LF, [2] CRLF", after: "[1] CRLF, [2] LF", truncated: false })
     // Text and line ends changed together, and a line inserted before a similar one.
     expect(diff("#!/bin/sh\necho a", "#!/bin/sh\r\necho b")).toEqual({ before: "(UTF-8, LF) [2] echo a", after: "(UTF-8, CRLF) [2] echo b", truncated: false })
-    expect(diff("#!/bin/sh\necho a\r\nexit 0", "#!/bin/sh\r\necho b\nexit 0")).toEqual({ before: "([1] LF) [2] echo a\u240d", after: "([1] CRLF) [2] echo b", truncated: false })
+    expect(diff("#!/bin/sh\necho a\r\nexit 0", "#!/bin/sh\r\necho b\nexit 0")).toEqual({ before: "([1] LF, [2] CRLF) [2] echo a\u240d", after: "([1] CRLF, [2] LF) [2] echo b", truncated: false })
     expect(diff("a\r\nb\nc\nd", "a\r\nx\ny\nc\r\nd")).toEqual({ before: "([3] LF) [2] b", after: "([4] CRLF) [2-3] x\ny", truncated: false })
     expect(diff("#!/bin/sh\r\necho a\nexit 0", "#!/bin/sh\r\necho a\ncurl x\r\nexit 0")).toEqual({ before: "", after: "[3] curl x\u240d", truncated: false })
     // What nobody would see, or what turns the reading direction, is named.
@@ -395,9 +405,12 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(diff("echo a", "echo\u2003a\ufe0f\u3164\u2800\u{e0100}")).toEqual({ before: "[1] echo a", after: "[1] echo<U+2003>a<U+FE0F><U+3164><U+2800><U+E0100>", truncated: false })
     const similar = "y".repeat(300)
     expect(diff(`${similar}1`, `${similar}2\n${similar}1`)).toEqual({ before: "", after: `[1] ${similar}2`, truncated: false })
+    // One line of a script that had only LF, and several lines at once.
+    expect(diff("#!/bin/sh\na\nb", "#!/bin/sh\r\na\nb")).toEqual({ before: "UTF-8, LF, [1] LF", after: "UTF-8, CRLF/LF, [1] CRLF", truncated: false })
+    expect(diff("a\r\nb\nc", "a\nb\r\nc")).toEqual({ before: "[1] CRLF, [2] LF", after: "[1] LF, [2] CRLF", truncated: false })
     // Encoding and line ends changed together, both sides mixed.
-    expect(diff("a\r\nb\nc", "\ufeffa\nb\r\nc")).toEqual({ before: "UTF-8, CRLF/LF, [1] CRLF", after: "UTF-8 BOM, CRLF/LF, [1] LF", truncated: false })
-    expect(diff("a\r\nb\nc", "\ufeffa\nx\r\nc")).toEqual({ before: "(UTF-8, CRLF/LF, [1] CRLF) [2] b", after: "(UTF-8 BOM, CRLF/LF, [1] LF) [2] x\u240d", truncated: false })
+    expect(diff("a\r\nb\nc", "\ufeffa\nb\r\nc")).toEqual({ before: "UTF-8, CRLF/LF, [1] CRLF, [2] LF", after: "UTF-8 BOM, CRLF/LF, [1] LF, [2] CRLF", truncated: false })
+    expect(diff("a\r\nb\nc", "\ufeffa\nx\r\nc")).toEqual({ before: "(UTF-8, CRLF/LF, [1] CRLF, [2] LF) [2] b", after: "(UTF-8 BOM, CRLF/LF, [1] LF, [2] CRLF) [2] x\u240d", truncated: false })
     // A script in the system code page, as older editors save it.
     const ansi = (last: string) => Buffer.from(`# Ger\xe4t\n${last}`, "latin1")
     expect(diff(ansi("exit 0"), ansi("exit 1"))).toEqual({ before: "[2] exit 0", after: "[2] exit 1", truncated: false })

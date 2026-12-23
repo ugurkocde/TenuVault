@@ -72,6 +72,7 @@ Stored promotions stay listed under **Promotions** with their status, and open r
 ### Limits
 
 * Only the types listed under [Before you start](#before-you-start) are supported. Scripts are promoted as they are: check them for passwords and for values of the source tenant. Remediations that Microsoft provides cannot be promoted.
+* What Intune does not change on an existing remediation or feature update profile blocks the promotion with the reason, and a group gets only one assignment of a script, remediation or feature update profile. The [limits of Copy to Tenants](/copy-to-tenants/#limits) describe both.
 * Promotion is one way and runs only when you start it. It never synchronizes later source edits.
 * Secret values are not promoted and must be set again in the destination.
 * Assignments stay out unless you include them and review their mapped groups and filters.

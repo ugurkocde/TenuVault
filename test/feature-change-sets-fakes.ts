@@ -230,6 +230,8 @@ export class FakeTenant {
     if ((method === "PUT" || method === "PATCH") && id && collection) {
       const current = collection.get(id)
       if (!current) return { status: 404, body: { error: { code: "ResourceNotFound", message: "Not found" } } }
+      // Intune answers a null description of a PowerShell script with a server error (lab, 2026-12-23).
+      if (segments[1] === "deviceManagementScripts" && body && body.description === null) return { status: 500, body: { error: { code: "InternalServerError", message: "An internal server error has occurred" } } }
       // Intune keeps the description of a remediation when it is sent empty (lab, 2026-12-23).
       if (segments[1] === "deviceHealthScripts" && typeof body?.description === "string" && !body.description.trim()) body = { ...body, description: current.description ?? "" }
       collection.set(id, { ...structuredClone(current), ...structuredClone(body ?? {}), id, assignments: current.assignments ?? [], lastModifiedDateTime: "2026-09-30T12:05:00Z" })
