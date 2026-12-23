@@ -178,6 +178,12 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
   }
 
   const config = cloud.config
+  const secondaryAccount = config?.secondaryStorageAccount
+  const secondaryContainer = config?.secondaryContainer
+  const lastCopy = cloud.statusError ? "unavailable" : cloud.secondaryCopy
+  const secondaryCopy = lastCopy === "unavailable" ? lastCopy
+    : lastCopy?.storageAccount === secondaryAccount && lastCopy?.container === secondaryContainer ? lastCopy?.result : undefined
+  const viewingSecondary = storageAccount === secondaryAccount && secondaryContainer === "intune-backups"
   const runs = useMemo(
     () => (config?.linked && config.time ? nextRunsInZone(config, config.timeZone || computerZone, new Date(), 31 * 4) : []),
     [config, computerZone],
@@ -237,14 +243,27 @@ export function CloudBackupSettings({ tenant, community, cloud, scopeVersion = 0
                   )}
                 </dd>
               </div>
+              {!community && secondaryAccount && secondaryContainer && (
+                <div>
+                  <dt className="text-xs text-gray-500">{ui("settings.secondaryCopy")}</dt>
+                  <dd className="mt-0.5 break-words text-base text-gray-900">{secondaryAccount} / {secondaryContainer}</dd>
+                  <dd className={`text-xs ${secondaryCopy === "Failed" ? "text-amber-800" : "text-gray-500"}`}>
+                    {secondaryCopy === "Verified" ? ui("settings.lastCopyVerified")
+                      : secondaryCopy === "Failed" ? ui("settings.lastCopyCouldNotBeVerified")
+                        : secondaryCopy === "Skipped" ? ui("settings.copySkippedPrimaryIncomplete")
+                          : secondaryCopy === "unavailable" ? ui("settings.lastCopyResultNotRead")
+                            : ui("settings.noCopyResultForThisTarget")}
+                  </dd>
+                </div>
+              )}
             </dl>
             {(storageMoved || oldRunbook || !config.linked) && <NoticeCard
               tone={storageMoved || oldRunbook ? "warning" : "neutral"}
-              summary={storageMoved ? ui("settings.theAzureRunnerWritesTo")
+              summary={viewingSecondary ? ui("settings.showingTheSecondaryAccount", { storageAccount: config.storageAccount }) : storageMoved ? ui("settings.theAzureRunnerWritesTo")
                 : oldRunbook ? ui("settings.updateTheAzureBackupRunbook") : ui("settings.theAzureRunnersManagedIdentity")}
               action={<button type="button" className={noticeActionClass} onClick={() => void bridge.app.openExternal(CLOUD_BACKUP_GUIDE_URL)}>{ui("settings.openCloudBackupGuide")}</button>}
               details={<>
-                {storageMoved && <p>{ui("settings.theRunnerWritesToStorage", { storageAccount: config.storageAccount, tenantStorageAccount: storageAccount })}</p>}
+                {storageMoved && !viewingSecondary && <p>{ui("settings.theRunnerWritesToStorage", { storageAccount: config.storageAccount, tenantStorageAccount: storageAccount })}</p>}
                 {oldRunbook && audit && (cloudRunbookNeedsUpgrade(audit.runbookVersion, PLAIN_CLOUD_RUNBOOK)
                   ? <p>{ui("settings.theRunnerUsesRunbookRunbook", { runbookVersion: audit.runbookVersion })}</p>
                   : <p>{ui("settings.theRunnerUsesRunbookRunbookVersion", { runbookVersion: audit.runbookVersion })}</p>)}

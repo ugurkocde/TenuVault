@@ -18,6 +18,8 @@ export interface CloudBackupConfig extends CloudRecurrence {
   resourceGroup: string
   automationAccount: string
   storageAccount: string
+  secondaryStorageAccount?: string
+  secondaryContainer?: string
   /**
    * Only in setup output from before runbook 1.2.0, which kept the recovery key in this Key
    * Vault. Current setups create no vault and print no keyVault line.
@@ -54,6 +56,24 @@ export interface CloudBackupStatus {
 
 const GUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+const STORAGE_ACCOUNT = /^[a-z0-9]{3,24}$/
+const BLOB_CONTAINER = /^[a-z0-9](?:[a-z0-9]|-(?!-)){1,61}[a-z0-9]$/
+
+export type SecondaryCopyResult = "Verified" | "Failed" | "Skipped"
+
+/** How the newest second copy ended, of a regular run or a backup profile. */
+export interface SecondaryCopyStatus {
+  lastRunAt: string
+  storageAccount: string
+  container: string
+  result: SecondaryCopyResult
+}
+
+function secondaryStorage(account: string, container: string) {
+  return STORAGE_ACCOUNT.test(account) && BLOB_CONTAINER.test(container)
+    ? { secondaryStorageAccount: account, secondaryContainer: container }
+    : {}
+}
 
 /** The per tenant suffix setup uses for Automation variables and the schedule name. */
 export function cloudTenantKey(tenantId: string): string {
@@ -66,6 +86,21 @@ const PROFILE_NAME = /^[a-z0-9][a-z0-9-]{0,23}$/
 export function cloudStatusBlobName(tenantId: string, profile?: string): string {
   if (profile && !PROFILE_NAME.test(profile)) throw new Error("Invalid backup profile name")
   return `cloud-backup-status-${cloudTenantKey(tenantId)}${profile ? `-${profile}` : ""}.json`
+}
+
+/** The blob every run with a second copy writes. Profiles share it, so a failed copy of theirs is never hidden. */
+export function cloudCopyStatusBlobName(tenantId: string): string {
+  return `cloud-backup-copy-status-${cloudTenantKey(tenantId)}.json`
+}
+
+/** Reads the runbook's second copy blob, or null when it does not describe a target of this tenant. */
+export function parseSecondaryCopy(value: unknown, tenantId: string): SecondaryCopyStatus | null {
+  const record = value as Record<string, unknown> | null
+  if (typeof record?.TenantId !== "string" || record.TenantId.toLowerCase() !== tenantId.toLowerCase() || record.Source !== "TenuVault Cloud Backup") return null
+  const { LastRunAt: lastRunAt, SecondaryStorageAccount: storageAccount, SecondaryContainer: container, SecondaryCopy: result } = record
+  if (typeof storageAccount !== "string" || typeof container !== "string" || !STORAGE_ACCOUNT.test(storageAccount) || !BLOB_CONTAINER.test(container)) return null
+  if (result !== "Verified" && result !== "Failed" && result !== "Skipped") return null
+  return { lastRunAt: typeof lastRunAt === "string" ? lastRunAt : "", storageAccount, container, result }
 }
 
 export function cloudAuditStatusBlobName(value: unknown, tenantId: string): string | null {
@@ -102,7 +137,7 @@ export function parseCloudSetup(text: string): CloudBackupConfig | null {
   const storageAccount = get("storageaccount")
   const automationAccount = get("automationaccount")
   const resourceGroup = get("resourcegroup")
-  if (!GUID.test(tenantId) || !/^[a-z0-9]{3,24}$/.test(storageAccount) || !automationAccount || !resourceGroup) return null
+  if (!GUID.test(tenantId) || !STORAGE_ACCOUNT.test(storageAccount) || !automationAccount || !resourceGroup) return null
   const repeat = get("frequency").toLowerCase()
   const frequency = repeat === "weekly" || repeat === "week" ? "weekly"
     : repeat === "hourly" || repeat === "hour" || repeat === "interval" ? "interval"
@@ -130,6 +165,7 @@ export function parseCloudSetup(text: string): CloudBackupConfig | null {
     resourceGroup,
     automationAccount,
     storageAccount,
+    ...secondaryStorage(get("secondarystorageaccount"), get("secondarycontainer")),
     ...(get("keyvault") ? { keyVault: get("keyvault") } : {}),
     ...(PROFILE_NAME.test(get("profile")) ? { profile: get("profile") } : {}),
     scheduleName: get("schedulename") || `TenuVaultBackup-${cloudTenantKey(tenantId)}`,

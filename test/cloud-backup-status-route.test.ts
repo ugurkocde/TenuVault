@@ -40,7 +40,24 @@ describe("cloud-backup-status route", () => {
     const data = await (await POST(request(valid))).json()
     expect(data.cloudStatus).toMatchObject({ lastStatus: "Success", backupFolder: "backup-2026-10-30-020000" })
     expect(urls[1]).toContain("/intune-backups/cloud-backup-status-11111111.json")
-    expect(urls).toHaveLength(2)
+    expect(urls[2]).toContain("/intune-backups/cloud-backup-copy-status-11111111.json")
+    expect(urls).toHaveLength(3)
+  })
+
+  it("reports the last second copy of any run, also when only profiles have run", async () => {
+    const copy = { TenantId: TENANT, Source: "TenuVault Cloud Backup", LastRunAt: "2026-12-22T01:00:00.000Z", SecondaryCopy: "Failed", SecondaryStorageAccount: "copystore", SecondaryContainer: "intune-backups" }
+    const lastCopy = { lastRunAt: copy.LastRunAt, storageAccount: "copystore", container: "intune-backups", result: "Failed" }
+    const answer = (status: Response, second: Response) => { serve(url => url.includes("copy-status") ? second : status); return POST(request(valid)) }
+    expect(await (await answer(Response.json(statusBody(TENANT)), Response.json(copy))).json()).toMatchObject({ cloudStatus: { lastStatus: "Success" }, secondaryCopy: lastCopy })
+    expect(await (await answer(new Response(null, { status: 404 }), Response.json(copy))).json()).toEqual({ cloudStatus: null, secondaryCopy: lastCopy })
+    expect((await (await answer(Response.json(statusBody(TENANT)), Response.json({ ...copy, TenantId: OTHER }))).json()).secondaryCopy).toBeNull()
+    // A result that cannot be read never hides the run's own status, and is not "no copy yet".
+    for (const second of [new Response(null, { status: 403 }), new Response("not JSON")]) {
+      const { cloudStatus, ...copyState } = await (await answer(Response.json(statusBody(TENANT)), second)).json()
+      expect(cloudStatus).toMatchObject({ lastStatus: "Success" })
+      expect(copyState).toEqual({ secondaryCopyUnavailable: true })
+    }
+    expect((await answer(new Response(null, { status: 403 }), Response.json(copy))).status).toBe(502)
   })
 
   it("reports audit health only for the run in Schedule status", async () => {
@@ -51,7 +68,7 @@ describe("cloud-backup-status route", () => {
     expect((await (await POST(request(valid))).json()).cloudStatus).toMatchObject({
       lastStatus: "Success", auditPending: 2, auditReceiptFailed: true,
     })
-    expect(urls[2]).toContain(`/tenuvault-backup-results/audit-status/${TENANT}/${runId}.json`)
+    expect(urls[3]).toContain(`/tenuvault-backup-results/audit-status/${TENANT}/${runId}.json`)
     for (const sidecar of [Response.json({ ...audit, RunId: OTHER }), new Response(null, { status: 403 })]) {
       serve(url => url.includes("/audit-status/") ? sidecar : Response.json(schedule))
       const { cloudStatus } = await (await POST(request(valid))).json()
