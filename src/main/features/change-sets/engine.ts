@@ -15,10 +15,12 @@ import type { Stored } from "../records"
 import { FeatureError } from "../route"
 import { withTenantWrite } from "../write-lock"
 import { cisBenchmarksAllowed } from "../../frameworks/service"
-import { groupState } from "../promotion/targets"
+import { assignmentNames, groupState } from "../promotion/targets"
 import { requirePreChangeBackup } from "./backup"
 import { createListingMemo, GraphReadError, observe, readBack, readCurrent, sameNameIds, writeOperation, type Observation } from "./graph"
 import {
+  incompleteReason,
+  READ_IN_FULL,
   assignmentTargets,
   combinedFingerprint,
   containsRedaction,
@@ -156,6 +158,8 @@ export interface ChangeSetPreview {
   targetFingerprint: string
   observedAt: string
   operations: OperationPreview[]
+  /** Names of the groups and filters in the assignments of scripts, remediations and feature updates, by lower-case ID. */
+  assignmentNames?: Record<string, string>
   affectedObjects: Array<{ name: string; id: string | null; action: OperationAction }>
   blockers: string[]
   irreversible: string[]
@@ -347,7 +351,7 @@ export async function createChangeSet(deps: FeatureDeps, tenantId: string, input
     }
     const assignments = operation.action === "delete" ? null : validateAssignments(operation.assignments)
     // Freeze the target's values before review so writes, retries and read-back agree.
-    const body = proposed ? (() => { const { assignments: _a, ...rest } = structuredClone(proposed); return resolveVariables ? replaceTenantVariables(rest as Item, tenant) : rest as Item })() : null
+    let body = proposed ? (() => { const { assignments: _a, ...rest } = structuredClone(proposed); return resolveVariables ? replaceTenantVariables(rest as Item, tenant) : rest as Item })() : null
     let observed: Observation
     requireCisChangeSetEnabled(input.origin?.workflow ?? "change-sets", tenantId, recovery)
     try {
@@ -358,6 +362,8 @@ export async function createChangeSet(deps: FeatureDeps, tenantId: string, input
     if (operation.action !== "create" && !observed.snapshot) throw new FeatureError(`The target object of operation ${index + 1} does not exist in this tenant.`, 409)
     const name = String(body?.[type.nameKey] ?? observed.snapshot?.[type.nameKey] ?? operation.name ?? "").trim()
     if (!name) throw new FeatureError("Every operation needs an object name.")
+    const kept = recovery && operation.action === "update" && body && observed.snapshot ? keepFixedValues(type.folder, name, body, observed.snapshot) : null
+    if (kept) body = kept.proposed
     const diff = diffConfigurations(type, operation.action === "create" ? null : observed.snapshot, body)
     operations.push({
       key,
@@ -371,6 +377,7 @@ export async function createChangeSet(deps: FeatureDeps, tenantId: string, input
       assignmentsHash: assignments ? hashOf(assignments) : null,
       diff: diff.entries,
       diffTruncated: diff.truncated,
+      ...(kept?.notes.length ? { notes: kept.notes } : {}),
     })
     entries[key] = { body, assignments }
   }
@@ -488,7 +495,7 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
   for (const operation of record.operations) {
     const type = typeOf(operation.folder)
     const blockers: string[] = []
-    const warnings: string[] = []
+    const warnings: string[] = [...(operation.notes ?? [])]
     let observed: Observation
     requireCisChangeSetEnabled(record.origin.workflow, tenantId, recovery)
     try {
@@ -501,7 +508,15 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
     if (operation.action !== "create" && !observed.snapshot) blockers.push(`${operation.name} no longer exists in the target tenant.`)
     if (operation.action === "create" && observed.sameNameIds.length) warnings.push(`${observed.sameNameIds.length} object(s) named "${operation.name}" already exist; this creates another one.`)
     if (observed.redacted && operation.action !== "create") warnings.push(`${operation.name} holds values Intune masks. They are not stored in the capture, so a rollback of this object is not supported.`)
+    const incomplete = operation.action === "update" && observed.snapshot ? incompleteReason(operation.folder, operation.name, observed.snapshot) : undefined
+    if (incomplete) blockers.push(incomplete)
+    // What the write replaces could then neither be shown nor put back.
+    if (operation.action === "update" && operation.setsAssignments && observed.snapshot && !Array.isArray(observed.snapshot.assignments)) blockers.push(`The current assignments of "${operation.name}" could not be read, so they are not replaced. Try again later.`)
     const body = entries[operation.key]?.body ?? null
+    // The rollback holds the values Intune keeps as they were when it was planned. Writing them over a later edit would undo that edit.
+    if (recovery && operation.action === "update" && observed.snapshot && body && record.results[operation.key]?.status !== "verified" && fixedValueChanged(operation.folder, body, observed.snapshot, !!operation.notes?.length)) {
+      blockers.push(`"${operation.name}" changed in Intune after this rollback was planned. Reject this rollback and create it again.`)
+    }
     const diff = operation.action === "update" && observed.snapshot && body ? diffConfigurations(type, observed.snapshot, body) : { entries: operation.diff, truncated: operation.diffTruncated }
     operations.push({
       key: operation.key,
@@ -521,6 +536,9 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
     })
   }
   const blockers = [...new Set([...(problem ? [problem] : []), ...operations.flatMap((operation) => operation.blockers)])]
+  // The review of these types names whom a write reaches. Without the names it shows the IDs.
+  const reached = operations.filter((operation) => READ_IN_FULL.has(operation.folder)).flatMap((operation) => [...(operation.assignments?.current ?? []), ...(operation.assignments?.proposed ?? [])])
+  const names = reached.length ? await assignmentNames(graph, reached, []).catch(() => ({})) : undefined
   const targetFingerprint = combinedFingerprint(fingerprints)
   const review = record.review
   let reason: string | null = null
@@ -535,6 +553,7 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
     targetFingerprint,
     observedAt: deps.now().toISOString(),
     operations,
+    ...(names ? { assignmentNames: names } : {}),
     affectedObjects: record.operations.map((operation) => ({ name: operation.name, id: operation.targetId ?? record.results[operation.key]?.objectId ?? null, action: operation.action })),
     blockers,
     irreversible: operations.flatMap((operation) => operation.irreversible),
@@ -690,7 +709,7 @@ type Reconciled = { decision: "verified"; objectId: string; readBack: OperationR
 async function reconcile(graph: GraphCall, type: IntuneType, operation: ChangeOperation, result: OperationResult, entry: { body: Item | null; assignments: Item[] | null }, captured: { body: Item | null; assignments: Item[] | null; sameNameIds: string[] }, recovery: boolean): Promise<Reconciled> {
   const reconcileProposed = (id: string, live: Item, previousAssignments: Item[] | null): Reconciled | undefined => {
     if (!matchesProposed(type, entry.body ?? {}, live)) return
-    if (entry.assignments === null || sameAssignments(entry.assignments, live.assignments)) return { decision: "verified", objectId: id, readBack: "match", readBackHash: snapshotHash(type, live) }
+    if (entry.assignments === null || (Array.isArray(live.assignments) && sameAssignments(entry.assignments, live.assignments))) return { decision: "verified", objectId: id, readBack: "match", readBackHash: snapshotHash(type, live) }
     if (!recovery) return { decision: "stop", status: "uncertain", message: "The configuration matches the review, but the live assignments differ. Review the assignments in Intune.", objectId: id }
     if (previousAssignments && Array.isArray(live.assignments) && sameAssignments(previousAssignments, live.assignments)) return { decision: "write", resumeAssignmentId: id }
     return { decision: "stop", status: "uncertain", message: "The configuration matches the review, but the live assignments could not be confirmed as unchanged. Review the policy in Intune and restore its assignments manually.", objectId: id }
@@ -807,7 +826,10 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
       graph = await reader(deps, tenant, recoveryScope(record))
       // Acquired before anything is marked as applying: a sign-in or plan failure here hands
       // the change set back through the catch below instead of leaving it stuck in "applying".
-      writer = gatedGraph(await deps.graph(tenant, recovery ? { journal: true, recovery: recoveryScope(record) } : { journal: true }), record.origin.workflow, tenantId, recovery)
+      // Scripts need a permission of their own, so without this check a mixed change set could stop halfway.
+      const folders = [...new Set(record.operations.map((operation) => operation.folder))]
+      const writes = folders.some((folder) => READ_IN_FULL.has(folder)) ? { writes: folders } : {}
+      writer = gatedGraph(await deps.graph(tenant, recovery ? { journal: true, recovery: recoveryScope(record), ...writes } : { journal: true, ...writes }), record.origin.workflow, tenantId, recovery)
       requireCisChangeSetEnabled(record.origin.workflow, tenantId, recovery)
       gated = gatedGraph(graph, record.origin.workflow, tenantId, recovery)
       const checkGroups = async () => {
@@ -992,6 +1014,31 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
 // ---------------------------------------------------------------------------------------------
 // Rollback
 
+/** The description, empty when it holds only spaces, as Intune treats it for a remediation. */
+const described = (object: Item): string => String(object.description ?? "").trim()
+
+/**
+ * The captured configuration with the values of the live object that Intune would keep whatever a rollback sends,
+ * and a note for each: an empty description of a remediation and the Windows 10 fallback of a feature update profile.
+ */
+function keepFixedValues(folder: string, name: string, captured: Item, live: Item): { proposed: Item; notes: string[] } {
+  if (folder === "Remediations" && !described(captured) && described(live)) {
+    return { proposed: { ...captured, description: live.description ?? "" }, notes: [`Intune cannot clear the description of a remediation, so "${name}" keeps the current one.`] }
+  }
+  const fallback = "installLatestWindows10OnWindows11IneligibleDevice"
+  if (folder === "FeatureUpdateProfiles" && (captured[fallback] ?? false) !== (live[fallback] ?? false)) {
+    return { proposed: { ...captured, [fallback]: live[fallback] ?? false }, notes: [`Intune cannot change the Windows 10 fallback of a feature update profile, so "${name}" keeps the current one.`] }
+  }
+  return { proposed: captured, notes: [] }
+}
+
+/** Whether the live object no longer has the kept values a rollback was planned with. `kept` is true when the plan took them from the live object. */
+function fixedValueChanged(folder: string, planned: Item, live: Item, kept: boolean): boolean {
+  if (folder === "Remediations") return (kept || !described(planned)) && described(planned) !== described(live)
+  const fallback = "installLatestWindows10OnWindows11IneligibleDevice"
+  return folder === "FeatureUpdateProfiles" && (planned[fallback] ?? false) !== (live[fallback] ?? false)
+}
+
 function inverseOperations(deps: FeatureDeps, tenantId: string, record: ChangeSetRecord): { inputs: Array<OperationInput & { key: string; blocked: string | null; warnings: string[] }>; manual: string[] } {
   if (!record.preChange) throw new FeatureError("This change set was never applied, so there is nothing to roll back.", 409)
   const captured = content(deps, tenantId, record.preChange.captureId).entries
@@ -1017,7 +1064,9 @@ function inverseOperations(deps: FeatureDeps, tenantId: string, record: ChangeSe
       manual.push(`"${operation.name}" did not exist when the change set was applied; nothing was captured for it.`)
       continue
     }
-    const blocked = redacted ? `"${operation.name}" holds values Intune masks; they were not stored, so it cannot be written back automatically.` : null
+    const blocked = redacted ? `"${operation.name}" holds values Intune masks; they were not stored, so it cannot be written back automatically.`
+      : operation.action === "update" && operation.setsAssignments && !Array.isArray(snapshot.assignments) ? `The assignments of "${operation.name}" before the change could not be read, so they cannot be written back automatically.`
+      : incompleteReason(operation.folder, operation.name, snapshot) ?? null
     if (operation.action === "update") {
       inputs.push({ key: operation.key, folder: operation.folder, action: "update", targetId: operation.targetId, proposed: snapshot, assignments: operation.setsAssignments ? assignmentTargets(snapshot.assignments) : null, source, blocked, warnings })
     } else {
@@ -1050,7 +1099,9 @@ export async function previewRollback(deps: FeatureDeps, tenantId: string, id: s
       warnings.push(`The live object could not be read: ${error instanceof Error ? error.message : String(error)}`)
     }
     if (input.action !== "create" && input.targetId && !live) warnings.push(`"${input.name}" no longer exists in the tenant.`)
-    const diff = input.action === "update" && live && input.proposed ? diffConfigurations(type, sanitizeSnapshot(type, live).snapshot, input.proposed).entries : input.action === "create" && input.proposed ? diffConfigurations(type, null, input.proposed).entries : []
+    const kept = input.action === "update" && live && input.proposed ? keepFixedValues(input.folder, input.name ?? String(input.proposed[type.nameKey] ?? ""), input.proposed, live) : null
+    if (kept) warnings.push(...kept.notes)
+    const diff = kept && live ? diffConfigurations(type, sanitizeSnapshot(type, live).snapshot, kept.proposed).entries : input.action === "create" && input.proposed ? diffConfigurations(type, null, input.proposed).entries : []
     let blocked = input.blocked
     if (!blocked && input.assignments) {
       try {

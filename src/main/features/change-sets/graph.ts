@@ -6,7 +6,7 @@ import { readLive, type GraphCall } from "../../../portal/lib/policies/graph-res
 import { buildRestorePlan, buildUpdatePlan, resolveStep, writeBlocker } from "../../../shared/intune/restore-plan"
 import { restoreCapability, type IntuneType, type Item, type Json, type Step } from "../../../shared/intune/registry"
 import { isGraphId } from "../../../shared/security"
-import { matchesProposed, operationFingerprint, sameAssignments, sanitizeSnapshot, type OperationAction } from "./model"
+import { withEmptyTexts, matchesProposed, operationFingerprint, sameAssignments, sanitizeSnapshot, type OperationAction } from "./model"
 
 /**
  * Graph access of the change-set engine: reading target state, writing one operation through
@@ -217,7 +217,7 @@ export async function writeOperation(
   }
   const { assignments: _ignored, ...proposed } = input.proposed ?? {}
   if (input.action === "create") {
-    const plan = buildRestorePlan(type, proposed as Item, { includeAssignments: false })
+    const plan = buildRestorePlan(type, withEmptyTexts(type, proposed as Item), { includeAssignments: false })
     const created = await send(graph, "POST", plan.create.path, plan.create.body)
     if (!created.ok && created.approval) return blocked(created, null)
     if (!created.ok) return created.rejected ? { state: "rejected", objectId: null, message: created.message, notSent: created.notSent } : { state: "unknown", objectId: null, message: created.message }
@@ -235,7 +235,7 @@ export async function writeOperation(
     }
     return finishAssignments(id, "The object was created but its reviewed assignments failed")
   }
-  const steps = buildUpdatePlan(type, proposed as Item, input.targetId!, { includeAssignments: false, current: input.current ?? {} })
+  const steps = buildUpdatePlan(type, withEmptyTexts(type, proposed as Item), input.targetId!, { includeAssignments: false, current: input.current ?? {} })
   for (const [index, step] of steps.entries()) {
     const sent = await send(graph, step.method, step.path, step.body)
     if (!sent.ok) {
@@ -260,6 +260,6 @@ export async function readBack(graph: GraphCall, type: IntuneType, input: { acti
   if (input.action === "delete") return { state: live ? "differs" : "match", live }
   if (!live) return { state: "missing", live: null }
   const content = matchesProposed(type, input.proposed ?? {}, live)
-  const assignments = input.assignments === null || sameAssignments(input.assignments, live.assignments)
+  const assignments = input.assignments === null || (Array.isArray(live.assignments) && sameAssignments(input.assignments, live.assignments))
   return { state: content && assignments ? "match" : "differs", live }
 }

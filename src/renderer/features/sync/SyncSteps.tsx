@@ -9,6 +9,7 @@ import { cn } from "~/lib/utils"
 import { bridge } from "../../lib/bridge"
 import { settingsHref } from "../../lib/settings-section"
 import { MAX_SYNC_POLICIES, SYNC_TYPES, type PolicyOption, type SyncBackup, type SyncTarget, type SyncTargetOption } from "./api"
+import { DiffList } from "../shared/DiffList"
 import { initials, readiness, reviewRows, ROW_LABEL, type ReviewRow, type ReviewState, type Tone } from "./model"
 import { Skeleton, Spinner, stillReading, useElapsed } from "./loading"
 
@@ -327,6 +328,12 @@ export function ReviewStep({ targets, reviews, planning, planError, reading, ten
                       <span className="block text-gray-900">{row.name}</span>
                       {row.kind === "same" && <span className="block text-xs text-gray-500">{ui("sync.noSettingDiffersFromThe")}</span>}
                       {row.kind === "skip" && <span className="block text-xs text-gray-500">{ui("sync.neitherThisPolicyNorIts")}</span>}
+                      {row.changes && (
+                        <details className="my-1.5">
+                          <summary className="w-fit cursor-pointer rounded-full text-xs font-medium text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{ui("sync.showWhatIsWritten")}</summary>
+                          <div className="mt-1.5"><DiffList entries={row.changes.entries} truncated={row.changes.truncated} /></div>
+                        </details>
+                      )}
                       {row.assignments && <AssignmentChange create={row.kind === "create"} {...row.assignments} />}
                       {row.notes.map((note, noteIndex) => <span key={noteIndex} className={cn("block text-xs", NOTE_TONE[note.tone])}>{uiKnown(note.message)}</span>)}
                     </span>

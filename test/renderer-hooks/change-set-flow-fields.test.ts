@@ -42,6 +42,58 @@ describe("ChangeSetFlow decision fields and apply wording", () => {
     expect(container.textContent).toContain("Decision note")
   })
 
+  it("shows when a remediation runs before and after the write", async () => {
+    const assignment = (interval: number) => ({ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: "g-1" }, runRemediationScript: true, runSchedule: { "@odata.type": "#microsoft.graph.deviceHealthScriptHourlySchedule", interval } })
+    const operation = { key: "op-1", folder: "Remediations", action: "update", name: "Fix it", targetId: "t", source: null, setsAssignments: true, diff: [], diffTruncated: false }
+    const live = { ...operation, blockers: [], warnings: [], assignments: { current: [assignment(24)], proposed: [assignment(1)], same: false } }
+    const { container, click } = await render({ changeSet: { ...changeSet("in-review"), operations: [operation] }, actions: { preview: async () => ({ ...preview, operations: [live] }) } })
+    await click("Review against the live tenant")
+    if (!container.textContent!.includes("every 24 hours")) await click("Fix it")
+    expect(container.textContent).toContain("every 24 hours")
+    expect(container.textContent).toContain("every hour, runs the remediation script")
+  })
+
+  it.each(["PowerShellScripts", "ShellScripts", "FeatureUpdateProfiles"])("shows whom %s reaches before and after the write", async (folder) => {
+    const pilot = { target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: "pilot-group" } }
+    const everyone = { target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }
+    const show = async (kind: string, proposed: unknown[]) => {
+      const operation = { key: "op-1", folder, action: "update", name: "Example", targetId: "t", source: null, setsAssignments: true, diff: [], diffTruncated: false }
+      const live = { ...operation, blockers: [], warnings: [], assignments: { current: [pilot], proposed, same: false } }
+      const { container, click } = await render({ changeSet: { ...changeSet("in-review"), kind, operations: [operation] }, actions: { preview: async () => ({ ...preview, operations: [live], assignmentNames: { "pilot-group": "Pilot group" } }) } })
+      await click("Review against the live tenant")
+      if (!container.textContent!.includes("Pilot group")) await click("Example")
+      const text = container.textContent!
+      act(() => roots.pop()!.unmount())
+      container.remove()
+      return text
+    }
+    for (const kind of ["change", "rollback"]) {
+      const wider = await show(kind, [everyone])
+      expect(wider).toContain("Pilot group")
+      expect(wider).toContain("All devices")
+      expect(wider).not.toContain("This removes all assignments of this object in this tenant.")
+    }
+    expect(await show("change", [])).toContain("This removes all assignments of this object in this tenant.")
+  })
+
+  it("lets the admin reject what cannot be approved, and a rollback that went stale", async () => {
+    const reject = vi.fn(async () => undefined)
+    const blocked = await render({ changeSet: { ...changeSet("in-review"), kind: "rollback" }, actions: { preview: async () => ({ ...preview, blockers: ["Changed in Intune."] }), reject } })
+    await blocked.click("Review against the live tenant")
+    expect(blocked.container.textContent).toContain("Changed in Intune.")
+    expect(blocked.container.textContent).not.toContain("Approve this content")
+    await blocked.click("Reject")
+    expect(reject).toHaveBeenCalledTimes(1)
+    act(() => roots.pop()!.unmount())
+    const stale = await render({ changeSet: { ...changeSet("stale"), kind: "rollback" }, actions: { preview: async () => preview, reject } })
+    expect(stale.container.textContent).toContain("Reject it, then create it again.")
+    await stale.click("Reject")
+    expect(reject).toHaveBeenCalledTimes(2)
+    act(() => roots.pop()!.unmount())
+    // Any other stale change set is finished.
+    expect((await render({ changeSet: changeSet("stale"), actions: { preview: async () => preview, reject } })).container.textContent).not.toContain("Reject")
+  })
+
   it("leaves both out with decisionFields false", async () => {
     const { container, click } = await render({ changeSet: changeSet("in-review"), decisionFields: false })
     await click("Review against the live tenant")

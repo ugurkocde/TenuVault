@@ -322,6 +322,18 @@ export function restorePermissionBlocker(folder: string, granted: GrantedPermiss
   return `Restoring ${what} needs the ${describeRequirement(needed, granted.permissions)} permission. ${restoreAccessGuidance(clientId)}`
 }
 
+/** Why the permissions cannot write all of these folders, also when they are not known, so that nothing is written before Microsoft refuses. */
+export function writePermissionBlocker(folders: readonly string[], granted: GrantedPermissions | undefined, clientId?: string): string | undefined {
+  const groups = folders.flatMap((folder) => {
+    const need = moduleForFolder(folder)?.part.restore[granted?.kind ?? "delegated"]
+    return need && need !== "unsupported" ? need : []
+  })
+  const needed = [...new Map(groups.map((group) => [group.join("|"), group])).values()]
+  if (!granted) return needed.length ? `TenuVault could not check the permissions for these changes, which need ${describeRequirement(needed)}. Nothing was written in this attempt. Sign in to this tenant again and retry.` : undefined
+  const missing = describeRequirement(needed, granted.permissions)
+  return missing ? `These changes need the ${missing} permission. Nothing was written in this attempt. ${restoreAccessGuidance(clientId)}` : undefined
+}
+
 /**
  * What the sign-in mode needs to read this folder: "unsupported" when only the other mode can read
  * it, and undefined for a folder that belongs to no module.
