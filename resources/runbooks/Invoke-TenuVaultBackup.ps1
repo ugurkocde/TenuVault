@@ -618,7 +618,8 @@ function Invoke-TvHttp {
         if ($status -eq 401 -and $minted -and ([DateTime]::UtcNow - $minted.At).TotalMinutes -ge 5) {
             # The identity endpoint caches tokens, so a 401 for another reason can return the same one.
             # Only a token never seen before is retried, which also keeps the replacement chain acyclic.
-            if ($BudgetMs) {
+            # Only requests of the audit archive keep the renewal within their time. The short ones of the operation history need a token more than they need to be on time.
+            if ($RetryWithinBudget) {
                 try { $fresh = Get-TvManagedIdentityToken $minted.Resource -BudgetMs ([Math]::Max(1, $BudgetMs - [int]$clock.ElapsedMilliseconds)) }
                 catch [TvAuditBudgetError] { throw }
                 catch { throw [TvHttpError]::new(401, (Get-TvSafeError $_.Exception.Message)) }
@@ -626,7 +627,7 @@ function Invoke-TvHttp {
             if ($fresh -cne $Token -and -not $script:TvReplacedTokens.ContainsKey($fresh)) {
                 $script:TvReplacedTokens[$Token] = $fresh
                 $PSBoundParameters["Token"] = $fresh
-                if ($BudgetMs) {
+                if ($RetryWithinBudget) {
                     # The renewal used some of the time this request has.
                     $left = $BudgetMs - [int]$clock.ElapsedMilliseconds
                     if ($left -le 0) { throw [TvAuditBudgetError]::new(401) }
@@ -3859,7 +3860,9 @@ function Save-TvIntuneAuditArchive {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive window ends after this backup started.")
             continue
         }
-        $overlapStart = if ($null -eq $checkpoint) { [Math]::Max($historyStart, $to - 30 * 60000) } else { $start }
+        # Usually the first one found. A backup made with a clock that was ahead has a later name than its archive reaches.
+        $latest = $null -eq $checkpoint -or $to -gt $checkpoint
+        $overlapStart = if ($latest) { [Math]::Max($historyStart, $to - 30 * 60000) } else { $start }
         Initialize-TvArchiveOverlapReader
         try { $seen.UnionWith((Read-TvArchiveOverlap $Context $name $previous $overlapStart $to $searchEnd)) }
         catch [TvAuditBudgetError] { & $addStopped; break }
@@ -3867,11 +3870,11 @@ function Save-TvIntuneAuditArchive {
             $Notes.Add("Skipped $name for the Intune audit checkpoint: its archive is missing or unreadable.")
             continue
         }
-        if ($null -eq $checkpoint) {
+        if ($latest) {
             $checkpoint = $to
             $start = $overlapStart
             # It holds every saved event of the overlap itself, the first moment included, so older archives add nothing.
-            if ($previousFrom.ToUnixTimeMilliseconds() + 30 * 60000 -lt $start) { break }
+            if ($metadata["AuditArchiveClockAhead"] -ne $true -and $previousFrom.ToUnixTimeMilliseconds() + 30 * 60000 -lt $start) { break }
         }
     }
 
