@@ -7,7 +7,9 @@ const rows = COVERAGE_ROWS.filter((row) => row.area === area);
   <thead><tr><th>Intune admin center</th><th>Coverage</th><th>Why, and what is left out</th></tr></thead>
   <tbody>{rows.map((row) => <tr>
     <td><strong>{row.feature}</strong><br /><span class="coverage-section">{row.section}</span></td>
-    <td><span class={`coverage-status coverage-${row.status}`}>{COVERAGE_STATUS[row.status].label}</span></td>
+    <td><span class={`coverage-status coverage-${row.status}`}>{COVERAGE_STATUS[row.status].label}</span>
+      {row.since && <div class="coverage-section">From version {row.since.replace(/\.0$/, '')}</div>}
+    </td>
     <td>{row.note}</td>
   </tr>)}</tbody>
 </table>
