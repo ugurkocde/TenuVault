@@ -835,8 +835,8 @@ export const INTUNE_TYPES: IntuneType[] = [
     restore: "create",
     assign: { key: "deviceHealthScriptAssignments" },
     readOnly: ["isGlobalScript", "highestAvailableVersion"],
-    // A remediation that only detects has no second script: Graph returns null for some and takes an empty one.
-    prepare: (payload) => ("remediationScriptContent" in payload && payload.remediationScriptContent === null ? { ...payload, remediationScriptContent: "" } : payload),
+    // A remediation that only detects has no second script: Graph returns null for some and takes an empty one. It refuses null as description.
+    prepare: (payload) => ({ ...payload, ...Object.fromEntries(["remediationScriptContent", "description"].filter((key) => payload[key] === null).map((key) => [key, ""])) }),
     // deviceHealthScriptType is accepted on create but PATCH rejects it. PATCH also ignores an empty description.
     update: (payload) => {
       delete payload.deviceHealthScriptType

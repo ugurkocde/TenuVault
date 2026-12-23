@@ -332,9 +332,9 @@ export function writePermissionBlocker(folders: readonly string[], granted: Gran
     return need && need !== "unsupported" ? need : []
   })
   const needed = [...new Map(groups.map((group) => [group.join("|"), group])).values()]
-  if (!granted) return needed.length > 1 ? `TenuVault could not check the permissions for these changes, which need ${describeRequirement(needed)}. Nothing was written. Sign in to this tenant again and retry.` : undefined
+  if (!granted) return needed.length > 1 ? `TenuVault could not check the permissions for these changes, which need ${describeRequirement(needed)}. Nothing was written in this attempt. Sign in to this tenant again and retry.` : undefined
   const missing = describeRequirement(needed, granted.permissions)
-  return missing ? `These changes need the ${missing} permission. Nothing was written. ${restoreAccessGuidance(clientId)}` : undefined
+  return missing ? `These changes need the ${missing} permission. Nothing was written in this attempt. ${restoreAccessGuidance(clientId)}` : undefined
 }
 
 /**

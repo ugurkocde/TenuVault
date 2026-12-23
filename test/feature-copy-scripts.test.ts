@@ -90,6 +90,14 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(planned.body.promotion.status).toBe("in-review")
   })
 
+  it("sends an empty description for a remediation that has none", async () => {
+    const context = setup("Remediations", { description: null })
+    await context.apply()
+    Object.assign(context.policy, structuredClone(TYPES.Remediations.change))
+    await context.apply()
+    expect(context.copies()[0]!.description).toBe("")
+  })
+
   it("leaves Microsoft's own remediations out", async () => {
     const context = setup("Remediations", { isGlobalScript: true })
     expect((await context.promote({ action: "policies", folder: "Remediations" })).body.source).toEqual([])
@@ -209,7 +217,7 @@ describe("copying scripts, remediations and feature updates", () => {
     const apply = () => context.sync({ tenantId: TENANT_B, action: "apply", id: promotion.id, contentHash, confirm: true })
     const refused = await apply()
     expect(refused.status).toBe(403)
-    expect(refused.body.error).toContain("These changes need the DeviceManagementScripts.ReadWrite.All permission. Nothing was written.")
+    expect(refused.body.error).toContain("These changes need the DeviceManagementScripts.ReadWrite.All permission. Nothing was written in this attempt.")
     expect(refreshed).toBe(1)
     expect(context.target.writeCount()).toBe(0)
     // A token nobody can read is refused too, because the copy needs two permissions.
@@ -246,11 +254,15 @@ describe("copying scripts, remediations and feature updates", () => {
     expect(diff("a\nb", "a\r\nb")).toEqual({ before: "UTF-8, LF", after: "UTF-8, CRLF", truncated: false })
     expect(diff("a", Buffer.from("\ufeffa", "utf16le"))).toEqual({ before: "UTF-8, LF", after: "UTF-16 LE, LF", truncated: false })
     expect(diff("#!/bin/sh\necho\r\nexit", "#!/bin/sh\r\necho\nexit")).toEqual({ before: "[1] LF", after: "[1] CRLF", truncated: false })
+    // Text and line ends changed together, and a line inserted before a similar one.
+    expect(diff("#!/bin/sh\necho a", "#!/bin/sh\r\necho b")).toEqual({ before: "(UTF-8, LF) [2] echo a", after: "(UTF-8, CRLF) [2] echo b", truncated: false })
+    const similar = "y".repeat(300)
+    expect(diff(`${similar}1`, `${similar}2\n${similar}1`)).toEqual({ before: "", after: `[1] ${similar}2`, truncated: false })
     // A script in the system code page, as older editors save it.
     const ansi = (last: string) => Buffer.from(`# Ger\xe4t\n${last}`, "latin1")
     expect(diff(ansi("exit 0"), ansi("exit 1"))).toEqual({ before: "[2] exit 0", after: "[2] exit 1", truncated: false })
     expect(diff("# Ger\u00e4t", Buffer.from("# Ger\xe4t", "latin1"))).toEqual({ before: "UTF-8, LF", after: "ANSI, LF", truncated: false })
-    expect(diff("a", Buffer.from([0xfe, 0xff, 0, 0x62]))).toEqual({ before: "[1] a", after: "[1] b", truncated: false })
+    expect(diff("a", Buffer.from([0xfe, 0xff, 0, 0x62]))).toEqual({ before: "(UTF-8, LF) [1] a", after: "(UTF-16 BE, LF) [1] b", truncated: false })
     expect(diff("a", Buffer.from([0, 0xff, 0xfd, 1])).truncated).toBe(true)
     // A difference late in a long line stays visible.
     const long = "x".repeat(3000)

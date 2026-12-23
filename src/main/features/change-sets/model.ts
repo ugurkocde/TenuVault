@@ -381,17 +381,19 @@ function scriptDifference(before: Json | undefined, after: Json | undefined): { 
   }
   // The first different character of a long line is never cut away.
   let skip = 0
-  if (a && b) while (skip < (from[first]?.length ?? 0) && from[first]![skip] === to[first]?.[skip]) skip++
+  if (a && b && first < from.length - last && first < to.length - last) while (skip < (from[first]?.length ?? 0) && from[first]![skip] === to[first]?.[skip]) skip++
   skip = skip > 200 ? skip - 100 : 0
   let cut = false
-  const shown = (all: string[]) => {
+  const shown = (all: string[], side: { format: string }) => {
     const part = all.slice(first, all.length - last)
-    if (!part.length) return ""
+    // A changed encoding or line end is named with the text, because it can stop the whole script.
+    const format = a && b && a.format !== b.format ? `(${side.format}) ` : ""
+    if (!part.length) return format.trim()
     const text = `${skip ? "..." : ""}${part.join("\n").slice(skip)}`
     if (text.length > MAX_SCRIPT_DIFF) cut = true
-    return `[${first + 1}${part.length > 1 ? `-${first + part.length}` : ""}] ${text.length > MAX_SCRIPT_DIFF ? `${text.slice(0, MAX_SCRIPT_DIFF)}...` : text}`
+    return `${format}[${first + 1}${part.length > 1 ? `-${first + part.length}` : ""}] ${text.length > MAX_SCRIPT_DIFF ? `${text.slice(0, MAX_SCRIPT_DIFF)}...` : text}`
   }
-  const result = { ...(a ? { before: shown(from) } : {}), ...(b ? { after: shown(to) } : {}) }
+  const result = { ...(a ? { before: shown(from, a) } : {}), ...(b ? { after: shown(to, b) } : {}) }
   return { ...result, cut }
 }
 
