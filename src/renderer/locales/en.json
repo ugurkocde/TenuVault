@@ -8918,6 +8918,7 @@
       "theSettingsFileIsLarger": "The settings file is larger than 5 MB.",
       "theSettingsFileListsToo": "The settings file lists too many tenants.",
       "theSettingsOfThisComputer": "The settings of this computer in the file are not valid.",
+      "theSharedSettingKeepsFewer": "The shared setting keeps fewer backups than this computer.",
       "theTenantIsListedTwice": "The tenant {{1}} is listed twice in the file.",
       "theTenantsInTheFile": "The tenants in the file are not a list.",
       "theValueInTheFile": "The value in the file is not valid.",

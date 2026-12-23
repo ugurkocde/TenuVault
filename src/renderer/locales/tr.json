@@ -8918,6 +8918,7 @@
       "theSettingsFileIsLarger": "Ayar dosyası 5 MB'tan büyük.",
       "theSettingsFileListsToo": "Ayar dosyası çok fazla kiracı içeriyor.",
       "theSettingsOfThisComputer": "Dosyadaki bu bilgisayara ait ayarlar geçerli değil.",
+      "theSharedSettingKeepsFewer": "Paylaşılan ayar, bu bilgisayardaki ayardan daha az yedek saklar.",
       "theTenantIsListedTwice": "{{1}} kiracısı dosyada iki kez yer alıyor.",
       "theTenantsInTheFile": "Dosyadaki kiracılar bir liste değil.",
       "theValueInTheFile": "Dosyadaki değer geçerli değil.",

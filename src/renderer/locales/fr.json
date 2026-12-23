@@ -8918,6 +8918,7 @@
       "theSettingsFileIsLarger": "Le fichier de paramètres dépasse 5 Mo.",
       "theSettingsFileListsToo": "Le fichier de paramètres répertorie trop de locataires.",
       "theSettingsOfThisComputer": "Les paramètres de cet ordinateur contenus dans le fichier ne sont pas valides.",
+      "theSharedSettingKeepsFewer": "Le paramètre partagé conserve moins de sauvegardes que celui de cet ordinateur.",
       "theTenantIsListedTwice": "Le locataire {{1}} figure deux fois dans le fichier.",
       "theTenantsInTheFile": "Les locataires du fichier ne forment pas une liste.",
       "theValueInTheFile": "La valeur contenue dans le fichier n'est pas valide.",

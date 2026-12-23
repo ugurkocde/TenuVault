@@ -8918,6 +8918,7 @@
       "theSettingsFileIsLarger": "El archivo de configuración supera los 5 MB.",
       "theSettingsFileListsToo": "El archivo de configuración incluye demasiados inquilinos.",
       "theSettingsOfThisComputer": "La configuración de este equipo incluida en el archivo no es válida.",
+      "theSharedSettingKeepsFewer": "La configuración compartida conserva menos copias de seguridad que la de este equipo.",
       "theTenantIsListedTwice": "El inquilino {{1}} aparece dos veces en el archivo.",
       "theTenantsInTheFile": "Los inquilinos del archivo no son una lista.",
       "theValueInTheFile": "El valor del archivo no es válido.",

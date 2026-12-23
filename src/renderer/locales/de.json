@@ -8918,6 +8918,7 @@
       "theSettingsFileIsLarger": "Die Einstellungsdatei ist größer als 5 MB.",
       "theSettingsFileListsToo": "Die Einstellungsdatei enthält zu viele Mandanten.",
       "theSettingsOfThisComputer": "Die in der Datei enthaltenen Einstellungen dieses Computers sind ungültig.",
+      "theSharedSettingKeepsFewer": "Mit der freigegebenen Einstellung bleiben weniger Sicherungen erhalten als mit der Einstellung auf diesem Computer.",
       "theTenantIsListedTwice": "Der Mandant {{1}} ist in der Datei doppelt aufgeführt.",
       "theTenantsInTheFile": "Die Mandanten in der Datei sind keine Liste.",
       "theValueInTheFile": "Der Wert in der Datei ist ungültig.",

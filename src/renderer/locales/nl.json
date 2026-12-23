@@ -8918,6 +8918,7 @@
       "theSettingsFileIsLarger": "Het instellingenbestand is groter dan 5 MB.",
       "theSettingsFileListsToo": "Het instellingenbestand bevat te veel tenants.",
       "theSettingsOfThisComputer": "De instellingen van deze computer in het bestand zijn niet geldig.",
+      "theSharedSettingKeepsFewer": "De gedeelde instelling bewaart minder back-ups dan de instelling op deze computer.",
       "theTenantIsListedTwice": "De tenant {{1}} komt twee keer voor in het bestand.",
       "theTenantsInTheFile": "De tenants in het bestand zijn geen lijst.",
       "theValueInTheFile": "De waarde in het bestand is niet geldig.",
