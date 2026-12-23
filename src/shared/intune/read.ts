@@ -150,7 +150,7 @@ export async function readObject(type: IntuneType, id: string, graph: GraphReade
   detail = withIdentity(type, detail)
   await completeExpanded(detail, graph, path.split("?")[0]!, type.expandedCollections ?? type.expand?.split(","), type.expansionFallbacks)
   // A type that keeps only some properties keeps them of the object itself; what its extras read is stored next to them.
-  if (type.keep) detail = keptSnapshot(type.keep, detail)
+  if (type.keep) detail = keptSnapshot(type.keep, detail, type.keepAsRead)
   // Extra paths are built from Graph-returned IDs, so each ID is encoded as one path segment.
   // A tenant-wide object is stored under its type's ID; its sub-reads use the ID Graph gave it, when it has one.
   const encodedId = encodeURIComponent(type.singleton && typeof detail.id === "string" && detail.id ? detail.id : id)
@@ -228,7 +228,7 @@ export function listSnapshot(type: IntuneType, item: Item): Item {
     const selected = Object.fromEntries(Object.entries(copy).filter(([key]) => keep.has(key) || (key.endsWith("@odata.nextLink") && keep.has(key.slice(0, -"@odata.nextLink".length)))))
     return storedSnapshot(type, selected)
   }
-  return storedSnapshot(type, type.keep ? keptSnapshot(type.keep, copy) : copy)
+  return storedSnapshot(type, type.keep ? keptSnapshot(type.keep, copy, type.keepAsRead) : copy)
 }
 
 function storedSnapshot(type: IntuneType, snapshot: Item): Item {
@@ -375,12 +375,15 @@ export async function locateObject(type: IntuneType, snapshot: Item, graph: Grap
  * The object's ID and the properties its type keeps, with values Graph leaves out or returns as null stored as "".
  * `parent.child` keeps one value of a nested object and nothing else of it.
  */
-function keptSnapshot(keep: string[], detail: Item): Item {
+function keptSnapshot(keep: string[], detail: Item, asRead = false): Item {
   const snapshot: Item = { id: detail.id ?? null }
   for (const key of keep) {
     const [parent, child] = key.split(".") as [string, string | undefined]
-    if (child) snapshot[parent] = { [child]: (detail[parent] as Item | null | undefined)?.[child] ?? "" }
-    else snapshot[key] = detail[key] ?? ""
+    const value = child ? (detail[parent] as Item | null | undefined)?.[child] : detail[key]
+    if (asRead && value === undefined) continue
+    const kept = value ?? (asRead ? null : "")
+    if (child) snapshot[parent] = { ...snapshot[parent] as Item, [child]: kept }
+    else snapshot[key] = kept
   }
   return snapshot
 }

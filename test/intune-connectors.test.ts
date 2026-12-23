@@ -87,7 +87,7 @@ describe("connectors and tokens", () => {
     expect(moduleForFolder("ApplePushCertificate")?.part.backup.delegated).toEqual([["DeviceManagementServiceConfig.Read.All", "DeviceManagementServiceConfig.ReadWrite.All"]])
     expect(moduleForFolder("CertificateConnectors")?.part.backup.delegated).toEqual([["DeviceManagementConfiguration.Read.All", "DeviceManagementConfiguration.ReadWrite.All"]])
     expect(moduleForFolder("ManagedGooglePlay")?.part.backup.delegated).toEqual([["DeviceManagementConfiguration.Read.All", "DeviceManagementConfiguration.ReadWrite.All"]])
-    expect(INTUNE_TYPES.filter((type) => moduleForFolder(type.folder)?.area.id === "connectors").map((type) => type.folder)).toEqual(FOLDERS)
+    expect(INTUNE_TYPES.filter((type) => type.inventory && moduleForFolder(type.folder)?.area.id === "connectors").map((type) => type.folder)).toEqual(FOLDERS)
   })
 
   it("never store the push certificate, VPP token or Google enrollment codes, nor values that change on their own", async () => {

@@ -36,6 +36,8 @@ export function endlessBody(chunks = 40, first: Uint8Array = new Uint8Array(0)):
  * settings: no push certificate was ever uploaded (404), and Managed Google Play is not bound.
  */
 export const EMPTY_TENANT_SINGLETONS: Record<string, () => Response> = {
+  "/beta/deviceManagement/remoteAssistanceSettings": () => Response.json({ remoteAssistanceState: "disabled", allowSessionsToUnenrolledDevices: false, blockChat: false }),
+  "/beta/deviceManagement/dataProcessorServiceForWindowsFeaturesOnboarding": () => Response.json({ hasValidWindowsLicense: false, areDataProcessorServiceForWindowsFeaturesEnabled: false }),
   "/beta/deviceManagement/applePushNotificationCertificate": () => Response.json({ error: { code: "ResourceNotFound", message: "Not found" } }, { status: 404 }),
   "/beta/deviceManagement/androidManagedStoreAccountEnterpriseSettings": () => Response.json({ id: "androidManagedStoreAccountEnterpriseSettings", bindStatus: "notBound" }),
 }

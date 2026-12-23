@@ -10,7 +10,7 @@ import { approvalCompleted, restoreApprovals, saveRestoreApproval, removeRestore
 import { parseDependencyMappings } from "../../../shared/intune/recovery"
 import { dependencyReferences, type DependencyReference } from "../../../shared/intune/dependencies"
 import { createHash, randomUUID } from "node:crypto"
-import { restoreCapability, typeForFolder, type GraphVersion, type IntuneType, type Item, type Json, type Step } from "../../../shared/intune/registry"
+import { restoreCapability, TUNNEL_MISSING, tunnelConfigurationId, typeForFolder, type GraphVersion, type IntuneType, type Item, type Json, type Step } from "../../../shared/intune/registry"
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 import { buildRestorePlan, buildUpdatePlan, NotRestorableError, RESTORED_COPY_PREFIX, resolveStep, restoreBlocker, writeBlocker, type WriteOperation } from "../../../shared/intune/restore-plan"
@@ -580,6 +580,13 @@ export class Restorer {
    * permission to read users) only warns.
    */
   private async policyReferences(type: IntuneType, body: Item): Promise<{ blocking: string[]; warnings: string[] }> {
+    if (type.folder === "MicrosoftTunnelSites") {
+      const id = tunnelConfigurationId(body)
+      const collection = typeForFolder("MicrosoftTunnelConfigurations")!.path
+      const found = id && (this.mappings.resolvedTargets()(id, collection)
+        || (!this.options.crossTenant && await this.existsLive(`${collection}/${encodeURIComponent(id)}`, id) === true))
+      return { blocking: found ? [] : [TUNNEL_MISSING], warnings: [] }
+    }
     if (type.folder !== "ConditionalAccessPolicies") return { blocking: [], warnings: [] }
     const resolved = this.mappings.resolvedTargets()
     const missingReferences: string[] = []

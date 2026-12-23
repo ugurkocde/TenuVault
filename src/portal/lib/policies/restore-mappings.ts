@@ -12,6 +12,7 @@ const fields = new Map([
 function referenceCollection(type: IntuneType, path: string, key: string, parent: Item): string | undefined {
   if (path === "assignments.target.groupId") return "groups"
   let folder = fields.get(key)
+  if (type.folder === "MicrosoftTunnelSites" && path === "microsoftTunnelConfiguration.id") folder = "MicrosoftTunnelConfigurations"
   if (path === "categories.id") folder = "AppCategories"
   if (path === "relationships.targetId") folder = "Apps"
   if (key === "value" && parent["@odata.type"] === "#microsoft.graph.deviceManagementConfigurationReferenceSettingValue") folder = "ReusablePolicySettings"

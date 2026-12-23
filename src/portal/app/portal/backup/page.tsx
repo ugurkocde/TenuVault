@@ -758,9 +758,9 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
   const unread = new Set([...(backup.notRead ?? []), ...(backup.skippedTypes ?? []), ...(backup.failedTypes ?? []), ...Object.keys(backup.notReadCauses ?? {}), ...(backup.largeProblems ?? []).map(problem => problem.folder)])
   const largeReasons = new Map(backup.largeProblems?.map(problem => [problem.folder, problem.reason]))
   const readable = backup.readableTypes && new Set(backup.readableTypes)
-  const windows365Selected = [...included, ...unread, ...Object.keys(counts)].some(folder => typeForFolder(folder)?.optionalAvailabilityReason)
+  const windows365Selected = [...included, ...unread, ...Object.keys(counts)].some(folder => typeForFolder(folder)?.area === "Windows 365")
   const isReadable = (folder: string) => !unavailable && !largeReasons.has(folder) && !unread.has(folder)
-    && (!typeForFolder(folder)?.optionalAvailabilityReason || backup.scope?.included?.includes(folder))
+    && (typeForFolder(folder)?.area !== "Windows 365" || backup.scope?.included?.includes(folder))
     && (readable?.has(folder) ?? (empty.has(folder) || backup.coverage === "complete" || (backup.scope != null && !backup.scope.included && kind === "success" && backup.coverage == null)))
   const signedInOnly = new Set(backup.signedInOnly ?? [])
   const selected = [...included].filter(folder => !excluded.has(folder) && !signedInOnly.has(folder))
@@ -782,7 +782,7 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
   }
   const groups = BACKUP_SERVICE_AREAS.filter(group => service === "all" || service === group.id).map(group => ({
     ...group,
-    areas: group.areas.filter(({ types }) => windows365Selected || !types.every(type => type.optionalAvailabilityReason)).map(({ area, types }) => {
+    areas: group.areas.filter(({ area }) => windows365Selected || area !== "Windows 365").map(({ area, types }) => {
       const rows = types.map(type => {
         const count = counts[type.folder] ?? 0
         return { ...type, count, status: statusFor(type.folder, count) }

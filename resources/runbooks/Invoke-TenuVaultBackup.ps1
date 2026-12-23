@@ -74,7 +74,7 @@ param(
     [switch]$ReplayOlderAudit
 )
 
-$script:RunbookVersion = "1.16.0"
+$script:RunbookVersion = "1.17.0"
 # Managed identity tokens by value, so one that expires during a long run is replaced once.
 $script:TvMintedTokens = @{}
 $script:TvReplacedTokens = @{}
@@ -1705,8 +1705,13 @@ function Get-TvKeptSnapshot {
         $value = $null
         if ($source -is [System.Collections.IDictionary]) { $value = $source[$name] }
         elseif ($null -ne $source -and $source.PSObject.Properties[$name]) { $value = $source.PSObject.Properties[$name].Value }
-        if ($null -eq $value) { $value = "" }
-        if ($child) { $snapshot[$parent] = [ordered]@{ $child = $value } } else { $snapshot[$parent] = $value }
+        if ($Type.KeepAsRead) {
+            if ($null -eq $source -or (Get-TvKeys $source) -cnotcontains $name) { continue }
+        } elseif ($null -eq $value) { $value = "" }
+        if ($child) {
+            if (-not $snapshot.Contains($parent)) { $snapshot[$parent] = [ordered]@{} }
+            $snapshot[$parent][$child] = $value
+        } else { $snapshot[$parent] = $value }
     }
     return $snapshot
 }
@@ -1895,6 +1900,10 @@ function Get-TvTypes {
     @{ Folder = 'AndroidEnrollmentProfiles'; DetailValueObject = $true; Label = 'Android Enterprise enrollment profiles'; Path = 'deviceManagement/androidDeviceOwnerEnrollmentProfiles'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'DeviceCategories'; DetailValueObject = $true; Label = 'device categories'; Path = 'deviceManagement/deviceCategories'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'TermsAndConditions'; DetailValueObject = $true; Label = 'terms and conditions'; Path = 'deviceManagement/termsAndConditions'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'assignments'; Single = $false; Template = 'deviceManagement/termsAndConditions/{id}/assignments'; Each = $null }) }
+    @{ Folder = 'MicrosoftTunnelConfigurations'; DetailValueObject = $true; Label = 'Microsoft Tunnel configurations'; Path = 'deviceManagement/microsoftTunnelConfigurations'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); KeepAsRead = $true; Keep = @('displayName','description','network','ipv6Network','dnsServers','defaultDomainSuffix','routeIncludes','routeExcludes','splitDNS','listenPort','advancedSettings','roleScopeTagIds','disableUdpConnections') }
+    @{ Folder = 'MicrosoftTunnelSites'; DetailValueObject = $true; Label = 'Microsoft Tunnel sites'; Path = 'deviceManagement/microsoftTunnelSites'; NameKey = 'displayName'; Expand = 'microsoftTunnelConfiguration'; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(); KeepAsRead = $true; Keep = @('displayName','description','publicAddress','upgradeWindowUtcOffsetInMinutes','upgradeWindowStartTime','upgradeWindowEndTime','upgradeAutomatically','internalNetworkProbeUrl','roleScopeTagIds','microsoftTunnelConfiguration.id','microsoftTunnelConfiguration.displayName') }
+    @{ Folder = 'RemoteHelpSettings'; Label = 'Remote Help settings'; Path = 'deviceManagement/remoteAssistanceSettings'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = @{ Id = 'remoteAssistanceSettings'; Name = 'Remote Help settings'; Properties = @('remoteAssistanceState','allowSessionsToUnenrolledDevices','blockChat') }; Extras = @() }
+    @{ Folder = 'WindowsDataProcessorSettings'; Label = 'Windows data processor settings'; Path = 'deviceManagement/dataProcessorServiceForWindowsFeaturesOnboarding'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = @{ Id = 'dataProcessorServiceForWindowsFeaturesOnboarding'; Name = 'Windows data processor settings'; Properties = @('hasValidWindowsLicense','areDataProcessorServiceForWindowsFeaturesEnabled') }; Extras = @() }
     @{ Folder = 'AssignmentFilters'; DetailValueObject = $true; Label = 'assignment filters'; Path = 'deviceManagement/assignmentFilters'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @() }
     @{ Folder = 'ScopeTags'; DetailValueObject = $true; Label = 'scope tags'; Path = 'deviceManagement/roleScopeTags'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'assignments'; Single = $false; Template = 'deviceManagement/roleScopeTags/{id}/assignments'; Each = $null }) }
     @{ Folder = 'RoleDefinitions'; DetailValueObject = $true; Label = 'Intune roles'; Path = 'deviceManagement/roleDefinitions'; NameKey = 'displayName'; Expand = $null; Select = $null; ListQuery = $null; AssignmentsFormerlyExpanded = $false; HasSecrets = $false; Singleton = $null; Extras = @(@{ Property = 'roleAssignments'; Single = $false; Template = 'deviceManagement/roleDefinitions/{id}/roleAssignments'; Each = @{ Property = $null; Template = 'deviceManagement/roleAssignments/{entryId}' } }) }
@@ -2690,7 +2699,7 @@ function Get-TvBackupReadCoverage {
             $folder = Get-TvProp $outcome "Folder"
             if ($folder -isnot [string]) { continue }
             # What the tenant has no license for, or only a signed-in admin can read, was never going to be compared.
-            if ($folder -clike "CloudPc*" -and (Get-TvProp $outcome "Outcome") -ceq "skipped" -and (Get-TvProp $outcome "Cause") -cin @("license", "signedIn")) { $excluded = @($excluded) + $folder }
+            if (($folder -clike "CloudPc*" -or $folder -ceq "RemoteHelpSettings") -and (Get-TvProp $outcome "Outcome") -ceq "skipped" -and (Get-TvProp $outcome "Cause") -cin @("license", "signedIn")) { $excluded = @($excluded) + $folder }
             $byFolder[$folder] = if ($byFolder.ContainsKey($folder)) { $null } else { Get-TvProp $outcome "Outcome" }
         }
     }
@@ -4334,7 +4343,7 @@ function Get-TvNothingReadReason {
     param([object[]]$Outcomes)
     if (-not $Outcomes.Count) { return }
     $skipped = @($Outcomes | Where-Object { $_.Outcome -eq "skipped" })
-    $rest = @($Outcomes | Where-Object { -not ($_.Folder -clike "CloudPc*" -and $_.Outcome -eq "skipped" -and $_.Cause -in @("license", "signedIn")) })
+    $rest = @($Outcomes | Where-Object { -not (($_.Folder -clike "CloudPc*" -or $_.Folder -ceq "RemoteHelpSettings") -and $_.Outcome -eq "skipped" -and $_.Cause -in @("license", "signedIn")) })
     $signedInOnly = @($skipped | Where-Object { $_.Cause -eq "signedIn" }).Count -eq $Outcomes.Count
     if (-not $signedInOnly -and (-not $rest.Count -or @($rest | Where-Object { $_.Outcome -ne "skipped" }).Count)) { return }
     return [string]$(if ($signedInOnly) { $skipped[0] } else { $rest[0] }).Reason
@@ -4473,6 +4482,14 @@ function Invoke-TvBackup {
                 continue
             }
             if ($status -eq 401) { throw [TvHttpError]::new($status, $reason) }
+            if ($type.Folder -eq "RemoteHelpSettings" -and $status -eq 403 -and $_.Exception.GraphCode -eq "Forbidden" -and $answer -like "*RemoteAssistService*") {
+                $reason = "Remote Help is unavailable. Check the tenant's Remote Help license."
+                $skippedTypes.Add($type.Folder)
+                $outcomes[$type.Folder] = [ordered]@{ Folder = $type.Folder; Outcome = "skipped"; Cause = "license"; Reason = $reason; Status = $status }
+                Write-Output $reason
+                $consecutiveAuth = 0
+                continue
+            }
             if ($type.Windows365 -and $status -eq 403 -and -not $_.Exception.ContinuationPage -and
                 $_.Exception.GraphCode -eq "accessDenied" -and $_.Exception.Message -like "*Access is denied to the requested resource.*") {
                 $windows365Refusals.Add($type)

@@ -146,11 +146,11 @@ describe("BackupEngine with a scope", () => {
     expect(job.results!.notices).toContainEqual({ level: "info", message: "Left out by the backup scope: apps." })
     const names = (await store.list(account, "intune-backups")).map((blob) => blob.name.replace(/^backup-[\d-]+\//, "")).sort()
     // Names are chosen in list order, so parallel reads never swap which duplicate gets the suffix.
-    expect(names).toEqual([".tenuvault-owner.json", "CompliancePolicySettings/Compliance policy settings.json", "DeviceConfigurations/Other.json", "DeviceConfigurations/Same (dc2).json", "DeviceConfigurations/Same.json", "metadata.json"])
+    expect(names).toEqual([".tenuvault-owner.json", "CompliancePolicySettings/Compliance policy settings.json", "DeviceConfigurations/Other.json", "DeviceConfigurations/Same (dc2).json", "DeviceConfigurations/Same.json", "RemoteHelpSettings/Remote Help settings.json", "WindowsDataProcessorSettings/Windows data processor settings.json", "metadata.json"])
     const metadata = JSON.parse((await store.get(account, "intune-backups", `${job.backupFolder}/metadata.json`)).data.toString())
     expect(metadata).toMatchObject({ Trigger: "scheduled", Scope: { Excluded: ["Apps"] }, FailedTypes: [] })
     expect(metadata.ItemCounts.Apps).toBeUndefined()
-    expect(Object.keys(metadata.Items)).toEqual(["CompliancePolicySettings/CompliancePolicySettings", "DeviceConfigurations/dc1", "DeviceConfigurations/dc2", "DeviceConfigurations/dc3"])
+    expect(Object.keys(metadata.Items)).toEqual(["CompliancePolicySettings/CompliancePolicySettings", "DeviceConfigurations/dc1", "DeviceConfigurations/dc2", "DeviceConfigurations/dc3", "RemoteHelpSettings/remoteAssistanceSettings", "WindowsDataProcessorSettings/dataProcessorServiceForWindowsFeaturesOnboarding"])
     expect(metadata.Items["DeviceConfigurations/dc2"].file).toBe("Same (dc2).json")
   })
 

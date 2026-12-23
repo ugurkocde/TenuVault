@@ -132,13 +132,18 @@ export const MODULES: readonly ServiceModule[] = [
       area({ id: "scripts", label: "Scripts and remediations" }, [
         intune("DeviceManagementScripts", ["PowerShellScripts", "ShellScripts", "CustomAttributeScripts", "Remediations", "ComplianceScripts"]),
       ]),
-      // Backed up as a record only and never written. The write permission declared with the family is the one the other
-      // Intune areas already ask for, so these types add no permission to any setup.
+      // These types use permission families the other Intune areas already request.
       area({ id: "connectors", label: "Connectors and tokens" }, [
         intune("DeviceManagementServiceConfig", [
           "ApplePushCertificate", "VppTokens", "MobileThreatDefenseConnectors", "DeviceManagementPartners", "ComplianceManagementPartners", "RemoteAssistancePartners",
         ]),
-        intune("DeviceManagementConfiguration", ["CertificateConnectors", "ManagedGooglePlay"]),
+        intune("DeviceManagementConfiguration", ["CertificateConnectors", "ManagedGooglePlay", "MicrosoftTunnelConfigurations", "MicrosoftTunnelSites", "WindowsDataProcessorSettings"]),
+        part(
+          ["RemoteHelpSettings"],
+          [["DeviceManagementServiceConfig.Read.All", "DeviceManagementServiceConfig.ReadWrite.All", "DeviceManagementConfiguration.Read.All", "DeviceManagementConfiguration.ReadWrite.All"]],
+          [["DeviceManagementServiceConfig.Read.All", "DeviceManagementConfiguration.Read.All"]],
+          [["DeviceManagementServiceConfig.ReadWrite.All", "DeviceManagementConfiguration.ReadWrite.All"]],
+        ),
       ]),
       // Windows 365 has its own permissions, so it is opt-in: tenants that never turn it on are asked for nothing new.
       // Turned on, a sign-in or Backup Reader without the permission leaves these types out with one notice that names it.

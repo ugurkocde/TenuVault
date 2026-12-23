@@ -61,7 +61,7 @@ const CONDITIONAL_ACCESS_FOLDERS = ["NamedLocations", "AuthenticationStrengths",
  * Intune types added after 0.6. A stored scope lists the types left out, so an update backs these up
  * without the admin opting in (see BackupScope); everything else about the selection stays as before.
  */
-const ADDED_AFTER_0_6 = ["IosProvisioningProfiles", "WindowsInformationProtectionMdm", "DerivedCredentials", "ApplePushCertificate", "VppTokens", "CertificateConnectors", "MobileThreatDefenseConnectors", "DeviceManagementPartners", "ComplianceManagementPartners", "RemoteAssistancePartners", "ManagedGooglePlay"]
+const ADDED_AFTER_0_6 = ["IosProvisioningProfiles", "WindowsInformationProtectionMdm", "DerivedCredentials", "MicrosoftTunnelConfigurations", "MicrosoftTunnelSites", "RemoteHelpSettings", "WindowsDataProcessorSettings", "ApplePushCertificate", "VppTokens", "CertificateConnectors", "MobileThreatDefenseConnectors", "DeviceManagementPartners", "ComplianceManagementPartners", "RemoteAssistancePartners", "ManagedGooglePlay"]
 /** The Intune folders a backup selects now, in registry order. */
 const INTUNE_FOLDERS_NOW = INTUNE_TYPES.map((type) => type.folder).filter((folder) => INTUNE_FOLDERS.includes(folder) || ADDED_AFTER_0_6.includes(folder))
 
