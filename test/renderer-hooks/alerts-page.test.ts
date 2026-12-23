@@ -5,13 +5,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { Tenant } from "../../src/portal/contexts/TenantContext"
 import type { NotificationRule, NotificationsStatus, PublicChannel, WatcherDeployView } from "../../src/renderer/features/notifications/api"
+import { testEvent } from "../../src/shared/notifications/envelope"
 import { optionalPermissionStatus, type OptionalPermissionId } from "../../src/shared/services/optional-permissions"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const opened = vi.hoisted(() => [] as string[])
 const permissionState = vi.hoisted(() => ({ scopes: null as string[] | null }))
-const state = vi.hoisted(() => ({ status: null as unknown as NotificationsStatus, watchUpdates: [] as unknown[], pushes: [] as unknown[], added: [] as unknown[], channelsAdded: [] as unknown[], tested: [] as unknown[], updatedRules: [] as unknown[], updatedChannels: [] as unknown[], deployStarts: [] as unknown[], afterTest: null as null | (() => void), pushFails: false }))
+const state = vi.hoisted(() => ({ status: null as unknown as NotificationsStatus, watchUpdates: [] as unknown[], pushes: [] as unknown[], added: [] as unknown[], channelsAdded: [] as unknown[], tested: [] as unknown[], updatedRules: [] as unknown[], updatedChannels: [] as unknown[], deployStarts: [] as unknown[], afterTest: null as null | (() => void), pushFails: false, delivery: null as unknown, deliveryReads: 0 }))
 
 vi.mock("../../src/renderer/features/notifications/api", async (original) => ({
   ...(await original<typeof import("../../src/renderer/features/notifications/api")>()),
@@ -21,6 +22,8 @@ vi.mock("../../src/renderer/features/notifications/api", async (original) => ({
     listAuditCategories: async () => ({ categories: ["Compliance"], source: "known" }),
     listAlertSuggestions: async () => ({ policies: [], settings: [], backup: null, error: null }),
     pushWatcherAlerts: async (_tenant: unknown, body: unknown = {}) => { state.pushes.push(body); if (state.pushFails && (body as { write?: boolean }).write !== false) throw new Error("storage refused the write"); return { watcherAlerts: state.status.watcherAlerts, skipped: [], uncovered: [] } },
+    getDelivery: async () => { state.deliveryReads++; return state.delivery },
+    getCardLayout: async () => ({ layout: null }),
     exportWatcherAlerts: async () => ({ document: { schema: "tenuvault.watcher-alerts/v1", alerts: [{ id: "r" }] }, json: "{}", skipped: [], uncovered: [] }),
     addRule: async (_tenant: unknown, body: unknown) => { state.added.push(body); return { rule: { ...(body as object), id: `rule-${state.added.length}` } } },
     updateRule: async (_tenant: unknown, ruleId: string, body: unknown) => { state.updatedRules.push({ ruleId, body }); return { rule: body } },
@@ -66,6 +69,7 @@ vi.mock("../../src/renderer/features/notifications/optional-permissions", async 
 }))
 
 import { AlertsTab, ChannelsTab, DeliveriesTab, WatchingTab } from "../../src/renderer/features/notifications/NotificationsPanel"
+import type { WatcherSetupWebhook } from "../../src/shared/notifications/setup"
 import { WatcherDeployProgress } from "../../src/renderer/features/notifications/WatcherDeployProgress"
 import { HUBS } from "../../src/renderer/features/hubs"
 
@@ -188,6 +192,27 @@ describe("the Alerts page", () => {
     expect((state.added as Array<{ title: string }>).map((rule) => rule.title)).toEqual(["Deletions and removed assignments", "Conditional Access changes", "Expiring credentials"])
   })
 
+  it("shows no setup command for a webhook header the watcher refuses", async () => {
+    const azureTenant = { id: 2, name: "Contoso", credentials: { tenantId: "11111111-1111-4111-8111-111111111111" }, resources: { storageAccountName: "tvbkp1234567890ab" } } as unknown as Tenant
+    const webhook: PublicChannel = { ...teams, id: "hook", kind: "webhook", title: "Old webhook", headerName: "X-Api-Key", hasSecret: true, signRequests: false }
+    const open = async (channel: PublicChannel) => {
+      state.status = { ...empty, channels: [channel], signedIn: true }
+      const dialogButton = await walkWizard(await render(AlertsTab, true, "/portal/alerts", azureTenant), "Finish setup")
+      act(() => dialogButton("Continue").click())
+      act(() => dialogButton("Continue").click())
+      const dialogs = document.body.querySelectorAll('[role="dialog"]')
+      const dialog = dialogs[dialogs.length - 1]!
+      act(() => (dialog.querySelectorAll('input[name="setup-azure"]')[2] as HTMLInputElement).click())
+      const shown = dialog.textContent!
+      for (const root of roots.splice(0)) act(() => root.unmount())
+      return shown
+    }
+    expect(await open(webhook)).toContain("-WebhookHeaderName 'X-Api-Key'")
+    const refused = await open({ ...webhook, headerName: "X-TenuVault-Event-Id" })
+    expect(refused).toContain("Give that header another name")
+    expect(refused).not.toContain("New-TenuVaultNotificationWatcher.ps1")
+  })
+
   it("never hands over from a pasted setup block: it only fills the verified Azure setup", async () => {
     const guid = "11111111-1111-4111-8111-111111111111"
     const azureTenant = { id: 2, name: "Contoso", credentials: { tenantId: guid }, resources: { storageAccountName: "tvbkp1234567890ab", subscriptionId: "22222222-2222-4222-8222-222222222222", resourceGroupName: "rg-tenuvault-backups", resourceGroupLocation: "westeurope" } } as unknown as Tenant
@@ -236,12 +261,12 @@ describe("the Alerts page", () => {
       steps: [], graphRoles: ["DeviceManagementApps.Read.All"], graphRoleStatus: "unknown", principalId: "33333333-3333-4333-8333-333333333333", grantSnippet: "Connect-MgGraph", blockedReason: "needs-admin", error: "A Global Administrator still has to assign the roles.", alertsHash: null, automationJobId: null, createdAt: "2026-11-06T09:00:00Z", updatedAt: "2026-11-06T09:00:00Z",
       ...overrides,
     })
-    const renderDeploy = (deploy: WatcherDeployView) => {
+    const renderDeploy = (deploy: WatcherDeployView, webhookChannel?: WatcherSetupWebhook) => {
       const container = document.createElement("div")
       document.body.appendChild(container)
       const root = createRoot(container)
       roots.push(root)
-      act(() => root.render(createElement(WatcherDeployProgress, { tenant, job: deploy, onJob: () => undefined, onChanged: () => undefined })))
+      act(() => root.render(createElement(WatcherDeployProgress, { tenant, job: deploy, webhook: webhookChannel, onJob: () => undefined, onChanged: () => undefined })))
       return container
     }
 
@@ -251,6 +276,21 @@ describe("the Alerts page", () => {
 
     const missing = renderDeploy(job({ graphRoleStatus: "missing" }))
     expect([...missing.querySelectorAll("button")].some((button) => button.textContent === "Assign them from this sign-in")).toBe(true)
+
+    // The setup script owns the webhook, so nobody is told to edit variables the runbook may not read.
+    const plan = job().plan
+    const needsWebhook = job({ blockedReason: "needs-destination", plan: { ...plan, destinationKinds: ["webhook"] } })
+    const webhook = renderDeploy(needsWebhook, { headerName: "X-Api-Key", format: "cef", hasSecret: true })
+    // Every parameter of this channel, because the script replaces the webhook as a whole.
+    expect(webhook.querySelector("pre")!.textContent).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookSecret ([Net.NetworkCredential]::new('', (Read-Host 'Webhook secret' -AsSecureString)).Password) -WebhookFormat cef -WebhookHeaderName 'X-Api-Key'")
+    expect(renderDeploy(needsWebhook, { hasSecret: true, signRequests: true }).querySelector("pre")!.textContent).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookSecret ([Net.NetworkCredential]::new('', (Read-Host 'Webhook secret' -AsSecureString)).Password)")
+    expect(renderDeploy(needsWebhook, { preset: "sumo", format: "flat-json", hasSecret: false }).querySelector("pre")!.textContent).toBe("-WebhookUrl ([Net.NetworkCredential]::new('', (Read-Host 'Webhook URL' -AsSecureString)).Password) -WebhookPreset sumo -WebhookFormat flat-json")
+    expect(webhook.textContent).not.toMatch(/TenuVaultWebhook|on the Automation account then confirm/)
+    const reserved = renderDeploy(needsWebhook, { headerName: "X-TenuVault-Event-Id", hasSecret: true })
+    expect(reserved.querySelector("pre")).toBeNull()
+    expect(reserved.textContent).toContain("Give that header another name")
+    const both = renderDeploy(job({ blockedReason: "needs-destination", plan: { ...plan, destinationKinds: ["teams", "webhook"] } }))
+    expect(both.textContent).toContain("Set TenuVaultTeamsWebhookUrl on the Automation account then confirm.")
 
     const changed = renderDeploy(job({ blockedReason: "plan-changed", error: "The alerts changed since this setup was confirmed." }))
     expect(changed.textContent).toContain("To use the changed plan, stop this setup below, then open Set up alerts again and check Azure.")
@@ -310,6 +350,19 @@ describe("the Alerts page", () => {
     expect(state.watchUpdates).toEqual([{ enabled: true }])
   })
 
+  it("warns before an Azure watcher takes changes away from a syslog channel", async () => {
+    const siem: PublicChannel = { ...teams, id: "siem", kind: "syslog", title: "SIEM" }
+    const rule: NotificationRule = { id: "r1", title: "Changes to SIEM", enabled: true, eventTypes: ["intune.change"], minSeverity: "info", channelIds: ["siem"], mode: "immediate", conditions: null, delivery: "each" }
+    const watch = { enabled: true, intervalMinutes: 15, categories: [], ignoreOwnChanges: true, includeActor: false, externalWatcher: false, lastPollAt: null, lastError: null, watermark: null, conditionalAccess: { enabled: false, watermark: null, lastPollAt: null, lastError: null } }
+    state.status = { ...empty, channels: [siem], rules: [rule], signedIn: true, auditWatch: watch }
+    const container = await render(WatchingTab, true)
+    const own = [...container.querySelectorAll("label")].find((label) => label.textContent?.includes("An Azure watcher owns change alerts"))!.querySelector("input")!
+    expect(container.textContent).not.toContain("Changes to SIEM")
+    act(() => own.click())
+    expect(container.textContent).toContain("Syslog channels get no Intune or Conditional Access changes")
+    expect(container.textContent).toContain("Changes to SIEM")
+  })
+
   it("starts a new alert from a template, and opens one prefilled for a policy from elsewhere in the app", async () => {
     state.status = { ...empty, channels: [teams], signedIn: true }
     const container = await render(AlertsTab, true)
@@ -350,6 +403,22 @@ describe("the Alerts page", () => {
     act(() => radio("Exact name").click())
     expect(radio("Exact name").getAttribute("aria-checked")).toBe("true")
     expect(dialog.textContent).toContain("Renaming the policy stops its alerts")
+  })
+
+  it("reads a delivery again after it was closed, so a name left out since then is gone", async () => {
+    state.status = { ...empty, deliveries: [{ id: "d1", eventType: "intune.change", title: "One change", channelTitle: "SIEM", state: "sent", attempts: 1, lastError: null, at: "2026-11-06T09:00:00Z" }] }
+    const delivery = (actor?: string) => ({ id: "d1", channelTitle: "SIEM", channelKind: "webhook", state: "sent", attempts: 1, lastError: null, sentAt: "2026-11-06T09:00:00Z", envelope: { ...testEvent({ tenantId: "11111111-1111-4111-8111-111111111111", tenantName: "Contoso", occurredAt: "2026-11-06T09:00:00Z", channelTitle: "SIEM", source: "desktop" }), items: [{ title: "Baseline", ...(actor ? { actor } : {}) }] }, request: null })
+    const container = await render(DeliveriesTab, true)
+    const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)) })
+    const view = async () => { act(() => [...container.querySelectorAll("button")].find((button) => button.textContent === "View")!.click()); const first = document.body.textContent; await settle(); return `${first}${document.body.textContent}` }
+    state.delivery = delivery("ada@contoso.test")
+    expect(await view()).toContain("ada@contoso.test")
+    act(() => ([...document.querySelectorAll('[role="dialog"] button')].at(-1) as HTMLButtonElement).click())
+    await settle()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    state.delivery = delivery()
+    expect(await view()).not.toContain("ada@contoso.test")
+    expect(state.deliveryReads).toBe(2)
   })
 
   it("shows a queue warning even when only the most recent deliveries are listed", async () => {

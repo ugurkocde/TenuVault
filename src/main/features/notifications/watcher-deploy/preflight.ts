@@ -1,4 +1,5 @@
 import { BACKUP_ARCHIVE_WARNING, backupArchiveRisk } from "../../../../shared/backup-storage-tier"
+import { channelFormat, isReservedHeader } from "../../../../shared/notifications/webhook-presets"
 import type { FeatureDeps } from "../../deps"
 import { armErrorMessage, type ArmResponse } from "../../../azure/arm"
 import {
@@ -60,7 +61,7 @@ export function normalizeWatcherDeployPlan(deps: FeatureDeps, tenantId: string, 
   }
 }
 
-function localFindings(deps: FeatureDeps, tenantId: string, plan: WatcherDeployPlan): WatcherFinding[] {
+export function localFindings(deps: FeatureDeps, tenantId: string, plan: WatcherDeployPlan): WatcherFinding[] {
   const findings: WatcherFinding[] = []
   const profile = deps.tenant(tenantId)
   if (!profile) findings.push({ severity: "block", code: "tenant", message: "Sign in to this tenant first." })
@@ -72,6 +73,11 @@ function localFindings(deps: FeatureDeps, tenantId: string, plan: WatcherDeployP
   if (!/^[A-Za-z0-9][A-Za-z0-9-]{2,79}$/.test(plan.automationAccountName)) findings.push({ severity: "block", code: "automation-name", message: "That is not an Automation account name." })
 
   const { document } = watcherAlertsDocument(deps, tenantId)
+  // A new setup starts the watcher again, so a pause left from before must not hide what it takes away.
+  const { desktopOnlySyslog } = watcherAlertsDocument(deps, tenantId, { paused: false })
+  if (desktopOnlySyslog.length) {
+    findings.push({ severity: "warn", code: "syslog-desktop-only", message: `A watcher in Azure cannot reach a syslog collector inside your network. Once it takes over, it alone watches Intune and Conditional Access changes, so syslog channels get none of them. Other events still go there while TenuVault runs on this computer. Alerts with a syslog channel: ${desktopOnlySyslog.join(", ")}.` })
+  }
   if (document.alerts.length === 0 && plan.destinationKinds.length === 0) {
     findings.push({ severity: "block", code: "no-alerts", message: "No alert sends to a Teams, email or webhook channel, so a watcher would have nothing to run." })
   }
@@ -82,8 +88,11 @@ function localFindings(deps: FeatureDeps, tenantId: string, plan: WatcherDeployP
     const count = channels.filter((channel) => channel.kind === kind && used.has(channel.id)).length
     if (count > 1) findings.push({ severity: "block", code: "multiple-destinations", message: `More than one ${kind === "email" ? "email" : kind} channel sends these alerts. The watcher has one ${kind === "email" ? "mail" : kind} destination, so keep the alerts it should run on one channel of that kind.` })
   }
-  if (channels.some((channel) => channel.kind === "webhook" && used.has(channel.id) && channel.headerName)) {
-    findings.push({ severity: "warn", code: "webhook-header", message: "A webhook channel here sends a fixed secret header. The watcher cannot copy that; it signs with HMAC instead, or sends to its own webhook set up in Azure." })
+  if (channels.some((channel) => channel.kind === "webhook" && used.has(channel.id) && (channel.headerName || channelFormat(channel).format !== "envelope-v1"))) {
+    findings.push({ severity: "warn", code: "webhook-header", message: "A webhook channel here sends a secret header or a body format other than Standard JSON. A watcher created here copies both. A watcher set up earlier needs watcher runbook 1.7.0 and the setup script run again with -WebhookUrl and the other webhook parameters of this channel to do the same." })
+  }
+  if (channels.some((channel) => channel.kind === "webhook" && used.has(channel.id) && channel.headerValue && !channel.signRequests && isReservedHeader(channel.headerName))) {
+    findings.push({ severity: "warn", code: "webhook-reserved-header", message: "A webhook channel here sends its secret in a header name that TenuVault or HTTP itself uses, so that channel cannot be copied into a watcher. Give the header another name in the channel and in the receiving system first." })
   }
   return findings
 }

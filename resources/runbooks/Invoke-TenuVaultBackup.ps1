@@ -72,7 +72,7 @@ param(
     [switch]$ReplayOlderAudit
 )
 
-$script:RunbookVersion = "1.11.0"
+$script:RunbookVersion = "1.12.0"
 # Managed identity tokens by value, so one that expires during a long run is replaced once.
 $script:TvMintedTokens = @{}
 $script:TvReplacedTokens = @{}
@@ -80,6 +80,8 @@ $script:GraphBeta = "https://graph.microsoft.com/beta"
 $script:Container = "intune-backups"
 # One status blob per tenant, so status blobs never collide when tenants share tooling.
 $script:StatusBlobPrefix = "cloud-backup-status-"
+# The last second copy of any run, regular or profile. Not under the status prefix, where the watcher reads profiles.
+$script:CopyStatusBlobPrefix = "cloud-backup-copy-status-"
 $script:OriginalFolders = @("DeviceConfigurations", "CompliancePolicies", "ConfigurationPolicies", "GroupPolicyConfigurations")
 # The Entra Conditional Access service is opt-in, like in the desktop app: set the Automation variable
 # TenuVaultIncludeConditionalAccess to "true" and grant the managed identity Policy.Read.All.
@@ -418,6 +420,7 @@ function Get-TvFolderList {
 
 $script:HttpClient = [System.Net.Http.HttpClient]::new()
 $script:HttpClient.Timeout = [TimeSpan]::FromSeconds(90)
+$script:CopyHttpClient = $null
 
 class TvHttpError : System.Exception {
     [int]$Status
@@ -496,12 +499,26 @@ function Invoke-TvHttp {
         [int]$BudgetMs = 0
     )
     while ($script:TvReplacedTokens.ContainsKey($Token)) { $Token = $script:TvReplacedTokens[$Token] }
+    $client = $script:HttpClient
+    if ($Headers -and $Headers.ContainsKey("x-ms-copy-source-authorization")) {
+        if (-not $script:CopyHttpClient) {
+            # HttpClient strips Authorization on redirect but preserves the source bearer header.
+            $handler = [System.Net.Http.HttpClientHandler]::new()
+            $handler.AllowAutoRedirect = $false
+            $script:CopyHttpClient = [System.Net.Http.HttpClient]::new($handler)
+            $script:CopyHttpClient.Timeout = [TimeSpan]::FromMinutes(5)
+        }
+        $client = $script:CopyHttpClient
+    }
     $clock = if ($BudgetMs) { [System.Diagnostics.Stopwatch]::StartNew() }
     $attempts = if ($BudgetMs) { 1 } else { 3 }
     $lastError = $null
     foreach ($attempt in 1..$attempts) {
+        $copyMs = Get-TvCopyTimeLeft
         $request = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::new($Method), $Uri)
         $request.Headers.Authorization = [System.Net.Http.Headers.AuthenticationHeaderValue]::new("Bearer", $Token)
+        # The copy source takes the same token, which can have been replaced during a long run.
+        if ($client -eq $script:CopyHttpClient -and $script:CopyHttpClient) { $Headers["x-ms-copy-source-authorization"] = "Bearer $Token" }
         if ($Headers) { foreach ($name in $Headers.Keys) { [void]$request.Headers.TryAddWithoutValidation($name, [string]$Headers[$name]) } }
         if ($null -ne $BodyBytes) {
             $content = [System.Net.Http.ByteArrayContent]::new($BodyBytes)
@@ -510,15 +527,15 @@ function Invoke-TvHttp {
         }
         $response = $null
         $completion = if ($MaxBytes -gt 0) { [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead } else { [System.Net.Http.HttpCompletionOption]::ResponseContentRead }
-        $cancel = if ($BudgetMs) { [System.Threading.CancellationTokenSource]::new([Math]::Max(1, $BudgetMs - [int]$clock.ElapsedMilliseconds)) }
+        $cancel = if ($BudgetMs) { [System.Threading.CancellationTokenSource]::new([Math]::Max(1, $BudgetMs - [int]$clock.ElapsedMilliseconds)) } elseif ($copyMs) { [System.Threading.CancellationTokenSource]::new($copyMs) }
         try {
-            $response = if ($cancel) { $script:HttpClient.SendAsync($request, $completion, $cancel.Token).GetAwaiter().GetResult() }
-                else { $script:HttpClient.SendAsync($request, $completion).GetAwaiter().GetResult() }
+            $response = if ($cancel) { $client.SendAsync($request, $completion, $cancel.Token).GetAwaiter().GetResult() }
+                else { $client.SendAsync($request, $completion).GetAwaiter().GetResult() }
         }
         catch {
             $lastError = $_
-            if ($attempt -lt $attempts) { Start-Sleep -Seconds $attempt; continue }
-            if ($cancel -and $cancel.IsCancellationRequested) { throw [TvAuditBudgetError]::new() }
+            if ($attempt -lt $attempts) { Start-TvRetryDelay $attempt; continue }
+            if ($BudgetMs -and $cancel.IsCancellationRequested) { throw [TvAuditBudgetError]::new() }
             throw [TvHttpError]::new(0, (Get-TvSafeError $_.Exception.Message))
         } finally {
             if ($cancel) {
@@ -535,6 +552,7 @@ function Invoke-TvHttp {
         }
         $retryAfter = if ($response.Headers.RetryAfter -and $response.Headers.RetryAfter.Delta) { $response.Headers.RetryAfter.Delta } else { $null }
         $bodyMs = if ($BudgetMs) { [Math]::Max(1, $BudgetMs - [int]$clock.ElapsedMilliseconds) } else { $script:BodyReadSeconds * 1000 }
+        if ($copyMs) { $bodyMs = [int][Math]::Max(1, [Math]::Min($bodyMs, ($script:CopyDeadline - [DateTime]::UtcNow).TotalMilliseconds)) }
         try {
             if ($MaxBytes -gt 0) {
                 if ($status -ge 200 -and $status -lt 300) {
@@ -600,12 +618,20 @@ function Invoke-TvHttp {
             $delay = $attempt
             if ($retryAfter) { $delay = [Math]::Ceiling($retryAfter.TotalSeconds) }
             if ($delay -gt 300) { throw $lastError }
-            Start-Sleep -Seconds ([Math]::Max(1, $delay))
+            Start-TvRetryDelay ([Math]::Max(1, $delay))
             continue
         }
         throw $lastError
     }
     throw $lastError
+}
+
+# Waits before a retry, but never past the end of the time a second copy has.
+function Start-TvRetryDelay {
+    param([int]$Seconds)
+    $left = Get-TvCopyTimeLeft
+    if ($left -and $Seconds * 1000 -gt $left) { throw (Get-TvCopyTimeError) }
+    Start-Sleep -Seconds $Seconds
 }
 
 # ---------------------------------------------------------------------------
@@ -614,9 +640,9 @@ function Invoke-TvHttp {
 # ---------------------------------------------------------------------------
 
 function Get-TvBlobTarget {
-    param([Parameter(Mandatory)][string]$Account, [Parameter(Mandatory)][string]$BlobName)
+    param([Parameter(Mandatory)][string]$Account, [Parameter(Mandatory)][string]$BlobName, [string]$Container = $script:Container)
     $encoded = ($BlobName -split "/" | ForEach-Object { [uri]::EscapeDataString($_) }) -join "/"
-    return @{ Uri = "https://$Account.blob.core.windows.net/$script:Container/$encoded" }
+    return @{ Uri = "https://$Account.blob.core.windows.net/$Container/$encoded" }
 }
 
 function Set-TvBlob {
@@ -635,6 +661,123 @@ function Set-TvBlob {
     }
     if ($CreateOnly) { $headers["If-None-Match"] = "*" }
     [void](Invoke-TvHttp -Uri $target.Uri -Token $Token -Method "Put" -Headers $headers -BodyBytes ([Text.Encoding]::UTF8.GetBytes($Body)) -ContentType "application/json")
+}
+
+function Get-TvSecondaryTarget {
+    param([string]$PrimaryAccount)
+    $value = Get-TvAutomationVariable "TenuVaultSecondaryStorage"
+    if (-not $value -or $value -eq "off") { return }
+    if ($value -notmatch '^/subscriptions/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/resourceGroups/[\w.()-]+/providers/Microsoft\.Storage/storageAccounts/([a-z0-9]{3,24})/blobServices/default/containers/((?-i:[a-z0-9](?:[a-z0-9]|-(?!-)){1,61}[a-z0-9]))\z' -or $Matches[1] -eq $PrimaryAccount) {
+        throw "TenuVaultSecondaryStorage must name a container in a separate storage account."
+    }
+    return @{ Account = $Matches[1].ToLowerInvariant(); Container = $Matches[2].ToLowerInvariant() }
+}
+
+# Azure Storage starts a listing with a byte order mark, which the XML cast does not accept.
+function ConvertFrom-TvBlobListing {
+    param([string]$Text)
+    return [xml]$Text.TrimStart([char]0xFEFF)
+}
+
+# Azure Automation stops a cloud job after three hours without running its error handling. The copy ends
+# before that, so the primary backup's result is always reported.
+$script:CopyLimitMinutes = 150
+$script:CopyDeadline = $null
+function Get-TvCopyTimeError { "The run took more than $script:CopyLimitMinutes minutes, so the second copy was stopped." }
+function Get-TvCopyTimeLeft {
+    if (-not $script:CopyDeadline) { return $null }
+    $left = ($script:CopyDeadline - [DateTime]::UtcNow).TotalMilliseconds
+    if ($left -le 0) { throw (Get-TvCopyTimeError) }
+    return [int][Math]::Min(300000, [Math]::Max(1, $left))
+}
+
+function Get-TvCopyFolderBlobs {
+    param([string]$Account, [string]$Container, [string]$Prefix, [string]$Token)
+    $base = "https://$Account.blob.core.windows.net/$Container`?restype=container&comp=list&prefix=$([uri]::EscapeDataString($Prefix))"
+    $headers = @{ "x-ms-version" = "2021-12-02"; "x-ms-date" = [DateTime]::UtcNow.ToString("R") }
+    $blobs = [System.Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+    $markers = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $next = ""
+    do {
+        [void](Get-TvCopyTimeLeft)
+        $uri = if ($next) { "$base&marker=$([uri]::EscapeDataString($next))" } else { $base }
+        $page = ConvertFrom-TvBlobListing (Invoke-TvHttp -Uri $uri -Token $Token -Headers $headers -MaxBytes (16MB)).Text
+        foreach ($blob in $page.EnumerationResults.Blobs.Blob) {
+            if (-not $blob) { continue }
+            $name = [string]$blob.Name
+            $length = [long]0
+            if (-not $name.StartsWith($Prefix, [StringComparison]::Ordinal) -or
+                -not [long]::TryParse([string]$blob.Properties.'Content-Length', [ref]$length) -or $length -lt 0) {
+                throw "Azure returned an invalid backup blob listing."
+            }
+            $blobs.Add($name, @{ Length = $length; ETag = [string]$blob.Properties.Etag })
+        }
+        $next = [string]$page.EnumerationResults.NextMarker
+        if ($next -and -not $markers.Add($next)) { throw "Azure repeated a backup blob listing page." }
+    } while ($next)
+    return ,$blobs
+}
+
+function Copy-TvBackupBlob {
+    param([hashtable]$Context, [hashtable]$Target, [string]$Name, [string]$ETag, [switch]$VerifyExisting)
+    if (-not $ETag) { throw "Azure did not return a source blob ETag." }
+    [void](Get-TvCopyTimeLeft)
+    $source = Get-TvBlobTarget $Context.StorageAccount $Name
+    $destination = Get-TvBlobTarget $Target.Account $Name $Target.Container
+    # Put Blob From URL accepts the storage bearer token separately for source and destination.
+    $headers = @{
+        "x-ms-version" = "2021-12-02"
+        "x-ms-date" = [DateTime]::UtcNow.ToString("R")
+        "x-ms-blob-type" = "BlockBlob"
+        "x-ms-copy-source" = $source.Uri
+        "x-ms-copy-source-authorization" = "Bearer $($Context.StorageToken)"
+        "x-ms-source-if-match" = '"' + $ETag.Trim('"') + '"'
+        "If-None-Match" = "*"
+    }
+    try {
+        $response = Invoke-TvHttp -Uri $destination.Uri -Token $Context.StorageToken -Method Put -Headers $headers -BodyBytes ([byte[]]@())
+    } catch [TvHttpError] {
+        # A prior HTTP attempt can commit a data blob before its response is lost. The
+        # destination listing checks that the create-only write left a blob of the right size. An
+        # identity that may only create blobs gets 403 for one that is already there.
+        if ($VerifyExisting -and $_.Exception.Message -cin @("HTTP 409 BlobAlreadyExists", "HTTP 412 ConditionNotMet", "HTTP 403 UnauthorizedBlobOverwrite")) { return $true }
+        throw
+    }
+    if ($response.Status -ne 201) { throw "Azure did not confirm the synchronous blob copy." }
+}
+
+function Copy-TvBackupToSecondary {
+    param([hashtable]$Context, [hashtable]$Target, [string]$Folder, [int]$Saved)
+    $prefix = "$Folder/"
+    $manifest = "$Folder/metadata.json"
+    $owner = "$Folder/.tenuvault-owner.json"
+    $source = Get-TvCopyFolderBlobs $Context.StorageAccount $script:Container $prefix $Context.StorageToken
+    if ($source.Count -lt ($Saved + 2) -or -not $source.ContainsKey($manifest) -or -not $source.ContainsKey($owner)) {
+        throw "The primary backup listing does not match the completed backup."
+    }
+    # Claim the destination folder first. Publish the manifest only after all its data verifies.
+    if (Copy-TvBackupBlob $Context $Target $owner $source[$owner].ETag -VerifyExisting) {
+        $markers = foreach ($blob in (Get-TvBlobTarget $Context.StorageAccount $owner), (Get-TvBlobTarget $Target.Account $owner $Target.Container)) {
+            (Invoke-TvHttp -Uri $blob.Uri -Token $Context.StorageToken -Headers @{ "x-ms-version" = "2021-12-02" } -MaxBytes 65536).Text
+        }
+        if ($markers[0] -cne $markers[1]) { throw "The secondary container already holds another backup named $Folder." }
+    }
+    foreach ($name in $source.Keys) {
+        if ($name -cne $owner -and $name -cne $manifest) { [void](Copy-TvBackupBlob $Context $Target $name $source[$name].ETag -VerifyExisting) }
+    }
+    $copied = Get-TvCopyFolderBlobs $Target.Account $Target.Container $prefix $Context.StorageToken
+    if ($copied.Count -ne ($source.Count - 1)) { throw "Secondary copy verification failed: blob counts differ." }
+    foreach ($name in $copied.Keys) {
+        if ($name -ceq $manifest -or -not $source.ContainsKey($name) -or $copied[$name].Length -ne $source[$name].Length) {
+            throw "Secondary copy verification failed: blob names or sizes differ."
+        }
+    }
+    # The final, conditional synchronous copy guarantees the full source manifest was written.
+    if (Copy-TvBackupBlob $Context $Target $manifest $source[$manifest].ETag -VerifyExisting) {
+        # The answer of the first attempt was lost. Its size shows that it arrived.
+        $written = (Get-TvCopyFolderBlobs $Target.Account $Target.Container $manifest $Context.StorageToken)[$manifest]
+        if (-not $written -or $written.Length -ne $source[$manifest].Length) { throw "Secondary copy verification failed: the manifest differs." }
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -664,7 +807,8 @@ function Send-TvBackupOutcome {
         [int]$Failures = 0,
         [string[]]$FailedTypes = @(),
         # How the run started (Get-TvRunTrigger), so the watcher's alert names a run started by hand.
-        [ValidateSet("scheduled", "manual")][string]$Trigger = "scheduled"
+        [ValidateSet("scheduled", "manual")][string]$Trigger = "scheduled",
+        [ValidateSet("Verified", "Failed", "Skipped")][string]$SecondaryCopy
     )
     # One note per run: the failure path can follow a Failed result that was already noted.
     if ($script:OutcomeSent) { return }
@@ -682,6 +826,7 @@ function Send-TvBackupOutcome {
         trigger       = $Trigger
     }
     if ($BackupProfile) { $note.profile = $BackupProfile }
+    if ($SecondaryCopy) { $note.secondaryCopy = $SecondaryCopy }
     $name = if ($BackupFolder) { $BackupFolder } else { "run-$RunId" }
     $uri = "https://$Account.blob.core.windows.net/$script:OutcomeContainer/cloud-backup-outcomes/$([uri]::EscapeDataString($name)).json"
     $headers = @{
@@ -849,7 +994,7 @@ function Read-TvAuditRecord {
 function Read-TvAuditPage {
     param([hashtable]$Context, [string]$Prefix, [string]$Marker, [string]$BeforeDate = "")
     $query = "?restype=container&comp=list&maxresults=5&prefix=$([uri]::EscapeDataString($Prefix))&marker=$([uri]::EscapeDataString($Marker))"
-    [xml]$listing = (Invoke-TvAuditStorage $Context $script:OutcomeContainer $query).Text
+    $listing = ConvertFrom-TvBlobListing (Invoke-TvAuditStorage $Context $script:OutcomeContainer $query).Text
     if (-not $listing.EnumerationResults) { throw "Invalid cloud audit receipt listing." }
     $remaining = 0
     $reachedRecent = $false
@@ -931,7 +1076,7 @@ function Restore-TvAuditReceipts {
     $tenant = $Context.TenantId.ToLowerInvariant()
     $prefix = "audit-runs/$tenant/"
     $query = "?restype=container&comp=list&maxresults=5&prefix=$([uri]::EscapeDataString($prefix))&marker=$([uri]::EscapeDataString($Marker))"
-    [xml]$listing = (Invoke-TvAuditStorage $Context $script:OutcomeContainer $query).Text
+    $listing = ConvertFrom-TvBlobListing (Invoke-TvAuditStorage $Context $script:OutcomeContainer $query).Text
     if (-not $listing.EnumerationResults) { throw "Invalid cloud audit checkpoint listing." }
     foreach ($blob in @($listing.EnumerationResults.Blobs.Blob)) {
         $name = [string]$blob.Name
@@ -3575,7 +3720,20 @@ function Set-TvCloudStatus {
         AuditCapability = $true
         AuditStatusInResults = $true
     }
-    $prefix = "$script:StatusBlobPrefix$($Context.TenantId.Substring(0, 8).ToLowerInvariant())"
+    $key = $Context.TenantId.Substring(0, 8).ToLowerInvariant()
+    $prefix = "$script:StatusBlobPrefix$key"
+    if ($Context.SecondaryCopy) {
+        $copy = [ordered]@{
+            LastRunAt = $body.LastRunAt; SecondaryCopy = $Context.SecondaryCopy
+            Source = $body.Source; TenantId = $body.TenantId; RunId = $body.RunId
+        }
+        if ($Context.SecondaryTarget) {
+            $copy.SecondaryStorageAccount = $Context.SecondaryTarget.Account
+            $copy.SecondaryContainer = $Context.SecondaryTarget.Container
+        }
+        try { Set-TvBlob $Context.StorageAccount "$script:CopyStatusBlobPrefix$key.json" ($copy | ConvertTo-Json) $Context.StorageToken }
+        catch { Write-Output "Could not record the second copy status: $(Get-TvSafeError $_.Exception.Message)" }
+    }
     if ($BackupProfile) {
         $body.Profile = $BackupProfile
         $hours = 0
@@ -3863,8 +4021,32 @@ function Invoke-TvBackup {
         Set-TvBlob $storageAccount "$backupFolder/metadata.json" ($metadata | ConvertTo-Json -Depth 100) $storageToken
         $metadataWritten = $true
         Write-Output "Backup completed: $totalPolicies policies in $($metadata.Duration) ($status). Older backups were kept: the cloud identity cannot delete. The next desktop backup made with an admin's sign-in applies retention."
-        Set-TvCloudStatus $context $status "Backup $status, $totalPolicies policies." $backupFolder
-        Send-TvBackupOutcome -Account $storageAccount -Token $storageToken -TenantId $tenantId -RunId $runId -Status $status -BackupFolder $backupFolder -TotalPolicies $totalPolicies -Failures $failures -FailedTypes @($failedTypes) -Trigger $runTrigger
+        $reportedStatus = $status
+        try {
+            $context.SecondaryTarget = Get-TvSecondaryTarget $storageAccount
+            if ($context.SecondaryTarget) {
+                $context.SecondaryCopy = "Skipped"
+                if ($status -eq "Success") {
+                    $script:CopyDeadline = $started.AddMinutes($script:CopyLimitMinutes)
+                    Copy-TvBackupToSecondary $context $context.SecondaryTarget $backupFolder $saved
+                    $context.SecondaryCopy = "Verified"
+                    Write-Output "Secondary backup copy verified."
+                }
+            }
+        } catch {
+            # An unusable target counts as a failed copy too: a copy that stops must not look like success.
+            $context.SecondaryCopy = if ($status -eq "Success") { "Failed" } else { "Skipped" }
+            if ($status -eq "Success") { $reportedStatus = "CompletedWithWarnings" }
+            Write-Warning -WarningAction Continue "Secondary backup copy could not be verified: $(Get-TvSafeError $_.Exception.Message)"
+        } finally {
+            $script:CopyDeadline = $null
+        }
+        $message = if ($status -eq "Success" -and $reportedStatus -eq "CompletedWithWarnings") {
+            "Primary backup succeeded, $totalPolicies policies. Secondary copy could not be verified."
+        } else { "Backup $status, $totalPolicies policies." }
+        Set-TvCloudStatus $context $reportedStatus $message $backupFolder
+        $outcomeArgs = if ($context.SecondaryCopy) { @{ SecondaryCopy = $context.SecondaryCopy } } else { @{} }
+        Send-TvBackupOutcome -Account $storageAccount -Token $storageToken -TenantId $tenantId -RunId $runId -Status $reportedStatus -BackupFolder $backupFolder -TotalPolicies $totalPolicies -Failures $failures -FailedTypes @($failedTypes) -Trigger $runTrigger @outcomeArgs
         if ($status -eq "Failed") { throw "The backup saved no policies. See the runbook output above." }
         # Automatic reports run after a successful backup, like scheduled desktop reports.
         # The report is optional: nothing it does may change the backup's result.

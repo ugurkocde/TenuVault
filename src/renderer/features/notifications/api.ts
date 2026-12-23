@@ -4,8 +4,11 @@ import { featureCall } from "../../lib/feature-api"
 import type { NotificationEnvelope, NotificationEventType, NotificationSeverity } from "../../../shared/notifications/envelope"
 import type { CardLayout } from "../../../shared/notifications/layout"
 import type { ChannelKind } from "../../../shared/notifications/actors"
+import type { WebhookFormat } from "../../../shared/notifications/formats"
+import type { WebhookPreset } from "../../../shared/notifications/webhook-presets"
 import type { AlertConditions, AlertDelivery, WatcherAlerts } from "../../../shared/notifications/alerts"
 import type { WatcherDeployAck, WatcherDeployPlanInput, WatcherDeployView, WatcherPreflight } from "../../../shared/notifications/watcher-deploy"
+import type { PublicSyslogSettings, SyslogFormat } from "../../../shared/notifications/syslog"
 
 export type { WatcherDeployAck, WatcherDeployPlanInput, WatcherDeployView, WatcherPreflight }
 
@@ -36,8 +39,30 @@ export interface PublicChannel {
   headerName: string | null
   hasSecret: boolean
   signRequests: boolean
+  /** Webhooks only: body format and preset. Missing reads as Standard JSON, generic. */
+  format?: WebhookFormat
+  preset?: WebhookPreset
   recipients: EmailRecipient[]
+  /** Syslog over TLS settings; the CA certificates show as subjects only, never as PEM. */
+  syslog?: PublicSyslogSettings | null
   lastDelivery: DeliveryResult | null
+}
+
+/** A webhook delivery as built: the exact body, secrets and the address path hidden. */
+export interface WebhookRequestView {
+  method: string
+  url: string | null
+  format: WebhookFormat
+  preset: WebhookPreset
+  contentType: string
+  headers: Array<{ name: string; value: string }>
+  body: string
+  /** True for a delivery from before formats were recorded: built with the channel's settings now. */
+  rebuilt?: boolean
+  /** True when no attempt was made yet: this is what the channel would send now. */
+  queued?: boolean
+  /** True when the names that were sent are left out, because the channel may not show them any more. */
+  redacted?: boolean
 }
 
 export interface NotificationRule {
@@ -115,6 +140,8 @@ export interface NotificationsStatus {
   deliveryQueueFull?: boolean
   licensed: boolean
   runtimeNote: string
+  /** Why syslog channels only send while this computer runs TenuVault. */
+  syslogNote?: string
   /** The hash of the alerts the Azure watcher would get now, and the one its heartbeat reported (null: unknown). */
   watcherAlerts?: WatcherAlertsStatus
   /** The newest in-app Azure watcher setup, so an interrupted one can be continued. */
@@ -146,6 +173,12 @@ export interface DeliveryDetail {
   channelTitle: string
   channelKind: ChannelKind | null
   envelope: NotificationEnvelope
+  request?: WebhookRequestView | null
+  /** Syslog channels: the RFC 5424 message as sent, built again from the stored event. */
+  syslogLine?: string
+  syslogBytes?: number
+  /** True when no attempt was made yet, so the message is built from the channel as it is now. */
+  syslogRebuilt?: boolean
 }
 
 export interface CopyRulesResult {
@@ -163,7 +196,7 @@ export interface GroupResult {
   mail: string | null
 }
 
-export interface AddChannelBody {
+export interface AddChannelBody extends Omit<SyslogChannelBody, "format"> {
   kind: ChannelKind
   includeActor?: boolean
   title?: string
@@ -171,10 +204,26 @@ export interface AddChannelBody {
   headerName?: string
   headerValue?: string
   signRequests?: boolean
+  /** A webhook body format, or a syslog message format for a syslog channel. */
+  format?: WebhookFormat | SyslogFormat
+  preset?: WebhookPreset
   recipients?: EmailRecipient[]
 }
 
-export interface UpdateChannelBody {
+/** The syslog fields of an add or edit. Omitted fields keep what is stored. */
+export interface SyslogChannelBody {
+  host?: string
+  port?: number
+  format?: SyslogFormat
+  facility?: number
+  appName?: string
+  allowPrivate?: boolean
+  /** New CA certificates (PEM); omit to keep the stored ones. */
+  caPem?: string
+  clearCa?: boolean
+}
+
+export interface UpdateChannelBody extends Omit<SyslogChannelBody, "format"> {
   includeActor?: boolean
   enabled?: boolean
   title?: string
@@ -185,6 +234,9 @@ export interface UpdateChannelBody {
   headerName?: string
   headerValue?: string
   signRequests?: boolean
+  /** A webhook body format, or a syslog message format for a syslog channel. */
+  format?: WebhookFormat | SyslogFormat
+  preset?: WebhookPreset
   recipients?: EmailRecipient[]
 }
 
@@ -225,14 +277,14 @@ export const notificationsApi = {
   saveCardLayout: (tenant: Tenant, layout: CardLayout) => featureCall<{ layout: CardLayout; updatedAt: string | null }>(PATH, tenant, "save-card-layout", { layout }),
   /** Back to the standard card; free on every plan. */
   resetCardLayout: (tenant: Tenant) => featureCall<{ layout: CardLayout; updatedAt: null }>(PATH, tenant, "revoke-card-layout"),
-  previewEvent: (tenant: Tenant, channelId?: string) => featureCall<{ body: string; envelope: NotificationEnvelope }>(PATH, tenant, "preview-event", channelId ? { channelId } : {}),
+  previewEvent: (tenant: Tenant, channelId?: string) => featureCall<{ body: string; envelope: NotificationEnvelope; format?: WebhookFormat; syslogLine?: string; syslogBytes?: number }>(PATH, tenant, "preview-event", channelId ? { channelId } : {}),
   addRule: (tenant: Tenant, body: RuleBody) => featureCall<{ rule: NotificationRule }>(PATH, tenant, "add-rule", { ...body }),
   updateRule: (tenant: Tenant, ruleId: string, body: RuleBody) => featureCall<{ rule: NotificationRule }>(PATH, tenant, "update-rule", { ruleId, ...body }),
   revokeRule: (tenant: Tenant, ruleId: string) => featureCall<{ removed: string }>(PATH, tenant, "revoke-rule", { ruleId }),
   /** Sends a made up change that passes the alert's conditions to its channels, marked as a test. */
   testRule: (tenant: Tenant, ruleId: string) => featureCall<{ results: Array<{ channelId: string; channelTitle: string; ok: boolean; error: string | null }>; envelope: NotificationEnvelope }>(PATH, tenant, "test-rule", { ruleId }),
   /** The alerts as the Azure watcher reads them, for setup -AlertRulesPath. */
-  exportWatcherAlerts: (tenant: Tenant) => featureCall<{ document: WatcherAlerts; json: string; skipped: string[]; uncovered: NotificationEventType[] }>(PATH, tenant, "export-watcher-alerts"),
+  exportWatcherAlerts: (tenant: Tenant) => featureCall<{ document: WatcherAlerts; json: string; skipped: string[]; uncovered: NotificationEventType[]; desktopOnlySyslog?: string[] }>(PATH, tenant, "export-watcher-alerts"),
   updateAuditWatch: (tenant: Tenant, body: AuditWatchBody) => featureCall<{ auditWatch: AuditWatch }>(PATH, tenant, "update-audit-watch", { ...body }),
   /** Turning change watching off stays free on every plan. */
   revokeAuditWatch: (tenant: Tenant) => featureCall<{ auditWatch: AuditWatch }>(PATH, tenant, "revoke-audit-watch"),
@@ -303,6 +355,7 @@ export const CHANNEL_KIND_LABELS: Record<ChannelKind, UiKey> = {
   webhook: uiSource("notifications.webhook"),
   teams: uiSource("notifications.teams"),
   email: uiSource("notifications.email"),
+  syslog: uiSource("notifications.syslogOverTls"),
 }
 
 const SERVICE_NAMES = { intune: "Intune", conditionalAccess: uiSource("common.conditionalAccess") } as const

@@ -11,6 +11,9 @@ param(
     [string]$Scenario,
     [string]$UrlsJson,
     [int]$WebhookStatus,
+    [string]$WebhookPreset,
+    [string]$WebhookHeaderName,
+    [string]$WebhookUrl,
     [string]$RetryAfter
 )
 
@@ -32,6 +35,9 @@ $global:TvRunVariables = @{
     TenuVaultMissedBackupHours = "8760"
     TenuVaultIncludeActor = "true"
 }
+if ($WebhookUrl) { $global:TvRunVariables["TenuVaultWebhookUrl"] = $WebhookUrl }
+if ($WebhookPreset) { $global:TvRunVariables["TenuVaultWebhookPreset"] = $WebhookPreset }
+if ($WebhookHeaderName) { $global:TvRunVariables["TenuVaultWebhookHeaderName"] = $WebhookHeaderName }
 $variableText = Get-Content -LiteralPath $AlertsVariablePath -Raw
 if ($variableText) { $global:TvRunVariables["TenuVaultAlertRules"] = $variableText.Trim() }
 $global:TvRunBlobs = @{}
@@ -59,6 +65,7 @@ $global:TvRunRetryAfter = $RetryAfter
 $global:TvRunCreateHeaders = [System.Collections.Generic.List[string]]::new()
 $global:TvRunRace = $Scenario -eq "race"
 $stateKey = "tenuvault-notification-state/state.json"
+if ($Scenario -eq "quiet") { $global:TvRunAudit = @() }
 if ($Scenario -eq "only-webhook") { $global:TvRunVariables.Remove("TenuVaultTeamsWebhookUrl") }
 if ($Scenario -eq "corrupt") {
     $global:TvRunBlobs[$stateKey] = "{damaged"

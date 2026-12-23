@@ -5,7 +5,7 @@
 .DESCRIPTION
     Creates everything the Invoke-TenuVaultBackup runbook needs, in the customer's own tenant and
     subscription. Nothing is created in a TenuVault tenant and no backup leaves the customer's
-    storage account.
+    storage accounts.
 
       * creates or reuses a resource group and an Azure Automation account with a system assigned
         managed identity, imports the sibling runbook runbooks/Invoke-TenuVaultBackup.ps1 and
@@ -22,6 +22,7 @@
         counts, failed type names, time; never policy content) for the notification watcher to
         alert on. A container of its own: the identity never gets write access to the
         watcher's state
+      * optionally prepares a second storage account for verified copies of successful backups
       * tries to create the private audit-logs container and grants the managed identity read and
         create access there. If Azure refuses, setup continues and prints the manual steps
       * links the runbook to a daily or weekly schedule in the timezone you choose
@@ -77,6 +78,18 @@
 .PARAMETER StorageAccountName
     Storage account that holds (or will hold) the intune-backups container. Create it first, for
     example with New-TenuVaultStorage.ps1. It must be the account the tenant uses in TenuVault.
+
+.PARAMETER SecondaryStorageAccountId
+    ARM resource ID of a separate storage account in the same Entra tenant, optionally in another
+    subscription. Omit to keep the saved target or pass an empty string to turn future copies off.
+
+.PARAMETER SecondaryContainerName
+    Private container for the second copy. Defaults to intune-backups when setting a target.
+
+.PARAMETER AllowSecondaryDeleteRole
+    Allow Storage Blob Data Contributor on the secondary container if Azure refuses to create
+    the TenuVault Copy Writer role. This weaker option lets the backup identity overwrite and
+    delete secondary blobs.
 
 .PARAMETER Frequency
     Hourly, Daily, Weekly or Monthly. Default Daily.
@@ -193,7 +206,11 @@ param(
     [string]$RemoveProfile,
     [string]$HybridWorkerGroup,
     [guid]$GrantToPrincipalId,
-    [switch]$Remove
+    [switch]$Remove,
+    # Last, so commands that pass values by position keep working.
+    [AllowEmptyString()][string]$SecondaryStorageAccountId,
+    [string]$SecondaryContainerName,
+    [switch]$AllowSecondaryDeleteRole
 )
 
 $ErrorActionPreference = "Stop"
@@ -205,6 +222,7 @@ $backupContainer = "intune-backups"
 $outcomeContainer = "tenuvault-backup-results"
 $auditContainer = "audit-logs"
 $auditRunbookVersion = "1.5.0"
+$secondaryRunbookVersion = "1.12.0"
 $runbookPath = Join-Path $PSScriptRoot "runbooks/Invoke-TenuVaultBackup.ps1"
 $tenantKey = $TenantId.Substring(0, [Math]::Min(8, $TenantId.Length)).ToLowerInvariant()
 $profileName = if ($RemoveProfile) { $RemoveProfile } else { $BackupProfile }
@@ -267,6 +285,10 @@ function Get-TenuVaultProfileMaxGapHours {
     return [int][Math]::Ceiling($largestGap / 60)
 }
 $writerRoleName = "TenuVault Backup Writer"
+$secondaryDeleteRoleId = "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
+$secondaryVariable = "TenuVaultSecondaryStorage-$tenantKey"
+$secondaryPassed = $PSBoundParameters.ContainsKey("SecondaryStorageAccountId")
+$secondaryContainerPassed = $PSBoundParameters.ContainsKey("SecondaryContainerName")
 
 $graphRoleNames = @(
     "DeviceManagementConfiguration.Read.All",
@@ -281,7 +303,8 @@ $appOnlyExcluded = if ($IncludeDeviceCategories) { "" } else { "DeviceCategories
 $variableNames = @(
     "TenuVaultTenantId-$tenantKey", "TenuVaultStorageAccount-$tenantKey",
     "TenuVaultScope-$tenantKey", "TenuVaultExcludedFolders-$tenantKey", "TenuVaultAppOnlyExcluded-$tenantKey",
-    "TenuVaultChangeReport-$tenantKey", "TenuVaultChangeReportActors-$tenantKey", "TenuVaultTenantName-$tenantKey"
+    "TenuVaultChangeReport-$tenantKey", "TenuVaultChangeReportActors-$tenantKey", "TenuVaultTenantName-$tenantKey",
+    $secondaryVariable
 )
 # Setups before runbook 1.2.0 also wrote the Key Vault that held the recovery key. The runbook
 # no longer reads it; a rerun or -Remove deletes that variable.
@@ -319,6 +342,27 @@ if ($TenantId -notmatch '^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$') {
 }
 if ($StorageAccountName -notmatch '^[a-z0-9]{3,24}$') {
     throw "Storage account name '$StorageAccountName' is invalid: use 3 to 24 lower case letters and digits."
+}
+if ($secondaryContainerPassed -and -not $SecondaryStorageAccountId) {
+    throw "Pass -SecondaryStorageAccountId when choosing -SecondaryContainerName."
+}
+if ($secondaryPassed -and ($removing -or $AuditRoleOnly -or $BackupProfile)) {
+    throw "Set the secondary target in a normal setup run, without -Profile. It applies to every backup of the tenant."
+}
+if (-not $secondaryContainerPassed) { $SecondaryContainerName = $backupContainer }
+$storageIdPattern = '^(/subscriptions/([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})/resourceGroups/([\w.()-]+))/providers/Microsoft\.Storage/storageAccounts/([a-z0-9]{3,24})'
+$containerPattern = '[a-z0-9](?:[a-z0-9]|-(?!-)){1,61}[a-z0-9]'
+$secondaryTarget = $null
+$savedTarget = $null
+if ($SecondaryStorageAccountId) {
+    if ($SecondaryStorageAccountId -notmatch "$storageIdPattern\z") {
+        throw "Pass -SecondaryStorageAccountId as the full ARM resource ID of the storage account."
+    }
+    $secondaryTarget = @{ GroupScope = $Matches[1]; Subscription = $Matches[2]; Group = $Matches[3]; Account = $Matches[4].ToLowerInvariant() }
+    if ($secondaryTarget.Account -eq $StorageAccountName) { throw "Choose a different storage account for the second copy." }
+    if ($SecondaryContainerName -cnotmatch "^$containerPattern\z") { throw "Pass a valid Azure blob container name for -SecondaryContainerName." }
+    $secondaryTarget.Container = $SecondaryContainerName
+    $secondaryTarget.Scope = "$SecondaryStorageAccountId/blobServices/default/containers/$SecondaryContainerName"
 }
 $selectedTimes = if ($PSBoundParameters.ContainsKey("Times")) { $Times } else { $Time }
 $selectedTimes = @($selectedTimes | Sort-Object -Unique)
@@ -834,7 +878,8 @@ function Remove-TenuVaultCloudBackupSetup {
 function Assert-TenuVaultAuthorizationActions {
     param(
         [Parameter(Mandatory)][string]$Scope,
-        [Parameter(Mandatory)][string[]]$RequiredActions
+        [Parameter(Mandatory)][string[]]$RequiredActions,
+        [string]$RoleName = "TenuVault Backup Writer"
     )
     if (-not (Get-Command Invoke-AzRestMethod -ErrorAction SilentlyContinue)) {
         throw "Invoke-AzRestMethod is not available, so setup cannot verify role-management access in the storage resource group. Install or update Az.Accounts. Nothing was written."
@@ -852,8 +897,138 @@ function Assert-TenuVaultAuthorizationActions {
         if (-not $allowed) { $missing += $requiredAction }
     }
     if ($missing) {
-        throw "The signed-in account cannot manage the TenuVault Backup Writer role in the storage resource group ($Scope). Missing: $($missing -join ', '). Use Owner, or Contributor plus User Access Administrator, on that resource group as well as on the Automation resource group. Nothing was written."
+        throw "The signed-in account cannot manage the $RoleName role in the storage resource group ($Scope). Missing: $($missing -join ', '). Use Owner, or Contributor plus User Access Administrator, on that resource group as well as on the Automation resource group. Nothing was written."
     }
+}
+
+function Invoke-TenuVaultSecondaryContext {
+    param([hashtable]$Target, [scriptblock]$Operation)
+    if ($Target.Subscription -eq $context.Subscription.Id) { return & $Operation }
+    try {
+        Set-AzContext -Subscription $Target.Subscription -Tenant $contextTenantId -Scope Process -WhatIf:$false -Confirm:$false | Out-Null
+        & $Operation
+    } finally {
+        Set-AzContext -Context $context -Scope Process -WhatIf:$false -Confirm:$false | Out-Null
+    }
+}
+
+function Write-TenuVaultSecondaryDeleteRoleWarning {
+    param([object[]]$Assignments, [string]$Scope, [string]$PrincipalId)
+    # The same identity can hold this role here when the account was a primary target before.
+    foreach ($assignment in @($Assignments | Where-Object { $_.RoleDefinitionName -eq $writerRoleName })) {
+        Write-Warning "$writerRoleName still lets the cloud backup identity overwrite blobs in the secondary container. If nothing backs up directly to this container any more, remove it in the secondary subscription with:"
+        Write-Host "Remove-AzRoleAssignment -ObjectId '$PrincipalId' -RoleDefinitionId '$($assignment.RoleDefinitionId)' -Scope '$Scope'"
+    }
+    if ($AllowSecondaryDeleteRole -or -not ($Assignments | Where-Object {
+        $_.RoleDefinitionId -eq $secondaryDeleteRoleId -or $_.RoleDefinitionName -eq "Storage Blob Data Contributor"
+    })) { return }
+    Write-Warning "Storage Blob Data Contributor still lets the cloud backup identity delete blobs in the secondary container. Once the TenuVault Copy Writer role is assigned there, remove the broader grant in the secondary subscription with:"
+    Write-Host "Remove-AzRoleAssignment -ObjectId '$PrincipalId' -RoleDefinitionId '$secondaryDeleteRoleId' -Scope '$Scope'"
+}
+
+function Get-TenuVaultCopyRoleName {
+    param([string]$GroupScope)
+    return "TenuVault Copy Writer $(Get-TenuVaultAuditGuid "$($GroupScope.ToLowerInvariant())-TenuVault Copy Writer")"
+}
+
+# The second copy survives a compromised backup identity only if that identity cannot change it, so
+# this role reads and creates blobs. It can neither overwrite nor delete one.
+function Get-TenuVaultCopyRole {
+    param([string]$GroupScope)
+    $name = Get-TenuVaultCopyRoleName $GroupScope
+    $dataActions = @(
+        "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read",
+        "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/add/action"
+    )
+    $role = Get-AzRoleDefinition -Name $name -ErrorAction SilentlyContinue
+    if ($role) {
+        $source = if ($role.PSObject.Properties.Name -contains "Permissions" -and $role.Permissions) { @($role.Permissions) } else { @($role) }
+        $management = @($source | ForEach-Object { $_.Actions } | Where-Object { $_ })
+        $data = @($source | ForEach-Object { $_.DataActions } | Where-Object { $_ })
+        if ($management.Count -or @(Compare-Object $dataActions $data).Count) {
+            throw "The existing role '$name' allows more or less than reading and creating blobs. Review its definition before retrying."
+        }
+        return ([string]$role.Id).Split("/")[-1]
+    }
+    $definitionId = $name.Split(" ")[-1]
+    $payload = @{ properties = @{
+        roleName = $name
+        description = "TenuVault second backup copy: reads and creates blobs. Assigned only on the secondary container."
+        type = "CustomRole"
+        permissions = @(@{ actions = @(); notActions = @(); dataActions = $dataActions; notDataActions = @() })
+        assignableScopes = @($GroupScope)
+    } } | ConvertTo-Json -Depth 8 -Compress
+    $response = Invoke-AzRestMethod -Method Put -Path "$GroupScope/providers/Microsoft.Authorization/roleDefinitions/$definitionId`?api-version=2022-04-01" -Payload $payload
+    if ([int]$response.StatusCode -in @(400, 403)) { return $null }
+    if ([int]$response.StatusCode -notin @(200, 201)) { throw "The TenuVault Copy Writer role could not be created (Azure status $($response.StatusCode))." }
+    return $definitionId
+}
+
+# The enum value of full anonymous access is 0, so compare the name.
+function Test-TenuVaultPublicContainer {
+    param([object]$Container)
+    return [bool]($Container -and "$($Container.PublicAccess)" -notin @("", "None"))
+}
+
+# On a rerun without the secondary parameters, an identity that got no access yet, such as a new hybrid worker's.
+function Add-TenuVaultSavedSecondaryAccess {
+    param([hashtable]$Target, [string]$PrincipalId)
+    try {
+        $known = @((Get-TenuVaultCopyRoleName $Target.GroupScope).Split(" ")[-1], $secondaryDeleteRoleId)
+        $assigned = Invoke-TenuVaultSecondaryContext $Target {
+            @(Get-AzRoleAssignment -ObjectId $PrincipalId -Scope $Target.Scope -ErrorAction Stop |
+                Where-Object { $_.Scope -eq $Target.Scope -and (([string]$_.RoleDefinitionId).Split("/")[-1] -in $known -or $_.RoleDefinitionName -eq $writerRoleName) })
+        }
+        if (-not $assigned) { [void](Initialize-TenuVaultSecondaryAccess $Target $PrincipalId) }
+    } catch {
+        Write-Warning "The backup identity '$PrincipalId' may have no access to the saved second copy, so its copies can fail: $($_.Exception.Message) Run setup again with -SecondaryStorageAccountId as someone with access to the other storage account."
+    }
+}
+
+function Initialize-TenuVaultSecondaryAccess {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([hashtable]$Target, [string]$PrincipalId)
+    if (-not $PrincipalId) { return }
+    if (-not $PSCmdlet.ShouldProcess($Target.Scope, "Grant the cloud backup identity access to the secondary container")) { return }
+    Invoke-TenuVaultSecondaryContext $Target {
+        $containerArgs = @{ ResourceGroupName = $Target.Group; StorageAccountName = $Target.Account; Name = $Target.Container }
+        $container = try { Get-AzRmStorageContainer @containerArgs -ErrorAction Stop } catch {
+            if (-not (Test-TenuVaultNotFound $_)) { throw }
+        }
+        if (Test-TenuVaultPublicContainer $container) {
+            throw "The container '$($Target.Container)' in '$($Target.Account)' allows anonymous access, so anyone could read the copies. Turn that off or choose another container, then rerun setup. The secondary target was not saved."
+        }
+        if (-not $container) {
+            New-AzRmStorageContainer @containerArgs -PublicAccess None -ErrorAction Stop | Out-Null
+        }
+        $roleId = Get-TenuVaultCopyRole $Target.GroupScope
+        if (-not $roleId) {
+            if (-not $AllowSecondaryDeleteRole) {
+                throw "Azure refused to create the TenuVault Copy Writer role in '$($Target.GroupScope)'. Ask an Azure administrator to allow the role there, then rerun setup. If you accept granting overwrite and delete access on the secondary container, rerun with -AllowSecondaryDeleteRole."
+            }
+            $roleId = $secondaryDeleteRoleId
+            Write-Warning "Azure refused to create the TenuVault Copy Writer role. -AllowSecondaryDeleteRole allows Storage Blob Data Contributor on the secondary container. This role can overwrite and delete blobs."
+        }
+        $effective = @(Get-AzRoleAssignment -ObjectId $PrincipalId -Scope $Target.Scope -ErrorAction Stop)
+        $assignments = @($effective | Where-Object { $_.Scope -eq $Target.Scope })
+        Write-TenuVaultSecondaryDeleteRoleWarning $assignments $Target.Scope $PrincipalId
+        # Azure adds up inherited roles, so one above the container can undo the protection of the copies.
+        foreach ($inherited in $effective | Where-Object { $_.Scope -ne $Target.Scope }) {
+            Write-Warning "The cloud backup identity also has '$($inherited.RoleDefinitionName)' at $($inherited.Scope), which applies to the secondary container too. If that role can write or delete blobs, a compromised backup identity can change the copies."
+        }
+        if (-not ($assignments | Where-Object { ([string]$_.RoleDefinitionId).Split("/")[-1] -eq $roleId })) {
+            foreach ($delay in @(2, 4, 8, 16, 0)) {
+                try {
+                    New-AzRoleAssignment -ObjectId $PrincipalId -ObjectType ServicePrincipal -RoleDefinitionId $roleId -Scope $Target.Scope -ErrorAction Stop | Out-Null
+                    break
+                } catch {
+                    if (-not $delay -or $_.ToString() -notmatch 'PrincipalNotFound|RoleDefinitionDoesNotExist|RoleDefinitionNotFound|RoleDefinitionNotAssignable') { throw }
+                    Start-Sleep -Seconds $delay
+                }
+            }
+        }
+    }
+    return $true
 }
 
 # Check storage role-management access before the first Azure resource write. The role
@@ -897,6 +1072,49 @@ if (-not $removing) {
         $requiredStorageActions += "Microsoft.Authorization/roleDefinitions/write"
     }
     Assert-TenuVaultAuthorizationActions -Scope $storageGroupScope -RequiredActions $requiredStorageActions
+}
+
+if ($secondaryTarget) {
+    $subscription = Get-AzSubscription -SubscriptionId $secondaryTarget.Subscription -TenantId $contextTenantId -ErrorAction Stop
+    if (-not $subscription -or $subscription.TenantId -ne $contextTenantId) {
+        throw "The secondary subscription must be accessible in the Automation account's Entra tenant. Nothing was written."
+    }
+    Invoke-TenuVaultSecondaryContext $secondaryTarget {
+        $account = Get-AzStorageAccount -ResourceGroupName $secondaryTarget.Group -Name $secondaryTarget.Account -ErrorAction Stop
+        if ($account.Id -ne $SecondaryStorageAccountId) { throw "The secondary storage account does not match its ARM resource ID." }
+        if ($account.EnableHierarchicalNamespace) { throw "The secondary storage account has a hierarchical namespace (Data Lake Storage), which the second copy does not support. Choose a standard storage account. Nothing was written." }
+        $requiredSecondaryActions = @("Microsoft.Authorization/roleAssignments/write")
+        if (-not $AllowSecondaryDeleteRole -and -not (Get-AzRoleDefinition -Name (Get-TenuVaultCopyRoleName $secondaryTarget.GroupScope) -ErrorAction SilentlyContinue)) {
+            $requiredSecondaryActions += "Microsoft.Authorization/roleDefinitions/write"
+        }
+        Assert-TenuVaultAuthorizationActions -Scope $secondaryTarget.GroupScope -RequiredActions $requiredSecondaryActions -RoleName "TenuVault Copy Writer"
+    }
+} elseif (-not $secondaryPassed -and -not $removing -and -not $AuditRoleOnly) {
+    # The former secondary account can become the primary one after a loss. It cannot be its own second copy.
+    # When the variables cannot be listed now, the check at the end of setup finds it.
+    $listed = Get-TenuVaultAutomationVariables
+    $savedSecondary = $listed.Variables[$secondaryVariable]
+    if ($savedSecondary -match "$storageIdPattern/blobServices/default/containers/($containerPattern)\z") {
+        $savedTarget = @{ GroupScope = $Matches[1]; Subscription = $Matches[2]; Group = $Matches[3]; Account = $Matches[4].ToLowerInvariant(); Container = $Matches[5]; Scope = $savedSecondary }
+        if ($savedTarget.Account -eq $StorageAccountName) {
+            throw "The saved second copy goes to '$StorageAccountName', which would now be the primary storage account. Pass -SecondaryStorageAccountId with another account, or -SecondaryStorageAccountId '' to turn the second copy off. Nothing was written."
+        }
+        # The person who runs setup again may have no access to the other subscription. That is no reason to stop.
+        # Each read stands alone, so one that is refused does not hide what the other one finds.
+        $savedContainer = try {
+            Invoke-TenuVaultSecondaryContext $savedTarget { Get-AzRmStorageContainer -ResourceGroupName $savedTarget.Group -StorageAccountName $savedTarget.Account -Name $savedTarget.Container -ErrorAction Stop }
+        } catch { Write-Warning "The container of the saved second copy could not be checked: $($_.Exception.Message)" }
+        $savedAccount = try {
+            Invoke-TenuVaultSecondaryContext $savedTarget { Get-AzStorageAccount -ResourceGroupName $savedTarget.Group -Name $savedTarget.Account -ErrorAction Stop }
+        } catch { Write-Warning "The storage account of the saved second copy could not be checked: $($_.Exception.Message)" }
+        if (Test-TenuVaultPublicContainer $savedContainer) {
+            throw "The container '$($savedTarget.Container)' of the second copy in '$($savedTarget.Account)' allows anonymous access, so anyone could read the copies. Turn that off, or pass -SecondaryStorageAccountId with another account or '' to turn the second copy off. Nothing was written."
+        }
+        if ($savedAccount.EnableHierarchicalNamespace) { throw "The storage account of the second copy has a hierarchical namespace (Data Lake Storage), which the second copy does not support. Pass -SecondaryStorageAccountId with a standard account, or '' to turn the second copy off. Nothing was written." }
+    }
+}
+if (($secondaryTarget -or $savedTarget) -and $storageAccount.EnableHierarchicalNamespace) {
+    throw "The primary storage account has a hierarchical namespace (Data Lake Storage), which the second copy does not support. Use a standard account, or pass -SecondaryStorageAccountId '' to turn the second copy off. Nothing was written."
 }
 
 # ---------------------------------------------------------------------------
@@ -1055,7 +1273,9 @@ if ($AuditRoleOnly) {
     return
 }
 
-if ($principalId) {
+# Read and write without delete on the backup and result containers of the primary account.
+function Grant-TenuVaultPrimaryAccess {
+    if (-not $principalId) { return }
     # The container assignment lives under the storage account, which may be in another
     # resource group than the Automation account. The role must be assignable there.
     $groupScope = $storageGroupScope
@@ -1121,6 +1341,9 @@ if ($principalId) {
         }
     }
 }
+# With a new second copy this waits until its target is saved: the former secondary account can become the
+# primary one, and a refused target must not leave copies there that the backup identity can overwrite.
+if (-not $secondaryPassed) { Grant-TenuVaultPrimaryAccess }
 
 # ---------------------------------------------------------------------------
 # Runbook import and publish. A rerun is the upgrade path.
@@ -1130,6 +1353,35 @@ $runbook = Publish-TenuVaultRunbook
 
 Write-Host "Writing Automation variables for this tenant (suffix -$tenantKey)..."
 Set-TenuVaultAutomationVariable -Name "TenuVaultTenantId-$tenantKey" -Value $TenantId
+# The copy runs as whichever identity supplies the token, so each one gets access.
+$secondaryReady = $false
+if ($secondaryTarget) {
+    $granted = @($backupPrincipalIds | Where-Object { $_ } | ForEach-Object { [bool](Initialize-TenuVaultSecondaryAccess $secondaryTarget $_) })
+    $secondaryReady = $granted.Count -gt 0 -and $granted -notcontains $false
+    if (-not $secondaryReady -and -not $WhatIfPreference) {
+        Write-Warning "The second copy was not saved, because not every backup identity got access to its container. Run setup again to finish it."
+    }
+}
+if ($savedTarget) { foreach ($targetPrincipal in @($backupPrincipalIds | Where-Object { $_ })) { Add-TenuVaultSavedSecondaryAccess $savedTarget $targetPrincipal } }
+if ($secondaryPassed -and (-not $secondaryTarget -or $secondaryReady)) {
+    if ($secondaryTarget -and (-not $runbook.Version -or [version]$runbook.Version -lt [version]$secondaryRunbookVersion)) {
+        throw "The published runbook could not be verified as version $secondaryRunbookVersion or later. The secondary target was not saved."
+    }
+    Set-TenuVaultAutomationVariable -Name $secondaryVariable -Value $(if ($secondaryTarget) { $secondaryTarget.Scope } else { "off" })
+}
+# After the second copy, which can stop setup: a former secondary account must not become the primary one
+# while it is still the saved target of the second copy.
+if ($secondaryPassed) {
+    if (-not $WhatIfPreference) {
+        # Read back, because a grant or the change of the variable can also be declined.
+        $settled = Get-TenuVaultAutomationVariables
+        if ($settled.Error) { throw "The saved second copy could not be read back, so the primary storage account was not changed. Run setup again to finish it." }
+        if ($settled.Variables[$secondaryVariable] -match "/storageAccounts/$StorageAccountName/") {
+            throw "The saved second copy still goes to '$StorageAccountName', which would now be the primary storage account, so the primary storage account was not changed. Run setup again and accept the change of the second copy."
+        }
+    }
+    Grant-TenuVaultPrimaryAccess
+}
 Set-TenuVaultAutomationVariable -Name "TenuVaultStorageAccount-$tenantKey" -Value $StorageAccountName
 if (-not $BackupProfile -or $PSBoundParameters.ContainsKey("Scope")) { Set-TenuVaultAutomationVariable -Name "TenuVaultScope-$tenantKey" -Value $Scope }
 if (-not $BackupProfile -or $PSBoundParameters.ContainsKey("ExcludedFolders")) { Set-TenuVaultAutomationVariable -Name "TenuVaultExcludedFolders-$tenantKey" -Value $ExcludedFolders }
@@ -1413,6 +1665,29 @@ if (-not $linked) {
 
 Write-TenuVaultLegacyKeyVaultNote $legacyKeyVaults -KeptBecause $runbook.Reason
 
+$secondaryVariables = Get-TenuVaultAutomationVariables
+if ($secondaryVariables.Error) { Write-Warning "Setup could not check whether a second copy is configured. If you use one, check the Automation account variables before updating the app." }
+$secondarySetup = $secondaryVariables.Variables[$secondaryVariable]
+$hasSecondarySetup = $secondarySetup -match "$storageIdPattern/blobServices/default/containers/($containerPattern)\z"
+if ($hasSecondarySetup) {
+    $savedSecondaryAccount = $Matches[4].ToLowerInvariant()
+    $savedSecondaryContainer = $Matches[5]
+    if ($savedSecondaryAccount -eq $StorageAccountName) {
+        Write-Warning "The saved second copy goes to '$StorageAccountName', which is now the primary storage account, so every second copy will fail. Run setup again with -SecondaryStorageAccountId and another account, or with -SecondaryStorageAccountId '' to turn it off."
+    }
+    if (-not $secondaryPassed -and -not $AllowSecondaryDeleteRole -and $principalId) {
+        try {
+            Invoke-TenuVaultSecondaryContext @{ Subscription = $Matches[2] } {
+                $assignments = @(Get-AzRoleAssignment -ObjectId $principalId -Scope $secondarySetup -ErrorAction Stop |
+                    Where-Object { $_.Scope -eq $secondarySetup })
+                Write-TenuVaultSecondaryDeleteRoleWarning $assignments $secondarySetup $principalId
+            }
+        } catch {
+            Write-Warning "Could not check the saved secondary container for Storage Blob Data Contributor. Review the cloud backup identity's assignments on '$secondarySetup'."
+        }
+    }
+    Write-Host "Wait a few minutes for secondary storage permissions to propagate before starting a test backup."
+}
 Write-Host ""
 if ($BackupProfile) {
     Write-Host "Backup profile '$BackupProfile' runs in Azure; nothing to paste into TenuVault."
@@ -1424,6 +1699,10 @@ Write-Host "subscriptionId=$($context.Subscription.Id)"
 Write-Host "resourceGroup=$ResourceGroupName"
 Write-Host "automationAccount=$AutomationAccountName"
 Write-Host "storageAccount=$StorageAccountName"
+if ($hasSecondarySetup) {
+    Write-Host "secondaryStorageAccount=$savedSecondaryAccount"
+    Write-Host "secondaryContainer=$savedSecondaryContainer"
+}
 Write-Host "scheduleName=$scheduleName"
 Write-Host "frequency=$($Frequency.ToLowerInvariant())"
 Write-Host "time=$Time"

@@ -4,7 +4,7 @@
     and writes one JSON line per scenario with every HTTP call the run made.
 #>
 [CmdletBinding()]
-param([string]$RunbookPath, [switch]$ZeroSaved)
+param([string]$RunbookPath, [switch]$ZeroSaved, [switch]$SecondaryCopyTests)
 
 $ErrorActionPreference = "Stop"
 if (-not $RunbookPath) {
@@ -12,6 +12,7 @@ if (-not $RunbookPath) {
     $RunbookPath = Join-Path $repoRoot "resources/runbooks/Invoke-TenuVaultBackup.ps1"
 }
 . $RunbookPath -LibraryOnly
+$invokeRunbookHttp = ${function:Invoke-TvHttp}
 
 [Environment]::SetEnvironmentVariable("TenuVaultTenantId", "11111111-2222-3333-4444-555555555555")
 [Environment]::SetEnvironmentVariable("TenuVaultStorageAccount", "stcontoso")
@@ -50,6 +51,51 @@ function Invoke-TvHttp {
         if ($Uri -like "*/intune-backups/backup-*/*/*.json") { throw [TvHttpError]::new(500, "Policy upload failed") }
         if ($Uri -like "*/metadata.json" -and $Headers["If-None-Match"] -eq "*") { throw [TvHttpError]::new(409, "Metadata already exists") }
     }
+    if ($SecondaryCopyTests -and $Uri -like "*.blob.core.windows.net/*") {
+        $targetUri = [uri]$Uri
+        if ($Method -eq "Put" -and $targetUri.AbsolutePath -match "/backup-") {
+            if ($Headers["x-ms-copy-source"]) {
+                if ($Token -ne "token" -or $Headers["x-ms-copy-source-authorization"] -ne "Bearer token" -or
+                    $Headers["x-ms-source-if-match"] -ne '"0x8D9126CC8255C5D"' -or $Headers["If-None-Match"] -ne "*" -or $BodyBytes.Length -ne 0) {
+                    throw "Unexpected copy authentication or conditions."
+                }
+                if ($script:copyScenario -eq "denied" -and $targetUri.AbsolutePath -like "*/Baseline*") {
+                    throw [TvHttpError]::new(403, "HTTP 403 AuthorizationPermissionMismatch")
+                }
+                if ($script:copyScenario -eq "manifest-denied" -and $targetUri.AbsolutePath -like "*/metadata.json") {
+                    throw [TvHttpError]::new(403, "HTTP 403 AuthorizationPermissionMismatch")
+                }
+                $length = $script:backupBlobs[$Headers["x-ms-copy-source"]]
+                if ($script:copyScenario -eq "wrong-size" -and $targetUri.AbsolutePath -like "*/Baseline*") { $length++ }
+                $script:backupBlobs[$Uri] = $length
+                if (($script:copyScenario -in @("data-retry", "slow-retry") -and $targetUri.AbsolutePath -like "*/Baseline*") -or
+                    ($script:copyScenario -eq "manifest-retry" -and $targetUri.AbsolutePath -like "*/metadata.json") -or
+                    ($script:copyScenario -eq "owner-retry" -and $targetUri.AbsolutePath -like "*/.tenuvault-owner.json")) {
+                    # The service committed the blob before reporting a retryable error. Run the
+                    # real HTTP retry code, with Azure rejecting the retried create-only request.
+                    return & $invokeRunbookHttp @PSBoundParameters
+                }
+                return @{ Status = 201 }
+            }
+            $script:backupBlobs[$Uri] = $BodyBytes.Length
+        } elseif ($targetUri.Query -like "*comp=list&prefix=*") {
+            $container = $targetUri.GetLeftPart([UriPartial]::Path) + "/"
+            $prefix = [uri]::UnescapeDataString(($targetUri.Query -split "prefix=")[1].Split("&")[0])
+            $matching = @($script:backupBlobs.Keys | Where-Object { $_.StartsWith($container + $prefix) } | Sort-Object)
+            $next = ""
+            if ($targetUri.Query -like "*&marker=page%2B2*") {
+                $matching = @($matching | Select-Object -Skip 1)
+            } elseif ($matching.Count -gt 1) {
+                $matching = @($matching[0])
+                $next = "page+2"
+            }
+            $blobs = foreach ($key in $matching) {
+                $name = [Security.SecurityElement]::Escape([uri]::UnescapeDataString($key.Substring($container.Length)))
+                "<Blob><Name>$name</Name><Properties><Content-Length>$($script:backupBlobs[$key])</Content-Length><Etag>0x8D9126CC8255C5D</Etag></Properties></Blob>"
+            }
+            return @{ Status = 200; Text = "$([char]0xFEFF)<?xml version=`"1.0`" encoding=`"utf-8`"?><EnumerationResults><Blobs>$blobs</Blobs><NextMarker>$next</NextMarker></EnumerationResults>" }
+        }
+    }
     if ($script:failAuditReceipt -and $Uri -like "*/tenuvault-backup-results/audit-receipts/*") { throw [TvHttpError]::new(403, "Audit receipt denied") }
     $text = '{"value":[]}'
     $graphPrefix = "https://graph.microsoft.com"
@@ -64,7 +110,7 @@ function Invoke-TvHttp {
         }
     }
     if ($Uri -like "*/tenuvault-backup-results?*comp=list*") {
-        $text = "<EnumerationResults><Blobs /><NextMarker /></EnumerationResults>"
+        $text = "$([char]0xFEFF)<EnumerationResults><Blobs /><NextMarker /></EnumerationResults>"
     } elseif (($Uri -like "*/tenuvault-backup-results/audit-*/*" -or $Uri -like "*/intune-backups/cloud-backup-status-*") -and $Method -eq "Get") {
         throw [TvHttpError]::new(404, "HTTP 404")
     } elseif ($Uri -eq "https://graph.microsoft.com/beta/deviceManagement/applePushNotificationCertificate") {
@@ -107,6 +153,49 @@ if ($ZeroSaved) {
     $output = [System.Collections.Generic.List[string]]::new()
     try { Invoke-TvBackup | ForEach-Object { $output.Add([string]$_) } } catch { $errorText = $_.Exception.Message }
     Write-Output (@{ calls = $script:calls.ToArray(); output = $output.ToArray(); error = $errorText } | ConvertTo-Json -Compress -Depth 5)
+    return
+}
+
+if ($SecondaryCopyTests) {
+    $secondaryId = "/subscriptions/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/resourceGroups/rg-copy/providers/Microsoft.Storage/storageAccounts/stcontosorecovery/blobServices/default/containers/backup-copies"
+    $script:CopyHttpClient = [pscustomobject]@{ Attempts = 0 }
+    $script:CopyHttpClient | Add-Member -MemberType ScriptMethod -Name SendAsync -Value {
+        $this.Attempts++
+        # Azure answers 409 or 412 for a blob that exists, and 403 to an identity that may only create.
+        $exists = switch ($script:copyScenario) { "manifest-retry" { 409, "BlobAlreadyExists" } "owner-retry" { 403, "UnauthorizedBlobOverwrite" } default { 412, "ConditionNotMet" } }
+        $status = if ($this.Attempts -eq 1) { 503 } else { $exists[0] }
+        $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]$status)
+        if ($script:copyScenario -eq "slow-retry") { $response.Headers.RetryAfter = [System.Net.Http.Headers.RetryConditionHeaderValue]::new([TimeSpan]::FromSeconds(60)) }
+        if ($status -ne 503) {
+            $response.Content = [System.Net.Http.StringContent]::new("<Error><Code>$($exists[1])</Code></Error>")
+        }
+        $task = [System.Threading.Tasks.TaskCompletionSource[System.Net.Http.HttpResponseMessage]]::new()
+        $task.SetResult($response)
+        return $task.Task
+    }
+    [Environment]::SetEnvironmentVariable("TenuVaultProfileFolders-daily", "DeviceConfigurations")
+    foreach ($scenario in "verified", "denied", "wrong-size", "primary-warnings", "data-retry", "manifest-retry", "owner-retry", "manifest-denied", "malformed", "no-time", "slow-retry", "profile", "off") {
+        # The answer of the slow retry asks for 60 seconds, more than the copy has left.
+        $script:CopyLimitMinutes = if ($scenario -eq "no-time") { -1 } elseif ($scenario -eq "slow-retry") { 0.75 } else { 150 }
+        $BackupProfile = if ($scenario -eq "profile") { "daily" } else { "" }
+        $target = switch ($scenario) {
+            "malformed" { $secondaryId.Replace("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", ("-" * 36)) }
+            "off" { "off" }
+            default { $secondaryId }
+        }
+        [Environment]::SetEnvironmentVariable("TenuVaultSecondaryStorage", $target)
+        $script:copyScenario = $scenario
+        $script:CopyHttpClient.Attempts = 0
+        $script:backupBlobs = @{}
+        $script:calls.Clear()
+        $script:OutcomeSent = $false
+        $script:failCompliance = $scenario -eq "primary-warnings"
+        $errorText = $null
+        $output = @()
+        try { $output = @(Invoke-TvBackup 3>&1) } catch { $errorText = $_.Exception.Message }
+        @{ scenario = $scenario; calls = @($script:calls.ToArray()); error = $errorText; copyAttempts = $script:CopyHttpClient.Attempts
+           output = @($output | ForEach-Object { [string]$_ }) } | ConvertTo-Json -Compress -Depth 5
+    }
     return
 }
 

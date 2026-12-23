@@ -7,7 +7,7 @@ import { ruleSummary } from "../features/notifications"
 import { isEventType, MAX_RULES, type CardLayoutRecord, type ChannelKind, type RuleRecord } from "../features/notifications/model"
 import { auditWatchOf, cardLayoutOf, channelsOf, defaultAuditWatch, layoutOf, rulesOf, saveAuditWatch } from "../features/notifications/service"
 
-const KINDS: readonly ChannelKind[] = ["local", "webhook", "teams", "email"]
+const KINDS: readonly ChannelKind[] = ["local", "webhook", "teams", "email", "syslog"]
 const SEVERITIES: readonly NotificationSeverity[] = ["info", "warning", "critical"]
 
 function object(value: unknown): Record<string, unknown> | null {

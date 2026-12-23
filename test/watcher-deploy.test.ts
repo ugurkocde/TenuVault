@@ -553,6 +553,21 @@ describe("watcher deployment engine", () => {
     expect(auditWatchOf(w.deps, TENANT_A)?.externalWatcher).toBe(true)
   })
 
+  it("says what the last watcher run reported while it waits for a clean one", async () => {
+    const w = await world()
+    w.heartbeat.nextError = "The webhook preset datadog needs a secret."
+    await startDeploy(w, { destinationConfirmed: true, copyDestinationKinds: [], grantRoles: false, rolesConfirmed: true })
+    const waiting = await drive(w)
+    expect(waiting).toMatchObject({ state: "running" })
+    expect(waiting.steps.find((step: any) => step.id === "verify")!.detail).toContain("datadog needs a secret")
+    w.heartbeat.current = { ...w.heartbeat.current!, lastError: "A notification destination exhausted its retries and its events need attention: webhook: Webhook delivery failed with HTTP 401." }
+    expect((await drive(w)).steps.find((step: any) => step.id === "verify")!.detail).toContain("HTTP 401")
+    w.heartbeat.current = { ...w.heartbeat.current!, lastError: "The webhook preset datadog needs a secret." }
+    w.nowState.current = new Date(NOW.getTime() + 3 * 3_600_000)
+    expect(await drive(w)).toMatchObject({ state: "blocked", blockedReason: "waiting-heartbeat", error: expect.stringContaining("datadog needs a secret") })
+    expect(auditWatchOf(w.deps, TENANT_A)?.externalWatcher).toBe(false)
+  })
+
   it("moves from a failed Graph test job to scheduled-run verification", async () => {
     const w = await world()
     w.arm.jobStatus = "Failed"
@@ -594,6 +609,73 @@ describe("watcher deployment engine", () => {
     const view = await drive(w)
     expect(view.state).toBe("complete")
     expect(JSON.stringify(w.deps.records.list(DOMAINS.notificationWatcherDeploy, TENANT_A))).not.toContain("secret-sentinel")
+  })
+
+  it("copies a webhook channel's secret header, preset and format into the deployment", async () => {
+    const w = await world({ accountExists: false, graph: graphVerified() })
+    const webhook = (await call(w.api, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://splunk.example.test:8088/services/collector/raw", preset: "splunk-raw", format: "cef", headerValue: "hec-token-sentinel" })).body.channel
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "To Splunk", eventTypes: ["backup.failed"], channelIds: [webhook.id] })
+    const preflight = (await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody, destinationKinds: ["teams", "webhook"] })).body
+    expect(preflight.findings).toContainEqual(expect.objectContaining({ code: "webhook-header", severity: "warn" }))
+    await startDeploy(w, { destinationConfirmed: false, copyDestinationKinds: ["teams", "webhook"], grantRoles: false, rolesConfirmed: false }, { destinationKinds: ["teams", "webhook"] })
+    for (let attempt = 0; attempt < 10 && w.arm.deploymentPuts === 0; attempt++) await advanceWatcherDeploy(w.deps, TENANT_A, "Admin")
+    expect(w.arm.deploymentPuts).toBe(1)
+    const put = w.arm.calls.find((entry) => entry.method === "PUT" && entry.path.includes("/deployments/"))!
+    const parameters = (put.body as { properties: { parameters: Record<string, { value: unknown }> } }).properties.parameters
+    expect(parameters.webhookUrl?.value).toBe("https://splunk.example.test:8088/services/collector/raw")
+    expect(parameters.webhookSecret?.value).toBe("hec-token-sentinel")
+    expect(parameters.webhookHeaderName?.value).toBe("Authorization")
+    expect(parameters.webhookPreset?.value).toBe("splunk-raw")
+    expect(parameters.webhookFormat?.value).toBe("cef")
+    expect(parameters).not.toHaveProperty("webhookSignRequests")
+    expect(JSON.stringify(w.deps.records.list(DOMAINS.notificationWatcherDeploy, TENANT_A))).not.toContain("hec-token-sentinel")
+  })
+
+  it("refuses to copy a webhook channel whose secret header the watcher would reject", async () => {
+    const w = await world({ accountExists: false, graph: graphVerified() })
+    const webhook = (await call(w.api, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/in", headerName: "X-Api-Key", headerValue: "old-secret" })).body.channel
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "To webhook", eventTypes: ["backup.failed"], channelIds: [webhook.id] })
+    // Saved by a version that did not reserve these names yet.
+    w.deps.records.update(DOMAINS.notificationChannels, TENANT_A, webhook.id, (value: any) => ({ ...value, headerName: "X-TenuVault-Signature" }), { actor: "test", reason: "older version" })
+    const preflight = (await call(w.api, PATH, { tenantId: TENANT_A, action: "watcher-preflight", ...planBody, destinationKinds: ["teams", "webhook"] })).body
+    expect(preflight.findings).toContainEqual(expect.objectContaining({ code: "webhook-reserved-header", severity: "warn" }))
+    await startDeploy(w, { destinationConfirmed: false, copyDestinationKinds: ["teams", "webhook"], grantRoles: false, rolesConfirmed: false }, { destinationKinds: ["teams", "webhook"] })
+    const view = await drive(w)
+    expect(view).toMatchObject({ state: "blocked", blockedReason: "copy-destination" })
+    expect(w.arm.deploymentPuts).toBe(0)
+  })
+
+  it("refuses to copy an address longer than the watcher takes", async () => {
+    const w = await world({ accountExists: false, graph: graphVerified() })
+    const webhook = (await call(w.api, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/in" })).body.channel
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "To webhook", eventTypes: ["backup.failed"], channelIds: [webhook.id] })
+    w.deps.records.update(DOMAINS.notificationChannels, TENANT_A, webhook.id, (value: any) => ({ ...value, url: `https://hooks.example.test/${"a".repeat(2_000)}` }), { actor: "test", reason: "older version" })
+    await startDeploy(w, { destinationConfirmed: false, copyDestinationKinds: ["teams", "webhook"], grantRoles: false, rolesConfirmed: false }, { destinationKinds: ["teams", "webhook"] })
+    expect(await drive(w)).toMatchObject({ state: "blocked", blockedReason: "copy-destination", error: expect.stringContaining("2,000") })
+    expect(w.arm.deploymentPuts).toBe(0)
+  })
+
+  it("refuses to copy a header secret the watcher cannot send", async () => {
+    const w = await world({ accountExists: false, graph: graphVerified() })
+    const webhook = (await call(w.api, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://hooks.example.test/in", headerName: "X-Api-Key", headerValue: "plain" })).body.channel
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "To webhook", eventTypes: ["backup.failed"], channelIds: [webhook.id] })
+    w.deps.records.update(DOMAINS.notificationChannels, TENANT_A, webhook.id, (value: any) => ({ ...value, headerValue: "t\u00e9st" }), { actor: "test", reason: "older version" })
+    await startDeploy(w, { destinationConfirmed: false, copyDestinationKinds: ["teams", "webhook"], grantRoles: false, rolesConfirmed: false }, { destinationKinds: ["teams", "webhook"] })
+    expect(await drive(w)).toMatchObject({ state: "blocked", blockedReason: "copy-destination" })
+    expect(w.arm.deploymentPuts).toBe(0)
+  })
+
+  it("keeps Standard JSON for a preset channel copied into the deployment", async () => {
+    const w = await world({ accountExists: false, graph: graphVerified() })
+    const webhook = (await call(w.api, PATH, { tenantId: TENANT_A, action: "add-channel", kind: "webhook", url: "https://splunk.example.test:8088/services/collector/raw", preset: "splunk-raw", format: "envelope-v1", headerValue: "hec-token" })).body.channel
+    await call(w.api, PATH, { tenantId: TENANT_A, action: "add-rule", title: "To Splunk", eventTypes: ["backup.failed"], channelIds: [webhook.id] })
+    await startDeploy(w, { destinationConfirmed: false, copyDestinationKinds: ["teams", "webhook"], grantRoles: false, rolesConfirmed: false }, { destinationKinds: ["teams", "webhook"] })
+    for (let attempt = 0; attempt < 10 && w.arm.deploymentPuts === 0; attempt++) await advanceWatcherDeploy(w.deps, TENANT_A, "Admin")
+    const put = w.arm.calls.find((entry) => entry.method === "PUT" && entry.path.includes("/deployments/"))!
+    const parameters = (put.body as { properties: { parameters: Record<string, { value: unknown }> } }).properties.parameters
+    // An empty format would make the runbook use the preset default, flat JSON.
+    expect(parameters.webhookFormat?.value).toBe("envelope-v1")
+    expect(parameters.webhookPreset?.value).toBe("splunk-raw")
   })
 
   it("reconciles ambiguous 5xx deployment and job submissions instead of submitting twice", async () => {
