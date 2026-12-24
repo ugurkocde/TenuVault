@@ -184,6 +184,7 @@ jobs:
         if: steps.catalog.outputs.built == 'true'
         with:
           name: release-features
+          retention-days: 7
           path: |
             out/features/TenuVault-*-features.json
             out/features/TenuVault-*-features.pdf
@@ -438,6 +439,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ matrix.name }}
+          retention-days: 7
           path: |
             dist/*.exe
             dist/*.msi
@@ -449,10 +451,11 @@ jobs:
           if-no-files-found: error
 
       - name: Upload screenshots
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-smoke-screenshots-${{ matrix.name }}
+          retention-days: 3
           path: out/smoke
           if-no-files-found: ignore
 
@@ -461,6 +464,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-sign-in-e2e-${{ matrix.name }}
+          retention-days: 7
           path: out/sign-in-e2e
           if-no-files-found: ignore
 
