@@ -97,6 +97,9 @@ module.exports = {
       { from: "native/app-backup/mac/com.tenuvault.desktop.capture.plist", to: "Library/LaunchDaemons/com.tenuvault.desktop.capture.plist" },
     ],
     binaries: ["Contents/MacOS/tenuvault-capture", "Contents/Resources/mcp/tenuvault-mcp", "Contents/Resources/mcp/tenuvault-verify"],
+    // codesign treats the main executable as the whole bundle. Sign it only
+    // in the final .app pass, after the adjacent capture helper is signed.
+    signIgnore: ["TenuVault\\.app/Contents/MacOS/TenuVault$"],
     hardenedRuntime: true,
     gatekeeperAssess: false,
     entitlements: "build/entitlements.mac.plist",
