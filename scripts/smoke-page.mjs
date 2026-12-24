@@ -28,6 +28,7 @@ export function createSmokePage(send, sleep, licenseKey) {
     while (Date.now() - start < timeout) {
       try {
         if (await evaluate(expression)) return true
+        lastError = undefined
       } catch (error) {
         if (!(error instanceof RetryablePageError)) throw error
         lastError = error

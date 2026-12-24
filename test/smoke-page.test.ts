@@ -54,6 +54,14 @@ it("reports the last page error once and returns false for the caller's assertio
   expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(missing))
 })
 
+it("clears a transient error when the condition later evaluates to false", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
+  const pending = { result: { result: { value: false } } }
+  const { waitForCondition } = page(exception(missing), pending, pending)
+  expect(await waitForCondition(save, 750)).toBe(false)
+  expect(warn).not.toHaveBeenCalled()
+})
+
 it.each([
   ["Runtime.evaluate timed out", new Error("Runtime.evaluate timed out")],
   ["Target crashed", { error: { message: "Target crashed" } }],
