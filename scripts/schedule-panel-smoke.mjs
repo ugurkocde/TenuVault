@@ -186,7 +186,7 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
       assert(await waitForCondition(`${body}.innerText.includes('Runs weekly on Monday at 07:45 on Community. Your saved schedule returns with Pro.')`), "fallback explanation is missing")
       assert(await evaluate(`${dailyButton}?.disabled === false`), "downgraded daily option cannot be explored")
       assert(await evaluate(`${body}.innerText.includes('Runs on this computer, also when TenuVault is closed.')`), "active closed-app backup status is missing")
-      assert(await evaluate(`${weeklyButton}.getAttribute("aria-checked") === "true" && ${save}?.disabled === true`), "weekly fallback is not the unchanged selection")
+      assert(await evaluate(`${weeklyButton}.getAttribute("aria-checked") === "true" && ${save}.disabled`), "weekly fallback is not the unchanged selection")
       await evaluate(`${automatic}.click()`)
       assert(await waitForCondition(`${body}.innerText.includes('at 07:45') && !${doc}.getElementById('schedule-time')`), "pausing hid the saved recurrence summary")
       await evaluate(`${save}.click()`)
