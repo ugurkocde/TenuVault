@@ -97,6 +97,29 @@ it("searches past windows without a match and appends more matches on request", 
   } finally { vi.useRealTimers() }
 })
 
+it("keeps earlier matches without duplicating partial results when retrying Show more matches", async () => {
+  vi.useFakeTimers()
+  try {
+    let failing = true
+    vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
+      const { largePage } = JSON.parse(init.body)
+      if (largePage === 0) return Response.json({ count: 3000, next: 1, items: Array.from({ length: 200 }, (_, i) => ({ id: `match-${i}` })) })
+      if (largePage === 1) return Response.json({ count: 3000, next: 2, items: [{ id: "match-partial" }] })
+      if (failing) return Response.json({ error: "Storage unavailable." }, { status: 500 })
+      return Response.json({ count: 3000, next: null, items: [{ id: "match-last" }] })
+    }))
+    await render(dialog({ types: [{ folder: "Groups", count: 3000 }] }))
+    await search("match")
+    await act(async () => { button("Show more matches")!.click() })
+    expect(shown()).toContain("match-partial")
+    failing = false
+    await act(async () => { button("Try again")!.click() })
+    expect(shown()).toContain("202 matches")
+    expect(shown()).toContain("match-last")
+    expect(new Set([...document.querySelectorAll("li")].map(row => row.textContent)).size).toBe(202)
+  } finally { vi.useRealTimers() }
+})
+
 it("names a failed read and reads again on request", async () => {
   let failing = true
   vi.stubGlobal("fetch", vi.fn(async () => failing ? Response.json({ error: "Storage unavailable." }, { status: 500 }) : Response.json({ count: 1, next: null, items: [{ id: "id-1", name: "Sales" }] })))

@@ -62,6 +62,7 @@ vi.mock("../../src/renderer/features/custom-baselines/api", () => ({ customizeOi
 vi.mock("../../src/renderer/lib/appearance", () => ({ getAppearance: () => "light", setAppearance: () => undefined }))
 
 import { DesktopLayout } from "../../src/renderer/components/DesktopLayout"
+import { i18n } from "../../src/renderer/lib/i18n"
 import { feedbackPageLabel } from "../../src/shared/feedback"
 import { FrameworkNavigation } from "../../src/renderer/components/FrameworkNavigation"
 import { OibNavigation } from "../../src/renderer/components/OibNavigation"
@@ -921,6 +922,26 @@ describe("sidebar preferences and search", () => {
     expect(sidebarLink(container, "/portal/audit").getAttribute("aria-current")).toBe("page")
     expect(container.querySelector("#nav-group-Oversight")?.getAttribute("aria-expanded")).toBe("true")
     expect(JSON.parse(localStorage.getItem("tenuvault.sidebar.folded")!)).toContain("Oversight")
+  })
+
+  it("finds Turkish pages with dotted and dotless I and ignores a combining mark alone", async () => {
+    const language = i18n.language
+    try {
+      await i18n.changeLanguage("tr")
+      const container = await render(createElement(DesktopLayout), "/portal/drift")
+      for (const [query, href] of [
+        ["işlemler", "/portal/operations"], ["idare", "/portal/governance"],
+        ["UYARILAR", "/portal/alerts"], ["ıdare", "/portal/governance"],
+      ] as const) {
+        search(container, query)
+        expect([...container.querySelectorAll(".tv-nav a")].map(link => link.getAttribute("href")), query).toEqual([href])
+      }
+      const input = search(container, "\u0307")
+      await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })) })
+      expect(container.querySelector('.tv-nav [aria-current="page"]')?.getAttribute("href")).toBe("/portal/drift")
+    } finally {
+      await act(async () => { await i18n.changeLanguage(language) })
+    }
   })
 
   it("pins up to four pages, preserves their order across remounts and restores an unpinned service", async () => {

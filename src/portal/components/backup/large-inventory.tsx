@@ -80,7 +80,7 @@ function ObjectList({ credentials, backupId, type }: { credentials: Record<strin
   const [query, setQuery] = useState("")
   // The page to read. Searching reads on from it until enough matches are found.
   const [view, setView] = useState({ term: "", page: 0, attempt: 0 })
-  const [result, setResult] = useState<(ObjectPage & { term: string; page: number }) | null>(null)
+  const [result, setResult] = useState<(ObjectPage & { term: string; page: number; earlier: SavedObject[] }) | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const list = useRef<HTMLDivElement>(null)
@@ -96,9 +96,12 @@ function ObjectList({ credentials, backupId, type }: { credentials: Record<strin
   useEffect(() => {
     const controller = new AbortController()
     const { term, page } = view
-    const earlier = term && page > 0 && result?.term === term ? result.items : []
+    // A retry reads the same page again, replacing any partial matches from that page.
+    const earlier = term && page > 0 && result?.term === term
+      ? (result.page === page ? result.earlier : result.items)
+      : []
     setLoading(true); setError("")
-    const show = (part: ObjectPage) => setResult({ ...part, items: [...earlier, ...part.items], term, page })
+    const show = (part: ObjectPage) => setResult({ ...part, items: [...earlier, ...part.items], term, page, earlier })
     void readObjects({ credentials, backupId, folder: type.folder, page, term }, controller.signal, ui("largeInventory.inventoryCouldNotBeRead"), show).then(read => {
       show(read)
       setLoading(false)
