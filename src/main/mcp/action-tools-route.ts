@@ -1,7 +1,7 @@
 import { verifySnapshot } from "../../portal/lib/policies/backup-manifest"
 import { resolveReplacement, requesterContext, Restorer } from "../../portal/lib/policies/graph-restore"
 import { identityRestoreBlocker } from "../../portal/lib/policies/identity-order"
-import { sameSnapshot } from "../../shared/intune/compare"
+import { sameSnapshot, withoutTokenSync } from "../../shared/intune/compare"
 import { liveStateHash, MCP_LIVE_ABSENT } from "../../shared/intune/live-state-hash"
 import { assignmentsUnread } from "../../shared/intune/read"
 import { itemName, typeForFolder, type Item } from "../../shared/intune/registry"
@@ -110,7 +110,7 @@ async function previewRestore(ctx: ReadContext, body: McpActionToolsBody) {
             const current = (await resolveReplacement(graph, type, snapshot))?.object
             if (current) {
               blocker = restoreCapabilities(type, snapshot, current).replaceBlocker
-              liveHash = liveStateHash(current)
+              liveHash = liveStateHash(withoutTokenSync(current))
               const { assignments: _a, ...wanted } = typeof current.id === "string" ? { ...snapshot, id: current.id } : snapshot
               const { assignments: _b, ...now } = current
               const compareAssignments = body.includeAssignments && !assignmentsUnread(type, snapshot)

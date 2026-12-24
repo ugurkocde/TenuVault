@@ -231,6 +231,31 @@ async function renderPartialBackup(
   return container
 }
 
+it("shows a live enrollment group blocker and excludes the token from restore", async () => {
+  const container = await renderPartialBackup("intune", [{ folder: "AppleAutomatedEnrollment", name: "Enrollment", blocker: "In place only" }])
+  const method = container.querySelector<HTMLSelectElement>("select")!
+  await act(async () => {
+    method.value = "replace"
+    method.dispatchEvent(new Event("change", { bubbles: true }))
+  })
+  await act(async () => buttonNamed(container, "Select all")!.click())
+  await act(async () => buttonNamed(container, "Next")!.click())
+  const replaceBlocker = 'Enrollment group "Pilot Devices" was not found. Restore it in Entra.'
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).endsWith("/api/restore-preview")) return Response.json({})
+    const body = JSON.parse(String(init?.body))
+    expect(body).toMatchObject({ live: true, assignments: false })
+    return Response.json({ items: [{ path: body.paths[0], live: "changed", replaceBlocker }] })
+  })
+  await act(async () => buttonNamed(container, "Review")!.click())
+  expect(container.textContent).toContain(replaceBlocker)
+  expect([...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Restore 0 items")?.disabled).toBe(true)
+  await act(async () => [...container.querySelectorAll("button")].find(button => button.textContent?.trim() === "Options")!.click())
+  const assignments = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(input => input.closest("label")?.textContent?.includes("Restore assignments"))!
+  await act(async () => assignments.click())
+  expect(assignments.checked).toBe(true)
+})
+
 it("keeps the separate enrollment review available when no items support bulk restore", async () => {
   fixture.check.mockResolvedValue({ tenantId: "tenant", clientId: "app", granted: ["Policy.Read.All"], services: [] })
   const container = await renderPartialBackup("entra", [{ folder: "MamEnrollmentPolicies", name: "Enrollment", blocker: "Review separately" }])

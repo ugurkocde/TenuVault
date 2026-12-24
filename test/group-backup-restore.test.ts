@@ -575,23 +575,25 @@ describe("Group member remapping", () => {
   })
 })
 
-function routeFixture(snapshot: Item, options: { legacy?: boolean; token?: string; graph: GraphCall; groupFile?: string | null; manifest?: object }) {
+function routeFixture(snapshot: Item, options: { legacy?: boolean; token?: string; graph: GraphCall; groupFile?: string | null; manifest?: object; folder?: string }) {
+  const folder = options.folder ?? "DeviceConfigurations"
+  const policyPath = `${BACKUP}/${folder}/Pilot.json`
   const calls: Array<{ method: string; path: string; body?: Item }> = []
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
     if (url.hostname === "login.microsoftonline.com") return Response.json({ access_token: options.token ?? "unknown-claims" })
     if (url.hostname.endsWith(".blob.core.windows.net")) {
-      if (url.searchParams.get("comp") === "list") return new Response(`<EnumerationResults><Blobs><Blob><Name>${POLICY_PATH}</Name></Blob></Blobs></EnumerationResults>`)
+      if (url.searchParams.get("comp") === "list") return new Response(`<EnumerationResults><Blobs><Blob><Name>${policyPath}</Name></Blob></Blobs></EnumerationResults>`)
       if (url.pathname.endsWith("/metadata.json")) return Response.json({
         TenantId: TENANT, BackupFolder: BACKUP, Status: "Success", Failures: 0,
         ...(!options.legacy ? { FormatVersion: 2, AssignedGroups: options.manifest ?? groupManifest } : {}),
-        Items: { [`DeviceConfigurations/${POLICY}`]: { file: "Pilot.json", hash: snapshotHash(snapshot) } },
+        Items: { [`${folder}/${POLICY}`]: { file: "Pilot.json", hash: snapshotHash(snapshot) } },
       })
       if (url.pathname.endsWith(`/${BACKUP_ASSIGNED_GROUPS_FILE}`)) {
         expect(options.legacy).toBeFalsy()
         return options.groupFile === null ? new Response(null, { status: 404 }) : new Response(options.groupFile ?? fileBody)
       }
-      if (url.pathname.endsWith(POLICY_PATH)) return Response.json(snapshot)
+      if (url.pathname.endsWith(policyPath)) return Response.json(snapshot)
       return new Response(null, { status: 404 })
     }
     if (url.hostname === "graph.microsoft.com") {
@@ -622,6 +624,79 @@ const intuneRestore = (snapshot: Item, assignments: Item[], live = true): GraphC
   }
   return respond(404)
 }
+
+describe("Apple enrollment group review", () => {
+  const folder = "AppleAutomatedEnrollment"
+  const path = `${BACKUP}/${folder}/Pilot.json`
+  const token = { id: POLICY, tokenName: "Enrollment" }
+  const profile = { id: "mac", displayName: "Mac", "@odata.type": "#microsoft.graph.depMacOSEnrollmentProfile", enrollmentTimeAzureAdGroupIds: [STATIC] }
+  const preview = (assignments = false) => restorePreview(request({ ...credentials, paths: [path], live: true, assignments })).then(response => response.json())
+  function setup(status: number, saved: Item[] = [profile], live: Item[] = [], legacy = false) {
+    return routeFixture({ ...token, enrollmentProfiles: saved }, { folder, legacy, graph: async (method, resource) => {
+      if (resource.endsWith(`/${POLICY}`)) return respond(200, token)
+      if (resource.endsWith("/enrollmentProfiles")) return method === "GET" ? respond(200, { value: live }) : respond(201, { id: "new" })
+      if (resource.startsWith(`groups/${TARGET}`)) return respond(200, { id: TARGET, securityEnabled: true })
+      return respond(status, status === 200 ? { id: STATIC } : {})
+    } })
+  }
+
+  it.each([403, 404])("names the saved group and explains a failed read (%s) with assignments off", async status => {
+    const calls = setup(status, [profile], [{ ...profile, displayName: "Changed" }])
+    const result = await preview()
+    expect(result.groupPreview).toBeUndefined()
+    const blocker = result.items[0].replaceBlocker
+    expect(blocker).toContain(staticGroup.displayName)
+    if (status === 403) {
+      expect(blocker).toContain("GroupMember.Read.All")
+      expect(blocker).not.toMatch(/remap|recreate|Restore assignments/)
+    } else expect(blocker).toContain("Restore assignments")
+    expect(calls.every(call => call.method === "GET")).toBe(true)
+  })
+
+  it.each([403, 404])("names the group if assignment review cannot offer a resolution (%s)", async status => {
+    // A missing group followed by a failed name search also leaves the review with no choices.
+    const calls = setup(status)
+    const result = await preview(true)
+    expect(result.groupPreview.groups).toEqual([])
+    expect(result.groupPreview.readPermissionWarning).toBeTruthy()
+    const blocker = result.items[0].replaceBlocker
+    expect(blocker).toContain(staticGroup.displayName)
+    expect(blocker).toContain(status === 403 ? "GroupMember.Read.All" : "Restore it in Entra")
+    expect(blocker).not.toMatch(/remap|recreate|Restore assignments/)
+    expect(calls.every(call => call.method === "GET")).toBe(true)
+  })
+
+  it("uses the ID for a legacy backup and allows a confirmed remap when assignments are enabled", async () => {
+    const calls = setup(404, [profile], [], true)
+    const blocker = (await preview()).items[0].replaceBlocker
+    expect(blocker).toContain(STATIC)
+    expect(blocker).not.toMatch(/recreate/)
+    const result = await preview(true)
+    expect(result.items[0].replaceBlocker).toBeUndefined()
+    expect(result.groupPreview.groups).toEqual([{ sourceGroupId: STATIC, status: "missing-no-snapshot" }])
+    expect(calls.every(call => call.method === "GET")).toBe(true)
+    const response = await restoreBackup(request({ ...restoreRequest, selectedPolicies: [{ path }], confirmGroupChanges: true,
+      groupResolutions: [{ sourceGroupId: STATIC, action: "remap", targetGroupId: TARGET }] }))
+    expect((await response.json()).success).toBe(true)
+    expect(calls.find(call => call.method === "POST")?.body?.enrollmentTimeAzureAdGroupIds).toEqual([TARGET])
+  })
+
+  it("checks only groups in profile bodies, skipping unchanged and default-only profiles", async () => {
+    const calls = setup(404, [profile, { ...profile, id: "default", isDefault: true }], [profile, { ...profile, id: "default", isDefault: false }])
+    expect((await preview()).items[0]).toMatchObject({ live: "changed", changes: [{ to: "Default profile" }] })
+    expect(calls.some(call => call.path.startsWith("groups/"))).toBe(false)
+    setup(200)
+    expect((await preview()).items[0].replaceBlocker).toBeUndefined()
+  })
+
+  it.each([false, true])("blocks a missing group retained only from live (assignments %s)", async assignments => {
+    const { enrollmentTimeAzureAdGroupIds: _groups, ...older } = profile
+    setup(404, [older], [{ ...profile, displayName: "Changed" }])
+    const blocker = (await preview(assignments)).items[0].replaceBlocker
+    expect(blocker).toContain(staticGroup.displayName)
+    expect(blocker).not.toMatch(/remap|recreate|Restore assignments/)
+  })
+})
 
 describe("Group resolution through restore", () => {
   it("marks every requested group unknown when a successful batch has no body", async () => {

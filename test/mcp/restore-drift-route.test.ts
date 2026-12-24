@@ -92,6 +92,42 @@ function stubRestoreFetch(deleted = false) {
 }
 
 describe("MCP restore drift hashes at the restore route", () => {
+  it("accepts Apple sync and ordering changes after preview but rejects configuration drift", async () => {
+    const tenantId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    const folder = "AppleAutomatedEnrollment"
+    const live = { id: "original", tokenName: "Enrollment", syncedDeviceCount: 2, lastSuccessfulSyncDateTime: "2026-09-24T12:00:00Z" }
+    const mac = { id: "mac", displayName: "Mac", "@odata.type": "#microsoft.graph.depMacOSEnrollmentProfile",
+      enabledSkipKeys: ["Siri", "AppleID"], enrollmentTimeAzureAdGroupIds: [tenantId] }
+    const ios = { id: "ios", displayName: "Tablet", "@odata.type": "#microsoft.graph.depIOSEnrollmentProfile" }
+    const saved = { ...live, enrollmentProfiles: [{ ...mac, displayName: "Saved" }, ios] }
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      if (url.hostname === "login.microsoftonline.com") {
+        const claims = { scp: "DeviceManagementServiceConfig.ReadWrite.All" }
+        return Response.json({ access_token: `header.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.sig` })
+      }
+      if (url.pathname.endsWith("/metadata.json")) return Response.json({ TenantId: tenantId, Status: "Success",
+        Items: { [`${folder}/original`]: { file: "Example.json", hash: snapshotHash(saved) } } })
+      if (url.pathname.endsWith("/Example.json")) return Response.json(saved)
+      if (url.pathname.endsWith("/enrollmentProfiles")) return Response.json({ value: [mac, ios] })
+      if (url.pathname.endsWith("/original")) return Response.json(live)
+      return new Response(null, { status: 404 })
+    })
+    const response = await executionMetadata.run({ trigger: "mcp" }, () => mcpActionToolsRoute.POST!(request({
+      ...baseBody, tenantId, storageAccountName: localStorageAccountName(tenantId), mcpOp: "preview", items: [{ folder, itemId: live.id }],
+    })))
+    const item = (await response.json()).items[0]
+    expect(item.predicted).toBe("update_in_place")
+    const verify = mcpVerifyCurrentFor(item.liveHash)
+    const synced = { ...live, syncedDeviceCount: 3, lastSuccessfulSyncDateTime: "2026-09-25T12:00:00Z", lastSyncErrorCode: 0,
+      enrollmentProfiles: [ios, { ...mac, enabledSkipKeys: ["AppleID", "Siri", "Siri"], adminAccountPassword: null }] }
+    expect(() => verify(synced)).not.toThrow()
+    for (const change of [{ isDefault: true }, { enabledSkipKeys: ["Siri"] }, { enrollmentTimeAzureAdGroupIds: [] }]) {
+      expect(() => verify({ ...synced, enrollmentProfiles: [ios, { ...mac, ...change }] })).toThrow(LiveDriftedError)
+    }
+    expect(() => verify({ ...synced, tokenName: "Changed" })).toThrow(LiveDriftedError)
+  })
+
   it("accepts hex hashes and the absent sentinel only for MCP dispatches", async () => {
     const hexHash = liveStateHash(liveObject)
     const body = { liveStateHashes: { [policyPath]: MCP_LIVE_ABSENT, other: hexHash, bad: "nope" } }
