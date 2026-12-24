@@ -1,5 +1,5 @@
 import { enrollmentPolicy } from "../../shared/intune/entra-scope"
-import { enrollmentNotices, enrollmentPlan, resolveEnrollmentGroups } from "./enrollment-scope"
+import { addsGroupsFromOff, enrollmentNotices, enrollmentPlan, resolveEnrollmentGroups } from "./enrollment-scope"
 import { isTenuVaultApp } from "../../shared/tenant-connection"
 import { configurationPayload, isEntraConfiguration, configurationApproval, configurationConfirmation, configurationDifference } from "./entra-configuration"
 import { randomUUID } from "node:crypto"
@@ -100,8 +100,9 @@ export class IdentityRestoreService {
     const { actor, io } = await this.context(tenant, false, folder, run.entries[0]!.step.operation)
     let result = await executeGuardedRun(this.journal, { ...run, actor }, io)
     const pending = result.run.entries[0]!
-    // If the pause response was lost, verify None before advising a new preview. Never resend it.
-    if (enrollmentPolicy(folder) && pending.state === "uncertain" && pending.sent?.appliesTo === "none" && pending.step.desired.appliesTo === "selected") {
+    // A group add can re-enable enrollment even if its response was lost. Read back without resending.
+    const startedOff = enrollmentPolicy(folder) && addsGroupsFromOff(pending.before, pending.step.desired)
+    if (startedOff && pending.state === "uncertain" && run.entries[0]!.state !== "uncertain") {
       result = await executeGuardedRun(this.journal, result.run, io, undefined, true)
     }
     const entry = result.run.entries[0]!

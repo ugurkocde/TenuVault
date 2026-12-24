@@ -1,5 +1,5 @@
 import { enrollmentPolicy } from "../../shared/intune/entra-scope"
-import { enrollmentOff, enrollmentPlan, readEnrollment } from "./enrollment-scope"
+import { addsGroupsFromOff, enrollmentGroupUnconfirmed, enrollmentOff, enrollmentPlan, readEnrollment } from "./enrollment-scope"
 import { accessPackageCatalogReply, accessPackageCatalogWrite } from "../../shared/intune/entra-snapshot"
 import { checkConfigurationLockout, configurationPayload, isEntraConfiguration, requireConfigurationApproval } from "./entra-configuration"
 import { safetyReader } from "./safety-reader"
@@ -122,7 +122,8 @@ export function guardedGraphIO(token: string, actor: RestoreActor, references: G
         for (const [index, change] of changes.entries()) {
           const message = change.label
           const progress = (reason: string) => `Enrollment change ${index + 1} of ${changes.length} (${message}), ${index} completed. ${reason}`
-          await beforeSend({ expected: change.expected, reason: progress("Waiting for confirmation from Microsoft Graph.") })
+          const waiting = addsGroupsFromOff(current, change.expected) ? enrollmentGroupUnconfirmed : "Waiting for confirmation from Microsoft Graph."
+          await beforeSend({ expected: change.expected, reason: progress(waiting) })
           try {
             await request(root + path + change.suffix, change.method, change.body)
           } catch (error) {
