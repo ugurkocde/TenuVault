@@ -51,7 +51,15 @@ The collector takes every sentence in `src/main`, `src/shared` and the portal AP
 
 After changing such a text run `npm run translate -- --update`, which collects it from the source, and translate what the check reports as missing.
 
-Turkish PDF reports embed a subset of Arimo (`resources/fonts`), because the built-in PDF fonts have no Turkish letters.
+Turkish PDF reports embed regular, bold and italic subsets of Arimo (`resources/fonts`) to cover the Turkish letters missing from the built-in fonts.
+To rebuild the static italic face with the same 350 characters as the regular face, download [Arimo Italic 1.341](https://github.com/google/fonts/blob/903d46673260c1f4c7f7ef67f5190fb03eab5042/ofl/arimo/Arimo-Italic%5Bwght%5D.ttf) and run these commands with fontTools 4.69.1 in the download directory.
+
+```sh
+python -m fontTools.varLib.instancer 'Arimo-Italic[wght].ttf' wght=400 --no-recalc-timestamp -o static.ttf
+python -m fontTools.subset static.ttf --output-file=Arimo-Italic.ttf \
+  --notdef-outline --recalc-bounds --no-hinting --layout-features='' --name-IDs='*' \
+  --unicodes=0020-007E,00A0-017F,0192,0218-021B,02C6,02DC,2013-2014,2018-201A,201C-201E,2020-2022,2026,2030,2039-203A,20AC,2122,2190-2193,2212,2264-2265
+```
 
 ## What stays English
 
