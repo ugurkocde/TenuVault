@@ -103,6 +103,10 @@ export function sidebarLinkClass(active: boolean) {
     active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-secondary hover:text-foreground")
 }
 
+function foldPageSearch(text: string): string {
+  return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/ı/g, "i")
+}
+
 function readPins(): string[] {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(PIN_KEY) ?? "[]")
@@ -121,7 +125,7 @@ export function SidebarPages() {
     ?? (isOibPath(pathname) || /^\/portal\/(frameworks|baselines)(\/|$)/.test(pathname) ? "Baselines" : undefined)
   const [pins, setPins] = useState(readPins)
   const [query, setQuery] = useState("")
-  const term = query.trim().toLowerCase()
+  const term = foldPageSearch(query).trim()
   const input = useRef<HTMLInputElement>(null)
   const hover = useHoverPill(key + term)
   const overflowing = useOverflowing(hover.nav)
@@ -220,7 +224,7 @@ export function SidebarPages() {
         baseline("/portal/frameworks", ui("common.frameworks"), ui("common.baselines")),
         baseline("/portal/baselines", ui("common.myBaselines"), ui("common.frameworks")),
         ...navigationFrameworks().filter(f => !f.disabledReason).map(f => baseline("/portal/frameworks/" + f.id, uiKnown(f.name), ui("common.frameworks"))),
-      ].filter(page => page.label.toLowerCase().includes(term))
+      ].filter(page => foldPageSearch(page.label).includes(term))
       return results.length ? <div className="tv-rows">{results.map(row)}</div>
         : <p role="status" className="p-3 text-sm text-muted-foreground">{ui("shell.noMatchingPages")}</p>
     }
