@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { jsPDF } from 'jspdf'
 import arimoBold from '../../../resources/fonts/Arimo-Bold.ttf?inline'
+import arimoItalic from '../../../resources/fonts/Arimo-Italic.ttf?inline'
 import arimoRegular from '../../../resources/fonts/Arimo-Regular.ttf?inline'
 import { say, sayLocale } from '../localize'
 import { brandName, type BrandTheme } from './theme'
@@ -90,12 +91,12 @@ export type Layout = ReturnType<typeof createLayout>
  * same. Other languages keep Helvetica, which needs no embedded font.
  */
 function useTurkishFont(doc: jsPDF) {
-  for (const [style, data] of [['normal', arimoRegular], ['bold', arimoBold]] as const) {
+  for (const [style, data] of [['normal', arimoRegular], ['bold', arimoBold], ['italic', arimoItalic]] as const) {
     doc.addFileToVFS(`Arimo-${style}.ttf`, data.slice(data.indexOf(',') + 1))
     doc.addFont(`Arimo-${style}.ttf`, 'Arimo', style)
   }
   const setFont = doc.setFont.bind(doc)
-  doc.setFont = ((_name: string, style?: string) => setFont('Arimo', style?.startsWith('bold') ? 'bold' : 'normal')) as typeof doc.setFont
+  doc.setFont = (_name, style) => setFont('Arimo', style?.startsWith('bold') ? 'bold' : style === 'italic' ? 'italic' : 'normal')
 }
 
 export function createLayout(options: LayoutOptions) {
