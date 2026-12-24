@@ -5,120 +5,27 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "../src/main/api/next-server-shim"
 import { backupRoutes } from "../src/main/api/desktop-routes"
 import { verifyStorageAccess, type BackupEngine } from "../src/main/backup/engine"
-import { TenantConnections } from "../src/main/auth/tenant-connections"
-import { BackupScheduler } from "../src/main/backup/scheduler"
 import { cloudTenantKey } from "../src/shared/cloud-backup"
-import { BackupScopes } from "../src/main/backup/scopes"
 import { DOMAINS } from "../src/main/features/domains"
 import { rulesOf } from "../src/main/features/notifications/service"
-import { HostedSettingsClient, HostedSettingsError, invalidSettings } from "../src/main/hosted-settings/client"
-import { HostedSettingsSync } from "../src/main/hosted-settings/service"
+import { HostedSettingsClient, HostedSettingsError } from "../src/main/hosted-settings/client"
 import { LicenseService } from "../src/main/license/service"
-import { PdfBrandingStore, validateBranding } from "../src/main/pdf-branding"
-import { Preferences } from "../src/main/preferences"
-import { ModuleSettings } from "../src/main/services/settings"
-import { InvalidHostedDocument, SettingsTransfer } from "../src/main/settings-transfer/service"
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 import { needsSharedAccess } from "../src/shared/hosted-settings"
-import type { HostedSettingsDocument, SharedAccessCheck } from "../src/shared/hosted-settings"
+import type { HostedSettingsDocument } from "../src/shared/hosted-settings"
 import { CommunityLimitError } from "../src/shared/plan-errors"
 import { PlanRequired } from "../src/shared/plans"
 import { isGuid } from "../src/shared/security"
-import type { AppearanceSetting } from "../src/shared/settings-transfer"
-import { fakeDeps, seedRecords, TENANT_A, TENANT_B } from "./feature-helpers"
+import { seedRecords, TENANT_A, TENANT_B } from "./feature-helpers"
 import { memoryStore } from "./helpers"
+import {
+  BASE, DATE, INSTALL, OTHER_INSTALL, PROOF, coldStart, conflict, disabled, owned, profile, read, rule, schedule,
+  serverFixture, shared, signedInProfile, written,
+} from "./hosted-settings-helpers"
 
-const BASE = "https://settings.example.test"
-const DATE = "2026-12-01T10:00:00Z"
-const INSTALL = "00000000-1111-4222-8333-000000000001"
-const OTHER_INSTALL = "00000000-1111-4222-8333-000000000002"
-const PROOF = { installId: INSTALL, os: "win32", appVersion: "1.0", publicClientProof: "proof", tenantIdHash: "hash" }
-const rule = { title: "Backup alerts", enabled: true, eventTypes: ["backup.failed"], minSeverity: "warning", mode: "immediate", channels: [{ kind: "webhook", title: "Local destination" }] }
-const shared = (days = 90): HostedSettingsDocument => ({
-  app: { appearance: "dark", preferences: { retentionDays: days, keepRunningInTray: false, autoUpdate: false }, pdfBranding: { companyName: "Example branding" } },
-  tenant: { services: { conditionalAccess: { enabled: true } }, backupScope: { excluded: ["DeviceConfigurations"] }, notifications: { rules: [rule] } },
-})
-const read = (settings: HostedSettingsDocument, revision = 2) => Response.json({ enabled: true, revision, updatedAt: DATE, settings })
-const disabled = () => Response.json({ enabled: false, revision: 0, updatedAt: null, settings: null })
 const adminRequired = () => Response.json({ error: "admin_required" }, { status: 403 })
-const written = (revision: number) => Response.json({ revision, updatedAt: DATE })
-const conflict = (settings: HostedSettingsDocument | null, revision: number) => Response.json({
-  error: "revision_conflict", revision, updatedAt: settings ? DATE : null, settings,
-}, { status: 409 })
-const schedule = { enabled: true, frequency: "weekly" as const, time: "03:00", weekday: 1, timeZone: "UTC" }
-const owned = (installId = OTHER_INSTALL) => ({
-  ...shared(), tenant: { ...shared().tenant, schedule, scheduleOwner: { installId, since: DATE } },
-})
 const storage = { kind: "azure" as const, storageAccountName: "backupstorage01", subscriptionId: TENANT_B, resourceGroupName: "backup-rg", location: "westeurope" }
 const runbook = { tenantId: TENANT_A, subscriptionId: TENANT_B, resourceGroup: "backup-rg", automationAccount: "backup-automation", storageAccount: storage.storageAccountName, linked: true, profile: "endpoint" }
-
-function profile(managed = false) {
-  const store = memoryStore()
-  const preferences = new Preferences(store)
-  const modules = new ModuleSettings(store)
-  const scopes = new BackupScopes(store)
-  const branding = new PdfBrandingStore(store, () => { throw new Error("No image expected") })
-  const notifications = fakeDeps({ plans: { [TENANT_A]: "pro", [TENANT_B]: "pro" } })
-  let now = new Date("2026-12-07T01:00:00Z")
-  const run = vi.fn(async () => ({ status: "Completed" as const, message: "" }))
-  const skipped = vi.fn()
-  let mayRun = async (_tenant: string, _blocked: (reason: string) => void) => true
-  const scheduler = new BackupScheduler(store, run, undefined, () => now, undefined, undefined, undefined, undefined, undefined, (tenant, blocked) => mayRun(tenant, blocked), skipped)
-  const schedules = { list: () => scheduler.stored(), set: vi.fn((input: Parameters<typeof scheduler.set>[0], _hosted: boolean, takeover?: Parameters<typeof scheduler.set>[1]) => scheduler.set(input, takeover)),
-    pause: (input: Parameters<typeof scheduler.set>[0]) => { scheduler.set(input) }, remove: (id: string) => scheduler.remove(id) }
-  const connections = new TenantConnections({ store, signIn: {}, coverage: () => [] })
-  const access = {
-    storage: vi.fn(async (): Promise<SharedAccessCheck | void> => {}),
-    runbook: vi.fn(async () => {}),
-    saveProfiles: (raw: string) => connections.saveProfiles(raw),
-  }
-  const plan = vi.fn((): "pro" | "community" => "pro")
-  const transfer = new SettingsTransfer({
-    store, preferences, modules, scopes, notifications, schedules, hostedAccess: access, activeProfiles: () => connections.activeProfiles(),
-    autoUpdateManaged: () => managed,
-    branding: { get: () => branding.get(), set: (value) => branding.set(value), clear: () => branding.clear(), available: () => true, validate: validateBranding, prepare: (value) => branding.prepare(value), savePrepared: (value) => branding.savePrepared(value) },
-    plan, appVersion: "1.0",
-  })
-  let appearance: AppearanceSetting = "system"
-  return {
-    plan, store, preferences, modules, scopes, schedules, branding, notifications, transfer, access, scheduler, run, skipped,
-    gate: (check: typeof mayRun) => { mayRun = check },
-    advance: (at = "2026-12-07T04:00:00Z") => { now = new Date(at) },
-    capture: (id: string) => transfer.exportHosted(id),
-    prepare: async (id: string, input: HostedSettingsDocument, installId: string, claim?: boolean, alternate?: boolean, takeover?: boolean) => {
-      try {
-        const apply = await transfer.prepareHosted(id, input, appearance, installId, claim, alternate, takeover)
-        return Object.assign(() => {
-          const applied = apply()
-          appearance = applied.result.appearance ?? appearance
-          return applied
-        }, { settings: apply.settings })
-      } catch (error) {
-        if (error instanceof InvalidHostedDocument) throw invalidSettings()
-        throw error
-      }
-    },
-  }
-}
-
-function signedInProfile(fetch: typeof globalThis.fetch, managed = false, installId = INSTALL) {
-  const local = profile(managed)
-  const accounts = new Map<string, string>()
-  const changed = vi.fn()
-  const applied = vi.fn()
-  const sync = new HostedSettingsSync({
-    store: local.store,
-    clearSkipped: tenant => local.scheduler.clearSkipped(tenant),
-    setRetention: (retentionDays) => local.preferences.set({ retentionDays }),
-    client: new HostedSettingsClient(BASE, fetch),
-    account: (id) => accounts.get(id) ?? null,
-    identity: async (id) => ({ ...PROOF, installId, publicClientProof: accounts.get(id) ?? "" }),
-    ruleIds: tenant => rulesOf(local.notifications, tenant).map(rule => rule.id),
-    capture: local.capture, prepare: local.prepare, linkedCloud: (tenant) => local.transfer.linkedCloud(tenant), changed, applied,
-  })
-  local.gate((tenant, blocked) => sync.canRunSchedule(tenant, blocked))
-  return { ...local, sync, accounts, changed, applied }
-}
 
 afterEach(() => vi.useRealTimers())
 
@@ -995,22 +902,6 @@ describe("shared retention", () => {
     expect(local.preferences.get().retentionDays).toBe(0)
   })
 })
-
-function coldStart(local: ReturnType<typeof signedInProfile>, fetch: typeof globalThis.fetch) {
-  // A new process: the same persisted store, a fresh sync object, and no renderer "ready" event or sign-in.
-  const cold = new HostedSettingsSync({
-    store: local.store,
-    clearSkipped: tenant => local.scheduler.clearSkipped(tenant),
-    setRetention: (retentionDays) => local.preferences.set({ retentionDays }),
-    client: new HostedSettingsClient(BASE, fetch),
-    account: (id) => local.accounts.get(id) ?? null,
-    identity: async (id) => ({ ...PROOF, publicClientProof: local.accounts.get(id) ?? "" }),
-    ruleIds: tenant => rulesOf(local.notifications, tenant).map(rule => rule.id),
-    capture: local.capture, prepare: local.prepare, linkedCloud: (tenant) => local.transfer.linkedCloud(tenant), changed: vi.fn(), applied: local.applied,
-  })
-  local.gate((tenant, blocked) => cold.canRunSchedule(tenant, blocked))
-  return cold
-}
 
 it.each(["quit", "offline", "offline start", "before startup", "signed out", "conflict"])("preserves a pending pause across restart after %s", async scenario => {
   vi.useFakeTimers()
@@ -1914,43 +1805,6 @@ it.each(["immediate", "timeout", "restart"])("recovers the ownership cutoff afte
   await p.scheduler.tick()
   expect(p.run).not.toHaveBeenCalled()
 })
-
-// The server applies compare-and-set writes and can lose the response after commit.
-function serverFixture(initial: HostedSettingsDocument, lost = false, holdAt = 4) {
-  let revision = 2
-  let document = initial
-  let staleRead = false
-  let release!: () => void
-  let notify!: () => void
-  const started = new Promise<void>(r => { notify = r })
-  const held = new Promise<void>(r => { release = r })
-  const fetch: typeof globalThis.fetch = async (_, init) => {
-    const req = JSON.parse(String(init?.body))
-    if (req.action === "read") {
-      if (staleRead) {
-        staleRead = false
-        return read(initial, 2)
-      }
-      return read(document, revision)
-    }
-    if (revision !== req.expectedRevision) return conflict(document, revision)
-    document = req.settings
-    revision++
-    if (revision === holdAt) {
-      notify()
-      await held
-      if (lost) throw new DOMException("Timed out", "TimeoutError")
-    }
-    return written(revision)
-  }
-  const p = signedInProfile(fetch)
-  p.accounts.set(TENANT_A, "a")
-  return {
-    p, fetch, started, release, current: () => document,
-    delayCommitUntilWrite: () => { staleRead = true },
-    replace: (doc: HostedSettingsDocument) => { revision++; document = doc },
-  }
-}
 
 it.each(["before", "during", "restart", "during lost", "restart lost"])("a previous owner cannot re-enable another owner's paused schedule, edit %s", async timing => {
   vi.useFakeTimers()
