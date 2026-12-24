@@ -338,6 +338,11 @@ describe("macOS capture helper", () => {
     return helper
   }
 
+  it.runIf(process.platform === "darwin")("registers missing macOS services once and proceeds only when enabled", async () => {
+    const { folder } = await workspace()
+    execFileSync(buildNativeFixture(folder), ["--registration"], { timeout: 10000 })
+  })
+
   it.runIf(process.platform === "darwin")("ends the waiting native broker if its desktop parent exits", async () => {
     const { folder } = await workspace()
     const helper = buildNativeFixture(folder)

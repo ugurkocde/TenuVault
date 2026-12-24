@@ -3376,7 +3376,9 @@ async function bootstrap(): Promise<void> {
             open: async (request, name) => {
               if (!mainWindow || mainWindow.isDestroyed()) throw new Error("App Backup is unavailable.")
               signal.throwIfAborted()
-              const review = await dialog.showMessageBox(mainWindow, {
+              // A window-attached sheet can be blank on macOS. Keep consent
+              // in a native app-modal alert, separate from the renderer.
+              const review = await dialog.showMessageBox({
                 type: "question", title: "Back up a macOS installer",
                 message: `Allow TenuVault to wait for “${name.replace(/[\p{Cc}\p{Cf}]/gu, "")}”?`,
                 detail: `Tenant ${tenant}\nApp ${appId}\n\nTenuVault registers a signed background helper on first use. With administrator approval it waits up to 15 minutes for this installer from Intune. You can disable the helper in Login Items & Extensions. Backup does not change assignments or start installation.`,
@@ -3384,6 +3386,7 @@ async function bootstrap(): Promise<void> {
               })
               if (review.response !== 1) throw new Error("Source operation cancelled.")
               signal.throwIfAborted()
+              if (!mainWindow || mainWindow.isDestroyed()) throw new Error("App Backup is unavailable.")
               capabilities.requireInteractive(tenant)
               return macDelivery(join(process.resourcesPath, "..", "MacOS", "tenuvault-capture"), request, signal, progress)
             },

@@ -5,6 +5,21 @@
 #undef main
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--registration")) {
+        __block int calls = 0;
+        __block SMAppServiceStatus result = SMAppServiceStatusRequiresApproval;
+        SMAppServiceStatus (^attempt)(void) = ^{ calls++; return result; };
+        if (prepareDaemon(SMAppServiceStatusNotFound, attempt) != ApprovalNeeded || calls != 1) return 1;
+        if (prepareDaemon(SMAppServiceStatusRequiresApproval, attempt) != ApprovalNeeded || calls != 1) return 2;
+        if (prepareDaemon(SMAppServiceStatusEnabled, attempt) != 0 || calls != 1) return 3;
+        result = SMAppServiceStatusEnabled;
+        if (prepareDaemon(SMAppServiceStatusNotRegistered, attempt) != 0 || calls != 2) return 4;
+        result = SMAppServiceStatusNotFound;
+        if (prepareDaemon(SMAppServiceStatusNotFound, attempt) != Invalid || calls != 3) return 5;
+        result = SMAppServiceStatusNotRegistered;
+        if (prepareDaemon(SMAppServiceStatusNotRegistered, attempt) != Invalid || calls != 4) return 6;
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--watch-parent")) {
         __attribute__((objc_precise_lifetime)) dispatch_source_t monitor = monitorParent(getppid());
         if (!monitor || fputs("watching\n", stderr) == EOF || fflush(stderr)) return 1;

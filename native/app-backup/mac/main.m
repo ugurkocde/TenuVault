@@ -185,16 +185,28 @@ static int streamFile(int fd, uint64_t bytes) {
     return fwrite(digest, 1, sizeof digest, stdout) == sizeof digest && !fflush(stdout) ? 0 : Invalid;
 }
 
+static int prepareDaemon(SMAppServiceStatus status, SMAppServiceStatus (^registerDaemon)(void)) {
+    // macOS can report NotFound for a valid bundled plist with no registration
+    // record yet. Only a registered service can be waiting for user approval.
+    if (status == SMAppServiceStatusNotRegistered || status == SMAppServiceStatusNotFound)
+        status = registerDaemon();
+    if (status == SMAppServiceStatusRequiresApproval) return ApprovalNeeded;
+    return status == SMAppServiceStatusEnabled ? 0 : Invalid;
+}
+
 static int broker(NSString *requirement, const char *id, const char *ext, uint64_t bytes) {
     pid_t parent = getppid();
     if (!validFile(id, ext, bytes) || !desktopParent(parent) || isatty(STDOUT_FILENO)) return Invalid;
     __attribute__((objc_precise_lifetime)) dispatch_source_t monitor = monitorParent(parent);
     if (!monitor) return Invalid;
     SMAppService *service = [SMAppService daemonServiceWithPlistName:@SERVICE ".plist"];
-    if (service.status == SMAppServiceStatusNotRegistered) {
-        if (![service registerAndReturnError:nil] && service.status != SMAppServiceStatusRequiresApproval) return Invalid;
-    }
-    if (service.status != SMAppServiceStatusEnabled) return ApprovalNeeded;
+    int registration = prepareDaemon(service.status, ^SMAppServiceStatus{
+        BOOL registered = [service registerAndReturnError:nil];
+        SMAppServiceStatus status = service.status;
+        if (!registered && status != SMAppServiceStatusRequiresApproval) return SMAppServiceStatusNotRegistered;
+        return status;
+    });
+    if (registration) return registration;
     AuthorizationRef auth = NULL;
     if (AuthorizationCreate(&rights, NULL, kAuthorizationFlagInteractionAllowed | kAuthorizationFlagExtendRights, &auth)) return Denied;
     AuthorizationExternalForm form;
