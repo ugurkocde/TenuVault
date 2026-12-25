@@ -13,7 +13,7 @@ export function requiresPackaging(paths) {
 }
 
 // Inputs that can break one installer or processor type but not another. Other pull requests build
-// only the x64 Windows installers they test; every nightly and release builds all of them.
+// only the x64 Windows EXE installer; every nightly and release builds all of them.
 export function requiresEveryInstaller(paths) {
   return paths.some(path =>
     /^electron-builder\.|^package(-lock)?\.json$/.test(path) ||
@@ -41,5 +41,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     every = false // MEASUREMENT ONLY, removed before review
   }
   appendFileSync(process.env.GITHUB_OUTPUT, `package_required=${required}\nevery_installer=${every}\n`)
-  console.log(required ? `Installer builds required (${every ? "every installer" : "Windows x64 only"}).` : "Only documentation or ignore rules changed; installer builds not needed.")
+  console.log(required ? `Installer builds required (${every ? "every installer" : "Windows x64 EXE only"}).` : "Only documentation or ignore rules changed; installer builds not needed.")
 }

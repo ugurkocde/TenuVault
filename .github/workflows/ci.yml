@@ -354,12 +354,12 @@ jobs:
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-          # The arm64 and combined installers take most of this step and no later step opens them.
-          X64_ONLY: ${{ runner.os == 'Windows' && needs.changes.outputs.every_installer == 'false' }}
+          # The MSI, arm64 and combined installers take most of this step and no later step opens them.
+          ONE_INSTALLER: ${{ runner.os == 'Windows' && needs.changes.outputs.every_installer == 'false' }}
         run: |
           npm run build
           target="${{ matrix.target }}"
-          if [ "$X64_ONLY" = true ]; then target="--win nsis msi --x64"; fi
+          if [ "$ONE_INSTALLER" = true ]; then target="--win nsis --x64"; fi
           # shellcheck disable=SC2086 # several arguments
           npx electron-builder --config electron-builder.config.cjs $target --publish never
 

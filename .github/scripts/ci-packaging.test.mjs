@@ -23,6 +23,6 @@ test("packaging inputs build every installer", () => {
   }
 })
 
-test("app code and tests build only the installers a pull request tests", () => {
+test("app code and tests build one Windows installer", () => {
   assert.equal(requiresEveryInstaller(["src/main/index.ts", "src/renderer/locales/de.json", "test/license.test.ts", "scripts/smoke.mjs", "resources/runbooks/Invoke-TenuVaultBackup.ps1"]), false)
 })
