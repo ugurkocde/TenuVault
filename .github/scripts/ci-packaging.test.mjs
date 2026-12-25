@@ -18,7 +18,7 @@ test("moving an app file into docs still requires installers", () => {
 })
 
 test("packaging inputs build every installer", () => {
-  for (const path of ["electron-builder.config.cjs", "package.json", "package-lock.json", "build/installer.nsh", "native/mcp-bridge/main.go", "scripts/build-mcp-bridge.mjs", "scripts/sign-capture-helper.cjs", "scripts/check-release-bundle.cjs", ".github/workflows/ci.yml"]) {
+  for (const path of ["electron-builder.config.cjs", "package.json", "package-lock.json", "build/installer.nsh", "native/mcp-bridge/main.go", "scripts/build-mcp-bridge.mjs", "scripts/sign-capture-helper.cjs", "scripts/check-release-bundle.cjs", ".github/workflows/ci.yml", "EULA.txt", "resources/framework-NOTICES.txt", "resources/licenses/new.txt", "resources/mcp/x64/tenuvault-mcp.exe", "resources/settings-catalog/catalog.json", "resources/tray.png"]) {
     assert.equal(requiresEveryInstaller(["src/main/index.ts", path]), true, path)
   }
 })

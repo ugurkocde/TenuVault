@@ -17,7 +17,9 @@ export function requiresPackaging(paths) {
 export function requiresEveryInstaller(paths) {
   return paths.some(path =>
     /^electron-builder\.|^package(-lock)?\.json$/.test(path) ||
-    /^(build|native|resources\/mcp|\.github)\//.test(path) ||
+    /^(build|native|\.github)\//.test(path) ||
+    // Copied into the packages as they are, so even a file name can break one installer type.
+    /^(EULA\.txt$|resources\/(framework-NOTICES\.txt$|licenses\/|mcp\/|settings-catalog\/|tray))/.test(path) ||
     // Everything else in scripts/ is a test, a check or a local tool.
     /^scripts\/(build-|sign-|check-)/.test(path)
   )
@@ -38,7 +40,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const paths = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", `${base}..${head}`], { encoding: "utf8" })
       .split("\0").filter(Boolean)
     required = requiresPackaging(paths)
-    every = false // MEASUREMENT ONLY, removed before review
+    every = requiresEveryInstaller(paths)
   }
   appendFileSync(process.env.GITHUB_OUTPUT, `package_required=${required}\nevery_installer=${every}\n`)
   console.log(required ? `Installer builds required (${every ? "every installer" : "Windows x64 EXE only"}).` : "Only documentation or ignore rules changed; installer builds not needed.")
