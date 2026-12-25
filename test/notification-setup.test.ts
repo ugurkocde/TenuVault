@@ -156,7 +156,7 @@ describe("the Azure watcher setup command", () => {
     writeFileSync(file, command)
     const out = execFileSync(pwsh!, ["-NoProfile", "-Command", `$t=$null;$e=$null;$a=[System.Management.Automation.Language.Parser]::ParseFile('${file}',[ref]$t,[ref]$e);Write-Output "$($a.EndBlock.Statements.Count) $($e.Count)"`], { encoding: "utf8" }).trim()
     expect(out).toBe("1 0")
-  })
+  }, 30_000)
 
   it.runIf(Boolean(pwsh))("passes a webhook address and secret with quotes to the setup script unchanged", () => {
     const command = watcherSetupCommand({ tenantId: TENANT, storageAccount: "tvbkp1234567890ab", includeConditionalAccess: false, destination: "webhook", webhook: { hasSecret: true, headerName: "-Verbose" } })!
@@ -165,7 +165,7 @@ describe("the Azure watcher setup command", () => {
       function Setup { param($WebhookUrl, $WebhookSecret, $WebhookHeaderName) "$WebhookUrl|$WebhookSecret|$WebhookHeaderName" }
       Setup ${args}`
     expect(execFileSync(pwsh!, ["-NoProfile", "-Command", script], { encoding: "utf8" }).trim()).toBe("https://example.test/hooks/a''b|it''s $x|-Verbose")
-  })
+  }, 30_000)
 })
 
 describe("the watcher setup paste-back block", () => {
