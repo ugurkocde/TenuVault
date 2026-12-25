@@ -134,6 +134,8 @@ jobs:
 
       - name: Unit tests with coverage
         if: github.event_name != 'pull_request'
+        env:
+          TV_TEST_FULL_SCALE: "1"
         run: npm run test:coverage
 
       - name: Test stable and expanded Entra scope offline

@@ -217,16 +217,19 @@ it("streams 50,000 membership differences and loads only a bounded preview", asy
   expect(await previewDirectoryPage(relationshipDifference(empty(), current()))).toEqual([])
   expect(await previewDirectoryPage(relationshipDifference(empty(), current(), true))).toEqual([{ id: uuid(60_000), present: false }])
 })
-it("journal and batch engine: processes 50,000 members and 2,000 users, persists a bounded cursor and resumes a cancelled page without duplicates", async () => admitted(async () => {
-  for (const total of [50_000, 2000]) {
+// Every batch has its own journal, so the work per member stays the same at any size. CI runs the full
+// 50,000 members on every push to main; other runs use enough batches to cover the same paths.
+const memberTotal = process.env.TV_TEST_FULL_SCALE === "1" ? 50_000 : 3000
+it(`journal and batch engine: processes ${memberTotal.toLocaleString("en-US")} members and 2,000 users, persists a bounded cursor and resumes a cancelled page without duplicates`, async () => admitted(async () => {
+  for (const [total, users] of [[memberTotal, false], [2000, true]] as const) {
     const store = storage(), controller = new AbortController(), applied = new Set<string>()
     let largest = 0, writes = 0
     const source = { fingerprint: "immutable-index", page: async (cursor: string | null, limit: number) => {
       const offset = Number(cursor ?? 0), end = Math.min(total, offset + limit)
       return { entries: Array.from({ length: end - offset }, (_, i) => {
-        const id = uuid(offset + i + 100), step = stepFor(total === 2000 ? "create" : "member", total === 2000 ? "Users" : "Groups")
+        const id = uuid(offset + i + 100), step = stepFor(users ? "create" : "member", users ? "Users" : "Groups")
         step.key = id
-        if (total === 2000) { step.sourceId = id; delete step.targetId; step.desired = { displayName: id, userPrincipalName: id + "@example.com", mailNickname: id, accountEnabled: false }; step.preview = restoreFingerprint(null) }
+        if (users) { step.sourceId = id; delete step.targetId; step.desired = { displayName: id, userPrincipalName: id + "@example.com", mailNickname: id, accountEnabled: false }; step.preview = restoreFingerprint(null) }
         else { step.desired = { principalId: id }; step.preview = restoreFingerprint({ id: group.id }) }
         step.properties = Object.keys(step.desired)
         return { step, state: "pending" as const }
@@ -236,9 +239,9 @@ it("journal and batch engine: processes 50,000 members and 2,000 users, persists
       const body = JSON.parse(String(options.body)), id = body.principalId ?? body.displayName
       expect(applied.has(id)).toBe(false); applied.add(id); writes++
       if (writes === 23) controller.abort()
-      return Response.json({ id: total === 2000 ? id : group.id })
+      return Response.json({ id: users ? id : group.id })
     })
-    const io: GuardedIO = { token: token(), type: folder => typeForFolder(folder)!, replacedReferences: async () => [], read: async (step, targetId) => total === 2000 ? targetId && applied.has(targetId) ? { ...step.desired, id: targetId, userType: "Member" } : null : ({ id: group.id }), findCreated: async () => [], references: refs, write: async (_step, body, _target, before) => { before(); return (await fetcher("https://graph.microsoft.com/beta/$batch", { method: "POST", body: JSON.stringify(body) })).json() } }
+    const io: GuardedIO = { token: token(), type: folder => typeForFolder(folder)!, replacedReferences: async () => [], read: async (step, targetId) => users ? targetId && applied.has(targetId) ? { ...step.desired, id: targetId, userType: "Member" } : null : ({ id: group.id }), findCreated: async () => [], references: refs, write: async (_step, body, _target, before) => { before(); return (await fetcher("https://graph.microsoft.com/beta/$batch", { method: "POST", body: JSON.stringify(body) })).json() } }
     const originalSet = store.set
     store.set = (key, value) => { largest = Math.max(largest, value.length); originalSet(key, value) }
     const identity = { ...runFor(stepFor("member")), entries: undefined, mappings: undefined }
