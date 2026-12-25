@@ -29,7 +29,7 @@
 
 ## Tests and pushes
 
-- **While editing.** Run only the test files that cover the change with `npx vitest run test/<name>.test.ts`.
+- **While editing.** Run only the test files that cover the change with `npx vitest run test/<path>.test.ts`, not the full suite.
 - **Before the first push.** When the change is finished, run the full suite (`npm test`) once. Check load first with `uptime` and wait if the machine is busy. Never run two full suites at once on the same machine.
 - **Batch fixes.** Push review and CI fixes together. Each push to a pull request branch cancels its CI run in progress. Runs cancelled this way accounted for 30% of CI minutes sampled on 2026-12-25.
-- **Before merging.** Never skip a required check. The full suite and CI must both pass.
+- **Before merging.** These rules never allow skipping a required check. CI, which runs the full suite, must pass on the final commit.
