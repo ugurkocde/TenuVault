@@ -26,3 +26,10 @@
 - **Not in this repository.** The recording and publishing tools, their plan and their skill exist only on the local machine and are ignored by git (`/tools/setup-videos/`, `/.claude/skills/setup-videos/`, `/docs/feature-videos/`, `/.video-runs/`). Never commit them, and never add a workflow that records or publishes videos.
 - **Published videos.** The docs site shows the published walkthroughs from `docs-site/src/data/walkthroughs.json`. Record or publish only when asked; changes to that file go through a normal pull request.
 - **Secrets.** Credentials live in the macOS keychain service `tenuvault-setup-videos`. Never print them or pass them as command arguments.
+
+## Tests and pushes
+
+- **While editing.** Run only the test files that cover the change with `npx vitest run test/<name>.test.ts`.
+- **Before the first push.** When the change is finished, run the full suite (`npm test`) once. Check load first with `uptime` and wait if the machine is busy. Never run two full suites at once on the same machine.
+- **Batch fixes.** Push review and CI fixes together. Each push to a pull request branch cancels its CI run in progress. Runs cancelled this way accounted for 30% of CI minutes sampled on 2026-12-25.
+- **Before merging.** Never skip a required check. The full suite and CI must both pass.
