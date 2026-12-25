@@ -33,8 +33,8 @@ export default defineConfig(({ mode }) => {
   return {
     resolve: { alias },
     test: {
-      // Half of the processors run the suite just as fast as all of them and leave room for other work on the
-      // computer. CI runners have nothing else to do. Override with --maxWorkers.
+      // Leaves room for other work on the computer. On a busy 16 thread computer, 8 workers took as long as 16
+      // with less processor time and memory. CI runners have nothing else to do. Override with --maxWorkers.
       ...(!process.env.CI && { maxWorkers: "50%" }),
       coverage: {
         provider: "v8",
