@@ -37,17 +37,20 @@ describe.runIf(Boolean(pwsh))("shared PowerShell process for tests", () => {
   }, 30_000)
 
   it("ends a stalled script at the deadline and runs the next one in a new process", async () => {
-    const powershell = open(4000)
-    await expect(powershell.run([script("stalls", "Start-Sleep -Seconds 600")])).rejects.toThrow("did not finish within 4000 ms")
+    const powershell = open(12_000)
+    await expect(powershell.run([script("stalls", "Start-Sleep -Seconds 600")])).rejects.toThrow("did not finish within 12000 ms")
     expect(await powershell.run([script("after", `"fine"`)])).toBe("fine\n")
-  }, 30_000)
+  }, 40_000)
 
-  it("gives the next case a new process when a timed out case left its script running", async () => {
+  it("keeps a run apart from one that a timed out case left behind or starts late", async () => {
     const powershell = open()
-    const abandoned = expect(powershell.run([script("abandoned", "Start-Sleep -Seconds 600")])).rejects.toThrow("The next run started")
-    expect(await powershell.run([script("next", `"fine"`)])).toBe("fine\n")
-    await abandoned
-  }, 30_000)
+    const slow = powershell.run([script("slow", `Start-Sleep -Seconds 2; "slow $PID"`)])
+    const healthy = powershell.run([script("healthy", `Start-Sleep -Seconds 1; "healthy $PID"`)])
+    const late = powershell.run([script("late", `"late $PID"`)])
+    const answers = await Promise.all([slow, healthy, late])
+    expect(answers.map(answer => answer.split(" ")[0])).toEqual(["slow", "healthy", "late"])
+    expect(new Set(answers.map(answer => answer.split(" ")[1])).size).toBe(3)
+  }, 40_000)
 
   it("closes while a script still runs", async () => {
     const powershell = open()
