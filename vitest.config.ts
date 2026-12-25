@@ -33,6 +33,9 @@ export default defineConfig(({ mode }) => {
   return {
     resolve: { alias },
     test: {
+      // Half of the processors run the suite just as fast as all of them and leave room for other work on the
+      // computer. CI runners have nothing else to do. Override with --maxWorkers.
+      ...(!process.env.CI && { maxWorkers: "50%" }),
       coverage: {
         provider: "v8",
         reporter: ["text-summary", "lcov"],
