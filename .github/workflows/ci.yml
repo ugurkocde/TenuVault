@@ -31,6 +31,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       package_required: ${{ steps.changes.outputs.package_required }}
+      every_installer: ${{ steps.changes.outputs.every_installer }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -353,9 +354,14 @@ jobs:
         shell: bash
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          # The arm64 and combined installers take most of this step and no later step opens them.
+          X64_ONLY: ${{ runner.os == 'Windows' && needs.changes.outputs.every_installer == 'false' }}
         run: |
           npm run build
-          npx electron-builder --config electron-builder.config.cjs ${{ matrix.target }} --publish never
+          target="${{ matrix.target }}"
+          if [ "$X64_ONLY" = true ]; then target="--win nsis msi --x64"; fi
+          # shellcheck disable=SC2086 # several arguments
+          npx electron-builder --config electron-builder.config.cjs $target --publish never
 
       - name: Smoke test Windows scheduled tasks
         if: runner.os == 'Windows' && (github.event_name != 'workflow_dispatch' || !inputs.signed_windows)

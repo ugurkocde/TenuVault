@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { requiresPackaging } from "./ci-packaging.mjs"
+import { requiresEveryInstaller, requiresPackaging } from "./ci-packaging.mjs"
 
 test("README and ignore-only PRs do not require installers", () => {
   assert.equal(requiresPackaging(["README.md", ".gitignore"]), false)
@@ -15,4 +15,14 @@ test("app, dependencies, licensing assets and CI changes require installers", ()
 
 test("moving an app file into docs still requires installers", () => {
   assert.equal(requiresPackaging(["src/main/removed.ts", "docs/removed.ts"]), true)
+})
+
+test("packaging inputs build every installer", () => {
+  for (const path of ["electron-builder.config.cjs", "package.json", "package-lock.json", "build/installer.nsh", "native/mcp-bridge/main.go", "scripts/build-mcp-bridge.mjs", "scripts/sign-capture-helper.cjs", "scripts/check-release-bundle.cjs", ".github/workflows/ci.yml"]) {
+    assert.equal(requiresEveryInstaller(["src/main/index.ts", path]), true, path)
+  }
+})
+
+test("app code and tests build only the installers a pull request tests", () => {
+  assert.equal(requiresEveryInstaller(["src/main/index.ts", "src/renderer/locales/de.json", "test/license.test.ts", "scripts/smoke.mjs", "resources/runbooks/Invoke-TenuVaultBackup.ps1"]), false)
 })
