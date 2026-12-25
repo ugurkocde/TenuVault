@@ -37,7 +37,7 @@
     "translate": "node scripts/translate.mjs"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1194.0",
+    "@aws-sdk/client-s3": "^3.1195.0",
     "@azure/msal-node": "^7.2.5",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@xmldom/xmldom": "^0.9.12",
@@ -76,7 +76,7 @@
     "jsdom": "^31.3.0",
     "jszip": "^3.10.1",
     "lucide-react": "^0.514.0",
-    "oxlint": "1.98.0",
+    "oxlint": "1.99.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.8",
