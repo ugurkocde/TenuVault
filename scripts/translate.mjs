@@ -1,6 +1,7 @@
 // Checks the interface translations. --update collects texts of the main process and drops removed keys,
 // --fill <language> asks a local LibreTranslate for missing texts.
 // See docs/localization.md.
+import { execFileSync } from "node:child_process"
 import { readFileSync, writeFileSync } from "node:fs"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -83,14 +84,33 @@ export function findProblems() {
 
 const write = (language, catalog) => writeFileSync(resolve(locales, `${language}.json`), JSON.stringify(catalog, null, 2) + "\n")
 
+function git(...args) {
+  try {
+    return execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 16 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }).trim()
+  } catch {
+    return "" // The checkout, ref or language file may be missing.
+  }
+}
+
 function update() {
+  const base = git("merge-base", "HEAD", "origin/main") || "HEAD"
+  const baseline = (language) => {
+    const catalog = git("show", `${base}:src/renderer/locales/${language}.json`)
+    return catalog ? new Map(flatten(JSON.parse(catalog))) : new Map()
+  }
+  const original = baseline("en")
   const before = new Map(flatten(read("en")))
   write("en", updateKnown(read("en")))
   const english = flatten(read("en"))
   for (const language of languages) {
     const texts = new Map(flatten(read(language)))
-    // A text whose English source changed needs a new translation.
-    write(language, nest(english.filter(([key, source]) => texts.has(key) && before.get(key) === source).map(([key]) => [key, texts.get(key)])))
+    const previous = baseline(language)
+    const keep = english.filter(([key, source]) => {
+      if (!texts.has(key)) return false
+      if (key.startsWith("known.")) return before.get(key) === source
+      return !original.has(key) || original.get(key) === source || previous.get(key) !== texts.get(key)
+    })
+    write(language, nest(keep.map(([key]) => [key, texts.get(key)])))
   }
 }
 

@@ -9,6 +9,7 @@ Every language is one file in `src/renderer/locales`. `en.json` is the source. E
 1. Add the English text to `en.json`, in the section of the screen, or in `common` when several screens use it.
 2. Use the key: `const ui = useUiText()` and `ui("oib.reviewDeployment")` in components, `uiText("...")` in helper functions. Never call `uiText` while a module loads.
 3. Add the text to every other language file, with the terms from [translation-glossary.md](translation-glossary.md).
+   Until the English change is merged, each run of `npm run translate -- --update` removes translations of that string that match the merge base with `origin/main` (or `HEAD` if unavailable), even if you just restored them. Restore any that are still correct after the last run.
 4. Run `npm run translate`. CI runs it too.
 
 | Case | How |
