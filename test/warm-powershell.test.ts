@@ -52,10 +52,14 @@ describe.runIf(Boolean(pwsh))("shared PowerShell process for tests", () => {
     expect(new Set(answers.map(answer => answer.split(" ")[1])).size).toBe(3)
   }, 40_000)
 
-  it("closes while a script still runs", async () => {
+  it("closes while a script still runs and starts nothing afterwards", async () => {
     const powershell = open()
     const running = expect(powershell.run([script("sleeps", "Start-Sleep -Seconds 600")])).rejects.toThrow("The test file ended.")
-    await powershell.close()
+    const closed = powershell.close()
+    // A late call of a timed out case must not start a process that nothing ends.
+    await expect(powershell.run([script("too-late", `"fine"`)])).rejects.toThrow("The test file ended.")
+    await closed
     await running
+    await expect(powershell.run([script("too-late", `"fine"`)])).rejects.toThrow("The test file ended.")
   }, 30_000)
 })

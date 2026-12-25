@@ -54,6 +54,7 @@ function startHost(pwsh: string) {
  */
 export function warmPowerShell(pwsh: string, timeout = 25_000) {
   const hosts: Array<ReturnType<typeof startHost>> = []
+  let closing = false
   return {
     /** Runs a script file with command line arguments ("-Name", "value", "-Switch") and returns what it printed. */
     async run([script, ...args]: string[], stdin = ""): Promise<string> {
@@ -65,6 +66,8 @@ export function warmPowerShell(pwsh: string, timeout = 25_000) {
         if (value === undefined || /^-[A-Za-z]\w*$/.test(value)) parameters[name] = true
         else { parameters[name] = value; index++ }
       }
+      // A timed out case can still get here while the test file ends.
+      if (closing) throw new Error("The test file ended.")
       let host = hosts.find(candidate => candidate.idle())
       if (!host) hosts.push(host = startHost(pwsh))
       const { stop } = host
@@ -77,6 +80,7 @@ export function warmPowerShell(pwsh: string, timeout = 25_000) {
     },
     /** Ends every process and waits for it, so no test run leaves one behind, not even with a script still running. */
     async close(): Promise<void> {
+      closing = true
       await Promise.all(hosts.map(host => host.close()))
     },
   }
