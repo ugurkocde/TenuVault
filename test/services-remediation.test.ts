@@ -15,6 +15,8 @@ const clientObjectId = "44444444-4444-4444-4444-444444444444"
 const grant = { id: "existing-grant", clientId: clientObjectId, resourceId: graphId, consentType: "AllPrincipals", scope: "User.Read Policy.Read.All" }
 const newGrantDates = { startTime: "0001-01-01T00:00:00Z", expiryTime: "9999-12-31T23:59:59Z" }
 const unrelated = { ...grant, id: "other-api-grant", resourceId: "other-api", scope: "Other.Read" }
+// CI installs zsh and must test it. A computer without zsh tests bash only instead of failing.
+const shells = process.env.CI || !spawnSync("zsh", ["-c", "exit"]).error ? ["bash", "zsh"] : ["bash"]
 const folders: string[] = []
 afterEach(() => folders.splice(0).forEach(folder => rmSync(folder, { recursive: true, force: true })))
 
@@ -84,7 +86,7 @@ if (step === "patch" || step === "post") {
   return { result: results.at(-1)!, results, initial, state: JSON.parse(readFileSync(stateFile, "utf8")) as typeof initial, calls: readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]) }
 }
 
-it.each(["bash", "zsh"])("%s stops all later commands if login fails or is cancelled", shellName => {
+it.each(shells)("%s stops all later commands if login fails or is cancelled", shellName => {
   for (const failure of ["login", "cancelled"]) {
     const { result, calls } = shell(shellName, failure)
     expect(result.status).not.toBe(0)
@@ -99,7 +101,7 @@ it.each(["tenant", "wrongTenant", "graph", "emptyGraph", "individual", "grantId"
   if (failure !== "add") expect(calls.some(args => args.includes("add"))).toBe(false)
   if (failure === "wrongTenant") expect(calls).toHaveLength(2)
 }, 30_000)
-it.each(["bash", "zsh"])("%s updates existing consent in place with the union and leaves other grants alone", shellName => {
+it.each(shells)("%s updates existing consent in place with the union and leaves other grants alone", shellName => {
   const { result, calls, state } = shell(shellName)
   expect(result.status, result.stderr).toBe(0)
   expect(state.grants).toEqual([unrelated, { ...grant, scope: "Group.Read.All Policy.Read.All User.Read" }])
@@ -109,7 +111,7 @@ it.each(["bash", "zsh"])("%s updates existing consent in place with the union an
   expect(calls.findIndex(args => args[0] === "rest")).toBeGreaterThan(calls.findLastIndex(args => args.includes("add")))
   expect(calls.some(args => args.includes("grant") || args.includes("admin-consent"))).toBe(false)
 }, 30_000)
-it.each(["bash", "zsh"])("%s keeps every existing scope when the consent update fails", shellName => {
+it.each(shells)("%s keeps every existing scope when the consent update fails", shellName => {
   const { result, calls, initial, state } = shell(shellName, "consent")
   expect(result.status).not.toBe(0)
   expect(state.grants).toEqual(initial.grants)
@@ -117,14 +119,14 @@ it.each(["bash", "zsh"])("%s keeps every existing scope when the consent update 
   expect(calls.at(-1)).toContain("PATCH")
   expect(calls.filter(args => args[0] === "rest")).toHaveLength(1)
 }, 30_000)
-it.each(["bash", "zsh"])("%s stops for review before changing individual grants", shellName => {
+it.each(shells)("%s stops for review before changing individual grants", shellName => {
   const { result, calls, initial, state } = shell(shellName, "", true)
   expect(result.status).not.toBe(0)
   expect(result.stderr).toContain("Individual Graph consent exists")
   expect(calls.some(args => args.includes("add") || args.includes("grant") || args[0] === "rest")).toBe(false)
   expect(state).toEqual(initial)
 }, 30_000)
-it.each(["bash", "zsh"])("%s creates one grant using service principal object IDs when no tenant-wide grant exists", shellName => {
+it.each(shells)("%s creates one grant using service principal object IDs when no tenant-wide grant exists", shellName => {
   const { result, calls, state } = shell(shellName, "", false, false)
   expect(result.status, result.stderr).toBe(0)
   const body = { clientId: clientObjectId, consentType: "AllPrincipals", resourceId: graphId, scope: "Group.Read.All Policy.Read.All", ...newGrantDates }
@@ -132,7 +134,7 @@ it.each(["bash", "zsh"])("%s creates one grant using service principal object ID
   expect(state.grants).toEqual([unrelated, { id: "new-grant", ...body }])
   expect(calls.some(args => args.includes("grant") || args.includes("admin-consent"))).toBe(false)
 }, 30_000)
-it.each(["bash", "zsh"])("%s leaves consent unchanged when creating the grant fails", shellName => {
+it.each(shells)("%s leaves consent unchanged when creating the grant fails", shellName => {
   const { result, calls, initial, state } = shell(shellName, "consent", false, false)
   expect(result.status).not.toBe(0)
   expect(state.grants).toEqual(initial.grants)
@@ -147,13 +149,13 @@ it.each(["client", "emptyClient"])("stops without creating consent after %s look
   expect(state.grants).toEqual(initial.grants)
 }, 30_000)
 
-it.each(["bash", "zsh"])("%s stops before changing declarations or consent when the registration read fails", shellName => {
+it.each(shells)("%s stops before changing declarations or consent when the registration read fails", shellName => {
   const { result, calls, initial, state } = shell(shellName, "declarations")
   expect(result.status).not.toBe(0)
   expect(calls.some(args => args.includes("add") || args[0] === "rest")).toBe(false)
   expect(state).toEqual(initial)
 }, 30_000)
-it.each(["bash", "zsh"])("%s declares each Graph scope once across two runs while preserving other declarations", shellName => {
+it.each(shells)("%s declares each Graph scope once across two runs while preserving other declarations", shellName => {
   const { results, calls, initial, state } = shell(shellName, "", false, true, { runs: 2 })
   for (const result of results) expect(result.status, result.stderr).toBe(0)
   expect(state.requiredResourceAccess).toEqual([
@@ -165,7 +167,7 @@ it.each(["bash", "zsh"])("%s declares each Graph scope once across two runs whil
   expect(calls.filter(args => args.includes("show") && args.includes("app"))).toHaveLength(2)
   expect(state.grants).toEqual([unrelated, { ...grant, scope: "Group.Read.All Policy.Read.All User.Read" }])
 }, 30_000)
-it.each(["bash", "zsh"])("%s skips a scope already declared on the registration and still consents it", shellName => {
+it.each(shells)("%s skips a scope already declared on the registration and still consents it", shellName => {
   const { results, calls, initial, state } = shell(shellName, "", false, false, { declaredScopes: [permissionIds[0]!], runs: 2 })
   for (const result of results) expect(result.status, result.stderr).toBe(0)
   expect(calls.filter(args => args.includes("add")).map(args => args.at(-1))).toEqual([`${permissionIds[1]}=Scope`])
@@ -176,12 +178,12 @@ it.each(["bash", "zsh"])("%s skips a scope already declared on the registration 
   expect(calls.filter(args => args[0] === "rest").map(args => args[2])).toEqual(["POST", "PATCH"])
   expect(state.grants).toEqual([unrelated, { ...grant, id: "new-grant", scope: "Group.Read.All Policy.Read.All", ...newGrantDates }])
 }, 30_000)
-it.each(["bash", "zsh"])("%s treats a declared scope ID in other letter case as already declared", shellName => {
+it.each(shells)("%s treats a declared scope ID in other letter case as already declared", shellName => {
   const { results, calls } = shell(shellName, "", false, true, { declaredScopes: [permissionIds[0]!.toUpperCase()], runs: 2 })
   for (const result of results) expect(result.status, result.stderr).toBe(0)
   expect(calls.filter(args => args.includes("add")).map(args => args.at(-1))).toEqual([`${permissionIds[1]}=Scope`])
 }, 30_000)
-it.each(["bash", "zsh"])("%s warns to check Entra when a consent write is applied and then times out", shellName => {
+it.each(shells)("%s warns to check Entra when a consent write is applied and then times out", shellName => {
   for (const existing of [true, false]) {
     const { result, calls, initial, state } = shell(shellName, "timeout", false, existing)
     expect(result.status).not.toBe(0)
