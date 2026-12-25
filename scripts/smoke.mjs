@@ -22,6 +22,7 @@ import { createServer } from "node:http"
 import { createRequire } from "node:module"
 import { availableParallelism, tmpdir, uptime } from "node:os"
 import { join, resolve } from "node:path"
+import { createSmokePage } from "./smoke-page.mjs"
 import { checkSchedulePanel } from "./schedule-panel-smoke.mjs"
 import { checkBackupCancel, checkSignInRequired } from "./backup-cancel-smoke.mjs"
 import { checkAppBackupCompletion } from "./app-backup-completion-smoke.mjs"
@@ -223,27 +224,7 @@ const send = (method, params = {}) =>
     ws.send(JSON.stringify({ id, method, params }))
   })
 
-async function evaluate(expression) {
-  const { result, error } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })
-  // Chromium answers without a result when the page reloads during the evaluation, or when it crashed.
-  if (error) throw Object.assign(new Error(error.message), { reloading: /navigated or closed|context was destroyed|cannot find (default execution )?context/i.test(error.message) })
-  if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? "evaluation failed")
-  return result.result.value
-}
-
-async function waitForCondition(expression, timeout = 20000) {
-  const start = Date.now()
-  while (Date.now() - start < timeout) {
-    try {
-      if (await evaluate(expression)) return true
-    } catch (error) {
-      // A page that is reloading gets asked again.
-      if (!error.reloading) throw error
-    }
-    await sleep(250)
-  }
-  return false
-}
+const { evaluate, waitForCondition } = createSmokePage(send, sleep, licenseKey)
 
 // trialsEnabled starts false before the asynchronous health response. A populated policy
 // is written only after health is parsed, even when the production kill switch is off.
@@ -2336,7 +2317,7 @@ if (licenseKey) {
   // No tenant is signed in, so the key is only saved; it activates when a tenant is used.
   await check("a license key is saved until a tenant signs in", async () => {
     const status = await evaluate(`window.tenuvault.license.setKey(${JSON.stringify(licenseKey)})`)
-    assert(status.hasKey, `key not saved: ${JSON.stringify(status)}`)
+    assert(status.hasKey, "key not saved")
     await go("#/license", "License key saved")
     await screenshot("11-license-saved")
   })
