@@ -140,7 +140,6 @@ function StorageOptions({ tenantId, clientId, wizardId, onboarding = false, comm
   useEffect(() => {
     onDraftChange?.({ kind, selectedAccount: selected, verifiedAccount: verifiedFor })
     // onDraftChange is a callback prop; re-running on its identity would loop.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind, selected, verifiedFor])
 
   useEffect(() => {
@@ -154,7 +153,6 @@ function StorageOptions({ tenantId, clientId, wizardId, onboarding = false, comm
         : null,
     )
     // onChange is a callback prop; re-running on its identity would loop.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind, localBlocked, selected, verified, accounts, community, savedSelected, savedAzure?.storageAccountName, savedAzure?.subscriptionId, savedAzure?.resourceGroupName, savedAzure?.location])
 
   const blocker = kind === "local" || savedSelected ? null : !community && needsAzureConsent ? ui("onboarding.reviewTheAzurePermissionPacks") : azureStorageBlocker({

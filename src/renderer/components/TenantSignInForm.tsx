@@ -393,7 +393,6 @@ export function TenantSignInForm({ onSignedIn, onFieldsChange, submitLabel, init
     autoStarted.current = true
     void submit(autoSignIn.loginHint)
     // Only the first render with the request counts; later field changes must not sign in again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoSignIn])
 
   const cancel = async () => {

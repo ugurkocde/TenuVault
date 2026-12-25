@@ -256,7 +256,6 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
   useEffect(() => {
     if (step === 2 && azure === "native" && !localStorage && tenantId) void runPreflight()
     // runPreflight is keyed on the plan values it reads.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, azure, localStorage, tenantId])
 
   // The setup runs in main; this only follows it while the dialog is open.
@@ -271,7 +270,6 @@ export function SetupWizard({ tenant, data, onClose, onChanged }: { tenant: Tena
     }, 2000)
     return () => clearInterval(timer)
     // tenant identity is stable for this dialog; the job is the polling key.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deployJob?.id, deployJob?.state])
 
   const usePastedSetup = () => {
