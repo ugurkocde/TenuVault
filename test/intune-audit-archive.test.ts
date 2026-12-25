@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { describe, expect, it, vi } from "vitest"
+import { afterAll, describe, expect, it, vi } from "vitest"
+import { warmPowerShell } from "./helpers/warm-powershell"
 import { archiveIntuneAudit } from "../src/main/backup/audit-archive"
 import { GraphSession } from "../src/main/backup/graph-session"
 import { RequestTimeoutError } from "../src/main/backup/request"
@@ -10,6 +11,10 @@ import { NetworkCircuit } from "../src/main/backup/engine"
 import { AUDIT_ARCHIVE_FILE } from "../src/shared/intune/audit-archive"
 
 const pwsh = ["/usr/local/bin/pwsh", "/opt/homebrew/bin/pwsh", "/usr/bin/pwsh", `${process.env.HOME}/.local/bin/pwsh`].find(existsSync)
+const powershell = warmPowerShell(pwsh!)
+afterAll(() => powershell.close())
+// Starting PowerShell and compiling the runbook can take longer than 5 seconds on a busy machine.
+vi.setConfig({ testTimeout: 30_000 })
 const started = "2026-11-23T12:00:00.000Z"
 const tenant = "11111111-2222-3333-4444-555555555555"
 const current = "backup-2026-11-23-120000"
@@ -66,10 +71,10 @@ function hashed(input: Fixture): Fixture {
   return { ...input, files }
 }
 
-function runCloud(fixture: Fixture) {
+async function runCloud(fixture: Fixture) {
   const input = { ...hashed(fixture), raw: Object.fromEntries(Object.entries(fixture.files).map(([name, data]) => [name, JSON.stringify(data)])) }
   const script = fileURLToPath(new URL("./fixtures/cloud-backup/audit-archive.ps1", import.meta.url))
-  const output = execFileSync(pwsh!, ["-NoProfile", "-File", script], { input: JSON.stringify(input), encoding: "utf8", timeout: 15_000 })
+  const output = await powershell.run([script], JSON.stringify(input))
   const { window, ...rest } = JSON.parse(output)
   if (!window) return { window: null, searchIncomplete: false, ...rest }
   const { sha256, searchIncomplete = false, ...saved } = window
@@ -134,7 +139,7 @@ describe("Intune audit backup archive", () => {
   })
 
   it.runIf(Boolean(pwsh))("writes the same archive file, window and raw events in PowerShell", async () => {
-    const cloud = runCloud(fixture)
+    const cloud = await runCloud(fixture)
     const { result: desktop } = await runDesktop(false)
     expect(cloud.reads.map(query)).toEqual(desktop.reads.map(query))
     expect(cloud.window).toEqual(desktop.window)
@@ -143,9 +148,9 @@ describe("Intune audit backup archive", () => {
 })
 
 describe("Intune audit checkpoint recovery", () => {
-  function assertParity(desktop: Awaited<ReturnType<typeof runDesktop>>["result"], input: Fixture) {
+  async function assertParity(desktop: Awaited<ReturnType<typeof runDesktop>>["result"], input: Fixture) {
     if (!pwsh) return
-    const cloud = runCloud(input)
+    const cloud = await runCloud(input)
     expect(cloud.archive).toEqual(desktop.archive)
     expect(cloud.window).toEqual(desktop.window)
     expect(cloud.searchIncomplete).toBe(desktop.searchIncomplete)
@@ -163,7 +168,7 @@ describe("Intune audit checkpoint recovery", () => {
     expect(result.window).toEqual({ from: "2026-11-23T11:28:00.000Z", to: started, count: 2 })
     expect(result.archive.body.value).toEqual([late, fresh])
     if (problem !== "deleted") expect(result.notes).toEqual([expect.stringContaining(`Skipped ${previous}`)])
-    assertParity(result, input)
+    await assertParity(result, input)
   }, 25_000)
 
   it("starts with the whole history when the search for an archive takes too long", async () => {
@@ -172,7 +177,7 @@ describe("Intune audit checkpoint recovery", () => {
     expect(result.window).toEqual({ from: "2025-11-23T12:00:00.000Z", to: started, count: 2 })
     expect(result.notes).toEqual([expect.stringContaining("Stopped looking for an earlier Intune audit archive")])
     expect(result.reads).toHaveLength(22)
-    assertParity(result, input)
+    await assertParity(result, input)
   }, 25_000)
 
   it("reads a long slice that does not fit again in shorter ones, so the archive still fills up", async () => {
@@ -190,9 +195,9 @@ describe("Intune audit checkpoint recovery", () => {
     expect(result.window).toEqual({ from: "2026-11-01T11:30:00.000Z", to: "2026-11-04T10:45:00.000Z", count: 1 })
     expect(result.archive.body.value).toEqual([one])
     expect(result.reads).toHaveLength(9)
-    assertParity(result, input)
+    await assertParity(result, input)
     // A page above the size limit in Azure shortens the slice as well.
-    if (pwsh) expect(runCloud({ ...input, pages: [...quiet, "oversized", { value: [one] }, { value: [two] }] }).window).toEqual(result.window)
+    if (pwsh) expect((await runCloud({ ...input, pages: [...quiet, "oversized", { value: [one] }, { value: [two] }] })).window).toEqual(result.window)
   }, 40_000)
 
   it("shortens a crowded long slice before Graph refuses, so a quiet day in it is still saved", async () => {
@@ -208,13 +213,13 @@ describe("Intune audit checkpoint recovery", () => {
     expect(result.window).toEqual({ from: "2026-11-01T11:30:00.000Z", to: "2026-11-04T10:45:00.000Z", count: 1 })
     expect(result.archive.body.value).toEqual([early])
     expect(result.notes).toEqual([expect.stringContaining("stopped with HTTP 503")])
-    assertParity(result, input)
+    await assertParity(result, input)
     // The fourth page was already paid for, so an interval that ends with it is saved as it is.
     const last = { value: [event("busy-4", "2026-11-05T00:00:00.000Z")] }
     const complete: Fixture = { ...input, started: "2026-11-05T10:45:00.000Z", pages: [...Array.from({ length: 6 }, () => none), busy(1), busy(2), busy(3), last] }
     const { result: whole } = await runDesktop(false, complete)
     expect(whole).toMatchObject({ window: { to: complete.started, count: 4 }, notes: [] })
-    assertParity(whole, complete)
+    await assertParity(whole, complete)
   }, 45_000)
 
   it("shortens to whole days, so a burst ends the archive no earlier than the day it is in", async () => {
@@ -228,7 +233,7 @@ describe("Intune audit checkpoint recovery", () => {
     }
     const { result } = await runDesktop(false, input)
     expect(result.window.to).toBe("2026-11-11T10:45:00.000Z")
-    assertParity(result, input)
+    await assertParity(result, input)
   }, 30_000)
 
   it("goes on from an archive far behind although many backups after its end hold none", async () => {
@@ -245,14 +250,14 @@ describe("Intune audit checkpoint recovery", () => {
     const { result } = await runDesktop(false, input)
     expect(result.window).toEqual({ from: "2026-11-21T11:30:00.000Z", to: started, count: 2 })
     expect(result.notes).toEqual([`Stopped looking for Intune audit events that are already saved at ${bare[0]}. Some may be saved again.`])
-    assertParity(result, input)
+    await assertParity(result, input)
   }, 25_000)
 
   it("still finds the last archive when the list of backups takes longer than the search may", async () => {
     const input: Fixture = { ...fixture, searchSeconds: 2, listMs: 2500 }
     const { result } = await runDesktop(false, input)
     expect(result).toMatchObject({ window: { from, to: started, count: 2 }, searchIncomplete: false, notes: [] })
-    assertParity(result, input)
+    await assertParity(result, input)
   }, 25_000)
 
   it("leaves a stalled read to the search, not to the events", async () => {
@@ -260,7 +265,7 @@ describe("Intune audit checkpoint recovery", () => {
     const { result } = await runDesktop(false, input)
     expect(result.window.from).toBe("2025-11-23T12:00:00.000Z")
     expect(result.notes).toEqual([expect.stringContaining(`Stopped looking for an earlier Intune audit archive at ${previous}`)])
-    assertParity(result, input)
+    await assertParity(result, input)
   }, 25_000)
 
   it("says which events were gone before they could be archived", async () => {
@@ -268,7 +273,7 @@ describe("Intune audit checkpoint recovery", () => {
     const input: Fixture = { ...fixture, folders: [previous, current], files: { [`${previous}/metadata.json`]: { TenantId: tenant, AuditArchive: window }, [`${previous}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [] } }, pages: wholeYear() }
     const { result } = await runDesktop(false, input)
     expect(result.notes).toEqual(["The last Intune audit archive ended 2025-11-17T00:00:00.000Z. Intune no longer has the events between then and 2025-11-23T12:00:00.000Z, so they are not archived."])
-    assertParity(result, input)
+    await assertParity(result, input)
   }, 25_000)
 
   it("says so as well when the last backup itself is older than the history", async () => {
@@ -278,7 +283,7 @@ describe("Intune audit checkpoint recovery", () => {
     const { result } = await runDesktop(false, input)
     expect(result.window.from).toBe("2025-11-23T12:00:00.000Z")
     expect(result.notes).toEqual([expect.stringContaining("The last Intune audit archive ended 2025-11-01T12:00:00.000Z")])
-    assertParity(result, input)
+    await assertParity(result, input)
   }, 25_000)
 
   it("skips an event of the very first moment of the overlap that only an older archive holds", async () => {
@@ -295,7 +300,7 @@ describe("Intune audit checkpoint recovery", () => {
     }
     const { result } = await runDesktop(false, input)
     expect(result.archive.body.value).toEqual([fresh])
-    assertParity(result, input)
+    await assertParity(result, input)
   }, 25_000)
 
   it("reads no older backup once the last archive covers the overlap on its own", async () => {
@@ -304,14 +309,14 @@ describe("Intune audit checkpoint recovery", () => {
     const { result } = await runDesktop(false, input)
     expect(result.window).toEqual({ from, to: started, count: 2 })
     expect(result.notes).toEqual([])
-    assertParity(result, input)
+    await assertParity(result, input)
   }, 25_000)
 
   it("looks past old item retries for the checkpoint", async () => {
     const input = { ...fixture, folders: [...folders, "backup-retry-2024-01-01-120000"] }
     const { result } = await runDesktop(false, input)
     expect(result.window.from).toBe(from)
-    assertParity(result, input)
+    await assertParity(result, input)
   }, 25_000)
 
   it.each([
@@ -321,7 +326,7 @@ describe("Intune audit checkpoint recovery", () => {
   ])("never takes %s for the end of the events", async (_name, page) => {
     const input = { ...fixture, pages: [page, { value: [] }] }
     await expect(runDesktop(false, input)).rejects.toThrow()
-    if (pwsh) expect(() => runCloud(input)).toThrow("invalid Intune audit collection")
+    if (pwsh) await expect(runCloud(input)).rejects.toThrow("invalid Intune audit collection")
   }, 25_000)
 
   it.each([
@@ -333,7 +338,7 @@ describe("Intune audit checkpoint recovery", () => {
     const { result } = await runDesktop(false, input)
     expect(result.window).toEqual({ from: "2026-11-23T11:28:00.000Z", to: started, count: 2 })
     expect(result.notes).toEqual(note ? [expect.stringContaining(note)] : [])
-    assertParity(result, input)
+    await assertParity(result, input)
   }, 25_000)
 
   it("leaves the audit log to an unfinished backup that started earlier, and never waits for a later one", async () => {
@@ -341,16 +346,16 @@ describe("Intune audit checkpoint recovery", () => {
     const later = claimed("backup-2026-11-23-120005")
     const { result } = await runDesktop(false, later)
     expect(result.window).toEqual({ from, to: started, count: 2 })
-    assertParity(result, later)
+    await assertParity(result, later)
     const before = claimed("backup-2026-11-23-115958")
     const { result: skipped } = await runDesktop(false, before)
     expect(skipped).toMatchObject({ window: null, reads: [], notes: [expect.stringContaining("Another backup is still running")] })
-    assertParity(skipped, before)
+    await assertParity(skipped, before)
     // A run that archives nothing never holds the events back.
     const silent = claimed("backup-2026-11-23-115958", {})
     const { result: own } = await runDesktop(false, silent)
     expect(own.window).toEqual({ from, to: started, count: 2 })
-    assertParity(own, silent)
+    await assertParity(own, silent)
   }, 30_000)
 
   it("leaves the audit log to a faster backup that started later, but only with its intact archive", async () => {
@@ -359,16 +364,16 @@ describe("Intune audit checkpoint recovery", () => {
     const input: Fixture = { ...fixture, folders: [...fixture.folders, faster], files: { ...fixture.files, [`${faster}/metadata.json`]: { TenantId: tenant, Status: "Success", AuditArchive: window }, [`${faster}/${AUDIT_ARCHIVE_FILE}`]: { window, value: [late] } } }
     const { result } = await runDesktop(false, input)
     expect(result).toMatchObject({ window: null, reads: [], notes: [expect.stringContaining("started later and already saved")] })
-    assertParity(result, input)
+    await assertParity(result, input)
     const broken: Fixture = { ...input, files: { ...input.files, [`${faster}/${AUDIT_ARCHIVE_FILE}`]: "unreadable" } }
     const { result: saved } = await runDesktop(false, broken)
     expect(saved.window).toEqual({ from, to: started, count: 2 })
-    assertParity(saved, broken)
+    await assertParity(saved, broken)
     // An intact file of another period proves nothing about this one.
     const elsewhere: Fixture = { ...input, files: { ...input.files, [`${faster}/${AUDIT_ARCHIVE_FILE}`]: { window: { ...window, to: "2026-11-23T11:30:00.000Z" }, value: [late] } } }
     const { result: own } = await runDesktop(false, elsewhere)
     expect(own.window).toEqual({ from, to: started, count: 2 })
-    assertParity(own, elsewhere)
+    await assertParity(own, elsewhere)
   }, 30_000)
 
   it("saves its events although another backup is dated in the future by a wrong clock", async () => {
@@ -378,7 +383,7 @@ describe("Intune audit checkpoint recovery", () => {
     const { result } = await runDesktop(false, input)
     expect(result.window).toEqual({ from, to: started, count: 2 })
     expect(result.notes).toEqual([expect.stringContaining("ends after this backup started")])
-    assertParity(result, input)
+    await assertParity(result, input)
   }, 25_000)
 
   it.each(["2026-11-23T12:20:00.000Z", "2026-11-23T15:10:00.000Z"])("continues from the latest saved event after a clock was corrected (%s)", async (now) => {
@@ -401,7 +406,7 @@ describe("Intune audit checkpoint recovery", () => {
     const { result } = await runDesktop(false, input)
     expect(result.window).toEqual({ from: iso(40), to: now, count: 1 })
     expect(result.archive.body.value).toEqual([added])
-    assertParity(result, input)
+    await assertParity(result, input)
   }, 25_000)
 
   it("finds the latest archive behind several backups whose clock was ahead, also when it stops at the size limit", async () => {
@@ -416,16 +421,16 @@ describe("Intune audit checkpoint recovery", () => {
     const input: Fixture = { ...fixture, started: "2026-11-23T12:50:00.000Z", current: now, folders: [first, second, good, now], pages: [{ value: [known, added] }], files }
     const { result } = await runDesktop(false, input)
     expect(result).toMatchObject({ window: { from: "2026-11-23T12:10:00.000Z", to: input.started, count: 1 }, notes: [] })
-    assertParity(result, input)
+    await assertParity(result, input)
     // Every run gets further, although the wrong dates are still ahead.
     const dense = (id: string, at: string) => ({ ...event(id, at), activity: "x".repeat(450) })
     const days: Fixture = { ...input, started: "2026-11-25T12:50:00.000Z", current: "backup-2026-11-25-125000", folders: [first, second, good, "backup-2026-11-25-125000"], maxBytes: 1000, pages: [{ value: [dense("one", "2026-11-23T12:45:00.000Z")] }, { value: [dense("two", "2026-11-23T13:10:00.000Z")] }] }
     const { result: stopped } = await runDesktop(false, days)
-    assertParity(stopped, days)
+    await assertParity(stopped, days)
     const next: Fixture = { ...days, started: "2026-11-25T13:50:00.000Z", current: "backup-2026-11-25-135000", folders: [...days.folders, "backup-2026-11-25-135000"], files: { ...files, [`${days.current}/metadata.json`]: { TenantId: tenant, AuditArchive: stopped.window, AuditArchivePartial: true }, [`${days.current}/${AUDIT_ARCHIVE_FILE}`]: stopped.archive.body }, pages: [none, { value: [dense("two", "2026-11-23T13:10:00.000Z")] }, "timeout"] }
     const { result: further } = await runDesktop(false, next)
     expect(Date.parse(further.window.to)).toBeGreaterThan(Date.parse(stopped.window.to))
-    assertParity(further, next)
+    await assertParity(further, next)
   }, 45_000)
 
   it("goes back to the archive that reaches furthest once a failed read is over", async () => {
@@ -436,14 +441,14 @@ describe("Intune audit checkpoint recovery", () => {
     const during: Fixture = { ...fixture, started: "2026-11-23T11:30:00.000Z", current: partial, folders: [good, partial], files: { ...goodFiles, [`${good}/metadata.json`]: "unreadable" }, pages: [none, none, "timeout"] }
     const { result: first } = await runDesktop(false, during)
     expect(first).toMatchObject({ window: { from: "2025-11-23T11:30:00.000Z", to: "2025-11-23T13:45:00.000Z" }, searchIncomplete: true })
-    assertParity(first, during)
+    await assertParity(first, during)
     const after: Fixture = {
       ...fixture, current: now, folders: [good, partial, now], pages: [none, { value: [late] }],
       files: { ...goodFiles, [`${partial}/metadata.json`]: { TenantId: tenant, AuditArchive: { ...first.window, searchIncomplete: true }, AuditArchivePartial: true }, [`${partial}/${AUDIT_ARCHIVE_FILE}`]: first.archive.body },
     }
     const { result: second } = await runDesktop(false, after)
     expect(second).toMatchObject({ window: { from: "2026-11-23T10:30:00.000Z", to: started, count: 1 }, searchIncomplete: false, notes: [] })
-    assertParity(second, after)
+    await assertParity(second, after)
   }, 30_000)
 
   it.each(["missing", "changed"])("reports the whole gap when the last expired archive is %s", async (problem) => {
@@ -459,7 +464,7 @@ describe("Intune audit checkpoint recovery", () => {
     }
     const { result } = await runDesktop(false, input)
     expect(result.notes).toEqual([expect.stringContaining(`Skipped ${broken}`), expect.stringContaining("The last Intune audit archive ended 2025-11-01T00:00:00.000Z")])
-    assertParity(result, input)
+    await assertParity(result, input)
   }, 40_000)
 
   it("looks behind an archive that started over and is already too old", async () => {
@@ -470,25 +475,25 @@ describe("Intune audit checkpoint recovery", () => {
     const input: Fixture = { ...fixture, folders: [good, restarted, current], files: { ...saved(good, goodWindow), ...saved(restarted, oldWindow, { searchIncomplete: true }) }, pages: [none, none, none, none, none, none, { value: [late] }] }
     const { result } = await runDesktop(false, input)
     expect(result).toMatchObject({ window: { from: "2026-11-21T11:30:00.000Z", to: started, count: 1 }, notes: [] })
-    assertParity(result, input)
+    await assertParity(result, input)
     // Without a better one the gap is still named.
     const alone: Fixture = { ...input, folders: [restarted, current], files: saved(restarted, oldWindow, { searchIncomplete: true }), pages: wholeYear() }
     const { result: gap } = await runDesktop(false, alone)
     expect(gap.notes).toEqual([expect.stringContaining("The last Intune audit archive ended 2025-11-22T14:15:00.000Z")])
-    assertParity(gap, alone)
+    await assertParity(gap, alone)
     // But not when the time ended before the better one was read.
     const slow: Fixture = { ...input, searchSeconds: 4, readMs: 2500, pages: wholeYear() }
     const { result: early } = await runDesktop(false, slow)
     expect(early.notes).toEqual([expect.stringContaining("Stopped looking for an earlier Intune audit archive")])
     expect(early.searchIncomplete).toBe(true)
-    assertParity(early, slow)
+    await assertParity(early, slow)
   }, 40_000)
 
   it.each(["Failed", "Cancelled"])("never continues from a backup that ended as %s", async (Status) => {
     const input: Fixture = { ...fixture, files: { ...fixture.files, [`${previous}/metadata.json`]: { ...fixture.files[`${previous}/metadata.json`] as Record<string, unknown>, Status } } }
     const { result } = await runDesktop(false, input)
     expect(result.window).toEqual({ from: "2026-11-23T11:28:00.000Z", to: started, count: 2 })
-    assertParity(result, input)
+    await assertParity(result, input)
   }, 25_000)
 
   it("moves past a busy start on every run, even when time runs out", async () => {
@@ -501,7 +506,7 @@ describe("Intune audit checkpoint recovery", () => {
     }
     const { result } = await runDesktop(false, input)
     expect(result.window).toEqual({ from: "2026-11-21T11:30:00.000Z", to: "2026-11-21T12:15:00.000Z", count: 1 })
-    assertParity(result, input)
+    await assertParity(result, input)
     const again: Fixture = {
       ...input, current: "backup-2026-11-23-120100", started: "2026-11-23T12:01:00.000Z", folders: [previous, current, "backup-2026-11-23-120100"], pages: [{ value: [early] }, { value: [dense] }, "timeout"],
       files: { ...input.files, [`${current}/metadata.json`]: { TenantId: tenant, AuditArchive: result.window }, [`${current}/${AUDIT_ARCHIVE_FILE}`]: result.archive.body },
@@ -509,7 +514,7 @@ describe("Intune audit checkpoint recovery", () => {
     const { result: next } = await runDesktop(false, again)
     expect(next.window.to).toBe("2026-11-21T14:00:00.000Z")
     expect(next.archive.body.value).toEqual([dense])
-    assertParity(next, again)
+    await assertParity(next, again)
   }, 30_000)
 
   it("keeps the events read before Graph starts to refuse, and fails when it refuses at once", async () => {
@@ -522,15 +527,15 @@ describe("Intune audit checkpoint recovery", () => {
     const { result } = await runDesktop(false, input)
     expect(result.window).toEqual({ from: "2026-11-21T11:30:00.000Z", to: "2026-11-21T12:15:00.000Z", count: 1 })
     expect(result.notes).toEqual([expect.stringContaining("stopped with HTTP 503")])
-    assertParity(result, input)
+    await assertParity(result, input)
     // Graph can ask for a pause that no backup waits for.
     const { result: paused } = await runDesktop(false, { ...input, pages: [{ value: [early] }, "429"] })
     expect(paused.window).toEqual(result.window)
     expect(paused.notes).toEqual([expect.stringContaining("asked for a longer pause")])
-    if (pwsh) expect(runCloud({ ...input, pages: [{ value: [early] }, "429"] }).window).toEqual(result.window)
+    if (pwsh) expect((await runCloud({ ...input, pages: [{ value: [early] }, "429"] })).window).toEqual(result.window)
     const refused: Fixture = { ...input, pages: ["503"] }
     await expect(runDesktop(false, refused)).rejects.toMatchObject({ status: 503 })
-    if (pwsh) expect(() => runCloud(refused)).toThrow("Busy")
+    if (pwsh) await expect(runCloud(refused)).rejects.toThrow("Busy")
   }, 60_000)
 
   it("commits completed slices across size and time limits and finishes on the third backup", async () => {
@@ -551,7 +556,7 @@ describe("Intune audit checkpoint recovery", () => {
       const { result } = await runDesktop(false, input)
       expect(result.window.to).toBe(to)
       expect(result.archive.body.value).toEqual(events)
-      assertParity(result, input)
+      await assertParity(result, input)
       history[`${current}/metadata.json`] = { TenantId: tenant, AuditArchive: result.window }
       history[result.archive.name] = result.archive.body
       return result.window

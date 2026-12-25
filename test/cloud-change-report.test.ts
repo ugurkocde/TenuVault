@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest"
 import { NextRequest } from "../src/main/api/next-server-shim"
 import { POST as detectDrifts } from "../src/portal/app/api/detect-drifts/route"
 import { clearSettingNames } from "../src/portal/lib/drift/setting-names"
@@ -16,6 +16,7 @@ import { reportEmail } from "../src/main/features/reports"
 import { MAX_BACKUP_ARCHIVE_BYTES } from "../src/shared/constants"
 import type { DriftResult } from "../src/shared/intune/drift"
 import { readFileSync } from "node:fs"
+import { warmPowerShell } from "./helpers/warm-powershell"
 import fixture from "./fixtures/reports/cloud-backups.json"
 
 const pwsh = ["/usr/local/bin/pwsh", "/opt/homebrew/bin/pwsh", "/usr/bin/pwsh", ...(process.env.HOME ? [`${process.env.HOME}/.local/bin/pwsh`] : [])].find((candidate) => existsSync(candidate))
@@ -26,8 +27,13 @@ const runScript = fileURLToPath(new URL("./fixtures/reports/cloud-report-run.ps1
 const deliverScript = fileURLToPath(new URL("./fixtures/reports/cloud-report-deliver.ps1", import.meta.url))
 const cappedScript = fileURLToPath(new URL("./fixtures/reports/capped-read.ps1", import.meta.url))
 
+const powershell = warmPowerShell(pwsh!)
+afterAll(() => powershell.close())
+// Starting PowerShell and compiling a runbook can take longer than 5 seconds on a busy machine.
+vi.setConfig({ testTimeout: 30_000 })
+
 type Run = { output: string[]; methods: string[]; reads: string[]; writes: Array<{ uri: string; contentType: string; headers: Record<string, string>; body: string }> }
-const runReport = (scenario = "default", level = "full") => JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", runScript, "-FixturePath", fixturePath, "-Level", level, "-Scenario", scenario], { encoding: "utf8", maxBuffer: 100_000_000 })) as Run
+const runReport = async (scenario = "default", level = "full") => JSON.parse(await powershell.run([runScript, "-FixturePath", fixturePath, "-Level", level, "-Scenario", scenario])) as Run
 const manifestReads = (run: Run) => run.reads.filter((uri) => uri.endsWith("/metadata.json")).map((uri) => uri.split("/")[4])
 
 type Backup = { name: string; metadata: Omit<typeof fixture.older.metadata, "Items"> & { Items: Record<string, { file: string; hash: string }> }; files: Record<string, unknown> }
@@ -70,8 +76,8 @@ async function desktopReport(options: { values: boolean; actors: boolean; auditE
   return { drift, report, markdown: changeReportMarkdown(report), html: buildChangeReportDocument(report).html, email: reportEmail({ report }, null, "azure-watcher"), fileName: reportFileName(report) }
 }
 
-function cloudReport(options: { values: boolean; actors: boolean; auditError?: string; trigger?: "manual" | "scheduled" }, path = fixturePath) {
-  const output = execFileSync(pwsh!, ["-NoProfile", "-File", script, "-FixturePath", path, "-Level", options.values ? "full" : "names", "-Actors", String(options.actors), ...(options.auditError ? ["-AuditError", options.auditError] : []), ...(options.trigger ? ["-Trigger", options.trigger] : [])], { encoding: "utf8", maxBuffer: 20_000_000 })
+async function cloudReport(options: { values: boolean; actors: boolean; auditError?: string; trigger?: "manual" | "scheduled" }, path = fixturePath) {
+  const output = await powershell.run([script, "-FixturePath", path, "-Level", options.values ? "full" : "names", "-Actors", String(options.actors), ...(options.auditError ? ["-AuditError", options.auditError] : []), ...(options.trigger ? ["-Trigger", options.trigger] : [])])
   return JSON.parse(output) as { report: unknown; markdown: string; html: string; email: Record<string, unknown>; fileName: string }
 }
 
@@ -125,7 +131,7 @@ describe.runIf(Boolean(pwsh))("Desktop and Azure comparison coverage", () => {
       writeFileSync(path, JSON.stringify({ ...fixture, older, newer }))
       const options = { values: true, actors: false }
       const desktop = await desktopReport(options, [older, newer])
-      const cloud = cloudReport(options, path)
+      const cloud = await cloudReport(options, path)
       expect(cloud.report).toEqual(JSON.parse(JSON.stringify(desktop.report)))
       expect(cloud.markdown).toBe(desktop.markdown)
       expect(cloud.html).toBe(desktop.html)
@@ -174,7 +180,7 @@ describe("Intune role comparisons across a cloud runbook upgrade", () => {
         writeFileSync(fixtureFile, JSON.stringify({ ...fixture, older, newer }))
         const report = engine === "desktop"
           ? (await desktopReport(options, [older, newer])).report
-          : cloudReport(options, fixtureFile).report as Awaited<ReturnType<typeof desktopReport>>["report"]
+          : (await cloudReport(options, fixtureFile)).report as Awaited<ReturnType<typeof desktopReport>>["report"]
         expect.soft(report.items.map(item => ({ id: item.id, change: item.change }))).toEqual(changed ? [{ id: "role-1", change: "modified" }] : [])
         expect.soft(report.items.flatMap(item => item.settings.map(setting => setting.path)))
           .toEqual(changed ? [expect.stringMatching(/\.members\[/), expect.stringMatching(/\.members\[/)] : [])
@@ -203,7 +209,7 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
   for (const options of cases) {
     it(`builds the same report, Markdown and HTML (${options.values ? "with values" : "names only"}${options.auditError ? `, audit error ${options.auditError.slice(0, 40)}` : ""}${options.trigger ? `, ${options.trigger}` : ""})`, async () => {
       const desktop = await desktopReport(options)
-      const cloud = cloudReport(options)
+      const cloud = await cloudReport(options)
       expect(cloud.report).toEqual(JSON.parse(JSON.stringify(desktop.report)))
       expect(cloud.markdown).toBe(desktop.markdown)
       expect(cloud.html).toBe(desktop.html)
@@ -222,8 +228,8 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
     }, 60_000)
   }
 
-  it.each(["inventory-older", "inventory-newer", "inventory-inline", "inventory-companion-only"])("keeps an unchanged ordinary cloud report when inventory was not compared: %s", scenario => {
-    const run = runReport(scenario)
+  it.each(["inventory-older", "inventory-newer", "inventory-inline", "inventory-companion-only"])("keeps an unchanged ordinary cloud report when inventory was not compared: %s", async scenario => {
+    const run = await runReport(scenario)
     expect(run.writes).toHaveLength(1)
     const note = JSON.parse(run.writes[0]!.body)
     expect(note.changes).toBe(0)
@@ -244,19 +250,19 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
     try {
       const notePath = join(folder, "note.json")
       writeFileSync(notePath, JSON.stringify(note))
-      const mail = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", mailScript, "-NotePath", notePath, "-TenantId", fixture.tenantId], { encoding: "utf8" }))
+      const mail = JSON.parse(await powershell.run([mailScript, "-NotePath", notePath, "-TenantId", fixture.tenantId]))
       expect(JSON.stringify(mail)).toContain("inventory comparison was not performed")
     } finally { rmSync(folder, { recursive: true, force: true }) }
   }, 60_000)
 
   it("sends the same email as the desktop app when the audit log was throttled, saying who is unknown and why", async () => {
     const desktop = await desktopReport({ values: true, actors: true, auditError: throttledDesktop })
-    const cloud = cloudReport({ values: true, actors: true, auditError: throttledDesktop })
+    const cloud = await cloudReport({ values: true, actors: true, auditError: throttledDesktop })
     const folder = mkdtempSync(join(tmpdir(), "tenuvault-report-throttled-"))
     try {
       const notePath = join(folder, "note.json")
       writeFileSync(notePath, JSON.stringify({ schema: "tenuvault.cloud-change-report/v1", tenantId: fixture.tenantId, runId: "run-1", backupFolder: fixture.newer.name, createdAt: fixture.generatedAt, changes: 11, email: cloud.email, files: [] }))
-      const mail = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", mailScript, "-NotePath", notePath, "-TenantId", fixture.tenantId, "-TenantName", fixture.tenantName], { encoding: "utf8", maxBuffer: 20_000_000 }))
+      const mail = JSON.parse(await powershell.run([mailScript, "-NotePath", notePath, "-TenantId", fixture.tenantId, "-TenantName", fixture.tenantName]))
       expect(mail.html).toBe(desktop.email.html)
       expect(mail.html).toContain("Who made them is unknown. Microsoft Graph throttled the Intune audit log request.")
       expect(mail.html).not.toMatch(/again/i)
@@ -267,7 +273,7 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
 
   it("sends the same email as the desktop app, from the note the backup leaves", async () => {
     const desktop = await desktopReport({ values: true, actors: true })
-    const cloud = cloudReport({ values: true, actors: true })
+    const cloud = await cloudReport({ values: true, actors: true })
     const note = {
       schema: "tenuvault.cloud-change-report/v1", tenantId: fixture.tenantId, runId: "run-1", backupFolder: fixture.newer.name, createdAt: fixture.generatedAt, changes: 8,
       email: cloud.email,
@@ -277,22 +283,22 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
     try {
       const notePath = join(folder, "note.json")
       writeFileSync(notePath, JSON.stringify(note))
-      const mail = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", mailScript, "-NotePath", notePath, "-TenantId", fixture.tenantId, "-TenantName", fixture.tenantName], { encoding: "utf8", maxBuffer: 20_000_000 }))
+      const mail = JSON.parse(await powershell.run([mailScript, "-NotePath", notePath, "-TenantId", fixture.tenantId, "-TenantName", fixture.tenantName]))
       expect(mail.html).toBe(desktop.email.html)
       expect(`TenuVault: [Warning] ${mail.title}`).toBe(desktop.email.subject)
       expect(mail.attachments).toEqual([`${desktop.fileName}.html`, `${desktop.fileName}.md`])
       // A note from another tenant, or with an unexpected attachment, is refused.
       writeFileSync(notePath, JSON.stringify({ ...note, tenantId: "11111111-1111-1111-1111-111111111111" }))
-      expect(() => execFileSync(pwsh!, ["-NoProfile", "-File", mailScript, "-NotePath", notePath, "-TenantId", fixture.tenantId], { encoding: "utf8", stdio: "pipe" })).toThrow(/refused/)
+      await expect(powershell.run([mailScript, "-NotePath", notePath, "-TenantId", fixture.tenantId])).rejects.toThrow(/refused/)
       writeFileSync(notePath, JSON.stringify({ ...note, files: [{ name: "payload.exe", contentType: "text/html", content: "x" }] }))
-      expect(() => execFileSync(pwsh!, ["-NoProfile", "-File", mailScript, "-NotePath", notePath, "-TenantId", fixture.tenantId], { encoding: "utf8", stdio: "pipe" })).toThrow(/refused/)
+      await expect(powershell.run([mailScript, "-NotePath", notePath, "-TenantId", fixture.tenantId])).rejects.toThrow(/refused/)
     } finally {
       rmSync(folder, { recursive: true, force: true })
     }
   }, 60_000)
 
-  it("carries a legacy notice and named read gap into the Azure report and watcher email", () => {
-    const run = runReport("legacy-coverage")
+  it("carries a legacy notice and named read gap into the Azure report and watcher email", async () => {
+    const run = await runReport("legacy-coverage")
     const note = JSON.parse(run.writes[0]!.body)
     const legacy = "An older backup recorded a read failure without identifying the type."
     expect(note.email.details).toEqual(expect.arrayContaining([
@@ -308,7 +314,7 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
     try {
       const path = join(dir, "note.json")
       writeFileSync(path, JSON.stringify(note))
-      const mail = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", mailScript, "-NotePath", path, "-TenantId", fixture.tenantId], { encoding: "utf8" }))
+      const mail = JSON.parse(await powershell.run([mailScript, "-NotePath", path, "-TenantId", fixture.tenantId]))
       expect(JSON.stringify(mail)).toContain(legacy)
       expect(JSON.stringify(mail)).toContain("Device Configurations")
     } finally {
@@ -316,8 +322,8 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
     }
   }, 60_000)
 
-  it("leaves the report next to the result notes after a backup, compared with the previous complete plain backup", () => {
-    const run = runReport()
+  it("leaves the report next to the result notes after a backup, compared with the previous complete plain backup", async () => {
+    const run = await runReport()
     // Storage and Graph are only read (GET), and the report is the one write.
     expect(run.methods).toEqual(["Get", "Put"])
     expect(run.writes).toHaveLength(1)
@@ -341,10 +347,10 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
     expect(run.output.join("\n")).toContain("Left a change report for the notification watcher: 8 changed, 2 added, 1 deleted; 4 of 11 with matching audit events.")
   }, 60_000)
 
-  it("uses the newest readable baseline for each folder in a profiled backup", () => {
+  it("uses the newest readable baseline for each folder in a profiled backup", async () => {
     const daily = "backup-2026-11-05-230000"
     const weekly = "backup-2026-11-05-020000"
-    const run = runReport("profiles")
+    const run = await runReport("profiles")
     expect(run.writes).toHaveLength(1)
     const note = JSON.parse(run.writes[0]!.body)
     expect(note).toMatchObject({
@@ -359,8 +365,8 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
     expect(note.files[1].content).toContain(`DeviceConfigurations from backup ${weekly}`)
   }, 60_000)
 
-  it("finds baselines past frequent profile backups that repeat the same coverage", () => {
-    const run = runReport("frequent-profile")
+  it("finds baselines past frequent profile backups that repeat the same coverage", async () => {
+    const run = await runReport("frequent-profile")
     expect(run.writes).toHaveLength(1)
     expect(JSON.parse(run.writes[0]!.body).baselineByFolder).toMatchObject({
       CompliancePolicies: "backup-2026-11-05-230000",
@@ -368,36 +374,36 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
     })
   }, 60_000)
 
-  it("accepts an earlier backup recorded as Succeeded with no failures, like the app's status normalizer", () => {
-    const run = runReport("succeeded")
+  it("accepts an earlier backup recorded as Succeeded with no failures, like the app's status normalizer", async () => {
+    const run = await runReport("succeeded")
     expect(JSON.parse(run.writes[0]!.body).email.details[0]).toEqual({ label: "From backup", value: "backup-2026-11-05-100000" })
   }, 60_000)
 
-  it("skips a backup whose manifest is over 32 MiB with a line in the output, and notes an oversized policy file", () => {
-    const run = runReport("oversized")
+  it("skips a backup whose manifest is over 32 MiB with a line in the output, and notes an oversized policy file", async () => {
+    const run = await runReport("oversized")
     expect(run.output[0]).toBe("Skipped backup-2026-11-05-230000: metadata.json is larger than the 32 MiB TenuVault reads.")
     const note = JSON.parse(run.writes[0]!.body)
     expect(note.email.details[0]).toEqual({ label: "From backup", value: "backup-2026-11-05-020000" })
     expect(note.files[1].content).toContain("DeviceConfigurations/Wi-Fi.json \\(backup-2026-11-05-020000\\): Wi-Fi.json is larger than the 32 MiB TenuVault reads.")
   }, 120_000)
 
-  it("counts a body that misses the read deadline as a failed read: the backup is skipped, the file not compared", () => {
-    const run = runReport("stalled")
+  it("counts a body that misses the read deadline as a failed read: the backup is skipped, the file not compared", async () => {
+    const run = await runReport("stalled")
     expect(run.output[0]).toBe("Skipped backup-2026-11-05-230000: metadata.json did not arrive within 90 seconds.")
     const note = JSON.parse(run.writes[0]!.body)
     expect(note.email.details[0]).toEqual({ label: "From backup", value: "backup-2026-11-05-020000" })
     expect(note.files[1].content).toContain("DeviceConfigurations/Wi-Fi.json \\(backup-2026-11-05-020000\\): Wi-Fi.json did not arrive within 90 seconds.")
   }, 60_000)
 
-  it("finds this tenant's previous backup past other tenants' folders without reading their manifests", () => {
-    const run = runReport("crowded")
+  it("finds this tenant's previous backup past other tenants' folders without reading their manifests", async () => {
+    const run = await runReport("crowded")
     expect(JSON.parse(run.writes[0]!.body).email.details[0]).toEqual({ label: "From backup", value: "backup-2026-11-05-020000" })
     expect(manifestReads(run).some((name) => /^backup-2026-11-05-03\d{4}$/.test(name!))).toBe(false)
     expect(run.reads.filter((uri) => uri.endsWith("/.tenuvault-owner.json")).length).toBeGreaterThanOrEqual(40)
   }, 60_000)
 
-  it("never makes the report step throw, whatever storage does", () => {
-    const run = runReport("throws")
+  it("never makes the report step throw, whatever storage does", async () => {
+    const run = await runReport("throws")
     expect(run.output).toEqual(["No change report was made: storage is unavailable"])
     expect(run.writes).toHaveLength(0)
   }, 60_000)
@@ -415,21 +421,21 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
     expect(readFileSync(new URL("../resources/runbooks/Invoke-TenuVaultBackup.ps1", import.meta.url), "utf8")).toContain(`$script:MaxBlobBytes = ${MAX_BACKUP_ARCHIVE_BYTES}`)
   }, 60_000)
 
-  it("makes no report when no earlier complete plain backup of the tenant exists, and says why", () => {
-    const run = runReport("nopredecessor")
+  it("makes no report when no earlier complete plain backup of the tenant exists, and says why", async () => {
+    const run = await runReport("nopredecessor")
     expect(run.writes).toHaveLength(0)
     expect(run.output).toEqual(["No earlier complete plain backup of this tenant to compare with (2 earlier backup(s) sealed before plain Azure backups were skipped: TenuVault in Azure cannot open them), so no change report was made."])
   }, 60_000)
 
-  it("leaves values out at the names level", () => {
-    const run = runReport("default", "names")
+  it("leaves values out at the names level", async () => {
+    const run = await runReport("default", "names")
     const markdown = JSON.parse(run.writes[0]!.body).files[1].content as string
     expect(markdown).toContain("Setting values are left out of this report.")
     expect(markdown).not.toContain("10.0.22631")
   }, 60_000)
 
-  it("watcher sends waiting reports with both files attached, deletes them once sent, and drops old or invalid ones", () => {
-    const cloud = cloudReport({ values: true, actors: true })
+  it("watcher sends waiting reports with both files attached, deletes them once sent, and drops old or invalid ones", async () => {
+    const cloud = await cloudReport({ values: true, actors: true })
     const note = (createdAt: string, extra: Record<string, unknown> = {}) => JSON.stringify({
       schema: "tenuvault.cloud-change-report/v1", tenantId: fixture.tenantId, runId: "run-1", backupFolder: fixture.newer.name, createdAt, changes: 9,
       email: cloud.email, files: [{ name: `${cloud.fileName}.html`, contentType: "text/html", content: cloud.html }, { name: `${cloud.fileName}.md`, contentType: "text/markdown", content: cloud.markdown }], ...extra,
@@ -442,8 +448,8 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
         "backup-2026-10-20-020000.json": note("2026-10-20T02:14:00.000Z"),
         "backup-2026-11-05-020000.json": note("2026-11-05T02:14:00.000Z", { tenantId: "11111111-1111-1111-1111-111111111111" }),
       }))
-      const run = (mailEnabled: boolean, failMail = false) => JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", deliverScript, "-NotesPath", notesPath, "-TenantId", fixture.tenantId, "-MailEnabled", String(mailEnabled), "-FailMail", String(failMail)], { encoding: "utf8", maxBuffer: 20_000_000 }))
-      const sent = run(true)
+      const run = async (mailEnabled: boolean, failMail = false) => JSON.parse(await powershell.run([deliverScript, "-NotesPath", notesPath, "-TenantId", fixture.tenantId, "-MailEnabled", String(mailEnabled), "-FailMail", String(failMail)]))
+      const sent = await run(true)
       expect(sent.result).toMatchObject({ Sent: 1, Expired: 1, Ignored: 1, Waiting: 0 })
       // A report dropped because it expired is never silent.
       expect(sent.result.Error).toBe("1 change report(s) were deleted unsent because they were older than 7 days (they waited for verified mail or for room in the watcher state). 1 change report(s) were deleted unsent because they are not valid for this watcher (1 refused by the report checks).")
@@ -452,28 +458,28 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
       expect(sent.mails).toHaveLength(1)
       expect(sent.mails[0]).toMatchObject({ from: "reports@contoso.example", to: ["security@contoso.example", "auditor@fabrikam.example"], attachments: [`${cloud.fileName}.html`, `${cloud.fileName}.md`] })
       // Without verified mail the report waits; a failed send keeps it for the next run.
-      const waiting = run(false)
+      const waiting = await run(false)
       expect(waiting.result).toMatchObject({ Sent: 0, Waiting: 1 })
       expect(waiting.deleted).not.toContain("cloud-change-reports/backup-2026-11-06-020000.json")
-      const failed = run(true, true)
+      const failed = await run(true, true)
       expect(failed.result.Error).toMatch(/403/)
       expect(failed.deleted).not.toContain("cloud-change-reports/backup-2026-11-06-020000.json")
       // Graph accepts the mail but the delete fails, twice: the report is mailed once, the
       // delivered name is kept in the watcher state, and both runs name the failed cleanup.
       const statePath = join(folder, "state.json")
-      const runWithState = (failDelete: boolean) => JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", deliverScript, "-NotesPath", notesPath, "-TenantId", fixture.tenantId, "-StatePath", statePath, "-FailDelete", String(failDelete)], { encoding: "utf8", maxBuffer: 20_000_000 }))
-      const first = runWithState(true)
+      const runWithState = async (failDelete: boolean) => JSON.parse(await powershell.run([deliverScript, "-NotesPath", notesPath, "-TenantId", fixture.tenantId, "-StatePath", statePath, "-FailDelete", String(failDelete)]))
+      const first = await runWithState(true)
       expect(first.mails).toHaveLength(1)
       expect(first.result.Sent).toBe(1)
       expect(first.result.Error).toMatch(/Could not remove the change report cloud-change-reports\/backup-2026-11-06-020000\.json: .*403.*It was sent and is not sent again/)
       expect(first.delivered).toEqual(["cloud-change-reports/backup-2026-11-06-020000.json"])
-      const second = runWithState(true)
+      const second = await runWithState(true)
       expect(second.mails).toHaveLength(0)
       expect(second.result.Sent).toBe(0)
       expect(second.result.Error).toMatch(/Could not remove the change report cloud-change-reports\/backup-2026-11-06-020000\.json/)
       expect(JSON.parse(readFileSync(statePath, "utf8"))).toEqual(["cloud-change-reports/backup-2026-11-06-020000.json"])
       // Once the delete works, the note goes, nothing is sent again and the state forgets it.
-      const third = runWithState(false)
+      const third = await runWithState(false)
       expect(third.mails).toHaveLength(0)
       expect(third.deleted).toContain("cloud-change-reports/backup-2026-11-06-020000.json")
       expect(third.result.Error).toMatch(/^1 change report\(s\) were deleted unsent because they were older than 7 days/)
@@ -483,22 +489,22 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
       // nothing is sent or deleted, and the run stops with the lease error.
       const single = join(folder, "single.json")
       writeFileSync(single, JSON.stringify({ "backup-2026-11-06-020000.json": note("2026-11-06T02:14:00.000Z") }))
-      const leaseLost = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", deliverScript, "-NotesPath", single, "-TenantId", fixture.tenantId, "-LeaseFailAt", "3"], { encoding: "utf8", maxBuffer: 20_000_000 }))
+      const leaseLost = JSON.parse(await powershell.run([deliverScript, "-NotesPath", single, "-TenantId", fixture.tenantId, "-LeaseFailAt", "3"]))
       expect(leaseLost.downloads).toBe(1)
       expect(leaseLost.mails).toHaveLength(0)
       expect(leaseLost.deleted).toEqual([])
       expect(leaseLost.thrown).toMatch(/Failed to renew the state lease/)
       // A state that cannot be saved after a send stops the run too, after one last delete.
-      const saveLost = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", deliverScript, "-NotesPath", single, "-TenantId", fixture.tenantId, "-FailSave", "true"], { encoding: "utf8", maxBuffer: 20_000_000 }))
+      const saveLost = JSON.parse(await powershell.run([deliverScript, "-NotesPath", single, "-TenantId", fixture.tenantId, "-FailSave", "true"]))
       expect(saveLost.mails).toHaveLength(1)
       expect(saveLost.deleted).toEqual(["cloud-change-reports/backup-2026-11-06-020000.json"])
       expect(saveLost.thrown).toMatch(/state lease was lost/)
       // At least once: when the state save and the fallback delete both fail after Graph took the
       // mail, the run says the report may be sent again, and the next run sends it once more.
-      const bothFail = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", deliverScript, "-NotesPath", single, "-TenantId", fixture.tenantId, "-FailSave", "true", "-FailDelete", "true"], { encoding: "utf8", maxBuffer: 20_000_000 }))
+      const bothFail = JSON.parse(await powershell.run([deliverScript, "-NotesPath", single, "-TenantId", fixture.tenantId, "-FailSave", "true", "-FailDelete", "true"]))
       expect(bothFail.mails).toHaveLength(1)
       expect(bothFail.thrown).toMatch(/was sent but could neither be recorded in the watcher state nor deleted, so the next run may send it once more/)
-      const nextRun = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", deliverScript, "-NotesPath", single, "-TenantId", fixture.tenantId, "-StatePath", join(folder, "fresh-state.json")], { encoding: "utf8", maxBuffer: 20_000_000 }))
+      const nextRun = JSON.parse(await powershell.run([deliverScript, "-NotesPath", single, "-TenantId", fixture.tenantId, "-StatePath", join(folder, "fresh-state.json")]))
       expect(nextRun.mails.length).toBeLessThanOrEqual(1)
       expect(nextRun.deleted).toEqual(["cloud-change-reports/backup-2026-11-06-020000.json"])
       expect(nextRun.thrown).toBeNull()
@@ -507,8 +513,8 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
     }
   }, 60_000)
 
-  it("never sends a report twice when more sent reports than the state keeps cannot be deleted", () => {
-    const cloud = cloudReport({ values: false, actors: false })
+  it("never sends a report twice when more sent reports than the state keeps cannot be deleted", async () => {
+    const cloud = await cloudReport({ values: false, actors: false })
     const notes: Record<string, string> = {}
     for (let i = 0; i < 201; i++) {
       const name = `backup-2026-11-05-${String(10 + Math.floor(i / 60)).padStart(2, "0")}${String(i % 60).padStart(2, "0")}00`
@@ -519,12 +525,12 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
       const notesPath = join(folder, "notes.json")
       const statePath = join(folder, "state.json")
       writeFileSync(notesPath, JSON.stringify(notes))
-      const run = () => JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", deliverScript, "-NotesPath", notesPath, "-TenantId", fixture.tenantId, "-StatePath", statePath, "-FailDelete", "true"], { encoding: "utf8", maxBuffer: 50_000_000 }))
-      const first = run()
+      const run = async () => JSON.parse(await powershell.run([deliverScript, "-NotesPath", notesPath, "-TenantId", fixture.tenantId, "-StatePath", statePath, "-FailDelete", "true"]))
+      const first = await run()
       expect(first.mails).toHaveLength(200)
       expect(first.result).toMatchObject({ Sent: 200, Held: 1 })
       expect(first.delivered).toHaveLength(200)
-      const second = run()
+      const second = await run()
       // The 200 sent ones are only retried for deletion; the one held back still waits.
       expect(second.mails).toHaveLength(0)
       expect(second.result).toMatchObject({ Sent: 0, Held: 1 })
@@ -540,8 +546,8 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
     }
   }, 180_000)
 
-  it("warns when a report held at the state limit expires and is deleted unsent", () => {
-    const cloud = cloudReport({ values: false, actors: false })
+  it("warns when a report held at the state limit expires and is deleted unsent", async () => {
+    const cloud = await cloudReport({ values: false, actors: false })
     const notes: Record<string, string> = {}
     const delivered: string[] = []
     for (let i = 0; i < 200; i++) {
@@ -557,7 +563,7 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
       const statePath = join(folder, "state.json")
       writeFileSync(notesPath, JSON.stringify(notes))
       writeFileSync(statePath, JSON.stringify(delivered))
-      const run = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", deliverScript, "-NotesPath", notesPath, "-TenantId", fixture.tenantId, "-StatePath", statePath], { encoding: "utf8", maxBuffer: 50_000_000 }))
+      const run = JSON.parse(await powershell.run([deliverScript, "-NotesPath", notesPath, "-TenantId", fixture.tenantId, "-StatePath", statePath]))
       expect(run.mails).toHaveLength(0)
       expect(run.deleted).toHaveLength(201)
       expect(run.result.Expired).toBe(1)
@@ -567,8 +573,8 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
     }
   }, 180_000)
 
-  it("clips long tenant and policy names in the email fields so the watcher accepts the report", () => {
-    const cloud = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script, "-FixturePath", fixturePath, "-LongNames", "true"], { encoding: "utf8", maxBuffer: 20_000_000 })) as { email: { title: string; items: Array<{ title: string }> } }
+  it("clips long tenant and policy names in the email fields so the watcher accepts the report", async () => {
+    const cloud = JSON.parse(await powershell.run([script, "-FixturePath", fixturePath, "-LongNames", "true"])) as { email: { title: string; items: Array<{ title: string }> } }
     expect(cloud.email.title.length).toBe(400)
     expect(cloud.email.title.endsWith("...")).toBe(true)
     expect(Math.max(...cloud.email.items.map((item) => item.title.length))).toBe(600)
@@ -577,7 +583,7 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
       const notePath = join(folder, "note.json")
       writeFileSync(notePath, JSON.stringify({ schema: "tenuvault.cloud-change-report/v1", tenantId: fixture.tenantId, runId: "run-1", backupFolder: fixture.newer.name, createdAt: fixture.generatedAt, changes: 1, email: cloud.email, files: [] }))
       // Not refused: the mail fixture throws on a refused note.
-      const mail = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", mailScript, "-NotePath", notePath, "-TenantId", fixture.tenantId], { encoding: "utf8", maxBuffer: 20_000_000 }))
+      const mail = JSON.parse(await powershell.run([mailScript, "-NotePath", notePath, "-TenantId", fixture.tenantId]))
       expect(mail.title).toMatch(/^Changes in Contoso Contoso/)
       expect(mail.html).toContain("Policy Policy")
     } finally {
@@ -585,12 +591,12 @@ describe.runIf(Boolean(pwsh))("cloud change reports match the desktop app", () =
     }
   }, 60_000)
 
-  it("counts a note that is valid JSON but not a report as refused by the report checks", () => {
+  it("counts a note that is valid JSON but not a report as refused by the report checks", async () => {
     const folder = mkdtempSync(join(tmpdir(), "tenuvault-report-null-"))
     try {
       const notesPath = join(folder, "notes.json")
       writeFileSync(notesPath, JSON.stringify({ "backup-2026-11-06-020000.json": "null" }))
-      const out = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", deliverScript, "-NotesPath", notesPath, "-TenantId", fixture.tenantId], { encoding: "utf8", maxBuffer: 20_000_000 })) as { result: { Ignored: number; Messages: string[]; Error: string | null }; mails: unknown[]; deleted: string[] }
+      const out = JSON.parse(await powershell.run([deliverScript, "-NotesPath", notesPath, "-TenantId", fixture.tenantId])) as { result: { Ignored: number; Messages: string[]; Error: string | null }; mails: unknown[]; deleted: string[] }
       expect(out.result.Ignored).toBe(1)
       expect(out.mails).toHaveLength(0)
       expect(out.deleted).toEqual(["cloud-change-reports/backup-2026-11-06-020000.json"])
