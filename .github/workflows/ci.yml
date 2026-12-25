@@ -38,6 +38,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          cache: npm
+          cache-dependency-path: package-lock.json
 
       - name: Fetch pull request tips for change detection
         if: github.event_name == 'pull_request'
@@ -65,6 +67,19 @@ jobs:
 
       - name: Test the Settings Catalog script
         run: node --test .github/scripts/settings-catalog.test.mjs
+
+      # Seconds of checks that would otherwise fail only after the installer builds have started.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Check interface texts and translations
+        run: npm run translate
 
   linux:
     name: Linux tests and smoke
@@ -104,15 +119,6 @@ jobs:
 
       - name: Audit dependencies
         run: npm audit --audit-level=high
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Check interface texts and translations
-        run: npm run translate
 
       - name: Vet and test the MCP bridge
         working-directory: native/mcp-bridge
