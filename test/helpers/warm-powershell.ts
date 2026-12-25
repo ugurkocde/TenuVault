@@ -10,7 +10,8 @@ interface Host { child: ChildProcessWithoutNullStreams; waiting: Waiting[]; stop
  * Runs PowerShell test scripts in one process, because starting PowerShell and compiling a runbook again
  * for every case takes most of a case's time. Each run gets its own runspace (test/fixtures/warm-host.ps1).
  * Use a separate process where a test needs one: other environment variables, a kill or an exit code.
- * A script that takes longer than `timeout` ends the process; the next run starts a new one.
+ * Run one script at a time. A script that takes longer than `timeout` ends the process, and so does the next
+ * run when a script of a timed out case is still going, so a stalled script never fails another case.
  */
 export function warmPowerShell(pwsh: string, timeout = 25_000) {
   let host: Host | undefined
@@ -50,6 +51,7 @@ export function warmPowerShell(pwsh: string, timeout = 25_000) {
         if (value === undefined || /^-[A-Za-z]\w*$/.test(value)) parameters[name] = true
         else { parameters[name] = value; index++ }
       }
+      if (host?.waiting.length) host.stop("The next run started before this one finished.")
       const current = host ??= start()
       let timer: NodeJS.Timeout | undefined
       try {

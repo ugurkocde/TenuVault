@@ -42,6 +42,13 @@ describe.runIf(Boolean(pwsh))("shared PowerShell process for tests", () => {
     expect(await powershell.run([script("after", `"fine"`)])).toBe("fine\n")
   }, 30_000)
 
+  it("gives the next case a new process when a timed out case left its script running", async () => {
+    const powershell = open()
+    const abandoned = expect(powershell.run([script("abandoned", "Start-Sleep -Seconds 600")])).rejects.toThrow("The next run started")
+    expect(await powershell.run([script("next", `"fine"`)])).toBe("fine\n")
+    await abandoned
+  }, 30_000)
+
   it("closes while a script still runs", async () => {
     const powershell = open()
     const running = expect(powershell.run([script("sleeps", "Start-Sleep -Seconds 600")])).rejects.toThrow("The test file ended.")

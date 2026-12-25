@@ -27,7 +27,7 @@ const runScript = fileURLToPath(new URL("./fixtures/reports/cloud-report-run.ps1
 const deliverScript = fileURLToPath(new URL("./fixtures/reports/cloud-report-deliver.ps1", import.meta.url))
 const cappedScript = fileURLToPath(new URL("./fixtures/reports/capped-read.ps1", import.meta.url))
 
-const powershell = warmPowerShell(pwsh!)
+const powershell = warmPowerShell(pwsh!, 60_000)
 afterAll(() => powershell.close())
 // Starting PowerShell and compiling a runbook can take longer than 5 seconds on a busy machine.
 vi.setConfig({ testTimeout: 30_000 })

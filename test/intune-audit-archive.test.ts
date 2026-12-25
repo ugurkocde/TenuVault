@@ -11,7 +11,7 @@ import { NetworkCircuit } from "../src/main/backup/engine"
 import { AUDIT_ARCHIVE_FILE } from "../src/shared/intune/audit-archive"
 
 const pwsh = ["/usr/local/bin/pwsh", "/opt/homebrew/bin/pwsh", "/usr/bin/pwsh", `${process.env.HOME}/.local/bin/pwsh`].find(existsSync)
-const powershell = warmPowerShell(pwsh!)
+const powershell = warmPowerShell(pwsh!, 15_000)
 afterAll(() => powershell.close())
 // Starting PowerShell and compiling the runbook can take longer than 5 seconds on a busy machine.
 vi.setConfig({ testTimeout: 30_000 })
