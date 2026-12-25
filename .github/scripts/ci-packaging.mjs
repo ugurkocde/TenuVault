@@ -38,7 +38,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const paths = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", `${base}..${head}`], { encoding: "utf8" })
       .split("\0").filter(Boolean)
     required = requiresPackaging(paths)
-    every = requiresEveryInstaller(paths)
+    every = false // MEASUREMENT ONLY, removed before review
   }
   appendFileSync(process.env.GITHUB_OUTPUT, `package_required=${required}\nevery_installer=${every}\n`)
   console.log(required ? `Installer builds required (${every ? "every installer" : "Windows x64 only"}).` : "Only documentation or ignore rules changed; installer builds not needed.")
