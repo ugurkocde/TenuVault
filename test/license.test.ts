@@ -1,3 +1,5 @@
+import { allows, FEATURE_PLAN, planLabel, type Feature } from "../src/shared/plans"
+import { feedbackPlanLabel } from "../src/shared/feedback"
 import { ConnectionCapabilities } from "../src/main/auth/connection-capabilities"
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 import { prepareScheduledCoverage } from "../src/main/backup/schedule-prepare"
@@ -537,6 +539,45 @@ describe("LicenseService key activations", () => {
     await license.refreshAll()
     expect(entitled(license)).toBe(false)
     expect(license.status([TENANT]).tenants[0]).toMatchObject({ activated: false, message: expect.stringMatching(/revoked/) })
+  })
+
+  it.each([
+    ["msp", 5, "Enterprise"],
+    ["msp", 3, "Enterprise"],
+    ["msp", 10, "Enterprise"],
+    ["pro", 2, "Pro"],
+  ] as const)("preserves a signed %s key for %i tenants across restart and refresh", async (plan, tenants, label) => {
+    const claims = { plan, tenants }
+    answer = () => granted("act-a", claims, claims)
+    const active = service()
+    await active.setKey("TEST-LICENSE-KEY", [TENANT])
+    const check = (license: LicenseService) => {
+      expect(license.status([TENANT])).toMatchObject({ plan, tenantLimit: tenants, tenants: [{ entitled: true, plan, tenants, source: "key" }] })
+      const current = license.plan(TENANT)!
+      expect(planLabel(current)).toBe(label)
+      expect(feedbackPlanLabel(current)).toBe(label)
+      expect(allows(current, "auditLog")).toBe(true)
+      for (const feature of Object.keys(FEATURE_PLAN) as Feature[]) {
+        if (FEATURE_PLAN[feature] === "pro") expect(allows(current, feature), feature).toBe(true)
+      }
+      for (const feature of ["goldenStandards", "bulkActions", "crossTenant"] as const)
+        expect(allows(current, feature), feature).toBe(plan === "msp")
+    }
+    check(active)
+    const restarted = service()
+    check(restarted)
+    await restarted.refreshAll()
+    expect(calls.map(call => call.action)).toContain("refresh")
+    check(restarted)
+  })
+
+  it("keeps an organization-shared Enterprise entitlement without a local key", async () => {
+    const claims = { plan: "msp", tenants: 5 }
+    answer = () => granted("act-org", { ...claims, source: "tenant" }, claims)
+    await expect(service().requireEntitlement(TENANT)).resolves.toBe("msp")
+    expect(service().status([TENANT])).toMatchObject({
+      hasKey: false, tenants: [{ entitled: true, plan: "msp", source: "tenant" }],
+    })
   })
 
   it("picks up a plan and tenant quantity change for the same key on refresh", async () => {

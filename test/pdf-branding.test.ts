@@ -265,7 +265,7 @@ describe("PDF branding storage and plan enforcement", () => {
     const { policy: rules, branding } = policy({ a: "community", b: null })
     expect(rules.available()).toBe(false)
     expect(() => rules.set(BRANDING)).toThrow(PlanRequired)
-    expect(await withPlanError(() => rules.set(BRANDING))).toEqual({ planError: { code: "plan_required", message: expect.stringContaining("Pro and MSP"), upgrade: "pdfBranding" } })
+    expect(await withPlanError(() => rules.set(BRANDING))).toEqual({ planError: { code: "plan_required", message: expect.stringContaining("Pro and Enterprise"), upgrade: "pdfBranding" } })
     // Branding saved under an earlier plan stays stored but inactive, and can still be removed.
     branding.set(BRANDING)
     expect(rules.get()?.companyName).toBe("Fabrikam Security Services")

@@ -2,10 +2,11 @@
  * What each plan includes. The main process enforces it and the renderer uses it for
  * badges and upgrade prompts, so both always agree.
  *
- * Community is free for one tenant; Pro covers two tenants; MSP covers the subscribed
+ * Community is free for one tenant; Pro covers two tenants; Enterprise covers the subscribed
  * quantity. The licensing service enforces tenant counts; this file covers features.
  */
 
+// Enterprise uses "msp" in signed entitlements and cached licenses. Renaming it would invalidate existing keys.
 export type Plan = "community" | "pro" | "msp"
 
 export type Feature =
@@ -120,7 +121,7 @@ export function allows(plan: Plan, feature: Feature): boolean {
 }
 
 export function planLabel(plan: Plan): string {
-  return plan === "msp" ? "MSP" : plan === "pro" ? "Pro" : "Community"
+  return plan === "msp" ? "Enterprise" : plan === "pro" ? "Pro" : "Community"
 }
 
 /** The plain name of a feature, for previews of locked screens. */
@@ -130,15 +131,15 @@ export function featureName(feature: Feature): string {
 
 /**
  * How restoring a backup into another tenant is licensed: Pro restores into the other tenant of
- * its license (shared/other-tenant-restore.ts), MSP into any number of tenants.
+ * its license (shared/other-tenant-restore.ts), Enterprise into any number of tenants.
  */
-export const OTHER_TENANT_RESTORE_NOTE = "TenuVault Pro restores a backup into the other tenant of your Pro license, one target per run, as unassigned copies. MSP restores into any number of tenants. Upgrade on the License page."
+export const OTHER_TENANT_RESTORE_NOTE = "TenuVault Pro restores a backup into the other tenant of your Pro license, one target per run, as unassigned copies. Enterprise restores into any number of tenants. Upgrade on the License page."
 
 /** The message shown when a plan does not include a feature. */
 export function upgradeMessage(feature: Feature): string {
   if (feature === "otherTenantRestore") return OTHER_TENANT_RESTORE_NOTE
   const plan = FEATURE_PLAN[feature]
-  return `${FEATURE_NAMES[feature]}: included in TenuVault ${plan === "msp" ? "MSP" : "Pro and MSP"}. Upgrade on the License page.`
+  return `${FEATURE_NAMES[feature]}: included in TenuVault ${plan === "msp" ? "Enterprise" : "Pro and Enterprise"}. Upgrade on the License page.`
 }
 
 /** The retention that pruning applies: plans without customRetention keep the Community limit. */

@@ -65,7 +65,7 @@ export function requireOtherTenant(context: { tenantId: string; targetTenants: s
 /** Dev to Prod checks the same entitlement rule as single-target Copy to Tenants. */
 export function requireSourceTenant(context: { tenantId: string; deps: FeatureDeps; targetTenants: string[] }, sourceTenantId: unknown): string {
   const source = requireOtherTenant(context, sourceTenantId)
-  if (!context.deps.proPair(source, context.tenantId)) throw new FeatureError("Both tenants need an active Pro or MSP plan, including Pro trials.", 403)
+  if (!context.deps.proPair(source, context.tenantId)) throw new FeatureError("Both tenants need an active Pro or Enterprise plan, including Pro trials.", 403)
   return source
 }
 

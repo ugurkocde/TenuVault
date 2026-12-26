@@ -23,7 +23,7 @@ import type { KeyValueStore } from "../storage/secure-store"
  * TenuVault works with several tenants at once, so every tenant gets its own activation:
  * one Polar activation per (installation, tenant) pair, created the first time the tenant
  * is used. The service decides whether the key covers another tenant (Pro: two tenants,
- * MSP: the subscription quantity) and limits each tenant to five installations.
+ * Enterprise: the subscription quantity) and limits each tenant to five installations.
  */
 
 interface Entitlement {
@@ -162,7 +162,7 @@ export const COMMUNITY_RECHECK_MS = 6 * 60 * 60_000
 const LAPSED = new Set(["not_found", "revoked", "disabled", "expired", "tenant_not_licensed", "activation_mismatch"])
 
 export const communityLimit = (tenantId: string) =>
-  `TenuVault Community covers one tenant, and it is used for tenant ${tenantId}. Add a Pro or MSP license on the License page to use more tenants.`
+  `TenuVault Community covers one tenant, and it is used for tenant ${tenantId}. Add a Pro or Enterprise license on the License page to use more tenants.`
 
 export const LICENSE_REQUIRED =
   "A TenuVault license is required for this tenant. Add your license key on the License page, or start a free trial."
@@ -860,7 +860,7 @@ export class LicenseService {
       return publicClient ? { ...choice, publicClientProof: proof } : { ...choice, idToken: proof }
     }
     // The legacy server preserves the mapping when sharing is requested without proof.
-    // Explicit true also avoids the MSP default of removing an existing mapping.
+    // Explicit true also avoids the Enterprise default of removing an existing mapping.
     const choice = publicClient ? { shareWithTenant: true } : share === undefined ? {} : { shareWithTenant: share }
     if (!clientId || !guidPattern.test(clientId) || (publicClient && !supported)) return choice
     const idToken = await this.idToken(tenantId)

@@ -95,7 +95,7 @@ describe("tenant trial UI", () => {
       await render(createElement(TenantTrialNotices))
       expect(container.textContent).toContain("Trial ended")
       expect(container.textContent).toContain("Buy Pro")
-      await click("Buy MSP")
+      await click("Buy Enterprise")
       expect(state.open).toHaveBeenCalledWith("checkout", { source: "trial-end", plan: "msp" })
     })
 
@@ -540,7 +540,7 @@ describe("shared trial actions", () => {
     expect(text.indexOf("Buy Pro")).toBeLessThan(text.indexOf(label))
     expect(text.indexOf(label)).toBeLessThan(text.indexOf("Questions,"))
     const link = container.querySelector<HTMLAnchorElement>('a[href^="mailto:"]')!
-    expect(link.getAttribute("href")).toBe("mailto:support@tenuvault.com?subject=TenuVault%20Pro%3A%20quote%20or%20invoice")
+    expect(link.getAttribute("href")).toBe("mailto:support@tenuvault.com?subject=TenuVault%20Enterprise%3A%20quote%20or%20invoice")
     expect(link.href).not.toContain("body=")
     expect(link.href).not.toContain("contoso")
     await act(async () => link.click())

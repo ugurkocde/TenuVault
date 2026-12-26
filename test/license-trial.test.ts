@@ -49,17 +49,33 @@ describe("no-card trial request", () => {
 describe("Buy now checkout link", () => {
   it("points at the no-trial checkout of the licensing service", () => {
     expect(licenseCheckoutUrl(API, undefined, "trial-day-20")).toBe(`${API}/api/desktop-checkout?plan=pro&src=app-trial-day-20`)
-    expect(licenseCheckoutUrl(API, "msp", "license-page-trial")).toBe(`${API}/api/desktop-checkout?plan=msp&src=app-license-page-trial`)
+    expect(licenseCheckoutUrl(API, "msp", "license-page-trial")).toBe(`${API}/api/desktop-checkout?plan=msp&interval=yearly&src=app-license-page-trial`)
     expect(licenseCheckoutUrl(API, "enterprise", "a&b=c")).toBe(`${API}/api/desktop-checkout?plan=pro`)
   })
 
-  it("opens on yearly only when asked", () => {
+  it("opens Pro on yearly only when asked", () => {
     expect(licenseCheckoutUrl(API, "pro", "trial-ended", "yearly")).toBe(`${API}/api/desktop-checkout?plan=pro&interval=yearly&src=app-trial-ended`)
     expect(licenseCheckoutUrl(API, "pro", "trial-ended", "weekly")).toBe(`${API}/api/desktop-checkout?plan=pro&src=app-trial-ended`)
   })
 })
 
 describe("checkout for the trial's customer", () => {
+  it.each([
+    ["msp", undefined, "yearly"],
+    ["msp", "monthly", "yearly"],
+    ["pro", undefined, "monthly"],
+    ["pro", "monthly", "monthly"],
+    ["pro", "yearly", "yearly"],
+  ] as const)("uses the correct GET and POST interval for %s with %s", async (plan, interval, expected) => {
+    const params = new URL(licenseCheckoutUrl(API, plan, undefined, interval)).searchParams
+    expect(params.get("plan")).toBe(plan)
+    expect(params.get("interval")).toBe(expected === "monthly" ? null : "yearly")
+    const post = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => Response.json({ url: "https://example.org" }))
+    await trialCheckoutUrl(API, "token.sig", { plan, interval }, post)
+    expect(post.mock.calls[0]?.[1]?.method).toBe("POST")
+    expect(JSON.parse(String(post.mock.calls[0]?.[1]?.body))).toEqual({ token: "token.sig", plan, interval: expected })
+  })
+
   it("posts the trial token in the body and opens the checkout the service answers with", async () => {
     const fetchMock = vi.fn(async () => Response.json({ url: "https://polar.sh/checkout/abc" }))
     const url = await trialCheckoutUrl(API, "token.sig", { plan: "pro", interval: "yearly", source: "trial-ended" }, fetchMock as unknown as typeof fetch)

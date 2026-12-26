@@ -10,13 +10,13 @@ export function licenseBuyUrl(url: string, source?: unknown): string {
 
 /**
  * "Buy now": the licensing service's checkout route, which asks for payment right away
- * instead of starting another trial. Monthly and yearly are offered on the checkout page;
+ * instead of starting another trial. Enterprise is yearly only. For Pro,
  * interval says which is selected first.
  */
 export function licenseCheckoutUrl(apiBase: string, plan: unknown, source?: unknown, interval?: unknown): string {
   const url = new URL("/api/desktop-checkout", apiBase)
   url.searchParams.set("plan", plan === "msp" ? "msp" : "pro")
-  if (interval === "yearly") url.searchParams.set("interval", "yearly")
+  if (plan === "msp" || interval === "yearly") url.searchParams.set("interval", "yearly")
   if (typeof source === "string" && SOURCE.test(source)) url.searchParams.set("src", `app-${source}`)
   return url.href
 }
@@ -39,7 +39,7 @@ export async function trialCheckoutUrl(
       body: JSON.stringify({
         token,
         plan: options.plan === "msp" ? "msp" : "pro",
-        interval: options.interval === "yearly" ? "yearly" : "monthly",
+        interval: options.plan === "msp" || options.interval === "yearly" ? "yearly" : "monthly",
         ...(typeof options.source === "string" && SOURCE.test(options.source) ? { src: `app-${options.source}` } : {}),
       }),
       redirect: "error",

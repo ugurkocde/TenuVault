@@ -1,3 +1,4 @@
+import english from "../src/renderer/locales/en.json"
 import { describe, expect, it, vi } from "vitest"
 import { planGuard, requiredFeature, requiredFeatures } from "../src/main/api/plan-gates"
 import { backupRoutes } from "../src/main/api/desktop-routes"
@@ -11,12 +12,26 @@ const OTHER = "22222222-2222-2222-2222-222222222222"
 const CLIENT = "33333333-3333-3333-3333-333333333333"
 
 describe("Plan features", () => {
+  it("reserves MSP in English for managed service providers", () => {
+    const mentions: string[] = []
+    function visit(node: object, prefix = "") {
+      for (const [key, value] of Object.entries(node)) {
+        const path = prefix + key
+        if (typeof value === "string") {
+          if (value.includes("MSP")) mentions.push(path)
+        } else visit(value, path + ".")
+      }
+    }
+    visit(english)
+    expect(mentions.sort()).toEqual(["hubs.reusableVersionedGoldenStandardsFor", "known.scripts.entraTenantIdGuidTo"])
+  })
+
   it("gives Pro every Pro feature and keeps MSP features for MSP", () => {
     expect(allows("community", "fullRestore")).toBe(false)
     expect(allows("pro", "fullRestore")).toBe(true)
     expect(allows("pro", "crossTenant")).toBe(false)
     expect(allows("msp", "crossTenant")).toBe(true)
-    expect(upgradeMessage("crossTenant")).toMatch(/included in TenuVault MSP/)
+    expect(upgradeMessage("crossTenant")).toMatch(/included in TenuVault Enterprise/)
   })
 })
 

@@ -15,7 +15,7 @@ describe("feature plan dialogs", () => {
   it("opens for a 402 feature error and retains the original message", () => {
     const listener = vi.fn()
     const unsubscribe = subscribePlanDialog(listener)
-    const error = new FeatureApiError("The selected action is included in TenuVault Pro and MSP.", 402, "fullRestore")
+    const error = new FeatureApiError("The selected action is included in TenuVault Pro and Enterprise.", 402, "fullRestore")
     expect(showFeaturePlanError(error)).toBe(true)
     expect(planDialogError()).toBe(error)
     expect(listener).toHaveBeenCalledOnce()

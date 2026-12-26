@@ -35,7 +35,7 @@ vi.mock("@desktop/lib/license", () => ({
   useLicense: () => ({ status: state.status }),
   tenantLicense: () => null,
   tenantPlan: () => null,
-  planName: (plan: string | null) => (plan === "msp" ? "MSP" : plan === "pro" ? "Pro" : "Community"),
+  planName: (plan: string | null) => (plan === "msp" ? "Enterprise" : plan === "pro" ? "Pro" : "Community"),
   formatDate: () => "",
 }))
 vi.mock("@desktop/components/RunBackupDialog", () => ({ RunBackupDialog: () => null }))
@@ -48,7 +48,7 @@ describe("Overview tenant counts", () => {
     state.status = licenseStatus({ hasKey: true, keyState: "active", plan: "msp", tenantLimit: 5 })
     const markup = renderToStaticMarkup(createElement(OverviewPage))
     expect(markup).toContain("of 2 connected")
-    expect(markup).toContain("MSP covers 5 tenants")
+    expect(markup).toContain("Enterprise covers 5 tenants")
   })
 
   it.each([

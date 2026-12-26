@@ -293,7 +293,7 @@ export class McpClientSetupService {
     if (mcpValidatedPatch.enabled && !mcpPreviousConfig.enabled) {
       const selected = mcpValidatedPatch.allowedTenantIds
       if (!selected?.length || selected.some(id => !eligible.includes(id))) {
-        throw new Error("Choose at least one signed-in tenant covered by Pro, a Pro trial or MSP.")
+        throw new Error("Choose at least one signed-in tenant covered by Pro, a Pro trial or Enterprise.")
       }
     }
     const mcpNextConfig: McpConfig = {

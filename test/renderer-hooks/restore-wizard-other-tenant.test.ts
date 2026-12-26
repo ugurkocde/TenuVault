@@ -76,8 +76,8 @@ it("offers Pro a copy into the other tenant of its license and restores unassign
   // Every other tenant is shown with the MSP badge and cannot be chosen.
   const msp = where.querySelector<HTMLElement>('[data-testid="msp-destinations"]')!
   expect(msp.textContent).toContain("Fabrikam")
-  expect(msp.textContent).toContain("MSP")
-  expect(msp.textContent).toContain("Restoring into any number of tenants is included in MSP.")
+  expect(msp.textContent).toContain("Enterprise")
+  expect(msp.textContent).toContain("Restoring into any number of tenants is included in Enterprise.")
   expect(where.querySelectorAll('input[type="checkbox"]')).toHaveLength(1)
   expect(container.textContent).toContain("TenuVault Pro restores a backup into the other tenant of your Pro license")
   await act(async () => where.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())

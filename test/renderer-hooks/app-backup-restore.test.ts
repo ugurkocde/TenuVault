@@ -126,7 +126,7 @@ it("does not retry after leaving while the disclaimer is pending", async () => {
 })
 
 describe("restore into another tenant on the destination's plan", () => {
-  const note = "Restoring into another tenant is included in TenuVault Pro and MSP for that tenant."
+  const note = "Restoring into another tenant is included in TenuVault Pro and Enterprise for that tenant."
   const options = () => [...document.querySelectorAll("option")].map(o => o.textContent)
   it("defaults to the source tenant, lists it first and restores there on Community without a plan note", async () => {
     license.status = statusWith(tenantStatus(target, "community", false))
@@ -178,9 +178,9 @@ describe("restore into another tenant on the destination's plan", () => {
   })
   it("shows the plan dialog when the main process refuses another tenant", async () => {
     // The status still shows Pro, but the plan on record changed before the restore started.
-    api.restore.mockRejectedValue(new FeatureApiError("Restoring an App Backup installer into another tenant: included in TenuVault Pro and MSP. Upgrade on the License page.", 402, "appRestoreOtherTenant"))
+    api.restore.mockRejectedValue(new FeatureApiError("Restoring an App Backup installer into another tenant: included in TenuVault Pro and Enterprise. Upgrade on the License page.", 402, "appRestoreOtherTenant"))
     await mount(); await selectTarget(); await confirm(); await act(async () => button("Restore unassigned app").click())
-    expect(document.body.textContent).toContain("Included in TenuVault Pro and MSP")
+    expect(document.body.textContent).toContain("Included in TenuVault Pro and Enterprise")
     expect(document.body.textContent).not.toContain("No assignments were added")
   })
 })

@@ -164,7 +164,7 @@ describe("sidebar plan badges for paid screens", () => {
       expect(link.textContent).toBe(`${name}Pro`)
     }
     // Screens Community has carry no badge.
-    for (const href of ["/portal/dashboard", "/portal/tenants", "/portal/backup", "/portal/drift", "/portal/oib"]) expect(sidebarLink(container, href).textContent).not.toMatch(/Pro$|MSP$/)
+    for (const href of ["/portal/dashboard", "/portal/tenants", "/portal/backup", "/portal/drift", "/portal/oib"]) expect(sidebarLink(container, href).textContent).not.toMatch(/Pro$|Enterprise$/)
   })
 
   it("shows no badge on Pro or MSP, where every one of those screens is included", async () => {

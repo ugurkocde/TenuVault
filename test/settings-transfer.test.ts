@@ -878,7 +878,7 @@ describe("schedules as the scheduler runs them", () => {
     expect(find(daily, `${TENANT}:schedule`)).toMatchObject({ status: "change", note: "On Community, this schedule runs once a week." })
     const azure = machine([{ tenantId: TENANT, storage: "azure" }], { [TENANT]: "community" })
     const weekly = azure.transfer.open(file({ tenants: [{ tenantId: TENANT, schedule: { enabled: true, frequency: "weekly", time: "04:00", weekday: 2 } }] }), "system")
-    expect(find(weekly, `${TENANT}:schedule`)?.note).toContain("paused until it is on Pro or MSP")
+    expect(find(weekly, `${TENANT}:schedule`)?.note).toContain("paused until it is on Pro or Enterprise")
   })
 })
 

@@ -612,7 +612,7 @@ async function bootstrap(): Promise<void> {
   const backupAccess = backupAuthorization({
     license,
     tokenFor: (tenantId, clientId, scope, forceRefresh) => tokenFor(tenantId, clientId, scope, forceRefresh),
-    // Community keeps 30 days of history; Pro and MSP keep what the admin chooses (0 keeps everything).
+    // Community keeps 30 days of history; Pro and Enterprise keep what the admin chooses (0 keeps everything).
     retentionDays: (tenantId) => effectiveRetentionDays(preferences.get().retentionDays, license.plan(tenantId)),
   })
   const { authorizeTenant } = backupAccess
@@ -1715,7 +1715,7 @@ async function bootstrap(): Promise<void> {
     if (!headless) tray.refresh()
     void reconcileBackgroundLaunch()
   }, () => new Date(), (tenantId) => scheduledCoverage(license, tenantId, tenantProfile(tenantId), connections.needsSignInMethod(tenantId)), async () => { await prepareCoverage(scheduler); pushLicense() }, (tenantId) => {
-    notifyAndOpen(say("Backup schedule now weekly"), `${tenantProfile(tenantId)?.name ?? say("This tenant")}: ${say("Runs weekly on Community. Daily and flexible schedules need Pro or MSP.")}`)
+    notifyAndOpen(say("Backup schedule now weekly"), `${tenantProfile(tenantId)?.name ?? say("This tenant")}: ${say("Runs weekly on Community. Daily and flexible schedules need Pro or Enterprise.")}`)
   }, (tenantId, reason) => {
     if (reason === "choice") { pushLicense(); return }
     if (reason === "signInMethod") {
@@ -2984,7 +2984,7 @@ async function bootstrap(): Promise<void> {
     if (process.platform !== "win32" || __TV_LAB_BUILD__) throw new Error("Shared scheduling requires a Windows installation.")
     const id = connectedTenant(tenant).toLowerCase()
     const token = license.entitlementToken(id)
-    if (!token && action.action !== "read" && action.action !== "discard") throw new Error("Activate Pro or MSP for this tenant first.")
+    if (!token && action.action !== "read" && action.action !== "discard") throw new Error("Activate Pro or Enterprise for this tenant first.")
     const send = (request: ManagedAction) => managed.request(id, request, token)
     if (action.action === "save") {
       const profile = tenantProfile(id)!

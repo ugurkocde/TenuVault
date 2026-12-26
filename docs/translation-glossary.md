@@ -4,7 +4,7 @@ Terms for the interface texts in `src/renderer/locales`. They follow the wording
 
 ## Never translated
 
-TenuVault, Microsoft, Intune, Microsoft Graph, Graph, Entra ID, Microsoft Entra, Conditional Access, Defender, Autopilot, Azure, Azure Automation, Automation account, Runbook, PowerShell, Windows, macOS, iOS, Android, Teams, CIS, CIS Benchmarks, CIS Certified, OpenIntuneBaseline, OIB, Essential Eight, NCSC, ISO, NIST, MCP, Claude, GitHub, Community, Pro, MSP, Backup Reader, Multi Admin Approval, Win32, OMA-URI, JSON, CSV, PDF, HMAC, Webhook, Key Vault, AWS, S3, Object Lock, permission names such as `Group.ReadWrite.All`, codes such as AADSTS50076.
+TenuVault, Microsoft, Intune, Microsoft Graph, Graph, Entra ID, Microsoft Entra, Conditional Access, Defender, Autopilot, Azure, Azure Automation, Automation account, Runbook, PowerShell, Windows, macOS, iOS, Android, Teams, CIS, CIS Benchmarks, CIS Certified, OpenIntuneBaseline, OIB, Essential Eight, NCSC, ISO, NIST, MCP, Claude, GitHub, Community, Pro, Enterprise, MSP (managed service provider), Backup Reader, Multi Admin Approval, Win32, OMA-URI, JSON, CSV, PDF, HMAC, Webhook, Key Vault, AWS, S3, Object Lock, permission names such as `Group.ReadWrite.All`, codes such as AADSTS50076.
 
 ## Address and buttons
 
@@ -118,7 +118,7 @@ TenuVault, Microsoft, Intune, Microsoft Graph, Graph, Entra ID, Microsoft Entra,
 | Global Administrator | Globaler Administrator | Administrateur général | Administrador global | Globale beheerder | Genel Yönetici |
 | license / license key | Lizenz / Lizenzschlüssel | licence / clé de licence | licencia / clave de licencia | licentie / licentiesleutel | lisans / lisans anahtarı |
 | trial | Testphase | essai | prueba | proefperiode | deneme sürümü |
-| plan (Community, Pro, MSP) | Plan | formule | plan | abonnement | plan |
+| plan (Community, Pro, Enterprise) | Plan | formule | plan | abonnement | plan |
 | Governance / Operations / Oversight | Governance / Betrieb / Kontrolle | Gouvernance / Opérations / Supervision | Gobernanza / Operaciones / Supervisión | Governance / Beheer / Toezicht | İdare / İşlemler / Gözetim |
 | Protect (menu) | Schützen | Protéger | Proteger | Beschermen | Koruma |
 | Copy to Tenants | In Mandanten kopieren | Copier vers des locataires | Copiar a inquilinos | Kopiëren naar tenants | Kiracılara Kopyala |

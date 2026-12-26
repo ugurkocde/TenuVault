@@ -137,7 +137,7 @@ const comparisonSummary = (record: ReturnType<typeof listComparisons>[number]) =
 }
 
 /**
- * /api/custom-baselines (Pro and MSP, feature customBaselines). `list` and `get` return stored
+ * /api/custom-baselines (Pro and Enterprise, feature customBaselines). `list` and `get` return stored
  * records on every plan (after bookkeeping of change-set outcomes), so baselines, versions,
  * deployments and comparisons stay readable after a downgrade. `get` adds setting names from the
  * published Settings Catalog (`settingNames`, and named version settings); it never calls Graph.
@@ -149,7 +149,7 @@ const comparisonSummary = (record: ReturnType<typeof listComparisons>[number]) =
  *
  * Tenant isolation: a baseline belongs to the tenant it was created in. `deploy` into another
  * tenant runs with that tenant as `tenantId`, names the baseline's tenant in `sourceTenantId`
- * and in `targetTenants` (so its plan is checked); both tenants need an active Pro or MSP
+ * and in `targetTenants` (so its plan is checked); both tenants need an active Pro or Enterprise
  * entitlement, including Pro trials. Preview, approve and apply of such a deployment check that
  * pair again; reject and rollbacks do not, so a deployment can still be cancelled or undone after
  * the baseline's tenant loses its plan.
@@ -163,7 +163,7 @@ export function routes(deps: FeatureDeps, sources: CustomBaselineSources = defau
     const rollback = getChangeSet(deps, context.tenantId, text(context.body, "changeSetId", 100)).kind === "rollback"
     if (owner !== context.tenantId && !rollback) {
       if (!deps.tenants().some((id) => id.toLowerCase() === owner)) throw new FeatureError("The baseline's tenant is no longer connected to this app.", 403)
-      if (!deps.proPair(owner, context.tenantId)) throw new FeatureError("Both tenants need an active Pro or MSP plan, including Pro trials.", 403)
+      if (!deps.proPair(owner, context.tenantId)) throw new FeatureError("Both tenants need an active Pro or Enterprise plan, including Pro trials.", 403)
     }
     return action(context)
   }
