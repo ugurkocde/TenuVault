@@ -98,6 +98,8 @@ export interface ApplyInput {
    * marks the change set stale and nothing is written.
    */
   dependencyCheck?: () => Promise<string[]>
+  /** One-step approval must not consume a later, different review. */
+  targetFingerprint?: string
   /**
    * "new" (the default) runs the full pre-change backup and fails closed. "none" skips it and
    * is accepted only for Sync change sets of kind "change"; the pre-change capture still runs,
@@ -147,6 +149,7 @@ export interface OperationPreview {
   warnings: string[]
   irreversible: string[]
   /** Direct assignments now and after the write, when the operation sets them. `current` is null when they could not be read. */
+  retainedAssignments?: Item[] | null
   assignments?: { current: Item[] | null; proposed: Item[]; same: boolean }
   result: OperationResult
 }
@@ -531,13 +534,15 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
       blockers,
       warnings,
       irreversible: irreversibleSteps(operation),
+      ...(record.origin.workflow === "cis-remediation" && operation.action !== "create"
+        ? { retainedAssignments: Array.isArray(observed.snapshot?.assignments) ? observed.snapshot.assignments as Item[] : null } : {}),
       ...(operation.setsAssignments ? { assignments: previewAssignments(type, observed.snapshot, entries[operation.key]?.assignments ?? []) } : {}),
       result: record.results[operation.key] ?? emptyResult(),
     })
   }
   const blockers = [...new Set([...(problem ? [problem] : []), ...operations.flatMap((operation) => operation.blockers)])]
   // The review of these types names whom a write reaches. Without the names it shows the IDs.
-  const reached = operations.filter((operation) => READ_IN_FULL.has(operation.folder)).flatMap((operation) => [...(operation.assignments?.current ?? []), ...(operation.assignments?.proposed ?? [])])
+  const reached = operations.flatMap(operation => operation.retainedAssignments ?? (READ_IN_FULL.has(operation.folder) ? [...(operation.assignments?.current ?? []), ...(operation.assignments?.proposed ?? [])] : []))
   const names = reached.length ? await assignmentNames(graph, reached, []).catch(() => ({})) : undefined
   const targetFingerprint = combinedFingerprint(fingerprints)
   const review = record.review
@@ -581,22 +586,25 @@ export async function approveChangeSet(deps: FeatureDeps, tenantId: string, id: 
   if (input.targetFingerprint !== preview.targetFingerprint) throw new FeatureError("The target tenant changed since your preview. Preview again before approving.", 409)
   requireCisChangeSetEnabled(record.origin.workflow, tenantId, recovery)
   const at = deps.now().toISOString()
-  const approved = deps.records.update<ChangeSetRecord>(DOMAINS.changeSets, tenantId, id, (current) => ({
-    ...current,
-    status: "approved",
-    summary: `Approved by ${input.reviewer?.trim() || actor || "an administrator"}; not applied yet.`,
-    review: {
-      decision: "approved",
-      contentHash: record.contentHash,
-      targetFingerprint: preview.targetFingerprint,
-      operationFingerprints: Object.fromEntries(preview.operations.map((operation) => [operation.key, operation.fingerprint])),
-      observedAt: preview.observedAt,
-      reviewer: input.reviewer?.trim() || actor,
-      actor,
-      note: input.note?.trim() || null,
-      decidedAt: at,
-    },
-  }), { actor, reason: "Approved the reviewed content and target state" })!
+  const approved = deps.records.update<ChangeSetRecord>(DOMAINS.changeSets, tenantId, id, (current) => {
+    if (current.status !== record.status || current.contentHash !== record.contentHash || current.attempts !== record.attempts || current.review?.decidedAt !== record.review?.decidedAt) throw new FeatureError("The change set changed while the apply started. Review it again.", 409)
+    return {
+      ...current,
+      status: "approved",
+      summary: `Approved by ${input.reviewer?.trim() || actor || "an administrator"}; not applied yet.`,
+      review: {
+        decision: "approved",
+        contentHash: record.contentHash,
+        targetFingerprint: preview.targetFingerprint,
+        operationFingerprints: Object.fromEntries(preview.operations.map((operation) => [operation.key, operation.fingerprint])),
+        observedAt: preview.observedAt,
+        reviewer: input.reviewer?.trim() || actor,
+        actor,
+        note: input.note?.trim() || null,
+        decidedAt: at,
+      },
+    }
+  }, { actor, reason: "Approved the reviewed content and target state" })!
   await recordGovernanceAudit(deps, tenantId, actor, { eventType: AuditEventType.CHANGE_SET_APPROVED, action: "Approve change set", resourceId: record.id, resourceName: record.title, link: decidingLink(record.origin.workflow), details: { workflow: record.origin.workflow, originRecordId: record.origin.recordId, changeSetId: record.id, reviewer: input.reviewer?.trim() || actor, note: input.note?.trim() || null, operations: record.operations.length } })
   return approved
 }
@@ -792,6 +800,7 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
     if (record.status === "applied") throw new FeatureError("This change set was already applied and verified.", 409)
     const review = record.review
     if (!review || review.decision !== "approved") throw new FeatureError("This change set is not approved.", 409)
+    if (input.targetFingerprint !== undefined && (record.attempts !== 0 || review.targetFingerprint !== input.targetFingerprint)) throw new FeatureError("The target tenant changed since your preview. Preview again before approving.", 409)
     // A change set approved before a type lost its restore capability is refused whole, before anything is claimed or written.
     for (const operation of record.operations) {
       const unsupported = unsupportedReason(operation.folder, operation.action)

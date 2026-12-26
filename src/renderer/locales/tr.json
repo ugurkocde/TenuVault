@@ -2011,6 +2011,13 @@
     "frameworkNameComparisonIsReady": "{{frameworkName}} karşılaştırması hazır."
   },
   "frameworks": {
+    "hubUnknown": "Yeniden denemeden önce düzeltme geçmişini kontrol edin. Yazma sonucu bilinmiyor.",
+    "hubIncomplete": "Değişikliğin veya atama kapsamının tamamı gösterilemedi. Devam etmeden önce Intune’da inceleyin.",
+    "hubConflict": "{{policies}} içindeki farklı değerler, atamalar örtüştüğünde Intune’da çakışmaya neden olabilir.",
+    "hubNoPolicy": "Değiştirilemiyor. Mevcut ilkelerde bu ayar yok.",
+    "hubReplace": "Farklı olan her ilkedeki ayarı değiştirin ve atamalarını koruyun.",
+    "hubNew": "Seçili ayarlarla başlangıçta atanmamış yeni bir ilke oluşturun.",
+    "hubFix": "Düzelt",
     "hubRemediate": "Düzelt",
     "hubUnderstand": "Anla",
     "hubAssess": "Değerlendir",
@@ -4821,7 +4828,8 @@
       "aSelectedFindingIsNot": "Seçilen bir bulgu bu değerlendirmenin parçası değil.",
       "aSelectedFindingNamesAn": "Seçilen bir bulgu geçersiz bir kiracı ilkesi belirtiyor.",
       "aTenantPolicyCouldNot": "Bir kiracı ilkesi okunamadı. {{message1}}",
-      "assessmentFindingsAreRequired": "Değerlendirme bulguları gerekli.",
+      "confirmationIsRequired": "Onay gerekiyor.",
+      "theSavedAssessmentDoesNot": "Kayıtlı değerlendirme bu seçimle eşleşmiyor. Değerlendirmeyi yeniden çalıştırın.",
       "benchmarkPoliciesReadyForReview": "{{1}} kıyaslama ilkesi incelemeye hazır. Yeni ilkeler atanmamış olarak oluşturulur.",
       "benchmarkPolicyReadyForReview": "{{1}} kıyaslama ilkesi incelemeye hazır. Yeni ilkeler atanmamış olarak oluşturulur.",
       "blockedChangeSetCouldNot": "Engellendi: değişiklik kümesi oluşturulamadı",

@@ -1,3 +1,4 @@
+import { FixDialog } from "../features/cis-hub/FixDialog"
 import { CisFindingRow, targetingText } from "../features/cis-hub/CisFindingRow"
 import { CisHome, TrendSparkline } from "../features/cis-hub/CisHome"
 import { type UiKey, UiText, uiKnown, uiLanguage, uiLocale, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
@@ -475,6 +476,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
   const [errorAt, setErrorAt] = useState<ActionArea>("compare")
   const [packRetry, setPackRetry] = useState<{ benchmark: CisBenchmark; level: 1 | 2 } | null>(null)
   const [setupRequested, setSetupRequested] = useState(false)
+  const [fix, setFix] = useState<{ runId: string; findings: Finding[] } | null>(null)
   const [remediationFocus, setRemediationFocus] = useState<{ id: string; at: number } | null>(null)
   // When a remediation or rollback was last applied: results assessed before it are out of date.
   const [appliedAt, setAppliedAt] = useState<string | null>(null)
@@ -1458,7 +1460,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
             <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs tabular-nums text-gray-600">{ui("frameworks.countFindings", { count: group.total })}</span>
             <span className="text-xs text-gray-500">{statusMixLabel(group.counts)}</span>
           </h4>
-          <div className="mt-1 divide-y divide-gray-100">{group.findings.map(f => <CisFindingRow key={f.key} finding={f} names={settingNames} excluded={excludedKeys.has(f.key)} recommendations={recommendationsForFinding(policies, f)} disabled={!!busy || !!creation || historical} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}</div>
+          <div className="mt-1 divide-y divide-gray-100">{group.findings.map(f => <CisFindingRow key={f.key} finding={f} names={settingNames} onFix={canRemediate && !historical && !outOfDate ? () => setFix({ runId: assessment.runId, findings: [f] }) : undefined} excluded={excludedKeys.has(f.key)} recommendations={recommendationsForFinding(policies, f)} disabled={!!busy || !!creation || historical} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}</div>
         </section>)}</div> : <>
         <div className="space-y-2">{findings.slice(page * 50, (page + 1) * 50).map(f => <FindingRow key={f.key} finding={f} disabled={!!busy || !!creation || historical || (!!framework.comparisonOnly && framework.id !== "cis-benchmarks")} remediable={framework.id === "cis-benchmarks"} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}</div>
         {findings.length > 50 && <div className="mt-4 flex items-center justify-between gap-3"><button className={button} disabled={page === 0} onClick={() => setPage(page - 1)}>{ui("common.previous")}</button><span className="text-sm text-gray-500">{ui("common.pagePageOfPages", { page: page + 1, pages: Math.ceil(findings.length / 50) })}</span><button className={button} disabled={(page + 1) * 50 >= findings.length} onClick={() => setPage(page + 1)}>{ui("common.next")}</button></div>}
@@ -1466,7 +1468,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
         {!findings.length && <p role="status" className="py-6 text-center text-sm text-gray-500">{searching ? ui("frameworks.noFindingsMatchTheSearch") : ui("common.noFindingsInThisCategory")}</p>}
         {readiness && selected.size > 0 && <div role="region" aria-label={ui("frameworks.selectedFindings")} className="sticky bottom-4 z-10 mt-4 flex flex-wrap items-center gap-3 rounded-3xl border border-gray-200 bg-white px-5 py-3 shadow-lg">
           <span className="text-sm font-medium text-gray-800">{ui("common.countSelected", { count: selected.size })}{hiddenSelectedText && <span className="font-normal text-amber-800">, {hiddenSelectedText} <button type="button" className="font-medium underline" onClick={showAllFindings}>{ui("frameworks.showAllFindings")}</button></span>}</span>
-          {canRemediate && <button type="button" className={primary} onClick={() => document.getElementById("cis-deploy-title")?.focus()}>{ui("cisRemediation.remediateOrDeployFromThese")}</button>}
+          {canRemediate && !historical && !outOfDate && <button type="button" className={primary} disabled={!!busy || !excludable.length} onClick={() => setFix({ runId: assessment.runId, findings: chosen.filter(f => isSelectableFinding(f) && !excludedKeys.has(f.key)) })}>{ui("frameworks.hubFix")}</button>}
           <span className="ml-auto flex gap-2">
             {!allDeviatingSelected && <button type="button" className={button} disabled={!!busy || historical} onClick={selectAllDeviating}>{ui("frameworks.selectAllDeviatingDeviatingKeys", { deviatingKeysCount: deviatingKeys.length })}</button>}
             <button type="button" className={button} disabled={!!busy || historical} onClick={() => { setSelected(new Set()); setPreview(false); setConfirmed(false) }}>{ui("common.clear")}</button>
@@ -1496,6 +1498,9 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
         : <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t pt-4"><p className="text-sm text-gray-600">{ui("frameworks.countMissingRootSettingsSelected", { count: chosen.length })} · {ui("common.countNewPolicies", { count: payloads.length })}{hiddenSelectedText && ` · ${hiddenSelectedText}`}</p><button className={primary} disabled={!chosen.length || !!busy || !!creation || historical} onClick={() => { setPreview(true); setConfirmed(false) }}>{ui("frameworks.previewRecommendedPolicies")}</button></div>}
       </>}
     </section>}
+    {canRemediate && selectedTenant && assessment && fix?.runId === assessment.runId && !historical &&
+      <FixDialog tenant={selectedTenant} assessment={assessment} policies={policies} findings={fix.findings} names={settingNames}
+        onApplied={setAppliedAt} onClose={id => { setFix(null); if (id) setRemediationFocus({ id, at: Date.now() }) }} />}
     {isCis && !cisPreview && <CisCertificationNote />}
     {(contentStage === "setup" || contentStage === "results") && selectedTenant && credentials && <CisRemediationHistory canRemediate={canRemediate} tenant={selectedTenant} focus={remediationFocus} onApplied={setAppliedAt} />}
     {isCis && contentStage === "results" && savedBlock}

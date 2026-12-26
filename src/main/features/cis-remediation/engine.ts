@@ -62,6 +62,7 @@ export interface PlanCisInput {
   policies: unknown
   findings: Finding[]
   selectedFindingKeys?: string[]
+  createFindingKeys?: string[]
   selectedPolicyIndexes?: number[]
 }
 
@@ -188,6 +189,7 @@ export async function planCisRemediation(deps: FeatureDeps, tenantId: string, in
   const findings = Array.isArray(input.findings) ? input.findings : []
   const whole = Array.isArray(input.selectedPolicyIndexes) && input.selectedPolicyIndexes.length > 0
   const findingKeys = new Set(input.selectedFindingKeys ?? [])
+  const createKeys = new Set(input.createFindingKeys ?? [])
   if (whole && findingKeys.size) throw new FeatureError("Select either findings or whole benchmark policies, not both.")
   if (!whole && !findingKeys.size) throw new FeatureError("Select deviating findings or whole benchmark policies.")
   const type = typeForFolder("ConfigurationPolicies")!
@@ -214,7 +216,7 @@ export async function planCisRemediation(deps: FeatureDeps, tenantId: string, in
       // The same rule the per-recommendation remediation indication shows (cis-certification.ts).
       if (findingRemediation(finding.status) !== "remediable") throw new FeatureError("Only deviating findings (Different or Missing) can be remediated. Present findings need no change and Review findings need a profile choice first.")
       if (!policies[finding.policyIndex]?.settings[finding.settingIndex]) throw new FeatureError("A selected finding does not match the benchmark pack.")
-      const observed = finding.status === "Different" ? [...new Set(finding.observed.map((observation) => observation.policyId))] : []
+      const observed = finding.status === "Different" && !createKeys.has(key) ? [...new Set(finding.observed.map((observation) => observation.policyId))] : []
       // Missing settings, and a Different finding with no observation, go into the new policy of their pack policy.
       if (!observed.length) creates.set(finding.policyIndex, [...(creates.get(finding.policyIndex) ?? []), finding])
       for (const policyId of observed) {
@@ -336,7 +338,7 @@ export async function approveCisRemediation(deps: FeatureDeps, tenantId: string,
   return approveChangeSet(deps, tenantId, deployment.changeSetId, input, actor)
 }
 
-export async function applyCisRemediation(deps: FeatureDeps, tenantId: string, id: string, input: { contentHash: string; confirmed: boolean }, actor: string | null): Promise<{ deployment: Stored<CisRemediationRecord>; changeSet: Stored<ChangeSetRecord> }> {
+export async function applyCisRemediation(deps: FeatureDeps, tenantId: string, id: string, input: { contentHash: string; targetFingerprint?: string; confirmed: boolean }, actor: string | null): Promise<{ deployment: Stored<CisRemediationRecord>; changeSet: Stored<ChangeSetRecord> }> {
   requireCisBenchmarksEnabled(tenantId)
   const deployment = getCisRemediation(deps, tenantId, id)
   if (!deployment.changeSetId) throw new FeatureError("This benchmark deployment is blocked. Resolve its findings and plan again.", 409)

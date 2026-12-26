@@ -1,3 +1,5 @@
+import { loadWorkspace, saveWorkspace } from "../src/main/frameworks/workspaces"
+import { parsePolicies } from "../src/shared/frameworks/policies"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { applyCisRemediation, approveCisRemediation, createCisRollback, listCisRemediations, OFFLINE_PREVIEW_NOTICE, planCisRemediation, previewCisRemediation, previewCisRollback, RECOMPARE_NOTICE } from "../src/main/features/cis-remediation/engine"
 import { applyChangeSet, approveChangeSet, previewChangeSet } from "../src/main/features/change-sets/engine"
@@ -45,6 +47,49 @@ afterEach(() => { setCisBenchmarksPlanProvider(null); setInternalCisBenchmarksEn
 const PLAN_ENDED = { feature: "cisRemediation", message: upgradeMessage("cisRemediation") }
 
 describe("CIS remediation deploy", () => {
+  it("binds the single confirmation to saved evidence, preserves conflicting policies on create and refuses replay", async () => {
+    const context = setup()
+    const existing = context.tenant.addPolicy({ name: "Tenant Alpha", settings: [setting(DEF_A, "fake-off")] })
+    const findings = [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Different", observed: [{ policyId: existing.id as string, policyName: "Tenant Alpha", value: null }] })]
+    const reference = "synthetic 1.0"
+    const assessment = { tenantId: TENANT_A, frameworkId: "cis-benchmarks", reference, runId: "test-run", assessedAt: new Date().toISOString(), policyCount: 1, findings }
+    saveWorkspace({ ...loadWorkspace(TENANT_A, "cis-benchmarks"), history: [{ assessment, policies: parsePolicies(policies) }] })
+    const route = cisRoutes(context.deps)
+    const post = (body: Record<string, unknown>) => call(route, "/api/cis-remediation", { tenantId: TENANT_A, ...body })
+    const input = { action: "plan", runId: assessment.runId, title: "Test", reference, policies, findings, selectedFindingKeys: ["0:0"], createFindingKeys: ["0:0"] }
+    expect((await post({ ...input, findings: [] })).status).toBe(409)
+    expect((await post({ ...input, policies: policies.slice(1) })).status).toBe(409)
+    expect((await post({ ...input, runId: "absent" })).status).toBe(409)
+    const planned = await post(input)
+    expect(planned.status).toBe(200)
+    const id = (planned.body.deployment as { id: string }).id
+    const { changeSet } = await previewCisRemediation(context.deps, TENANT_A, id)
+    expect(changeSet.operations.map(op => op.action)).toEqual(["create"])
+    const confirm = { id, action: "fix", contentHash: changeSet.contentHash, targetFingerprint: changeSet.targetFingerprint, confirm: true }
+    expect((await post({ ...confirm, confirm: false })).status).toBe(400)
+    expect((await post({ ...confirm, targetFingerprint: "0".repeat(64) })).status).toBe(409)
+    expect(context.tenant.writeCount()).toBe(0)
+    const attempts = await Promise.all([post(confirm), post(confirm)])
+    expect(attempts.map(r => r.status).sort()).toEqual([200, 409])
+    expect((await post(confirm)).status).toBe(409)
+    expect(context.backups).toEqual([TENANT_A])
+    expect(context.tenant.policies.size).toBe(2)
+    expect(context.tenant.policies.get(existing.id as string)?.settings).toEqual(existing.settings)
+  })
+
+  it("stops a fix when the scope changed after review", async () => {
+    const context = setup()
+    const existing = context.tenant.addPolicy({ name: "Tenant Alpha", settings: [setting(DEF_A, "fake-off")], assignments: [] })
+    const findings = [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Different", observed: [{ policyId: existing.id as string, policyName: "Tenant Alpha", value: null }] })]
+    const deployment = await planCisRemediation(context.deps, TENANT_A, { title: "Test", reference: "synthetic", policies, findings, selectedFindingKeys: ["0:0"] }, "Admin")
+    const { changeSet } = await previewCisRemediation(context.deps, TENANT_A, deployment.id)
+    expect(changeSet.operations[0]?.retainedAssignments).toEqual([])
+    context.tenant.policies.get(existing.id as string)!.assignments = [{ target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }]
+    const result = await call(cisRoutes(context.deps), "/api/cis-remediation", { action: "fix", tenantId: TENANT_A, id: deployment.id, contentHash: changeSet.contentHash, targetFingerprint: changeSet.targetFingerprint, confirm: true })
+    expect(result.status).toBe(409)
+    expect(context.tenant.writeCount()).toBe(0)
+  })
+
   it("blocks a restricted Pro tenant on the direct and generic routes after approval", async () => {
     const context = setup()
     const findings = [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Missing" })]
@@ -52,7 +97,7 @@ describe("CIS remediation deploy", () => {
     const { preview } = await approveFlow(context, deployment.id)
     setCisRemediationProvider(() => false)
     const route = cisRoutes(context.deps)
-    for (const action of ["plan", "preview", "approve", "reject", "apply", "retry"]) {
+    for (const action of ["plan", "preview", "approve", "reject", "apply", "retry", "fix"]) {
       const result = await call(route, "/api/cis-remediation", { action, tenantId: TENANT_A, id: deployment.id })
       expect(result.status).toBe(402)
     }

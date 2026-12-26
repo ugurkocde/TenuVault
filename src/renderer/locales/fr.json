@@ -2011,6 +2011,13 @@
     "frameworkNameComparisonIsReady": "La comparaison avec {{frameworkName}} est prête."
   },
   "frameworks": {
+    "hubUnknown": "Vérifiez l’historique de correction avant de réessayer. Le résultat de l’écriture est inconnu.",
+    "hubIncomplete": "La modification ou la portée des affectations est incomplète. Vérifiez les détails dans Intune avant de continuer.",
+    "hubConflict": "Les valeurs différentes dans {{policies}} peuvent créer un conflit Intune si les affectations se chevauchent.",
+    "hubNoPolicy": "Remplacement impossible. Aucune stratégie ne contient ce paramètre.",
+    "hubReplace": "Remplacer le paramètre dans chaque stratégie différente et conserver ses affectations.",
+    "hubNew": "Créer une stratégie avec les paramètres sélectionnés, sans affectation initiale.",
+    "hubFix": "Corriger",
     "hubRemediate": "Corriger",
     "hubUnderstand": "Comprendre",
     "hubAssess": "Évaluer",
@@ -4821,7 +4828,8 @@
       "aSelectedFindingIsNot": "Un constat sélectionné ne fait pas partie de cette évaluation.",
       "aSelectedFindingNamesAn": "Un constat sélectionné désigne une stratégie du locataire non valide.",
       "aTenantPolicyCouldNot": "Une stratégie du locataire n'a pas pu être lue. {{message1}}",
-      "assessmentFindingsAreRequired": "Des constats d'évaluation sont requis.",
+      "confirmationIsRequired": "Une confirmation est requise.",
+      "theSavedAssessmentDoesNot": "L’évaluation enregistrée ne correspond pas à cette sélection. Relancez l’évaluation.",
       "benchmarkPoliciesReadyForReview": "{{1}} stratégies de benchmark prêtes à être examinées. Les nouvelles stratégies sont créées sans affectation.",
       "benchmarkPolicyReadyForReview": "{{1}} stratégie de benchmark prête à être examinée. Les nouvelles stratégies sont créées sans affectation.",
       "blockedChangeSetCouldNot": "Bloqué : l'ensemble de modifications n'a pas pu être créé",

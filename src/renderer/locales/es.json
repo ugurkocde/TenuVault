@@ -2011,6 +2011,13 @@
     "frameworkNameComparisonIsReady": "La comparación con {{frameworkName}} está lista."
   },
   "frameworks": {
+    "hubUnknown": "Revise el historial de correcciones antes de reintentar. Se desconoce el resultado de la escritura.",
+    "hubIncomplete": "No se pudo mostrar el cambio o el alcance completo de las asignaciones. Revíselo en Intune antes de continuar.",
+    "hubConflict": "Los valores diferentes en {{policies}} pueden provocar un conflicto en Intune si las asignaciones se superponen.",
+    "hubNoPolicy": "No se puede reemplazar. Ninguna directiva contiene este valor.",
+    "hubReplace": "Reemplazar el valor en cada directiva diferente y conservar sus asignaciones.",
+    "hubNew": "Crear una directiva con los valores seleccionados, sin asignaciones iniciales.",
+    "hubFix": "Corregir",
     "hubRemediate": "Corregir",
     "hubUnderstand": "Comprender",
     "hubAssess": "Evaluar",
@@ -4821,7 +4828,8 @@
       "aSelectedFindingIsNot": "Un hallazgo seleccionado no forma parte de esta evaluación.",
       "aSelectedFindingNamesAn": "Un hallazgo seleccionado indica una directiva del inquilino no válida.",
       "aTenantPolicyCouldNot": "No se pudo leer una directiva del inquilino. {{message1}}",
-      "assessmentFindingsAreRequired": "Se requieren hallazgos de la evaluación.",
+      "confirmationIsRequired": "Se requiere confirmación.",
+      "theSavedAssessmentDoesNot": "La evaluación guardada no coincide con esta selección. Repita la evaluación.",
       "benchmarkPoliciesReadyForReview": "{{1}} directivas de benchmark listas para su revisión. Las directivas nuevas se crean sin asignar.",
       "benchmarkPolicyReadyForReview": "{{1}} directiva de benchmark lista para su revisión. Las directivas nuevas se crean sin asignar.",
       "blockedChangeSetCouldNot": "Bloqueado: no se pudo crear el conjunto de cambios",

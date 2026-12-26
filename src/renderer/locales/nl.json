@@ -2011,6 +2011,13 @@
     "frameworkNameComparisonIsReady": "Vergelijking met {{frameworkName}} is gereed."
   },
   "frameworks": {
+    "hubUnknown": "Controleer de herstelgeschiedenis voordat u het opnieuw probeert. Het schrijfresultaat is onbekend.",
+    "hubIncomplete": "De volledige wijziging of het toewijzingsbereik kon niet worden getoond. Controleer dit eerst in Intune.",
+    "hubConflict": "Afwijkende waarden in {{policies}} kunnen bij overlappende toewijzingen een Intune-conflict veroorzaken.",
+    "hubNoPolicy": "Vervangen is niet mogelijk. Geen bestaand beleid bevat deze instelling.",
+    "hubReplace": "Vervang de instelling in elk afwijkend beleid en behoud de toewijzingen.",
+    "hubNew": "Nieuw beleid maken met de geselecteerde instellingen, aanvankelijk zonder toewijzingen.",
+    "hubFix": "Herstellen",
     "hubRemediate": "Herstellen",
     "hubUnderstand": "Begrijpen",
     "hubAssess": "Beoordelen",
@@ -4821,7 +4828,8 @@
       "aSelectedFindingIsNot": "Een geselecteerde bevinding maakt geen deel uit van deze beoordeling.",
       "aSelectedFindingNamesAn": "Een geselecteerde bevinding verwijst naar een ongeldig tenantbeleid.",
       "aTenantPolicyCouldNot": "Een tenantbeleid kon niet worden gelezen. {{message1}}",
-      "assessmentFindingsAreRequired": "Bevindingen van de beoordeling zijn vereist.",
+      "confirmationIsRequired": "Bevestiging is vereist.",
+      "theSavedAssessmentDoesNot": "De opgeslagen beoordeling komt niet overeen met deze selectie. Voer de beoordeling opnieuw uit.",
       "benchmarkPoliciesReadyForReview": "{{1}} benchmarkbeleidsregels klaar voor controle. Nieuwe beleidsregels worden niet-toegewezen gemaakt.",
       "benchmarkPolicyReadyForReview": "{{1}} benchmarkbeleidsregel klaar voor controle. Nieuwe beleidsregels worden niet-toegewezen gemaakt.",
       "blockedChangeSetCouldNot": "Geblokkeerd: wijzigingenset kon niet worden gemaakt",

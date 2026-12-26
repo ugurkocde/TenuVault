@@ -4,7 +4,10 @@ import { DOMAINS } from "../domains"
 import { featureRoute, FeatureError, optionalText, text, type Body } from "../route"
 import { applyChangeSet, approveChangeSet, previewChangeSet, rejectChangeSet } from "../change-sets/engine"
 import { applyCisRemediation, approveCisRemediation, cisChangeSet, cisRollback, createCisRollback, getCisRemediation, listCisRemediations, planCisRemediation, previewCisRemediation, previewCisRollback, syncCisRemediationOutcome } from "./engine"
-import type { Finding } from "../../../shared/frameworks/policies"
+import { loadWorkspace } from "../../frameworks/workspaces"
+import { policyDigest } from "../../frameworks/cis-delivered"
+import { parsePolicies } from "../../../shared/frameworks/policies"
+import { isDeepStrictEqual } from "node:util"
 
 const idOf = (body: Body): string => {
   const id = text(body, "id", 100)
@@ -29,19 +32,42 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
     },
     plan: async (context) => {
       const { tenantId, body, actor } = context
-      if (!Array.isArray(body.findings) && body.selectedPolicyIndexes === undefined) throw new FeatureError("Assessment findings are required.")
+      const runId = text(body, "runId", 100)
+      const entries = loadWorkspace(tenantId, "cis-benchmarks").history.filter(({ assessment }) => assessment.runId === runId)
+      const saved = entries[0]
+      if (!saved || entries.length !== 1 || saved.assessment.tenantId.toLowerCase() !== tenantId ||
+          saved.assessment.frameworkId !== "cis-benchmarks" || saved.assessment.reference !== body.reference ||
+          !isDeepStrictEqual(saved.policies.map(policyDigest), parsePolicies(body.policies).map(policyDigest)) ||
+          !isDeepStrictEqual(JSON.parse(JSON.stringify(saved.assessment.findings)), body.findings)) {
+        throw new FeatureError("The saved assessment does not match this selection. Run the assessment again.", 409)
+      }
+      const keys = body.selectedFindingKeys
+      const create = body.createFindingKeys
+      const indexes = body.selectedPolicyIndexes
+      if ((keys !== undefined && (!Array.isArray(keys) || keys.some(key => typeof key !== "string"))) ||
+          (create !== undefined && (!Array.isArray(create) || create.some(key => typeof key !== "string" || !Array.isArray(keys) || !keys.includes(key)))) ||
+          (indexes !== undefined && (!Array.isArray(indexes) || indexes.some(index => !Number.isInteger(index))))) {
+        throw new FeatureError("A selected finding is not part of this assessment.")
+      }
       const deployment = await planCisRemediation(deps, tenantId, {
-        title: text(body, "title", 200), reference: text(body, "reference", 200),
+        title: text(body, "title", 200), reference: saved.assessment.reference,
         benchmarkName: optionalText(body, "benchmarkName", 200),
-        runId: optionalText(body, "runId", 100),
-        policies: body.policies,
-        findings: (Array.isArray(body.findings) ? body.findings : []) as Finding[],
-        selectedFindingKeys: Array.isArray(body.selectedFindingKeys) ? body.selectedFindingKeys.filter((key): key is string => typeof key === "string") : undefined,
-        selectedPolicyIndexes: Array.isArray(body.selectedPolicyIndexes) ? body.selectedPolicyIndexes.filter((index): index is number => typeof index === "number") : undefined,
+        runId, policies: saved.policies, findings: saved.assessment.findings,
+        selectedFindingKeys: keys as string[] | undefined,
+        createFindingKeys: create as string[] | undefined,
+        selectedPolicyIndexes: indexes as number[] | undefined,
       }, actor)
       return { deployment }
     },
     preview: async (context) => previewCisRemediation(deps, context.tenantId, idOf(context.body)),
+    fix: async ({ tenantId, body, actor }) => {
+      const id = idOf(body)
+      const contentHash = hashField(body, "contentHash")
+      const targetFingerprint = hashField(body, "targetFingerprint")
+      if (body.confirm !== true) throw new FeatureError("Confirmation is required.")
+      await approveCisRemediation(deps, tenantId, id, { contentHash, targetFingerprint }, actor)
+      return applyCisRemediation(deps, tenantId, id, { contentHash, targetFingerprint, confirmed: true }, actor)
+    },
     approve: async (context) => {
       const changeSet = await approveCisRemediation(deps, context.tenantId, idOf(context.body), { contentHash: hashField(context.body, "contentHash"), targetFingerprint: hashField(context.body, "targetFingerprint"), reviewer: optionalText(context.body, "reviewer", 200), note: optionalText(context.body, "note", 2000) }, context.actor)
       return { deployment: syncCisRemediationOutcome(deps, context.tenantId, idOf(context.body)), changeSet }

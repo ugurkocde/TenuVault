@@ -2011,6 +2011,13 @@
     "frameworkNameComparisonIsReady": "{{frameworkName}} comparison is ready."
   },
   "frameworks": {
+    "hubUnknown": "Check remediation history before retrying. The write outcome is unknown.",
+    "hubIncomplete": "The full change or assignment scope could not be shown. Review it in Intune before proceeding.",
+    "hubConflict": "Conflicting values in {{policies}} can cause an Intune conflict when assignments overlap.",
+    "hubNoPolicy": "Replace unavailable. No existing policy contains this setting.",
+    "hubReplace": "Replace the setting in every differing policy and keep its assignments.",
+    "hubNew": "Create a new policy with the selected settings, initially unassigned.",
+    "hubFix": "Fix",
     "hubRemediate": "Remediate",
     "hubUnderstand": "Understand",
     "hubAssess": "Assess",
@@ -4821,7 +4828,8 @@
       "aSelectedFindingIsNot": "A selected finding is not part of this assessment.",
       "aSelectedFindingNamesAn": "A selected finding names an invalid tenant policy.",
       "aTenantPolicyCouldNot": "A tenant policy could not be read. {{message1}}",
-      "assessmentFindingsAreRequired": "Assessment findings are required.",
+      "confirmationIsRequired": "Confirmation is required.",
+      "theSavedAssessmentDoesNot": "The saved assessment does not match this selection. Run the assessment again.",
       "benchmarkPoliciesReadyForReview": "{{1}} benchmark policies ready for review. New policies are created unassigned.",
       "benchmarkPolicyReadyForReview": "{{1}} benchmark policy ready for review. New policies are created unassigned.",
       "blockedChangeSetCouldNot": "Blocked: change set could not be created",

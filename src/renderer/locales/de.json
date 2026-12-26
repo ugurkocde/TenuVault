@@ -2011,6 +2011,13 @@
     "frameworkNameComparisonIsReady": "Vergleich mit {{frameworkName}} ist fertig."
   },
   "frameworks": {
+    "hubUnknown": "Prüfen Sie vor einem erneuten Versuch den Behebungsverlauf. Das Schreibergebnis ist unbekannt.",
+    "hubIncomplete": "Die Änderung oder der Zuweisungsumfang konnte nicht vollständig angezeigt werden. Prüfen Sie die Details zuerst in Intune.",
+    "hubConflict": "Abweichende Werte in {{policies}} können bei überlappenden Zuweisungen einen Intune-Konflikt auslösen.",
+    "hubNoPolicy": "Ersetzen nicht möglich. Keine vorhandene Richtlinie enthält diese Einstellung.",
+    "hubReplace": "Einstellung in jeder abweichenden Richtlinie ersetzen und Zuweisungen beibehalten.",
+    "hubNew": "Neue Richtlinie mit den ausgewählten Einstellungen erstellen, zunächst ohne Zuweisung.",
+    "hubFix": "Beheben",
     "hubRemediate": "Beheben",
     "hubUnderstand": "Verstehen",
     "hubAssess": "Bewerten",
@@ -4821,7 +4828,8 @@
       "aSelectedFindingIsNot": "Ein ausgewählter Befund ist nicht Teil dieser Bewertung.",
       "aSelectedFindingNamesAn": "Ein ausgewählter Befund nennt eine ungültige Mandantenrichtlinie.",
       "aTenantPolicyCouldNot": "Eine Mandantenrichtlinie konnte nicht gelesen werden. {{message1}}",
-      "assessmentFindingsAreRequired": "Befunde aus einer Bewertung sind erforderlich.",
+      "confirmationIsRequired": "Bestätigung erforderlich.",
+      "theSavedAssessmentDoesNot": "Die gespeicherte Bewertung passt nicht zur Auswahl. Wiederholen Sie die Bewertung.",
       "benchmarkPoliciesReadyForReview": "{{1}} Benchmark-Richtlinien bereit zur Prüfung. Neue Richtlinien werden ohne Zuweisung erstellt.",
       "benchmarkPolicyReadyForReview": "{{1}} Benchmark-Richtlinie zur Prüfung bereit. Neue Richtlinien werden ohne Zuweisungen erstellt.",
       "blockedChangeSetCouldNot": "Blockiert: Änderungssatz konnte nicht erstellt werden",

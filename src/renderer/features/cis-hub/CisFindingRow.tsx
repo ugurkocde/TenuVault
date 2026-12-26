@@ -19,7 +19,7 @@ export function targetingText(observation: Observation): string {
  * with the raw setting id as secondary text; without names the raw values stay as they are.
  * `selectable` is false while a run streams partial results, which cannot be selected yet.
  */
-export function CisFindingRow({ finding, recommendations, checked, disabled, onChange, excluded = false, names, selectable = true }: { finding: Finding; recommendations: PackRecommendation[]; checked: boolean; disabled: boolean; onChange: () => void; excluded?: boolean; names: SettingNames; selectable?: boolean }) {
+export function CisFindingRow({ finding, recommendations, checked, disabled, onChange, onFix, excluded = false, names, selectable = true }: { finding: Finding; recommendations: PackRecommendation[]; checked: boolean; disabled: boolean; onChange: () => void; onFix?: () => void; excluded?: boolean; names: SettingNames; selectable?: boolean }) {
   const ui = useUiText()
   const recommendation = recommendations.length > 2 ? ui("frameworks.recommendationAndCountMoreRecommendations", { recommendation: recommendationLabel(recommendations.slice(0, 1)), count: recommendations.length - 1 }) : recommendationLabel(recommendations)
   const colors = { Present: "bg-green-50 text-green-800", Missing: "bg-amber-50 text-amber-900", Different: "bg-red-50 text-red-800", Review: "bg-gray-100 text-gray-700" }
@@ -54,5 +54,6 @@ export function CisFindingRow({ finding, recommendations, checked, disabled, onC
       <details className="mt-3"><summary className="cursor-pointer text-xs font-medium text-gray-600">{ui("frameworks.rawGraphValues")}</summary><div className="mt-3 grid gap-3 xl:grid-cols-2"><div><p className="mb-2 text-xs font-semibold text-gray-600">{ui("common.recommendedConfiguration")}</p><pre className="max-h-72 overflow-auto rounded-2xl bg-gray-50 p-3 text-xs">{JSON.stringify(finding.recommended, null, 2)}</pre></div><div><p className="mb-2 text-xs font-semibold text-gray-600">{ui("common.observedPoliciesAndConfiguration")}</p><pre className="max-h-72 overflow-auto rounded-2xl bg-gray-50 p-3 text-xs">{finding.observed.length ? JSON.stringify(finding.observed, null, 2) : ui("frameworks.noMatchingRootSettingFound")}</pre></div></div></details>
       
     </details>
+    {onFix && isSelectableFinding(finding) && !excluded && <button type="button" className="shrink-0 rounded-full bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50" onClick={onFix} disabled={disabled}>{ui("frameworks.hubFix")}</button>}
   </div>
 }
