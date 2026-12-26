@@ -11561,7 +11561,7 @@
     "buyNow": "Buy now",
     "checkTheLicensePageFor": "Check the License page for trial extension availability.",
     "checkTheSavedActivationBefore": "Check the saved activation before starting a trial.",
-    "communityAndProCoverTenants": "Community and Pro cover tenants your organization owns. Enterprise covers customer tenants.",
+    "communityAndProCoverTenants": "Community and Pro cover tenants your organization owns. Enterprise also covers customer tenants.",
     "communityCoversOneTenant": "Community covers one tenant",
     "communityCoversOneTenantAnd": "Community covers one tenant, and it is used for {{owner}}. Pro covers two tenants, for example production and test. New Enterprise subscriptions cover up to three tenants. You can add more tenants.",
     "communityCoversOneTenantWith": "Community covers one tenant with manual and weekly backups. Pro covers two tenants and adds daily backups, full restore, replace in place, drift revert, restoring a backup into the other tenant of your license, Azure storage, the audit log and white-label PDF reports. New Enterprise subscriptions cover up to three tenants. You can add more tenants. Enterprise adds cross-tenant views, bulk actions and restore to multiple tenants.",

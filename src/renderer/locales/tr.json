@@ -11561,7 +11561,7 @@
     "buyNow": "Satın al",
     "checkTheLicensePageFor": "Deneme sürümünün uzatılıp uzatılamayacağını Lisans sayfasında denetleyin.",
     "checkTheSavedActivationBefore": "Deneme sürümü başlatmadan önce kayıtlı etkinleştirmeyi denetleyin.",
-    "communityAndProCoverTenants": "Community ve Pro, kuruluşunuza ait kiracıları kapsar. Enterprise, müşteri kiracılarını kapsar.",
+    "communityAndProCoverTenants": "Community ve Pro, kuruluşunuza ait kiracıları kapsar. Enterprise, müşteri kiracılarını da kapsar.",
     "communityCoversOneTenant": "Community bir kiracıyı kapsar",
     "communityCoversOneTenantAnd": "Community bir kiracıyı kapsar ve şu kiracı için kullanılıyor: {{owner}}. Pro iki kiracıyı kapsar, örneğin üretim ve test. Yeni Enterprise abonelikleri en fazla üç kiracıyı kapsar. Daha fazla kiracı ekleyebilirsiniz.",
     "communityCoversOneTenantWith": "Community, el ile ve haftalık yedeklemeyle bir kiracıyı kapsar. Pro iki kiracıyı kapsar ve günlük yedekleme, tam geri yükleme, yerinde değiştirme, kaymayı geri döndürme, bir yedeği lisansınızdaki diğer kiracıya geri yükleme, Azure depolama, denetim günlüğü ve kendi markanızla PDF raporları ekler. Yeni Enterprise abonelikleri en fazla üç kiracıyı kapsar. Daha fazla kiracı ekleyebilirsiniz. Enterprise ayrıca kiracılar arası görünümler, toplu işlemler ve birden fazla kiracıya geri yükleme sunar.",

@@ -11561,7 +11561,7 @@
     "buyNow": "Jetzt kaufen",
     "checkTheLicensePageFor": "Auf der Seite \"Lizenz\" sehen Sie, ob eine Verlängerung der Testphase verfügbar ist.",
     "checkTheSavedActivationBefore": "Prüfen Sie die gespeicherte Aktivierung, bevor Sie eine Testphase starten.",
-    "communityAndProCoverTenants": "Community und Pro decken Mandanten ab, die Ihrer Organisation gehören. Enterprise deckt Kundenmandanten ab.",
+    "communityAndProCoverTenants": "Community und Pro decken Mandanten ab, die Ihrer Organisation gehören. Enterprise deckt auch Kundenmandanten ab.",
     "communityCoversOneTenant": "Community deckt einen Mandanten ab",
     "communityCoversOneTenantAnd": "Community deckt einen Mandanten ab und wird für {{owner}} verwendet. Pro deckt zwei Mandanten ab, zum Beispiel Produktion und Test. Neue Enterprise-Abonnements decken bis zu drei Mandanten ab. Sie können weitere Mandanten hinzufügen.",
     "communityCoversOneTenantWith": "Community deckt einen Mandanten mit manuellen und wöchentlichen Sicherungen ab. Pro deckt zwei Mandanten ab und bietet zusätzlich tägliche Sicherungen, vollständige Wiederherstellung, direktes Ersetzen, Zurücksetzen von Drift, Wiederherstellen einer Sicherung in den anderen Mandanten Ihrer Lizenz, Azure-Speicher, das Überwachungsprotokoll und White-Label-PDF-Berichte. Neue Enterprise-Abonnements decken bis zu drei Mandanten ab. Sie können weitere Mandanten hinzufügen. Enterprise bietet mandantenübergreifende Ansichten, Massenaktionen und die Wiederherstellung in mehrere Mandanten.",

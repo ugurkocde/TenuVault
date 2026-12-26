@@ -11561,7 +11561,7 @@
     "buyNow": "Nu kopen",
     "checkTheLicensePageFor": "Controleer op de pagina Licentie of de proefperiode kan worden verlengd.",
     "checkTheSavedActivationBefore": "Controleer de opgeslagen activering voordat u een proefperiode start.",
-    "communityAndProCoverTenants": "Community en Pro dekken tenants die eigendom zijn van uw organisatie. Enterprise dekt tenants van klanten.",
+    "communityAndProCoverTenants": "Community en Pro dekken tenants die eigendom zijn van uw organisatie. Enterprise dekt ook tenants van klanten.",
     "communityCoversOneTenant": "Community dekt één tenant",
     "communityCoversOneTenantAnd": "Community dekt één tenant, en die wordt gebruikt voor {{owner}}. Pro dekt twee tenants, bijvoorbeeld productie en test. Nieuwe Enterprise-abonnementen dekken maximaal drie tenants. U kunt meer tenants toevoegen.",
     "communityCoversOneTenantWith": "Community dekt één tenant met handmatige en wekelijkse back-ups. Pro dekt twee tenants en voegt dagelijkse back-ups, volledig herstel, vervangen van bestaand beleid, terugzetten van drift, herstel van een back-up naar de andere tenant van uw licentie, Azure-opslag, het auditlogboek en white-label PDF-rapporten toe. Nieuwe Enterprise-abonnementen dekken maximaal drie tenants. U kunt meer tenants toevoegen. Enterprise biedt ook tenantoverkoepelende weergaven, bulkacties en herstel naar meerdere tenants.",

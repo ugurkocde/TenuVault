@@ -108,11 +108,11 @@ Azure role assignments. Backups never reach a TenuVault server. See
 ### Is TenuVault free?
 
 Community is free for one tenant and needs no license key. Pro covers two tenants and Enterprise the
-subscribed number of tenants. New Enterprise subscriptions cover up to three tenants, with more available.
+subscribed number of tenants. New [Enterprise subscriptions](https://docs.tenuvault.com/licensing/)
+cover up to three tenants, and you can add more.
 Existing annual subscriptions to Pro or MSP keep their tenant count until the end of the current 12-month term.
-An eligible new tenant
-starts a Pro trial of up to 14 days automatically, with no card and no email needed. See
-[Plans and features](https://docs.tenuvault.com/licensing/) and [pricing](https://tenuvault.com/pricing).
+An eligible new tenant starts a Pro trial of up to 14 days automatically, with no card and no email needed.
+See [pricing](https://tenuvault.com/pricing).
 
 ## Restore, recovery and assessment scope
 

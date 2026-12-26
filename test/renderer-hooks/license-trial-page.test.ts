@@ -87,7 +87,7 @@ describe("License page trial", () => {
     expect(container.textContent).toContain("up to 14 days of Pro")
     expect(container.textContent).toContain("One tenant continues free on Community")
     expect(container.textContent).toContain("Already bought a license?")
-    expect(container.textContent).toContain("Enterprise covers customer tenants")
+    expect(container.textContent).toContain("Enterprise also covers customer tenants")
     expect(container.textContent).not.toContain("You are on Community")
   })
 
