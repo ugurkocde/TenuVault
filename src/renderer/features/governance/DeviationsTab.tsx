@@ -1,3 +1,4 @@
+import { AuditLogLink } from "../shared/AuditLogLink"
 import { UiText, uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useMemo, useState } from "react"
 import { Link } from "react-router-dom"
@@ -41,7 +42,7 @@ export default function DeviationsTab({ tenant }: FeatureTabProps) {
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-2">
             <h3 className="text-lg font-medium text-gray-900">{ui("common.acceptedDeviations")}</h3>
-            <p className="max-w-3xl text-sm text-gray-500"><UiText id="governance.oneRegisterOfWhatThis" components={{ a: <Link to="/portal/audit" className="font-medium text-gray-900 underline underline-offset-2" /> }} /></p>
+            <p className="max-w-3xl text-sm text-gray-500"><UiText id="governance.oneRegisterOfWhatThis" components={{ a: <AuditLogLink tenantId={tenantId} className="font-medium text-gray-900 underline underline-offset-2" /> }} /></p>
             <FreshnessStrip source={ui("governance.storedCustomizationHygieneReviewAnd")} at={hygiene.data?.scans[0]?.collectedAt ?? null} />
           </div>
           <GovernanceExportButtons kind="deviations" tenantName={tenant.name} disabled={shown.length === 0 || loading || !!error} buildCsv={() => deviationsCsv(shown)} buildJson={(exportedAt) => deviationsJson(shown, tenant.name, exportedAt)} />

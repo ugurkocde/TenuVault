@@ -129,7 +129,7 @@ Exports include field names and setting definition IDs. Policy values, payloads,
 | Remove entries older than 90 days | No | No | Yes |
 | Archive and export Intune audit events | No | No | Yes |
 
-Pro subscriptions bought before this change keep access to the audit log and the Intune audit archive until the end of their current term.
+Pro subscriptions bought before this change keep access to the audit log and the Intune audit archive until the end of their current term. The usual [offline license checks](/licensing/manage/#how-license-checks-work) apply.
 
 Without access, the **Audit Log** entry in the sidebar and **View All Activity** on the dashboard show an **Enterprise** badge and still open the page. The Audit Log page shows what the audit log includes, marked **Enterprise**, with **See plans**, instead of the events. Recorded events stay in the tenant's storage and become visible after an upgrade.
 

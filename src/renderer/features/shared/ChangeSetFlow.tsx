@@ -4,7 +4,7 @@ import { TENANT_ADMIN, inTenant } from "../../../shared/intune/admin-links"
 import { showFeaturePlanError } from "../../lib/plan-dialog"
 import { useState, type ReactNode } from "react"
 import { useTenantById } from "~/contexts/TenantContext"
-import { Link } from "react-router-dom"
+import { AuditLogLink } from "./AuditLogLink"
 import { CheckCircle2, ChevronDown, ChevronRight, Eye, History, RotateCcw, ShieldCheck, XCircle } from "lucide-react"
 import { Button } from "~/components/ui/button"
 import { Chip } from "~/components/dashboard/tiles"
@@ -226,7 +226,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
       {changeSet.review && (
         <p className="text-sm text-gray-600 dark:text-gray-400 text-pretty">
           {reviewText(changeSet.review)}{" "}
-          <Link to={`/portal/audit?q=${encodeURIComponent(changeSet.id)}`} className="font-medium text-gray-900 underline underline-offset-2 dark:text-gray-100">{ui("shared.viewInAuditLog")}</Link>
+          <AuditLogLink tenantId={changeSet.tenantId} decisionId={changeSet.id} className="font-medium text-gray-900 underline underline-offset-2 dark:text-gray-100">{ui("shared.viewInAuditLog")}</AuditLogLink>
         </p>
       )}
 
