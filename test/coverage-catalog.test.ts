@@ -43,3 +43,41 @@ describe("Intune admin center coverage table", () => {
     for (const area of new Set(COVERAGE_ROWS.map((row) => row.area))) expect(page).toContain(`<CoverageTable area="${area}" />`)
   })
 })
+
+it("keeps the published backup and restore counts in sync with the registry", () => {
+  // The Intune catalog omits these Entra restrictions on managed policies and group eligibility.
+  const partialEntra = new Set(["ConditionalAccessPolicies", "Groups"])
+  const intune = { total: 0, full: 0, partial: 0, record: 0 }
+  const entra = { ...intune }
+  const total = { ...intune }
+
+  for (const type of INTUNE_TYPES) {
+    const service = moduleForFolder(type.folder)!.module.id === "intune" ? intune : entra
+    const capability = restoreCapability(type)
+    const limited = partialEntra.has(type.folder) || COVERAGE_ROWS.some(row => row.folders.includes(type.folder) && row.status !== "full")
+    const level = capability === "metadata" || capability === "none" ? "record" : limited ? "partial" : "full"
+    service[level]++
+    service.total++
+    total[level]++
+    total.total++
+  }
+
+  expect(intune).toEqual({ total: 65, full: 41, partial: 11, record: 13 })
+  expect(entra).toEqual({ total: 13, full: 4, partial: 2, record: 7 })
+  expect(total).toEqual({ total: 78, full: 45, partial: 13, record: 20 })
+
+  const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8")
+  const backups = "docs-site/src/content/docs/backups"
+  const coverage = read(`${backups}/coverage.md`)
+  const split = (counts: typeof total) => `${counts.full} are fully restorable, ${counts.partial} are partly covered and ${counts.record} are record only`
+  const table = (counts: typeof total) => `| ${counts.total} | ${counts.full} | ${counts.partial} | ${counts.record} |`
+  const intuneSummary = `${intune.total} Intune types in TenuVault 0.7, ${split(intune)}`
+  expect(read("README.md")).toContain(intuneSummary)
+  expect(read(`${backups}/intune.md`)).toContain(intuneSummary)
+  expect(read(`${backups}/entra.md`)).toContain(`${entra.total} Entra ID types in TenuVault 0.7, ${split(entra)}`)
+  expect(coverage).toContain(intuneSummary)
+  expect(coverage).toContain(`${total.total} types. Of these, ${split(total)}`)
+  expect(coverage).toContain(`[Intune](/backups/intune/) ${table(intune)}`)
+  expect(coverage).toContain(`[Entra ID](/backups/entra/) ${table(entra)}`)
+  expect(coverage).toContain(`| Total ${table(total)}`)
+})
