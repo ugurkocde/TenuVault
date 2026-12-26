@@ -155,13 +155,15 @@ key, a short-lived Microsoft ID token, the tenant ID or its hash, client IDs,
 installation, activation and license key IDs, your license sharing choice, the
 operating system and the app version. A trial request can also tell us how the
 trial was started and include an email address if you choose to provide one.
+CIS Benchmarks downloads and trial checkouts can send your signed license
+entitlement, which contains license, tenant and installation IDs and your plan.
 
 Official Builds do not sync your TenuVault settings with us or send us your
 Microsoft access tokens. They do not automatically send us the configuration
 backed up from your Microsoft tenant. Feedback you choose to send, including
 screenshots, can show your settings and tenant details. Setup diagnostics you
-choose to send can include your storage type and setup results. The Privacy
-Policy describes the data we process.
+choose to send can include your storage type, setup results, error codes, and
+app and device details. The Privacy Policy describes the data we process.
 
 
 8. NO WARRANTY

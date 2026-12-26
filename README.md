@@ -68,9 +68,10 @@ Rather set it up together? Book a [free setup call](https://www.tenuvault.com/se
 
 - **Runs on your machine.** The app talks to Microsoft (sign-in, Microsoft Graph, Azure) and, for
   app services, to tenuvault.com. Microsoft access tokens go only to Microsoft. Feedback you choose to send may
-  contain tenant details. Outside that feedback, TenuVault servers do not receive or store tenant configuration,
-  settings, backups, Microsoft access or refresh tokens, or credentials. License and trial checks can include
-  a short-lived Microsoft ID token, tenant ID, client ID and installation ID.
+  contain tenant details. Apart from feedback and setup diagnostics you choose to share, TenuVault
+  servers do not receive or store tenant configuration, settings, backups, Microsoft access or refresh
+  tokens, or credentials. License and trial checks can include a short-lived Microsoft ID token, tenant ID,
+  client ID and installation ID.
   See [Outbound network access](#outbound-network-access).
 - **Local MCP is off by default.** The server connects to your client on this computer. TenuVault keeps Microsoft credentials and decryption keys out of tool results. When you use a cloud model, the client sends results outside your Microsoft tenant to its AI provider, even in read-only mode. Local MCP cannot control the desktop. Disable separate computer use, file and shell permissions in your client for an MCP-only session. Review the [data flow and managed policy](https://docs.tenuvault.com/security/data-flows/#local-mcp-access) before enabling it.
 - **Signs in as you.** Delegated sign-in with your own admin account through an app registration in
