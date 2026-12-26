@@ -15,7 +15,7 @@ TenuVault Desktop connects directly to Microsoft and the storage you choose. It 
 | Who does TenuVault act as? | For interactive work, TenuVault acts as you, the signed-in admin. Your roles limit what you can do with either sign-in method. |
 | Do MFA and Conditional Access apply? | Yes. The signed-in admin’s policies apply. The Backup Reader is an application, so Conditional Access for workload identities applies to it instead. See [Conditional Access and TenuVault](/security/conditional-access/). |
 | Where do backups go? | Encrypted on your device, or into your own Azure storage account, where Azure encrypts them at rest and your role assignments decide who reads them. |
-| Does tenant data reach TenuVault servers? | [Hosted settings sync](#hosted-settings-sync) is **optional and off by default for each tenant**. The app can check for shared settings before anyone enables sharing. Upload begins when an eligible admin enables it. Feedback you choose to send can also contain tenant details. |
+| Does tenant data reach TenuVault servers? | License and trial checks can include your tenant ID, client ID, installation ID and a short-lived Microsoft ID token. Feedback you choose to send may contain tenant details. Outside that feedback, TenuVault servers do not receive or store your tenant configuration, settings, backups, Microsoft access or refresh tokens, or credentials. See [Network connections and data flows](/security/data-flows/). |
 | Does Local MCP keep AI processing on this computer? | Local MCP connects your client to TenuVault on the same computer. When using a cloud model, the client sends tool results outside your Microsoft tenant to its AI provider. Even read-only results can include policy settings, identifiers and assignments. [Choose which tenants to share](/mcp/) or [disable Local MCP by policy](/deploy/#disable-local-mcp). |
 | Who processes data for TenuVault? | TenuVault uses the following service providers and never sells data or shares it for their own marketing. Each license activation (installation ID, tenant ID, operating system and app version) is recorded with your license key in Polar, the merchant of record. Licenses shared with a tenant are stored with the tenant ID and client ID in TenuVault's database at Supabase, and Vercel hosts the services and keeps request logs. Feedback you choose to send is stored up to 12 months; the email copy to support is kept as support correspondence. See [Service providers](https://www.tenuvault.com/privacy#processors) in the privacy policy. |
 | Can I check this myself? | Yes. The source code is public at [github.com/ugurkocde/TenuVault](https://github.com/ugurkocde/TenuVault). |
@@ -52,7 +52,7 @@ Backups on your device are encrypted with AES-256-GCM before they are written to
 
 ## What TenuVault the company can see
 
-TenuVault talks to tenuvault.com for license checks, hosted settings sync, the App Backup capture check, CIS Benchmarks content on Pro and MSP, and feedback or setup diagnostics you choose to send. [Network connections and data flows](/security/data-flows/) lists the requests in detail.
+TenuVault talks to tenuvault.com for license checks, the App Backup capture check, CIS Benchmarks content on Pro and MSP, and feedback or setup diagnostics you choose to send. [Network connections and data flows](/security/data-flows/) lists the requests in detail.
 
 | TenuVault can see | When |
 | --- | --- |
@@ -81,14 +81,6 @@ Apart from what you write in feedback and a feedback screenshot you choose to at
 | Your storage account contents | TenuVault has no access to your Azure subscription. |
 
 TenuVault contains no analytics or crash reporting.
-
-### Hosted settings sync
-
-**Optional and off by default for each tenant.** When an eligible admin enables sharing, TenuVault automatically applies the shared settings for eligible admins who sign in to the same tenant, including the same admin on a new device, unless that profile has opted out.
-
-Backup retention is the only profile preference that syncs. Appearance, PDF branding, automatic updates and background preferences stay on each computer. Shared tenant settings include services, backup scope and schedule, alert settings, and Azure resource details for storage and runbooks. Backup contents, credentials, backup keys and alert destination addresses and secrets are excluded. For reads, writes and deletes, the TenuVault service verifies an active Global Administrator or Intune Administrator role from the Microsoft ID token and checks the tenant and registered app against the tenant's license or trial. It can read the shared settings stored in TenuVault's Supabase database in Ireland (EU, AWS eu-west-1).
-
-Turning the switch off opts out this profile. Confirming **Stop sharing for everyone…** deletes the live shared settings for the tenant. Both actions keep local copies. [Review the data flow](/security/data-flows/#hosted-settings-sync).
 
 ## Control and revoke access
 

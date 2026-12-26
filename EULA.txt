@@ -151,14 +151,9 @@ trademarks. All rights not expressly granted are reserved.
 Official Builds check licenses with our licensing service and download
 updates as described in the Terms of Use and the Privacy Policy at
 https://tenuvault.com/privacy. We receive neither the configuration backed up
-from your Microsoft tenant nor Microsoft access tokens. License checks send
-the license key or a Microsoft ID token, the tenant ID and an installation
-ID, as described in the Privacy Policy.
-
-Optional settings sync uses a Microsoft ID token to check for shared settings
-at sign-in. Only when an administrator enables sharing does it send us
-TenuVault preferences, PDF branding, service selections, backup scope and
-schedules, alert settings and Azure storage and runbook details.
+from your Microsoft tenant nor Microsoft access tokens. License and trial checks may send
+the license key, a short-lived Microsoft ID token, the tenant ID, the client
+ID and an installation ID, as described in the Privacy Policy.
 
 
 8. NO WARRANTY
