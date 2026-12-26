@@ -357,6 +357,7 @@ export const TRIAL_END_NOTICE_DAYS = 60
 
 type ConnectMethod = "tenuvaultApp"
 interface LicenseHealthResponse {
+  cisCommunityAssessment?: unknown
   connectMethods?: Partial<Record<ConnectMethod, unknown>>
   organizationLicenses?: { clientIdSets?: unknown; tenantIdHashes?: unknown }
   tenantTrials?: Partial<Record<"ok" | "enabled" | "days" | "extensionDays" | "extensionWindowDays" | "extensionGraceDays", unknown>>
@@ -373,6 +374,7 @@ export class LicenseService {
   private healthRetryAt = 0
   private healthFailures = 0
   private connectMethodsHealth?: { expiresAt: number; enabled: Record<ConnectMethod, boolean> }
+  private grantAvailableUntil = 0
   private healthFetch?: Promise<LicenseHealthResponse | null>
   private organizationHealth?: { expiresAt: number; clientIdSets: boolean; tenantIdHashes: boolean }
   private trialRecords: Record<string, StoredTenantTrial> = {}
@@ -808,6 +810,7 @@ export class LicenseService {
         })
         if (response.ok) data = await response.json()
       } catch { /* Shared sign-in requires positive health discovery. */ }
+      this.grantAvailableUntil = data?.cisCommunityAssessment === true ? Date.now() + 120_000 : 0
       this.connectMethodsHealth = {
         expiresAt: Date.now() + 2 * 60_000,
         enabled: { tenuvaultApp: data?.connectMethods?.tenuvaultApp === true },
@@ -2208,6 +2211,8 @@ export class LicenseService {
   /** Each Community operation needs fresh proof and a short-lived, assessment-only grant. */
   async communityCisGrant(tenant: string, current: () => boolean) {
     if (!guidPattern.test(tenant) || !current() || await this.requireEntitlement(tenant) !== "community") return null
+    if (!this.connectMethodsHealth || Date.now() >= this.connectMethodsHealth.expiresAt) await this.fetchHealth()
+    if (Date.now() >= this.grantAvailableUntil || !current()) return null
     const client = this.clientId(tenant)
     if (!client || !current()) return null
     const proof = await this.idToken(tenant)
