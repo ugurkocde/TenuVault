@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, afterEach, describe, expect, it } from "vitest"
@@ -15,6 +16,17 @@ function script(name: string, text: string): string {
   writeFileSync(path, text)
   return path
 }
+
+it.runIf(Boolean(pwsh) && process.platform !== "win32")("starts PowerShell without writing a shared JIT startup profile", () => {
+  const cache = mkdtempSync(join(folder, "cache-"))
+  const result = spawnSync(pwsh!, ["-NoProfile", "-NonInteractive", "-Command", "exit 0"], {
+    env: { ...process.env, XDG_CACHE_HOME: cache },
+  })
+  expect(result.status).toBe(0)
+  const directory = join(cache, "powershell")
+  const files = existsSync(directory) ? readdirSync(directory) : []
+  expect(files.filter(file => file.startsWith("StartupProfileData-"))).toEqual([])
+})
 
 describe.runIf(Boolean(pwsh))("shared PowerShell process for tests", () => {
   it("passes arguments and input, and starts every script without the state of the one before", async () => {
