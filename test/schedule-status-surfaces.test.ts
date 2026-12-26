@@ -138,6 +138,12 @@ describe("Overview cancelled automatic backup", () => {
 })
 
 describe("Dashboard backup counts", () => {
+  it.each([false, true])("shows the sync removal notice only while disabled (enabled=%s)", enabled => {
+    state.schedules = [{ ...schedule, enabled, pausedAfterSyncRemoval: true, nextRunAt: enabled ? schedule.nextRunAt : null }]
+    const markup = renderDashboard()
+    expect(markup.includes("Paused after settings sync was removed. Turn it on under Schedule")).toBe(!enabled)
+  })
+
   it("counts an automatic attempt that saved no backup as failed in the period", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json([])))
     state.failedAttempts = [

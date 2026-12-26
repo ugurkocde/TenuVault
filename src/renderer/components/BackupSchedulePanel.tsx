@@ -181,7 +181,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   // i18n-ignore: compared with the reason the main process stores
   const needsMethod = connectionNeedsMethod(connection) || Boolean(current?.pausedReason?.includes("Choose a sign-in method"))
   const otherPaused = !azurePaused && Boolean(current?.enabled && current.pausedReason)
-  const effective = useMemo(() => current?.enabled && !azurePaused && !otherPaused ? effectiveSchedule(current) : null, [current, azurePaused, otherPaused])
+  const effective = useMemo(() => current?.enabled && current.nextRunAt && !azurePaused && !otherPaused ? effectiveSchedule(current) : null, [current, azurePaused, otherPaused])
   const fallbackWeekday = community && effective ? current?.fallbackWeekday : undefined
   const nextComputerRuns = useMemo(() => effective ? upcomingSlots(effective, new Date(), 3) : [], [effective])
   const preview = dirty && enabled && planKnown && !azureBlocked && !otherPaused && !needsMethod &&
@@ -241,7 +241,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           </button>
         </div>
 
-        {current?.pausedAfterSyncRemoval && <NoticeCard tone="warning" summary={ui("common.pausedAfterSyncRemoval")} />}
+        {current?.pausedAfterSyncRemoval && !current.enabled && <NoticeCard tone="warning" summary={ui("common.pausedAfterSyncRemoval")} />}
         {bothRunners && cloud.config && <NoticeCard tone="warning" summary={ui("settings.bothBackupRunnersAreOn")}
           details={ui("settings.thisComputerComputerScheduleAnd", { computerSchedule: describeSchedule(current!), azureSchedule: describeCloudSchedule(cloud.config) })} />}
 

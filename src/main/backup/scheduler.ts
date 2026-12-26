@@ -1,3 +1,4 @@
+import { say } from "../../shared/localize"
 import { CommunityChoicePendingError } from "../../shared/plan-errors"
 import type { Plan } from "../../shared/plans"
 import type { BackupSchedule, ScheduleInput } from "../../shared/ipc"
@@ -155,6 +156,7 @@ export class BackupScheduler {
   }
 
   set(input: ScheduleInput): BackupSchedule {
+    if (!this.finishUpgrade()) throw new Error(say("Could not upgrade saved schedules. Check that you can save settings on this computer and try again."))
     const normalized = normalizeSchedule(input)
     const all = this.read()
     const id = normalized.tenantId.toLowerCase()
@@ -192,6 +194,7 @@ export class BackupScheduler {
 
   /** The next scheduled backup across all tenants. */
   next(): { tenantId: string; at: Date; timeZone?: string } | null {
+    if (this.pendingUpgrade) return null
     let best: { tenantId: string; at: Date; timeZone?: string } | null = null
     for (const schedule of Object.values(this.reconcile())) {
       const at = this.nextRun(schedule)
@@ -222,15 +225,19 @@ export class BackupScheduler {
     await Promise.all(this.largeRuns.values())
   }
 
+  private finishUpgrade(): boolean {
+    if (!this.pendingUpgrade) return true
+    if (!this.pendingUpgrade()) return false
+    this.pendingUpgrade = undefined
+    this.onChange()
+    return true
+  }
+
   /** Checks every due slot. Streaming jobs can outlive the tick. */
   tick(): Promise<void> {
     if (this.running) return this.running
     this.running = (async () => {
-      if (this.pendingUpgrade) {
-        if (!this.pendingUpgrade()) return
-        this.pendingUpgrade = undefined
-        this.onChange()
-      }
+      if (!this.finishUpgrade()) return
       if (this.prepare) await this.prepare()
       const reconciled = this.reconcile()
       if (this.reconciliationFailed) return
@@ -312,7 +319,7 @@ export class BackupScheduler {
   }
 
   nextRun(schedule: BackupSchedule): Date | null {
-    if (!schedule.enabled || schedule.pausedReason) return null
+    if (this.pendingUpgrade || !schedule.enabled || schedule.pausedReason) return null
     const now = this.now()
     const recurrence = effectiveSchedule(schedule)
     const slot = previousSlot(recurrence, now)
@@ -454,6 +461,7 @@ function parseSchedule(id: string, value: unknown): BackupSchedule | null {
     || (entry.azurePauseNotified !== undefined && typeof entry.azurePauseNotified !== "boolean")
     || (entry.choicePauseNotified !== undefined && typeof entry.choicePauseNotified !== "boolean")
     || (entry.signInMethodPauseNotified !== undefined && typeof entry.signInMethodPauseNotified !== "boolean")
+    || (entry.pausedAfterSyncRemoval !== undefined && typeof entry.pausedAfterSyncRemoval !== "boolean")
     || (entry.pausedReason !== undefined && typeof entry.pausedReason !== "string")
     || (entry.weekday !== undefined && !validWeekday(entry.weekday))
     || (entry.lastRunAt !== undefined && !validDate(entry.lastRunAt))

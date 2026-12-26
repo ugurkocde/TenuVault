@@ -578,7 +578,7 @@ describe("BackupScheduler", () => {
     const { scheduler, store } = setup(local(2026, 9, 24, 10))
     const good = scheduler.set({ tenantId: TENANT, enabled: true, frequency: "daily", time: "02:00" })
     const invalid = [null, [], { time: "25:00" }, { since: "not a date" }, { frequency: "monthly" },
-      { enabled: "yes" }, { frequency: "weekly", weekday: 1.5 }, { lastAttemptAt: "bad" }, { attempts: -1 },
+      { enabled: "yes" }, { pausedAfterSyncRemoval: "yes" }, { frequency: "weekly", weekday: 1.5 }, { lastAttemptAt: "bad" }, { attempts: -1 },
       { attempts: 4 }, { lastStatus: "Running" }, { lastRunAt: "bad" }, { attemptSlot: "bad" }]
     const entries = Object.fromEntries(invalid.map((value, index) => {
       const id = `bad-${index}`
@@ -693,6 +693,26 @@ describe("nightly schedule upgrade", () => {
     if (action === "remove") scheduler.remove(TENANT)
     else scheduler.set({ tenantId: TENANT, enabled: action === "enable", frequency: "daily", time: "02:00" })
     expect(reopen().get("backup.schedules")).not.toContain("pausedAfterSyncRemoval")
+  })
+
+  it("finishes a pending upgrade before saving so the next tick preserves the user's choice", async () => {
+    const { store, cipher } = profile("enabled")
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    const write = vi.spyOn(cipher, "encrypt").mockImplementation(() => { throw new Error("disk full") })
+    const upgrade = vi.fn(() => retireSharedSchedules(store))
+    const retry = new BackupScheduler(store, vi.fn(), undefined, () => new Date(local(2026, 9, 24, 10)),
+      undefined, undefined, undefined, undefined, undefined, upgrade)
+    const input = { tenantId: TENANT, enabled: true, frequency: "daily", time: "02:00" } as const
+    expect(retry.next()).toBeNull()
+    expect(retry.list()[0]?.nextRunAt).toBeNull()
+    expect(() => retry.set(input)).toThrow("Could not upgrade saved schedules")
+    write.mockRestore()
+    expect(retry.set(input).enabled).toBe(true)
+    await retry.tick()
+    expect(upgrade).toHaveBeenCalledTimes(2)
+    expect(retry.next()?.tenantId).toBe(TENANT)
+    expect(retry.stored()[0]?.enabled).toBe(true)
+    expect(retry.stored()[0]?.pausedAfterSyncRemoval).toBeUndefined()
   })
 
   it("keeps both records on disk on write failure and retries before running any due slots", async () => {

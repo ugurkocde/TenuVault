@@ -62,7 +62,7 @@ export default function OverviewPage() {
   const licensedCount = tenantIds.filter((id) => tenantPlan(tenantLicense(status, id))).length
   const runningCount = tenantIds.filter(id => schedules.some(s => s.tenantId === id && s.enabled && !s.pausedReason)).length
   const paused = tenants.filter(tenant => schedules.some(s => s.tenantId === tenant.credentials?.tenantId?.toLowerCase() &&
-    s.enabled && s.pausedReason))
+    (s.enabled ? s.pausedReason : s.pausedAfterSyncRemoval)))
   const openSchedule = (tenant: Tenant) => open(tenant, "/portal/backup?tab=schedule")
 
   return (
@@ -133,7 +133,8 @@ export default function OverviewPage() {
           const tenantId = tenant.credentials?.tenantId?.toLowerCase() ?? ""
           const account = accounts.find((a) => a.tenantId === tenantId)
           const schedule = schedules.find((s) => s.tenantId === tenantId)
-          const pauseReason = schedule?.enabled && schedule.pausedReason
+          const pauseReason = schedule?.enabled ? uiKnown(schedule.pausedReason)
+            : schedule?.pausedAfterSyncRemoval ? ui("common.pausedAfterSyncRemoval") : null
           const failed = schedule?.lastStatus === "Failed"
           const license = tenantLicense(status, tenantId)
           return (
@@ -202,7 +203,7 @@ export default function OverviewPage() {
                     <CalendarClock className="h-4 w-4 shrink-0 text-gray-400" />
                     <span className="min-w-0">
                       {schedulesError ? ui("common.couldNotBeLoaded") : pauseReason ? (
-                        <button type="button" className="break-words text-left text-amber-700 hover:underline" onClick={() => openSchedule(tenant)}>{uiKnown(pauseReason)}</button>
+                        <button type="button" className="break-words text-left text-amber-700 hover:underline" onClick={() => openSchedule(tenant)}>{pauseReason}</button>
                       ) : schedule?.enabled ? (
                         <>
                           <span className="block break-words">{describeSchedule(schedule)}</span>

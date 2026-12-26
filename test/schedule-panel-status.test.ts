@@ -28,6 +28,19 @@ function lastAttempt(status: BackupSchedule["lastStatus"]): string {
 }
 
 describe("schedule panel last attempt", () => {
+  it.each([false, true])("shows the sync removal notice only while disabled (enabled=%s)", enabled => {
+    state.schedules = [{ ...schedule, enabled, pausedAfterSyncRemoval: true, nextRunAt: enabled ? schedule.nextRunAt : null }]
+    const markup = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(BackupSchedulePanel, { tenantId: "tenant", tenantName: "Contoso" })))
+    expect(markup.includes("Paused after settings sync was removed. Turn it on under Schedule")).toBe(!enabled)
+  })
+
+  it("hides upcoming runs when the scheduler has no next run", () => {
+    state.schedules = [{ ...schedule, nextRunAt: null }]
+    const markup = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(BackupSchedulePanel, { tenantId: "tenant", tenantName: "Contoso" })))
+    expect(markup).not.toContain("Upcoming backups on this computer")
+    expect(markup).not.toContain("Next runs")
+  })
+
   it("shows upcoming runs for an active schedule", () => {
     state.schedules = [schedule]
     const markup = renderToStaticMarkup(createElement(MemoryRouter, null, createElement(BackupSchedulePanel, { tenantId: "tenant", tenantName: "Contoso" })))
