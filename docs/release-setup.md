@@ -48,7 +48,7 @@ Create one *License Keys* benefit per plan (Benefits > Create benefit > License 
 
 ### Products
 
-Keep the existing benefit IDs and the `msp` plan identifier. Preserve existing annual Pro and MSP subscriptions, including their keys, tenant quantities and features, until the end of the current 12-month term. New Enterprise checkouts must issue the full subscribed tenant count, including any extra tenants.
+Keep the legacy MSP products in place for existing subscriptions. Keep the existing benefit IDs and the `msp` plan identifier. Preserve existing annual subscriptions to Pro or MSP, including their keys, tenant quantities and features, until the end of the current 12-month term. New Enterprise checkouts must issue the full subscribed tenant count, including any extra tenants.
 
 | Product | Pricing | Benefit |
 |---|---|---|
@@ -218,6 +218,8 @@ Run the **CI** workflow manually against the desired branch to build macOS and W
 Download the platform artifact after the packaging and smoke-test jobs pass. macOS includes Apple Silicon (`arm64`) and Intel (`x64`) DMG/ZIP files. Signing and notarization still require the Apple credentials described above; manually built installers are unsigned when those credentials are absent.
 
 ## Entitlement verification record
+
+These dated records predate Enterprise and use the original MSP name.
 
 Reviewed on 1 October 2026 against the licensing source at
 [`181aaa4`](https://github.com/ugurkocde/TenuVault-Website/commit/181aaa443ec30fb786754ca76a3a6cdd54a126d9)

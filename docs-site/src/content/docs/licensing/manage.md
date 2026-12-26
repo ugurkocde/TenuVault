@@ -7,21 +7,17 @@ You manage your license under **More** > **License** in the TenuVault sidebar. T
 
 ## Billing and tenant limits
 
-* **Community** costs EUR 0 for one tenant. Backups stay local and you need no TenuVault account or key.
-* **Pro** covers two tenants for EUR 49/month or EUR 490/year. Pay by card at self-service checkout.
-* **Enterprise** costs EUR 2,490/year for up to three tenants and unlimited managed devices. Each extra tenant costs EUR 500/year. Billing is yearly only. For a quote, purchase order or invoice, email [support@tenuvault.com](mailto:support@tenuvault.com).
-
-Each paid tenant can have five active TenuVault installations. Managed devices do not count as installations.
+Community covers one tenant without a key. Pro covers two tenants and uses self-service card checkout. Enterprise is billed yearly and lets you add tenants. For an Enterprise quote, purchase order or invoice, email [support@tenuvault.com](mailto:support@tenuvault.com). See [prices and tenant limits](/licensing/#plans-at-a-glance).
 
 ## Support and SLA
 
-Pro includes best-effort email support. It has no SLA and excludes custom security questionnaires and vendor onboarding. Enterprise includes security questionnaires and a written SLA covering Monday to Friday, 09:00 to 17:00 CET. Expect a response within 8 business hours for P1 issues blocking a restore and 2 business days for standard requests. Both paid plans include the audit log.
+Email [support@tenuvault.com](mailto:support@tenuvault.com) for help with a paid license. See [support and SLA](/licensing/#support-and-sla) for Pro support and Enterprise response times.
 
 ## Existing Pro and MSP subscriptions
 
-<!-- nightly-0.7 -->
+Starting with 0.7.0, the app displays **Enterprise** for MSP licenses. Older versions still show **MSP**.
 
-If your license used to show **MSP**, it now shows **Enterprise**. You do not need to replace the key. Existing MSP subscriptions keep five tenants or their existing quantity. Annual Pro subscriptions keep two tenants, including those bought by invoice. Your key, features, tenant count and agreed terms stay the same until the end of the current 12-month term.
+Existing annual subscriptions to Pro or MSP keep the same key, features, tenant count and agreed terms until the end of the current 12-month term. This includes annual Pro subscriptions bought by invoice.
 
 ## How license checks work
 
@@ -82,7 +78,7 @@ The **Tenants** card lists every tenant on this machine with its license state:
 
 ## Add and remove tenants
 
-* **Adding a tenant:** TenuVault checks the license when you sign in to a new tenant. If your license does not cover it, the tenant is not added and the reason is shown, for example that your license already covers its maximum number of tenants. Pro covers two tenants. A third tenant needs Enterprise. New subscriptions cover up to three tenants, with additional tenants available for EUR 500 each per year.
+* **Adding a tenant:** TenuVault checks the license when you sign in to a new tenant. If your license does not cover it, the tenant is not added and the reason is shown, for example that your license already covers its maximum number of tenants. Pro covers two tenants. A third tenant needs Enterprise. See [More than two tenants](#more-than-two-tenants) to add tenants.
 * **Removing a tenant:** removing a tenant on the **Tenants** page releases its activation and frees its place on your license. Existing backups are kept and nothing in the tenant changes.
 
 ## Share the license with your tenant's admins

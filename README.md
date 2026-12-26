@@ -108,7 +108,9 @@ Azure role assignments. Backups never reach a TenuVault server. See
 ### Is TenuVault free?
 
 Community is free for one tenant and needs no license key. Pro covers two tenants and Enterprise the
-subscribed number of tenants. New Enterprise subscriptions cover up to three tenants, with additional tenants at EUR 500 each per year. An eligible new tenant
+subscribed number of tenants. New Enterprise subscriptions cover up to three tenants, with more available.
+Existing annual subscriptions to Pro or MSP keep their tenant count until the end of the current 12-month term.
+An eligible new tenant
 starts a Pro trial of up to 14 days automatically, with no card and no email needed. See
 [Plans and features](https://docs.tenuvault.com/licensing/) and [pricing](https://tenuvault.com/pricing).
 
@@ -270,7 +272,8 @@ a real tenant. It needs `TENUVAULT_E2E_TENANT_ID`, `TENUVAULT_E2E_CLIENT_ID` and
 ## Licensing
 
 Community is free for one tenant and needs no license key. Pro covers two tenants and Enterprise the
-subscribed quantity. Existing licenses keep their tenant count until the end of the current 12-month term. The features each plan includes are defined in
+subscribed quantity. Existing annual subscriptions to Pro or MSP keep their tenant count until the end of the current 12-month term.
+The features each plan includes are defined in
 `src/shared/plans.ts`. Pro and Enterprise are bought on [tenuvault.com/pricing](https://tenuvault.com/pricing)
 (Polar checkout). An eligible new tenant starts a Pro trial of up to 14 days automatically, with
 no card and no email needed, within the limit of tenant trials per installation. Another installation

@@ -20,9 +20,9 @@ Community stores backups locally and requires no TenuVault account or license ke
 
 ## Existing Pro and MSP subscriptions
 
-<!-- nightly-0.7 -->
+Starting with 0.7.0, the app displays **Enterprise** for MSP licenses. Older versions still show **MSP**.
 
-The app now displays **Enterprise** for MSP licenses. Older builds still show **MSP**. Only the displayed name changes. Existing annual Pro and MSP subscriptions keep the same key, features, tenant count and agreed terms until the end of the current 12-month term. If your MSP key covers five tenants or another quantity, that quantity stays on your key. This also applies to annual Pro subscriptions bought by invoice.
+Only the displayed name changes. Existing annual subscriptions to Pro or MSP keep the same key, features, tenant count and agreed terms until the end of the current 12-month term. Annual MSP keys retain five tenants or their existing quantity. Annual Pro subscriptions retain two tenants, including subscriptions bought by invoice.
 
 ## Support and SLA
 

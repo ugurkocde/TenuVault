@@ -576,7 +576,7 @@ describe("LicenseService key activations", () => {
     answer = () => granted("act-org", { ...claims, source: "tenant" }, claims)
     await expect(service().requireEntitlement(TENANT)).resolves.toBe("msp")
     expect(service().status([TENANT])).toMatchObject({
-      hasKey: false, tenants: [{ entitled: true, plan: "msp", source: "tenant" }],
+      hasKey: false, tenants: [{ entitled: true, plan: "msp", tenants: 5, source: "tenant" }],
     })
   })
 
