@@ -14,13 +14,13 @@ faq:
     answer: "TenuVault skips types it is denied access to, for example when the app registration lacks a permission or its admin consent, or when your Intune role excludes the type. A scheduled backup made by the optional Backup Reader also leaves out device categories and device clean-up rules unless the reader has the optional device inventory permission. The backup log and Backup Details say which types were skipped."
 ---
 
-With all services and opt-in areas enabled, TenuVault 0.7 covers 78 types. Of these, 45 are fully restorable, 13 are partly covered and 20 are record only.
+With all services and opt-in areas enabled, TenuVault 0.7 covers 78 types. Of these, 43 are fully restorable, 15 are partly covered and 20 are record only.
 
 | Service | Total | Backed up and restorable | Partly | Record only |
 | --- | ---: | ---: | ---: | ---: |
 | [Intune](/backups/intune/) | 65 | 41 | 11 | 13 |
-| [Entra ID](/backups/entra/) | 13 | 4 | 2 | 7 |
-| Total | 78 | 45 | 13 | 20 |
+| [Entra ID](/backups/entra/) | 13 | 2 | 4 | 7 |
+| Total | 78 | 43 | 15 | 20 |
 
 * **Backed up and restorable** means TenuVault saves settings and any supported assignments, compares them for drift and can restore them.
 * **Partly** means TenuVault backs up and compares the type but cannot read or restore every part.
@@ -28,9 +28,13 @@ With all services and opt-in areas enabled, TenuVault 0.7 covers 78 types. Of th
 
 The 11 partly covered Intune types are device configuration profiles, settings catalog and endpoint security policies, Windows feature update profiles, apps, Windows Information Protection (MDM), Windows 365 alert rules, Autopilot devices, Apple automated device enrollment, Remote Help settings, built-in role assignments and derived credential settings.
 
-The two partly covered Entra ID types are [Conditional Access policies](/backups/conditional-access/) and groups. Microsoft-managed policies are saved only for drift comparison. Only eligible cloud security groups can be restored.
+Windows 365 restore has [additional limits](/restore/limitations/#windows-365).
 
-Stable version 0.6.6 covers 69 types (56 Intune and 13 Entra ID). Version 0.7 adds four Windows 365 types, Cloud PKI authorities, two Microsoft Tunnel types, Remote Help settings and Windows data processor settings.
+The four partly covered Entra ID types are [Conditional Access policies](/backups/conditional-access/), groups, MDM enrollment policies and MAM enrollment policies. Microsoft-managed policies are saved only for drift comparison. Only eligible cloud security groups can be restored. For both enrollment policies, TenuVault restores only the user scope in place. Service URLs and the device registration setting stay unchanged.
+
+Stable version 0.6.6 covers 69 types. Of the 56 Intune types, 37 are fully restorable, 8 are partly covered and 11 are record only. Of the 13 Entra ID types, 2 are fully restorable, 2 are partly covered and 9 are record only.
+
+Version 0.7 adds four Windows 365 types, Cloud PKI authorities, two Microsoft Tunnel types, Remote Help settings and Windows data processor settings. It also adds in-place restore of Apple automated device enrollment profiles and the MDM and MAM user scopes.
 
 To look up an Intune admin center feature by its own name, such as antivirus, Windows LAPS or the Enrollment Status Page, see [Intune admin center coverage](/backups/admin-center-coverage/). The same table is in the app under **Backup & Restore** > **What's covered**. Open **Settings > Services and permissions** to see which types your tenant can read. In **Backup & Restore**, use **Custom** to choose types within the enabled services.
 

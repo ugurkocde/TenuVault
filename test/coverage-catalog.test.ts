@@ -45,8 +45,9 @@ describe("Intune admin center coverage table", () => {
 })
 
 it("keeps the published backup and restore counts in sync with the registry", () => {
-  // The Intune catalog omits these Entra restrictions on managed policies and group eligibility.
-  const partialEntra = new Set(["ConditionalAccessPolicies", "Groups"])
+  const fullEntra = new Set(["NamedLocations", "AuthenticationStrengths"])
+  const partialEntra = new Set(["ConditionalAccessPolicies", "Groups", "MdmEnrollmentPolicies", "MamEnrollmentPolicies"])
+  const partialIntune = new Set<string>()
   const intune = { total: 0, full: 0, partial: 0, record: 0 }
   const entra = { ...intune }
   const total = { ...intune }
@@ -54,17 +55,32 @@ it("keeps the published backup and restore counts in sync with the registry", ()
   for (const type of INTUNE_TYPES) {
     const service = moduleForFolder(type.folder)!.module.id === "intune" ? intune : entra
     const capability = restoreCapability(type)
-    const limited = partialEntra.has(type.folder) || COVERAGE_ROWS.some(row => row.folders.includes(type.folder) && row.status !== "full")
-    const level = capability === "metadata" || capability === "none" ? "record" : limited ? "partial" : "full"
+    let level: "record" | "partial" | "full"
+    if (capability === "metadata" || capability === "none") {
+      level = "record"
+    } else if (service === entra) {
+      expect(fullEntra.has(type.folder) || partialEntra.has(type.folder), type.folder).toBe(true)
+      level = partialEntra.has(type.folder) ? "partial" : "full"
+    } else if (COVERAGE_ROWS.some(row => row.folders.includes(type.folder) && row.status !== "full")) {
+      partialIntune.add(type.folder)
+      level = "partial"
+    } else {
+      level = "full"
+    }
     service[level]++
     service.total++
     total[level]++
     total.total++
   }
 
+  expect(partialIntune).toEqual(new Set([
+    "AppleAutomatedEnrollment", "Apps", "AutopilotDevices", "BuiltInRoleAssignments", "CloudPcAlertRules",
+    "ConfigurationPolicies", "DerivedCredentials", "DeviceConfigurations", "FeatureUpdateProfiles",
+    "RemoteHelpSettings", "WindowsInformationProtectionMdm",
+  ]))
   expect(intune).toEqual({ total: 65, full: 41, partial: 11, record: 13 })
-  expect(entra).toEqual({ total: 13, full: 4, partial: 2, record: 7 })
-  expect(total).toEqual({ total: 78, full: 45, partial: 13, record: 20 })
+  expect(entra).toEqual({ total: 13, full: 2, partial: 4, record: 7 })
+  expect(total).toEqual({ total: 78, full: 43, partial: 15, record: 20 })
 
   const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8")
   const backups = "docs-site/src/content/docs/backups"
