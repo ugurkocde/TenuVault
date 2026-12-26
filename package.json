@@ -75,7 +75,7 @@
     "i18next": "^27.2.16",
     "jsdom": "^31.3.0",
     "jszip": "^3.10.1",
-    "lucide-react": "^0.514.0",
+    "lucide-react": "^1.95.0",
     "oxlint": "1.98.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
