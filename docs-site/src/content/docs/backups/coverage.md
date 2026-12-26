@@ -3,7 +3,7 @@ title: "What gets backed up"
 description: Backup coverage and exclusions for Entra ID and Intune.
 faq:
   - question: "Which Intune objects does TenuVault back up?"
-    answer: "Of the 65 Intune types in TenuVault 0.7, 41 are fully restorable, 11 are partly covered and 13 are record only. Coverage spans eleven areas, including four Windows 365 types and Cloud PKI authority records available by opt-in. The other areas are device configuration, compliance, endpoint security, scripts and remediations, Windows updates, apps, app protection and configuration, enrollment, and tenant administration. Each object is saved as it is in Microsoft Graph (beta for Intune, v1.0 or beta as declared for Entra), with its settings and, where Intune has them, its assignments. Directory snapshots retain only the documented property allowlists."
+    answer: "Of the 65 Intune types in TenuVault 0.7, 41 are fully restorable, 11 are partly covered and 13 are record only. Coverage spans eleven areas. To opt in to the four Windows 365 types or Cloud PKI authority records, you need TenuVault 0.7 or later. The other areas are device configuration, compliance, endpoint security, scripts and remediations, Windows updates, apps, app protection and configuration, enrollment, and tenant administration. Each object is saved as it is in Microsoft Graph (beta for Intune, v1.0 or beta as declared for Entra), with its settings and, where Intune has them, its assignments. Directory snapshots retain only the documented property allowlists."
   - question: "Does TenuVault back up app installer files?"
     answer: "Configuration backups save app details, assignments, categories, and dependency and supersedence links, not installers. The separate, free App Backup Windows preview retrieves supported Win32 installer content on an enrolled Windows PC. A captured installer can be restored as a new, unassigned app in the same tenant on every plan, or in another connected tenant with Pro or MSP for that tenant."
   - question: "Are the groups that assignments target backed up?"
@@ -36,7 +36,7 @@ Stable version 0.6.6 covers 69 types. Of the 56 Intune types, 37 are fully resto
 
 Version 0.7 adds four Windows 365 types, Cloud PKI authorities, two Microsoft Tunnel types, Remote Help settings and Windows data processor settings. It also adds in-place restore of Apple automated device enrollment profiles and the MDM and MAM user scopes.
 
-To look up an Intune admin center feature by its own name, such as antivirus, Windows LAPS or the Enrollment Status Page, see [Intune admin center coverage](/backups/admin-center-coverage/). The same table is in the app under **Backup & Restore** > **What's covered**. Open **Settings > Services and permissions** to see which types your tenant can read. In **Backup & Restore**, use **Custom** to choose types within the enabled services.
+To look up an Intune admin center feature by its own name, such as antivirus, Windows LAPS or the Enrollment Status Page, see [Intune admin center coverage](/backups/admin-center-coverage/). The same table is in the app under **Backup & Restore** > **What's covered**. That table rates individual features, so its status can differ from the type counts here. Open **Settings > Services and permissions** to see which types your tenant can read. In **Backup & Restore**, use **Custom** to choose types within the enabled services.
 
 ## Read the coverage count
 

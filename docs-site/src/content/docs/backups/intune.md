@@ -9,7 +9,7 @@ Intune is preselected in setup. For a connected tenant, open **Settings > Servic
 
 ## Coverage
 
-Of the 65 Intune types in TenuVault 0.7, 41 are fully restorable, 11 are partly covered and 13 are record only. TenuVault 0.6.6 covers 56 Intune types.
+Of the 65 Intune types in TenuVault 0.7, 41 are fully restorable, 11 are partly covered and 13 are record only. The current stable version, 0.6.6, covers 56 Intune types.
 
 The [eleven Intune areas](/backups/coverage/#intune) include device configuration, compliance, endpoint security, scripts, Windows updates, apps and app protection, enrollment and tenant administration. The optional Windows 365 and Cloud PKI areas require TenuVault 0.7 or later. Supported assignment references are stored with the policies. Desktop and Azure Automation backups accept documented response wrappers for supported Intune policies and check the enclosed policy ID before saving.
 
