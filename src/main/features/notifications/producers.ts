@@ -131,9 +131,9 @@ export async function emitTenantCredentialsExpiring(deps: FeatureDeps, tenantId:
 }
 
 /** A scheduled slot that was skipped or is being caught up. */
-export async function emitLateBackup(deps: FeatureDeps, tenantId: string, slot: string, options: NotificationOptions & { skipReason?: string } = {}): Promise<ProducerResult> {
+export async function emitLateBackup(deps: FeatureDeps, tenantId: string, slot: string, options: NotificationOptions = {}): Promise<ProducerResult> {
   if (!(await licensed(deps, tenantId))) return { created: 0, localCreated: false }
-  const envelope = lateBackupEvent({ tenantId, tenantName: deps.tenant(tenantId)?.name ?? null, occurredAt: deps.now().toISOString(), slot, skipReason: options.skipReason, source: "desktop" })
+  const envelope = lateBackupEvent({ tenantId, tenantName: deps.tenant(tenantId)?.name ?? null, occurredAt: deps.now().toISOString(), slot, source: "desktop" })
   const detailed = await emitDetailed(deps, tenantId, envelope, options)
   return { created: detailed.created, localCreated: localCreated(deps, tenantId, detailed.coveredChannelIds) }
 }

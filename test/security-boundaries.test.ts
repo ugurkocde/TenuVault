@@ -1,3 +1,4 @@
+import { readFileSync, readdirSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { sameRendererDocument, csvCell, assertArmPage, isMicrosoftLoginUrl } from '../src/shared/security'
 import { ApiHost } from '../src/main/api/host'
@@ -5,6 +6,13 @@ import { buildRestorePlan } from '../src/shared/intune/restore-plan'
 import { typeForFolder } from '../src/shared/intune/registry'
 
 describe('credential and execution boundaries', () => {
+  it('keeps the retired settings endpoint and IPC bridge out of the app', () => {
+    for (const file of readdirSync('src', { recursive: true, encoding: 'utf8' })) {
+      if (!/\.[cm]?[jt]sx?$/.test(file)) continue
+      const source = readFileSync('src/' + file, 'utf8')
+      expect(source, file).not.toMatch(/desktop-settings|hostedSettings\s*:|\.hostedSettings\b/i)
+    }
+  })
   it('only trusts the exact renderer document, including for file URLs', () => {
     const trusted = 'file:///app/renderer/index.html'
     expect(sameRendererDocument(`${trusted}#/portal`, trusted)).toBe(true)

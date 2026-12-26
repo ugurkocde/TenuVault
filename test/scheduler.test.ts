@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { BackupScheduler, type ScheduledRunResult } from "../src/main/backup/scheduler"
+import { BackupScheduler, retireSharedSchedules, type ScheduledRunResult } from "../src/main/backup/scheduler"
 import { memoryStore } from "./helpers"
 import { CommunityChoicePendingError } from "../src/shared/plan-errors"
 
@@ -22,26 +22,6 @@ afterEach(() => {
 const local = (y: number, m: number, d: number, h: number, min = 0) => new Date(y, m - 1, d, h, min).toISOString()
 
 describe("BackupScheduler", () => {
-  it.each(["local change", "completed run", "changed recurrence"])("respects a later %s when recovering ownership", async scenario => {
-    const { scheduler, run, setNow } = setup(local(2026, 12, 7, 1))
-    const input = { tenantId: TENANT, enabled: true, frequency: "daily" as const, time: "03:00" }
-    scheduler.set(input)
-    setNow(local(2026, 12, 7, 4))
-    if (scenario === "completed run") {
-      await scheduler.tick()
-      expect(run).toHaveBeenCalledTimes(1)
-      run.mockClear()
-    }
-    if (scenario === "local change") scheduler.set(input)
-    setNow(local(2026, 12, 7, 5))
-    const recovered = scheduler.set({ ...input, time: scenario === "changed recurrence" ? "03:30" : input.time },
-      { recoveredSince: local(2026, 12, 7, 2) })
-    expect(recovered.since).toBe(local(2026, 12, 7, scenario === "completed run" ? 2 : scenario === "local change" ? 4 : 5))
-    await scheduler.tick()
-    expect(run).not.toHaveBeenCalled()
-  })
-
-
   it.each([false, true])("restores a pending attempt only if its schedule is unchanged (edited: %s)", async (edited) => {
     const { scheduler, store, run, setNow } = setup(local(2026, 9, 24, 10))
     scheduler.set({ tenantId: TENANT, enabled: true, frequency: "daily", time: "02:00" })
@@ -615,5 +595,65 @@ describe("BackupScheduler", () => {
     expect(scheduler.list()[0]!.lastRunAt).toBeUndefined()
     setNow(local(2026, 9, 25, 2, 15))
     expect(scheduler.isDue(scheduler.list()[0]!)).toBe(true)
+  })
+})
+
+describe("nightly schedule upgrade", () => {
+  const prefix = "hostedSettings."
+  const install = "aaaaaaaa-1111-4111-8111-111111111111"
+  const owner = JSON.stringify({ ownerInstallId: install, enabled: true, linked: false })
+
+  function profile(mode: string, ownership?: string) {
+    const { scheduler, store } = setup(local(2026, 9, 24, 10))
+    scheduler.set({ tenantId: TENANT, enabled: true, frequency: "daily", time: "02:00" })
+    store.set("license.installId", install.toUpperCase())
+    store.set(prefix + "mode." + TENANT, mode)
+    store.set(prefix + "snapshot." + TENANT, "old")
+    if (ownership) store.set(prefix + "ownership." + TENANT, ownership)
+    return { scheduler, store: { ...store, setMany: (_changes: Record<string, string>, removed: readonly string[] = []) => removed.forEach(store.delete) } }
+  }
+
+  it.each(["enabled", "paused"])("pauses only unconfirmed schedules in %s mode and removes all legacy keys once", mode => {
+    const { scheduler, store } = profile(mode, JSON.stringify({ ownerInstallId: TENANT, enabled: true, linked: false }))
+    scheduler.set({ tenantId: install, enabled: true, frequency: "daily", time: "03:00" })
+    const [shared, personal] = scheduler.stored()
+    expect(retireSharedSchedules(store)).toBe(true)
+    expect(scheduler.stored()).toEqual([{ ...shared, enabled: false }, personal])
+    expect(store.keys()).toEqual(["backup.schedules", "license.installId"])
+    const save = vi.spyOn(store, "set")
+    expect(retireSharedSchedules(store)).toBe(true)
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it.each(["enabled", "paused", "off"])("keeps the owner's or unshared schedule running in %s mode", mode => {
+    const { scheduler, store } = profile(mode, mode === "off" ? undefined : owner)
+    expect(retireSharedSchedules(store)).toBe(true)
+    expect(scheduler.hasEnabled()).toBe(true)
+  })
+
+  it.each([undefined, "{", "null", "{}", JSON.stringify({ ownerInstallId: install, enabled: true, linked: true })])("does not infer ownership from %s", value => {
+    const { scheduler, store } = profile("enabled", value)
+    expect(retireSharedSchedules(store)).toBe(true)
+    expect(scheduler.hasEnabled()).toBe(false)
+  })
+
+  it("leaves an alternate setup running and an already disabled schedule untouched", () => {
+    const { scheduler, store } = profile("enabled")
+    store.set(prefix + "alternate." + TENANT, "yes")
+    store.set(prefix + "mode." + install, "paused")
+    scheduler.set({ tenantId: install, enabled: false, frequency: "daily", time: "03:00" })
+    const saved = store.get("backup.schedules")
+    expect(retireSharedSchedules(store)).toBe(true)
+    expect(store.get("backup.schedules")).toBe(saved)
+  })
+
+  it("retains the evidence when saving fails and retries safely at the next launch", () => {
+    const { scheduler, store } = profile("paused")
+    vi.spyOn(console, "warn").mockImplementation(() => {})
+    vi.spyOn(store, "set").mockImplementationOnce(() => { throw new Error("disk full") })
+    expect(retireSharedSchedules(store)).toBe(false)
+    expect(store.get(prefix + "mode." + TENANT)).toBe("paused")
+    expect(retireSharedSchedules(store)).toBe(true)
+    expect(scheduler.hasEnabled()).toBe(false)
   })
 })
