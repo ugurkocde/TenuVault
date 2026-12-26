@@ -183,7 +183,7 @@ import { migrateLegacyOibRuns, setOibFeatures, setOibStore } from "./oib/service
 import { setOibCacheDir } from "./oib/source"
 import { setSettingsCatalogSource } from "./settings-catalog/catalog"
 import { setFrameworkStore } from "./frameworks/workspaces"
-import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisRemediationProvider, setCisEntitlementProvider, setFrameworkExportSaver, setInternalCisBenchmarksProvider } from "./frameworks/service"
+import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisRemediationProvider, setCommunityGrantProvider, setCisEntitlementProvider, setFrameworkExportSaver, setInternalCisBenchmarksProvider } from "./frameworks/service"
 import { setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl, setCisContentFetch } from "./frameworks/cis-content"
 import { setNativeFrameworkStore, setNativeFrameworkAuthorization, setNativeFrameworkNotifier } from "./frameworks/native"
 import { savedRetentionPolicy } from "../shared/backup-retention"
@@ -1150,6 +1150,13 @@ async function bootstrap(): Promise<void> {
   // The internal CIS claim enables Build Kit import only; CIS Benchmarks follows the tenant's plan.
   setInternalCisBenchmarksProvider(() => license.cisInternal())
   setCisRemediationProvider((tenantId) => license.cisRemediationAllowed(tenantId))
+  setCommunityGrantProvider(async tenantId => {
+    const account = accounts.get(tenantId)
+    if (!account || stagedWizardProof.has(tenantId)) return null
+    const current = () => !stagedWizardProof.has(tenantId) && accounts.get(tenantId)?.homeAccountId === account.homeAccountId
+    const grant = await license.communityCisGrant(tenantId, current)
+    return grant && current() ? { ...grant, current, appId: account.clientId } : null
+  })
   setCisEntitlementProvider((tenantId) => license.entitlementToken(tenantId))
   // Framework exports the main process built are saved here directly, so they never round-trip through the renderer.
   setAuditArchiveSaver((data, fileName) => saveFileWithDialog(prepareGeneratedFile(data, fileName, "utf8")))

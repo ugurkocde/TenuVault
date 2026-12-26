@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { validateCisCatalog, validateCisPack } from "../src/shared/frameworks/cis-content"
-import { assessPolicySet, handleFramework, setCisEntitlementProvider, setInternalCisBenchmarksEnabled } from "../src/main/frameworks/service"
+import { setCommunityGrantProvider, assessPolicySet, handleFramework, setCisEntitlementProvider, setInternalCisBenchmarksEnabled } from "../src/main/frameworks/service"
 import { parsePolicies } from "../src/shared/frameworks/policies"
 import { cisContentBaseUrl, setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl, setCisContentFetch } from "../src/main/frameworks/cis-content"
 import { loadWorkspace, saveWorkspace, setFrameworkStore } from "../src/main/frameworks/workspaces"
@@ -99,9 +99,36 @@ describe("CIS content delivery service", () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     setInternalCisBenchmarksEnabled(null)
+    setCommunityGrantProvider(null)
     setCisEntitlementProvider(null)
     if (originalBase === undefined) delete process.env.TENUVAULT_CIS_CONTENT_BASE_URL
     else process.env.TENUVAULT_CIS_CONTENT_BASE_URL = originalBase
+  })
+
+  it("isolates Level 1 Community delivery and refuses cached or changed packs without a current grant", async () => {
+    const input = { tenantId, frameworkId: "cis-benchmarks", action: "community-catalog" }
+    const fetch = vi.fn(async (url: string, init: RequestInit) => {
+      expect(new Headers(init.headers).get("Authorization")).toBe("Bearer assessment-only")
+      return url.endsWith("catalog") ? Response.json(validCatalog) : url.includes("/lists/") ? noList() : Response.json(validPack)
+    })
+    vi.stubGlobal("fetch", fetch)
+    await expect(handleFramework(input)).resolves.toEqual({ benchmarks: [] })
+    expect(fetch).not.toHaveBeenCalled()
+    const grant = { token: "assessment-only", appId: tenantId, expires: Date.now() + 60000, current: () => true }
+    setCommunityGrantProvider(async tenant => tenant === tenantId ? grant : null)
+    await expect(handleFramework(input)).resolves.toMatchObject({ benchmarks: [{ levels: [1] }] })
+    const pack = { ...input, action: "community-pack", benchmark: validPack.benchmark, version: validPack.version }
+    await expect(handleFramework({ ...pack, level: 2 })).rejects.toMatchObject({ status: 403 })
+    await handleFramework({ ...pack, level: 1 })
+    expect(fetch).toHaveBeenCalledTimes(3)
+    const { reference, policies } = loadWorkspace(tenantId, input.frameworkId)
+    const run = { ...input, appId: tenantId, action: "community-assess", reference, policies: JSON.parse(JSON.stringify(policies)) }
+    await expect(handleFramework({ ...run, policies: [policy("changed")] })).rejects.toMatchObject({ status: 403 })
+    await expect(handleFramework({ ...run, reference: "other" })).rejects.toMatchObject({ status: 403 })
+    await expect(handleFramework({ ...run, tenantId: "22222222-2222-2222-2222-222222222222" })).rejects.toMatchObject({ status: 403 })
+    grant.expires = Date.now()
+    await expect(handleFramework(run)).rejects.toMatchObject({ status: 403 })
+    expect(fetch).toHaveBeenCalledTimes(3)
   })
 
   it("ignores the environment override when overrides are not allowed (packaged builds)", () => {

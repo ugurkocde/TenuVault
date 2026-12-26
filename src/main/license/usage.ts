@@ -32,7 +32,7 @@ export function trialUsageSummary(app: Pick<KeyValueStore, "get">, workspace: Pi
     }
     const records = (domain: string) => rows(read(workspace, `records.v1.${domain}.${tenant}`)).filter(row => row.tenantId === tenant)
     add("promotion", records("promotions").filter(row => row.status === "applied" && during(row.createdAt) && during(row.updatedAt)).length, "promotion", "promotions")
-    add("baselineAllPlatforms", records("cis-remediations").filter(row => row.status === "applied" && during(row.createdAt) && during(row.updatedAt)).length, "CIS remediation", "CIS remediations")
+    add("cisRemediation", records("cis-remediations").filter(row => row.status === "applied" && during(row.createdAt) && during(row.updatedAt)).length, "CIS remediation", "CIS remediations")
     add("healthReview", records("health-reviews").filter(row => row.kind === "run" && row.status === "completed" && during(row.finishedAt)).length, "health review", "health reviews")
     const alerts = records("notification-outbox").filter(row => row.state === "sent" && during(row.sentAt) && object(row.envelope).test !== true && object(row.envelope).type !== "test")
     add("notifications", new Set(alerts.map(row => row.eventId || row.id).filter(id => typeof id === "string" && id.length > 0)).size, "alert sent", "alerts sent")

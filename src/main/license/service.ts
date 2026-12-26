@@ -1,3 +1,4 @@
+import { verifyAssessmentGrant } from "./cis-grant"
 import { tokenIdentity } from "../auth/token-identity"
 import type { HostedSettingsIdentity } from "../hosted-settings/client"
 import { ORGANIZATION_RENEWAL_NOTICE, TENUVAULT_CLIENT_ID } from "../../shared/tenant-connection"
@@ -2202,6 +2203,24 @@ export class LicenseService {
     return Object.keys(this.state.activations).some(
       (tenantId) => this.tenantPresent(tenantId) && this.valid(tenantId)?.cis === "internal",
     )
+  }
+
+  /** Each Community operation needs fresh proof and a short-lived, assessment-only grant. */
+  async communityCisGrant(tenant: string, current: () => boolean) {
+    if (!guidPattern.test(tenant) || !current() || await this.requireEntitlement(tenant) !== "community") return null
+    const client = this.clientId(tenant)
+    if (!client || !current()) return null
+    const proof = await this.idToken(tenant)
+    const active = () => current() && this.tenantPresent(tenant) && this.clientId(tenant) === client && !this.valid(tenant)
+    if (!proof || tokenIdentity(proof).tenantId !== tenant || !active()) return null
+    const response = await this.fetchImpl(`${this.options.apiBase}/cis/v1/assessment-grant`, {
+      method: "POST", redirect: "error", credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(8000),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...this.tenantProofFields(tenant, proof, isPublicClient(client)), level: 1 }),
+    })
+    if (!response.ok || !active()) return null
+    const data = await response.json() as { grant?: unknown }
+    return active() ? verifyAssessmentGrant(data.grant, this.publicKeys, tenant, this.installId) : null
   }
 
   /**
