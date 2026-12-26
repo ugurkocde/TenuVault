@@ -641,6 +641,8 @@ it("resumes a pending check once with the original pack and keeps a newer draft"
     reads++
     return [{ ...pack[0]!, id: TENANT_A, targeting: { state: "unassigned" as const, targets: [], limitations: [] } }]
   }
+  await recheck(deps, TENANT_A, approved.id, async () => { throw new Error("offline") })
+  expect(getChangeSet(deps, TENANT_A, approved.id).cisCheck).toMatchObject({ state: "pending", failures: 1 })
   await recheck(deps, TENANT_A, approved.id, read)
   await recheck(deps, TENANT_A, approved.id, read)
   expect(reads).toBe(1)
@@ -650,4 +652,99 @@ it("resumes a pending check once with the original pack and keeps a newer draft"
   expect(saved.history[0]?.policies).toEqual(pack)
   expect(saved.reference).toBe("new draft")
   expect(saved.policies).toEqual(pack.slice(1))
+})
+
+async function createReview(context: ReturnType<typeof setup>, count = 1) {
+  const findings = policies.slice(0, count).map((_, i) => finding({ key: i + ":0", policyIndex: i, settingIndex: 0, status: "Missing" }))
+  const deployment = await planCisRemediation(context.deps, TENANT_A, { title: "Test", reference: "synthetic", policies, findings, selectedFindingKeys: findings.map(f => f.key) }, "Admin")
+  const { changeSet } = await previewCisRemediation(context.deps, TENANT_A, deployment.id)
+  const post = (body: Record<string, unknown>) => call(cisRoutes(context.deps), "/api/cis-remediation", { tenantId: TENANT_A, id: deployment.id, ...body })
+  const fix = { action: "fix", contentHash: changeSet.contentHash, targetFingerprint: changeSet.targetFingerprint, confirm: true }
+  return { deployment, post, fix, assigned: { ...fix, assignment: { allUsers: true }, assignmentTitle: "Scope", confirmBroad: true } }
+}
+
+it("blocks a refreshed preview that would overwrite an unrelated setting", async () => {
+  const c = setup()
+  const live = c.tenant.addPolicy({ name: "Other", settings: [setting(DEF_A, "off"), setting(DEF_B, "off")] })
+  const f = finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Different", observed: [{ policyId: String(live.id), policyName: "Other", value: null }] })
+  const d = await planCisRemediation(c.deps, TENANT_A, { title: "Test", reference: "test", policies, findings: [f], selectedFindingKeys: [f.key] }, "Admin")
+  c.tenant.policies.get(String(live.id))!.settings = [setting(DEF_A, "off"), setting(DEF_B, "new")]
+  const preview = await previewChangeSet(c.deps, TENANT_A, d.changeSetId!)
+  expect(preview.blockers.length).toBeGreaterThan(0)
+  await expect(approveChangeSet(c.deps, TENANT_A, d.changeSetId!, preview, "Admin")).rejects.toThrow()
+})
+
+it("names live conflicts and refuses a create if a differently named policy changed", async () => {
+  const c = setup()
+  const { post, fix } = await createReview(c)
+  c.tenant.addPolicy({ name: "Other", settings: [setting(DEF_A, "off")] })
+  expect(JSON.stringify((await post({ action: "preview" })).body)).toContain("Other")
+  expect((await post(fix)).status).toBe(409)
+  expect(c.tenant.writeCount()).toBe(0)
+})
+
+it("retains requested scope after partial creation and requires fresh review after retry", async () => {
+  const c = setup()
+  const { post, assigned } = await createReview(c, 2)
+  c.tenant.failWrite = (_m, _p, n) => n === 2 ? 403 : undefined
+  const result = await post(assigned)
+  expect(result.body.changeSet).toMatchObject({ status: "partial" })
+  expect(result.body.assignmentError).toMatch(/not applied/i)
+  expect((await post({ action: "get" })).body.deployment).toMatchObject({ pendingAssignment: { allUsers: true } })
+  expect((await post({ ...assigned, action: "retry" })).body.changeSet).toMatchObject({ status: "applied" })
+  expect(c.tenant.writeCount()).toBe(3)
+  const continuation = await post({ action: "assignment-continue", assignmentTitle: "Scope" })
+  expect(continuation.body.deployment).toMatchObject({ status: "in-review" })
+  expect(c.tenant.writeCount()).toBe(3)
+})
+
+it("rolls back only scope after settings change and blocks changed assignments", async () => {
+  const c = setup()
+  const { post, assigned } = await createReview(c)
+  const id = ((await post(assigned)).body.assignment as { deployment: { id: string } }).deployment.id
+  const live = [...c.tenant.policies.values()][0]!
+  live.settings = [setting(DEF_A, "changed")]
+  const scope = live.assignments
+  live.assignments = []
+  expect((await previewCisRollback(c.deps, TENANT_A, id)).operations[0]?.blocked).toBeTruthy()
+  live.assignments = scope!
+  expect((await previewCisRollback(c.deps, TENANT_A, id)).operations[0]).toMatchObject({ blocked: null, diff: [] })
+  expect((await post({ action: "rollback-create", id })).status).toBe(200)
+  const review = await post({ action: "rollback-review", id })
+  await post({ action: "rollback-approve", id, contentHash: review.body.contentHash, targetFingerprint: review.body.targetFingerprint })
+  expect((await post({ action: "rollback-apply", id, contentHash: review.body.contentHash, confirm: true })).body.changeSet).toMatchObject({ status: "applied" })
+  expect(live.settings).toEqual([setting(DEF_A, "changed")])
+  expect(live.assignments).toEqual([])
+})
+
+it("reports an assignment-only 403 as refused", async () => {
+  const c = setup()
+  const { post, assigned } = await createReview(c)
+  c.tenant.failWrite = (_m, path) => path.endsWith("/assign") ? 403 : undefined
+  expect((await post(assigned)).body.assignment).toMatchObject({ changeSet: { status: "failed" } })
+})
+
+it("returns the persisted pending attempt before the background read finishes", async () => {
+  const c = setup()
+  const { post, fix } = await createReview(c)
+  let release!: () => void
+  c.deps.recheckCis = () => new Promise(resolve => { release = resolve })
+  try {
+    expect(await Promise.race([post(fix).then(r => r.status), new Promise(resolve => setTimeout(resolve, 300))])).toBe(200)
+  } finally { release?.() }
+})
+
+it.each(["duplicate", "empty", "inherited", "exclusion", "platform"])("explains assignment scope issue %s", async mode => {
+  const c = setup()
+  const target: Item = mode === "exclusion" ? { "@odata.type": "#microsoft.graph.exclusionGroupAssignmentTarget", groupId: TENANT_A } : { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" }
+  const live = c.tenant.addPolicy({ name: "Synthetic policy", settings: [setting(DEF_A, "fake-on")], assignments: [{ target, source: mode === "inherited" ? "policySets" : "direct" }] })
+  const findings = [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Present", observed: [{ policyId: String(live.id), policyName: "Synthetic policy", value: null }] })]
+  const assessment = { tenantId: TENANT_A, frameworkId: "cis-benchmarks", reference: "synthetic", runId: "test-run", assessedAt: new Date().toISOString(), policyCount: 1, findings }
+  saveWorkspace({ ...loadWorkspace(TENANT_A, "cis-benchmarks"), history: [{ assessment, policies: parsePolicies(policies) }] })
+  const post = (body: Record<string, unknown>) => call(cisRoutes(c.deps), "/api/cis-remediation", { tenantId: TENANT_A, policyId: live.id, runId: assessment.runId, findingKey: "0:0", ...body })
+  const scope = await post({ action: "assignment-scope" })
+  if (mode === "inherited") return expect(scope.body.error).toMatch(/policy set/i)
+  const assignment = mode === "duplicate" ? { allDevices: true } : mode === "platform" ? { allUsers: true, filters: { macOS: { id: TENANT_A, mode: "include" } } } : {}
+  const response = await post({ action: "assignment-plan", base: scope.body.base, assignment, confirmBroad: mode !== "exclusion", removeTargets: mode === "exclusion" ? [TENANT_A] : [], assignmentTitle: "Scope" })
+  expect(response.body.error).toMatch(mode === "duplicate" ? /already targeted/i : mode === "platform" ? /platform/i : mode === "exclusion" ? /exclusion/i : /no assignment changes/i)
 })

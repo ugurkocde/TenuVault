@@ -12,7 +12,7 @@ export function verifyAssessmentGrant(token: unknown, keys: readonly KeyObject[]
     if (Object.keys(grant).sort().join() !== "aud,exp,iat,installId,level,tenantId,v" ||
         grant.v !== 1 || grant.aud !== "cis-assessment" || grant.level !== 1 || grant.tenantId !== tenant ||
         !install || grant.installId !== install || !Number.isSafeInteger(grant.iat) || !Number.isSafeInteger(grant.exp) ||
-        grant.iat * 1000 > now || grant.exp * 1000 <= now || grant.exp - grant.iat > 300) return null
-    return { token, expires: grant.exp * 1000 }
+        grant.iat * 1000 > now + 60000 || grant.exp <= grant.iat || grant.exp * 1000 + 60000 <= now || grant.exp - grant.iat > 300) return null
+    return { token, expires: grant.exp * 1000 + 60000 }
   } catch { return null }
 }

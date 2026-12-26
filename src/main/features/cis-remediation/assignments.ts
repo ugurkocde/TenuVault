@@ -1,6 +1,6 @@
 import { assignmentsUnread } from "../../../shared/intune/read"
-import { typeForFolder } from "../../../shared/intune/registry"
-import { assignmentsFor, conflictingGroups, directAssignments, mergeAssignments, parseSpec, sameAssignments, targetOfAssignment, type OibAssignmentSpec } from "../../../shared/oib/assignments"
+import { typeForFolder, type Item } from "../../../shared/intune/registry"
+import { filterPlatformFor, assignmentsFor, conflictingGroups, directAssignments, mergeAssignments, parseSpec, sameAssignments, targetOfAssignment, type OibAssignmentSpec } from "../../../shared/oib/assignments"
 import { checkSpec } from "../../oib/assignments"
 import { assignmentNames } from "../promotion/targets"
 import { loadWorkspace } from "../../frameworks/workspaces"
@@ -47,7 +47,8 @@ async function currentScope(context: ActionContext, id: string) {
   const live = await readCurrent(graph, type, id)
   if (!live || !Array.isArray(live.assignments) || assignmentsUnread(type, live)) throw changed()
   const current = directAssignments(live.assignments)
-  if (new Set(current.map(targetOfAssignment)).size !== current.length || current.length !== live.assignments.length || current.some(item => !targetOfAssignment(item))) throw changed()
+  if (current.length !== live.assignments.length) throw new FeatureError("Manage inherited assignments in the policy set.")
+  if (new Set(current.map(targetOfAssignment)).size !== current.length || current.some(item => !targetOfAssignment(item))) throw changed()
   return { live, current, graph, base: snapshotHash(type, live) }
 }
 
@@ -70,6 +71,8 @@ export async function planAssignments(context: ActionContext, spec: OibAssignmen
     if (base !== target.base || (target.created && current.length)) throw changed()
     const platform = String(live.platforms).toLowerCase()
     if (platform !== "windows10" && platform !== "macos") throw changed()
+    const filterPlatform = filterPlatformFor(type.folder, platform === "macos" ? "macos" : "windows")
+    if (Object.keys(spec.filters).some(key => key !== filterPlatform)) throw new FeatureError("Choose a filter for this policy platform.")
     const checked = await checkSpec(graph, spec).catch(e => {
       if (e instanceof FrameworkError) throw new FeatureError(e.message, e.status)
       throw e
@@ -77,10 +80,13 @@ export async function planAssignments(context: ActionContext, spec: OibAssignmen
     const additions = assignmentsFor({ folder: type.folder }, platform === "macos" ? "macos" : "windows", checked.spec)
     if (additions.notes.length || (Object.keys(spec.filters).length && !additions.filter)) throw changed()
     const removals = !target.created && Array.isArray(body.removeTargets) ? body.removeTargets : []
+    if (body.confirmRemoval !== true && current.some(entry => removals.includes(targetOfAssignment(entry)) &&
+        String((entry.target as Item)["@odata.type"]).endsWith("exclusionGroupAssignmentTarget"))) throw new FeatureError("Confirm that removing the exclusion can widen access.")
     const retained = current.filter(entry => !removals.includes(targetOfAssignment(entry)))
-    if (additions.assignments.some(item => retained.some(old => targetOfAssignment(old) === targetOfAssignment(item)))) throw changed()
+    if (additions.assignments.some(item => retained.some(old => targetOfAssignment(old) === targetOfAssignment(item)))) throw new FeatureError("This group or audience is already targeted.")
     const merged = mergeAssignments(retained, additions.assignments, { keepExisting: true })
-    if (conflictingGroups(merged).length || sameAssignments(current, merged)) throw changed()
+    if (sameAssignments(current, merged)) throw new FeatureError("No assignment changes were selected.")
+    if (conflictingGroups(merged).length) throw new FeatureError("A group cannot be both included and excluded.")
     operations.push({ folder: type.folder, action: "update", targetId: target.id, proposed: live, assignments: merged, assignmentBase: base })
     items.push({ policyIndex: items.length, action: "update", policyName: String(live.name), targetName: String(live.name), targetId: target.id, findingKeys: target.keys, assignedExposure: current.length > 0, assignmentCount: current.length })
   }
@@ -93,8 +99,7 @@ export async function planAssignments(context: ActionContext, spec: OibAssignmen
   return deps.records.update<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId, record.id, row => ({ ...row, changeSetId: set.id }), { actor, reason: "Froze the benchmark deployment into a change set" })!
 }
 
-export async function assignCreated(context: ActionContext, spec: OibAssignmentSpec, applied: Awaited<ReturnType<typeof applyCisRemediation>>) {
-  const { deps, tenantId, actor } = context
+export async function reviewCreated(context: ActionContext, spec: OibAssignmentSpec, applied: Awaited<ReturnType<typeof applyCisRemediation>>) {
   const { deployment, changeSet } = applied
   const targets = changeSet.operations.flatMap((op, index) => {
     if (op.action !== "create") return []
@@ -102,7 +107,13 @@ export async function assignCreated(context: ActionContext, spec: OibAssignmentS
     if (result?.status !== "verified" || !result.objectId || !result.readBackHash) throw changed()
     return [{ id: result.objectId, keys: deployment.items[index]!.findingKeys, created: true, base: result.readBackHash }]
   })
-  const child = await planAssignments(context, spec, targets, { assignmentOf: deployment.id, runId: deployment.runId, reference: deployment.reference })
+  return planAssignments(context, spec, targets, { assignmentOf: deployment.id, runId: deployment.runId, reference: deployment.reference })
+}
+
+export async function assignCreated(context: ActionContext, spec: OibAssignmentSpec, applied: Awaited<ReturnType<typeof applyCisRemediation>>) {
+  const { deps, tenantId, actor } = context
+  const { changeSet } = applied
+  const child = await reviewCreated(context, spec, applied)
   const { changeSet: preview } = await previewCisRemediation(deps, tenantId, child.id)
   if (preview.operations.some(op => op.diff.length || op.assignments?.current?.length !== 0 || !op.assignments.proposed.length)) throw changed()
   const { contentHash, targetFingerprint } = preview

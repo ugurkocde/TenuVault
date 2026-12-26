@@ -10,8 +10,9 @@ it("binds grants to the signed scope, tenant, installation and five-minute windo
     return body + "." + sign(null, Buffer.from(body), privateKey).toString("base64url")
   }
   const check = (token: string) => verifyAssessmentGrant(token, [publicKey], "tenant", "install", 101000)
-  expect(check(issue())?.expires).toBe(400000)
+  expect(check(issue())?.expires).toBe(460000)
   expect(decodeToken(issue(), [publicKey])).toBeNull()
-  for (const change of [{ v: 2 }, { plan: "pro" }, { level: 2 }, { aud: "other" }, { tenantId: "other" }, { installId: "other" }, { exp: 401 }, { exp: 101 }, { iat: 102 }]) expect(check(issue(change))).toBeNull()
+  for (const change of [{ v: 2 }, { plan: "pro" }, { level: 2 }, { aud: "other" }, { tenantId: "other" }, { installId: "other" }, { exp: 401 }, { exp: 41, iat: 1 }, { iat: 162 }]) expect(check(issue(change))).toBeNull()
+  expect(check(issue({ iat: 161 }))).not.toBeNull()
   expect(check(issue() + "tail")).toBeNull()
 })

@@ -2825,3 +2825,18 @@ describe("tenant hashes on the license wire", () => {
     } finally { vi.useRealTimers() }
   })
 })
+
+it("requests a separate Community assessment grant with signed-in proof and accepts 60 seconds of clock skew", async () => {
+  const proof = "x." + Buffer.from(JSON.stringify({ tid: TENANT })).toString("base64url") + ".y"
+  const license = service({ idTokenValue: proof })
+  vi.spyOn(license, "requireEntitlement").mockResolvedValue("community")
+  license.status([TENANT])
+  const iat = Math.floor(Date.now() / 1000) + 60
+  const body = "cis1." + Buffer.from(JSON.stringify({ v: 1, aud: "cis-assessment", tenantId: TENANT, installId: INSTALL, level: 1, iat, exp: iat + 120 })).toString("base64url")
+  const grant = body + "." + sign(null, Buffer.from(body), privateKey).toString("base64url")
+  answer = () => Response.json({ grant })
+  await expect(license.communityCisGrant(TENANT, () => true)).resolves.toMatchObject({ token: grant })
+  expect(calls.at(-1)).toMatchObject({ action: "assessment-grant", body: { idToken: proof, installId: INSTALL, level: 1 } })
+  await expect(license.communityCisGrant(TENANT_B, () => true)).resolves.toBeNull()
+  expect(calls).toHaveLength(1)
+})

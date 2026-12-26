@@ -8,7 +8,7 @@ import type { Stored } from "../records"
 import { FeatureError } from "../route"
 import { applyChangeSet, approveChangeSet, createChangeSet, getChangeSet, previewChangeSet, previewRollback, createRollbackChangeSet, type ChangeSetPreview, type OperationInput, type RollbackPreview } from "../change-sets/engine"
 import { readCurrent } from "../change-sets/graph"
-import { MAX_OPERATIONS, type ChangeSetRecord } from "../change-sets/model"
+import { snapshotHash, MAX_OPERATIONS, type ChangeSetRecord } from "../change-sets/model"
 import { cisBenchmarksAllowed, FrameworkError, requireDeliveredCisPolicies } from "../../frameworks/service"
 import { PlanRequired } from "../../../shared/plans"
 import { findingRemediation } from "../../../shared/frameworks/cis-certification"
@@ -48,6 +48,7 @@ export interface CisRemediationRecord extends ListedRecord {
   reference: string
   /** Display name of the benchmark when the planner knew it; older records have none. */
   benchmarkName?: string | null
+  pendingAssignment?: import("../../../shared/oib/assignments").OibAssignmentSpec
   assignmentOf?: string
   runId: string | null
   items: CisRemediationItem[]
@@ -103,6 +104,13 @@ export function syncCisRemediationOutcome(deps: FeatureDeps, tenantId: string, i
   const record = loadCisRemediation(deps, tenantId, id)
   if (!record.changeSetId) return record
   const changeSet = deps.records.get<ChangeSetRecord>(DOMAINS.changeSets, tenantId, record.changeSetId)
+  if (record.assignmentOf && changeSet?.status === "applied") {
+    const parent = loadCisRemediation(deps, tenantId, record.assignmentOf)
+    if (parent.pendingAssignment) deps.records.update<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId, parent.id, row => {
+      const { pendingAssignment: _pending, ...rest } = row
+      return rest
+    }, { actor: null, reason: "Recorded benchmark verification" })
+  }
   if (!changeSet || (changeSet.status === record.status && changeSet.summary === record.summary)) return record
   return deps.records.update<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId, id, (current) => ({ ...current, status: changeSet.status, summary: changeSet.summary }), { actor: null, reason: `Change set is ${changeSet.status}` })!
 }
@@ -272,7 +280,7 @@ export async function planCisRemediation(deps: FeatureDeps, tenantId: string, in
     const observedName = selected[0]!.observed.find((observation) => observation.policyId === targetId)?.policyName ?? targetId
     planned.push({
       item: { policyIndex: Math.min(...selected.map((finding) => finding.policyIndex)), policyName: names.join(", "), action: "update", targetId, targetName: String(live[type.nameKey] ?? observedName), findingKeys: selected.map((finding) => finding.key), assignedExposure: assignments.length > 0, assignmentCount: assignments.length },
-      operation: { folder: type.folder, action: "update", targetId, proposed: mergedBody(live, selected.map((finding) => policies[finding.policyIndex]!.settings[finding.settingIndex]!)), assignments: null, source: { tenantId: tenant, objectId: targetId, version: typeof live.lastModifiedDateTime === "string" ? live.lastModifiedDateTime : null, label: names.join(", ").slice(0, 200) } },
+      operation: { folder: type.folder, action: "update", targetId, cisBase: snapshotHash(type, live), proposed: mergedBody(live, selected.map((finding) => policies[finding.policyIndex]!.settings[finding.settingIndex]!)), assignments: null, source: { tenantId: tenant, objectId: targetId, version: typeof live.lastModifiedDateTime === "string" ? live.lastModifiedDateTime : null, label: names.join(", ").slice(0, 200) } },
     })
   }
   if (!planned.length) throw new FeatureError("The selected findings already match the benchmark in the tenant. Run the assessment again to refresh the results.", 409)

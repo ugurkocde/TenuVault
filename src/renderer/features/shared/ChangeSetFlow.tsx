@@ -173,6 +173,7 @@ export function ChangeSetFlow({ changeSet, initialRollback, actions, tenantName,
                     {result?.status === "approval" && <a className="text-sm underline" href={inTenant(TENANT_ADMIN("multiAdminApproval").url, changeSet.tenantId)} target="_blank" rel="noreferrer">{ui("common.openMultiAdminApprovalIn")}</a>}
                     {result?.message && <p className="text-gray-700 dark:text-gray-300 text-pretty">{uiKnown(result.message)}</p>}
                     {live?.blockers.map((line, index) => <p key={`b${index}`} className="text-red-700 dark:text-red-400 text-pretty">{uiKnown(line)}</p>)}
+                    {!!live?.conflicts?.length && <p role="alert">{ui("frameworks.hubConflict", { policies: live.conflicts.join(", ") })}</p>}
                     {live?.warnings.map((line, index) => <p key={`w${index}`} className="text-amber-800 dark:text-amber-300 text-pretty">{uiKnown(line)}</p>)}
                     {live?.retainedAssignments && !operation.assignmentBase && <p>{ui("sync.assignmentsNowTargets", { targets: inWords(live.retainedAssignments) })}</p>}
                     {(operation.assignmentBase || REVIEWED_IN_FULL.has(operation.folder)) && live?.assignments && <>

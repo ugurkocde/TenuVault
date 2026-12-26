@@ -1,3 +1,4 @@
+import { rootMatches, type Json as PolicyValue } from "../../../shared/frameworks/policies"
 import { CreateRefusedError } from "../../../shared/intune/corporate-identifiers"
 import { fetchPrecondition } from "../../../shared/fetch-precondition"
 import { dispatchIdentityRestore } from "../../restore/dispatch"
@@ -6,7 +7,7 @@ import { readLive, type GraphCall } from "../../../portal/lib/policies/graph-res
 import { buildRestorePlan, buildUpdatePlan, resolveStep, writeBlocker } from "../../../shared/intune/restore-plan"
 import { restoreCapability, type IntuneType, type Item, type Json, type Step } from "../../../shared/intune/registry"
 import { isGraphId } from "../../../shared/security"
-import { withEmptyTexts, matchesProposed, operationFingerprint, sameAssignments, sanitizeSnapshot, type OperationAction } from "./model"
+import { hashOf, withEmptyTexts, matchesProposed, operationFingerprint, sameAssignments, sanitizeSnapshot, type OperationAction } from "./model"
 
 /**
  * Graph access of the change-set engine: reading target state, writing one operation through
@@ -122,13 +123,41 @@ export interface Observation {
   redacted: boolean
   sameNameIds: string[]
   fingerprint: string
+  conflicts?: string[]
 }
 
 /** Reads what one operation would change in the target and fingerprints it. */
-export async function observe(graph: GraphCall, type: IntuneType, operation: { action: OperationAction; targetId: string | null; name: string }, memo?: ListingMemo): Promise<Observation> {
+export async function observe(graph: GraphCall, type: IntuneType, operation: { action: OperationAction; targetId: string | null; name: string }, memo?: ListingMemo, cisCreate?: Item | null): Promise<Observation> {
   if (operation.action === "create") {
     const ids = await sameNameIds(graph, type, operation.name, memo)
-    return { snapshot: null, redacted: false, sameNameIds: ids, fingerprint: operationFingerprint("create", { snapshot: null, sameNameIds: ids }) }
+    const fingerprint = operationFingerprint("create", { snapshot: null, sameNameIds: ids })
+    if (!cisCreate) return { snapshot: null, redacted: false, sameNameIds: ids, fingerprint }
+    const key = "cis-live-settings"
+    let policies = memo?.get(key)
+    if (!policies) {
+      policies = (async () => {
+        const listed = await listAll(graph, type.path + "?$select=id,name", memo)
+        const result: Item[] = []
+        for (let i = 0; i < listed.length; i += 4) {
+          result.push(...await Promise.all(listed.slice(i, i + 4).map(async item => {
+            const live = typeof item.id === "string" && isGraphId(item.id) && await readCurrent(graph, type, item.id)
+            if (!live || !Array.isArray(live.settings)) throw new GraphReadError("The target tenant could not be read.", 409)
+            return live
+          })))
+        }
+        return result
+      })()
+      memo?.set(key, policies)
+    }
+    const wanted = (cisCreate.settings as Item[]).map(s => s.settingInstance as Item)
+    const matches = (await policies).flatMap(policy => {
+      const settings = (policy.settings as Item[]).map(s => s.settingInstance as Item)
+        .filter(live => wanted.some(w => w.settingDefinitionId === live.settingDefinitionId))
+      if (!settings.length) return []
+      const conflict = settings.some(live => wanted.some(w => w.settingDefinitionId === live.settingDefinitionId && !rootMatches(w as PolicyValue, live as PolicyValue)))
+      return [{ id: String(policy.id), name: String(policy.name), settings, conflict }]
+    }).sort((a, b) => a.id.localeCompare(b.id))
+    return { snapshot: null, redacted: false, sameNameIds: ids, fingerprint: hashOf({ fingerprint, matches }), conflicts: matches.filter(m => m.conflict).map(m => m.name) }
   }
   const live = await readCurrent(graph, type, operation.targetId!)
   if (!live) return { snapshot: null, redacted: false, sameNameIds: [], fingerprint: "missing" }
@@ -177,6 +206,7 @@ export async function writeOperation(
     assignments: Item[] | null
     current: Item | null
     assignmentBlockers?: () => Promise<string[]>
+    assignmentOnly?: boolean
     resumeAssignmentId?: string
   },
   onCreated: (id: string) => void,
@@ -205,6 +235,7 @@ export async function writeOperation(
   const finishAssignments = async (id: string, failure: string): Promise<WriteOutcome> => {
     const assigned = await assign(id)
     if (!assigned.ok && assigned.approval) return blocked(assigned, id, true)
+    if (!assigned.ok && input.assignmentOnly && assigned.rejected) return { state: "rejected", objectId: id, message: assigned.message, notSent: assigned.notSent }
     if (!assigned.ok) return { state: "unknown", objectId: id, message: `${failure}: ${assigned.notSent ? "Request not sent. " : ""}${assigned.message}` }
     return { state: "written", objectId: id }
   }

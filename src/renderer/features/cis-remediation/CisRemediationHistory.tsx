@@ -1,3 +1,5 @@
+import { featureCall } from "../../lib/feature-api"
+import { PATH } from "./api"
 import { Verification } from "../cis-hub/Verification"
 import { type UiKey, uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { useCallback, useEffect, useRef, useState } from "react"
@@ -141,6 +143,12 @@ export function CisRemediationHistory({ tenant, focus, onApplied, canRemediate =
     scrolledFor.current = focus.at
     rows.current.get(focus.id)?.scrollIntoView?.({ behavior: "smooth", block: "start" })
   }, [focus?.at, deployments])
+  const waiting = (detail?.rollbackChangeSet?.cisCheck ?? detail?.changeSet?.cisCheck)?.state === "pending"
+  useEffect(() => {
+    if (!open || !waiting) return
+    const timer = setInterval(() => void loadDetail(open), 2500)
+    return () => clearInterval(timer)
+  }, [waiting, open, loadDetail])
   // Settings Catalog differences read by setting and option name once the names are read.
   const credentials = tenant.credentials
   useEffect(() => {
@@ -183,6 +191,16 @@ export function CisRemediationHistory({ tenant, focus, onApplied, canRemediate =
             {deployment.status === "blocked" && <p className="text-sm text-gray-600">{uiKnown(deployment.summary)}</p>}
             {detailError && <p role="alert" className="text-sm text-red-700">{detailError}</p>}
             {!shown && !detailError && deployment.changeSetId && <div className="h-12 animate-pulse rounded-2xl bg-gray-100" />}
+            {shown?.deployment.pendingAssignment && <p role="status" className="text-sm">
+              {uiKnown("Assignments were not applied. Review them after retrying.")}{" "}
+              {canRemediate && shown.changeSet?.status === "applied" && <button className="underline" onClick={async () => {
+                try {
+                  const { deployment: child } = await featureCall<{ deployment: Deployment }>(PATH, tenant, "assignment-continue", { id: deployment.id, assignmentTitle: ui("oib.manageAssignments") })
+                  await loadList()
+                  setOpen(child.id)
+                } catch (e) { setDetailError(e instanceof Error ? uiKnown(e.message) : ui("common.theRequestFailed")) }
+              }}>{ui("oib.manageAssignments")}</button>}
+            </p>}
             <Verification check={shown?.rollbackChangeSet?.cisCheck ?? shown?.changeSet?.cisCheck} />
             {shown?.changeSet && <ChangeSetFlow initialRollback={focus?.id === deployment.id ? focus.rollback : undefined} changeSet={shown.changeSet} actions={deploymentActions(tenant, shown.deployment, canRemediate)} tenantName={tenant.name} onChanged={refresh} onApplied={applied} embedded settingNames={names} sourceLabel={deploymentReferenceLabel(shown.deployment.reference, tenantId, shown.deployment.benchmarkName)} intro={<p className="rounded-2xl bg-blue-50 px-4 py-3 text-sm text-gray-800">{shown.changeSet.operations.some(item => item.assignmentBase) ? ui("oib.manageAssignments") : deploymentImpactText(shown.deployment.items)}</p>} rollbackHint={ui("cisRemediation.rollbackChangeSetCreatedReview")} />}
             {shown?.rollbackChangeSet && <div className="space-y-2 border-t border-gray-100 pt-5">

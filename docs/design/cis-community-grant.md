@@ -19,7 +19,7 @@ Return HTTP 200 with JSON `{"grant":"cis1.<payload>.<signature>"}` and `Cache-Co
 | installId | Request installation ID |
 | iat, exp | Integer Unix seconds, iat <= now < exp, lifetime at most 300 seconds |
 
-No other claims are accepted. Return JSON with an error code for refusals. Use 400 for invalid_request or unsupported_level, 401 for missing_proof or invalid_proof, 403 for tenant_mismatch, community_limit or not_eligible, 404 for rollout_disabled, 429 with Retry-After for rate_limited, and 503 for temporarily_unavailable. Old services may return a plain 404. Limit issuance by installation and tenant. A failed discovery shows the preview without a licensing error.
+The desktop tolerates up to 60 seconds of clock skew at issuance and expiry. The signed lifetime must remain positive and at most 300 seconds. No other claims are accepted. Return JSON with an error code for refusals. Use 400 for invalid_request or unsupported_level, 401 for missing_proof or invalid_proof, 403 for tenant_mismatch, community_limit or not_eligible, 404 for rollout_disabled, 429 with Retry-After for rate_limited, and 503 for temporarily_unavailable. Old services may return a plain 404. Limit issuance by installation and tenant. A failed discovery shows the preview without a licensing error.
 
 ## Use and limits
 

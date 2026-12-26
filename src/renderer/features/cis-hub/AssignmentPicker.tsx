@@ -51,6 +51,7 @@ export function AssignmentDialog({ tenant, target, close }: {
   const ui = useUiText()
   const [scope, setScope] = useState<{ base: string; current: Item[]; name: string; names: Record<string, string> }>()
   const [choice, change] = useState(initialChoice)
+  const [confirmRemoval, setConfirmRemoval] = useState(false)
   const [remove, setRemove] = useState<string[]>([])
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
@@ -62,12 +63,13 @@ export function AssignmentDialog({ tenant, target, close }: {
       .catch(e => { if (current) setError(uiKnown(e.message)) })
     return () => { current = false }
   }, [target, tenant])
+  const widens = scope?.current.some(item => remove.includes(targetOfAssignment(item)) && String((item.target as Item)["@odata.type"]).endsWith("exclusionGroupAssignmentTarget"))
   const review = async () => {
     if (!scope || busy) return
     setBusy(true)
     try {
       const result = await featureCall<{ deployment: Deployment }>(PATH, tenant, "assignment-plan", {
-        ...target, base: scope.base, assignment: spec, confirmBroad: choice.acknowledged, removeTargets: remove,
+        ...target, base: scope.base, assignment: spec, confirmBroad: choice.acknowledged, removeTargets: remove, confirmRemoval,
         assignmentTitle: ui("oib.manageAssignments"),
       })
       close(result.deployment.id)
@@ -82,15 +84,16 @@ export function AssignmentDialog({ tenant, target, close }: {
         {scope.current.map((item, index) => {
           const id = targetOfAssignment(item)
           return <label key={index} className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={remove.includes(id)} onChange={event => setRemove(event.target.checked ? [...remove, id] : remove.filter(key => key !== id))} />
+            <input type="checkbox" checked={remove.includes(id)} onChange={event => { setConfirmRemoval(false); setRemove(event.target.checked ? [...remove, id] : remove.filter(key => key !== id)) }} />
             {ui("common.remove")} · {assignmentText(item, scope.names, scope.names)}
           </label>
         })}
+        {widens && <label className="flex items-center gap-2"><input type="checkbox" checked={confirmRemoval} onChange={event => setConfirmRemoval(event.target.checked)} />{uiKnown("Confirm that removing the exclusion can widen access.")}</label>}
         <AssignmentPicker tenant={tenant} platform={target.platform} value={choice} change={change} />
       </> : !error && <p role="status">{ui("common.loading")}</p>}
       {error && <p role="alert">{error}</p>}
       <DialogFooter><Button variant="outline" disabled={busy} onClick={() => close()}>{ui("common.cancel")}</Button>
-        <Button disabled={!scope || busy || !valid || (!active && !remove.length)} onClick={() => void review()}>{ui("shared.reviewDiff")}</Button>
+        <Button disabled={!scope || busy || (widens && !confirmRemoval) || !valid || (!active && !remove.length)} onClick={() => void review()}>{ui("shared.reviewDiff")}</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>

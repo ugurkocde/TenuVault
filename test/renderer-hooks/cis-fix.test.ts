@@ -39,13 +39,52 @@ it("reviews replacements by default and binds a single confirm to the new choice
     await act(async () => radios[0]!.click())
     expect(document.body.textContent).toContain("Example policy")
     await pause()
-    expect(calls[2]?.createFindingKeys).toEqual(["second", "first"])
+    expect(calls.filter(c => c.action === "plan")[1]?.createFindingKeys).toEqual(["second", "first"])
     const confirm = [...document.querySelectorAll("button")].find(b => b.textContent === "Back up and apply")!
     await act(async () => { confirm.click(); confirm.click() })
-    expect(calls.filter(call => call.action === "fix")).toMatchObject([{ id: "3", contentHash: "content", targetFingerprint: "3", confirm: true }])
+    expect(calls.filter(call => call.action === "fix")).toMatchObject([{ id: "4", contentHash: "content", targetFingerprint: "4", confirm: true }])
   } finally {
     await act(async () => root.unmount())
     container.remove()
     vi.unstubAllGlobals()
   }
+})
+
+it.each(["changed", "cancel", "refresh", "lock"])("keeps the correct review on %s", async mode => {
+  const calls: string[] = []
+  let plans = 0
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+    const { action, id } = JSON.parse(String(init.body))
+    calls.push(action + ":" + id)
+    if (action === "plan") return Response.json({ deployment: { id: String(++plans) } })
+    if (action === "preview") return Response.json({ changeSet: { operations: [], blockers: [], contentHash: "content", targetFingerprint: id } })
+    if (action === "fix" && mode !== "refresh") return Response.json({ error: mode === "lock" ? "Another change is being applied to this tenant: Test. Try again when it finishes." : "Changed" }, { status: 409 })
+    return Response.json({ changeSet: { status: mode === "refresh" ? "applied" : "in-review", results: {}, summary: "Done" } })
+  })
+  const container = document.createElement("div")
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  const findings = [{ key: "first", status: "Missing", settingId: "example", observed: [] }]
+  const props = { assessment: { reference: "Example", runId: "test", findings } as never, findings: findings as never, names: { settings: {}, options: {} }, policies: [], onApplied: vi.fn(), onClose: vi.fn() }
+  const render = () => act(async () => root.render(createElement(FixDialog, { ...props, tenant: { name: "Example", credentials: { tenantId: "sample" } } as never })))
+  const pause = async () => act(async () => { await new Promise(resolve => setTimeout(resolve, 240)) })
+  const confirm = () => [...document.querySelectorAll("button")].find(b => b.textContent?.startsWith("Back up and"))
+  try {
+    await render()
+    await pause()
+    if (mode !== "cancel") await act(async () => confirm()!.click())
+    if (mode === "refresh") await render()
+    await pause()
+    if (mode === "changed") expect(calls).toContain("reject:1")
+    if (mode === "lock") {
+      expect(document.body.textContent).toContain("Test")
+      expect(confirm()?.disabled).toBe(false)
+    }
+    expect(plans).toBe(mode === "changed" || mode === "lock" ? 2 : 1)
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    vi.unstubAllGlobals()
+  }
+  if (mode === "cancel") expect(calls).toContain("reject:1")
 })

@@ -40,13 +40,21 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
   const [result, setResult] = useState<ChangeSet>()
   const [revision, setRevision] = useState(0)
   const confirmed = useRef(false)
+  const submittedId = useRef<string | undefined>(undefined)
+  const retained = useRef<string | undefined>(undefined)
+  const tenantId = tenant.credentials?.tenantId
   const [submitted, setSubmitted] = useState(false)
   const access = useRestoreAccess(tenant.credentials, true)
   const issues = access.issuesFor(["ConfigurationPolicies"])
   // The dialog owns one fixed selection. Each choice gets a distinct frozen
   // review. Never display or confirm a response to an earlier choice.
   useEffect(() => {
+    if (submitted) return
     let current = true
+    let planned: string | undefined
+    const discard = (id: string) => {
+      if (retained.current !== id && submittedId.current !== id) void featureCall(PATH, tenant, "reject", { id }).catch(() => undefined)
+    }
     const load = async () => {
       try {
         const { deployment } = await featureCall<{ deployment: Deployment }>(PATH, tenant, "plan", {
@@ -54,7 +62,8 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
           policies, findings: assessment.findings, selectedFindingKeys: findings.map(f => f.key), createFindingKeys: [...create],
         })
         const id = deployment.id
-        if (!current) return
+        planned = id
+        if (!current) return discard(id)
         const { changeSet } = await featureCall<{ changeSet: ChangeSetPreview }>(PATH, tenant, "preview", { id })
         if (current) setReview({ id, preview: changeSet })
       } catch (e) {
@@ -62,12 +71,27 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
       }
     }
     const timer = setTimeout(() => void load(), 180)
-    return () => { current = false; clearTimeout(timer) }
-  }, [assessment, policies, tenant, findings, create, revision])
+    return () => { current = false; clearTimeout(timer); if (planned) discard(planned) }
+  }, [assessment.runId, tenantId, create, revision, submitted])
+  useEffect(() => {
+    const id = submittedId.current
+    if (!id || result?.cisCheck?.state !== "pending") return
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      const current = await getDeployment(tenant, id).catch(() => null)
+      if (!active) return
+      if (current?.changeSet) setResult(current.changeSet)
+      if (!current?.changeSet || current.changeSet.cisCheck?.state === "pending") timer = setTimeout(poll, 1800)
+    }
+    timer = setTimeout(poll, 1000)
+    return () => { active = false; clearTimeout(timer) }
+  }, [tenantId, result?.cisCheck?.state])
   const preview = review?.preview
   const incomplete = preview?.operations.some(op => op.diffTruncated || omittedSettingValues(op.diff) > 0 || op.retainedAssignments === null)
   const confirm = async () => {
-    if ((assign && !input.valid) || !review || !preview || confirmed.current || incomplete || preview.blockers.length || issues.length) return
+    if ((assign && (!input.valid || !input.active)) || !review || !preview || confirmed.current || incomplete || preview.blockers.length || issues.length) return
+    submittedId.current = review.id
     confirmed.current = true
     setSubmitted(true)
     setApplying(true)
@@ -86,15 +110,15 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
       // reconciliation stay on this deployment, never an automatic second plan.
       setError(e instanceof Error ? uiKnown(e.message) : ui("common.theRequestFailed"))
       const saved = await getDeployment(tenant, review.id).catch(() => null)
-      if (e instanceof FeatureApiError && e.status === 409 && saved?.changeSet?.status === "in-review") {
-        // Approval refused before any write. Replace the stale diff and require
-        // a new explicit confirmation rather than approving the new target.
-        const refreshed = await featureCall<{ changeSet: ChangeSetPreview }>(PATH, tenant, "preview", { id: review.id }).catch(() => null)
-        if (refreshed) {
-          setReview({ id: review.id, preview: refreshed.changeSet })
-          confirmed.current = false
-          setSubmitted(false)
-        }
+      if (e instanceof FeatureApiError && e.status === 409 && saved?.changeSet && ["in-review", "approved"].includes(saved.changeSet.status) && !saved.changeSet.attempts) {
+        // A frozen policy includes settings that were never selected. Never
+        // approve it against a different base, even after a second preview.
+        await featureCall(PATH, tenant, "reject", { id: review.id }).catch(() => undefined)
+        setReview(undefined)
+        submittedId.current = undefined
+        confirmed.current = false
+        setSubmitted(false)
+        setRevision(n => n + 1)
       } else {
         if (saved?.changeSet) setResult(saved.changeSet)
         if (!saved || saved.changeSet?.attempts) onApplied(new Date().toISOString())
@@ -103,17 +127,19 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
       setApplying(false)
     }
   }
+  const undoable = result?.status === "applied" || result?.status === "partial" || result?.status === "uncertain"
   const showRollback = async () => {
-    if (!review || applying) return
+    const id = submittedId.current
+    if (!id || applying) return
     setApplying(true)
     try {
-      const rollback = await featureCall<RollbackPreview>(PATH, tenant, "rollback-preview", { id: review.id })
-      onClose(review.id, result?.cisCheck?.runId, rollback)
+      const rollback = await featureCall<RollbackPreview>(PATH, tenant, "rollback-preview", { id })
+      onClose(id, result?.cisCheck?.runId, rollback)
     } catch (e) {
       setError(e instanceof Error ? uiKnown(e.message) : ui("common.theRequestFailed"))
     } finally { setApplying(false) }
   }
-  return <Dialog open onOpenChange={open => { if (!open && !applying) onClose(confirmed.current ? review?.id : undefined, result?.cisCheck?.runId) }}>
+  return <Dialog open onOpenChange={open => { if (!open && !applying) onClose(submittedId.current, result?.cisCheck?.runId) }}>
     <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-2xl">
       <DialogHeader>
         <DialogTitle>{ui("frameworks.hubFix")} · {tenant.name}</DialogTitle>
@@ -135,7 +161,7 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
             }} />
           {newPolicy ? ui("frameworks.hubNew") : f.observed.length ? ui("frameworks.hubReplace") : ui("frameworks.hubNoPolicy")}
         </label>)}
-        {create.has(f.key) && f.observed.length > 0 && <p className="text-amber-800">{ui("frameworks.hubConflict", { policies: f.observed.map(o => o.policyName).join(", ") })}</p>}
+        {!preview && create.has(f.key) && f.observed.length > 0 && <p className="text-amber-800">{ui("frameworks.hubConflict", { policies: f.observed.map(o => o.policyName).join(", ") })}</p>}
       </fieldset>)}
       {!preview && !error && <p role="status">{ui("common.loading")}</p>}
       {preview?.operations.map(op => {
@@ -145,6 +171,7 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
           <h3 className="break-all font-medium">{op.name} {op.targetId}</h3>
           {!result && <p>{ui("common.assignments")} · {op.retainedAssignments === null ? ui("frameworks.targetingUnavailable") :
             op.retainedAssignments?.length ? op.retainedAssignments.map(item => assignmentText(item, labels, labels)).join(", ") : ui("common.unassigned")}</p>}
+          {!!op.conflicts?.length && <p role="alert" className="text-amber-800 dark:text-amber-300">{ui("frameworks.hubConflict", { policies: op.conflicts.join(", ") })}</p>}
           <DiffList entries={op.diff} truncated={op.diffTruncated} names={names} />
           {[...op.warnings, ...op.irreversible].map((line, i) => <p key={i} className="text-amber-800">{uiKnown(line)}</p>)}
           {outcome && <p role="status">{ui(RESULT_LABELS[outcome.status])} {outcome.message && uiKnown(outcome.message)}</p>}
@@ -163,10 +190,10 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
       {applying && <p role="status">{ui("shared.applying")}</p>}
       {submitted && !applying && <p role="status">{result ? uiKnown(result.summary) : ui("frameworks.hubUnknown")}</p>}
       <DialogFooter className="flex-wrap gap-2">
-        <Button variant="outline" disabled={applying} onClick={() => onClose(confirmed.current ? review?.id : undefined, result?.cisCheck?.runId)}>{ui("common.close")}</Button>
-        {review && <Button variant="outline" disabled={applying} onClick={() => result?.status === "applied" ? void showRollback() : onClose(review.id, result?.cisCheck?.runId)}>{result?.status === "applied" ? ui("shared.rollbackPreview") : ui("cisRemediation.remediationHistory")}</Button>}
+        <Button variant="outline" disabled={applying} onClick={() => onClose(submittedId.current, result?.cisCheck?.runId)}>{ui("common.close")}</Button>
+        {review && <Button variant="outline" disabled={applying} onClick={() => { if (undoable) void showRollback(); else { retained.current = review.id; onClose(review.id, result?.cisCheck?.runId) } }}>{undoable ? ui("shared.rollbackPreview") : ui("cisRemediation.remediationHistory")}</Button>}
         {!submitted && (error && !review ? <Button onClick={() => { setError(""); setRevision(n => n + 1) }}>{ui("common.retry")}</Button> :
-          <Button disabled={(assign && !input.valid) || !preview || !!preview.blockers.length || incomplete || access.checking || !!issues.length} onClick={() => void confirm()}>{ui("shared.backUpAndApply")}</Button>)}
+          <Button disabled={(assign && (!input.valid || !input.active)) || !preview || !!preview.blockers.length || incomplete || access.checking || !!issues.length} onClick={() => void confirm()}>{ui("shared.backUpAndApply")}</Button>)}
       </DialogFooter>
     </DialogContent>
   </Dialog>

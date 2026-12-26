@@ -1,5 +1,7 @@
 import { startRechecks } from "./recheck"
-import { assignCreated, assignmentChoice, assignmentScope, observedTarget, planAssignments } from "./assignments"
+import { assignsAnything } from "../../../shared/oib/assignments"
+import { tenantWriteLabel, TenantWriteConflict } from "../write-lock"
+import { reviewCreated, assignCreated, assignmentChoice, assignmentScope, observedTarget, planAssignments } from "./assignments"
 import type { RouteModule } from "../../api/host"
 import type { FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
@@ -68,6 +70,14 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const deployment = await planAssignments(context, assignmentChoice(context.body), [{ ...target, created: false, base: hashField(context.body, "base") }], { runId: target.runId, reference: target.reference })
       return { deployment }
     },
+    "assignment-continue": async context => {
+      const { tenantId, body } = context
+      const deployment = getCisRemediation(deps, tenantId, idOf(body))
+      const changeSet = cisChangeSet(deps, tenantId, deployment.id)
+      if (!deployment.pendingAssignment || changeSet.status !== "applied") throw new FeatureError("No assignment changes were selected.")
+      const existing = listCisRemediations(deps, tenantId).find(item => item.assignmentOf === deployment.id && item.changeSetId && !["rejected", "stale"].includes(item.status))
+      return { deployment: existing ?? await reviewCreated(context, deployment.pendingAssignment, { deployment, changeSet }) }
+    },
     fix: async context => {
       const { tenantId, body, actor } = context
       const assignment = body.assignment === undefined ? null : assignmentChoice(body)
@@ -75,20 +85,26 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const contentHash = hashField(body, "contentHash")
       const targetFingerprint = hashField(body, "targetFingerprint")
       if (body.confirm !== true) throw new FeatureError("Confirmation is required.")
+      if (assignment && !assignsAnything(assignment)) throw new FeatureError("No assignment changes were selected.")
+      const active = tenantWriteLabel(tenantId)
+      if (active) throw new TenantWriteConflict(active)
       await approveCisRemediation(deps, tenantId, id, { contentHash, targetFingerprint }, actor)
+      if (assignment) deps.records.update<import("./engine").CisRemediationRecord>(DOMAINS.cisRemediations, tenantId, id,
+        row => ({ ...row, pendingAssignment: assignment }), { actor, reason: "Planned a benchmark deployment" })
       // Share one comparison across a verified create and its linked assignment.
       const pending: string[] = []
       const batch = { ...deps, recheckCis: async (_tenant: string, set: string) => { pending.push(set) } }
       try {
         const applied = await applyCisRemediation(batch, tenantId, id, { contentHash, targetFingerprint, confirmed: true }, actor)
-        if (!assignment || applied.changeSet.status !== "applied") return applied
+        if (!assignment) return applied
+        if (applied.changeSet.status !== "applied") return { ...applied, assignmentError: "Assignments were not applied. Review them after retrying." }
         try {
           return { ...applied, assignment: await assignCreated({ ...context, deps: batch }, assignment, applied) }
         } catch (e) {
           return { ...applied, assignmentError: e instanceof Error ? e.message : String(e) }
         }
       } finally {
-        for (const set of pending) await deps.recheckCis?.(tenantId, set).catch(() => undefined)
+        for (const set of pending) void deps.recheckCis?.(tenantId, set).catch(() => undefined)
       }
     },
     approve: async (context) => {

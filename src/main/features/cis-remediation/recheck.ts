@@ -27,9 +27,11 @@ export async function recheck(deps: FeatureDeps, tenantId: string, id: string, r
   const complete = (result: Check) => deps.records.update<ChangeSetRecord>(DOMAINS.changeSets, tenantId, id,
     row => row.cisCheck?.runId === runId ? { ...row, cisCheck: result } : row,
     { actor: null, reason: "Recorded benchmark verification" })
+  let reason: Check["reason"] = "pack"
   const guard = () => {
     if (!cisBenchmarksAllowed(tenantId) || !canRead(deps, tenantId)) throw new Error()
   }
+  if (!canRead(deps, tenantId)) return
   try {
     const workspace = loadWorkspace(tenantId, frameworkId)
     let saved = workspace.history.find(item => item.assessment.runId === runId)
@@ -37,12 +39,17 @@ export async function recheck(deps: FeatureDeps, tenantId: string, id: string, r
       const source = workspace.history.find(item => item.assessment.runId === deployment.runId)
       const tenant = deps.tenant(tenantId)
       if (!source || !source.policies.length || source.assessment.reference !== deployment.reference ||
-          tenant?.tenantId.toLowerCase() !== tenantId || workspaceCapacity(workspace).full) throw new Error()
+          tenant?.tenantId.toLowerCase() !== tenantId) throw new Error()
+      if (workspaceCapacity(workspace).full) return void complete({ runId, state: "unavailable", reason: "history" })
+      reason = "access"
       guard()
       const { policies } = source
+      reason = "pack"
       requireDeliveredCisPolicies(tenantId, policies)
+      reason = "read"
       const current = await withTenantConnection(deps, tenantId, () => read(tenantId, tenant.clientId, guard))
       guard()
+      reason = "pack"
       const latest = loadWorkspace(tenantId, frameworkId)
       const original = latest.history.find(item => item.assessment.runId === deployment.runId)
       if (!original || original.policies.map(policyDigest).join() !== policies.map(policyDigest).join()) throw new Error()
@@ -50,6 +57,7 @@ export async function recheck(deps: FeatureDeps, tenantId: string, id: string, r
       if (!saved) {
         saved = { assessment: assessPolicySet({ tenantId, frameworkId, runId, reference: deployment.reference, policies, current }), policies }
         latest.history.unshift(saved)
+        reason = "history"
         saveWorkspace(latest)
       }
     }
@@ -57,21 +65,59 @@ export async function recheck(deps: FeatureDeps, tenantId: string, id: string, r
     const findings = saved.assessment.findings.filter(f => keys.has(f.key) || (!keys.size && deployment.items.some(item => item.policyIndex === f.policyIndex)))
       .map(({ key, settingId, status, observed }) => ({ key, settingId, status, scope: observed.map(({ policyName, targeting }) => ({ policyName, targeting })) }))
     complete({ runId, state: "checked", findings })
-  } catch {
-    complete({ runId, state: "unavailable" })
+  } catch (error) {
+    if (!canRead(deps, tenantId)) return
+    const failures = (check.failures ?? 0) + 1
+    if (error instanceof Error && "status" in error && [401, 403].includes(Number(error.status))) reason = "access"
+    complete({ runId, state: reason === "read" && failures < 3 ? "pending" : "unavailable", reason, failures })
   }
 }
 
 export function startRechecks(deps: FeatureDeps) {
-  deps.recheckCis = (tenantId, id) => recheck(deps, tenantId, id)
-  const resume = async () => {
-    for (const tenantId of deps.tenants()) {
-      if (!canRead(deps, tenantId)) continue
-      for (const set of deps.records.list<ChangeSetRecord>(DOMAINS.changeSets, tenantId)) {
-        if (set.cisCheck?.state === "pending") await deps.recheckCis?.(tenantId, set.id)
-      }
+  // Serialize linked operations by run ID so a second reader reuses the saved run.
+  const queue = new Map<string, Promise<void>>()
+  const pending = new Map<string, string>()
+  let stopped = false
+  const schedule = (tenantId: string, id: string) => {
+    const set = deps.records.get<ChangeSetRecord>(DOMAINS.changeSets, tenantId, id)
+    if (!set?.cisCheck || set.cisCheck.state !== "pending" || stopped) return Promise.resolve()
+    const key = set.cisCheck.runId
+    pending.set(id, tenantId)
+    const next = (queue.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
+      if (stopped || !canRead(deps, tenantId)) return
+      await recheck(deps, tenantId, id)
+      if (deps.records.get<ChangeSetRecord>(DOMAINS.changeSets, tenantId, id)?.cisCheck?.state !== "pending") pending.delete(id)
+    }).finally(() => { if (queue.get(key) === next) queue.delete(key) })
+    queue.set(key, next)
+    return next
+  }
+  deps.recheckCis = schedule
+  const scan = () => {
+    for (const tenant of deps.tenants()) {
+      if (seen.has(tenant) || !canRead(deps, tenant)) continue
+      try {
+        for (const set of deps.records.list<ChangeSetRecord>(DOMAINS.changeSets, tenant)) {
+          if (set.cisCheck?.state === "pending") pending.set(set.id, tenant)
+        }
+        seen.add(tenant)
+      } catch { /* Retry once the tenant store opens. */ }
     }
   }
-  void resume().catch(() => undefined)
-  return () => { delete deps.recheckCis }
+  const seen = new Set<string>()
+  const resume = () => {
+    if (deps.tenants().some(t => !seen.has(t) && canRead(deps, t))) scan()
+    for (const [id, tenant] of pending) {
+      if (!canRead(deps, tenant)) continue
+      const check = deps.records.get<ChangeSetRecord>(DOMAINS.changeSets, tenant, id)?.cisCheck
+      if (!check || check.state !== "pending") pending.delete(id)
+      else if (!queue.has(check.runId)) void schedule(tenant, id).catch(() => undefined)
+    }
+  }
+  const tick = () => {
+    try { resume() } catch { /* The local store may be temporarily unavailable. */ }
+  }
+  tick()
+  const timer = setInterval(tick, 15000)
+  timer.unref()
+  return () => { stopped = true; clearInterval(timer); delete deps.recheckCis }
 }
