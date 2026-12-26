@@ -642,6 +642,13 @@ it("resumes a pending check once with the original pack and keeps a newer draft"
     return [{ ...pack[0]!, id: TENANT_A, targeting: { state: "unassigned" as const, targets: [], limitations: [] } }]
   }
   const { withTenantWrite } = await import("../src/main/features/write-lock")
+  const { DOMAINS } = await import("../src/main/features/domains")
+  const setStatus = (status: "applying" | "applied") => deps.records.update<import("../src/main/features/change-sets/model").ChangeSetRecord>(
+    DOMAINS.changeSets, TENANT_A, approved.id, row => ({ ...row, status }), { actor: null, reason: "Retry" })
+  setStatus("applying")
+  await recheck(deps, TENANT_A, approved.id, read)
+  expect(reads).toBe(0)
+  setStatus("applied")
   await withTenantWrite(TENANT_A, "busy", () => recheck(deps, TENANT_A, approved.id, read))
   expect(reads).toBe(0)
   await recheck(deps, TENANT_A, approved.id, async () => { throw new Error("offline") })
@@ -650,11 +657,18 @@ it("resumes a pending check once with the original pack and keeps a newer draft"
     await recheck(deps, TENANT_A, approved.id, async () => { throw Object.assign(new Error("offline"), { status }) })
     expect(getChangeSet(deps, TENANT_A, approved.id).cisCheck).toMatchObject({ state: "pending", reason: status === 503 ? "read" : "access", retryAt: expect.any(Number) })
   }
+  deps.recheckCis = vi.fn(async () => {})
+  const retryCheck = () => call(cisRoutes(deps), "/api/cis-remediation", { tenantId: TENANT_A, id: deployment.id, action: "check-again" })
+  expect((await retryCheck()).status).toBe(200)
+  expect(deps.recheckCis).toHaveBeenCalledWith(TENANT_A, approved.id)
+  expect(getChangeSet(deps, TENANT_A, approved.id).cisCheck).toEqual({ runId: applied.cisCheck!.runId, state: "pending" })
   await recheck(deps, TENANT_A, approved.id, async () => withTenantWrite(TENANT_A, "retry", async () => []))
   expect(loadWorkspace(TENANT_A, "cis-benchmarks").history).toHaveLength(1)
   await recheck(deps, TENANT_A, approved.id, read)
   await recheck(deps, TENANT_A, approved.id, read)
   expect(reads).toBe(1)
+  await retryCheck()
+  expect(deps.recheckCis).toHaveBeenCalledTimes(1)
   expect(getChangeSet(deps, TENANT_A, approved.id).cisCheck).toMatchObject({ state: "checked", findings: [{ status: "Present", scope: [{ targeting: { state: "unassigned" } }] }] })
   const saved = loadWorkspace(TENANT_A, "cis-benchmarks")
   expect(saved.history).toHaveLength(2)

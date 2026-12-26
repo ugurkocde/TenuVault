@@ -669,7 +669,7 @@ export async function rejectChangeSet(deps: FeatureDeps, tenantId: string, id: s
   const rejected = deps.records.update<ChangeSetRecord>(DOMAINS.changeSets, tenantId, id, (current) => ({
     ...current,
     status: "rejected",
-    summary: `Rejected by ${input.reviewer?.trim() || actor || "an administrator"}.`,
+    summary: abandonedDialog(current) ? "Abandoned review. Open a new preview." : `Rejected by ${input.reviewer?.trim() || actor || "an administrator"}.`,
     review: { decision: "rejected", contentHash: current.contentHash, targetFingerprint: "", operationFingerprints: {}, observedAt: at, reviewer: input.reviewer?.trim() || actor, actor, note: input.note?.trim() || null, decidedAt: at },
   }), { actor, reason: "Rejected" })!
   await recordGovernanceAudit(deps, tenantId, actor, { eventType: AuditEventType.CHANGE_SET_REJECTED, action: "Reject change set", resourceId: record.id, resourceName: record.title, link: decidingLink(record.origin.workflow), details: { workflow: record.origin.workflow, originRecordId: record.origin.recordId, changeSetId: record.id, reviewer: input.reviewer?.trim() || actor, note: input.note?.trim() || null, operations: record.operations.length } })
@@ -828,7 +828,7 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
     const changed = Object.entries(current.results).some(([key, result]) => {
       const old = claimed?.results[key]
       const written = result.status === "verified" || result.status === "writing" || result.status === "uncertain" || result.partial
-      return written && (interrupted || result.attempts > (old?.attempts ?? 0) || old?.status !== result.status)
+      return written && (interrupted || result.attempts > (old?.attempts ?? 0))
     })
     if (!changed) return {}
     scheduled = true
@@ -1048,7 +1048,7 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
           const savedCapture = deps.records.update<ChangeSetContent>(CONTENT_DOMAIN, tenant, change.captureId, row => ({
             ...row, entries: { ...row.entries, [operation.key]: capture },
           }), { actor, reason: "Captured the pre-change state" })
-          if (!savedCapture) throw new FeatureError("The pre-change capture is missing.", 409)
+          if (!savedCapture) throw new FeatureError("The frozen content of this change set is missing. Create a new change set.", 409)
           captured[operation.key] = capture
         } catch (error) {
           saveResult(deps, tenant, id, operation.key, { ...current, status: "failed", message: error instanceof Error ? error.message : String(error), at: at() }, actor, `Could not re-check ${operation.name}`)

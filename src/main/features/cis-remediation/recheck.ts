@@ -106,7 +106,7 @@ export function startRechecks(deps: FeatureDeps) {
   deps.recheckCis = schedule
   const scan = () => {
     for (const tenant of deps.tenants()) {
-      if (seen.has(tenant) || !canRead(deps, tenant)) continue
+      if (seen.has(tenant)) continue
       try {
         for (const set of deps.records.list<ChangeSetRecord>(DOMAINS.changeSets, tenant)) {
           if (abandonedDialog(set) && set.origin.recordId) {
@@ -122,7 +122,7 @@ export function startRechecks(deps: FeatureDeps) {
   }
   const seen = new Set<string>()
   const resume = () => {
-    if (deps.tenants().some(t => !seen.has(t) && canRead(deps, t))) scan()
+    if (deps.tenants().some(t => !seen.has(t))) scan()
     for (const [id, tenant] of pending) {
       if (!canRead(deps, tenant)) continue
       const check = deps.records.get<ChangeSetRecord>(DOMAINS.changeSets, tenant, id)?.cisCheck
