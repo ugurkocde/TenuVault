@@ -19,6 +19,8 @@ Starting with 0.7.0, the app displays **Enterprise** for MSP licenses. Older ver
 
 Existing annual subscriptions to Pro or MSP keep the same key, features, tenant count and agreed terms until the end of the current 12-month term. This includes annual Pro subscriptions bought by invoice.
 
+These existing annual subscriptions do not renew automatically when the current term ends. Contact [support@tenuvault.com](mailto:support@tenuvault.com) before then to agree on new terms.
+
 ## How license checks work
 
 * Each tenant is licensed on its own. The first time you use a tenant, TenuVault activates your license for it with the licensing service at tenuvault.com.
@@ -62,7 +64,7 @@ The neutral Community notice appears only on the start page: the **Dashboard** f
 
 The top card shows your plan, for example **Pro plan active**, and how many tenants your license covers and how many are active on this machine. The chip next to **License** in the **More** menu and the heading of the top card describe the tenant selected in the tenant switcher. When one tenant runs a Pro trial and the selected tenant is licensed through your organization, they show **Organization** and **Licensed through your organization**, not the other tenant's trial. The **Tenants** card below lists every tenant. Your key is shown masked, with only its last four characters visible.
 
-When the licensing service supplies a key expiry date, the top card also shows **License valid until** with the date. With several tenants, this is the earliest key expiry. Each tenant's License fact on the overview also shows its own **Valid until** date. Automatically renewing subscription keys may have no expiry date, so these lines stay hidden.
+When the licensing service supplies a key expiry date, the top card also shows **License valid until** with the date. With several tenants, this is the earliest key expiry. Each tenant's License fact on the overview also shows its own **Valid until** date. If the licensing service supplies no expiry date, these lines stay hidden.
 
 An amber warning appears 30 days before a license key expires and links to the **License** page. It names the key or, for a license shared by your organization, that license, and Pro or Enterprise features stop on that date unless the license is renewed. When the licensing service is unreachable and a cached verification runs out sooner, that warning is shown first. If the key has expired while a cached verification is still current, the warning says so. Once the service confirms the key has expired, Community can cover one tenant. When several connected tenants lack coverage and no Community tenant has been chosen, backups pause until the admin chooses one. You can decide later or add a license instead.
 

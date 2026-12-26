@@ -265,8 +265,10 @@ effect with the next release that contains it. Call it out in that release's not
 docs-site plan tables saying "from the next release" until the stable release ships. Merged
 changes reach nightly users first.
 
-The audit log (viewing, searching, exporting and removing old entries) is Pro and Enterprise. Every
-plan records events; Community sees a locked preview on the Audit Log page.
+Every plan records events. Enterprise includes audit log access and the Intune audit archive.
+Existing Pro subscriptions retain both until the end of their current term. Check the locked
+Enterprise preview on Community and on Pro with a signed `auditLog: false` claim. Verify that a
+Pro token without the claim can still read, search, export, remove old entries and archive events.
 
 ## Verify the local MCP server
 

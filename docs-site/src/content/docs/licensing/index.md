@@ -24,11 +24,13 @@ Starting with 0.7.0, the app displays **Enterprise** for MSP licenses. Older ver
 
 Only the displayed name changes. Existing annual subscriptions to Pro or MSP keep the same key, features, tenant count and agreed terms until the end of the current 12-month term. Annual MSP keys retain five tenants or their existing quantity. Annual Pro subscriptions retain two tenants, including subscriptions bought by invoice.
 
+These existing annual subscriptions do not renew automatically when the current term ends. Contact [support@tenuvault.com](mailto:support@tenuvault.com) before then to agree on new terms.
+
 ## Support and SLA
 
 Pro includes best-effort email support without an SLA, custom security questionnaires or vendor onboarding.
 
-Enterprise includes security questionnaires and a written SLA. Support hours are Monday to Friday, 09:00 to 17:00 CET. We respond within 8 business hours for P1 issues that block a restore and within 2 business days for standard requests. Both Pro and Enterprise include the audit trail in the [audit log](/audit-log/).
+Enterprise includes security questionnaires and a written SLA. Support hours are Monday to Friday, 09:00 to 17:00 CET. We respond within 8 business hours for P1 issues that block a restore and within 2 business days for standard requests. Enterprise includes the [audit log](/audit-log/) and the Intune audit archive.
 
 ## Free trial, no card needed
 
@@ -83,7 +85,8 @@ Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://ww
 | [Directory restore](/restore/identity/#groups) (Entra ID groups) | | Yes | Yes |
 | One click revert of drifted policies | | Yes | Yes |
 | [Recovery drill](/restore/recovery-drill/): timed restore of unassigned copies, a check against the backup and a PDF log | | Yes, in the same tenant | Yes, in the same or another tenant |
-| Audit log: view, search, export (JSON, CSV) and remove entries older than 90 days | | Yes | Yes |
+| Audit log: view, search, export (JSON, CSV) and remove entries older than 90 days | No | No | Yes |
+| [Intune audit archive](/audit-log/#archived-intune-audit-events) | No | No | Yes |
 | OpenIntuneBaseline: New Deployment, Existing Deployment comparison and Policy Validation for Windows, macOS, Windows 365 and BYOD | Yes | Yes | Yes |
 | OpenIntuneBaseline: deploy new policies, with undo | Yes | Yes | Yes |
 | OpenIntuneBaseline: review and apply policy updates and **Fix drift** | | Yes | Yes |
@@ -111,7 +114,7 @@ Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://ww
 | Actions across several tenants: **Backup Selected**, **Copy to other tenants instead** when restoring, **Also deploy to** in OpenIntuneBaseline | | | Yes |
 
 :::note
-Community includes New Deployment, Existing Deployment comparison, Policy Validation and deployment of new policies for every OpenIntuneBaseline platform, and framework PDF, CSV and JSON reports for every framework except CIS Benchmarks. Audit-log access requires Pro or Enterprise. After a plan ends, saved CIS Benchmarks assessments stay readable and applied CIS deployments can still be rolled back; new CIS assessments, deployments and exports need Pro or Enterprise. CIS Controls is not available yet on any plan.
+Community includes New Deployment, Existing Deployment comparison, Policy Validation and deployment of new policies for every OpenIntuneBaseline platform, and framework PDF, CSV and JSON reports for every framework except CIS Benchmarks. Pro subscriptions bought before this change keep access to the audit log and the Intune audit archive until the end of their current term. After a plan ends, saved CIS Benchmarks assessments stay readable and applied CIS deployments can still be rolled back; new CIS assessments, deployments and exports need Pro or Enterprise. CIS Controls is not available yet on any plan.
 :::
 
 TenuVault enforces these limits in the app itself, not just in the interface. When you try a feature your plan does not include, the app shows which plan includes it, for example: "Replacing items in place: included in TenuVault Pro and Enterprise. Upgrade on the License page." Features that need a higher plan are marked with a plan badge in the app. The badges in the sidebar follow the plan of the selected tenant once you are signed in to it. With no tenant selected, or a selected tenant you are not signed in to, they follow the license key on this computer, or Community without one. While a plan is still being checked, for example right after you sign in, no badge shows.
@@ -120,7 +123,7 @@ Actions across several tenants need the Enterprise plan on every tenant they tou
 
 ## What Pro adds
 
-Pro covers two tenants and includes daily scheduled backups, the optional [Backup Reader](/backups/backup-reader/) for scheduled backups under strict Conditional Access, custom backup history, your own Azure storage, restoring several items at once, replacing items in place, restoring assignments, directory restore for Entra ID groups, reverting drifted policies, [recovery drills](/restore/recovery-drill/) in the same tenant and the audit log. It also includes dashboard baseline scores, the policy conflict and hygiene explorer, baseline upgrades that keep your customizations, Dev to Prod settings promotion, [Copy to Tenants](/copy-to-tenants/) for one target per run, scheduled health reviews, organization customizations, custom baselines and full white-label PDF reports with your logo and colors. For Dev to Prod and single-target Copy to Tenants, both tenants in the run need Pro, a Pro trial or Enterprise. Pro also restores a backup into the other tenant of the same license, as unassigned copies: both tenants are licensed by the same key, or both run a Pro trial on this computer. See [Restore to another tenant](/restore/cross-tenant/). It includes [CIS Benchmarks](/baselines/cis-benchmarks/): assessments, remediation and reports against benchmark packs delivered to licensed installations. Community keeps its existing backup, restore, drift, OpenIntuneBaseline and non-CIS framework features.
+Pro covers two tenants and includes daily scheduled backups, the optional [Backup Reader](/backups/backup-reader/) for scheduled backups under strict Conditional Access, custom backup history, your own Azure storage, restoring several items at once, replacing items in place, restoring assignments, directory restore for Entra ID groups, reverting drifted policies and [recovery drills](/restore/recovery-drill/) in the same tenant. It also includes dashboard baseline scores, the policy conflict and hygiene explorer, baseline upgrades that keep your customizations, Dev to Prod settings promotion, [Copy to Tenants](/copy-to-tenants/) for one target per run, scheduled health reviews, organization customizations, custom baselines and full white-label PDF reports with your logo and colors. For Dev to Prod and single-target Copy to Tenants, both tenants in the run need Pro, a Pro trial or Enterprise. Pro also restores a backup into the other tenant of the same license, as unassigned copies: both tenants are licensed by the same key, or both run a Pro trial on this computer. See [Restore to another tenant](/restore/cross-tenant/). It includes [CIS Benchmarks](/baselines/cis-benchmarks/): assessments, remediation and reports against benchmark packs delivered to licensed installations. Community keeps its existing backup, restore, drift, OpenIntuneBaseline and non-CIS framework features.
 
 ## How tenants are counted
 

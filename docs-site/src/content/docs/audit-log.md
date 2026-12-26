@@ -53,7 +53,7 @@ The audit log lives in the tenant's backup storage, in a container named `audit-
 * **This device:** encrypted like the backups.
 * **Your Azure storage account:** stored as plain JSON. Anyone with read access to the container can read it.
 
-Audit events are recorded for every plan. Viewing, exporting and cleaning them up needs Pro or Enterprise. Each event records the tenant it belongs to, and the app shows and exports only the selected tenant's events, even when several tenants share one Azure storage account. After a downgrade or when a license ends, the recorded history stays in the tenant's storage.
+Audit events are recorded for every plan. Viewing, exporting and cleaning them up requires [audit log access](#plan-requirements). Each event records the tenant it belongs to, and the app shows and exports only the selected tenant's events, even when several tenants share one Azure storage account. After a downgrade or when a license ends, the recorded history stays in the tenant's storage.
 
 Backup retention does not delete audit events. If you change where a tenant's backups go, the audit log shown is the one in the newly selected storage.
 
@@ -105,7 +105,7 @@ The cards, table and exports all follow the date range and filters. Picker dates
 
 Large restores checkpoint progress before each group of 25 policies and again at completion. If the app stops during a group, up to 25 policies may be reported as uncertain. The audit recovery does not replay policy writes.
 
-Audit listings and event reads share a limit of six at a time per storage account, across log searches, totals and exports. The dashboard requests only its latest 20 matching events on Pro or Enterprise and skips audit history on Community. New event files carry their timestamp in the storage listing so the app can stop reading once the requested page is complete. Older files need an initial bounded read to establish event order; unchanged files are cached for subsequent refreshes. The event read cache keeps only the latest observed ETag for each file, counts serialized content and cache key bytes against a 32 MiB budget, and evicts the least recently used files. Search filters can require additional reads to find matching events. Exports and totals still include every match in the selected range.
+Audit listings and event reads share a limit of six at a time per storage account, across log searches, totals and exports. The dashboard requests only its latest 20 matching events when the tenant has audit log access. Otherwise it skips audit history. New event files carry their timestamp in the storage listing so the app can stop reading once the requested page is complete. Older files need an initial bounded read to establish event order; unchanged files are cached for subsequent refreshes. The event read cache keeps only the latest observed ETag for each file, counts serialized content and cache key bytes against a 32 MiB budget, and evicts the least recently used files. Search filters can require additional reads to find matching events. Exports and totals still include every match in the selected range.
 
 ## Export the audit log
 
@@ -125,14 +125,17 @@ Exports include field names and setting definition IDs. Policy values, payloads,
 | Feature | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Events are recorded | Yes | Yes | Yes |
-| View, search and export the audit log (JSON, CSV) | No | Yes | Yes |
-| Remove entries older than 90 days | No | Yes | Yes |
+| View, search and export the audit log (JSON, CSV) | No | No | Yes |
+| Remove entries older than 90 days | No | No | Yes |
+| Archive and export Intune audit events | No | No | Yes |
 
-On Community, the **Audit Log** entry in the sidebar and **View All Activity** on the dashboard show a **Pro** badge and still open the page. The Audit Log page shows what the audit log includes, marked **Pro**, with **See plans**, instead of the events. Events recorded on Community stay in the tenant's storage and become visible after an upgrade.
+Pro subscriptions bought before this change keep access to the audit log and the Intune audit archive until the end of their current term.
+
+Without access, the **Audit Log** entry in the sidebar and **View All Activity** on the dashboard show an **Enterprise** badge and still open the page. The Audit Log page shows what the audit log includes, marked **Enterprise**, with **See plans**, instead of the events. Recorded events stay in the tenant's storage and become visible after an upgrade.
 
 ## Archived Intune audit events
 
-Pro and Enterprise configuration backups also save the tenant's Microsoft Intune audit events. In [cloud backups](/backups/cloud/#archive-the-intune-audit-log) this is off until you turn it on in the setup. Open **Backup & Restore**, select a backup in the timeline, and look under **Backup Details > Contents > Intune audit log**. The entry shows the time window queried and the number of events saved in that backup. Use **Export audit log (JSON)** for the complete archived records or **Export CSV** for a spreadsheet with the time, activity, result, actor and affected resources.
+With [audit log access](#plan-requirements), configuration backups also save the tenant's Microsoft Intune audit events. In [cloud backups](/backups/cloud/#archive-the-intune-audit-log) this is off until you turn it on in the setup. Open **Backup & Restore**, select a backup in the timeline, and look under **Backup Details > Contents > Intune audit log**. The entry shows the time window queried and the number of events saved in that backup. Use **Export audit log (JSON)** for the complete archived records or **Export CSV** for a spreadsheet with the time, activity, result, actor and affected resources.
 
 The first backup with an archive asks Intune for up to 365 days of available history. Later backups start 30 minutes before the last saved archive ended to pick up late arrivals. Events already stored in overlapping backups are skipped, so keep the backups covering the dates you want to retain. When two backups that both archive run at the same time, usually only one of them saves the events: the one that started first, or the later one when it finished earlier. If both look for the last archive at the same moment, both can save the same events. One backup saves up to 16 MB of events; when there are more, the next backup continues where it stopped. If Intune stops answering partway, the events read so far are saved and the next backup continues from there. Microsoft also limits how often the audit log can be read in a short time, so a tenant with many changes can need several backups to save its first year. Back up such a tenant daily or weekly, because a monthly schedule may not keep up. If nothing new could be read, the backup reports **Intune audit log not archived** and the next run picks up from the last saved window. Microsoft can only return the events it still retains.
 

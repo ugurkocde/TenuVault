@@ -95,7 +95,7 @@ Use the **Reporting period** list to choose **Last 24 hours**, **Last 7 days** (
 | **Critical** | The newest successful backup is at least 48 hours old, or there is no successful backup and at least one backup failed or was incomplete |
 
 :::note
-The Drift tile and the audit part of Recent Activity come from the audit log. The audit log is part of Pro and Enterprise, so on Community these show only backup activity.
+The Drift tile and the audit part of Recent Activity come from the audit log. Without [audit log access](/audit-log/#plan-requirements), these show only backup activity.
 :::
 
 <figure class="docs-screenshot">
