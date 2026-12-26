@@ -21,11 +21,9 @@
 - **Object ID map.** `resolveObjectIds` (`src/main/restore/object-id-map.ts`) is the single source for old to new IDs. It is read-only: same ID, saved mapping or write journal, each verified live.
 - **Ordering.** Identity first: `identityRestoreBlocker` stops group and policy writes while user or device restores are unfinished, and a failed check counts as blocked.
 
-## Setup and docs videos
+## Docs videos
 
-- **Not in this repository.** The recording and publishing tools, their plan and their skill exist only on the local machine and are ignored by git (`/tools/setup-videos/`, `/.claude/skills/setup-videos/`, `/docs/feature-videos/`, `/.video-runs/`). Never commit them, and never add a workflow that records or publishes videos.
 - **Published videos.** The docs site shows the published walkthroughs from `docs-site/src/data/walkthroughs.json`. Record or publish only when asked; changes to that file go through a normal pull request.
-- **Secrets.** Credentials live in the macOS keychain service `tenuvault-setup-videos`. Never print them or pass them as command arguments.
 
 ## Tests and pushes
 
