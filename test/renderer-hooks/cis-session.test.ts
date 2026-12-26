@@ -13,6 +13,9 @@ const tenantId = "11111111-1111-1111-1111-111111111111"
 vi.mock("../../src/renderer/lib/bridge", () => ({
   bridge: { app: { info: appInfo, openExternal: async () => undefined }, license: { open: async () => undefined } },
 }))
+vi.mock("../../src/renderer/components/RestoreAccess", () => ({
+  useRestoreAccess: () => ({ issuesFor: () => [], checking: false }), RestoreAccess: () => null,
+}))
 vi.mock("../../src/renderer/lib/framework-jobs", () => ({ useFrameworkJobs: () => [] }))
 // The shared CIS job store is module state that outlives each test: a run started in one test
 // stays "running" there (the stub fails assess-jobs) and keeps polling assess-jobs every second
@@ -742,4 +745,60 @@ it("opens only the hub and routes through a saved result to the manual steps for
   await act(async () => buttonNamed(container, "Back to results")!.click())
   await waitFor(() => !container.querySelector("#hub-detail"))
   expect(document.activeElement?.id).toBe("finding-0:0")
+})
+
+it("never opens a positional finding from a missing or unspecified run", async () => {
+  appInfo.mockResolvedValue({ internalCisBenchmarks: true })
+  stubService({ history: [fresh, saved] })
+  for (const suffix of ["", "&savedRun=deleted", "&savedRun=run-saved"]) {
+    const { container } = render("/portal/frameworks/cis-benchmarks?view=results&finding=0:0" + suffix)
+    await flush()
+    if (suffix === "&savedRun=run-saved") {
+      expect(container.querySelector("#hub-detail")).toBeTruthy()
+      expect(container.querySelector("#hub-manual")?.parentElement?.hasAttribute("open")).toBe(true)
+      expect(container.querySelector("input[type=checkbox]")).toBeNull()
+    } else {
+      expect(container.querySelector("#hub-detail")).toBeNull()
+      if (suffix) expect(container.textContent).toContain("saved assessment was not found")
+    }
+  }
+})
+
+it("keeps following a pending comparison after closing Fix and refreshes the remaining gaps", async () => {
+  appInfo.mockResolvedValue({ internalCisBenchmarks: true })
+  const before = assessment("before", "Missing", "2026-10-17T10:00:00Z")
+  before.findings.push({ ...before.findings[0]!, key: "0:1", settingId: "second", settingIndex: 1 })
+  const after = assessment("after", "Present", "2026-10-18T10:00:00Z")
+  Object.assign(after.findings[0]!, { observed: [{ policyName: "Example policy", policyId: "example", value: policy.settings[0]!.settingInstance,
+    targeting: { state: "configured", targets: [{ kind: "allDevices" }], limitations: [] } }] })
+  after.findings.push(before.findings[1]!)
+  const { state } = stubService({ answer: body => {
+    if (body.action === "assess-start") return { body: { jobId: "job-1" } }
+    if (body.action === "assess-status") return { body: snapshot("done", { assessment: before }) }
+    return { body: { jobId: null } }
+  } })
+  let checked = false
+  const service = globalThis.fetch
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path !== "/api/cis-remediation") return service(path, init)
+    const { action } = JSON.parse(String(init?.body))
+    if (action === "plan") return Response.json({ deployment: { id: "test" } })
+    if (action === "preview") return Response.json({ changeSet: { operations: [], blockers: [], contentHash: "content", targetFingerprint: "target" } })
+    return Response.json({ deployments: [], changeSet: { status: "applied", results: {}, cisCheck: { runId: "after", state: checked ? "checked" : "pending" } } })
+  })
+  const { container } = render()
+  await flush()
+  await act(async () => buttonNamed(container, "Run again")!.click())
+  await waitFor(() => !!buttonNamed(container, "Fix all 2"))
+  await act(async () => buttonNamed(container, "Fix")!.click())
+  await waitFor(() => buttonNamed(document.body, "Back up and fix")?.disabled === false)
+  await act(async () => buttonNamed(document.body, "Back up and fix")!.click())
+  await act(async () => buttonNamed(document.body, "Close")!.click())
+  expect(container.textContent).toContain("2 findings to review")
+  state.current = workspace([after, before])
+  checked = true
+  await waitFor(() => !!buttonNamed(container, "Fix all 1"), 5500)
+  expect(container.textContent).toContain("1 finding to review")
+  expect(container.textContent).not.toContain("Out of date")
+  expect(buttonNamed(container, "Fix")).toBeTruthy()
 })

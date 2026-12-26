@@ -34,8 +34,8 @@ export function AssignmentPicker({ tenant, platform, value, change }: {
     return { data: next, acknowledged: next.spec === old.data.spec && old.acknowledged }
   })
   return <div className="space-y-3">
-    <AssignmentEditor state={{ tenant: connection, data, update }} targets={targets} accessMissing={missing} accessContext={ui(ASSIGNMENT_ACCESS_CONTEXT)} />
-    {assignmentSummary(data, targets).map((text, i) => <p key={i} className="text-sm">{text}</p>)}
+    <AssignmentEditor policyLabel={ui("frameworks.hubAffected")} state={{ tenant: connection, data, update }} targets={targets} accessMissing={missing} accessContext={ui(ASSIGNMENT_ACCESS_CONTEXT)} />
+    {assignmentSummary(data, targets, ui("common.assignments")).map((text, i) => <p key={i} className="text-sm">{text}</p>)}
     {broad && <label className="flex items-center gap-2 text-sm text-amber-800">
       <input type="checkbox" checked={value.acknowledged} onChange={event => change({ data, acknowledged: event.target.checked })} />
       {ui("frameworks.hubBroad")}
@@ -78,7 +78,7 @@ export function AssignmentDialog({ tenant, target, close }: {
   }
   return <Dialog open onOpenChange={open => { if (!open && !busy) close() }}>
     <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-2xl">
-      <DialogHeader><DialogTitle>{ui("oib.manageAssignments")} · {tenant.name}</DialogTitle><DialogDescription>{scope?.name} {target.policyId}</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>{ui("oib.manageAssignments")} · {tenant.name}</DialogTitle><DialogDescription>{scope?.name}</DialogDescription></DialogHeader>
       {scope ? <>
         {scope.current.length === 0 && <p>{ui("common.unassigned")}</p>}
         {scope.current.map((item, index) => {

@@ -1,3 +1,4 @@
+import { getDeployment } from "../cis-remediation/api"
 import { useScopeNames } from "./useScopeNames"
 import { AssignmentDialog, type AssignmentTarget } from "./AssignmentPicker"
 import { FixDialog } from "./FixDialog"
@@ -407,14 +408,17 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
 
   const view = searchParams.get("view") ?? (openRequest ? "results" : "home")
   const setupRequested = view === "setup"
-  const navigateHub = (next: string, run?: string) => setSearchParams({ view: next, ...(run ? { savedRun: run } : {}) })
+  const savedRun = searchParams.get("savedRun")
+  const navigateHub = (next: string, run = next === "results" ? assessment?.runId : undefined) => setSearchParams({ view: next, ...(run ? { savedRun: run } : {}) })
   const setSetupRequested = (value: boolean) => navigateHub(value ? "setup" : "results")
   const headingRef = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     if (standalone && view !== "results") headingRef.current?.focus()
   }, [view])
   const [assignmentTarget, setAssignmentTarget] = useState<AssignmentTarget>()
-  const [fix, setFix] = useState<{ runId: string; findings: Finding[] } | null>(null)
+  const [fix, setFix] = useState<{ assessment: Assessment; policies: BaselinePolicy[]; findings: Finding[] } | null>(null)
+  const [verification, watch] = useState<{ id: string; run: string; rollback: boolean }>()
+  const watchCheck = (id: string, run: string, rollback = false) => watch({ id, run, rollback })
   const [remediationFocus, setRemediationFocus] = useState<{ id: string; at: number; rollback?: RollbackPreview } | null>(null)
   // When a remediation or rollback was last applied: results assessed before it are out of date.
   const [appliedAt, setAppliedAt] = useState<string | null>(null)
@@ -589,7 +593,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
           ? latest ? ui("frameworks.theSavedAssessmentOfBenchmark", { benchmark }) : ui("frameworks.theSavedAssessmentOfBenchmarkWas", { benchmark })
           : latest ? ui("frameworks.theSavedAssessmentWasNot") : ui("frameworks.theSavedAssessmentWasNotFound"))
       }
-      setSearchParams(old => { const next = new URLSearchParams(old); for (const key of CIS_OPEN_PARAMS) next.delete(key); return next }, { replace: true })
+      setSearchParams(old => { const next = new URLSearchParams(old); for (const key of CIS_OPEN_PARAMS) next.delete(key); next.set("view", "results"); next.set("savedRun", openRequest.runId); return next }, { replace: true })
     }
     if (requested) showSavedResults(requested.assessment, { policies: requested.policies, reference: requested.assessment.reference })
     else if (latest) showSavedResults(latest.assessment, { policies: saved.policies, reference: saved.reference })
@@ -710,7 +714,8 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
           // A re-run over shown results keeps the finding filters; a first run prioritizes outstanding work.
           if (!shownAssessment.current) { setFilter(completed.findings.some(openFinding) ? "Open" : "All"); setFindingFilter(NO_FINDING_FILTER) }
           setHistorical(false); setSelected(new Set()); setPreview(false); setConfirmed(false); setCreation(null); setPage(0)
-          setSetupRequested(false)
+          navigateHub("results", completed.runId)
+          setOpenNote("")
           setRevealedRunId(completed.runId)
           setAssessment(completed)
           setCisRun(null)
@@ -832,10 +837,11 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
 
   const owned = (finding: Finding) => !!workspace?.work?.entries[workKey(policies, finding) ?? ""]?.owner
   const scopeNames = useScopeNames(isCis && !historical && contentStage === "results" ? assessment : null, credentials?.tenantId, credentials?.appId)
-  const selectedFinding = isCis && contentStage === "results" ? assessment?.findings.find(f => f.key === searchParams.get("finding")) : undefined
+  const selectedFinding = isCis && contentStage === "results" && savedRun && savedRun === assessment?.runId ? assessment?.findings.find(f => f.key === searchParams.get("finding")) : undefined
   function visitFinding(key?: string, manual = false) {
     setSearchParams(previous => {
       const next = new URLSearchParams(previous)
+      if (assessment) next.set("savedRun", assessment.runId)
       if (key) next.set("finding", key)
       else next.delete("finding")
       if (manual) next.set("manual", "1")
@@ -957,17 +963,63 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     setHistorical(true)
     if (isCis) { setFilter("Open"); setFindingFilter(NO_FINDING_FILTER); scrollTo("results") }
   }
-  const savedRun = searchParams.get("savedRun")
-  const openedRun = useRef<string | null>(null)
+  // Router updates may commit after the new assessment. Consume each address
+  // once so an older URL cannot reinstall the prior run during that transition.
+  const resolvedAddress = useRef<string | null>(null)
   useEffect(() => {
-    if (!savedRun) openedRun.current = null
-    if (isCis && view === "results" && savedRun && openedRun.current !== savedRun && workspace) {
-      openedRun.current = savedRun
-      if (assessment?.runId === savedRun) return
-      const entry = workspace?.history.find(row => row.assessment.runId === savedRun && row.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase())
-      if (entry) openSaved(entry)
+    if (!isCis || view !== "results" || !workspace || workspaceLoading) {
+      resolvedAddress.current = null
+      return
     }
-  }, [view, savedRun, workspace])
+    if (savedRun && resolvedAddress.current === savedRun) return
+    resolvedAddress.current = savedRun
+    if (!savedRun && assessment) {
+      // A positional finding without its original run is ambiguous.
+      setSearchParams({ view: "results", savedRun: assessment.runId }, { replace: true })
+      return
+    }
+    if (!savedRun || assessment?.runId === savedRun) return
+    const entry = workspace.history.find(row => row.assessment.runId === savedRun && row.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase())
+    if (entry) openSaved(entry)
+    else setOpenNote(note => note || ui(assessment ? "frameworks.theSavedAssessmentWasNot" : "frameworks.theSavedAssessmentWasNotFound"))
+  }, [view, savedRun, workspace, workspaceLoading, assessment?.runId])
+
+  // Keep following a submitted change after the dialog closes. Never move a
+  // different assessment or an unrelated benchmark to the completed run.
+  useEffect(() => {
+    if (!verification || !selectedTenant || !credentials) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      try {
+        const detail = await getDeployment(selectedTenant, verification.id)
+        const check = (verification.rollback ? detail.rollbackChangeSet : detail.changeSet)?.cisCheck
+        if (!active) return
+        if (!check || check.state === "unavailable") return watch(undefined)
+        if (check.state === "checked") {
+          const saved = await workspaceRequest("workspace-load")
+          if (!active) return
+          const checked = saved.history.find(item => item.assessment.runId === check.runId && item.assessment.tenantId.toLowerCase() === credentials.tenantId.toLowerCase())
+          if (checked) {
+            setWorkspace(saved)
+            watch(undefined)
+            const shown = shownAssessment.current
+            if (shown?.runId !== verification.run || shown.reference !== checked.assessment.reference || Date.parse(shown.assessedAt) > Date.parse(checked.assessment.assessedAt)) return
+            reset()
+            setPolicies(checked.policies)
+            setReference(checked.assessment.reference)
+            setAssessment(checked.assessment)
+            setAppliedAt(null)
+            if (view === "results") setSearchParams({ view, savedRun: check.runId }, { replace: true })
+            return
+          }
+        }
+      } catch { /* Retry temporary local service failures. */ }
+      if (active) timer = setTimeout(poll, 2500)
+    }
+    void poll()
+    return () => { active = false; clearTimeout(timer) }
+  }, [verification, credentials?.tenantId, view, savedRun])
   const isShownEntry = (entry: { assessment: Assessment }) => !!assessment && entry.assessment.runId === assessment.runId && entry.assessment.assessedAt === assessment.assessedAt && entry.assessment.reference === assessment.reference
   const shownEntries = isCis && contentStage === "results" && workspace ? workspace.history.filter(isShownEntry) : []
   const savedHistoryRows = workspace?.history.map((entry, index) => { const shown = shownEntries.length === 1 && shownEntries[0] === entry; return <div key={`${entry.assessment.runId}:${index}`} className="mt-3 flex flex-wrap items-center gap-3 border-t pt-3 text-sm">
@@ -1040,6 +1092,8 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
 
   const manualCount = readiness?.levels.reduce((sum, level) => sum + level.manual.filter(item => item.state === "Manual").length, 0) ?? 0
   const openCount = assessment?.findings.filter(openFinding).length ?? 0
+  const fixable = !historical && canRemediate ? assessment?.findings.filter(f => isSelectableFinding(f) && !excludedKeys.has(f.key)) ?? [] : []
+  const firstGap = assessment?.findings.find(openFinding)
   const goHistory = (id: string, rollback?: RollbackPreview) => {
     setRemediationFocus({ id, at: Date.now(), rollback })
     navigateHub("history")
@@ -1085,7 +1139,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     {contentStage === "saved" && <section className="rounded-3xl bg-white p-6">{savedHistoryRows}{savedWorkspaceActions}</section>}
     {contentStage === "history" && assessment && <button className={button} onClick={() => navigateHub("results")}>{ui("frameworks.backToResults")}</button>}
     {contentStage === "history" && selectedTenant && credentials && <>
-      <CisRemediationHistory canRemediate={canRemediate} tenant={selectedTenant} focus={remediationFocus} onApplied={setAppliedAt} />
+      <CisRemediationHistory canRemediate={canRemediate} tenant={selectedTenant} focus={remediationFocus} onApplied={setAppliedAt} onCheck={watchCheck} />
       <section className="rounded-3xl bg-white p-6"><h2 className="text-xl font-medium">{ui("frameworks.savedAssessments")}</h2>{savedHistoryRows}</section>
     </>}
     {unreadableNotice}
@@ -1135,8 +1189,10 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
         const head = levelHeadline(level)
         return <div key={level.level}><p className="text-4xl font-medium tabular-nums tracking-tight">{rateText(head.rate)}</p><p className="text-xs text-gray-600">{uiKnown(head.label)}</p></div>
       })}
-      <div className="border-l pl-5 text-sm"><strong>{ui("frameworks.hubReviewCount", { count: openCount })}</strong><p className="text-gray-600">{ui("frameworks.hubManualChecks")} · {manualCount}</p></div>
-      {!historical && openCount > 0 && <button className={cn(primary, "ml-auto")} onClick={() => { setFilter("Open"); document.getElementById("hub-findings")?.focus() }}>{ui("frameworks.hubReviewFindings")}</button>}
+      <div className="border-l pl-5 text-sm"><strong>{openCount === 1 ? ui("frameworks.hubOneReview") : ui("frameworks.hubReviewCount", { count: openCount })}</strong><p className="text-gray-600">{ui("frameworks.hubManualChecks")} · {manualCount}</p></div>
+      {assessment && firstGap && <button className={cn(primary, "ml-auto")} disabled={!!busy} onClick={() => fixable.length ? setFix({ assessment, policies, findings: fixable }) : visitFinding(firstGap.key, true)}>
+        {fixable.length ? ui("frameworks.hubFixAll", { count: fixable.length }) : ui("frameworks.hubViewManual")}
+      </button>}
     </section>}
     {isCis && contentStage === "setup" && assessment && <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-3xl bg-white p-5 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
       <div>
@@ -1363,7 +1419,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
               { value: "Open", label: ui("common.open"), count: searched.filter(openFinding).length },
               { value: "All", label: ui("frameworks.hubAllSettings"), count: searched.length },
               { value: "Manual", label: ui("frameworks.hubManualChecks"), count: manualCount },
-              { value: "Owned", label: ui("frameworks.hubOwned"), count: searched.filter(owned).length },
+              ...(!community || Object.keys(workspace?.work?.entries ?? {}).length ? [{ value: "Owned" as const, label: ui("frameworks.hubOwned"), count: searched.filter(owned).length }] : []),
             ]} />
             {filter !== "Manual" && <SearchInput label={ui("common.searchFindings")} value={findingFilter.query} onChange={query => setFindingFilter(old => ({ ...old, query }))} placeholder={ui("frameworks.searchSettingOrPolicy")} />}
           </div>
@@ -1396,16 +1452,16 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
           {!selectedFinding && filter !== "Manual" && <div className="grid grid-cols-[2fr_1fr_1.5fr_1.6fr] rounded-xl bg-gray-50 px-3 py-2 text-xs text-gray-600">
             <span>{ui("common.setting")}</span><span>{ui("audit.result")}</span><span>{ui("frameworks.hubScope")}</span><span className="text-right">{ui("frameworks.hubAction")}</span>
           </div>}
-          {findings.map(f => <CisFindingRow key={f.key} finding={f} work={findingWork(f, assessment)} scopeNames={scopeNames} expanded={!!selectedFinding} manualOpen={searchParams.has("manual")} visit={visitFinding}
-            selectable={!historical && (canRemediate || !community)} names={settingNames} onAssign={canRemediate && !historical ? policyId => setAssignmentTarget({ runId: assessment.runId, findingKey: f.key, platform: policies[f.policyIndex]!.platforms, policyId }) : undefined} onFix={canRemediate && !historical && !outOfDate ? () => setFix({ runId: assessment.runId, findings: [f] }) : undefined} excluded={excludedKeys.has(f.key)} recommendations={recommendationsForFinding(policies, f)} disabled={!!busy || !!creation || historical} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}
+          {findings.map(f => <CisFindingRow key={f.key} finding={f} work={findingWork(f, assessment)} scopeNames={scopeNames} expanded={!!selectedFinding} manualOpen={!!selectedFinding} visit={visitFinding}
+            selectable={!historical && (canRemediate || !community)} names={settingNames} onAssign={canRemediate && !historical ? policyId => setAssignmentTarget({ runId: assessment.runId, findingKey: f.key, platform: policies[f.policyIndex]!.platforms, policyId }) : undefined} onFix={canRemediate && !historical ? () => setFix({ assessment, policies, findings: [f] }) : undefined} excluded={excludedKeys.has(f.key)} recommendations={recommendationsForFinding(policies, f)} disabled={!!busy || !!creation || historical} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}
         </div> : <>
         <div className="space-y-2">{findings.slice(page * 50, (page + 1) * 50).map(f => <FindingRow key={f.key} finding={f} disabled={!!busy || !!creation || historical || (!!framework.comparisonOnly && framework.id !== "cis-benchmarks")} remediable={framework.id === "cis-benchmarks"} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}</div>
         {findings.length > 50 && <div className="mt-4 flex items-center justify-between gap-3"><button className={button} disabled={page === 0} onClick={() => setPage(page - 1)}>{ui("common.previous")}</button><span className="text-sm text-gray-500">{ui("common.pagePageOfPages", { page: page + 1, pages: Math.ceil(findings.length / 50) })}</span><button className={button} disabled={(page + 1) * 50 >= findings.length} onClick={() => setPage(page + 1)}>{ui("common.next")}</button></div>}
         </>}
         {filter !== "Manual" && !findings.length && <p role="status" className="py-6 text-center text-sm text-gray-500">{searching ? ui("frameworks.noFindingsMatchTheSearch") : ui("common.noFindingsInThisCategory")}</p>}
-        {readiness && selected.size > 0 && <div role="region" aria-label={ui("frameworks.selectedFindings")} className="sticky bottom-4 z-10 mt-4 flex flex-wrap items-center gap-3 rounded-3xl border border-gray-200 bg-white px-5 py-3 shadow-lg">
+        {readiness && !selectedFinding && selected.size > 0 && <div role="region" aria-label={ui("frameworks.selectedFindings")} className="sticky bottom-4 z-10 mt-4 flex flex-wrap items-center gap-3 rounded-3xl border border-gray-200 bg-white px-5 py-3 shadow-lg">
           <span className="text-sm font-medium text-gray-800">{ui("common.countSelected", { count: selected.size })}{hiddenSelectedText && <span className="font-normal text-amber-800">, {hiddenSelectedText} <button type="button" className="font-medium underline" onClick={showAllFindings}>{ui("frameworks.showAllFindings")}</button></span>}</span>
-          {canRemediate && !historical && !outOfDate && <button type="button" className={primary} disabled={!!busy || !excludable.length} onClick={() => setFix({ runId: assessment.runId, findings: chosen.filter(f => isSelectableFinding(f) && !excludedKeys.has(f.key)) })}>{ui("frameworks.hubSelected", { count: excludable.length })}</button>}
+          {canRemediate && !historical && <button type="button" className={primary} disabled={!!busy || !excludable.length} onClick={() => setFix({ assessment, policies, findings: chosen.filter(f => isSelectableFinding(f) && !excludedKeys.has(f.key)) })}>{ui("frameworks.hubSelected", { count: excludable.length })}</button>}
           <span className="ml-auto flex gap-2">
             {!allDeviatingSelected && <button type="button" className={button} disabled={!!busy || historical} onClick={selectAllDeviating}>{ui("frameworks.selectAllDeviatingDeviatingKeys", { deviatingKeysCount: deviatingKeys.length })}</button>}
             <button type="button" className={button} disabled={!!busy || historical} onClick={() => { setSelected(new Set()); setPreview(false); setConfirmed(false) }}>{ui("common.clear")}</button>
@@ -1568,20 +1624,11 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     </section>}
     {canRemediate && selectedTenant && assignmentTarget && assessment?.runId === assignmentTarget.runId && !historical &&
       <AssignmentDialog tenant={selectedTenant} target={assignmentTarget} close={id => { setAssignmentTarget(undefined); if (id) goHistory(id) }} />}
-    {canRemediate && selectedTenant && assessment && fix?.runId === assessment.runId && !historical &&
-      <FixDialog tenant={selectedTenant} assessment={assessment} policies={policies} findings={fix.findings} names={settingNames}
-        onApplied={setAppliedAt} onClose={(id, checkedRun, rollback) => {
+    {canRemediate && selectedTenant && fix && fix.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase() &&
+      <FixDialog tenant={selectedTenant} assessment={fix.assessment} policies={fix.policies} findings={fix.findings} names={settingNames}
+        onApplied={setAppliedAt} onCheck={watchCheck} onClose={(id, _checkedRun, rollback) => {
           setFix(null)
           if (id) goHistory(id, rollback)
-          if (checkedRun) void workspaceRequest("workspace-load").then(saved => {
-            if (shownAssessment.current !== assessment) return
-            setWorkspace(saved)
-            const checked = saved.history.find(item => item.assessment.runId === checkedRun)
-            if (!checked) return
-            reset()
-            setAssessment(checked.assessment)
-            setAppliedAt(null)
-          }).catch(() => setHistoryNotice(ui("frameworks.theNewResultsAreSaved")))
         }} />}
     {contentStage === "results" && savedBlock}
     {isCis && !(cisLocked && (contentStage === "home" || contentStage === "setup")) && <CisCertificationNote />}

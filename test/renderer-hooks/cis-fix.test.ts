@@ -50,7 +50,7 @@ it("reviews replacements by default and binds a single confirm to the new choice
   }
 })
 
-it.each(["changed", "stale", "cancel", "refresh", "lock"])("keeps the correct review on %s", async mode => {
+it.each(["changed", "stale", "cancel", "refresh", "lock", "402", "403", "428"])("keeps the correct review on %s", async mode => {
   const calls: string[] = []
   let plans = 0
   vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
@@ -58,6 +58,7 @@ it.each(["changed", "stale", "cancel", "refresh", "lock"])("keeps the correct re
     calls.push(action + ":" + id)
     if (action === "plan") return Response.json({ deployment: { id: String(++plans) } })
     if (action === "preview") return Response.json({ changeSet: { operations: [], blockers: [], contentHash: "content", targetFingerprint: id } })
+    if (action === "fix" && Number(mode)) return Response.json({ error: "Refused" }, { status: Number(mode) })
     if (action === "fix" && mode !== "refresh") return Response.json({ error: mode === "lock" ? "Another change is being applied to this tenant: Test. Try again when it finishes." : "Changed" }, { status: 409 })
     return Response.json({ changeSet: { status: mode === "refresh" ? "applied" : mode === "stale" ? "stale" : "in-review", attempts: mode === "stale" ? 1 : 0, results: {}, summary: "Done" } })
   })
@@ -76,6 +77,10 @@ it.each(["changed", "stale", "cancel", "refresh", "lock"])("keeps the correct re
     if (mode === "refresh") await render()
     await pause()
     if (mode === "changed" || mode === "stale") expect(calls).toContain("reject:1")
+    if (Number(mode)) {
+      expect(document.body.textContent).toContain("Nothing was changed.")
+      expect(props.onApplied).not.toHaveBeenCalled()
+    }
     if (mode === "lock") {
       expect(document.body.textContent).toContain("Test")
       expect(confirm()?.disabled).toBe(false)

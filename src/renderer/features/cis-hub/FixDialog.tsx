@@ -8,7 +8,7 @@ import { Button } from "~/components/ui/button"
 import type { Tenant } from "~/contexts/TenantContext"
 import type { Assessment, BaselinePolicy, Finding } from "../../../shared/frameworks/policies"
 import type { SettingNames } from "../../../shared/intune/drift"
-import { readableDiffEntry, omittedSettingValues, settingDisplayName } from "../../../shared/frameworks/cis-display"
+import { packBenchmarkName, referenceDisplayName, readableDiffEntry, omittedSettingValues, settingDisplayName } from "../../../shared/frameworks/cis-display"
 import { RestoreAccess, useRestoreAccess } from "../../components/RestoreAccess"
 import { FeatureApiError, featureCall } from "../../lib/feature-api"
 import { assignmentText } from "../../lib/assignment-text"
@@ -25,10 +25,11 @@ interface Props {
   findings: Finding[]
   names: SettingNames
   onClose: (id?: string, checkedRun?: string, rollback?: RollbackPreview) => void
+  onCheck?: (id: string, run: string) => void
   onApplied: (at: string) => void
 }
 
-export function FixDialog({ tenant, assessment, policies, findings, names, onClose, onApplied }: Props) {
+export function FixDialog({ tenant, assessment, policies, findings, names, onClose, onCheck, onApplied }: Props) {
   const ui = useUiText()
   const [create, setCreate] = useState(() => new Set(findings.filter(f => f.status === "Missing").map(f => f.key)))
   const [review, setReview] = useState<{ id: string; preview: ChangeSetPreview }>()
@@ -63,7 +64,7 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
     const load = async () => {
       try {
         const { deployment } = await featureCall<{ deployment: Deployment }>(PATH, tenant, "plan", {
-          title: remediationTitle(false, assessment.reference), reference: assessment.reference, runId: assessment.runId,
+          dialog: true, title: remediationTitle(false, assessment.reference), reference: assessment.reference, runId: assessment.runId,
           policies, findings: assessment.findings, selectedFindingKeys: findings.map(f => f.key), createFindingKeys: [...create],
         })
         const id = deployment.id
@@ -106,6 +107,9 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
     timer = setTimeout(poll, 650)
     return () => { active = false; clearTimeout(timer) }
   }, [applying, tenantId, result])
+  useEffect(() => {
+    if (submittedId.current && result?.cisCheck) onCheck?.(submittedId.current, assessment.runId)
+  }, [result?.cisCheck?.runId, result?.cisCheck?.state])
   const preview = review?.preview
   const incomplete = preview?.operations.some(op => op.diffTruncated || omittedSettingValues(op.diff) > 0 || op.retainedAssignments === null)
   const confirm = async () => {
@@ -122,15 +126,22 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
       })
       setAssigned(assignment?.changeSet.status === "applied")
       if (assignmentError) setAssignmentResult(uiKnown(assignmentError))
-      else if (assignment) setAssignmentResult(uiKnown(assignment.changeSet.summary))
+      else if (assignment && assignment.changeSet.status !== "applied") setAssignmentResult(uiKnown(assignment.changeSet.summary))
       const saved = await getDeployment(tenant, review.id).catch(() => null)
       setResult(saved?.changeSet ?? changeSet)
-      onApplied(new Date().toISOString())
+      if (changeSet.cisCheck) onApplied(new Date().toISOString())
     } catch (e) {
       // A lost response is not evidence that no write happened. Recovery and
       // reconciliation stay on this deployment, never an automatic second plan.
       setError(e instanceof Error ? uiKnown(e.message) : ui("common.theRequestFailed"))
       const saved = await getDeployment(tenant, review.id).catch(() => null)
+      if (e instanceof FeatureApiError && [402, 403, 428].includes(e.status) && !saved?.changeSet?.preChange && !saved?.changeSet?.attempts) {
+        setError(uiKnown(e.message) + " " + ui("frameworks.hubUnchanged"))
+        await featureCall(PATH, tenant, "reject", { id: review.id }).catch(() => undefined)
+        setReview(undefined)
+        submittedId.current = undefined
+        return
+      }
       if (e instanceof FeatureApiError && e.status === 409 && saved?.changeSet && ["in-review", "approved", "stale"].includes(saved.changeSet.status) && !saved.changeSet.preChange) {
         // A frozen policy includes settings that were never selected. Never
         // approve it against a different base, even after a second preview.
@@ -160,13 +171,27 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
       setError(e instanceof Error ? uiKnown(e.message) : ui("common.theRequestFailed"))
     } finally { setApplying(false) }
   }
-  return <Dialog open onOpenChange={open => { if (!open && !applying) onClose(submittedId.current, result?.cisCheck?.runId) }}>
+  const stepReview = async () => {
+    if (!review) return
+    try {
+      if (!submitted) await featureCall(PATH, tenant, "retain", { id: review.id })
+      retained.current = review.id
+      onClose(review.id)
+    } catch (e) { setError(e instanceof Error ? uiKnown(e.message) : ui("common.theRequestFailed")) }
+  }
+  const title = findings.length === 1 ? settingDisplayName(findings[0]!.settingId, names) : ui("frameworks.hubSelected", { count: findings.length })
+  const checked = result?.cisCheck?.state === "checked"
+  const fixed = checked && result?.status === "applied" ? result.cisCheck?.findings?.filter(f =>
+    f.status === "Present" && f.scope.some(s => s.targeting?.state === "configured" && s.targeting.targets.some(t => t.kind !== "exclusion"))).length ?? 0 : 0
+  const headline = checked && result?.status === "applied" ? findings.length === 1 && fixed === 1 ? ui("frameworks.hubFixed", { setting: title }) :
+    ui("frameworks.hubFixedCount", { count: fixed, total: findings.length }) : title
+  return <Dialog open onOpenChange={open => { if (!open && !applying) onClose(undefined, result?.cisCheck?.runId) }}>
     <DialogContent onCloseAutoFocus={event => { if (opener instanceof HTMLElement && opener.isConnected) { event.preventDefault(); opener.focus() } }} className="max-h-[88vh] overflow-y-auto sm:max-w-2xl">
       <DialogHeader>
-        <DialogTitle>{findings.length === 1 ? settingDisplayName(findings[0]!.settingId, names) : ui("frameworks.hubSelected", { count: findings.length })}</DialogTitle>
-        <DialogDescription>{tenant.name} · {assessment.reference}</DialogDescription>
+        <DialogTitle>{headline}</DialogTitle>
+        <DialogDescription>{tenant.name} · {referenceDisplayName(assessment.reference, packBenchmarkName(policies))}</DialogDescription>
       </DialogHeader>
-      {submitted && <ol aria-live="polite" className="flex flex-wrap gap-3 text-xs">
+      {submitted && (result || applying) && <ol aria-live="polite" className="flex flex-wrap gap-3 text-xs">
         {[
           [ui("common.backup"), !!(result ?? progress)?.preChange?.backupFolder],
           [ui("shared.apply"), (result ?? progress)?.status === "applied"],
@@ -195,7 +220,7 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
         </label>)}
         {!preview && create.has(f.key) && f.observed.length > 0 && <p className="text-amber-800">{ui("frameworks.hubConflict", { policies: f.observed.map(o => o.policyName).join(", ") })}</p>}
       </fieldset>)}
-      {!preview && !error && <p role="status">{ui("common.loading")}</p>}
+      {!preview && !error && <p role="status">{ui(create.size ? "frameworks.hubScan" : "common.loading")}</p>}
       {preview?.operations.map(op => {
         const labels = preview.assignmentNames ?? {}
         const outcome = result?.results[op.key]
@@ -205,7 +230,7 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
           {!submitted && op.diff.map((entry, index) => {
             const diff = readableDiffEntry(entry, names)
             return <div key={index} className="grid grid-cols-2 gap-3 break-words">
-              <p className="col-span-2 text-xs text-gray-600">{uiKnown(diff.label)}</p>
+              <p className="col-span-2 text-xs text-gray-600">{names.settings[diff.label] ?? uiKnown(diff.label)}</p>
               <div className="rounded-2xl bg-gray-100 p-3"><span className="block text-xs text-gray-600">{ui("common.before")}</span>{diff.beforeValues?.shown.join(", ") ?? diff.before ?? ui("common.missing")}</div>
               <div className="rounded-2xl bg-green-50 p-3 text-green-900"><span className="block text-xs">{ui("common.after")}</span>{diff.afterValues?.shown.join(", ") ?? diff.after ?? ui("common.missing")}</div>
             </div>
@@ -218,24 +243,25 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
             <DiffList entries={op.diff} truncated={op.diffTruncated} names={names} />
           </details>
           {[...op.warnings, ...op.irreversible].map((line, i) => <p key={i} className="text-amber-800">{uiKnown(line)}</p>)}
-          {outcome && <p role="status">{ui(RESULT_LABELS[outcome.status])} {outcome.message && uiKnown(outcome.message)}</p>}
+          {outcome && <p role="status">{outcome.status === "verified" ? ui("frameworks.hubWritten") : <>{ui(RESULT_LABELS[outcome.status])} {outcome.message && uiKnown(outcome.message)}</>}</p>}
         </section>
       })}
       {create.size > 0 && !submitted && <>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={assign} onChange={event => { setAssign(event.target.checked); change(initialChoice()) }} />{ui("frameworks.hubAssignCreated")}</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={assign} onChange={event => { setAssign(event.target.checked); change(initialChoice()) }} />{ui(preview?.operations.filter(op => op.action === "create").length === 1 ? "frameworks.hubAssignOne" : "frameworks.hubAssignCreated")}</label>
         {assign && <AssignmentPicker tenant={tenant} platform={platform} value={choice} change={change} />}
       </>}
-      <Verification check={result?.cisCheck} />
+      {review && <Verification check={result?.cisCheck} tenant={tenant} id={review.id} names={names} groups={{ ...preview?.assignmentNames, ...choice.data.names }}
+        refresh={() => void getDeployment(tenant, review.id).then(d => setResult(d.changeSet ?? undefined)).catch(() => setError(ui("common.theRequestFailed")))} />}
       {assignmentResult && <p role="status">{ui("common.assignments")} · {assignmentResult}</p>}
       {preview?.blockers.map(line => <p key={line} role="alert">{uiKnown(line)}</p>)}
       {incomplete && <p role="alert">{ui("frameworks.hubIncomplete")}</p>}
       {tenant.credentials && <RestoreAccess credentials={tenant.credentials} issues={issues} checking={access.checking} error={access.error} onCheck={access.refresh} />}
       {error && <p role="alert">{error}</p>}
-      {applying && <p role="status">{ui("shared.applying")}</p>}
-      {submitted && !applying && <p role="status">{result ? uiKnown(result.summary) : ui("frameworks.hubUnknown")}</p>}
+      {applying && <p role="status">{ui(create.size && !progress?.preChange && !result ? "frameworks.hubScan" : "shared.applying")}</p>}
+      {submitted && !applying && review && result?.status !== "applied" && <p role="status">{result ? uiKnown(result.summary) : ui("frameworks.hubUnknown")}</p>}
       <DialogFooter className="flex-wrap gap-2">
-        <Button variant="outline" disabled={applying} onClick={() => onClose(submittedId.current, result?.cisCheck?.runId)}>{ui("common.close")}</Button>
-        {review && <Button variant="outline" disabled={applying} onClick={() => { if (undoable) void showRollback(); else { retained.current = review.id; onClose(review.id, result?.cisCheck?.runId) } }}>{undoable ? ui("frameworks.hubUndo") : ui("cisRemediation.remediationHistory")}</Button>}
+        <Button variant="outline" disabled={applying} onClick={() => onClose(undefined, result?.cisCheck?.runId)}>{ui("common.close")}</Button>
+        {review && <Button variant="outline" disabled={applying} onClick={() => { if (undoable) void showRollback(); else void stepReview() }}>{undoable ? ui("frameworks.hubUndo") : ui("frameworks.hubStepReview")}</Button>}
         {!submitted && (error && !review ? <Button onClick={() => { setError(""); setRevision(n => n + 1) }}>{ui("common.retry")}</Button> :
           <Button disabled={(assign && (!input.valid || !input.active)) || !preview || !!preview.blockers.length || incomplete || access.checking || !!issues.length} onClick={() => void confirm()}>{ui("frameworks.hubBackupFix")}</Button>)}
       </DialogFooter>
