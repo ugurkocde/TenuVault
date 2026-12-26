@@ -1,5 +1,5 @@
 import { planGuard } from "../src/main/api/plan-gates"
-import { allows, allowsAuditLog, FEATURE_PLAN, planLabel, type Feature } from "../src/shared/plans"
+import { allows, allowsAuditLog, allowsCisRemediation, FEATURE_PLAN, planLabel, type Feature } from "../src/shared/plans"
 import { feedbackPlanLabel } from "../src/shared/feedback"
 import { ConnectionCapabilities } from "../src/main/auth/connection-capabilities"
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
@@ -571,6 +571,48 @@ describe("LicenseService key activations", () => {
     await restarted.refreshAll()
     expect(calls.map(call => call.action)).toContain("refresh")
     check(restarted)
+  })
+
+  it.each([true, null, 0, "false", {}])("rejects an invalid signed cisRemediation value %j", cisRemediation => {
+    expect(decodeToken(token({ cisRemediation }), [publicKey])).toBeNull()
+  })
+
+  it.each([
+    ["pro", undefined, true],
+    ["pro", false, false],
+    ["msp", false, true],
+    ["msp", undefined, true],
+  ] as const)("uses the signed %s cisRemediation claim %s after refresh, restart and offline", async (plan, cisRemediation, expected) => {
+    const claims = { plan, tenants: plan === "pro" ? 2 : 5, cisRemediation }
+    answer = () => granted("act-a", { plan }, claims)
+    const active = service()
+    await active.setKey("TEST-LICENSE-KEY", [TENANT])
+    const check = async (license: LicenseService) => {
+      const status = license.status([TENANT])
+      const tenant = status.tenants[0]!
+      expect(tenant.cisRemediation).toBe(cisRemediation)
+      expect(status.cisRemediation).toBe(cisRemediation)
+      expect(allowsCisRemediation(tenant.plan, tenant.cisRemediation)).toBe(expected)
+      expect(license.cisRemediationAllowed(TENANT)).toBe(expected)
+      for (const feature of Object.keys(FEATURE_PLAN) as Feature[]) {
+        if (FEATURE_PLAN[feature] === "pro") expect(allows(tenant.plan!, feature), feature).toBe(true)
+      }
+      const gate = planGuard(id => license.requireEntitlement(id), undefined, undefined, id => license.cisRemediationAllowed(id))
+      for (const action of ["plan", "preview", "approve", "apply", "retry", "list", "get", "rollback-apply"]) {
+        const result = await gate(new Request("http://tenuvault.internal/api/cis-remediation", { method: "POST", body: JSON.stringify({ tenantId: TENANT, action }) }))
+        if (expected || ["list", "get", "rollback-apply"].includes(action)) expect(result, action).toBeNull()
+        else expect(await result?.json()).toMatchObject({ upgrade: "cisRemediation" })
+      }
+    }
+    await check(active)
+    await active.refreshAll()
+    await check(active)
+    const restarted = service()
+    await check(restarted)
+    answer = () => { throw new TypeError("offline") }
+    await restarted.refreshAll()
+    expect(restarted.status([TENANT]).offline).toBe(true)
+    await check(restarted)
   })
 
   it.each([true, null, 0, "false", {}])("rejects an invalid signed auditLog value %j", auditLog => {

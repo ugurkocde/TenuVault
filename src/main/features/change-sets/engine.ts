@@ -231,7 +231,7 @@ async function reader(deps: FeatureDeps, tenantId: string, recovery?: RecoverySc
  * to any change.
  */
 function requireCisChangeSetEnabled(workflow: string, tenantId: string, recovery = false): void {
-  if (workflow === "cis-remediation" && !recovery && !cisBenchmarksAllowed(tenantId)) throw new PlanRequired("baselineAllPlatforms")
+  if (workflow === "cis-remediation" && !recovery && !cisBenchmarksAllowed(tenantId)) throw new PlanRequired("cisRemediation")
 }
 
 /** A rollback change set: recovery of an earlier applied change set, made by createRollbackChangeSet only. */
@@ -910,7 +910,7 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
         saveResult(deps, tenant, id, operation.key, {
           ...current,
           status: current.status === "writing" || current.status === "uncertain" ? "uncertain" : "failed",
-          message: "Not written: the tenant's plan no longer includes CIS Benchmarks (Pro and Enterprise).",
+          message: "Not written: the tenant's plan no longer includes CIS Benchmarks remediation.",
           at: deps.now().toISOString(),
         }, actor, `Stopped ${operation.name}: the plan no longer includes CIS Benchmarks`)
         return true

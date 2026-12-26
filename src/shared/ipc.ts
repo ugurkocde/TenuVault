@@ -187,6 +187,7 @@ export interface TenantLicenseStatus {
   /** Community when the tenant uses the free plan (it then has no entitlement token). */
   plan: "community" | "pro" | "msp" | null
   auditLog?: false
+  cisRemediation?: false
   /** Tenants the license covers in total. */
   tenants: number | null
   /** When the cached token expires. The app refreshes it long before, and keeps working offline until then. */
@@ -229,6 +230,7 @@ export interface LicenseStatus {
   /** Plan and tenant allowance of this machine's key, from its latest valid token. */
   plan: "pro" | "msp" | null
   auditLog?: false
+  cisRemediation?: false
   tenantLimit: number | null
   /** Earliest license key expiry among the tenants, trial keys excluded, or null when none is supplied. */
   validUntil: string | null

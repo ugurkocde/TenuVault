@@ -1,3 +1,4 @@
+import { cisBenchmarksAllowed } from "../frameworks/service"
 import { allows, PlanRequired, type Plan } from "../../shared/plans"
 import { featureRouteFeatures, type FeatureRoutePath } from "../../shared/feature-routes"
 import { isGuid } from "../../shared/security"
@@ -60,7 +61,7 @@ export function featureRoute(path: FeatureRoutePath, deps: FeatureDeps, handlers
             if (features.length > 0) throw error
             plan = "community"
           }
-          const missing = features.find((feature) => !allows(plan, feature))
+          const missing = features.find((feature) => feature === "cisRemediation" ? plan === "community" || !cisBenchmarksAllowed(tenantId) : !allows(plan, feature))
           if (missing) throw new PlanRequired(missing)
           const targetTenants = await checkTargets(deps, tenantId, body.targetTenants, features)
           const result = await handlers[action]!({
@@ -99,7 +100,7 @@ async function checkTargets(deps: FeatureDeps, tenantId: string, value: unknown,
       continue
     }
     const plan = await deps.plan(lower)
-    const missing = features.find((feature) => !allows(plan, feature))
+    const missing = features.find((feature) => feature === "cisRemediation" ? plan === "community" || !cisBenchmarksAllowed(lower) : !allows(plan, feature))
     if (missing) throw new PlanRequired(missing)
     targets.push(lower)
   }

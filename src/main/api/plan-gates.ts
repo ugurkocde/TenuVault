@@ -1,6 +1,6 @@
 import { restoreApprovals, type OibApprovalLink } from "../storage/restore-approvals"
 import { isLocalAccount } from "../storage/blob-emulator"
-import { allows, allowsAuditLog, CIS_FRAMEWORKS, OTHER_TENANT_RESTORE_NOTE, upgradeMessage, type Feature, type Plan } from "../../shared/plans"
+import { allows, allowsAuditLog, allowsCisRemediation, CIS_FRAMEWORKS, OTHER_TENANT_RESTORE_NOTE, upgradeMessage, type Feature, type Plan } from "../../shared/plans"
 import { featureRouteFeatures, isFeatureRoute } from "../../shared/feature-routes"
 import { DRILL_PREFIX } from "../../shared/intune/drill"
 import { expandedEntraScope } from "../../shared/intune/entra-scope"
@@ -82,7 +82,7 @@ export function requiredFeatures(pathname: string, body: Record<string, unknown>
       // Community assesses and exports every framework; licensed CIS content (assessments and
       // reports) is paid.
       const action = typeof body.action === "string" ? body.action : ""
-      if ((action === "assess" || action === "assess-start" || action === "assess-status" || action === "cis-catalog" || action === "cis-fetch-pack" || FRAMEWORK_EXPORTS.has(action)) && typeof body.frameworkId === "string" && CIS_FRAMEWORKS.has(body.frameworkId)) return ["baselineAllPlatforms"]
+      if ((action === "assess" || action === "assess-start" || action === "assess-status" || action === "cis-catalog" || action === "cis-fetch-pack" || action.startsWith("workspace-cis-exception-") || FRAMEWORK_EXPORTS.has(action)) && typeof body.frameworkId === "string" && CIS_FRAMEWORKS.has(body.frameworkId)) return ["baselineAllPlatforms"]
       return []
     }
     case "/api/oib": {
@@ -149,6 +149,7 @@ export function planGuard(
   planOf: (tenantId: string) => Promise<Plan | null>,
   otherTenantOf?: (source: string, target: string) => boolean,
   auditLogAllowed?: (tenantId: string) => boolean,
+  cisRemediationAllowed?: (tenantId: string) => boolean,
 ) {
   return async (request: Request): Promise<Response | null> => {
     if (request.method !== "POST") return null
@@ -209,7 +210,7 @@ export function planGuard(
     }
     for (const tenantId of [body.tenantId, ...targets]) {
       const plan = await planFor(tenantId)
-      if (!plan && features.includes("auditLog")) {
+      if (!plan && (features.includes("auditLog") || features.includes("cisRemediation"))) {
         return Response.json({ error: "The license could not be verified. Retry activation on the License page." }, { status: 403 })
       }
       // Single tenant calls leave an unusable tenant to the request itself. A bulk run must be
@@ -217,6 +218,7 @@ export function planGuard(
       if (tenantId === body.tenantId && !plan && !newCisAssessment && !metadataWrite && !directoryRestore && !((pathname === "/api/backup/start" || pathname === "/api/detect-drifts") && isBulk(body))) return null
       const missing = features.find((feature) => !plan || (feature === "auditLog"
         ? !(auditLogAllowed?.(tenantId) ?? allowsAuditLog(plan, undefined))
+        : feature === "cisRemediation" ? !(cisRemediationAllowed?.(tenantId) ?? allowsCisRemediation(plan, undefined))
         : !allows(plan, feature)))
       if (missing) return Response.json({ error: restoreCopy && missing === "bulkActions" ? OTHER_TENANT_RESTORE_NOTE : upgradeMessage(missing), upgrade: missing }, { status: 402 })
     }

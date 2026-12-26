@@ -189,7 +189,14 @@ describe("CIS page numbers", () => {
     expect(viewButtons(twins)).toEqual([{ shown: false, disabled: false }, { shown: false, disabled: false }])
   })
 
+  it("keeps saved findings available without Enterprise portfolio access", async () => {
+    const container = await renderSaved()
+    expect(container.querySelector('details[aria-label="Portfolio"]')).toBeNull()
+    expect(container.querySelector("#cis-results-header")).not.toBeNull()
+  })
+
   it("lines up finding titles, marks the shown saved run and shows Portfolio as a titled card", async () => {
+    licenseStatus.current = { tenants: [{ tenantId, plan: "msp", entitled: true }] }
     const container = await renderSaved()
     // Every status badge has one fixed width with centered text, so the titles after it start at the same place.
     const badges = [...container.querySelectorAll('[aria-label="Assessment results"] section summary > span:first-child')]

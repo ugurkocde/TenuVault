@@ -18,7 +18,7 @@ let canEnd: boolean
 let end: number
 let response: ((body: Record<string, unknown>) => Response) | undefined
 function entitlement(source = "trial", tenantId = tenant, plan = "pro", auditLog?: false) {
-  const payload = { auditLog, v: 2, sub: source === "trial" ? "trial:0123456789abcdef" : "paid", act: source === "trial" ? "trial-0123456789abcdef0123456789abcdef" : "paid-1", plan, tenants: 2, tenantId, installId: install, status: "granted", iat: Date.now() / 1000, exp: end / 1000, ...(source === "trial" ? { trial: true, keyExp: end / 1000 } : {}) }
+  const payload = { auditLog, cisRemediation: auditLog, v: 2, sub: source === "trial" ? "trial:0123456789abcdef" : "paid", act: source === "trial" ? "trial-0123456789abcdef0123456789abcdef" : "paid-1", plan, tenants: 2, tenantId, installId: install, status: "granted", iat: Date.now() / 1000, exp: end / 1000, ...(source === "trial" ? { trial: true, keyExp: end / 1000 } : {}) }
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url")
   return Response.json({ token: `${body}.${sign(null, Buffer.from(body), privateKey).toString("base64url")}`, activationId: payload.act, source, trial: source === "trial", keyExp: end / 1000, canEnd })
 }
@@ -71,6 +71,7 @@ describe("tenant trials", () => {
     const restarted = service()
     await restarted.checkTrialHealth()
     expect(restarted.status([tenant]).tenants[0]).toMatchObject({ source: "trial", plan, auditLog: false })
+    expect(restarted.cisRemediationAllowed(tenant)).toBe(plan === "msp")
     expect(restarted.auditLogAllowed(tenant)).toBe(plan === "msp")
   })
 

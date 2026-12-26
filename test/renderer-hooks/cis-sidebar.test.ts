@@ -394,7 +394,7 @@ describe("CIS Benchmarks route", () => {
   it("shows Community the preview of what Pro and MSP add instead of the benchmark picker, with no CIS content request", async () => {
     const { container, fetch } = communityPage()
     await flush()
-    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments, remediation and reports preview"]')
+    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments and reports preview"]')
     expect(preview).not.toBeNull()
     expect(preview?.textContent).toContain("Pro")
     // The certification statement and every certified benchmark Level with its automatic check count.
@@ -436,7 +436,7 @@ describe("CIS Benchmarks route", () => {
   it("offers Pro checkout from the Community preview", async () => {
     const { container } = communityPage()
     await flush()
-    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments, remediation and reports preview"]')!
+    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments and reports preview"]')!
     const button = (label: string) => [...preview.querySelectorAll<HTMLElement>("button, a")].find((item) => item.textContent === label)!
     const { bridge } = await import("../../src/renderer/lib/bridge")
     const open = vi.spyOn(bridge.license, "open")
@@ -449,19 +449,19 @@ describe("CIS Benchmarks route", () => {
   it("opens the License page from Add a license key in the Community preview", async () => {
     const { container } = communityPage()
     await flush()
-    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments, remediation and reports preview"]')!
+    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments and reports preview"]')!
     const button = (label: string) => [...preview.querySelectorAll<HTMLElement>("button, a")].find((item) => item.textContent === label)!
     // Add a license key leaves the CIS page for the License page.
     await act(async () => { button("Add a license key").click() })
     await flush()
-    expect(container.querySelector('[aria-label="CIS Benchmarks assessments, remediation and reports preview"]')).toBeNull()
+    expect(container.querySelector('[aria-label="CIS Benchmarks assessments and reports preview"]')).toBeNull()
     vi.unstubAllGlobals()
   })
 
   it("offers See plans instead of the trial when a license key is on this machine", async () => {
     const { container } = communityPage({ ...communityStatus(), hasKey: true, keyState: "failed" })
     await flush()
-    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments, remediation and reports preview"]')!
+    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments and reports preview"]')!
     expect(previewActions(preview)).toEqual(["See plans", "Add a license key", "View sample report"])
     vi.unstubAllGlobals()
   })
@@ -470,7 +470,7 @@ describe("CIS Benchmarks route", () => {
     Element.prototype.scrollIntoView = () => undefined
     const { container, fetch } = communityPage()
     await flush()
-    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments, remediation and reports preview"]')!
+    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments and reports preview"]')!
     const sample = [...preview.querySelectorAll("button")].find((item) => item.textContent === "View sample report")!
     const before = fetch.mock.calls.length
     await act(async () => { sample.click() })
@@ -483,7 +483,7 @@ describe("CIS Benchmarks route", () => {
     vi.unstubAllGlobals()
   })
 
-  const PREVIEW = '[aria-label="CIS Benchmarks assessments, remediation and reports preview"]'
+  const PREVIEW = '[aria-label="CIS Benchmarks assessments and reports preview"]'
   const CIS_CONTENT_ACTION = /^cis-(catalog|fetch|list|pack|content)/
 
   /** Clicks View sample report and returns every request body sent from then on. */
@@ -699,7 +699,7 @@ describe("CIS Benchmarks route", () => {
     vi.stubGlobal("fetch", fetch)
     const container = renderCisRoute()
     await flush()
-    expect(container.querySelector('[aria-label="CIS Benchmarks assessments, remediation and reports preview"]')).toBeNull()
+    expect(container.querySelector('[aria-label="CIS Benchmarks assessments and reports preview"]')).toBeNull()
     expect(container.textContent).not.toContain("View sample report")
     expect(container.textContent).toContain("Refresh available benchmarks")
     const note = container.querySelector('[aria-label="CIS certification"]')
@@ -813,7 +813,7 @@ describe("CIS Benchmarks route", () => {
       expect(option, label).toBeDefined()
       // Visible with the plan badge, and choosing it explains the plan instead of exporting.
       expect(option?.hasAttribute("data-disabled"), label).toBe(false)
-      expect(option?.getAttribute("title"), label).toContain("CIS Benchmarks assessments, remediation and reports")
+      expect(option?.getAttribute("title"), label).toContain("CIS Benchmarks assessments and reports")
     }
     const readinessCsv = menuItems().find((item) => item.textContent?.startsWith("Readiness CSV"))!
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>
@@ -832,7 +832,7 @@ describe("CIS Benchmarks route", () => {
     expect(runAgain?.disabled).toBe(true)
     expect(container.textContent).toContain("Saved results stay readable.")
     // The saved results show without the preview; it shows where a new assessment would start.
-    const preview = '[aria-label="CIS Benchmarks assessments, remediation and reports preview"]'
+    const preview = '[aria-label="CIS Benchmarks assessments and reports preview"]'
     expect(container.querySelector(preview)).toBeNull()
     expect(container.querySelector('[aria-label="CIS certification"]')).not.toBeNull()
     const newAssessment = [...container.querySelectorAll("button")].find((item) => item.textContent === "New assessment")!
@@ -875,7 +875,7 @@ describe("CIS Benchmarks route", () => {
     expect(container.textContent).toContain("Saved results stay readable.")
     // The remediation history, where rollback starts, still loads for the tenant.
     expect(fetchMock.mock.calls.some(([path]) => path === "/api/cis-remediation")).toBe(true)
-    const preview = '[aria-label="CIS Benchmarks assessments, remediation and reports preview"]'
+    const preview = '[aria-label="CIS Benchmarks assessments and reports preview"]'
     expect(container.querySelector(preview)).toBeNull()
     await act(async () => { [...container.querySelectorAll("button")].find((item) => item.textContent === "New assessment")!.click() })
     await flush()
@@ -927,6 +927,7 @@ describe("CIS Benchmarks route", () => {
   })
 
   it("states the limits of remediation in the readiness view and in the Remediate panel", async () => {
+    licenseStatus.current = { ...entitledStatus("msp"), tenants: [keyTenant("11111111-1111-1111-1111-111111111111", "msp", 10)] }
     const container = await renderSavedAssessment()
     const readiness = container.querySelector('[aria-label="CIS readiness"]')
     expect(readiness?.querySelector('[aria-label="Limits of remediation"]')?.textContent).toContain(CIS_REMEDIATION_LIMITS[0]!)

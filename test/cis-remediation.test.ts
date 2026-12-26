@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { applyCisRemediation, approveCisRemediation, createCisRollback, listCisRemediations, OFFLINE_PREVIEW_NOTICE, planCisRemediation, previewCisRemediation, previewCisRollback, RECOMPARE_NOTICE } from "../src/main/features/cis-remediation/engine"
 import { applyChangeSet, approveChangeSet, previewChangeSet } from "../src/main/features/change-sets/engine"
-import { setCisBenchmarksPlanProvider, setInternalCisBenchmarksEnabled } from "../src/main/frameworks/service"
+import { setCisRemediationProvider, setCisBenchmarksPlanProvider, setInternalCisBenchmarksEnabled } from "../src/main/frameworks/service"
 import { upgradeMessage, type Plan } from "../src/shared/plans"
 import type { Finding } from "../src/shared/frameworks/policies"
 import { call, fakeDeps, TENANT_A } from "./feature-helpers"
@@ -42,9 +42,24 @@ let cisPlan: Plan | null = "pro"
 // claim; cis-delivered.test.ts covers the delivered-pack check without it.
 beforeEach(() => { cisPlan = "pro"; setCisBenchmarksPlanProvider(() => cisPlan); setInternalCisBenchmarksEnabled(true) })
 afterEach(() => { setCisBenchmarksPlanProvider(null); setInternalCisBenchmarksEnabled(null) })
-const PLAN_ENDED = { feature: "baselineAllPlatforms", message: upgradeMessage("baselineAllPlatforms") }
+const PLAN_ENDED = { feature: "cisRemediation", message: upgradeMessage("cisRemediation") }
 
 describe("CIS remediation deploy", () => {
+  it("blocks a restricted Pro tenant on the direct and generic routes after approval", async () => {
+    const context = setup()
+    const findings = [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Missing" })]
+    const deployment = await planCisRemediation(context.deps, TENANT_A, { title: "Deploy", reference: "synthetic 1.0", policies, findings, selectedFindingKeys: ["0:0"] }, "Admin")
+    const { preview } = await approveFlow(context, deployment.id)
+    setCisRemediationProvider(() => false)
+    const route = cisRoutes(context.deps)
+    for (const action of ["plan", "preview", "approve", "reject", "apply", "retry"]) {
+      const result = await call(route, "/api/cis-remediation", { action, tenantId: TENANT_A, id: deployment.id })
+      expect(result.status).toBe(402)
+    }
+    await expect(applyChangeSet(context.deps, TENANT_A, deployment.changeSetId!, { contentHash: preview.changeSet.contentHash, confirmed: true }, "Admin")).rejects.toMatchObject(PLAN_ENDED)
+    expect(context.tenant.writeCount()).toBe(0)
+  })
+
   it("refuses a tenant whose plan does not include CIS Benchmarks, before any write", async () => {
     cisPlan = "community"
     const context = setup()

@@ -45,7 +45,7 @@ export const FEATURE_ROUTES = {
   // Deleting the copies a drill created stays possible after a downgrade, like a rollback.
   "/api/recovery-drill": { feature: "recoveryDrill", recovery: ["delete-copies"] },
   "/api/cis-remediation": {
-    feature: "baselineAllPlatforms",
+    feature: "cisRemediation",
     recovery: ["rollback-preview", "rollback-create", "rollback-review", "rollback-approve", "rollback-reject", "rollback-apply"],
   },
 } as const satisfies Record<string, FeatureRoute>

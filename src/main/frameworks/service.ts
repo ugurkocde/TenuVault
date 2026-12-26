@@ -7,7 +7,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { frameworks } from "../../shared/frameworks/catalog"
 import { comparePolicies, parsePolicies, record, remediationPayload, type Assessment, type BaselinePolicy, type Finding, type LandscapePolicy, type RecordJson } from "../../shared/frameworks/policies"
 import { DELEGATED_CLIENT_SECRET } from "../../shared/constants"
-import { allows, CIS_FRAMEWORKS, type Plan } from "../../shared/plans"
+import { allowsCisRemediation, CIS_FRAMEWORKS, type Plan } from "../../shared/plans"
 import { loadNcsc } from "./ncsc"
 import { pdfBrandingFor } from "../pdf-branding"
 import { validateRecommendationList } from "../../shared/frameworks/cis-manual"
@@ -52,13 +52,18 @@ export function setInternalCisBenchmarksEnabled(value: boolean | null): void { i
  * deliberately no environment or settings fallback.
  */
 export function setInternalCisBenchmarksProvider(provider: (() => boolean) | null): void { internalCisProvider = provider }
-let cisPlanProvider: ((tenantId: string) => Plan | null) | null = null
+let remediationProvider: ((tenantId: string) => boolean) | null = null
 /**
  * Bootstrap hook wiring the CIS Benchmarks plan gate to the license service. The provider
- * returns a tenant's plan as a verified entitlement on this machine shows it, without a
+ * reads the tenant’s verified remediation entitlement without a
  * network call. Without a provider, CIS Benchmarks remediation is refused for every tenant.
  */
-export function setCisBenchmarksPlanProvider(provider: ((tenantId: string) => Plan | null) | null): void { cisPlanProvider = provider }
+export function setCisRemediationProvider(provider: ((tenantId: string) => boolean) | null): void { remediationProvider = provider }
+
+/** Adapter for plan-only fixtures representing legacy signed entitlements. */
+export function setCisBenchmarksPlanProvider(provider: ((tenantId: string) => Plan | null) | null): void {
+  setCisRemediationProvider(provider ? id => allowsCisRemediation(provider(id), undefined) : null)
+}
 let cisEntitlementProvider: ((tenantId: string) => string | null) | null = null
 /**
  * Bootstrap hook wiring CIS content delivery to the license service. The provider
@@ -87,14 +92,13 @@ export function internalCisBenchmarksEnabled(): boolean {
 }
 
 /**
- * Whether a tenant's current plan includes CIS Benchmarks (Pro or MSP). Checked by work that
+ * Whether the current entitlement includes remediation. Checked by work that
  * writes to the tenant from CIS content, before every Graph attempt, so a plan that ends during
  * a deployment stops it. The plan guard checks requests before they reach a handler.
  */
 export function cisBenchmarksAllowed(tenantId: string): boolean {
   try {
-    const plan = cisPlanProvider?.(tenantId) ?? null
-    return plan !== null && allows(plan, "baselineAllPlatforms")
+    return remediationProvider?.(tenantId) === true
   } catch {
     return false
   }

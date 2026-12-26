@@ -65,9 +65,9 @@ export interface PlanCisInput {
   selectedPolicyIndexes?: number[]
 }
 
-/** Refuses CIS Benchmarks work for a tenant whose current plan does not include it (Pro and MSP do). */
+/** Refuses forward changes outside the signed remediation entitlement. */
 export function requireCisBenchmarksEnabled(tenantId: string): void {
-  if (!cisBenchmarksAllowed(tenantId)) throw new PlanRequired("baselineAllPlatforms")
+  if (!cisBenchmarksAllowed(tenantId)) throw new PlanRequired("cisRemediation")
 }
 
 function loadCisRemediation(deps: FeatureDeps, tenantId: string, id: string): Stored<CisRemediationRecord> {

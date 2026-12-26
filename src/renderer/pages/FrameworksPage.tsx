@@ -37,7 +37,7 @@ import { noteCisJobStarted, refreshCisJobs } from "../lib/cis-jobs"
 import { cachedCisCatalog, rememberCisCatalog } from "../lib/cis-catalog-cache"
 import { parsePolicies, remediationPayload, rootMatches, type Assessment, type BaselinePolicy, type Finding } from "../../shared/frameworks/policies"
 import { summarizeSetting } from "../../shared/frameworks/setting-summary"
-import { CIS_FRAMEWORKS, upgradeMessage, type Plan } from "../../shared/plans"
+import { allowsCisRemediation, CIS_FRAMEWORKS, upgradeMessage, type Plan } from "../../shared/plans"
 import type { AssessJobSnapshot, ExportFile } from "../../main/frameworks/service"
 import type { NcscPack } from "../../main/frameworks/ncsc"
 import { tenantLicense, tenantPlan, useLicense, useTenantPlan } from "../lib/license"
@@ -502,6 +502,8 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
   const comparing = compareTask?.status === "running"
   // Reports of licensed CIS content are Pro and MSP; the main process checks the same plan.
   const plan = useTenantPlan(credentials?.tenantId)
+  const { status: licenseStatus } = useLicense()
+  const canRemediate = allowsCisRemediation(plan, tenantLicense(licenseStatus, credentials?.tenantId)?.cisRemediation)
   // The plan the page explains, shared with the sidebar entry: the signed-in tenant's own plan, or the
   // machine plan when no signed-in tenant is selected; undefined while it is not known yet.
   const selectedPlan = useSelectedTenantPlan()
@@ -1114,7 +1116,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
       <div className={cn("mt-4 space-y-2 border-t pt-4 text-sm leading-6 text-gray-700", isCis ? "border-gray-100" : "border-blue-100")}><p>{isCis ? <>{ui("frameworks.benchmarkPacksComeFromThe")} {CIS_TENANT_NOT_CERTIFIED_NOTE}</> : ui("frameworks.mappingFormatV1AutomaticContent")}</p><p>{uiKnown(framework.coverage)}</p>{framework.licenseNotice && <p>{uiKnown(framework.licenseNotice)}</p>}<p>{ui("frameworks.comparisonCoversSettingsCatalogRoot")}</p></div>
     </details>}
     {(!isCis || contentStage === "setup") && savedBlock}
-    {framework.id === CIS_BENCHMARKS_ID && contentStage === "setup" && portfolioCard}
+    {framework.id === CIS_BENCHMARKS_ID && contentStage === "setup" && plan === "msp" && portfolioCard}
     {isCis && contentStage === "setup" && <section aria-labelledby="cis-delivered-title" className="mb-5 rounded-3xl bg-white p-7 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
       <div className="flex flex-wrap items-center justify-between gap-3"><h2 id="cis-delivered-title" className="text-xl font-medium tracking-tight">{ui("frameworks.1LoadBenchmark")}</h2><span className="text-sm text-gray-500">{cisAllowed && cisCatalog ? ui("frameworks.cisCatalogCountBenchmarksAvailable", { cisCatalogCount: cisCatalog.length }) : ui("frameworks.deliveryService")}</span></div>
       <p className="mt-2 text-sm text-gray-600">{ui("frameworks.loadABenchmarkPackFrom")}</p>
@@ -1464,7 +1466,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
         {!findings.length && <p role="status" className="py-6 text-center text-sm text-gray-500">{searching ? ui("frameworks.noFindingsMatchTheSearch") : ui("common.noFindingsInThisCategory")}</p>}
         {readiness && selected.size > 0 && <div role="region" aria-label={ui("frameworks.selectedFindings")} className="sticky bottom-4 z-10 mt-4 flex flex-wrap items-center gap-3 rounded-3xl border border-gray-200 bg-white px-5 py-3 shadow-lg">
           <span className="text-sm font-medium text-gray-800">{ui("common.countSelected", { count: selected.size })}{hiddenSelectedText && <span className="font-normal text-amber-800">, {hiddenSelectedText} <button type="button" className="font-medium underline" onClick={showAllFindings}>{ui("frameworks.showAllFindings")}</button></span>}</span>
-          <button type="button" className={primary} onClick={() => document.getElementById("cis-deploy-title")?.focus()}>{ui("cisRemediation.remediateOrDeployFromThese")}</button>
+          {canRemediate && <button type="button" className={primary} onClick={() => document.getElementById("cis-deploy-title")?.focus()}>{ui("cisRemediation.remediateOrDeployFromThese")}</button>}
           <span className="ml-auto flex gap-2">
             {!allDeviatingSelected && <button type="button" className={button} disabled={!!busy || historical} onClick={selectAllDeviating}>{ui("frameworks.selectAllDeviatingDeviatingKeys", { deviatingKeysCount: deviatingKeys.length })}</button>}
             <button type="button" className={button} disabled={!!busy || historical} onClick={() => { setSelected(new Set()); setPreview(false); setConfirmed(false) }}>{ui("common.clear")}</button>
@@ -1490,14 +1492,14 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
             </DialogFooter>
           </DialogContent>
         </Dialog>
-        {framework.id === "cis-benchmarks" ? <CisRemediationPanel tenant={selectedTenant ?? undefined} assessment={assessment} policies={policies} reference={reference} selectedKeys={selected} readOnly={historical} onPlanned={id => setRemediationFocus({ id, at: Date.now() })} /> : framework.comparisonOnly ? <p className="mt-5 border-t pt-4 text-sm text-gray-600">{ui("frameworks.thisPackIsAvailableFor")}</p>
+        {framework.id === "cis-benchmarks" ? canRemediate ? <CisRemediationPanel tenant={selectedTenant ?? undefined} assessment={assessment} policies={policies} reference={reference} selectedKeys={selected} readOnly={historical} onPlanned={id => setRemediationFocus({ id, at: Date.now() })} /> : <p className="mt-4 text-sm text-gray-600">{uiKnown(upgradeMessage("cisRemediation"))}</p> : framework.comparisonOnly ? <p className="mt-5 border-t pt-4 text-sm text-gray-600">{ui("frameworks.thisPackIsAvailableFor")}</p>
         : <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t pt-4"><p className="text-sm text-gray-600">{ui("frameworks.countMissingRootSettingsSelected", { count: chosen.length })} · {ui("common.countNewPolicies", { count: payloads.length })}{hiddenSelectedText && ` · ${hiddenSelectedText}`}</p><button className={primary} disabled={!chosen.length || !!busy || !!creation || historical} onClick={() => { setPreview(true); setConfirmed(false) }}>{ui("frameworks.previewRecommendedPolicies")}</button></div>}
       </>}
     </section>}
     {isCis && !cisPreview && <CisCertificationNote />}
-    {(contentStage === "setup" || contentStage === "results") && selectedTenant && credentials && <CisRemediationHistory tenant={selectedTenant} focus={remediationFocus} onApplied={setAppliedAt} />}
+    {(contentStage === "setup" || contentStage === "results") && selectedTenant && credentials && <CisRemediationHistory canRemediate={canRemediate} tenant={selectedTenant} focus={remediationFocus} onApplied={setAppliedAt} />}
     {isCis && contentStage === "results" && savedBlock}
-    {framework.id === CIS_BENCHMARKS_ID && contentStage === "results" && portfolioCard}
+    {framework.id === CIS_BENCHMARKS_ID && contentStage === "results" && plan === "msp" && portfolioCard}
     {preview && !framework.comparisonOnly && <section aria-labelledby="preview-title" className="mt-5 rounded-3xl border-2 border-blue-200 bg-white p-7"><h2 id="preview-title" className="text-xl font-medium tracking-tight">{ui("frameworks.3ReviewUnassignedPolicies")}</h2><p className="mt-2 text-sm text-gray-600"><UiText id="frameworks.createCountNewPoliciesIn" values={{ count: payloads.length, selectedTenantName: selectedTenant?.name }} components={{ strong: <strong /> }} /></p><details className="mt-4"><summary className="cursor-pointer text-sm font-medium">{ui("frameworks.inspectTheExactPolicyPayloads")}</summary><pre className="mt-3 max-h-96 overflow-auto rounded-lg bg-gray-950 p-4 text-xs text-gray-100">{JSON.stringify(payloads, null, 2)}</pre></details><label className="mt-5 flex items-start gap-3 text-sm"><input type="checkbox" checked={confirmed} disabled={!!busy || !!creation} onChange={e => setConfirmed(e.target.checked)} className="mt-1 h-4 min-h-0 w-4 shrink-0" /><span>{ui("frameworks.iReviewedTheseRecommendationsAnd", { selectedTenantName: selectedTenant?.name })}</span></label><button className={`${primary} mt-4`} disabled={!confirmed || !!busy || !!creation} onClick={() => void perform(ui("frameworks.recheckingTenantPoliciesAndCreating"), async () => {
       const result = await request<NonNullable<typeof creation>>({ action: "create", tenantId: credentials!.tenantId, appId: credentials!.appId, storageAccountName: selectedTenant?.resources?.storageAccountName, runId: assessment!.runId, keys: [...selected], confirmUnassigned: true }); setCreation(result); setWorkspace(await workspaceRequest("workspace-load"))
     })}>{ui("frameworks.createCountUnassignedPolicies", { count: payloads.length })}</button>
