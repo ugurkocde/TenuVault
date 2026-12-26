@@ -30,6 +30,12 @@ describe("license summary for the selected tenant", () => {
     expect(licensePageTitle(summary)).toBe("Licensed through your organization")
   })
 
+  it("summarizes the selected trial's audit claim independently of the machine key", () => {
+    const restricted = { ...mixed, tenants: [{ ...trialTenant, auditLog: false as const }, orgTenant] }
+    expect(statusForTenant(restricted, "trial-tenant").auditLog).toBe(false)
+    expect(statusForTenant({ ...mixed, auditLog: false }, "trial-tenant").auditLog).toBeUndefined()
+  })
+
   it("matches the tenant id case-insensitively", () => {
     expect(licensePageTitle(statusForTenant(mixed, "ORG-TENANT"))).toBe("Licensed through your organization")
   })

@@ -988,10 +988,7 @@ async function bootstrap(): Promise<void> {
         if (!headless) void health.check(request.tenantId, "beforeBackup", { reader: job.authMode === "app-only" }).catch(() => undefined)
       }
     },
-    archiveIntuneAudit: (tenantId) => {
-      const plan = license.plan(tenantId)
-      return plan !== null && allows(plan, "auditLog")
-    },
+    archiveIntuneAudit: (tenantId) => license.auditLogAllowed(tenantId),
     onStarted: (job, request, tokens) => {
       runHistory.remember([job])
       checkpointBackupAudit(auditSink, job, request, tokens, backupAuditActor(job.tenantId), app.getVersion())
@@ -1169,6 +1166,7 @@ async function bootstrap(): Promise<void> {
   const planGate = withRecoveryBackups(planGuard(
     (tenantId) => license.requireEntitlement(tenantId).catch(() => null),
     (source, target) => otherTenantOfLicense(license.status([]).tenants, source, target),
+    (tenantId) => license.auditLogAllowed(tenantId),
   ))
   // Progress polls of an assessment the plan guard admitted at start read only that job, bound to
   // its tenant, so they do not stall behind a slow license refresh.

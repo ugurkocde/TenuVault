@@ -9,7 +9,7 @@ vi.mock("../../src/renderer/components/ServiceBackupNotice", () => ({ ServiceBac
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const state = vi.hoisted(() => ({ backups: [] as unknown[] }))
+const state = vi.hoisted(() => ({ backups: [] as unknown[], plan: null as "pro" | "msp" | "community" | null, auditLog: undefined as false | undefined }))
 vi.mock("react-router-dom", () => ({ useSearchParams: () => [new URLSearchParams("tab=history"), vi.fn()], Link: ({ children, to }: { children: string; to: string }) => createElement("a", { href: to }, children) }))
 const tenant = vi.hoisted(() => ({ id: 1, name: "Contoso", status: "healthy", credentials: { tenantId: "11111111-1111-1111-1111-111111111111", appId: "app" }, resources: { storageAccountName: "tvlocal-11111111-1111-1111-1111-111111111111" } }))
 vi.mock("~/contexts/TenantContext", () => ({
@@ -17,7 +17,7 @@ vi.mock("~/contexts/TenantContext", () => ({
   useSelectedTenant: () => ({ selectedTenantId: tenant.id, selectedTenant: tenant, setSelectedTenantId: vi.fn() }),
   useTenantOperations: () => ({ updateTenant: vi.fn() }),
 }))
-vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => null, useLicense: () => ({ status: null, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
+vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => state.plan, tenantLicense: () => state, useLicense: () => ({ status: { tenants: [] }, signedInTenantIds: new Set(), error: null, refresh: async () => {} }) }))
 vi.mock("@desktop/lib/bridge", () => ({ bridge: { license: { open: vi.fn() }, backups: { retention: async () => ({ days: 30 }) } } }))
 vi.mock("@desktop/lib/backup-list", () => ({
   useBackupList: () => ({ backups: state.backups, loading: false, error: "", unresolved: 0, sealed: 0, damagedFiles: 0, damagedFileNames: [], damagedKinds: { counts: { key: 0, os: 0, duplicate: 0, damaged: 0 }, codes: [], names: { key: [], os: [], duplicate: [], damaged: [] } }, refresh: async () => "updated" }),
@@ -34,6 +34,8 @@ const roots: Root[] = []
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   document.body.innerHTML = ""
+  state.plan = null
+  state.auditLog = undefined
 })
 
 const backup = (fields: Partial<BackupSummary>): BackupSummary => ({
@@ -54,6 +56,18 @@ function renderBackup(entry: BackupSummary): HTMLDivElement {
 const details = (entry: BackupSummary) => renderBackup(entry).textContent ?? ""
 
 describe("Backup Details and coverage", () => {
+  it.each([
+    ["pro", undefined, true],
+    ["pro", false, false],
+    ["community", undefined, false],
+    ["msp", false, true],
+  ] as const)("shows archive exports for %s with auditLog %s only when entitled", (plan, auditLog, visible) => {
+    state.plan = plan
+    state.auditLog = auditLog
+    const text = details(backup({ auditArchive: { from: "2026-11-09T02:00:00Z", to: "2026-11-10T02:00:00Z", count: 10 } }))
+    expect(text.includes("Export audit log (JSON)")).toBe(visible)
+  })
+
   it.each([["complete", "Complete"], ["incomplete", "Coverage incomplete"], [null, "Coverage unknown"]] as const)("labels changes and restoration for %s coverage", (coverage, label) => {
     const page = renderBackup(backup({ coverage, changes: { added: 2, modified: 3, removed: 1 }, comparedWith: "older" }))
     const row = [...page.querySelectorAll("button")].find(button => button.querySelector("h3"))!

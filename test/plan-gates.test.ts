@@ -168,12 +168,12 @@ describe("planGuard for frameworks and OpenIntuneBaseline", () => {
     }
   })
 
-  it("keeps the audit log Pro and MSP and lets every plan write entries", async () => {
-    const audit = (path: string) => new Request(`http://tenuvault.internal${path}`, { method: "POST", body: JSON.stringify({ tenantId: TENANT, exportOptions: { format: "csv" } }) })
-    for (const path of ["/api/audit/logs", "/api/audit/stats", "/api/audit/export", "/api/audit/cleanup"]) {
+  it("keeps audit access for existing Pro keys and lets every plan write entries", async () => {
+    const audit = (path: string) => new Request(`http://tenuvault.internal${path}`, { method: "POST", body: JSON.stringify({ tenantId: TENANT, auditArchiveFormat: "csv", exportOptions: { format: "csv" } }) })
+    for (const path of ["/api/audit/logs", "/api/audit/stats", "/api/audit/export", "/api/audit/cleanup", "/api/download-backup"]) {
       const refused = await community(audit(path))
       expect(refused?.status).toBe(402)
-      expect(await refused?.json()).toMatchObject({ upgrade: "auditLog" })
+      expect(await refused?.json()).toMatchObject({ upgrade: "auditLog", error: expect.stringContaining("included in TenuVault Enterprise") })
       expect(await pro(audit(path))).toBeNull()
     }
     expect(await community(audit("/api/audit/log"))).toBeNull()

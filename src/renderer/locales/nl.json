@@ -11564,7 +11564,7 @@
     "communityAndProCoverTenants": "Community en Pro dekken tenants die eigendom zijn van uw organisatie. Enterprise dekt ook tenants van klanten.",
     "communityCoversOneTenant": "Community dekt één tenant",
     "communityCoversOneTenantAnd": "Community dekt één tenant, en die wordt gebruikt voor {{owner}}. Pro dekt twee tenants, bijvoorbeeld productie en test. Nieuwe Enterprise-abonnementen dekken maximaal drie tenants. U kunt meer tenants toevoegen.",
-    "communityCoversOneTenantWith": "Community dekt één tenant met handmatige en wekelijkse back-ups. Pro dekt twee tenants en voegt dagelijkse back-ups, volledig herstel, vervangen van bestaand beleid, terugzetten van drift, herstel van een back-up naar de andere tenant van uw licentie, Azure-opslag, het auditlogboek en white-label PDF-rapporten toe. Nieuwe Enterprise-abonnementen dekken maximaal drie tenants. U kunt meer tenants toevoegen. Enterprise biedt ook tenantoverkoepelende weergaven, bulkacties en herstel naar meerdere tenants.",
+    "communityCoversOneTenantWith": "Community dekt één tenant met handmatige en wekelijkse back-ups. Pro dekt twee tenants en voegt dagelijkse back-ups, volledig herstel, vervangen van bestaand beleid, terugzetten van drift, herstel van een back-up naar de andere tenant van uw licentie, Azure-opslag en white-label PDF-rapporten toe. Nieuwe Enterprise-abonnementen dekken maximaal drie tenants. U kunt meer tenants toevoegen. Enterprise biedt ook het auditlogboek, tenantoverkoepelende weergaven, bulkacties en herstel naar meerdere tenants.",
     "comparePlans": "Abonnementen vergelijken",
     "connectAnEligibleTenantTo": "Verbind een tenant die in aanmerking komt om maximaal 14 dagen Pro te starten. Eén tenant blijft gratis werken met Community. U hebt geen licentiesleutel nodig.",
     "connectOneTenantForFree": "Verbind één tenant gratis met Community. U hebt geen licentiesleutel nodig.",
@@ -11628,7 +11628,7 @@
     "licensedThroughYourOrganizationSign": "Hebt u een licentie via uw organisatie? <a>Meld u aan bij uw tenant</a>, dan gebruikt TenuVault de licentie die een tenantbeheerder ermee heeft gedeeld.",
     "manageSubscription": "Abonnement beheren",
     "manualAndWeeklyBackupsOn": "Handmatige en wekelijkse back-ups op dit apparaat, 30 dagen bewaard. Pro voegt dagelijkse back-ups, Azure-opslag, volledig herstel en het terugzetten van drift toe. U kunt dit later wijzigen op de pagina Licentie.",
-    "mspFeaturesIncludingBulkActions": "Enterprise-functies, waaronder bulkacties en gouden standaarden",
+    "mspFeaturesIncludingBulkActions": "Enterprise-functies, waaronder het auditlogboek, bulkacties en gouden standaarden",
     "needAnInvoiceInsteadOf": "<span>Hebt u een factuur nodig in plaats van kaartbetaling?</span> Voor Enterprise sturen we een offerte, accepteren we uw inkooporder en factureren we u voor betaling per bankoverschrijving. Stuur een e-mail naar <a>{{email}}</a>.",
     "needMoreTimeExtendYour": "Meer tijd nodig? Verleng uw proefperiode",
     "newLicenseKey": "Nieuwe licentiesleutel",
@@ -11663,7 +11663,7 @@
     "planStartedCountDaysUntil_one": "{{plan}} gestart: {{count}} dag, tot {{trialEndsAt}}",
     "planStartedCountDaysUntil_other": "{{plan}} gestart: {{count}} dagen, tot {{trialEndsAt}}",
     "privacyPolicy": "Privacybeleid",
-    "proAddsDailyBackupsFull": "Pro voegt dagelijkse back-ups, volledig herstel, het vervangen van bestaande items, het terugzetten van drift, Azure-opslag, het auditlogboek en white-label PDF-rapporten toe. Aan Community verandert niets.",
+    "proAddsDailyBackupsFull": "Pro voegt dagelijkse back-ups, volledig herstel, het vervangen van bestaande items, het terugzetten van drift, Azure-opslag en white-label PDF-rapporten toe. Aan Community verandert niets.",
     "proRestoresABackupInto": "Pro herstelt een back-up naar de andere tenant van uw Pro-licentie, als niet-toegewezen kopieën, zodra beide tenants hier een licentie hebben. Herstellen naar een onbeperkt aantal tenants is inbegrepen in Enterprise.",
     "questionsOrNeedAQuote": "Hebt u vragen of wilt u een offerte of factuur voor Enterprise? Schrijf naar <a>{{email}}</a>.",
     "readyToBuy": "Klaar om te kopen?",
@@ -11733,7 +11733,7 @@
     "yourSavedKeyIsNotActive": "Uw opgeslagen sleutel is niet actief. Controleer het licentiebericht en de tenants hieronder.",
     "yourSavedScheduleRunsWeekly": "Uw opgeslagen planning wordt met Community wekelijks uitgevoerd.",
     "yourSignedInTenantsAre": "De tenants waarbij u bent aangemeld, hebben een licentie via uw organisatie. Deze sleutel is daarom op deze computer niet nodig. De sleutel blijft opgeslagen en wordt geactiveerd voor een tenant die nog geen licentie heeft.",
-    "yourTrialIncludesAllPro": "Uw proefperiode omvat alle Pro-functies plus het Enterprise-dashboard, bulkacties, portfolioweergaven en gouden standaarden."
+    "yourTrialIncludesAllPro": "Uw proefperiode omvat alle Pro-functies plus het Enterprise-dashboard, het auditlogboek, bulkacties, portfolioweergaven en gouden standaarden."
   },
   "promotion": {
     "aRollbackIsItselfUndone": "Een terugdraaiing maakt u ongedaan met een nieuwe gecontroleerde promotie, niet door een terugdraaiing terug te draaien.",

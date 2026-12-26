@@ -85,7 +85,7 @@ describe("tenant trial UI", () => {
       await render(createElement(TenantTrialLine, { tenant }))
       expect(container.textContent).toContain("Trial · 5 days left")
       await click("What's included")
-      expect(container.textContent).toContain("golden standards")
+      expect(container.textContent).toContain("the audit log, bulk actions and golden standards")
       await render(createElement(TenantTrialCard, { tenant }))
       expect(container.textContent).not.toContain("Pro trial")
       await click("Use Community instead")

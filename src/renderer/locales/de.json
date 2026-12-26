@@ -11564,7 +11564,7 @@
     "communityAndProCoverTenants": "Community und Pro decken Mandanten ab, die Ihrer Organisation gehören. Enterprise deckt auch Kundenmandanten ab.",
     "communityCoversOneTenant": "Community deckt einen Mandanten ab",
     "communityCoversOneTenantAnd": "Community deckt einen Mandanten ab und wird für {{owner}} verwendet. Pro deckt zwei Mandanten ab, zum Beispiel Produktion und Test. Neue Enterprise-Abonnements decken bis zu drei Mandanten ab. Sie können weitere Mandanten hinzufügen.",
-    "communityCoversOneTenantWith": "Community deckt einen Mandanten mit manuellen und wöchentlichen Sicherungen ab. Pro deckt zwei Mandanten ab und bietet zusätzlich tägliche Sicherungen, vollständige Wiederherstellung, direktes Ersetzen, Zurücksetzen von Drift, Wiederherstellen einer Sicherung in den anderen Mandanten Ihrer Lizenz, Azure-Speicher, das Überwachungsprotokoll und White-Label-PDF-Berichte. Neue Enterprise-Abonnements decken bis zu drei Mandanten ab. Sie können weitere Mandanten hinzufügen. Enterprise bietet mandantenübergreifende Ansichten, Massenaktionen und die Wiederherstellung in mehrere Mandanten.",
+    "communityCoversOneTenantWith": "Community deckt einen Mandanten mit manuellen und wöchentlichen Sicherungen ab. Pro deckt zwei Mandanten ab und bietet zusätzlich tägliche Sicherungen, vollständige Wiederherstellung, direktes Ersetzen, Zurücksetzen von Drift, Wiederherstellen einer Sicherung in den anderen Mandanten Ihrer Lizenz, Azure-Speicher und White-Label-PDF-Berichte. Neue Enterprise-Abonnements decken bis zu drei Mandanten ab. Sie können weitere Mandanten hinzufügen. Enterprise bietet das Überwachungsprotokoll, mandantenübergreifende Ansichten, Massenaktionen und die Wiederherstellung in mehrere Mandanten.",
     "comparePlans": "Pläne vergleichen",
     "connectAnEligibleTenantTo": "Verbinden Sie einen berechtigten Mandanten, um bis zu 14 Tage Pro zu starten. Ein Mandant läuft danach kostenlos mit Community weiter. Es ist kein Lizenzschlüssel erforderlich.",
     "connectOneTenantForFree": "Verbinden Sie einen Mandanten kostenlos mit Community. Es ist kein Lizenzschlüssel erforderlich.",
@@ -11628,7 +11628,7 @@
     "licensedThroughYourOrganizationSign": "Über Ihre Organisation lizenziert? <a>Melden Sie sich bei Ihrem Mandanten an</a>, und TenuVault verwendet die Lizenz, die ein Administrator des Mandanten für ihn freigegeben hat.",
     "manageSubscription": "Abonnement verwalten",
     "manualAndWeeklyBackupsOn": "Manuelle und wöchentliche Sicherungen auf diesem Gerät, 30 Tage aufbewahrt. Pro bietet zusätzlich tägliche Sicherungen, Azure-Speicher, vollständige Wiederherstellung und Zurücksetzen von Drift. Sie können dies später auf der Seite \"Lizenz\" ändern.",
-    "mspFeaturesIncludingBulkActions": "Enterprise-Funktionen einschließlich Massenaktionen und Goldstandards",
+    "mspFeaturesIncludingBulkActions": "Enterprise-Funktionen einschließlich Überwachungsprotokoll, Massenaktionen und Goldstandards",
     "needAnInvoiceInsteadOf": "<span>Benötigen Sie eine Rechnung statt Kartenzahlung?</span> Für Enterprise senden wir ein Angebot, akzeptieren Ihre Bestellung und stellen Ihnen eine Rechnung zur Zahlung per Banküberweisung. E-Mail an <a>{{email}}</a>.",
     "needMoreTimeExtendYour": "Benötigen Sie mehr Zeit? Testphase verlängern",
     "newLicenseKey": "Neuer Lizenzschlüssel",
@@ -11663,7 +11663,7 @@
     "planStartedCountDaysUntil_one": "{{plan}} gestartet: {{count}} Tag, bis {{trialEndsAt}}",
     "planStartedCountDaysUntil_other": "{{plan}} gestartet: {{count}} Tage, bis {{trialEndsAt}}",
     "privacyPolicy": "Datenschutzerklärung",
-    "proAddsDailyBackupsFull": "Pro bietet zusätzlich tägliche Sicherungen, vollständige Wiederherstellung, direktes Ersetzen, Zurücksetzen von Drift, Azure-Speicher, das Überwachungsprotokoll und White-Label-PDF-Berichte. In Community ändert sich nichts.",
+    "proAddsDailyBackupsFull": "Pro bietet zusätzlich tägliche Sicherungen, vollständige Wiederherstellung, direktes Ersetzen, Zurücksetzen von Drift, Azure-Speicher und White-Label-PDF-Berichte. In Community ändert sich nichts.",
     "proRestoresABackupInto": "Pro stellt eine Sicherung als nicht zugewiesene Kopien im anderen Mandanten Ihrer Pro-Lizenz wieder her, sobald beide Mandanten hier lizenziert sind. Die Wiederherstellung in beliebig viele Mandanten ist in Enterprise enthalten.",
     "questionsOrNeedAQuote": "Haben Sie Fragen oder benötigen Sie ein Angebot oder eine Rechnung für Enterprise? Schreiben Sie an <a>{{email}}</a>.",
     "readyToBuy": "Bereit zum Kauf?",
@@ -11733,7 +11733,7 @@
     "yourSavedKeyIsNotActive": "Ihr gespeicherter Schlüssel ist nicht aktiv. Prüfen Sie die Lizenzmeldung und die Mandanten unten.",
     "yourSavedScheduleRunsWeekly": "Ihr gespeicherter Zeitplan wird mit Community wöchentlich ausgeführt.",
     "yourSignedInTenantsAre": "Ihre angemeldeten Mandanten sind über Ihre Organisation lizenziert, daher wird dieser Schlüssel auf diesem Computer nicht benötigt. Er bleibt gespeichert und wird für einen Mandanten aktiviert, der noch nicht abgedeckt ist.",
-    "yourTrialIncludesAllPro": "Ihre Testphase umfasst alle Pro-Funktionen sowie das Enterprise-Dashboard, Massenaktionen, Portfolioansichten und Goldstandards."
+    "yourTrialIncludesAllPro": "Ihre Testphase umfasst alle Pro-Funktionen sowie das Enterprise-Dashboard, das Überwachungsprotokoll, Massenaktionen, Portfolioansichten und Goldstandards."
   },
   "promotion": {
     "aRollbackIsItselfUndone": "Ein Rollback wird durch eine neue geprüfte Übertragung rückgängig gemacht, nicht durch ein Rollback des Rollbacks.",

@@ -4,7 +4,7 @@ import { projectEntry } from './projection'
 import { AuditResult, type AuditLogEntry, type AuditLogFilter } from './types'
 
 /**
- * Raw export of TenuVault's own operation history (Pro and MSP). Pure: the routes read the
+ * Raw export of TenuVault's own operation history. Pure: the routes read the
  * entries, this module decides what leaves the device and how it is described.
  */
 

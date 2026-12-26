@@ -10,11 +10,11 @@ const tenant = (id: number, tenantId: string) => ({
   credentials: { tenantId, appId: "app", clientSecret: "secret" },
   resources: { storageAccountName: `storage${id}` },
 })
-const state = vi.hoisted(() => ({ tenants: [] as ReturnType<typeof tenant>[], select: vi.fn(), selected: null as null | ReturnType<typeof tenant> }))
+const state = vi.hoisted(() => ({ plan: "pro" as "pro" | "community" | "msp", auditLog: undefined as false | undefined, tenants: [] as ReturnType<typeof tenant>[], select: vi.fn(), selected: null as null | ReturnType<typeof tenant> }))
 vi.mock("~/contexts/TenantContext", () => ({ useTenants: () => state.tenants, useSelectedTenant: () => ({ setSelectedTenantId: state.select, selectedTenant: state.selected }) }))
-vi.mock("@desktop/lib/license", () => ({ useTenantPlan: () => "pro" }))
+vi.mock("@desktop/lib/license", () => ({ useLicense: () => ({ status: null }), tenantLicense: () => state, tenantPlan: () => state.plan }))
 vi.mock("@desktop/lib/toast", () => ({ toast: vi.fn() }))
-vi.mock("@desktop/components/PlanGate", () => ({ canUse: () => true, GatedButton: () => null, LockedPreview: () => null }))
+vi.mock("@desktop/components/PlanPromptButton", () => ({ PlanPromptButton: () => null }))
 
 import AuditPage from "../../src/portal/app/portal/audit/page"
 
@@ -29,6 +29,8 @@ const roots: Root[] = []
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   document.body.replaceChildren()
+  state.plan = "pro"
+  state.auditLog = undefined
   state.tenants = []
   vi.unstubAllGlobals()
 })
@@ -60,6 +62,29 @@ const button = (label: string) => [...document.querySelectorAll("button")].find(
 const RENDER_TIMEOUT = { timeout: 30_000 }
 
 describe("Audit log paging", () => {
+  it.each([
+    ["pro", undefined, true],
+    ["pro", false, false],
+    ["msp", undefined, true],
+    ["msp", false, true],
+    ["community", undefined, false],
+  ] as const)("uses the %s audit claim %s for the page and cleanup button", async (plan, auditLog, allowed) => {
+    state.selected = tenant(1, "one")
+    state.plan = plan
+    state.auditLog = auditLog
+    stubApi(() => 0)
+    await render()
+    if (allowed) {
+      expect(fetch).toHaveBeenCalled()
+      expect(text()).not.toContain("Enterprise")
+      expect(button("Export")).toBeDefined()
+      expect(button("Remove entries older than 90 days").getAttribute("aria-disabled")).toBeNull()
+    } else {
+      expect(fetch).not.toHaveBeenCalled()
+      expect(text()).toContain("Included in TenuVault Enterprise")
+    }
+  })
+
   it("offers setup when empty and lets an admin select a connected tenant", async () => {
     state.selected = null
     const root = await render()

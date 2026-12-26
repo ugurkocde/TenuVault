@@ -11564,7 +11564,7 @@
     "communityAndProCoverTenants": "Community y Pro cubren los inquilinos propiedad de su organización. Enterprise también cubre los inquilinos de clientes.",
     "communityCoversOneTenant": "Community cubre un inquilino",
     "communityCoversOneTenantAnd": "Community cubre un inquilino y se usa para {{owner}}. Pro cubre dos inquilinos, por ejemplo, producción y pruebas. Las nuevas suscripciones de Enterprise cubren hasta tres inquilinos. Puede agregar más inquilinos.",
-    "communityCoversOneTenantWith": "Community cubre un inquilino con copias de seguridad manuales y semanales. Pro cubre dos inquilinos y agrega copias de seguridad diarias, restauración completa, reemplazo directo, reversión de deriva, restauración de una copia de seguridad en el otro inquilino de su licencia, almacenamiento de Azure, el registro de auditoría e informes PDF de marca blanca. Las nuevas suscripciones de Enterprise cubren hasta tres inquilinos. Puede agregar más inquilinos. Enterprise agrega vistas de varios inquilinos, acciones en bloque y restauración en varios inquilinos.",
+    "communityCoversOneTenantWith": "Community cubre un inquilino con copias de seguridad manuales y semanales. Pro cubre dos inquilinos y agrega copias de seguridad diarias, restauración completa, reemplazo directo, reversión de deriva, restauración de una copia de seguridad en el otro inquilino de su licencia, almacenamiento de Azure e informes PDF de marca blanca. Las nuevas suscripciones de Enterprise cubren hasta tres inquilinos. Puede agregar más inquilinos. Enterprise agrega el registro de auditoría, vistas de varios inquilinos, acciones en bloque y restauración en varios inquilinos.",
     "comparePlans": "Comparar planes",
     "connectAnEligibleTenantTo": "Conecte un inquilino apto para iniciar hasta 14 días de Pro. Un inquilino continúa gratis con Community. No se necesita clave de licencia.",
     "connectOneTenantForFree": "Conecte un inquilino gratis con Community. No se necesita clave de licencia.",
@@ -11628,7 +11628,7 @@
     "licensedThroughYourOrganizationSign": "¿Tiene licencia a través de su organización? <a>Inicie sesión en su inquilino</a> y TenuVault usará la licencia que un administrador del inquilino haya compartido con él.",
     "manageSubscription": "Administrar suscripción",
     "manualAndWeeklyBackupsOn": "Copias de seguridad manuales y semanales en este dispositivo, conservadas durante 30 días. Pro agrega copias de seguridad diarias, almacenamiento de Azure, restauración completa y reversión de deriva. Puede cambiarlo más adelante en la página \"Licencia\".",
-    "mspFeaturesIncludingBulkActions": "Características de Enterprise, incluidas las acciones en bloque y los estándares de referencia",
+    "mspFeaturesIncludingBulkActions": "Características de Enterprise, incluidos el registro de auditoría, las acciones en bloque y los estándares de referencia",
     "needAnInvoiceInsteadOf": "<span>¿Necesita una factura en lugar de pagar con tarjeta?</span> Para Enterprise, enviamos un presupuesto, aceptamos su pedido de compra y le facturamos para el pago por transferencia bancaria. Escriba a <a>{{email}}</a>.",
     "needMoreTimeExtendYour": "¿Necesita más tiempo? Amplíe su prueba",
     "newLicenseKey": "Nueva clave de licencia",
@@ -11663,7 +11663,7 @@
     "planStartedCountDaysUntil_one": "{{plan}}: iniciado, {{count}} día, hasta el {{trialEndsAt}}",
     "planStartedCountDaysUntil_other": "{{plan}}: iniciado, {{count}} días, hasta el {{trialEndsAt}}",
     "privacyPolicy": "Política de privacidad",
-    "proAddsDailyBackupsFull": "Pro agrega copias de seguridad diarias, restauración completa, reemplazo directo, reversión de la deriva, almacenamiento en Azure, el registro de auditoría e informes PDF de marca blanca. Nada cambia en Community.",
+    "proAddsDailyBackupsFull": "Pro agrega copias de seguridad diarias, restauración completa, reemplazo directo, reversión de la deriva, almacenamiento en Azure e informes PDF de marca blanca. Nada cambia en Community.",
     "proRestoresABackupInto": "Pro restaura una copia de seguridad en el otro inquilino de su licencia Pro, como copias sin asignar, una vez que ambos inquilinos tengan licencia aquí. La restauración en cualquier número de inquilinos está incluida en Enterprise.",
     "questionsOrNeedAQuote": "¿Tiene preguntas o necesita un presupuesto o una factura de Enterprise? Escriba a <a>{{email}}</a>.",
     "readyToBuy": "¿Listo para comprar?",
@@ -11733,7 +11733,7 @@
     "yourSavedKeyIsNotActive": "Su clave guardada no está activa. Compruebe el mensaje de la licencia y los inquilinos siguientes.",
     "yourSavedScheduleRunsWeekly": "Su programación guardada se ejecuta semanalmente con Community.",
     "yourSignedInTenantsAre": "Los inquilinos en los que ha iniciado sesión tienen licencia a través de su organización, por lo que esta clave no es necesaria en este equipo. Permanece guardada y se activa para un inquilino que aún no esté cubierto.",
-    "yourTrialIncludesAllPro": "Su prueba incluye todas las características de Pro, además del panel de Enterprise, las acciones en bloque, las vistas de cartera y los estándares de referencia."
+    "yourTrialIncludesAllPro": "Su prueba incluye todas las características de Pro, además del panel de Enterprise, del registro de auditoría, las acciones en bloque, las vistas de cartera y los estándares de referencia."
   },
   "promotion": {
     "aRollbackIsItselfUndone": "Una reversión se deshace con una nueva promoción revisada, no con la reversión de una reversión.",

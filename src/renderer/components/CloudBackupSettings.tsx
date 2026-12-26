@@ -86,7 +86,7 @@ function RunsCalendar({ runs, timeZone, hourly }: { runs: Date[]; timeZone: stri
  * the printed result back), then the recorded schedule, its next runs and the runbook's last
  * reported result. The app itself never creates or edits the Azure resources.
  */
-export function CloudBackupSettings({ tenant, plan, cloud, scopeVersion = 0 }: { tenant: Tenant | null | undefined; plan: Plan | null; cloud: CloudBackupState; scopeVersion?: number }) {
+export function CloudBackupSettings({ tenant, plan, auditLog, cloud, scopeVersion = 0 }: { tenant: Tenant | null | undefined; plan: Plan | null; auditLog?: false; cloud: CloudBackupState; scopeVersion?: number }) {
   const ui = useUiText()
   const tenantId = tenant?.credentials?.tenantId ?? ""
   const sharedSetup = useHostedSetup(tenantId)
@@ -140,6 +140,7 @@ export function CloudBackupSettings({ tenant, plan, cloud, scopeVersion = 0 }: {
       timeZone,
       scope: preset === "everything" ? "everything" : "policies",
       plan,
+      auditLog,
       changeReport: changeReport === "keep" ? undefined : changeReport,
       withoutActors,
       tenantName: tenant?.name,
@@ -148,7 +149,7 @@ export function CloudBackupSettings({ tenant, plan, cloud, scopeVersion = 0 }: {
       subscriptionId: tenant?.resources?.subscriptionId || undefined,
     })
     return preset === "custom" ? `${base} -ExcludedFolders "${excluded.join(",")}"` : base
-  }, [localStorage, checked.schedule, storageAccount, timeZone, preset, excluded, plan, changeReport, withoutActors, tenant])
+  }, [localStorage, checked.schedule, storageAccount, timeZone, preset, excluded, plan, auditLog, changeReport, withoutActors, tenant])
 
   const applyPaste = async () => {
     const config = parseCloudSetup(pasted)

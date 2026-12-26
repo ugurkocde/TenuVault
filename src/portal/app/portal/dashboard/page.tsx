@@ -45,7 +45,7 @@ import { FirstBackupHero, quietLink, scheduleHref, useFirstBackupHero } from "~/
 import { TenantTrialLine } from "@desktop/components/TenantTrial"
 import { TrialOfferCard } from "@desktop/components/TrialOfferCard"
 import type { Tenant } from "~/contexts/TenantContext"
-import { allows, type Plan } from "../../../../shared/plans"
+import { allowsAuditLog, type Plan } from "../../../../shared/plans"
 import { describeSchedule, formatWhen, useRefusals, useSchedules } from "@desktop/lib/schedules"
 import { settingsHref } from "@desktop/lib/settings-section"
 import type { SignedInAccount } from "../../../../shared/ipc"
@@ -111,7 +111,7 @@ function TileSkeleton({ className }: { className?: string }) {
 }
 
 /** Opens the audit log. It always navigates; a known plan without the audit log shows its plan badge, and the page explains the plan. */
-export function ViewAllActivityButton({ plan }: { plan: Plan | null }) {
+export function ViewAllActivityButton({ plan, auditLog }: { plan: Plan | null; auditLog?: false }) {
   const ui = useUiText()
   const router = useRouter()
   return (
@@ -123,7 +123,7 @@ export function ViewAllActivityButton({ plan }: { plan: Plan | null }) {
     >
       <ArrowUpRight className="h-4 w-4" />
       {ui("dashboard.viewAllActivity")}
-      {plan !== null && !allows(plan, "auditLog") && <PlanBadge feature="auditLog" />}
+      {plan !== null && !allowsAuditLog(plan, auditLog) && <PlanBadge feature="auditLog" />}
     </Button>
   )
 }
@@ -697,7 +697,7 @@ function DashboardContent() {
         <Tile className="md:col-span-2 xl:col-span-2" aria-label={ui("dashboard.recentActivity")}>
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-xl font-light tracking-tight text-gray-900">{ui("dashboard.recentActivity")}</h2>
-            <ViewAllActivityButton plan={plan} />
+            <ViewAllActivityButton plan={plan} auditLog={license?.auditLog} />
           </div>
           <div className="mt-4 flex flex-1 flex-col">
             {statsLoading ? (

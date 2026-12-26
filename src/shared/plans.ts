@@ -51,7 +51,7 @@ export const FEATURE_PLAN: Record<Feature, Exclude<Plan, "community">> = {
   restoreAssignments: "pro",
   directoryRestore: "pro",
   driftRevert: "pro",
-  auditLog: "pro",
+  auditLog: "msp",
   baselineAllPlatforms: "pro",
   crossTenant: "msp",
   bulkActions: "msp",
@@ -116,7 +116,15 @@ export const COMMUNITY_RETENTION_DAYS = 30
 
 const RANK: Record<Plan, number> = { community: 0, pro: 1, msp: 2 }
 
-export function allows(plan: Plan, feature: Feature): boolean {
+/** Existing Pro tokens omit the claim. Only a signed opt-out removes their access. */
+export function allowsAuditLog(plan: Plan | null, auditLog: false | undefined): boolean {
+  return plan === "msp" || (plan === "pro" && auditLog !== false)
+}
+
+// A literal auditLog check needs the signed claim. Generic feature lists still use the plan matrix.
+export type PlanOnlyFeature<F extends Feature> = [F] extends ["auditLog"] ? never : F
+
+export function allows<F extends Feature>(plan: Plan, feature: F & PlanOnlyFeature<F>): boolean {
   return RANK[plan] >= RANK[FEATURE_PLAN[feature]]
 }
 

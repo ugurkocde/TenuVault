@@ -22,7 +22,7 @@ vi.mock('react-router-dom', () => ({
 vi.mock('~/contexts/TenantContext', () => ({
   useSelectedTenant: () => ({ selectedTenant: { credentials: { tenantId: 'tenant' } } }),
 }))
-vi.mock('@desktop/lib/license', () => ({ useTenantPlan: () => 'pro' }))
+vi.mock('@desktop/lib/license', () => ({ useLicense: () => ({ status: {} }), tenantLicense: () => ({ plan: 'pro' }), tenantPlan: () => 'pro' }))
 vi.mock('@desktop/components/PlanGate', () => ({
   canUse: () => true,
   GatedButton: ({ children }: { children: ReactNode }) => createElement('button', null, children),

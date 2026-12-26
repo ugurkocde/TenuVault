@@ -11564,7 +11564,7 @@
     "communityAndProCoverTenants": "Community and Pro cover tenants your organization owns. Enterprise also covers customer tenants.",
     "communityCoversOneTenant": "Community covers one tenant",
     "communityCoversOneTenantAnd": "Community covers one tenant, and it is used for {{owner}}. Pro covers two tenants, for example production and test. New Enterprise subscriptions cover up to three tenants. You can add more tenants.",
-    "communityCoversOneTenantWith": "Community covers one tenant with manual and weekly backups. Pro covers two tenants and adds daily backups, full restore, replace in place, drift revert, restoring a backup into the other tenant of your license, Azure storage, the audit log and white-label PDF reports. New Enterprise subscriptions cover up to three tenants. You can add more tenants. Enterprise adds cross-tenant views, bulk actions and restore to multiple tenants.",
+    "communityCoversOneTenantWith": "Community covers one tenant with manual and weekly backups. Pro covers two tenants and adds daily backups, full restore, replace in place, drift revert, restoring a backup into the other tenant of your license, Azure storage and white-label PDF reports. New Enterprise subscriptions cover up to three tenants. You can add more tenants. Enterprise adds the audit log, cross-tenant views, bulk actions and restore to multiple tenants.",
     "comparePlans": "Compare plans",
     "connectAnEligibleTenantTo": "Connect an eligible tenant to start up to 14 days of Pro. One tenant continues free on Community. No license key is needed.",
     "connectOneTenantForFree": "Connect one tenant for free on Community. No license key is needed.",
@@ -11628,7 +11628,7 @@
     "licensedThroughYourOrganizationSign": "Licensed through your organization? <a>Sign in to your tenant</a> and TenuVault uses the license a tenant admin shared with it.",
     "manageSubscription": "Manage subscription",
     "manualAndWeeklyBackupsOn": "Manual and weekly backups on this device, kept for 30 days. Pro adds daily backups, Azure storage, full restore and drift revert. You can change this later on the License page.",
-    "mspFeaturesIncludingBulkActions": "Enterprise features including bulk actions and golden standards",
+    "mspFeaturesIncludingBulkActions": "Enterprise features including the audit log, bulk actions and golden standards",
     "needAnInvoiceInsteadOf": "<span>Need an invoice instead of a card?</span> For Enterprise we send a quote, accept your purchase order and invoice you for payment by bank transfer. Email <a>{{email}}</a>.",
     "needMoreTimeExtendYour": "Need more time? Extend your trial",
     "newLicenseKey": "New license key",
@@ -11663,7 +11663,7 @@
     "planStartedCountDaysUntil_one": "{{plan}} started: {{count}} day, until {{trialEndsAt}}",
     "planStartedCountDaysUntil_other": "{{plan}} started: {{count}} days, until {{trialEndsAt}}",
     "privacyPolicy": "Privacy policy",
-    "proAddsDailyBackupsFull": "Pro adds daily backups, full restore, replace in place, drift revert, Azure storage, the audit log and white-label PDF reports. Nothing in Community changes.",
+    "proAddsDailyBackupsFull": "Pro adds daily backups, full restore, replace in place, drift revert, Azure storage and white-label PDF reports. Nothing in Community changes.",
     "proRestoresABackupInto": "Pro restores a backup into the other tenant of your Pro license, as unassigned copies, once both tenants are licensed here. Restoring into any number of tenants is included in Enterprise.",
     "questionsOrNeedAQuote": "Questions, or need a quote or an invoice for Enterprise? Write to <a>{{email}}</a>.",
     "readyToBuy": "Ready to buy?",
@@ -11733,7 +11733,7 @@
     "yourSavedKeyIsNotActive": "Your saved key is not active. Check the license message and the tenants below.",
     "yourSavedScheduleRunsWeekly": "Your saved schedule runs weekly on Community.",
     "yourSignedInTenantsAre": "Your signed-in tenants are licensed through your organization, so this key is not needed on this computer. It stays saved and activates for a tenant that is not covered yet.",
-    "yourTrialIncludesAllPro": "Your trial includes all Pro features plus the Enterprise dashboard, bulk actions, portfolio views and golden standards."
+    "yourTrialIncludesAllPro": "Your trial includes all Pro features plus the Enterprise dashboard, the audit log, bulk actions, portfolio views and golden standards."
   },
   "promotion": {
     "aRollbackIsItselfUndone": "A rollback is itself undone by a new reviewed promotion, not by a rollback of a rollback.",

@@ -11564,7 +11564,7 @@
     "communityAndProCoverTenants": "Community et Pro couvrent les locataires appartenant à votre organisation. Enterprise couvre aussi les locataires de vos clients.",
     "communityCoversOneTenant": "Community couvre un locataire",
     "communityCoversOneTenantAnd": "Community couvre un locataire et est utilisé pour {{owner}}. Pro couvre deux locataires, par exemple la production et le test. Les nouveaux abonnements Enterprise couvrent jusqu'à trois locataires. Vous pouvez ajouter d'autres locataires.",
-    "communityCoversOneTenantWith": "Community couvre un locataire avec des sauvegardes manuelles et hebdomadaires. Pro couvre deux locataires et ajoute les sauvegardes quotidiennes, la restauration complète, le remplacement sur place, le rétablissement des dérives, la restauration d'une sauvegarde dans l'autre locataire de votre licence, le stockage Azure, le journal d'audit et les rapports PDF en marque blanche. Les nouveaux abonnements Enterprise couvrent jusqu'à trois locataires. Vous pouvez ajouter d'autres locataires. Enterprise ajoute les vues multilocataires, les actions groupées et la restauration dans plusieurs locataires.",
+    "communityCoversOneTenantWith": "Community couvre un locataire avec des sauvegardes manuelles et hebdomadaires. Pro couvre deux locataires et ajoute les sauvegardes quotidiennes, la restauration complète, le remplacement sur place, le rétablissement des dérives, la restauration d'une sauvegarde dans l'autre locataire de votre licence, le stockage Azure et les rapports PDF en marque blanche. Les nouveaux abonnements Enterprise couvrent jusqu'à trois locataires. Vous pouvez ajouter d'autres locataires. Enterprise ajoute le journal d'audit, les vues multilocataires, les actions groupées et la restauration dans plusieurs locataires.",
     "comparePlans": "Comparer les formules",
     "connectAnEligibleTenantTo": "Connectez un locataire éligible pour démarrer jusqu'à 14 jours de Pro. Un locataire continue gratuitement avec Community. Aucune clé de licence n'est nécessaire.",
     "connectOneTenantForFree": "Connectez un locataire gratuitement avec Community. Aucune clé de licence n'est nécessaire.",
@@ -11628,7 +11628,7 @@
     "licensedThroughYourOrganizationSign": "Vous disposez d'une licence via votre organisation ? <a>Connectez-vous à votre locataire</a> et TenuVault utilise la licence qu'un administrateur du locataire a partagée avec celui-ci.",
     "manageSubscription": "Gérer l'abonnement",
     "manualAndWeeklyBackupsOn": "Sauvegardes manuelles et hebdomadaires sur cet appareil, conservées 30 jours. Pro ajoute les sauvegardes quotidiennes, le stockage Azure, la restauration complète et le rétablissement des dérives. Vous pourrez modifier ce choix plus tard dans la page Licence.",
-    "mspFeaturesIncludingBulkActions": "Fonctionnalités Enterprise, dont les actions groupées et les standards de référence",
+    "mspFeaturesIncludingBulkActions": "Fonctionnalités Enterprise, dont le journal d'audit, les actions groupées et les standards de référence",
     "needAnInvoiceInsteadOf": "<span>Besoin d'une facture plutôt que d'un paiement par carte ?</span> Pour Enterprise, nous envoyons un devis, acceptons votre bon de commande et vous facturons avec paiement par virement bancaire. Écrivez à <a>{{email}}</a>.",
     "needMoreTimeExtendYour": "Besoin de plus de temps ? Prolongez votre essai",
     "newLicenseKey": "Nouvelle clé de licence",
@@ -11663,7 +11663,7 @@
     "planStartedCountDaysUntil_one": "{{plan}} : démarré pour {{count}} jour, jusqu'au {{trialEndsAt}}",
     "planStartedCountDaysUntil_other": "{{plan}} : démarré pour {{count}} jours, jusqu'au {{trialEndsAt}}",
     "privacyPolicy": "Politique de confidentialité",
-    "proAddsDailyBackupsFull": "Pro ajoute les sauvegardes quotidiennes, la restauration complète, le remplacement sur place, le rétablissement des dérives, le stockage Azure, le journal d'audit et les rapports PDF en marque blanche. Rien ne change dans Community.",
+    "proAddsDailyBackupsFull": "Pro ajoute les sauvegardes quotidiennes, la restauration complète, le remplacement sur place, le rétablissement des dérives, le stockage Azure et les rapports PDF en marque blanche. Rien ne change dans Community.",
     "proRestoresABackupInto": "Pro restaure une sauvegarde dans l'autre locataire de votre licence Pro, sous forme de copies non affectées, une fois que les deux locataires disposent d'une licence ici. La restauration dans un nombre illimité de locataires est incluse dans Enterprise.",
     "questionsOrNeedAQuote": "Des questions ou besoin d'un devis ou d'une facture pour Enterprise ? Écrivez à <a>{{email}}</a>.",
     "readyToBuy": "Prêt à acheter ?",
@@ -11733,7 +11733,7 @@
     "yourSavedKeyIsNotActive": "Votre clé enregistrée n'est pas active. Consultez le message de licence et les locataires ci-dessous.",
     "yourSavedScheduleRunsWeekly": "Votre planification enregistrée s'exécute chaque semaine avec Community.",
     "yourSignedInTenantsAre": "Les locataires auxquels vous êtes connecté sont couverts par la licence de votre organisation ; cette clé n'est donc pas nécessaire sur cet ordinateur. Elle reste enregistrée et s'active pour un locataire qui n'est pas encore couvert.",
-    "yourTrialIncludesAllPro": "Votre essai comprend toutes les fonctionnalités Pro ainsi que le tableau de bord Enterprise, les actions groupées, les vues de portefeuille et les standards de référence."
+    "yourTrialIncludesAllPro": "Votre essai comprend toutes les fonctionnalités Pro ainsi que le tableau de bord Enterprise, le journal d'audit, les actions groupées, les vues de portefeuille et les standards de référence."
   },
   "promotion": {
     "aRollbackIsItselfUndone": "Une restauration de l'état antérieur s'annule à son tour par une nouvelle promotion examinée, et non par une autre restauration de l'état antérieur.",

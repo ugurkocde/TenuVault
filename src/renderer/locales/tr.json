@@ -11564,7 +11564,7 @@
     "communityAndProCoverTenants": "Community ve Pro, kuruluşunuza ait kiracıları kapsar. Enterprise, müşteri kiracılarını da kapsar.",
     "communityCoversOneTenant": "Community bir kiracıyı kapsar",
     "communityCoversOneTenantAnd": "Community bir kiracıyı kapsar ve şu kiracı için kullanılıyor: {{owner}}. Pro iki kiracıyı kapsar, örneğin üretim ve test. Yeni Enterprise abonelikleri en fazla üç kiracıyı kapsar. Daha fazla kiracı ekleyebilirsiniz.",
-    "communityCoversOneTenantWith": "Community, el ile ve haftalık yedeklemeyle bir kiracıyı kapsar. Pro iki kiracıyı kapsar ve günlük yedekleme, tam geri yükleme, yerinde değiştirme, kaymayı geri döndürme, bir yedeği lisansınızdaki diğer kiracıya geri yükleme, Azure depolama, denetim günlüğü ve kendi markanızla PDF raporları ekler. Yeni Enterprise abonelikleri en fazla üç kiracıyı kapsar. Daha fazla kiracı ekleyebilirsiniz. Enterprise ayrıca kiracılar arası görünümler, toplu işlemler ve birden fazla kiracıya geri yükleme sunar.",
+    "communityCoversOneTenantWith": "Community, el ile ve haftalık yedeklemeyle bir kiracıyı kapsar. Pro iki kiracıyı kapsar ve günlük yedekleme, tam geri yükleme, yerinde değiştirme, kaymayı geri döndürme, bir yedeği lisansınızdaki diğer kiracıya geri yükleme, Azure depolama ve kendi markanızla PDF raporları ekler. Yeni Enterprise abonelikleri en fazla üç kiracıyı kapsar. Daha fazla kiracı ekleyebilirsiniz. Enterprise ayrıca denetim günlüğü, kiracılar arası görünümler, toplu işlemler ve birden fazla kiracıya geri yükleme sunar.",
     "comparePlans": "Planları karşılaştır",
     "connectAnEligibleTenantTo": "14 güne kadar Pro kullanımını başlatmak için uygun bir kiracı bağlayın. Bir kiracı Community ile ücretsiz devam eder. Lisans anahtarı gerekmez.",
     "connectOneTenantForFree": "Community ile bir kiracıyı ücretsiz bağlayın. Lisans anahtarı gerekmez.",
@@ -11628,7 +11628,7 @@
     "licensedThroughYourOrganizationSign": "Kuruluşunuz üzerinden mi lisanslısınız? <a>Kiracınızda oturum açın</a>; TenuVault, bir kiracı yöneticisinin o kiracıyla paylaştığı lisansı kullanır.",
     "manageSubscription": "Aboneliği yönet",
     "manualAndWeeklyBackupsOn": "Bu cihazda el ile ve haftalık yedekleme, 30 gün saklanır. Pro; günlük yedekleme, Azure depolama, tam geri yükleme ve kaymayı geri döndürme ekler. Bunu daha sonra Lisans sayfasında değiştirebilirsiniz.",
-    "mspFeaturesIncludingBulkActions": "Toplu işlemler ve altın standartlar dahil Enterprise özellikleri",
+    "mspFeaturesIncludingBulkActions": "Denetim günlüğü, toplu işlemler ve altın standartlar dahil Enterprise özellikleri",
     "needAnInvoiceInsteadOf": "<span>Kart yerine fatura mı istiyorsunuz?</span> Enterprise için teklif gönderir, satın alma siparişinizi kabul eder ve banka havalesiyle ödeme için fatura düzenleriz. E-posta: <a>{{email}}</a>.",
     "needMoreTimeExtendYour": "Daha fazla zamana mı ihtiyacınız var? Deneme sürümünüzü uzatın",
     "newLicenseKey": "Yeni lisans anahtarı",
@@ -11663,7 +11663,7 @@
     "planStartedCountDaysUntil_one": "{{plan}} başladı: {{count}} gün, bitiş: {{trialEndsAt}}",
     "planStartedCountDaysUntil_other": "{{plan}} başladı: {{count}} gün, bitiş: {{trialEndsAt}}",
     "privacyPolicy": "Gizlilik ilkesi",
-    "proAddsDailyBackupsFull": "Pro; günlük yedekleme, tam geri yükleme, yerinde değiştirme, kaymayı geri döndürme, Azure depolama, denetim günlüğü ve kendi markanızla PDF raporları ekler. Community planında hiçbir şey değişmez.",
+    "proAddsDailyBackupsFull": "Pro; günlük yedekleme, tam geri yükleme, yerinde değiştirme, kaymayı geri döndürme, Azure depolama ve kendi markanızla PDF raporları ekler. Community planında hiçbir şey değişmez.",
     "proRestoresABackupInto": "Pro, her iki kiracı da burada lisanslandığında bir yedeği Pro lisansınızdaki diğer kiracıya atanmamış kopyalar olarak geri yükler. İstenen sayıda kiracıya geri yükleme Enterprise planına dahildir.",
     "questionsOrNeedAQuote": "Sorularınız mı var veya Enterprise için teklif ya da fatura mı gerekiyor? Şu adrese yazın: <a>{{email}}</a>.",
     "readyToBuy": "Satın almaya hazır mısınız?",
@@ -11733,7 +11733,7 @@
     "yourSavedKeyIsNotActive": "Kayıtlı anahtarınız etkin değil. Lisans iletisini ve aşağıdaki kiracıları denetleyin.",
     "yourSavedScheduleRunsWeekly": "Kayıtlı zamanlamanız Community ile haftalık çalışır.",
     "yourSignedInTenantsAre": "Oturum açtığınız kiracılar kuruluşunuz üzerinden lisanslı olduğundan bu anahtar bu bilgisayarda gerekli değildir. Kayıtlı kalır ve henüz kapsanmayan bir kiracı için etkinleşir.",
-    "yourTrialIncludesAllPro": "Deneme sürümünüz tüm Pro özelliklerinin yanı sıra Enterprise panosunu, toplu eylemleri, portföy görünümlerini ve altın standartları içerir."
+    "yourTrialIncludesAllPro": "Deneme sürümünüz tüm Pro özelliklerinin yanı sıra Enterprise panosunu, denetim günlüğünü, toplu eylemleri, portföy görünümlerini ve altın standartları içerir."
   },
   "promotion": {
     "aRollbackIsItselfUndone": "Bir geri alma işlemi, geri almanın geri alınmasıyla değil, incelenmiş yeni bir üretime taşımayla geri alınır.",
