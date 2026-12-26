@@ -1,4 +1,4 @@
-import { enrollmentOff } from "./enrollment-scope"
+import { addsGroupsFromOff, enrollmentGroupCheck, enrollmentGroupUnconfirmed, enrollmentOff, enrollmentStillOff } from "./enrollment-scope"
 import { restoreTenantKey } from "./restore-tenant-key"
 import { isProxyAuthResponse } from "../api/network-error"
 import { DirectoryRetryPersistenceError, DirectoryWriteUncertainError, persistDirectoryRetry, waitForDirectoryRetry } from "./directory-retry"
@@ -254,13 +254,19 @@ export async function executeGuardedRun(journal: GuardedRunJournal, input: Guard
         if (entry.state === "uncertain") {
           // Neither absence nor repeated old values prove an unanswered write failed: Graph may be eventually consistent.
           // Only a matching read-back can settle it. Confirmed throttles never enter this path.
+          // Keep the change number and group, but don't carry a previous observation of None into a failed read.
+          const startedOff = step.enrollmentSources && addsGroupsFromOff(entry.before, entry.sent)
+          const priorNotice = startedOff && [enrollmentGroupUnconfirmed, enrollmentStillOff, enrollmentGroupCheck].find(text => entry.reason?.endsWith(text))
+          const progress = priorNotice ? entry.reason!.slice(0, -priorNotice.length) : ""
+          if (startedOff) entry.reason = progress + enrollmentGroupUnconfirmed
           let matches = step.operation === "create" && !(directoryCreate(step) && entry.targetId) ? await io.findCreated(step, entry.sent!, signal) : [await io.read(step, entry.targetId, signal)].filter((item): item is Item => item !== null)
           if (directoryCreate(step) && !entry.targetId && matches.length === 1 && isGuid(matches[0]!.id)) {
             entry.targetId = matches[0]!.id; journal.save(run)
             matches = [await io.read(step, entry.targetId, signal)].filter((item): item is Item => item !== null)
           }
           if (matches.length !== 1 || !matchesSent(step, matches[0]!, entry.sent!) || directoryCreate(step) && (!isGuid(entry.targetId) || String(matches[0]!.id).toLowerCase() !== entry.targetId.toLowerCase())) {
-            entry.reason = "The unanswered write could not be uniquely reconciled. Review this item before continuing."
+            if (!startedOff) entry.reason = "The unanswered write could not be uniquely reconciled. Review this item before continuing."
+            else if (matches[0]) entry.reason = progress + (matches[0].appliesTo === "none" ? enrollmentStillOff : enrollmentGroupCheck)
             journal.save(run); continue
           }
           if (io.canReconcile?.(step, entry.targetId) === false) {
