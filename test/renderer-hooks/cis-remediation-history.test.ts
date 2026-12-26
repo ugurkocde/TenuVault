@@ -125,7 +125,7 @@ describe("CIS remediation history", () => {
     await act(async () => { (rows[0] as HTMLButtonElement).click() })
     await flush()
     expect(calls.find((call) => call.action === "get")?.body).toMatchObject({ id: NEWER, tenantId: TENANT_ID })
-    expect(container.textContent).toContain("Preview rollback")
+    expect([...container.querySelectorAll("button")].map(button => button.textContent?.trim())).toContain("Undo")
     expect(container.textContent).toContain("Rollback of Remediate benchmark findings")
   })
 
