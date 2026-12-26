@@ -1,3 +1,4 @@
+import { Verification } from "./Verification"
 import { useEffect, useRef, useState } from "react"
 import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "~/components/ui/dialog"
@@ -21,7 +22,7 @@ interface Props {
   policies: BaselinePolicy[]
   findings: Finding[]
   names: SettingNames
-  onClose: (id?: string) => void
+  onClose: (id?: string, checkedRun?: string) => void
   onApplied: (at: string) => void
 }
 
@@ -77,7 +78,8 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
       })
       if (assignmentError) setAssignmentResult(uiKnown(assignmentError))
       else if (assignment) setAssignmentResult(uiKnown(assignment.changeSet.summary))
-      setResult(changeSet)
+      const saved = await getDeployment(tenant, review.id).catch(() => null)
+      setResult(saved?.changeSet ?? changeSet)
       onApplied(new Date().toISOString())
     } catch (e) {
       // A lost response is not evidence that no write happened. Recovery and
@@ -101,7 +103,7 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
       setApplying(false)
     }
   }
-  return <Dialog open onOpenChange={open => { if (!open && !applying) onClose(confirmed.current ? review?.id : undefined) }}>
+  return <Dialog open onOpenChange={open => { if (!open && !applying) onClose(confirmed.current ? review?.id : undefined, result?.cisCheck?.runId) }}>
     <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-2xl">
       <DialogHeader>
         <DialogTitle>{ui("frameworks.hubFix")} · {tenant.name}</DialogTitle>
@@ -131,8 +133,8 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
         const outcome = result?.results[op.key]
         return <section key={op.key} className="space-y-2 text-sm">
           <h3 className="break-all font-medium">{op.name} {op.targetId}</h3>
-          <p>{ui("common.assignments")} · {op.retainedAssignments === null ? ui("frameworks.targetingUnavailable") :
-            op.retainedAssignments?.length ? op.retainedAssignments.map(item => assignmentText(item, labels, labels)).join(", ") : ui("common.unassigned")}</p>
+          {!result && <p>{ui("common.assignments")} · {op.retainedAssignments === null ? ui("frameworks.targetingUnavailable") :
+            op.retainedAssignments?.length ? op.retainedAssignments.map(item => assignmentText(item, labels, labels)).join(", ") : ui("common.unassigned")}</p>}
           <DiffList entries={op.diff} truncated={op.diffTruncated} names={names} />
           {[...op.warnings, ...op.irreversible].map((line, i) => <p key={i} className="text-amber-800">{uiKnown(line)}</p>)}
           {outcome && <p role="status">{ui(RESULT_LABELS[outcome.status])} {outcome.message && uiKnown(outcome.message)}</p>}
@@ -142,6 +144,7 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={assign} onChange={event => { setAssign(event.target.checked); change(initialChoice()) }} />{ui("frameworks.hubAssignCreated")}</label>
         {assign && <AssignmentPicker tenant={tenant} platform={platform} value={choice} change={change} />}
       </>}
+      <Verification check={result?.cisCheck} />
       {assignmentResult && <p role="status">{ui("common.assignments")} · {assignmentResult}</p>}
       {preview?.blockers.map(line => <p key={line} role="alert">{uiKnown(line)}</p>)}
       {incomplete && <p role="alert">{ui("frameworks.hubIncomplete")}</p>}
@@ -150,8 +153,8 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
       {applying && <p role="status">{ui("shared.applying")}</p>}
       {submitted && !applying && <p role="status">{result ? uiKnown(result.summary) : ui("frameworks.hubUnknown")}</p>}
       <DialogFooter className="flex-wrap gap-2">
-        <Button variant="outline" disabled={applying} onClick={() => onClose(confirmed.current ? review?.id : undefined)}>{ui("common.close")}</Button>
-        {review && <Button variant="outline" disabled={applying} onClick={() => onClose(review.id)}>{result?.status === "applied" ? ui("shared.rollbackPreview") : ui("cisRemediation.remediationHistory")}</Button>}
+        <Button variant="outline" disabled={applying} onClick={() => onClose(confirmed.current ? review?.id : undefined, result?.cisCheck?.runId)}>{ui("common.close")}</Button>
+        {review && <Button variant="outline" disabled={applying} onClick={() => onClose(review.id, result?.cisCheck?.runId)}>{result?.status === "applied" ? ui("shared.rollbackPreview") : ui("cisRemediation.remediationHistory")}</Button>}
         {!submitted && (error && !review ? <Button onClick={() => { setError(""); setRevision(n => n + 1) }}>{ui("common.retry")}</Button> :
           <Button disabled={(assign && !input.valid) || !preview || !!preview.blockers.length || incomplete || access.checking || !!issues.length} onClick={() => void confirm()}>{ui("shared.backUpAndApply")}</Button>)}
       </DialogFooter>

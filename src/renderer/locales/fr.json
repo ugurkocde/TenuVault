@@ -2011,6 +2011,8 @@
     "frameworkNameComparisonIsReady": "La comparaison avec {{frameworkName}} est prête."
   },
   "frameworks": {
+    "hubNoCheck": "Aucune comparaison. Vérifiez les accès et la place dans l’historique, puis relancez le même benchmark.",
+    "hubVerification": "Configuration et affectations après la modification. Application sur les appareils inconnue.",
     "hubBroad": "Je confirme les affectations sélectionnées pour tout le locataire.",
     "hubAssignCreated": "Choisir les affectations de toutes les nouvelles stratégies",
     "hubUnknown": "Vérifiez l’historique de correction avant de réessayer. Le résultat de l’écriture est inconnu.",
@@ -4844,6 +4846,7 @@
       "newBenchmarkPoliciesAreCreated": "Les nouvelles stratégies de benchmark sont créées sans affectations. Rien ne prend effet tant qu'un administrateur ne les affecte pas délibérément dans Intune. Les affectations ne sont jamais copiées dans ce processus.",
       "noRollbackWasCreatedFor": "Aucune restauration de l'état antérieur n'a été créée pour ce déploiement de benchmark. Affichez d'abord l'aperçu et créez-en une.",
       "onlyDeviatingFindingsDifferentOr": "Seuls les constats divergents (Différent ou Manquant) peuvent être corrigés. Les constats Présent ne nécessitent aucune modification et les constats Examiner nécessitent d'abord le choix d'un profil.",
+      "recordedBenchmarkVerification": "Vérification du benchmark enregistrée",
       "plannedABenchmarkDeployment": "Déploiement de benchmark planifié",
       "provideASourceVersionUp": "Indiquez une version source de 200 caractères au maximum.",
       "runTheComparisonAgainFrom": "Réexécutez la comparaison depuis cet écran après une application ou une restauration de l'état antérieur pour vérifier quels constats sont clos ou rétablis.",

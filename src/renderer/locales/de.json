@@ -2011,6 +2011,8 @@
     "frameworkNameComparisonIsReady": "Vergleich mit {{frameworkName}} ist fertig."
   },
   "frameworks": {
+    "hubNoCheck": "Noch kein Vergleich. Zugriff und Platz im Verlauf prüfen und denselben Benchmark erneut ausführen.",
+    "hubVerification": "Konfiguration und Zuweisungen nach der Änderung. Die Durchsetzung auf Geräten ist unbekannt.",
     "hubBroad": "Ich bestätige die ausgewählten mandantenweiten Zuweisungen.",
     "hubAssignCreated": "Zuweisungen für alle neuen Richtlinien auswählen",
     "hubUnknown": "Prüfen Sie vor einem erneuten Versuch den Behebungsverlauf. Das Schreibergebnis ist unbekannt.",
@@ -4844,6 +4846,7 @@
       "newBenchmarkPoliciesAreCreated": "Neue Benchmark-Richtlinien werden ohne Zuweisungen erstellt. Nichts wird wirksam, bis ein Administrator sie bewusst in Intune zuweist. Zuweisungen werden in diesem Ablauf nie kopiert.",
       "noRollbackWasCreatedFor": "Für diese Benchmark-Bereitstellung wurde kein Rollback erstellt. Rufen Sie zuerst eine Vorschau auf, und erstellen Sie eines.",
       "onlyDeviatingFindingsDifferentOr": "Nur abweichende Befunde (Unterschiedlich oder Fehlend) können behoben werden. Befunde mit dem Status \"Vorhanden\" erfordern keine Änderung, und Befunde mit dem Status \"Prüfen\" erfordern zuerst eine Profilauswahl.",
+      "recordedBenchmarkVerification": "Benchmark-Prüfung gespeichert",
       "plannedABenchmarkDeployment": "Benchmark-Bereitstellung geplant",
       "provideASourceVersionUp": "Geben Sie eine Quellversion mit höchstens 200 Zeichen an.",
       "runTheComparisonAgainFrom": "Führen Sie den Vergleich nach dem Anwenden oder einem Rollback auf dieser Seite erneut aus, um zu überprüfen, welche Befunde geschlossen oder wiederhergestellt wurden.",

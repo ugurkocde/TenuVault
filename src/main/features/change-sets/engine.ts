@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto"
 import { bindRestoreConnection } from "../../restore/dispatch"
 import { AuditEventType, AuditResult, AuditSeverity, type CreateAuditLogInput } from "../../../portal/lib/audit/types"
 import type { GraphCall } from "../../../portal/lib/policies/graph-restore"
@@ -90,6 +91,7 @@ export interface OperationInput {
 }
 
 export interface ApplyInput {
+  linkedCheckId?: string
   contentHash: string
   confirmed: boolean
   /**
@@ -829,7 +831,7 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
     const claimedFrom = record.status
     const claimedRecord = deps.records.update<ChangeSetRecord>(DOMAINS.changeSets, tenant, id, (current) => {
       if (current.status !== claimedFrom || current.contentHash !== record.contentHash || current.review?.decidedAt !== review.decidedAt) throw new FeatureError("The change set changed while the apply started. Review it again.", 409)
-      return { ...current, status: "applying", attempts: current.attempts + 1, backupChoice: current.backupChoice ?? backupChoice, lastError: null, summary: record.preChange ? "Retrying." : backupSkipped ? "Capturing the pre-change state before applying." : "Backing up before applying." }
+      return { ...current, ...(current.origin.workflow === "cis-remediation" ? { cisCheck: { runId: input.linkedCheckId ?? randomUUID(), state: "pending" as const } } : {}), status: "applying", attempts: current.attempts + 1, backupChoice: current.backupChoice ?? backupChoice, lastError: null, summary: record.preChange ? "Retrying." : backupSkipped ? "Capturing the pre-change state before applying." : "Backing up before applying." }
     }, { actor, reason: record.preChange ? "Retry started" : backupSkipped ? "Apply started without a pre-change backup" : "Apply started; running the pre-change backup" })
     claimed = claimedRecord!
     claimedAttempt = claimedRecord!.attempts
@@ -1034,6 +1036,13 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
       await recordApplyAudit(deps, tenant, latest, "failed", actor, message, claimedAttempt!, backupSkipped)
     }
     throw error
+  } finally {
+    if (claimedAttempt && deps.recheckCis) {
+      // Verification can never change the outcome of an already journaled write.
+      try {
+        if (getChangeSet(deps, tenant, id).cisCheck) await deps.recheckCis(tenant, id)
+      } catch { /* The persisted attempt remains resumable. */ }
+    }
   }
 }
 

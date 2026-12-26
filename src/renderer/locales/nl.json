@@ -2011,6 +2011,8 @@
     "frameworkNameComparisonIsReady": "Vergelijking met {{frameworkName}} is gereed."
   },
   "frameworks": {
+    "hubNoCheck": "Nog geen vergelijking. Controleer de toegang en ruimte in de geschiedenis en voer dezelfde benchmark opnieuw uit.",
+    "hubVerification": "Configuratie en toewijzingen na de wijziging. Toepassing op apparaten is onbekend.",
     "hubBroad": "Ik bevestig de geselecteerde toewijzingen voor de hele tenant.",
     "hubAssignCreated": "Toewijzingen kiezen voor alle nieuwe beleidsregels",
     "hubUnknown": "Controleer de herstelgeschiedenis voordat u het opnieuw probeert. Het schrijfresultaat is onbekend.",
@@ -4844,6 +4846,7 @@
       "newBenchmarkPoliciesAreCreated": "Nieuwe benchmarkbeleidsregels worden zonder toewijzingen gemaakt. Niets wordt van kracht totdat een beheerder ze bewust toewijst in Intune. Toewijzingen worden in deze procedure nooit gekopieerd.",
       "noRollbackWasCreatedFor": "Er is geen terugdraaiing gemaakt voor deze benchmarkimplementatie. Bekijk eerst een voorbeeld en maak er een.",
       "onlyDeviatingFindingsDifferentOr": "Alleen afwijkende bevindingen (Verschillend of Ontbrekend) kunnen worden verholpen. Voor bevindingen met Aanwezig is geen wijziging nodig en voor bevindingen met Controleren moet eerst een profiel worden gekozen.",
+      "recordedBenchmarkVerification": "Benchmarkcontrole opgeslagen",
       "plannedABenchmarkDeployment": "Benchmarkimplementatie gepland",
       "provideASourceVersionUp": "Geef een bronversie van maximaal 200 tekens op.",
       "runTheComparisonAgainFrom": "Voer de vergelijking na het toepassen of terugdraaien opnieuw uit vanaf dit scherm om te verifiëren welke bevindingen zijn gesloten of hersteld.",

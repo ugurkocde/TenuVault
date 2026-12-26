@@ -155,6 +155,13 @@ export type ChangeSetStatus =
  * `proposalId` and `preChange.captureId`, so progress updates never copy it into history.
  */
 export interface ChangeSetRecord extends ListedRecord {
+  cisCheck?: {
+    runId: string
+    state: "pending" | "unavailable" | "checked"
+    findings?: Array<Pick<import("../../../shared/frameworks/policies").Finding, "key" | "settingId" | "status"> & {
+      scope: Array<Pick<import("../../../shared/frameworks/policies").Observation, "policyName" | "targeting">>
+    }>
+  }
   status: ChangeSetStatus
   kind: "change" | "rollback"
   /** The workflow that created it and its record, for example { workflow: "promotion", recordId }. */

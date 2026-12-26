@@ -1,3 +1,5 @@
+import { recheck } from "../src/main/features/cis-remediation/recheck"
+import { getChangeSet } from "../src/main/features/change-sets/engine"
 import { loadWorkspace, saveWorkspace } from "../src/main/frameworks/workspaces"
 import { parsePolicies } from "../src/shared/frameworks/policies"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -621,4 +623,31 @@ describe("CIS remediation deploy", () => {
       .rejects.toThrow("at most 25")
     expect(context.tenant.calls).toEqual([])
   })
+})
+
+it("resumes a pending check once with the original pack and keeps a newer draft", async () => {
+  const context = setup()
+  const { deps } = context
+  const findings = [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Missing" })]
+  const assessment = { tenantId: TENANT_A, frameworkId: "cis-benchmarks", reference: "synthetic", runId: "origin", assessedAt: new Date().toISOString(), policyCount: 0, findings }
+  const pack = parsePolicies(policies)
+  saveWorkspace({ ...loadWorkspace(TENANT_A, "cis-benchmarks"), reference: "new draft", policies: pack.slice(1), history: [{ assessment, policies: pack }] })
+  const deployment = await planCisRemediation(deps, TENANT_A, { title: "Test", runId: assessment.runId, reference: assessment.reference, policies, findings, selectedFindingKeys: ["0:0"] }, "Admin")
+  const { approved } = await approveFlow(context, deployment.id)
+  const applied = await applyChangeSet(deps, TENANT_A, approved.id, { confirmed: true, contentHash: approved.contentHash }, "Admin")
+  expect(applied.cisCheck?.state).toBe("pending")
+  let reads = 0
+  const read = async () => {
+    reads++
+    return [{ ...pack[0]!, id: TENANT_A, targeting: { state: "unassigned" as const, targets: [], limitations: [] } }]
+  }
+  await recheck(deps, TENANT_A, approved.id, read)
+  await recheck(deps, TENANT_A, approved.id, read)
+  expect(reads).toBe(1)
+  expect(getChangeSet(deps, TENANT_A, approved.id).cisCheck).toMatchObject({ state: "checked", findings: [{ status: "Present", scope: [{ targeting: { state: "unassigned" } }] }] })
+  const saved = loadWorkspace(TENANT_A, "cis-benchmarks")
+  expect(saved.history).toHaveLength(2)
+  expect(saved.history[0]?.policies).toEqual(pack)
+  expect(saved.reference).toBe("new draft")
+  expect(saved.policies).toEqual(pack.slice(1))
 })

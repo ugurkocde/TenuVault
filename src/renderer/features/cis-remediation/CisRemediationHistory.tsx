@@ -1,3 +1,4 @@
+import { Verification } from "../cis-hub/Verification"
 import { type UiKey, uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
@@ -182,6 +183,7 @@ export function CisRemediationHistory({ tenant, focus, onApplied, canRemediate =
             {deployment.status === "blocked" && <p className="text-sm text-gray-600">{uiKnown(deployment.summary)}</p>}
             {detailError && <p role="alert" className="text-sm text-red-700">{detailError}</p>}
             {!shown && !detailError && deployment.changeSetId && <div className="h-12 animate-pulse rounded-2xl bg-gray-100" />}
+            <Verification check={shown?.rollbackChangeSet?.cisCheck ?? shown?.changeSet?.cisCheck} />
             {shown?.changeSet && <ChangeSetFlow changeSet={shown.changeSet} actions={deploymentActions(tenant, shown.deployment, canRemediate)} tenantName={tenant.name} onChanged={refresh} onApplied={applied} embedded settingNames={names} sourceLabel={deploymentReferenceLabel(shown.deployment.reference, tenantId, shown.deployment.benchmarkName)} intro={<p className="rounded-2xl bg-blue-50 px-4 py-3 text-sm text-gray-800">{shown.changeSet.operations.some(item => item.assignmentBase) ? ui("oib.manageAssignments") : deploymentImpactText(shown.deployment.items)}</p>} rollbackHint={ui("cisRemediation.rollbackChangeSetCreatedReview")} />}
             {shown?.rollbackChangeSet && <div className="space-y-2 border-t border-gray-100 pt-5">
               <p className="text-sm font-medium text-gray-900">{ui("common.rollback")}</p>

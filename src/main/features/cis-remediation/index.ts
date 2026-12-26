@@ -1,3 +1,4 @@
+import { startRechecks } from "./recheck"
 import { assignCreated, assignmentChoice, assignmentScope, observedTarget, planAssignments } from "./assignments"
 import type { RouteModule } from "../../api/host"
 import type { FeatureDeps } from "../deps"
@@ -75,12 +76,19 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const targetFingerprint = hashField(body, "targetFingerprint")
       if (body.confirm !== true) throw new FeatureError("Confirmation is required.")
       await approveCisRemediation(deps, tenantId, id, { contentHash, targetFingerprint }, actor)
-      const applied = await applyCisRemediation(deps, tenantId, id, { contentHash, targetFingerprint, confirmed: true }, actor)
-      if (!assignment || applied.changeSet.status !== "applied") return applied
+      // Share one comparison across a verified create and its linked assignment.
+      const pending: string[] = []
+      const batch = { ...deps, recheckCis: async (_tenant: string, set: string) => { pending.push(set) } }
       try {
-        return { ...applied, assignment: await assignCreated(context, assignment, applied) }
-      } catch (e) {
-        return { ...applied, assignmentError: e instanceof Error ? e.message : String(e) }
+        const applied = await applyCisRemediation(batch, tenantId, id, { contentHash, targetFingerprint, confirmed: true }, actor)
+        if (!assignment || applied.changeSet.status !== "applied") return applied
+        try {
+          return { ...applied, assignment: await assignCreated({ ...context, deps: batch }, assignment, applied) }
+        } catch (e) {
+          return { ...applied, assignmentError: e instanceof Error ? e.message : String(e) }
+        }
+      } finally {
+        for (const set of pending) await deps.recheckCis?.(tenantId, set).catch(() => undefined)
       }
     },
     approve: async (context) => {
@@ -107,4 +115,4 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
   })
 }
 
-export function start(_deps: FeatureDeps): () => void { return () => undefined }
+export const start = startRechecks

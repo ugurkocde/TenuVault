@@ -202,7 +202,7 @@ export interface LandscapeProgress { read: number; total: number; policyName: st
 /** Re-reads of one policy whose settings do not match its reported count before the read fails. */
 const SETTINGS_REREADS = 2
 
-async function landscape(token: string, onProgress?: (progress: LandscapeProgress) => void, beforeNetwork?: () => void): Promise<LandscapePolicy[]> {
+export async function landscape(token: string, onProgress?: (progress: LandscapeProgress) => void, beforeNetwork?: () => void): Promise<LandscapePolicy[]> {
   // Expanding settings severely reduces Graph's page size. Read the policy list first,
   // then each settings collection with bounded concurrency and its own continuation.
   beforeNetwork?.()

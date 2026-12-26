@@ -2011,6 +2011,8 @@
     "frameworkNameComparisonIsReady": "{{frameworkName}} karşılaştırması hazır."
   },
   "frameworks": {
+    "hubNoCheck": "Henüz karşılaştırma yok. Erişimi ve geçmiş alanını kontrol edip aynı değerlendirmeyi yeniden çalıştırın.",
+    "hubVerification": "Değişiklik sonrası yapılandırma ve atamalar. Cihazlarda uygulanıp uygulanmadığı bilinmiyor.",
     "hubBroad": "Seçili kiracı genelindeki atamaları onaylıyorum.",
     "hubAssignCreated": "Tüm yeni ilkeler için atama seçin",
     "hubUnknown": "Yeniden denemeden önce düzeltme geçmişini kontrol edin. Yazma sonucu bilinmiyor.",
@@ -4844,6 +4846,7 @@
       "newBenchmarkPoliciesAreCreated": "Yeni kıyaslama ilkeleri atama olmadan oluşturulur. Bir yönetici bunları Intune'da bilinçli olarak atayana kadar hiçbir şey yürürlüğe girmez. Bu akışta atamalar hiçbir zaman kopyalanmaz.",
       "noRollbackWasCreatedFor": "Bu kıyaslama dağıtımı için geri alma oluşturulmadı. Önce önizlemesini yapıp bir tane oluşturun.",
       "onlyDeviatingFindingsDifferentOr": "Yalnızca sapan bulgular (\"Farklı\" veya \"Eksik\") düzeltilebilir. \"Mevcut\" durumundaki bulgular için değişiklik gerekmez, \"İncele\" durumundaki bulgular için ise önce bir profil seçimi gerekir.",
+      "recordedBenchmarkVerification": "Karşılaştırma doğrulaması kaydedildi",
       "plannedABenchmarkDeployment": "Bir kıyaslama dağıtımı planlandı",
       "provideASourceVersionUp": "En fazla 200 karakterlik bir kaynak sürümü girin.",
       "runTheComparisonAgainFrom": "Hangi bulguların kapandığını veya eski durumuna döndüğünü doğrulamak için değişiklikleri uyguladıktan veya geri aldıktan sonra karşılaştırmayı bu ekrandan yeniden çalıştırın.",

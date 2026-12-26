@@ -107,5 +107,5 @@ export async function assignCreated(context: ActionContext, spec: OibAssignmentS
   if (preview.operations.some(op => op.diff.length || op.assignments?.current?.length !== 0 || !op.assignments.proposed.length)) throw changed()
   const { contentHash, targetFingerprint } = preview
   await approveCisRemediation(deps, tenantId, child.id, { contentHash, targetFingerprint }, actor)
-  return applyCisRemediation(deps, tenantId, child.id, { contentHash, targetFingerprint, confirmed: true }, actor)
+  return applyCisRemediation(deps, tenantId, child.id, { contentHash, targetFingerprint, confirmed: true, linkedCheckId: changeSet.cisCheck?.runId }, actor)
 }

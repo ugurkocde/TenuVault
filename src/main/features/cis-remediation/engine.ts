@@ -339,7 +339,7 @@ export async function approveCisRemediation(deps: FeatureDeps, tenantId: string,
   return approveChangeSet(deps, tenantId, deployment.changeSetId, input, actor)
 }
 
-export async function applyCisRemediation(deps: FeatureDeps, tenantId: string, id: string, input: { contentHash: string; targetFingerprint?: string; confirmed: boolean }, actor: string | null): Promise<{ deployment: Stored<CisRemediationRecord>; changeSet: Stored<ChangeSetRecord> }> {
+export async function applyCisRemediation(deps: FeatureDeps, tenantId: string, id: string, input: { contentHash: string; targetFingerprint?: string; linkedCheckId?: string; confirmed: boolean }, actor: string | null): Promise<{ deployment: Stored<CisRemediationRecord>; changeSet: Stored<ChangeSetRecord> }> {
   requireCisBenchmarksEnabled(tenantId)
   const deployment = getCisRemediation(deps, tenantId, id)
   if (!deployment.changeSetId) throw new FeatureError("This benchmark deployment is blocked. Resolve its findings and plan again.", 409)

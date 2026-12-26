@@ -1504,7 +1504,19 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
       <AssignmentDialog tenant={selectedTenant} target={assignmentTarget} close={id => { setAssignmentTarget(undefined); if (id) setRemediationFocus({ id, at: Date.now() }) }} />}
     {canRemediate && selectedTenant && assessment && fix?.runId === assessment.runId && !historical &&
       <FixDialog tenant={selectedTenant} assessment={assessment} policies={policies} findings={fix.findings} names={settingNames}
-        onApplied={setAppliedAt} onClose={id => { setFix(null); if (id) setRemediationFocus({ id, at: Date.now() }) }} />}
+        onApplied={setAppliedAt} onClose={(id, checkedRun) => {
+          setFix(null)
+          if (id) setRemediationFocus({ id, at: Date.now() })
+          if (checkedRun) void workspaceRequest("workspace-load").then(saved => {
+            if (shownAssessment.current !== assessment) return
+            setWorkspace(saved)
+            const checked = saved.history.find(item => item.assessment.runId === checkedRun)
+            if (!checked) return
+            reset()
+            setAssessment(checked.assessment)
+            setAppliedAt(null)
+          }).catch(() => setHistoryNotice(ui("frameworks.theNewResultsAreSaved")))
+        }} />}
     {isCis && !cisPreview && <CisCertificationNote />}
     {(contentStage === "setup" || contentStage === "results") && selectedTenant && credentials && <CisRemediationHistory canRemediate={canRemediate} tenant={selectedTenant} focus={remediationFocus} onApplied={setAppliedAt} />}
     {isCis && contentStage === "results" && savedBlock}

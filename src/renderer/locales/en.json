@@ -2011,6 +2011,8 @@
     "frameworkNameComparisonIsReady": "{{frameworkName}} comparison is ready."
   },
   "frameworks": {
+    "hubNoCheck": "No comparison yet. Check access and history space, then run the same benchmark again.",
+    "hubVerification": "Configuration and assignments after the change. Device enforcement is unknown.",
     "hubBroad": "I confirm the selected tenant-wide assignments.",
     "hubAssignCreated": "Choose assignments for all new policies",
     "hubUnknown": "Check remediation history before retrying. The write outcome is unknown.",
@@ -4844,6 +4846,7 @@
       "newBenchmarkPoliciesAreCreated": "New benchmark policies are created with no assignments. Nothing takes effect until an administrator assigns them deliberately in Intune. Assignments are never copied in this flow.",
       "noRollbackWasCreatedFor": "No rollback was created for this benchmark deployment. Preview and create one first.",
       "onlyDeviatingFindingsDifferentOr": "Only deviating findings (Different or Missing) can be remediated. Present findings need no change and Review findings need a profile choice first.",
+      "recordedBenchmarkVerification": "Recorded benchmark verification",
       "plannedABenchmarkDeployment": "Planned a benchmark deployment",
       "provideASourceVersionUp": "Provide a source version up to 200 characters.",
       "runTheComparisonAgainFrom": "Run the comparison again from this screen after an apply or rollback to verify which findings closed or recovered.",

@@ -2011,6 +2011,8 @@
     "frameworkNameComparisonIsReady": "La comparación con {{frameworkName}} está lista."
   },
   "frameworks": {
+    "hubNoCheck": "Sin comparación. Compruebe el acceso y el espacio en el historial y repita el mismo benchmark.",
+    "hubVerification": "Configuración y asignaciones tras el cambio. Se desconoce la aplicación en dispositivos.",
     "hubBroad": "Confirmo las asignaciones seleccionadas para todo el inquilino.",
     "hubAssignCreated": "Elegir asignaciones para todas las directivas nuevas",
     "hubUnknown": "Revise el historial de correcciones antes de reintentar. Se desconoce el resultado de la escritura.",
@@ -4844,6 +4846,7 @@
       "newBenchmarkPoliciesAreCreated": "Las directivas de benchmark nuevas se crean sin asignaciones. Nada entra en vigor hasta que un administrador las asigne deliberadamente en Intune. Las asignaciones nunca se copian en este flujo.",
       "noRollbackWasCreatedFor": "No se creó ninguna reversión para esta implementación de benchmark. Obtenga primero la vista previa de una y créela.",
       "onlyDeviatingFindingsDifferentOr": "Solo se pueden corregir los hallazgos divergentes (Diferente o Ausente). Los hallazgos con el estado Presente no necesitan cambios y los que tienen el estado Revisar necesitan primero la elección de un perfil.",
+      "recordedBenchmarkVerification": "Verificación del benchmark guardada",
       "plannedABenchmarkDeployment": "Se planificó una implementación de benchmark",
       "provideASourceVersionUp": "Indique una versión de origen de 200 caracteres como máximo.",
       "runTheComparisonAgainFrom": "Vuelva a ejecutar la comparación desde esta pantalla después de aplicar o revertir para verificar qué hallazgos se cerraron o se recuperaron.",
