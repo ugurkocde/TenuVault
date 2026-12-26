@@ -2011,6 +2011,9 @@
     "frameworkNameComparisonIsReady": "La comparaison avec {{frameworkName}} est prête."
   },
   "frameworks": {
+    "hubNote": "Note locale",
+    "hubDue": "Échéance",
+    "hubWork": "Suivi",
     "hubNoCheck": "Aucune comparaison. Vérifiez les accès et la place dans l’historique, puis relancez le même benchmark.",
     "hubVerification": "Configuration et affectations après la modification. Application sur les appareils inconnue.",
     "hubBroad": "Je confirme les affectations sélectionnées pour tout le locataire.",

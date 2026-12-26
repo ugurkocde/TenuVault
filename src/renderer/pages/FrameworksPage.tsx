@@ -1,5 +1,7 @@
 import { AssignmentDialog, type AssignmentTarget } from "../features/cis-hub/AssignmentPicker"
 import { FixDialog } from "../features/cis-hub/FixDialog"
+import { FindingWork } from "../features/cis-hub/FindingWork"
+import { workKey, type CisWork } from "../../shared/frameworks/cis-work"
 import { CisFindingRow, targetingText } from "../features/cis-hub/CisFindingRow"
 import { CisHome, TrendSparkline } from "../features/cis-hub/CisHome"
 import { type UiKey, UiText, uiKnown, uiLanguage, uiLocale, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
@@ -886,6 +888,15 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
   function showAllFindings() { setFilter("All"); setFindingFilter(NO_FINDING_FILTER); setPage(0) }
   const allDeviatingSelected = deviatingKeys.every(key => selected.has(key))
   function selectAllDeviating() { setSelected(old => new Set([...old, ...deviatingKeys])); setPreview(false); setConfirmed(false) }
+  function findingWork(finding: Finding, run: Assessment) {
+    const key = workKey(policies, finding)
+    if (!key) return null
+    const saved = workspace?.work?.entries[key]
+    const save = (work: CisWork) => void perform(ui("common.save"), async () => {
+      setWorkspace(await workspaceRequest("workspace-cis-work", { runId: run.runId, findingKey: finding.key, work }))
+    })
+    return <FindingWork key={JSON.stringify([run.runId, key, saved])} saved={saved} busy={!!busy} save={canUse(plan, "baselineAllPlatforms") && !historical ? save : undefined} />
+  }
   const exceptions = workspace?.exceptions
   const recommendationLists = workspace?.recommendationLists
   // Exception dates are local dates; today is read once per render.
@@ -1462,7 +1473,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
             <span className="rounded-full bg-gray-100 px-2 py-0.5 text-xs tabular-nums text-gray-600">{ui("frameworks.countFindings", { count: group.total })}</span>
             <span className="text-xs text-gray-500">{statusMixLabel(group.counts)}</span>
           </h4>
-          <div className="mt-1 divide-y divide-gray-100">{group.findings.map(f => <CisFindingRow key={f.key} finding={f} names={settingNames} onAssign={canRemediate && !historical ? policyId => setAssignmentTarget({ runId: assessment.runId, findingKey: f.key, platform: policies[f.policyIndex]!.platforms, policyId }) : undefined} onFix={canRemediate && !historical && !outOfDate ? () => setFix({ runId: assessment.runId, findings: [f] }) : undefined} excluded={excludedKeys.has(f.key)} recommendations={recommendationsForFinding(policies, f)} disabled={!!busy || !!creation || historical} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}</div>
+          <div className="mt-1 divide-y divide-gray-100">{group.findings.map(f => <CisFindingRow key={f.key} finding={f} work={findingWork(f, assessment)} names={settingNames} onAssign={canRemediate && !historical ? policyId => setAssignmentTarget({ runId: assessment.runId, findingKey: f.key, platform: policies[f.policyIndex]!.platforms, policyId }) : undefined} onFix={canRemediate && !historical && !outOfDate ? () => setFix({ runId: assessment.runId, findings: [f] }) : undefined} excluded={excludedKeys.has(f.key)} recommendations={recommendationsForFinding(policies, f)} disabled={!!busy || !!creation || historical} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}</div>
         </section>)}</div> : <>
         <div className="space-y-2">{findings.slice(page * 50, (page + 1) * 50).map(f => <FindingRow key={f.key} finding={f} disabled={!!busy || !!creation || historical || (!!framework.comparisonOnly && framework.id !== "cis-benchmarks")} remediable={framework.id === "cis-benchmarks"} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}</div>
         {findings.length > 50 && <div className="mt-4 flex items-center justify-between gap-3"><button className={button} disabled={page === 0} onClick={() => setPage(page - 1)}>{ui("common.previous")}</button><span className="text-sm text-gray-500">{ui("common.pagePageOfPages", { page: page + 1, pages: Math.ceil(findings.length / 50) })}</span><button className={button} disabled={(page + 1) * 50 >= findings.length} onClick={() => setPage(page + 1)}>{ui("common.next")}</button></div>}

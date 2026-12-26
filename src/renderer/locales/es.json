@@ -2011,6 +2011,9 @@
     "frameworkNameComparisonIsReady": "La comparación con {{frameworkName}} está lista."
   },
   "frameworks": {
+    "hubNote": "Nota local",
+    "hubDue": "Fecha límite",
+    "hubWork": "Seguimiento",
     "hubNoCheck": "Sin comparación. Compruebe el acceso y el espacio en el historial y repita el mismo benchmark.",
     "hubVerification": "Configuración y asignaciones tras el cambio. Se desconoce la aplicación en dispositivos.",
     "hubBroad": "Confirmo las asignaciones seleccionadas para todo el inquilino.",

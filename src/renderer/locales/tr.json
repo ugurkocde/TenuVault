@@ -2011,6 +2011,9 @@
     "frameworkNameComparisonIsReady": "{{frameworkName}} karşılaştırması hazır."
   },
   "frameworks": {
+    "hubNote": "Yerel not",
+    "hubDue": "Son tarih",
+    "hubWork": "Takip",
     "hubNoCheck": "Henüz karşılaştırma yok. Erişimi ve geçmiş alanını kontrol edip aynı değerlendirmeyi yeniden çalıştırın.",
     "hubVerification": "Değişiklik sonrası yapılandırma ve atamalar. Cihazlarda uygulanıp uygulanmadığı bilinmiyor.",
     "hubBroad": "Seçili kiracı genelindeki atamaları onaylıyorum.",

@@ -2011,6 +2011,9 @@
     "frameworkNameComparisonIsReady": "Vergelijking met {{frameworkName}} is gereed."
   },
   "frameworks": {
+    "hubNote": "Lokale notitie",
+    "hubDue": "Vervaldatum",
+    "hubWork": "Opvolging",
     "hubNoCheck": "Nog geen vergelijking. Controleer de toegang en ruimte in de geschiedenis en voer dezelfde benchmark opnieuw uit.",
     "hubVerification": "Configuratie en toewijzingen na de wijziging. Toepassing op apparaten is onbekend.",
     "hubBroad": "Ik bevestig de geselecteerde toewijzingen voor de hele tenant.",

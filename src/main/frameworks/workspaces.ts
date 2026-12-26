@@ -1,3 +1,4 @@
+import { validWorkLog, type WorkLog } from "../../shared/frameworks/cis-work"
 import type { KeyValueStore } from '../storage/secure-store'
 import { parsePolicies, record, type Assessment, type BaselinePolicy } from '../../shared/frameworks/policies'
 import { validateRecommendationList, type RecommendationList } from '../../shared/frameworks/cis-manual'
@@ -23,6 +24,7 @@ export interface FrameworkWorkspace {
   /** Lists downloaded with delivered packs, one per benchmark, version and Level, held once and never copied into history. */
   recommendationLists?: RecommendationList[]
   exceptions?: CisException[]
+  work?: WorkLog
   /**
    * CIS Benchmarks only: digests of the policies of each pack the delivery service delivered to
    * this tenant (cis-delivered.ts). Written by cis-fetch-pack only, never by a workspace save.
@@ -48,6 +50,7 @@ export function loadWorkspace(tenant: string, framework: string): FrameworkWorks
     const storedList = value.recommendationList !== undefined ? validateRecommendationList(value.recommendationList) : undefined
     if (value.recommendationLists !== undefined && !Array.isArray(value.recommendationLists)) throw new Error()
     const storedLists = Array.isArray(value.recommendationLists) ? value.recommendationLists.map(list => validateRecommendationList(list)) : undefined
+    if (value.work !== undefined && !validWorkLog(value.work)) throw new Error()
     const storedExceptions = value.exceptions !== undefined ? validateExceptions(value.exceptions) : undefined
     const storedDelivered = value.deliveredPacks !== undefined ? validateDeliveredPacks(value.deliveredPacks) : undefined
     // Stored policies reparse under the workspace limit saveWorkspace enforced, not the

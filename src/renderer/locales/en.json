@@ -2011,6 +2011,9 @@
     "frameworkNameComparisonIsReady": "{{frameworkName}} comparison is ready."
   },
   "frameworks": {
+    "hubNote": "Local note",
+    "hubDue": "Due date",
+    "hubWork": "Follow-up",
     "hubNoCheck": "No comparison yet. Check access and history space, then run the same benchmark again.",
     "hubVerification": "Configuration and assignments after the change. Device enforcement is unknown.",
     "hubBroad": "I confirm the selected tenant-wide assignments.",

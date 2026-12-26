@@ -2011,6 +2011,9 @@
     "frameworkNameComparisonIsReady": "Vergleich mit {{frameworkName}} ist fertig."
   },
   "frameworks": {
+    "hubNote": "Lokale Notiz",
+    "hubDue": "Fälligkeitsdatum",
+    "hubWork": "Nachverfolgung",
     "hubNoCheck": "Noch kein Vergleich. Zugriff und Platz im Verlauf prüfen und denselben Benchmark erneut ausführen.",
     "hubVerification": "Konfiguration und Zuweisungen nach der Änderung. Die Durchsetzung auf Geräten ist unbekannt.",
     "hubBroad": "Ich bestätige die ausgewählten mandantenweiten Zuweisungen.",

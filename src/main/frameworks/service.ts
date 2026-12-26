@@ -1,5 +1,6 @@
 import { approvalSignal, approvalMessage } from "../../shared/intune/approval"
 import { assignmentEvidence, type AssignmentEvidence } from "../../shared/frameworks/evidence"
+import { validWork, workKey } from "../../shared/frameworks/cis-work"
 import { loadWorkspace, saveWorkspace, deleteWorkspace, keepReadLists, pruneHistory, recordAssessment, recordCreation, workspaceCapacity, workspaceView, type FrameworkWorkspace } from "./workspaces"
 import { HISTORY_FULL_MESSAGE, KEEP_NEWEST_ASSESSMENTS, MAX_WORKSPACE_HISTORY } from "../../shared/frameworks/workspace-history"
 import { tenantLabel, workspaceExportCSV, workspaceExportJSON, workspaceHistoryJSON } from "../../shared/compliance/export"
@@ -631,7 +632,25 @@ export async function handleFramework(body: RecordJson): Promise<unknown> {
         if (jobGeneration(tenantKey, frameworkId) === before || attempt >= 2) return { workspace, activeJob: running }
       }
     }
+    if (body.action === "workspace-cis-work") {
+      if (body.frameworkId !== "cis-benchmarks") throw new FrameworkError("Select a tenant and framework.")
+      const { authorizeFrameworkTenant } = await import("./native")
+      await authorizeFrameworkTenant(tenantKey, true)
+    }
     const workspace = loadWorkspace(body.tenantId, body.frameworkId)
+    if (body.action === "workspace-cis-work") {
+      const entries = workspace.history.filter(item => item.assessment.runId === body.runId)
+      const entry = entries[0]
+      const finding = entry?.assessment.findings.find(item => item.key === body.findingKey)
+      const key = entry && finding && workKey(entry.policies, finding)
+      if (!key || entries.length !== 1 || !validWork(body.work)) throw new FrameworkError("The finding could not be updated.")
+      const { owner, due, note } = body.work
+      const log = workspace.work ??= { version: 1, entries: {} }
+      if (!owner.trim() && !due && !note.trim()) delete log.entries[key]
+      else log.entries[key] = { owner: owner.trim(), due, note: note.trim() }
+      saveWorkspace(workspace)
+      return workspaceView(workspace)
+    }
     if (["workspace-pdf", "workspace-csv", "workspace-json", "workspace-cis-pdf"].includes(body.action)) {
       const exported = await exportWorkspace(body, workspace)
       if (body.save !== "dialog") return exported
