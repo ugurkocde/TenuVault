@@ -340,9 +340,9 @@ describe("CIS Benchmarks route", () => {
     expect(stepper).not.toBeNull()
     // The number shows once: in the marker. The label carries it only for screen readers.
     const visible = (item: Element) => [...item.querySelectorAll(":scope > span:not([aria-hidden])")].map((span) => [...span.childNodes].filter((node) => !(node instanceof Element && node.classList.contains("sr-only"))).map((node) => node.textContent).join("")).join("")
-    expect([...stepper!.querySelectorAll("li")].map(visible)).toEqual(["Load benchmark", "Compare with tenant", "Review results"])
-    expect([...stepper!.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["1Step 1: Load benchmark", "2Step 2: Compare with tenant", "3Step 3: Review results"])
-    expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Load benchmark")
+    expect([...stepper!.querySelectorAll("li")].map(visible)).toEqual(["Assess", "Understand", "Remediate", "Verify"])
+    expect([...stepper!.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["1Step 1: Assess", "2Step 2: Understand", "3Step 3: Remediate", "4Step 4: Verify"])
+    expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Assess")
     const heading = [...container.querySelectorAll("h1")].find((item) => item.textContent === "CIS Benchmarks")
     expect(heading?.className).toContain("text-4xl")
     expect(heading?.className).toContain("font-light")

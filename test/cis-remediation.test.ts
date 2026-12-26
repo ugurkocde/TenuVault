@@ -52,7 +52,7 @@ describe("CIS remediation deploy", () => {
     expect(context.tenant.writeCount()).toBe(0)
   })
 
-  it("previews with no write calls, honest offline notice and per policy in-place exposure", async () => {
+  it("previews with no write calls, live planning notice and per policy in-place exposure", async () => {
     const context = setup()
     const existing = context.tenant.addPolicy({ name: "Tenant Alpha", settings: [setting(DEF_A, "fake-off")], assignments: [{ id: "a1", source: "direct", target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }] })
     const deployment = await planCisRemediation(context.deps, TENANT_A, { title: "Deploy", reference: "synthetic 1.0", policies, findings: [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Different", observed: [{ policyId: existing.id as string, policyName: "Tenant Alpha", value: null }] })], selectedFindingKeys: ["0:0"] }, "Admin")
@@ -61,7 +61,7 @@ describe("CIS remediation deploy", () => {
     expect(context.tenant.writeCount()).toBe(writesBefore)
     expect(context.tenant.calls.filter((call) => call.method !== "GET")).toEqual([])
     expect(preview.offlineNotice).toBe(OFFLINE_PREVIEW_NOTICE)
-    expect(preview.changeSet.notice).toContain("not a tenant dry run")
+    expect(preview.changeSet.notice).toContain("reads current tenant policies")
     expect(preview.policies[0]).toMatchObject({ inPlace: true, assignedExposure: true, assignmentCount: 1 })
     expect(preview.policies[0]!.note).toContain("keeps that broad exposure")
     expect(preview.unassignedNotice).toContain("no assignments")

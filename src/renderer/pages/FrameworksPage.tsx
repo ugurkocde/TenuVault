@@ -1,3 +1,5 @@
+import { CisFindingRow, targetingText } from "../features/cis-hub/CisFindingRow"
+import { CisHome, TrendSparkline } from "../features/cis-hub/CisHome"
 import { type UiKey, UiText, uiKnown, uiLanguage, uiLocale, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { TenantPrompt } from "../components/TenantPrompt"
 import { packCoverage, UNSUPPORTED } from "../../shared/frameworks/coverage"
@@ -14,12 +16,12 @@ import { certifiedScopeLines, cisDisclosures, manualRemediation, recommendationR
 import { convertKit, readKitZip, suggestedKitBenchmark, type KitConversion, type KitFile, type KitLevel } from "../../shared/frameworks/cis-kit"
 import { parseDenominatorList, type DenominatorEntry } from "../../shared/frameworks/cis-coverage"
 import { distinctExclusions, excludedFindingKeys, exceptionsByHeadline, headlineBasisNote, headlineLabel, levelHeadline, listedExceptions, readinessFor } from "../../shared/frameworks/cis-readiness"
-import { recommendationLabel, recommendationsForFinding, recommendationTotals, type PackRecommendation, type RecommendationResult } from "../../shared/frameworks/cis-recommendations"
+import { recommendationsForFinding, recommendationTotals, type RecommendationResult } from "../../shared/frameworks/cis-recommendations"
 import { filterManualItems, recommendationResultView, type RecommendationResultFilter } from "../../shared/frameworks/recommendation-filter"
 import { exceptionKey, isActive, localDate } from "../../shared/frameworks/cis-exceptions"
-import { benchmarkTitle, cisExportFileName, deviatingFindingKeys, isCertifiedAssessment, isSelectableFinding, knownSettingName, packBenchmarkName, referenceDisplayName, groupFindingsByPolicy, groupObservationsByValue, policyDisplayName, settingDisplayName } from "../../shared/frameworks/cis-display"
+import { benchmarkTitle, cisExportFileName, deviatingFindingKeys, isCertifiedAssessment, isSelectableFinding, knownSettingName, packBenchmarkName, referenceDisplayName, groupFindingsByPolicy, policyDisplayName, settingDisplayName } from "../../shared/frameworks/cis-display"
 import { cisFlowSteps, cisStage, isKitPackReference, kitLevelForPolicy, packSettingCount } from "../../shared/frameworks/cis-flow"
-import { cisDriftSignals, cisReadinessTrend, exclusionUse, sparklineSegments, trendChangeText, trendGroups, trendRate, type CisTrendPoint } from "../../shared/frameworks/cis-trend"
+import { cisDriftSignals, cisReadinessTrend, exclusionUse, trendChangeText, trendGroups, trendRate } from "../../shared/frameworks/cis-trend"
 import { cisPortfolioRows, portfolioBenchmarks, portfolioMembers, portfolioRate, type CisPortfolioEntry } from "../../shared/frameworks/cis-portfolio"
 import { parseRecommendationList, type ManualItemView, type RecommendationList } from "../../shared/frameworks/cis-manual"
 import { cisReadinessCsv, cisReadinessJson } from "../features/shared/governance-export"
@@ -33,7 +35,7 @@ import { coverageLabel, exclusionNote, exclusionsLabel, levelCheckLabel, rateTex
 import { startBackgroundTask, useBackgroundTask } from "../lib/background-tasks"
 import { noteCisJobStarted, refreshCisJobs } from "../lib/cis-jobs"
 import { cachedCisCatalog, rememberCisCatalog } from "../lib/cis-catalog-cache"
-import { parsePolicies, remediationPayload, rootMatches, type Assessment, type BaselinePolicy, type Finding, type Observation } from "../../shared/frameworks/policies"
+import { parsePolicies, remediationPayload, rootMatches, type Assessment, type BaselinePolicy, type Finding } from "../../shared/frameworks/policies"
 import { summarizeSetting } from "../../shared/frameworks/setting-summary"
 import { CIS_FRAMEWORKS, upgradeMessage, type Plan } from "../../shared/plans"
 import type { AssessJobSnapshot, ExportFile } from "../../main/frameworks/service"
@@ -127,26 +129,6 @@ function formatExpiryDate(value: string): string {
 function formatLocaleDateTime(value: string): string {
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString(uiLocale(), { dateStyle: "medium", timeStyle: "short" })
-}
-function TrendSparkline({ points, level }: { points: CisTrendPoint[]; level: KitLevel }) {
-  const ui = useUiText()
-  const width = 120
-  const height = 28
-  const pad = 3
-  const segments = sparklineSegments(points, level)
-  const valid = segments.flat()
-  if (!valid.length) return <span className="text-xs text-gray-500">{ui("common.notAvailable")}</span>
-  const maxIndex = Math.max(points.length - 1, 1)
-  const coordFor = (index: number) => {
-    const value = trendRate(points[index]!.levels.find(entry => entry.level === level)!)!
-    const x = pad + (index / maxIndex) * (width - pad * 2)
-    const y = pad + (1 - value) * (height - pad * 2)
-    return { x, y }
-  }
-  return <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={ui("frameworks.passRateTrendSparkline")} className="inline-block align-middle">
-    {segments.filter(segment => segment.length > 1).map((segment, segmentIndex) => <polyline key={segmentIndex} fill="none" stroke="currentColor" strokeWidth="1.5" points={segment.map(index => { const coord = coordFor(index); return `${coord.x},${coord.y}` }).join(" ")} />)}
-    {valid.map(index => { const coord = coordFor(index); return <circle key={index} cx={coord.x} cy={coord.y} r="2" fill="currentColor" /> })}
-  </svg>
 }
 /** An export button: ordinary for every framework, gated for licensed CIS content. */
 function ExportButton({ framework, plan, disabled, onClick, children }: { framework: Framework; plan: Plan | null; disabled: boolean; onClick: () => void; children: React.ReactNode }) {
@@ -722,12 +704,13 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
       if (assessment && !saved.history.some(entry => entry.assessment.runId === assessment.runId)) { setPolicies(saved.policies); setReference(saved.reference); reset() }
     })
   }
-  function startCisAssessment() {
+  function startCisAssessment() { runPack({ policies, reference }) }
+  function runPack(capturedPack: CisRunPack) {
     if (!isCis || cisRun || !credentials) return
-    const tenantId = credentials.tenantId
-    const appId = credentials.appId
-    const capturedPack: CisRunPack = { policies, reference }
-    void trackCisJob(capturedPack, async () => (await request<{ jobId: string }>({ action: "assess-start", tenantId, appId, frameworkId: framework.id, reference: capturedPack.reference, policies: capturedPack.policies })).jobId)
+    void trackCisJob(capturedPack, () => startJob(capturedPack))
+  }
+  async function startJob(pack: CisRunPack) {
+    return (await request<{ jobId: string }>({ action: "assess-start", tenantId: credentials?.tenantId, appId: credentials?.appId, frameworkId: framework.id, reference: pack.reference, policies: pack.policies })).jobId
   }
   /**
    * Follows one assessment job until it finishes. A re-run leaves the shown results in place
@@ -776,8 +759,8 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
             return
           }
           setPolicies(installPack.policies); setReference(installPack.reference)
-          // A re-run over shown results keeps the finding filters; a first run starts unfiltered.
-          if (!shownAssessment.current) { setFilter("All"); setFindingFilter(NO_FINDING_FILTER) }
+          // A re-run over shown results keeps the finding filters; a first run prioritizes outstanding work.
+          if (!shownAssessment.current) { setFilter(completed.findings.some(f => f.status !== "Present") ? "Open" : "All"); setFindingFilter(NO_FINDING_FILTER) }
           setHistorical(false); setSelected(new Set()); setPreview(false); setConfirmed(false); setCreation(null); setPage(0)
           setSetupRequested(false)
           setRevealedRunId(completed.runId)
@@ -848,7 +831,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
     element?.scrollIntoView?.({ behavior: "smooth", block: "start" })
   }, [scrollTarget])
   const scrollTo = (target: "results" | "exclusions" | "saved") => setScrollTarget({ target, at: Date.now() })
-  async function loadDeliveredPack(benchmark: CisBenchmark, level: 1 | 2) {
+  async function loadDeliveredPack(benchmark: CisBenchmark, level: 1 | 2, start = false) {
     setPackRetry({ benchmark, level })
     await perform(ui("frameworks.loadingBenchmarkPack"), async () => {
       const result = await request<{ benchmark: string; version: string; level: number; reference: string; policyCount: number; settingCount: number }>({ action: "cis-fetch-pack", tenantId: credentials?.tenantId, frameworkId: framework.id, benchmark: benchmark.id, version: benchmark.version, level })
@@ -857,6 +840,9 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
       const saved = await workspaceRequest("workspace-load")
       setWorkspace(saved); setPolicies(saved.policies); setReference(saved.reference || result.reference)
       setPackRetry(null)
+      if (start && mountedRef.current && saved.reference === result.reference && !saved.capacity.full) {
+        await trackCisJob({ policies: saved.policies, reference: saved.reference }, () => startJob(saved))
+      }
     }, "load")
   }
   /** CIS content exports built in the renderer follow the same plan rule as the main process. */
@@ -886,7 +872,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
   const shownFindingFilter: FindingFilter = { ...findingFilter, level: levels.includes(findingFilter.level as KitLevel) ? findingFilter.level : 0 }
   const searching = shownFindingFilter.query.trim() !== "" || shownFindingFilter.level !== 0
   const searched = assessment ? filterFindings(assessment.findings, policies, shownFindingFilter, findingText) : []
-  const findings = searched.filter(f => filter === "All" || f.status === filter)
+  const findings = searched.filter(f => filter === "All" || (filter === "Open" ? f.status !== "Present" : f.status === filter))
   const deviatingKeys = deviatingFindingKeys(findings)
   // Selections hidden by the search, level or status filter still count for bulk actions, so they are named there.
   const hiddenSelected = new Set(hiddenSelectedKeys(selected, findings))
@@ -972,6 +958,17 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
   // The saved run the results show; its View read-only would show it again. A saved entry counts as
   // shown only when it is the one entry with the shown run's id, date and reference, so an ambiguous
   // match never disables opening a run that is not on screen.
+  function openSaved(entry: WorkspaceView["history"][number]) {
+    reset()
+    setSetupRequested(false)
+    setLoadedKitLevel(null)
+    setPolicies(entry.policies)
+    setReference(entry.assessment.reference)
+    setAssessment(entry.assessment)
+    setCreation(entry.creation ?? null)
+    setHistorical(true)
+    if (isCis) scrollTo("results")
+  }
   const isShownEntry = (entry: { assessment: Assessment }) => !!assessment && entry.assessment.runId === assessment.runId && entry.assessment.assessedAt === assessment.assessedAt && entry.assessment.reference === assessment.reference
   const shownEntries = isCis && contentStage === "results" && workspace ? workspace.history.filter(isShownEntry) : []
   const savedHistoryRows = workspace?.history.map((entry, index) => { const shown = shownEntries.length === 1 && shownEntries[0] === entry; return <div key={`${entry.assessment.runId}:${index}`} className="mt-3 flex flex-wrap items-center gap-3 border-t pt-3 text-sm">
@@ -979,7 +976,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
     {shown && <span className="inline-flex shrink-0 items-center rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-700">{ui("frameworks.shown")}</span>}
     <span className="min-w-0 flex-1">{isCis ? formatLocaleDateTime(entry.assessment.assessedAt) : entry.assessment.assessedAt} · {isCis ? referenceDisplayName(entry.assessment.reference, packBenchmarkName(entry.policies)) : entry.assessment.reference}{isCis && trendByRun.get(entry.assessment.runId)?.levels.length ? ` · ${(levels => levels.map(level => levels.length > 1 ? ui("common.levelLevelRate", { level: level.level, rate: rateText(trendRate(level)) }) : rateText(trendRate(level))).join(", "))(trendByRun.get(entry.assessment.runId)!.levels)}` : ""} · {ui("frameworks.countFindings2", { count: entry.assessment.findings.length })}{entry.creation ? ` · ${ui("frameworks.countCreationOutcomes", { count: entry.creation.results.length })}` : ""}</span>
     <span className="ml-auto flex shrink-0 flex-wrap justify-end gap-3">
-      <button className={button} disabled={!!busy || shown} {...(shown ? { title: ui("frameworks.alreadyShown"), "aria-label": ui("frameworks.viewReadOnlyAlreadyShown") } : {})} onClick={() => { reset(); setSetupRequested(false); setLoadedKitLevel(null); setPolicies(entry.policies); setReference(entry.assessment.reference); setAssessment(entry.assessment); setCreation(entry.creation ?? null); setHistorical(true); if (isCis) scrollTo("results") }}>{ui("frameworks.viewReadOnly")}</button>
+      <button className={button} disabled={!!busy || shown} {...(shown ? { title: ui("frameworks.alreadyShown"), "aria-label": ui("frameworks.viewReadOnlyAlreadyShown") } : {})} onClick={() => openSaved(entry)}>{ui("frameworks.viewReadOnly")}</button>
       {!isCis && <ExportButton framework={framework} plan={plan} disabled={!!busy} onClick={() => exportSaved("json", entry.assessment.runId)}>{ui("common.exportJson")}</ExportButton>}
       <button className={button} disabled={!!busy} onClick={async () => { if (await confirm({ title: ui("frameworks.deleteSavedAssessment"), description: ui("frameworks.deleteThisSavedAssessment"), confirmLabel: ui("common.delete"), destructive: true })) void perform(ui("frameworks.deletingAssessment"), async () => { const saved = await workspaceRequest("workspace-delete-assessment", { runId: entry.assessment.runId }); setWorkspace(saved); setPolicies(saved.policies); setReference(saved.reference); reset() }) }}>{ui("common.delete")}</button>
     </span>
@@ -1051,17 +1048,23 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
       <div><p className="text-xs uppercase tracking-widest text-gray-500">{uiKnown(framework.publisher)} · {uiKnown(framework.kind)}</p><h1 className={standalone ? "mt-2 text-4xl font-light tracking-tight text-gray-900" : "mt-2 text-3xl font-semibold tracking-tight text-gray-950"}>{uiKnown(framework.name)}</h1><p className="mt-2 text-gray-600">{uiKnown(framework.description)}</p></div>
       {framework.source && <a href={framework.source} target="_blank" rel="noreferrer" className={button}>{ui("common.source")} <ExternalLink className="h-4 w-4" aria-hidden="true" /></a>}
     </div>
-    {isCis && (cisPreview ? <CisBenchmarksPreview className="mt-5" /> : <CisCertificationNote />)}
+    {cisPreview && <CisBenchmarksPreview className="mt-5" />}
+    {standalone && cisAllowed && cisCatalog?.length && workspace && !openRequest && (contentStage === "setup" || historical) ?
+      <CisHome catalog={cisCatalog} trend={trend.filter(point => workspace.history.some(item => item.assessment.runId === point.runId && item.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase()))} full={historyFull} disabled={!!busy || !!cisRun || !!pendingJob}
+        open={id => {
+          const entry = workspace.history.find(item => item.assessment.runId === id && item.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase())
+          if (entry) openSaved(entry)
+        }} assess={(benchmark, level) => { setSetupRequested(true); void loadDeliveredPack(benchmark, level, true) }} /> : null}
     {isCis && <nav aria-label={ui("frameworks.cisBenchmarksProgress")} className="mt-6">
       <ol className="flex flex-wrap gap-2">
-        {cisFlowSteps(policies.length > 0, !!assessment, !!cisRun, contentStage === "setup").map(item => {
+        {cisFlowSteps(cisRun || contentStage !== "results" ? "assess" : outOfDate ? "verify" : selected.size ? "remediate" : "understand").map(item => {
           const content = <>
             {item.state === "complete" ? <Check className="h-4 w-4" aria-hidden="true" /> : <span aria-hidden="true" className="flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-xs font-semibold">{item.step}</span>}
-            <span><span className="sr-only">{ui("frameworks.stepStep", { step: item.step })}{" "}</span>{uiKnown(item.label)}</span>
+            <span><span className="sr-only">{ui("frameworks.stepStep", { step: item.step })}{" "}</span>{ui(({ assess: "frameworks.hubAssess", understand: "frameworks.hubUnderstand", remediate: "frameworks.hubRemediate", verify: "settings.verify" } as const)[item.name])}</span>
           </>
           // Review results opens the results whenever there are results to review.
           return <li key={item.step} {...(item.state === "current" ? { "aria-current": "step" as const } : {})} className={cn("inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-medium", item.state === "complete" ? "border-transparent bg-green-50 text-green-800" : item.state === "current" ? "border-transparent bg-primary text-primary-foreground" : "border-gray-200 bg-white text-gray-500")}>
-            {item.step === 3 && assessment ? <button type="button" className="inline-flex items-center gap-2" onClick={() => setSetupRequested(false)}>{content}</button> : content}
+            {item.name === "understand" && assessment ? <button type="button" className="inline-flex items-center gap-2" onClick={() => setSetupRequested(false)}>{content}</button> : content}
           </li>
         })}
       </ol>
@@ -1440,7 +1443,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
           {levels.length > 1 && <FilterSelect label={ui("frameworks.filterByLevel")} value={String(shownFindingFilter.level)} onChange={level => { setFindingFilter(old => ({ ...old, level: Number(level) as FindingFilter["level"] })); setPage(0) }} options={[{ value: "0", label: ui("frameworks.allLevels") }, ...levels.map(level => ({ value: String(level), label: ui("frameworks.levelLevel", { level }) }))]} />}
           {searching && <button type="button" className="text-sm font-medium text-gray-700 underline" onClick={() => { setFindingFilter(NO_FINDING_FILTER); setPage(0) }}>{ui("common.clearSearch")}</button>}
         </div>
-        <div className="mb-2 flex flex-wrap items-center gap-2"><FilterChips label={ui("frameworks.filterAssessmentFindings")} value={filter} onChange={status => { setFilter(status); setPage(0) }} options={["All", "Present", "Missing", "Different", "Review"].map(status => ({ value: status, label: uiKnown(status), count: searched.filter(f => status === "All" || f.status === status).length }))} />
+        <div className="mb-2 flex flex-wrap items-center gap-2"><FilterChips label={ui("frameworks.filterAssessmentFindings")} value={filter} onChange={status => { setFilter(status); setPage(0) }} options={[...(isCis ? ["Open"] : []), "All", "Present", "Missing", "Different", "Review"].map(status => ({ value: status, label: uiKnown(status), count: searched.filter(f => status === "All" || (status === "Open" ? f.status !== "Present" : f.status === status)).length }))} />
           <span aria-live="polite" className="ml-auto text-sm text-gray-500">{isCis || searching ? ui("frameworks.shownOfTotalFindings", { shown: findings.length, total: assessment.findings.length }) : ""}</span>
           {isCis && deviatingKeys.length > 0 && (historical
             ? <span role="note" className="text-sm text-gray-600">{ui("frameworks.readOnlyRunAgainTo")}</span>
@@ -1461,7 +1464,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
         {!findings.length && <p role="status" className="py-6 text-center text-sm text-gray-500">{searching ? ui("frameworks.noFindingsMatchTheSearch") : ui("common.noFindingsInThisCategory")}</p>}
         {readiness && selected.size > 0 && <div role="region" aria-label={ui("frameworks.selectedFindings")} className="sticky bottom-4 z-10 mt-4 flex flex-wrap items-center gap-3 rounded-3xl border border-gray-200 bg-white px-5 py-3 shadow-lg">
           <span className="text-sm font-medium text-gray-800">{ui("common.countSelected", { count: selected.size })}{hiddenSelectedText && <span className="font-normal text-amber-800">, {hiddenSelectedText} <button type="button" className="font-medium underline" onClick={showAllFindings}>{ui("frameworks.showAllFindings")}</button></span>}</span>
-          <span className="text-xs text-gray-500">{ui("frameworks.remediateThemUnderRemediateOr")}</span>
+          <button type="button" className={primary} onClick={() => document.getElementById("cis-deploy-title")?.focus()}>{ui("cisRemediation.remediateOrDeployFromThese")}</button>
           <span className="ml-auto flex gap-2">
             {!allDeviatingSelected && <button type="button" className={button} disabled={!!busy || historical} onClick={selectAllDeviating}>{ui("frameworks.selectAllDeviatingDeviatingKeys", { deviatingKeysCount: deviatingKeys.length })}</button>}
             <button type="button" className={button} disabled={!!busy || historical} onClick={() => { setSelected(new Set()); setPreview(false); setConfirmed(false) }}>{ui("common.clear")}</button>
@@ -1491,6 +1494,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
         : <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t pt-4"><p className="text-sm text-gray-600">{ui("frameworks.countMissingRootSettingsSelected", { count: chosen.length })} · {ui("common.countNewPolicies", { count: payloads.length })}{hiddenSelectedText && ` · ${hiddenSelectedText}`}</p><button className={primary} disabled={!chosen.length || !!busy || !!creation || historical} onClick={() => { setPreview(true); setConfirmed(false) }}>{ui("frameworks.previewRecommendedPolicies")}</button></div>}
       </>}
     </section>}
+    {isCis && !cisPreview && <CisCertificationNote />}
     {(contentStage === "setup" || contentStage === "results") && selectedTenant && credentials && <CisRemediationHistory tenant={selectedTenant} focus={remediationFocus} onApplied={setAppliedAt} />}
     {isCis && contentStage === "results" && savedBlock}
     {framework.id === CIS_BENCHMARKS_ID && contentStage === "results" && portfolioCard}
@@ -1502,13 +1506,6 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
   </div>
 }
 
-
-function targetingText(observation: Observation): string {
-  if (!observation.targeting || observation.targeting.state === "unavailable") return uiText("frameworks.targetingUnavailable")
-  if (observation.targeting.state === "unassigned") return uiText("frameworks.targetingUnassigned")
-  if (observation.targeting.state === "review") return uiText("frameworks.targetingAssignedNeedsReview")
-  return uiText("frameworks.targetingAssigned")
-}
 
 /** One Level's recommendation results with search over ID, title, setting IDs and setting names, and result chips. */
 function RecommendationResultList({ level, items, names }: { level: number; items: RecommendationResult[]; names: SettingNames }) {
@@ -1572,44 +1569,6 @@ function ManualList({ level, state, items, fallback, fallbackUrl }: { level: num
     </details>)}
       {!shown.length && <p className="py-3 text-center text-sm text-gray-500">{manual ? ui("frameworks.noManualItemsMatchThe") : ui("frameworks.noItemsMatchTheSearch")}</p>}</div>
   </>
-}
-
-/**
- * One CIS finding. Settings and choices show their display names from `names` when they were read,
- * with the raw setting id as secondary text; without names the raw values stay as they are.
- * `selectable` is false while a run streams partial results, which cannot be selected yet.
- */
-function CisFindingRow({ finding, recommendations, checked, disabled, onChange, excluded = false, names, selectable = true }: { finding: Finding; recommendations: PackRecommendation[]; checked: boolean; disabled: boolean; onChange: () => void; excluded?: boolean; names: SettingNames; selectable?: boolean }) {
-  const ui = useUiText()
-  const recommendation = recommendations.length > 2 ? ui("frameworks.recommendationAndCountMoreRecommendations", { recommendation: recommendationLabel(recommendations.slice(0, 1)), count: recommendations.length - 1 }) : recommendationLabel(recommendations)
-  const colors = { Present: "bg-green-50 text-green-800", Missing: "bg-amber-50 text-amber-900", Different: "bg-red-50 text-red-800", Review: "bg-gray-100 text-gray-700" }
-  const recommendedLines = summarizeSetting(finding.recommended, names)
-  const groups = groupObservationsByValue(finding.observed, finding.recommended)
-  const settingName = settingDisplayName(finding.settingId, names)
-  return <div className="flex items-start gap-3 py-2.5">
-    {/* A finding that can never be selected keeps the checkbox width, so every title starts at the same place. */}
-    {selectable && (isSelectableFinding(finding)
-      ? <input type="checkbox" aria-label={ui("frameworks.selectFindingSettingNameFrom", { settingName, policyName: finding.policyName })} checked={checked} disabled={disabled} onChange={onChange} className="mt-1 h-4 min-h-0 w-4 shrink-0" />
-      : <span aria-hidden="true" data-checkbox-spacer="" className="mt-1 h-4 w-4 shrink-0" />)}
-    <details className="group min-w-0 flex-1"><summary className="flex cursor-pointer list-none items-center gap-2.5 text-sm [&::-webkit-details-marker]:hidden">
-        <span className={`w-[5.5rem] shrink-0 rounded-full px-2 py-0.5 text-center text-xs font-medium ${colors[finding.status]}`}>{uiKnown(finding.status)}</span>
-        {excluded && <span className="shrink-0 rounded-full bg-gray-200 px-2.5 py-0.5 text-xs font-medium text-gray-700">{ui("common.excluded")}</span>}
-        <span className="min-w-0 flex-1">
-          {recommendation && <span title={recommendation} className="block truncate font-medium text-gray-900">{recommendation}</span>}
-          <span className={recommendation ? "block truncate text-xs text-gray-600" : "block truncate font-medium text-gray-800"}>{settingName}</span>
-          <span title={finding.settingId} className="block truncate font-mono text-[11px] leading-4 text-gray-400">{finding.settingId}</span>
-        </span>
-        <ChevronDown className="h-4 w-4 shrink-0 text-gray-400 motion-safe:transition-transform group-open:rotate-180" aria-hidden="true" />
-      </summary>
-      {recommendations.length > 0 && <div className="mt-3"><p className="mb-1.5 text-xs font-semibold text-gray-600">{ui("frameworks.recommendations")}</p><ul className="space-y-0.5 text-xs leading-5 text-gray-700">{recommendations.map(item => <li key={item.id}><span className="font-medium">{item.id}</span> {item.title}</li>)}</ul></div>}
-      <div className="mt-3 grid gap-x-6 gap-y-4 pb-2 lg:grid-cols-2">
-        <div><p className="mb-1.5 text-xs font-semibold text-gray-600">{ui("common.recommendedConfiguration")}</p><ul className="space-y-1 border-l-2 border-gray-200 pl-3 text-xs leading-5 text-gray-700">{recommendedLines.map((line, index) => <li key={index} className="whitespace-pre-wrap break-words">{settingLine(line)}</li>)}</ul></div>
-        <div><p className="mb-1.5 text-xs font-semibold text-gray-600">{ui("common.observedPoliciesAndConfiguration")}</p>{groups.length ? <div className="divide-y divide-gray-100">{groups.map(group => <div key={group.key} className="py-2 text-xs first:pt-0 last:pb-0"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="min-w-0 truncate font-medium text-gray-800" title={group.policyNames.join(", ")}>{group.policyNames.join(", ")}</span>{group.observations.length > 1 && <span className="text-gray-500">{ui("frameworks.observationsCountPoliciesWithThis", { observationsCount: group.observations.length })}</span>}<span className={`ml-auto shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ${group.matchesRecommended ? "bg-green-50 text-green-800" : "bg-red-50 text-red-800"}`}>{group.matchesRecommended ? ui("frameworks.matchesRecommended") : ui("frameworks.differs")}</span></div><ul className="mt-1.5 space-y-0.5 leading-5 text-gray-700">{summarizeSetting(group.value, names).map((line, index) => <li key={index} className="whitespace-pre-wrap break-words">{settingLine(line)}</li>)}</ul><p className="mt-1 text-gray-500">{targetingText(group.observations[0]!)}</p></div>)}</div> : <p className="text-xs leading-5 text-gray-600">{ui("frameworks.noMatchingRootSettingFound")}</p>}</div>
-      </div>
-      <details className="mt-3"><summary className="cursor-pointer text-xs font-medium text-gray-600">{ui("frameworks.rawGraphValues")}</summary><div className="mt-3 grid gap-3 xl:grid-cols-2"><div><p className="mb-2 text-xs font-semibold text-gray-600">{ui("common.recommendedConfiguration")}</p><pre className="max-h-72 overflow-auto rounded-2xl bg-gray-50 p-3 text-xs">{JSON.stringify(finding.recommended, null, 2)}</pre></div><div><p className="mb-2 text-xs font-semibold text-gray-600">{ui("common.observedPoliciesAndConfiguration")}</p><pre className="max-h-72 overflow-auto rounded-2xl bg-gray-50 p-3 text-xs">{finding.observed.length ? JSON.stringify(finding.observed, null, 2) : ui("frameworks.noMatchingRootSettingFound")}</pre></div></div></details>
-      
-    </details>
-  </div>
 }
 
 function FindingRow({ finding, checked, disabled, onChange, remediable = false }: { finding: Finding; checked: boolean; disabled: boolean; onChange: () => void; remediable?: boolean }) {

@@ -218,19 +218,19 @@ describe("CIS Benchmarks results across navigation", () => {
     expect(levelSummary(container)).toContain("100%")
   })
 
-  it("goes back to the results from setup through the Review results step", async () => {
+  it("goes back to the results from setup through the Understand step", async () => {
     appInfo.mockResolvedValue({ internalCisBenchmarks: true })
     stubService({})
     const { container } = render()
     await flush()
     await act(async () => { buttonNamed(container, "New assessment")!.click() })
     expect(results(container)).toBeNull()
-    // Setup over the results: the loaded pack makes Compare with tenant the current step, not Review results.
-    expect(container.querySelector('nav[aria-label="CIS Benchmarks progress"] [aria-current="step"]')?.textContent).toBe("2Step 2: Compare with tenant")
+    // Setup over the results: Assess remains the current step, not Understand.
+    expect(container.querySelector('nav[aria-label="CIS Benchmarks progress"] [aria-current="step"]')?.textContent).toBe("1Step 1: Assess")
     // The Assessment coverage panel is information: neutral, not the blue the app remaps to coral.
     const coverage = [...container.querySelectorAll("details")].find(item => item.querySelector("summary")?.textContent?.includes("Assessment coverage"))
     for (const element of [coverage!, ...coverage!.querySelectorAll("svg, summary + div")]) expect(element.getAttribute("class")).not.toMatch(/blue/)
-    const review =[...container.querySelectorAll('nav[aria-label="CIS Benchmarks progress"] button')].find(item => item.textContent?.includes("Review results"))
+    const review =[...container.querySelectorAll('nav[aria-label="CIS Benchmarks progress"] button')].find(item => item.textContent?.includes("Understand"))
     expect(review).toBeDefined()
     await act(async () => { (review as HTMLButtonElement).click() })
     expect(results(container)).not.toBeNull()

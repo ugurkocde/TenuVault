@@ -41,7 +41,7 @@ export function CisRemediationPanel({ tenant, assessment, policies, reference, s
     } catch (error) { showFeaturePlanError(error); toast(error instanceof Error ? uiKnown(error.message) : ui("cisRemediation.planningFailed"), "error") } finally { setBusy(false) }
   }
   return <section aria-labelledby="cis-deploy-title" className="mt-5 rounded-3xl border-2 border-blue-200 bg-white p-7">
-    <h2 id="cis-deploy-title" className="text-xl font-medium tracking-tight">{ui("cisRemediation.remediateOrDeployFromThese")}</h2>
+    <h2 id="cis-deploy-title" tabIndex={-1} className="text-xl font-medium tracking-tight">{ui("cisRemediation.remediateOrDeployFromThese")}</h2>
     <p className="mt-2 text-sm text-gray-600">{readOnly ? ui("cisRemediation.theseAreSavedResultsRun") : ui("cisRemediation.selectDeviatingFindingsAboveTo")}{" "}{ui("cisRemediation.missingFindingsAndWholeBenchmark")}</p>
     <CisRemediationLimits className="mt-4 rounded-2xl bg-gray-50 px-4 py-3" />
     <div className="mt-4 flex flex-wrap gap-3">

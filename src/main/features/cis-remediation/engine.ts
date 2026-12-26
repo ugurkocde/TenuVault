@@ -26,7 +26,7 @@ import type { GraphCall } from "../../../portal/lib/policies/graph-restore"
  * to the same-name fingerprint an approval checks again before writing.
  */
 
-export const OFFLINE_PREVIEW_NOTICE = "This preview is an offline comparison against the last assessment. It is not a tenant dry run: approval and apply read the tenant again, and a changed tenant stops the apply before anything is written."
+export const OFFLINE_PREVIEW_NOTICE = "Planning uses the saved assessment and reads current tenant policies. Approval and apply check them again. A change stops deployment. Device behavior is not simulated."
 export const UNASSIGNED_NOTICE = "New benchmark policies are created with no assignments. Nothing takes effect until an administrator assigns them deliberately in Intune. Assignments are never copied in this flow."
 export const RECOMPARE_NOTICE = "Run the comparison again from this screen after an apply or rollback to verify which findings closed or recovered."
 
