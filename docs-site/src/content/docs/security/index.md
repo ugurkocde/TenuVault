@@ -22,7 +22,7 @@ TenuVault Desktop connects directly to Microsoft and the storage you choose. It 
 
 ## How TenuVault connects to your tenant
 
-TenuVault runs on your computer. It connects directly to Microsoft for tenant operations and uses TenuVault services for features such as licensing and optional settings sharing.
+TenuVault runs on your computer. It connects directly to Microsoft for tenant operations and uses TenuVault services for features such as licensing and CIS Benchmarks content.
 
 1. **Choose how to connect.** With **TenuVault app**, an admin approves access for your tenant. With **Your own app registration**, you can [create a registration](/getting-started/app-registration/) or [sign in with an existing one](/getting-started/connect-tenant/).
 2. **You sign in as yourself.** When you add a tenant, you sign in with your own admin account. The sign-in opens in your system browser on Windows and macOS, so you can use a separate admin account rather than the one signed in to the computer.
@@ -61,7 +61,7 @@ TenuVault talks to tenuvault.com for license checks, the App Backup capture chec
 | The client ID of your app registration | When a license key is activated or refreshed for a tenant you are signed in to, so the license can be shared with that tenant's other admins. |
 | A random installation ID | Each activation and refresh. It is generated on your machine and identifies this installation, not you. |
 | Your operating system (Windows or macOS) and the TenuVault version | When a tenant is activated, and with organization license checks. The App Backup capture check also names them, in its standard `User-Agent` header. |
-| The signed entitlement from your last license check | On Pro and MSP, when you open the CIS Benchmarks page or load a benchmark. It contains your license key ID, the activation ID, the tenant ID, the installation ID and your plan. See [CIS Benchmarks content](/security/data-flows/#cis-benchmarks-content). |
+| The signed entitlement from your last license check | When you open the CIS Benchmarks page or load a benchmark on Pro or MSP, and when you buy during or after a trial. It contains your license key ID, the activation ID, the tenant ID, the installation ID and your plan. See [CIS Benchmarks content](/security/data-flows/#cis-benchmarks-content). |
 | A Microsoft ID token for your sign-in | When a license is shared with your tenant, or when you use a license your organization shared. The token contains identity claims such as your name and user principal name. The licensing service verifies it with Microsoft's public signing keys to confirm which tenant and app registration you signed in to, and does not store it. |
 | Your public IP address | As with any web request. The licensing service uses it only to rate limit requests. |
 | That an App Backup installer capture is starting | Each time you select **Start backup** in App Backup on Windows. The request carries one random value made for it, and no Microsoft token, tenant ID, license key or installation ID. See [Capture check](/security/data-flows/#capture-check). |
