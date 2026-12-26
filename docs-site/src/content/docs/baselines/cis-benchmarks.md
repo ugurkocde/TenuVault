@@ -92,7 +92,7 @@ On a current assessment, click **Fix** beside a finding or select several findin
 
 Choose groups only if you intend to assign the new policies. The selection applies to every new policy in the dialog. Review included and excluded groups and any filters. **All devices** and **All users** each require explicit acknowledgement. To change scope later, expand the finding and select **Manage assignments** for the relevant policy. Review the merged scope, including any targets you explicitly removed.
 
-Confirm once with **Back up and apply**. The app checks the reviewed change against the live tenant, backs up before writing, records the writes and reads back the result. A changed target requires fresh review. For separate approval, use **Remediate or deploy from these results** and open the plan in **Remediation history**.
+Confirm once with **Back up and fix**. The app checks the reviewed change against the live tenant, backs up before writing, records the writes and reads back the result. A changed target requires fresh review. For separate approval, choose **Review step by step** in the dialog to open the plan in **Remediation history**.
 
 Assignments requested with a new policy run as a separate linked change after the app verifies the new policy ID. If access is missing, check the permission named in the result and review assignments separately. A verified policy can still be unassigned.
 

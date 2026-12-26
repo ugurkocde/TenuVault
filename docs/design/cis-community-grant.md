@@ -2,6 +2,10 @@
 
 This is a proposed delivery contract. Until the service returns a usable grant and catalog, the desktop shows the existing Community preview. No grant is bundled with the app.
 
+## Discover availability
+
+The existing unauthenticated HTTPS `GET /api/desktop-license/health` response can include the optional top-level field `"cisCommunityAssessment": true`. Only the JSON boolean true enables grant requests. Missing, false, malformed or unreachable health responses leave the preview in place. The desktop shares this check with organization licensing, refuses redirects and caches the result in memory for two minutes. It requests no sign-in proof for Community assessment and sends nothing to the grant endpoint until a positive answer. This capability flag does not authorize downloads.
+
 ## Issue a grant
 
 The desktop sends `POST /cis/v1/assessment-grant` to the built-in licensing origin over HTTPS, with JSON and an eight-second timeout. It refuses redirects. The desktop checks the selected Community tenant and signed-in account before requesting proof and again before using the response.
