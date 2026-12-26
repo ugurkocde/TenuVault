@@ -99,7 +99,7 @@ export async function planAssignments(context: ActionContext, spec: OibAssignmen
   return deps.records.update<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId, record.id, row => ({ ...row, changeSetId: set.id }), { actor, reason: "Froze the benchmark deployment into a change set" })!
 }
 
-export async function reviewCreated(context: ActionContext, spec: OibAssignmentSpec, applied: Awaited<ReturnType<typeof applyCisRemediation>>) {
+export async function reviewCreated(context: ActionContext, spec: OibAssignmentSpec, applied: Awaited<ReturnType<typeof applyCisRemediation>>, refresh = false) {
   const { deployment, changeSet } = applied
   const targets = changeSet.operations.flatMap((op, index) => {
     if (op.action !== "create") return []
@@ -107,6 +107,9 @@ export async function reviewCreated(context: ActionContext, spec: OibAssignmentS
     if (result?.status !== "verified" || !result.objectId || !result.readBackHash) throw changed()
     return [{ id: result.objectId, keys: deployment.items[index]!.findingKeys, created: true, base: result.readBackHash }]
   })
+  // Only an explicit continuation gets a new preview. The automatic path
+  // remains bound to the hash of the verified create and an empty scope.
+  if (refresh) for (const target of targets) target.base = (await currentScope(context, target.id)).base
   return planAssignments(context, spec, targets, { assignmentOf: deployment.id, runId: deployment.runId, reference: deployment.reference })
 }
 

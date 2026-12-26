@@ -127,7 +127,7 @@ export interface Observation {
 }
 
 /** Reads what one operation would change in the target and fingerprints it. */
-export async function observe(graph: GraphCall, type: IntuneType, operation: { action: OperationAction; targetId: string | null; name: string }, memo?: ListingMemo, cisCreate?: Item | null): Promise<Observation> {
+export async function observe(graph: GraphCall, type: IntuneType, operation: { action: OperationAction; targetId: string | null; name: string }, memo?: ListingMemo, cisCreate?: Item | null, created?: ReadonlySet<string>): Promise<Observation> {
   if (operation.action === "create") {
     const ids = await sameNameIds(graph, type, operation.name, memo)
     const fingerprint = operationFingerprint("create", { snapshot: null, sameNameIds: ids })
@@ -151,6 +151,7 @@ export async function observe(graph: GraphCall, type: IntuneType, operation: { a
     }
     const wanted = (cisCreate.settings as Item[]).map(s => s.settingInstance as Item)
     const matches = (await policies).flatMap(policy => {
+      if (created?.has(String(policy.id).toLowerCase())) return []
       const settings = (policy.settings as Item[]).map(s => s.settingInstance as Item)
         .filter(live => wanted.some(w => w.settingDefinitionId === live.settingDefinitionId))
       if (!settings.length) return []

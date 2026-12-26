@@ -1,3 +1,6 @@
+import { abandonedDialog, rejectChangeSet } from "../change-sets/engine"
+import { syncCisRemediationOutcome } from "./engine"
+import { tenantWriteLabel, writeGeneration } from "../write-lock"
 import { assessPolicySet, cisBenchmarksAllowed, landscape, requireDeliveredCisPolicies, tokenFor } from "../../frameworks/service"
 import { loadWorkspace, saveWorkspace, workspaceCapacity } from "../../frameworks/workspaces"
 import { policyDigest } from "../../frameworks/cis-delivered"
@@ -20,16 +23,22 @@ async function readTenant(tenantId: string, appId: string, guard: () => void) {
 export async function recheck(deps: FeatureDeps, tenantId: string, id: string, read = readTenant) {
   const set = deps.records.get<ChangeSetRecord>(DOMAINS.changeSets, tenantId, id)
   const check = set?.cisCheck
-  if (!set || !check || check.state !== "pending" || set.origin.workflow !== "cis-remediation" || !set.origin.recordId) return
+  if (!set || set.status === "applying" || tenantWriteLabel(tenantId) || !check || check.state !== "pending" || set.origin.workflow !== "cis-remediation" || !set.origin.recordId) return
   const deployment = deps.records.get<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId, set.origin.recordId)
   if (!deployment || deployment.tenantId !== tenantId || deployment.changeSetId !== (set.rollbackOf ?? id)) return
   const { runId } = check
+  const generation = writeGeneration(tenantId)
+  const outdated = () => {
+    const latest = deps.records.get<ChangeSetRecord>(DOMAINS.changeSets, tenantId, id)
+    return generation !== writeGeneration(tenantId) || tenantWriteLabel(tenantId) || latest?.status === "applying" ||
+      latest?.cisCheck?.runId !== runId || latest.cisCheck.state !== "pending"
+  }
   const complete = (result: Check) => deps.records.update<ChangeSetRecord>(DOMAINS.changeSets, tenantId, id,
     row => row.cisCheck?.runId === runId ? { ...row, cisCheck: result } : row,
     { actor: null, reason: "Recorded benchmark verification" })
   let reason: Check["reason"] = "pack"
   const guard = () => {
-    if (!cisBenchmarksAllowed(tenantId) || !canRead(deps, tenantId)) throw new Error()
+    if (outdated() || !cisBenchmarksAllowed(tenantId) || !canRead(deps, tenantId)) throw new Error()
   }
   if (!canRead(deps, tenantId)) return
   try {
@@ -66,10 +75,13 @@ export async function recheck(deps: FeatureDeps, tenantId: string, id: string, r
       .map(({ key, settingId, status, observed }) => ({ key, settingId, status, scope: observed.map(({ policyName, targeting }) => ({ policyName, targeting })) }))
     complete({ runId, state: "checked", findings })
   } catch (error) {
-    if (!canRead(deps, tenantId)) return
+    if (outdated() || !canRead(deps, tenantId)) return
     const failures = (check.failures ?? 0) + 1
     if (error instanceof Error && "status" in error && [401, 403].includes(Number(error.status))) reason = "access"
-    complete({ runId, state: reason === "read" && failures < 3 ? "pending" : "unavailable", reason, failures })
+    const transient = reason === "read" || reason === "access"
+    const delay = Math.min(300000, 15000 * 2 ** Math.min(failures - 1, 5))
+    complete({ runId, state: transient ? "pending" : "unavailable", reason, failures,
+      ...(transient ? { retryAt: Date.now() + delay } : {}) })
   }
 }
 
@@ -97,6 +109,11 @@ export function startRechecks(deps: FeatureDeps) {
       if (seen.has(tenant) || !canRead(deps, tenant)) continue
       try {
         for (const set of deps.records.list<ChangeSetRecord>(DOMAINS.changeSets, tenant)) {
+          if (abandonedDialog(set) && set.origin.recordId) {
+            const id = set.origin.recordId
+            void rejectChangeSet(deps, tenant, set.id, { note: "Abandoned review. Open a new preview." }, null)
+              .then(() => syncCisRemediationOutcome(deps, tenant, id)).catch(() => seen.delete(tenant))
+          }
           if (set.cisCheck?.state === "pending") pending.set(set.id, tenant)
         }
         seen.add(tenant)
@@ -110,7 +127,7 @@ export function startRechecks(deps: FeatureDeps) {
       if (!canRead(deps, tenant)) continue
       const check = deps.records.get<ChangeSetRecord>(DOMAINS.changeSets, tenant, id)?.cisCheck
       if (!check || check.state !== "pending") pending.delete(id)
-      else if (!queue.has(check.runId)) void schedule(tenant, id).catch(() => undefined)
+      else if ((check.retryAt ?? 0) <= Date.now() && !tenantWriteLabel(tenant) && !queue.has(check.runId)) void schedule(tenant, id).catch(() => undefined)
     }
   }
   const tick = () => {

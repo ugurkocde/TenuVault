@@ -641,8 +641,17 @@ it("resumes a pending check once with the original pack and keeps a newer draft"
     reads++
     return [{ ...pack[0]!, id: TENANT_A, targeting: { state: "unassigned" as const, targets: [], limitations: [] } }]
   }
+  const { withTenantWrite } = await import("../src/main/features/write-lock")
+  await withTenantWrite(TENANT_A, "busy", () => recheck(deps, TENANT_A, approved.id, read))
+  expect(reads).toBe(0)
   await recheck(deps, TENANT_A, approved.id, async () => { throw new Error("offline") })
   expect(getChangeSet(deps, TENANT_A, approved.id).cisCheck).toMatchObject({ state: "pending", failures: 1 })
+  for (const status of [401, 403, 503, 503]) {
+    await recheck(deps, TENANT_A, approved.id, async () => { throw Object.assign(new Error("offline"), { status }) })
+    expect(getChangeSet(deps, TENANT_A, approved.id).cisCheck).toMatchObject({ state: "pending", reason: status === 503 ? "read" : "access", retryAt: expect.any(Number) })
+  }
+  await recheck(deps, TENANT_A, approved.id, async () => withTenantWrite(TENANT_A, "retry", async () => []))
+  expect(loadWorkspace(TENANT_A, "cis-benchmarks").history).toHaveLength(1)
   await recheck(deps, TENANT_A, approved.id, read)
   await recheck(deps, TENANT_A, approved.id, read)
   expect(reads).toBe(1)
@@ -695,6 +704,10 @@ it("retains requested scope after partial creation and requires fresh review aft
   expect(c.tenant.writeCount()).toBe(3)
   const continuation = await post({ action: "assignment-continue", assignmentTitle: "Scope" })
   expect(continuation.body.deployment).toMatchObject({ status: "in-review" })
+  const policy = [...c.tenant.policies.values()][0]!
+  policy.name = "Renamed"
+  const revised = await post({ action: "assignment-continue", assignmentTitle: "Scope" })
+  expect(revised.body.deployment).toMatchObject({ status: "in-review", id: expect.not.stringMatching((continuation.body.deployment as { id: string }).id) })
   expect(c.tenant.writeCount()).toBe(3)
 })
 
@@ -768,4 +781,111 @@ it("resumes a pending check when the tenant signs in and records why a missing p
     stop()
     vi.useRealTimers()
   }
+})
+
+it("classifies every CIS route action for disclaimer, connection and sign-in checks", async () => {
+  const { tenantWriteTargets } = await import("../src/shared/tenant-writes")
+  const route = await import("../src/main/features/route")
+  const spy = vi.spyOn(route, "featureRoute")
+  try {
+    cisRoutes(setup().deps)
+    const [path, , handlers] = spy.mock.calls[0]!
+    const local = new Set(["list", "get", "plan", "preview", "assignment-scope", "assignment-plan", "assignment-continue",
+      "approve", "reject", "rollback-preview", "rollback-create", "rollback-review", "rollback-approve", "rollback-reject", "check-again", "retain"])
+    for (const action of Object.keys(handlers)) {
+      expect(tenantWriteTargets(path, { action, tenantId: TENANT_A }), action).toEqual(local.has(action) ? [] : [TENANT_A])
+    }
+  } finally { spy.mockRestore() }
+})
+
+async function mixedReview(c: ReturnType<typeof setup>, second: "create" | "replace" | "none") {
+  const first = c.tenant.addPolicy({ name: "One", settings: [setting(DEF_A, "off"), setting("other", "old")] })
+  const next = second === "replace" ? c.tenant.addPolicy({ name: "Two", settings: [setting(DEF_B, "off"), setting("other", "old")] }) : null
+  const findings = [first, next].slice(0, second === "none" ? 1 : 2).map((p, i) => finding({
+    key: i + ":0", policyIndex: i, settingIndex: 0, settingId: i ? DEF_B : DEF_A, status: p ? "Different" : "Missing",
+    observed: p ? [{ policyId: String(p.id), policyName: String(p.name), value: null }] : [],
+  }))
+  const deployment = await planCisRemediation(c.deps, TENANT_A, { title: "Test", reference: "synthetic", policies, findings, selectedFindingKeys: findings.map(f => f.key) }, "Admin")
+  const { changeSet } = await previewCisRemediation(c.deps, TENANT_A, deployment.id)
+  const post = (body: Record<string, unknown>) => call(cisRoutes(c.deps), "/api/cis-remediation", { tenantId: TENANT_A, id: deployment.id, ...body })
+  const fix = () => post({ action: "fix", contentHash: changeSet.contentHash, targetFingerprint: changeSet.targetFingerprint, confirm: true })
+  return { post, fix, live: () => c.tenant.policies.get(String((next ?? first).id))! }
+}
+
+it.each(["replace", "create"] as const)("rechecks the policy at its PUT during a mixed %s batch", async second => {
+  const c = setup()
+  const { fix, live } = await mixedReview(c, second)
+  const edit = () => { live().settings = [setting(second === "replace" ? DEF_B : DEF_A, "off"), setting("other", "later")] }
+  if (second === "replace") c.tenant.failWrite = (_m, _p, n) => { if (n === 1) edit(); return undefined }
+  else {
+    let scans = 0
+    const graph = c.deps.graph
+    c.deps.graph = async (...args) => {
+      const send = await graph(...args)
+      return async (m, path, ...other) => {
+        if (m === "GET" && path.includes("select=id,name") && ++scans === 3) edit()
+        return send(m, path, ...other)
+      }
+    }
+  }
+  expect((await fix()).body.changeSet).toMatchObject({ status: "partial" })
+  expect(c.tenant.writeCount()).toBe(1)
+  expect(live().settings).toContainEqual(setting("other", "later"))
+})
+
+it("undo restores the selected definition only, warning about edits to that definition", async () => {
+  const c = setup()
+  const { post, fix, live } = await mixedReview(c, "none")
+  await fix()
+  live().settings = [setting(DEF_A, "third"), setting("other", "later")]
+  const preview = (await post({ action: "rollback-preview" })).body.operations as { warnings: string[]; diff: unknown[] }[]
+  expect(preview[0]!.warnings.length).toBeGreaterThan(0)
+  expect(JSON.stringify(preview[0]!.diff)).not.toContain("later")
+  await post({ action: "rollback-create" })
+  const review = await post({ action: "rollback-review" })
+  await post({ action: "rollback-approve", contentHash: review.body.contentHash, targetFingerprint: review.body.targetFingerprint })
+  expect((await post({ action: "rollback-apply", contentHash: review.body.contentHash, confirm: true })).body.changeSet).toMatchObject({ status: "applied" })
+  expect((live().settings as Item[]).map(s => s.settingInstance)).toEqual([setting(DEF_A, "off"), setting("other", "later")].map(s => s.settingInstance))
+})
+
+it("ignores verified sibling creates sharing a setting on retry and scans once", async () => {
+  const c = setup()
+  const pack = ["First", "Second", "Third"].map(name => policyJson(name, DEF_A, "fake-on"))
+  const findings = pack.map((_, i) => finding({ key: i + ":0", policyIndex: i, settingIndex: 0, status: "Missing" }))
+  const d = await planCisRemediation(c.deps, TENANT_A, { title: "Test", reference: "synthetic", policies: pack, findings, selectedFindingKeys: findings.map(f => f.key) }, "Admin")
+  const { approved } = await approveFlow(c, d.id)
+  const run = () => applyChangeSet(c.deps, TENANT_A, approved.id, { confirmed: true, contentHash: approved.contentHash }, "Admin")
+  c.tenant.failWrite = (_m, _p, n) => n > 1 ? 403 : undefined
+  expect((await run()).status).toBe("partial")
+  c.tenant.failWrite = undefined
+  c.tenant.calls = []
+  expect((await run()).status).toBe("applied")
+  expect(c.tenant.calls.filter(item => item.path.includes("select=id,name"))).toHaveLength(1)
+})
+
+it("does not allocate a check when backup fails or the write is refused", async () => {
+  for (const backup of ["fail", "ok"] as const) {
+    const c = setup({ backup })
+    const { post, fix, deployment } = await createReview(c)
+    c.tenant.failWrite = () => 403
+    const schedule = vi.fn(async () => undefined)
+    c.deps.recheckCis = schedule
+    await post(fix)
+    expect(getChangeSet(c.deps, TENANT_A, deployment.changeSetId!).cisCheck).toBeUndefined()
+    expect(schedule).not.toHaveBeenCalled()
+  }
+})
+
+it("abandons only unsubmitted dialog reviews after a restart", async () => {
+  const c = setup()
+  const { deployment, post, fix } = await createReview(c)
+  const { DOMAINS } = await import("../src/main/features/domains")
+  c.deps.records.update<import("../src/main/features/change-sets/model").ChangeSetRecord>(DOMAINS.changeSets, TENANT_A, deployment.changeSetId!,
+    row => ({ ...row, dialogSession: "previous" }), { actor: null, reason: "Restart" })
+  expect((await post(fix)).status).toBe(409)
+  const stop = startRechecks(c.deps)
+  try {
+    await vi.waitFor(() => expect((getChangeSet(c.deps, TENANT_A, deployment.changeSetId!)).status).toBe("rejected"))
+    expect(c.tenant.writeCount()).toBe(0)
+  } finally { stop() }
 })

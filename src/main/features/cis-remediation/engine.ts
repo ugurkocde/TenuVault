@@ -57,6 +57,7 @@ export interface CisRemediationRecord extends ListedRecord {
 }
 
 export interface PlanCisInput {
+  dialog?: boolean
   title: string
   reference: string
   benchmarkName?: string | null
@@ -280,7 +281,7 @@ export async function planCisRemediation(deps: FeatureDeps, tenantId: string, in
     const observedName = selected[0]!.observed.find((observation) => observation.policyId === targetId)?.policyName ?? targetId
     planned.push({
       item: { policyIndex: Math.min(...selected.map((finding) => finding.policyIndex)), policyName: names.join(", "), action: "update", targetId, targetName: String(live[type.nameKey] ?? observedName), findingKeys: selected.map((finding) => finding.key), assignedExposure: assignments.length > 0, assignmentCount: assignments.length },
-      operation: { folder: type.folder, action: "update", targetId, cisBase: snapshotHash(type, live), proposed: mergedBody(live, selected.map((finding) => policies[finding.policyIndex]!.settings[finding.settingIndex]!)), assignments: null, source: { tenantId: tenant, objectId: targetId, version: typeof live.lastModifiedDateTime === "string" ? live.lastModifiedDateTime : null, label: names.join(", ").slice(0, 200) } },
+      operation: { folder: type.folder, action: "update", targetId, cisBase: snapshotHash(type, live), cisRoots: selected.map(f => settingIdOf(policies[f.policyIndex]!.settings[f.settingIndex])!), proposed: mergedBody(live, selected.map((finding) => policies[finding.policyIndex]!.settings[finding.settingIndex]!)), assignments: null, source: { tenantId: tenant, objectId: targetId, version: typeof live.lastModifiedDateTime === "string" ? live.lastModifiedDateTime : null, label: names.join(", ").slice(0, 200) } },
     })
   }
   if (!planned.length) throw new FeatureError("The selected findings already match the benchmark in the tenant. Run the assessment again to refresh the results.", 409)
@@ -297,7 +298,7 @@ export async function planCisRemediation(deps: FeatureDeps, tenantId: string, in
   let changeSet: Stored<ChangeSetRecord>
   try {
     requireCisBenchmarksEnabled(tenantId)
-    changeSet = await createChangeSet(deps, tenant, { title: input.title, origin: { workflow: "cis-remediation", recordId: record.id }, sourceVersion: input.reference.slice(0, 2000), operations }, actor)
+    changeSet = await createChangeSet(deps, tenant, { title: input.title, dialog: input.dialog, origin: { workflow: "cis-remediation", recordId: record.id }, sourceVersion: input.reference.slice(0, 2000), operations }, actor)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     deps.records.update<CisRemediationRecord>(DOMAINS.cisRemediations, tenant, record.id, (current) => ({ ...current, status: "blocked", summary: `The change set could not be frozen: ${message}` }), { actor, reason: "Blocked: change set could not be created" })

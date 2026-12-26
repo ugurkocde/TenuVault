@@ -269,6 +269,7 @@ export function ChangeSetFlow({ changeSet, initialRollback, actions, tenantName,
                 {rollback.operations.map((operation) => (
                   <li key={operation.key} className="text-gray-800 dark:text-gray-200">
                     <Chip tone={operation.blocked ? "danger" : "neutral"}>{operation.blocked ? ui("common.blockedInline") : ui(ACTION_LABELS[operation.action] ?? operation.action)}</Chip> {operation.name}
+                    {!!operation.diff?.length && <DiffList entries={operation.diff} names={settingNames} />}
                     {operation.currentAssignments && <span className="block">{ui("sync.assignmentsNowTargets", { targets: inWords(operation.currentAssignments) })}</span>}
                     {operation.blocked && <span className="text-red-700 dark:text-red-400">: {uiKnown(operation.blocked)}</span>}
                     {operation.warnings.map((line, index) => <span key={index} className="block text-xs text-amber-800 dark:text-amber-300">{uiKnown(line)}</span>)}

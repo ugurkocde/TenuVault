@@ -1,3 +1,4 @@
+import type { ChangeSetRecord } from "../change-sets/model"
 import { startRechecks } from "./recheck"
 import { assignsAnything } from "../../../shared/oib/assignments"
 import { tenantWriteLabel, TenantWriteConflict } from "../write-lock"
@@ -6,7 +7,7 @@ import type { RouteModule } from "../../api/host"
 import type { FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
 import { featureRoute, FeatureError, optionalText, text, type Body } from "../route"
-import { applyChangeSet, approveChangeSet, previewChangeSet, rejectChangeSet } from "../change-sets/engine"
+import { abandonedDialog, applyChangeSet, approveChangeSet, previewChangeSet, rejectChangeSet } from "../change-sets/engine"
 import { applyCisRemediation, approveCisRemediation, cisChangeSet, cisRollback, createCisRollback, getCisRemediation, listCisRemediations, planCisRemediation, previewCisRemediation, previewCisRollback, syncCisRemediationOutcome } from "./engine"
 import { loadWorkspace } from "../../frameworks/workspaces"
 import { policyDigest } from "../../frameworks/cis-delivered"
@@ -34,6 +35,26 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const rollbackChangeSet = deployment.rollbackChangeSetId ? deps.records.get(DOMAINS.changeSets, tenantId, deployment.rollbackChangeSetId) : null
       return { deployment, changeSet, rollbackChangeSet }
     },
+    retain: ({ tenantId, body, actor }) => {
+      const set = cisChangeSet(deps, tenantId, idOf(body))
+      if (abandonedDialog(set) || set.status !== "in-review") throw new FeatureError("Only change sets in review can be approved.", 409)
+      deps.records.update<ChangeSetRecord>(DOMAINS.changeSets, tenantId, set.id, row => {
+        const { dialogSession: _session, ...retained } = row
+        return retained
+      }, { actor, reason: "Planned a benchmark deployment" })
+      return {}
+    },
+    "check-again": async ({ tenantId, body, actor }) => {
+      const id = idOf(body)
+      const set = body.rollback === true ? cisRollback(deps, tenantId, id) : cisChangeSet(deps, tenantId, id)
+      if (!set.cisCheck || set.status === "applying" || tenantWriteLabel(tenantId)) throw new FeatureError("The change set changed while the apply started. Review it again.", 409)
+      if (set.cisCheck.state !== "checked") {
+        deps.records.update<ChangeSetRecord>(DOMAINS.changeSets, tenantId, set.id,
+          row => ({ ...row, cisCheck: { runId: set.cisCheck!.runId, state: "pending" } }), { actor, reason: "Recorded benchmark verification" })
+        void deps.recheckCis?.(tenantId, set.id).catch(() => undefined)
+      }
+      return {}
+    },
     plan: async (context) => {
       const { tenantId, body, actor } = context
       const runId = text(body, "runId", 100)
@@ -56,7 +77,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const deployment = await planCisRemediation(deps, tenantId, {
         title: text(body, "title", 200), reference: saved.assessment.reference,
         benchmarkName: optionalText(body, "benchmarkName", 200),
-        runId, policies: saved.policies, findings: saved.assessment.findings,
+        dialog: body.dialog === true, runId, policies: saved.policies, findings: saved.assessment.findings,
         selectedFindingKeys: keys as string[] | undefined,
         createFindingKeys: create as string[] | undefined,
         selectedPolicyIndexes: indexes as number[] | undefined,
@@ -76,7 +97,15 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       const changeSet = cisChangeSet(deps, tenantId, deployment.id)
       if (!deployment.pendingAssignment || changeSet.status !== "applied") throw new FeatureError("No assignment changes were selected.")
       const existing = listCisRemediations(deps, tenantId).find(item => item.assignmentOf === deployment.id && item.changeSetId && !["rejected", "stale"].includes(item.status))
-      return { deployment: existing ?? await reviewCreated(context, deployment.pendingAssignment, { deployment, changeSet }) }
+      if (existing) {
+        const linked = cisChangeSet(deps, tenantId, existing.id)
+        if (!["in-review", "approved"].includes(linked.status)) return { deployment: existing }
+        const preview = await previewChangeSet(deps, tenantId, linked.id)
+        if (!preview.blockers.length) return { deployment: existing }
+        await rejectChangeSet(deps, tenantId, linked.id, {}, context.actor)
+        syncCisRemediationOutcome(deps, tenantId, existing.id)
+      }
+      return { deployment: await reviewCreated(context, deployment.pendingAssignment, { deployment, changeSet }, true) }
     },
     fix: async context => {
       const { tenantId, body, actor } = context
