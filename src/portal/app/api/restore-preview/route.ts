@@ -6,8 +6,11 @@ import { identityRestoreBlocker } from "~/lib/policies/identity-order"
 import { mapLimit } from "../../../../shared/map-limit"
 import { validPolicyPath } from "~/lib/policies/restore"
 import { readOwnedBackup, UNTAGGED_BACKUP } from "~/lib/policies/backup-owner"
-import { graphCaller, resolveReplacement } from "~/lib/policies/graph-restore"
-import { itemName, typeForFolder, type Item, type ReviewChange } from "../../../../shared/intune/registry"
+import { graphCaller, resolveReplacement, Restorer } from "~/lib/policies/graph-restore"
+import { hasGroupReadPermission } from "../../../../shared/group-access"
+import { enrollmentPlan } from "../../../../shared/intune/apple-enrollment"
+import { extractAssignmentGroupIds } from "../../../../shared/intune/assigned-groups"
+import { itemName, typeForFolder, type Item, type ReviewChange, type Step } from "../../../../shared/intune/registry"
 import { enrollmentPolicy } from "../../../../shared/intune/entra-scope"
 import { backupOnlyRestoreMessage } from "../../../../shared/intune/restore-availability"
 import { restoreCapabilities } from "../../../../shared/intune/restore-plan"
@@ -95,6 +98,7 @@ export async function POST(request: NextRequest) {
     // A backup that records no tenant cannot change live policies; it can still be restored as a copy.
     const ownership = owned.owned ? undefined : UNTAGGED_BACKUP
     const graph = graphCaller(graphToken, fetch, { tenant: tenantId, refreshToken: () => token(tenantId, client, secret, "https://graph.microsoft.com/.default", true) })
+    const enrollmentSteps = new Map<string, Step[]>()
 
     const preview = async (path: string): Promise<PreviewItem> => {
       const folder = path.split("/")[1] ?? ""
@@ -131,7 +135,9 @@ export async function POST(request: NextRequest) {
         // A device found again under a new ID compares by its properties, as the restore does.
         const { assignments: _a, ...wanted } = typeof current.id === "string" ? { ...snapshot, id: current.id } : snapshot
         const { assignments: _b, ...now } = current
-        const profileChanges = resolved.profileSource && type.review?.(resolved.profileSource, current)
+        const profilePlan = resolved.profileSource && enrollmentPlan(resolved.profileSource, current)
+        if (profilePlan?.steps.length && !item.replaceBlocker) enrollmentSteps.set(path, profilePlan.steps)
+        const profileChanges = profilePlan?.changes
         const settingsSame = profileChanges ? !profileChanges.length : sameSnapshot(wanted, now)
         // A snapshot without assignments and an item with none mean the same. A backup that could not read
         // the assignments says nothing about them, and restore leaves them alone.
@@ -151,9 +157,37 @@ export async function POST(request: NextRequest) {
         return { path, folder: path.split("/")[1] ?? "", name: path.split("/").pop() ?? path, live: "error", error: sealed ?? "This snapshot could not be read or assessed.", blocker: sealed ?? "This snapshot could not be assessed.", replaceBlocker: sealed ?? "This snapshot could not be assessed." }
       }
     })
+    let groupFile: ReturnType<typeof readAssignedGroups> | undefined
+    const assignedGroups = () => groupFile ??= readAssignedGroups(readBlob, backupId, owned.metadata)
     const groupPreview = assignments === true && graphToken && owned.owned
-      ? await previewAssignedGroups(graph, items.flatMap(item => item.snapshot ? [item.snapshot] : []), await readAssignedGroups(readBlob, backupId, owned.metadata), granted, tenantId)
+      ? await previewAssignedGroups(graph, items.flatMap(item => item.snapshot ? [item.snapshot] : []), await assignedGroups(), granted, tenantId)
       : undefined
+    if (enrollmentSteps.size) {
+      const checker = new Restorer(graph, { mode: "replace", assignments: false })
+      // Only missing groups offered in the review can be resolved before the profile write.
+      const offered = new Set(groupPreview?.groups.filter(group => group.status !== "exists").map(group => group.sourceGroupId))
+      await mapLimit(items.filter(item => enrollmentSteps.has(item.path) && !item.replaceBlocker), CONCURRENCY, async item => {
+        const saved = extractAssignmentGroupIds(item.snapshot)
+        const remappable = new Set(saved.filter(id => offered.has(id)))
+        for (const { body } of enrollmentSteps.get(item.path)!) {
+          const issue = await checker.unverifiedEnrollmentGroup(body, remappable)
+          if (!issue) continue
+          if (issue === "invalid") {
+            item.replaceBlocker = "An enrollment group ID is invalid. Check the profile in Intune and choose a valid backup."
+            return
+          }
+          // A legacy backup (null) still supports remapping. Never use names from a failed manifest check.
+          const file = await assignedGroups().catch(() => undefined)
+          const id = issue.id.toLowerCase()
+          const name = file?.groups[id]?.displayName.trim() || issue.id
+          const canRemap = assignments !== true && file !== undefined && hasGroupReadPermission(granted) !== false && saved.includes(id)
+          item.replaceBlocker = issue.missing
+            ? `Enrollment group "${name}" was not found. Restore it in Entra${canRemap ? " or turn on Restore assignments to choose an existing group and confirm the remap" : ""}.`
+            : `Could not verify enrollment group "${name}". Check GroupMember.Read.All access in Entra and preview again.`
+          return
+        }
+      })
+    }
     if (groupPreview?.groups.some(group => group.status === "remap" || group.status === "recreate")) {
       const identityWarning = await identityRestoreBlocker(tenantId)
       if (identityWarning) groupPreview.identityWarning = identityWarning

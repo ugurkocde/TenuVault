@@ -562,12 +562,20 @@ export class Restorer {
     return exists
   }
 
-  private async checkProfileReferences(body: Item): Promise<void> {
+  /** Check only the group IDs that a planned profile write will send, including settings retained from live. */
+  async unverifiedEnrollmentGroup(body: Item, remappable?: ReadonlySet<string>): Promise<{ id: string; missing: boolean } | "invalid" | undefined> {
     const groups = body.enrollmentTimeAzureAdGroupIds ?? []
-    if (!Array.isArray(groups)) throw new Error("The enrollment groups could not be verified.")
+    if (!Array.isArray(groups)) return "invalid"
     for (const id of groups) {
-      if (typeof id !== "string" || !GUID.test(id) || await this.existsLive(`groups/${id}`, id) !== true) throw new Error("The enrollment groups could not be verified.")
+      if (typeof id !== "string" || !GUID.test(id)) return "invalid"
+      const exists = await this.existsLive(`groups/${id}`, id)
+      if (exists === false && remappable?.has(id.toLowerCase())) continue
+      if (exists !== true) return { id, missing: exists === false }
     }
+  }
+
+  private async checkProfileReferences(body: Item): Promise<void> {
+    if (await this.unverifiedEnrollmentGroup(body)) throw new Error("The enrollment groups could not be verified.")
     const token = body.companyPortalVppTokenId
     if (token != null && token !== "00000000-0000-0000-0000-000000000000" &&
       (typeof token !== "string" || !GUID.test(token) || await this.existsLive(`deviceAppManagement/vppTokens/${token}`, token) !== true)) {
