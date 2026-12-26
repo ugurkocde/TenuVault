@@ -658,6 +658,10 @@ it("resumes a pending check once with the original pack and keeps a newer draft"
     expect(getChangeSet(deps, TENANT_A, approved.id).cisCheck).toMatchObject({ state: "pending", reason: status === 503 ? "read" : "access", retryAt: expect.any(Number) })
   }
   deps.recheckCis = vi.fn(async () => {})
+  cisPlan = "community"
+  await recheck(deps, TENANT_A, approved.id, read)
+  expect(getChangeSet(deps, TENANT_A, approved.id).cisCheck).toMatchObject({ state: "unavailable", reason: "plan" })
+  cisPlan = "pro"
   const retryCheck = () => call(cisRoutes(deps), "/api/cis-remediation", { tenantId: TENANT_A, id: deployment.id, action: "check-again" })
   expect((await retryCheck()).status).toBe(200)
   expect(deps.recheckCis).toHaveBeenCalledWith(TENANT_A, approved.id)
@@ -837,7 +841,7 @@ it.each(["replace", "create"] as const)("rechecks the policy at its PUT during a
     c.deps.graph = async (...args) => {
       const send = await graph(...args)
       return async (m, path, ...other) => {
-        if (m === "GET" && path.includes("select=id,name") && ++scans === 3) edit()
+        if (m === "GET" && path.includes("select=id,name") && !path.includes("$filter") && ++scans === 1) edit()
         return send(m, path, ...other)
       }
     }
@@ -874,7 +878,7 @@ it("ignores verified sibling creates sharing a setting on retry and scans once",
   c.tenant.failWrite = undefined
   c.tenant.calls = []
   expect((await run()).status).toBe("applied")
-  expect(c.tenant.calls.filter(item => item.path.includes("select=id,name"))).toHaveLength(1)
+  expect(c.tenant.calls.filter(item => item.path.includes("select=id,name") && !item.path.includes("$filter"))).toHaveLength(1)
 })
 
 it("does not allocate a check when backup fails or the write is refused", async () => {
@@ -902,4 +906,113 @@ it("abandons only unsubmitted dialog reviews after a restart", async () => {
     await vi.waitFor(() => expect((getChangeSet(c.deps, TENANT_A, deployment.changeSetId!)).status).toBe("rejected"))
     expect(c.tenant.writeCount()).toBe(0)
   } finally { stop() }
+})
+
+describe("CIS last read before each write", () => {
+  // A forward create has no object ID. Its reviewed targets are the existing
+  // policies that share its name or setting. Undo of that create is a delete.
+  const cases = (["create", "update", "assign"] as const).flatMap(kind =>
+    [false, true].flatMap(undo => ["changed", "assigned", "renamed", "deleted", "unreadable"].map(edit => ({ kind, undo, edit }))))
+  it.each(cases)("$kind undo=$undo refuses $edit between writes", async ({ kind, undo, edit }) => {
+    const c = setup()
+    const { createChangeSet, createRollbackChangeSet } = await import("../src/main/features/change-sets/engine")
+    const { snapshotHash } = await import("../src/main/features/change-sets/model")
+    const { typeForFolder } = await import("../src/shared/intune/registry")
+    const folder = "ConfigurationPolicies"
+    const rows = [DEF_A, DEF_B].map((id, i) => c.tenant.addPolicy({ name: "Original " + i, settings: [setting(id, "old")] }))
+    const operations = rows.map((row, i) => {
+      const base = snapshotHash(typeForFolder(folder)!, row)
+      const id = i ? DEF_B : DEF_A
+      if (kind === "create") return { folder, action: "create" as const, proposed: policyJson("New " + i, id, "new") }
+      return { folder, action: "update" as const, targetId: String(row.id), ...(kind === "assign"
+        ? { proposed: row, assignmentBase: base, assignments: [{ target: { "@odata.type": "#microsoft.graph.allUsersAssignmentTarget" } }] }
+        : { proposed: { ...row, settings: [setting(id, "new")] }, cisRoots: [id], cisBase: base }) }
+    })
+    let set = await createChangeSet(c.deps, TENANT_A, { title: "Test", origin: { workflow: "cis-remediation" }, operations }, "Admin")
+    const apply = async () => {
+      const preview = await previewChangeSet(c.deps, TENANT_A, set.id)
+      await approveChangeSet(c.deps, TENANT_A, set.id, preview, "Admin")
+      return applyChangeSet(c.deps, TENANT_A, set.id, { confirmed: true, contentHash: preview.contentHash }, "Admin")
+    }
+    let id = String(rows[1]!.id)
+    if (undo) {
+      const applied = await apply()
+      expect(applied.status).toBe("applied")
+      id = applied.results["op-2"]!.objectId!
+      set = await createRollbackChangeSet(c.deps, TENANT_A, set.id, {}, "Admin")
+    }
+    const writes = c.tenant.writeCount()
+    let started = false
+    const graph = c.deps.graph
+    c.deps.graph = async (...args) => {
+      const send = await graph(...args)
+      return async (method, path, ...other) => {
+        if (started && edit === "unreadable" && method === "GET" && path.includes(id)) return { status: 403, body: {} }
+        return send(method, path, ...other)
+      }
+    }
+    c.tenant.failWrite = () => {
+      started = true
+      const live = c.tenant.policies.get(id)!
+      if (edit === "changed") live.settings = [setting(DEF_B, "third")]
+      if (edit === "assigned") live.assignments = [{ target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }]
+      if (edit === "renamed") live.name = "Renamed"
+      if (edit === "deleted") c.tenant.policies.delete(id)
+      return undefined
+    }
+    expect((await apply()).status).toBe("partial")
+    expect(c.tenant.writeCount()).toBe(writes + 1)
+  })
+})
+
+it("keeps Undo and reconciles when a delayed PUT lands between retry reads", async () => {
+  const c = setup()
+  const { post, fix, live } = await mixedReview(c, "none")
+  c.tenant.failWrite = () => "throw"
+  const first = (await fix()).body.changeSet
+  expect(first.status).toBe("uncertain")
+  c.tenant.failWrite = undefined
+  const graph = c.deps.graph
+  let reads = 0
+  c.deps.graph = async (...args) => {
+    const send = await graph(...args)
+    return async (method, path, ...args) => {
+      if (method === "GET" && path.includes(String(live().id)) && !path.includes("/assignments") && ++reads === 2) live().settings = [setting(DEF_A, "fake-on"), setting("other", "old")]
+      return send(method, path, ...args)
+    }
+  }
+  const retry = () => post({ action: "retry", contentHash: first.contentHash, confirm: true })
+  expect((await retry()).body.changeSet.status).toBe("uncertain")
+  expect((await post({ action: "rollback-preview" })).body.operations).toHaveLength(1)
+  expect((await retry()).body.changeSet.status).toBe("applied")
+  expect(c.tenant.writeCount()).toBe(1)
+})
+
+it("requires a fresh acknowledgement to delete a policy edited since creation", async () => {
+  const c = setup()
+  const { post, fix } = await createReview(c)
+  await post(fix)
+  const policy = [...c.tenant.policies.values()][0]!
+  policy.settings = [setting(DEF_A, "later")]
+  const preview = (await post({ action: "rollback-preview" })).body
+  expect(JSON.stringify(preview.operations)).toContain("later")
+  expect((await post({ action: "rollback-create" })).status).toBe(409)
+  policy.name = "Another edit"
+  expect((await post({ action: "rollback-create", acknowledged: preview.acknowledgement })).status).toBe(409)
+  const fresh = (await post({ action: "rollback-preview" })).body
+  expect((await post({ action: "rollback-create", acknowledged: fresh.acknowledgement })).status).toBe(200)
+})
+
+it("shares one post-backup conflict scan per confirm and normalizes only its verified updates on retry", async () => {
+  const c = setup()
+  const row = c.tenant.addPolicy({ name: "Original", settings: [setting(DEF_A, "off")] })
+  const fs = [0, 1].map(i => finding({ key: i + ":0", policyIndex: i, settingIndex: 0, status: "Different", observed: [{ policyName: "Original", policyId: String(row.id), value: null }] }))
+  const deployment = await planCisRemediation(c.deps, TENANT_A, { title: "Test", reference: "test", policies: [policies[0], policyJson("New", DEF_A, "fake-on")], findings: fs, selectedFindingKeys: ["0:0", "1:0"], createFindingKeys: ["1:0"] }, "Admin")
+  const { changeSet } = await previewCisRemediation(c.deps, TENANT_A, deployment.id)
+  c.tenant.calls = []
+  const post = (action: string) => call(cisRoutes(c.deps), "/api/cis-remediation", { tenantId: TENANT_A, id: deployment.id, action, confirm: true, contentHash: changeSet.contentHash, targetFingerprint: changeSet.targetFingerprint })
+  c.tenant.failWrite = (_m, _p, n) => n === 2 ? 403 : undefined
+  expect((await post("fix")).body.changeSet.status).toBe("partial")
+  expect(c.tenant.calls.filter(item => item.path.includes("select=id,name") && !item.path.includes("$filter"))).toHaveLength(1)
+  expect((await post("retry")).body.changeSet.status).toBe("applied")
 })

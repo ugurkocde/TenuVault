@@ -163,7 +163,7 @@ export interface ChangeSetRecord extends ListedRecord {
     state: "pending" | "unavailable" | "checked"
     failures?: number
     retryAt?: number
-    reason?: "access" | "pack" | "history" | "read"
+    reason?: "access" | "plan" | "pack" | "history" | "read"
     findings?: Array<Pick<import("../../../shared/frameworks/policies").Finding, "key" | "settingId" | "status"> & {
       scope: Array<Pick<import("../../../shared/frameworks/policies").Observation, "policyName" | "targeting">>
     }>

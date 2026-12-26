@@ -7,7 +7,7 @@ import { readLive, type GraphCall } from "../../../portal/lib/policies/graph-res
 import { buildRestorePlan, buildUpdatePlan, resolveStep, writeBlocker } from "../../../shared/intune/restore-plan"
 import { restoreCapability, type IntuneType, type Item, type Json, type Step } from "../../../shared/intune/registry"
 import { isGraphId } from "../../../shared/security"
-import { hashOf, withEmptyTexts, matchesProposed, operationFingerprint, sameAssignments, sanitizeSnapshot, type OperationAction } from "./model"
+import { snapshotHash, hashOf, withEmptyTexts, matchesProposed, operationFingerprint, sameAssignments, sanitizeSnapshot, type OperationAction } from "./model"
 
 /**
  * Graph access of the change-set engine: reading target state, writing one operation through
@@ -126,10 +126,23 @@ export interface Observation {
   conflicts?: string[]
 }
 
+/** Point lookup for a proposed name. The final check must not reuse a list
+ * from before an earlier operation, even when the conflict scan is shared. */
+export async function currentNameIds(graph: GraphCall, type: IntuneType, name: string) {
+  const predicate = encodeURIComponent(name.replaceAll("'", "''")).replaceAll("'", "%27")
+  const rows = await listAll(graph, type.path + "?$filter=name%20eq%20'" + predicate + "'&$select=id,name")
+  return rows.filter(row => String(row.name).trim().toLowerCase() === name.trim().toLowerCase()).map(row => {
+    if (!isGraphId(row.id)) throw new GraphReadError("The target tenant could not be read.", 409)
+    return String(row.id)
+  })
+}
+
+export type VerifiedPolicies = Map<string, { hash: string; before: Item | null }>
+
 /** Reads what one operation would change in the target and fingerprints it. */
-export async function observe(graph: GraphCall, type: IntuneType, operation: { action: OperationAction; targetId: string | null; name: string }, memo?: ListingMemo, cisCreate?: Item | null, created?: ReadonlySet<string>): Promise<Observation> {
+export async function observe(graph: GraphCall, type: IntuneType, operation: { action: OperationAction; targetId: string | null; name: string }, memo?: ListingMemo, cisCreate?: Item | null, verified?: VerifiedPolicies): Promise<Observation> {
   if (operation.action === "create") {
-    const ids = await sameNameIds(graph, type, operation.name, memo)
+    const ids = verified ? await currentNameIds(graph, type, operation.name) : await sameNameIds(graph, type, operation.name, memo)
     const fingerprint = operationFingerprint("create", { snapshot: null, sameNameIds: ids })
     if (!cisCreate) return { snapshot: null, redacted: false, sameNameIds: ids, fingerprint }
     const key = "cis-live-settings"
@@ -150,15 +163,32 @@ export async function observe(graph: GraphCall, type: IntuneType, operation: { a
       memo?.set(key, policies)
     }
     const wanted = (cisCreate.settings as Item[]).map(s => s.settingInstance as Item)
-    const matches = (await policies).flatMap(policy => {
-      if (created?.has(String(policy.id).toLowerCase())) return []
+    const relevant = (policy: Item) => (policy.settings as Item[]).some(s =>
+      wanted.some(w => w.settingDefinitionId === (s.settingInstance as Item).settingDefinitionId))
+    const matches = []
+    const named = new Set(ids.map(id => id.toLowerCase()))
+    for (const candidate of await policies) {
+      const id = String(candidate.id)
+      const own = verified?.get(id.toLowerCase())
+      if (!relevant(candidate) && !named.has(id.toLowerCase()) && !(own?.before && relevant(own.before))) continue
+      const current = verified ? await readCurrent(graph, type, id) : candidate
+      if (!current || !Array.isArray(current.settings) || !Array.isArray(current.assignments)) throw new GraphReadError("The target tenant could not be read.", 409)
+      let policy = current
+      if (own) {
+        if (snapshotHash(type, current) !== own.hash) throw new GraphReadError("The target tenant changed since your preview. Preview again before approving.", 409)
+        if (!own.before) { named.delete(id.toLowerCase()); continue }
+        policy = own.before
+      }
       const settings = (policy.settings as Item[]).map(s => s.settingInstance as Item)
         .filter(live => wanted.some(w => w.settingDefinitionId === live.settingDefinitionId))
-      if (!settings.length) return []
+      if (!settings.length && !named.has(id.toLowerCase())) continue
       const conflict = settings.some(live => wanted.some(w => w.settingDefinitionId === live.settingDefinitionId && !rootMatches(w as PolicyValue, live as PolicyValue)))
-      return [{ id: String(policy.id), name: String(policy.name), settings, conflict }]
-    }).sort((a, b) => a.id.localeCompare(b.id))
-    return { snapshot: null, redacted: false, sameNameIds: ids, fingerprint: hashOf({ fingerprint, matches }), conflicts: matches.filter(m => m.conflict).map(m => m.name) }
+      matches.push({ id, name: String(policy.name), hash: snapshotHash(type, policy), conflict })
+    }
+    matches.sort((a, b) => a.id.localeCompare(b.id))
+    const reviewedIds = [...named]
+    const base = operationFingerprint("create", { snapshot: null, sameNameIds: reviewedIds })
+    return { snapshot: null, redacted: false, sameNameIds: reviewedIds, fingerprint: hashOf({ fingerprint: base, matches }), conflicts: matches.filter(m => m.conflict).map(m => m.name) }
   }
   const live = await readCurrent(graph, type, operation.targetId!)
   if (!live) return { snapshot: null, redacted: false, sameNameIds: [], fingerprint: "missing" }

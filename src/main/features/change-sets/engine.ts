@@ -19,7 +19,7 @@ import { withTenantWrite } from "../write-lock"
 import { cisBenchmarksAllowed } from "../../frameworks/service"
 import { assignmentNames, groupState } from "../promotion/targets"
 import { requirePreChangeBackup } from "./backup"
-import { createListingMemo, GraphReadError, observe, readBack, readCurrent, sameNameIds, writeOperation, type Observation } from "./graph"
+import { currentNameIds, type VerifiedPolicies, createListingMemo, GraphReadError, observe, readBack, readCurrent, sameNameIds, writeOperation, type Observation } from "./graph"
 import {
   incompleteReason,
   READ_IN_FULL,
@@ -135,6 +135,7 @@ export function abandonedDialog(record: ChangeSetRecord) {
 }
 
 export interface CreateChangeSetInput {
+  acknowledged?: string
   dialog?: boolean
   title: string
   ticket?: string | null
@@ -186,8 +187,10 @@ export interface ChangeSetPreview {
 }
 
 export interface RollbackPreview {
+  acknowledgement?: string
+  assignmentNames?: Record<string, string>
   changeSetId: string
-  operations: Array<{ key: string; action: OperationAction; name: string; targetId: string | null; blocked: string | null; warnings: string[]; currentAssignments?: Item[]; diff: DiffEntry[] }>
+  operations: Array<{ key: string; action: OperationAction; name: string; targetId: string | null; blocked: string | null; warnings: string[]; currentAssignments?: Item[]; changedSinceCreate?: boolean; diffTruncated?: boolean; diff: DiffEntry[] }>
   manual: string[]
   irreversible: string[]
   unsupportedRecovery: string[]
@@ -347,6 +350,7 @@ export async function createChangeSet(deps: FeatureDeps, tenantId: string, input
   const listings = createListingMemo()
   const operations: ChangeOperation[] = []
   const entries: ChangeSetContent["entries"] = {}
+  const deletes: Record<string, string> = {}
   const seenTargets = new Set<string>()
   for (const [index, operation] of input.operations.entries()) {
     const unsupported = unsupportedReason(operation.folder, operation.action)
@@ -378,6 +382,13 @@ export async function createChangeSet(deps: FeatureDeps, tenantId: string, input
     if (operation.action !== "create" && !observed.snapshot) throw new FeatureError(`The target object of operation ${index + 1} does not exist in this tenant.`, 409)
     const name = String(body?.[type.nameKey] ?? observed.snapshot?.[type.nameKey] ?? operation.name ?? "").trim()
     if (!name) throw new FeatureError("Every operation needs an object name.")
+    if (recovery && operation.action === "delete" && input.origin?.workflow === "cis-remediation") {
+      const original = getChangeSet(deps, tenant, input.rollbackOf!)
+      const created = original.operations.find(op => op.action === "create" && original.results[op.key]?.objectId === targetId)
+      if (!created || !observed.snapshot || observed.redacted || !Array.isArray(observed.snapshot.assignments) || assignmentsUnread(type, observed.snapshot)) throw new FeatureError(STALE, 409)
+      if (original.results[created.key]?.readBackHash !== observed.fingerprint) deletes[targetId!] = observed.fingerprint
+      operation.cisBase = observed.fingerprint
+    }
     let edited = false
     if (input.origin?.workflow === "cis-remediation" && operation.action === "update" && !operation.assignmentBase && body && observed.snapshot) {
       if (recovery) {
@@ -428,6 +439,9 @@ export async function createChangeSet(deps: FeatureDeps, tenantId: string, input
       ...(kept?.notes.length ? { notes: kept.notes } : {}),
     })
     entries[key] = { body, assignments }
+  }
+  if (Object.keys(deletes).length && input.acknowledged !== hashOf({ id: input.rollbackOf, deletes })) {
+    throw new FeatureError("The created policy changed. Review and acknowledge the current policy before deleting it.", 409)
   }
   retain(deps, tenant)
   const proposal = deps.records.create<ChangeSetContent>(CONTENT_DOMAIN, tenant, { title: input.title, status: "frozen", summary: "Frozen proposal of a change set.", kind: "proposal", changeSetId: null, entries }, { actor, reason: "Froze the proposed content" })
@@ -526,6 +540,11 @@ function previewAssignments(type: IntuneType, live: Item | null, reviewed: Item[
   return { current, proposed: assignmentTargets(reviewed), same: current !== null && sameAssignments(reviewed, current) }
 }
 
+// A one-click confirmation approves the exact preview already shown. Cache
+// only its binding, never policy contents. Separate approvals still read live.
+type Binding = Pick<ChangeSetPreview, "observedAt" | "targetFingerprint" | "blockers" | "contentHash"> & { operations: Array<{ key: string; fingerprint: string }> }
+const bindings = new WeakMap<FeatureDeps["records"], Map<string, Binding>>()
+
 /**
  * Reads the target now and explains what applying would do: affected objects, fresh diff,
  * blockers, irreversible steps and unsupported recovery areas, with the content hash and
@@ -555,6 +574,7 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
     }
     if (record.origin.workflow === "cis-remediation" && operation.action === "update" && !operation.assignmentBase && operation.cisBase !== observed.fingerprint) blockers.push("The target tenant changed since your preview. Preview again before approving.")
     if (operation.assignmentBase && operation.assignmentBase !== observed.fingerprint) blockers.push("The target tenant changed since your preview. Preview again before approving.")
+    if (record.origin.workflow === "cis-remediation" && operation.action === "delete" && operation.cisBase !== observed.fingerprint) blockers.push(STALE)
     if (record.origin.workflow === "cis-remediation" && operation.action === "delete" && observed.snapshot &&
         (!Array.isArray(observed.snapshot.assignments) || assignmentsUnread(type, observed.snapshot))) blockers.push(`The current assignments of "${operation.name}" could not be read, so they are not replaced. Try again later.`)
     fingerprints[operation.key] = observed.fingerprint
@@ -596,6 +616,13 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
   const reached = operations.flatMap(operation => operation.assignments && (operation.retainedAssignments !== undefined || READ_IN_FULL.has(operation.folder)) ? [...(operation.assignments?.current ?? []), ...(operation.assignments?.proposed ?? [])] : operation.retainedAssignments ?? [])
   const names = reached.length ? await assignmentNames(graph, reached, []).catch(() => ({})) : undefined
   const targetFingerprint = combinedFingerprint(fingerprints)
+  if (record.origin.workflow === "cis-remediation" && !recovery && record.operations.some(op => op.action === "create")) {
+    const cache = bindings.get(deps.records) ?? new Map<string, Binding>()
+    if (cache.size >= 100) cache.delete(cache.keys().next().value!)
+    cache.set(tenantId + ":" + id, { targetFingerprint, observedAt: deps.now().toISOString(), contentHash: record.contentHash,
+      blockers: [...blockers], operations: operations.map(({ key, fingerprint }) => ({ key, fingerprint })) })
+    bindings.set(deps.records, cache)
+  }
   const review = record.review
   let reason: string | null = null
   if (!review || review.decision !== "approved") reason = "Not approved."
@@ -624,14 +651,15 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
  * reviewer saw in the preview. The target is read again; if it changed since that preview
  * the approval is refused (409) and a fresh preview is needed.
  */
-export async function approveChangeSet(deps: FeatureDeps, tenantId: string, id: string, input: { contentHash: string; targetFingerprint: string; reviewer?: string | null; note?: string | null }, actor: Actor): Promise<Stored_> {
+export async function approveChangeSet(deps: FeatureDeps, tenantId: string, id: string, input: { oneClick?: boolean; contentHash: string; targetFingerprint: string; reviewer?: string | null; note?: string | null }, actor: Actor): Promise<Stored_> {
   const record = getChangeSet(deps, tenantId, id)
   if (abandonedDialog(record)) throw new FeatureError(STALE, 409)
   const recovery = isRecovery(record)
   requireCisChangeSetEnabled(record.origin.workflow, tenantId, recovery)
   if (record.status === "stale") throw new FeatureError(STALE, 409)
   if (!["in-review", "approved"].includes(record.status)) throw new FeatureError("Only change sets in review can be approved.", 409)
-  const preview = await previewChangeSet(deps, tenantId, id)
+  const cached = input.oneClick && !recovery && record.origin.workflow === "cis-remediation" ? bindings.get(deps.records)?.get(tenantId + ":" + id) : undefined
+  const preview = cached?.contentHash === record.contentHash ? cached : await previewChangeSet(deps, tenantId, id)
   requireCisChangeSetEnabled(record.origin.workflow, tenantId, recovery)
   if (preview.blockers.length) throw new FeatureError(`This change set cannot be approved: ${preview.blockers.join(" ")}`, 409)
   if (input.contentHash !== record.contentHash) throw new FeatureError("The change set content differs from what you reviewed. Review it again.", 409)
@@ -873,7 +901,7 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
     }
     if (input.contentHash !== record.contentHash || review.contentHash !== record.contentHash) markStale(deps, tenant, id, "The content changed after approval.", actor)
     if (record.origin.workflow === "cis-remediation" && record.operations.some(op =>
-      op.action === "update" && !op.assignmentBase && (!op.cisBase || op.cisBase !== review.operationFingerprints[op.key]))) throw new FeatureError("The target tenant changed since your preview. Preview again before approving.", 409)
+      (op.action === "update" || op.action === "delete") && !op.assignmentBase && (!op.cisBase || op.cisBase !== review.operationFingerprints[op.key]))) throw new FeatureError("The target tenant changed since your preview. Preview again before approving.", 409)
     const { entries, problem } = integrity(deps, tenant, record)
     if (problem) markStale(deps, tenant, id, problem, actor)
     requireCisChangeSetEnabled(record.origin.workflow, tenantId, recovery)
@@ -920,11 +948,15 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
       }
       await checkGroups()
       if (!preChange) {
-        const check = async () => {
+        const check = async (afterBackup = false) => {
           const observations: Record<string, Observation> = {}
           for (const operation of record.operations) {
             requireCisChangeSetEnabled(record.origin.workflow, tenantId, recovery)
             try {
+              if (!afterBackup && record.origin.workflow === "cis-remediation" && operation.action === "create") {
+                await currentNameIds(gated, typeOf(operation.folder), operation.name)
+                continue
+              }
               observations[operation.key] = await observe(gated, typeOf(operation.folder), operation, listings, record.origin.workflow === "cis-remediation" ? entries[operation.key]?.body : null)
             } catch (error) {
               asFeatureError(error, "The target tenant could not be read, so nothing was written.")
@@ -944,7 +976,7 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
         const staleAfterBackup = (await input.dependencyCheck?.()) ?? []
         if (staleAfterBackup.length) markStale(deps, tenant, id, staleAfterBackup.join(" "), actor)
         listings = createListingMemo()
-        const observations = await check()
+        const observations = await check(true)
         await checkGroups()
         captured = Object.fromEntries(record.operations.map((operation) => {
           const observed = observations[operation.key]!
@@ -978,13 +1010,42 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
     const change = preChange
     deps.records.update<ChangeSetRecord>(DOMAINS.changeSets, tenant, id, (current) => ({ ...current, status: "applying", preChange: change, lastError: null, summary: "Applying." }), { actor, reason: firstAttempt ? (change.backupFolder === null ? "Backup skipped and pre-change state captured; applying" : "Backup succeeded and pre-change state captured; applying") : "Retrying; reconciling earlier outcomes first" })
 
-    const retryListings = createListingMemo()
-    const ownCreates = () => {
+    const verifiedPolicies = (): VerifiedPolicies => {
       const latest = getChangeSet(deps, tenant, id)
-      return new Set(latest.operations.flatMap(op => {
+      const verified: VerifiedPolicies = new Map()
+      for (const op of latest.operations) {
         const result = latest.results[op.key]
-        return op.action === "create" && result?.status === "verified" && result.objectId ? [result.objectId.toLowerCase()] : []
-      }))
+        if (result?.status !== "verified" || !result.objectId || !result.readBackHash) continue
+        verified.set(result.objectId.toLowerCase(), { hash: result.readBackHash, before: captured[op.key]?.body ?? null })
+      }
+      return verified
+    }
+    // Final read for every CIS operation, including retries and both kinds
+    // of Undo. Resolve groups first so no network work separates this read
+    // and capture from the journaled policy write.
+    const beforeCisWrite = async (op: ChangeOperation, entry: ChangeSetContent["entries"][string]) => {
+      const type = typeOf(op.folder)
+      if (op.assignmentBase) {
+        const blockers = await rollbackGroupBlockers(gated, tenantName, entry.assignments, GROUP_CHECK_GUIDANCE)
+        if (blockers.length) throw new FeatureError(blockers.join(" "), 409)
+      }
+      const fresh = await observe(gated, type, op, listings, entry.body, op.action === "create" ? verifiedPolicies() : undefined)
+      if (fresh.redacted || fresh.fingerprint !== review.operationFingerprints[op.key] ||
+          (op.action !== "create" && (!fresh.snapshot || !Array.isArray(fresh.snapshot.assignments) || assignmentsUnread(type, fresh.snapshot)))) {
+        throw new FeatureError("The target tenant changed since your preview. Preview again before approving.", 409)
+      }
+      let proposed = entry.body
+      if (op.action === "update" && !op.assignmentBase) {
+        if (!fresh.snapshot || !proposed || fresh.fingerprint !== op.cisBase) throw new FeatureError(STALE, 409)
+        proposed = cisSettings(fresh.snapshot, proposed, op.cisRoots ?? []).body
+      }
+      const capture = { body: fresh.snapshot, assignments: fresh.snapshot ? fresh.snapshot.assignments as Item[] : null }
+      const saved = deps.records.update<ChangeSetContent>(CONTENT_DOMAIN, tenant, change.captureId, row => ({
+        ...row, entries: { ...row.entries, [op.key]: capture },
+      }), { actor, reason: "Captured the pre-change state" })
+      if (!saved) throw new FeatureError("The frozen content of this change set is missing. Create a new change set.", 409)
+      captured[op.key] = capture
+      return proposed
     }
     operations: for (const operation of record.operations) {
       const type = typeOf(operation.folder)
@@ -995,7 +1056,7 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
         saveResult(deps, tenant, id, operation.key, {
           ...current,
           status: current.status === "writing" || current.status === "uncertain" ? "uncertain" : "failed",
-          message: "Not written: the tenant's plan no longer includes CIS Benchmarks remediation.",
+          message: current.status === "writing" || current.status === "uncertain" ? STALE : "Not written: the tenant's plan no longer includes CIS Benchmarks remediation.",
           at: deps.now().toISOString(),
         }, actor, `Stopped ${operation.name}: the plan no longer includes CIS Benchmarks`)
         return true
@@ -1017,15 +1078,15 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
           continue
         }
         if (settled.decision === "stop") {
-          saveResult(deps, tenant, id, operation.key, { ...current, status: settled.status, objectId: settled.objectId, message: settled.message, at: at() }, actor, `Reconciled ${operation.name}: ${settled.status}`)
+          saveResult(deps, tenant, id, operation.key, { ...current, status: record.origin.workflow === "cis-remediation" ? "uncertain" : settled.status, objectId: settled.objectId, message: settled.message, at: at() }, actor, `Reconciled ${operation.name}: ${settled.status}`)
           continue
         }
         resumeAssignmentId = settled.resumeAssignmentId
       }
-      if (!firstAttempt && (!reconciling || (record.origin.workflow === "cis-remediation" && operation.action === "create" && !resumeAssignmentId))) {
+      if (!firstAttempt && !reconciling && record.origin.workflow !== "cis-remediation") {
         let observed: Observation | null = null
         try {
-          observed = await observe(gated, type, operation, record.origin.workflow === "cis-remediation" ? retryListings : undefined, record.origin.workflow === "cis-remediation" ? entry.body : null, record.origin.workflow === "cis-remediation" ? ownCreates() : undefined)
+          observed = await observe(gated, type, operation)
         } catch (error) {
           if (stopIfCisRevoked()) break operations
           saveResult(deps, tenant, id, operation.key, { ...current, status: current.status, message: `The target could not be read before retrying: ${error instanceof Error ? error.message : String(error)}`, at: at() }, actor, `Could not re-check ${operation.name}`)
@@ -1039,19 +1100,12 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
       }
       if (stopIfCisRevoked()) break operations
       let proposed = entry.body
-      if (record.origin.workflow === "cis-remediation" && operation.action === "update" && !operation.assignmentBase) {
+      if (record.origin.workflow === "cis-remediation") {
         try {
-          const fresh = await observe(gated, type, operation)
-          if (!fresh.snapshot || fresh.redacted || !entry.body || fresh.fingerprint !== operation.cisBase) throw new FeatureError("The object changed after approval. Nothing was written in this attempt; create a fresh review.", 409)
-          proposed = cisSettings(fresh.snapshot, entry.body, operation.cisRoots ?? []).body
-          const capture = { body: fresh.snapshot, assignments: Array.isArray(fresh.snapshot.assignments) ? fresh.snapshot.assignments as Item[] : null }
-          const savedCapture = deps.records.update<ChangeSetContent>(CONTENT_DOMAIN, tenant, change.captureId, row => ({
-            ...row, entries: { ...row.entries, [operation.key]: capture },
-          }), { actor, reason: "Captured the pre-change state" })
-          if (!savedCapture) throw new FeatureError("The frozen content of this change set is missing. Create a new change set.", 409)
-          captured[operation.key] = capture
+          proposed = await beforeCisWrite(operation, entry)
         } catch (error) {
-          saveResult(deps, tenant, id, operation.key, { ...current, status: "failed", message: error instanceof Error ? error.message : String(error), at: at() }, actor, `Could not re-check ${operation.name}`)
+          if (stopIfCisRevoked()) break operations
+          saveResult(deps, tenant, id, operation.key, { ...current, status: reconciling ? "uncertain" : "failed", message: error instanceof Error ? error.message : String(error), at: at() }, actor, `Could not re-check ${operation.name}`)
           continue
         }
         if (stopIfCisRevoked()) break operations
@@ -1064,14 +1118,7 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
         proposed,
         assignments: entry.assignments,
         current: captured[operation.key]?.body ?? null,
-        assignmentBlockers: operation.assignmentBase ? async () => {
-          const blockers = await rollbackGroupBlockers(gated, tenantName, entry.assignments, GROUP_CHECK_GUIDANCE)
-          const live = await readCurrent(gated, type, operation.targetId!)
-          if (!live || !Array.isArray(live.assignments) || assignmentsUnread(type, live) || snapshotHash(type, live) !== operation.assignmentBase) {
-            blockers.push("The target tenant changed since your preview. Preview again before approving.")
-          }
-          return blockers
-        } : recovery ? () => rollbackGroupBlockers(gated, tenantName, entry.assignments, GROUP_CHECK_GUIDANCE) : undefined,
+        assignmentBlockers: recovery && !operation.assignmentBase ? () => rollbackGroupBlockers(gated, tenantName, entry.assignments, GROUP_CHECK_GUIDANCE) : undefined,
         assignmentOnly: !!operation.assignmentBase,
         resumeAssignmentId: operation.assignmentBase ? operation.targetId! : resumeAssignmentId,
       }, (createdId) => {
@@ -1079,6 +1126,10 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
       })
       if (outcome.state === "approval") {
         saveResult(deps, tenant, id, operation.key, { ...attempt, status: "approval", partial: outcome.partial, objectId: outcome.objectId, message: outcome.message, at: at() }, actor, `${operation.name} needs Multi Admin Approval`)
+        continue
+      }
+      if (outcome.state === "rejected" && reconciling && record.origin.workflow === "cis-remediation") {
+        saveResult(deps, tenant, id, operation.key, { ...attempt, status: "uncertain", message: outcome.message, at: at() }, actor, `Could not re-check ${operation.name}`)
         continue
       }
       if (outcome.state === "rejected") {
@@ -1223,6 +1274,7 @@ export async function previewRollback(deps: FeatureDeps, tenantId: string, id: s
   const graph = await reader(deps, tenantId, { changeSetId: record.id })
   const tenantName = deps.tenant(tenantId)?.name || tenantId
   const operations: RollbackPreview["operations"] = []
+  const deletes: Record<string, string> = {}
   for (const input of inputs) {
     const type = typeOf(input.folder)
     let live: Item | null = null
@@ -1239,12 +1291,12 @@ export async function previewRollback(deps: FeatureDeps, tenantId: string, id: s
         const undo = undoSettings(deps, tenantId, record, input.targetId!, sanitizeSnapshot(type, live).snapshot, input.proposed)
         kept.proposed = undo.body
         if (undo.edited) warnings.push(EDITED_SETTING)
-      } catch {
-        input.blocked = "The target tenant changed since your preview. Preview again before approving."
+      } catch (error) {
+        input.blocked = error instanceof FeatureError ? error.message : STALE
       }
     }
     if (kept) warnings.push(...kept.notes)
-    const diff = input.assignmentBase || input.blocked ? [] : kept && live ? diffConfigurations(type, sanitizeSnapshot(type, live).snapshot, kept.proposed).entries : input.action === "create" && input.proposed ? diffConfigurations(type, null, input.proposed).entries : []
+    let diff = input.assignmentBase || input.blocked ? [] : kept && live ? diffConfigurations(type, sanitizeSnapshot(type, live).snapshot, kept.proposed).entries : input.action === "create" && input.proposed ? diffConfigurations(type, null, input.proposed).entries : []
     let blocked = input.blocked
     if (input.assignmentBase) {
       const expected = content(deps, tenantId, record.proposalId).entries[input.key]?.assignments
@@ -1259,9 +1311,26 @@ export async function previewRollback(deps: FeatureDeps, tenantId: string, id: s
     }
     const deletingPolicy = input.action === "delete" && record.origin.workflow === "cis-remediation"
     if (deletingPolicy && (!live || !Array.isArray(live.assignments) || assignmentsUnread(type, live))) blocked = `The current assignments of "${input.name}" could not be read, so they are not replaced. Try again later.`
-    operations.push({ ...(deletingPolicy && Array.isArray(live?.assignments) ? { currentAssignments: live.assignments as Item[] } : {}), key: input.key, action: input.action, name: input.name ?? String(input.proposed?.[type.nameKey] ?? ""), targetId: input.targetId ?? null, blocked, warnings, diff })
+    let changedSinceCreate = false
+    let diffTruncated = false
+    if (deletingPolicy && live && input.targetId && !blocked) {
+      const hash = snapshotHash(type, live)
+      if (record.results[input.key]?.readBackHash !== hash) {
+        changedSinceCreate = true
+        deletes[input.targetId] = hash
+        const original = content(deps, tenantId, record.proposalId).entries[input.key]?.body
+        const comparison = diffConfigurations(type, original ?? null, sanitizeSnapshot(type, live).snapshot)
+        diff = comparison.entries
+        diffTruncated = comparison.truncated
+      }
+    }
+    operations.push({ ...(changedSinceCreate ? { changedSinceCreate, diffTruncated } : {}), ...(deletingPolicy && Array.isArray(live?.assignments) ? { currentAssignments: live.assignments as Item[] } : {}), key: input.key, action: input.action, name: record.origin.workflow === "cis-remediation" && live?.name ? String(live.name) : input.name ?? String(input.proposed?.[type.nameKey] ?? ""), targetId: input.targetId ?? null, blocked, warnings, diff })
   }
+  const targets = operations.flatMap(op => op.currentAssignments ?? [])
+  const names = targets.length ? await assignmentNames(graph, targets, []).catch(() => ({})) : undefined
   return {
+    ...(Object.keys(deletes).length ? { acknowledgement: hashOf({ id: record.id, deletes }) } : {}),
+    ...(names ? { assignmentNames: names } : {}),
     changeSetId: record.id,
     operations,
     manual,
@@ -1272,7 +1341,7 @@ export async function previewRollback(deps: FeatureDeps, tenantId: string, id: s
 }
 
 /** Creates the rollback change set (in review) from the captured state; blocked parts are left out and reported. */
-export async function createRollbackChangeSet(deps: FeatureDeps, tenantId: string, id: string, input: { title?: string | null; ticket?: string | null }, actor: Actor): Promise<Stored_> {
+export async function createRollbackChangeSet(deps: FeatureDeps, tenantId: string, id: string, input: { acknowledged?: string; title?: string | null; ticket?: string | null }, actor: Actor): Promise<Stored_> {
   const record = getChangeSet(deps, tenantId, id)
   if (record.kind === "rollback") throw new FeatureError("A rollback is itself rolled back by a new reviewed change, not by a rollback of a rollback.", 409)
   if (record.status === "applying") throw new FeatureError("This change set is being applied. Wait for its results before planning a rollback.", 409)
@@ -1282,6 +1351,7 @@ export async function createRollbackChangeSet(deps: FeatureDeps, tenantId: strin
   const usable = inputs.filter((entry) => !entry.blocked).map(({ key: _key, blocked: _blocked, warnings: _warnings, ...operation }) => operation)
   if (!usable.length) throw new FeatureError("Nothing in this change set can be rolled back automatically. See the manual steps in the rollback preview.", 409)
   return createChangeSet(deps, tenantId, {
+    acknowledged: input.acknowledged,
     title: input.title?.trim() || `Rollback of ${changeSetTitle(record)}`.slice(0, 200),
     ticket: input.ticket ?? record.ticket,
     origin: { workflow: record.origin.workflow, recordId: record.origin.recordId },

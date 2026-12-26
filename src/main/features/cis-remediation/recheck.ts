@@ -75,7 +75,9 @@ export async function recheck(deps: FeatureDeps, tenantId: string, id: string, r
       .map(({ key, settingId, status, observed }) => ({ key, settingId, status, scope: observed.map(({ policyName, targeting }) => ({ policyName, targeting })) }))
     complete({ runId, state: "checked", findings })
   } catch (error) {
-    if (outdated() || !canRead(deps, tenantId)) return
+    if (outdated()) return
+    if (!cisBenchmarksAllowed(tenantId)) return void complete({ runId, state: "unavailable", reason: "plan" })
+    if (!canRead(deps, tenantId)) reason = "access"
     const failures = (check.failures ?? 0) + 1
     if (error instanceof Error && "status" in error && [401, 403].includes(Number(error.status))) reason = "access"
     const transient = reason === "read" || reason === "access"

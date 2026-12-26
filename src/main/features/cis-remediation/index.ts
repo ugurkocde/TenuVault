@@ -117,7 +117,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       if (assignment && !assignsAnything(assignment)) throw new FeatureError("No assignment changes were selected.")
       const active = tenantWriteLabel(tenantId)
       if (active) throw new TenantWriteConflict(active)
-      await approveCisRemediation(deps, tenantId, id, { contentHash, targetFingerprint }, actor)
+      await approveCisRemediation(deps, tenantId, id, { oneClick: true, contentHash, targetFingerprint }, actor)
       if (assignment) deps.records.update<import("./engine").CisRemediationRecord>(DOMAINS.cisRemediations, tenantId, id,
         row => ({ ...row, pendingAssignment: assignment }), { actor, reason: "Planned a benchmark deployment" })
       // Share one comparison across a verified create and its linked assignment.
@@ -150,7 +150,7 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
     "rollback-preview": async (context) => previewCisRollback(deps, context.tenantId, idOf(context.body)),
     "rollback-create": async (context) => {
       const id = idOf(context.body)
-      const rollback = await createCisRollback(deps, context.tenantId, id, { title: optionalText(context.body, "title", 200), ticket: optionalText(context.body, "ticket", 200) }, context.actor)
+      const rollback = await createCisRollback(deps, context.tenantId, id, { acknowledged: context.body.acknowledged === undefined ? undefined : hashField(context.body, "acknowledged"), title: optionalText(context.body, "title", 200), ticket: optionalText(context.body, "ticket", 200) }, context.actor)
       return { deployment: getCisRemediation(deps, context.tenantId, id), changeSet: rollback }
     },
     "rollback-review": ({ tenantId, body }) => previewChangeSet(deps, tenantId, cisRollback(deps, tenantId, idOf(body)).id),

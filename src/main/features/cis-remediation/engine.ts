@@ -341,7 +341,7 @@ export async function previewCisRemediation(deps: FeatureDeps, tenantId: string,
   return { deployment, changeSet: { ...preview, notice: `${OFFLINE_PREVIEW_NOTICE} ${preview.notice}` }, offlineNotice: OFFLINE_PREVIEW_NOTICE, unassignedNotice: UNASSIGNED_NOTICE, recompareNotice: RECOMPARE_NOTICE, policies }
 }
 
-export async function approveCisRemediation(deps: FeatureDeps, tenantId: string, id: string, input: { contentHash: string; targetFingerprint: string; reviewer?: string | null; note?: string | null }, actor: string | null): Promise<Stored<ChangeSetRecord>> {
+export async function approveCisRemediation(deps: FeatureDeps, tenantId: string, id: string, input: { oneClick?: boolean; contentHash: string; targetFingerprint: string; reviewer?: string | null; note?: string | null }, actor: string | null): Promise<Stored<ChangeSetRecord>> {
   requireCisBenchmarksEnabled(tenantId)
   const deployment = getCisRemediation(deps, tenantId, id)
   if (!deployment.changeSetId) throw new FeatureError("This benchmark deployment is blocked. Resolve its findings and plan again.", 409)
@@ -396,7 +396,7 @@ export async function previewCisRollback(deps: FeatureDeps, tenantId: string, id
   return { ...preview, recompareNotice: RECOMPARE_NOTICE }
 }
 
-export async function createCisRollback(deps: FeatureDeps, tenantId: string, id: string, input: { title?: string | null; ticket?: string | null }, actor: string | null): Promise<Stored<ChangeSetRecord>> {
+export async function createCisRollback(deps: FeatureDeps, tenantId: string, id: string, input: { acknowledged?: string; title?: string | null; ticket?: string | null }, actor: string | null): Promise<Stored<ChangeSetRecord>> {
   const changeSet = deploymentChangeSet(deps, tenantId, id)
   const rollback = await createRollbackChangeSet(deps, tenantId, changeSet.id, input, actor)
   deps.records.update<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId, id, (current) => ({ ...current, rollbackChangeSetId: rollback.id }), { actor, reason: "Created a rollback change set" })
