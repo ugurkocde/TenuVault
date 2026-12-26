@@ -308,7 +308,7 @@ describe("My baselines on the OpenIntuneBaseline page", () => {
     return [...container.querySelectorAll<HTMLAnchorElement>('a[href="/portal/baselines"]')].at(-1)!
   }
 
-  it("carries the Enterprise badge for Community and none on Pro, MSP or while pending", async () => {
+  it("carries the Pro badge for Community and none on Pro, Enterprise or while pending", async () => {
     selectTenant()
     licenseStatus.current = statusFor("community")
     expect((await link()).textContent).toBe("My baselinesPro")

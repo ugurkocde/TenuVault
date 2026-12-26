@@ -56,7 +56,7 @@ Try a specific question. If you have more than one tenant connected, have the cl
 | “Find the Windows Wi-Fi policy and show its saved assignments.” | `search_policies`, `get_policy_snapshot` |
 | “What changed since the previous comparable backup? Show only modified compliance policies.” | `what_changed_since_previous`, `diff_backups` |
 | “Which of these three policies differ from the live tenant?” | `compare_backup_with_live` |
-| “Show recent restore activity for this tenant.” | `get_audit_log` |
+| “Show recent restore activity for this tenant.” | `get_audit_log` requires [audit log access](/audit-log/). |
 | “Preview restoring this policy as a copy. Stop after the preview.” | `preview_restore` |
 | “Check the status of the request I just approved.” | `get_action_status` |
 

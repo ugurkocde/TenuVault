@@ -209,9 +209,12 @@ export function planGuard(
     }
     for (const tenantId of [body.tenantId, ...targets]) {
       const plan = await planFor(tenantId)
+      if (!plan && features.includes("auditLog")) {
+        return Response.json({ error: "The license could not be verified. Retry activation on the License page." }, { status: 403 })
+      }
       // Single tenant calls leave an unusable tenant to the request itself. A bulk run must be
       // refused as a whole before any work starts, so an unusable tenant refuses it here.
-      if (tenantId === body.tenantId && !plan && !features.includes("auditLog") && !newCisAssessment && !metadataWrite && !directoryRestore && !((pathname === "/api/backup/start" || pathname === "/api/detect-drifts") && isBulk(body))) return null
+      if (tenantId === body.tenantId && !plan && !newCisAssessment && !metadataWrite && !directoryRestore && !((pathname === "/api/backup/start" || pathname === "/api/detect-drifts") && isBulk(body))) return null
       const missing = features.find((feature) => !plan || (feature === "auditLog"
         ? !(auditLogAllowed?.(tenantId) ?? allowsAuditLog(plan, undefined))
         : !allows(plan, feature)))

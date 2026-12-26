@@ -1,6 +1,7 @@
 "use client"
 
 import { type UiKey, uiKnown, uiLocale, uiSource, useUiText } from "@desktop/lib/i18n"
+import { ErrorPanel } from "@desktop/components/ErrorBoundary"
 import { TenantPrompt } from "@desktop/components/TenantPrompt"
 import { useState, useEffect, useRef, Suspense } from "react"
 import { Link, useSearchParams } from "react-router-dom"
@@ -118,7 +119,8 @@ function AuditPageContent() {
   const [linkParams] = useSearchParams()
   const linkQuery = linkParams.get("q") ?? ""
   const linkEvent = linkParams.get("event")
-  const license = tenantLicense(useLicense().status, selectedTenant?.credentials?.tenantId)
+  const { status, error: licenseError, refresh: retryLicense } = useLicense()
+  const license = tenantLicense(status, selectedTenant?.credentials?.tenantId)
   const plan = tenantPlan(license)
   const allowed = allowsAuditLog(plan, license?.auditLog)
   const [cleaning, setCleaning] = useState(false)
@@ -470,7 +472,18 @@ function AuditPageContent() {
     )
   }
 
-  if (!license) return <Loader2 className="m-8 h-5 w-5 animate-spin" />
+  if (!status) {
+    return (
+      <div className="flex-1 space-y-8 p-8">
+        <h1 className="text-4xl font-medium tracking-tight text-gray-900">{ui("common.auditLog")}</h1>
+        {licenseError !== null ? (
+          <ErrorPanel title={ui("shell.couldNotLoadLicenseStatus")} message={uiKnown(licenseError)}>
+            <Button type="button" onClick={() => void retryLicense().catch(() => {})}>{ui("common.retry")}</Button>
+          </ErrorPanel>
+        ) : <Loader2 className="h-5 w-5 animate-spin" />}
+      </div>
+    )
+  }
   if (!allowed) {
     return (
       <div className="flex-1 p-8">

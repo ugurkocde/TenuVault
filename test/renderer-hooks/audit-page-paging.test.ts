@@ -10,9 +10,11 @@ const tenant = (id: number, tenantId: string) => ({
   credentials: { tenantId, appId: "app", clientSecret: "secret" },
   resources: { storageAccountName: `storage${id}` },
 })
-const state = vi.hoisted(() => ({ plan: "pro" as "pro" | "community" | "msp", auditLog: undefined as false | undefined, tenants: [] as ReturnType<typeof tenant>[], select: vi.fn(), selected: null as null | ReturnType<typeof tenant> }))
+const state = vi.hoisted(() => ({ loaded: true, missing: false, error: null as string | null, refresh: vi.fn(async () => {}), plan: "pro" as "pro" | "community" | "msp", auditLog: undefined as false | undefined, tenants: [] as ReturnType<typeof tenant>[], select: vi.fn(), selected: null as null | ReturnType<typeof tenant> }))
 vi.mock("~/contexts/TenantContext", () => ({ useTenants: () => state.tenants, useSelectedTenant: () => ({ setSelectedTenantId: state.select, selectedTenant: state.selected }) }))
-vi.mock("@desktop/lib/license", () => ({ useLicense: () => ({ status: null }), tenantLicense: () => state, tenantPlan: () => state.plan }))
+vi.mock("@desktop/lib/license", () => ({ useLicense: () => ({ status: state.loaded ? {} : null, error: state.error, refresh: state.refresh }),
+  tenantLicense: () => state.loaded && !state.missing ? state : undefined,
+  tenantPlan: () => state.loaded && !state.missing ? state.plan : null, }))
 vi.mock("@desktop/lib/toast", () => ({ toast: vi.fn() }))
 vi.mock("@desktop/components/PlanPromptButton", () => ({ PlanPromptButton: () => null }))
 
@@ -29,6 +31,10 @@ const roots: Root[] = []
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   document.body.replaceChildren()
+  state.loaded = true
+  state.error = null
+  state.missing = false
+  state.refresh.mockClear()
   state.plan = "pro"
   state.auditLog = undefined
   state.tenants = []
@@ -62,6 +68,40 @@ const button = (label: string) => [...document.querySelectorAll("button")].find(
 const RENDER_TIMEOUT = { timeout: 30_000 }
 
 describe("Audit log paging", () => {
+  it("keeps the audit heading while the initial license check is pending", async () => {
+    state.selected = tenant(1, "one")
+    state.loaded = false
+    stubApi(() => 0)
+    await render()
+    expect(document.querySelector("h1")?.textContent).toBe("Audit Log")
+    expect(document.querySelector(".animate-spin")).toBeTruthy()
+    expect(text()).not.toContain("Enterprise")
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("offers a retry when the initial license check fails", async () => {
+    state.selected = tenant(1, "one")
+    state.loaded = false
+    state.error = "Check failed"
+    stubApi(() => 0)
+    await render()
+    expect(text()).toContain("Could not load license status")
+    expect(text()).toContain("Check failed")
+    await act(async () => button("Retry").click())
+    expect(state.refresh).toHaveBeenCalledOnce()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it("shows a locked preview for a tenant missing from a loaded status", async () => {
+    state.selected = tenant(1, "one")
+    state.missing = true
+    stubApi(() => 0)
+    await render()
+    expect(text()).toContain("Included in TenuVault Enterprise")
+    expect(document.querySelector(".animate-spin")).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it.each([
     ["pro", undefined, true],
     ["pro", false, false],

@@ -11733,7 +11733,7 @@
     "yourSavedKeyIsNotActive": "Su clave guardada no está activa. Compruebe el mensaje de la licencia y los inquilinos siguientes.",
     "yourSavedScheduleRunsWeekly": "Su programación guardada se ejecuta semanalmente con Community.",
     "yourSignedInTenantsAre": "Los inquilinos en los que ha iniciado sesión tienen licencia a través de su organización, por lo que esta clave no es necesaria en este equipo. Permanece guardada y se activa para un inquilino que aún no esté cubierto.",
-    "yourTrialIncludesAllPro": "Su prueba incluye todas las características de Pro, además del panel de Enterprise, del registro de auditoría, las acciones en bloque, las vistas de cartera y los estándares de referencia."
+    "yourTrialIncludesAllPro": "Su prueba incluye todas las características de Pro, además del panel de Enterprise, el registro de auditoría, las acciones en bloque, las vistas de cartera y los estándares de referencia."
   },
   "promotion": {
     "aRollbackIsItselfUndone": "Una reversión se deshace con una nueva promoción revisada, no con la reversión de una reversión.",

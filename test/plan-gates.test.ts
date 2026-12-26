@@ -175,6 +175,9 @@ describe("planGuard for frameworks and OpenIntuneBaseline", () => {
       expect(refused?.status).toBe(402)
       expect(await refused?.json()).toMatchObject({ upgrade: "auditLog", error: expect.stringContaining("included in TenuVault Enterprise") })
       expect(await pro(audit(path))).toBeNull()
+      const unresolved = await unlicensed(audit(path))
+      expect(unresolved?.status).toBe(403)
+      expect(await unresolved?.json()).toEqual({ error: "The license could not be verified. Retry activation on the License page." })
     }
     expect(await community(audit("/api/audit/log"))).toBeNull()
   })
