@@ -5,7 +5,7 @@ description: Choose which tenants to share with a local AI client, check what a 
 
 <!-- nightly-0.7 -->
 
-TenuVault Desktop 0.7 includes **Local MCP** for [Pro, Pro trial and MSP](/licensing/). It is off by default. The Model Context Protocol (MCP) lets an AI client ask TenuVault for a specific result, such as a list of policies that changed between two backups. The server comes with the app. You choose the client, sign in to it and use its plan or subscription.
+TenuVault Desktop 0.7 includes **Local MCP** for [Pro, Pro trial and Enterprise](/licensing/). It is off by default. The Model Context Protocol (MCP) lets an AI client ask TenuVault for a specific result, such as a list of policies that changed between two backups. The server comes with the app. You choose the client, sign in to it and use its plan or subscription.
 
 :::caution[What leaves your Microsoft tenant]
 **Local** describes the connection between your client and TenuVault on the same computer. **When you use a cloud model, your client sends tool results outside your Microsoft tenant to its AI provider.** Even a read-only result can include tenant names, IDs, settings, assignments and audit details. TenuVault keeps Microsoft credentials and backup keys out of tool results. Only use clients and models approved for this information. [Review the data flow and administrator controls](/security/data-flows/#local-mcp-access).

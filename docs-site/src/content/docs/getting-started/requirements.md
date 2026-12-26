@@ -41,7 +41,7 @@ Interactive backups and restores use delegated permissions and run within the si
 | Store backups on your computer | Nothing extra. |
 
 :::note
-Azure storage is available on the Pro and MSP plans. Community keeps backups on the device. See [Plans and features](/licensing/).
+Azure storage is available on the Pro and Enterprise plans. Community keeps backups on the device. See [Plans and features](/licensing/).
 :::
 
 ### Conditional Access

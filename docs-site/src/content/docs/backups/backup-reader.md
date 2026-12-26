@@ -120,7 +120,7 @@ A successful read keeps **Verified by the last backup on [date] with your sign-i
 
 ## Requirements
 
-* **Pro or MSP** for the tenant.
+* **Pro or Enterprise** for the tenant.
 * The **installed Windows or macOS app**, where scheduled backups run.
 * An **Entra administrator** for the setup script (see [Who has to do what](#who-has-to-do-what)). In most companies this is not the Intune administrator who uses TenuVault, so plan for a handoff.
 * For backups in Azure: an **Azure administrator** for the storage script.
@@ -161,7 +161,7 @@ Agree before you start:
 
 Having these values ready saves a round of messages with each administrator:
 
-* The tenant: its name or ID, and confirmation that the tenant is on Pro or MSP and connected in the installed app.
+* The tenant: its name or ID, and confirmation that the tenant is on Pro or Enterprise and connected in the installed app.
 * Your decision on `-IncludeDeviceCategories` (see above).
 * For Azure backups: the subscription ID, resource group name and storage account name of the tenant's backup storage, plus the object ID of your Intune admin security group (the storage script always needs `-AdminGroupId`, even on a rerun). Your Azure administrator can look each of these up, but the storage account name must be the one the tenant actually uses in TenuVault.
 * A time when your Entra administrator (and Azure administrator) can activate their privileged role if they use PIM. An eligible role that is not activated cannot run the scripts.

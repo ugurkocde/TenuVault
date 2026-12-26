@@ -44,7 +44,7 @@ The script creates `audit-logs` and also creates `intune-backups` and `intune-ba
 
 ## Immutable storage
 
-Azure backups on Pro and MSP can use a time-based Azure policy to protect backup versions from deletion, including after a compromised account or an accidental cleanup. Enable it before the first backup. Use Az.Storage 4.1.0 or later and a StorageV2 account with hierarchical namespace, NFS and SFTP disabled.
+Azure backups on Pro and Enterprise can use a time-based Azure policy to protect backup versions from deletion, including after a compromised account or an accidental cleanup. Enable it before the first backup. Use Az.Storage 4.1.0 or later and a StorageV2 account with hierarchical namespace, NFS and SFTP disabled.
 
 ```powershell
 ./New-TenuVaultStorage.ps1 -AdminGroupId 00000000-0000-0000-0000-000000000000 -Location westeurope -Immutable -ImmutableDays 90
@@ -58,7 +58,7 @@ Azure bills for stored versions. TenuVault keeps an entire backup while any of i
 
 ## Optional: let the Backup Reader write backups
 
-This section is only for tenants that use the optional [Backup Reader](/backups/backup-reader/) (Pro and MSP): a separate, read-only app registration that keeps scheduled backups running when Conditional Access sign-in frequency ends the admin's session. The Intune administrator will ask you for this after an Entra administrator has created the reader, and will give you its **application (client) ID**. Run the Backup Reader setup first; without the app registration there is nothing to assign the role to, and the script stops with that message.
+This section is only for tenants that use the optional [Backup Reader](/backups/backup-reader/) (Pro and Enterprise): a separate, read-only app registration that keeps scheduled backups running when Conditional Access sign-in frequency ends the admin's session. The Intune administrator will ask you for this after an Entra administrator has created the reader, and will give you its **application (client) ID**. Run the Backup Reader setup first; without the app registration there is nothing to assign the role to, and the script stops with that message.
 
 You need **Owner**, or **Contributor** plus **User Access Administrator**, on the storage account's resource group, the same roles as for the rest of the script. User Access Administrator alone is not enough: it covers creating the custom role definition and assigning it, but creating the container, turning on versioning and setting the lifecycle rule are storage management operations that need Contributor (or Owner, which includes both). If you use PIM, activate the roles before you run the script.
 

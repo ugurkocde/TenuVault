@@ -20,7 +20,7 @@ Select **Frameworks** in the sidebar to open the catalog. It shows every framewo
 | --- | --- | --- | --- |
 | Microsoft Security Baselines | Microsoft | Baseline | Import your own policy JSON |
 | UK NCSC Device Security Guidance | UK National Cyber Security Centre | Baseline | 2025 Windows Settings Catalog pack loads directly; comparison and reports only |
-| CIS Benchmarks | Center for Internet Security | Benchmark | Delivered benchmark packs, Pro and MSP. See [CIS Benchmarks](/baselines/cis-benchmarks/) |
+| CIS Benchmarks | Center for Internet Security | Benchmark | Delivered benchmark packs, Pro and Enterprise. See [CIS Benchmarks](/baselines/cis-benchmarks/) |
 | CIS Controls | Center for Internet Security | Control framework | Coming soon |
 | NIST CSF 2.0 | NIST | Control framework | Native comparison |
 | NIST SP 800-53 Rev. 5 | NIST | Control framework | Native comparison |
@@ -38,7 +38,7 @@ Select **Frameworks** in the sidebar to open the catalog. It shows every framewo
 UK NCSC Device Security Guidance loads its policy pack directly, and CIS Benchmarks loads benchmark packs from the TenuVault delivery service. For Microsoft Security Baselines, DISA STIG and Custom Baselines you supply reviewed Settings Catalog policy exports that map the framework to Intune. Native comparisons do not accept policy imports or create policies. The TenuVault installer does not include CIS benchmark text, CIS Build Kits or other restricted publisher content. Selecting a framework does not certify your mappings as official.
 
 :::note
-CIS Benchmarks is available on Pro and MSP. TenuVault is CIS Benchmarks Certified for Assessment and Remediation for CIS Microsoft Intune for Windows 11 Benchmark v5.0.0 Level 1, CIS Microsoft Intune for Microsoft Defender Antivirus Benchmark v1.0.0 Level 1 and Level 2, and CIS Apple macOS 26 Tahoe Intune Benchmark v1.0.0 Level 1 and Level 2. Other benchmarks, versions and Levels are not certified. See [CIS Benchmarks](/baselines/cis-benchmarks/). CIS Controls remains **Coming soon** on every plan.
+CIS Benchmarks is available on Pro and Enterprise. TenuVault is CIS Benchmarks Certified for Assessment and Remediation for CIS Microsoft Intune for Windows 11 Benchmark v5.0.0 Level 1, CIS Microsoft Intune for Microsoft Defender Antivirus Benchmark v1.0.0 Level 1 and Level 2, and CIS Apple macOS 26 Tahoe Intune Benchmark v1.0.0 Level 1 and Level 2. Other benchmarks, versions and Levels are not certified. See [CIS Benchmarks](/baselines/cis-benchmarks/). CIS Controls remains **Coming soon** on every plan.
 :::
 
 Native framework pages link to the publisher with **Publisher reference**. Policy-pack framework pages describe their source and coverage, and link to the publisher with **Source**.
@@ -52,7 +52,7 @@ Native framework pages link to the publisher with **Publisher reference**. Polic
 
 ## What your plan includes
 
-| | Community | Pro | MSP |
+| | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Compare with the UK NCSC Device Security Guidance Windows pack | Yes | Yes | Yes |
 | Native framework comparisons | Yes | Yes | Yes |
@@ -61,7 +61,7 @@ Native framework pages link to the publisher with **Publisher reference**. Polic
 | CIS Benchmarks assessments, remediation, PDF reports and CSV or JSON exports | No | Yes | Yes |
 | Create missing settings from a policy-pack comparison | Yes | Yes | Yes |
 
-Non-CIS native comparisons, the UK NCSC Device Security Guidance pack, administrator-imported Microsoft, STIG and Custom comparisons, and their PDF, CSV and JSON reports are free in Community. CIS Benchmarks assessments, remediation and reports need Pro or MSP. CIS Controls is not available yet on any plan.
+Non-CIS native comparisons, the UK NCSC Device Security Guidance pack, administrator-imported Microsoft, STIG and Custom comparisons, and their PDF, CSV and JSON reports are free in Community. CIS Benchmarks assessments, remediation and reports need Pro or Enterprise. CIS Controls is not available yet on any plan.
 
 Every report and export is built on this device from the saved comparison or assessment, without reading the tenant again. It names the tenant, framework, version and profile, the assessed scope, the collection date, the supported coverage, what stayed unknown and the limitations, and states that it does not certify the tenant and does not prove device enforcement. Secrets, tokens and credentials are redacted. You choose where the file is saved; nothing is uploaded.
 
@@ -105,13 +105,13 @@ Compliance policies, device restriction profiles and endpoint protection profile
 
 Click a tile to filter the capability list by its aggregate result. All observations for each capability remain visible, including different values and unassigned policies. **Setting-by-setting evidence** lists each check with its expected and observed values, the source policy and its assignment evidence. Use the search box and the result filter to narrow the list.
 
-On Pro and MSP, the results also show the **Baseline score** of the comparison with its coverage, for example "9.6% on 96% coverage", the same value as the card in [Governance](/governance/#baseline-scores), and **Partial collection** when a policy type could not be read. A comparison scored under older rules shows "Scored under older rules. Compare again to score." instead.
+On Pro and Enterprise, the results also show the **Baseline score** of the comparison with its coverage, for example "9.6% on 96% coverage", the same value as the card in [Governance](/governance/#baseline-scores), and **Partial collection** when a policy type could not be read. A comparison scored under older rules shows "Scored under older rules. Compare again to score." instead.
 
 Below the evidence, expand **Collection coverage and limitations**, **Framework references** and **Snapshot and ruleset provenance** for the read status of each policy type, the framework requirements each check maps to, and the hashes that identify the input and ruleset. Policy types marked **Not collected** are not read for this comparison by design and are not a read gap.
 
 Export the result as a **PDF** report, **CSV** or **JSON**. JSON and CSV contain the recognized evidence, not full policy snapshots. Masked or encrypted values are shown as unavailable; secrets are never recovered or exported.
 
-The PDF report opens with a cover that shows the share of matching capabilities, the counts at a glance and the document control facts. A contents page with clickable entries and PDF bookmarks follows, then the summary, scope and limitations, the results overview, collection completeness, the evidence detail for every framework reference and the provenance and attribution page with the snapshot and ruleset hashes. Every page after the cover shows the report name, the tenant and **Page X of Y**. Pro and MSP can brand the report with their own name, logo and colors in [Settings](/settings/#pdf-branding).
+The PDF report opens with a cover that shows the share of matching capabilities, the counts at a glance and the document control facts. A contents page with clickable entries and PDF bookmarks follows, then the summary, scope and limitations, the results overview, collection completeness, the evidence detail for every framework reference and the provenance and attribution page with the snapshot and ruleset hashes. Every page after the cover shows the report name, the tenant and **Page X of Y**. Pro and Enterprise can brand the report with their own name, logo and colors in [Settings](/settings/#pdf-branding).
 
 ### What native comparisons collect
 

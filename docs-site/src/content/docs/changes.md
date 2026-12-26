@@ -9,12 +9,12 @@ Open **Changes** in the sidebar, then choose a screen at the top of the page. Wi
 
 ## What your plan includes
 
-| Screen | Community | Pro | MSP |
+| Screen | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Dev to Prod | No | Yes | Yes |
 | Baseline upgrades | No | Yes | Yes |
 
-Dev to Prod runs between any two connected tenants with Pro, a Pro trial or MSP. Each tenant can have its own license. When the selected tenant's plan includes none of these screens, the **Changes** entry in the sidebar shows a **Pro** badge. It still opens Changes. On a plan that does not include a screen, the tab shows a plan badge and a locked preview that describes what the screen does, with **See plans**. Promotions and upgrades that were already created and stored on an earlier plan stay readable after a downgrade; only creating new ones needs the plan. See [Plans and features](/licensing/).
+Dev to Prod runs between any two connected tenants with Pro, a Pro trial or Enterprise. Each tenant can have its own license. When the selected tenant's plan includes none of these screens, the **Changes** entry in the sidebar shows a **Pro** badge. It still opens Changes. On a plan that does not include a screen, the tab shows a plan badge and a locked preview that describes what the screen does, with **See plans**. Promotions and upgrades that were already created and stored on an earlier plan stay readable after a downgrade; only creating new ones needs the plan. See [Plans and features](/licensing/).
 
 Every approval, rejection, apply and rollback from this hub is recorded in the [audit log](/audit-log/): approvals and rejections with the reviewer and decision note, applies and rollbacks as applied or rolled back change sets.
 
@@ -36,7 +36,7 @@ To copy policies to several tenants, or to keep updating the same policies in a 
 
 ### Before you start
 
-* Connect the development and production tenants. Each needs Pro, a Pro trial or MSP.
+* Connect the development and production tenants. Each needs Pro, a Pro trial or Enterprise.
 * Supported types are Settings Catalog policies, compliance policies, endpoint security policies, device configuration profiles, Windows PowerShell scripts, macOS shell scripts, custom remediations and Windows feature update profiles. Other policy types cannot be promoted and are blocked with an explicit finding when planned.
 
 ### Plan a promotion

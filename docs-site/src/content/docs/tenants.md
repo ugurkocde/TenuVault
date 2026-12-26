@@ -95,7 +95,7 @@ Use the **Reporting period** list to choose **Last 24 hours**, **Last 7 days** (
 | **Critical** | The newest successful backup is at least 48 hours old, or there is no successful backup and at least one backup failed or was incomplete |
 
 :::note
-The Drift tile and the audit part of Recent Activity come from the audit log. The audit log is part of Pro and MSP, so on Community these show only backup activity.
+The Drift tile and the audit part of Recent Activity come from the audit log. The audit log is part of Pro and Enterprise, so on Community these show only backup activity.
 :::
 
 <figure class="docs-screenshot">
@@ -174,9 +174,9 @@ Like the name, tags are saved in the tenant's backup storage.
 Select tenants with **Select tenant** on each card, or with the check boxes in the list view. Clicking a card or list row outside its buttons also selects or unselects it, and a selected card shows **Selected**. The bar above the tenants always shows how many are selected. Its check box selects or unselects every tenant matching the current search without touching tenants the search hides; the bar says how many selected tenants are not shown by search. **Clear** unselects everything. Pressing **Escape** does the same, unless a text field, menu, or dialog is open, where Escape keeps its usual meaning there. With at least one tenant selected, the bar offers two actions:
 
 * **Tag Selected** sets the tags you choose on every selected tenant, replacing their current tags.
-* **Backup Selected** backs up every selected tenant after you confirm. The backups run one at a time in the order shown: a tenant waiting its turn shows as queued, and its card shows the live progress once its backup runs. Each tenant uses its saved backup choice (see [Choose what to back up](/backups/#choose-what-to-back-up)). This needs the MSP plan on every selected tenant. If any selected tenant is not on MSP, the whole backup is refused and no backup starts. Without MSP, while nothing is selected, the selection bar's help text names this with an **MSP** badge. With a selection, the **Backup Selected** button carries its own **MSP** badge. Selecting and tagging tenants stays available on every plan.
+* **Backup Selected** backs up every selected tenant after you confirm. The backups run one at a time in the order shown: a tenant waiting its turn shows as queued, and its card shows the live progress once its backup runs. Each tenant uses its saved backup choice (see [Choose what to back up](/backups/#choose-what-to-back-up)). This needs the Enterprise plan on every selected tenant. If any selected tenant is not on Enterprise, the whole backup is refused and no backup starts. Without Enterprise, while nothing is selected, the selection bar's help text names this with an **Enterprise** badge. With a selection, the **Backup Selected** button carries its own **Enterprise** badge. Selecting and tagging tenants stays available on every plan.
 
-In the list view, **Check all** in the **Drift** column compares each tenant's two newest backups and shows **No drift**, the number of changes and critical changes, **Not available** (hover for the reason) or **Not checked**. The change count also shows how many types could not be compared and whether an older backup recorded a read failure without identifying the type. These warnings stay visible even when the count is zero. This needs the MSP plan on every tenant it checks. If any checked tenant is not on MSP, the whole check is refused. See [Drift detection](/drift/).
+In the list view, **Check all** in the **Drift** column compares each tenant's two newest backups and shows **No drift**, the number of changes and critical changes, **Not available** (hover for the reason) or **Not checked**. The change count also shows how many types could not be compared and whether an older backup recorded a read failure without identifying the type. These warnings stay visible even when the count is zero. This needs the Enterprise plan on every tenant it checks. If any checked tenant is not on Enterprise, the whole check is refused. See [Drift detection](/drift/).
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/tenant-management.webp" aria-label="Open full-size screenshot: tenant management">
@@ -216,9 +216,9 @@ If a tenant is licensed with your license key, the **Tenants** card on the **Lic
 
 ## Plan requirements
 
-| Action | Community | Pro | MSP |
+| Action | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
-| Connect tenants | 1 tenant | 2 tenants (a third needs MSP) | Subscribed quantity |
+| Connect tenants | 1 tenant | 2 tenants (a third needs Enterprise) | Subscribed quantity |
 | Dashboard, All tenants overview, rename, tags | Yes | Yes | Yes |
 | **Backup Selected** across several tenants | No | No | Yes |
 | **Check all** drift across tenants | No | No | Yes |
@@ -227,7 +227,7 @@ See [Plans and features](/licensing/) for the full comparison.
 
 ## Related pages
 
-* [Many Intune tenants, one at a time or side by side](https://www.tenuvault.com/compare/manage-intune-tenants-one-by-one-vs-cross-tenant): working tenant by tenant in the Intune admin center compared with TenuVault MSP, on the product site
+* [Many Intune tenants, one at a time or side by side](https://www.tenuvault.com/compare/manage-intune-tenants-one-by-one-vs-cross-tenant): working tenant by tenant in the Intune admin center compared with TenuVault Enterprise, on the product site
 * [Restore to another tenant](/restore/cross-tenant/)
 * [Plans and features](/licensing/)
 

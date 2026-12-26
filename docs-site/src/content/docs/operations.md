@@ -9,7 +9,7 @@ Open **Operations** in the sidebar. Without a connected tenant the page says "Co
 
 ## What your plan includes
 
-| Screen | Community | Pro | MSP |
+| Screen | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Health review | No | Yes | Yes |
 | Customer triage across tenants | No | No | Yes |
@@ -89,14 +89,14 @@ Local notifications show only counts on this computer.
 
 For each endpoint you can set its **Minimum severity**, click **Send test** to check delivery, **Turn off** or **Turn on**, and **Remove**. Webhook endpoints also offer **Include tenant name** and **Include tenant and record IDs**, and **Preview payload** to see what would be sent. The endpoint lists its last delivery, including failures with the number of attempts.
 
-## Customer triage (MSP)
+## Customer triage (Enterprise)
 
-With MSP, **Customer triage** shows the stored health review status of each licensed customer tenant, with the owners of open findings.
+With Enterprise, **Customer triage** shows the stored health review status of each licensed customer tenant, with the owners of open findings.
 
 1. Click **Load customers**, or **Refresh** after the first load.
 2. Read each customer's last review, outcome, open findings, schedule and owners in the table.
 
-A tenant that was never reviewed is shown as unknown. Tenants without an MSP license or without sign-in are listed as not included.
+A tenant that was never reviewed is shown as unknown. Tenants without an Enterprise license or without sign-in are listed as not included.
 
 ## Limits
 

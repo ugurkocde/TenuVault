@@ -12,7 +12,7 @@ each value goes. Nothing on this list is ever compiled into the app as a secret.
 ## How licensing works
 
 Community covers one tenant without a purchase or Polar activation. The following token and
-activation flow applies to Pro and MSP. Feature gates are defined in `src/shared/plans.ts`.
+activation flow applies to Pro and Enterprise. Feature gates are defined in `src/shared/plans.ts`.
 
 The app never talks to Polar. It calls the licensing service on tenuvault.com
 (`/api/desktop-license/{activate,refresh,deactivate,tenant}`). The service checks the key with
@@ -37,10 +37,10 @@ Create one *License Keys* benefit per plan (Benefits > Create benefit > License 
 | Benefit | Activation limit | Prefix |
 |---|---|---|
 | TenuVault Pro | At least 10 | `TENU` |
-| TenuVault MSP | Unlimited (Polar maximum) | `TENU` |
+| TenuVault Enterprise | Unlimited (Polar maximum) | `TENU` |
 
 - **The activation limit is not the tenant limit.** The licensing service decides how many tenants
-  a key covers (Pro: 2, MSP: the subscription quantity) and allows 5 installations per tenant. The
+  a key covers (Pro: 2, Enterprise: the subscription quantity) and allows 5 installations per tenant. The
   Polar limit must be high enough for all paid tenants and their installations. This table is a setup requirement, not evidence of the current Polar dashboard setting.
 - Allow customers to **deactivate activations themselves** in the customer portal.
 - **No expiration.** Polar revokes the key when the subscription ends; the app stops at its next
@@ -48,13 +48,13 @@ Create one *License Keys* benefit per plan (Benefits > Create benefit > License 
 
 ### Products
 
+Keep the existing benefit IDs and the `msp` plan identifier. Preserve existing annual Pro and MSP subscriptions, including their keys, tenant quantities and features, until the end of the current 12-month term. New Enterprise checkouts must issue the full subscribed tenant count, including any extra tenants.
+
 | Product | Pricing | Benefit |
 |---|---|---|
-| TenuVault Desktop Pro, monthly | Fixed | TenuVault Pro |
-| TenuVault Desktop Pro, yearly | Fixed | TenuVault Pro |
-| TenuVault Desktop MSP, monthly | Per unit, quantity = tenants, minimum 3 | TenuVault MSP |
-| TenuVault Desktop MSP, yearly | Per unit, quantity = tenants, minimum 3 | TenuVault MSP |
-| TenuVault Desktop MSP Five, monthly and yearly | Per unit, quantity = tenants | TenuVault MSP |
+| TenuVault Desktop Pro, monthly | EUR 49 | TenuVault Pro |
+| TenuVault Desktop Pro, yearly | EUR 490 | TenuVault Pro |
+| TenuVault Desktop Enterprise, yearly | EUR 2,490 for up to 3 tenants, EUR 500 per additional tenant per year | TenuVault Enterprise |
 | TenuVault Desktop Pro Trial (30 days, no card) | Free, recurring monthly | TenuVault Pro |
 
 **Trial:** every paid product has a 14 day trial (card required; changed from 30 days on 2026-11-17). The key is issued when the trial starts, so trial
@@ -68,7 +68,7 @@ through `DESKTOP_TRIAL_PRODUCT_ID`.
   `https://tenuvault.com/desktop#setup`.
 - Create an organization access token (Settings > Developers) with the scopes
   `license_keys:read`, `license_keys:write`, `benefits:read` and `subscriptions:read`. The read
-  scopes are needed for MSP tenant quantities and for telling trial keys apart; without them MSP
+  scopes are needed for Enterprise tenant quantities and for telling trial keys apart; without them Enterprise
   activation fails with `tenant_quantity_unknown`. It goes into Vercel only.
 - Note the organization ID (Settings > General) and the benefit IDs.
 
@@ -83,7 +83,7 @@ preview uses the Polar sandbox and its own signing key):
 | `POLAR_ORGANIZATION_ID` | The organization ID |
 | `POLAR_ACCESS_TOKEN` | The organization access token |
 | `DESKTOP_LICENSE_PRO_BENEFIT_ID` | Benefit ID of TenuVault Pro |
-| `DESKTOP_LICENSE_MSP_BENEFIT_ID` | Benefit ID of TenuVault MSP |
+| `DESKTOP_LICENSE_MSP_BENEFIT_ID` | Benefit ID of TenuVault Enterprise |
 | `DESKTOP_LICENSE_SIGNING_KEY` | Private key from `npm run license:keypair` (base64 of the PEM). In production its public half must match `TRUSTED_SIGNER_FINGERPRINTS` in the website's `src/lib/desktop-license/token.ts`, or the health check fails |
 | `DESKTOP_TRIAL_PRODUCT_ID` | Product ID of the no-card trial. Required in production: without it trial keys are issued as paid ones and the health check fails |
 | `LICENSING_HEARTBEAT_URL` | Optional: a heartbeat monitor's ping URL, called after every passed scheduled check (see the website's `docs/licensing-checks.md`) |
@@ -96,7 +96,7 @@ Public settings of the /desktop page. Next.js bakes them into the page at build 
 |---|---|
 | `NEXT_PUBLIC_POLAR_CHECKOUT_PRO_MONTHLY` | Checkout link |
 | `NEXT_PUBLIC_POLAR_CHECKOUT_PRO_YEARLY` | Checkout link |
-| `NEXT_PUBLIC_POLAR_CHECKOUT_MSP_MONTHLY` | Checkout link |
+| `NEXT_PUBLIC_POLAR_CHECKOUT_MSP_MONTHLY` | Legacy checkout only. New Enterprise sales are yearly. |
 | `NEXT_PUBLIC_POLAR_CHECKOUT_MSP_YEARLY` | Checkout link |
 | `NEXT_PUBLIC_POLAR_PORTAL_URL` | `https://polar.sh/<slug>/portal` |
 | `NEXT_PUBLIC_DESKTOP_CONTACT_URL` | Enterprise contact, for example `mailto:sales@tenuvault.com` |

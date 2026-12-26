@@ -17,7 +17,7 @@ The rest of this page covers desktop schedules.
 
 ## How scheduled backups run
 
-* Community includes one weekly start time in the computer's time zone. Pro and MSP support daily, weekly, monthly and hourly interval schedules. Choose up to four times for daily, weekly and monthly schedules. Weekly schedules can use several weekdays. Monthly schedules can run on a day from 1 through 28 or the last day of the month. Hourly interval schedules repeat every 1, 2, 3, 4, 6, 8 or 12 hours from the chosen anchor time.
+* Community includes one weekly start time in the computer's time zone. Pro and Enterprise support daily, weekly, monthly and hourly interval schedules. Choose up to four times for daily, weekly and monthly schedules. Weekly schedules can use several weekdays. Monthly schedules can run on a day from 1 through 28 or the last day of the month. Hourly interval schedules repeat every 1, 2, 3, 4, 6, 8 or 12 hours from the chosen anchor time.
 * Flexible schedules can use a named time zone such as `Europe/Berlin`. During the spring clock change, a skipped time runs at the first valid instant after the gap. A repeated autumn time uses its first occurrence. Legacy single-time schedules in the computer's time zone keep their original spring behavior and shift by the size of the gap.
 * A local blackout can span midnight. A start or retry due during it waits for the blackout to end. If several slots become due, the most recent one runs. Backups already running continue, and **Next backup** reflects the delay.
 * In installed Windows and macOS builds, scheduled backups run even after you quit TenuVault by default. The computer must be awake and you must be signed in.
@@ -46,10 +46,10 @@ When choosing backup frequency as part of an [Intune disaster recovery plan](htt
 
 TenuVault confirms with **Schedule saved**. The default time is 02:00 and the default weekday is Sunday. If you see **Choose a time such as 02:00.**, correct the time and save again.
 
-To pause automatic backups on any plan, clear the check box and click **Save**. TenuVault confirms with **Automatic backups paused**. TenuVault keeps the saved schedule and last result. After a move to Community, an enabled flexible schedule runs weekly at its first time in the computer’s time zone. When Pro or MSP coverage returns, TenuVault resumes the saved recurrence.
+To pause automatic backups on any plan, clear the check box and click **Save**. TenuVault confirms with **Automatic backups paused**. TenuVault keeps the saved schedule and last result. After a move to Community, an enabled flexible schedule runs weekly at its first time in the computer’s time zone. When Pro or Enterprise coverage returns, TenuVault resumes the saved recurrence.
 
 :::note
-On Community, choose **Weekly** with one day and one time. A **Pro** badge marks options that require Pro or MSP. If **Checking plan** or **Plan not verified** appears beside **Frequency**, wait for the plan check to succeed before saving a flexible schedule.
+On Community, choose **Weekly** with one day and one time. A **Pro** badge marks options that require Pro or Enterprise. If **Checking plan** or **Plan not verified** appears beside **Frequency**, wait for the plan check to succeed before saving a flexible schedule.
 :::
 
 The schedule summary shows whether backups can run while TenuVault is closed. Open **Settings > Background backups** to change this for all tenants on this computer.
@@ -120,7 +120,7 @@ To stop a backup you started or joined, select **Cancel backup** beside its runn
 
 When Microsoft Graph or backup storage stops responding during a backup, the backup stops within a few minutes and is retried under the schedule rules above. Successful requests to one service do not reset repeated failures from the other. If removing old backups fails, cleanup stops and the saved backup remains completed with a warning. Old backups that were not removed are reconsidered on the next run.
 
-If your sign-in has expired or Conditional Access requires you to sign in again, the backup fails and a banner at the top of the TenuVault window asks you to **Sign in**. Scheduled backups never open a sign-in window by themselves. When a sign-in frequency policy ends your session every night, see [Conditional Access and TenuVault](/security/conditional-access/), add the optional [Backup Reader](/backups/backup-reader/) on Pro and MSP, or move the schedule to [cloud backups](/backups/cloud/) in Azure. The **Sign-in at night** section of the computer runner says which of these this tenant uses.
+If your sign-in has expired or Conditional Access requires you to sign in again, the backup fails and a banner at the top of the TenuVault window asks you to **Sign in**. Scheduled backups never open a sign-in window by themselves. When a sign-in frequency policy ends your session every night, see [Conditional Access and TenuVault](/security/conditional-access/), add the optional [Backup Reader](/backups/backup-reader/) on Pro and Enterprise, or move the schedule to [cloud backups](/backups/cloud/) in Azure. The **Sign-in at night** section of the computer runner says which of these this tenant uses.
 
 ## Background backups
 
@@ -163,7 +163,7 @@ Clear the checkbox in **Settings > Background backups** to stop closed-app check
 
 ## Plan requirements
 
-| Feature | Community | Pro | MSP |
+| Feature | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Weekly automatic backups | Yes | Yes | Yes |
 | Daily automatic backups | No | Yes | Yes |

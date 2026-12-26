@@ -21,20 +21,20 @@ The certification belongs to TenuVault, not to your tenant. Assessment results c
 
 ## Plans
 
-CIS Benchmarks is included in **Pro** and **MSP**. On Community, the sidebar entry carries a plan badge and opens the CIS Benchmarks page, which shows a preview instead of the benchmark picker:
+CIS Benchmarks is included in **Pro** and **Enterprise**. On Community, the sidebar entry carries a plan badge and opens the CIS Benchmarks page, which shows a preview instead of the benchmark picker:
 
 - The certification statement and each certified benchmark Level with how many of its recommendations TenuVault checks automatically. For example, TenuVault checks 274 of the 308 recommendations of the Windows 11 benchmark Level 1 automatically; the rest are listed for a manual check.
-- What Pro and MSP add: assessment against the delivered benchmark pack per Level, readiness with pass rate and coverage, Manual recommendations and recommendations marked Not assessed or Not covered by the benchmark pack listed with their CIS text, remediation per recommendation through a reviewed deployment with backup, read-back and rollback, PDF, CSV and JSON exports, and on MSP, CIS scores across the tenants in your portfolio.
+- What Pro and Enterprise add: assessment against the delivered benchmark pack per Level, readiness with pass rate and coverage, Manual recommendations and recommendations marked Not assessed or Not covered by the benchmark pack listed with their CIS text, remediation per recommendation through a reviewed deployment with backup, read-back and rollback, PDF, CSV and JSON exports, and on Enterprise, CIS scores across the tenants in your portfolio.
 - **Try Pro free** while the tenant can still start its 14 day trial, otherwise **Buy Pro**, plus links to see the plans and to add a license key.
 - **View sample report**, which saves a sample CIS readiness PDF where you choose. No license is needed to open it. It is marked SAMPLE DATA on every page and uses a fictional tenant, fictional results and placeholder recommendation titles and text, so it is not a real assessment and holds no CIS content. It shows the layout of a real report: readiness per Level, recommendation results with remediation labels, a Manual section, the certification statement and the limits of remediation.
 
-Benchmark packs and recommendation lists are delivered only to tenants on Pro or MSP, so the preview loads nothing from the delivery service. Assessments and deployments saved on an earlier plan stay readable, and changes a deployment applied can still be rolled back after the plan ends (see [Roll back](#roll-back)); the preview shows when you start a new assessment. See [Plans and features](/licensing/).
+Benchmark packs and recommendation lists are delivered only to tenants on Pro or Enterprise, so the preview loads nothing from the delivery service. Assessments and deployments saved on an earlier plan stay readable, and changes a deployment applied can still be rolled back after the plan ends (see [Roll back](#roll-back)); the preview shows when you start a new assessment. See [Plans and features](/licensing/).
 
 CIS Controls is not available yet and stays marked **Coming soon**.
 
 ## How benchmark content is delivered
 
-Benchmark packs and their recommendation lists are not part of the TenuVault installer. TenuVault downloads them at runtime from its delivery service, for licensed installations only, using the license of the selected tenant. A loaded pack is stored in encrypted storage on this device for that tenant. You may use CIS content only within TenuVault and in the reports and exports it produces, and share those reports and exports within your organization, with your auditors and advisers and, on MSP, with the customer whose tenant a report covers. Publishing or redistributing CIS content is not allowed (EULA section 5.3).
+Benchmark packs and their recommendation lists are not part of the TenuVault installer. TenuVault downloads them at runtime from its delivery service, for licensed installations only, using the license of the selected tenant. A loaded pack is stored in encrypted storage on this device for that tenant. You may use CIS content only within TenuVault and in the reports and exports it produces, and share those reports and exports within your organization, with your auditors and advisers and, on Enterprise, with the customer whose tenant a report covers. Publishing or redistributing CIS content is not allowed (EULA section 5.3).
 
 If the delivery service refuses the license, the page shows "CIS Benchmarks content is not available for this license yet." If delivery is switched off or temporarily unavailable, it shows "CIS Benchmarks content delivery is unavailable right now. Try again later." If the service cannot be reached at all, for example because a firewall or proxy blocks `https://www.tenuvault.com/cis/v1/` or the request times out, it shows "The CIS content delivery service could not be reached." (see [Network connections and data flows](/security/data-flows/#cis-benchmarks-content)). Click **Retry** to try again.
 
@@ -97,7 +97,7 @@ Run the assessment again after an apply or a rollback to confirm which findings 
 
 ### Roll back
 
-A rollback is a new change set built from the state TenuVault captured before the apply. It deletes the policies the deployment created and writes back the previous settings of the policies it updated, through the same review, approval, backup and read-back as the deployment. It stays available after your plan ends, so you can always undo a deployment that was applied while the tenant was on Pro or MSP. A new deployment needs Pro or MSP again.
+A rollback is a new change set built from the state TenuVault captured before the apply. It deletes the policies the deployment created and writes back the previous settings of the policies it updated, through the same review, approval, backup and read-back as the deployment. It stays available after your plan ends, so you can always undo a deployment that was applied while the tenant was on Pro or Enterprise. A new deployment needs Pro or Enterprise again.
 
 A rollback does not always restore everything automatically:
 
@@ -142,7 +142,7 @@ Open **Export** in the results header:
 
 Every CIS export, including the saved assessments JSON and the coverage export, carries the certified scope, the limits of remediation and the CIS notice with its link.
 
-Exports are built on this device from the saved assessment, without reading the tenant again, and saved where you choose. Pro and MSP can brand the PDF in [Settings](/settings/#pdf-branding). Under **Saved assessments** each earlier assessment is marked **CIS Certified** or **Not certified**, and you can view it read-only or delete it. The assessment the results show is marked **Shown**, and its **View read-only** is unavailable because it is already on screen. **Export saved assessments JSON** exports them all. **Run again** on a saved assessment assesses the pack of that assessment and makes it the loaded pack; when another pack is loaded, the page names the pack it replaces before you run. On MSP, the **Portfolio** card compares the readiness of your customer tenants on one benchmark, from the newest saved assessment of each tenant. It is collapsed until you open it; click **Load portfolio** to read the saved assessments of the tenants.
+Exports are built on this device from the saved assessment, without reading the tenant again, and saved where you choose. Pro and Enterprise can brand the PDF in [Settings](/settings/#pdf-branding). Under **Saved assessments** each earlier assessment is marked **CIS Certified** or **Not certified**, and you can view it read-only or delete it. The assessment the results show is marked **Shown**, and its **View read-only** is unavailable because it is already on screen. **Export saved assessments JSON** exports them all. **Run again** on a saved assessment assesses the pack of that assessment and makes it the loaded pack; when another pack is loaded, the page names the pack it replaces before you run. On Enterprise, the **Portfolio** card compares the readiness of your customer tenants on one benchmark, from the newest saved assessment of each tenant. It is collapsed until you open it; click **Load portfolio** to read the saved assessments of the tenants.
 
 ## Related pages
 

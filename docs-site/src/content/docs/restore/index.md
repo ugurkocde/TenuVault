@@ -7,11 +7,11 @@ faq:
   - question: "Can I restore a deleted Intune policy?"
     answer: "Yes, if a backup from before the deletion exists. Choose Replace in place in the restore wizard and the deleted policy is recreated under its original name. Without a backup, a deleted Intune policy cannot be recovered, because Intune has no recycle bin for policies."
   - question: "What is the difference between Create copies and Replace in place?"
-    answer: "Create copies adds separate copies and never changes existing policies. With Restore assignments turned off the copies are unassigned and reach no device, which makes them safe for testing a restore. With Restore assignments on (Pro and MSP), copies get the backed-up groups and filters and do reach devices at their next check-in. Replace in place overwrites the current version with the backed-up version and recreates deleted policies. Replace in place and restoring several policies at once need Pro or MSP."
+    answer: "Create copies adds separate copies and never changes existing policies. With Restore assignments turned off the copies are unassigned and reach no device, which makes them safe for testing a restore. With Restore assignments on (Pro and Enterprise), copies get the backed-up groups and filters and do reach devices at their next check-in. Replace in place overwrites the current version with the backed-up version and recreates deleted policies. Replace in place and restoring several policies at once need Pro or Enterprise."
   - question: "Are assignments restored with an Intune policy?"
-    answer: "Only when you turn on Restore assignments, which needs Pro or MSP. With it on, the policies you restore get the assignments recorded in the backup, where assignment replacement is supported. Windows Autopilot profiles, Apple user enrollment profiles, terms and conditions and Intune roles do not support assignment replacement in place: restore them in a separate selection with assignments off. Copies with assignments off and cross-tenant restores arrive unassigned."
+    answer: "Only when you turn on Restore assignments, which needs Pro or Enterprise. With it on, the policies you restore get the assignments recorded in the backup, where assignment replacement is supported. Windows Autopilot profiles, Apple user enrollment profiles, terms and conditions and Intune roles do not support assignment replacement in place: restore them in a separate selection with assignments off. Copies with assignments off and cross-tenant restores arrive unassigned."
   - question: "Can I restore Intune configuration to another tenant?"
-    answer: "Yes, with the MSP plan. Copies keep their original names, get the Default scope tag and are never assigned, so you recreate groups, exclusions and filters in the target tenant and then assign the copies."
+    answer: "Yes, with the Enterprise plan. Copies keep their original names, get the Default scope tag and are never assigned, so you recreate groups, exclusions and filters in the target tenant and then assign the copies."
 ---
 
 Restore supported configuration from a saved tenant backup. The available actions depend on the service, type, backup contents and the signed-in admin’s access.
@@ -30,7 +30,7 @@ Restore supported configuration from a saved tenant backup. The available action
 
 ## What your plan includes
 
-| Capability | Community | Pro | MSP |
+| Capability | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Restore one item at a time as an unassigned **[Restored]** copy | Yes | Yes | Yes |
 | Restore several items at once | No | Yes | Yes |
@@ -40,7 +40,7 @@ Restore supported configuration from a saved tenant backup. The available action
 | Copy into the other tenant of your Pro license | No | Yes | Yes |
 | **Copy to other tenants instead**, any number of tenants | No | No | Yes |
 
-Features your plan does not include show a plan badge in the wizard. If you send a request your plan does not cover, TenuVault answers with a message such as "Restoring several items at once: included in TenuVault Pro and MSP. Upgrade on the License page."
+Features your plan does not include show a plan badge in the wizard. If you send a request your plan does not cover, TenuVault answers with a message such as "Restoring several items at once: included in TenuVault Pro and Enterprise. Upgrade on the License page."
 
 ## Open the wizard
 
@@ -83,8 +83,8 @@ TenuVault reads the backup (**Reading the backup...**) and lists its items group
 
 1. Use **Search by name or type** to filter the list. Matching types expand automatically.
 2. Expand a type and select individual items, or use the checkbox next to a type to select all of its restorable items.
-3. On Pro and MSP, **Select all** (or **Select all shown** while searching) selects every restorable item in view, and **Clear** clears the selection.
-4. On Pro and MSP, the **Restore method** list lets you pick **Create copies** or **Replace in place** now, because some items can only be restored one way. You confirm the method again in step 3.
+3. On Pro and Enterprise, **Select all** (or **Select all shown** while searching) selects every restorable item in view, and **Clear** clears the selection.
+4. On Pro and Enterprise, the **Restore method** list lets you pick **Create copies** or **Replace in place** now, because some items can only be restored one way. You confirm the method again in step 3.
 
 The counter shows how many items are selected, for example "3 of 120 selected".
 
@@ -93,7 +93,7 @@ Items that cannot be restored with the current method are greyed out and show th
 Settings Catalog policies are also checked against the current Settings Catalog. A policy containing settings Microsoft now lists as deprecated shows a warning under its name naming those settings, and a banner above the list counts the affected policies with the catalog check date. The same warning appears again for the selected items in step 4. The check never blocks a restore: deprecated settings restore exactly as backed up, and deprecated does not prove a setting no longer applies. Review them in Intune after restoring. When the catalog cannot be read, the wizard says deprecated settings were not checked instead of showing the backup as clean. The check reads the catalog in the tenant you restore from; for copies to other tenants, their catalogs may differ.
 
 :::note
-Community restores one item at a time. Selecting a second item replaces the first, and the **Restore method** list and the checkbox next to each type are not shown. **Select all** is shown with a **Pro** badge: selecting it explains that restoring several items at once is included in Pro and MSP, and the selection stays as it is.
+Community restores one item at a time. Selecting a second item replaces the first, and the **Restore method** list and the checkbox next to each type are not shown. **Select all** is shown with a **Pro** badge: selecting it explains that restoring several items at once is included in Pro and Enterprise, and the selection stays as it is.
 :::
 
 ### Recovery readiness
@@ -125,7 +125,7 @@ The standard wizard below handles supported Intune and Conditional Access polici
 * **Create copies**: "Each item is created next to the current one, with a prefix in front of its name. Nothing existing changes." **Copy name prefix** sets that prefix; it starts as `[Restored]`.
 * **Replace in place**: "Items that still exist are put back to the backed-up version. Deleted items are recreated with their original name. Items that already match are left alone."
 * **Restore assignments**: "Assign restored items to the same groups and filters as in the backup."
-* **Where**: on Pro, **Copy to** *the other tenant of your license* sends unassigned copies there. On MSP, **Copy to other tenants instead** sends copies to any connected tenants. Leave every tenant unchecked to restore to the selected tenant.
+* **Where**: on Pro, **Copy to** *the other tenant of your license* sends unassigned copies there. On Enterprise, **Copy to other tenants instead** sends copies to any connected tenants. Leave every tenant unchecked to restore to the selected tenant.
 
 The details of each option, including which types support assignment restore, are in [Restore modes and assignments](/restore/modes/). Copying to other tenants is covered in [Restore to another tenant](/restore/cross-tenant/).
 
@@ -176,7 +176,7 @@ Next to the restore button, **Validate backup (no changes)** runs a dry run over
 * **Policy payload**: the payload parses and a restore plan can be built from it.
 * **Assignment references**: recorded assignments point at valid targets.
 
-The result lists, per policy type, how many items passed and failed, and names every failing item with the check that failed. A valid backup reports that all items passed. Nothing is written to your tenant, to Microsoft Graph or to a change set, and no restore starts. Run it when you want to prove a backup is restorable before you need it, or to find the exact item that is missing or corrupt. Validating a whole backup is included in TenuVault Pro and MSP, like restoring several items at once.
+The result lists, per policy type, how many items passed and failed, and names every failing item with the check that failed. A valid backup reports that all items passed. Nothing is written to your tenant, to Microsoft Graph or to a change set, and no restore starts. Run it when you want to prove a backup is restorable before you need it, or to find the exact item that is missing or corrupt. Validating a whole backup is included in TenuVault Pro and Enterprise, like restoring several items at once.
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/restore-review.webp" aria-label="Open full-size screenshot: restore review">

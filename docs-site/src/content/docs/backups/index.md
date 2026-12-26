@@ -9,9 +9,9 @@ faq:
   - question: "Does Microsoft Intune have a built-in backup?"
     answer: "No. Intune has no native backup, point-in-time restore or recycle bin for policies, so a deleted or changed policy cannot be recovered from the Intune portal. A backup tool such as TenuVault saves the configuration through Microsoft Graph before something goes wrong."
   - question: "Where are configuration backups stored?"
-    answer: "On every plan, backups are encrypted with AES-256-GCM and stored in a local folder or on a network share. On Pro and MSP they can go to your own Azure storage account instead, where Azure encrypts them at rest and your role assignments decide which admins can read them. Backups are never sent to a TenuVault server."
+    answer: "On every plan, backups are encrypted with AES-256-GCM and stored in a local folder or on a network share. On Pro and Enterprise they can go to your own Azure storage account instead, where Azure encrypts them at rest and your role assignments decide which admins can read them. Backups are never sent to a TenuVault server."
   - question: "How often should I run a backup?"
-    answer: "On a schedule, so a recent backup always exists before you need it. Community includes manual and weekly scheduled backups. Pro and MSP add daily schedules. Also run a manual backup before any large policy change."
+    answer: "On a schedule, so a recent backup always exists before you need it. Community includes manual and weekly scheduled backups. Pro and Enterprise add daily schedules. Also run a manual backup before any large policy change."
 ---
 
 A configuration backup captures the selected Entra ID and Intune policies and settings that TenuVault can read at run time. Use **Backup & Restore** to choose what to back up, follow the run and check its coverage before relying on it for recovery.
@@ -39,7 +39,7 @@ The timeline, totals, downloads and **Run Backup** still cover the whole backup.
 * You are signed in to the tenant. See [Sign in to your tenant](/getting-started/connect-tenant/).
 * Your license covers the tenant. A tenant that is not licensed is not backed up.
 * The tenant has a storage location. If not, TenuVault asks you to "Choose where backups for this tenant are stored in Settings first."
-* For backups to your Azure storage account: the tenant is on Pro or MSP, and your account has the **Storage Blob Data Contributor** role on the storage account. No recovery key is needed. See [Encryption and recovery key](/security/encryption/).
+* For backups to your Azure storage account: the tenant is on Pro or Enterprise, and your account has the **Storage Blob Data Contributor** role on the storage account. No recovery key is needed. See [Encryption and recovery key](/security/encryption/).
 
 ## Start a backup
 
@@ -58,7 +58,7 @@ You can also start a backup from other places:
 | **Dashboard** | **Run Backup** | Opens Backup & Restore |
 | **All tenants** | **Back up now** on a tenant card | Opens the **Back up** dialog; progress appears in the lower right corner |
 | **Tenants** | **Backup Now** on a card, or the backup button in the list view | Opens the **Back up** dialog, then **Backup Progress** |
-| **Tenants** | **Backup Selected** (MSP) | Backs up every selected tenant with its saved choice, after you confirm |
+| **Tenants** | **Backup Selected** (Enterprise) | Backs up every selected tenant with its saved choice, after you confirm |
 | Menu bar icon on macOS or tray icon on Windows | **Back up all tenants now** | Backs up every connected tenant with its saved choice. See [Schedule backups](/backups/schedules/#the-menu-bar-or-tray-icon). |
 
 TenuVault runs one backup per tenant at a time. If you start a backup while one is already running for the same tenant, you follow the running one. Each backup also claims its folder before writing any policy, so a backup from another computer or an automation run that starts in the same second cannot write into the same folder. The second backup fails without writing anything, and its error names the folder that was already in use.
@@ -238,7 +238,7 @@ Click an entry to open its **Backup Details**:
 
 ## Plan requirements
 
-| Action | Community | Pro | MSP |
+| Action | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Manual backups to this device | Yes | Yes | Yes |
 | Manual backups to your Azure storage account | No | Yes | Yes |

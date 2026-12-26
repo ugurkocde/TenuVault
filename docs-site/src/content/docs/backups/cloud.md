@@ -20,7 +20,7 @@ With TenuVault 0.7 or later, include Windows 365 in cloud backups by running the
 | Encrypted OMA-URI values | In plain text | In plain text; masked (`****`) if Microsoft refuses the read | Same as the Backup Reader |
 | Deletes old backups (retention) | Yes | No, the next sign-in backup does | No, same |
 | Extra moving parts | Tray or closed-app checks | Yearly certificate renewal per computer | Automation account, failure alert |
-| Plans | All (weekly on Community) | Pro and MSP | Pro and MSP |
+| Plans | All (weekly on Community) | Pro and Enterprise | Pro and Enterprise |
 
 Use cloud backups when several admins share one tenant's backups, when no computer is reliably on at backup time, or when sign-in frequency would otherwise need an exception. Keep computer backups when try-out local backups are enough. Both runners can be on at once; each makes its own backups into the same storage.
 
@@ -62,7 +62,7 @@ Run cloud backup setup again with the same values to deploy runbook 1.8.0. It ad
 
 ## Set it up
 
-You need: the tenant on Pro or MSP with backups in your Azure storage account (Schedule tab, step 1), and an Azure administrator who can create Automation accounts and role assignments (Owner, or Contributor plus User Access Administrator, on the Automation resource group and, when it differs, on the storage account's resource group). In the storage resource group, setup also needs `Microsoft.Authorization/roleAssignments/write` and, when it creates the Backup Writer role or adds that group to its assignable scopes, `Microsoft.Authorization/roleDefinitions/write`; it checks those before creating Azure resources. The administrator also holds a blob data role such as Storage Blob Data Contributor on the storage account, because setup checks and creates the backup container with that signed-in account (management roles alone do not include data access). Creating the resource group itself needs a subscription level role such as Contributor on the subscription; without one, pass an existing group with `-ResourceGroupName`, and a Global Administrator for the Graph roles. One person can hold all of these.
+You need: the tenant on Pro or Enterprise with backups in your Azure storage account (Schedule tab, step 1), and an Azure administrator who can create Automation accounts and role assignments (Owner, or Contributor plus User Access Administrator, on the Automation resource group and, when it differs, on the storage account's resource group). In the storage resource group, setup also needs `Microsoft.Authorization/roleAssignments/write` and, when it creates the Backup Writer role or adds that group to its assignable scopes, `Microsoft.Authorization/roleDefinitions/write`; it checks those before creating Azure resources. The administrator also holds a blob data role such as Storage Blob Data Contributor on the storage account, because setup checks and creates the backup container with that signed-in account (management roles alone do not include data access). Creating the resource group itself needs a subscription level role such as Contributor on the subscription; without one, pass an existing group with `-ResourceGroupName`, and a Global Administrator for the Graph roles. One person can hold all of these.
 
 ### In the app: choose the time, hand off, paste the result
 
@@ -132,7 +132,7 @@ If Azure Policy denies the `audit-logs` container, its custom role, or its role 
 
 ### Archive the Intune audit log
 
-With Pro or MSP, run the app's copied setup command to enable Intune audit archiving with `-ArchiveIntuneAudit`. It needs runbook 1.14.0 or later; setup says so and leaves the setting as it was when it cannot confirm that version. Archiving is off by default. To turn it off again, rerun setup with `-ArchiveIntuneAudit:$false`. The app includes that setting in the copied command for Community and when the plan is unknown.
+With Pro or Enterprise, run the app's copied setup command to enable Intune audit archiving with `-ArchiveIntuneAudit`. It needs runbook 1.14.0 or later; setup says so and leaves the setting as it was when it cannot confirm that version. Archiving is off by default. To turn it off again, rerun setup with `-ArchiveIntuneAudit:$false`. The app includes that setting in the copied command for Community and when the plan is unknown.
 
 The first archive looks back up to 365 days. Later backups resume from the most recent readable checkpoint, reread the preceding 30 minutes for late arrivals, and skip events already saved in that overlap. When a backup reaches the archive's time or size limit after making progress, Backup Details shows the date archived through and the next backup continues from there. Microsoft also limits how often the audit log can be read in a short time. Runbooks before 1.16.0 read at most one day per request. When Microsoft applies its limit, each backup then covers only about a month, and a monthly schedule may never catch up. Run the setup script again to update the runbook. The archive lives in `AuditEvents/auditEvents.json` and follows backup retention. Checkpoints are per storage location. Switching to a store with no archive starts a new 365-day window.
 
@@ -263,7 +263,7 @@ What to know before you turn it on:
 
 ## License note
 
-Cloud backups only exist where a tenant's backups already go to Azure storage, which needs Pro or MSP, and setup is guided from the app under that licence. The runbook itself runs in your subscription and cannot check your TenuVault licence at 02:00. Keep the tenant licensed: without an active Pro or MSP license for the tenant you are not entitled to keep using the cloud runner, and desktop features such as restore stay gated as usual.
+Cloud backups only exist where a tenant's backups already go to Azure storage, which needs Pro or Enterprise, and setup is guided from the app under that licence. The runbook itself runs in your subscription and cannot check your TenuVault licence at 02:00. Keep the tenant licensed: without an active Pro or Enterprise license for the tenant you are not entitled to keep using the cloud runner, and desktop features such as restore stay gated as usual.
 
 ## Change or remove
 

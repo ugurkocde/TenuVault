@@ -9,7 +9,7 @@ Each tenant keeps its backups in one location: encrypted on this device, or in y
 
 | | This device | Your Azure storage account |
 | --- | --- | --- |
-| Plans | All plans | Pro and MSP |
+| Plans | All plans | Pro and Enterprise |
 | Where | A folder on this computer or a network share | A storage account in your Azure subscription |
 | Encryption | AES-256-GCM by TenuVault, key protected by Windows or the macOS Keychain | Azure Storage encryption at rest; TenuVault stores plain JSON policies |
 | Who can read them | This device, or another computer with your recovery key | Everyone with a blob data role on the storage account, from any computer |
@@ -77,7 +77,7 @@ TenuVault checks each file's header when it reads the inventory. Damage further 
 
 ## Backups in your Azure storage account
 
-Use your own storage account when you want backups off the admin's computer, for example to share them between admins: every admin with access to the account sees, compares and restores the same backups, with no key to hand over. See [Work with other admins in one tenant](/getting-started/multiple-admins/). This needs Pro or MSP. If no storage account exists yet, [Create a storage account for TenuVault](/getting-started/create-storage-account/) covers the recommended settings, a setup script for your Azure administrator, and the role assignments for your admin group.
+Use your own storage account when you want backups off the admin's computer, for example to share them between admins: every admin with access to the account sees, compares and restores the same backups, with no key to hand over. See [Work with other admins in one tenant](/getting-started/multiple-admins/). This needs Pro or Enterprise. If no storage account exists yet, [Create a storage account for TenuVault](/getting-started/create-storage-account/) covers the recommended settings, a setup script for your Azure administrator, and the role assignments for your admin group.
 
 Before you choose it:
 
@@ -174,14 +174,14 @@ The default is 30 days. The setting applies to every tenant on this computer. Th
 
 ### Monthly and yearly copies
 
-Pro and MSP can keep one backup per month and one per year after that period. For example, keep all backups for 30 days, then one a month for 12 months and one a year for 7 years. Under **Keep backups for**, set **Monthly copies** (0 to 120 months) and **Yearly copies** (0 to 50 years). **0** turns a copy off, which is the default. With **Forever**, every backup stays and no copies are needed.
+Pro and Enterprise can keep one backup per month and one per year after that period. For example, keep all backups for 30 days, then one a month for 12 months and one a year for 7 years. Under **Keep backups for**, set **Monthly copies** (0 to 120 months) and **Yearly copies** (0 to 50 years). **0** turns a copy off, which is the default. With **Forever**, every backup stays and no copies are needed.
 
 * **Which backup is kept.** The newest complete backup of the calendar month or year, in this computer's time zone. A backup that covers everything is preferred over one that leaves something out, for example types you excluded, types the Backup Reader cannot read, or hidden secret values. A backup that lost its large data, or an imported copy without it, only stays when the period has no other complete backup. A month without a complete backup has no copy and does not count.
 * **How many.** TenuVault counts the past months and years whose copy is older than the period in **Keep backups for**. The current month and year do not count: if their best backup is already older than that period, it stays in addition. A backup that lost its large data does not count either, so it can stay longer than the number you set. One backup can be both the monthly and the yearly copy.
 * **Backups with large data.** Both parts of a backup stay together. Backups that hold only large data get their own copies.
 * **Backups that cannot be read.** If TenuVault cannot read a backup, it keeps every backup from the same month and year until it can, and says so in the backup log. An older backup is removed only after TenuVault has verified the copies that take its place.
 * **On the timeline.** Backup History marks these backups as **Monthly copy**, **Yearly copy** or both.
-* **When a plan ends.** The copies you set stay. Community limits **Keep backups for** to 30 days, but TenuVault keeps counting months and years from the period you saved, and does not remove a copy because the plan changed. Changing the numbers needs Pro or MSP.
+* **When a plan ends.** The copies you set stay. Community limits **Keep backups for** to 30 days, but TenuVault keeps counting months and years from the period you saved, and does not remove a copy because the plan changed. Changing the numbers needs Pro or Enterprise.
 * **Older TenuVault versions** do not know monthly and yearly copies. A computer with an older version that uses the same storage removes backups by **Keep backups for** alone. Update every computer before you rely on the copies.
 * **The shared Windows service** does not delete backups in Azure and has no monthly or yearly copies. Backups it saves in a folder follow the number of days in its own policy.
 
@@ -217,13 +217,13 @@ Backup History shows a short remnant notice with known storage costs and recover
 Retention applies to every backup in the tenant's storage location, including backups made from other computers. If several admins share one Azure storage account, use the same daily, monthly and yearly settings and time zone on each computer. Each computer applies its own settings, so shorter settings on one can delete backups another would keep. See [Work with other admins in one tenant](/getting-started/multiple-admins/).
 :::
 
-On Community, all backups are kept for up to 30 days. A longer setting, or **Forever**, counts as 30 days for Community tenants. Pro and MSP tenants keep what you choose.
+On Community, all backups are kept for up to 30 days. A longer setting, or **Forever**, counts as 30 days for Community tenants. Pro and Enterprise tenants keep what you choose.
 
-On Community, when the oldest listed backup is at least 23 days old, a line above **Backup Timeline** shows its date, explains removal after the next complete backup and describes longer retention included in TenuVault Pro and MSP.
+On Community, when the oldest listed backup is at least 23 days old, a line above **Backup Timeline** shows its date, explains removal after the next complete backup and describes longer retention included in TenuVault Pro and Enterprise.
 
 ## Immutable storage
 
-Pro and MSP tenants using Azure storage can protect new backup blob versions with Azure's version-level immutability. A locked policy protects those versions from deletion until they expire, including when someone with delete access makes a mistake or an attacker gains that access. A write can still create a new current version in Azure. The protected version remains available through Azure version history. [Azure version-level immutability](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-version-level-worm-policies)
+Pro and Enterprise tenants using Azure storage can protect new backup blob versions with Azure's version-level immutability. A locked policy protects those versions from deletion until they expire, including when someone with delete access makes a mistake or an attacker gains that access. A write can still create a new current version in Azure. The protected version remains available through Azure version history. [Azure version-level immutability](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-version-level-worm-policies)
 
 Set the immutable period to at least the number of days you plan to keep all backups in TenuVault. To protect monthly and yearly copies for as long as they stay, it has to cover the longest of them. A copy whose Azure policy has ended stays in TenuVault as long as your settings keep it. For an expired backup, TenuVault checks all its current blobs before starting cleanup. If any has an active immutability policy, an unreadable immutability expiry, or a legal hold, the whole backup stays in Backup History. This also holds for a backup with large data that finished with warnings, was cancelled or stopped early: both of its parts stay while one is protected. Azure refuses to delete a protected file but not the unprotected files next to it, so without this check a partly protected backup could lose some of its files. A legal hold on a whole container keeps every backup in it. With a time-based policy on a whole container, a backup stays until the period has passed for its last file. TenuVault reads that period from Azure with the **Reader** role on the storage account, and keeps the backups if it cannot. The log shows the latest policy end when Azure provides one. A legal hold lasts until an Azure administrator clears it. Once a backup is past TenuVault retention and its blobs are eligible for deletion, the next complete backup made with an admin's sign-in can remove it.
 

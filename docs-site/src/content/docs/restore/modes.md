@@ -3,7 +3,7 @@ title: "Restore modes and assignments"
 description: Choose between creating copies and replacing in place, and decide whether assignments come back.
 ---
 
-These modes apply to supported [Intune](/restore/intune/) and [Conditional Access](/backups/conditional-access/) policies. [Entra ID group restore](/restore/identity/#groups) (Pro and MSP) requires individual review.
+These modes apply to supported [Intune](/restore/intune/) and [Conditional Access](/backups/conditional-access/) policies. [Entra ID group restore](/restore/identity/#groups) (Pro and Enterprise) requires individual review.
 
 Every restore uses one of two methods: **Create copies** or **Replace in place**. You can also choose to bring back the assignments recorded in the backup. This page explains what each choice does to your tenant.
 
@@ -18,7 +18,7 @@ Every restore uses one of two methods: **Create copies** or **Replace in place**
 | Name | Prefixed with **[Restored]** or a prefix you choose | Original name |
 | Reads the tenant before restoring | No | Yes, every selected item |
 | Confirmation checkbox | No | Yes, when anything is overwritten or recreated |
-| Plan | All plans | Pro and MSP |
+| Plan | All plans | Pro and Enterprise |
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/restore-method.webp" aria-label="Open full-size screenshot: restore method">
@@ -37,7 +37,7 @@ Use copies when you want to inspect an old configuration next to the current one
 * To use another prefix, change **Copy name prefix** under **Create copies**, for example to `[Restore 2026-12]` or a change ticket number. The prefix is required, can be up to 40 characters and cannot start or end with a space. `[Drill]` is reserved for recovery drills. Authentication strengths have short names, so their prefix can have at most 15 characters. TenuVault adds a space between the prefix and the name. When the combined name is longer than an item type allows, it is shortened at the end.
 * Copies sent to other tenants keep their original names, so the prefix field is hidden when you choose **Copy to**.
 * Without **Restore assignments**, copies are created unassigned, so they do not reach any device until you assign them in Intune.
-* With **Restore assignments** (Pro and MSP), copies get the same groups and filters as in the backup. The review step then warns: "Assigned copies reach devices at their next check-in."
+* With **Restore assignments** (Pro and Enterprise), copies get the same groups and filters as in the backup. The review step then warns: "Assigned copies reach devices at their next check-in."
 * Some objects cannot be copied, only updated in place. Examples are the tenant default enrollment configuration ("This is the tenant default. Restore updates it in place."), the default Company Portal branding ("This is the default branding. Restore updates it in place.") and the tenant-wide compliance policy settings. Use **Replace in place** for those.
 
 Community restores exactly one item at a time, always as an unassigned copy.
@@ -82,7 +82,7 @@ A few properties are handled specially so a replace does not cause side effects:
 
 "Assign restored items to the same groups and filters as in the backup. Without this, copies are created unassigned" (or, when replacing, "current assignments stay as they are").
 
-**Restore assignments** is available on Pro and MSP, and applies to every selected item.
+**Restore assignments** is available on Pro and Enterprise, and applies to every selected item.
 
 When you replace in place with assignments on, TenuVault replaces the item's assignments as a whole. Assignments added since the backup are removed, and assignments deleted since the backup come back.
 
@@ -156,7 +156,7 @@ To avoid this on macOS, Microsoft recommends setting password rules in a setting
 
 The compliance policy settings (**Endpoint security** > **Device compliance** > **Compliance policy settings** in the Intune admin center) apply to the whole tenant, so they are restored differently from policies:
 
-* Only **Replace in place** restores them, which needs Pro or MSP, like any other replace. They are never created as a copy and never copied to another tenant.
+* Only **Replace in place** restores them, which needs Pro or Enterprise, like any other replace. They are never created as a copy and never copied to another tenant.
 * They have no assignments, so **Restore assignments** does not change them.
 * TenuVault writes only the settings that differ from the tenant. The other tenant settings that Microsoft Graph keeps in the same object, such as log collection and Android device administrator enrollment, are never sent.
 * A **Compliance status validity period (days)** that the backup holds as 0 (never set, Intune uses 30 days) or outside 1 to 120 days is never written. The tenant keeps its value.
@@ -173,7 +173,7 @@ Check which devices have no compliance policy assigned before you restore a chan
 
 A backup records the Autopilot devices registered in the tenant, without their hardware hashes, which Microsoft Graph does not return. Restore therefore updates devices that are still registered and never registers one:
 
-* Only **Replace in place** restores them, which needs Pro or MSP, like any other replace. They are never created as a copy and never copied to another tenant.
+* Only **Replace in place** restores them, which needs Pro or Enterprise, like any other replace. They are never created as a copy and never copied to another tenant.
 * Restore sets the **group tag**, the **assigned user** with its friendly name, and the **device name**. A device with no user in the backup has its user unassigned. Other properties, such as the model or the purchase order, are kept for reference only.
 * A device that was deleted and imported again with its hardware hash has a new ID. TenuVault finds it by its serial number and restores it in place.
 * A device that is not registered shows as **Cannot be restored**. Import it again with its hardware hash, then restore.
@@ -183,7 +183,7 @@ On the **Review** step, **Overwrite the current version** lists each property th
 
 ## Where restored items go
 
-By default, items are restored to the tenant selected at the top of **Backup & Restore**. On Pro, **Copy to** *the other tenant of your license* sends copies there. On MSP, **Copy to other tenants instead** sends copies to any connected tenants. Copies to other tenants always use **Create copies**, keep their original names, get the Default scope tag and are never assigned. See [Restore to another tenant](/restore/cross-tenant/).
+By default, items are restored to the tenant selected at the top of **Backup & Restore**. On Pro, **Copy to** *the other tenant of your license* sends copies there. On Enterprise, **Copy to other tenants instead** sends copies to any connected tenants. Copies to other tenants always use **Create copies**, keep their original names, get the Default scope tag and are never assigned. See [Restore to another tenant](/restore/cross-tenant/).
 
 ## Related pages
 

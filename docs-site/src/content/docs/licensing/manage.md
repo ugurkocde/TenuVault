@@ -5,6 +5,24 @@ description: Enter your license key, share it with your tenant's admins, move it
 
 You manage your license under **More** > **License** in the TenuVault sidebar. This page explains how to activate a key, how licensing works per tenant, how to share a license with other admins and how to move a license to another machine.
 
+## Billing and tenant limits
+
+* **Community** costs EUR 0 for one tenant. Backups stay local and you need no TenuVault account or key.
+* **Pro** covers two tenants for EUR 49/month or EUR 490/year. Pay by card at self-service checkout.
+* **Enterprise** costs EUR 2,490/year for up to three tenants and unlimited managed devices. Each extra tenant costs EUR 500/year. Billing is yearly only. For a quote, purchase order or invoice, email [support@tenuvault.com](mailto:support@tenuvault.com).
+
+Each paid tenant can have five active TenuVault installations. Managed devices do not count as installations.
+
+## Support and SLA
+
+Pro includes best-effort email support. It has no SLA and excludes custom security questionnaires and vendor onboarding. Enterprise includes security questionnaires and a written SLA covering Monday to Friday, 09:00 to 17:00 CET. Expect a response within 8 business hours for P1 issues blocking a restore and 2 business days for standard requests. Both paid plans include the audit log.
+
+## Existing Pro and MSP subscriptions
+
+<!-- nightly-0.7 -->
+
+If your license used to show **MSP**, it now shows **Enterprise**. You do not need to replace the key. Existing MSP subscriptions keep five tenants or their existing quantity. Annual Pro subscriptions keep two tenants, including those bought by invoice. Your key, features, tenant count and agreed terms stay the same until the end of the current 12-month term.
+
 ## How license checks work
 
 * Each tenant is licensed on its own. The first time you use a tenant, TenuVault activates your license for it with the licensing service at tenuvault.com.
@@ -34,7 +52,7 @@ The welcome screen explains that a new tenant starts with a Pro trial. The **Sto
 2. Paste your key into **License key**.
 3. Click **Activate**.
 
-When a saved key is no longer active, the **License** page shows **Need an invoice instead of a card?**: yearly Pro and MSP plans are available by quote, purchase order and invoice, payable by bank transfer, with a link to email [support@tenuvault.com](mailto:support@tenuvault.com).
+When a saved key is no longer active, the **License** page shows **Need an invoice instead of a card?** Enterprise is available by quote, purchase order and invoice, payable by bank transfer, with a link to email [support@tenuvault.com](mailto:support@tenuvault.com).
 
 If you are already signed in to one or more tenants, TenuVault activates the key for them right away and shows **License activated.** If you are not signed in to a tenant yet, it shows **License key saved. It activates for a tenant when you sign in to it.**
 
@@ -50,21 +68,21 @@ The top card shows your plan, for example **Pro plan active**, and how many tena
 
 When the licensing service supplies a key expiry date, the top card also shows **License valid until** with the date. With several tenants, this is the earliest key expiry. Each tenant's License fact on the overview also shows its own **Valid until** date. Automatically renewing subscription keys may have no expiry date, so these lines stay hidden.
 
-An amber warning appears 30 days before a license key expires and links to the **License** page. It names the key or, for a license shared by your organization, that license, and Pro or MSP features stop on that date unless the license is renewed. When the licensing service is unreachable and a cached verification runs out sooner, that warning is shown first. If the key has expired while a cached verification is still current, the warning says so. Once the service confirms the key has expired, Community can cover one tenant. When several connected tenants lack coverage and no Community tenant has been chosen, backups pause until the admin chooses one. You can decide later or add a license instead.
+An amber warning appears 30 days before a license key expires and links to the **License** page. It names the key or, for a license shared by your organization, that license, and Pro or Enterprise features stop on that date unless the license is renewed. When the licensing service is unreachable and a cached verification runs out sooner, that warning is shown first. If the key has expired while a cached verification is still current, the warning says so. Once the service confirms the key has expired, Community can cover one tenant. When several connected tenants lack coverage and no Community tenant has been chosen, backups pause until the admin chooses one. You can decide later or add a license instead.
 
 The **Tenants** card lists every tenant on this machine with its license state:
 
 | Badge | Meaning |
 | --- | --- |
-| **Active, Pro** or **Active, MSP** | The tenant is licensed with your key. **Works offline until** shows when the cached verification expires if TenuVault cannot refresh it. This is separate from the license key's expiry. |
-| **Active through your organization (Pro)** or **(MSP)** | The tenant is licensed through a license another admin shared with it. |
+| **Active, Pro** or **Active, Enterprise** | The tenant is licensed with your key. **Works offline until** shows when the cached verification expires if TenuVault cannot refresh it. This is separate from the license key's expiry. |
+| **Active through your organization (Pro)** or **(Enterprise)** | The tenant is licensed through a license another admin shared with it. |
 | **Community (free)** | The tenant uses the free plan. |
 | **Not active** | You are signed in, but the tenant is not licensed. The reason is shown below the tenant. Click **Retry** after fixing it. |
 | **Not signed in** | Sign in to the tenant so TenuVault can check its license. |
 
 ## Add and remove tenants
 
-* **Adding a tenant:** TenuVault checks the license when you sign in to a new tenant. If your license does not cover it, the tenant is not added and the reason is shown, for example that your license already covers its maximum number of tenants. Pro covers two tenants. A third tenant needs MSP, which includes 5.
+* **Adding a tenant:** TenuVault checks the license when you sign in to a new tenant. If your license does not cover it, the tenant is not added and the reason is shown, for example that your license already covers its maximum number of tenants. Pro covers two tenants. A third tenant needs Enterprise. New subscriptions cover up to three tenants, with additional tenants available for EUR 500 each per year.
 * **Removing a tenant:** removing a tenant on the **Tenants** page releases its activation and frees its place on your license. Existing backups are kept and nothing in the tenant changes.
 
 ## Share the license with your tenant's admins
@@ -79,7 +97,7 @@ Anyone who then signs in to this tenant with the same TenuVault app or app regis
 
 Things to know:
 
-* Sharing is on by default for Pro licenses and off by default for MSP licenses, since an MSP's customer tenants are usually not its own.
+* Sharing is on by default for Pro licenses and off by default for Enterprise licenses, since an MSP's customer tenants are usually not its own.
 * Only the machine that holds the key can change sharing.
 * To share a key with a tenant for the first time, sign in using your own app registration in **Settings > Sign-in**.
 * To turn sharing on, TenuVault needs a recent sign-in to the tenant as proof. If it shows **Sign in to this tenant again to share the license with it.**, sign in to the tenant again and retry.
@@ -120,7 +138,7 @@ This applies only to trial keys that were emailed before tenant trials started. 
 
 To keep Pro:
 
-1. Click **Buy Pro** in the reminder, or **Buy Pro** or **Buy MSP** on the **License** page, and complete the checkout. The checkout asks for payment right away; there is no second trial.
+1. Click **Buy Pro** in the reminder, or **Buy Pro** or **Buy Enterprise** on the **License** page, and complete the checkout. The checkout asks for payment right away; there is no second trial.
 2. Your new license key arrives by email.
 3. On the **License** page, click **Enter your new key**, paste the key and click **Use this key**. TenuVault activates the new key for every tenant the trial key covers on this machine, and for signed-in tenants that are not licensed yet, and only then releases the trial key. If the new key is refused for a tenant the trial key covers, nothing changes: the trial key stays active and the reason is shown. Tenants licensed through your organization keep that license.
 
@@ -146,13 +164,13 @@ Click **Manage subscription** on the **License** page to open the customer porta
 
 ### More than two tenants
 
-Pro covers exactly two tenants, and you cannot add tenants to it. For a third tenant, move from Pro to MSP, which includes 5 tenants:
+Pro covers exactly two tenants, and you cannot add tenants to it. For a third tenant, move from Pro to Enterprise, which covers up to three tenants before add-ons.
 
-1. Change the plan to MSP in the customer portal, or email [support@tenuvault.com](mailto:support@tenuvault.com) and we help you switch.
-2. MSP has its own license key. Copy the MSP key from the customer portal.
-3. On the **License** page, replace the saved key with the MSP key. See [Change your license key](#change-your-license-key).
+1. Change the plan to Enterprise in the customer portal, or email [support@tenuvault.com](mailto:support@tenuvault.com) and we help you switch.
+2. Enterprise has its own license key. Copy the Enterprise key from the customer portal.
+3. On the **License** page, replace the saved key with the Enterprise key. See [Change your license key](#change-your-license-key).
 
-On MSP, when you need more tenants than your subscription covers, email [support@tenuvault.com](mailto:support@tenuvault.com) with the number of tenants you need. Your license key stays the same.
+On Enterprise, when you need more tenants than your subscription covers, email [support@tenuvault.com](mailto:support@tenuvault.com) with the number of tenants you need. Your license key stays the same.
 
 To upgrade from Community, start the free trial or click **Buy now** on the **License** page, or go to [tenuvault.com/pricing](https://tenuvault.com/pricing).
 
@@ -162,12 +180,12 @@ To upgrade from Community, start the free trial or click **Buy now** on the **Li
 | --- | --- |
 | This license key is not valid for TenuVault. | Check that you copied the whole key from your purchase email. |
 | This license key is not valid, or it has been revoked or has expired. | Check your subscription in the customer portal. |
-| This license already covers its maximum number of tenants. | Remove a tenant from TenuVault on the machine that uses it. Or get more tenants: on Pro, move to MSP for a third tenant; on MSP, ask for more tenants in your subscription. See [More than two tenants](#more-than-two-tenants). |
+| This license already covers its maximum number of tenants. | Remove a tenant from TenuVault on the machine that uses it. Or get more tenants: on Pro, move to Enterprise for a third tenant; on Enterprise, ask for more tenants in your subscription. See [More than two tenants](#more-than-two-tenants). |
 | This tenant already has 5 active installations. | Deactivate an installation in the app or in the customer portal. |
 | This license has no activations left. | Deactivate an installation in the customer portal. |
 | This installation is no longer activated. | No action needed. It activates again the next time the tenant is used. |
 | Your organization has no license for this tenant. | Ask the key holder to share the license with the tenant, or add your own key. |
-| TenuVault Community covers one tenant, and it is used for tenant `<tenant ID>`. | Add a Pro or MSP license, or remove the other tenant to use the free plan here. |
+| TenuVault Community covers one tenant, and it is used for tenant `<tenant ID>`. | Add a Pro or Enterprise license, or remove the other tenant to use the free plan here. |
 | The licensing service is unavailable. Please try again later. | Wait and click **Retry**. Active tenants keep working offline. |
 | Your Microsoft sign-in could not be verified by the licensing service. | Sign in to the tenant again and retry. |
 | This computer's clock is ahead. | Set the correct date and time, then retry. |
@@ -199,14 +217,14 @@ You can close the picker with **Decide later** without choosing. A notice and **
 
 ### More time and purchasing help
 
-A trial key works for a tenant that has not had a Pro trial yet. If the tenant already used a tenant trial or another emailed trial key, TenuVault keeps the saved key and any existing coverage. The key can still work for another eligible tenant. Buy Pro to continue, or write to [support@tenuvault.com](mailto:support@tenuvault.com?subject=TenuVault%20Pro%3A%20quote%20or%20invoice) for a quote or an invoice.
+A trial key works for a tenant that has not had a Pro trial yet. If the tenant already used a tenant trial or another emailed trial key, TenuVault keeps the saved key and any existing coverage. The key can still work for another eligible tenant. Buy Pro by card to continue. For Enterprise, write to [support@tenuvault.com](mailto:support@tenuvault.com?subject=TenuVault%20Enterprise%3A%20quote%20or%20invoice) for a quote or an invoice.
 
 Trial notices offer Buy Pro, a self-service extension when available, and a way to contact us.
 Use **Extend trial** in a notice or on the License page. The button shows the extension length
 reported by the licensing service. Before the extension window, the notice shows when it opens
 when the service supplies that date. You can extend once; after extending, the new end date appears.
 
-Need a quote or an invoice for your purchasing team? Write to [support@tenuvault.com](mailto:support@tenuvault.com?subject=TenuVault%20Pro%3A%20quote%20or%20invoice).
+Need an Enterprise quote or invoice for your purchasing team? Write to [support@tenuvault.com](mailto:support@tenuvault.com?subject=TenuVault%20Enterprise%3A%20quote%20or%20invoice).
 You can ask questions there too. The link does not send tenant or account details.
 
 While TenuVault runs in the tray, a system notification reminds you when a tenant trial has
