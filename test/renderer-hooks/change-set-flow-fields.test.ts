@@ -165,3 +165,23 @@ describe("ChangeSetFlow after approve and apply", () => {
     expect(container.textContent).toContain("Difference recorded when the change set was created:")
   })
 })
+
+it("shows readable Undo values and requires acknowledgement of the exact changed delete", async () => {
+  const rollbackCreate = vi.fn(async () => ({}))
+  await render({
+    changeSet: { ...changeSet("applied"), origin: { workflow: "cis-remediation" }, preChange: { objects: [], capturedAt: new Date().toISOString() } },
+    actions: { ...actions, rollbackCreate }, settingNames: { settings: { synthetic: "Example timer" }, options: {} },
+    initialRollback: { changeSetId: "cs", acknowledgement: "binding", assignmentNames: { group: "Example group" }, manual: [], operations: [
+      { key: "a", name: "Example", action: "update", warnings: [], diff: [{ definitionId: "synthetic", path: "settings.synthetic.value", change: "changed", before: "12", after: "24" }] },
+      { key: "b", name: "New", action: "delete", changedSinceCreate: true, warnings: [], currentAssignments: [{ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId: "group" } }], diff: [] },
+    ] },
+  })
+  expect(document.body.textContent).toContain("Example group")
+  expect(document.body.textContent).toContain("After undo")
+  expect(document.body.textContent).not.toContain("settings.synthetic.value")
+  const button = [...document.querySelectorAll("button")].find(b => b.textContent === "Review undo")!
+  expect(button.disabled).toBe(true)
+  act(() => document.querySelector<HTMLInputElement>("input[type=checkbox]")!.click())
+  await act(async () => button.click())
+  expect(rollbackCreate).toHaveBeenCalledWith("binding")
+})

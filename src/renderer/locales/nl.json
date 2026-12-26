@@ -2007,6 +2007,13 @@
     "frameworkNameComparisonIsReady": "Vergelijking met {{frameworkName}} is gereed."
   },
   "frameworks": {
+    "hubCheckPlan": "Automatische controle valt niet meer onder het abonnement van deze tenant.",
+    "hubAfterUndo": "Na ongedaan maken",
+    "hubCurrentValue": "Huidige waarde",
+    "hubAtCreation": "Bij aanmaak",
+    "hubDeleteAck": "Ik heb de wijzigingen en huidige toewijzingen gecontroleerd en ga akkoord met het verwijderen van het gewijzigde beleid.",
+    "hubChangedPolicy": "Dit beleid is na het maken gewijzigd. Ongedaan maken verwijdert het hele beleid en de huidige toewijzingen.",
+    "hubUndoReview": "Ongedaan maken controleren",
     "hubOneReview": "1 bevinding te controleren",
     "hubWritten": "Geschreven en teruggelezen.",
     "hubFixedCount": "{{count}} van {{total}} opgelost",
@@ -4888,6 +4895,9 @@
       "thisGroupOrAudience": "Deze groep of doelgroep is al geselecteerd.",
       "editedSinceFix": "Een instelling is gewijzigd sinds de correctie. Controleer de huidige en te herstellen waarden voor goedkeuring.",
       "abandonedReview": "Controle afgebroken. Open een nieuw voorbeeld.",
+      "cisUnreadableDefinition": "Een instellings-ID ontbreekt, is onleesbaar of komt dubbel voor. Controleer het beleid handmatig in Intune.",
+      "cisAmbiguousEntry": "Deze vermeldingen kunnen niet veilig worden gekoppeld. Herstel de gewijzigde waarden handmatig in Intune.",
+      "cisAcknowledgeDelete": "Het gemaakte beleid is gewijzigd. Controleer en bevestig het huidige beleid voordat u het verwijdert.",
       "plannedABenchmarkDeployment": "Benchmarkimplementatie gepland",
       "provideASourceVersionUp": "Geef een bronversie van maximaal 200 tekens op.",
       "runTheComparisonAgainFrom": "Voer de vergelijking na het toepassen of terugdraaien opnieuw uit vanaf dit scherm om te verifiëren welke bevindingen zijn gesloten of hersteld.",

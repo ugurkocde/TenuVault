@@ -2007,6 +2007,13 @@
     "frameworkNameComparisonIsReady": "La comparación con {{frameworkName}} está lista."
   },
   "frameworks": {
+    "hubCheckPlan": "La comprobación automática ya no se incluye en el plan de este inquilino.",
+    "hubAfterUndo": "Después de deshacer",
+    "hubCurrentValue": "Valor actual",
+    "hubAtCreation": "Al crear",
+    "hubDeleteAck": "He revisado los cambios y las asignaciones actuales y acepto eliminar las directivas modificadas.",
+    "hubChangedPolicy": "Esta directiva cambió después de su creación. Al deshacer se eliminarán la directiva y todas sus asignaciones actuales.",
+    "hubUndoReview": "Revisar la reversión",
     "hubOneReview": "1 hallazgo por revisar",
     "hubWritten": "Escritura y lectura confirmadas.",
     "hubFixedCount": "{{count}} de {{total}} corregidos",
@@ -4888,6 +4895,9 @@
       "thisGroupOrAudience": "Ya se incluye este grupo o público.",
       "editedSinceFix": "Un ajuste cambió desde la corrección. Revise el valor actual y el que se restaurará antes de aprobar.",
       "abandonedReview": "Revisión abandonada. Abra una nueva vista previa.",
+      "cisUnreadableDefinition": "Falta un identificador de ajuste, no se puede leer o está duplicado. Revise la directiva manualmente en Intune.",
+      "cisAmbiguousEntry": "No se pueden emparejar estas entradas de forma segura. Restaure los valores modificados manualmente en Intune.",
+      "cisAcknowledgeDelete": "La directiva creada ha cambiado. Revise y confirme la directiva actual antes de eliminarla.",
       "plannedABenchmarkDeployment": "Se planificó una implementación de benchmark",
       "provideASourceVersionUp": "Indique una versión de origen de 200 caracteres como máximo.",
       "runTheComparisonAgainFrom": "Vuelva a ejecutar la comparación desde esta pantalla después de aplicar o revertir para verificar qué hallazgos se cerraron o se recuperaron.",

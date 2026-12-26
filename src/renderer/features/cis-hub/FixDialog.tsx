@@ -153,7 +153,7 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
         setRevision(n => n + 1)
       } else {
         if (saved?.changeSet) setResult(saved.changeSet)
-        if (!saved || saved.changeSet?.attempts) onApplied(new Date().toISOString())
+        if (!saved || saved.changeSet?.cisCheck) onApplied(new Date().toISOString())
       }
     } finally {
       setApplying(false)

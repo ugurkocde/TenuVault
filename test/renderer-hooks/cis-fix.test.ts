@@ -50,7 +50,7 @@ it("reviews replacements by default and binds a single confirm to the new choice
   }
 })
 
-it.each(["changed", "stale", "cancel", "refresh", "lock", "402", "403", "428"])("keeps the correct review on %s", async mode => {
+it.each(["changed", "stale", "cancel", "refresh", "lock", "backup", "402", "403", "428"])("keeps the correct review on %s", async mode => {
   const calls: string[] = []
   let plans = 0
   vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
@@ -58,6 +58,8 @@ it.each(["changed", "stale", "cancel", "refresh", "lock", "402", "403", "428"])(
     calls.push(action + ":" + id)
     if (action === "plan") return Response.json({ deployment: { id: String(++plans) } })
     if (action === "preview") return Response.json({ changeSet: { operations: [], blockers: [], contentHash: "content", targetFingerprint: id } })
+    if (mode === "backup" && action === "fix") return Response.json({ error: "Backup failed" }, { status: 500 })
+    if (mode === "backup" && action === "get") return Response.json({ changeSet: { status: "approved", attempts: 1, results: {} } })
     if (action === "fix" && Number(mode)) return Response.json({ error: "Refused" }, { status: Number(mode) })
     if (action === "fix" && mode !== "refresh") return Response.json({ error: mode === "lock" ? "Another change is being applied to this tenant: Test. Try again when it finishes." : "Changed" }, { status: 409 })
     return Response.json({ changeSet: { status: mode === "refresh" ? "applied" : mode === "stale" ? "stale" : "in-review", attempts: mode === "stale" ? 1 : 0, results: {}, summary: "Done" } })
@@ -77,6 +79,7 @@ it.each(["changed", "stale", "cancel", "refresh", "lock", "402", "403", "428"])(
     if (mode === "refresh") await render()
     await pause()
     if (mode === "changed" || mode === "stale") expect(calls).toContain("reject:1")
+    if (mode === "backup") expect(props.onApplied).not.toHaveBeenCalled()
     if (Number(mode)) {
       expect(document.body.textContent).toContain("Nothing was changed.")
       expect(props.onApplied).not.toHaveBeenCalled()

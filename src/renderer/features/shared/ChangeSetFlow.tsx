@@ -51,6 +51,8 @@ const inputClass = "h-9 w-full rounded-full border border-gray-200 bg-white px-3
  */
 export function ChangeSetFlow({ changeSet, initialRollback, actions, tenantName, onChanged, rollbackHint, embedded = false, intro, settingNames, sourceLabel, onApplied, decisionFields = true, backupSkipped = false }: { changeSet: ChangeSet; initialRollback?: RollbackPreview; actions: ChangeSetActions | Pick<ChangeSetActions, "rollbackPreview" | "rollbackCreate"> | null; tenantName: string; onChanged: () => void; rollbackHint?: string; embedded?: boolean; intro?: ReactNode; settingNames?: SettingNames; sourceLabel?: string; onApplied?: () => void; decisionFields?: boolean; backupSkipped?: boolean }) {
   const ui = useUiText()
+  const cis = changeSet.origin?.workflow === "cis-remediation"
+  const [acknowledged, setAcknowledged] = useState<string>()
   const [preview, setPreview] = useState<ChangeSetPreview | null>(null)
   const [rollback, setRollback] = useState<RollbackPreview | null>(initialRollback?.changeSetId === changeSet.id ? initialRollback : null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -87,7 +89,7 @@ export function ChangeSetFlow({ changeSet, initialRollback, actions, tenantName,
     try { setPreview(await reviewActions!.preview()) } catch { setPreview(null) }
   }
   const step = stepOf(changeSet, preview)
-  const inWords = (list: Item[]) => list.map((assignment) => assignmentText(assignment, preview?.assignmentNames ?? {}, preview?.assignmentNames ?? {})).join("; ") || ui("common.noneInline")
+  const inWords = (list: Item[], names = preview?.assignmentNames ?? {}) => list.map((assignment) => assignmentText(assignment, names, names)).join("; ") || ui("common.noneInline")
   const creator = changeSetCreator(changeSet)
   const sourceVersion = sourceLabel ?? changeSet.sourceVersion
   // A stale change set is finished; only a new preview of the change creates a reviewable one.
@@ -132,7 +134,7 @@ export function ChangeSetFlow({ changeSet, initialRollback, actions, tenantName,
       <ol className="flex flex-wrap gap-2" aria-label={ui("common.steps")}>
         {STEPS.map((label, index) => (
           <li key={index} aria-current={index === step ? "step" : undefined} className={`rounded-full px-3 py-1 text-xs font-medium ${index === step ? "bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-900" : index < step ? "bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300" : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300"}`}>
-            {index + 1}. {ui(label)}
+            {index + 1}. {cis && index === 4 ? ui("frameworks.hubUndo") : ui(label)}
           </li>
         ))}
       </ol>
@@ -258,9 +260,9 @@ export function ChangeSetFlow({ changeSet, initialRollback, actions, tenantName,
 
       {canRollback && (
         <section aria-label={ui("common.rollback")} className="space-y-3">
-          <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={() => void run("rollback", async () => setRollback(await actions!.rollbackPreview()))}>
+          <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={() => void run("rollback", async () => { setAcknowledged(undefined); setRollback(await actions!.rollbackPreview()) })}>
             <RotateCcw className="h-4 w-4" />
-            {ui("shared.previewRollback")}
+            {ui(cis ? "frameworks.hubUndo" : "shared.previewRollback")}
           </Button>
           {rollback && (
             <div className="space-y-2 rounded-2xl bg-gray-50 p-4 text-sm dark:bg-gray-900">
@@ -269,16 +271,21 @@ export function ChangeSetFlow({ changeSet, initialRollback, actions, tenantName,
                 {rollback.operations.map((operation) => (
                   <li key={operation.key} className="text-gray-800 dark:text-gray-200">
                     <Chip tone={operation.blocked ? "danger" : "neutral"}>{operation.blocked ? ui("common.blockedInline") : ui(ACTION_LABELS[operation.action] ?? operation.action)}</Chip> {operation.name}
-                    {!!operation.diff?.length && <DiffList entries={operation.diff} names={settingNames} />}
-                    {operation.currentAssignments && <span className="block">{ui("sync.assignmentsNowTargets", { targets: inWords(operation.currentAssignments) })}</span>}
+                    {operation.changedSinceCreate && <p className="font-medium text-amber-800 dark:text-amber-300">{ui("frameworks.hubChangedPolicy")}</p>}
+                    {!!operation.diff?.length && <DiffList entries={operation.diff} truncated={operation.diffTruncated} names={settingNames} undo={cis ? operation.changedSinceCreate ? "delete" : "update" : undefined} />}
+                    {operation.currentAssignments && <span className="block">{ui("sync.assignmentsNowTargets", { targets: inWords(operation.currentAssignments, rollback.assignmentNames) })}</span>}
                     {operation.blocked && <span className="text-red-700 dark:text-red-400">: {uiKnown(operation.blocked)}</span>}
                     {operation.warnings.map((line, index) => <span key={index} className="block text-xs text-amber-800 dark:text-amber-300">{uiKnown(line)}</span>)}
                   </li>
                 ))}
               </ul>
               {rollback.manual.length > 0 && <ul className="list-disc pl-5 text-gray-700 dark:text-gray-300">{rollback.manual.map((line, index) => <li key={index}>{uiKnown(line)}</li>)}</ul>}
-              <Button type="button" size="sm" disabled={!!busy || rollback.operations.every((operation) => operation.blocked)} onClick={() => void run("rollback-create", () => actions!.rollbackCreate(), rollbackHint ?? ui("shared.rollbackChangeSetCreatedReview"))}>
-                {ui("shared.createRollbackChangeSetFor")}
+              {rollback.acknowledgement && <label className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-amber-950">
+                <input type="checkbox" className="mt-1" checked={acknowledged === rollback.acknowledgement} onChange={event => setAcknowledged(event.target.checked ? rollback.acknowledgement : undefined)} />
+                {ui("frameworks.hubDeleteAck")}
+              </label>}
+              <Button type="button" size="sm" disabled={!!busy || (!!rollback.acknowledgement && acknowledged !== rollback.acknowledgement) || rollback.operations.every((operation) => operation.blocked)} onClick={() => void run("rollback-create", () => rollback.acknowledgement ? actions!.rollbackCreate(acknowledged) : actions!.rollbackCreate(), rollbackHint ?? ui("shared.rollbackChangeSetCreatedReview"))}>
+                {ui(cis ? "frameworks.hubUndoReview" : "shared.createRollbackChangeSetFor")}
               </Button>
             </div>
           )}

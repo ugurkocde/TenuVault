@@ -28,8 +28,8 @@ export function Verification({ check, tenant, id, rollback, refresh, names, grou
   return <section role="status" className="space-y-2 rounded-xl border p-3 text-sm">
     {check.state !== "checked" ? <>
       <p>{ui(check.state === "pending" ? "frameworks.hubPendingCheck" : "frameworks.hubNoCheck")}</p>
-      {check.reason && <p>{ui(({ pack: "frameworks.hubCheckPack", access: "frameworks.hubCheckAccess", history: "frameworks.hubCheckHistory", read: "frameworks.hubCheckRead" } as const)[check.reason])}</p>}
-      <button type="button" disabled={busy} onClick={() => void retry()} className="font-medium text-blue-700">{ui("common.checkAgain")}</button>
+      {check.reason && <p>{ui(({ plan: "frameworks.hubCheckPlan", pack: "frameworks.hubCheckPack", access: "frameworks.hubCheckAccess", history: "frameworks.hubCheckHistory", read: "frameworks.hubCheckRead" } as const)[check.reason])}</p>}
+      {check.reason !== "plan" && <button type="button" disabled={busy} onClick={() => void retry()} className="font-medium text-blue-700">{ui("common.checkAgain")}</button>}
       {error && <p role="alert">{error}</p>}
     </> : check.findings?.map(f =>
       <div key={f.key} className="break-words">

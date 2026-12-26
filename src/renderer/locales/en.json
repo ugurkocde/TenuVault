@@ -2007,6 +2007,13 @@
     "frameworkNameComparisonIsReady": "{{frameworkName}} comparison is ready."
   },
   "frameworks": {
+    "hubCheckPlan": "Automatic verification is no longer included in this tenant’s plan.",
+    "hubAfterUndo": "After undo",
+    "hubCurrentValue": "Current value",
+    "hubAtCreation": "At creation",
+    "hubDeleteAck": "I reviewed the changes and current assignments and agree to delete the changed policies.",
+    "hubChangedPolicy": "This policy changed after creation. Undo deletes the entire policy and its current assignments.",
+    "hubUndoReview": "Review undo",
     "hubOneReview": "1 finding to review",
     "hubWritten": "Written and read back successfully.",
     "hubFixedCount": "{{count}} of {{total}} fixed",
@@ -4888,6 +4895,9 @@
       "thisGroupOrAudience": "This group or audience is already targeted.",
       "editedSinceFix": "A setting changed since the fix. Review the current and restored values before approving.",
       "abandonedReview": "Abandoned review. Open a new preview.",
+      "cisUnreadableDefinition": "A setting ID is missing, unreadable or duplicated. Review the policy manually in Intune.",
+      "cisAmbiguousEntry": "These collection entries cannot be matched safely. Restore the changed values manually in Intune.",
+      "cisAcknowledgeDelete": "The created policy changed. Review and acknowledge the current policy before deleting it.",
       "plannedABenchmarkDeployment": "Planned a benchmark deployment",
       "provideASourceVersionUp": "Provide a source version up to 200 characters.",
       "runTheComparisonAgainFrom": "Run the comparison again from this screen after an apply or rollback to verify which findings closed or recovered.",

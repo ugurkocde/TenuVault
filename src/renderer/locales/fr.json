@@ -2007,6 +2007,13 @@
     "frameworkNameComparisonIsReady": "La comparaison avec {{frameworkName}} est prête."
   },
   "frameworks": {
+    "hubCheckPlan": "La vérification automatique n’est plus incluse dans l’abonnement de ce locataire.",
+    "hubAfterUndo": "Après annulation",
+    "hubCurrentValue": "Valeur actuelle",
+    "hubAtCreation": "À la création",
+    "hubDeleteAck": "J’ai vérifié les modifications et les affectations actuelles et j’accepte la suppression des stratégies modifiées.",
+    "hubChangedPolicy": "Cette stratégie a changé depuis sa création. L’annulation supprime la stratégie entière et ses affectations actuelles.",
+    "hubUndoReview": "Vérifier l’annulation",
     "hubOneReview": "1 résultat à vérifier",
     "hubWritten": "Écriture et relecture réussies.",
     "hubFixedCount": "{{count}} sur {{total}} corrigés",
@@ -4888,6 +4895,9 @@
       "thisGroupOrAudience": "Ce groupe ou public est déjà ciblé.",
       "editedSinceFix": "Un paramètre a changé depuis la correction. Vérifiez la valeur actuelle et celle à restaurer avant approbation.",
       "abandonedReview": "Vérification abandonnée. Ouvrez un nouvel aperçu.",
+      "cisUnreadableDefinition": "Un identifiant de paramètre est absent, illisible ou en double. Vérifiez la stratégie manuellement dans Intune.",
+      "cisAmbiguousEntry": "Impossible d’associer ces entrées avec certitude. Restaurez les valeurs modifiées manuellement dans Intune.",
+      "cisAcknowledgeDelete": "La stratégie créée a changé. Vérifiez et confirmez la stratégie actuelle avant de la supprimer.",
       "plannedABenchmarkDeployment": "Déploiement de benchmark planifié",
       "provideASourceVersionUp": "Indiquez une version source de 200 caractères au maximum.",
       "runTheComparisonAgainFrom": "Réexécutez la comparaison depuis cet écran après une application ou une restauration de l'état antérieur pour vérifier quels constats sont clos ou rétablis.",

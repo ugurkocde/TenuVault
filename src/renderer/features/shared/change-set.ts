@@ -20,7 +20,7 @@ export interface ChangeSetActions {
   apply: (contentHash: string) => Promise<unknown>
   retry: (contentHash: string) => Promise<unknown>
   rollbackPreview: () => Promise<RollbackPreview>
-  rollbackCreate: () => Promise<{ changeSet: ChangeSet }>
+  rollbackCreate: (acknowledged?: string) => Promise<{ changeSet: ChangeSet }>
 }
 
 // In review is pending, not a failure: amber like the other pending states.

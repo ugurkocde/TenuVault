@@ -2007,6 +2007,13 @@
     "frameworkNameComparisonIsReady": "{{frameworkName}} karşılaştırması hazır."
   },
   "frameworks": {
+    "hubCheckPlan": "Bu kiracının planı artık otomatik doğrulamayı içermiyor.",
+    "hubAfterUndo": "Geri alma sonrası",
+    "hubCurrentValue": "Geçerli değer",
+    "hubAtCreation": "Oluşturulduğunda",
+    "hubDeleteAck": "Değişiklikleri ve mevcut atamaları inceledim. Değişen ilkelerin silinmesini onaylıyorum.",
+    "hubChangedPolicy": "İlke oluşturulduktan sonra değişti. Geri alma işlemi ilkenin tamamını ve geçerli atamalarını siler.",
+    "hubUndoReview": "Geri almayı gözden geçir",
     "hubOneReview": "İncelenecek 1 bulgu",
     "hubWritten": "Başarıyla yazıldı ve geri okundu.",
     "hubFixedCount": "{{total}} bulgudan {{count}} tanesi düzeltildi",
@@ -4888,6 +4895,9 @@
       "thisGroupOrAudience": "Bu grup veya hedef kitle zaten seçili.",
       "editedSinceFix": "Düzeltmeden sonra bir ayar değişti. Onaylamadan önce geçerli ve geri yüklenecek değerleri inceleyin.",
       "abandonedReview": "İnceleme yarıda kaldı. Yeni bir önizleme açın.",
+      "cisUnreadableDefinition": "Bir ayar kimliği eksik, okunamıyor veya yinelenmiş. İlkeyi Intune’da el ile inceleyin.",
+      "cisAmbiguousEntry": "Bu koleksiyon girdileri güvenle eşleştirilemiyor. Değişen değerleri Intune’da el ile geri yükleyin.",
+      "cisAcknowledgeDelete": "Oluşturulan ilke değişti. Silmeden önce geçerli ilkeyi inceleyip onaylayın.",
       "plannedABenchmarkDeployment": "Bir kıyaslama dağıtımı planlandı",
       "provideASourceVersionUp": "En fazla 200 karakterlik bir kaynak sürümü girin.",
       "runTheComparisonAgainFrom": "Hangi bulguların kapandığını veya eski durumuna döndüğünü doğrulamak için değişiklikleri uyguladıktan veya geri aldıktan sonra karşılaştırmayı bu ekrandan yeniden çalıştırın.",

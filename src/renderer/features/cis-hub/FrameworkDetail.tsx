@@ -336,14 +336,14 @@ function CertificationChip({ certified, prefix = "" }: { certified: boolean; pre
 
 /** The certification and its exact scope, from the shared statement so the page and every export agree. */
 
-function CisCertificationNote() {
+function CisCertificationNote({ home }: { home: boolean }) {
   const ui = useUiText()
   return <footer aria-label={ui("common.cisCertification")} className="space-y-2 px-2 text-xs leading-5 text-gray-600">
     <p className="font-medium text-gray-900">{CIS_CERTIFICATION_HEADLINE}</p>
     <p>{CIS_TENANT_NOT_CERTIFIED_NOTE}</p>
-    <details><summary className="cursor-pointer font-medium text-blue-700">{ui("frameworks.hubLimits")}</summary>
+    <details key={String(home)} open={home}><summary className="cursor-pointer font-medium text-blue-700">{ui("frameworks.hubLimits")}</summary>
       <p>{CIS_CERTIFICATION_SCOPE_INTRO}</p>
-      <ul className="list-disc pl-5">{certifiedScopeLines().map(line => <li key={line}>{line}</li>)}</ul>
+      <ul className={home ? "my-2 grid list-disc gap-x-6 pl-5 lg:grid-cols-2" : "list-disc pl-5"}>{certifiedScopeLines().map(line => <li key={line}>{line}</li>)}</ul>
       <p>{CIS_NOT_CERTIFIED_NOTE}</p>
       <CisRemediationLimits />
     </details>
@@ -1191,7 +1191,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
       })}
       <div className="border-l pl-5 text-sm"><strong>{openCount === 1 ? ui("frameworks.hubOneReview") : ui("frameworks.hubReviewCount", { count: openCount })}</strong><p className="text-gray-600">{ui("frameworks.hubManualChecks")} · {manualCount}</p></div>
       {assessment && firstGap && <button className={cn(primary, "ml-auto")} disabled={!!busy} onClick={() => fixable.length ? setFix({ assessment, policies, findings: fixable }) : visitFinding(firstGap.key, true)}>
-        {fixable.length ? ui("frameworks.hubFixAll", { count: fixable.length }) : ui("frameworks.hubViewManual")}
+        {fixable.length === 1 ? ui("frameworks.hubFix") : fixable.length ? ui("frameworks.hubFixAll", { count: fixable.length }) : ui("frameworks.hubViewManual")}
       </button>}
     </section>}
     {isCis && contentStage === "setup" && assessment && <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-3xl bg-white p-5 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
@@ -1631,7 +1631,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
           if (id) goHistory(id, rollback)
         }} />}
     {contentStage === "results" && savedBlock}
-    {isCis && !(cisLocked && (contentStage === "home" || contentStage === "setup")) && <CisCertificationNote />}
+    {isCis && !(cisLocked && (contentStage === "home" || contentStage === "setup")) && <CisCertificationNote home={contentStage === "home"} />}
     {preview && !framework.comparisonOnly && <section aria-labelledby="preview-title" className="mt-5 rounded-3xl border-2 border-blue-200 bg-white p-7"><h2 id="preview-title" className="text-xl font-medium tracking-tight">{ui("frameworks.3ReviewUnassignedPolicies")}</h2><p className="mt-2 text-sm text-gray-600"><UiText id="frameworks.createCountNewPoliciesIn" values={{ count: payloads.length, selectedTenantName: selectedTenant?.name }} components={{ strong: <strong /> }} /></p><details className="mt-4"><summary className="cursor-pointer text-sm font-medium">{ui("frameworks.inspectTheExactPolicyPayloads")}</summary><pre className="mt-3 max-h-96 overflow-auto rounded-lg bg-gray-950 p-4 text-xs text-gray-100">{JSON.stringify(payloads, null, 2)}</pre></details><label className="mt-5 flex items-start gap-3 text-sm"><input type="checkbox" checked={confirmed} disabled={!!busy || !!creation} onChange={e => setConfirmed(e.target.checked)} className="mt-1 h-4 min-h-0 w-4 shrink-0" /><span>{ui("frameworks.iReviewedTheseRecommendationsAnd", { selectedTenantName: selectedTenant?.name })}</span></label><button className={`${primary} mt-4`} disabled={!confirmed || !!busy || !!creation} onClick={() => void perform(ui("frameworks.recheckingTenantPoliciesAndCreating"), async () => {
       const result = await request<NonNullable<typeof creation>>({ action: "create", tenantId: credentials!.tenantId, appId: credentials!.appId, storageAccountName: selectedTenant?.resources?.storageAccountName, runId: assessment!.runId, keys: [...selected], confirmUnassigned: true }); setCreation(result); setWorkspace(await workspaceRequest("workspace-load"))
     })}>{ui("frameworks.createCountUnassignedPolicies", { count: payloads.length })}</button>

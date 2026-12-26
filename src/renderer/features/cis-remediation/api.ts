@@ -20,7 +20,7 @@ export function deploymentActions(tenant: Tenant, deployment: Deployment, canRem
     apply: (contentHash) => featureCall(PATH, tenant, "apply", { ...base, contentHash, confirm: true }),
     retry: (contentHash) => featureCall(PATH, tenant, "retry", { ...base, contentHash, confirm: true }),
     rollbackPreview: () => featureCall<RollbackPreview>(PATH, tenant, "rollback-preview", base),
-    rollbackCreate: () => featureCall<{ changeSet: ChangeSet }>(PATH, tenant, "rollback-create", base),
+    rollbackCreate: (acknowledged) => featureCall<{ changeSet: ChangeSet }>(PATH, tenant, "rollback-create", { ...base, acknowledged }),
   }
   return canRemediate ? actions : { rollbackPreview: actions.rollbackPreview, rollbackCreate: actions.rollbackCreate }
 }
