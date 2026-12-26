@@ -105,7 +105,7 @@ function file(content: Record<string, unknown>) {
 }
 
 describe("settings file export", () => {
-  it("keeps the existing file format and machine-only choices when hosted settings are available", () => {
+  it("keeps the existing file format and machine-only choices", () => {
     const local = machine([])
     local.store.set("renderer.tenuvault_tenants", JSON.stringify([{
       credentials: { tenantId: TENANT, appId: CLIENT },
@@ -113,7 +113,6 @@ describe("settings file export", () => {
     }]))
     local.preferences.set({ startAtLogin: true, nightlyUpdates: true })
     const options = { app: true, tenantIds: [TENANT], connection: true, appearance: "light" }
-    local.transfer.exportHosted(TENANT)
     expect(local.transfer.exportFile(options)).toEqual(`${JSON.stringify({
       kind: "tenuvault-settings",
       schemaVersion: 1,
@@ -143,6 +142,13 @@ describe("settings file export", () => {
     expect(preview.skipped).toEqual([])
     b.transfer.apply(preview.importId, [id], "system")
     expect(JSON.parse(b.store.get(key)!)).toMatchObject(secondary)
+  })
+
+  it("keeps the local pause notice out of settings files", () => {
+    const a = configured()
+    a.store.set("backup.schedules", JSON.stringify({ [TENANT]: { ...a.scheduler.stored()[0], enabled: false, pausedAfterSyncRemoval: true } }))
+    const file = a.transfer.exportFile({ app: false, tenantIds: [TENANT], connection: false, appearance: "dark" })
+    expect(JSON.parse(file).tenants[0].schedule).toEqual({ enabled: false, frequency: "weekly", time: "02:00", weekday: 1 })
   })
 
   it("writes a readable, versioned file with only the chosen parts and the preferences the admin set", () => {
@@ -604,19 +610,15 @@ describe("review integrity", () => {
     expect(find(preview, "app:appearance")?.status).toBe("change")
   })
 
-  it.each([true, false])("checks service schedule enabled=%s for file and hosted imports", async sharedEnabled => {
+  it.each([true, false])("checks service schedule enabled=%s for file imports", async sharedEnabled => {
     const schedule = { enabled: true, frequency: "weekly", time: "02:00", weekday: 1 }
-    for (const hosted of [false, true]) {
-      const b = machine([{ tenantId: TENANT }], {}, { sharedEnabled })
-      const app = { preferences: { retentionDays: 365 } }
-      const result = hosted
-        ? (await b.transfer.prepareHosted(TENANT, { app, tenant: { schedule, scheduleOwner: { installId: CLIENT, since: "2026-11-21T10:00:00Z" } } }, "system", CLIENT))().result
-        : await b.transfer.applyReviewed(b.transfer.open(file({ app, tenants: [{ tenantId: TENANT, schedule }] }), "system").importId,
-          [`${TENANT}:schedule`, "app:retentionDays"], "system")
-      expect(b.preferences.get().retentionDays).toBe(365)
-      expect(b.scheduler.stored().some(entry => entry.enabled)).toBe(!sharedEnabled)
-      if (sharedEnabled) expect(result.items).toContainEqual(expect.objectContaining({ outcome: "skipped", message: expect.stringContaining("shared Windows") }))
-    }
+    const b = machine([{ tenantId: TENANT }], {}, { sharedEnabled })
+    const app = { preferences: { retentionDays: 365 } }
+    const result = await b.transfer.applyReviewed(b.transfer.open(file({ app, tenants: [{ tenantId: TENANT, schedule }] }), "system").importId,
+      [`${TENANT}:schedule`, "app:retentionDays"], "system")
+    expect(b.preferences.get().retentionDays).toBe(365)
+    expect(b.scheduler.stored().some(entry => entry.enabled)).toBe(!sharedEnabled)
+    if (sharedEnabled) expect(result.items).toContainEqual(expect.objectContaining({ outcome: "skipped", message: expect.stringContaining("shared Windows") }))
   })
 
   it("does not turn on a daily schedule while the tenant's plan is not known", () => {
@@ -900,20 +902,6 @@ it("round trips flexible desktop and cloud schedules through settings transfer",
 })
 
 describe("retention tier transfer", () => {
-  it("reports shorter shared retention tiers as skipped", async () => {
-    const destination = machine([{ tenantId: TENANT }])
-    destination.preferences.set({ retentionMonths: 12, retentionYears: 7 })
-    const apply = await destination.transfer.prepareHosted(TENANT, {
-      app: { preferences: { retentionMonths: 6, retentionYears: 3 } }, tenant: {},
-    }, "system", CLIENT)
-
-    expect(apply().result.items).toEqual([
-      { id: "app:retentionMonths", group: "app", label: "Monthly copies", outcome: "skipped", message: "The shared setting keeps fewer backups than this computer." },
-      { id: "app:retentionYears", group: "app", label: "Yearly copies", outcome: "skipped", message: "The shared setting keeps fewer backups than this computer." },
-    ])
-    expect(destination.preferences.saved()).toMatchObject({ retentionMonths: 12, retentionYears: 7 })
-  })
-
   it("round-trips both saved tiers and keeps them when importing an older settings file", () => {
     const source = machine([{ tenantId: TENANT }])
     source.preferences.set({ retentionMonths: 12, retentionYears: 7 })

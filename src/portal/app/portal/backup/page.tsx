@@ -28,7 +28,6 @@ import { RecoveryDrill } from "~/components/backup/recovery-drill"
 import { sizeText } from "@desktop/lib/duration"
 import { backupDate, backupDuration } from "~/lib/backup-job-display"
 import { statusKind, statusLabel, TRIGGER_LABEL, type BackupSummary, type BackupTenant, type StatusKind } from "~/components/backup/types"
-import { SharedSetupNotice, useHostedSetup, waitingForSharedAccess } from "@desktop/components/SharedSetupNotice"
 import { BackupSchedulePanel } from "@desktop/components/BackupSchedulePanel"
 import { RunBackupDialog } from "@desktop/components/RunBackupDialog"
 import { useLicense, useTenantPlan } from "@desktop/lib/license"
@@ -150,7 +149,6 @@ export default function BackupRestorePage() {
     setSearchParams(next, { replace: true })
   }, [requestedTenant, tenants, selectedTenantId, setSelectedTenantId, searchParams, setSearchParams])
   const sharedTenant = selectedTenant?.credentials?.tenantId
-  const sharedSetup = useHostedSetup(sharedTenant)
   const plan = useTenantPlan(sharedTenant)
   const community = plan === "community"
   // Copying to other tenants is an MSP action; the main process also checks every target.
@@ -408,14 +406,12 @@ export default function BackupRestorePage() {
               </SelectContent>
             </Select>
           )}
-          <Button size="lg" className="cursor-pointer bg-coral-600 text-white hover:bg-coral-700" disabled={!tenant || (waitingForSharedAccess(sharedSetup) && !tenant.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX))} onClick={() => setRunOpen(true)}>
+          <Button size="lg" className="cursor-pointer bg-coral-600 text-white hover:bg-coral-700" disabled={!tenant} onClick={() => setRunOpen(true)}>
             <Play className="h-4 w-4" />
             {ui("common.runBackup")}
           </Button>
         </div>
       </div>
-
-      {sharedTenant && waitingForSharedAccess(sharedSetup) && <SharedSetupNotice compact state={sharedSetup} tenantId={sharedTenant} />}
 
       <nav className="inline-flex flex-wrap gap-1 rounded-full bg-white p-1.5 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
         {[
