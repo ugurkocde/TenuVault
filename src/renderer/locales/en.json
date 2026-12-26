@@ -783,7 +783,7 @@
   "cisPreview": {
     "assessmentOfTheTenantAgainst": "Assessment of the tenant against the delivered benchmark pack, per Level. Packs are delivered to licensed tenants and stored encrypted on this device.",
     "certifiedBenchmarks": "Certified benchmarks",
-    "cisBenchmarksIsIncludedIn": "CIS Benchmarks is included in TenuVault Pro and Enterprise. Benchmark packs and recommendation lists are delivered only to tenants on those plans, so this page shows what the plans add.",
+    "cisBenchmarksIsIncludedIn": "Pro and Enterprise include all available Levels. Community shows this preview until Level 1 is available for the signed-in tenant.",
     "levelLevelLabel": "Level {{level}}: {{label}}",
     "manualRecommendationsAndRecommendationsMarked": "Manual recommendations and recommendations marked Not assessed or Not covered by the benchmark pack, listed with their CIS text for a manual check.",
     "onMspCisScoresAcross": "On Enterprise, CIS scores across the tenants in your portfolio.",
@@ -802,8 +802,8 @@
     "assignmentsAreNeverCopiedOr": "Assignments are never copied or changed by this flow.",
     "benchmarkDeploymentPlannedReviewIt": "Benchmark deployment planned. Review it in the remediation history below before applying.",
     "benchmarkDeploymentsPlannedForThis": "Benchmark deployments planned for this tenant, newest first. Open one to review, approve and apply it, or to preview, create and apply its rollback. Run the comparison again after an apply or rollback to verify which findings closed or recovered.",
-    "countOfThemAreAssigned_one": "{{count}} of them is assigned and keeps its assignments, so the change reaches those devices after apply.",
-    "countOfThemAreAssigned_other": "{{count}} of them are assigned and keep their assignments, so the change reaches those devices after apply.",
+    "countOfThemAreAssigned_one": "{{count}} of them keeps its existing assignments. Verify device status in Intune.",
+    "countOfThemAreAssigned_other": "{{count}} of them keep their existing assignments. Verify device status in Intune.",
     "createsCountNewPoliciesWith_one": "Creates {{count}} new policy with no assignments: it takes no effect until an administrator assigns it in Intune.",
     "createsCountNewPoliciesWith_other": "Creates {{count}} new policies with no assignments: they take no effect until an administrator assigns them in Intune.",
     "deployBenchmarkPolicies": "Deploy {{benchmark}} policies",
@@ -2011,6 +2011,9 @@
     "frameworkNameComparisonIsReady": "{{frameworkName}} comparison is ready."
   },
   "frameworks": {
+    "hubLoadRun": "Load and assess",
+    "hubManualScope": "Open the policy in Intune and check assignments, exclusions and filters. Confirm the intended group is included, then run the assessment again.",
+    "hubScopeReview": "Check targeting",
     "hubNote": "Local note",
     "hubDue": "Due date",
     "hubWork": "Follow-up",

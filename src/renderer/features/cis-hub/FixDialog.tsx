@@ -11,7 +11,7 @@ import { RestoreAccess, useRestoreAccess } from "../../components/RestoreAccess"
 import { FeatureApiError, featureCall } from "../../lib/feature-api"
 import { assignmentText } from "../../lib/assignment-text"
 import { DiffList } from "../shared/DiffList"
-import { RESULT_LABELS, type ChangeSet, type ChangeSetPreview } from "../shared/change-set"
+import { RESULT_LABELS, type ChangeSet, type ChangeSetPreview, type RollbackPreview } from "../shared/change-set"
 import { getDeployment, PATH, type Deployment } from "../cis-remediation/api"
 import { AssignmentPicker, assignmentInput, initialChoice } from "./AssignmentPicker"
 import { remediationTitle } from "../cis-remediation/CisRemediationHistory"
@@ -22,7 +22,7 @@ interface Props {
   policies: BaselinePolicy[]
   findings: Finding[]
   names: SettingNames
-  onClose: (id?: string, checkedRun?: string) => void
+  onClose: (id?: string, checkedRun?: string, rollback?: RollbackPreview) => void
   onApplied: (at: string) => void
 }
 
@@ -103,6 +103,16 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
       setApplying(false)
     }
   }
+  const showRollback = async () => {
+    if (!review || applying) return
+    setApplying(true)
+    try {
+      const rollback = await featureCall<RollbackPreview>(PATH, tenant, "rollback-preview", { id: review.id })
+      onClose(review.id, result?.cisCheck?.runId, rollback)
+    } catch (e) {
+      setError(e instanceof Error ? uiKnown(e.message) : ui("common.theRequestFailed"))
+    } finally { setApplying(false) }
+  }
   return <Dialog open onOpenChange={open => { if (!open && !applying) onClose(confirmed.current ? review?.id : undefined, result?.cisCheck?.runId) }}>
     <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-2xl">
       <DialogHeader>
@@ -154,7 +164,7 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
       {submitted && !applying && <p role="status">{result ? uiKnown(result.summary) : ui("frameworks.hubUnknown")}</p>}
       <DialogFooter className="flex-wrap gap-2">
         <Button variant="outline" disabled={applying} onClick={() => onClose(confirmed.current ? review?.id : undefined, result?.cisCheck?.runId)}>{ui("common.close")}</Button>
-        {review && <Button variant="outline" disabled={applying} onClick={() => onClose(review.id, result?.cisCheck?.runId)}>{result?.status === "applied" ? ui("shared.rollbackPreview") : ui("cisRemediation.remediationHistory")}</Button>}
+        {review && <Button variant="outline" disabled={applying} onClick={() => result?.status === "applied" ? void showRollback() : onClose(review.id, result?.cisCheck?.runId)}>{result?.status === "applied" ? ui("shared.rollbackPreview") : ui("cisRemediation.remediationHistory")}</Button>}
         {!submitted && (error && !review ? <Button onClick={() => { setError(""); setRevision(n => n + 1) }}>{ui("common.retry")}</Button> :
           <Button disabled={(assign && !input.valid) || !preview || !!preview.blockers.length || incomplete || access.checking || !!issues.length} onClick={() => void confirm()}>{ui("shared.backUpAndApply")}</Button>)}
       </DialogFooter>

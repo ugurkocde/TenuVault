@@ -280,7 +280,7 @@ describe("CIS remediation history", () => {
     expect(container.textContent).toContain("by Ada Admin")
     expect(container.textContent).toContain("Source version Microsoft Intune for Windows 11 5.0.0 Level 1.")
     expect(container.textContent).not.toContain("intune-windows11")
-    expect(container.textContent).toContain("Updates 1 existing tenant policy in place for the Different findings. 1 of them is assigned and keeps its assignments")
+    expect(container.textContent).toContain("Updates 1 existing tenant policy in place for the Different findings. 1 of them keeps its existing assignments. Verify device status in Intune.")
     // The planned difference reads by setting and option name.
     await click([...container.querySelectorAll("button")].find(item => item.textContent?.includes("Tenant policy")))
     await waitFor(() => container.textContent!.includes("Require Encryption: Disabled to Enabled"))

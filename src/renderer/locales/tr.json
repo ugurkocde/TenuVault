@@ -783,7 +783,7 @@
   "cisPreview": {
     "assessmentOfTheTenantAgainst": "Kiracının, sunulan kıyaslama paketine göre Level bazında değerlendirilmesi. Paketler lisanslı kiracılara sunulur ve bu cihazda şifrelenmiş olarak depolanır.",
     "certifiedBenchmarks": "Sertifikalı kıyaslamalar",
-    "cisBenchmarksIsIncludedIn": "CIS Benchmarks, TenuVault Pro ve Enterprise planlarına dahildir. Kıyaslama paketleri ve öneri listeleri yalnızca bu planlardaki kiracılara sunulur; bu nedenle bu sayfa planların neler eklediğini gösterir.",
+    "cisBenchmarksIsIncludedIn": "Pro ve Enterprise tüm kullanılabilir düzeyleri içerir. Oturum açılan kiracı için Düzey 1 kullanılabilir olana kadar Community bu önizlemeyi gösterir.",
     "levelLevelLabel": "Level {{level}}: {{label}}",
     "manualRecommendationsAndRecommendationsMarked": "El ile denetlenecek öneriler ile \"Değerlendirilmedi\" veya \"Kıyaslama paketinin kapsamında değil\" olarak işaretlenen öneriler, el ile denetim için CIS metinleriyle birlikte listelenir.",
     "onMspCisScoresAcross": "Enterprise planında, portföyünüzdeki kiracıların tümünde CIS puanları.",
@@ -802,8 +802,8 @@
     "assignmentsAreNeverCopiedOr": "Bu akış atamaları hiçbir zaman kopyalamaz veya değiştirmez.",
     "benchmarkDeploymentPlannedReviewIt": "Kıyaslama dağıtımı planlandı. Uygulamadan önce aşağıdaki düzeltme geçmişinde inceleyin.",
     "benchmarkDeploymentsPlannedForThis": "Bu kiracı için planlanan kıyaslama dağıtımları, en yeniden başlayarak. İncelemek, onaylamak ve uygulamak ya da geri almasını önizlemek, oluşturmak ve uygulamak için birini açın. Hangi bulguların kapandığını veya eski haline döndüğünü doğrulamak için uygulama veya geri alma sonrasında karşılaştırmayı yeniden çalıştırın.",
-    "countOfThemAreAssigned_one": "Bunların {{count}} tanesi atanmıştır ve atamalarını korur; bu nedenle değişiklik, uygulandıktan sonra bu cihazlara ulaşır.",
-    "countOfThemAreAssigned_other": "Bunların {{count}} tanesi atanmıştır ve atamalarını korur; bu nedenle değişiklik, uygulandıktan sonra bu cihazlara ulaşır.",
+    "countOfThemAreAssigned_one": "{{count}} tanesi mevcut atamalarını korur. Cihaz durumunu Intune’da kontrol edin.",
+    "countOfThemAreAssigned_other": "{{count}} tanesi mevcut atamalarını korur. Cihaz durumunu Intune’da kontrol edin.",
     "createsCountNewPoliciesWith_one": "Atama olmadan {{count}} yeni ilke oluşturur: Bir yönetici Intune'da atayana kadar etkili olmaz.",
     "createsCountNewPoliciesWith_other": "Atama olmadan {{count}} yeni ilke oluşturur: Bir yönetici Intune'da atayana kadar etkili olmazlar.",
     "deployBenchmarkPolicies": "{{benchmark}} ilkelerini dağıt",
@@ -2011,6 +2011,9 @@
     "frameworkNameComparisonIsReady": "{{frameworkName}} karşılaştırması hazır."
   },
   "frameworks": {
+    "hubLoadRun": "Yükle ve değerlendir",
+    "hubManualScope": "İlkeyi Intune’da açıp atamaları, dışlamaları ve filtreleri kontrol edin. Hedef grubun dahil olduğunu doğrulayıp değerlendirmeyi yeniden çalıştırın.",
+    "hubScopeReview": "Hedeflemeyi kontrol edin",
     "hubNote": "Yerel not",
     "hubDue": "Son tarih",
     "hubWork": "Takip",

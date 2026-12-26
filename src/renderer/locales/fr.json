@@ -783,7 +783,7 @@
   "cisPreview": {
     "assessmentOfTheTenantAgainst": "Évaluation du locataire par rapport au pack de benchmark fourni, par Level. Les packs sont fournis aux locataires sous licence et stockés sous forme chiffrée sur cet appareil.",
     "certifiedBenchmarks": "Benchmarks certifiés",
-    "cisBenchmarksIsIncludedIn": "CIS Benchmarks est inclus dans TenuVault Pro et Enterprise. Les packs de benchmark et les listes de recommandations sont fournis uniquement aux locataires disposant de ces formules ; cette page montre donc ce que ces formules ajoutent.",
+    "cisBenchmarksIsIncludedIn": "Pro et Enterprise incluent tous les niveaux disponibles. Community affiche cet aperçu jusqu’à la disponibilité du niveau 1 pour le locataire connecté.",
     "levelLevelLabel": "Level {{level}} : {{label}}",
     "manualRecommendationsAndRecommendationsMarked": "Les recommandations manuelles et les recommandations marquées \"Non évalué\" ou \"Non couvert par le pack de benchmark\", répertoriées avec leur texte CIS pour une vérification manuelle.",
     "onMspCisScoresAcross": "Avec Enterprise, les scores CIS de tous les locataires de votre portefeuille.",
@@ -802,8 +802,8 @@
     "assignmentsAreNeverCopiedOr": "Ce processus ne copie ni ne modifie jamais les affectations.",
     "benchmarkDeploymentPlannedReviewIt": "Déploiement du benchmark planifié. Examinez-le dans l'historique des corrections ci-dessous avant de l'appliquer.",
     "benchmarkDeploymentsPlannedForThis": "Déploiements de benchmark planifiés pour ce locataire, du plus récent au plus ancien. Ouvrez-en un pour l'examiner, l'approuver et l'appliquer, ou pour prévisualiser, créer et appliquer sa restauration de l'état antérieur. Relancez la comparaison après une application ou une restauration de l'état antérieur pour vérifier quels constats ont été clos ou rétablis.",
-    "countOfThemAreAssigned_one": "{{count}} d'entre elles est affectée et conserve ses affectations ; la modification atteint donc ces appareils après l'application.",
-    "countOfThemAreAssigned_other": "{{count}} d'entre elles sont affectées et conservent leurs affectations ; la modification atteint donc ces appareils après l'application.",
+    "countOfThemAreAssigned_one": "{{count}} conserve ses affectations. Vérifiez l’état des appareils dans Intune.",
+    "countOfThemAreAssigned_other": "{{count}} conservent leurs affectations. Vérifiez l’état des appareils dans Intune.",
     "createsCountNewPoliciesWith_one": "Crée {{count}} nouvelle stratégie sans aucune affectation : elle ne prend effet que lorsqu'un administrateur l'affecte dans Intune.",
     "createsCountNewPoliciesWith_other": "Crée {{count}} nouvelles stratégies sans aucune affectation : elles ne prennent effet que lorsqu'un administrateur les affecte dans Intune.",
     "deployBenchmarkPolicies": "Déployer les stratégies {{benchmark}}",
@@ -2011,6 +2011,9 @@
     "frameworkNameComparisonIsReady": "La comparaison avec {{frameworkName}} est prête."
   },
   "frameworks": {
+    "hubLoadRun": "Charger et évaluer",
+    "hubManualScope": "Dans Intune, vérifiez les affectations, exclusions et filtres de la stratégie. Confirmez que le groupe prévu est inclus et relancez l’évaluation.",
+    "hubScopeReview": "Vérifier le ciblage",
     "hubNote": "Note locale",
     "hubDue": "Échéance",
     "hubWork": "Suivi",

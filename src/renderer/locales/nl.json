@@ -783,7 +783,7 @@
   "cisPreview": {
     "assessmentOfTheTenantAgainst": "Beoordeling van de tenant op basis van het geleverde benchmarkpakket, per Level. Pakketten worden geleverd aan tenants met een licentie en versleuteld op dit apparaat opgeslagen.",
     "certifiedBenchmarks": "Gecertificeerde benchmarks",
-    "cisBenchmarksIsIncludedIn": "CIS Benchmarks is inbegrepen in TenuVault Pro en Enterprise. Benchmarkpakketten en lijsten met aanbevelingen worden alleen geleverd aan tenants met deze abonnementen. Daarom toont deze pagina wat de abonnementen toevoegen.",
+    "cisBenchmarksIsIncludedIn": "Pro en Enterprise bevatten alle beschikbare niveaus. Community toont deze voorvertoning totdat niveau 1 beschikbaar is voor de aangemelde tenant.",
     "levelLevelLabel": "Level {{level}}: {{label}}",
     "manualRecommendationsAndRecommendationsMarked": "Handmatige aanbevelingen en aanbevelingen die zijn gemarkeerd als \"Niet beoordeeld\" of \"Valt niet onder het benchmarkpakket\", vermeld met hun CIS-tekst voor een handmatige controle.",
     "onMspCisScoresAcross": "Bij Enterprise: CIS-scores voor alle tenants in uw portfolio.",
@@ -802,8 +802,8 @@
     "assignmentsAreNeverCopiedOr": "Toewijzingen worden in deze procedure nooit gekopieerd of gewijzigd.",
     "benchmarkDeploymentPlannedReviewIt": "Benchmarkimplementatie gepland. Controleer deze hieronder in de correctiegeschiedenis voordat u deze toepast.",
     "benchmarkDeploymentsPlannedForThis": "Benchmarkimplementaties die voor deze tenant zijn gepland, nieuwste eerst. Open er een om deze te controleren, goed te keuren en toe te passen, of om een voorbeeld van de terugdraaiing te bekijken, deze te maken en toe te passen. Voer de vergelijking na het toepassen of terugdraaien opnieuw uit om te verifiëren welke bevindingen zijn gesloten of hersteld.",
-    "countOfThemAreAssigned_one": "{{count}} daarvan is toegewezen en behoudt de toewijzingen, dus de wijziging bereikt die apparaten na het toepassen.",
-    "countOfThemAreAssigned_other": "{{count}} daarvan zijn toegewezen en behouden hun toewijzingen, dus de wijziging bereikt die apparaten na het toepassen.",
+    "countOfThemAreAssigned_one": "{{count}} behoudt de bestaande toewijzingen. Controleer de apparaatstatus in Intune.",
+    "countOfThemAreAssigned_other": "{{count}} behouden de bestaande toewijzingen. Controleer de apparaatstatus in Intune.",
     "createsCountNewPoliciesWith_one": "Maakt {{count}} nieuwe beleidsregel zonder toewijzingen: deze heeft geen effect totdat een beheerder deze toewijst in Intune.",
     "createsCountNewPoliciesWith_other": "Maakt {{count}} nieuwe beleidsregels zonder toewijzingen: deze hebben geen effect totdat een beheerder ze toewijst in Intune.",
     "deployBenchmarkPolicies": "Beleidsregels van {{benchmark}} implementeren",
@@ -2011,6 +2011,9 @@
     "frameworkNameComparisonIsReady": "Vergelijking met {{frameworkName}} is gereed."
   },
   "frameworks": {
+    "hubLoadRun": "Laden en beoordelen",
+    "hubManualScope": "Open het beleid in Intune en controleer toewijzingen, uitsluitingen en filters. Controleer of de juiste groep is opgenomen en voer de beoordeling opnieuw uit.",
+    "hubScopeReview": "Doelgroep controleren",
     "hubNote": "Lokale notitie",
     "hubDue": "Vervaldatum",
     "hubWork": "Opvolging",

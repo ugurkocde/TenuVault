@@ -17,9 +17,10 @@ export function hubRows(catalog: CisBenchmark[], trend: CisTrendPoint[]) {
   }))
 }
 
-export function CisHome({ catalog, trend, disabled, full, open, assess }: {
+export function CisHome({ catalog, trend, disabled, full, open, assess, shownRun }: {
   catalog: CisBenchmark[]
   trend: CisTrendPoint[]
+  shownRun?: string
   disabled: boolean
   full: boolean
   open: (id: string) => void
@@ -35,7 +36,7 @@ export function CisHome({ catalog, trend, disabled, full, open, assess }: {
       <div>
         <p className="text-xs font-medium uppercase tracking-widest text-gray-600">{lead ? heading(lead) : ui("frameworks.newAssessment")}</p>
         <h2 className="my-2 text-2xl font-medium tracking-tight">{lead ? ui("frameworks.levelLevel", { level: lead.level }) : ui("frameworks.availableBenchmarks")}</h2>
-        {lead?.last && <button className={action + " bg-primary text-primary-foreground"} disabled={disabled} onClick={() => open(lead.last!.runId)}>
+        {lead?.last && <button className={action + " bg-primary text-primary-foreground"} disabled={disabled || lead.last.runId === shownRun} title={lead.last.runId === shownRun ? ui("frameworks.alreadyShown") : undefined} onClick={() => open(lead.last!.runId)}>
           {ui("frameworks.viewReadOnly")} <ArrowRight size={16} aria-hidden />
         </button>}
       </div>
@@ -62,8 +63,8 @@ export function CisHome({ catalog, trend, disabled, full, open, assess }: {
             <td className="p-3">{result ? <>{rateText(trendRate(result))}<p className="text-xs text-gray-600">{ui(result.basis === "recommendations" ? "frameworks.recommendations" : "common.settings")}</p></> : ui("frameworks.hubNoRun")}</td>
             <td className="p-3">{result && uiKnown(trendChangeText(result))}</td>
             <td className="p-3">{last && new Date(last.assessedAt).toLocaleDateString(uiLocale())}</td>
-            <td className="p-3">{last ? <button className="font-medium text-blue-700 hover:underline" disabled={disabled} onClick={() => open(last.runId)}>{ui("frameworks.viewReadOnly")}</button>
-              : <button className={action} disabled={disabled || full} onClick={() => assess(benchmark, level)}>{ui("frameworks.startAssessment")}</button>}</td>
+            <td className="p-3">{last ? <button className="font-medium text-blue-700 hover:underline" disabled={disabled || last.runId === shownRun} title={last.runId === shownRun ? ui("frameworks.alreadyShown") : undefined} onClick={() => open(last.runId)}>{ui("frameworks.viewReadOnly")}</button>
+              : <button className={action} disabled={disabled || full} onClick={() => assess(benchmark, level)}>{ui("frameworks.hubLoadRun")}</button>}</td>
           </tr>
         })}</tbody>
       </table>

@@ -783,7 +783,7 @@
   "cisPreview": {
     "assessmentOfTheTenantAgainst": "Evaluación del inquilino con respecto al paquete de benchmark entregado, por Level. Los paquetes se entregan a los inquilinos con licencia y se almacenan cifrados en este dispositivo.",
     "certifiedBenchmarks": "Benchmarks certificados",
-    "cisBenchmarksIsIncludedIn": "CIS Benchmarks está incluido en TenuVault Pro y Enterprise. Los paquetes de benchmark y las listas de recomendaciones se entregan solo a los inquilinos con esos planes, por lo que esta página muestra lo que agregan los planes.",
+    "cisBenchmarksIsIncludedIn": "Pro y Enterprise incluyen todos los niveles disponibles. Community muestra esta vista previa hasta que el nivel 1 esté disponible para el inquilino conectado.",
     "levelLevelLabel": "Level {{level}}: {{label}}",
     "manualRecommendationsAndRecommendationsMarked": "Recomendaciones manuales y recomendaciones marcadas como \"Sin evaluar\" o \"No incluidas en el paquete de benchmark\", enumeradas con su texto de CIS para una comprobación manual.",
     "onMspCisScoresAcross": "En Enterprise, puntuaciones de CIS de todos los inquilinos de su cartera.",
@@ -802,8 +802,8 @@
     "assignmentsAreNeverCopiedOr": "Este proceso nunca copia ni cambia las asignaciones.",
     "benchmarkDeploymentPlannedReviewIt": "Implementación del benchmark planificada. Revísela en el historial de correcciones que aparece a continuación antes de aplicarla.",
     "benchmarkDeploymentsPlannedForThis": "Implementaciones de benchmark planificadas para este inquilino, de la más reciente a la más antigua. Abra una para revisarla, aprobarla y aplicarla, o para obtener una vista previa de su reversión, crearla y aplicarla. Vuelva a ejecutar la comparación después de aplicar o revertir para verificar qué hallazgos se han cerrado o recuperado.",
-    "countOfThemAreAssigned_one": "{{count}} de ellas está asignada y conserva sus asignaciones, por lo que el cambio llega a esos dispositivos después de aplicarlo.",
-    "countOfThemAreAssigned_other": "{{count}} de ellas están asignadas y conservan sus asignaciones, por lo que el cambio llega a esos dispositivos después de aplicarlo.",
+    "countOfThemAreAssigned_one": "{{count}} conserva sus asignaciones. Compruebe el estado de los dispositivos en Intune.",
+    "countOfThemAreAssigned_other": "{{count}} conservan sus asignaciones. Compruebe el estado de los dispositivos en Intune.",
     "createsCountNewPoliciesWith_one": "Crea {{count}} directiva nueva sin asignaciones: no tiene efecto hasta que un administrador la asigne en Intune.",
     "createsCountNewPoliciesWith_other": "Crea {{count}} directivas nuevas sin asignaciones: no tienen efecto hasta que un administrador las asigne en Intune.",
     "deployBenchmarkPolicies": "Implementar directivas de {{benchmark}}",
@@ -2011,6 +2011,9 @@
     "frameworkNameComparisonIsReady": "La comparación con {{frameworkName}} está lista."
   },
   "frameworks": {
+    "hubLoadRun": "Cargar y evaluar",
+    "hubManualScope": "En Intune, revise las asignaciones, exclusiones y filtros de la directiva. Confirme que se incluye el grupo previsto y repita la evaluación.",
+    "hubScopeReview": "Revisar destinatarios",
     "hubNote": "Nota local",
     "hubDue": "Fecha límite",
     "hubWork": "Seguimiento",

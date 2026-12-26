@@ -7,6 +7,15 @@ import { summarizeSetting } from "../../../shared/frameworks/setting-summary"
 import type { SettingNames } from "../../../shared/intune/drift"
 import { settingLine } from "../scores/cis-text"
 
+export function needsTargeting(finding: Finding): boolean {
+  return finding.status === "Present" && !finding.observed.some(({ targeting }) =>
+    targeting?.targets.some(target => target.kind === "allDevices" || target.kind === "allUsers" || (target.kind === "group" && target.groupId)))
+}
+
+export function openFinding(finding: Finding): boolean {
+  return finding.status !== "Present" || needsTargeting(finding)
+}
+
 export function targetingText(observation: Observation): string {
   if (!observation.targeting || observation.targeting.state === "unavailable") return uiText("frameworks.targetingUnavailable")
   if (observation.targeting.state === "unassigned") return uiText("frameworks.targetingUnassigned")
@@ -33,6 +42,7 @@ export function CisFindingRow({ finding, recommendations, checked, disabled, onC
       : <span aria-hidden="true" data-checkbox-spacer="" className="mt-1 h-4 w-4 shrink-0" />)}
     <details className="group min-w-0 flex-1"><summary className="flex cursor-pointer list-none items-center gap-2.5 text-sm [&::-webkit-details-marker]:hidden">
         <span className={`w-[5.5rem] shrink-0 rounded-full px-2 py-0.5 text-center text-xs font-medium ${colors[finding.status]}`}>{uiKnown(finding.status)}</span>
+        {needsTargeting(finding) && <span className="text-xs text-amber-800 dark:text-amber-300">{ui("frameworks.hubScopeReview")}</span>}
         {excluded && <span className="shrink-0 rounded-full bg-gray-200 px-2.5 py-0.5 text-xs font-medium text-gray-700">{ui("common.excluded")}</span>}
         <span className="min-w-0 flex-1">
           {recommendation && <span title={recommendation} className="block truncate font-medium text-gray-900">{recommendation}</span>}
@@ -48,13 +58,12 @@ export function CisFindingRow({ finding, recommendations, checked, disabled, onC
       </div>
       {work}
       {onAssign && finding.observed.map((item, index) => <button key={index} type="button" className="my-2 block text-sm font-medium text-blue-700 hover:underline" disabled={disabled} onClick={() => onAssign(item.policyId)}>{ui("oib.manageAssignments")} · {item.policyName}</button>)}
-      {selectable && finding.status !== "Present" && <details className="my-3 rounded-2xl bg-gray-50 p-4 text-sm">
+      {selectable && openFinding(finding) && <details className="my-3 rounded-2xl bg-gray-50 p-4 text-sm">
         <summary className="cursor-pointer font-medium">{ui("frameworks.hubManual")}</summary>
-        <p className="mt-2">{finding.status === "Review" ? ui("frameworks.hubReview") : finding.status === "Missing" ? ui("frameworks.hubCreate") : ui("frameworks.hubEdit")}</p>
-        {finding.status !== "Review" && <p className="mt-2">{ui("frameworks.hubRecheck", { setting: settingName })}</p>}
+        <p className="mt-2">{needsTargeting(finding) ? ui("frameworks.hubManualScope") : finding.status === "Review" ? ui("frameworks.hubReview") : finding.status === "Missing" ? ui("frameworks.hubCreate") : ui("frameworks.hubEdit")}</p>
+        {finding.status !== "Review" && finding.status !== "Present" && <p className="mt-2">{ui("frameworks.hubRecheck", { setting: settingName })}</p>}
       </details>}
       <details className="mt-3"><summary className="cursor-pointer text-xs font-medium text-gray-600">{ui("frameworks.rawGraphValues")}</summary><div className="mt-3 grid gap-3 xl:grid-cols-2"><div><p className="mb-2 text-xs font-semibold text-gray-600">{ui("common.recommendedConfiguration")}</p><pre className="max-h-72 overflow-auto rounded-2xl bg-gray-50 p-3 text-xs">{JSON.stringify(finding.recommended, null, 2)}</pre></div><div><p className="mb-2 text-xs font-semibold text-gray-600">{ui("common.observedPoliciesAndConfiguration")}</p><pre className="max-h-72 overflow-auto rounded-2xl bg-gray-50 p-3 text-xs">{finding.observed.length ? JSON.stringify(finding.observed, null, 2) : ui("frameworks.noMatchingRootSettingFound")}</pre></div></div></details>
-      
     </details>
     {lockedFix && isSelectableFinding(finding) && !excluded && lockedFix}
     {onFix && isSelectableFinding(finding) && !excluded && <button type="button" className="shrink-0 rounded-full bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50" onClick={onFix} disabled={disabled}>{ui("frameworks.hubFix")}</button>}

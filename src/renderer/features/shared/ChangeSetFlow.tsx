@@ -49,10 +49,10 @@ const inputClass = "h-9 w-full rounded-full border border-gray-200 bg-white px-3
  * and decision note, for workflows that record neither; `backupSkipped` words the apply for a
  * change set whose stored choice is to apply without a backup.
  */
-export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollbackHint, embedded = false, intro, settingNames, sourceLabel, onApplied, decisionFields = true, backupSkipped = false }: { changeSet: ChangeSet; actions: ChangeSetActions | Pick<ChangeSetActions, "rollbackPreview" | "rollbackCreate"> | null; tenantName: string; onChanged: () => void; rollbackHint?: string; embedded?: boolean; intro?: ReactNode; settingNames?: SettingNames; sourceLabel?: string; onApplied?: () => void; decisionFields?: boolean; backupSkipped?: boolean }) {
+export function ChangeSetFlow({ changeSet, initialRollback, actions, tenantName, onChanged, rollbackHint, embedded = false, intro, settingNames, sourceLabel, onApplied, decisionFields = true, backupSkipped = false }: { changeSet: ChangeSet; initialRollback?: RollbackPreview; actions: ChangeSetActions | Pick<ChangeSetActions, "rollbackPreview" | "rollbackCreate"> | null; tenantName: string; onChanged: () => void; rollbackHint?: string; embedded?: boolean; intro?: ReactNode; settingNames?: SettingNames; sourceLabel?: string; onApplied?: () => void; decisionFields?: boolean; backupSkipped?: boolean }) {
   const ui = useUiText()
   const [preview, setPreview] = useState<ChangeSetPreview | null>(null)
-  const [rollback, setRollback] = useState<RollbackPreview | null>(null)
+  const [rollback, setRollback] = useState<RollbackPreview | null>(initialRollback?.changeSetId === changeSet.id ? initialRollback : null)
   const [busy, setBusy] = useState<string | null>(null)
   const [reviewer, setReviewer] = useState("")
   const [note, setNote] = useState("")

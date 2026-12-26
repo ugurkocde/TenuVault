@@ -2,7 +2,7 @@ import { AssignmentDialog, type AssignmentTarget } from "../features/cis-hub/Ass
 import { FixDialog } from "../features/cis-hub/FixDialog"
 import { FindingWork } from "../features/cis-hub/FindingWork"
 import { workKey, type CisWork } from "../../shared/frameworks/cis-work"
-import { CisFindingRow, targetingText } from "../features/cis-hub/CisFindingRow"
+import { CisFindingRow, openFinding, targetingText } from "../features/cis-hub/CisFindingRow"
 import { CisHome, TrendSparkline } from "../features/cis-hub/CisHome"
 import { type UiKey, UiText, uiKnown, uiLanguage, uiLocale, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { TenantPrompt } from "../components/TenantPrompt"
@@ -49,6 +49,7 @@ import { useSelectedTenantPlan } from "../lib/selected-plan"
 import { RunOverlay } from "../components/RunOverlay"
 import { CisRemediationPanel } from "../features/cis-remediation/CisRemediationPanel"
 import { CisRemediationLimits } from "../features/cis-remediation/CisRemediationLimits"
+import type { RollbackPreview } from "../features/shared/change-set"
 import { CisRemediationHistory } from "../features/cis-remediation/CisRemediationHistory"
 import { canUse, GatedButton, UpgradeDialog } from "../components/PlanGate"
 import { PlanBadge } from "../components/UpgradeNote"
@@ -481,7 +482,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
   const [setupRequested, setSetupRequested] = useState(false)
   const [assignmentTarget, setAssignmentTarget] = useState<AssignmentTarget>()
   const [fix, setFix] = useState<{ runId: string; findings: Finding[] } | null>(null)
-  const [remediationFocus, setRemediationFocus] = useState<{ id: string; at: number } | null>(null)
+  const [remediationFocus, setRemediationFocus] = useState<{ id: string; at: number; rollback?: RollbackPreview } | null>(null)
   // When a remediation or rollback was last applied: results assessed before it are out of date.
   const [appliedAt, setAppliedAt] = useState<string | null>(null)
   const [settingNames, setSettingNames] = useState<SettingNames>(() => cachedCisSettingNames())
@@ -771,7 +772,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
           }
           setPolicies(installPack.policies); setReference(installPack.reference)
           // A re-run over shown results keeps the finding filters; a first run prioritizes outstanding work.
-          if (!shownAssessment.current) { setFilter(completed.findings.some(f => f.status !== "Present") ? "Open" : "All"); setFindingFilter(NO_FINDING_FILTER) }
+          if (!shownAssessment.current) { setFilter(completed.findings.some(openFinding) ? "Open" : "All"); setFindingFilter(NO_FINDING_FILTER) }
           setHistorical(false); setSelected(new Set()); setPreview(false); setConfirmed(false); setCreation(null); setPage(0)
           setSetupRequested(false)
           setRevealedRunId(completed.runId)
@@ -892,7 +893,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
   const shownFindingFilter: FindingFilter = { ...findingFilter, level: levels.includes(findingFilter.level as KitLevel) ? findingFilter.level : 0 }
   const searching = shownFindingFilter.query.trim() !== "" || shownFindingFilter.level !== 0
   const searched = assessment ? filterFindings(assessment.findings, policies, shownFindingFilter, findingText) : []
-  const findings = searched.filter(f => filter === "All" || (filter === "Open" ? f.status !== "Present" : f.status === filter))
+  const findings = searched.filter(f => filter === "All" || (filter === "Open" ? openFinding(f) : f.status === filter))
   const deviatingKeys = deviatingFindingKeys(findings)
   // Selections hidden by the search, level or status filter still count for bulk actions, so they are named there.
   const hiddenSelected = new Set(hiddenSelectedKeys(selected, findings))
@@ -1079,7 +1080,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
     </div>
     {cisPreview && <CisBenchmarksPreview className="mt-5" />}
     {standalone && cisAllowed && cisCatalog?.length && workspace && !openRequest && (contentStage === "setup" || historical) ?
-      <CisHome catalog={cisCatalog} trend={community ? [] : trend.filter(point => workspace.history.some(item => item.assessment.runId === point.runId && item.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase()))} full={historyFull} disabled={!!busy || !!cisRun || !!pendingJob}
+      <CisHome shownRun={shownEntries.length === 1 ? assessment?.runId : undefined} catalog={cisCatalog} trend={community ? [] : trend.filter(point => workspace.history.some(item => item.assessment.runId === point.runId && item.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase()))} full={historyFull} disabled={!!busy || !!cisRun || !!pendingJob}
         open={id => {
           const entry = workspace.history.find(item => item.assessment.runId === id && item.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase())
           if (entry) openSaved(entry)
@@ -1472,7 +1473,7 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
           {levels.length > 1 && <FilterSelect label={ui("frameworks.filterByLevel")} value={String(shownFindingFilter.level)} onChange={level => { setFindingFilter(old => ({ ...old, level: Number(level) as FindingFilter["level"] })); setPage(0) }} options={[{ value: "0", label: ui("frameworks.allLevels") }, ...levels.map(level => ({ value: String(level), label: ui("frameworks.levelLevel", { level }) }))]} />}
           {searching && <button type="button" className="text-sm font-medium text-gray-700 underline" onClick={() => { setFindingFilter(NO_FINDING_FILTER); setPage(0) }}>{ui("common.clearSearch")}</button>}
         </div>
-        <div className="mb-2 flex flex-wrap items-center gap-2"><FilterChips label={ui("frameworks.filterAssessmentFindings")} value={filter} onChange={status => { setFilter(status); setPage(0) }} options={[...(isCis ? ["Open"] : []), "All", "Present", "Missing", "Different", "Review"].map(status => ({ value: status, label: uiKnown(status), count: searched.filter(f => status === "All" || (status === "Open" ? f.status !== "Present" : f.status === status)).length }))} />
+        <div className="mb-2 flex flex-wrap items-center gap-2"><FilterChips label={ui("frameworks.filterAssessmentFindings")} value={filter} onChange={status => { setFilter(status); setPage(0) }} options={[...(isCis ? ["Open"] : []), "All", "Present", "Missing", "Different", "Review"].map(status => ({ value: status, label: uiKnown(status), count: searched.filter(f => status === "All" || (status === "Open" ? openFinding(f) : f.status === status)).length }))} />
           <span aria-live="polite" className="ml-auto text-sm text-gray-500">{isCis || searching ? ui("frameworks.shownOfTotalFindings", { shown: findings.length, total: assessment.findings.length }) : ""}</span>
           {isCis && deviatingKeys.length > 0 && (historical
             ? <span role="note" className="text-sm text-gray-600">{ui("frameworks.readOnlyRunAgainTo")}</span>
@@ -1529,9 +1530,9 @@ function FrameworkDetail({ framework, standalone = false, kitImport = false }: {
       <AssignmentDialog tenant={selectedTenant} target={assignmentTarget} close={id => { setAssignmentTarget(undefined); if (id) setRemediationFocus({ id, at: Date.now() }) }} />}
     {canRemediate && selectedTenant && assessment && fix?.runId === assessment.runId && !historical &&
       <FixDialog tenant={selectedTenant} assessment={assessment} policies={policies} findings={fix.findings} names={settingNames}
-        onApplied={setAppliedAt} onClose={(id, checkedRun) => {
+        onApplied={setAppliedAt} onClose={(id, checkedRun, rollback) => {
           setFix(null)
-          if (id) setRemediationFocus({ id, at: Date.now() })
+          if (id) setRemediationFocus({ id, at: Date.now(), rollback })
           if (checkedRun) void workspaceRequest("workspace-load").then(saved => {
             if (shownAssessment.current !== assessment) return
             setWorkspace(saved)

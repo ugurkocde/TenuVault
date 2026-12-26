@@ -131,6 +131,7 @@ describe("CIS page numbers", () => {
   })
 
   it("marks the excluded finding, never lets a Review finding be selected and names saved runs by time and rate", async () => {
+    licenseStatus.current = { tenants: [{ tenantId, plan: "pro", entitled: true }] }
     const container = await renderSaved()
     // The checkbox is named by the setting, not its raw id.
     expect(container.querySelector(`input[aria-label="Select finding ${humanSettingLabel("synthetic_alpha")} from Synthetic policy"]`)).not.toBeNull()

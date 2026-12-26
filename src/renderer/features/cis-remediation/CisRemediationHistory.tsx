@@ -5,7 +5,7 @@ import { ChevronDown, ChevronRight } from "lucide-react"
 import type { Tenant } from "~/contexts/TenantContext"
 import { Chip } from "~/components/dashboard/tiles"
 import { ChangeSetFlow } from "../shared/ChangeSetFlow"
-import { formatDate, STATUS_TONE, statusLabel } from "../shared/change-set"
+import { type RollbackPreview, formatDate, STATUS_TONE, statusLabel } from "../shared/change-set"
 import { cachedCisCatalog } from "../../lib/cis-catalog-cache"
 import { cachedCisSettingNames, loadCisSettingNames } from "../../lib/cis-setting-names"
 import { benchmarkTitle, diffDefinitionIds, knownBenchmarkName, referenceDisplayName } from "../../../shared/frameworks/cis-display"
@@ -95,7 +95,7 @@ export function deploymentImpactText(items: Deployment["items"]): string {
  * navigation, so an applied remediation can still be reviewed and rolled back.
  * `focus` opens a deployment that was just planned and reloads the list.
  */
-export function CisRemediationHistory({ tenant, focus, onApplied, canRemediate = true }: { canRemediate?: boolean; tenant: Tenant; focus: { id: string; at: number } | null; onApplied?: (at: string) => void }) {
+export function CisRemediationHistory({ tenant, focus, onApplied, canRemediate = true }: { canRemediate?: boolean; tenant: Tenant; focus: { id: string; at: number; rollback?: RollbackPreview } | null; onApplied?: (at: string) => void }) {
   const ui = useUiText()
   const tenantId = tenant.credentials?.tenantId
   const [deployments, setDeployments] = useState<Deployment[] | null>(null)
@@ -184,7 +184,7 @@ export function CisRemediationHistory({ tenant, focus, onApplied, canRemediate =
             {detailError && <p role="alert" className="text-sm text-red-700">{detailError}</p>}
             {!shown && !detailError && deployment.changeSetId && <div className="h-12 animate-pulse rounded-2xl bg-gray-100" />}
             <Verification check={shown?.rollbackChangeSet?.cisCheck ?? shown?.changeSet?.cisCheck} />
-            {shown?.changeSet && <ChangeSetFlow changeSet={shown.changeSet} actions={deploymentActions(tenant, shown.deployment, canRemediate)} tenantName={tenant.name} onChanged={refresh} onApplied={applied} embedded settingNames={names} sourceLabel={deploymentReferenceLabel(shown.deployment.reference, tenantId, shown.deployment.benchmarkName)} intro={<p className="rounded-2xl bg-blue-50 px-4 py-3 text-sm text-gray-800">{shown.changeSet.operations.some(item => item.assignmentBase) ? ui("oib.manageAssignments") : deploymentImpactText(shown.deployment.items)}</p>} rollbackHint={ui("cisRemediation.rollbackChangeSetCreatedReview")} />}
+            {shown?.changeSet && <ChangeSetFlow initialRollback={focus?.id === deployment.id ? focus.rollback : undefined} changeSet={shown.changeSet} actions={deploymentActions(tenant, shown.deployment, canRemediate)} tenantName={tenant.name} onChanged={refresh} onApplied={applied} embedded settingNames={names} sourceLabel={deploymentReferenceLabel(shown.deployment.reference, tenantId, shown.deployment.benchmarkName)} intro={<p className="rounded-2xl bg-blue-50 px-4 py-3 text-sm text-gray-800">{shown.changeSet.operations.some(item => item.assignmentBase) ? ui("oib.manageAssignments") : deploymentImpactText(shown.deployment.items)}</p>} rollbackHint={ui("cisRemediation.rollbackChangeSetCreatedReview")} />}
             {shown?.rollbackChangeSet && <div className="space-y-2 border-t border-gray-100 pt-5">
               <p className="text-sm font-medium text-gray-900">{ui("common.rollback")}</p>
               <ChangeSetFlow changeSet={shown.rollbackChangeSet} actions={rollbackActions(tenant, shown.deployment)} tenantName={tenant.name} onChanged={refresh} onApplied={applied} settingNames={names} sourceLabel={deploymentReferenceLabel(shown.deployment.reference, tenantId, shown.deployment.benchmarkName)} />

@@ -783,7 +783,7 @@
   "cisPreview": {
     "assessmentOfTheTenantAgainst": "Bewertung des Mandanten anhand des bereitgestellten Benchmark-Pakets, pro Level. Pakete werden an lizenzierte Mandanten geliefert und verschlüsselt auf diesem Gerät gespeichert.",
     "certifiedBenchmarks": "Zertifizierte Benchmarks",
-    "cisBenchmarksIsIncludedIn": "CIS Benchmarks ist in TenuVault Pro und Enterprise enthalten. Benchmark-Pakete und Empfehlungslisten werden nur an Mandanten mit diesen Plänen geliefert. Diese Seite zeigt daher, was die Pläne zusätzlich bieten.",
+    "cisBenchmarksIsIncludedIn": "Pro und Enterprise umfassen alle verfügbaren Level. Community zeigt diese Vorschau, bis Level 1 für den angemeldeten Mandanten verfügbar ist.",
     "levelLevelLabel": "Level {{level}}: {{label}}",
     "manualRecommendationsAndRecommendationsMarked": "Manuelle Empfehlungen und Empfehlungen, die als \"Nicht bewertet\" oder \"Nicht vom Benchmark-Paket abgedeckt\" gekennzeichnet sind, mit ihrem CIS-Text für eine manuelle Prüfung aufgelistet.",
     "onMspCisScoresAcross": "Mit Enterprise: CIS-Scores für alle Mandanten in Ihrem Portfolio.",
@@ -802,8 +802,8 @@
     "assignmentsAreNeverCopiedOr": "Zuweisungen werden durch diesen Vorgang niemals kopiert oder geändert.",
     "benchmarkDeploymentPlannedReviewIt": "Benchmark-Bereitstellung geplant. Prüfen Sie sie unten im Behebungsverlauf, bevor Sie sie anwenden.",
     "benchmarkDeploymentsPlannedForThis": "Für diesen Mandanten geplante Benchmark-Bereitstellungen, neueste zuerst. Öffnen Sie eine Bereitstellung, um sie zu prüfen, zu genehmigen und anzuwenden oder um ihr Rollback in der Vorschau anzuzeigen, zu erstellen und anzuwenden. Führen Sie den Vergleich nach dem Anwenden oder einem Rollback erneut aus, um zu überprüfen, welche Befunde geschlossen oder wiederhergestellt wurden.",
-    "countOfThemAreAssigned_one": "{{count}} davon ist zugewiesen und behält ihre Zuweisungen, sodass die Änderung die zugewiesenen Geräte nach dem Anwenden erreicht.",
-    "countOfThemAreAssigned_other": "{{count}} davon sind zugewiesen und behalten ihre Zuweisungen, sodass die Änderung die zugewiesenen Geräte nach dem Anwenden erreicht.",
+    "countOfThemAreAssigned_one": "{{count}} davon behält die bestehenden Zuweisungen. Prüfen Sie den Gerätestatus in Intune.",
+    "countOfThemAreAssigned_other": "{{count}} davon behalten die bestehenden Zuweisungen. Prüfen Sie den Gerätestatus in Intune.",
     "createsCountNewPoliciesWith_one": "Erstellt {{count}} neue Richtlinie ohne Zuweisungen: Sie wird erst wirksam, wenn ein Administrator sie in Intune zuweist.",
     "createsCountNewPoliciesWith_other": "Erstellt {{count}} neue Richtlinien ohne Zuweisungen: Sie werden erst wirksam, wenn ein Administrator sie in Intune zuweist.",
     "deployBenchmarkPolicies": "Richtlinien für {{benchmark}} bereitstellen",
@@ -2011,6 +2011,9 @@
     "frameworkNameComparisonIsReady": "Vergleich mit {{frameworkName}} ist fertig."
   },
   "frameworks": {
+    "hubLoadRun": "Laden und bewerten",
+    "hubManualScope": "Öffnen Sie die Richtlinie in Intune und prüfen Sie Zuweisungen, Ausschlüsse und Filter. Bestätigen Sie die Zielgruppe und wiederholen Sie die Bewertung.",
+    "hubScopeReview": "Zielgruppen prüfen",
     "hubNote": "Lokale Notiz",
     "hubDue": "Fälligkeitsdatum",
     "hubWork": "Nachverfolgung",
