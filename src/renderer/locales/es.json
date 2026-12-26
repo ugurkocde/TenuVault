@@ -1109,6 +1109,7 @@
     "partialCollection": "Recopilación parcial",
     "partialInline": "parcial",
     "paused": "En pausa",
+    "pausedAfterSyncRemoval": "La programación se pausó al eliminar la sincronización de ajustes. Actívela aquí si este equipo debe realizar copias de seguridad.",
     "pdf": "PDF",
     "pdfReport": "Informe PDF",
     "pending": "pendiente",

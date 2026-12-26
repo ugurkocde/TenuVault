@@ -1109,6 +1109,7 @@
     "partialCollection": "Partial collection",
     "partialInline": "partial",
     "paused": "Paused",
+    "pausedAfterSyncRemoval": "Paused after settings sync was removed. Turn it on here if this computer should run backups.",
     "pdf": "PDF",
     "pdfReport": "PDF report",
     "pending": "pending",

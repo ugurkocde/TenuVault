@@ -20,8 +20,9 @@ export const shorterRetention = (local: number, next: number) => next > 0 && (lo
 export const retentionWarning = (days: number) =>
   `Keeps backups for a shorter time, for every tenant on this computer. After the next complete backup of a tenant, its backups older than ${retentionPeriod(days)} are deleted.`
 
-/** The renderer's theme setting, kept in its own storage; passed in for export, preview and apply. */
 export const APPEARANCE_STORAGE_KEY = "tenuvault-appearance"
+
+/** The renderer's theme setting, kept in its own storage; passed in for export, preview and apply. */
 export type AppearanceSetting = "system" | "light" | "dark"
 
 /** Where a tenant's backups are stored, as a setup file names it. */

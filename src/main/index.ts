@@ -1716,7 +1716,8 @@ async function bootstrap(): Promise<void> {
       return
     }
     notifyAndOpen(say("Paused: Azure storage needs Pro"), `${tenantProfile(tenantId)?.name ?? say("This tenant")}: ${say("Open TenuVault to switch to local backups. Existing Azure backups are kept.")}`)
-  }, tenantId => engine.hasLargeTypes(tenantId, scopes.get(tenantId).scope))
+  }, tenantId => engine.hasLargeTypes(tenantId, scopes.get(tenantId).scope),
+  schedulesReady ? undefined : () => retireSharedSchedules(appStore))
 
   const tray = new AppTray({
     open: showWindow,
@@ -3365,7 +3366,7 @@ async function bootstrap(): Promise<void> {
   if (!headless) void retryCopies()
   app.on("before-quit", () => { clearInterval(copyTimer); scheduler.stop() })
   tickScheduler = () => {
-    if (schedulesReady && !headless) void scheduler.tick().catch(() => console.warn("[backup-scheduler] Tick failed."))
+    if (!headless) void scheduler.tick().catch(() => console.warn("[backup-scheduler] Tick failed."))
   }
   const mcpActivity = new McpActivity(entry => mainWindow?.webContents.send("mcp:activity", entry))
   const mcpDisabledByPolicy = await policyEnabled("DisableLocalMcp")
@@ -3591,7 +3592,7 @@ async function bootstrap(): Promise<void> {
       console.warn("[settings] Could not apply preferences to this computer:", error)
     }
     tray.create()
-    if (schedulesReady) scheduler.start()
+    scheduler.start()
     app.on("before-quit", startFeatures(featureDeps))
     setInterval(checkTrialNotifications, 60_000)
     setInterval(() => void refreshLicenses(), LICENSE_REFRESH_MS)
@@ -3626,9 +3627,10 @@ async function bootstrap(): Promise<void> {
   if (tickRequested && !startedScheduled) tickScheduler()
   if (startedScheduled) {
     await runHeadless({
+      schedulesReady,
       tick: async () => {
         await initialReconciliation
-        if (schedulesReady && preferences.get().closedAppBackups && scheduler.hasEnabled()) await scheduler.tick()
+        if (preferences.get().closedAppBackups && scheduler.hasEnabled()) await scheduler.tick()
         else logScheduledRun?.("No enabled closed-app schedules")
       },
       drain: async () => {

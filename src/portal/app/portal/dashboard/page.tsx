@@ -275,7 +275,7 @@ function DashboardContent() {
   const trial = license?.entitled && license.source === "trial" && !license.trialAcknowledged ? license : null
   const needsMethod = connectionNeedsMethod(connection)
   const methodPaused = needsMethod || Boolean(schedule?.pausedReason?.includes("Choose a sign-in method")) // i18n-ignore: compared with the stored reason
-  const schedulePaused = Boolean(schedule?.enabled && (methodPaused || schedule.pausedReason))
+  const schedulePaused = Boolean(schedule?.pausedAfterSyncRemoval || (schedule?.enabled && (methodPaused || schedule.pausedReason)))
   const latest = stats?.latestBackup ?? null
   const protectedBackup = stats?.latestCompleteBackup ?? null
   const scheduleAction = schedulesReady && !scheduleEnabled && !schedulePaused
@@ -495,7 +495,7 @@ function DashboardContent() {
             </>
           ) : schedulePaused ? (
             <p className="mt-1 text-sm text-gray-500">
-              {methodPaused ? ui("dashboard.pausedUntilYouChooseA") : uiKnown(schedule?.pausedReason)}
+              {schedule?.pausedAfterSyncRemoval ? ui("common.pausedAfterSyncRemoval") : methodPaused ? ui("dashboard.pausedUntilYouChooseA") : uiKnown(schedule?.pausedReason)}
             </p>
           ) : schedule?.enabled ? (
             <>

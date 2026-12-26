@@ -413,7 +413,6 @@ export default function BackupRestorePage() {
         </div>
       </div>
 
-
       <nav className="inline-flex flex-wrap gap-1 rounded-full bg-white p-1.5 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
         {[
           { id: "backup" as const, label: ui("backup.backupHistory"), icon: Download },

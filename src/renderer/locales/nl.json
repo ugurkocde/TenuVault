@@ -1109,6 +1109,7 @@
     "partialCollection": "Gedeeltelijke verzameling",
     "partialInline": "gedeeltelijk",
     "paused": "Onderbroken",
+    "pausedAfterSyncRemoval": "De planning is gepauzeerd nadat de synchronisatie van instellingen is verwijderd. Schakel de planning hier in als deze computer back-ups moet maken.",
     "pdf": "PDF",
     "pdfReport": "PDF-rapport",
     "pending": "in behandeling",

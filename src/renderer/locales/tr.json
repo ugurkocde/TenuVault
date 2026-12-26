@@ -1109,6 +1109,7 @@
     "partialCollection": "Kısmi toplama",
     "partialInline": "kısmi",
     "paused": "Duraklatıldı",
+    "pausedAfterSyncRemoval": "Ayar eşitleme kaldırıldığında zamanlama duraklatıldı. Yedeklemeleri bu bilgisayar yapacaksa zamanlamayı buradan etkinleştirin.",
     "pdf": "PDF",
     "pdfReport": "PDF raporu",
     "pending": "beklemede",

@@ -1109,6 +1109,7 @@
     "partialCollection": "Collecte partielle",
     "partialInline": "partiel",
     "paused": "En pause",
+    "pausedAfterSyncRemoval": "La planification a été suspendue après la suppression de la synchronisation des paramètres. Réactivez-la ici si cet ordinateur doit effectuer les sauvegardes.",
     "pdf": "PDF",
     "pdfReport": "Rapport PDF",
     "pending": "en attente",

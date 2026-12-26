@@ -241,6 +241,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           </button>
         </div>
 
+        {current?.pausedAfterSyncRemoval && <NoticeCard tone="warning" summary={ui("common.pausedAfterSyncRemoval")} />}
         {bothRunners && cloud.config && <NoticeCard tone="warning" summary={ui("settings.bothBackupRunnersAreOn")}
           details={ui("settings.thisComputerComputerScheduleAnd", { computerSchedule: describeSchedule(current!), azureSchedule: describeCloudSchedule(cloud.config) })} />}
 

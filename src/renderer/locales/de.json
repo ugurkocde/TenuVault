@@ -1109,6 +1109,7 @@
     "partialCollection": "Unvollständige Erfassung",
     "partialInline": "teilweise",
     "paused": "Angehalten",
+    "pausedAfterSyncRemoval": "Nach dem Entfernen der Einstellungssynchronisierung wurde der Zeitplan pausiert. Aktivieren Sie ihn hier, wenn dieser Computer Sicherungen ausführen soll.",
     "pdf": "PDF",
     "pdfReport": "PDF-Bericht",
     "pending": "ausstehend",

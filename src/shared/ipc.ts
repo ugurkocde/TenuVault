@@ -326,6 +326,7 @@ export interface BackupSchedule extends ScheduleInput {
   azurePauseNotified?: boolean
   choicePauseNotified?: boolean
   signInMethodPauseNotified?: boolean
+  pausedAfterSyncRemoval?: boolean
   pausedReason?: string
   /** When the schedule was last changed; slots before it are not caught up. */
   since: string

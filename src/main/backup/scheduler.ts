@@ -12,12 +12,17 @@ const RETRY_MS = 15 * 60 * 1000
 const MAX_ATTEMPTS = 3
 
 /** Retire nightly sharing records before any desktop or background schedule can run. */
-export function retireSharedSchedules(store: Pick<SecureStore, "get" | "keys" | "set" | "setMany">): boolean {
+export function retireSharedSchedules(store: Pick<SecureStore, "get" | "keys" | "setMany">): boolean {
   const prefix = "hostedSettings."
   try {
     const keys = store.keys().filter(key => key.startsWith(prefix))
     if (!keys.length) return true
-    const schedules: Record<string, BackupSchedule> = JSON.parse(store.get(KEY) ?? "{}")
+    const raw = store.get(KEY)
+    let schedules: Record<string, BackupSchedule> = {}
+    try {
+      const parsed = JSON.parse(raw ?? "null")
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) schedules = parsed
+    } catch { /* As in read(), an unreadable schedule map contains no runnable schedules. */ }
     const installId = store.get("license.installId")
     let changed = false
     for (const [tenant, schedule] of Object.entries(schedules)) {
@@ -26,18 +31,20 @@ export function retireSharedSchedules(store: Pick<SecureStore, "get" | "keys" | 
       if ((mode !== "enabled" && mode !== "paused") || store.get(prefix + "alternate." + tenant) === "yes") continue
       try {
         const owner = JSON.parse(store.get(prefix + "ownership." + tenant) ?? "null")
-        if (isGuid(installId) && owner?.ownerInstallId === installId.toLowerCase() &&
-          !store.get(prefix + "otherScheduleOwnerSince." + tenant) &&
-          (mode === "paused" || (owner.enabled === true && owner.linked === false))) continue
+        if (!store.get(prefix + "otherScheduleOwnerSince." + tenant)) {
+          if (mode === "paused" && owner?.ownerInstallId === null) continue
+          if (isGuid(installId) && owner?.ownerInstallId === installId.toLowerCase() &&
+            (mode === "paused" || (owner.enabled === true && owner.linked === false))) continue
+        }
       } catch { /* An unreadable record cannot confirm ownership. */ }
       schedule.enabled = false
+      schedule.pausedAfterSyncRemoval = true
       changed = true
     }
-    if (changed) store.set(KEY, JSON.stringify(schedules))
-    store.setMany({}, keys)
+    store.setMany(changed ? { [KEY]: JSON.stringify(schedules) } : {}, keys)
     return true
   } catch {
-    console.warn("[backup-scheduler] Could not upgrade saved schedules. Automatic backups will wait until the next launch.")
+    console.warn("[backup-scheduler] Could not upgrade saved schedules. Automatic backups will wait until the upgrade succeeds.")
     return false
   }
 }
@@ -135,6 +142,7 @@ export class BackupScheduler {
     private readonly onPaused: (tenantId: string, reason: "azure" | "choice" | "signInMethod") => void = () => undefined,
     /** Streaming tenants release the scheduler tick while their engine job yields between pages. */
     private readonly largeTenant: (tenantId: string) => boolean = () => false,
+    private pendingUpgrade?: () => boolean,
   ) {}
 
   /** The saved schedules as stored, without reconciling plan fallbacks, so reading has no side effect. */
@@ -151,6 +159,7 @@ export class BackupScheduler {
     const all = this.read()
     const id = normalized.tenantId.toLowerCase()
     const previous = all[id]
+    if (previous) delete previous.pausedAfterSyncRemoval
     if (previous && previous.enabled !== normalized.enabled && sameRecurrence(previous, normalized)) {
       this.write({ ...all, [id]: { ...previous, enabled: normalized.enabled } })
       return this.list().find(schedule => schedule.tenantId === id)!
@@ -217,6 +226,11 @@ export class BackupScheduler {
   tick(): Promise<void> {
     if (this.running) return this.running
     this.running = (async () => {
+      if (this.pendingUpgrade) {
+        if (!this.pendingUpgrade()) return
+        this.pendingUpgrade = undefined
+        this.onChange()
+      }
       if (this.prepare) await this.prepare()
       const reconciled = this.reconcile()
       if (this.reconciliationFailed) return

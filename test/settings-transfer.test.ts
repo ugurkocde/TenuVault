@@ -144,6 +144,13 @@ describe("settings file export", () => {
     expect(JSON.parse(b.store.get(key)!)).toMatchObject(secondary)
   })
 
+  it("keeps the local pause notice out of settings files", () => {
+    const a = configured()
+    a.store.set("backup.schedules", JSON.stringify({ [TENANT]: { ...a.scheduler.stored()[0], enabled: false, pausedAfterSyncRemoval: true } }))
+    const file = a.transfer.exportFile({ app: false, tenantIds: [TENANT], connection: false, appearance: "dark" })
+    expect(JSON.parse(file).tenants[0].schedule).toEqual({ enabled: false, frequency: "weekly", time: "02:00", weekday: 1 })
+  })
+
   it("writes a readable, versioned file with only the chosen parts and the preferences the admin set", () => {
     const a = configured()
     const exported = JSON.parse(a.transfer.exportFile({ app: true, tenantIds: [TENANT], connection: false, appearance: "dark" }))
