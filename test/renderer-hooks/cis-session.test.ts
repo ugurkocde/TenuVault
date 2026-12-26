@@ -83,7 +83,7 @@ function stubService(options: { history?: ReturnType<typeof assessment>[]; unrea
 
 const roots: Root[] = []
 const containers: HTMLDivElement[] = []
-function render(path = "/portal/frameworks/cis-benchmarks", strict = false): { container: HTMLDivElement; navigate: (to: string) => void } {
+function render(path = "/portal/frameworks/cis-benchmarks?view=results", strict = false): { container: HTMLDivElement; navigate: (to: string) => void } {
   const container = document.createElement("div")
   document.body.appendChild(container)
   containers.push(container)
@@ -131,17 +131,18 @@ describe("CIS Benchmarks results across navigation", () => {
     // Saved results are read-only until a fresh run: nothing can be selected, excluded or remediated from them.
     expect(container.textContent).toContain("Showing a saved assessment. Run again to get current evidence")
     const boxes = [...container.querySelectorAll<HTMLInputElement>('[aria-label="Assessment results"] input[type="checkbox"]')]
-    expect(boxes.length).toBeGreaterThan(0)
+    expect(boxes.length).toBe(0)
     expect(boxes.every(box => box.disabled)).toBe(true)
     // The saved view says it is read-only in place of a disabled Select all deviating.
     expect([...container.querySelectorAll("button")].some(item => item.textContent?.startsWith("Select all deviating"))).toBe(false)
-    expect(results(container)?.textContent).toContain("Read-only. Run again to select findings.")
-    // Leave the page and come back: the results are shown again.
+    expect(buttonNamed(container, "Run again")?.disabled).toBe(false)
+    // The root route always leads back to the hub.
     const page = render("/portal/dashboard")
     await flush()
     page.navigate("/portal/frameworks/cis-benchmarks")
     await flush()
-    expect(results(page.container)).not.toBeNull()
+    expect(results(page.container)).toBeNull()
+    expect(buttonNamed(page.container, "Saved assessments")).toBeDefined()
   })
 
   it("shows a loading state, not the empty setup, until the saved workspace has loaded", async () => {
@@ -286,7 +287,7 @@ describe("Run again", () => {
       if (body.action === "assess-status") return { body: snapshot("failed", { error: "Request failed (502)." }) }
       return { status: 500, body: { error: "unexpected" } }
     } })
-    const { container } = render("/portal/frameworks/cis-benchmarks", true)
+    const { container } = render("/portal/frameworks/cis-benchmarks?view=results", true)
     await flush()
     buttonNamed(container, "Run again")!.focus()
     await act(async () => { buttonNamed(container, "Run again")!.click() })
@@ -302,7 +303,7 @@ describe("Run again", () => {
       if (body.action === "assess-status") return { body: snapshot("failed", { error: "Request failed (502)." }) }
       return { status: 500, body: { error: "unexpected" } }
     } })
-    const { container } = render("/portal/frameworks/cis-benchmarks", true)
+    const { container } = render("/portal/frameworks/cis-benchmarks?view=setup", true)
     await flush()
     await waitFor(() => !!buttonNamed(container, "Start assessment") && !buttonNamed(container, "Start assessment")!.disabled)
     buttonNamed(container, "Start assessment")!.focus()
@@ -508,7 +509,7 @@ describe("checking again for a running assessment", () => {
     // The saved assessment is older than the fresh results on screen, so it does not replace them.
     expect(container.textContent).not.toContain("Showing a saved assessment")
     expect(container.querySelector<HTMLInputElement>('[aria-label="Assessment results"] input[type="checkbox"]')!.checked).toBe(true)
-    const plan = buttonNamed(container, "Plan remediation for 1 selected findings")
+    const plan = buttonNamed(container, "Fix 1 selected")
     expect(plan?.disabled).toBe(false)
     expect(actions.filter(body => body.action === "workspace-open").length).toBe(2)
   })
@@ -616,7 +617,7 @@ describe("saved results are read-only", () => {
     expect(buttons.every(item => item.disabled)).toBe(true)
   })
 
-  it("keeps exception removal off until a fresh run, and the remediation panel says to run again first", async () => {
+  it("keeps exception removal off until a fresh run, and hides the advanced deployment option", async () => {
     appInfo.mockResolvedValue({ internalCisBenchmarks: true })
     const { state, actions } = stubService({})
     state.current = { ...state.current, exceptions: [{ id: "exception-1", benchmark: "synthetic-os", version: "9.9.9", level: 1, policyName: "Synthetic policy", settingId: "synthetic_setting", owner: "Owner", reason: "Reason", expiresOn: "2099-01-01", createdAt: "2026-10-01T00:00:00Z" }] } as typeof state.current
@@ -628,7 +629,7 @@ describe("saved results are read-only", () => {
     await act(async () => { remove!.click() })
     await flush()
     expect(actions.some(body => body.action === "workspace-cis-exception-remove")).toBe(false)
-    expect(container.querySelector('[aria-labelledby="cis-deploy-title"]')?.textContent).toContain("Run again first to get current evidence")
+    expect(buttonNamed(container, "Deploy whole benchmark policies")).toBeUndefined()
   })
 })
 
@@ -674,6 +675,8 @@ describe("Run again from a saved assessment of another pack", () => {
     await flush()
     const header = () => container.querySelector('[aria-label="Results header"]')?.textContent ?? ""
     expect(header()).toContain("9.9.9")
+    await act(async () => { buttonNamed(container, "CIS Benchmarks ›")!.click() })
+    await act(async () => { buttonNamed(container, "Saved assessments")!.click() })
     const views = [...container.querySelectorAll("button")].filter(item => item.textContent === "View read-only")
     await act(async () => { views[1]!.click() })
     await flush()
@@ -707,6 +710,8 @@ describe("Run again from a saved assessment of another pack", () => {
     stubService({ history: [fresh, saved] })
     const { container } = render()
     await flush()
+    await act(async () => { buttonNamed(container, "CIS Benchmarks ›")!.click() })
+    await act(async () => { buttonNamed(container, "Saved assessments")!.click() })
     const views = [...container.querySelectorAll("button")].filter(item => item.textContent === "View read-only")
     await act(async () => { views[1]!.click() })
     await flush()

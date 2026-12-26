@@ -1,3 +1,5 @@
+import { UsersRound } from "lucide-react"
+import { targetOfAssignment } from "../../../shared/oib/assignments"
 import { Verification } from "./Verification"
 import { useEffect, useRef, useState } from "react"
 import { uiKnown, useUiText } from "@desktop/lib/i18n"
@@ -6,7 +8,7 @@ import { Button } from "~/components/ui/button"
 import type { Tenant } from "~/contexts/TenantContext"
 import type { Assessment, BaselinePolicy, Finding } from "../../../shared/frameworks/policies"
 import type { SettingNames } from "../../../shared/intune/drift"
-import { omittedSettingValues, settingDisplayName } from "../../../shared/frameworks/cis-display"
+import { readableDiffEntry, omittedSettingValues, settingDisplayName } from "../../../shared/frameworks/cis-display"
 import { RestoreAccess, useRestoreAccess } from "../../components/RestoreAccess"
 import { FeatureApiError, featureCall } from "../../lib/feature-api"
 import { assignmentText } from "../../lib/assignment-text"
@@ -34,9 +36,12 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
   const [applying, setApplying] = useState(false)
   const [assign, setAssign] = useState(false)
   const [choice, change] = useState(initialChoice)
+  const [assigned, setAssigned] = useState(false)
   const [assignmentResult, setAssignmentResult] = useState<string>()
   const platform = policies[findings.find(f => create.has(f.key))?.policyIndex ?? 0]?.platforms ?? ""
   const input = assignmentInput(choice, platform)
+  const [opener] = useState(() => document.activeElement)
+  const [progress, setProgress] = useState<ChangeSet>()
   const [result, setResult] = useState<ChangeSet>()
   const [revision, setRevision] = useState(0)
   const confirmed = useRef(false)
@@ -87,10 +92,25 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
     timer = setTimeout(poll, 1000)
     return () => { active = false; clearTimeout(timer) }
   }, [tenantId, result?.cisCheck?.state])
+  useEffect(() => {
+    const id = submittedId.current
+    if (!applying || !id || result) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      const current = await getDeployment(tenant, id).catch(() => null)
+      if (!active) return
+      if (current?.changeSet) setProgress(current.changeSet)
+      timer = setTimeout(poll, 1200)
+    }
+    timer = setTimeout(poll, 650)
+    return () => { active = false; clearTimeout(timer) }
+  }, [applying, tenantId, result])
   const preview = review?.preview
   const incomplete = preview?.operations.some(op => op.diffTruncated || omittedSettingValues(op.diff) > 0 || op.retainedAssignments === null)
   const confirm = async () => {
     if ((assign && (!input.valid || !input.active)) || !review || !preview || confirmed.current || incomplete || preview.blockers.length || issues.length) return
+    setProgress(undefined)
     submittedId.current = review.id
     confirmed.current = true
     setSubmitted(true)
@@ -100,6 +120,7 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
         ...(assign && input.active && create.size ? { assignment: input.spec, confirmBroad: choice.acknowledged, assignmentTitle: ui("oib.manageAssignments") } : {}),
         id: review.id, contentHash: preview.contentHash, targetFingerprint: preview.targetFingerprint, confirm: true,
       })
+      setAssigned(assignment?.changeSet.status === "applied")
       if (assignmentError) setAssignmentResult(uiKnown(assignmentError))
       else if (assignment) setAssignmentResult(uiKnown(assignment.changeSet.summary))
       const saved = await getDeployment(tenant, review.id).catch(() => null)
@@ -110,7 +131,7 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
       // reconciliation stay on this deployment, never an automatic second plan.
       setError(e instanceof Error ? uiKnown(e.message) : ui("common.theRequestFailed"))
       const saved = await getDeployment(tenant, review.id).catch(() => null)
-      if (e instanceof FeatureApiError && e.status === 409 && saved?.changeSet && ["in-review", "approved"].includes(saved.changeSet.status) && !saved.changeSet.attempts) {
+      if (e instanceof FeatureApiError && e.status === 409 && saved?.changeSet && ["in-review", "approved", "stale"].includes(saved.changeSet.status) && !saved.changeSet.preChange) {
         // A frozen policy includes settings that were never selected. Never
         // approve it against a different base, even after a second preview.
         await featureCall(PATH, tenant, "reject", { id: review.id }).catch(() => undefined)
@@ -140,14 +161,23 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
     } finally { setApplying(false) }
   }
   return <Dialog open onOpenChange={open => { if (!open && !applying) onClose(submittedId.current, result?.cisCheck?.runId) }}>
-    <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-2xl">
+    <DialogContent onCloseAutoFocus={event => { if (opener instanceof HTMLElement && opener.isConnected) { event.preventDefault(); opener.focus() } }} className="max-h-[88vh] overflow-y-auto sm:max-w-2xl">
       <DialogHeader>
-        <DialogTitle>{ui("frameworks.hubFix")} · {tenant.name}</DialogTitle>
-        <DialogDescription>{assessment.reference} · {tenant.credentials?.tenantId}</DialogDescription>
+        <DialogTitle>{findings.length === 1 ? settingDisplayName(findings[0]!.settingId, names) : ui("frameworks.hubSelected", { count: findings.length })}</DialogTitle>
+        <DialogDescription>{tenant.name} · {assessment.reference}</DialogDescription>
       </DialogHeader>
-      {!submitted && findings.map(f => <fieldset key={f.key} className="space-y-2 border-b pb-3 text-sm">
+      {submitted && <ol aria-live="polite" className="flex flex-wrap gap-3 text-xs">
+        {[
+          [ui("common.backup"), !!(result ?? progress)?.preChange?.backupFolder],
+          [ui("shared.apply"), (result ?? progress)?.status === "applied"],
+          [ui("settings.verify"), (result ?? progress)?.status === "applied"],
+          ...(assign ? [[ui("oib.assign"), assigned]] : []),
+          [ui("frameworks.hubRecheckStep"), result?.cisCheck?.state === "checked"],
+        ].map(([label, done], index) => <li key={index} className={done ? "text-green-800" : "text-gray-600"}>{done ? "✓" : index + 1} {label}</li>)}
+      </ol>}
+      {!submitted && findings.map(f => <fieldset key={f.key} className="grid gap-2 text-sm sm:grid-cols-2">
         <legend className="mb-1 break-all font-medium">{settingDisplayName(f.settingId, names)} · {uiKnown(f.status)}</legend>
-        {[true, false].map(newPolicy => <label key={String(newPolicy)} className="flex items-start gap-2">
+        {[true, false].map(newPolicy => <label key={String(newPolicy)} className="flex cursor-pointer items-start gap-2 rounded-2xl border p-3 has-[:checked]:border-primary has-[:checked]:bg-gray-50 has-[:disabled]:cursor-default">
           <input type="radio" name={f.key} className="mt-1" checked={create.has(f.key) === newPolicy} disabled={!newPolicy && !f.observed.length}
             onChange={() => {
               setAssign(false)
@@ -159,7 +189,9 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
               else next.delete(f.key)
               setCreate(next)
             }} />
-          {newPolicy ? ui("frameworks.hubNew") : f.observed.length ? ui("frameworks.hubReplace") : ui("frameworks.hubNoPolicy")}
+          <span><strong className="block font-medium">{ui(newPolicy ? "frameworks.hubCreateTitle" : "frameworks.hubReplaceTitle")}</strong>
+            <span className="text-xs text-gray-600">{newPolicy ? ui("frameworks.hubNew") : f.observed.length ? ui("frameworks.hubReplace") : ui("frameworks.hubNoPolicy")}</span>
+          </span>
         </label>)}
         {!preview && create.has(f.key) && f.observed.length > 0 && <p className="text-amber-800">{ui("frameworks.hubConflict", { policies: f.observed.map(o => o.policyName).join(", ") })}</p>}
       </fieldset>)}
@@ -167,12 +199,24 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
       {preview?.operations.map(op => {
         const labels = preview.assignmentNames ?? {}
         const outcome = result?.results[op.key]
+        const broad = op.retainedAssignments?.some(item => ["all-devices", "all-users"].includes(targetOfAssignment(item)))
         return <section key={op.key} className="space-y-2 text-sm">
-          <h3 className="break-all font-medium">{op.name} {op.targetId}</h3>
-          {!result && <p>{ui("common.assignments")} · {op.retainedAssignments === null ? ui("frameworks.targetingUnavailable") :
+          <h3 className="break-words font-medium">{op.name}</h3>
+          {!submitted && op.diff.map((entry, index) => {
+            const diff = readableDiffEntry(entry, names)
+            return <div key={index} className="grid grid-cols-2 gap-3 break-words">
+              <p className="col-span-2 text-xs text-gray-600">{uiKnown(diff.label)}</p>
+              <div className="rounded-2xl bg-gray-100 p-3"><span className="block text-xs text-gray-600">{ui("common.before")}</span>{diff.beforeValues?.shown.join(", ") ?? diff.before ?? ui("common.missing")}</div>
+              <div className="rounded-2xl bg-green-50 p-3 text-green-900"><span className="block text-xs">{ui("common.after")}</span>{diff.afterValues?.shown.join(", ") ?? diff.after ?? ui("common.missing")}</div>
+            </div>
+          })}
+          {!result && <p className={broad ? "rounded-xl bg-amber-50 p-3 font-medium text-amber-900" : ""}>{broad && <UsersRound className="mr-2 inline size-4" aria-hidden />}{ui("frameworks.hubAffected")} · {op.retainedAssignments === null ? ui("frameworks.targetingUnavailable") :
             op.retainedAssignments?.length ? op.retainedAssignments.map(item => assignmentText(item, labels, labels)).join(", ") : ui("common.unassigned")}</p>}
           {!!op.conflicts?.length && <p role="alert" className="text-amber-800 dark:text-amber-300">{ui("frameworks.hubConflict", { policies: op.conflicts.join(", ") })}</p>}
-          <DiffList entries={op.diff} truncated={op.diffTruncated} names={names} />
+          <details className="text-xs text-gray-600"><summary className="cursor-pointer">{ui("common.details")}</summary>
+            <p>{tenant.credentials?.tenantId} · {op.targetId}</p>
+            <DiffList entries={op.diff} truncated={op.diffTruncated} names={names} />
+          </details>
           {[...op.warnings, ...op.irreversible].map((line, i) => <p key={i} className="text-amber-800">{uiKnown(line)}</p>)}
           {outcome && <p role="status">{ui(RESULT_LABELS[outcome.status])} {outcome.message && uiKnown(outcome.message)}</p>}
         </section>
@@ -191,9 +235,9 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
       {submitted && !applying && <p role="status">{result ? uiKnown(result.summary) : ui("frameworks.hubUnknown")}</p>}
       <DialogFooter className="flex-wrap gap-2">
         <Button variant="outline" disabled={applying} onClick={() => onClose(submittedId.current, result?.cisCheck?.runId)}>{ui("common.close")}</Button>
-        {review && <Button variant="outline" disabled={applying} onClick={() => { if (undoable) void showRollback(); else { retained.current = review.id; onClose(review.id, result?.cisCheck?.runId) } }}>{undoable ? ui("shared.rollbackPreview") : ui("cisRemediation.remediationHistory")}</Button>}
+        {review && <Button variant="outline" disabled={applying} onClick={() => { if (undoable) void showRollback(); else { retained.current = review.id; onClose(review.id, result?.cisCheck?.runId) } }}>{undoable ? ui("frameworks.hubUndo") : ui("cisRemediation.remediationHistory")}</Button>}
         {!submitted && (error && !review ? <Button onClick={() => { setError(""); setRevision(n => n + 1) }}>{ui("common.retry")}</Button> :
-          <Button disabled={(assign && (!input.valid || !input.active)) || !preview || !!preview.blockers.length || incomplete || access.checking || !!issues.length} onClick={() => void confirm()}>{ui("shared.backUpAndApply")}</Button>)}
+          <Button disabled={(assign && (!input.valid || !input.active)) || !preview || !!preview.blockers.length || incomplete || access.checking || !!issues.length} onClick={() => void confirm()}>{ui("frameworks.hubBackupFix")}</Button>)}
       </DialogFooter>
     </DialogContent>
   </Dialog>

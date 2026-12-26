@@ -321,7 +321,7 @@ describe("CIS Benchmarks route", () => {
     const container = render(
       createElement(
         MemoryRouter,
-        { initialEntries: ["/portal/frameworks/cis-benchmarks"] },
+        { initialEntries: ["/portal/frameworks/cis-benchmarks?view=results"] },
         createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) })),
       ),
     )
@@ -343,9 +343,9 @@ describe("CIS Benchmarks route", () => {
     expect([...stepper!.querySelectorAll("li")].map(visible)).toEqual(["Assess", "Understand", "Remediate", "Verify"])
     expect([...stepper!.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["1Step 1: Assess", "2Step 2: Understand", "3Step 3: Remediate", "4Step 4: Verify"])
     expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Assess")
-    const heading = [...container.querySelectorAll("h1")].find((item) => item.textContent === "CIS Benchmarks")
-    expect(heading?.className).toContain("text-4xl")
-    expect(heading?.className).toContain("font-light")
+    const heading = [...container.querySelectorAll("h1")].find((item) => item.textContent === "New assessment")
+    expect(heading?.className).toContain("text-3xl")
+    expect(heading?.className).toContain("font-medium")
     const frameworksLinks = [...container.querySelectorAll('a[href="/portal/frameworks"]')]
     expect(frameworksLinks.some((link) => link.textContent.trim() === "Frameworks")).toBe(false)
   })
@@ -354,7 +354,7 @@ describe("CIS Benchmarks route", () => {
     return render(
       createElement(
         MemoryRouter,
-        { initialEntries: ["/portal/frameworks/cis-benchmarks"] },
+        { initialEntries: ["/portal/frameworks/cis-benchmarks?view=results"] },
         createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) })),
       ),
     )
@@ -656,7 +656,7 @@ describe("CIS Benchmarks route", () => {
     expectNoCisContent(container, fetch)
     licenseStatus.current = entitledStatus("pro")
     const root = roots[roots.length - 1]
-    await act(async () => { root?.render(createElement(MemoryRouter, { initialEntries: ["/portal/frameworks/cis-benchmarks"] }, createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) })))) })
+    await act(async () => { root?.render(createElement(MemoryRouter, { initialEntries: ["/portal/frameworks/cis-benchmarks?view=results"] }, createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) })))) })
     await flush()
     expect(container.querySelector(PREVIEW)).toBeNull()
     expect(container.textContent).toContain("Refresh available benchmarks")
@@ -786,14 +786,10 @@ describe("CIS Benchmarks route", () => {
     const container = render(
       createElement(
         MemoryRouter,
-        { initialEntries: ["/portal/frameworks/cis-benchmarks"] },
+        { initialEntries: ["/portal/frameworks/cis-benchmarks?view=results"] },
         createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) })),
       ),
     )
-    await flush()
-    const view = [...container.querySelectorAll("button")].find((item) => item.textContent === "View read-only")
-    expect(view).toBeDefined()
-    await act(async () => { view!.click() })
     await flush()
     return container
   }
@@ -873,8 +869,12 @@ describe("CIS Benchmarks route", () => {
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>
     expect(container.querySelector('[aria-label="CIS readiness"]')).not.toBeNull()
     expect(container.textContent).toContain("Saved results stay readable.")
-    // The remediation history, where rollback starts, still loads for the tenant.
+    // Recovery remains reachable on the history route.
+    const visit = async (label: string) => act(async () => { [...container.querySelectorAll("button")].find(item => item.textContent === label)!.click() })
+    await visit("History")
+    await flush()
     expect(fetchMock.mock.calls.some(([path]) => path === "/api/cis-remediation")).toBe(true)
+    await visit("Back to results")
     const preview = '[aria-label="CIS Benchmarks assessments and reports preview"]'
     expect(container.querySelector(preview)).toBeNull()
     await act(async () => { [...container.querySelectorAll("button")].find((item) => item.textContent === "New assessment")!.click() })
@@ -926,12 +926,12 @@ describe("CIS Benchmarks route", () => {
     vi.unstubAllGlobals()
   })
 
-  it("states the limits of remediation in the readiness view and in the Remediate panel", async () => {
+  it("states the limits of remediation in the readiness view and certification disclosure", async () => {
     licenseStatus.current = { ...entitledStatus("msp"), tenants: [keyTenant("11111111-1111-1111-1111-111111111111", "msp", 10)] }
     const container = await renderSavedAssessment()
     const readiness = container.querySelector('[aria-label="CIS readiness"]')
     expect(readiness?.querySelector('[aria-label="Limits of remediation"]')?.textContent).toContain(CIS_REMEDIATION_LIMITS[0]!)
-    const panel = container.querySelector('section[aria-labelledby="cis-deploy-title"]')
+    const panel = container.querySelector('[aria-label="CIS certification"]')
     const limits = panel?.querySelector('[aria-label="Limits of remediation"]')
     for (const line of CIS_REMEDIATION_LIMITS) expect(limits?.textContent).toContain(uiText(line))
     vi.unstubAllGlobals()
@@ -957,7 +957,7 @@ describe("CIS Benchmarks route", () => {
   it("shows the recommendation identity on findings and the recommendation results when the pack lists them", async () => {
     const container = await renderSavedAssessment({ recommendations: [{ id: "7.1.1", title: "Synthetic recommendation", level: 1, settings: ["synthetic_setting"] }],
       provenance: { schemaVersion: 1, benchmark: "synthetic-os", version: "9.9.9", level: "Level 1", sourceFile: "synthetic.json", benchmarkName: "Synthetic Display Benchmark" } })
-    const row = container.querySelector('[aria-label="Synthetic policy"]')
+    const row = container.querySelector("details.group")
     expect(row?.textContent).toContain("7.1.1 Synthetic recommendation")
     expect(container.textContent).toContain("Recommendation results, Level 1: 0 passed, 1 failed, 0 not assessed")
     const summary = container.querySelector('[aria-label="Level 1 summary"]')

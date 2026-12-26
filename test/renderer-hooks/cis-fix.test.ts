@@ -40,7 +40,7 @@ it("reviews replacements by default and binds a single confirm to the new choice
     expect(document.body.textContent).toContain("Example policy")
     await pause()
     expect(calls.filter(c => c.action === "plan")[1]?.createFindingKeys).toEqual(["second", "first"])
-    const confirm = [...document.querySelectorAll("button")].find(b => b.textContent === "Back up and apply")!
+    const confirm = [...document.querySelectorAll("button")].find(b => b.textContent === "Back up and fix")!
     await act(async () => { confirm.click(); confirm.click() })
     expect(calls.filter(call => call.action === "fix")).toMatchObject([{ id: "4", contentHash: "content", targetFingerprint: "4", confirm: true }])
   } finally {
@@ -50,7 +50,7 @@ it("reviews replacements by default and binds a single confirm to the new choice
   }
 })
 
-it.each(["changed", "cancel", "refresh", "lock"])("keeps the correct review on %s", async mode => {
+it.each(["changed", "stale", "cancel", "refresh", "lock"])("keeps the correct review on %s", async mode => {
   const calls: string[] = []
   let plans = 0
   vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
@@ -59,7 +59,7 @@ it.each(["changed", "cancel", "refresh", "lock"])("keeps the correct review on %
     if (action === "plan") return Response.json({ deployment: { id: String(++plans) } })
     if (action === "preview") return Response.json({ changeSet: { operations: [], blockers: [], contentHash: "content", targetFingerprint: id } })
     if (action === "fix" && mode !== "refresh") return Response.json({ error: mode === "lock" ? "Another change is being applied to this tenant: Test. Try again when it finishes." : "Changed" }, { status: 409 })
-    return Response.json({ changeSet: { status: mode === "refresh" ? "applied" : "in-review", results: {}, summary: "Done" } })
+    return Response.json({ changeSet: { status: mode === "refresh" ? "applied" : mode === "stale" ? "stale" : "in-review", attempts: mode === "stale" ? 1 : 0, results: {}, summary: "Done" } })
   })
   const container = document.createElement("div")
   document.body.appendChild(container)
@@ -75,12 +75,12 @@ it.each(["changed", "cancel", "refresh", "lock"])("keeps the correct review on %
     if (mode !== "cancel") await act(async () => confirm()!.click())
     if (mode === "refresh") await render()
     await pause()
-    if (mode === "changed") expect(calls).toContain("reject:1")
+    if (mode === "changed" || mode === "stale") expect(calls).toContain("reject:1")
     if (mode === "lock") {
       expect(document.body.textContent).toContain("Test")
       expect(confirm()?.disabled).toBe(false)
     }
-    expect(plans).toBe(mode === "changed" || mode === "lock" ? 2 : 1)
+    expect(plans).toBe(mode === "changed" || mode === "stale" || mode === "lock" ? 2 : 1)
   } finally {
     await act(async () => root.unmount())
     container.remove()

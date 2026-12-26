@@ -76,7 +76,7 @@ function mount(element: React.ReactElement): HTMLDivElement {
   act(() => { root.render(element) })
   return container
 }
-const renderPage = () => mount(createElement(MemoryRouter, { initialEntries: ["/portal/frameworks/cis-benchmarks"] }, createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) }))))
+const renderPage = () => mount(createElement(MemoryRouter, { initialEntries: ["/portal/frameworks/cis-benchmarks?view=results"] }, createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) }))))
 async function waitFor(check: () => boolean, ms = 3000): Promise<void> {
   const until = Date.now() + ms
   while (!check()) {
@@ -161,9 +161,9 @@ describe("CIS flow on the page", () => {
     await refreshInternalCisBenchmarks()
     const container = renderPage()
     await waitFor(() => container.textContent!.includes("Require Encryption"))
-    const row = container.querySelector(`input[aria-label="Select finding Require Encryption from Synthetic policy"]`)!.closest("div")!
+    const row = container.querySelector("details.group")!
     const summary = row.querySelector("summary")!
-    expect(summary.querySelector(".font-mono")!.textContent).toBe(ENCRYPTION)
+    expect(row.querySelector(".font-mono")!.textContent).toBe(ENCRYPTION)
     expect([...summary.querySelectorAll("span")].some(span => span.textContent === "Require Encryption")).toBe(true)
     const lists = [...row.querySelectorAll("ul li")].map(item => item.textContent)
     expect(lists).toContain("Require Encryption: Selected option: Enabled")
@@ -186,8 +186,8 @@ describe("CIS flow on the page", () => {
     await refreshInternalCisBenchmarks()
     const container = renderPage()
     await waitFor(() => container.textContent!.includes("Enable Assessment"))
-    const row = container.querySelector('input[aria-label="Select finding Com.apple.systempolicy.control from macOS policy"]')!.closest("div")!
-    expect(row.querySelector("summary .font-mono")!.textContent).toBe(group)
+    const row = container.querySelector("details.group")!
+    expect(row.querySelector(".font-mono")!.textContent).toBe(group)
     const lists = [...row.querySelectorAll("ul li")].map(item => item.textContent)
     expect(lists).toContain("com.apple.systempolicy.control: Enable Assessment: Selected option: True")
     expect(container.textContent).not.toContain("Top Level Setting Group Collection")
@@ -221,11 +221,10 @@ describe("CIS flow on the page", () => {
     stubService()
     await refreshInternalCisBenchmarks()
     const container = renderPage()
-    await waitFor(() => !!buttonNamed(container, "Saved assessments (1)"))
-    await click(buttonNamed(container, "Saved assessments (1)"))
+    await waitFor(() => !!buttonNamed(container, "View read-only"))
     const panel = container.querySelector('details[aria-label="Saved assessment history"]') as HTMLDetailsElement
+    await act(async () => { panel.querySelector("summary")!.click() })
     expect(panel.open).toBe(true)
-    expect(scrolled).toContain(panel)
     // The run on screen is marked Shown, and showing it again is unavailable with the reason.
     const shown = buttonNamed(container, "View read-only")!
     expect(shown.disabled).toBe(true)
