@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client"
 import { expect, it, vi } from "vitest"
 import { FixDialog } from "../../src/renderer/features/cis-hub/FixDialog"
 
+vi.mock("../../src/renderer/lib/bridge", () => ({ bridge: {} }))
 vi.mock("../../src/renderer/components/RestoreAccess", () => ({
   useRestoreAccess: () => ({ issuesFor: () => [], checking: false }), RestoreAccess: () => null,
 }))

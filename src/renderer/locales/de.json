@@ -2011,6 +2011,8 @@
     "frameworkNameComparisonIsReady": "Vergleich mit {{frameworkName}} ist fertig."
   },
   "frameworks": {
+    "hubBroad": "Ich bestätige die ausgewählten mandantenweiten Zuweisungen.",
+    "hubAssignCreated": "Zuweisungen für alle neuen Richtlinien auswählen",
     "hubUnknown": "Prüfen Sie vor einem erneuten Versuch den Behebungsverlauf. Das Schreibergebnis ist unbekannt.",
     "hubIncomplete": "Die Änderung oder der Zuweisungsumfang konnte nicht vollständig angezeigt werden. Prüfen Sie die Details zuerst in Intune.",
     "hubConflict": "Abweichende Werte in {{policies}} können bei überlappenden Zuweisungen einen Intune-Konflikt auslösen.",
@@ -4828,6 +4830,7 @@
       "aSelectedFindingIsNot": "Ein ausgewählter Befund ist nicht Teil dieser Bewertung.",
       "aSelectedFindingNamesAn": "Ein ausgewählter Befund nennt eine ungültige Mandantenrichtlinie.",
       "aTenantPolicyCouldNot": "Eine Mandantenrichtlinie konnte nicht gelesen werden. {{message1}}",
+      "confirmTheAssignmentToAll": "Bestätigen Sie die Zuweisung an alle Geräte oder alle Benutzer.",
       "confirmationIsRequired": "Bestätigung erforderlich.",
       "theSavedAssessmentDoesNot": "Die gespeicherte Bewertung passt nicht zur Auswahl. Wiederholen Sie die Bewertung.",
       "benchmarkPoliciesReadyForReview": "{{1}} Benchmark-Richtlinien bereit zur Prüfung. Neue Richtlinien werden ohne Zuweisung erstellt.",

@@ -48,6 +48,7 @@ export interface CisRemediationRecord extends ListedRecord {
   reference: string
   /** Display name of the benchmark when the planner knew it; older records have none. */
   benchmarkName?: string | null
+  assignmentOf?: string
   runId: string | null
   items: CisRemediationItem[]
   changeSetId: string | null
@@ -344,7 +345,7 @@ export async function applyCisRemediation(deps: FeatureDeps, tenantId: string, i
   if (!deployment.changeSetId) throw new FeatureError("This benchmark deployment is blocked. Resolve its findings and plan again.", 409)
   // Assignments are never copied in this flow: refuse a frozen change set that would set any.
   const changeSet = getChangeSet(deps, tenantId, deployment.changeSetId)
-  if (changeSet.operations.some((operation) => operation.setsAssignments)) throw new FeatureError("This benchmark deployment would set assignments. Plan it again; assignments are never copied in this flow.", 409)
+  if (changeSet.operations.some((operation) => operation.setsAssignments && !operation.assignmentBase)) throw new FeatureError("This benchmark deployment would set assignments. Plan it again; assignments are never copied in this flow.", 409)
   try {
     const applied = await applyChangeSet(deps, tenantId, deployment.changeSetId, input, actor)
     return { deployment: syncCisRemediationOutcome(deps, tenantId, id), changeSet: applied }

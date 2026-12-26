@@ -2011,6 +2011,8 @@
     "frameworkNameComparisonIsReady": "Vergelijking met {{frameworkName}} is gereed."
   },
   "frameworks": {
+    "hubBroad": "Ik bevestig de geselecteerde toewijzingen voor de hele tenant.",
+    "hubAssignCreated": "Toewijzingen kiezen voor alle nieuwe beleidsregels",
     "hubUnknown": "Controleer de herstelgeschiedenis voordat u het opnieuw probeert. Het schrijfresultaat is onbekend.",
     "hubIncomplete": "De volledige wijziging of het toewijzingsbereik kon niet worden getoond. Controleer dit eerst in Intune.",
     "hubConflict": "Afwijkende waarden in {{policies}} kunnen bij overlappende toewijzingen een Intune-conflict veroorzaken.",
@@ -4828,6 +4830,7 @@
       "aSelectedFindingIsNot": "Een geselecteerde bevinding maakt geen deel uit van deze beoordeling.",
       "aSelectedFindingNamesAn": "Een geselecteerde bevinding verwijst naar een ongeldig tenantbeleid.",
       "aTenantPolicyCouldNot": "Een tenantbeleid kon niet worden gelezen. {{message1}}",
+      "confirmTheAssignmentToAll": "Bevestig de toewijzing aan alle apparaten of alle gebruikers.",
       "confirmationIsRequired": "Bevestiging is vereist.",
       "theSavedAssessmentDoesNot": "De opgeslagen beoordeling komt niet overeen met deze selectie. Voer de beoordeling opnieuw uit.",
       "benchmarkPoliciesReadyForReview": "{{1}} benchmarkbeleidsregels klaar voor controle. Nieuwe beleidsregels worden niet-toegewezen gemaakt.",

@@ -12,6 +12,7 @@ import { assignmentText } from "../../lib/assignment-text"
 import { DiffList } from "../shared/DiffList"
 import { RESULT_LABELS, type ChangeSet, type ChangeSetPreview } from "../shared/change-set"
 import { getDeployment, PATH, type Deployment } from "../cis-remediation/api"
+import { AssignmentPicker, assignmentInput, initialChoice } from "./AssignmentPicker"
 import { remediationTitle } from "../cis-remediation/CisRemediationHistory"
 
 interface Props {
@@ -30,6 +31,11 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
   const [review, setReview] = useState<{ id: string; preview: ChangeSetPreview }>()
   const [error, setError] = useState("")
   const [applying, setApplying] = useState(false)
+  const [assign, setAssign] = useState(false)
+  const [choice, change] = useState(initialChoice)
+  const [assignmentResult, setAssignmentResult] = useState<string>()
+  const platform = policies[findings.find(f => create.has(f.key))?.policyIndex ?? 0]?.platforms ?? ""
+  const input = assignmentInput(choice, platform)
   const [result, setResult] = useState<ChangeSet>()
   const [revision, setRevision] = useState(0)
   const confirmed = useRef(false)
@@ -60,14 +66,17 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
   const preview = review?.preview
   const incomplete = preview?.operations.some(op => op.diffTruncated || omittedSettingValues(op.diff) > 0 || op.retainedAssignments === null)
   const confirm = async () => {
-    if (!review || !preview || confirmed.current || incomplete || preview.blockers.length || issues.length) return
+    if ((assign && !input.valid) || !review || !preview || confirmed.current || incomplete || preview.blockers.length || issues.length) return
     confirmed.current = true
     setSubmitted(true)
     setApplying(true)
     try {
-      const { changeSet } = await featureCall<{ changeSet: ChangeSet }>(PATH, tenant, "fix", {
+      const { changeSet, assignment, assignmentError } = await featureCall<{ changeSet: ChangeSet; assignment?: { changeSet: ChangeSet }; assignmentError?: string }>(PATH, tenant, "fix", {
+        ...(assign && input.active && create.size ? { assignment: input.spec, confirmBroad: choice.acknowledged, assignmentTitle: ui("oib.manageAssignments") } : {}),
         id: review.id, contentHash: preview.contentHash, targetFingerprint: preview.targetFingerprint, confirm: true,
       })
+      if (assignmentError) setAssignmentResult(uiKnown(assignmentError))
+      else if (assignment) setAssignmentResult(uiKnown(assignment.changeSet.summary))
       setResult(changeSet)
       onApplied(new Date().toISOString())
     } catch (e) {
@@ -103,6 +112,8 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
         {[true, false].map(newPolicy => <label key={String(newPolicy)} className="flex items-start gap-2">
           <input type="radio" name={f.key} className="mt-1" checked={create.has(f.key) === newPolicy} disabled={!newPolicy && !f.observed.length}
             onChange={() => {
+              setAssign(false)
+              change(initialChoice())
               setReview(undefined)
               setError("")
               const next = new Set(create)
@@ -127,6 +138,11 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
           {outcome && <p role="status">{ui(RESULT_LABELS[outcome.status])} {outcome.message && uiKnown(outcome.message)}</p>}
         </section>
       })}
+      {create.size > 0 && !submitted && <>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={assign} onChange={event => { setAssign(event.target.checked); change(initialChoice()) }} />{ui("frameworks.hubAssignCreated")}</label>
+        {assign && <AssignmentPicker tenant={tenant} platform={platform} value={choice} change={change} />}
+      </>}
+      {assignmentResult && <p role="status">{ui("common.assignments")} · {assignmentResult}</p>}
       {preview?.blockers.map(line => <p key={line} role="alert">{uiKnown(line)}</p>)}
       {incomplete && <p role="alert">{ui("frameworks.hubIncomplete")}</p>}
       {tenant.credentials && <RestoreAccess credentials={tenant.credentials} issues={issues} checking={access.checking} error={access.error} onCheck={access.refresh} />}
@@ -137,7 +153,7 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
         <Button variant="outline" disabled={applying} onClick={() => onClose(confirmed.current ? review?.id : undefined)}>{ui("common.close")}</Button>
         {review && <Button variant="outline" disabled={applying} onClick={() => onClose(review.id)}>{result?.status === "applied" ? ui("shared.rollbackPreview") : ui("cisRemediation.remediationHistory")}</Button>}
         {!submitted && (error && !review ? <Button onClick={() => { setError(""); setRevision(n => n + 1) }}>{ui("common.retry")}</Button> :
-          <Button disabled={!preview || !!preview.blockers.length || incomplete || access.checking || !!issues.length} onClick={() => void confirm()}>{ui("shared.backUpAndApply")}</Button>)}
+          <Button disabled={(assign && !input.valid) || !preview || !!preview.blockers.length || incomplete || access.checking || !!issues.length} onClick={() => void confirm()}>{ui("shared.backUpAndApply")}</Button>)}
       </DialogFooter>
     </DialogContent>
   </Dialog>

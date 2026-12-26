@@ -2011,6 +2011,8 @@
     "frameworkNameComparisonIsReady": "La comparación con {{frameworkName}} está lista."
   },
   "frameworks": {
+    "hubBroad": "Confirmo las asignaciones seleccionadas para todo el inquilino.",
+    "hubAssignCreated": "Elegir asignaciones para todas las directivas nuevas",
     "hubUnknown": "Revise el historial de correcciones antes de reintentar. Se desconoce el resultado de la escritura.",
     "hubIncomplete": "No se pudo mostrar el cambio o el alcance completo de las asignaciones. Revíselo en Intune antes de continuar.",
     "hubConflict": "Los valores diferentes en {{policies}} pueden provocar un conflicto en Intune si las asignaciones se superponen.",
@@ -4828,6 +4830,7 @@
       "aSelectedFindingIsNot": "Un hallazgo seleccionado no forma parte de esta evaluación.",
       "aSelectedFindingNamesAn": "Un hallazgo seleccionado indica una directiva del inquilino no válida.",
       "aTenantPolicyCouldNot": "No se pudo leer una directiva del inquilino. {{message1}}",
+      "confirmTheAssignmentToAll": "Confirme la asignación a todos los dispositivos o usuarios.",
       "confirmationIsRequired": "Se requiere confirmación.",
       "theSavedAssessmentDoesNot": "La evaluación guardada no coincide con esta selección. Repita la evaluación.",
       "benchmarkPoliciesReadyForReview": "{{1}} directivas de benchmark listas para su revisión. Las directivas nuevas se crean sin asignar.",

@@ -87,6 +87,8 @@ export interface ChangeOperation {
    * Whether the operation sets assignments. False leaves assignments untouched on update and
    * creates the object unassigned; assignments are only set after a separate targeting review.
    */
+  /** Assignment-only update. The merge was prepared against this exact live snapshot. */
+  assignmentBase?: string
   setsAssignments: boolean
   /** sha256 of the reviewed, target-resolved assignments, null when not set. */
   assignmentsHash: string | null
@@ -229,7 +231,7 @@ export function contentHashOf(record: Pick<ChangeSetRecord, "kind" | "targetTena
     targetTenantId: record.targetTenantId.toLowerCase(),
     sourceTenantId: record.sourceTenantId?.toLowerCase() ?? null,
     sourceVersion: record.sourceVersion,
-    operations: record.operations.map(({ key, folder, action, targetId, name, proposedHash, setsAssignments, assignmentsHash }) => ({ key, folder, action, targetId, name, proposedHash, setsAssignments, assignmentsHash })),
+    operations: record.operations.map(({ key, folder, action, targetId, name, proposedHash, setsAssignments, assignmentsHash, assignmentBase }) => ({ key, folder, action, targetId, name, proposedHash, setsAssignments, assignmentsHash, ...(assignmentBase ? { assignmentBase } : {}) })),
     dependencies: record.dependencies,
     rollbackOf: record.rollbackOf,
   })

@@ -174,7 +174,8 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
                     {result?.message && <p className="text-gray-700 dark:text-gray-300 text-pretty">{uiKnown(result.message)}</p>}
                     {live?.blockers.map((line, index) => <p key={`b${index}`} className="text-red-700 dark:text-red-400 text-pretty">{uiKnown(line)}</p>)}
                     {live?.warnings.map((line, index) => <p key={`w${index}`} className="text-amber-800 dark:text-amber-300 text-pretty">{uiKnown(line)}</p>)}
-                    {REVIEWED_IN_FULL.has(operation.folder) && live?.assignments && <>
+                    {live?.retainedAssignments && !operation.assignmentBase && <p>{ui("sync.assignmentsNowTargets", { targets: inWords(live.retainedAssignments) })}</p>}
+                    {(operation.assignmentBase || REVIEWED_IN_FULL.has(operation.folder)) && live?.assignments && <>
                       {operation.action === "update" && <p className="text-pretty text-gray-700 dark:text-gray-300">{live.assignments.current ? ui("sync.assignmentsNowTargets", { targets: inWords(live.assignments.current) }) : ui("sync.assignmentsNowUnread")}</p>}
                       <p className="text-pretty text-gray-700 dark:text-gray-300">{ui("sync.assignmentsAfterTargets", { targets: inWords(live.assignments.proposed) })}</p>
                       {operation.action === "update" && !live.assignments.proposed.length && live.assignments.current?.length !== 0 && <p className="text-pretty text-amber-800 dark:text-amber-300">{ui("shared.removesAllAssignments")}</p>}
@@ -267,6 +268,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
                 {rollback.operations.map((operation) => (
                   <li key={operation.key} className="text-gray-800 dark:text-gray-200">
                     <Chip tone={operation.blocked ? "danger" : "neutral"}>{operation.blocked ? ui("common.blockedInline") : ui(ACTION_LABELS[operation.action] ?? operation.action)}</Chip> {operation.name}
+                    {operation.currentAssignments && <span className="block">{ui("sync.assignmentsNowTargets", { targets: inWords(operation.currentAssignments) })}</span>}
                     {operation.blocked && <span className="text-red-700 dark:text-red-400">: {uiKnown(operation.blocked)}</span>}
                     {operation.warnings.map((line, index) => <span key={index} className="block text-xs text-amber-800 dark:text-amber-300">{uiKnown(line)}</span>)}
                   </li>

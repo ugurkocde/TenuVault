@@ -84,6 +84,7 @@ export interface OperationInput {
    * Reviewed, target-resolved assignments to set; null or absent leaves assignments untouched
    * on update and creates the object unassigned.
    */
+  assignmentBase?: string
   assignments?: Item[] | null
   source?: OperationSource | null
 }
@@ -174,7 +175,7 @@ export interface ChangeSetPreview {
 
 export interface RollbackPreview {
   changeSetId: string
-  operations: Array<{ key: string; action: OperationAction; name: string; targetId: string | null; blocked: string | null; warnings: string[]; diff: DiffEntry[] }>
+  operations: Array<{ key: string; action: OperationAction; name: string; targetId: string | null; blocked: string | null; warnings: string[]; currentAssignments?: Item[]; diff: DiffEntry[] }>
   manual: string[]
   irreversible: string[]
   unsupportedRecovery: string[]
@@ -252,7 +253,7 @@ function recoveryScope(record: Pick<ChangeSetRecord, "kind" | "rollbackOf">): Re
 }
 
 /** Checks the CIS Benchmarks plan immediately before every Graph attempt made through this caller. */
-function gatedGraph(graph: GraphCall, workflow: string, tenantId: string, recovery = false): GraphCall {
+export function gatedGraph(graph: GraphCall, workflow: string, tenantId: string, recovery = false): GraphCall {
   if (workflow !== "cis-remediation" || recovery) return bindRestoreConnection(graph, tenantId)
   return bindRestoreConnection(async (method, path, body, callOptions) => {
     requireCisChangeSetEnabled(workflow, tenantId)
@@ -365,6 +366,11 @@ export async function createChangeSet(deps: FeatureDeps, tenantId: string, input
     if (operation.action !== "create" && !observed.snapshot) throw new FeatureError(`The target object of operation ${index + 1} does not exist in this tenant.`, 409)
     const name = String(body?.[type.nameKey] ?? observed.snapshot?.[type.nameKey] ?? operation.name ?? "").trim()
     if (!name) throw new FeatureError("Every operation needs an object name.")
+    if (operation.assignmentBase && (operation.action !== "update" || !assignments || type.folder !== "ConfigurationPolicies" ||
+        input.origin?.workflow !== "cis-remediation" || operation.assignmentBase !== observed.fingerprint ||
+        !Array.isArray(observed.snapshot?.assignments) || assignmentsUnread(type, observed.snapshot))) {
+      throw new FeatureError("The target tenant changed since your preview. Preview again before approving.", 409)
+    }
     const kept = recovery && operation.action === "update" && body && observed.snapshot ? keepFixedValues(type.folder, name, body, observed.snapshot) : null
     if (kept) body = kept.proposed
     const diff = diffConfigurations(type, operation.action === "create" ? null : observed.snapshot, body)
@@ -376,6 +382,7 @@ export async function createChangeSet(deps: FeatureDeps, tenantId: string, input
       name: name.slice(0, 300),
       source: operation.source ?? null,
       proposedHash: body ? hashOf(body) : null,
+      ...(operation.assignmentBase ? { assignmentBase: operation.assignmentBase } : {}),
       setsAssignments: assignments !== null,
       assignmentsHash: assignments ? hashOf(assignments) : null,
       diff: diff.entries,
@@ -507,6 +514,9 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
     } catch (error) {
       asFeatureError(error, "The target tenant could not be read.")
     }
+    if (operation.assignmentBase && operation.assignmentBase !== observed.fingerprint) blockers.push("The target tenant changed since your preview. Preview again before approving.")
+    if (record.origin.workflow === "cis-remediation" && operation.action === "delete" && observed.snapshot &&
+        (!Array.isArray(observed.snapshot.assignments) || assignmentsUnread(type, observed.snapshot))) blockers.push(`The current assignments of "${operation.name}" could not be read, so they are not replaced. Try again later.`)
     fingerprints[operation.key] = observed.fingerprint
     if (operation.action !== "create" && !observed.snapshot) blockers.push(`${operation.name} no longer exists in the target tenant.`)
     if (operation.action === "create" && observed.sameNameIds.length) warnings.push(`${observed.sameNameIds.length} object(s) named "${operation.name}" already exist; this creates another one.`)
@@ -542,7 +552,7 @@ export async function previewChangeSet(deps: FeatureDeps, tenantId: string, id: 
   }
   const blockers = [...new Set([...(problem ? [problem] : []), ...operations.flatMap((operation) => operation.blockers)])]
   // The review of these types names whom a write reaches. Without the names it shows the IDs.
-  const reached = operations.flatMap(operation => operation.retainedAssignments ?? (READ_IN_FULL.has(operation.folder) ? [...(operation.assignments?.current ?? []), ...(operation.assignments?.proposed ?? [])] : []))
+  const reached = operations.flatMap(operation => operation.assignments && (operation.retainedAssignments !== undefined || READ_IN_FULL.has(operation.folder)) ? [...(operation.assignments?.current ?? []), ...(operation.assignments?.proposed ?? [])] : operation.retainedAssignments ?? [])
   const names = reached.length ? await assignmentNames(graph, reached, []).catch(() => ({})) : undefined
   const targetFingerprint = combinedFingerprint(fingerprints)
   const review = record.review
@@ -718,7 +728,7 @@ async function reconcile(graph: GraphCall, type: IntuneType, operation: ChangeOp
   const reconcileProposed = (id: string, live: Item, previousAssignments: Item[] | null): Reconciled | undefined => {
     if (!matchesProposed(type, entry.body ?? {}, live)) return
     if (entry.assignments === null || (Array.isArray(live.assignments) && sameAssignments(entry.assignments, live.assignments))) return { decision: "verified", objectId: id, readBack: "match", readBackHash: snapshotHash(type, live) }
-    if (!recovery) return { decision: "stop", status: "uncertain", message: "The configuration matches the review, but the live assignments differ. Review the assignments in Intune.", objectId: id }
+    if (!recovery && !operation.assignmentBase) return { decision: "stop", status: "uncertain", message: "The configuration matches the review, but the live assignments differ. Review the assignments in Intune.", objectId: id }
     if (previousAssignments && Array.isArray(live.assignments) && sameAssignments(previousAssignments, live.assignments)) return { decision: "write", resumeAssignmentId: id }
     return { decision: "stop", status: "uncertain", message: "The configuration matches the review, but the live assignments could not be confirmed as unchanged. Review the policy in Intune and restore its assignments manually.", objectId: id }
   }
@@ -968,8 +978,15 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
         proposed: entry.body,
         assignments: entry.assignments,
         current: captured[operation.key]?.body ?? null,
-        assignmentBlockers: recovery ? () => rollbackGroupBlockers(gated, tenantName, entry.assignments, GROUP_CHECK_GUIDANCE) : undefined,
-        resumeAssignmentId,
+        assignmentBlockers: operation.assignmentBase ? async () => {
+          const blockers = await rollbackGroupBlockers(gated, tenantName, entry.assignments, GROUP_CHECK_GUIDANCE)
+          const live = await readCurrent(gated, type, operation.targetId!)
+          if (!live || !Array.isArray(live.assignments) || assignmentsUnread(type, live) || snapshotHash(type, live) !== operation.assignmentBase) {
+            blockers.push("The target tenant changed since your preview. Preview again before approving.")
+          }
+          return blockers
+        } : recovery ? () => rollbackGroupBlockers(gated, tenantName, entry.assignments, GROUP_CHECK_GUIDANCE) : undefined,
+        resumeAssignmentId: operation.assignmentBase ? operation.targetId! : resumeAssignmentId,
       }, (createdId) => {
         saveResult(deps, tenant, id, operation.key, { ...attempt, objectId: createdId }, actor, `Created ${operation.name}`)
       })
@@ -1077,7 +1094,11 @@ function inverseOperations(deps: FeatureDeps, tenantId: string, record: ChangeSe
       : operation.action === "update" && operation.setsAssignments && !Array.isArray(snapshot.assignments) ? `The assignments of "${operation.name}" before the change could not be read, so they cannot be written back automatically.`
       : incompleteReason(operation.folder, operation.name, snapshot) ?? null
     if (operation.action === "update") {
-      inputs.push({ key: operation.key, folder: operation.folder, action: "update", targetId: operation.targetId, proposed: snapshot, assignments: operation.setsAssignments ? assignmentTargets(snapshot.assignments) : null, source, blocked, warnings })
+      if (operation.assignmentBase && !result.readBackHash) {
+        manual.push(`The current assignments of "${operation.name}" could not be read, so they are not replaced. Try again later.`)
+        continue
+      }
+      inputs.push({ key: operation.key, folder: operation.folder, action: "update", ...(operation.assignmentBase ? { assignmentBase: result.readBackHash } : {}), targetId: operation.targetId, proposed: snapshot, assignments: operation.setsAssignments ? assignmentTargets(snapshot.assignments) : null, source, blocked, warnings })
     } else {
       inputs.push({ key: operation.key, folder: operation.folder, action: "create", proposed: snapshot, assignments: null, source, blocked, warnings: [...warnings, `"${operation.name}" is recreated with a new ID and without assignments. Review targeting separately.`] })
       manual.push(`Recreate the assignments of "${operation.name}" after reviewing targeting; the recreated object is unassigned.`)
@@ -1119,7 +1140,9 @@ export async function previewRollback(deps: FeatureDeps, tenantId: string, id: s
         asFeatureError(error, "The destination groups could not be read.")
       }
     }
-    operations.push({ key: input.key, action: input.action, name: input.name ?? String(input.proposed?.[type.nameKey] ?? ""), targetId: input.targetId ?? null, blocked, warnings, diff })
+    const deletingPolicy = input.action === "delete" && record.origin.workflow === "cis-remediation"
+    if (deletingPolicy && (!live || !Array.isArray(live.assignments) || assignmentsUnread(type, live))) blocked = `The current assignments of "${input.name}" could not be read, so they are not replaced. Try again later.`
+    operations.push({ ...(deletingPolicy && Array.isArray(live?.assignments) ? { currentAssignments: live.assignments as Item[] } : {}), key: input.key, action: input.action, name: input.name ?? String(input.proposed?.[type.nameKey] ?? ""), targetId: input.targetId ?? null, blocked, warnings, diff })
   }
   return {
     changeSetId: record.id,

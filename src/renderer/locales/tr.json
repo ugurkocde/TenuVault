@@ -2011,6 +2011,8 @@
     "frameworkNameComparisonIsReady": "{{frameworkName}} karşılaştırması hazır."
   },
   "frameworks": {
+    "hubBroad": "Seçili kiracı genelindeki atamaları onaylıyorum.",
+    "hubAssignCreated": "Tüm yeni ilkeler için atama seçin",
     "hubUnknown": "Yeniden denemeden önce düzeltme geçmişini kontrol edin. Yazma sonucu bilinmiyor.",
     "hubIncomplete": "Değişikliğin veya atama kapsamının tamamı gösterilemedi. Devam etmeden önce Intune’da inceleyin.",
     "hubConflict": "{{policies}} içindeki farklı değerler, atamalar örtüştüğünde Intune’da çakışmaya neden olabilir.",
@@ -4828,6 +4830,7 @@
       "aSelectedFindingIsNot": "Seçilen bir bulgu bu değerlendirmenin parçası değil.",
       "aSelectedFindingNamesAn": "Seçilen bir bulgu geçersiz bir kiracı ilkesi belirtiyor.",
       "aTenantPolicyCouldNot": "Bir kiracı ilkesi okunamadı. {{message1}}",
+      "confirmTheAssignmentToAll": "Tüm cihazlara veya tüm kullanıcılara atamayı onaylayın.",
       "confirmationIsRequired": "Onay gerekiyor.",
       "theSavedAssessmentDoesNot": "Kayıtlı değerlendirme bu seçimle eşleşmiyor. Değerlendirmeyi yeniden çalıştırın.",
       "benchmarkPoliciesReadyForReview": "{{1}} kıyaslama ilkesi incelemeye hazır. Yeni ilkeler atanmamış olarak oluşturulur.",

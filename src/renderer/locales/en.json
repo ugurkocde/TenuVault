@@ -2011,6 +2011,8 @@
     "frameworkNameComparisonIsReady": "{{frameworkName}} comparison is ready."
   },
   "frameworks": {
+    "hubBroad": "I confirm the selected tenant-wide assignments.",
+    "hubAssignCreated": "Choose assignments for all new policies",
     "hubUnknown": "Check remediation history before retrying. The write outcome is unknown.",
     "hubIncomplete": "The full change or assignment scope could not be shown. Review it in Intune before proceeding.",
     "hubConflict": "Conflicting values in {{policies}} can cause an Intune conflict when assignments overlap.",
@@ -4828,6 +4830,7 @@
       "aSelectedFindingIsNot": "A selected finding is not part of this assessment.",
       "aSelectedFindingNamesAn": "A selected finding names an invalid tenant policy.",
       "aTenantPolicyCouldNot": "A tenant policy could not be read. {{message1}}",
+      "confirmTheAssignmentToAll": "Confirm the assignment to All devices or All users.",
       "confirmationIsRequired": "Confirmation is required.",
       "theSavedAssessmentDoesNot": "The saved assessment does not match this selection. Run the assessment again.",
       "benchmarkPoliciesReadyForReview": "{{1}} benchmark policies ready for review. New policies are created unassigned.",

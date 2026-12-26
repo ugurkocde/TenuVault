@@ -47,6 +47,74 @@ afterEach(() => { setCisBenchmarksPlanProvider(null); setInternalCisBenchmarksEn
 const PLAN_ENDED = { feature: "cisRemediation", message: upgradeMessage("cisRemediation") }
 
 describe("CIS remediation deploy", () => {
+  it("merges live scope, refuses a stale merge, and only writes the reviewed assignments", async () => {
+    const context = setup()
+    const retained = { target: { "@odata.type": "#microsoft.graph.allDevicesAssignmentTarget" } }
+    const existing = context.tenant.addPolicy({ name: "Synthetic policy", settings: [setting(DEF_A, "fake-on")], assignments: [retained] })
+    const findings = [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Present", observed: [{ policyId: existing.id as string, policyName: "Synthetic policy", value: null }] })]
+    const assessment = { tenantId: TENANT_A, frameworkId: "cis-benchmarks", reference: "synthetic", runId: "test-run", assessedAt: new Date().toISOString(), policyCount: 1, findings }
+    saveWorkspace({ ...loadWorkspace(TENANT_A, "cis-benchmarks"), history: [{ assessment, policies: parsePolicies(policies) }] })
+    const route = cisRoutes(context.deps)
+    const post = (body: Record<string, unknown>) => call(route, "/api/cis-remediation", { tenantId: TENANT_A, policyId: existing.id, runId: assessment.runId, findingKey: "0:0", ...body })
+    const scope = await post({ action: "assignment-scope" })
+    expect(scope.body.current).toHaveLength(1)
+    const input = { action: "assignment-plan", base: scope.body.base, assignment: { allUsers: true }, confirmBroad: true, assignmentTitle: "Scope" }
+    expect((await post({ ...input, policyId: TENANT_A })).status).toBe(409)
+    const planned = await post(input)
+    const id = (planned.body.deployment as { id: string }).id
+    const { changeSet } = await previewCisRemediation(context.deps, TENANT_A, id)
+    expect(changeSet.operations[0]?.assignments?.proposed).toHaveLength(2)
+    const policy = context.tenant.policies.get(existing.id as string)!
+    policy.assignments = []
+    expect((await post(input)).status).toBe(409)
+    const confirm = { id, action: "fix", contentHash: changeSet.contentHash, targetFingerprint: changeSet.targetFingerprint, confirm: true }
+    expect((await post(confirm)).status).toBe(409)
+    expect(context.tenant.writeCount()).toBe(0)
+    policy.assignments = [retained]
+    expect((await post(confirm)).body.changeSet).toMatchObject({ status: "applied" })
+    expect(policy.assignments).toHaveLength(2)
+    expect(context.tenant.writeCount()).toBe(1)
+  })
+
+  it.each(["allDevices", "allUsers"] as const)("requires acknowledgement for %s and journals assignment and rollback without updating configuration", async target => {
+    const context = setup()
+    const findings = [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Missing" })]
+    const deployment = await planCisRemediation(context.deps, TENANT_A, { title: "Test", reference: "synthetic", policies, findings, selectedFindingKeys: ["0:0"] }, "Admin")
+    const { changeSet } = await previewCisRemediation(context.deps, TENANT_A, deployment.id)
+    const route = cisRoutes(context.deps)
+    const post = (body: Record<string, unknown>) => call(route, "/api/cis-remediation", { tenantId: TENANT_A, ...body })
+    const fix = { id: deployment.id, action: "fix", contentHash: changeSet.contentHash, targetFingerprint: changeSet.targetFingerprint, confirm: true, assignment: { [target]: true }, assignmentTitle: "Scope" }
+    expect((await post(fix)).status).toBe(400)
+    expect(context.tenant.writeCount()).toBe(0)
+    const result = await post({ ...fix, confirmBroad: true })
+    expect(result.body.assignmentError).toBeUndefined()
+    expect(result.body.assignment).toMatchObject({ changeSet: { status: "applied" } })
+    const id = (result.body.assignment as { deployment: { id: string } }).deployment.id
+    expect([...context.tenant.policies.values()][0]?.assignments).toHaveLength(1)
+    expect(context.backups).toHaveLength(2)
+    cisPlan = "community"
+    context.deps.plan = async () => "community"
+    expect((await post({ action: "rollback-create", id })).status).toBe(200)
+    const review = await post({ action: "rollback-review", id })
+    expect((await post({ action: "rollback-approve", id, contentHash: review.body.contentHash, targetFingerprint: review.body.targetFingerprint })).status).toBe(200)
+    const rolled = await post({ action: "rollback-apply", id, contentHash: review.body.contentHash, confirm: true })
+    expect(rolled.body.changeSet).toMatchObject({ status: "applied" })
+    expect([...context.tenant.policies.values()][0]?.assignments).toEqual([])
+    expect(context.tenant.calls.filter(item => item.method === "PUT" || item.method === "PATCH")).toEqual([])
+  })
+
+  it("keeps a verified new policy unassigned when group access is denied", async () => {
+    const context = setup()
+    context.tenant.groupsForbidden = true
+    const findings = [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Missing" })]
+    const deployment = await planCisRemediation(context.deps, TENANT_A, { title: "Test", reference: "synthetic", policies, findings, selectedFindingKeys: ["0:0"] }, "Admin")
+    const { changeSet } = await previewCisRemediation(context.deps, TENANT_A, deployment.id)
+    const result = await call(cisRoutes(context.deps), "/api/cis-remediation", { tenantId: TENANT_A, id: deployment.id, action: "fix", contentHash: changeSet.contentHash, targetFingerprint: changeSet.targetFingerprint, confirm: true, assignment: { deviceGroups: [TENANT_A] }, assignmentTitle: "Scope" })
+    expect(result.body.assignmentError).toContain("GroupMember.Read.All")
+    expect(result.body.changeSet).toMatchObject({ status: "applied" })
+    expect([...context.tenant.policies.values()][0]?.assignments).toEqual([])
+  })
+
   it("binds the single confirmation to saved evidence, preserves conflicting policies on create and refuses replay", async () => {
     const context = setup()
     const existing = context.tenant.addPolicy({ name: "Tenant Alpha", settings: [setting(DEF_A, "fake-off")] })

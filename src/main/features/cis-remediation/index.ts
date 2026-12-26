@@ -1,3 +1,4 @@
+import { assignCreated, assignmentChoice, assignmentScope, observedTarget, planAssignments } from "./assignments"
 import type { RouteModule } from "../../api/host"
 import type { FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
@@ -60,13 +61,27 @@ export function routes(deps: FeatureDeps): Record<string, RouteModule> {
       return { deployment }
     },
     preview: async (context) => previewCisRemediation(deps, context.tenantId, idOf(context.body)),
-    fix: async ({ tenantId, body, actor }) => {
+    "assignment-scope": assignmentScope,
+    "assignment-plan": async context => {
+      const target = observedTarget(context)
+      const deployment = await planAssignments(context, assignmentChoice(context.body), [{ ...target, created: false, base: hashField(context.body, "base") }], { runId: target.runId, reference: target.reference })
+      return { deployment }
+    },
+    fix: async context => {
+      const { tenantId, body, actor } = context
+      const assignment = body.assignment === undefined ? null : assignmentChoice(body)
       const id = idOf(body)
       const contentHash = hashField(body, "contentHash")
       const targetFingerprint = hashField(body, "targetFingerprint")
       if (body.confirm !== true) throw new FeatureError("Confirmation is required.")
       await approveCisRemediation(deps, tenantId, id, { contentHash, targetFingerprint }, actor)
-      return applyCisRemediation(deps, tenantId, id, { contentHash, targetFingerprint, confirmed: true }, actor)
+      const applied = await applyCisRemediation(deps, tenantId, id, { contentHash, targetFingerprint, confirmed: true }, actor)
+      if (!assignment || applied.changeSet.status !== "applied") return applied
+      try {
+        return { ...applied, assignment: await assignCreated(context, assignment, applied) }
+      } catch (e) {
+        return { ...applied, assignmentError: e instanceof Error ? e.message : String(e) }
+      }
     },
     approve: async (context) => {
       const changeSet = await approveCisRemediation(deps, context.tenantId, idOf(context.body), { contentHash: hashField(context.body, "contentHash"), targetFingerprint: hashField(context.body, "targetFingerprint"), reviewer: optionalText(context.body, "reviewer", 200), note: optionalText(context.body, "note", 2000) }, context.actor)
