@@ -170,7 +170,7 @@ What each field is:
 
 As with any web request, the service also sees your public IP address. It uses it only to limit the number of requests per address.
 
-### What license requests exclude
+### What is never sent
 
 License requests exclude policy and backup contents, directory records, Microsoft access and refresh tokens, and backup recovery keys. A Microsoft ID token can include your own name and user principal name. Feedback you choose to send can include whatever you write or show in an attached screenshot.
 

@@ -92,7 +92,7 @@
     background: var(--soft);
     padding: 2.5mm;
   }
-  .diagram svg { display: block; width: 81%; margin: auto; height: auto; }
+  .diagram svg { display: block; width: 100%; height: auto; }
 
   table { width: 100%; border-collapse: collapse; }
   th {
@@ -107,7 +107,7 @@
   }
   td { padding: 1mm 2mm 1mm 0; border-bottom: 1px solid var(--line); vertical-align: top; }
   table.perms td { padding: 0.6mm 2mm 0.6mm 0; }
-  table.flows td { padding: 0.4mm 2mm 0.4mm 0; font-size: 7.5pt; line-height: 1.22; }
+  table.flows td { padding: 0.5mm 2mm 0.5mm 0; font-size: 7.5pt; line-height: 1.22; }
   table.flows code { font-size: 7.1pt; }
   td.purpose { font-weight: 600; color: var(--ink); white-space: nowrap; }
   code, .mono { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: 7.6pt; color: var(--ink); }
@@ -190,8 +190,10 @@
       <div class="meta">Revision 3<br>9 November 2026</div>
     </div>
     <h1>Runs locally. Your app registration. Your storage.</h1>
-    <p>Except for feedback you choose to send, TenuVault servers do not receive or store your tenant configuration,
-      settings, backups, Microsoft access or refresh tokens, or credentials.</p>
+    <p>TenuVault Desktop backs up, compares and restores Intune configuration from the admin's computer. It signs in
+      through an app registration you create in your own tenant and talks directly to Microsoft Graph and, if you choose,
+      your own Azure Storage account. Your Intune data, backups and Microsoft access tokens never pass through a vendor server,
+      except feedback the admin chooses to send (see the table).</p>
   </header>
 
   <div class="content">
@@ -210,7 +212,8 @@
       <div class="card">
         <h3>Backups stay with you</h3>
         <p>Backups on local disk are encrypted on the computer with AES-256-GCM. Backups in your own Azure Storage
-          account use Azure encryption at rest. Your role assignments control access. Optional setup diagnostics exclude tenant data.</p>
+          account are protected by Azure encryption at rest and your role assignments. No vendor server stores or
+          processes Intune data, except opt-in feedback. No crash reporting; setup diagnostics only if a new install opts in, never tenant data.</p>
       </div>
     </div>
 
@@ -273,12 +276,12 @@
         <path d="M300 202 C 330 290, 420 298, 508 294" stroke="#9a948d" stroke-width="1.5" stroke-dasharray="5 4" fill="none" marker-end="url(#arrg)"/>
         <rect x="510" y="264" width="380" height="64" rx="8" fill="#ffffff" stroke="#9a948d" stroke-dasharray="5 4"/>
         <text x="526" y="284" font-size="12.5" font-weight="700" fill="#1f1d1b">4. License, CIS content and updates</text>
-        <text x="526" y="302" font-size="11.5" fill="#55504a">tenuvault.com and github.com. License checks,</text>
-        <text x="526" y="318" font-size="11.5" fill="#55504a">optional diagnostics and feedback.</text>
+        <text x="526" y="302" font-size="11.5" fill="#55504a">tenuvault.com and github.com. Metadata only,</text>
+        <text x="526" y="318" font-size="11.5" fill="#55504a">plus feedback the admin chooses to send.</text>
       </svg>
     </div>
 
-    <h2>Network requests (Intune data reaches TenuVault only in opt-in feedback)</h2>
+    <h2>Everything that leaves the computer (Intune data only in opt-in feedback)</h2>
     <table class="flows">
       <thead>
         <tr><th style="width:25mm">Purpose</th><th style="width:47mm">Destination</th><th>What is sent</th></tr>
@@ -303,11 +306,11 @@
         <tr>
           <td class="purpose">Azure backups</td>
           <td class="dest"><code>&lt;account&gt;.blob.core.windows.net</code></td>
-          <td>Admins can share backups (plain JSON) and audit log entries in your own storage account.
-            Each computer keeps its settings. Use an exported settings file to hand them over.</td>
+          <td>Optional. Your own storage account: backup content (plain JSON) and audit log entries.
+            Not used when backups are stored locally</td>
         </tr>
         <tr>
-          <td class="purpose">License, trial and CIS</td>
+          <td class="purpose">License and CIS</td>
           <td class="dest"><code>www.tenuvault.com</code></td>
           <td>License key (if any), tenant ID, random install ID, OS, app version and, when signed in, your client ID and a
             short-lived Microsoft ID token, of which the service reads only the tenant and client ID (name and UPN are not
@@ -411,7 +414,7 @@
         </ul>
         <div class="vendor">
       <b>Vendor.</b> Ugurlabs UG (haftungsbeschränkt), Düsseldorf, Germany. Licensing at tenuvault.com; keys and payments
-      by Polar, license sharing records in Supabase. DPA available on request. Security contact: security@ugurlabs.com
+      by Polar, sharing records in Supabase. DPA available on request. Security contact: security@ugurlabs.com
         </div>
       </div>
 
