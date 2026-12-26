@@ -679,7 +679,7 @@ export function decidingLink(workflow: string): string {
     case "baseline-upgrade": return "/portal/changes/baseline-upgrades"
     case "standard-adoption": return "/portal/governance/standards"
     case "custom-baseline": return "/portal/baselines"
-    case "cis-remediation": return "/portal/frameworks"
+    case "cis-remediation": return "/portal/frameworks/cis-benchmarks?view=history"
     default: return "/portal/changes"
   }
 }

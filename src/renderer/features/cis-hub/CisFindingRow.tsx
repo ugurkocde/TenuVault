@@ -28,7 +28,7 @@ export function targetingText(observation: Observation): string {
  * with the raw setting id as secondary text; without names the raw values stay as they are.
  * `selectable` is false while a run streams partial results, which cannot be selected yet.
  */
-export function CisFindingRow({ finding, recommendations, checked, disabled, onChange, onFix, onAssign, work, expanded, manualOpen, visit, excluded = false, names, selectable = true }: { finding: Finding; recommendations: PackRecommendation[]; checked: boolean; disabled: boolean; onChange: () => void; work?: React.ReactNode; expanded?: boolean; manualOpen?: boolean; visit?: (key?: string, manual?: boolean) => void; onFix?: () => void; onAssign?: (policyId: string) => void; excluded?: boolean; names: SettingNames; selectable?: boolean }) {
+export function CisFindingRow({ finding, recommendations, checked, disabled, onChange, onFix, onAssign, work, scopeNames, expanded, manualOpen, visit, excluded = false, names, selectable = true }: { finding: Finding; recommendations: PackRecommendation[]; checked: boolean; disabled: boolean; onChange: () => void; work?: React.ReactNode; scopeNames?: Record<string, string>; expanded?: boolean; manualOpen?: boolean; visit?: (key?: string, manual?: boolean) => void; onFix?: () => void; onAssign?: (policyId: string) => void; excluded?: boolean; names: SettingNames; selectable?: boolean }) {
   const ui = useUiText()
   const recommendation = recommendations.length > 2 ? ui("frameworks.recommendationAndCountMoreRecommendations", { recommendation: recommendationLabel(recommendations.slice(0, 1)), count: recommendations.length - 1 }) : recommendationLabel(recommendations)
   const colors = { Present: "bg-green-50 text-green-800", Missing: "bg-amber-50 text-amber-900", Different: "bg-red-50 text-red-800", Review: "bg-gray-100 text-gray-700" }
@@ -39,7 +39,7 @@ export function CisFindingRow({ finding, recommendations, checked, disabled, onC
   const manual = useRef<HTMLDetailsElement>(null)
   const scope = (item: Observation) => item.targeting?.targets.map(target => [
     target.kind === "allDevices" ? ui("common.allDevices") : target.kind === "allUsers" ? ui("common.allUsers") : target.kind === "exclusion" ? ui("common.excluded") : "",
-    target.groupId, target.filterMode, target.filterId,
+    target.groupId && (scopeNames?.[target.groupId.toLowerCase()] ?? target.groupId), target.filterMode, target.filterId,
   ].filter(Boolean).join(" ")).join(", ") || targetingText(item)
   const showManual = () => {
     if (visit && !expanded) return visit(finding.key, true)

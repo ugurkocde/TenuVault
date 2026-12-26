@@ -720,3 +720,26 @@ describe("Run again from a saved assessment of another pack", () => {
     expect(header).not.toContain("in place of")
   })
 })
+
+it("opens only the hub and routes through a saved result to the manual steps for one finding", async () => {
+  appInfo.mockResolvedValue({ internalCisBenchmarks: false })
+  stubService({ answer: body => body.action === "cis-catalog"
+    ? { body: { benchmarks: [{ id: "synthetic-os", name: "Synthetic OS", version: "9.9.9", levels: [1] }] } }
+    : { body: { jobId: null } } })
+  const { container } = render("/portal/frameworks/cis-benchmarks")
+  const review = () => [...container.querySelectorAll("button")].find(button => button.textContent.trim() === "Review findings")
+  await waitFor(() => !!review())
+  expect(container.querySelector("#cis-results-header, #cis-delivered-title, [aria-label='CIS Benchmarks progress']")).toBeNull()
+  expect(buttonNamed(container, "View read-only")).toBeUndefined()
+  await act(async () => review()!.click())
+  await waitFor(() => !!buttonNamed(container, "Manual steps"))
+  expect(buttonNamed(container, "Run again")?.disabled).toBe(false)
+  expect(buttonNamed(container, "Fix")).toBeUndefined()
+  await act(async () => buttonNamed(container, "Manual steps")!.click())
+  await waitFor(() => !!container.querySelector("#hub-manual"))
+  expect(document.activeElement).toBe(container.querySelector("#hub-manual"))
+  expect(container.querySelector("#hub-manual")?.closest("details")?.open).toBe(true)
+  await act(async () => buttonNamed(container, "Back to results")!.click())
+  await waitFor(() => !container.querySelector("#hub-detail"))
+  expect(document.activeElement?.id).toBe("finding-0:0")
+})

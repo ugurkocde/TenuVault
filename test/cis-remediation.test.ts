@@ -1,8 +1,8 @@
-import { recheck } from "../src/main/features/cis-remediation/recheck"
+import { recheck, startRechecks } from "../src/main/features/cis-remediation/recheck"
 import { getChangeSet } from "../src/main/features/change-sets/engine"
 import { loadWorkspace, saveWorkspace } from "../src/main/frameworks/workspaces"
 import { parsePolicies } from "../src/shared/frameworks/policies"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { applyCisRemediation, approveCisRemediation, createCisRollback, listCisRemediations, OFFLINE_PREVIEW_NOTICE, planCisRemediation, previewCisRemediation, previewCisRollback, RECOMPARE_NOTICE } from "../src/main/features/cis-remediation/engine"
 import { applyChangeSet, approveChangeSet, previewChangeSet } from "../src/main/features/change-sets/engine"
 import { setCisRemediationProvider, setCisBenchmarksPlanProvider, setInternalCisBenchmarksEnabled } from "../src/main/frameworks/service"
@@ -747,4 +747,25 @@ it.each(["duplicate", "empty", "inherited", "exclusion", "platform"])("explains 
   const assignment = mode === "duplicate" ? { allDevices: true } : mode === "platform" ? { allUsers: true, filters: { macOS: { id: TENANT_A, mode: "include" } } } : {}
   const response = await post({ action: "assignment-plan", base: scope.body.base, assignment, confirmBroad: mode !== "exclusion", removeTargets: mode === "exclusion" ? [TENANT_A] : [], assignmentTitle: "Scope" })
   expect(response.body.error).toMatch(mode === "duplicate" ? /already targeted/i : mode === "platform" ? /platform/i : mode === "exclusion" ? /exclusion/i : /no assignment changes/i)
+})
+
+it("resumes a pending check when the tenant signs in and records why a missing pack cannot be checked", async () => {
+  const c = setup()
+  const { post, fix } = await createReview(c)
+  const { id } = (await post(fix)).body.changeSet as { id: string }
+  const actor = c.deps.actor
+  c.deps.actor = () => null
+  c.deps.reads = () => false
+  vi.useFakeTimers()
+  const stop = startRechecks(c.deps)
+  try {
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(getChangeSet(c.deps, TENANT_A, id).cisCheck?.state).toBe("pending")
+    c.deps.actor = actor
+    await vi.advanceTimersByTimeAsync(15000)
+    expect(getChangeSet(c.deps, TENANT_A, id).cisCheck).toMatchObject({ state: "unavailable", reason: "pack" })
+  } finally {
+    stop()
+    vi.useRealTimers()
+  }
 })

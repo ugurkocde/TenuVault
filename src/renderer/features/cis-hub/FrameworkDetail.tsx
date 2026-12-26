@@ -1,3 +1,4 @@
+import { useScopeNames } from "./useScopeNames"
 import { AssignmentDialog, type AssignmentTarget } from "./AssignmentPicker"
 import { FixDialog } from "./FixDialog"
 import { FindingWork } from "./FindingWork"
@@ -830,6 +831,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   const searched = assessment ? filterFindings(assessment.findings, policies, shownFindingFilter, findingText) : []
 
   const owned = (finding: Finding) => !!workspace?.work?.entries[workKey(policies, finding) ?? ""]?.owner
+  const scopeNames = useScopeNames(isCis && !historical && contentStage === "results" ? assessment : null, credentials?.tenantId, credentials?.appId)
   const selectedFinding = isCis && contentStage === "results" ? assessment?.findings.find(f => f.key === searchParams.get("finding")) : undefined
   function visitFinding(key?: string, manual = false) {
     setSearchParams(previous => {
@@ -1394,7 +1396,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
           {!selectedFinding && filter !== "Manual" && <div className="grid grid-cols-[2fr_1fr_1.5fr_1.6fr] rounded-xl bg-gray-50 px-3 py-2 text-xs text-gray-600">
             <span>{ui("common.setting")}</span><span>{ui("audit.result")}</span><span>{ui("frameworks.hubScope")}</span><span className="text-right">{ui("frameworks.hubAction")}</span>
           </div>}
-          {findings.map(f => <CisFindingRow key={f.key} finding={f} work={findingWork(f, assessment)} expanded={!!selectedFinding} manualOpen={searchParams.has("manual")} visit={visitFinding}
+          {findings.map(f => <CisFindingRow key={f.key} finding={f} work={findingWork(f, assessment)} scopeNames={scopeNames} expanded={!!selectedFinding} manualOpen={searchParams.has("manual")} visit={visitFinding}
             selectable={!historical && (canRemediate || !community)} names={settingNames} onAssign={canRemediate && !historical ? policyId => setAssignmentTarget({ runId: assessment.runId, findingKey: f.key, platform: policies[f.policyIndex]!.platforms, policyId }) : undefined} onFix={canRemediate && !historical && !outOfDate ? () => setFix({ runId: assessment.runId, findings: [f] }) : undefined} excluded={excludedKeys.has(f.key)} recommendations={recommendationsForFinding(policies, f)} disabled={!!busy || !!creation || historical} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}
         </div> : <>
         <div className="space-y-2">{findings.slice(page * 50, (page + 1) * 50).map(f => <FindingRow key={f.key} finding={f} disabled={!!busy || !!creation || historical || (!!framework.comparisonOnly && framework.id !== "cis-benchmarks")} remediable={framework.id === "cis-benchmarks"} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}</div>
