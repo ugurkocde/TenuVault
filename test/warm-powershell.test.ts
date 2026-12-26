@@ -30,6 +30,14 @@ describe.runIf(Boolean(pwsh))("shared PowerShell process for tests", () => {
     expect(second[4]).toBe(first[4])
   }, 30_000)
 
+  it("preserves timestamps in parameters and stdin exactly", async () => {
+    const path = script("timestamps", `param([string]$When)
+      [Console]::Out.Write("$When|$([Console]::In.ReadToEnd())")`)
+    const when = "2026-11-23T12:00:00Z"
+    const stdin = "2026-11-23T13:00:00.123+01:00"
+    expect(await open().run([path, "-When", when], stdin)).toBe(`${when}|${stdin}`)
+  }, 30_000)
+
   it("fails the run of a failing script and goes on with the next", async () => {
     const powershell = open()
     await expect(powershell.run([script("throws", `throw "Busy"`)])).rejects.toThrow("Busy")

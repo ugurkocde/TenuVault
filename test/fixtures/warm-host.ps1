@@ -5,16 +5,22 @@ $ErrorActionPreference = "Stop"
 $requests = [Console]::In
 $answers = [Console]::Out
 while ($null -ne ($line = $requests.ReadLine())) {
-    $request = ConvertFrom-Json $line -AsHashtable
+    # ConvertFrom-Json parses ISO strings as dates by default and only supports -DateKind from PowerShell 7.5.
+    $document = [System.Text.Json.JsonDocument]::Parse($line)
+    $request = $document.RootElement
     $console = [IO.StringWriter]::new()
     $text = [Text.StringBuilder]::new()
     $failure = $null
     $shell = [PowerShell]::Create()
     try {
-        [Console]::SetIn([IO.StringReader]::new([string]$request.stdin))
+        [Console]::SetIn([IO.StringReader]::new($request.GetProperty('stdin').GetString()))
         [Console]::SetOut($console)
-        $null = $shell.AddCommand($request.script)
-        if ($request.parameters.Count) { $null = $shell.AddParameters($request.parameters) }
+        $null = $shell.AddCommand($request.GetProperty('script').GetString())
+        foreach ($parameter in $request.GetProperty('parameters').EnumerateObject()) {
+            $json = $parameter.Value
+            $value = if ($json.ValueKind -eq 'String') { $json.GetString() } else { $json.GetBoolean() }
+            $null = $shell.AddParameter($parameter.Name, $value)
+        }
         foreach ($value in $shell.Invoke()) { $null = $text.AppendLine([string]$value) }
     } catch {
         $cause = $_.Exception
@@ -22,6 +28,7 @@ while ($null -ne ($line = $requests.ReadLine())) {
         $failure = "$($cause.Message)`n$($cause.ErrorRecord.ScriptStackTrace)"
     } finally {
         [Console]::SetOut($answers)
+        $document.Dispose()
         $shell.Runspace.Dispose()
         $shell.Dispose()
     }
