@@ -138,7 +138,7 @@ async function copyServiceAudit(reader: LocalBlobStore, writer: LocalBlobStore, 
   const existing = new Set((await writer.list(account, container)).map(file => file.name))
   const copy = async (name: string, source: Awaited<ReturnType<LocalBlobStore["get"]>>) => {
     if (!existing.has(name)) {
-      await writer.put(account, container, name, source.data, source.blob.contentType, true, { ...source.blob.metadata, service_copy: "1" })
+      await writer.put(account, container, name, source.data, source.blob.contentType, true, { ...source.blob.metadata, service_copy: "1", service_modified: source.blob.lastModified.toISOString() })
       existing.add(name)
     }
     if (!(await writer.get(account, container, name)).data.equals(source.data)) throw new Error("Conflicting service audit history")

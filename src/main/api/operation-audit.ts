@@ -51,7 +51,7 @@ export function evidenceAudit(path: string, input: Record<string, unknown>, meta
   return (response: Response) => {
     const count = Number(response.headers.get("x-audit-count"))
     const cutoff = response.headers.get("x-audit-cutoff") ?? confirmed
-    record(response.headers.has(DOWNLOAD_CANCELLED_HEADER) ? "cancelled" : response.ok ? "succeeded" :
+    record(response.headers.has(DOWNLOAD_CANCELLED_HEADER) ? "cancelled" : response.status === 206 ? "partial" : response.ok ? "succeeded" :
       [402, 403].includes(response.status) ? "refused" : response.headers.has("x-audit-partial") ? "partial" : "failed", { count, cutoff })
   }
 }

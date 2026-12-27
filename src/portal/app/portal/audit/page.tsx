@@ -554,13 +554,17 @@ function AuditPageContent() {
       const description = [
         preview.oldest && utcTime(preview.oldest) + " → " + utcTime(preview.cutoff),
         ui("audit.cleanupPreview", { total: preview.count, date: utcTime(preview.cutoff) }),
+        preview.unreadable && ui("audit.unreadableFiles", { total: preview.unreadable }),
         preview.probes && ui("audit.probes", { total: preview.probes }),
       ].filter(Boolean).join(" ")
-      if (!preview.count && !preview.probes) { toast(description, "success"); return }
+      if (!preview.count && !preview.probes) { toast(description, preview.unreadable ? "error" : "success"); return }
       const ready = await confirm({ title: ui("audit.removeOldOperationHistory"), description, confirmLabel: ui("audit.removeEntries"), destructive: true })
       if (!ready || request.signal.aborted) return
       const result = await run(false, preview.cutoff)
-      if (!request.signal.aborted) toast(ui("audit.cleanupDone", { total: result.count }), "success")
+      if (!request.signal.aborted) {
+        if (result.unreadable) toast(ui("audit.cleanupPartial", { total: result.count }) + " " + ui("audit.unreadableFiles", { total: result.unreadable }), "error")
+        else toast(ui("audit.cleanupDone", { total: result.count }), "success")
+      }
     } catch (err) {
       if (!request.signal.aborted) toast(err instanceof Error ? err.message : ui("audit.cleanupFailed"), "error")
     } finally {

@@ -1,7 +1,7 @@
 import { mkdtemp, readdir, rm, symlink, writeFile, readFile, mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 import { copyVerifiedBackups, copyLabBackups, guardLabBackupWrites, isStableBackupFolder, LAB_FOLDER_ERROR } from "../src/main/backup/lab-folder"
 import { LocalBlobStore } from "../src/main/storage/local-blob-store"
 import { BACKUP_CONTAINER, localStorageAccountName } from "../src/shared/constants"
@@ -143,8 +143,32 @@ it("cleans service copies by event date and does not reimport retired roots or p
   const operator = new LocalBlobStore(lab, keys)
   const service = new AuditStorageService({ storageAccountName: account, accessToken: "",
     fetch: (url, init) => handleLocalBlobRequest(operator, new Request(url, init)) })
-  expect((await service.cleanupOldLogs(tenantId)).deleted).toBe(2)
+  expect((await service.cleanupOldLogs(tenantId)).deleted).toBe(0)
+  vi.useFakeTimers({ toFake: ["Date"] })
+  try {
+    vi.setSystemTime(Date.now() + 120 * 86400000)
+    expect((await service.cleanupOldLogs(tenantId)).deleted).toBe(2)
+  } finally { vi.useRealTimers() }
   await copyVerifiedBackups(stable, lab, keys, guard, account)
   expect((await operator.list(account, container)).filter(blob => blob.name.endsWith(".json"))).toHaveLength(0)
   expect(await store.list(account, container)).toHaveLength(2)
+})
+
+it("skips a damaged recent file and uses the source file age for future service timestamps", async () => {
+  const { AuditStorageService } = await import("../src/portal/lib/audit/storage")
+  const tenantId = account.slice(8)
+  const now = new Date().toUTCString()
+  const old = "2020-01-01T00:00:00Z"
+  const service = new AuditStorageService({ storageAccountName: account, accessToken: "",
+    fetch: async url => {
+      if (String(url).includes("comp=list")) return new Response("<Blobs>" + ["broken", "recent", "future", "old"].map(id =>
+        "<Blob><Name>" + id + ".json</Name><Last-Modified>" + now + "</Last-Modified></Blob>").join("") + "</Blobs>")
+      if (String(url).includes("broken")) return new Response(null, { status: 500 })
+      const timestamp = String(url).includes("future") ? "2099-01-01T00:00:00Z" : String(url).includes("recent") ? now : old
+      return Response.json({ entries: [{ timestamp, user: { tenantId }, details: { source: "windows-service" } }] },
+        { headers: { "x-ms-meta-service_modified": old } })
+    } })
+  const progress = { count: 0, files: 0, cutoff: "" }
+  await service.cleanupOldLogs(tenantId, 90, progress, true)
+  expect(progress).toMatchObject({ count: 2, unreadable: 1 })
 })

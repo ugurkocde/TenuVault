@@ -678,10 +678,9 @@ export class AuditStorageService {
   /**
    * Deletes this tenant's audit files older than the retention period. A file is deleted only
    * when every entry in it names this tenant; files with entries of another tenant or without
-   * a tenant stay. Reads every listing page, and any failed list, read or delete throws so the
-   * caller never reports a cleanup that did not happen.
+   * a tenant stay. Recent local files with unreadable metadata are counted and skipped.
    */
-  async cleanupOldLogs(tenantId: string, retentionDays = RETENTION_DAYS, progress: { count: number; files: number; cutoff: string; oldest?: string; probes?: number } = { count: 0, files: 0, cutoff: "" }, preview = false): Promise<{ deleted: number; kept: number }> {
+  async cleanupOldLogs(tenantId: string, retentionDays = RETENTION_DAYS, progress: { count: number; files: number; cutoff: string; oldest?: string; probes?: number; unreadable?: number } = { count: 0, files: 0, cutoff: "" }, preview = false): Promise<{ deleted: number; kept: number }> {
     const tenant = tenantId.toLowerCase()
     const latest = Date.now() - retentionDays * 86400_000
     const cutoffDate = new Date(progress.cutoff ? Math.min(Date.parse(progress.cutoff), latest) : latest)
@@ -708,14 +707,31 @@ export class AuditStorageService {
       if (decodeXml(name).startsWith('job-details/')) continue
       let blobUrl: string
       try { blobUrl = this.blobUrl(decodeXml(name)) } catch { continue }
-      const file = await this.fetch(blobUrl, { headers: this.getHeaders() })
-      if (file.status === 404) continue
-      if (!file.ok) throw new Error(`An audit file could not be read (${file.status}); nothing more was deleted.`)
-      const data = await file.json().catch(() => null)
+      let file: Response
+      let data
+      try {
+        file = await this.fetch(blobUrl, { headers: this.getHeaders() })
+        if (file.status === 404) continue
+        if (!file.ok) throw new Error(`An audit file could not be read (${file.status}); nothing more was deleted.`)
+        data = await file.json()
+      } catch (error) {
+        if (!local || oldFile) throw error
+        progress.unreadable = (progress.unreadable ?? 0) + 1
+        kept++
+        continue
+      }
       const entries = data?.entries as AuditLogEntry[] | undefined
       const serviceCopy = local && Array.isArray(entries) && entries.length > 0 &&
         (file.headers.get('x-ms-meta-service_copy') === '1' || entries.every(entry => entry?.details?.source === 'windows-service'))
-      if (serviceCopy ? !entries!.every(entry => Date.parse(entry.timestamp) < cutoffDate.getTime()) : !oldFile) continue
+      if (serviceCopy) {
+        // Older copies lack the source time. Their local file date is the conservative fallback.
+        const source = Date.parse(file.headers.get('x-ms-meta-service_modified') ?? lastModified)
+        const cutoff = cutoffDate.getTime()
+        if (!(source < cutoff) || !entries!.every(entry => {
+          const time = Date.parse(entry.timestamp)
+          return time < cutoff || time > Date.now()
+        })) continue
+      } else if (!oldFile) continue
       const owned = /^producer-tests\//.test(decodeXml(name)) ? typeof data?.tenantId === 'string' && data.tenantId.toLowerCase() === tenant : Array.isArray(entries) && entries.length > 0 && entries.every((entry) => typeof entry?.user?.tenantId === 'string' && entry.user.tenantId.toLowerCase() === tenant)
       if (!owned) {
         kept++

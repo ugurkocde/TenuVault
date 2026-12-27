@@ -28,11 +28,11 @@ async function getAccessToken(tenantId: string, appId: string, clientSecret: str
 }
 
 export async function POST(request: NextRequest) {
-  const progress = { count: 0, files: 0, cutoff: "" }
+  const progress = { unreadable: 0, count: 0, files: 0, cutoff: "" }
   const headers = () => {
     const values = new Headers({ "x-audit-count": String(progress.count) })
     if (progress.cutoff) values.set("x-audit-cutoff", progress.cutoff)
-    if (progress.files) values.set("x-audit-partial", "1")
+    if (progress.files || progress.unreadable) values.set("x-audit-partial", "1")
     return values
   }
   try {
@@ -69,16 +69,15 @@ export async function POST(request: NextRequest) {
       accessToken,
     })
 
-    // Only this tenant's files are deleted; any failed read or delete fails the request.
     const { deleted, kept } = await storageService.cleanupOldLogs(tenantId, days, progress, body.preview === true)
     if (body.preview === true) return NextResponse.json({ ...progress, kept })
 
     return NextResponse.json({
-      success: true, count: progress.count,
+      success: true, count: progress.count, unreadable: progress.unreadable,
       deleted,
       kept,
       message: `Removed ${deleted} audit file${deleted === 1 ? "" : "s"} older than ${days} days${kept ? `; kept ${kept} that also hold entries of another tenant or of no tenant` : ""}.`,
-    }, { headers: headers() })
+    }, { status: progress.unreadable ? 206 : 200, headers: headers() })
 
   } catch (error) {
     console.error("Audit cleanup error:", error)
