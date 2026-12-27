@@ -148,15 +148,15 @@
     },
     {
       "id": "FV-18",
-      "title": "Create and share change reports",
+      "title": "Create and review a change report",
       "docsFile": "src/content/docs/reports.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-18-change-reports/3a47ea93912458b7/fv-18-change-reports.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-18-change-reports/3a47ea93912458b7/fv-18-change-reports-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-18-change-reports/3a47ea93912458b7/fv-18-change-reports.vtt",
-      "transcriptMarkdown": "# Create and share change reports\n\n**00:00:04.000** In Reports, Change reports compares two backups. Since the previous backup picks the two newest.\n\n**00:00:20.733** Select Generate report. It runs in the background and opens when it is ready.\n\n**00:00:33.767** Each changed item lists the settings before and after, and who made the change from the audit logs.\n\n**00:00:50.033** Deleted items name the backup that still holds them. Added items list every setting they brought.\n\n**00:01:05.300** Export saves the report as a PDF, as Markdown for a wiki, or as JSON.\n\n**00:01:18.267** Under Email and automation, add recipients and make a report after every scheduled backup.\n",
-      "videoSha256": "3a47ea93912458b7b36d2de733e7b324014dde57ff62b19c75bf2ed0ae1fdc8b",
-      "publishedAt": "2026-12-14T00:17:47.832Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-18-change-reports/d3ca86a8bcd16e6a/fv-18-change-reports.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-18-change-reports/d3ca86a8bcd16e6a/fv-18-change-reports-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-18-change-reports/d3ca86a8bcd16e6a/fv-18-change-reports.vtt",
+      "transcriptMarkdown": "# Create and review a change report\n\n**00:00:02.400** In Reports, find New change report.\n\n**00:00:05.800** Compare with the previous backup.\n\n**00:00:09.067** Check the two backup dates.\n\n**00:00:12.033** Select Generate report.\n\n**00:00:15.200** Review the changes matched to audit events.\n\n**00:00:19.133** Check the comparison coverage.\n\n**00:00:22.200** Find the deleted Wi-Fi profile.\n\n**00:00:25.333** Note which backup has the previous version.\n\n**00:00:29.267** Find the change to the admin MFA policy.\n\n**00:00:33.000** Compare the previous and current states.\n\n**00:00:36.733** Use Export to save a copy of the report.\n",
+      "videoSha256": "d3ca86a8bcd16e6aff214e03ba817ae9474c4461f9045891d72eb878c205eac1",
+      "publishedAt": "2026-12-27T22:17:01.252Z"
     },
     {
       "id": "FV-19",
