@@ -1076,3 +1076,71 @@ it("asks to plan again when an older update lacks a policy fingerprint", async (
     row => ({ ...row, operations: row.operations.map(({ cisBase: _base, ...op }) => op) }), { actor: null, reason: "Older version" })
   expect((await previewChangeSet(c.deps, TENANT_A, id)).blockers.join(" ")).toMatch(/plan again/i)
 })
+
+it("refuses a lost-response retry after verified Undo and allows Undo for a newer write", async () => {
+  const c = setup()
+  const { post, fix, live } = await mixedReview(c, "none")
+  const original = structuredClone(live())
+  c.tenant.failWrite = () => "lost"
+  const first = (await fix()).body.changeSet
+  expect(first.status).toBe("uncertain")
+  c.tenant.failWrite = undefined
+  c.deps.now = () => new Date("2026-10-01T00:00:00Z")
+  await post({ action: "rollback-create" })
+  const review = (await post({ action: "rollback-review" })).body
+  await post({ action: "rollback-approve", contentHash: review.contentHash, targetFingerprint: review.targetFingerprint })
+  expect((await post({ action: "rollback-apply", contentHash: review.contentHash, confirm: true })).body.changeSet.status).toBe("applied")
+  c.tenant.policies.set(String(original.id), original)
+  const writes = c.tenant.writeCount()
+  const retry = await post({ action: "retry", contentHash: first.contentHash, confirm: true })
+  expect(retry.status).toBe(409)
+  expect(retry.body.error).toMatch(/plan again/i)
+  await expect(applyChangeSet(c.deps, TENANT_A, first.id, { confirmed: true, contentHash: first.contentHash }, "Admin")).rejects.toThrow(/plan again/i)
+  expect(c.tenant.writeCount()).toBe(writes)
+  live().settings = [setting(DEF_A, "fake-on"), setting("other", "old")]
+  expect((await post({ action: "rollback-preview" })).body.operations).toEqual([])
+  const { DOMAINS } = await import("../src/main/features/domains")
+  c.deps.records.update<import("../src/main/features/change-sets/model").ChangeSetRecord>(DOMAINS.changeSets, TENANT_A, first.id,
+    row => ({ ...row, results: { ...row.results, "op-1": { ...row.results["op-1"]!, at: "2026-10-02T00:00:00.000Z" } } }), { actor: null, reason: "Later write from an older build" })
+  expect((await post({ action: "rollback-preview" })).body.operations).toMatchObject([{ action: "update", blocked: null }])
+})
+
+it.each([true, false])("distinguishes a missing policy after verified=%s creation", async verified => {
+  const c = setup()
+  const { post, fix } = await createReview(c)
+  let hidden = !verified
+  const graph = c.deps.graph
+  c.deps.graph = async (...args) => {
+    const send = await graph(...args)
+    return async (method, path, ...other) => {
+      const id = [...c.tenant.policies.keys()][0]
+      if (hidden && id && method === "GET" && path.includes(id)) return { status: 404, body: {} }
+      return send(method, path, ...other)
+    }
+  }
+  const set = (await post(fix)).body.changeSet
+  expect(set.status).toBe(verified ? "applied" : "uncertain")
+  hidden = true
+  const preview = (await post({ action: "rollback-preview" })).body
+  if (verified) {
+    expect(preview.operations).toEqual([])
+    expect(preview.completed.join(" ")).toMatch(/already deleted/i)
+  } else {
+    expect(preview.operations[0]?.blocked).toContain(set.results["op-1"].objectId)
+    expect(preview.operations[0]?.blocked).toMatch(/check Intune/i)
+  }
+  expect((await post({ action: "rollback-create" })).status).toBe(409)
+  hidden = false
+  expect((await post({ action: "rollback-preview" })).body.operations).toMatchObject([{ action: "delete", blocked: null }])
+})
+
+it("counts a setting already at the original value as done", async () => {
+  const c = setup()
+  const { post, fix, live } = await mixedReview(c, "none")
+  await fix()
+  live().settings = [setting(DEF_A, "off"), setting("other", "later")]
+  const preview = (await post({ action: "rollback-preview" })).body
+  expect(preview.operations).toEqual([])
+  expect(preview.completed.join(" ")).toMatch(/already at the original value/i)
+  expect((await post({ action: "rollback-create" })).status).toBe(409)
+})

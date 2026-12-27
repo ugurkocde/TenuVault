@@ -37,7 +37,7 @@ function plainGroup(instance: Item) {
 }
 
 function inverse(before: Item, applied: Item, live: Item): Item {
-  if (same(before, applied)) return live
+  if (same(before, applied) || same(before, live)) return live
   if (same(applied, live)) return before
   const old = plainGroup(before), sent = plainGroup(applied), now = plainGroup(live)
   if (!old || !sent || !now || !same(old.structure, sent.structure) || !same(sent.structure, now.structure) ||
@@ -54,17 +54,19 @@ export function cisSettings(live: Item, desired: Item, selected: string[], appli
   const proposed = byId(desired.settings, true)
   const expected = applied && byId(applied.settings, true)
   if (!selected.length) throw new FeatureError(changed, 409)
+  let restoredAll = true
   for (const id of selected) {
     const value = proposed.get(id)
     const before = current.get(id)
     if (!value || !before || (expected && !expected.has(id))) manual(id)
     if (expected) {
       const restored = inverse(value.settingInstance as Item, expected.get(id)!.settingInstance as Item, before.settingInstance as Item)
+      if (!same(before.settingInstance, restored)) restoredAll = false
       current.set(id, { ...before, settingInstance: restored })
     } else current.set(id, value)
   }
   const { assignments: _scope, ...body } = live
-  return { body: { ...body, settings: [...current.values()] } as Item }
+  return { alreadyRestored: !!expected && restoredAll, body: { ...body, settings: [...current.values()] } as Item }
 }
 
 export function changedRoots(captured: Item, proposed: Item) {

@@ -197,3 +197,13 @@ it("states which part of Undo can proceed", async () => {
   expect(document.body.textContent).toContain("Undo 1 of 2")
   expect(document.body.textContent).toContain("Restore manually in Intune.")
 })
+
+it("shows completed Undo items without offering another write", async () => {
+  const { container } = await render({
+    changeSet: { ...changeSet("applied"), origin: { workflow: "cis-remediation" }, preChange: { objects: [], capturedAt: new Date().toISOString() } },
+    actions, initialRollback: { changeSetId: "cs", manual: [], operations: [], completed: ['"First" is already deleted.', '"Second" is already at the original value.'] },
+  })
+  expect(container.textContent).toContain("already deleted")
+  expect(container.textContent).toContain("already at the original value")
+  expect([...container.querySelectorAll("button")].find(b => b.textContent === "Nothing left to undo")?.disabled).toBe(true)
+})

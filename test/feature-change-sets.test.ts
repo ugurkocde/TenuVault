@@ -735,3 +735,17 @@ it("retries approval blocks that wrote nothing", async () => {
   const retried = await context.post({ action: "retry", id: record.id, contentHash: preview.contentHash, confirm: true })
   expect(retried.body.changeSet.status).toBe("applied")
 })
+
+it("retains the missing-object warning for a blocked non-CIS rollback", async () => {
+  const c = setup()
+  const { record, existing } = await threeOperations(c)
+  await approve(c, record.id)
+  await applyChangeSet(c.deps, TENANT_A, record.id, { confirmed: true, contentHash: record.contentHash }, null)
+  c.tenant.policies.delete(String(existing.id))
+  const capture = getChangeSet(c.deps, TENANT_A, record.id).preChange!
+  c.deps.records.update<ChangeSetRecord>(DOMAINS.changeSets, TENANT_A, record.id,
+    row => ({ ...row, preChange: { ...capture, objects: capture.objects.map(o => ({ ...o, redacted: true })) } }), { actor: null, reason: "Masked" })
+  const operation = (await previewRollback(c.deps, TENANT_A, record.id)).operations[0]!
+  expect(operation.blocked).toBeTruthy()
+  expect(operation.warnings.join(" ")).toMatch(/no longer exists/)
+})

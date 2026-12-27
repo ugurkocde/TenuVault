@@ -187,6 +187,7 @@ export interface ChangeSetPreview {
 }
 
 export interface RollbackPreview {
+  completed?: string[]
   acknowledgement?: string
   assignmentNames?: Record<string, string>
   changeSetId: string
@@ -893,6 +894,15 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
     if (record.status === "stale") throw new FeatureError(STALE, 409)
     if (["in-review", "rejected"].includes(record.status)) throw new FeatureError("This change set needs an approval of its current content and target state.", 409)
     if (record.status === "applied") throw new FeatureError("This change set was already applied and verified.", 409)
+    if (record.preChange && !recovery && record.origin.workflow === "cis-remediation") {
+      // Refuse before reconciliation can turn an undone, uncertain write
+      // back into a fresh PUT. The tenant write lock covers this check.
+      const undone = verifiedUndos(deps, tenant, record)
+      if (record.operations.some(op => {
+        const result = record.results[op.key]
+        return result?.status !== "verified" && undone.has(op.targetId ?? result?.objectId ?? "")
+      })) throw new FeatureError("This change was undone. Plan again before applying it.", 409)
+    }
     const review = record.review
     if (!review || review.decision !== "approved") throw new FeatureError("This change set is not approved.", 409)
     if (input.targetFingerprint !== undefined && (record.attempts !== 0 || review.targetFingerprint !== input.targetFingerprint)) throw new FeatureError("The target tenant changed since your preview. Preview again before approving.", 409)
@@ -1225,25 +1235,31 @@ function undoSettings(deps: FeatureDeps, tenant: string, original: ChangeSetReco
   return { roots, ...cisSettings(live, before, roots, applied) }
 }
 
+function verifiedUndos(deps: FeatureDeps, tenantId: string, record: Stored_) {
+  const latest = new Map<string, string>()
+  if (record.origin.workflow !== "cis-remediation" || record.kind !== "change") return latest
+  for (const prior of listChangeSets(deps, tenantId)) {
+    if (prior.rollbackOf !== record.id) continue
+    for (const op of prior.operations) {
+      const result = prior.results[op.key]
+      if (op.targetId && result?.status === "verified" && result.at && result.at > (latest.get(op.targetId) ?? "")) latest.set(op.targetId, result.at)
+    }
+  }
+  return latest
+}
+
 function inverseOperations(deps: FeatureDeps, tenantId: string, record: Stored_): { inputs: Array<OperationInput & { key: string; blocked: string | null; warnings: string[] }>; manual: string[] } {
   if (!record.preChange) throw new FeatureError("This change set was never applied, so there is nothing to roll back.", 409)
   const captured = content(deps, tenantId, record.preChange.captureId).entries
   const inputs: Array<OperationInput & { key: string; blocked: string | null; warnings: string[] }> = []
   const manual: string[] = []
-  // A later Undo must not reapply verified work, even if an administrator
-  // has edited that target again since a partially successful Undo.
-  const done = new Set<string>()
-  if (record.origin.workflow === "cis-remediation") {
-    for (const prior of listChangeSets(deps, tenantId)) {
-      if (prior.rollbackOf !== record.id) continue
-      for (const op of prior.operations) {
-        if (op.targetId && prior.results[op.key]?.status === "verified") done.add(op.targetId)
-      }
-    }
-  }
+  const done = verifiedUndos(deps, tenantId, record)
   for (const operation of record.operations) {
     const result = record.results[operation.key] ?? emptyResult()
-    if (done.has(operation.targetId ?? result.objectId ?? "")) continue
+    const undoneAt = done.get(operation.targetId ?? result.objectId ?? "")
+    // A previous build could retry the original after Undo. In that case
+    // the later write must still be offered for recovery.
+    if (undoneAt && result.at && undoneAt > result.at) continue
     const object = record.preChange.objects.find((entry) => entry.key === operation.key)
     const snapshot = captured[operation.key]?.body ?? null
     if (result.status === "pending" || result.status === "failed") continue
@@ -1298,6 +1314,7 @@ async function prepareRollback(deps: FeatureDeps, tenantId: string, record: Stor
   const graph = await reader(deps, tenantId, { changeSetId: record.id })
   const tenantName = deps.tenant(tenantId)?.name || tenantId
   const operations: RollbackPreview["operations"] = []
+  const completed: string[] = []
   const deletes: Record<string, string> = {}
   for (const input of inputs) {
     const type = typeOf(input.folder)
@@ -1307,8 +1324,13 @@ async function prepareRollback(deps: FeatureDeps, tenantId: string, record: Stor
       if (cis && input.targetId) {
         const observed = await observe(graph, type, { action: input.action, targetId: input.targetId, name: input.name ?? "" })
         live = observed.snapshot
-        if (!live && input.action === "delete") continue
-        if (!live || observed.redacted || !Array.isArray(live.assignments) || assignmentsUnread(type, live) || incompleteReason(input.folder, input.name ?? "", live)) {
+        if (!live && input.action === "delete") {
+          if (record.results[input.key]?.status === "verified") {
+            completed.push(`"${input.name}" is already deleted.`)
+            continue
+          }
+          input.blocked = `Creation was not verified. Check Intune for policy "${input.targetId}" before deleting it manually.`
+        } else if (!live || observed.redacted || !Array.isArray(live.assignments) || assignmentsUnread(type, live) || incompleteReason(input.folder, input.name ?? "", live)) {
           input.blocked = MANUAL_UNDO
         }
         prepared.set(input.targetId, observed)
@@ -1317,11 +1339,15 @@ async function prepareRollback(deps: FeatureDeps, tenantId: string, record: Stor
       if (cis) input.blocked = MANUAL_UNDO
       else warnings.push(`The live object could not be read: ${error instanceof Error ? error.message : String(error)}`)
     }
-    if (!input.blocked && input.action !== "create" && input.targetId && !live) warnings.push(`"${input.name}" no longer exists in the tenant.`)
+    if ((!cis || !input.blocked) && input.action !== "create" && input.targetId && !live) warnings.push(`"${input.name}" no longer exists in the tenant.`)
     const kept = input.action === "update" && live && input.proposed ? keepFixedValues(input.folder, input.name ?? String(input.proposed[type.nameKey] ?? ""), input.proposed, live) : null
     if (!input.blocked && kept && live && input.proposed && cis && !input.assignmentBase) {
       try {
         const undo = undoSettings(deps, tenantId, record, input.targetId!, sanitizeSnapshot(type, live).snapshot, input.proposed)
+        if (undo.alreadyRestored) {
+          completed.push(`"${live[type.nameKey] ?? input.name}" is already at the original value.`)
+          continue
+        }
         kept.proposed = undo.body
       } catch (error) {
         input.blocked = error instanceof FeatureError ? error.message : STALE
@@ -1362,6 +1388,7 @@ async function prepareRollback(deps: FeatureDeps, tenantId: string, record: Stor
   const targets = operations.flatMap(op => op.currentAssignments ?? [])
   const names = targets.length ? await assignmentNames(graph, targets, []).catch(() => ({})) : undefined
   const preview: RollbackPreview = {
+    ...(completed.length ? { completed } : {}),
     ...(Object.keys(deletes).length ? { acknowledgement: hashOf({ id: record.id, deletes }) } : {}),
     ...(names ? { assignmentNames: names } : {}),
     changeSetId: record.id,

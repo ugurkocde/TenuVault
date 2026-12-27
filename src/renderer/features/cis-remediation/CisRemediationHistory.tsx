@@ -24,8 +24,9 @@ export function deploymentState(deployment: Pick<Deployment, "status" | "rollbac
   const status = deployment.rollbackStatus
   const rollback = !deployment.rollbackChangeSetId ? null
     : status === "rejected" ? { label: uiSource("cisRemediation.rollbackRejected"), tone: "neutral" as const }
-      : status === "failed" || status === "partial" ? { label: uiSource("cisRemediation.rollbackFailed"), tone: "danger" as const }
-        : { label: uiSource("cisRemediation.rollbackPending"), tone: "warning" as const }
+      : status === "partial" ? { label: uiSource("cisRemediation.partlyUndone"), tone: "warning" as const }
+        : status === "failed" ? { label: uiSource("cisRemediation.rollbackFailed"), tone: "danger" as const }
+          : { label: uiSource("cisRemediation.rollbackPending"), tone: "warning" as const }
   return { label: statusLabel(deployment.status), tone: tone(deployment.status), rollback }
 }
 

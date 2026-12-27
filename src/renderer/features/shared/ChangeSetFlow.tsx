@@ -280,6 +280,7 @@ export function ChangeSetFlow({ changeSet, initialRollback, actions, tenantName,
                   </li>
                 ))}
               </ul>
+              {rollback.completed?.map((line, index) => <p key={index}>{uiKnown(line)}</p>)}
               {rollback.manual.length > 0 && <ul className="list-disc pl-5 text-gray-700 dark:text-gray-300">{rollback.manual.map((line, index) => <li key={index}>{uiKnown(line)}</li>)}</ul>}
               {rollback.acknowledgement && <label className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-amber-950">
                 <input type="checkbox" className="mt-1" checked={acknowledged === rollback.acknowledgement} onChange={event => setAcknowledged(event.target.checked ? rollback.acknowledgement : undefined)} />
