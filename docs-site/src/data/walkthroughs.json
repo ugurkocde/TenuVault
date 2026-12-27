@@ -103,12 +103,12 @@
       "title": "Review an OpenIntuneBaseline deployment",
       "docsFile": "src/content/docs/baselines/quick-start.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-11-oib-deployment/de79cec7ac1e99f3/fv-11-oib-deployment.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-11-oib-deployment/de79cec7ac1e99f3/fv-11-oib-deployment-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-11-oib-deployment/de79cec7ac1e99f3/fv-11-oib-deployment.vtt",
-      "transcriptMarkdown": "# Review an OpenIntuneBaseline deployment\n\n**00:00:04.000** In New Deployment, choose the platform to review. Here, we’ll prepare macOS policies.\n\n**00:00:14.633** Open Change versions to check which release is selected for macOS.\n\n**00:00:24.167** Review the policy types available for this release. Keep Settings Catalog and Compliance Policies selected.\n\n**00:00:32.400** Review the policies marked New. Existing policies are listed separately and cannot be selected here.\n\n**00:00:43.267** Open Review deployment. Expand the policy list and check the version and backup choice.\n\n**00:00:53.800** Choose a device pilot group for the new policies. The walkthrough ends here, on review.\n",
-      "videoSha256": "de79cec7ac1e99f3208d7c5530ba80e3142bece1e1e723add15267b36bdb2ed3",
-      "publishedAt": "2026-12-13T19:22:59.117Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-11-oib-deployment/52258c9fe1f1023c/fv-11-oib-deployment.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-11-oib-deployment/52258c9fe1f1023c/fv-11-oib-deployment-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-11-oib-deployment/52258c9fe1f1023c/fv-11-oib-deployment.vtt",
+      "transcriptMarkdown": "# Review an OpenIntuneBaseline deployment\n\n**00:00:02.400** Choose macOS in New Deployment.\n\n**00:00:05.567** Check the selected macOS release.\n\n**00:00:08.833** Continue to policy types.\n\n**00:00:12.000** Keep both policy types selected.\n\n**00:00:15.200** Continue to the policy list.\n\n**00:00:18.333** Check which policies are marked New.\n\n**00:00:21.800** Open the deployment review.\n\n**00:00:24.967** Expand the list of new policies.\n\n**00:00:28.167** Verify both policy names.\n\n**00:00:31.133** Check that a backup will run first.\n\n**00:00:34.533** Search for a pilot device group.\n\n**00:00:37.733** Select macOS Pilot Devices.\n\n**00:00:40.900** Verify the pilot group before deployment.\n",
+      "videoSha256": "52258c9fe1f1023cce92456d6e58f6bdc376f24bbd4a43e4de06aabacd6cfe60",
+      "publishedAt": "2026-12-27T22:11:52.493Z"
     },
     {
       "id": "FV-12",
