@@ -177,12 +177,14 @@ export async function POST(request: NextRequest) {
     }
 
     // Every matching entry of this tenant only, independent of UI pagination.
-    const logs = await storageService.queryAllLogs(auditFilter)
+    const excluded = new Set<string>()
+    const logs = await storageService.queryAllLogs(auditFilter, excluded)
     let pendingCount: number | null = null
     try {
       pendingCount = mainAuditSink()?.pendingForStorage(storageAccountName, tenantId) ?? storageService.pendingCount(tenantId)
     } catch { /* Reported as unknown in the export. */ }
-    const meta = { tenantId, exportedAt: new Date().toISOString(), filter: auditFilter, pendingCount }
+    const meta = { tenantId, exportedAt: new Date().toISOString(), filter: auditFilter, pendingCount, unassignedCount: excluded.size,
+      recordingFailed: mainAuditSink()?.recordingFailed(tenantId), serviceIncomplete: local && mainAuditSink()?.serviceIncomplete(tenantId) }
 
     // Generate export based on format
     let content: string

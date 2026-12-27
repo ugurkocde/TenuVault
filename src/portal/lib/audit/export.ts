@@ -45,11 +45,26 @@ export interface AuditExportMeta {
   filter: AuditLogFilter
   /** Events recorded on this device that are not yet in storage, or null when unknown. */
   pendingCount: number | null
+  unassignedCount?: number
+  recordingFailed?: boolean
+  serviceIncomplete?: boolean
 }
 
 function pendingNote(pending: number | null): string {
   if (pending === null) return 'Events waiting to be saved could not be counted; this export may be incomplete.'
   return pending ? `${pending} recorded events are still waiting to be saved to storage and are not in this export.` : 'No recorded events were waiting to be saved.'
+}
+
+function completeness(entries: AuditLogEntry[], meta: AuditExportMeta) {
+  const incompleteDetails = entries.filter(entry => entry.job?.detailsIncomplete).length
+  const unassignedCount = meta.unassignedCount ?? 0
+  const gaps = meta.pendingCount !== 0 || incompleteDetails || unassignedCount || meta.recordingFailed || meta.serviceIncomplete
+  return {
+    incompleteDetails, unassignedCount,
+    completeness: [pendingNote(meta.pendingCount), `Unassigned entries excluded in this period: ${unassignedCount}.`,
+      `Entries with incomplete details: ${incompleteDetails}.`, meta.recordingFailed && 'Recording failed.',
+      meta.serviceIncomplete && 'Service history import incomplete.', gaps && 'This export may be incomplete.'].filter(Boolean).join(' '),
+  }
 }
 
 function filterSummary(filter: AuditLogFilter) {
@@ -68,7 +83,7 @@ export function auditExportJSON(entries: AuditLogEntry[], meta: AuditExportMeta)
     tenantId: meta.tenantId.toLowerCase(),
     exportedAt: meta.exportedAt,
     filter: filterSummary(meta.filter),
-    completeness: pendingNote(meta.pendingCount),
+    ...completeness(entries, meta),
     redaction: `Tokens, credentials, secrets, policy payloads and stack traces are replaced with ${REDACTED} or omitted.`,
     count: entries.length,
     logs: entries.map(redactAuditEntry),
@@ -81,7 +96,7 @@ export function auditExportCSV(entries: AuditLogEntry[], meta: AuditExportMeta):
     ['Notice', OWN_OPERATION_NOTICE],
     ['Tenant', meta.tenantId.toLowerCase()],
     ['Exported', meta.exportedAt],
-    ['Completeness', pendingNote(meta.pendingCount)],
+    ['Completeness', completeness(entries, meta).completeness],
     ['Filters', JSON.stringify(filterSummary(meta.filter))],
     ['Timestamp', 'Operation', 'Event type', 'Actor', 'Affected scope', 'Outcome', 'Severity', 'Correlation ID', 'Details', 'Event ID'],
     ...entries.map(redactAuditEntry).map(entry => [

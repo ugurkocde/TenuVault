@@ -170,3 +170,16 @@ it("lists unstamped history outside the filter separately, even without an actor
   expect((await request(false)).data.map((row: AuditLogEntry) => row.id)).toEqual(["mine"])
   expect((await request(true)).data.map((row: AuditLogEntry) => row.id)).toEqual(["legacy", "older"])
 })
+
+it.each(["json", "csv"])("describes excluded and incomplete entries in %s", async format => {
+  const rows = history()
+  rows[0]!.job = { detailsIncomplete: true } as AuditLogEntry["job"]
+  storage(rows)
+  const response = await exportLogs(new NextRequest("http://tenuvault.internal/api/audit/export", {
+    method: "POST", body: body({ exportOptions: { format, filter } }),
+  }))
+  const text = await response.text()
+  expect(text).toContain("Unassigned entries excluded in this period: 1")
+  expect(text).toContain("Entries with incomplete details: 1")
+  expect(text).toContain("may be incomplete")
+})

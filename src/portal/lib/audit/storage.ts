@@ -362,8 +362,8 @@ export class AuditStorageService {
   }
 
   /** Complete matching history for exports and aggregates, independent of UI pagination. */
-  async queryAllLogs(filter: AuditLogFilter): Promise<AuditLogEntry[]> {
-    return mapLimit(await this.query(filter), AUDIT_READ_CONCURRENCY, entry => this.withDetails(entry))
+  async queryAllLogs(filter: AuditLogFilter, unassigned?: Set<string>): Promise<AuditLogEntry[]> {
+    return mapLimit(await this.query(filter, undefined, unassigned), AUDIT_READ_CONCURRENCY, entry => this.withDetails(entry))
   }
 
   private async query(filter: AuditLogFilter, needed?: number, unassigned?: Set<string>): Promise<AuditLogEntry[]> {
