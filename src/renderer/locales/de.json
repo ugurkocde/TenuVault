@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Ihre vorhandene Microsoft-Sitzung wird automatisch verwendet."
   },
   "audit": {
+    "unassigned": "Keinem Mandanten zugeordnet ({{total}}). Aus Ansicht und Exporten ausgeschlossen.",
     "aSearchableHistoryOfThe": "Ein durchsuchbarer Verlauf der Vorgänge, die TenuVault für diesen Mandanten ausführt, gespeichert im eigenen Speicher des Mandanten.",
     "action": "Aktion",
     "adjustYourFiltersOrTry": "Passen Sie Ihre Filter an, oder versuchen Sie eine andere Suchanfrage",

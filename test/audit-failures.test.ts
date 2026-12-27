@@ -39,7 +39,7 @@ it('queues a route event before authentication failure and returns an error', as
 it('returns pending counts even when authentication prevents reading history', async () => {
   const { POST } = await import('../src/portal/app/api/audit/logs/route')
   const { queueEvent } = await import('../src/portal/lib/audit/outbox')
-  queueEvent('store', entry)
+  queueEvent('store', { ...entry, user: { ...entry.user, tenantId: '11111111-1111-1111-1111-111111111111' } })
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 401 })))
   const response = await POST(new NextRequest('http://tenuvault.internal/api/audit/logs', { method: 'POST', body: JSON.stringify({ tenantId: '11111111-1111-1111-1111-111111111111', appId: 'app', clientSecret: 'test', storageAccountName: 'store' }) }))
   expect(response.status).toBe(500)

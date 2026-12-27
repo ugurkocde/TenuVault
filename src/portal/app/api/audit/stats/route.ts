@@ -64,6 +64,7 @@ export async function POST(request: NextRequest) {
     // Parse filter parameters (stats might use a different date range)
     const auditFilter: AuditLogFilter = {
       tenantId,
+      requireTenantStamp: !local,
       startDate: filter?.startDate ? new Date(filter.startDate) : new Date(Date.now() - 30 * 24 * 60 * 60 * 1000), // Default: last 30 days
       endDate: filter?.endDate ? new Date(filter.endDate) : new Date(),
       eventTypes: filter?.eventTypes as AuditEventType[],

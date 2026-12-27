@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Your existing Microsoft session is used automatically."
   },
   "audit": {
+    "unassigned": "Not assigned to a tenant ({{total}}). Excluded from this view and exports.",
     "aSearchableHistoryOfThe": "A searchable history of the operations TenuVault runs for this tenant, kept in the tenant's own storage.",
     "action": "Action",
     "adjustYourFiltersOrTry": "Adjust your filters or try a different search query",

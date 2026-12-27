@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Su sesión de Microsoft existente se usa automáticamente."
   },
   "audit": {
+    "unassigned": "Sin inquilino asignado ({{total}}). Se excluyen de la vista y las exportaciones.",
     "aSearchableHistoryOfThe": "Un historial con búsqueda de las operaciones que TenuVault ejecuta para este inquilino, guardado en el propio almacenamiento del inquilino.",
     "action": "Acción",
     "adjustYourFiltersOrTry": "Ajuste los filtros o pruebe con otra búsqueda",

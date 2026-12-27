@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Uw bestaande Microsoft-sessie wordt automatisch gebruikt."
   },
   "audit": {
+    "unassigned": "Niet toegewezen aan een tenant ({{total}}). Uitgesloten van deze weergave en exports.",
     "aSearchableHistoryOfThe": "Een doorzoekbare geschiedenis van de bewerkingen die TenuVault voor deze tenant uitvoert, bewaard in de eigen opslag van de tenant.",
     "action": "Actie",
     "adjustYourFiltersOrTry": "Pas uw filters aan of probeer een andere zoekopdracht",

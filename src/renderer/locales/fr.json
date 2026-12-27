@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Votre session Microsoft existante est utilisée automatiquement."
   },
   "audit": {
+    "unassigned": "Sans locataire attribué ({{total}}). Exclus de cette vue et des exports.",
     "aSearchableHistoryOfThe": "Un historique consultable des opérations que TenuVault exécute pour ce locataire, conservé dans le propre stockage du locataire.",
     "action": "Action",
     "adjustYourFiltersOrTry": "Ajustez vos filtres ou essayez une autre recherche",

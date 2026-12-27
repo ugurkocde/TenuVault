@@ -292,3 +292,33 @@ describe("Audit log after switching tenants", () => {
     expect(text()).not.toContain("111")
   })
 })
+
+it.each(["tenant", "storage", "access"])("discards a pending export and cleanup after a change of %s", async change => {
+  state.selected = tenant(1, "one")
+  const pending: Array<() => void> = []
+  const reads: string[] = []
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit) => {
+    if (input.endsWith("/export") || input.endsWith("/cleanup")) {
+      return new Promise<Response>(resolve => pending.push(() => resolve(Response.json({ success: true }))))
+    }
+    reads.push(input)
+    return Response.json({ data: input.endsWith("/stats") ? null : [entry(0)] })
+  }))
+  Object.assign(URL, { createObjectURL: vi.fn(), revokeObjectURL: vi.fn() })
+  const root = await render()
+  const trigger = button("Export")
+  await act(async () => { trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); trigger.click() })
+  const item = document.querySelector<HTMLElement>("[role=menuitem]")!
+  await act(async () => { item.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })); item.click() })
+  await act(async () => button("Remove entries older than 90 days").click())
+  await act(async () => button("Remove entries").click())
+  expect(pending.length).toBeGreaterThanOrEqual(2)
+  if (change === "tenant") state.selected = tenant(2, "two")
+  if (change === "storage") state.selected.resources.storageAccountName = "newstore"
+  if (change === "access") state.auditLog = false
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(AuditPage))))
+  const before = reads.length
+  await act(async () => pending.forEach(resolve => resolve()))
+  expect(reads).toHaveLength(before)
+  expect(URL.createObjectURL).not.toHaveBeenCalled()
+})

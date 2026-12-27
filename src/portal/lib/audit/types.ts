@@ -252,6 +252,7 @@ export interface AuditLogFilter {
 }
 
 export interface AuditLogStats {
+  unassignedCount?: number
   totalEvents: number
   eventsByType: Record<AuditEventType, number>
   eventsBySeverity: Record<AuditSeverity, number>

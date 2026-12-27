@@ -1,3 +1,4 @@
+import { LOCAL_STORAGE_PREFIX } from '../../../shared/constants'
 import { randomUUID } from 'node:crypto'
 import { auditId, mcpExecutionContext, projectEntry, projectItem } from './projection'
 import { acknowledgeEvent, acknowledgeEvents, pendingEvents, queueEvent } from './outbox'
@@ -278,12 +279,12 @@ export class AuditStorageService {
 
   pendingCount(tenantId?: string): number {
     return pendingEvents(this.credentials.storageAccountName)
-      .filter(entry => !tenantId || !entry.user.tenantId || entry.user.tenantId.toLowerCase() === tenantId.toLowerCase()).length
+      .filter(entry => !tenantId || (this.credentials.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX) && !entry.user.tenantId) || entry.user.tenantId?.toLowerCase() === tenantId.toLowerCase()).length
   }
 
   async retryPending(tenantId?: string): Promise<number> {
     const entries = pendingEvents(this.credentials.storageAccountName)
-      .filter(entry => !tenantId || !entry.user.tenantId || entry.user.tenantId.toLowerCase() === tenantId.toLowerCase()).slice(0, 100)
+      .filter(entry => !tenantId || (this.credentials.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX) && !entry.user.tenantId) || entry.user.tenantId?.toLowerCase() === tenantId.toLowerCase()).slice(0, 100)
     const saved = new Set<string>()
     let writable = false
     try {
@@ -343,7 +344,7 @@ export class AuditStorageService {
     return mapLimit(await this.query(filter), AUDIT_READ_CONCURRENCY, entry => this.withDetails(entry))
   }
 
-  private async query(filter: AuditLogFilter, needed?: number): Promise<AuditLogEntry[]> {
+  private async query(filter: AuditLogFilter, needed?: number, unassigned?: Set<string>): Promise<AuditLogEntry[]> {
     const defaultDates = auditDateFilter(defaultAuditDateRange())
     const startDate = filter.startDate || new Date(defaultDates.startDate!)
     const endDate = filter.endDate || new Date(defaultDates.endDate!)
@@ -377,6 +378,11 @@ export class AuditStorageService {
     const allEntries = new Map<string, AuditLogEntry>()
     const add = (blob: AuditBlob, entries: AuditLogEntry[]) => {
       for (const entry of entries) {
+        if (filter.tenantId && !entry.user.tenantId && !this.credentials.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)) {
+          const time = Date.parse(entry.timestamp)
+          if (time >= startTime && time <= endTime) unassigned?.add(entry.id)
+          continue
+        }
         // An upgrade retry under both local and UTC days still counts once.
         if (!allEntries.has(entry.id) || this.getLogFilePath(new Date(entry.timestamp)) === blob.dayPath) allEntries.set(entry.id, entry)
       }
@@ -431,8 +437,7 @@ export class AuditStorageService {
       return timestamp >= startTime && timestamp <= endTime
     })
     if (filter.tenantId) {
-      filteredEntries = entriesForTenant(filteredEntries, filter.tenantId)
-      if (filter.requireTenantStamp) filteredEntries = filteredEntries.filter(entry => !!entry.user.tenantId)
+      filteredEntries = entriesForTenant(filteredEntries, filter.tenantId, !filter.requireTenantStamp && this.credentials.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX))
     }
     
     const action = filter.action?.toLowerCase()
@@ -535,10 +540,12 @@ export class AuditStorageService {
   }
 
   async getStats(filter: AuditLogFilter): Promise<AuditLogStats> {
-    const allEntries = await this.query(filter)
+    const unassigned = new Set<string>()
+    const allEntries = await this.query(filter, undefined, unassigned)
     
     const stats: AuditLogStats = {
       totalEvents: allEntries.length,
+      unassignedCount: unassigned.size,
       eventsByType: {} as Record<AuditEventType, number>,
       eventsBySeverity: {} as Record<AuditSeverity, number>,
       eventsByResult: {} as Record<AuditResult, number>,

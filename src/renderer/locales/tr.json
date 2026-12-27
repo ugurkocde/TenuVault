@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Mevcut Microsoft oturumunuz otomatik olarak kullanılır."
   },
   "audit": {
+    "unassigned": "Kiracıya atanmamış ({{total}}). Bu görünüme ve dışa aktarımlara dahil edilmez.",
     "aSearchableHistoryOfThe": "TenuVault'un bu kiracı için çalıştırdığı işlemlerin, kiracının kendi depolamasında tutulan aranabilir geçmişi.",
     "action": "Eylem",
     "adjustYourFiltersOrTry": "Filtrelerinizi ayarlayın veya farklı bir arama sorgusu deneyin",

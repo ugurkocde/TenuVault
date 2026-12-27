@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
       tenantId,
       startDate: filter?.startDate ? new Date(filter.startDate) : undefined,
       endDate: filter?.endDate ? new Date(filter.endDate) : undefined,
-      requireTenantStamp: mcp && !local || undefined,
+      requireTenantStamp: !local,
       action: mcp && typeof filter?.action === "string" ? filter.action : undefined,
       eventTypes: filter?.eventTypes as AuditEventType[],
       severities: filter?.severities as AuditSeverity[],
@@ -112,7 +112,7 @@ export async function POST(request: NextRequest) {
     let pendingCount: number | null = null
     try {
       if (account) pendingCount = mainAuditSink()?.pendingForStorage(account, tenant) ??
-        pendingEvents(account).filter(entry => !entry.user.tenantId || entry.user.tenantId === tenant).length
+        pendingEvents(account).filter(entry => (account.startsWith(LOCAL_STORAGE_PREFIX) && !entry.user.tenantId) || entry.user.tenantId?.toLowerCase() === tenant).length
     } catch { /* Preserve unknown pending state. */ }
     return NextResponse.json(
       { error: "Internal server error while querying audit logs", pendingCount, pendingDurable: auditOutboxIsDurable() },

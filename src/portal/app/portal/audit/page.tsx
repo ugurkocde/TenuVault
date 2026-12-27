@@ -3,7 +3,7 @@
 import { type UiKey, uiKnown, uiLocale, uiSource, useUiText } from "@desktop/lib/i18n"
 import { ErrorPanel } from "@desktop/components/ErrorBoundary"
 import { TenantPrompt } from "@desktop/components/TenantPrompt"
-import { useState, useEffect, useRef, Suspense } from "react"
+import { useState, useLayoutEffect, useEffect, useRef, Suspense } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { useSelectedTenant } from "~/contexts/TenantContext"
 import { Button } from "~/components/ui/button"
@@ -176,9 +176,18 @@ function AuditPageContent() {
     slot.current = new AbortController()
     return slot.current
   }
-  useEffect(() => () => {
-    logsRequest.current?.abort()
-    statsRequest.current?.abort()
+  const exportRequest = useRef<AbortController | null>(null)
+  const cleanupRequest = useRef<AbortController | null>(null)
+  const active = useRef(false)
+  useLayoutEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+      exportRequest.current?.abort()
+      cleanupRequest.current?.abort()
+      logsRequest.current?.abort()
+      statsRequest.current?.abort()
+    }
   }, [])
 
   // Fetch audit logs
@@ -295,16 +304,6 @@ function AuditPageContent() {
     }
   }
 
-  // Another tenant's logs and statistics are never shown under this tenant while it loads.
-  const shownTenant = useRef(tenantKey)
-  useEffect(() => {
-    if (shownTenant.current === tenantKey) return
-    shownTenant.current = tenantKey
-    setLogs([])
-    setHasMore(false)
-    setStats(null)
-  }, [tenantKey])
-
   // Load logs for the current query and page. Keyed by the tenant's identity, not the
   // tenant object, so a background update (such as a finished backup) keeps the page.
   useEffect(() => {
@@ -342,8 +341,10 @@ function AuditPageContent() {
   const handleExport = async (format: 'json' | 'csv') => {
     if (!selectedTenant || !allowed) return
 
+    const request = startRequest(exportRequest)
     try {
       const response = await fetch("/api/audit/export", {
+        signal: request.signal,
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -376,6 +377,7 @@ function AuditPageContent() {
 
       // Download the file
       const blob = await response.blob()
+      if (request.signal.aborted) return
       const url = window.URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
@@ -385,16 +387,19 @@ function AuditPageContent() {
       window.URL.revokeObjectURL(url)
       document.body.removeChild(a)
     } catch (err) {
+      if (request.signal.aborted) return
       toast(err instanceof Error ? err.message : ui("audit.exportFailed"), "error")
     }
   }
 
   // Removes entries older than 90 days from this tenant's storage. The main process checks the entitlement.
   const handleCleanup = async () => {
-    if (!selectedTenant?.credentials || !selectedTenant.resources?.storageAccountName) return
+    if (!active.current || !allowed || !selectedTenant?.credentials || !selectedTenant.resources?.storageAccountName) return
     setCleaning(true)
+    const request = startRequest(cleanupRequest)
     try {
       const response = await fetch("/api/audit/cleanup", {
+        signal: request.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -406,14 +411,16 @@ function AuditPageContent() {
         }),
       })
       const data = await response.json().catch(() => ({}))
+      if (request.signal.aborted) return
       if (!response.ok) throw new Error(data.error || ui("audit.cleanupFailed"))
       toast(typeof data.message === "string" ? data.message : ui("audit.entriesOlderThan90Days"), "success")
       fetchLogs()
       fetchStats()
     } catch (err) {
+      if (request.signal.aborted) return
       toast(err instanceof Error ? err.message : ui("audit.cleanupFailed"), "error")
     } finally {
-      setCleaning(false)
+      if (!request.signal.aborted) setCleaning(false)
     }
   }
 
@@ -511,6 +518,7 @@ function AuditPageContent() {
       <div className="mx-auto max-w-7xl space-y-8">
         {pendingCount === null && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingAuditEventsCouldNot")}</div>}
         {pendingCount !== null && pendingCount > 0 && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingCountAuditEventS", { pendingCount })}{" "}{pendingDurable ? ui("audit.theyAreKeptEncryptedOn") : ui("audit.theyAreHeldInMemory")}{" "}{ui("audit.refreshThisHistoryToRetry")}</div>}
+        {stats?.unassignedCount > 0 && <p role="status">{ui("audit.unassigned", { total: stats.unassignedCount })}</p>}
         {statsError && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{uiKnown(statsError)}</div>}
         {/* Header */}
         <div>
@@ -914,13 +922,18 @@ function AuditPageContent() {
 }
 
 export default function AuditPage() {
+  const { selectedTenant: tenant } = useSelectedTenant()
+  const { status } = useLicense()
+  const license = tenantLicense(status, tenant?.credentials?.tenantId)
+  const key = JSON.stringify([tenant?.id, tenant?.credentials?.tenantId, tenant?.resources?.storageAccountName,
+    !!status, !!license, allowsAuditLog(tenantPlan(license), license?.auditLog)])
   return (
     <Suspense fallback={
       <div className="flex items-center justify-center min-h-screen">
         <Loader2 className="h-8 w-8 animate-spin text-purple-600" />
       </div>
     }>
-      <AuditPageContent />
+      <AuditPageContent key={key} />
     </Suspense>
   )
 }

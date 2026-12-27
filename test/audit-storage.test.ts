@@ -11,7 +11,7 @@ function fixture() {
   const entries: AuditLogEntry[] = Array.from({ length: 240 }, (_, i) => ({
     id: String(i), timestamp: `2026-09-${i < 120 ? '24' : '25'}T12:00:00Z`,
     eventType: AuditEventType.BACKUP_COMPLETED, severity: AuditSeverity.INFO,
-    user: { id: 'user', email: 'admin@example.com', name: 'Admin' }, action: `Backup ${i}`,
+    user: { tenantId: '11111111-1111-1111-1111-111111111111', id: 'user', email: 'admin@example.com', name: 'Admin' }, action: `Backup ${i}`,
     resource: { type: 'backup', id: 'backup', name: 'Backup' }, result: AuditResult.SUCCESS,
     context: { ipAddress: '', userAgent: 'test' },
   }))

@@ -1,3 +1,4 @@
+import { POST as stats } from "../src/portal/app/api/audit/stats/route"
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { POST as exportLogs } from '../src/portal/app/api/audit/export/route'
 import { POST as queryLogs } from '../src/portal/app/api/audit/logs/route'
@@ -62,8 +63,9 @@ describe('own-operation history exports', () => {
   })
 
   it('keeps only the requested tenant and older unstamped entries of its own storage', () => {
-    expect(entriesForTenant(history(), TENANT).map(e => e.id)).toEqual(['mine', 'legacy'])
-    expect(entriesForTenant(history(), OTHER.toUpperCase()).map(e => e.id)).toEqual(['theirs', 'legacy'])
+    expect(entriesForTenant(history(), TENANT, true).map(e => e.id)).toEqual(['mine', 'legacy'])
+    expect(entriesForTenant(history(), TENANT).map(e => e.id)).toEqual(['mine'])
+    expect(entriesForTenant(history(), OTHER.toUpperCase()).map(e => e.id)).toEqual(['theirs'])
   })
 
   it('states the history scope, completeness and redaction in both formats', () => {
@@ -85,7 +87,7 @@ describe('own-operation history routes', () => {
     expect(response.status).toBe(200)
     const json = await response.json()
     expect(json.notice).toBe(OWN_OPERATION_NOTICE)
-    expect(json.logs.map((e: AuditLogEntry) => e.id)).toEqual(['mine', 'legacy'])
+    expect(json.logs.map((e: AuditLogEntry) => e.id)).toEqual(['mine'])
     expect(JSON.stringify(json)).not.toContain(JWT)
     expect(JSON.stringify(json)).not.toContain('storage-token')
   })
@@ -112,7 +114,17 @@ describe('own-operation history routes', () => {
     storage(history())
     const response = await queryLogs(new NextRequest('http://tenuvault.internal/api/audit/logs', { method: 'POST', body: body({ filter: { ...filter, limit: 1, offset: 1 } }) }))
     const json = await response.json()
-    expect(json.data.map((e: AuditLogEntry) => e.id)).toEqual(['legacy'])
+    expect(json.data.map((e: AuditLogEntry) => e.id)).toEqual([])
     expect(JSON.stringify(json.data)).not.toContain('clientSecret":"shh')
   })
+})
+
+it('separates unassigned counts from both tenant summaries without exposing their details', async () => {
+  storage(history())
+  for (const tenantId of [TENANT, OTHER]) {
+    const response = await stats(new NextRequest('http://tenuvault.internal/api/audit/stats', { method: 'POST', body: body({ tenantId, filter }) }))
+    const { data } = await response.json()
+    expect(data).toMatchObject({ totalEvents: 1, unassignedCount: 1 })
+    expect(JSON.stringify(data)).not.toContain('legacy')
+  }
 })

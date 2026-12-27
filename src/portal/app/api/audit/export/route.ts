@@ -158,6 +158,7 @@ export async function POST(request: NextRequest) {
     const filter = exportOptions.filter || {}
     const auditFilter: AuditLogFilter = {
       tenantId,
+      requireTenantStamp: !local,
       startDate: filter.startDate ? new Date(filter.startDate) : undefined,
       endDate: filter.endDate ? new Date(filter.endDate) : undefined,
       eventTypes: filter.eventTypes as AuditEventType[],

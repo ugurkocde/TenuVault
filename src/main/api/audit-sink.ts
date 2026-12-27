@@ -1,3 +1,4 @@
+import { LOCAL_STORAGE_PREFIX } from '../../shared/constants'
 import { randomUUID } from 'node:crypto'
 import { assertStorageAccountName } from '../../shared/storage-account'
 import { isGuid } from '../../shared/security'
@@ -415,7 +416,7 @@ export class AuditSink {
 
   pendingForStorage(account: string, tenant: string): number {
     return this.countPending([account], (entry, boundAccount) => boundAccount === account &&
-      (!entry.user.tenantId || entry.user.tenantId.toLowerCase() === tenant.toLowerCase()))
+      ((account.startsWith(LOCAL_STORAGE_PREFIX) && !entry.user.tenantId) || entry.user.tenantId?.toLowerCase() === tenant.toLowerCase()))
   }
 }
 

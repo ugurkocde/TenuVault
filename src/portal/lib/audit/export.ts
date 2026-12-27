@@ -32,12 +32,11 @@ export function actorLabel(entry: AuditLogEntry): string {
 }
 
 /**
- * Only entries of the requested tenant. Entries record their tenant from this release on;
- * older entries without one are kept, because they come from the tenant's own storage.
+ * Only a tenant-bound local store can establish ownership without a stamp.
  */
-export function entriesForTenant(entries: AuditLogEntry[], tenantId: string): AuditLogEntry[] {
+export function entriesForTenant(entries: AuditLogEntry[], tenantId: string, local = false): AuditLogEntry[] {
   const tenant = tenantId.toLowerCase()
-  return entries.filter(entry => !entry.user?.tenantId || entry.user.tenantId.toLowerCase() === tenant)
+  return entries.filter(entry => entry.user?.tenantId ? entry.user.tenantId.toLowerCase() === tenant : local)
 }
 
 export interface AuditExportMeta {
