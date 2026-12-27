@@ -26,7 +26,7 @@ function storage(entries: AuditLogEntry[]) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input))
     if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: 'storage-token' })
-    if (url.searchParams.get('comp') === 'list') return new Response(url.searchParams.get('prefix')!.includes('20260924')
+    if (url.searchParams.get('comp') === 'list') return new Response((!url.searchParams.get('prefix') || url.searchParams.get('prefix')!.includes('20260924'))
       ? '<Blobs><Blob><Name>day.json</Name></Blob></Blobs><NextMarker></NextMarker>' : '<Blobs />')
     return Response.json({ entries })
   }))
@@ -158,4 +158,15 @@ it('keeps unstamped local history while isolating same-ID entries across tenants
   expect((await local.queryLogs(scope)).map(row => row.id)).toEqual(['theirs', 'legacy'])
   expect((await shared.queryLogs(scope)).map(row => row.user.tenantId)).toEqual([TENANT])
   expect((await shared.queryLogs({ ...scope, tenantId: OTHER })).map(row => row.user.tenantId)).toEqual([OTHER])
+})
+
+it("lists unstamped history outside the filter separately, even without an actor", async () => {
+  const legacy = entry("older", { timestamp: "2019-01-01T00:00:00Z" })
+  Reflect.deleteProperty(legacy, "user")
+  storage([...history(), legacy])
+  const request = (unassigned: boolean) => queryLogs(new NextRequest("http://tenuvault.internal/api/audit/logs", {
+    method: "POST", body: body({ unassigned, filter }),
+  })).then(response => response.json())
+  expect((await request(false)).data.map((row: AuditLogEntry) => row.id)).toEqual(["mine"])
+  expect((await request(true)).data.map((row: AuditLogEntry) => row.id)).toEqual(["legacy", "older"])
 })

@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Su sesión de Microsoft existente se usa automáticamente."
   },
   "audit": {
+    "unassignedHistory": "Sin inquilino asignado · Todas las fechas · Excluidas de las exportaciones",
     "recordingFailed": "Error al registrar. Algunas entradas no se pudieron poner en cola.",
     "serviceIncomplete": "Historial del servicio incompleto. Compruebe la clave de recuperación y vuelva a copiar.",
     "recoverExplain": "¿Enviar las entradas pendientes al almacenamiento actual? Cada entrada trasladada indica la cuenta original.",

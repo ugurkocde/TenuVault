@@ -70,6 +70,11 @@ export async function POST(request: NextRequest) {
 
     // Parse filter parameters
     const mcp = executionMetadata.getStore()?.trigger === "mcp"
+    if (body.unassigned === true) {
+      if (local || mcp) return NextResponse.json({ error: "Unavailable" }, { status: 403 })
+      const rows = await storageService.unassignedHistory(filter?.offset ?? 0, filter?.limit ?? 100)
+      return NextResponse.json({ data: rows.map(redactAuditEntry) })
+    }
     const auditFilter: AuditLogFilter = {
       tenantId,
       startDate: filter?.startDate ? new Date(filter.startDate) : undefined,

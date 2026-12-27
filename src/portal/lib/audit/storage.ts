@@ -329,6 +329,28 @@ export class AuditStorageService {
     return { ...entry, job: { ...job, items: pages.flatMap(page => page ?? []), detailsIncomplete: pages.includes(null) || undefined } }
   }
 
+  /** Separate inventory only. Never feed an unstamped entry into a tenant query. */
+  async unassignedHistory(offset: number, limit: number) {
+    if (this.credentials.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)) return []
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new AuditRangeError('Invalid page')
+    let listing: string
+    try {
+      listing = await listBlobPages(`${this.getBaseUrl()}/${AUDIT_CONTAINER}?restype=container&comp=list`, this.credentials.accessToken, undefined, this.fetch)
+    } catch (error) {
+      if (error instanceof BlobListError && error.status === 404 && !error.completedPages) return []
+      throw error
+    }
+    const names = [...listing.matchAll(/<Name>([^<]+)<\/Name>/g)].map(match => decodeXml(match[1]!))
+      .filter(name => name.endsWith('.json') && !/^(job-details|producer-tests)\//.test(name))
+    const rows = new Map<string, AuditLogEntry>()
+    await mapLimit(names, AUDIT_READ_CONCURRENCY, async name => {
+      const entries = await this.readLogBlob({ name, dayPath: name, timestamp: null, version: '' })
+      for (const entry of entries) if (!entry.user.tenantId) rows.set(entry.id, entry)
+    })
+    return [...rows.values()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp) || a.id.localeCompare(b.id))
+      .slice(offset, offset + limit)
+  }
+
   async queryLogs(filter: AuditLogFilter): Promise<AuditLogEntry[]> {
     const offset = filter.offset ?? 0
     const limit = filter.limit ?? 100
@@ -427,7 +449,7 @@ export class AuditStorageService {
       if (!Array.isArray(file.entries) || (blob.timestamp !== null && (file.entries.length !== 1 || Date.parse(file.entries[0]!.timestamp) !== blob.timestamp || file.entries[0]!.id !== this.eventId(blob)))) {
         throw new Error('Audit history is unavailable: an event file does not match its listing metadata')
       }
-      return file.entries
+      return file.entries.map(entry => entry.user ? entry : { ...entry, user: { id: 'unknown', name: 'Unknown user', email: '' } })
     })
     return blob.version ? cache.read(key, blob.version, load) : load()
   }

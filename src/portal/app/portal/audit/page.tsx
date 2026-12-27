@@ -202,6 +202,25 @@ function AuditPageContent() {
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null)
   const [needsReview, setNeedsReview] = useState(false)
   const [detail, setDetail] = useState<AuditLogEntry | null>(null)
+  const [unassignedPage, setUnassignedPage] = useState<number | null>(null)
+  const [unassigned, setUnassigned] = useState<AuditLogEntry[] | null>(null)
+  const [inventoryError, setInventoryError] = useState(false)
+  useEffect(() => {
+    if (unassignedPage === null || !allowed) return
+    const request = new AbortController()
+    setUnassigned(null)
+    setInventoryError(false)
+    void fetch("/api/audit/logs", {
+      signal: request.signal, method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...selectedTenant?.credentials, storageAccountName: selectedTenant?.resources?.storageAccountName,
+        unassigned: true, filter: { offset: unassignedPage * 50, limit: 51 } }),
+    }).then(async response => {
+      if (!response.ok) throw new Error()
+      const data = await response.json()
+      if (!request.signal.aborted) setUnassigned(data.data)
+    }).catch(() => { if (!request.signal.aborted) setInventoryError(true) })
+    return () => request.abort()
+  }, [unassignedPage, allowed])
   const [related, setRelated] = useState<AuditLogEntry[]>([])
   const [relatedError, setRelatedError] = useState(false)
   const operation = detail?.job?.operationId ?? detail?.context?.correlationId
@@ -589,7 +608,16 @@ function AuditPageContent() {
         {serviceIncomplete && <p role="alert">{ui("audit.serviceIncomplete")}</p>}
         {pendingCount === null && (lastRefresh || error) && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingAuditEventsCouldNot")}</div>}
         {pendingCount !== null && pendingCount > 0 && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingCountAuditEventS", { pendingCount })}{" "}{pendingDurable ? ui("audit.theyAreKeptEncryptedOn") : ui("audit.theyAreHeldInMemory")}{" "}{ui("audit.refreshThisHistoryToRetry")}</div>}
-        {stats?.unassignedCount > 0 && <p role="status">{ui("audit.unassigned", { total: stats.unassignedCount })}</p>}
+        {selectedTenant?.resources?.storageAccountName && !selectedTenant.resources.storageAccountName.startsWith("tvlocal-") &&
+          <details className="text-sm" onToggle={event => setUnassignedPage(event.currentTarget.open ? 0 : null)}>
+            <summary className="cursor-pointer">{ui("audit.unassignedHistory")}</summary>
+            {inventoryError ? <p role="alert">{ui("audit.failedToFetchAuditLogs")}</p> : !unassigned ? <p>{ui("common.loading")}</p> : <>
+              <p>{ui("audit.unassigned", { total: unassigned.slice(0, 50).length })}</p>
+              {unassigned.slice(0, 50).map(row => <p key={row.id} className="border-b py-2">{new Date(row.timestamp).toLocaleString(uiLocale(), { timeZone: "UTC" })} {utc} · {actionText(row.action)} · {actor(row)} · {result(row)}</p>)}
+              <Button disabled={!unassignedPage} onClick={() => setUnassignedPage((unassignedPage ?? 0) - 1)}>{ui("common.previous")}</Button>
+              <Button disabled={unassigned.length <= 50} onClick={() => setUnassignedPage((unassignedPage ?? 0) + 1)}>{ui("common.next")}</Button>
+            </>}
+          </details>}
         {statsError && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{uiKnown(statsError)}</div>}
         {/* Header */}
         <div>

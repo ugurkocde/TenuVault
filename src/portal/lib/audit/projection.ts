@@ -157,8 +157,8 @@ export function projectEntry(entry: AuditLogEntry): AuditLogEntry {
   return {
     id: /^[a-zA-Z0-9-]{1,128}$/.test(entry.id) ? entry.id : auditId(entry.id) ?? "unknown", timestamp: entry.timestamp, eventType: entry.eventType, severity: entry.severity, result: entry.result,
     user: {
-      id: identity(entry.user.id) ?? 'unknown', email: identity(entry.user.email) ?? '',
-      name: identity(entry.user.name) ?? 'Unknown user', tenantId: entry.user.tenantId,
+      id: identity(entry.user?.id) ?? 'unknown', email: identity(entry.user?.email) ?? '',
+      name: identity(entry.user?.name) ?? 'Unknown user', tenantId: entry.user?.tenantId,
     },
     action,
     resource: { type: entry.resource.type, id: auditId(entry.resource.id) ?? 'unknown', name: action },
