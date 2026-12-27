@@ -12750,6 +12750,7 @@
     "itMayShowTenantPolicy": "It may show tenant, policy or user names.",
     "keepBackupsFor": "Keep backups for",
     "keepBackupsForTrayAnd": "Keep backups for, tray and update settings, appearance and PDF branding.",
+    "keepOff": "Keep off",
     "keepRunningInTheMenu": "Keep running in the menu bar when I close the window",
     "keepRunningInTheTray": "Keep running in the tray when I close the window",
     "keepTheCurrentChoiceOff": "Keep the current choice (off for a new setup)",

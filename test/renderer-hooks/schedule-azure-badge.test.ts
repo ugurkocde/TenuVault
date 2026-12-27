@@ -112,6 +112,18 @@ it.each(["daily", "weekly"] as const)("confirms a paused %s Azure switch without
   expect(onStorageChange).toHaveBeenCalledWith(tenant, { kind: "local" })
 })
 
+it("keeps a schedule paused by sync removal off without replacing its saved recurrence", async () => {
+  licenseStatus.current = statusFor("community")
+  scheduleState.current = [{ tenantId: "tenant", frequency: "daily", enabled: false, time: "02:00", fallbackWeekday: 1, pausedAfterSyncRemoval: true, since: "2026-11-01T00:00:00Z", attempts: 0, nextRunAt: null }]
+  await azureRadio()
+  const notice = document.querySelector('[data-notice-tone="warning"]')!
+  expect(notice.textContent).toContain("Paused after settings sync was removed")
+  const button = notice.querySelector("button")!
+  expect(button.textContent).toBe("Keep off")
+  await act(async () => button.click())
+  expect(scheduleState.set).toHaveBeenCalledExactlyOnceWith({ tenantId: "tenant", frequency: "daily", enabled: false, time: "02:00" })
+})
+
 it("offers to save the unsaved local key and refreshes the notice after export", async () => {
   scheduleState.saved = false
   await azureRadio()
