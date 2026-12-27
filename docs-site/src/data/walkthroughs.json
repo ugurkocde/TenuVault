@@ -268,16 +268,16 @@
     },
     {
       "id": "FV-30",
-      "title": "Find policy conflicts and hygiene problems",
+      "title": "Investigate policy conflicts",
       "docsFile": "src/content/docs/governance.md",
       "docsSection": "conflicts-and-hygiene",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-30-hygiene/f54496c2f5b94887/fv-30-hygiene.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-30-hygiene/f54496c2f5b94887/fv-30-hygiene-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-30-hygiene/f54496c2f5b94887/fv-30-hygiene.vtt",
-      "transcriptMarkdown": "# Find policy conflicts and hygiene problems\n\n**00:00:04.000** In Conflicts and hygiene, select Scan latest backup. The scan reads the latest complete backup and never changes the tenant.\n\n**00:00:14.233** The scan names its source backup, the objects inspected, definite and possible findings, and when the Settings Catalog was checked.\n\n**00:00:24.967** Filter by status, classification, rule or name. Export CSV or Export JSON saves the findings shown.\n\n**00:00:37.133** A deprecated setting names the setting, every policy that sets it, and when the Settings Catalog was checked.\n\n**00:00:46.733** A conflict shows the rule and its limits, the evidence backup, and the value each policy sets.\n\n**00:00:57.700** Write a note and select Acknowledge. Mark as false positive needs a reason. A review never changes a policy.\n\n**00:01:10.433** On MSP, Load fleet summary shows each customer’s latest collection, open findings and top of the queue.\n",
-      "videoSha256": "f54496c2f5b9488724351262aea4895ca409bc0ab3422195151342739b612c29",
-      "publishedAt": "2026-12-14T11:23:28.172Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-30-hygiene/7bf9ddbd806b4897/fv-30-hygiene.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-30-hygiene/7bf9ddbd806b4897/fv-30-hygiene-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-30-hygiene/7bf9ddbd806b4897/fv-30-hygiene.vtt",
+      "transcriptMarkdown": "# Investigate policy conflicts\n\n**00:00:02.400** In Governance, scan the latest backup.\n\n**00:00:06.000** Check which backup the scan used.\n\n**00:00:09.267** Open the BitLocker conflict.\n\n**00:00:12.433** Compare the two encryption methods.\n\n**00:00:15.833** Open the duplicate Wi-Fi finding.\n\n**00:00:19.100** Compare the names of the two profiles.\n\n**00:00:22.700** Document why the copy is needed.\n\n**00:00:25.900** Acknowledge the finding.\n\n**00:00:29.033** Check who acknowledged it.\n\n**00:00:32.000** Follow the decision in the audit trail.\n",
+      "videoSha256": "7bf9ddbd806b48971f3d4876c5dedce90838c6c578d0ef5117688fdfd3924e19",
+      "publishedAt": "2026-12-27T22:11:55.545Z"
     },
     {
       "id": "FV-31",
