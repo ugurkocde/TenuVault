@@ -355,15 +355,15 @@
     },
     {
       "id": "FV-38",
-      "title": "Inspect backup history and compare contents",
+      "title": "Compare two backups",
       "docsFile": "src/content/docs/backups/compare.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-38-backup-history/f820433f4762ae72/fv-38-backup-history.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-38-backup-history/f820433f4762ae72/fv-38-backup-history-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-38-backup-history/f820433f4762ae72/fv-38-backup-history.vtt",
-      "transcriptMarkdown": "# Inspect backup history and compare contents\n\n**00:00:04.000** In Backup History, read the run dates, triggers, item counts, and changes since the earlier backup.\n\n**00:00:17.167** Open the latest backup and expand Details to see which type it could not read.\n\n**00:00:29.600** Use What’s covered to look up general requirements and features saved for reference.\n\n**00:00:44.733** View Changes compares this run with the previous backup. Expand a changed policy to read its before and after values.\n\n**00:00:58.000** Open the Autopilot inventory group and use Next page to browse saved device names.\n",
-      "videoSha256": "f820433f4762ae72cf792dbbef0b68f326d6bab4f69796d00d7d6d0d461c7d0b",
-      "publishedAt": "2026-12-13T19:23:26.518Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-38-backup-history/336833b181a763ee/fv-38-backup-history.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-38-backup-history/336833b181a763ee/fv-38-backup-history-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-38-backup-history/336833b181a763ee/fv-38-backup-history.vtt",
+      "transcriptMarkdown": "# Compare two backups\n\n**00:00:02.400** In Backup History, select the newer backup.\n\n**00:00:06.333** Look for gaps in coverage.\n\n**00:00:09.300** Open Details.\n\n**00:00:12.467** Check which type could not be read.\n\n**00:00:15.867** Compare with the previous backup.\n\n**00:00:19.133** Expand the changed MFA policy.\n\n**00:00:22.300** Check the switch from Report-only to On.\n\n**00:00:26.033** Expand the changed Defender policy.\n\n**00:00:29.433** Compare the cloud protection values.\n",
+      "videoSha256": "336833b181a763eefe8295650b3c8a7665759ef9d4c7cd188da8d192e5557942",
+      "publishedAt": "2026-12-27T22:16:27.016Z"
     },
     {
       "id": "FV-39",
