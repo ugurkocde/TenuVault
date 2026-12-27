@@ -671,6 +671,18 @@
       "transcriptMarkdown": "# Turn on read-only app sign-in\n\n**00:00:02.400** In Settings, open Background backups.\n\n**00:00:05.933** Start with a verified Backup Reader.\n\n**00:00:09.400** Select Use app sign-in.\n\n**00:00:12.567** Review when an admin must sign in.\n\n**00:00:15.900** Confirm to end the admin session.\n\n**00:00:19.167** The Backup Reader now reads this tenant.\n\n**00:00:22.900** Check the tenant under Sign-in.\n\n**00:00:26.033** Verify the administrator is signed out.\n\n**00:00:29.700** Changes still require an administrator.\n",
       "videoSha256": "25c2112c83a4cf492f6eb4c0202289270ee44643143717bfb18bbe4b55990fd7",
       "publishedAt": "2026-12-27T22:13:26.073Z"
+    },
+    {
+      "id": "FV-66",
+      "title": "Choose storage for the first backup",
+      "docsFile": "src/content/docs/getting-started/choose-storage.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-66-choose-storage/b193ee84ad9c6986/fv-66-choose-storage.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-66-choose-storage/b193ee84ad9c6986/fv-66-choose-storage-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-66-choose-storage/b193ee84ad9c6986/fv-66-choose-storage.vtt",
+      "transcriptMarkdown": "# Choose storage for the first backup\n\n**00:00:02.400** Local backups are encrypted by default.\n\n**00:00:06.067** Check the local backup folder.\n\n**00:00:09.133** For Azure, choose your storage account.\n\n**00:00:12.800** Choose the storage account.\n\n**00:00:15.767** Check the resource group and region.\n\n**00:00:19.233** Wait for the automatic access check.\n\n**00:00:22.700** Start your first backup.\n\n**00:00:25.833** Follow the backup progress.\n\n**00:00:28.800** Check that the backup finished.\n",
+      "videoSha256": "b193ee84ad9c698690f3eb1aae377f63320eba499eaa2c3d1633fcea34de2b28",
+      "publishedAt": "2026-12-27T22:11:24.761Z"
     }
   ]
 }
