@@ -56,3 +56,14 @@ it("records license outcomes per tenant without recording values or blocking on 
   expect(records.map(row => row.details?.outcome)).toEqual(["started", "started", "succeeded", "refused", "started", "refused", "started", "failed"])
   expect(JSON.stringify(records)).not.toContain("secret-value")
 })
+
+it("requires a recording decision for security setters shared with imports and other callers", async () => {
+  const { readFileSync } = await import("node:fs")
+  const source = readFileSync("src/main/index.ts", "utf8")
+  const setters = [...source.matchAll(/\b(license|preferences|scheduler|appSignIn|backupReader|moduleSettings|mcpSetupService)!?\.((?:set|apply|remove|release|deactivate|replace|enable|disable|startTenantTrial)\w*)\(/g)]
+  expect(setters.length).toBeGreaterThan(10)
+  for (const [, owner, method] of setters) {
+    if (method === "enabled") continue // read-only
+    expect(source.includes(`${owner}.${method} = auditedSetter(`), method).toBe(true)
+  }
+})

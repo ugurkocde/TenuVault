@@ -50,7 +50,7 @@ export function evidenceAudit(path: string, input: Record<string, unknown>, meta
   }
 }
 
-type Change = "Activate license" | "Replace license" | "Remove license" | "Change license sharing" |
+type Change = "Remove Backup Reader" | "Change service access" | "Change MCP settings" | "Start tenant trial" | "Release license" | "Change shared schedule and retention" | "Activate license" | "Replace license" | "Remove license" | "Change license sharing" |
   "Change retention" | "Change schedule" | "Change storage" | "Change sign-in method" | "Change app sign-in"
 
 export async function auditChange<T>(ids: string[], action: Change, run: () => T | Promise<T>,
@@ -68,5 +68,35 @@ export async function auditChange<T>(ids: string[], action: Change, run: () => T
   } catch (error) {
     for (const { record } of records) record(error instanceof PlanRequired ? "refused" : "failed", { count: 0 })
     throw error
+  }
+}
+
+
+// Preserve synchronous setters used by the settings importer. Only tenant IDs and
+// the fixed action cross the recording boundary, never the arguments or result.
+export function auditedSetter<A extends unknown[], R>(setter: (...args: A) => R, action: Change,
+  scope: NoInfer<(...args: A) => string[]>, accepted?: NoInfer<(id: string, ...args: A) => boolean>) {
+  return (...args: A): R => {
+    let ids: string[] = []
+    try { ids = [...new Set(scope(...args))] } catch { warn() }
+    const records = ids.map(id => ({ id, record: operationAudit(id, action) }))
+    for (const { record } of records) record("started")
+    const success = () => {
+      for (const { id, record } of records) {
+        try {
+          const saved = !accepted || accepted(id, ...args)
+          record(saved ? "succeeded" : "failed", { count: Number(saved) })
+        } catch { record("failed", { count: 0 }) }
+      }
+    }
+    const failure = (error: unknown) => {
+      for (const { record } of records) record(error instanceof PlanRequired ? "refused" : "failed", { count: 0 })
+    }
+    try {
+      const result = setter(...args)
+      if (result instanceof Promise) void result.then(success, failure)
+      else success()
+      return result
+    } catch (error) { failure(error); throw error }
   }
 }

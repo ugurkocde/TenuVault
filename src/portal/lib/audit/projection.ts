@@ -47,6 +47,7 @@ const enums: Record<string, readonly string[]> = {
 const stableDetails = ['operationId', 'runId', 'backupId', 'backupFolder', 'originRecordId', 'changeSetId', 'rollbackOf', 'recordId', 'adoptionId']
 const fixedActions = new Set([
   'Export audit trail', 'Export Intune audit archive', 'Clean up audit trail', 'Write refused',
+  'Remove Backup Reader', 'Change service access', 'Change MCP settings', 'Start tenant trial', 'Release license', 'Change shared schedule and retention',
   'Activate license', 'Replace license', 'Remove license', 'Change license sharing', 'Change retention',
   'Change storage', 'Change schedule', 'Change sign-in method', 'Change app sign-in',
   'Start backup', 'Download backup', 'Complete backup', 'Restore backup in place', 'Restore backup as policy copies',
