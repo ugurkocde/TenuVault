@@ -13,7 +13,8 @@ function harness(channel: string, extra = {}) {
   const code = source.slice(start, source.indexOf("\n", source.indexOf("\n  })", start) + 1))
   const effects: string[] = []
   const step = (name: string) => () => { effects.push(name) }
-  const callback = runInNewContext(stripTypeScriptTypes(code), {
+  const removal = source.slice(source.indexOf("  const prepareReaderRemoval ="), source.indexOf("  moduleSettings.setAccess ="))
+  const callback = runInNewContext(stripTypeScriptTypes(removal + code), {
     handleTrusted: (_: string, fn: unknown) => fn, auditChange, operationAudit, isGuid: () => true,
     scheduler: { remove: step("remove"), list: () => { effects.push("list"); return [] }, stored: () => [] },
     connections: { switchForIpc: async () => { effects.push("switch"); return { result: { account: { tenantId: id }, saved: true } } }, saveProfiles: step("save") },
@@ -53,4 +54,19 @@ it("backups:managed commits the connection after a successful save", async () =>
   const { invoke, effects } = harness("backups:managed")
   expect(await invoke(id, { action: "save", policy: { schedule: {} } })).toBe("saved")
   expect(effects).toEqual(["request", "persist"])
+})
+
+it.each([true, false])("auth:signOut binds the reader removal before sign-out only when present (%s)", async present => {
+  const calls: string[] = []
+  const backupReader = { status: () => present, remove: () => calls.push("remove") }
+  const { invoke } = harness("auth:signOut", {
+    leaveAppSignIn: () => calls.push("leave"), auth: { signOut: async () => calls.push("out") },
+    backupReader, health: { signedOut: () => calls.push("health") },
+    operationAudit: () => {
+      calls.push("bind")
+      return (outcome: string) => { if (outcome === "succeeded") calls.push("record") }
+    },
+  })
+  expect(await invoke(id)).toBeUndefined()
+  expect(calls).toEqual(present ? ["bind", "leave", "out", "remove", "record", "health"] : ["leave", "out", "remove", "health"])
 })

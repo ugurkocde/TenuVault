@@ -1597,6 +1597,11 @@ export class LicenseService {
    * tenant are the current key's activations released and the new key saved. A refused key
    * changes nothing, and the first error is thrown.
    */
+  hasInstalledKey(): boolean {
+    this.load()
+    return !!this.state?.key
+  }
+
   matchesInstalledKey(candidate: string): boolean {
     this.load()
     return this.state?.key === candidate.trim()

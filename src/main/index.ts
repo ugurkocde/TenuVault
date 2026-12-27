@@ -1822,10 +1822,21 @@ async function bootstrap(): Promise<void> {
   const oneTenant = (id: string) => [id]
   preferences.set = auditedSetter(preferences.set.bind(preferences), "Change retention", retentionChanges)
   scheduler.set = auditedSetter(scheduler.set.bind(scheduler), "Change schedule", input => [input.tenantId])
-  scheduler.remove = auditedSetter(scheduler.remove.bind(scheduler), "Change schedule", oneTenant)
+  scheduler.remove = auditedSetter(scheduler.remove.bind(scheduler), "Change schedule",
+    id => scheduler.stored().some(item => item.tenantId.toLowerCase() === id.toLowerCase()) ? [id] : [])
   appSignIn.enable = auditedSetter(appSignIn.enable.bind(appSignIn), "Change app sign-in", oneTenant)
   appSignIn.disable = auditedSetter(appSignIn.disable.bind(appSignIn), "Change app sign-in", oneTenant)
-  backupReader.remove = auditedSetter(backupReader.remove.bind(backupReader), "Remove Backup Reader", oneTenant)
+  // Capture the administrator while signed in, but keep credential deletion after sign-out.
+  const prepareReaderRemoval = (tenantId: string) => {
+    let record: ReturnType<typeof operationAudit> | undefined
+    try { if (backupReader.status(tenantId)) record = operationAudit(tenantId, "Remove Backup Reader") }
+    catch { /* An unreadable credential must still be removable. */ }
+    return () => {
+      record?.("started")
+      try { backupReader.remove(tenantId); record?.("succeeded", { count: 1 }) }
+      catch (error) { record?.("failed", { count: 0 }); throw error }
+    }
+  }
   moduleSettings.setAccess = auditedSetter(moduleSettings.setAccess.bind(moduleSettings), "Change service access", oneTenant)
   moduleSettings.set = auditedSetter(moduleSettings.set.bind(moduleSettings), "Change service access", oneTenant)
   moduleSettings.setArea = auditedSetter(moduleSettings.setArea.bind(moduleSettings), "Change service access", oneTenant)
@@ -1837,7 +1848,7 @@ async function bootstrap(): Promise<void> {
     license.status([id]).tenants.some(t => t.tenantId === id.toLowerCase() && t.activated)
   license.setKey = auditedSetter(license.setKey.bind(license), "Activate license", (_key, targets) => targets, activated)
   license.replaceKey = auditedSetter(license.replaceKey.bind(license), "Replace license",
-    (key, targets) => license.matchesInstalledKey(key) ? [] : targets, activated)
+    (key, targets) => !license.hasInstalledKey() || license.matchesInstalledKey(key) ? [] : targets, activated)
   handleTrusted("preferences:get", () => currentPreferences())
   handleTrusted("preferences:set", async (_event, changes: Partial<AppPreferences>) => {
     const { autoUpdateManaged: _managed, systemLanguage: _system, ...rest } = changes
@@ -2063,8 +2074,9 @@ async function bootstrap(): Promise<void> {
   })
   handleTrusted("backupReader:remove", (_event, tenantId: unknown) => {
     const tenant = readerTenant(tenantId)
+    const removeReader = prepareReaderRemoval(tenant)
     leaveAppSignIn(tenant)
-    backupReader.remove(tenant)
+    removeReader()
     pushLicense()
     return readerState(tenant)
   })
@@ -2292,11 +2304,12 @@ async function bootstrap(): Promise<void> {
     return auth.reauthenticate(tenantId, clientId, scope).finally(returnToApp)
   }
   handleTrusted("auth:signOut", async (_event, tenantId: string) => {
+    const removeReader = prepareReaderRemoval(tenantId)
     // First, so the sign-out is a full one: nothing keeps reading the tenant with its app.
     leaveAppSignIn(tenantId)
     await auth.signOut(tenantId)
     // The Backup Reader's private key goes with the tenant's sign-in on this computer.
-    backupReader.remove(tenantId)
+    removeReader()
     health.signedOut(tenantId)
     pushLicense()
   })
@@ -2687,12 +2700,13 @@ async function bootstrap(): Promise<void> {
   handleTrusted("license:releaseTenant", (_event, tenantId: unknown) => {
     if (!isTenantId(tenantId)) throw new Error("Unknown tenant.")
     return withStatus(async () => {
+      const removeReader = prepareReaderRemoval(tenantId)
       scheduler.remove(tenantId)
       await license
         .releaseTenant(tenantId)
         .catch((error: unknown) => console.warn(`[license] Could not release ${tenantId}:`, error))
       await auth.signOut(tenantId)
-      backupReader.remove(tenantId)
+      removeReader()
       health.forget(tenantId)
     })
   })

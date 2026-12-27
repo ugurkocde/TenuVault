@@ -63,6 +63,7 @@ it("requires a recording decision for security setters shared with imports and o
   const setters = [...source.matchAll(/\b(license|preferences|scheduler|appSignIn|backupReader|moduleSettings|mcpSetupService)!?\.((?:set|apply|remove|release|deactivate|replace|enable|disable|startTenantTrial)\w*)\(/g)]
   expect(setters.length).toBeGreaterThan(10)
   for (const [, owner, method] of setters) {
+    if (owner === "backupReader" && method === "remove") continue // prepareReaderRemoval binds before sign-out
     if (method === "enabled") continue // read-only
     expect(source.includes(`${owner}.${method} = auditedSetter(`), method).toBe(true)
   }
