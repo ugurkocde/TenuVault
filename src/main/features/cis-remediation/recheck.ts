@@ -97,7 +97,7 @@ export function startRechecks(deps: FeatureDeps) {
   // Resolve from the journal on every cleanup, including after a restart or rollback.
   setWorkspaceCheckProvider(tenantId => deps.records.list<ChangeSetRecord>(DOMAINS.changeSets, tenantId).flatMap(set => {
     const check = set.cisCheck
-    if (!check || !(check.state === "pending" || (check.state === "unavailable" && check.reason === "history"))) return []
+    if (set.status !== "applying" && check?.state !== "pending" && !(check?.state === "unavailable" && check.reason === "history")) return []
     if (set.origin.workflow !== "cis-remediation" || !set.origin.recordId) return []
     const deployment = deps.records.get<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId, set.origin.recordId)
     if (!deployment?.runId || deployment.tenantId !== tenantId || deployment.changeSetId !== (set.rollbackOf ?? set.id)) return []

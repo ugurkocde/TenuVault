@@ -1295,3 +1295,27 @@ it("stops before backup on a denied create access probe", async () => {
   expect(c.backups).toEqual([])
   expect(c.tenant.writeCount()).toBe(0)
 })
+
+it("protects the source while applying before a check exists and requires acknowledgment to delete the workspace", async () => {
+  const context = setup()
+  const { deps } = context
+  const findings = [finding({ key: "0:0", policyIndex: 0, settingIndex: 0, status: "Missing" })]
+  const history = Array.from({ length: 11 }, (_, i) => ({ policies: parsePolicies(policies), assessment: { tenantId: TENANT_A, frameworkId: "cis-benchmarks", reference: "synthetic",
+    runId: "source-" + i, assessedAt: new Date(Date.UTC(2026, 0, 20 - i)).toISOString(), policyCount: 0, findings } }))
+  const workspace = () => loadWorkspace(TENANT_A, "cis-benchmarks")
+  saveWorkspace({ ...workspace(), history })
+  const deployment = await planCisRemediation(deps, TENANT_A, { title: "Applying", runId: "source-10", reference: "synthetic", policies, findings, selectedFindingKeys: ["0:0"] }, "Admin")
+  const { approved } = await approveFlow(context, deployment.id)
+  const { DOMAINS } = await import("../src/main/features/domains")
+  deps.records.update<import("../src/main/features/change-sets/model").ChangeSetRecord>(DOMAINS.changeSets, TENANT_A, approved.id,
+    row => ({ ...row, status: "applying" }), { actor: null, reason: "Applying" })
+  const stop = startRechecks(deps)
+  try {
+    expect(pruneHistory(workspace(), 10)).toEqual([])
+    const request = { action: "workspace-delete", tenantId: TENANT_A, frameworkId: "cis-benchmarks" }
+    await expect(handleFramework(request)).rejects.toMatchObject({ status: 409 })
+    expect(workspace().history).toHaveLength(11)
+    await handleFramework({ ...request, checkIds: [approved.id] })
+    expect(workspace().history).toHaveLength(0)
+  } finally { stop() }
+})

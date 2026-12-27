@@ -113,7 +113,8 @@ let checkProvider: ((tenant: string) => WaitingCheck[]) | undefined
 
 export function setWorkspaceCheckProvider(provider?: typeof checkProvider) { checkProvider = provider }
 
-export function waitingChecks(workspace: FrameworkWorkspace): WaitingCheck[] {
+export function waitingChecks(workspace: Pick<FrameworkWorkspace, "tenantId" | "frameworkId">): WaitingCheck[] {
+  key(workspace.tenantId, workspace.frameworkId)
   return workspace.frameworkId === 'cis-benchmarks' ? checkProvider?.(workspace.tenantId) ?? [] : []
 }
 

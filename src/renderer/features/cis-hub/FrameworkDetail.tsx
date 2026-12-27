@@ -10,7 +10,7 @@ import { type UiKey, UiText, uiKnown, uiLanguage, uiLocale, uiSource, uiText, us
 import { TenantPrompt } from "../../components/TenantPrompt"
 import { packCoverage, UNSUPPORTED } from "../../../shared/frameworks/coverage"
 import type { FrameworkWorkspace, WorkspaceView } from "../../../main/frameworks/workspaces"
-import { isHistoryFullError, isWorkspaceUnreadableError, removableRuns, KEEP_NEWEST_ASSESSMENTS } from "../../../shared/frameworks/workspace-history"
+import { isHistoryFullError, isWorkspaceUnreadableError, removableRuns, type WaitingCheck, KEEP_NEWEST_ASSESSMENTS } from "../../../shared/frameworks/workspace-history"
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { Check, ChevronDown, Download, ExternalLink, FileJson, FileSpreadsheet, FileText, Info } from "lucide-react"
@@ -395,7 +395,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   const [loadedKitLevel, setLoadedKitLevel] = useState<KitLevel | null>(null)
   const [denominator, setDenominator] = useState<DenominatorEntry[] | undefined>(undefined)
   const [recommendationList, setRecommendationList] = useState<RecommendationList | undefined>(undefined)
-  const [exclusion, setExclusion] = useState<{ owner: string; reason: string; expiresOn: string; count: number; error: string } | null>(null)
+  const [exclusion, setExclusion] = useState<{ owner: string; reason: string; expiresOn: string; findings: Finding[]; runId: string; error: string } | null>(null)
   const excludeButton = useRef<HTMLButtonElement>(null)
   const [cisExceptionsOpen, setCisExceptionsOpen] = useState(false)
   const [cisRun, setCisRun] = useState<AssessJobSnapshot | null>(null)
@@ -632,9 +632,9 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     void workspaceRequest("workspace-save", { policies, reference }).then(saved => { if (active) setWorkspace(saved) }).catch(e => { if (active) { setError(ui("frameworks.workspaceWasNotSavedError", { error: uiKnown(errorText(e)) })); setErrorAt("compare") } })
     return () => { active = false }
   }, [policies, reference, !!workspace, historical])
-  const chosen = assessment?.findings.filter(f => selected.has(f.key)) ?? []
+  const chosen = isCis ? [] : assessment?.findings.filter(f => selected.has(f.key)) ?? []
   const payloads = [...new Set(chosen.map(f => f.policyIndex))].map(index => remediationPayload(policies[index]!, chosen.filter(f => f.policyIndex === index).map(f => policies[index]!.settings[f.settingIndex]!), reference))
-  function reset() { setOpenNote(""); setHistorical(false); setAssessment(null); setSelected(new Set()); setPreview(false); setConfirmed(false); setCreation(null); setPage(0) }
+  function reset() { setExclusion(null); setOpenNote(""); setHistorical(false); setAssessment(null); setSelected(new Set()); setPreview(false); setConfirmed(false); setCreation(null); setPage(0) }
   /** Runs one page action; its status and any error show in `area`, next to the control that started it. */
   async function perform(label: string, action: () => Promise<void>, area: ActionArea = "compare") {
     setBusy(label); setBusyAt(area); setError(""); setErrorAt(area)
@@ -665,12 +665,25 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
       if (assessment && !saved.history.some(entry => entry.assessment.runId === assessment.runId)) { setPolicies(saved.policies); setReference(saved.reference); reset() }
     }, "cleanup")
   }
+  function deletionWarning(description: string, checks: WaitingCheck[]) {
+    if (!checks.length) return description
+    return description + " " + ui("frameworks.hubDeleteCheck", { checks: checks.map(check => check.title + " (" + check.id + ")").join(", ") })
+  }
+  async function deleteHistory(checks: WaitingCheck[], runId?: string) {
+    try {
+      return await workspaceRequest(runId !== undefined ? "workspace-delete-assessment" : "workspace-delete", {
+        ...(runId !== undefined ? { runId } : {}), ...(checks.length ? { checkIds: checks.map(check => check.id) } : {}),
+      })
+    } catch (error) {
+      if (error instanceof Error && "status" in error && error.status === 409 && !unreadable) setWorkspace(await workspaceRequest("workspace-load"))
+      throw error
+    }
+  }
   async function deleteAssessment(runId: string) {
     const checks = workspace?.waitingChecks?.filter(check => check.runId === runId) ?? []
-    const warning = checks.length ? ui("frameworks.hubDeleteCheck", { checks: checks.map(check => check.title + " (" + check.id + ")").join(", ") }) : ""
-    if (!await confirm({ title: ui("frameworks.deleteSavedAssessment"), description: [ui("frameworks.deleteThisSavedAssessment"), warning].filter(Boolean).join(" "), confirmLabel: ui("common.delete"), destructive: true })) return
+    if (!await confirm({ title: ui("frameworks.deleteSavedAssessment"), description: deletionWarning(ui("frameworks.deleteThisSavedAssessment"), checks), confirmLabel: ui("common.delete"), destructive: true })) return
     void perform(ui("frameworks.deletingAssessment"), async () => {
-      const saved = await workspaceRequest("workspace-delete-assessment", { runId, ...(checks.length ? { checkIds: checks.map(check => check.id) } : {}) })
+      const saved = await deleteHistory(checks, runId)
       setWorkspace(saved)
       setHistoryRefused(false)
       setPolicies(saved.policies)
@@ -882,7 +895,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   }, [selectedFinding, searchParams])
   const findings = selectedFinding ? [selectedFinding] : searched.filter(f => filter === "All" || (filter === "Open" ? openFinding(f) : filter === "Owned" ? owned(f) : f.status === filter))
   const deviatingKeys = deviatingFindingKeys(findings)
-  // Selections hidden by the search, level or status filter still count for bulk actions, so they are named there.
+  // Keep hidden selections for when the filter clears, outside the visible action lists.
   const hiddenSelected = new Set(hiddenSelectedKeys(selected, findings))
   const hiddenSelectedText = hiddenSelected.size ? ui("frameworks.countHiddenByTheFilters", { count: hiddenSelected.size }) : ""
   function showAllFindings() { setFilter("All"); setFindingFilter(NO_FINDING_FILTER); setStatusFilter("All"); setPage(0) }
@@ -928,20 +941,29 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     if (uses.length && !(await confirm({ title: ui("frameworks.removeExclusion2"), description: ui("frameworks.thisExclusionCountsTowardUses", { uses: uses.join(", ") }), confirmLabel: ui("frameworks.removeExclusion"), destructive: true }))) return
     void perform(ui("frameworks.removingException"), async () => { const saved = await workspaceRequest("workspace-cis-exception-remove", { exceptionId: item.exception.id }); setWorkspace(saved) })
   }
-  // Selected findings that do not already have an active exception at their level, one per exception identity:
-  // policies with the same name can repeat a setting, and the server accepts one active exception per identity.
-  // The server refuses a second active exception for one identity, even one the headline does not count.
+  // Fix keeps distinct finding keys. Exclusions instead apply to every occurrence
+  // of a policy name and setting within the same benchmark, version and level.
+  const actionable = findings.filter(f => isSelectableFinding(f) && !excludedKeys.has(f.key))
+  const selectedActions = actionable.filter(f => selected.has(f.key))
+  const selectedKeys = new Set(selectedActions.map(f => f.key))
+  const visibleKeys = new Set(findings.map(f => f.key))
+  const selectedPolicies = new Set(selectedActions.map(f => f.policyIndex))
+  // Deploying a complete policy must never bring back hidden or excluded settings.
+  const wholePoliciesVisible = !assessment?.findings.some(f => selectedPolicies.has(f.policyIndex) && (!visibleKeys.has(f.key) || excludedKeys.has(f.key)))
   const activeIdentities = new Set((exceptions ?? []).filter(exception => isActive(exception, today)).map(exception => exceptionKey(exception.benchmark, exception.version, exception.level, exception.policyName, exception.settingId)))
-  const excludable = readiness ? [...new Map(chosen.filter(finding => isSelectableFinding(finding) && !excludedKeys.has(finding.key))
-    .map(finding => [exceptionKey(readiness.benchmark, readiness.version, kitLevelForPolicy(policies[finding.policyIndex]), finding.policyName, finding.settingId), finding] as const)
-    .filter(([key]) => !activeIdentities.has(key))).values()] : []
+  const identityOf = (finding: Finding) => exceptionKey(readiness!.benchmark, readiness!.version, kitLevelForPolicy(policies[finding.policyIndex]), finding.policyName, finding.settingId)
+  const hiddenIdentities = new Set(readiness && selectedActions.length ? assessment?.findings.filter(f => !visibleKeys.has(f.key) && f.status !== "Present").map(identityOf) : [])
+  const candidates = readiness ? new Map(selectedActions.map(f => [identityOf(f), f] as const)) : new Map<string, Finding>()
+  const sharedExclusion = [...candidates.keys()].some(key => hiddenIdentities.has(key) && !activeIdentities.has(key))
+  const excludable = [...candidates].filter(([key]) => !activeIdentities.has(key) && !hiddenIdentities.has(key)).map(([, finding]) => finding)
   const excludeSelected = async ({ owner, reason, expiresOn }: { owner: string; reason: string; expiresOn: string }) => {
-    if (!readiness || busy) return
+    if (!readiness || busy || !exclusion || exclusion.runId !== assessment?.runId) return
+    const targets = exclusion.findings
     const form = { owner, reason, expiresOn }
     setBusy(ui("frameworks.excludingFindingsFromTheScore")); setBusyAt("compare")
     setExclusion(old => old && { ...old, error: "" })
     // One request and one encrypted save for every selected finding; each finding reports its own result.
-    const items = excludable.map(finding => ({ benchmark: readiness.benchmark, version: readiness.version, level: kitLevelForPolicy(policies[finding.policyIndex]), policyName: finding.policyName, settingId: finding.settingId }))
+    const items = targets.map(finding => ({ benchmark: readiness.benchmark, version: readiness.version, level: kitLevelForPolicy(policies[finding.policyIndex]), policyName: finding.policyName, settingId: finding.settingId }))
     let answer: { workspace: WorkspaceView; results: ({ ok: true; exceptionId: string } | { ok: false; error: string })[] }
     try {
       answer = await workspaceRequest<typeof answer>("workspace-cis-exception-add-batch", { items, ...form })
@@ -952,27 +974,40 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
       setBusy("")
     }
     setWorkspace(answer.workspace)
-    const failed = excludable.flatMap((finding, index) => { const result = answer.results[index]; return result && !result.ok ? [{ finding, error: result.error }] : [] })
+    const failed = targets.flatMap((finding, index) => { const result = answer.results[index]; return result && !result.ok ? [{ finding, error: result.error }] : [] })
     if (failed.length) {
       // The excluded findings leave the selection; the refused ones stay selected with their reasons.
-      setSelected(new Set(failed.map(item => item.finding.key)))
-      setExclusion(old => old && { ...old, count: failed.length, error: ui("frameworks.excludedExcludedOfTotalFindings", { excluded: excludable.length - failed.length, total: excludable.length, failures: failed.map(item => ui("frameworks.settingInPolicyError", { setting: settingDisplayName(item.finding.settingId, settingNames), policy: item.finding.policyName, error: uiKnown(item.error) })).join("; ") }) })
+      setSelected(new Set([...hiddenSelected, ...failed.map(item => item.finding.key)]))
+      setExclusion(old => old && { ...old, findings: failed.map(item => item.finding), error: ui("frameworks.excludedExcludedOfTotalFindings", { excluded: targets.length - failed.length, total: targets.length, failures: failed.map(item => ui("frameworks.settingInPolicyError", { setting: settingDisplayName(item.finding.settingId, settingNames), policy: item.finding.policyName, error: uiKnown(item.error) })).join("; ") }) })
       return
     }
-    setExclusion(null); setSelected(new Set()); setPreview(false); setConfirmed(false); setCisExceptionsOpen(true); scrollTo("exclusions")
+    setExclusion(null); setSelected(hiddenSelected); setPreview(false); setConfirmed(false); setCisExceptionsOpen(true); scrollTo("exclusions")
   }
   const reviewLoadedPolicies = <details className="mt-4 text-sm"><summary className="cursor-pointer text-gray-700">{ui("frameworks.reviewPoliciesCountLoadedPolicies", { policiesCount: policies.length })}</summary><ul className="mt-3 max-h-64 divide-y divide-gray-100 overflow-auto rounded-2xl bg-gray-50">{policies.map((p, i) => <li key={`${p.name}:${i}`} className="flex items-center justify-between gap-3 p-3"><span>{p.name}<span className="ml-2 text-xs text-gray-500">{ui("frameworks.settingsCountRootSettings", { settingsCount: p.settings.length })}</span></span><button disabled={!!busy} className="text-blue-700 hover:underline disabled:opacity-50" aria-label={ui("frameworks.removePName", { pName: p.name })} onClick={() => { setLoadedKitLevel(null); setPolicies(policies.filter((_, index) => index !== i)); reset() }}>{ui("common.remove")}</button></li>)}</ul></details>
   /** Deletes the saved workspace, or resets one that cannot be read, and starts again with an empty one. */
-  const deleteSavedWorkspace = (label: string) => perform(label, async () => { suppressedDraft.current = JSON.stringify({ policies, reference }); const saved = await workspaceRequest("workspace-delete"); suppressedDraft.current = JSON.stringify({ policies: [], reference: "" }); setWorkspace(saved); setHistoryRefused(false); setUnreadable(false); setError(""); setKitConversion(null); setKitFiles([]); setKitDetected({ id: "" }); setKitBenchmark(""); setKitVersion(""); setLoadedKitLevel(null); setPolicies([]); setReference(""); setRecommendationList(undefined); reset() })
+  const deleteSavedWorkspace = (resetUnreadable: boolean) => perform(resetUnreadable ? ui("frameworks.resettingWorkspace") : ui("frameworks.deletingWorkspace"), async () => {
+    const checks = resetUnreadable && isCis ? await workspaceRequest<WaitingCheck[]>("workspace-waiting-checks") : workspace?.waitingChecks ?? []
+    if (!await confirm({
+      title: resetUnreadable ? ui("frameworks.resetWorkspace2") : ui("frameworks.deleteSavedWorkspace"),
+      description: deletionWarning(resetUnreadable ? ui("frameworks.thisDeletesTheUnreadableSaved") : ui("frameworks.deleteThisSavedWorkspaceAnd"), checks),
+      confirmLabel: resetUnreadable ? ui("frameworks.resetWorkspace") : ui("frameworks.deleteWorkspace"),
+      destructive: true,
+    })) return
+    const saved = await deleteHistory(checks)
+    suppressedDraft.current = JSON.stringify({ policies: [], reference: "" })
+    setWorkspace(saved); setHistoryRefused(false); setUnreadable(false); setError("")
+    setKitConversion(null); setKitFiles([]); setKitDetected({ id: "" }); setKitBenchmark(""); setKitVersion(""); setLoadedKitLevel(null)
+    setPolicies([]); setReference(""); setRecommendationList(undefined); reset()
+  })
   const savedWorkspaceActions = <div className="mt-3 flex flex-wrap gap-3">
     <ExportButton framework={framework} plan={plan} disabled={!!busy || !workspace?.history.length} onClick={() => exportSaved("json", undefined, "saved")}>{isCis ? ui("frameworks.exportSavedAssessmentsJson") : ui("frameworks.exportSavedAssessments")}</ExportButton>
-    <button className={button} disabled={!!busy} onClick={async () => { if (await confirm({ title: ui("frameworks.deleteSavedWorkspace"), description: ui("frameworks.deleteThisSavedWorkspaceAnd"), confirmLabel: ui("frameworks.deleteWorkspace"), destructive: true })) void deleteSavedWorkspace(ui("frameworks.deletingWorkspace")) }}>{ui("frameworks.deleteWorkspace")}</button>
+    <button className={button} disabled={!!busy} onClick={() => void deleteSavedWorkspace(false)}>{ui("frameworks.deleteWorkspace")}</button>
     {exportStatus("saved")}
   </div>
   const unreadableNotice = unreadable && <div role="alert" aria-label={ui("frameworks.savedWorkspaceCannotBeRead")} className="mt-6 rounded-3xl bg-amber-50 px-6 py-5 text-sm text-amber-950">
     <p className="font-medium">{ui("frameworks.theSavedWorkspaceCannotBe")}</p>
     <p className="mt-1">{ui("frameworks.thePackAndSavedAssessments")}</p>
-    <button type="button" className={cn(button, "mt-3")} disabled={!!busy} onClick={async () => { if (await confirm({ title: ui("frameworks.resetWorkspace2"), description: ui("frameworks.thisDeletesTheUnreadableSaved"), confirmLabel: ui("frameworks.resetWorkspace"), destructive: true })) void deleteSavedWorkspace(ui("frameworks.resettingWorkspace")) }}>{ui("frameworks.resetWorkspace")}</button>
+    <button type="button" className={cn(button, "mt-3")} disabled={!!busy} onClick={() => void deleteSavedWorkspace(true)}>{ui("frameworks.resetWorkspace")}</button>
   </div>
   // The saved run the results show; its View read-only would show it again. A saved entry counts as
   // shown only when it is the one entry with the shown run's id, date and reference, so an ambiguous
@@ -1008,6 +1043,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     else setOpenNote(note => note || ui(assessment ? "frameworks.theSavedAssessmentWasNot" : "frameworks.theSavedAssessmentWasNotFound"))
   }, [view, savedRun, workspace, workspaceLoading, assessment?.runId])
 
+  const pendingCheck = useRef<string | null>(null)
   // Keep following a submitted change after the dialog closes. Never move a
   // different assessment or an unrelated benchmark to the completed run.
   useEffect(() => {
@@ -1019,6 +1055,12 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
         const detail = await getDeployment(selectedTenant, verification.id)
         const check = (verification.rollback ? detail.rollbackChangeSet : detail.changeSet)?.cisCheck
         if (!active) return
+        if (check?.state === "pending" && pendingCheck.current !== check.runId) {
+          const saved = await workspaceRequest("workspace-load")
+          if (!active) return
+          pendingCheck.current = check.runId
+          setWorkspace(saved)
+        }
         if (check?.state === "unavailable" && check.historyLimit) {
           const saved = await workspaceRequest("workspace-load")
           if (!active) return
@@ -1125,8 +1167,8 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
 
   const manualCount = readiness?.levels.reduce((sum, level) => sum + level.manual.filter(item => item.state === "Manual").length, 0) ?? 0
   const openCount = assessment?.findings.filter(openFinding).length ?? 0
-  const fixable = !historical && canRemediate ? assessment?.findings.filter(f => isSelectableFinding(f) && !excludedKeys.has(f.key)) ?? [] : []
-  const firstGap = assessment?.findings.find(openFinding)
+  const fixable = !historical && canRemediate ? actionable : []
+  const firstGap = findings.find(openFinding)
   const historyAlert = historyFull && <div id={historyAlertId} role="alert" aria-label={ui("frameworks.savedAssessmentHistoryIsFull")} className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
     <p className="font-medium">{ui("frameworks.savedAssessmentHistoryIsFull")}</p>
     <p className="mt-1">{workspace?.capacity?.reason === "count" || historyCount >= (workspace?.capacity?.limit ?? Infinity)
@@ -1248,7 +1290,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
       })}
       <div className="border-l pl-5 text-sm"><strong>{openCount === 1 ? ui("frameworks.hubOneReview") : ui("frameworks.hubReviewCount", { count: openCount })}</strong><p className="text-gray-600">{ui("frameworks.hubManualChecks")} · {manualCount}</p></div>
       {assessment && firstGap && <button className={cn(primary, "ml-auto")} disabled={!!busy} onClick={() => fixable.length ? setFix({ assessment, policies, findings: fixable }) : visitFinding(firstGap.key, true)}>
-        {fixable.length === 1 ? ui("frameworks.hubFix") : fixable.length ? ui("frameworks.hubFixAll", { count: fixable.length }) : ui("frameworks.hubViewManual")}
+        {fixable.length && (searching || filter === "Owned") ? ui("frameworks.hubFixShown", { count: fixable.length }) : fixable.length === 1 ? ui("frameworks.hubFix") : fixable.length ? ui("frameworks.hubFixAll", { count: fixable.length }) : ui("frameworks.hubViewManual")}
       </button>}
     </section>}
     {isCis && contentStage === "setup" && assessment && <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-3xl bg-white p-5 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
@@ -1520,20 +1562,22 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
         {filter !== "Manual" && !findings.length && <p role="status" className="py-6 text-center text-sm text-gray-500">{searching ? ui("frameworks.noFindingsMatchTheSearch") : ui("common.noFindingsInThisCategory")}</p>}
         {readiness && !selectedFinding && selected.size > 0 && <div role="region" aria-label={ui("frameworks.selectedFindings")} className="sticky bottom-4 z-10 mt-4 flex flex-wrap items-center gap-3 rounded-3xl border border-gray-200 bg-white px-5 py-3 shadow-lg">
           <span className="text-sm font-medium text-gray-800">{ui("common.countSelected", { count: selected.size })}{hiddenSelectedText && <span className="font-normal text-amber-800">, {hiddenSelectedText} <button type="button" className="font-medium underline" onClick={showAllFindings}>{ui("frameworks.showAllFindings")}</button></span>}</span>
-          {canRemediate && !historical && <button type="button" className={primary} disabled={!!busy || !excludable.length} onClick={() => setFix({ assessment, policies, findings: chosen.filter(f => isSelectableFinding(f) && !excludedKeys.has(f.key)) })}>{ui("frameworks.hubSelected", { count: excludable.length })}</button>}
+          {filter !== "Manual" && canRemediate && !historical && <button type="button" className={primary} disabled={!!busy || !selectedActions.length} onClick={() => setFix({ assessment, policies, findings: selectedActions })}>{ui("frameworks.hubSelected", { count: selectedActions.length })}</button>}
           <span className="ml-auto flex gap-2">
             {!allDeviatingSelected && <button type="button" className={button} disabled={!!busy || historical} onClick={selectAllDeviating}>{ui("frameworks.selectAllDeviatingDeviatingKeys", { deviatingKeysCount: deviatingKeys.length })}</button>}
             <button type="button" className={button} disabled={!!busy || historical} onClick={() => { setSelected(new Set()); setPreview(false); setConfirmed(false) }}>{ui("common.clear")}</button>
-            <button ref={excludeButton} type="button" className={button} disabled={!!busy || historical || !canUse(plan, "baselineAllPlatforms") || !excludable.length} title={excludable.length ? undefined : ui("frameworks.theSelectedFindingsAreAlready")} onClick={() => setExclusion({ owner: "", reason: "", expiresOn: "", count: excludable.length, error: "" })}>{ui("frameworks.excludeFromScoreExcludableCount", { excludableCount: excludable.length })}</button>
+            <button ref={excludeButton} type="button" className={button} disabled={!!busy || historical || !canUse(plan, "baselineAllPlatforms") || !excludable.length} title={excludable.length || sharedExclusion || hiddenSelected.size === selected.size ? undefined : ui("frameworks.theSelectedFindingsAreAlready")} onClick={() => setExclusion({ owner: "", reason: "", expiresOn: "", findings: excludable, runId: assessment.runId, error: "" })}>{ui("frameworks.excludeFromScoreExcludableCount", { excludableCount: excludable.length })}</button>
           </span>
-          {!historical && !excludable.length && <span className="w-full text-xs text-amber-800">{ui("frameworks.excludeFromScoreIsUnavailable")}</span>}
+          {sharedExclusion && <span className="w-full text-xs text-amber-800">{ui("frameworks.hubSharedExclusion")}</span>}
+          {!historical && !sharedExclusion && hiddenSelected.size < selected.size && !excludable.length && <span className="w-full text-xs text-amber-800">{ui("frameworks.excludeFromScoreIsUnavailable")}</span>}
         </div>}
         <Dialog open={exclusion !== null} onOpenChange={open => { if (!open && !busy) setExclusion(null) }}>
           <DialogContent onCloseAutoFocus={e => { e.preventDefault(); (excludeButton.current?.isConnected ? excludeButton.current : document.getElementById("cis-exclusions"))?.focus() }}>
             <DialogHeader>
-              <DialogTitle>{ui("frameworks.excludeCountFindingsFromThe", { count: exclusion?.count ?? 0 })}</DialogTitle>
-              <DialogDescription>{ui("frameworks.useThisForSettingsYou")}{excludable.some(finding => hiddenSelected.has(finding.key)) && ` ${ui("frameworks.countOfThemAreHidden", { count: excludable.filter(finding => hiddenSelected.has(finding.key)).length })}`}</DialogDescription>
+              <DialogTitle>{ui("frameworks.excludeCountFindingsFromThe", { count: exclusion?.findings.length ?? 0 })}</DialogTitle>
+              <DialogDescription>{ui("frameworks.useThisForSettingsYou")}</DialogDescription>
             </DialogHeader>
+            {exclusion && <ul className="max-h-32 overflow-auto text-sm">{exclusion.findings.map(f => <li key={f.key}>{settingDisplayName(f.settingId, settingNames)} · {f.policyName}</li>)}</ul>}
             {exclusion && <form id="cis-exclusion" className="grid gap-3 sm:grid-cols-2" onSubmit={e => { e.preventDefault(); void excludeSelected(exclusion) }}>
               <label className="block text-xs font-medium text-gray-700">{ui("common.owner")}<input required value={exclusion.owner} disabled={!!busy} onChange={e => setExclusion({ ...exclusion, owner: e.target.value })} className="mt-1 w-full rounded-full border border-gray-300 px-3 py-1.5 text-sm font-normal" /></label>
               <label className="block text-xs font-medium text-gray-700">{ui("frameworks.expiryDate")}<input required type="date" min={today} value={exclusion.expiresOn} disabled={!!busy} onChange={e => setExclusion({ ...exclusion, expiresOn: e.target.value })} className="mt-1 w-full rounded-full border border-gray-300 px-3 py-1.5 text-sm font-normal" /></label>
@@ -1542,7 +1586,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
             </form>}
             <DialogFooter>
               <button type="button" className={button} disabled={!!busy} onClick={() => setExclusion(null)}>{ui("common.cancel")}</button>
-              <button type="submit" form="cis-exclusion" className={primary} disabled={!!busy || !excludable.length}>{busy ? busy : ui("frameworks.excludeFromScore")}</button>
+              <button type="submit" form="cis-exclusion" className={primary} disabled={!!busy || !exclusion?.findings.length || exclusion.runId !== assessment.runId}>{busy ? busy : ui("frameworks.excludeFromScore")}</button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
@@ -1677,7 +1721,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
           </details>}
         </section>}
         </details>}
-        {framework.id === "cis-benchmarks" ? canRemediate && !historical && !outOfDate && selected.size > 0 ? <CisRemediationPanel tenant={selectedTenant ?? undefined} assessment={assessment} policies={policies} reference={reference} selectedKeys={selected} readOnly={historical} onPlanned={goHistory} /> : null : framework.comparisonOnly ? <p className="mt-5 border-t pt-4 text-sm text-gray-600">{ui("frameworks.thisPackIsAvailableFor")}</p>
+        {framework.id === "cis-benchmarks" ? canRemediate && !historical && !outOfDate && selectedKeys.size > 0 && wholePoliciesVisible ? <CisRemediationPanel tenant={selectedTenant ?? undefined} assessment={assessment} policies={policies} reference={reference} selectedKeys={selectedKeys} readOnly={historical} onPlanned={goHistory} /> : null : framework.comparisonOnly ? <p className="mt-5 border-t pt-4 text-sm text-gray-600">{ui("frameworks.thisPackIsAvailableFor")}</p>
         : <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t pt-4"><p className="text-sm text-gray-600">{ui("frameworks.countMissingRootSettingsSelected", { count: chosen.length })} · {ui("common.countNewPolicies", { count: payloads.length })}{hiddenSelectedText && ` · ${hiddenSelectedText}`}</p><button className={primary} disabled={!chosen.length || !!busy || !!creation || historical} onClick={() => { setPreview(true); setConfirmed(false) }}>{ui("frameworks.previewRecommendedPolicies")}</button></div>}
       </>}
     </section>}

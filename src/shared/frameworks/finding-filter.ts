@@ -34,7 +34,7 @@ export function filterFindings(findings: Finding[], policies: BaselinePolicy[], 
     && (!terms.length || matchesTerms(textOf(finding), terms)))
 }
 
-/** Selected finding keys the current filters hide. Bulk actions still include them, so the page names them. */
+/** Selected finding keys the current filters hide. The page reports them separately from visible action counts. */
 export function hiddenSelectedKeys(selected: ReadonlySet<string>, shown: readonly Pick<Finding, "key">[]): string[] {
   const visible = new Set(shown.map(finding => finding.key))
   return [...selected].filter(key => !visible.has(key))

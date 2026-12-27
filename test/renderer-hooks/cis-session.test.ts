@@ -70,6 +70,7 @@ function stubService(options: { history?: ReturnType<typeof assessment>[]; unrea
     if (path !== "/api/frameworks") return Response.json({ deployments: [] })
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>
     actions.push(body)
+    if (body.action === "workspace-waiting-checks") return Response.json([])
     if (body.action === "workspace-delete") { state.unreadable = false; state.current = { ...workspace([]), policies: [], reference: "" }; return Response.json(state.current) }
     if (body.action === "workspace-open" && !state.unreadable) {
       const job = options.answer?.({ ...body, action: "running-job" }) ?? { body: { jobId: null } }
@@ -765,7 +766,7 @@ it("never opens a positional finding from a missing or unspecified run", async (
   }
 })
 
-it("keeps following a pending comparison after closing Fix and refreshes the remaining gaps", async () => {
+it("keeps following a pending comparison, refreshes protected sources and freezes the next open review", async () => {
   appInfo.mockResolvedValue({ internalCisBenchmarks: true })
   const before = assessment("before", "Missing", "2026-10-17T10:00:00Z")
   before.findings.push({ ...before.findings[0]!, key: "0:1", settingId: "second", settingIndex: 1 })
@@ -773,17 +774,23 @@ it("keeps following a pending comparison after closing Fix and refreshes the rem
   Object.assign(after.findings[0]!, { observed: [{ policyName: "Example policy", policyId: "example", value: policy.settings[0]!.settingInstance,
     targeting: { state: "configured", targets: [{ kind: "allDevices" }], limitations: [] } }] })
   after.findings.push(before.findings[1]!)
-  const { state } = stubService({ answer: body => {
+  const { state, actions } = stubService({ answer: body => {
     if (body.action === "assess-start") return { body: { jobId: "job-1" } }
     if (body.action === "assess-status") return { body: snapshot("done", { assessment: before }) }
     return { body: { jobId: null } }
   } })
   let checked = false
+  const plans: Record<string, unknown>[] = []
+  const fixes: Record<string, unknown>[] = []
   const service = globalThis.fetch
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     if (path !== "/api/cis-remediation") return service(path, init)
     const { action } = JSON.parse(String(init?.body))
-    if (action === "plan") return Response.json({ deployment: { id: "test" } })
+    if (action === "fix") fixes.push(JSON.parse(String(init?.body)))
+    if (action === "plan") {
+      plans.push(JSON.parse(String(init?.body)))
+      return Response.json({ deployment: { id: "test" + plans.length } })
+    }
     if (action === "preview") return Response.json({ changeSet: { operations: [], blockers: [], contentHash: "content", targetFingerprint: "target" } })
     return Response.json({ deployments: [], changeSet: { status: "applied", results: {}, cisCheck: { runId: "after", state: checked ? "checked" : "pending" } } })
   })
@@ -793,9 +800,14 @@ it("keeps following a pending comparison after closing Fix and refreshes the rem
   await waitFor(() => !!buttonNamed(container, "Fix all 2"))
   await act(async () => buttonNamed(container, "Fix")!.click())
   await waitFor(() => buttonNamed(document.body, "Back up and fix")?.disabled === false)
+  const loads = () => actions.filter(body => body.action === "workspace-load").length
+  const beforeSubmit = loads()
   await act(async () => buttonNamed(document.body, "Back up and fix")!.click())
   await act(async () => buttonNamed(document.body, "Close")!.click())
   expect(container.textContent).toContain("2 findings to review")
+  expect(loads()).toBe(beforeSubmit + 1)
+  await act(async () => buttonNamed(container, "Fix all 2")!.click())
+  await waitFor(() => buttonNamed(document.body, "Back up and fix")?.disabled === false)
   state.current = workspace([after, before])
   checked = true
   await waitFor(() => buttonNamed(container, "Fix all 2") === undefined && container.textContent.includes("1 finding to review"), 5500)
@@ -804,6 +816,11 @@ it("keeps following a pending comparison after closing Fix and refreshes the rem
   expect(container.querySelector("footer details")?.hasAttribute("open")).toBe(false)
   expect(container.textContent).not.toContain("Out of date")
   expect(buttonNamed(container, "Fix")).toBeTruthy()
+  expect(plans).toHaveLength(2)
+  expect(plans[1]).toMatchObject({ runId: "before", selectedFindingKeys: ["0:0", "0:1"] })
+  expect(document.querySelectorAll('[role=dialog] fieldset')).toHaveLength(2)
+  await act(async () => buttonNamed(document.body, "Back up and fix")!.click())
+  expect(fixes[1]).toMatchObject({ id: "test2", contentHash: "content", targetFingerprint: "target" })
 })
 
 it("shows the Enterprise portfolio on Pro home", async () => {
@@ -864,4 +881,139 @@ it("resolves legacy readiness keys without using the newest unrelated pack", asy
   await flush()
   expect(levelSummary(container)).toContain("0%")
   expect(levelSummary(container)).not.toContain("100%")
+})
+
+describe("visible CIS actions", () => {
+  async function freshResults(options: { duplicate?: boolean; splitDuplicate?: boolean; excluded?: boolean } = {}) {
+    appInfo.mockResolvedValue({ internalCisBenchmarks: true })
+    const pack = [policy, { ...policy, name: "Second policy", provenance: { ...policy.provenance, level: "Level 2" } }]
+    const run = assessment("visible", "Missing", "2026-10-17T10:00:00Z")
+    const first = run.findings[0]!
+    run.findings.push({ ...first, key: "1:0", policyIndex: 1, policyName: "Second policy", settingId: "another_setting" })
+    Object.assign(run.findings[1]!, { status: "Different", observed: [{ policyName: "Example", policyId: "example", value: first.recommended }] })
+    if (options.duplicate) {
+      pack.push(policy)
+      run.findings.push({ ...first, key: "2:0", policyIndex: 2 })
+      if (options.splitDuplicate) Object.assign(run.findings[2]!, { status: "Different", observed: run.findings[1]!.observed })
+    }
+    const { state } = stubService({ answer: body => {
+      if (body.action === "assess-start") return { body: { jobId: "job" } }
+      if (body.action === "assess-status") return { body: snapshot("done", { assessment: run, packPolicies: pack.length }) }
+      return { body: { jobId: null } }
+    } })
+    Object.assign(state.current, { policies: pack, history: [{ assessment: run, policies: pack }],
+      work: { version: 1, entries: { [JSON.stringify(["synthetic-os", "9.9.9", 2, "another_setting"])]: { owner: "Owner", due: "", note: "" } } },
+      exceptions: options.excluded ? [{ id: "ex", benchmark: "synthetic-os", version: "9.9.9", level: 1, policyName: policy.name, settingId: first.settingId,
+        owner: "Owner", reason: "Accepted", expiresOn: "2099-01-01", createdAt: "2026-10-01T12:00:00Z" }] : [] })
+    const service = globalThis.fetch
+    const plans: Record<string, unknown>[] = []
+    const batches: Record<string, unknown>[] = []
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body))
+      if (body.action === "workspace-cis-exception-add-batch") {
+        batches.push(body)
+        return Response.json({ workspace: state.current, results: [{ ok: true, exceptionId: "ex" }] })
+      }
+      if (path !== "/api/cis-remediation") return service(path, init)
+      if (body.action === "plan") { plans.push(body); return Response.json({ deployment: { id: "test" } }) }
+      if (body.action === "preview") return Response.json({ changeSet: { operations: [], blockers: [], contentHash: "content", targetFingerprint: "target" } })
+      return Response.json({ deployments: [] })
+    })
+    const { container } = render()
+    await flush()
+    const click = async (label: string) => {
+      const button = buttonNamed(container, label)
+      expect(button?.disabled, label).toBe(false)
+      await act(async () => button!.click())
+    }
+    await click("Run again")
+    await waitFor(() => !!container.querySelector('[aria-label="Assessment results"] input[type=checkbox]'))
+    const change = async (label: string, value: string) => {
+      const field = container.querySelector<HTMLInputElement | HTMLSelectElement>('[aria-label="' + label + '"]')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, value)
+        field.dispatchEvent(new Event(field instanceof HTMLInputElement ? "input" : "change", { bubbles: true }))
+      })
+    }
+    const review = async (label: string, keys: string[]) => {
+      await click(label)
+      await waitFor(() => plans.length > 0)
+      const rows = [...document.querySelectorAll('[role=dialog] fieldset')].map(row => row.querySelector("input")?.name)
+      expect(rows).toEqual(keys)
+      expect(plans[0]).toMatchObject({ runId: "visible", selectedFindingKeys: keys })
+    }
+    return { container, click, change, review, plans, batches }
+  }
+
+  it.each(["Level", "status", "search", "With owner", "grouping"])("matches button, dialog and plan for %s", async mode => {
+    const { click, change, review, plans } = await freshResults()
+    if (mode === "Level") await change("Filter by level", "2")
+    if (mode === "status") await change("Result", "Different")
+    if (mode === "search") await change("Search findings", "another_setting")
+    if (mode === "With owner") await click("With owner1")
+    if (mode === "grouping") {
+      await click("Group by policy")
+      await click("All settings2")
+      await change("Filter by level", "2")
+      await change("Result", "Different")
+      await change("Search findings", "another_setting")
+    }
+    await review("Fix 1 shown", ["1:0"])
+    await change("Result", "Missing")
+    expect(document.querySelector('[role=dialog] fieldset input')?.getAttribute("name")).toBe("1:0")
+    expect(plans).toHaveLength(1)
+  })
+
+  it("omits a hidden selection from Fix and keeps both duplicate keys distinct", async () => {
+    const { container, click, change, review } = await freshResults({ duplicate: true })
+    await click("Select all deviating (3)")
+    await change("Filter by level", "1")
+    expect(container.textContent).toContain("3 selected, 1 hidden")
+    expect(buttonNamed(container, "Exclude from score (1)")).toBeDefined()
+    await review("Fix 2 selected", ["0:0", "2:0"])
+  })
+
+  it("keeps Fix and whole-policy planning off Manual checks and ignores active exclusions", async () => {
+    const { container, click, review } = await freshResults({ excluded: true })
+    await click("Select all deviating (2)")
+    await click("Manual checks0")
+    expect([...container.querySelectorAll("button")].some(b => b.textContent?.startsWith("Fix"))).toBe(false)
+    expect(buttonNamed(container, "Deploy whole benchmark policies")).toBeUndefined()
+    await click("Open2")
+    await review("Fix 1 selected", ["1:0"])
+  })
+
+  it("blocks an exclusion that would also cover a hidden duplicate", async () => {
+    const { click, container, change } = await freshResults({ duplicate: true, splitDuplicate: true })
+    await click("Select all deviating (3)")
+    await change("Result", "Missing")
+    expect(buttonNamed(container, "Fix 1 selected")?.disabled).toBe(false)
+    expect(buttonNamed(container, "Exclude from score (0)")?.disabled).toBe(true)
+    expect(container.textContent).toContain("A hidden finding shares this exclusion")
+  })
+
+  it("plans only visible policies after a selection becomes hidden", async () => {
+    const { click, change, plans } = await freshResults()
+    await click("Select all deviating (2)")
+    await change("Result", "Missing")
+    await click("Deploy whole benchmark policies")
+    expect(plans[0]?.selectedPolicyIndexes).toEqual([0])
+  })
+
+  it("excludes only visible selections and keeps the remaining selection", async () => {
+    const { container, click, change, batches } = await freshResults()
+    await click("Select all deviating (2)")
+    await change("Result", "Different")
+    await click("Exclude from score (1)")
+    const form = document.querySelector<HTMLFormElement>("#cis-exclusion")!
+    await act(async () => {
+      for (const [index, input] of [...form.querySelectorAll("input")].entries()) {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, ["Owner", "2099-01-01", "Accepted"][index])
+        input.dispatchEvent(new Event("input", { bubbles: true }))
+      }
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
+    })
+    expect(batches[0]?.items).toEqual([expect.objectContaining({ settingId: "another_setting" })])
+    expect(container.textContent).toContain("1 selected, 1 hidden")
+  })
 })

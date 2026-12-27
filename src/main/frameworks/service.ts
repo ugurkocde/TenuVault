@@ -642,12 +642,23 @@ export async function handleFramework(body: RecordJson): Promise<unknown> {
   if (typeof body.action === "string" && body.action.startsWith("workspace-")) {
     if (typeof body.tenantId !== "string" || typeof body.frameworkId !== "string" || (!legacy && !frameworks.some(f => f.id === body.frameworkId))) throw new FrameworkError("Select a tenant and framework.")
     const tenantKey = body.tenantId.toLowerCase()
+    const identity = { tenantId: tenantKey, frameworkId: body.frameworkId }
+    // A reset must be able to identify dependent checks even if the workspace is unreadable.
+    if (body.action === "workspace-waiting-checks") return waitingChecks(identity)
     if (["workspace-delete", "workspace-delete-assessment", "workspace-prune-history"].includes(body.action)) {
       if (tenantWriteLabel(tenantKey) === WRITE_LABEL) throw new FrameworkError("Wait for policy creation to finish before deleting its assessment.", 409)
-      for (const [id, run] of runs) if (run.assessment.tenantId === tenantKey && run.assessment.frameworkId === body.frameworkId && body.action === "workspace-delete") runs.delete(id)
+      if (body.action !== "workspace-prune-history") {
+        const acknowledged = new Set(Array.isArray(body.checkIds) ? body.checkIds : [])
+        if (waitingChecks(identity).some(check => (body.action === "workspace-delete" || check.runId === body.runId) && !acknowledged.has(check.id))) {
+          throw new FrameworkError("A waiting re-check needs this assessment. Refresh saved assessments and confirm deletion again.", 409)
+        }
+      }
     }
-    // Deleting does not read the saved workspace first, so it also resets one that cannot be read.
-    if (body.action === "workspace-delete") { deleteWorkspace(body.tenantId, body.frameworkId); return workspaceView(loadWorkspace(body.tenantId, body.frameworkId)) }
+    if (body.action === "workspace-delete") {
+      deleteWorkspace(tenantKey, body.frameworkId)
+      for (const [id, run] of runs) if (run.assessment.tenantId === tenantKey && run.assessment.frameworkId === body.frameworkId) runs.delete(id)
+      return workspaceView(loadWorkspace(tenantKey, body.frameworkId))
+    }
     if (body.action === "workspace-open") {
       // The saved workspace and the running assessment as one consistent answer: when a job was
       // admitted or finished while the workspace was read, both are read again.
@@ -700,10 +711,6 @@ export async function handleFramework(body: RecordJson): Promise<unknown> {
       }
       saveWorkspace(workspace)
     } else if (body.action === "workspace-delete-assessment") {
-      const acknowledged = new Set(Array.isArray(body.checkIds) ? body.checkIds : [])
-      if (waitingChecks(workspace).some(check => check.runId === body.runId && !acknowledged.has(check.id))) {
-        throw new FrameworkError("A waiting re-check needs this assessment. Refresh saved assessments and confirm deletion again.", 409)
-      }
       workspace.history = workspace.history.filter(entry => entry.assessment.runId !== body.runId)
       saveWorkspace(workspace)
       for (const [id, run] of runs) if (run.assessment.tenantId === tenantKey && run.assessment.frameworkId === body.frameworkId && id === body.runId) runs.delete(id)

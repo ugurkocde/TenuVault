@@ -328,3 +328,28 @@ it("names an affected check before deleting its source and reports deletion erro
   expect(confirmCalls[0]?.description).toContain("Synthetic change")
   expect(container.textContent).toContain("Deletion failed")
 })
+
+it("reloads after a stale delete and names waiting checks on whole workspace deletion", async () => {
+  const saved = workspace("cis-benchmarks", 1)
+  const checks = [{ runId: "run-0", id: "pending", title: "Pending change" }]
+  const calls: Record<string, unknown>[] = []
+  vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    calls.push(body)
+    if (body.action === "workspace-open") return Response.json({ workspace: saved, activeJob: null })
+    if (body.action === "workspace-delete-assessment") return Response.json({ error: "Reload checks" }, { status: 409 })
+    if (body.action === "workspace-load") return Response.json({ ...saved, waitingChecks: checks })
+    if (body.action === "workspace-delete") return Response.json(workspace("cis-benchmarks", 0))
+    return Response.json({ benchmarks: [], deployments: [] })
+  })
+  const container = render("cis-benchmarks", "saved")
+  await flush()
+  await act(async () => buttonNamed(container, "Delete")!.click())
+  await flush()
+  expect(calls.at(-1)?.action).toBe("workspace-load")
+  expect(container.textContent).toContain("Reload checks")
+  await act(async () => buttonNamed(container, "Delete workspace")!.click())
+  await flush()
+  expect(confirmCalls.at(-1)?.description).toContain("Pending change")
+  expect(calls.find(body => body.action === "workspace-delete")?.checkIds).toEqual(["pending"])
+})
