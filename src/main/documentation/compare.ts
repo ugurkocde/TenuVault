@@ -18,8 +18,8 @@ function byId(section: DocumentSection) {
 function values(item: DocumentItem) {
   const fields = new Map<string, Array<{ value: string; referenceId?: string }>>()
   fields.set("Display name", [{ value: item.name }])
-  for (const { label, value, setting, referenceId } of item.fields) {
-    if (setting) continue
+  for (const { label, value, setting, referenceId, coverage } of item.fields) {
+    if (setting || coverage) continue
     const key = "Setting · " + label
     const entries = fields.get(key) ?? []
     entries.push({ value, referenceId })

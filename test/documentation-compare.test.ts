@@ -79,6 +79,20 @@ async function snapshot(day: "01" | "02", items: Record<string, Item[]>, groupNa
     backupId: day, capturedAt: "2026-01-" + day, sections }
 }
 
+it("ignores ADMX disclosure changes but compares the definition's enabled state", async () => {
+  const capture = (day: "01" | "02", enabled: boolean, values: number[]) => snapshot(day, {
+    GroupPolicyConfigurations: [{ id: "admx", assignments: [], definitionValues: [
+      { definition: { id: "d" }, enabled, presentationValues: values.map(value => ({ value })) },
+    ] }],
+  })
+  const before = await capture("01", true, [1])
+  for (const values of [[], [2]]) {
+    expect(compareDocuments(before, await capture("02", true, values)).sections[1]?.items).toEqual([])
+  }
+  const changed = compareDocuments(before, await capture("02", false, []))
+  expect(changed.sections[1]?.items[0]?.fields.map(f => f.value)).toEqual(["true", "false"])
+})
+
 const assignment = (groupId = "g", kind = "group", filter = "f", mode = "include", intent = "required") => ({
   intent, target: { "@odata.type": "#microsoft.graph." + kind + "AssignmentTarget", groupId,
     deviceAndAppManagementAssignmentFilterId: filter, deviceAndAppManagementAssignmentFilterType: mode },

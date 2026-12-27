@@ -17,13 +17,15 @@ Choose Word if the PDF font cannot display characters in a name or setting. Desk
 
 Coverage depends on [what the backup captured](/backups/coverage/). The report can show Settings Catalog settings, assignments, Conditional Access rules and selected details from other supported Intune and Entra collections. Some entries show only counts or IDs. Desktop omits secrets and script contents and withholds unsupported values. It never looks up today's configuration to fill historical gaps.
 
+For administrative templates (ADMX), the report shows the definition ID and whether the setting is enabled. When a backup contains presentation values such as text or numeric inputs, the report flags them as **Not documented**. Desktop omits those inputs from exports and comparisons.
+
 **Complete** applies only to the documented scope. **Partial** means some details are missing, for example after a failed read or a size limit. **Excluded** means the backup omitted that collection by choice. **Unavailable** means Desktop cannot confirm a usable capture. An **Inventory only** entry lists an object without its settings. The report flags omitted properties and marks unsupported Conditional Access conditions as partial. A zero count in an incomplete section cannot establish that the tenant had no such objects.
 
 ## Compare two captures
 
 On Pro or Enterprise, open **Documentation → Compare** and select the newer backup first, then choose an earlier backup from the same tenant under **Compare with baseline**. Both PDF and Word use your [branding settings](/settings/#pdf-branding).
 
-The report compares documented fields and assignments only in complete sections with unique object IDs in both backups. You need at least one such section. Desktop matches Settings Catalog entries by definition and group, so reordering alone does not count as a change. Redacted changes and changes undone between captures can be invisible. For matching audit events, use [Change reports](/reports/). Community still includes [backup comparison](/backups/compare/) and [drift detection](/drift/).
+The report compares documented fields and assignments only in complete sections with unique object IDs in both backups. You need at least one such section. Desktop matches Settings Catalog entries by definition and group, so reordering alone does not count as a change. Compare and period evidence ignore differences in coverage notes and omitted property counts. Redacted changes and changes undone between captures can be invisible. For matching audit events, use [Change reports](/reports/). Community still includes [backup comparison](/backups/compare/) and [drift detection](/drift/).
 
 ## Schedule local reports
 

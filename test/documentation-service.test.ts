@@ -11,6 +11,7 @@ import { DocumentationService } from "../src/main/documentation/service"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
 import { backupStoragePath } from "../src/shared/backup-storage"
 import { localStorageAccountName } from "../src/shared/constants"
+import type { Item } from "../src/shared/intune/registry"
 import { PlanRequired, type Plan } from "../src/shared/plans"
 import { fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
 import { pageStreams } from "./pdf-text"
@@ -18,6 +19,10 @@ import { pageStreams } from "./pdf-text"
 const backupId = "backup-2026-12-10-120000"
 const earlier = "backup-2026-12-09-120000"
 const timestamp = "2026-12-10T12:05:00.000Z"
+const snapshots = [
+  { id: earlier, timestamp: "2026-12-09T12:05:00.000Z", owned: true, status: "Success" },
+  { id: backupId, timestamp, owned: true, status: "Success" },
+]
 const request = { tenantId: TENANT_A, backupId, folders: ["Apps"] }
 const batch = [TENANT_A, TENANT_B].map(tenantId => ({
   tenantId, start: "2026-12-10", end: "2026-12-11", frameworks: ["soc2"], includeActors: false,
@@ -241,15 +246,47 @@ describe("documentation service", () => {
     await expect(service.save(second.handle, "zip", true)).rejects.toThrow(stale)
   })
 
+  it.each([false, true])("ignores coverage disclosures in Compare and evidence totals (camera setting changed %s)", async changed => {
+    const { service, blobs, api, output } = fixture("msp")
+    const folder = "DeviceConfigurations"
+    api.mockImplementation(async () => Response.json({ backups: snapshots }))
+    for (const row of snapshots) {
+      const current = row.id === backupId
+      const origin = "https://" + localStorageAccountName(TENANT_A) + ".blob.core.windows.net/"
+      const policies: Item[] = [
+        { id: "count", displayName: "Omitted count", assignments: [], existingProperty: null },
+        { id: "inventory", displayName: "Inventory", assignments: [] },
+        { id: "camera", displayName: "Camera policy", assignments: [], cameraBlocked: current && changed },
+      ]
+      const Items = Object.fromEntries(policies.map(item => {
+        if (current) item.newGraphProperty = null
+        const file = item.id + ".json"
+        blobs.set(origin + backupStoragePath(row.id + "/" + folder + "/" + file), item)
+        return [folder + "/" + item.id, { file, hash: snapshotHash(item), sha256: sha(JSON.stringify(item)) }]
+      }))
+      blobs.set(origin + backupStoragePath(row.id + "/metadata.json"), {
+        BackupFolder: row.id, TenantId: TENANT_A, Status: row.status, CompletedAt: row.timestamp, Items,
+      })
+    }
+    const comparison = await service.preview({ ...request, folders: [folder], compareTo: earlier }, randomUUID())
+    expect(comparison.sections.find(s => s.folder === folder)).toMatchObject({ status: "complete", count: Number(changed) })
+    await service.save(comparison.handle, "docx", false)
+    const text = await docxText(output())
+    expect(text).not.toMatch(/Top-level properties omitted|Inventory only|newGraphProperty/)
+    expect(text.includes("Changed · Camera policy")).toBe(changed)
+    const evidence = await service.evidence(batch[0], randomUUID())
+    await service.save(evidence.handle, "zip", true)
+    const zip = await JSZip.loadAsync(output())
+    const report = JSON.parse(await zip.file("comparison.json")!.async("string"))
+    expect(report.comparison).toContainEqual({ folder, status: "complete", changes: changed ? [expect.objectContaining({ change: "changed" })] : [] })
+    expect(pdfText(await zip.file("summary.pdf")!.async("nodebuffer"))).toContain("changed: " + Number(changed))
+  })
+
   it.each([false, true])("isolates real target changes from v1/v2 name resolution and reordered settings in DOCX and evidence ZIP (retargeted %s)", async retargeted => {
     const { service, blobs, api, output } = fixture("msp")
     const folder = "ConfigurationPolicies"
     const caFolder = "ConditionalAccessPolicies"
     const folders = [folder, caFolder]
-    const snapshots = [
-      { id: earlier, timestamp: "2026-12-09T12:05:00.000Z", owned: true, status: "Success" },
-      { id: backupId, timestamp, owned: true, status: "Success" },
-    ]
     api.mockImplementation(async () => Response.json({ backups: snapshots }))
     const origin = "https://" + localStorageAccountName(TENANT_A) + ".blob.core.windows.net/"
     for (const row of snapshots) {

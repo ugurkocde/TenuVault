@@ -162,6 +162,11 @@ it("renders coverage limits and literal policy names from captured configuration
     snapshots: new Map<string, Item[]>([["DeviceConfigurations", [
       { id: "p", displayName: "Win <Prod> policy", cameraBlocked: true, assignments: [], clientSecret: "never-publish" },
       { id: "q", displayName: "password=never-publish", assignments: [] },
+    ]], ["GroupPolicyConfigurations", [
+      { id: "admx", displayName: "Administrative policy", assignments: [], definitionValues: [
+        { definition: { id: "def1" }, enabled: true, presentationValues: [{ value: "never-publish" }] },
+        { definition: { id: "def2" }, enabled: false, presentationValues: [{ value: "never-publish" }] },
+      ] },
     ]]]),
     groupNames: new Map(), signal: new AbortController().signal,
   })
@@ -177,6 +182,8 @@ it("renders coverage limits and literal policy names from captured configuration
     expect(text).toContain("Name withheld")
     expect(text).toContain("Camera blocked: true")
     expect(text).toContain("Top-level properties omitted: 1")
+    expect(text).toContain("Definition def1: true")
+    expect(text.match(/ADMX presentation values: Not documented/g)).toHaveLength(1)
     expect(text).not.toMatch(/clientSecret|never-publish|Warning:/)
   }
 })

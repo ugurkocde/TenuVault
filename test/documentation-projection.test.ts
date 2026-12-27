@@ -218,7 +218,7 @@ it("flags undocumented CA restrictions on the item and section without printing 
     const section = (await run({ ConditionalAccessPolicies: [{ ...blockPolicy, ...change }] })).sections[0]!
     expect(section.status).toBe("partial")
     expect(section.warnings).toHaveLength(1)
-    expect(JSON.stringify(section.items)).toContain("Policy scope or controls may be incomplete.")
+    expect(section.items[0]?.fields[0]).toEqual({ label: "Coverage", value: "Policy scope or controls may be incomplete.", coverage: true })
     expect(JSON.stringify(section)).not.toContain(canary)
   }
 })
@@ -233,9 +233,9 @@ it("distinguishes captured, withheld and absent names while keeping inventory co
   expect(section.items.map(i => i.name)).toEqual(["Win <Prod> policy", "Name withheld", "Name not captured"])
   expect(section.items[0]?.fields).toEqual([
     { label: "Camera blocked", value: "true" }, { label: "USB blocked", value: "false" },
-    { label: "Top-level properties omitted", value: "2" },
+    { label: "Top-level properties omitted", value: "2", coverage: true },
   ])
-  expect(section.items[1]?.fields).toContainEqual({ label: "Coverage", value: "Inventory only" })
+  expect(section.items[1]?.fields).toContainEqual({ label: "Coverage", value: "Inventory only", coverage: true })
   expect(JSON.stringify(section)).not.toMatch(/NEVER_PRINT_X92|privateKey/)
 })
 

@@ -88,13 +88,12 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
       visit(value[i], i)
     }
   }
-  function field(label: string, value: string, setting?: DocumentItem["fields"][number]["setting"]) {
+  function field(label: string, value: string, metadata: Omit<DocumentItem["fields"][number], "label" | "value"> = {}) {
     if (item.fields.length >= LIMIT) return warn(truncated)
-    item.fields.push(setting ? { label, value, setting } : { label, value })
+    item.fields.push({ label, value, ...metadata })
   }
   function referenceField(label: string, value: unknown, names: Names) {
-    if (item.fields.length >= LIMIT) return warn(truncated)
-    item.fields.push({ label, value: ref(value, names), referenceId: referenceId(value) })
+    field(label, ref(value, names), { referenceId: referenceId(value) })
   }
   function assign(value: string, ...identity: string[]) {
     if (item.assignments.length >= LIMIT) return warn(truncated)
@@ -128,8 +127,8 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     if (Array.isArray(value)) field(humanize(path) + " (count)", String(value.length))
     else values(humanize(path), value)
   }
-  if (Array.isArray(source.omaSettings)) field("OMA values", hidden)
-  if (folder === "BuiltInRoleAssignments") field("Role permissions", "Not fully captured")
+  if (Array.isArray(source.omaSettings)) field("OMA values", hidden, { coverage: true })
+  if (folder === "BuiltInRoleAssignments") field("Role permissions", "Not fully captured", { coverage: true })
   if (folder === "Groups" && Array.isArray(source.groupTypes)) {
     if (source.groupTypes.length > LIMIT) warn(truncated)
     else field("Dynamic membership", String(source.groupTypes.includes("DynamicMembership")))
@@ -315,7 +314,7 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     if (limited) {
       // Keep the caveat before any block control, even on a truncated policy.
       if (item.fields.length >= LIMIT) item.fields.pop()
-      item.fields.unshift({ label: "Coverage", value: "Policy scope or controls may be incomplete." })
+      item.fields.unshift({ label: "Coverage", value: "Policy scope or controls may be incomplete.", coverage: true })
     }
   }
 
@@ -328,7 +327,7 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     const settings = catalog?.catalog.settings
     const known = settings && Object.hasOwn(settings, definition) ? settings[definition] : undefined
     const identity = { definitionId: definition, parent }
-    const emit = (title: string, value: string) => field(title, value, identity)
+    const emit = (title: string, value: string) => field(title, value, { setting: identity })
     const label = path + " " + (text(known?.n) || definition)
     const sensitive = (entry?: Item) => entry?.isEncrypted === true || /secret|credential|encrypted|certificate|scriptcontent/i.test(idType(entry))
     if (isSecretKey(definition) || /passcode|pinvalue|privatekey|preshared|certificate|scriptcontent/i.test(definition) || sensitive(instance) || sensitive(wrapper)) return emit(label, hidden)
@@ -366,10 +365,17 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     if (typeof source.settingCount === "number" && Array.isArray(source.settings) && source.settingCount > source.settings.length) warn(incomplete)
   }
   if (folder === "ReusablePolicySettings") setting(source, "1", 0)
-  if (folder === "GroupPolicyConfigurations") each(source.definitionValues, entry => {
-    const row = object(entry)
-    field("Definition " + (id(object(row?.definition)?.id) || id(row?.definitionId) || "unknown"), scalar(row?.enabled) || "Unknown")
-  })
+  if (folder === "GroupPolicyConfigurations") {
+    let hasPresentationValues = false
+    each(source.definitionValues, entry => {
+      const row = object(entry)
+      const values = row?.presentationValues
+      if (Array.isArray(values)) hasPresentationValues ||= values.length > 0
+      else if (values != null) warn(incomplete)
+      field("Definition " + (id(object(row?.definition)?.id) || id(row?.definitionId) || "unknown"), scalar(row?.enabled) || "Unknown")
+    })
+    if (hasPresentationValues) field("ADMX presentation values", "Not documented", { coverage: true })
+  }
   if (folder === "EndpointSecurityIntents") each(source.settings, entry => {
     const row = object(entry)
     const definition = id(row?.definitionId)
@@ -384,8 +390,8 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     if (folder === "Groups") shown.add("groupTypes")
     if (folder === "AuthenticationMethodsPolicy") shown.add("authenticationMethodConfigurations")
     const omitted = Object.keys(source).filter(k => !k.includes("@odata.") && !shown.has(k)).length
-    if (omitted) field("Top-level properties omitted", String(omitted))
-    else if (!item.fields.length && !catalogPolicy) field("Coverage", "Inventory only")
+    if (omitted) field("Top-level properties omitted", String(omitted), { coverage: true })
+    else if (!item.fields.length && !catalogPolicy) field("Coverage", "Inventory only", { coverage: true })
   }
   return item
 }
