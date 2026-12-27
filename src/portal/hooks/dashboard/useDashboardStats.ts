@@ -3,7 +3,7 @@ import { moduleForFolder } from "../../../shared/services/modules"
 import type { ModuleId } from "../../../shared/services/modules"
 import { normalizeBackupStatus, backupHealth, backupSummary, latestComplete, type LiveBackupRun } from "~/lib/backup-health"
 import { useLicense, tenantLicense, tenantPlan } from "@desktop/lib/license"
-import { allows } from "../../../shared/plans"
+import { allowsAuditLog } from "../../../shared/plans"
 import { bridge } from "@desktop/lib/bridge"
 import { useQuery } from "@tanstack/react-query"
 import { useTenants } from "~/contexts/TenantContext"
@@ -239,8 +239,8 @@ export function useDashboardStats(selectedPeriod: string = "7d", tenantId?: numb
   const tenants = tenantId === undefined ? allTenants : allTenants.filter(t => t.id === tenantId)
   
   const auditAllowed = tenants.map((tenant) => {
-    const plan = tenantPlan(tenantLicense(license, tenant.credentials?.tenantId))
-    return plan !== null && allows(plan, "auditLog")
+    const entitlement = tenantLicense(license, tenant.credentials?.tenantId)
+    return allowsAuditLog(tenantPlan(entitlement), entitlement?.auditLog)
   })
   return useQuery({
     queryKey: ["dashboard-stats", tenants.map(t => t.id), selectedPeriod, auditAllowed],

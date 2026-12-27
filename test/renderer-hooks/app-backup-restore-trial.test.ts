@@ -39,7 +39,7 @@ const trialButton = () => [...document.querySelectorAll("button")].find(b => b.t
 it("offers and starts the trial of the destination when only the destination can start one", async () => {
   license.status = { hasKey: false, plan: null, tenantTrialsEnabled: true, tenants: [tenantStatus(source, true), tenantStatus(destination, false)] } as unknown as LicenseStatus
   await mount()
-  expect(document.body.textContent).toContain("Restoring into another tenant is included in TenuVault Pro and MSP for that tenant.")
+  expect(document.body.textContent).toContain("Restoring into another tenant is included in TenuVault Pro and Enterprise for that tenant.")
   expect(trialButton()).toBeDefined()
   await act(async () => trialButton()!.click())
   expect(api.startTenantTrial).toHaveBeenCalledExactlyOnceWith(destination)
@@ -48,7 +48,7 @@ it("offers and starts the trial of the destination when only the destination can
 it("does not offer the source tenant's trial when the destination cannot start one", async () => {
   license.status = { hasKey: false, plan: null, tenantTrialsEnabled: true, tenants: [tenantStatus(source, false), tenantStatus(destination, true)] } as unknown as LicenseStatus
   await mount()
-  expect(document.body.textContent).toContain("Restoring into another tenant is included in TenuVault Pro and MSP for that tenant.")
+  expect(document.body.textContent).toContain("Restoring into another tenant is included in TenuVault Pro and Enterprise for that tenant.")
   expect(trialButton()).toBeUndefined()
   expect(api.startTenantTrial).not.toHaveBeenCalled()
 })
@@ -57,15 +57,15 @@ it("offers the destination's trial, not the source's, in the plan dialog after t
   // The status the dialog opened with showed the destination on a Pro trial; the plan on record ended
   // before the restore reached the main process, and the next status offers both tenants a trial.
   license.status = { hasKey: false, plan: null, tenantTrialsEnabled: true, tenants: [tenantStatus(source, false), { ...tenantStatus(destination, false), activated: true, entitled: true, source: "trial", plan: "pro", trial: true }] } as unknown as LicenseStatus
-  api.restore.mockRejectedValue(new FeatureApiError("Restoring an App Backup installer into another tenant: included in TenuVault Pro and MSP. Upgrade on the License page.", 402, "appRestoreOtherTenant"))
+  api.restore.mockRejectedValue(new FeatureApiError("Restoring an App Backup installer into another tenant: included in TenuVault Pro and Enterprise. Upgrade on the License page.", 402, "appRestoreOtherTenant"))
   await mount()
-  expect(document.body.textContent).not.toContain("Restoring into another tenant is included in TenuVault Pro and MSP for that tenant.")
+  expect(document.body.textContent).not.toContain("Restoring into another tenant is included in TenuVault Pro and Enterprise for that tenant.")
   await act(async () => (document.querySelector('input[type="checkbox"]') as HTMLInputElement).click())
   license.status = { hasKey: false, plan: null, tenantTrialsEnabled: true, tenants: [tenantStatus(source, false), tenantStatus(destination, false)] } as unknown as LicenseStatus
   await act(async () => [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === "Restore unassigned app")!.click())
   expect(api.restore).toHaveBeenCalledOnce()
   expect(api.restore.mock.calls[0]?.[3]).toBe(destination)
-  const dialog = [...document.querySelectorAll('[role="dialog"]')].find(d => d.textContent?.includes("Included in TenuVault Pro and MSP"))
+  const dialog = [...document.querySelectorAll('[role="dialog"]')].find(d => d.textContent?.includes("Included in TenuVault Pro and Enterprise"))
   expect(dialog).toBeDefined()
   const dialogTrial = [...dialog!.querySelectorAll("button")].find(b => b.textContent?.trim() === "Try Pro free")
   expect(dialogTrial).toBeDefined()

@@ -30,7 +30,7 @@ import { backupDate, backupDuration } from "~/lib/backup-job-display"
 import { statusKind, statusLabel, TRIGGER_LABEL, type BackupSummary, type BackupTenant, type StatusKind } from "~/components/backup/types"
 import { BackupSchedulePanel } from "@desktop/components/BackupSchedulePanel"
 import { RunBackupDialog } from "@desktop/components/RunBackupDialog"
-import { useLicense, useTenantPlan } from "@desktop/lib/license"
+import { tenantLicense, useLicense, useTenantPlan } from "@desktop/lib/license"
 import { otherTenantOfLicense } from "../../../../shared/other-tenant-restore"
 import { useBackupList } from "@desktop/lib/backup-list"
 import { bridge } from "@desktop/lib/bridge"
@@ -41,7 +41,7 @@ import { LegacySealedBackupsNotice } from "@desktop/components/LegacySealedBacku
 import { DamagedBackupFilesNotice } from "@desktop/components/DamagedBackupFilesNotice"
 import type { BackupRetention } from "../../../../shared/ipc"
 import { retentionBackupTime, selectRetentionTiers } from "../../../../shared/backup-retention"
-import { allows } from "../../../../shared/plans"
+import { allows, allowsAuditLog } from "../../../../shared/plans"
 import { compareBackupServices } from "../../../../shared/services/presentation"
 import { typeForFolder, type Item } from "../../../../shared/intune/registry"
 import { autopilotDevicesCsv } from "../../../../shared/intune/autopilot-devices"
@@ -220,6 +220,7 @@ export default function BackupRestorePage() {
     .map((entry) => ({ tenantId: entry.credentials!.tenantId, appId: entry.credentials!.appId, name: entry.name, domain: entry.domain }))
   // Pro restores into the other tenant of its license, by the rule the main process enforces.
   const licenseStatus = useLicense().status
+  const auditLog = licenseStatus ? tenantLicense(licenseStatus, sharedTenant)?.auditLog : undefined
   const sourceTenantId = selectedTenant?.credentials?.tenantId
   const otherTenant = plan !== "pro" ? undefined : sourceTenantId && licenseStatus
     ? copyCandidates.find((candidate) => otherTenantOfLicense(licenseStatus.tenants, sourceTenantId, candidate.tenantId)) ?? null
@@ -605,7 +606,7 @@ export default function BackupRestorePage() {
               onDownloadOrdinary={offerOrdinary ? () => void download(selected, true) : undefined}
               onExportDevices={() => void exportDevices(selected)}
               onRestore={() => restore(selected)}
-              auditTenant={plan && allows(plan, "auditLog") ? tenant : null}
+              auditTenant={allowsAuditLog(plan, auditLog) ? tenant : null}
             />
           )}
         </div>

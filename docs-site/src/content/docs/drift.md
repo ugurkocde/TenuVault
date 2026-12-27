@@ -139,8 +139,8 @@ For **modified** and **deleted** policies that were not reverted yet, the expand
 
 | Button | What it does | Plans |
 | --- | --- | --- |
-| **Revert** (modified policies) | Puts the existing policy back to its backed-up version. The current settings are overwritten and reach devices at their next check-in. Assignments stay as they are. | Pro and MSP |
-| **Recreate** (deleted policies) | Recreates the policy from the backup under its original name. Assignments are not restored. | Pro and MSP |
+| **Revert** (modified policies) | Puts the existing policy back to its backed-up version. The current settings are overwritten and reach devices at their next check-in. Assignments stay as they are. | Pro and Enterprise |
+| **Recreate** (deleted policies) | Recreates the policy from the backup under its original name. Assignments are not restored. | Pro and Enterprise |
 | **Restore previous version as copy** (modified policies) | Creates a new, unassigned policy with the "[Restored]" prefix and the backed-up settings. The current policy stays intact. | All plans |
 | **Restore as copy** (deleted policies) | Creates the deleted policy again as a new, unassigned policy with the "[Restored]" prefix | All plans |
 
@@ -179,7 +179,7 @@ The file is named after the tenant and the two compared backups, for example `dr
 
 ## Check drift across tenants
 
-With MSP, you can check all tenants at once:
+With Enterprise, you can check all tenants at once:
 
 1. Open **Tenants** and switch to the list view.
 2. In the **Drift** column header, click **Check all**.
@@ -195,7 +195,7 @@ Backup History uses the same comparison coverage as **View Changes**. When there
 
 ## Plan requirements
 
-| Feature | Community | Pro | MSP |
+| Feature | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Drift detection and export | Yes | Yes | Yes |
 | Restore a copy from a drift | Yes | Yes | Yes |

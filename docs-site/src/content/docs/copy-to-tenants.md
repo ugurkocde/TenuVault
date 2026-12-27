@@ -23,12 +23,12 @@ Copy to Tenants works like [Dev to Prod](/changes/#dev-to-prod), with more than 
 
 ## What your plan includes
 
-| | Community | Pro | MSP |
+| | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Copy settings to other tenants | | Yes, one target per run | Yes |
 
-* A copy with one target can run between any two connected tenants with Pro, a Pro trial or MSP. Each tenant can have its own license.
-* A copy with several targets needs **MSP** on every tenant in the run.
+* A copy with one target can run between any two connected tenants with Pro, a Pro trial or Enterprise. Each tenant can have its own license.
+* A copy with several targets needs **Enterprise** on every tenant in the run.
 * **Community** sees a preview of what Copy to Tenants does, with **See plans**.
 
 When the selected tenant's plan does not include Copy to Tenants, the **Copy to Tenants** entry in the sidebar shows a **Pro** badge. It still opens the page. See [Plans and features](/licensing/).
@@ -41,7 +41,7 @@ The page leads you through four steps: **Choose settings**, **Choose targets**, 
 
 ### 1. Choose settings
 
-1. Choose the **Source tenant**. It starts as the tenant selected in the tenant switcher; you can choose any connected tenant whose plan includes Copy to Tenants (Pro or MSP).
+1. Choose the **Source tenant**. It starts as the tenant selected in the tenant switcher; you can choose any connected tenant whose plan includes Copy to Tenants (Pro or Enterprise).
 2. Choose a policy type: **Settings Catalog**, **Compliance**, **Endpoint security**, **Device configuration**, **PowerShell scripts**, **macOS scripts**, **Remediations** or **Feature updates**. Policies are read live from the source tenant; placeholder rows show while they load, and each status appears as soon as it is read.
 3. Tick the policies to copy. You can select policies of several types; the type buttons show how many you selected of each. Each policy shows its status:
    * **Not copied yet**: no earlier copy wrote this policy to a target you can choose.
@@ -65,7 +65,7 @@ The status is read again when you start a new copy, after a copy or rollback fin
 Every other connected tenant shows as a card with its name and domain.
 
 * Click a card to choose it. A card shows **N policies linked** when earlier copies from this source wrote policies to it.
-* Targets that can be chosen only one at a time show **Available on Pro**. You can choose several targets together when the source and all selected targets have MSP.
+* Targets that can be chosen only one at a time show **Available on Pro**. You can choose several targets together when the source and all selected targets have Enterprise.
 * A tenant whose plan does not include Copy to Tenants, or that you are not signed in to, cannot be chosen.
 
 To copy assignment targeting, turn on **Include assignments**. This is off by default. With it off, new copies are unassigned and linked policies keep their current assignments. With it on, a linked policy’s current assignments are replaced by the reviewed source assignments.

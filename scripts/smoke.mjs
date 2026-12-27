@@ -956,10 +956,10 @@ await check("framework catalog includes native providers, CIS Benchmarks by plan
   assert(await waitForText("SOC 2"), "SOC 2 reference missing")
   assert(await waitForText("UK MOD Def Stan 05-138"), "Def Stan reference missing")
   assert(await waitForText("Cyber Essentials"), "Cyber Essentials missing")
-  // CIS Benchmarks is a Pro and MSP feature: the catalog opens it and names the plans.
+  // CIS Benchmarks is a Pro and Enterprise feature: the catalog opens it and names the plans.
   assert(await evaluate(`document.querySelectorAll('main a[href="#/portal/frameworks/cis-benchmarks"]').length > 0`), "CIS Benchmarks catalog entry does not open the CIS page")
-  assert(await waitForText("Pro and MSP · Delivered benchmark packs"), "CIS Benchmarks catalog entry does not name the plans")
-  // The sidebar always has the entry and it always opens the CIS page; without a Pro or MSP plan it carries the plan badge.
+  assert(await waitForText("Pro and Enterprise · Delivered benchmark packs"), "CIS Benchmarks catalog entry does not name the plans")
+  // The sidebar always has the entry and it always opens the CIS page; without a Pro or Enterprise plan it carries the plan badge.
   const sidebarCis = `[...document.querySelectorAll('nav[aria-label="Main navigation"] a, nav[aria-label="Main navigation"] button')].find(item => item.textContent.includes("CIS Benchmarks"))`
   assert(await evaluate(`Boolean(${sidebarCis})`), "CIS Benchmarks sidebar entry missing")
   assert(await evaluate(`(() => { const item = ${sidebarCis}; return item.tagName === "A" && item.getAttribute("href") === "#/portal/frameworks/cis-benchmarks" && ["CIS Benchmarks", "CIS BenchmarksPro"].includes(item.textContent.trim()) })()`), "CIS Benchmarks sidebar entry is not a link to the CIS page")
@@ -1158,7 +1158,7 @@ await check("App Backup keeps stored access independent of sign-in and exposes g
   await go("#/portal/app-backup", "Installer backups from Intune")
   await assertPageInMain("Win32 and macOS apps in Intune", "App Backup")
   await go("#/portal/app-backup/versions", "Installer backups")
-  await assertPageInMain("Free on every plan. Restoring into another tenant needs Pro or MSP for that tenant.", "free App Backup")
+  await assertPageInMain("Free on every plan. Restoring into another tenant needs Pro or Enterprise for that tenant.", "free App Backup")
   assert(!(await evaluate(`document.body.innerText.includes("Choose your Community tenant") || document.body.innerText.includes("Try Pro free with no card or email")`)), "App Backup displayed license-selection or upgrade prompts")
   assert(await waitForText("No Intune backups yet"), "backup catalog did not load for signed-out configured tenant")
   assert(await evaluate(`typeof window.tenuvault.appSources.list === "function" && typeof window.tenuvault.appSources.export === "function" && typeof window.tenuvault.appSources.openFolder === "function" && typeof window.tenuvault.appSources.signIn === "function" && typeof window.tenuvault.appSources.capture === "function" && typeof window.tenuvault.appSources.captureProgress === "function" && typeof window.tenuvault.appSources.assignments === "function"`), "source IPC namespace missing")
@@ -2246,8 +2246,13 @@ await check("Local MCP explains cloud processing and refuses activation on Commu
 
 await check("paid roadmap screens explain their plan and the server refuses Community", async () => {
   // The sidebar entries of paid screens stay links; a plan without any of their screens adds the plan badge.
-  for (const [hash, name] of [["#/portal/audit", "Audit Log"], ["#/portal/governance", "Governance"], ["#/portal/changes", "Changes"], ["#/portal/operations", "Operations"]]) {
-    assert(await evaluate(`(() => { const link = document.querySelector('nav[aria-label="Main navigation"] a[href="${hash}"]'); return !!link && [${JSON.stringify(name)}, ${JSON.stringify(name + "Pro")}].includes(link.textContent.trim()) })()`), `${name} sidebar entry is not a link to its screen`)
+  for (const [hash, name, badge] of [
+    ["#/portal/audit", "Audit Log", "Enterprise"],
+    ["#/portal/governance", "Governance", "Pro"],
+    ["#/portal/changes", "Changes", "Pro"],
+    ["#/portal/operations", "Operations", "Pro"],
+  ]) {
+    assert(await evaluate(`(() => { const link = document.querySelector('nav[aria-label="Main navigation"] a[href="${hash}"]'); return !!link && [${JSON.stringify(name)}, ${JSON.stringify(name + badge)}].includes(link.textContent.trim()) })()`), `${name} sidebar entry is not a link to its screen`)
   }
   for (const [hash, title] of [["#/portal/governance", "Governance"], ["#/portal/changes", "Changes"], ["#/portal/operations", "Operations"], ["#/portal/baselines", "baselines"]]) {
     await go(hash, title)

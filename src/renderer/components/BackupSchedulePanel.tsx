@@ -252,7 +252,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           details={ui("settings.thisComputerComputerScheduleAnd", { computerSchedule: describeSchedule(current!), azureSchedule: describeCloudSchedule(cloud.config) })} />}
 
         {runnerKind === "azure" ? (
-          <CloudBackupSettings tenant={tenant} plan={plan} cloud={cloud} scopeVersion={scopeVersion} />
+          <CloudBackupSettings tenant={tenant} plan={plan} auditLog={license?.auditLog} cloud={cloud} scopeVersion={scopeVersion} />
         ) : (
         <>
 

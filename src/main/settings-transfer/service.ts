@@ -592,13 +592,13 @@ export class SettingsTransfer {
         const unit = key === "retentionMonths" ? "month" : "year"
         const describeCount = (count: number) => count === 0 ? "Off" : count === 1 ? `1 ${unit}` : `${count} ${unit}s`
         const note = [
-          "Applies to every tenant on this computer. Changing it needs Pro or MSP.",
+          "Applies to every tenant on this computer. Changing it needs Pro or Enterprise.",
           asDefault && DEFAULT_NOTE,
         ].filter(Boolean).join(" ")
         // Community keeps saved copies but cannot change them, as in Settings.
         const planBlocked = valid && !customRetention && value !== now
         items.push(this.item(id, label, describeCount(now), valid ? describeCount(value) : shown(value), valid && value === now && !asDefault, !valid ? NOT_VALID
-          : planBlocked ? "Monthly and yearly copies are included in Pro and MSP." : null, {
+          : planBlocked ? "Monthly and yearly copies are included in Pro and Enterprise." : null, {
           ...(!customRetention && { feature: "customRetention" as const }),
           note,
           state: [now, saved[key]],
@@ -646,7 +646,7 @@ export class SettingsTransfer {
       }
       const available = this.deps.branding.available()
       const brandingNote = branding && current ? changeNote(changedFields(current, branding, BRANDING_NAMES)) : undefined
-      items.push(this.item("app:pdfBranding", "PDF branding", describeBranding(current), branding ? describeBranding(branding) : "Not valid", !!branding && JSON.stringify(branding) === JSON.stringify(current), invalid ?? (available || (!!branding && JSON.stringify(branding) === JSON.stringify(current)) ? null : "PDF branding is included in Pro and MSP. No tenant on this computer has one of these plans."), {
+      items.push(this.item("app:pdfBranding", "PDF branding", describeBranding(current), branding ? describeBranding(branding) : "Not valid", !!branding && JSON.stringify(branding) === JSON.stringify(current), invalid ?? (available || (!!branding && JSON.stringify(branding) === JSON.stringify(current)) ? null : "PDF branding is included in Pro and Enterprise. No tenant on this computer has one of these plans."), {
         named: [current, branding].filter((entry) => entry?.companyName).map((entry) => describeBranding(entry)),
         ...(!invalid && !available && { feature: "pdfBranding" as const }),
         ...(brandingNote && { note: brandingNote }),
@@ -665,7 +665,7 @@ export class SettingsTransfer {
     if (tenant.notifications !== undefined && this.deps.notifications) {
       const licensed = allows(this.deps.plan(tenantId) ?? "community", "notifications")
       for (const entry of notificationImportItems(this.deps.notifications, tenantId, tenant.notifications)) {
-        const blocked = !entry.apply ? NOT_VALID : !licensed && !entry.same ? "Alert settings require Pro or MSP." : null
+        const blocked = !entry.apply ? NOT_VALID : !licensed && !entry.same ? "Alert settings require Pro or Enterprise." : null
         items.push(this.item(`${prefix}${entry.id}`, entry.label, entry.current, entry.next, entry.same, blocked, {
           ...(!licensed && !entry.same && { feature: "notifications" as const }),
           state: entry.state,
@@ -731,12 +731,12 @@ export class SettingsTransfer {
       const planBlocked = flexible && plan === "community" && !(current && sameRecurrence(current, schedule))
       const planUnknown = flexible && schedule.enabled && plan === null && !sameSchedule(current, schedule)
       items.push(this.item(`${prefix}schedule`, "Backup schedule", describeSchedule(current), schedule ? describeSchedule(schedule) : "Not valid", !!schedule && sameSchedule(current, schedule), !schedule ? NOT_VALID
-        : planBlocked ? "Daily and flexible schedules are included in Pro and MSP. Community includes one weekly time."
+        : planBlocked ? "Daily and flexible schedules are included in Pro and Enterprise. Community includes one weekly time."
         : planUnknown ? "The plan of this tenant is not known yet, so a flexible schedule cannot be turned on. Import the file again once TenuVault has checked the license." : null, {
         ...(planBlocked && { feature: "dailySchedule" as const }),
         // How the scheduler runs it on Community, so the preview does not promise more than happens.
         ...(plan === "community" && schedule && { note: here.storage?.kind === "azure"
-          ? "On Community, schedules of a tenant whose backups are in Azure storage are paused until it is on Pro or MSP."
+          ? "On Community, schedules of a tenant whose backups are in Azure storage are paused until it is on Pro or Enterprise."
           : flexible ? "On Community, this schedule runs once a week." : undefined }),
         warning: SCHEDULE_WARNING,
         state: [current, plan, here.storage?.kind],

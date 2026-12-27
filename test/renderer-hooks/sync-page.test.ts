@@ -427,7 +427,7 @@ describe("Sync page plans", () => {
     plan.current = "community"
     const container = await render()
     expect(container.querySelector('section[aria-label="Copy to Tenants preview"]')).not.toBeNull()
-    expect(container.textContent).toContain("Each copy goes to one tenant on Pro, a Pro trial or MSP. Copying to several tenants at once needs MSP on every tenant in the run.")
+    expect(container.textContent).toContain("Each copy goes to one tenant on Pro, a Pro trial or Enterprise. Copying to several tenants at once needs Enterprise on every tenant in the run.")
     expect(container.querySelector('ol[aria-label="Steps"]')).toBeNull()
     expect(container.querySelector('section[aria-label="Recent copies"]')).toBeNull()
     expect(container.querySelector('section[aria-label="Choose settings"]')).toBeNull()
@@ -452,7 +452,7 @@ describe("Sync page plans", () => {
     }
     await click(card(container, "Contoso Germany"))
     expect(card(container, "Contoso Germany").getAttribute("aria-pressed")).toBe("true")
-    expect(container.textContent).toContain("Each copy goes to one tenant on Pro, a Pro trial or MSP. Copying to several tenants at once needs MSP on every tenant in the run.")
+    expect(container.textContent).toContain("Each copy goes to one tenant on Pro, a Pro trial or Enterprise. Copying to several tenants at once needs Enterprise on every tenant in the run.")
     expect(container.textContent).not.toMatch(/upsell|upgrade now|unlock/i)
     await click(button(container, "See plans"))
     expect(opened).toEqual([["buy", { source: "sync-targets" }]])

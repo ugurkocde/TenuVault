@@ -11,7 +11,7 @@ Change reports cover saved Entra ID and Intune configuration. Conditional Access
 
 ## What your plan includes
 
-| Feature | Community | Pro | MSP |
+| Feature | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Generate change reports | No | Yes | Yes |
 | Save as PDF, Markdown or JSON | No | Yes | Yes |

@@ -5,7 +5,7 @@ import { CommunityChoicePendingError, CommunityLimitError } from "../../shared/p
 import { createHash, createPublicKey, randomUUID, verify, type KeyObject } from "node:crypto"
 import type { LicenseStatus, TenantLicenseStatus } from "../../shared/ipc"
 import { LICENSE_INSTALL_LIMIT, TRIAL_USED_MESSAGE } from "../../shared/constants"
-import { FEATURE_PLAN, type Feature, type Plan } from "../../shared/plans"
+import { allowsAuditLog, FEATURE_PLAN, type Feature, type Plan } from "../../shared/plans"
 import { networkFailure } from "../api/network-error"
 import type { KeyValueStore } from "../storage/secure-store"
 
@@ -21,7 +21,7 @@ import type { KeyValueStore } from "../storage/secure-store"
  * TenuVault works with several tenants at once, so every tenant gets its own activation:
  * one Polar activation per (installation, tenant) pair, created the first time the tenant
  * is used. The service decides whether the key covers another tenant (Pro: two tenants,
- * MSP: the subscription quantity) and limits each tenant to five installations.
+ * Enterprise: the subscription quantity) and limits each tenant to five installations.
  */
 
 interface Entitlement {
@@ -41,6 +41,7 @@ interface Entitlement {
   trial?: true
   /** Server-issued internal CIS claim for a validated internal license on an allowlisted installation. It enables Build Kit import only. */
   cis?: "internal"
+  auditLog?: false
 }
 
 // An activation either comes from this machine's license key, or, with source "tenant",
@@ -160,7 +161,7 @@ export const COMMUNITY_RECHECK_MS = 6 * 60 * 60_000
 const LAPSED = new Set(["not_found", "revoked", "disabled", "expired", "tenant_not_licensed", "activation_mismatch"])
 
 export const communityLimit = (tenantId: string) =>
-  `TenuVault Community covers one tenant, and it is used for tenant ${tenantId}. Add a Pro or MSP license on the License page to use more tenants.`
+  `TenuVault Community covers one tenant, and it is used for tenant ${tenantId}. Add a Pro or Enterprise license on the License page to use more tenants.`
 
 export const LICENSE_REQUIRED =
   "A TenuVault license is required for this tenant. Add your license key on the License page, or start a free trial."
@@ -292,6 +293,7 @@ export function decodeToken(token: string, publicKeys: readonly KeyObject[]): En
     if (payload.v === 2 && payload.trial !== undefined && payload.trial !== true) return null
     if (payload.v === 1) delete payload.trial
     if (payload.trial && payload.plan !== "pro" && payload.plan !== "msp") return null
+    if (payload.auditLog !== undefined && payload.auditLog !== false) return null
     if (payload.cis !== undefined && payload.cis !== "internal") return null
     return payload
   } catch {
@@ -858,7 +860,7 @@ export class LicenseService {
       return publicClient ? { ...choice, publicClientProof: proof } : { ...choice, idToken: proof }
     }
     // The legacy server preserves the mapping when sharing is requested without proof.
-    // Explicit true also avoids the MSP default of removing an existing mapping.
+    // Explicit true also avoids the Enterprise default of removing an existing mapping.
     const choice = publicClient ? { shareWithTenant: true } : share === undefined ? {} : { shareWithTenant: share }
     if (!clientId || !guidPattern.test(clientId) || (publicClient && !supported)) return choice
     const idToken = await this.idToken(tenantId)
@@ -2011,6 +2013,14 @@ export class LicenseService {
     return this.options.store.get(COMMUNITY_KEY) === tenant ? "community" : null
   }
 
+  /** Read the plan and audit claim together from the same current, verified token. */
+  auditLogAllowed(tenantId: string): boolean {
+    this.load()
+    const tenant = tenantId.toLowerCase()
+    const payload = this.tenantPresent(tenant) ? this.valid(tenant) : null
+    return allowsAuditLog(payload?.plan ?? null, payload?.auditLog)
+  }
+
   private async entitle(tenant: string): Promise<void> {
     const key = this.state?.key
     const current = () => key === this.state?.key && this.tenantPresent(tenant)
@@ -2259,6 +2269,7 @@ export class LicenseService {
         entitled: payload !== null,
         source,
         plan: payload?.plan ?? (communityTenant === tenantId ? "community" : null),
+        auditLog: payload?.auditLog,
         tenants: payload?.tenants ?? null,
         expiresAt: payload ? new Date(payload.exp * 1000).toISOString() : null,
         validUntil: tenantValidUntil,
@@ -2313,6 +2324,7 @@ export class LicenseService {
       offline: this.offline,
       message: this.message,
       plan: latest?.plan ?? null,
+      auditLog: latest?.auditLog,
       tenantLimit: latest?.tenants ?? null,
       trial: latestTrial,
       trialEndsAt: latestTrial ? new Date(latest!.keyExp! * 1000).toISOString() : null,

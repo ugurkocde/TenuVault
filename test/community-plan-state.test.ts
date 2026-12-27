@@ -22,7 +22,7 @@ describe("license chip state", () => {
   })
 
   it.each(["pro", "msp"] as const)("shows the %s plan name for an active key", (plan) => {
-    expect(licenseChipState({ ...status, hasKey: true, keyState: "active", plan, tenants: [{ ...tenant, activated: true, entitled: true, source: "key", plan }] })).toEqual({ label: plan === "msp" ? "MSP" : "Pro", tone: "neutral" })
+    expect(licenseChipState({ ...status, hasKey: true, keyState: "active", plan, tenants: [{ ...tenant, activated: true, entitled: true, source: "key", plan }] })).toEqual({ label: plan === "msp" ? "Enterprise" : "Pro", tone: "neutral" })
   })
 
   it("shows Organization for a tenant with a shared paid license", () => {

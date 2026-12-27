@@ -152,7 +152,7 @@ describe("sidebar plan badges for paid screens", () => {
     expect(sidebarLink(container, "/portal/sync").title).toBe("Copy settings from one tenant to others")
   })
 
-  it("marks Audit Log, Sync, Governance, Changes, Operations, Reports and Alerts with Pro for Community and keeps them links", async () => {
+  it("marks paid screens with their required plans for Community and keeps them links", async () => {
     licenseStatus.current = statusFor("community")
     selectTenant()
     const container = await render(createElement(DesktopLayout))
@@ -161,10 +161,18 @@ describe("sidebar plan badges for paid screens", () => {
       expect(link, name).not.toBeNull()
       expect(link.tagName).toBe("A")
       expect(link.getAttribute("aria-disabled")).toBeNull()
-      expect(link.textContent).toBe(`${name}Pro`)
+      expect(link.textContent).toBe(`${name}${href === "/portal/audit" ? "Enterprise" : "Pro"}`)
     }
     // Screens Community has carry no badge.
-    for (const href of ["/portal/dashboard", "/portal/tenants", "/portal/backup", "/portal/drift", "/portal/oib"]) expect(sidebarLink(container, href).textContent).not.toMatch(/Pro$|MSP$/)
+    for (const href of ["/portal/dashboard", "/portal/tenants", "/portal/backup", "/portal/drift", "/portal/oib"]) expect(sidebarLink(container, href).textContent).not.toMatch(/Pro$|Enterprise$/)
+  })
+
+  it("marks the audit log for restricted Pro, even when another tenant has access", async () => {
+    licenseStatus.current = { ...statusFor("pro"), tenants: [{ ...tenantEntry("t-1", "pro"), auditLog: false }, tenantEntry("t-2", "pro")] }
+    selectTenant()
+    const container = await render(createElement(DesktopLayout))
+    expect(sidebarLink(container, "/portal/audit").textContent).toBe("Audit LogEnterprise")
+    expect(sidebarLink(container, "/portal/sync").textContent).toBe("Copy to Tenants")
   })
 
   it("shows no badge on Pro or MSP, where every one of those screens is included", async () => {
@@ -221,7 +229,7 @@ describe("sidebar plan badges for paid screens", () => {
       document.body.replaceChildren()
       licenseStatus.current = { ...statusFor("community"), tenants: [] }
       const community = await render(createElement(DesktopLayout))
-      for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(community, href).textContent).toBe(`${name}Pro`)
+      for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(community, href).textContent).toBe(`${name}${href === "/portal/audit" ? "Enterprise" : "Pro"}`)
       expect(sidebarLink(community, "/portal/frameworks/cis-benchmarks").textContent).toBe("CIS BenchmarksPro")
     })
 
@@ -229,7 +237,7 @@ describe("sidebar plan badges for paid screens", () => {
       notSignedIn()
       licenseStatus.current = { ...statusFor("community"), tenants: [tenantEntry("t-1", "pro", false)] }
       const container = await render(createElement(DesktopLayout))
-      for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(container, href).textContent).toBe(`${name}Pro`)
+      for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(container, href).textContent).toBe(`${name}${href === "/portal/audit" ? "Enterprise" : "Pro"}`)
     })
   })
 
@@ -237,7 +245,7 @@ describe("sidebar plan badges for paid screens", () => {
     selectTenant()
     licenseStatus.current = { ...statusFor("msp"), tenants: [{ ...tenantEntry("t-1", "msp"), entitled: false }] }
     const container = await render(createElement(DesktopLayout))
-    for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(container, href).textContent).toBe(`${name}Pro`)
+    for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(container, href).textContent).toBe(`${name}${href === "/portal/audit" ? "Enterprise" : "Pro"}`)
     expect(sidebarLink(container, "/portal/frameworks/cis-benchmarks").textContent).toBe("CIS BenchmarksPro")
   })
 
@@ -300,7 +308,7 @@ describe("My baselines on the OpenIntuneBaseline page", () => {
     return [...container.querySelectorAll<HTMLAnchorElement>('a[href="/portal/baselines"]')].at(-1)!
   }
 
-  it("carries the Pro badge for Community and none on Pro, MSP or while pending", async () => {
+  it("carries the Pro badge for Community and none on Pro, Enterprise or while pending", async () => {
     selectTenant()
     licenseStatus.current = statusFor("community")
     expect((await link()).textContent).toBe("My baselinesPro")
@@ -379,15 +387,16 @@ describe("View All Activity on the dashboard", () => {
     return container.querySelector("button")!
   }
 
-  it("carries the Pro badge for Community and still opens the audit log", async () => {
+  it("carries the Enterprise badge for Community and still opens the audit log", async () => {
     const community = await button("community")
-    expect(community.textContent).toBe("View All ActivityPro")
+    expect(community.textContent).toBe("View All ActivityEnterprise")
     expect(community.disabled).toBe(false)
     act(() => community.click())
     expect(routerPush).toHaveBeenCalledWith("/portal/audit")
   })
 
   it("shows no badge on Pro, MSP or while the plan is not known", async () => {
+    expect((await render(createElement(ViewAllActivityButton, { plan: "pro", auditLog: false }))).textContent).toBe("View All ActivityEnterprise")
     expect((await button("pro")).textContent).toBe("View All Activity")
     expect((await button("msp")).textContent).toBe("View All Activity")
     expect((await button(null)).textContent).toBe("View All Activity")

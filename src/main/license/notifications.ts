@@ -33,8 +33,8 @@ function mspStatus(when: TrialEnd, name: string, date: string): string {
 }
 
 function nextSteps(plan: "pro" | "msp", canExtend: boolean): string {
-  if (plan === "msp") return canExtend ? say("Open TenuVault to get Pro or MSP, extend the trial or ask for an invoice.") : say("Open TenuVault to get Pro or MSP or ask for an invoice.")
-  return canExtend ? say("Open TenuVault to get Pro, extend the trial or ask for an invoice.") : say("Open TenuVault to get Pro or ask for an invoice.")
+  if (plan === "msp") return canExtend ? say("Open TenuVault to get Pro or Enterprise, extend the trial or request an Enterprise invoice.") : say("Open TenuVault to get Pro or Enterprise or request an Enterprise invoice.")
+  return canExtend ? say("Open TenuVault to get Pro or extend the trial.") : say("Open TenuVault to get Pro.")
 }
 
 export function notifyTenantTrial(name: string, ended: boolean, openWindow: () => BrowserWindow | null, end = Date.now() + 86400_000, canExtend = true, plan: "pro" | "msp" = "pro"): boolean {

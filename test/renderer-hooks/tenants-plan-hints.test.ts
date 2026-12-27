@@ -64,7 +64,7 @@ describe("Tenants page plan hints", () => {
   it("names MSP next to the bulk selection help for plans without actions across several tenants", async () => {
     for (const plan of ["community", "pro"] as const) {
       licenseStatus.current = statusFor(plan)
-      expect(selectionHelp(await renderPage()), plan).toBe("Select tenants to back up or tag several at onceBacking up several at onceMSP")
+      expect(selectionHelp(await renderPage()), plan).toBe("Select tenants to back up or tag several at onceBacking up several at onceEnterprise")
       document.body.replaceChildren()
     }
   })
@@ -93,10 +93,10 @@ describe("Tenants page plan hints", () => {
     const container = await renderPage()
     await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="List view"]')!.click())
     const checkAll = [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent?.startsWith("Check all"))!
-    expect(checkAll.textContent).toBe("Check allMSP")
-    expect(checkAll.title).toBe("Actions across several tenants: included in TenuVault MSP. Upgrade on the License page.")
+    expect(checkAll.textContent).toBe("Check allEnterprise")
+    expect(checkAll.title).toBe("Actions across several tenants: included in TenuVault Enterprise. Upgrade on the License page.")
     await act(async () => checkAll.click())
-    expect(document.body.textContent).toContain("Actions across several tenants: included in TenuVault MSP.")
+    expect(document.body.textContent).toContain("Actions across several tenants: included in TenuVault Enterprise.")
   })
 })
 

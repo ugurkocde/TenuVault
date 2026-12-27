@@ -116,7 +116,7 @@ export function feedbackTextProblem(text: string): string | undefined {
 }
 
 export function feedbackPlanLabel(plan: FeedbackPlan): string {
-  return plan === "msp" ? "MSP" : plan === "pro" ? "Pro" : plan === "community" ? "Community" : "No license"
+  return plan === "msp" ? "Enterprise" : plan === "pro" ? "Pro" : plan === "community" ? "Community" : "No license"
 }
 
 export function feedbackOsLabel(context: Pick<FeedbackContext, "os" | "osVersion">): string {

@@ -265,8 +265,10 @@ effect with the next release that contains it. Call it out in that release's not
 docs-site plan tables saying "from the next release" until the stable release ships. Merged
 changes reach nightly users first.
 
-The audit log (viewing, searching, exporting and removing old entries) is Pro and MSP. Every
-plan records events; Community sees a locked preview on the Audit Log page.
+Every plan records events. Enterprise includes audit log access and the Intune audit archive.
+Existing Pro subscriptions retain both until the end of their current term. Check the locked
+Enterprise preview on Community and on Pro with a signed `auditLog: false` claim. Verify that a
+Pro token without the claim can still read, search, export, remove old entries and archive events.
 
 ## Verify the local MCP server
 
@@ -414,7 +416,7 @@ Backups that only skip types for missing access count as successful and still sh
 
 - Directory restore opt-in adds only the admitted operation scopes and the read scopes needed for protection. Backup, Backup Reader provisioning, allowlist and renewal remain unchanged. Account state, recycle recovery, invitations, licenses, Microsoft 365 groups, dynamic rules, privileged groups and nested principals remain blocked. Recreated identities get new IDs and need reference review; recreated users need sign-in setup in Entra.
 
-- Directory restore for eligible Entra ID groups requires Pro or MSP.
+- Directory restore for eligible Entra ID groups requires Pro or Enterprise.
 
 - Settings, Storage and recovery now saves designated recovery account IDs per tenant and shows guarded restore results, saved reference reports and read-back reconciliation. Guarded history has no manual outcome reset. Protected identity resolution includes group members, group owners and PIM eligibility; incomplete safety reads block a future identity write.
 
@@ -520,7 +522,7 @@ Put these in the next stable release's notes, then remove them here.
 - **Restore capability.** Every type has a restore capability, and a type without one is never
   written to a tenant by restore, revert, change sets, Sync, baselines or the copy to another
   tenant. Every type of earlier versions keeps what it could do.
-- **Recovery drill copies.** A recovery drill (new in 0.6, Pro; MSP for a drill into another
+- **Recovery drill copies.** A recovery drill (new in 0.6, Pro; Enterprise for a drill into another
   tenant) names its copies `[Drill] <name>`, also in another tenant, where a normal copy keeps the
   original name. **Delete drill copies** deletes only the IDs the drill recorded, and only while
   the name still starts with `[Drill] `, so a renamed copy is kept. Versions before 0.6 have no

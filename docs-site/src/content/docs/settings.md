@@ -5,9 +5,9 @@ description: Every control on the Settings page, what it does and when to use it
 
 **Settings** holds sign-in, backup storage, encryption, background backups, notifications, PDF branding, import and export, and updates for this computer. Open it from the bottom of the sidebar.
 
-Choose a section in the list on the left to open it: **Sign-in**, **Services and permissions**, **Storage and recovery**, **Background backups**, **Notifications**, **PDF branding**, **Import and export**, **Updates**, **Appearance** and **About**. One section shows at a time, starting with **Sign-in**. When no tenant on this computer is on Pro or MSP, **Notifications** and **PDF branding** carry a **Pro** badge in the list; both sections still open. **Notifications** links to the [Alerts](/notifications/) page in the sidebar, where alerts, channels, change watching and deliveries are set up. On a narrow window the list becomes a row above the section.
+Choose a section in the list on the left to open it: **Sign-in**, **Services and permissions**, **Storage and recovery**, **Background backups**, **Notifications**, **PDF branding**, **Import and export**, **Updates**, **Appearance** and **About**. One section shows at a time, starting with **Sign-in**. When no tenant on this computer is on Pro or Enterprise, **Notifications** and **PDF branding** carry a **Pro** badge in the list; both sections still open. **Notifications** links to the [Alerts](/notifications/) page in the sidebar, where alerts, channels, change watching and deliveries are set up. On a narrow window the list becomes a row above the section.
 
-Settings apply to this profile. Use [Import and export](#import-and-export) to give another admin a settings file or keep a copy. Admins who choose the same Azure Storage account share backups and the audit log. Each computer keeps its own settings.
+Settings apply to this profile. Use [Import and export](#import-and-export) to give another admin a settings file or keep a copy. Admins who choose the same Azure Storage account share backups. They can also read the shared audit history if their tenant has [audit log access](/audit-log/). Each computer keeps its own settings.
 
 ## Appearance
 
@@ -42,7 +42,7 @@ If no tenant is connected, the card shows **No tenants yet.** with a link to **S
 2. Choose the new location. For Azure, choose the **Storage account** and select **Check access** until it shows **Access confirmed**.
 3. Select **Save**. TenuVault confirms with **Backups for &lt;tenant&gt; now go to &lt;location&gt;.**
 
-New backups go to the location you choose. Existing backups stay where they are and are only listed while that location is selected. Azure storage needs the Pro or MSP plan. For the options and errors, see [Choose where backups are stored](/getting-started/choose-storage/).
+New backups go to the location you choose. Existing backups stay where they are and are only listed while that location is selected. Azure storage needs the Pro or Enterprise plan. For the options and errors, see [Choose where backups are stored](/getting-started/choose-storage/).
 
 To add or remove tenants, use **Tenants**. See [Manage tenants](/tenants/).
 
@@ -159,7 +159,7 @@ Use the admin center named in the confirmation to check the target tenant before
 
 <!-- nightly-0.7 -->
 
-Starting with 0.7.0, Pro and MSP can send encrypted copies to a separate folder, a network share or Amazon S3. Select a tenant and save its recovery key separately. Choose a destination and confirm it. Folder destinations must support atomic hard links. Use NTFS or a compatible network share. TenuVault creates a small `.check` file and reads it back. The file stays there. Grant permission to remove temporary files on folders and shares. S3 does not require object deletion rights.
+Starting with 0.7.0, Pro and Enterprise can send encrypted copies to a separate folder, a network share or Amazon S3. Select a tenant and save its recovery key separately. Choose a destination and confirm it. Folder destinations must support atomic hard links. Use NTFS or a compatible network share. TenuVault creates a small `.check` file and reads it back. The file stays there. Grant permission to remove temporary files on folders and shares. S3 does not require object deletion rights.
 
 Desktop copies cover new, successful backups made in that profile. For both desktop and shared Windows schedules, types the Backup Reader skips because it lacks an optional permission stay listed as unread. Those exclusions alone do not make the service report **Partial** or prevent a copy, and neither does Windows 365 (available in TenuVault 0.7 or later) without a license or, for the Backup Reader, without its permission. A failed or incomplete read or any other skipped type prevents a copy. TenuVault also excludes item retries, old backups and Azure Automation runs. [Shared Windows schedules](/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer) have their own destination and recovery key.
 
@@ -181,7 +181,7 @@ Clear the checkbox to stop closed-app backups. If Settings reports an error, sel
 
 ### Backup Reader
 
-Below the Background backups card, the **Backup Reader** card sets up the optional read-only identity that keeps scheduled backups running when a Conditional Access sign-in frequency policy ends your Microsoft session. It is available on Pro and MSP in the installed Windows and macOS apps, per tenant and per computer. When several tenants are connected, a **Tenant** selector appears at the top of the card.
+Below the Background backups card, the **Backup Reader** card sets up the optional read-only identity that keeps scheduled backups running when a Conditional Access sign-in frequency policy ends your Microsoft session. It is available on Pro and Enterprise in the installed Windows and macOS apps, per tenant and per computer. When several tenants are connected, a **Tenant** selector appears at the top of the card.
 
 Setup cannot be finished in the app alone: an Entra administrator creates the app registration with a script, and for Azure backups an Azure administrator grants the storage role. The card walks through your half in order (**Set up the Backup Reader**, **Save certificate**, copy or save the setup script and the request for your administrator, enter the application ID, **Verify**) and afterwards shows the application ID, the certificate with the thumbprint Entra ID shows, its expiry, the verified permissions and confidence checks (last read test, storage check and last run), with **Test now**, **Renew certificate**, **Verify again** and **Remove**. The **Setup guide** link at the top of the card opens the full guide in every state. From 30 days before the certificate expires, the card shows a warning. When the reader's permissions in Entra ID differ from the ones you verified, the card says what was added or removed and asks you to verify again; scheduled backups keep running with the verified permissions meanwhile.
 
@@ -202,11 +202,11 @@ The menu bar or tray icon menu has **Open TenuVault**, **Back up all tenants now
 
 Sets how long backups are kept: **7 days**, **14 days**, **30 days**, **60 days**, **90 days**, **180 days**, **365 days** or **Forever**. Default: **30 days**. The setting applies to every tenant on this computer.
 
-* On Pro and MSP, **Monthly copies** and **Yearly copies** keep one complete backup per month or year after this period. **0** turns them off. The copies stay when a plan ends; changing the numbers needs Pro or MSP. See [Monthly and yearly copies](/backups/storage/#monthly-and-yearly-copies).
+* On Pro and Enterprise, **Monthly copies** and **Yearly copies** keep one complete backup per month or year after this period. **0** turns them off. The copies stay when a plan ends; changing the numbers needs Pro or Enterprise. See [Monthly and yearly copies](/backups/storage/#monthly-and-yearly-copies).
 * Expired backups are deleted after each successful backup. The newest backup is always kept.
 * If a backup is incomplete, no older backups are deleted.
 * A backup that is the newest copy of a type that later backups left out is kept.
-* Community tenants keep all backups for up to 30 days, even if you choose a longer period or **Forever**. Pro and MSP tenants keep what you choose.
+* Community tenants keep all backups for up to 30 days, even if you choose a longer period or **Forever**. Pro and Enterprise tenants keep what you choose.
 * When every connected tenant is on Community, periods longer than 30 days and **Forever** are marked Pro and cannot be chosen. If a longer period was saved earlier, Settings shows the saved choice and the 30 days that take effect on Community.
 
 See [Backup storage and retention](/backups/storage/) and [Schedule backups](/backups/schedules/).
@@ -237,7 +237,7 @@ See [Backup storage and retention](/backups/storage/) and [Schedule backups](/ba
 
 The OpenIntuneBaseline reports print through the app's built-in Chromium engine, so tenant and policy names in any script, such as Japanese or Cyrillic, print as recorded. Framework, policy pack and CIS reports use a built-in PDF font that prints Western European characters only.
 
-PDF branding needs the Pro or MSP plan. It applies to the reports of tenants on Pro or MSP: TenuVault checks the plan of the report's tenant every time it generates a PDF, so a report of a Community tenant keeps the TenuVault design even when branding is saved. When no tenant on this computer is on Pro or MSP, the section shows a **Pro** badge and the fields are disabled; branding saved under an earlier plan is kept but not applied until a tenant is on Pro or MSP again.
+PDF branding needs the Pro or Enterprise plan. It applies to the reports of tenants on Pro or Enterprise: TenuVault checks the plan of the report's tenant every time it generates a PDF, so a report of a Community tenant keeps the TenuVault design even when branding is saved. When no tenant on this computer is on Pro or Enterprise, the section shows a **Pro** badge and the fields are disabled; branding saved under an earlier plan is kept but not applied until a tenant is on Pro or Enterprise again.
 
 Branded reports are fully white label: they carry no TenuVault name or logo. What stays as published is license and attribution text, such as the Elastic License 2.0 notice of the framework mappings, publisher terms (CC BY 4.0, Open Government Licence, NIST) and the OpenIntuneBaseline GPL-3.0 attribution. Tenant data is always printed exactly as recorded: a policy, group or setting value that contains the word TenuVault keeps it. Report notices that name the tool, such as **Independent TenuVault configuration comparison**, name your company instead, and the OpenIntuneBaseline reports leave out the **Generated by** row.
 
@@ -311,7 +311,7 @@ Where the backups of a connected tenant are stored is shown for information only
 
 | The review shows | Why |
 | --- | --- |
-| A **Pro** badge on PDF branding | No tenant on this computer is on Pro or MSP. |
+| A **Pro** badge on PDF branding | No tenant on this computer is on Pro or Enterprise. |
 | A **Pro** badge on a daily schedule | The tenant is on Community, which runs weekly schedules. A tenant that already has a daily schedule keeps it. |
 | **The plan of this tenant is not known yet** | TenuVault has not checked the tenant's license yet, so it does not turn on a new daily schedule. Import the file again later. |
 | **Updates on this computer are managed by your organization.** | An administrator set automatic updates by policy, so neither **Download and install updates automatically** nor **Get nightly builds** is changed. See [Deploy TenuVault in your organization](/deploy/#control-automatic-updates). |

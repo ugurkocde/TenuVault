@@ -67,7 +67,7 @@ function openExternalLink(event: MouseEvent<HTMLAnchorElement>, url: string) {
 }
 
 /**
- * For buyers who cannot pay by card: yearly plans by quote, purchase order and invoice,
+ * For buyers who cannot pay by card: Enterprise by quote, purchase order and invoice,
  * requested by email, as on the pricing page.
  */
 function InvoiceNote() {

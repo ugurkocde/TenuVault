@@ -72,12 +72,13 @@ it("does not offer an extension when the ended trial cannot be extended", () => 
   notifyTenantTrial("Contoso", true, () => null, noticeEnd, false)
   expect(state.options.body).toContain("ended on")
   expect(state.options.body).not.toContain("extend the trial")
-  expect(state.options.body).toContain("get Pro or ask for an invoice")
+  expect(state.options.body).toContain("get Pro.")
+  expect(state.options.body).not.toContain("invoice")
 })
 
 it("offers both plans when an MSP trial ends", () => {
   notifyTenantTrial("Contoso", true, () => null, noticeEnd, false, "msp")
   expect(state.options.title).toBe("Your trial ended")
   expect(state.options.body).toContain("Your trial for Contoso ended")
-  expect(state.options.body).toContain("get Pro or MSP")
+  expect(state.options.body).toContain("get Pro or Enterprise")
 })

@@ -5,7 +5,7 @@ description: Let TenuVault read a tenant with a certificate or managed identity,
 
 By default TenuVault works as you, the signed-in administrator. With **app sign-in**, it reads a tenant with a separate, read-only app identity instead. An administrator signs in only to restore or change something, and that sign-in ends by itself.
 
-App sign-in is optional and set per tenant. It needs **Pro or MSP** and the installed Windows or macOS app.
+App sign-in is optional and set per tenant. It needs **Pro or Enterprise** and the installed Windows or macOS app.
 
 ## What changes
 

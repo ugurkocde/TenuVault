@@ -210,7 +210,7 @@ An alert that cannot send changes says so on its row with **Not sending changes*
 
 **Alert me about changes to this policy** in [Drift detection](/drift/), and the bell next to a changed item in a backup's changes, open a new alert for that one policy, sending each of its changes on its own.
 
-**Copy to other tenants** (MSP) copies alerts to other connected tenants. Each copy sends to that tenant's channels of the same kind: Teams to its Teams channels, email to its email channels. A tenant that already has an alert with the same name keeps its own, and a copy is turned off when the tenant has no matching channel yet.
+**Copy to other tenants** (Enterprise) copies alerts to other connected tenants. Each copy sends to that tenant's channels of the same kind: Teams to its Teams channels, email to its email channels. A tenant that already has an alert with the same name keeps its own, and a copy is turned off when the tenant has no matching channel yet.
 
 **Check the last 7 days** in the alert dialog reads the Intune and Conditional Access audit logs and lists what the alert, as it is in the dialog, would have sent for the changes of the last week, planned per check interval as change watching would. Nothing is sent and the change watching positions do not move. It uses the change watching filters (audit categories and changes made by TenuVault itself) and needs a sign-in to the tenant.
 
@@ -384,7 +384,7 @@ To upgrade an existing Azure watcher to runbook 1.7.0, rerun the current setup s
 
 The file contains the alert rules, destination channel IDs, actor visibility, change filters and Teams card layout. Destination credentials stay in Azure. Each destination is associated with one desktop channel. The app lists alerts it left out in whole or in part if they have no bound Azure channel or use additional unbound remote channels.
 
-Removing or turning off the last alert that uses an Azure destination pauses sends. You can also select **Pause watcher** on any plan. The watcher still writes a heartbeat while paused. Select **Resume watcher** on Pro or MSP to send alerts again.
+Removing or turning off the last alert that uses an Azure destination pauses sends. You can also select **Pause watcher** on any plan. The watcher still writes a heartbeat while paused. Select **Resume watcher** on Pro or Enterprise to send alerts again.
 
 If the file is missing, unreadable, empty or invalid, the watcher can use its last validated copy. The heartbeat shows the configuration warning alongside any delivery failure that exhausts retries or an error that stops the job. If the file is unreadable or invalid and there is no usable copy, the watcher suspends sends. Use **Check now** to refresh the Azure watcher card after a run.
 

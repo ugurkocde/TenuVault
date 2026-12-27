@@ -30,6 +30,12 @@ describe("license summary for the selected tenant", () => {
     expect(licensePageTitle(summary)).toBe("Licensed through your organization")
   })
 
+  it("summarizes the selected trial's audit claim independently of the machine key", () => {
+    const restricted = { ...mixed, tenants: [{ ...trialTenant, auditLog: false as const }, orgTenant] }
+    expect(statusForTenant(restricted, "trial-tenant").auditLog).toBe(false)
+    expect(statusForTenant({ ...mixed, auditLog: false }, "trial-tenant").auditLog).toBeUndefined()
+  })
+
   it("matches the tenant id case-insensitively", () => {
     expect(licensePageTitle(statusForTenant(mixed, "ORG-TENANT"))).toBe("Licensed through your organization")
   })
@@ -43,8 +49,8 @@ describe("license summary for the selected tenant", () => {
   it("shows the key's plan for a tenant covered by this machine's key while another tenant runs a trial", () => {
     const keyTenant: TenantLicenseStatus = { ...orgTenant, tenantId: "key-tenant", source: "key", plan: "msp", tenants: 10, displayKey: null }
     const summary = statusForTenant({ ...mixed, tenants: [trialTenant, keyTenant] }, "key-tenant")
-    expect(licenseChipState(summary)).toEqual({ label: "MSP", tone: "neutral" })
-    expect(licensePageTitle(summary)).toBe("MSP plan active")
+    expect(licenseChipState(summary)).toEqual({ label: "Enterprise", tone: "neutral" })
+    expect(licensePageTitle(summary)).toBe("Enterprise plan active")
   })
 
   it("keeps the machine summary without a selected tenant, or for a tenant that is not signed in, covered or listed", () => {

@@ -68,7 +68,7 @@ When another admin already uses TenuVault for the tenant, they can send you a se
 4. On the **Storage** step, the storage from the file is chosen. If the file chooses an Azure storage account, TenuVault checks access automatically.
 5. The first backup starts when you confirm storage. To apply the rest of the setup file to future backups, select **Review settings from the file** and review the settings to import.
 
-The file is a copy of the settings. Later edits stay on the computer where you make them. Admins who choose the same Azure Storage account share backups and the audit log. The file holds no secret, so the other admin cannot sign in for you, and you get only the access your own account has.
+The file is a copy of the settings. Later edits stay on the computer where you make them. Admins who choose the same Azure Storage account share backups. They can also read the shared audit history if their tenant has [audit log access](/audit-log/). The file holds no secret, so the other admin cannot sign in for you, and you get only the access your own account has.
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/setup-from-file.webp" aria-label="Open full-size screenshot: set up from a file">
@@ -178,7 +178,7 @@ When a sign-in attempt ends with an error, the message also offers **Stuck here?
 
 TenuVault checks that your license covers the tenant when you sign in, and again before it saves the tenant. If the license does not cover it, the tenant is not added, the new sign-in is removed and the reason is shown. For example:
 
-* **TenuVault Community covers one tenant, and it is used for tenant &lt;tenant id&gt;. Add a Pro or MSP license on the License page to use more tenants.**
+* **TenuVault Community covers one tenant, and it is used for tenant &lt;tenant id&gt;. Add a Pro or Enterprise license on the License page to use more tenants.**
 * **A TenuVault license is required for this tenant. Add your license key on the License page, or start a free trial.**
 
 If the second check, on **Start first backup** in the **Storage** step, fails, setup returns to **Sign in** with the tenant ID and client ID kept. It explains that TenuVault signed you out of this tenant and that you can sign in again once the license covers it, and offers **I have a license key**. When the tenant has already used its trial, it offers **Buy Pro** and **Enter a Pro license key** instead. When Community already covers another tenant, the dialog **Community covers one tenant** explains the limit instead.

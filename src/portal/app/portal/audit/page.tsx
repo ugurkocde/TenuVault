@@ -1,6 +1,7 @@
 "use client"
 
 import { type UiKey, uiKnown, uiLocale, uiSource, useUiText } from "@desktop/lib/i18n"
+import { ErrorPanel } from "@desktop/components/ErrorBoundary"
 import { TenantPrompt } from "@desktop/components/TenantPrompt"
 import { useState, useEffect, useRef, Suspense } from "react"
 import { Link, useSearchParams } from "react-router-dom"
@@ -25,8 +26,9 @@ import {
   Loader2
 } from "lucide-react"
 import { AuditLogEntry, AuditEventType, AuditSeverity, AuditResult, DESKTOP_AUDIT_EVENT_TYPES, DESKTOP_AUDIT_SEVERITIES } from "~/lib/audit/types"
-import { canUse, GatedButton, LockedPreview } from "@desktop/components/PlanGate"
-import { useTenantPlan } from "@desktop/lib/license"
+import { allowsAuditLog, type Plan } from "../../../../shared/plans"
+import { GatedButton, LockedPreview } from "@desktop/components/PlanGate"
+import { tenantLicense, tenantPlan, useLicense } from "@desktop/lib/license"
 import { toast } from "@desktop/lib/toast"
 import { OWN_OPERATION_NOTICE } from "~/lib/audit/export"
 import { useConfirm } from "~/components/ConfirmDialog"
@@ -34,13 +36,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { auditActorText, auditEventText, auditRateText, auditReasonText, auditResourceName, auditResourceText, auditResultText, auditSeverityText } from "~/lib/audit-text"
 import { auditDateFilter, defaultAuditDateRange, wideAuditDateRange } from "~/lib/audit/date-range"
 
-function CleanupButton({ plan, cleaning, loading, onCleanup }: { plan: ReturnType<typeof useTenantPlan>; cleaning: boolean; loading: boolean; onCleanup: () => void }) {
+function CleanupButton({ plan, auditLog, cleaning, loading, onCleanup }: { plan: Plan | null; auditLog?: false; cleaning: boolean; loading: boolean; onCleanup: () => void }) {
   const ui = useUiText()
   const { confirm, confirmDialog } = useConfirm()
   return (
     <>
       {confirmDialog}
-      <GatedButton feature="auditLog" plan={plan} variant="outline" size="lg" disabled={cleaning || loading} onClick={async () => {
+      <GatedButton feature="auditLog" plan={plan} auditLog={auditLog} variant="outline" size="lg" disabled={cleaning || loading} onClick={async () => {
         if (await confirm({ title: ui("audit.removeOldOperationHistory"), description: ui("audit.removeOperationHistoryEntriesOlder"), confirmLabel: ui("audit.removeEntries"), destructive: true })) onCleanup()
       }}>
         {cleaning ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
@@ -117,9 +119,10 @@ function AuditPageContent() {
   const [linkParams] = useSearchParams()
   const linkQuery = linkParams.get("q") ?? ""
   const linkEvent = linkParams.get("event")
-  // The audit log is Pro and MSP; other plans see a preview and never call the audit routes.
-  const plan = useTenantPlan(selectedTenant?.credentials?.tenantId)
-  const allowed = canUse(plan, "auditLog")
+  const { status, error: licenseError, refresh: retryLicense } = useLicense()
+  const license = tenantLicense(status, selectedTenant?.credentials?.tenantId)
+  const plan = tenantPlan(license)
+  const allowed = allowsAuditLog(plan, license?.auditLog)
   const [cleaning, setCleaning] = useState(false)
   const [pendingCount, setPendingCount] = useState<number | null>(0)
   const [pendingDurable, setPendingDurable] = useState(false)
@@ -386,7 +389,7 @@ function AuditPageContent() {
     }
   }
 
-  // Removes entries older than 90 days from this tenant's storage. Pro and MSP; the main process checks the plan.
+  // Removes entries older than 90 days from this tenant's storage. The main process checks the entitlement.
   const handleCleanup = async () => {
     if (!selectedTenant?.credentials || !selectedTenant.resources?.storageAccountName) return
     setCleaning(true)
@@ -469,7 +472,19 @@ function AuditPageContent() {
     )
   }
 
-  if (plan !== null && !allowed) {
+  if (!status) {
+    return (
+      <div className="flex-1 space-y-8 p-8">
+        <h1 className="text-4xl font-medium tracking-tight text-gray-900">{ui("common.auditLog")}</h1>
+        {licenseError !== null ? (
+          <ErrorPanel title={ui("shell.couldNotLoadLicenseStatus")} message={uiKnown(licenseError)}>
+            <Button type="button" onClick={() => void retryLicense().catch(() => {})}>{ui("common.retry")}</Button>
+          </ErrorPanel>
+        ) : <Loader2 className="h-5 w-5 animate-spin" />}
+      </div>
+    )
+  }
+  if (!allowed) {
     return (
       <div className="flex-1 p-8">
         <div className="mx-auto max-w-7xl space-y-8">
@@ -505,7 +520,7 @@ function AuditPageContent() {
               <p className="mt-2 max-w-3xl text-base text-gray-500">{uiKnown(OWN_OPERATION_NOTICE)}</p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
-              <CleanupButton plan={plan} cleaning={cleaning} loading={loading} onCleanup={() => void handleCleanup()} />
+              <CleanupButton plan={plan} auditLog={license?.auditLog} cleaning={cleaning} loading={loading} onCleanup={() => void handleCleanup()} />
               {/* Auto-refresh toggle */}
               <div className="flex h-11 items-center gap-2 rounded-full border border-gray-200 bg-white px-4">
                 <input

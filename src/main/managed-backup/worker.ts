@@ -202,7 +202,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     const operator = access(actor)
     mark?.("authorize")
     const action = request.action
-    if (action !== "read" && action !== "discard" && !proof(token)) throw new Error("Activate Pro or MSP on this tenant first.")
+    if (action !== "read" && action !== "discard" && !proof(token)) throw new Error("Activate Pro or Enterprise on this tenant first.")
     const operation = action !== "read" && !(action === "index" && request.before) && db.prepare("INSERT INTO operations(actor,action) VALUES(?,?)").run(actor, action)
     mark?.("execute")
     let file: string | undefined

@@ -162,6 +162,7 @@ export function statusForTenant(status: LicenseStatus, tenantId: string | undefi
   return {
     ...status,
     plan: own ? tenant.plan : null,
+    auditLog: own ? tenant.auditLog : undefined,
     tenantLimit: own ? tenant.tenants : null,
     trial,
     trialEndsAt: trial ? tenant.trialEndsAt ?? tenant.validUntil : null,

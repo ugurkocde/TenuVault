@@ -50,14 +50,15 @@ LAW DOES NOT ALLOW LIABILITY TO BE EXCLUDED, AS SET OUT IN SECTION 9.
     b) Pro: for the tenants owned by your organization and the installations
        covered by your license key, while your subscription or trial is
        active.
-    c) MSP: for the tenants and installations covered by your license key,
-       while your subscription or trial is active, including the tenants of
-       your customers as part of services you provide to them.
+    c) Enterprise (including existing MSP licenses): for the tenants and
+       installations covered by your license key, while your subscription
+       or trial is active, including the tenants of your customers as part
+       of services you provide to them.
 
     "Your organization" means you, or the legal entity you act for, together
     with the entities it controls, is controlled by, or is under common
     control with. Managing a tenant owned by a customer or other third party
-    requires an MSP plan or another commercial license from us.
+    requires an Enterprise plan or another commercial license from us.
 
 2.2 The features and limits of each plan are described on
     https://tenuvault.com/pricing and in the TenuVault documentation.
@@ -108,7 +109,7 @@ trademarks. All rights not expressly granted are reserved.
     it only within TenuVault and in the reports and exports TenuVault
     produces. You may share those reports and exports within your
     organization, with your auditors and advisers for your own compliance
-    work and, on the MSP plan, with the customer whose tenant a report
+    work and, on the Enterprise plan, with the customer whose tenant a report
     covers. You may not publish, redistribute or sublicense CIS
     content, or extract it from TenuVault for any other use. Assessment and
     remediation results are not a certification of your systems' compliance

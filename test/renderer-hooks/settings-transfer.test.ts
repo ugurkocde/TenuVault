@@ -30,7 +30,7 @@ const PREVIEW: TransferPreview = {
       id: "app", title: "This computer", connected: true, items: [
         { id: "app:retentionDays", label: "Keep backups for", current: "30 days", next: "90 days", status: "change", selected: true },
         { id: "app:nightlyUpdates", label: "Get nightly builds", current: "Off", next: "On", status: "change", warning: "This switches this computer between stable releases and nightly builds.", selected: false },
-        { id: "app:pdfBranding", label: "PDF branding", current: "TenuVault design", next: "Contoso", status: "blocked", reason: "PDF branding is included in Pro and MSP.", feature: "pdfBranding", selected: false },
+        { id: "app:pdfBranding", label: "PDF branding", current: "TenuVault design", next: "Contoso", status: "blocked", reason: "PDF branding is included in Pro and Enterprise.", feature: "pdfBranding", selected: false },
         { id: "app:keepRunningInTray", label: "Keep running when I close the window", current: "On", next: "On", status: "same", selected: false },
       ],
     },
@@ -85,7 +85,7 @@ describe("settings import preview", () => {
     expect(checkbox("Keep backups for")?.getAttribute("data-state")).toBe("checked")
     expect(checkbox("Get nightly builds")?.getAttribute("data-state")).toBe("unchecked")
     expect(checkbox("PDF branding")?.disabled).toBe(true)
-    expect(document.body.textContent).toContain("PDF branding is included in Pro and MSP.")
+    expect(document.body.textContent).toContain("PDF branding is included in Pro and Enterprise.")
     expect(document.body.textContent).not.toContain("Keep running when I close the window")
     expect(document.body.textContent).toContain("Connect this tenant")
     expect(document.body.textContent).toContain('Section "alerts"')

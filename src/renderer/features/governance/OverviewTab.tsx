@@ -1,3 +1,4 @@
+import { AuditLogLink } from "../shared/AuditLogLink"
 import { UiText, uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useMemo } from "react"
 import { Link } from "react-router-dom"
@@ -76,7 +77,7 @@ export default function OverviewTab({ tenant, plan, allowed }: FeatureTabProps) 
           <ul className="max-w-3xl space-y-1.5">
             <li><UiText id="governance.governanceAreWeCompliantWhere" components={{ span: <span className="font-medium text-gray-900" /> }} /></li>
             <li><UiText id="governance.changesWhatWillWeChange" components={{ a: <Link to="/portal/changes" className={linkClass} /> }} /></li>
-            <li><UiText id="governance.auditLogWhatDidTenuvault" components={{ a: <Link to="/portal/audit" className={linkClass} /> }} /></li>
+            <li><UiText id="governance.auditLogWhatDidTenuvault" components={{ a: <AuditLogLink tenantId={tenantId} className={linkClass} /> }} /></li>
           </ul>
           <span className="inline-flex flex-col items-start gap-2">
             <Button type="button" size="sm" onClick={exportPack} disabled={notice.saving || scores.isLoading || hygiene.isLoading || customizations.isLoading || adoptions.isLoading || !!scores.error || !!hygiene.error || !!customizations.error || !!adoptions.error}>
@@ -137,7 +138,7 @@ export default function OverviewTab({ tenant, plan, allowed }: FeatureTabProps) 
             {attention.map((item) => <li key={item.text} className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="min-w-0 flex-1">{item.text}</span><Link to={item.link} className={linkClass}>{item.label}</Link></li>)}
           </ul>
         )}
-        <p className="text-sm text-gray-600"><UiText id="governance.decisionsMadeHereReviewsCustomizations" components={{ a: <Link to="/portal/audit" className={linkClass} /> }} /></p>
+        <p className="text-sm text-gray-600"><UiText id="governance.decisionsMadeHereReviewsCustomizations" components={{ a: <AuditLogLink tenantId={tenantId} className={linkClass} /> }} /></p>
       </section>
     </div>
   )

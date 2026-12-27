@@ -295,7 +295,7 @@
       "id": "FV-32",
       "title": "Publish a golden standard and adopt it per customer",
       "docsFile": "src/content/docs/governance.md",
-      "docsSection": "create-a-golden-standard-msp",
+      "docsSection": "create-a-golden-standard-enterprise",
       "aspectRatio": "16:9",
       "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-32-golden-standards/7b638f49ac5af31a/fv-32-golden-standards.mp4",
       "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-32-golden-standards/7b638f49ac5af31a/fv-32-golden-standards-poster.png",

@@ -15,7 +15,7 @@ TenuVault uses the organization name verified during setup as the default name o
 
 * **This tenant uses Community, the free plan**: manual and weekly backups on this device, kept for 30 days. Next to it are **I have a license key** and, while the tenant can still start its trial, **Try Pro free** (no card, no email). See [Start TenuVault for the first time](/getting-started/first-launch/#start-a-trial).
 * **Pro trial started** shows the days remaining, the end date and the optional email form for setup tips and a reminder.
-* **This tenant uses Pro** or **MSP**, from your license key, **This tenant uses your Pro trial**, or **This tenant uses Pro, through the license your organization shares with it.**
+* **This tenant uses Pro** or **Enterprise**, from your license key, **This tenant uses your Pro trial**, or **This tenant uses Pro, through the license your organization shares with it.**
 
 You can change the plan later on the **License** page.
 
@@ -23,7 +23,7 @@ You can change the plan later on the **License** page.
 
 | | **This device, encrypted** | **Your Azure storage account** |
 | --- | --- | --- |
-| Plan | All plans | Pro and MSP |
+| Plan | All plans | Pro and Enterprise |
 | Where backups live | A folder on this computer or a network share, by default `Documents/TenuVault Backups` | The `intune-backups` container in a storage account in your Azure subscription |
 | Azure resources needed | None | An existing storage account |
 | Extra roles | None | **Storage Blob Data Contributor** on the storage account, plus read access to the storage account (for example **Reader**) so it appears in the list |
@@ -55,7 +55,7 @@ To use a different folder, such as a network share, change it in **Settings** > 
 ## Option 2: Your Azure storage account
 
 :::note
-On Community, the Azure option is locked. Azure storage is included in Pro and MSP. Open **Plan details** or **Help > License** for plan information.
+On Community, the Azure option is locked. Azure storage is included in Pro and Enterprise. Open **Plan details** or **Help > License** for plan information.
 :::
 
 You need an existing storage account in a subscription of the tenant you signed in to. TenuVault does not create Azure resources. If none exists yet, ask your Azure administrator to create one with [Create a storage account for TenuVault](/getting-started/create-storage-account/): the page has a script that creates the account and grants your admin group access in one run.
@@ -73,7 +73,7 @@ While **Start first backup** is unavailable, a hint next to it says what is miss
 
 | Hint | What to do |
 | --- | --- |
-| **Azure storage needs Pro or MSP. Choose This device to continue on Community.** | Start the trial or enter a key, or choose **This device, encrypted**. |
+| **Azure storage needs Pro or Enterprise. Choose This device to continue on Community.** | Start the trial or enter a key, or choose **This device, encrypted**. |
 | **To continue, ask an Azure administrator for a storage account, or choose This device.** | No storage account is listed. See below. |
 | **To continue, choose a storage account.** | Choose one in **Storage account**. |
 | **Azure access must be confirmed before continuing.** | Wait for the access check. If it fails, fix the issue and select **Try again**. |

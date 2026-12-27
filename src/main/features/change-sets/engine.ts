@@ -910,7 +910,7 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
         saveResult(deps, tenant, id, operation.key, {
           ...current,
           status: current.status === "writing" || current.status === "uncertain" ? "uncertain" : "failed",
-          message: "Not written: the tenant's plan no longer includes CIS Benchmarks (Pro and MSP).",
+          message: "Not written: the tenant's plan no longer includes CIS Benchmarks (Pro and Enterprise).",
           at: deps.now().toISOString(),
         }, actor, `Stopped ${operation.name}: the plan no longer includes CIS Benchmarks`)
         return true

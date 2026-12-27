@@ -1,5 +1,5 @@
 import { INTERNAL_API_ORIGIN, LOCAL_STORAGE_PREFIX } from "../../shared/constants"
-import { allows, PlanRequired, type Plan } from "../../shared/plans"
+import { allows, FEATURE_PLAN, PlanRequired, type Feature, type Plan } from "../../shared/plans"
 import { isGuid } from "../../shared/security"
 import type { ApiHost } from "../api/host"
 import { apiBody, type TenantProfile } from "../features/deps"
@@ -25,6 +25,13 @@ type WriteBinding = Pick<TenantProfile, "storageAccountName" | "clientId"> & { a
 type ReadRoute = "/api/list-backups" | "/api/list-backup-contents" | "/api/backup-changes" | "/api/audit/logs" | "/api/mcp/read-backup"
   | "/api/mcp/action-tools" | "/api/restore-validate" | "/api/restore-preview" | "/api/backup/status"
 export type McpActionRoute = "/api/restore-backup" | "/api/restore-configuration" | "/api/backup/start"
+
+// Use only a known feature id. Route error text can contain sensitive diagnostics.
+async function refusedPlan(response: Response): Promise<PlanRequired> {
+  const body = await response.json().catch(() => null)
+  const feature = body?.upgrade
+  return new PlanRequired(typeof feature === "string" && Object.hasOwn(FEATURE_PLAN, feature) ? feature as Feature : "mcpServer")
+}
 
 export class McpRouteAdapter {
   constructor(private readonly options: Options) {}
@@ -101,7 +108,7 @@ export class McpRouteAdapter {
     })
     const response = await this.options.host.dispatch(request, { trigger: "mcp", correlationId })
     if (!response.ok) {
-      if (response.status === 402) throw new PlanRequired("mcpServer")
+      if (response.status === 402) throw await refusedPlan(response)
       if (response.status === 401) throw new McpRequestError(401, "Sign in to this tenant in TenuVault.", { requiresUserAction: "sign_in", missingScopes: [] })
       if (response.status === 428) throw new McpRequestError(428, "Accept the tenant disclaimer in TenuVault first.", { requiresUserAction: "disclaimer_required", disclaimerRequired: true })
       // Only the MCP-specific routes supply curated client-facing errors.
@@ -168,7 +175,7 @@ export class McpRouteAdapter {
     const response = await this.options.host.dispatch(request, { trigger: "mcp", correlationId }, recheck)
     if (response.ok) return response.json() as Promise<T>
     // The portal may include a Graph error or other sensitive diagnostic text.
-    if (response.status === 402) throw new PlanRequired("mcpServer")
+    if (response.status === 402) throw await refusedPlan(response)
     if (response.status === 401) throw new McpRequestError(401, "Sign in to this tenant in TenuVault.")
     if (response.status === 428) throw new McpRequestError(428, "Accept the tenant disclaimer in TenuVault first.")
     if (response.status === 403) throw new McpRequestError(403, "Check access for this action in TenuVault.")
