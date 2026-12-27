@@ -19,14 +19,14 @@ export function hubRows(catalog: CisBenchmark[], trend: CisTrendPoint[]) {
   }))
 }
 
-export function CisHome({ catalog, trend, disabled, full, open, assess, history, community, setup }: {
+export function CisHome({ catalog, trend, disabled, historyBlocked, open, assess, history, community, setup }: {
   catalog: CisBenchmark[]
   trend: CisTrendPoint[]
   history: { assessment: Assessment }[]
   community: boolean
   setup: () => void
   disabled: boolean
-  full: boolean
+  historyBlocked?: { title: string; "aria-describedby": string }
   open: (id: string) => void
   assess: (benchmark: CisBenchmark, level: CisLevel) => void
 }) {
@@ -42,7 +42,7 @@ export function CisHome({ catalog, trend, disabled, full, open, assess, history,
       <div className="min-w-64 flex-1">
         <p className="text-xs font-medium uppercase tracking-widest text-gray-600">{lead ? heading(lead) + " · " + ui("frameworks.levelLevel", { level: lead.level }) : ui("frameworks.newAssessment")}</p>
         <h2 className="mb-5 mt-2 text-3xl font-medium tracking-tight">{lead ? count(lead) === 1 ? ui("frameworks.hubOneReview") : ui("frameworks.hubReviewCount", { count: count(lead) }) : ui("frameworks.availableBenchmarks")}</h2>
-        {!lead && <button className={action + " bg-primary text-primary-foreground"} disabled={disabled || full} onClick={setup}>{ui("frameworks.newAssessment")} <ArrowRight size={16} aria-hidden /></button>}
+        {!lead && <button className={action + " bg-primary text-primary-foreground"} disabled={disabled || !!historyBlocked} {...historyBlocked} onClick={setup}>{ui("frameworks.newAssessment")} <ArrowRight size={16} aria-hidden /></button>}
         {lead?.last && <button className={action + " bg-primary text-primary-foreground"} disabled={disabled} onClick={() => open(lead.last!.runId)}>
           {ui("frameworks.hubReviewFindings")} <ArrowRight size={16} aria-hidden />
         </button>}
@@ -71,7 +71,7 @@ export function CisHome({ catalog, trend, disabled, full, open, assess, history,
             {!community && <td className="p-3">{result && uiKnown(trendChangeText(result))}</td>}
             <td className="p-3">{last && new Date(last.assessedAt).toLocaleDateString(uiLocale())}</td>
             <td className="p-3">{last ? <button className="font-medium text-blue-700 hover:underline" disabled={disabled} onClick={() => open(last.runId)}>{count(row) === 1 ? ui("frameworks.hubOneReview") : ui("frameworks.countFindings", { count: count(row) })} ›</button>
-              : <button className={action} disabled={disabled || full} onClick={() => assess(benchmark, level)}>{ui("frameworks.hubLoadRun")}</button>}</td>
+              : <button className={action} disabled={disabled || !!historyBlocked} {...historyBlocked} onClick={() => assess(benchmark, level)}>{ui("frameworks.hubLoadRun")}</button>}</td>
           </tr>
         })}</tbody>
       </table>

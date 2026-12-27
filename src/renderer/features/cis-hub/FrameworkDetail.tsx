@@ -378,6 +378,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   const [creation, setCreation] = useState<{ success: boolean; results: { name: string; id?: string; error?: string }[]; warning?: string } | null>(null)
   const [workspace, setWorkspace] = useState<WorkspaceView | null>(null)
   const [unreadable, setUnreadable] = useState(false)
+  const [historyRefused, setHistoryRefused] = useState(false)
   const [historyNotice, setHistoryNotice] = useState("")
   const [activeLookupFailed, setActiveLookupFailed] = useState(false)
   // Until the saved workspace has loaded, the CIS page does not know whether it has results to show.
@@ -637,13 +638,14 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   /** After a save was refused for a full history, reload the workspace so the alert shows the current count. */
   function refreshFullHistory(message: string, current: () => boolean = () => true) {
     if (!isHistoryFullError(message)) return
+    if (isCis) setHistoryRefused(true)
     void workspaceRequest("workspace-load").then(saved => { if (current()) setWorkspace(saved) }).catch(() => undefined)
   }
   useEffect(() => () => { cisRunGeneration.current += 1 }, [])
   // A full history blocks new assessments: the main process reports it on load and refuses to save more.
   const historyAlertId = useId()
   const historyCount = workspace?.history.length ?? 0
-  const historyFull = !!workspace?.capacity?.full || isHistoryFullError(error)
+  const historyFull = !!workspace?.capacity?.full || historyRefused || isHistoryFullError(error)
   const removableHistory = Math.max(historyCount - KEEP_NEWEST_ASSESSMENTS, 0)
   const historyBlocked = historyFull ? { title: ui("frameworks.savedAssessmentHistoryIsFullRemove"), "aria-describedby": historyAlertId } : undefined
   async function removeOlderAssessments() {
@@ -653,6 +655,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     void perform(ui("frameworks.removingOlderAssessments"), async () => {
       const saved = await workspaceRequest("workspace-prune-history", { keep: KEEP_NEWEST_ASSESSMENTS })
       setWorkspace(saved)
+      setHistoryRefused(false)
       if (assessment && !saved.history.some(entry => entry.assessment.runId === assessment.runId)) { setPolicies(saved.policies); setReference(saved.reference); reset() }
     })
   }
@@ -939,7 +942,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   }
   const reviewLoadedPolicies = <details className="mt-4 text-sm"><summary className="cursor-pointer text-gray-700">{ui("frameworks.reviewPoliciesCountLoadedPolicies", { policiesCount: policies.length })}</summary><ul className="mt-3 max-h-64 divide-y divide-gray-100 overflow-auto rounded-2xl bg-gray-50">{policies.map((p, i) => <li key={`${p.name}:${i}`} className="flex items-center justify-between gap-3 p-3"><span>{p.name}<span className="ml-2 text-xs text-gray-500">{ui("frameworks.settingsCountRootSettings", { settingsCount: p.settings.length })}</span></span><button disabled={!!busy} className="text-blue-700 hover:underline disabled:opacity-50" aria-label={ui("frameworks.removePName", { pName: p.name })} onClick={() => { setLoadedKitLevel(null); setPolicies(policies.filter((_, index) => index !== i)); reset() }}>{ui("common.remove")}</button></li>)}</ul></details>
   /** Deletes the saved workspace, or resets one that cannot be read, and starts again with an empty one. */
-  const deleteSavedWorkspace = (label: string) => perform(label, async () => { suppressedDraft.current = JSON.stringify({ policies, reference }); const saved = await workspaceRequest("workspace-delete"); suppressedDraft.current = JSON.stringify({ policies: [], reference: "" }); setWorkspace(saved); setUnreadable(false); setError(""); setKitConversion(null); setKitFiles([]); setKitDetected({ id: "" }); setKitBenchmark(""); setKitVersion(""); setLoadedKitLevel(null); setPolicies([]); setReference(""); setRecommendationList(undefined); reset() })
+  const deleteSavedWorkspace = (label: string) => perform(label, async () => { suppressedDraft.current = JSON.stringify({ policies, reference }); const saved = await workspaceRequest("workspace-delete"); suppressedDraft.current = JSON.stringify({ policies: [], reference: "" }); setWorkspace(saved); setHistoryRefused(false); setUnreadable(false); setError(""); setKitConversion(null); setKitFiles([]); setKitDetected({ id: "" }); setKitBenchmark(""); setKitVersion(""); setLoadedKitLevel(null); setPolicies([]); setReference(""); setRecommendationList(undefined); reset() })
   const savedWorkspaceActions = <div className="mt-3 flex flex-wrap gap-3">
     <ExportButton framework={framework} plan={plan} disabled={!!busy || !workspace?.history.length} onClick={() => exportSaved("json", undefined, "saved")}>{isCis ? ui("frameworks.exportSavedAssessmentsJson") : ui("frameworks.exportSavedAssessments")}</ExportButton>
     <button className={button} disabled={!!busy} onClick={async () => { if (await confirm({ title: ui("frameworks.deleteSavedWorkspace"), description: ui("frameworks.deleteThisSavedWorkspaceAnd"), confirmLabel: ui("frameworks.deleteWorkspace"), destructive: true })) void deleteSavedWorkspace(ui("frameworks.deletingWorkspace")) }}>{ui("frameworks.deleteWorkspace")}</button>
@@ -995,12 +998,21 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
         const detail = await getDeployment(selectedTenant, verification.id)
         const check = (verification.rollback ? detail.rollbackChangeSet : detail.changeSet)?.cisCheck
         if (!active) return
+        if (check?.state === "unavailable" && check.historyLimit) {
+          const saved = await workspaceRequest("workspace-load")
+          if (!active) return
+          setWorkspace(saved)
+          // A larger than estimated result can exceed the byte limit even
+          // when the next run estimate says the workspace still has room.
+          if (check.historyUpdatedAt && check.historyUpdatedAt === saved.updatedAt) setHistoryRefused(true)
+        }
         if (!check || check.state === "unavailable") return watch(undefined)
         if (check.state === "checked") {
           const saved = await workspaceRequest("workspace-load")
           if (!active) return
           const checked = saved.history.find(item => item.assessment.runId === check.runId && item.assessment.tenantId.toLowerCase() === credentials.tenantId.toLowerCase())
           if (checked) {
+            setHistoryRefused(false)
             setWorkspace(saved)
             watch(undefined)
             const shown = shownAssessment.current
@@ -1029,7 +1041,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     <span className="ml-auto flex shrink-0 flex-wrap justify-end gap-3">
       <button className={button} disabled={!!busy || shown} {...(shown ? { title: ui("frameworks.alreadyShown"), "aria-label": ui("frameworks.viewReadOnlyAlreadyShown") } : {})} onClick={() => { openSaved(entry); if (isCis) navigateHub("results", entry.assessment.runId) }}>{ui("frameworks.viewReadOnly")}</button>
       {!isCis && <ExportButton framework={framework} plan={plan} disabled={!!busy} onClick={() => exportSaved("json", entry.assessment.runId)}>{ui("common.exportJson")}</ExportButton>}
-      <button className={button} disabled={!!busy} onClick={async () => { if (await confirm({ title: ui("frameworks.deleteSavedAssessment"), description: ui("frameworks.deleteThisSavedAssessment"), confirmLabel: ui("common.delete"), destructive: true })) void perform(ui("frameworks.deletingAssessment"), async () => { const saved = await workspaceRequest("workspace-delete-assessment", { runId: entry.assessment.runId }); setWorkspace(saved); setPolicies(saved.policies); setReference(saved.reference); reset() }) }}>{ui("common.delete")}</button>
+      <button className={button} disabled={!!busy} onClick={async () => { if (await confirm({ title: ui("frameworks.deleteSavedAssessment"), description: ui("frameworks.deleteThisSavedAssessment"), confirmLabel: ui("common.delete"), destructive: true })) void perform(ui("frameworks.deletingAssessment"), async () => { const saved = await workspaceRequest("workspace-delete-assessment", { runId: entry.assessment.runId }); setWorkspace(saved); setHistoryRefused(false); setPolicies(saved.policies); setReference(saved.reference); reset() }) }}>{ui("common.delete")}</button>
     </span>
   </div> })
   const exportCisPdf = () => {
@@ -1094,6 +1106,21 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   const openCount = assessment?.findings.filter(openFinding).length ?? 0
   const fixable = !historical && canRemediate ? assessment?.findings.filter(f => isSelectableFinding(f) && !excludedKeys.has(f.key)) ?? [] : []
   const firstGap = assessment?.findings.find(openFinding)
+  const historyAlert = historyFull && <div id={historyAlertId} role="alert" aria-label={ui("frameworks.savedAssessmentHistoryIsFull")} className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
+    <p className="font-medium">{ui("frameworks.savedAssessmentHistoryIsFull")}</p>
+    <p className="mt-1">{workspace?.capacity?.reason === "count" || historyCount >= (workspace?.capacity?.limit ?? Infinity)
+      ? ui("frameworks.thisWorkspaceHoldsHistoryCount", { historyCount })
+      : <>{ui("frameworks.theCountSavedAssessmentsIn", { count: historyCount })} ({ui("frameworks.hubHistoryBytes")})</>}{" "}{ui("frameworks.newAssessmentsCannotBeRun")}</p>
+    <p className="mt-1">{removableHistory > 0
+      ? ui("frameworks.removeOlderAssessmentsKeepsThe", { kept: KEEP_NEWEST_ASSESSMENTS, removableHistory })
+      : isCis ? ui("frameworks.deleteSavedAssessmentsUnderSaved")
+      : ui("frameworks.deleteSavedAssessmentsUnderSavedWorkspace")}</p>
+    <div className="mt-3 flex flex-wrap gap-2">
+      <ExportButton framework={framework} plan={plan} disabled={!!busy || !historyCount} onClick={() => exportSaved("json", undefined, "alert")}>{isCis ? ui("frameworks.exportSavedAssessmentsJson") : ui("frameworks.exportSavedAssessments")}</ExportButton>
+      {removableHistory > 0 && <button type="button" className={button} disabled={!!busy} onClick={() => void removeOlderAssessments()}>{ui("frameworks.removeOlderAssessments")}</button>}
+      {exportStatus("alert")}
+    </div>
+  </div>
   const goHistory = (id: string, rollback?: RollbackPreview) => {
     setRemediationFocus({ id, at: Date.now(), rollback })
     navigateHub("history")
@@ -1114,7 +1141,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
       {contentStage === "home" && <div className="flex flex-wrap gap-2">
         {credentials && <button className={button} onClick={() => navigateHub("history")}>{ui("common.history")}</button>}
         {!!historyCount && <button className={button} onClick={() => navigateHub("saved")}>{ui("frameworks.savedAssessments")}</button>}
-        {(cisAllowed || kitImport) && <button className={button} onClick={() => setSetupRequested(true)}>+ {ui("frameworks.newAssessment")}</button>}
+        {(cisAllowed || kitImport) && <button className={button} disabled={historyFull} {...historyBlocked} onClick={() => setSetupRequested(true)}>+ {ui("frameworks.newAssessment")}</button>}
       </div>}
     </header> : <>
     <div className={`${standalone ? "" : "mt-4 "}flex flex-wrap items-start justify-between gap-4`}>
@@ -1122,13 +1149,14 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
       {framework.source && <a href={framework.source} target="_blank" rel="noreferrer" className={button}>{ui("common.source")} <ExternalLink className="h-4 w-4" aria-hidden="true" /></a>}
     </div>
     </>}
+    {isCis && !fix && contentStage !== "results" && historyAlert}
     {cisLocked && (contentStage === "home" || contentStage === "setup") && <CisBenchmarksPreview className="mt-5" />}
     {contentStage === "home" && <>
       {cisPlanPending && <p role="status">{ui("frameworks.checkingThePlanOfThe")}</p>}
       {cisNeedsSignIn && (selectedTenant ? <p role="status">{ui("frameworks.signInToSelectedTenant", { selectedTenantName: selectedTenant.name })}</p> : <TenantPrompt />)}
-      {cisAllowed && !cisCatalog?.length && <button className={button} onClick={() => setSetupRequested(true)}>{cisCatalogMessage || ui("frameworks.availableBenchmarks")}</button>}
+      {cisAllowed && !cisCatalog?.length && <button className={button} disabled={historyFull} {...historyBlocked} onClick={() => setSetupRequested(true)}>{cisCatalogMessage || ui("frameworks.availableBenchmarks")}</button>}
       {cisAllowed && !!cisCatalog?.length && workspace &&
-      <CisHome setup={() => setSetupRequested(true)} history={workspace.history} community={community} catalog={cisCatalog} trend={trend.filter(point => workspace.history.some(item => item.assessment.runId === point.runId && item.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase()))} full={historyFull} disabled={!!busy || !!cisRun || !!pendingJob}
+      <CisHome setup={() => setSetupRequested(true)} history={workspace.history} community={community} catalog={cisCatalog} trend={trend.filter(point => workspace.history.some(item => item.assessment.runId === point.runId && item.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase()))} historyBlocked={historyBlocked} disabled={!!busy || !!cisRun || !!pendingJob}
         open={id => {
           const entry = workspace.history.find(item => item.assessment.runId === id && item.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase())
           if (entry) { openSaved(entry); navigateHub("results", id) }
@@ -1156,19 +1184,20 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className={historical ? primary : button} disabled={!!busy || !!cisRun || !canAssess || !credentials || !policies.length || !reference.trim() || historyFull} {...historyBlocked} onClick={startCisAssessment}>{cisRun ? ui("frameworks.reRunning") : ui("frameworks.runAgain")}</button>
-        <button className={button} onClick={() => setSetupRequested(true)}>{ui("frameworks.newAssessment")}</button>
+        <button className={button} disabled={historyFull} {...historyBlocked} onClick={() => setSetupRequested(true)}>{ui("frameworks.newAssessment")}</button>
         {credentials && <button className={button} onClick={() => navigateHub("history")}>{ui("common.history")}</button>}
         {(!community || historical) && <CisExportMenu plan={plan} disabled={!!busy} readinessDisabled={!readiness} onPdf={exportCisPdf} onFindingsCsv={() => exportSaved("csv", assessment.runId)} onFindingsJson={() => exportSaved("json", assessment.runId)} onReadinessCsv={() => exportReadiness("csv")} onReadinessJson={() => exportReadiness("json")} />}
       </div>
       {/* Why Run again is unavailable, in words, not only in a hover title. */}
       {!cisRun && credentials && cisLocked && <p className="w-full text-sm text-amber-800">{uiKnown(upgradeMessage("baselineAllPlatforms"))}{" "}{ui("frameworks.savedResultsStayReadable")}</p>}
-      {!cisRun && (!credentials || (!cisLocked && historyFull)) && <p className="w-full text-sm text-amber-800">{!credentials ? selectedTenant?.name ? ui("frameworks.runAgainNeedsASignedIn", { tenant: selectedTenant.name }) : ui("frameworks.runAgainNeedsASigned") : ui("frameworks.runAgainIsUnavailableWhile")}</p>}
+      {!cisRun && !credentials && <p className="w-full text-sm text-amber-800">{selectedTenant?.name ? ui("frameworks.runAgainNeedsASignedIn", { tenant: selectedTenant.name }) : ui("frameworks.runAgainNeedsASigned")}</p>}
       {outOfDate && <div role="status" aria-label={ui("frameworks.resultsOutOfDate")} className="flex w-full flex-wrap items-center justify-between gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-950">
         <span>{ui("frameworks.outOfDateChangesWere", { appliedAt: formatLocaleDateTime(appliedAt!) })}</span>
-        <button type="button" className={button} disabled={!!busy || !!cisRun || !canAssess || !credentials || !policies.length || !reference.trim() || historyFull} onClick={startCisAssessment}>{ui("frameworks.runAgain")}</button>
+        <button type="button" className={button} disabled={!!busy || !!cisRun || !canAssess || !credentials || !policies.length || !reference.trim() || historyFull} {...historyBlocked} onClick={startCisAssessment}>{ui("frameworks.runAgain")}</button>
       </div>}
       {exportStatus("header")}
     </div>}
+    {isCis && !fix && contentStage === "results" && historyAlert}
     {isCis && (contentStage === "results" || contentStage === "setup") && <nav aria-label={ui("frameworks.cisBenchmarksProgress")} className="mt-6">
       <ol className="flex max-w-3xl justify-between gap-2">
         {cisFlowSteps(cisRun || contentStage !== "results" ? "assess" : outOfDate ? "verify" : selected.size ? "remediate" : "understand").map(item => {
@@ -1386,21 +1415,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
       {comparing && <p role="status" className="mt-4 text-sm text-blue-700">{ui("frameworks.readingTenantPoliciesAndComparingSettings")}</p>}
       {busy && busyAt === "compare" && !(isCis && cisRun) && <p role="status" className={cn("mt-4 text-sm", isCis ? "text-gray-600" : "text-blue-700")}>{busy}</p>}
       {busy && busyAt === "compare" && isCis && !cisRun && <div role="progressbar" aria-label={busy} className="mt-2 h-2 overflow-hidden rounded-full bg-gray-100"><div className="h-full w-1/3 animate-pulse rounded-full bg-primary" /></div>}
-      {historyFull && <div id={historyAlertId} role="alert" aria-label={ui("frameworks.savedAssessmentHistoryIsFull")} className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900">
-        <p className="font-medium">{ui("frameworks.savedAssessmentHistoryIsFull")}</p>
-        <p className="mt-1">{workspace?.capacity?.reason === "count" || historyCount >= (workspace?.capacity?.limit ?? Infinity)
-          ? ui("frameworks.thisWorkspaceHoldsHistoryCount", { historyCount })
-          : ui("frameworks.theCountSavedAssessmentsIn", { count: historyCount })}{" "}{ui("frameworks.newAssessmentsCannotBeRun")}</p>
-        <p className="mt-1">{removableHistory > 0
-          ? ui("frameworks.removeOlderAssessmentsKeepsThe", { kept: KEEP_NEWEST_ASSESSMENTS, removableHistory })
-          : isCis ? ui("frameworks.deleteSavedAssessmentsUnderSaved")
-          : ui("frameworks.deleteSavedAssessmentsUnderSavedWorkspace")}</p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <ExportButton framework={framework} plan={plan} disabled={!!busy || !historyCount} onClick={() => exportSaved("json", undefined, "alert")}>{isCis ? ui("frameworks.exportSavedAssessmentsJson") : ui("frameworks.exportSavedAssessments")}</ExportButton>
-          {removableHistory > 0 && <button type="button" className={button} disabled={!!busy} onClick={() => void removeOlderAssessments()}>{ui("frameworks.removeOlderAssessments")}</button>}
-          {exportStatus("alert")}
-        </div>
-      </div>}
+      {!isCis && historyAlert}
       {historyNotice && <p role="status" className="mt-4 text-sm text-amber-800">{historyNotice}</p>}
       {error && errorAt === "compare" && !isHistoryFullError(error) && !(unreadable && isWorkspaceUnreadableError(error)) && <p role="alert" className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800">{uiKnown(error)}</p>}
       {assessment && (!isCis || contentStage === "results") && <>
@@ -1625,7 +1640,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     {canRemediate && selectedTenant && assignmentTarget && assessment?.runId === assignmentTarget.runId && !historical &&
       <AssignmentDialog tenant={selectedTenant} target={assignmentTarget} close={id => { setAssignmentTarget(undefined); if (id) goHistory(id) }} />}
     {canRemediate && selectedTenant && fix && fix.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase() &&
-      <FixDialog tenant={selectedTenant} assessment={fix.assessment} policies={fix.policies} findings={fix.findings} names={settingNames}
+      <FixDialog historyAlert={historyAlert} tenant={selectedTenant} assessment={fix.assessment} policies={fix.policies} findings={fix.findings} names={settingNames}
         onApplied={setAppliedAt} onCheck={watchCheck} onClose={(id, _checkedRun, rollback) => {
           setFix(null)
           if (id) goHistory(id, rollback)

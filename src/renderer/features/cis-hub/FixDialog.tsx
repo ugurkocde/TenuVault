@@ -1,7 +1,7 @@
 import { UsersRound } from "lucide-react"
 import { targetOfAssignment } from "../../../shared/oib/assignments"
 import { Verification } from "./Verification"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { uiKnown, useUiText } from "@desktop/lib/i18n"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { Button } from "~/components/ui/button"
@@ -19,6 +19,7 @@ import { AssignmentPicker, assignmentInput, initialChoice } from "./AssignmentPi
 import { remediationTitle } from "../cis-remediation/CisRemediationHistory"
 
 interface Props {
+  historyAlert?: ReactNode
   tenant: Tenant
   assessment: Assessment
   policies: BaselinePolicy[]
@@ -29,7 +30,7 @@ interface Props {
   onApplied: (at: string) => void
 }
 
-export function FixDialog({ tenant, assessment, policies, findings, names, onClose, onCheck, onApplied }: Props) {
+export function FixDialog({ historyAlert, tenant, assessment, policies, findings, names, onClose, onCheck, onApplied }: Props) {
   const ui = useUiText()
   const [create, setCreate] = useState(() => new Set(findings.filter(f => f.status === "Missing").map(f => f.key)))
   const [review, setReview] = useState<{ id: string; preview: ChangeSetPreview }>()
@@ -260,6 +261,7 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
       </>}
       {review && <Verification check={result?.cisCheck} tenant={tenant} id={review.id} names={names} groups={{ ...preview?.assignmentNames, ...choice.data.names }}
         refresh={() => void getDeployment(tenant, review.id).then(d => setResult(d.changeSet ?? undefined)).catch(() => setError(ui("common.theRequestFailed")))} />}
+      {result?.cisCheck?.reason === "history" && historyAlert}
       {assignmentResult && <p role="status">{ui("common.assignments")} · {assignmentResult}</p>}
       {preview?.blockers.map(line => <p key={line} role="alert">{uiKnown(line)}</p>)}
       {incomplete && <p role="alert">{ui("frameworks.hubIncomplete")}</p>}

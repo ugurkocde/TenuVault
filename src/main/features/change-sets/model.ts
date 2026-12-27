@@ -165,6 +165,8 @@ export interface ChangeSetRecord extends ListedRecord {
     failures?: number
     retryAt?: number
     reason?: "access" | "plan" | "pack" | "history" | "read"
+    historyLimit?: "count" | "size"
+    historyUpdatedAt?: string
     findings?: Array<Pick<import("../../../shared/frameworks/policies").Finding, "key" | "settingId" | "status"> & {
       scope: Array<Pick<import("../../../shared/frameworks/policies").Observation, "policyName" | "targeting">>
     }>

@@ -1,3 +1,4 @@
+import { isHistoryFullError, MAX_WORKSPACE_HISTORY } from "../../../shared/frameworks/workspace-history"
 import { abandonedDialog, rejectChangeSet } from "../change-sets/engine"
 import { syncCisRemediationOutcome } from "./engine"
 import { tenantWriteLabel, writeGeneration } from "../write-lock"
@@ -49,7 +50,8 @@ export async function recheck(deps: FeatureDeps, tenantId: string, id: string, r
       const tenant = deps.tenant(tenantId)
       if (!source || !source.policies.length || source.assessment.reference !== deployment.reference ||
           tenant?.tenantId.toLowerCase() !== tenantId) throw new Error()
-      if (workspaceCapacity(workspace).full) return void complete({ runId, state: "unavailable", reason: "history" })
+      const capacity = workspaceCapacity(workspace)
+      if (capacity.full) return void complete({ runId, state: "unavailable", reason: "history", historyLimit: capacity.reason ?? "size", historyUpdatedAt: workspace.updatedAt })
       reason = "access"
       guard()
       const { policies } = source
@@ -67,7 +69,11 @@ export async function recheck(deps: FeatureDeps, tenantId: string, id: string, r
         saved = { assessment: assessPolicySet({ tenantId, frameworkId, runId, reference: deployment.reference, policies, current }), policies }
         latest.history.unshift(saved)
         reason = "history"
-        saveWorkspace(latest)
+        try { saveWorkspace(latest) } catch (error) {
+          if (!(error instanceof Error && isHistoryFullError(error.message))) throw error
+          const historyCount = latest.history.length - 1
+          return void complete({ runId, state: "unavailable", reason: "history", historyLimit: historyCount >= MAX_WORKSPACE_HISTORY ? "count" : "size", historyUpdatedAt: latest.updatedAt })
+        }
       }
     }
     const keys = new Set(deployment.items.flatMap(item => item.findingKeys))
