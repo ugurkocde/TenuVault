@@ -351,11 +351,23 @@ it.each(["community", "pro"] as const)("opens only the newest five backups on re
   vi.stubGlobal("fetch", vi.fn(async (path: string) => {
     expect(path).toBe("/api/list-backups")
     return Response.json({ backups: Array.from({ length: 7 }, (_, index) => ({
-      id: "run-" + index, timestamp: new Date(1700000000000 + index * 1000).toISOString(), status: "Success", type: "scheduled",
+      id: "run-" + index, timestamp: new Date(1700000000000 + index * 1000).toISOString(), status: index === 6 ? "Failed" : "Success", type: "scheduled",
     })) })
   }))
   await render()
   expect([...document.querySelectorAll('a[href*="?backup="]')].map(a => a.getAttribute("href"))).toEqual(
-    [6, 5, 4, 3, 2].map(index => "/portal/backup?backup=run-" + index))
+    [6, 6, 5, 4, 3, 2].map(index => "/portal/backup?backup=run-" + index))
   expect(text()).not.toContain("Export evidence")
+})
+
+it("shows coverage lists, neutral starts and copyable raw event details", async () => {
+  state.selected = tenant(1, "one")
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("stats") ? Response.json({}) :
+    Response.json({ data: [{ ...entry(1), details: { outcome: "started" } }] })))
+  await render()
+  expect(text()).toContain("Not recorded")
+  expect(document.querySelector("tbody .lucide-circle-check-big")).toBeNull()
+  await act(async () => document.querySelector<HTMLButtonElement>("tbody button")!.click())
+  expect(document.querySelector('[role="dialog"] details')?.textContent).toContain("event-1")
+  expect(button("Copy")).toBeTruthy()
 })

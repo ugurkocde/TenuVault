@@ -290,6 +290,22 @@
     "yourExistingMicrosoftSessionIs": "Su sesión de Microsoft existente se usa automáticamente."
   },
   "audit": {
+    "writeFailed": "Error de escritura",
+    "sharedPolicy": "Cambiar programación y retención compartidas",
+    "release": "Liberar licencia",
+    "trialStart": "Iniciar prueba del inquilino",
+    "mcpSettings": "Cambiar ajustes de MCP",
+    "serviceAccess": "Cambiar acceso al servicio",
+    "readerRemoved": "Quitar Backup Reader",
+    "skippedRuns": "Copias programadas omitidas antes de acceder al almacenamiento",
+    "values": "Secretos, contenido de directivas y valores anteriores o posteriores",
+    "outside": "Acciones en el centro de administración de Intune u otras herramientas",
+    "exportsCovered": "Descargas de copias, exportaciones del registro y del archivo, limpieza y escrituras denegadas",
+    "settingsCovered": "Cambios de licencia, almacenamiento, retención, programación, inicio de sesión, uso compartido y acceso",
+    "runsCovered": "Copias, restauraciones, conjuntos de cambios, aprobaciones, simulacros y decisiones de gobernanza",
+    "missingList": "No registrado",
+    "recordedList": "Registrado",
+    "openLatest": "Abrir la última copia",
     "probes": "Archivos de prueba de acceso para eliminar: {{total}}.",
     "unassignedHistory": "Sin inquilino asignado · Todas las fechas · Excluidas de las exportaciones",
     "recordingFailed": "Error al registrar. Algunas entradas no se pudieron poner en cola.",
@@ -3026,6 +3042,7 @@
       "unknownUser": "Usuario desconocido"
     },
     "app": {
+      "copyEncryptedServiceBackupsAnd": "¿Copiar las copias cifradas del servicio y las entradas de auditoría de {{1}} en este perfil?",
       "aBackupOfThisTenant": "Se está ejecutando una copia de seguridad de este inquilino con su inicio de sesión. Espere a que finalice e inténtelo de nuevo.",
       "aBackupRestoreDownloadOr": "Una copia de seguridad, una restauración, una descarga o la importación de un archivo comprimido está usando la carpeta de copias de seguridad. Espere a que finalice y después cambie la carpeta.",
       "aChangeIsRunningWith": "Hay un cambio en curso con el inicio de sesión de este administrador. La sesión se cerrará cuando termine el cambio, {{1}} minutos después del último uso.",
@@ -3075,7 +3092,6 @@
       "continueOnlyIfYouVerified": "Continúe solo si ha verificado que la aplicación nunca se creó. Una solicitud anterior aún puede completarse y crear un duplicado.",
       "copiesAreFailingRetentionIs": "Las copias dan error, la retención está en pausa",
       "copyAndVerify": "Copiar y verificar",
-      "copyEncryptedServiceBackupsFor": "¿Copiar las copias de seguridad cifradas del servicio de {{1}} a este perfil?",
       "copyServiceHistory": "Copiar historial del servicio",
       "couldNotSaveTheTrial": "No se pudo guardar el contacto de la prueba. Compruebe el inicio de sesión e inténtelo de nuevo.",
       "createsASmallCheckFile": "Crea un pequeño archivo .check para verificar el acceso de escritura y lectura.",
@@ -4165,6 +4181,10 @@
       "yourComputersClockDiffersFrom": "El reloj de su equipo difiere de la hora de Microsoft en unas {{1}} horas. Las copias de seguridad antiguas se conservan hasta que se corrija."
     },
     "backupApi": {
+      "unassignedEntriesExcludedInThis": "Entradas sin asignar excluidas en este periodo: {{1}}.",
+      "thisExportMayBeIncomplete": "Esta exportación puede estar incompleta.",
+      "invalidPage": "Página no válida",
+      "auditCapacityReservedForOperations": "Capacidad de auditoría reservada para operaciones",
       "aBackupFileCouldNot": "No se pudo leer un archivo de la copia de seguridad ({{1}})",
       "aBackupFileCouldNotBe": "No se pudo leer a tiempo un archivo de la copia de seguridad",
       "aBackupFileIsInvalid": "Un archivo de la copia de seguridad no es válido o es demasiado grande",
@@ -7143,6 +7163,8 @@
       "yourTrialForNameEndsTomorrow": "Su prueba para {{name}} finaliza mañana."
     },
     "managedBackup": {
+      "unexpectedAuditEndpoint": "Punto de conexión de auditoría inesperado",
+      "invalidStorageAccount": "Cuenta de almacenamiento no válida",
       "accessDeniedCheckWindowsOperator": "Acceso denegado. Compruebe la pertenencia al grupo de operadores de Windows.",
       "activateProOrMspAnd": "Active Pro o Enterprise y guarde la clave de recuperación actual.",
       "activateProOrMspOn": "Active primero Pro o Enterprise en este inquilino.",

@@ -290,6 +290,22 @@
     "yourExistingMicrosoftSessionIs": "Votre session Microsoft existante est utilisée automatiquement."
   },
   "audit": {
+    "writeFailed": "Échec de l’écriture",
+    "sharedPolicy": "Modifier la planification et la conservation partagées",
+    "release": "Libérer la licence",
+    "trialStart": "Démarrer un essai du locataire",
+    "mcpSettings": "Modifier les paramètres MCP",
+    "serviceAccess": "Modifier l’accès au service",
+    "readerRemoved": "Supprimer Backup Reader",
+    "skippedRuns": "Sauvegardes planifiées ignorées avant l’accès au stockage",
+    "values": "Secrets, contenu des stratégies et valeurs avant ou après modification",
+    "outside": "Actions dans le centre d’administration Intune ou d’autres outils",
+    "exportsCovered": "Téléchargements de sauvegardes, exports du journal et des archives, nettoyage et écritures refusées",
+    "settingsCovered": "Modifications de licence, stockage, conservation, planification, connexion, partage et accès",
+    "runsCovered": "Sauvegardes, restaurations, lots de modifications, approbations, exercices et décisions de gouvernance",
+    "missingList": "Non enregistré",
+    "recordedList": "Enregistré",
+    "openLatest": "Ouvrir la dernière sauvegarde",
     "probes": "Fichiers de test d’accès à supprimer : {{total}}.",
     "unassignedHistory": "Sans locataire · Toutes les dates · Hors export",
     "recordingFailed": "Échec de l’enregistrement. Certaines entrées n’ont pas pu être mises en attente.",
@@ -3026,6 +3042,7 @@
       "unknownUser": "Utilisateur inconnu"
     },
     "app": {
+      "copyEncryptedServiceBackupsAnd": "Copier les sauvegardes chiffrées du service et les entrées du journal pour {{1}} dans ce profil ?",
       "aBackupOfThisTenant": "Une sauvegarde de ce locataire est en cours avec votre connexion. Attendez qu'elle se termine, puis réessayez.",
       "aBackupRestoreDownloadOr": "Une sauvegarde, une restauration, un téléchargement ou une importation d'archive utilise le dossier de sauvegarde. Attendez la fin de l'opération, puis changez de dossier.",
       "aChangeIsRunningWith": "Une modification est en cours avec la connexion de cet administrateur. Il sera déconnecté une fois la modification terminée, {{1}} minutes après la dernière utilisation.",
@@ -3075,7 +3092,6 @@
       "continueOnlyIfYouVerified": "Continuez uniquement si vous avez vérifié que l'application n'a jamais été créée. Une demande antérieure peut encore aboutir et créer un doublon.",
       "copiesAreFailingRetentionIs": "Les copies échouent, la conservation est suspendue",
       "copyAndVerify": "Copier et vérifier",
-      "copyEncryptedServiceBackupsFor": "Copier les sauvegardes de service chiffrées pour {{1}} dans ce profil ?",
       "copyServiceHistory": "Copier l'historique du service",
       "couldNotSaveTheTrial": "Le contact pour l'essai n'a pas pu être enregistré. Vérifiez votre connexion et réessayez.",
       "createsASmallCheckFile": "Crée un petit fichier .check pour vérifier l'accès en écriture et en lecture.",
@@ -4165,6 +4181,10 @@
       "yourComputersClockDiffersFrom": "L'horloge de votre ordinateur présente un écart d'environ {{1}} heures avec l'heure de Microsoft. Les anciennes sauvegardes sont conservées jusqu'à ce qu'elle soit corrigée."
     },
     "backupApi": {
+      "unassignedEntriesExcludedInThis": "Entrées sans locataire exclues sur cette période : {{1}}.",
+      "thisExportMayBeIncomplete": "Cet export peut être incomplet.",
+      "invalidPage": "Page non valide",
+      "auditCapacityReservedForOperations": "Capacité du journal réservée aux opérations",
       "aBackupFileCouldNot": "Un fichier de sauvegarde n'a pas pu être lu ({{1}})",
       "aBackupFileCouldNotBe": "Un fichier de sauvegarde n'a pas pu être lu à temps",
       "aBackupFileIsInvalid": "Un fichier de sauvegarde n'est pas valide ou est trop volumineux",
@@ -7143,6 +7163,8 @@
       "yourTrialForNameEndsTomorrow": "Votre essai pour {{name}} se termine demain."
     },
     "managedBackup": {
+      "unexpectedAuditEndpoint": "Point de terminaison d’audit inattendu",
+      "invalidStorageAccount": "Compte de stockage non valide",
       "accessDeniedCheckWindowsOperator": "Accès refusé. Vérifiez l'appartenance au groupe d'opérateurs Windows.",
       "activateProOrMspAnd": "Activez Pro ou Enterprise et enregistrez la clé de récupération actuelle.",
       "activateProOrMspOn": "Activez d'abord Pro ou Enterprise sur ce locataire.",

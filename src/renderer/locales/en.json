@@ -290,6 +290,22 @@
     "yourExistingMicrosoftSessionIs": "Your existing Microsoft session is used automatically."
   },
   "audit": {
+    "writeFailed": "Write failed",
+    "sharedPolicy": "Change shared schedule and retention",
+    "release": "Release license",
+    "trialStart": "Start tenant trial",
+    "mcpSettings": "Change MCP settings",
+    "serviceAccess": "Change service access",
+    "readerRemoved": "Remove Backup Reader",
+    "skippedRuns": "Scheduled backups skipped before storage opens",
+    "values": "Secrets, policy contents and before or after values",
+    "outside": "Actions in the Intune admin center or other tools",
+    "exportsCovered": "Backup downloads, trail and archive exports, cleanup and refused writes",
+    "settingsCovered": "License, storage, retention, schedule, sign-in, sharing and access changes",
+    "runsCovered": "Backups, restores, change sets, approvals, drills and governance decisions",
+    "missingList": "Not recorded",
+    "recordedList": "Recorded",
+    "openLatest": "Open latest backup",
     "probes": "Access test files to remove: {{total}}.",
     "unassignedHistory": "Not assigned to a tenant · All dates · Excluded from exports",
     "recordingFailed": "Recording failed. Some entries could not be queued.",
@@ -3026,6 +3042,7 @@
       "unknownUser": "Unknown user"
     },
     "app": {
+      "copyEncryptedServiceBackupsAnd": "Copy encrypted service backups and audit entries for {{1}} to this profile?",
       "aBackupOfThisTenant": "A backup of this tenant is running with your sign-in. Wait for it to finish, then try again.",
       "aBackupRestoreDownloadOr": "A backup, restore, download or archive import is using the backup folder. Wait for it to finish, then change the folder.",
       "aChangeIsRunningWith": "A change is running with this administrator's sign-in. It is signed out after the change finishes, {{1}} minutes after its last use.",
@@ -3075,7 +3092,6 @@
       "continueOnlyIfYouVerified": "Continue only if you verified the app was never created. An earlier request may still complete and create a duplicate.",
       "copiesAreFailingRetentionIs": "Copies are failing, retention is paused",
       "copyAndVerify": "Copy and verify",
-      "copyEncryptedServiceBackupsFor": "Copy encrypted service backups for {{1}} to this profile?",
       "copyServiceHistory": "Copy service history",
       "couldNotSaveTheTrial": "Could not save the trial contact. Check your sign-in and try again.",
       "createsASmallCheckFile": "Creates a small .check file to verify write and read access.",
@@ -4165,6 +4181,10 @@
       "yourComputersClockDiffersFrom": "Your computer's clock differs from Microsoft's time by about {{1}} hours. Old backups are kept until it is corrected."
     },
     "backupApi": {
+      "unassignedEntriesExcludedInThis": "Unassigned entries excluded in this period: {{1}}.",
+      "thisExportMayBeIncomplete": "This export may be incomplete.",
+      "invalidPage": "Invalid page",
+      "auditCapacityReservedForOperations": "Audit capacity reserved for operations",
       "aBackupFileCouldNot": "A backup file could not be read ({{1}})",
       "aBackupFileCouldNotBe": "A backup file could not be read in time",
       "aBackupFileIsInvalid": "A backup file is invalid or oversized",
@@ -7143,6 +7163,8 @@
       "yourTrialForNameEndsTomorrow": "Your trial for {{name}} ends tomorrow."
     },
     "managedBackup": {
+      "unexpectedAuditEndpoint": "Unexpected audit endpoint",
+      "invalidStorageAccount": "Invalid storage account",
       "accessDeniedCheckWindowsOperator": "Access denied. Check Windows operator group membership.",
       "activateProOrMspAnd": "Activate Pro or Enterprise and save the current recovery key.",
       "activateProOrMspOn": "Activate Pro or Enterprise on this tenant first.",

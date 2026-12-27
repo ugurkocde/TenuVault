@@ -290,6 +290,22 @@
     "yourExistingMicrosoftSessionIs": "Uw bestaande Microsoft-sessie wordt automatisch gebruikt."
   },
   "audit": {
+    "writeFailed": "Schrijven mislukt",
+    "sharedPolicy": "Gedeelde planning en bewaartermijn wijzigen",
+    "release": "Licentie vrijgeven",
+    "trialStart": "Tenantproef starten",
+    "mcpSettings": "MCP-instellingen wijzigen",
+    "serviceAccess": "Servicetoegang wijzigen",
+    "readerRemoved": "Backup Reader verwijderen",
+    "skippedRuns": "Geplande back-ups die vóór toegang tot de opslag zijn overgeslagen",
+    "values": "Geheimen, beleidsinhoud en waarden vóór of na wijzigingen",
+    "outside": "Acties in het Intune-beheercentrum of andere hulpprogramma’s",
+    "exportsCovered": "Back-updownloads, logboek- en archiefexports, opschoning en geweigerde schrijfacties",
+    "settingsCovered": "Wijzigingen in licentie, opslag, bewaartermijn, planning, aanmelding, delen en toegang",
+    "runsCovered": "Back-ups, herstelacties, wijzigingssets, goedkeuringen, oefeningen en governancebesluiten",
+    "missingList": "Niet vastgelegd",
+    "recordedList": "Vastgelegd",
+    "openLatest": "Nieuwste back-up openen",
     "probes": "Te verwijderen toegangstestbestanden: {{total}}.",
     "unassignedHistory": "Niet aan een tenant toegewezen · Alle datums · Uitgesloten van exports",
     "recordingFailed": "Registratie mislukt. Sommige vermeldingen konden niet in de wachtrij worden gezet.",
@@ -3026,6 +3042,7 @@
       "unknownUser": "Onbekende gebruiker"
     },
     "app": {
+      "copyEncryptedServiceBackupsAnd": "Versleutelde serviceback-ups en auditvermeldingen voor {{1}} naar dit profiel kopiëren?",
       "aBackupOfThisTenant": "Er wordt een back-up van deze tenant uitgevoerd met uw aanmelding. Wacht tot deze is voltooid en probeer het opnieuw.",
       "aBackupRestoreDownloadOr": "De back-upmap wordt gebruikt door een back-up, herstelactie, download of archiefimport. Wacht tot deze is voltooid en wijzig daarna de map.",
       "aChangeIsRunningWith": "Er wordt een wijziging uitgevoerd met de aanmelding van deze beheerder. De beheerder wordt na de wijziging afgemeld, {{1}} minuten na het laatste gebruik.",
@@ -3075,7 +3092,6 @@
       "continueOnlyIfYouVerified": "Ga alleen door als u hebt geverifieerd dat de app nooit is gemaakt. Een eerdere aanvraag kan nog worden voltooid en een duplicaat maken.",
       "copiesAreFailingRetentionIs": "Kopieën mislukken, bewaring is onderbroken",
       "copyAndVerify": "Kopiëren en verifiëren",
-      "copyEncryptedServiceBackupsFor": "Versleutelde servicebackups voor {{1}} naar dit profiel kopiëren?",
       "copyServiceHistory": "Servicegeschiedenis kopiëren",
       "couldNotSaveTheTrial": "De contactpersoon voor de proefperiode kan niet worden opgeslagen. Controleer uw aanmelding en probeer het opnieuw.",
       "createsASmallCheckFile": "Maakt een klein .check-bestand om schrijf- en leestoegang te verifiëren.",
@@ -4165,6 +4181,10 @@
       "yourComputersClockDiffersFrom": "De klok van uw computer wijkt ongeveer {{1}} uur af van de tijd van Microsoft. Oude back-ups worden bewaard totdat dit is gecorrigeerd."
     },
     "backupApi": {
+      "unassignedEntriesExcludedInThis": "Uitgesloten niet-toegewezen vermeldingen in deze periode: {{1}}.",
+      "thisExportMayBeIncomplete": "Deze export is mogelijk onvolledig.",
+      "invalidPage": "Ongeldige pagina",
+      "auditCapacityReservedForOperations": "Auditcapaciteit gereserveerd voor bewerkingen",
       "aBackupFileCouldNot": "Een back-upbestand kon niet worden gelezen ({{1}})",
       "aBackupFileCouldNotBe": "Een back-upbestand kon niet op tijd worden gelezen",
       "aBackupFileIsInvalid": "Een back-upbestand is ongeldig of te groot",
@@ -7143,6 +7163,8 @@
       "yourTrialForNameEndsTomorrow": "Uw proefperiode voor {{name}} loopt morgen af."
     },
     "managedBackup": {
+      "unexpectedAuditEndpoint": "Onverwacht auditeindpunt",
+      "invalidStorageAccount": "Ongeldig opslagaccount",
       "accessDeniedCheckWindowsOperator": "Toegang geweigerd. Controleer het lidmaatschap van de Windows-operatorgroep.",
       "activateProOrMspAnd": "Activeer Pro of Enterprise en sla de huidige herstelsleutel op.",
       "activateProOrMspOn": "Activeer eerst Pro of Enterprise voor deze tenant.",

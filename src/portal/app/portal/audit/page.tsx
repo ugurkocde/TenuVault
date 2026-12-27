@@ -6,7 +6,7 @@ import { TenantPrompt } from "@desktop/components/TenantPrompt"
 import { useState, useLayoutEffect, useEffect, useRef, Suspense } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { useBackupList } from "@desktop/lib/backup-list"
-import { statusLabel } from "~/components/backup/types"
+import { statusKind, statusLabel } from "~/components/backup/types"
 import { useSelectedTenant } from "~/contexts/TenantContext"
 import { Button } from "~/components/ui/button"
 import {
@@ -32,7 +32,6 @@ import { allowsAuditLog, type Plan } from "../../../../shared/plans"
 import { GatedButton } from "@desktop/components/PlanGate"
 import { tenantLicense, tenantPlan, useLicense } from "@desktop/lib/license"
 import { toast } from "@desktop/lib/toast"
-import { OWN_OPERATION_NOTICE } from "~/lib/audit/export"
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "~/components/ui/dialog"
 import { useConfirm } from "~/components/ConfirmDialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/components/ui/dropdown-menu"
@@ -56,6 +55,13 @@ const actionLabels: Record<string, UiKey> = {
   "Export audit trail": uiSource("audit.trailExport"), // i18n-ignore: stored action
   "Export Intune audit archive": uiSource("audit.archiveExport"), // i18n-ignore: stored action
   "Clean up audit trail": uiSource("audit.cleanupAction"), // i18n-ignore: stored action
+  "Remove Backup Reader": uiSource("audit.readerRemoved"), // i18n-ignore: stored action
+  "Change service access": uiSource("audit.serviceAccess"), // i18n-ignore: stored action
+  "Change MCP settings": uiSource("audit.mcpSettings"), // i18n-ignore: stored action
+  "Start tenant trial": uiSource("audit.trialStart"), // i18n-ignore: stored action
+  "Release license": uiSource("audit.release"), // i18n-ignore: stored action
+  "Change shared schedule and retention": uiSource("audit.sharedPolicy"), // i18n-ignore: stored action
+  "Write failed": uiSource("audit.writeFailed"), // i18n-ignore: stored action
   "Write refused": uiSource("audit.writeRefused"), // i18n-ignore: stored action
   "Activate license": uiSource("audit.activateLicense"), // i18n-ignore: stored action
   "Replace license": uiSource("audit.replaceLicense"), // i18n-ignore: stored action
@@ -85,7 +91,7 @@ function AuditJobDetails({ entry }: { entry: AuditLogEntry }) {
   const items = job.items ?? []
   const pageSize = 25
   return (
-    <details open className="mt-2 whitespace-normal" data-audit-operation={job.operationId}>
+    <details className="mt-2 whitespace-normal" data-audit-operation={job.operationId}>
       <summary className="cursor-pointer font-medium underline underline-offset-2">{ui("audit.jobDetails")}</summary>
       <div className="mt-2 space-y-2 break-all text-xs text-gray-700">
         <p>{ui("audit.operationIdOperationId", { operationId: job.operationId })}</p>
@@ -137,12 +143,12 @@ function RecentActivity() {
     <p className="text-muted-foreground">{ui("audit.five", { tenant: selectedTenant?.name ?? "" })}</p>
     {runs[0] && <section className="flex items-center justify-between gap-4 rounded-3xl bg-card p-6">
       <div className="flex items-center gap-4">
-        <Database className="size-6 text-muted-foreground" />
+        {statusKind(runs[0].status) === "failed" ? <XCircle className="size-6 text-destructive" /> : <Database className="size-6 text-muted-foreground" />}
         <div><h2 className="font-medium">{ui("audit.latest")} · {uiKnown(statusLabel(runs[0].status, runs[0].coverage))}</h2>
-          <time className="text-sm text-muted-foreground">{new Date(runs[0].timestamp).toLocaleString(uiLocale())}</time>
+          <time className="text-sm text-muted-foreground">{utcTime(runs[0].timestamp)}</time>
         </div>
       </div>
-      <Link className="rounded-full bg-primary px-4 py-2 text-sm text-primary-foreground" to="/portal/backup">{ui("common.backupRestore")}</Link>
+      <Link className="rounded-full bg-primary px-4 py-2 text-sm text-primary-foreground" to={"/portal/backup?backup=" + encodeURIComponent(runs[0].id)}>{ui("audit.openLatest")}</Link>
     </section>}
     <section className="rounded-3xl bg-card p-6">
       <div className="mb-4 flex items-center justify-between">
@@ -154,14 +160,15 @@ function RecentActivity() {
       </ErrorPanel>}
       {!runs.length && !error && <p role="status">{loading ? ui("common.loadingBackups") : ui("common.noBackupsYet")}</p>}
       {runs.length > 0 && <div className="grid grid-cols-[1fr_1.7fr_1fr_1fr] gap-4 border-b pb-3 text-xs text-muted-foreground">
-        <span>{ui("audit.timestamp")} {utc}</span><span>{ui("dashboard.backup")}</span><span>{ui("common.source")}</span><span>{ui("audit.result")}</span>
+        <span>{ui("audit.timestamp")} {utc}</span><span>{ui("common.backup")}</span><span>{ui("common.source")}</span><span>{ui("audit.result")}</span>
       </div>}
       <div className="divide-y">{runs.map(run => <Link key={run.id} to={"/portal/backup?backup=" + encodeURIComponent(run.id)}
         className="grid grid-cols-[1fr_1.7fr_1fr_1fr] items-center gap-4 py-4 text-sm hover:bg-muted/50">
         <time title={new Date(run.timestamp).toLocaleString(uiLocale())}>{new Date(run.timestamp).toLocaleString(uiLocale(), { timeZone: "UTC" })} {utc}</time>
         <span className="break-all font-medium">{run.id}</span>
         <span>{run.type ? ui(triggerLabels[run.type]) : ui("backup.notRecorded")}</span>
-        <span className="w-fit rounded-full bg-muted px-3 py-1 text-xs">{uiKnown(statusLabel(run.status, run.coverage))}</span>
+        <span className={`inline-flex w-fit items-center gap-1 rounded-full px-3 py-1 text-xs ${statusKind(run.status) === "failed" ? "bg-red-50 text-red-800 dark:bg-red-950 dark:text-red-200" : "bg-muted"}`}>
+          {statusKind(run.status) === "failed" && <XCircle className="size-4" />}{uiKnown(statusLabel(run.status, run.coverage))}</span>
       </Link>)}</div>
     </section>
     <p className="text-sm text-muted-foreground">{ui("audit.enterpriseNote")}</p>
@@ -859,7 +866,7 @@ function AuditPageContent() {
                     </button></td>
                     <td className="break-words pr-3">{actor(log)}{log.user.email !== actor(log) && <span className="block text-xs text-muted-foreground">{log.user.email}</span>}</td>
                     <td className="break-words pr-2">{source(log)}<span className="block text-xs text-muted-foreground">{trigger(log)}</span></td>
-                    <td><span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-medium ${log.result === AuditResult.SUCCESS ? "bg-green-50 text-green-800 dark:bg-green-950 dark:text-green-200" : log.result === AuditResult.FAILURE ? "bg-red-50 text-red-800 dark:bg-red-950 dark:text-red-200" : "bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200"}`}>{getResultIcon(log.result)}{result(log)}</span></td>
+                    <td><span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-medium ${log.details?.outcome === "started" ? "bg-muted text-foreground" : log.result === AuditResult.SUCCESS ? "bg-green-50 text-green-800 dark:bg-green-950 dark:text-green-200" : log.result === AuditResult.FAILURE ? "bg-red-50 text-red-800 dark:bg-red-950 dark:text-red-200" : "bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-200"}`}>{log.details?.outcome === "started" ? <Activity className="size-4" /> : getResultIcon(log.result)}{result(log)}</span></td>
                   </tr>)}
                 </tbody>
               </table>
@@ -917,29 +924,42 @@ function AuditPageContent() {
         </section>
         <details className="text-sm text-muted-foreground">
           <summary className="cursor-pointer font-medium text-foreground">{ui("audit.about")}</summary>
-          <p className="mt-2">{uiKnown(OWN_OPERATION_NOTICE)}</p><p>{ui("audit.limits")}</p>
+          <div className="mt-4 grid grid-cols-2 gap-6 rounded-xl border bg-card p-5">
+            <section><h3 className="font-medium text-foreground">{ui("audit.recordedList")}</h3>
+              <ul className="mt-2 list-disc space-y-2 pl-5"><li>{ui("audit.runsCovered")}</li><li>{ui("audit.settingsCovered")}</li><li>{ui("audit.exportsCovered")}</li></ul>
+            </section>
+            <section><h3 className="font-medium text-foreground">{ui("audit.missingList")}</h3>
+              <ul className="mt-2 list-disc space-y-2 pl-5"><li>{ui("audit.outside")}</li><li>{ui("audit.values")}</li><li>{ui("audit.skippedRuns")}</li></ul>
+            </section>
+          </div>
         </details>
         <Dialog open={!!detail} onOpenChange={open => { if (!open) setDetail(null) }}>
           {detail && <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
             <DialogTitle>{actionText(detail.action)}</DialogTitle>
-            <DialogDescription>{detail.timestamp} · {result(detail)} · {auditSeverityText(detail.severity)}</DialogDescription>
+            <DialogDescription>{utcTime(detail.timestamp)} · {result(detail)} · {auditSeverityText(detail.severity)}</DialogDescription>
             <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 break-all text-sm">
               <dt>{ui("audit.actor")}</dt><dd>{actor(detail)} {detail.user.email !== actor(detail) && detail.user.email}</dd>
               <dt>{ui("common.source")}</dt><dd>{source(detail)} · {trigger(detail)}</dd>
-              <dt>{ui("audit.resource")}</dt><dd>{auditResourceText(detail.resource.type)} · {auditResourceName(detail)} · {detail.resource.id}</dd>
+              <dt>{ui("audit.resource")}</dt><dd>{auditResourceText(detail.resource.type)} · {auditResourceName(detail)}</dd>
               <dt>{ui("audit.event")}</dt><dd>{auditEventText(detail.eventType)}</dd>
-              <dt>{ui("known.backupApi.eventId")}</dt><dd>{detail.id}</dd>
               {detail.details?.count != null && <><dt>{ui("audit.count")}</dt><dd>{detail.details.count}</dd></>}
-              {detail.details?.cutoff && <><dt>{ui("audit.to")} {utc}</dt><dd>{detail.details.cutoff}</dd></>}
+              {detail.details?.cutoff && <><dt>{ui("audit.to")} {utc}</dt><dd>{utcTime(detail.details.cutoff)}</dd></>}
             </dl>
             {detail.job ? <AuditJobDetails key={detail.id} entry={detail} /> : detail.eventType.startsWith("RESTORE_") && <p>{ui("audit.changeDetailsUnavailable")}</p>}
             {typeof detail.details?.link === "string" && detail.details.link.startsWith("/portal/") && <Link className="underline" to={detail.details.link}>{ui("audit.openDecidingScreen")}</Link>}
             {operation && <div className="space-y-2 border-t pt-4 text-sm">
               <h3 className="font-medium">{ui("audit.related")}</h3>
-              <p className="break-all text-xs text-muted-foreground">{operation}</p>
               {relatedError && <p role="alert">{ui("audit.failedToFetchAuditLogs")}</p>}
-              {related.filter(row => row.id !== detail.id).map(row => <button type="button" className="block text-left underline" key={row.id} onClick={() => setDetail(row)}>{row.timestamp} · {actionText(row.action)} · {result(row)}</button>)}
+              {related.filter(row => row.id !== detail.id).map(row => <button type="button" className="block text-left underline" key={row.id} onClick={() => setDetail(row)}>{utcTime(row.timestamp)} · {actionText(row.action)} · {result(row)}</button>)}
             </div>}
+            <details className="border-t pt-4 text-sm">
+              <summary className="cursor-pointer font-medium">{ui("common.details")}</summary>
+              <Button variant="outline" size="sm" className="my-2" onClick={async () => {
+                try { await navigator.clipboard.writeText(JSON.stringify(detail, null, 2)); toast(ui("common.copied"), "success") }
+                catch { toast(ui("settings.couldNotCopyTheRequest"), "error") }
+              }}>{ui("common.copy")}</Button>
+              <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted p-3 text-xs">{JSON.stringify(detail, null, 2)}</pre>
+            </details>
           </DialogContent>}
         </Dialog>
       </div>

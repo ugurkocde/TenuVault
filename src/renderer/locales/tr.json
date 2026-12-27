@@ -290,6 +290,22 @@
     "yourExistingMicrosoftSessionIs": "Mevcut Microsoft oturumunuz otomatik olarak kullanılır."
   },
   "audit": {
+    "writeFailed": "Yazma başarısız",
+    "sharedPolicy": "Paylaşılan zamanlama ve saklamayı değiştir",
+    "release": "Lisansı serbest bırak",
+    "trialStart": "Kiracı denemesini başlat",
+    "mcpSettings": "MCP ayarlarını değiştir",
+    "serviceAccess": "Hizmet erişimini değiştir",
+    "readerRemoved": "Backup Reader kaldır",
+    "skippedRuns": "Depolama açılmadan atlanan zamanlanmış yedekler",
+    "values": "Gizli bilgiler, ilke içerikleri ve değişiklik öncesi veya sonrası değerler",
+    "outside": "Intune yönetim merkezi veya diğer araçlardaki işlemler",
+    "exportsCovered": "Yedek indirme, günlük ve arşiv dışa aktarma, temizleme ve reddedilen yazmalar",
+    "settingsCovered": "Lisans, depolama, saklama, zamanlama, oturum açma, paylaşım ve erişim değişiklikleri",
+    "runsCovered": "Yedekler, geri yüklemeler, değişiklik kümeleri, onaylar, tatbikatlar ve yönetişim kararları",
+    "missingList": "Kaydedilmeyenler",
+    "recordedList": "Kaydedilenler",
+    "openLatest": "Son yedeği aç",
     "probes": "Kaldırılacak erişim testi dosyaları: {{total}}.",
     "unassignedHistory": "Kiracıya atanmamış · Tüm tarihler · Dışa aktarılmaz",
     "recordingFailed": "Kayıt başarısız. Bazı kayıtlar kuyruğa alınamadı.",
@@ -3026,6 +3042,7 @@
       "unknownUser": "Bilinmeyen kullanıcı"
     },
     "app": {
+      "copyEncryptedServiceBackupsAnd": "{{1}} için şifreli hizmet yedekleri ve denetim kayıtları bu profile kopyalansın mı?",
       "aBackupOfThisTenant": "Bu kiracı için oturumunuzu kullanan bir yedekleme çalışıyor. Tamamlanmasını bekleyip yeniden deneyin.",
       "aBackupRestoreDownloadOr": "Bir yedekleme, geri yükleme, indirme veya arşiv içeri aktarma işlemi yedekleme klasörünü kullanıyor. Tamamlanmasını bekleyin, ardından klasörü değiştirin.",
       "aChangeIsRunningWith": "Bu yöneticinin oturumuyla bir değişiklik sürüyor. Oturum, değişiklik tamamlandıktan sonra, son kullanımdan {{1}} dakika sonra kapatılır.",
@@ -3075,7 +3092,6 @@
       "continueOnlyIfYouVerified": "Yalnızca uygulamanın hiç oluşturulmadığını doğruladıysanız devam edin. Önceki bir istek hâlâ tamamlanıp yinelenen bir uygulama oluşturabilir.",
       "copiesAreFailingRetentionIs": "Kopyalar başarısız oluyor, saklama duraklatıldı",
       "copyAndVerify": "Kopyala ve doğrula",
-      "copyEncryptedServiceBackupsFor": "Şifrelenmiş hizmet yedekleri bu profile kopyalansın mı? Kiracı: {{1}}",
       "copyServiceHistory": "Hizmet geçmişini kopyala",
       "couldNotSaveTheTrial": "Deneme sürümü iletişim bilgileri kaydedilemedi. Oturumunuzu denetleyip yeniden deneyin.",
       "createsASmallCheckFile": "Yazma ve okuma erişimini doğrulamak için küçük bir .check dosyası oluşturur.",
@@ -4165,6 +4181,10 @@
       "yourComputersClockDiffersFrom": "Bilgisayarınızın saati ile Microsoft'un saati arasında yaklaşık {{1}} saat fark var. Bu düzeltilene kadar eski yedekler tutulur."
     },
     "backupApi": {
+      "unassignedEntriesExcludedInThis": "Bu dönemde hariç tutulan atanmamış kayıtlar: {{1}}.",
+      "thisExportMayBeIncomplete": "Bu dışa aktarma eksik olabilir.",
+      "invalidPage": "Geçersiz sayfa",
+      "auditCapacityReservedForOperations": "Denetim kapasitesi işlemler için ayrıldı",
       "aBackupFileCouldNot": "Bir yedek dosyası okunamadı ({{1}})",
       "aBackupFileCouldNotBe": "Bir yedek dosyası zamanında okunamadı",
       "aBackupFileIsInvalid": "Bir yedek dosyası geçersiz veya çok büyük",
@@ -7143,6 +7163,8 @@
       "yourTrialForNameEndsTomorrow": "{{name}} için deneme sürümünüz yarın sona eriyor."
     },
     "managedBackup": {
+      "unexpectedAuditEndpoint": "Beklenmeyen denetim uç noktası",
+      "invalidStorageAccount": "Geçersiz depolama hesabı",
       "accessDeniedCheckWindowsOperator": "Erişim reddedildi. Windows operatör grubu üyeliğini denetleyin.",
       "activateProOrMspAnd": "Pro veya Enterprise planını etkinleştirin ve geçerli kurtarma anahtarını kaydedin.",
       "activateProOrMspOn": "Önce bu kiracıda Pro veya Enterprise planını etkinleştirin.",

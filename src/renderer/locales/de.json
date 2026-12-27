@@ -290,6 +290,22 @@
     "yourExistingMicrosoftSessionIs": "Ihre vorhandene Microsoft-Sitzung wird automatisch verwendet."
   },
   "audit": {
+    "writeFailed": "Schreiben fehlgeschlagen",
+    "sharedPolicy": "Gemeinsamen Zeitplan und Aufbewahrung ändern",
+    "release": "Lizenz freigeben",
+    "trialStart": "Mandantentest starten",
+    "mcpSettings": "MCP-Einstellungen ändern",
+    "serviceAccess": "Dienstzugriff ändern",
+    "readerRemoved": "Backup Reader entfernen",
+    "skippedRuns": "Vor dem Speicherzugriff übersprungene geplante Sicherungen",
+    "values": "Geheimnisse, Richtlinieninhalte und Werte vor oder nach Änderungen",
+    "outside": "Aktionen im Intune Admin Center oder anderen Tools",
+    "exportsCovered": "Sicherungsdownloads, Protokoll- und Archivexporte, Bereinigung und abgelehnte Schreibzugriffe",
+    "settingsCovered": "Änderungen an Lizenz, Speicher, Aufbewahrung, Zeitplan, Anmeldung, Freigabe und Zugriff",
+    "runsCovered": "Sicherungen, Wiederherstellungen, Änderungssätze, Genehmigungen, Übungen und Governance-Entscheidungen",
+    "missingList": "Nicht erfasst",
+    "recordedList": "Erfasst",
+    "openLatest": "Letzte Sicherung öffnen",
     "probes": "Zu entfernende Zugriffstestdateien: {{total}}.",
     "unassignedHistory": "Keinem Mandanten zugeordnet · Alle Zeiträume · Vom Export ausgeschlossen",
     "recordingFailed": "Aufzeichnung fehlgeschlagen. Einige Einträge konnten nicht vorgemerkt werden.",
@@ -3026,6 +3042,7 @@
       "unknownUser": "Unbekannter Benutzer"
     },
     "app": {
+      "copyEncryptedServiceBackupsAnd": "Verschlüsselte Dienstsicherungen und Protokolleinträge für {{1}} in dieses Profil kopieren?",
       "aBackupOfThisTenant": "Eine Sicherung dieses Mandanten wird gerade mit Ihrer Anmeldung ausgeführt. Warten Sie, bis sie abgeschlossen ist, und versuchen Sie es dann erneut.",
       "aBackupRestoreDownloadOr": "Der Sicherungsordner wird gerade von einer Sicherung, einer Wiederherstellung, einem Download oder einem Archivimport verwendet. Warten Sie, bis der Vorgang abgeschlossen ist, und ändern Sie dann den Ordner.",
       "aChangeIsRunningWith": "Mit der Anmeldung dieses Administrators läuft eine Änderung. Er wird nach Abschluss der Änderung abgemeldet, {{1}} Minuten nach der letzten Verwendung.",
@@ -3075,7 +3092,6 @@
       "continueOnlyIfYouVerified": "Fahren Sie nur fort, wenn Sie überprüft haben, dass die App nie erstellt wurde. Eine frühere Anforderung kann noch abgeschlossen werden und ein Duplikat erstellen.",
       "copiesAreFailingRetentionIs": "Kopien schlagen fehl, die Aufbewahrung ist angehalten",
       "copyAndVerify": "Kopieren und überprüfen",
-      "copyEncryptedServiceBackupsFor": "Verschlüsselte Dienstsicherungen für {{1}} in dieses Profil kopieren?",
       "copyServiceHistory": "Dienstverlauf kopieren",
       "couldNotSaveTheTrial": "Der Kontakt für die Testphase konnte nicht gespeichert werden. Prüfen Sie Ihre Anmeldung, und versuchen Sie es erneut.",
       "createsASmallCheckFile": "Erstellt eine kleine .check-Datei, um den Schreib- und Lesezugriff zu überprüfen.",
@@ -4165,6 +4181,10 @@
       "yourComputersClockDiffersFrom": "Die Uhr Ihres Computers weicht um etwa {{1}} Stunden von der Microsoft-Zeit ab. Alte Sicherungen werden beibehalten, bis dies korrigiert ist."
     },
     "backupApi": {
+      "unassignedEntriesExcludedInThis": "Ausgeschlossene nicht zugewiesene Einträge in diesem Zeitraum: {{1}}.",
+      "thisExportMayBeIncomplete": "Dieser Export ist möglicherweise unvollständig.",
+      "invalidPage": "Ungültige Seite",
+      "auditCapacityReservedForOperations": "Protokollkapazität für Vorgänge reserviert",
       "aBackupFileCouldNot": "Eine Sicherungsdatei konnte nicht gelesen werden ({{1}})",
       "aBackupFileCouldNotBe": "Eine Sicherungsdatei konnte nicht rechtzeitig gelesen werden",
       "aBackupFileIsInvalid": "Eine Sicherungsdatei ist ungültig oder zu groß",
@@ -7143,6 +7163,8 @@
       "yourTrialForNameEndsTomorrow": "Ihre Testphase für {{name}} endet morgen."
     },
     "managedBackup": {
+      "unexpectedAuditEndpoint": "Unerwarteter Überwachungsendpunkt",
+      "invalidStorageAccount": "Ungültiges Speicherkonto",
       "accessDeniedCheckWindowsOperator": "Zugriff verweigert. Prüfen Sie die Mitgliedschaft in der Windows-Operatorgruppe.",
       "activateProOrMspAnd": "Aktivieren Sie Pro oder Enterprise, und speichern Sie den aktuellen Wiederherstellungsschlüssel.",
       "activateProOrMspOn": "Aktivieren Sie zuerst Pro oder Enterprise für diesen Mandanten.",
