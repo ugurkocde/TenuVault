@@ -264,6 +264,19 @@ describe("BackupScheduler", () => {
     expect(run).toHaveBeenCalledTimes(1)
   })
 
+  it("keeps the original start and catches up after an ordinary pause and resume", () => {
+    const since = local(2026, 9, 24, 10)
+    const { scheduler, setNow } = setup(since)
+    const input = { tenantId: TENANT, enabled: true, frequency: "daily", time: "02:00" } as const
+    scheduler.set(input)
+    setNow(local(2026, 9, 24, 12))
+    expect(scheduler.set({ ...input, enabled: false }).since).toBe(since)
+    setNow(local(2026, 9, 25, 14))
+    const resumed = scheduler.set(input)
+    expect(resumed.since).toBe(since)
+    expect(scheduler.isDue(resumed)).toBe(true)
+  })
+
   it("records failures and skips disabled schedules", async () => {
     const { scheduler, run, setNow } = setup(local(2026, 9, 24, 10))
     run.mockRejectedValueOnce(new Error("Sign in again to continue."))
@@ -682,6 +695,19 @@ describe("nightly schedule upgrade", () => {
     expect(scheduler.list()).toEqual([])
     scheduler.set({ tenantId: TENANT, enabled: true, frequency: "daily", time: "02:00" })
     expect(scheduler.hasEnabled()).toBe(true)
+  })
+
+  it("skips past slots when enabling a schedule paused by sync removal", async () => {
+    const { store } = profile("enabled")
+    expect(retireSharedSchedules(store)).toBe(true)
+    const now = local(2026, 9, 25, 14)
+    const run = vi.fn()
+    const scheduler = new BackupScheduler(store, run, undefined, () => new Date(now))
+    const resumed = scheduler.set({ tenantId: TENANT, enabled: true, frequency: "daily", time: "02:00" })
+    expect(resumed).toMatchObject({ since: now, attempts: 0, nextRunAt: local(2026, 9, 26, 2) })
+    expect(scheduler.isDue(resumed)).toBe(false)
+    await scheduler.tick()
+    expect(run).not.toHaveBeenCalled()
   })
 
   it.each(["save", "enable", "remove"])("preserves the pause through reconciliation until %s", action => {
