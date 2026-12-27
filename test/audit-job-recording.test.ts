@@ -829,6 +829,7 @@ it("previews root entry counts and keeps the root discoverable after a detail de
   const preview = { count: 0, files: 0, cutoff: "" }
   await remote.service.cleanupOldLogs(tenantId, 90, preview, true)
   expect(preview.count).toBe(1)
+  expect(preview).toHaveProperty("oldest")
   expect(remote.blobs.size).toBe(3)
   const original = fetch
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
@@ -861,4 +862,16 @@ it("counts and recovers service events after both primary and reader change", as
   await next.recoverToCurrent()
   expect(next.pending()).toBe(0)
   expect([...remote.blobs.values()][0]!.body).toContain('"originalAccount":"audittest"')
+})
+
+it("previews old producer tests separately, with the oldest eligible entry", async () => {
+  const remote = storage()
+  const name = "/producer-tests/" + tenantId + "/backup-reader-old.json"
+  remote.blobs.set(name, { body: JSON.stringify({ tenantId, type: "audit-access-test" }), timestamp: null })
+  remote.ages.set(name, new Date(0).toUTCString())
+  const preview = { count: 0, files: 0, cutoff: "" }
+  await remote.service.cleanupOldLogs(tenantId, 90, preview, true)
+  expect(preview).toMatchObject({ count: 0, probes: 1 })
+  await remote.service.cleanupOldLogs(tenantId, 90, preview)
+  expect(remote.blobs.size).toBe(0)
 })

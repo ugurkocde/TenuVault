@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Su sesión de Microsoft existente se usa automáticamente."
   },
   "audit": {
+    "probes": "Archivos de prueba de acceso para eliminar: {{total}}.",
     "unassignedHistory": "Sin inquilino asignado · Todas las fechas · Excluidas de las exportaciones",
     "recordingFailed": "Error al registrar. Algunas entradas no se pudieron poner en cola.",
     "serviceIncomplete": "Historial del servicio incompleto. Compruebe la clave de recuperación y vuelva a copiar.",

@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Ihre vorhandene Microsoft-Sitzung wird automatisch verwendet."
   },
   "audit": {
+    "probes": "Zu entfernende Zugriffstestdateien: {{total}}.",
     "unassignedHistory": "Keinem Mandanten zugeordnet · Alle Zeiträume · Vom Export ausgeschlossen",
     "recordingFailed": "Aufzeichnung fehlgeschlagen. Einige Einträge konnten nicht vorgemerkt werden.",
     "serviceIncomplete": "Dienstverlauf unvollständig. Wiederherstellungsschlüssel prüfen und erneut kopieren.",

@@ -664,7 +664,7 @@ export class AuditStorageService {
    * a tenant stay. Reads every listing page, and any failed list, read or delete throws so the
    * caller never reports a cleanup that did not happen.
    */
-  async cleanupOldLogs(tenantId: string, retentionDays = RETENTION_DAYS, progress = { count: 0, files: 0, cutoff: "" }, preview = false): Promise<{ deleted: number; kept: number }> {
+  async cleanupOldLogs(tenantId: string, retentionDays = RETENTION_DAYS, progress: { count: number; files: number; cutoff: string; oldest?: string; probes?: number } = { count: 0, files: 0, cutoff: "" }, preview = false): Promise<{ deleted: number; kept: number }> {
     const tenant = tenantId.toLowerCase()
     const latest = Date.now() - retentionDays * 86400_000
     const cutoffDate = new Date(progress.cutoff ? Math.min(Date.parse(progress.cutoff), latest) : latest)
@@ -699,6 +699,11 @@ export class AuditStorageService {
         continue
       }
       if (preview) {
+        if (!entries) progress.probes = (progress.probes ?? 0) + 1
+        for (const entry of entries ?? []) {
+          const time = Date.parse(entry.timestamp)
+          if (Number.isFinite(time) && (!progress.oldest || time < Date.parse(progress.oldest))) progress.oldest = new Date(time).toISOString()
+        }
         progress.count += entries?.length ?? 0
         continue
       }

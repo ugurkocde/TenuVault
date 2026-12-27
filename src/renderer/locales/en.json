@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Your existing Microsoft session is used automatically."
   },
   "audit": {
+    "probes": "Access test files to remove: {{total}}.",
     "unassignedHistory": "Not assigned to a tenant · All dates · Excluded from exports",
     "recordingFailed": "Recording failed. Some entries could not be queued.",
     "serviceIncomplete": "Service history could not be fully copied. Check the recovery key and copy history again.",

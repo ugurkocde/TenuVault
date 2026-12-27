@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Votre session Microsoft existante est utilisée automatiquement."
   },
   "audit": {
+    "probes": "Fichiers de test d’accès à supprimer : {{total}}.",
     "unassignedHistory": "Sans locataire · Toutes les dates · Hors export",
     "recordingFailed": "Échec de l’enregistrement. Certaines entrées n’ont pas pu être mises en attente.",
     "serviceIncomplete": "Historique du service incomplet. Vérifiez la clé de récupération et relancez la copie.",

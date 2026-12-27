@@ -71,7 +71,7 @@ export async function POST(request: NextRequest) {
 
     // Only this tenant's files are deleted; any failed read or delete fails the request.
     const { deleted, kept } = await storageService.cleanupOldLogs(tenantId, days, progress, body.preview === true)
-    if (body.preview === true) return NextResponse.json({ count: progress.count, cutoff: progress.cutoff, kept })
+    if (body.preview === true) return NextResponse.json({ ...progress, kept })
 
     return NextResponse.json({
       success: true, count: progress.count,

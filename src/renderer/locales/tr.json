@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Mevcut Microsoft oturumunuz otomatik olarak kullanılır."
   },
   "audit": {
+    "probes": "Kaldırılacak erişim testi dosyaları: {{total}}.",
     "unassignedHistory": "Kiracıya atanmamış · Tüm tarihler · Dışa aktarılmaz",
     "recordingFailed": "Kayıt başarısız. Bazı kayıtlar kuyruğa alınamadı.",
     "serviceIncomplete": "Hizmet geçmişi eksik. Kurtarma anahtarını kontrol edip yeniden kopyalayın.",

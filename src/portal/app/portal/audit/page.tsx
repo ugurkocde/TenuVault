@@ -51,6 +51,7 @@ function CleanupButton({ plan, auditLog, cleaning, loading, onCleanup }: { plan:
   )
 }
 
+const utcTime = (value: string) => new Date(value).toLocaleString(uiLocale(), { timeZone: "UTC", dateStyle: "medium", timeStyle: "medium" }) + " UTC"
 const actionLabels: Record<string, UiKey> = {
   "Export audit trail": uiSource("audit.trailExport"), // i18n-ignore: stored action
   "Export Intune audit archive": uiSource("audit.archiveExport"), // i18n-ignore: stored action
@@ -515,8 +516,12 @@ function AuditPageContent() {
       const preview = await run(true)
       if (request.signal.aborted) return
       if (!Number.isSafeInteger(preview.count) || !Number.isFinite(Date.parse(preview.cutoff))) throw new Error(ui("audit.cleanupFailed"))
-      const description = ui("audit.cleanupPreview", { total: preview.count, date: new Date(preview.cutoff).toISOString() })
-      if (!preview.count) { toast(description, "success"); return }
+      const description = [
+        preview.oldest && utcTime(preview.oldest) + " → " + utcTime(preview.cutoff),
+        ui("audit.cleanupPreview", { total: preview.count, date: utcTime(preview.cutoff) }),
+        preview.probes && ui("audit.probes", { total: preview.probes }),
+      ].filter(Boolean).join(" ")
+      if (!preview.count && !preview.probes) { toast(description, "success"); return }
       const ready = await confirm({ title: ui("audit.removeOldOperationHistory"), description, confirmLabel: ui("audit.removeEntries"), destructive: true })
       if (!ready || request.signal.aborted) return
       const result = await run(false, preview.cutoff)
