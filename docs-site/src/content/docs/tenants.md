@@ -25,7 +25,7 @@ Under **Backup & Restore**, select **Entra ID** or **Intune** to filter the back
 
 ## Switch between tenants
 
-The Dashboard, Backup & Restore, Drift Detection and Audit Log pages work on one tenant at a time: the tenant selected in the switcher at the top of the sidebar.
+The Dashboard, Backup & Restore, Drift Detection and Audit trail pages work on one tenant at a time: the tenant selected in the switcher at the top of the sidebar.
 
 1. Click the tenant switcher. It shows the selected tenant's name and, below it, the tenant's domain. During a trial that line shows the trial's plan instead, and for a tenant your license does not cover it shows **Not licensed**. With the menu open, you can also type the start of a tenant's name to jump to it.
 2. Under **Tenants**, select the tenant you want. A check mark shows the current one.
@@ -82,7 +82,7 @@ Use the **Reporting period** list to choose **Last 24 hours**, **Last 7 days** (
 | **Drift** | When backups of this tenant were last compared, and whether the comparison worked. **Check drift** opens [Drift detection](/drift/). |
 | **License** | **Licensed**, **Free plan**, **Not licensed** or **Not checked**, the plan name and how the tenant is licensed. **Manage license** or **Check license** opens the License page. |
 | **Storage** | **This device** or the Azure storage account name, and the account you are **Signed in as**. |
-| **Recent Activity** | The five newest events for the tenant from backups and the audit log. **View All Activity** opens the [Audit log](/audit-log/). |
+| **Recent Activity** | The five newest events for the tenant from backups and the audit trail. **View All Activity** opens the [Audit trail](/audit-log/). If you lack access to the audit trail, it opens **Recent activity**. |
 | **Quick Actions** | Shortcuts to **Run Backup**, **Restore policies**, **Connect tenant** and **Settings**. |
 
 **Tenant Health** is based on the newest successful backup. A backup that saved everything it could read and only skipped types for missing access counts as successful. Coverage is reported separately.
@@ -95,7 +95,7 @@ Use the **Reporting period** list to choose **Last 24 hours**, **Last 7 days** (
 | **Critical** | The newest successful backup is at least 48 hours old, or there is no successful backup and at least one backup failed or was incomplete |
 
 :::note
-The Drift tile and the audit part of Recent Activity come from the audit log. Without [audit log access](/audit-log/#plan-requirements), these show only backup activity.
+The Drift tile and the audit part of Recent Activity come from the audit trail. Without [audit trail access](/audit-log/#plan-requirements), these show only backup activity.
 :::
 
 <figure class="docs-screenshot">
@@ -194,7 +194,7 @@ Open **Settings** and go to the **Sign-in** section. The **Tenants** card lists 
 
 When a background request needs you to sign in again, for example after the session expired or Conditional Access asks for a new sign-in, a banner appears at the top of the window with a **Sign in** button. TenuVault never starts a sign-in without you asking.
 
-On the Backup & Restore, Drift Detection and Audit Log pages, a notice tells you when the selected tenant is not signed in or not licensed, with **Open sign-in settings** and **Open license**.
+On the Backup & Restore, Drift Detection and Audit trail pages, a notice tells you when the selected tenant is not signed in or not licensed, with **Open sign-in settings** and **Open license**.
 
 ## Remove a tenant
 

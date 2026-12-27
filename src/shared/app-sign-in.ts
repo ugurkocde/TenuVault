@@ -68,7 +68,7 @@ export function administratorTargets(pathname: string, body: Record<string, unkn
   const targets = tenantWriteTargets(pathname, body)
   const tenant = typeof body.tenantId === "string" ? body.tenantId : undefined
   const action = typeof body.action === "string" ? body.action : ""
-  if (tenant && (CHANGE_ROUTES.has(pathname) || (pathname === "/api/notifications" && WATCHER_ACTION.test(action)))) targets.push(tenant)
+  if (tenant && (CHANGE_ROUTES.has(pathname) || (pathname === "/api/audit/logs" && !!body.acceptGaps) || (pathname === "/api/notifications" && WATCHER_ACTION.test(action)))) targets.push(tenant)
   return [...new Set(targets.map(id => id.toLowerCase()))]
 }
 

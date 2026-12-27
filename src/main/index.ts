@@ -1,9 +1,11 @@
+import { auditFacts, saveCloudLink } from "./api/audit-coverage"
+import { auditedSetter, auditChange, operationAudit } from "./api/operation-audit"
 import { failWorker } from "./managed-backup/entry"
 import { saveRecoveryIndex, saveServiceKey } from "./managed-backup/export"
 import { launchWorker } from "./managed-backup/launch"
 import { folderTarget } from "./managed-backup/targets"
 import { reviewStoredCopy } from "./managed-backup/copies"
-import { managedKey, ManagedConnections } from "./managed-backup/client"
+import { ManagedConnections } from "./managed-backup/client"
 import { parseBackupName } from "../shared/intune/backup-names"
 import { BlobWriter } from "./backup/blob-writer"
 import { DesktopCopies, checkedS3, copyHoldAlerts, sameCopyLocation } from "./managed-backup/desktop"
@@ -613,7 +615,10 @@ async function bootstrap(): Promise<void> {
   const { authorizeTenant } = backupAccess
   const managedExecutable = app.isPackaged ? join(process.resourcesPath, "managed", "TenuVault.Service.exe")
     : join(app.getAppPath(), "out", "helper", "managed", "TenuVault.Service.exe")
-  const managed = new ManagedConnections(appStore, managedExecutable, app.getVersion())
+  const serviceCopyKey = (id: string, folder: string, instance?: string) =>
+    "audit.serviceCopy." + id + "." + createHash("sha256").update(folder + (instance ?? "")).digest("hex")
+  const lastServiceCopy = (id: string, instance?: string) => appStore.get(serviceCopyKey(id, localFolder(), instance))
+  const managed = new ManagedConnections(appStore, managedExecutable, app.getVersion(), undefined, lastServiceCopy)
   const refreshAndRenew = () => license.refreshAll().finally(() => { void renewManaged() })
   const refreshLicenses = () => refreshAndRenew().catch((error: unknown) => console.warn("[license]", error))
 
@@ -1429,6 +1434,9 @@ async function bootstrap(): Promise<void> {
   const fetchLocalAudit = (tenantId: string, account: string): typeof fetch =>
     (input, init) => withRouteTenant(tenantId, () => handleLocalBlobRequest(getLocalStore(), new Request(input, init)), account)
   const auditSink = new AuditSink({
+    actor: backupAuditActor, facts: auditFacts(appStore),
+    serviceStatus: id => managed.auditStatus(id, license.entitlementToken(id)),
+    serviceCopy: id => lastServiceCopy(id, auditFacts(appStore).service(id)?.instance),
     store: encrypted ? appStore : undefined,
     bind: (tenantId) => {
       const profile = isGuid(tenantId) ? tenantProfile(tenantId) : null
@@ -1803,6 +1811,42 @@ async function bootstrap(): Promise<void> {
     return scheduler.list()
   })
   handleTrusted("schedules:refusals", (_event, tenantId: unknown) => (typeof tenantId === "string" ? refusals.list(tenantId) : []))
+  const retentionChanges = (changes: Partial<AppPreferences>) => {
+    const before = preferences.get()
+    return (["retentionDays", "retentionMonths", "retentionYears"] as const)
+      .some(key => changes[key] !== undefined && changes[key] !== before[key]) ? connectedTenantIds() : []
+  }
+  const oneTenant = (id: string) => [id]
+  // Install once on shared service instances before exposing them to IPC or imports.
+  preferences.set = auditedSetter(preferences.set.bind(preferences), "Change retention", retentionChanges)
+  scheduler.set = auditedSetter(scheduler.set.bind(scheduler), "Change schedule", input => [input.tenantId])
+  scheduler.remove = auditedSetter(scheduler.remove.bind(scheduler), "Change schedule",
+    id => scheduler.stored().some(item => item.tenantId.toLowerCase() === id.toLowerCase()) ? [id] : [])
+  appSignIn.enable = auditedSetter(appSignIn.enable.bind(appSignIn), "Change app sign-in", oneTenant)
+  appSignIn.disable = auditedSetter(appSignIn.disable.bind(appSignIn), "Change app sign-in", oneTenant)
+  // Capture the administrator while signed in, but keep credential deletion after sign-out.
+  const prepareReaderRemoval = (tenantId: string) => {
+    let record: ReturnType<typeof operationAudit> | undefined
+    try { if (backupReader.status(tenantId)) record = operationAudit(tenantId, "Remove Backup Reader") }
+    catch { /* An unreadable credential must still be removable. */ }
+    return () => {
+      record?.("started")
+      try { backupReader.remove(tenantId); record?.("succeeded", { count: 1 }) }
+      catch (error) { record?.("failed", { count: 0 }); throw error }
+    }
+  }
+  moduleSettings.setAccess = auditedSetter(moduleSettings.setAccess.bind(moduleSettings), "Change service access", oneTenant)
+  moduleSettings.set = auditedSetter(moduleSettings.set.bind(moduleSettings), "Change service access", oneTenant)
+  moduleSettings.setArea = auditedSetter(moduleSettings.setArea.bind(moduleSettings), "Change service access", oneTenant)
+  license.releaseTenant = auditedSetter(license.releaseTenant.bind(license), "Release license", oneTenant)
+  license.startTenantTrial = auditedSetter(license.startTenantTrial.bind(license), "Start tenant trial", oneTenant)
+  license.setShared = auditedSetter(license.setShared.bind(license), "Change license sharing", oneTenant)
+  license.deactivate = auditedSetter(license.deactivate.bind(license), "Remove license", connectedTenantIds)
+  const activated = (id: string, key: string) => license.matchesInstalledKey(key) &&
+    license.status([id]).tenants.some(t => t.tenantId === id.toLowerCase() && t.activated)
+  license.setKey = auditedSetter(license.setKey.bind(license), "Activate license", (_key, targets) => targets, activated)
+  license.replaceKey = auditedSetter(license.replaceKey.bind(license), "Replace license",
+    (key, targets) => !license.hasInstalledKey() || license.matchesInstalledKey(key) ? [] : targets, activated)
   handleTrusted("preferences:get", () => currentPreferences())
   handleTrusted("preferences:set", async (_event, changes: Partial<AppPreferences>) => {
     const { autoUpdateManaged: _managed, systemLanguage: _system, ...rest } = changes
@@ -2028,8 +2072,9 @@ async function bootstrap(): Promise<void> {
   })
   handleTrusted("backupReader:remove", (_event, tenantId: unknown) => {
     const tenant = readerTenant(tenantId)
+    const removeReader = prepareReaderRemoval(tenant)
     leaveAppSignIn(tenant)
-    backupReader.remove(tenant)
+    removeReader()
     pushLicense()
     return readerState(tenant)
   })
@@ -2257,11 +2302,12 @@ async function bootstrap(): Promise<void> {
     return auth.reauthenticate(tenantId, clientId, scope).finally(returnToApp)
   }
   handleTrusted("auth:signOut", async (_event, tenantId: string) => {
+    const removeReader = prepareReaderRemoval(tenantId)
     // First, so the sign-out is a full one: nothing keeps reading the tenant with its app.
     leaveAppSignIn(tenantId)
     await auth.signOut(tenantId)
     // The Backup Reader's private key goes with the tenant's sign-in on this computer.
-    backupReader.remove(tenantId)
+    removeReader()
     health.signedOut(tenantId)
     pushLicense()
   })
@@ -2538,7 +2584,7 @@ async function bootstrap(): Promise<void> {
   handleTrusted("auth:refreshRestoreAccess", async (_event, tenant: unknown) => {
     if (isGuid(tenant)) await capabilities.refreshRestoreAccessBounded(tenant)
   })
-  handleTrusted("auth:switchConnection", async (_event, tenantId: unknown, target: unknown) => {
+  handleTrusted("auth:switchConnection", async (_event, tenantId: unknown, target: unknown) => auditChange(isGuid(tenantId) ? [tenantId] : [], "Change sign-in method", async () => {
     const outcome = await connections.switchForIpc(tenantId, target, returnToApp)
     if ("error" in outcome) return outcome
     const { account, ...result } = outcome.result
@@ -2547,7 +2593,7 @@ async function bootstrap(): Promise<void> {
     try { mainWindow?.webContents.send("schedules:changed", scheduler.list()); tray.refresh() } catch { /* Schedule list refreshes on open. */ }
     void Promise.resolve().then(() => health.check(account.tenantId, "signIn")).catch(() => undefined)
     return { result }
-  })
+  }))
   handleTrusted("auth:savedDirectoryRestores", (_event, tenantId: unknown) => {
     if (typeof tenantId !== "string") throw new Error("Choose a signed-in tenant.")
     return directoryRestoreUnfinished(tenantId)
@@ -2652,12 +2698,13 @@ async function bootstrap(): Promise<void> {
   handleTrusted("license:releaseTenant", (_event, tenantId: unknown) => {
     if (!isTenantId(tenantId)) throw new Error("Unknown tenant.")
     return withStatus(async () => {
+      const removeReader = prepareReaderRemoval(tenantId)
       scheduler.remove(tenantId)
       await license
         .releaseTenant(tenantId)
         .catch((error: unknown) => console.warn(`[license] Could not release ${tenantId}:`, error))
       await auth.signOut(tenantId)
-      backupReader.remove(tenantId)
+      removeReader()
       health.forget(tenantId)
     })
   })
@@ -2699,8 +2746,17 @@ async function bootstrap(): Promise<void> {
     const firstTenant = name === "tenuvault_tenants" && connectedTenantIds().length === 0
     const previousTenants = name === "tenuvault_tenants" ? connectedTenantIds() : []
     if (name === "tenuvault_tenants") {
+      const previous = new Map(previousTenants.map(id => [id, tenantProfile(id)]))
       connections.saveProfiles(text)
-    } else appStore.set(RENDERER_STORAGE_PREFIX + name, text)
+      void retryAudit()
+      for (const [id, profile] of previous) {
+        const next = tenantProfile(id)
+        if (!profile || !next) continue
+        if (profile.storageAccountName !== next.storageAccountName) operationAudit(id, "Change storage")("succeeded", { count: 1 })
+        if (profile.clientId !== next.clientId) operationAudit(id, "Change sign-in method")("succeeded", { count: 1 })
+      }
+    } else if (name.startsWith("tenuvault_cloud_backup_")) saveCloudLink(appStore, RENDERER_STORAGE_PREFIX + name, text)
+    else appStore.set(RENDERER_STORAGE_PREFIX + name, text)
     if (name === "tenuvault_tenants") for (const tenant of new Set([...previousTenants, ...connectedTenantIds()])) health.connectionsChanged(tenant)
     if (firstTenant && connectedTenantIds().length > 0) diagnostics?.record({ name: "tenant_added" })
   })
@@ -2708,6 +2764,7 @@ async function bootstrap(): Promise<void> {
     const name = rendererStorageKey(key)
     const previousTenants = name === "tenuvault_tenants" ? connectedTenantIds() : []
     if (name === "tenuvault_tenants") connections.saveProfiles(null)
+    else if (name.startsWith("tenuvault_cloud_backup_")) saveCloudLink(appStore, RENDERER_STORAGE_PREFIX + name, null)
     else appStore.delete(RENDERER_STORAGE_PREFIX + name)
     for (const tenant of previousTenants) health.connectionsChanged(tenant)
   })
@@ -2813,8 +2870,10 @@ async function bootstrap(): Promise<void> {
     if (process.platform !== "win32" || __TV_LAB_BUILD__) throw new Error("Shared scheduling requires a Windows installation.")
     const id = connectedTenant(tenant).toLowerCase()
     const token = license.entitlementToken(id)
-    if (!token && action.action !== "read" && action.action !== "discard") throw new Error("Activate Pro or Enterprise for this tenant first.")
-    const send = (request: ManagedAction) => managed.request(id, request, token)
+    if (!token && action.action !== "read" && action.action !== "discard" && action.action !== "recoverAudit") throw new Error("Activate Pro or Enterprise for this tenant first.")
+    const send = (request: ManagedAction) => request.action === "save"
+      ? auditChange([id], "Change shared schedule and retention", () => managed.request(id, request, token))
+      : managed.request(id, request, token)
     if (action.action === "save") {
       const profile = tenantProfile(id)!
       const storage = profile.storageAccountName === localStorageAccountName(id) ? { kind: "local" as const }
@@ -2833,19 +2892,26 @@ async function bootstrap(): Promise<void> {
       if (current.account !== localStorageAccountName(id) || current.running || !process.env.ProgramData) throw new Error("Check service storage and wait for the backup to finish.")
       const source = join(process.env.ProgramData, "TenuVaultBackup-" + id, "Backups")
       const choice = await dialog.showMessageBox(mainWindow!, { type: "question", title: "Copy service history",
-        message: `Copy encrypted service backups for ${id} to this profile?`,
+        message: `Copy encrypted service backups and audit entries for ${id} to this profile?`,
         detail: "Import the service recovery key first. Existing backups will be kept. No changes will be made to Microsoft Intune.",
         buttons: ["Cancel", "Copy and verify"], defaultId: 0, cancelId: 0 })
       if (choice.response !== 1) return current
       assertLocalFolderIdle(false)
       importingArchive = true
       try {
-        const { copied, skipped } = await copyVerifiedBackups(source, localFolder(), backupKeys.existingKeyring(), path => {
+        const snapshot = new Date().toISOString()
+        const folder = localFolder()
+        const { copied, skipped, auditSkipped = 0 } = await copyVerifiedBackups(source, folder, backupKeys.existingKeyring(), path => {
           if (isStableBackupFolder(path, source) || isStableBackupFolder(source, path)) throw new Error("Choose a separate local folder.")
         }, current.account)
-        await dialog.showMessageBox(mainWindow!, { type: skipped ? "warning" : "info", title: "Shared backup history",
-          message: `Verified ${copied} backup folders. Skipped ${skipped} unreadable or conflicting folders or files.`,
-          detail: "If backups are missing, check the service recovery key and try again after the backup finishes." })
+        if (!auditSkipped && current.auditPending === 0) {
+          appStore.set(serviceCopyKey(id, folder, current.auditInstance), snapshot)
+        }
+        await dialog.showMessageBox(mainWindow!, { type: skipped || auditSkipped || current.auditPending !== 0 ? "warning" : "info", title: "Shared backup history",
+          message: `Verified ${copied} backup folders. Skipped ${skipped} backup folders and ${auditSkipped} audit files.`,
+          detail: current.auditPending == null ? "Refresh service status before copying history again."
+            : current.auditPending > 0 ? "Choose Recover waiting entries before copying service history again."
+            : "If backups are missing, check the service recovery key and try again after the backup finishes." })
       } finally { importingArchive = false }
       return current
     }
@@ -2870,9 +2936,9 @@ async function bootstrap(): Promise<void> {
         buttons: ["Cancel", "Discard and stop"], cancelId: 0, defaultId: 0 })
       return choice.response === 1 ? (await send(action)).status : current
     }
-    if (!["read", "verify", "save", "acknowledge", "cancelRenewal", "retryCopies"].includes(action.action)) throw new Error("Unknown shared action")
+    if (!["read", "verify", "save", "acknowledge", "cancelRenewal", "recoverAudit", "retryCopies"].includes(action.action)) throw new Error("Unknown shared action")
     const response = await send(action)
-    appStore.set(managedKey(id), "yes")
+    managed.connect(id, response.status)
     return response.status
   })
   const renewManaged = async () => {
@@ -3024,9 +3090,13 @@ async function bootstrap(): Promise<void> {
   }
   const setLocalFolder = (folder: string) => {
     guardBackupWrites?.(folder)
+    const changed = localFolder() !== folder
     appStore.set(LOCAL_FOLDER_KEY, folder)
     localStore = null
     checkStore = null
+    if (changed) for (const id of connectedTenantIds()) {
+      if (tenantProfile(id)?.storageAccountName === localStorageAccountName(id)) operationAudit(id, "Change storage")("succeeded", { count: 1 })
+    }
   }
   const useLabFolder = async (source: string, copy: boolean) => {
     if (!guardBackupWrites) throw new Error("The backup folder action is unavailable.")
@@ -3530,6 +3600,7 @@ async function bootstrap(): Promise<void> {
     mcpServiceDefaultPort: __TV_LAB_BUILD__ ? 47622 : 47621,
     mcpServiceOnStatusChanged: (mcpNextStatus) => mainWindow?.webContents.send("mcp:statusChanged", mcpNextStatus),
   })
+  mcpSetupService.applySettingsPatch = auditedSetter(mcpSetupService.applySettingsPatch.bind(mcpSetupService), "Change MCP settings", connectedTenantIds)
   mcpSetupService.enforceManagedPolicy()
   onMcpSignOut = tenantId => {
     mcpSetupService?.invalidateVerifications()

@@ -15,8 +15,8 @@ TenuVault encrypts every backup it keeps on your device. Backups in your own Azu
 | Cloud backups | The `intune-backups` container in your storage account | See [Cloud backups](/backups/cloud/). |
 | Cloud backup result notes | `tenuvault-backup-results/cloud-backup-outcomes/` in your storage account | Not encrypted by TenuVault, like other Azure backups. The notification watcher alerts from them without opening any backup. Status, backup folder name, counts, failed type names, run id and time; no policy content. With [change reports](/backups/cloud/#change-reports-by-email) on, also up to five policy names per kind of change and who changed them. See [the result note](/backups/cloud/#the-result-note). |
 | Cloud change reports | `tenuvault-backup-results/cloud-change-reports/` in your storage account, until the watcher sends them (7 days at most) | Not encrypted by TenuVault, like other Azure backups, and only written when you turn them on. Policy and setting names, and with **With setting values** their values; never secret values. See [Change reports by email](/backups/cloud/#change-reports-by-email). |
-| Audit log and tenant metadata on this device | The backup folder you choose | AES-256-GCM, with the TenuVault backup key |
-| Audit log and tenant metadata in Azure | The `audit-logs` and `tenant-metadata` containers | Not encrypted by TenuVault. Protected by your storage account's own encryption and access control. |
+| Audit trail and tenant metadata on this device | The backup folder you choose | AES-256-GCM, with the TenuVault backup key |
+| Audit trail and tenant metadata in Azure | The `audit-logs` and `tenant-metadata` containers | Not encrypted by TenuVault. Protected by your storage account's own encryption and access control. |
 | Microsoft token cache | Your user profile | Windows DPAPI or the macOS Keychain |
 | Tenant profiles, license key, backup keys and settings | Your user profile | Windows DPAPI or the macOS Keychain |
 | Backup ZIP exports | Wherever you save them | Not encrypted. See [ZIP exports are not encrypted](#zip-exports-are-not-encrypted). |
@@ -70,7 +70,7 @@ In a storage account several tenants share, each backup's `metadata.json` and ow
 A backup keeps the plain-text values of secret OMA-URI settings (for example Wi-Fi keys or certificate passwords) that Microsoft Graph returns, so a restore can put them back. In Azure these values are readable by everyone who can read the `intune-backups` container. Limit read access to the storage account accordingly. This keeps restores complete: a backup with masked values (`****`) cannot restore those settings.
 
 :::note
-The audit log and tenant metadata that TenuVault keeps in Azure are not encrypted by TenuVault either. Control access to them with Azure role assignments on the storage account.
+The audit trail and tenant metadata that TenuVault keeps in Azure are not encrypted by TenuVault either. Control access to them with Azure role assignments on the storage account.
 :::
 
 ### Older encrypted Azure backups

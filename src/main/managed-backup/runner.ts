@@ -10,6 +10,8 @@ import type { PendingCommit, SharedPolicies } from "./policy"
 import { BlobWriter } from "../backup/blob-writer"
 
 interface Runner {
+  audit?: Pick<BackupEngineDeps, "onStarted" | "onFinished">
+  archiveIntuneAudit?: BackupEngineDeps["archiveIntuneAudit"]
   policies: SharedPolicies
   queue: CopyQueue
   store: LocalBlobStore
@@ -112,6 +114,8 @@ export async function runManagedTick(host: Runner, tenant: string, now: Date): P
       }
       if (!reconciled && claim.canRun) {
         const engine = new BackupEngine({
+          ...host.audit,
+          archiveIntuneAudit: host.archiveIntuneAudit,
           fetch: host.fetch,
           services: policy.selection ? () => policy.selection! : host.services,
           getToken: async () => { throw new Error("No delegated session on the managed runner") },

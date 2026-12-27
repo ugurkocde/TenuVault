@@ -82,7 +82,7 @@ Rather set it up together? Book a [free setup call](https://www.tenuvault.com/se
   protected by Windows DPAPI or the macOS Keychain), or in your own Azure storage account, where
   Azure encrypts them at rest and your role assignments decide which admins share them.
   Admins who share backups in that account can also read the shared audit history if their
-  tenant has audit log access. They can hand over settings with an
+  tenant has audit trail access. They can hand over settings with an
   [exported settings file](https://docs.tenuvault.com/settings/#import-and-export).
 
 ## Frequently asked questions
@@ -278,8 +278,8 @@ a real tenant. It needs `TENUVAULT_E2E_TENANT_ID`, `TENUVAULT_E2E_CLIENT_ID` and
 
 Community is free for one tenant and needs no license key. Pro covers two tenants and Enterprise the
 subscribed quantity. Existing annual subscriptions to Pro or MSP keep their tenant count until the end of the current 12-month term.
-Enterprise includes the [audit log and Intune audit archive](https://docs.tenuvault.com/audit-log/).
-Pro subscriptions bought before this change keep access to the audit log and the Intune audit archive until the end of their current term.
+Enterprise includes the [audit trail and Intune audit archive](https://docs.tenuvault.com/audit-log/).
+Existing Pro keys retain both features unless the signed license explicitly excludes them. Cached paid access can continue offline for up to 14 days after term end. Every plan records operations. Without trail access, Recent activity shows up to five recent backups.
 The features each plan includes are defined in
 `src/shared/plans.ts`. Pro and Enterprise are bought on [tenuvault.com/pricing](https://tenuvault.com/pricing)
 (Polar checkout). An eligible new tenant starts a Pro trial of up to 14 days automatically, with
@@ -301,7 +301,7 @@ page. Other admins can use a shared organization license without receiving the k
   Community or paid plan (`authorizeTenant` in `src/main/api/fetch-bridge.ts`). Removing a tenant releases
   its activation and frees its place on the key. Scheduled and tray backups check the tenant's
   plan first; a tenant that fits neither a paid license nor the one-tenant Community allowance is not backed up, and the failure shows as a
-  notification and on the tenant's schedule. The tenant's audit log lives in its own storage, which
+  notification and on the tenant's schedule. The tenant's audit trail lives in its own storage, which
   is closed without a license, so each refusal is also kept in a log on this device (the most recent
   200, in the encrypted app store) and listed on the tenant's Schedule tab.
 - **Adding a tenant.** The license is checked when the admin signs in to a new tenant and again

@@ -220,7 +220,7 @@ Skipped items, and failed items that left nothing behind, have no button. An inc
 
 * **Retry failed items** appears when some failures are safe to retry. It retries only confirmed failures, in their original target tenant, and repairs incomplete objects instead of creating new ones. Successful items are never sent again.
 * **Restore more items** returns to step 2 with the same backup so you can make another selection.
-* Restores are recorded in the tenant's [audit log](/audit-log/).
+* Restores are recorded in the tenant's [audit trail](/audit-log/).
 * Restored or overwritten items reach devices at their next check-in. Unassigned copies do not reach any device until you assign them in Intune.
 
 ## Related pages
@@ -234,6 +234,8 @@ Skipped items, and failed items that left nothing behind, have no button. An inc
 * [Disaster recovery](/restore/disaster-recovery/)
 * [Drift detection](/drift/), for reverting a single changed policy
 
-### Restore history in Audit Log
+<a id="restore-history-in-audit-log"></a>
 
-Open **Job details** in the destination tenant’s [Audit Log](/audit-log/) for item outcomes, applied field names and the operation and run IDs. Audit delivery is independent of the restore result.
+### Restore history in Audit trail
+
+Open **Job details** in the destination tenant’s [Audit trail](/audit-log/) for item outcomes, applied field names and the operation and run IDs. Audit delivery is independent of the restore result.

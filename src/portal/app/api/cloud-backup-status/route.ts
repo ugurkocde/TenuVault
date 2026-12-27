@@ -1,3 +1,4 @@
+import { mainAuditSink } from "../../../../main/api/audit-sink"
 import { blobPath, isGuid } from "../../../../shared/security"
 import { assertStorageAccountName } from "../../../../shared/storage-account"
 import { cloudAuditStatusBlobName, cloudCopyStatusBlobName, cloudStatusBlobName, parseCloudStatus, parseSecondaryCopy } from "../../../../shared/cloud-backup"
@@ -82,7 +83,9 @@ export async function POST(request: NextRequest) {
         // Schedule status is still usable if the audit status cannot be read.
       }
     }
-    return NextResponse.json({ cloudStatus: parseCloudStatus(parsed, tenantId, auditStatus), ...copy })
+    const cloudStatus = parseCloudStatus(parsed, tenantId, auditStatus)
+    if (cloudStatus) await mainAuditSink()?.observeCloud(tenantId, storageAccountName, cloudStatus).catch(() => undefined)
+    return NextResponse.json({ cloudStatus, ...copy })
   } catch (error) {
     if (error instanceof Error && (error.name === 'FetchApplicationError' || error.name === 'FetchPreconditionError')) {
       return NextResponse.json({ error: error.message }, { status: 502 })

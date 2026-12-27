@@ -891,7 +891,13 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   // Keep hidden selections for when the filter clears, outside the visible action lists.
   const hiddenSelected = new Set(hiddenSelectedKeys(selected, findings))
   const hiddenSelectedText = hiddenSelected.size ? ui("frameworks.countHiddenByTheFilters", { count: hiddenSelected.size }) : ""
-  function showAllFindings() { setFilter("All"); setFindingFilter(NO_FINDING_FILTER); setStatusFilter("All"); setPage(0) }
+  function showAllFindings() {
+    setFilter("All")
+    setFindingFilter(NO_FINDING_FILTER)
+    setStatusFilter("All")
+    setPage(0)
+    if (selectedFinding) visitFinding()
+  }
   const allDeviatingSelected = deviatingKeys.every(key => selected.has(key))
   function selectAllDeviating() { setSelected(old => new Set([...old, ...deviatingKeys])); setPreview(false); setConfirmed(false) }
   function findingWork(finding: Finding, run: Assessment) {

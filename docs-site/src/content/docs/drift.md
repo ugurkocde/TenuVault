@@ -152,7 +152,7 @@ To run an action:
 
 A progress dialog shows each step: **Fetching policy from backup**, **Preparing policy data**, **Applying changes to the tenant** (or **Creating a policy in the tenant**), **Updating metadata** and **Refreshing drift detection**, which compares the same two backups again in the background. It cannot be cancelled once started. When it finishes, click **Done**, or the link to open the relevant admin center. If a step fails, the dialog shows **Operation Failed** with the reason.
 
-TenuVault records every revert and restore in the tenant's backup storage, so the change is marked **Reverted** and its history shows in later results. Each action is also recorded in the [audit log](/audit-log/).
+TenuVault records every revert and restore in the tenant's backup storage, so the change is marked **Reverted** and its history shows in later results. Each action is also recorded in the [audit trail](/audit-log/).
 
 An action that Intune cannot run is greyed out and shows its reason under the buttons instead of failing halfway. The common case is a deleted app that uses an installer file, such as a Win32 or line-of-business app: the configuration backup holds only the app details, so neither **Recreate** nor **Restore as copy** is offered. If its supported Win32 installer was captured earlier, use [App Backup’s restore flow](/apps/app-backup/#restore-to-the-same-or-another-tenant) to create an unassigned app. Otherwise obtain and upload the original installer through Intune. A changed installer app can still be **Reverted** in place; only restoring it as a copy is unavailable. Store, web and Microsoft 365 apps need no installer and keep both actions. See [What cannot be restored](/restore/limitations/).
 
@@ -191,7 +191,7 @@ TenuVault compares each tenant's two newest complete backups, one tenant after a
 Backup History uses the same comparison coverage as **View Changes**. When there are no confirmed changes and some types could not be compared, the history card says **No changes found in the types compared** and shows how many types were left out.
 
 * The **Drift** tile on the [Dashboard](/tenants/#the-tenant-dashboard) shows when backups were last compared, and **Check drift** opens this page.
-* Every comparison is recorded in the [audit log](/audit-log/) as "Detect drifts".
+* Every comparison is recorded in the [audit trail](/audit-log/) as "Detect drifts".
 
 ## Plan requirements
 

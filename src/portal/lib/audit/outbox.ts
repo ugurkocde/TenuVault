@@ -37,8 +37,51 @@ function validEntry(entry: unknown): entry is AuditLogEntry {
   }
   return true
 }
+/** Preserve the original bytes if the envelope is damaged. Never guess a tenant for unattributed data. */
+export function quarantineDamagedEvents(report?: (account: string, tenant?: string) => void): number {
+  const raw = store?.get(KEY)
+  let pending: Record<string, AuditLogEntry[]>
+  try { pending = read() }
+  catch (error) {
+    if (!store || raw == null) throw error
+    store.set(KEY + '.quarantine.' + crypto.randomUUID(), raw)
+    report?.('')
+    store.delete(KEY)
+    return 1
+  }
+  let count = 0
+  for (const [account, entries] of Object.entries(pending)) {
+    const damaged: unknown[] = []
+    pending[account] = (Array.isArray(entries) ? entries : [entries]).filter(entry => {
+      try {
+        if (validEntry(entry)) {
+          projectEntry(entry)
+          return true
+        }
+      } catch { /* Invalid nested fields also need isolation. */ }
+      damaged.push(entry)
+      return false
+    })
+    if (!damaged.length) continue
+    store?.set(KEY + '.quarantine.' + crypto.randomUUID(), JSON.stringify({ account, damaged }))
+    for (const item of damaged) {
+      const tenant = record(item) && record(item.user) ? item.user.tenantId : undefined
+      report?.(account, typeof tenant === 'string' ? tenant.toLowerCase() : undefined)
+    }
+    count += damaged.length
+  }
+  if (count) write(pending)
+  return count
+}
+
 export function pendingEvents(account: string): AuditLogEntry[] { const value = read()[account]; if (value === undefined) return []; if (!Array.isArray(value) || value.some(entry => !validEntry(entry))) throw new Error('Audit retry queue cannot be read'); return value }
 export function queuedAccounts(): string[] { return Object.keys(read()) }
+const minute = (entry: AuditLogEntry) => Math.floor(Date.parse(entry.timestamp) / 60000)
+// A window stays mutable only while it is excluded from all delivery paths.
+export function readyForDelivery(entry: AuditLogEntry): boolean {
+  return (entry.action !== 'Write refused' && entry.action !== 'Write failed') || !entry.details?.route || minute(entry) < Math.floor(Date.now() / 60000)
+}
+
 export function queueEvent(account: string, entry: AuditLogEntry): void {
   const pending = read()
   const entries = pending[account] ?? []
@@ -47,9 +90,30 @@ export function queueEvent(account: string, entry: AuditLogEntry): void {
     if (JSON.stringify(projectEntry(queued)) !== JSON.stringify(projectEntry(entry))) throw new Error('An audit event with this ID already exists in the outbox')
     return
   }
+  if (!readyForDelivery(entry)) {
+    const group = entries.find(item => item.action === entry.action && minute(item) === minute(entry)
+      && item.details?.route === entry.details?.route && item.user.tenantId === entry.user.tenantId
+      && item.user.id === entry.user.id && item.user.email === entry.user.email && item.user.name === entry.user.name)
+    if (group) {
+      group.details = { ...group.details, count: (group.details?.count ?? 1) + 1 }
+      write(pending)
+      return
+    }
+    if (entries.length >= 1000) throw new Error('Audit capacity reserved for operations')
+  }
   if (entries.length >= 10000) throw new Error('Audit retry queue is full. Restore storage access before recording more events.')
   write({ ...pending, [account]: [...entries, entry] })
 }
+/** Atomically rebind an explicitly recovered event in the encrypted service outbox. */
+export function moveEvent(from: string, to: string, entry: AuditLogEntry) {
+  const pending = read()
+  const source = pending[from] ?? []
+  const target = pending[to] ?? []
+  if (!source.some(item => item.id === entry.id && item.user.tenantId === entry.user.tenantId)
+    || target.some(item => item.id === entry.id) || target.length >= 10000) throw new Error('Audit retry queue cannot be read')
+  write({ ...pending, [from]: source.filter(item => item.id !== entry.id), [to]: [...target, entry] })
+}
+
 export function acknowledgeEvents(account: string, ids: ReadonlySet<string>): void {
   if (!ids.size) return
   const pending = read()

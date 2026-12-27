@@ -113,7 +113,7 @@ function selectTenant(appId = "app-1") {
   selectedTenantState.current = { id: 1, name: "Contoso", credentials: { tenantId: "t-1", appId, clientSecret: "" } }
 }
 
-const PAID_ENTRIES = [["Audit Log", "/portal/audit"], ["Copy to Tenants", "/portal/sync"], ["Governance", "/portal/governance"], ["Changes", "/portal/changes"], ["Operations", "/portal/operations"], ["Reports", "/portal/reports"], ["Alerts", "/portal/alerts"]] as const
+const PAID_ENTRIES = [["Audit trail", "/portal/audit"], ["Copy to Tenants", "/portal/sync"], ["Governance", "/portal/governance"], ["Changes", "/portal/changes"], ["Operations", "/portal/operations"], ["Reports", "/portal/reports"], ["Alerts", "/portal/alerts"]] as const
 
 function sidebarLink(container: HTMLElement, href: string): HTMLAnchorElement {
   return container.querySelector<HTMLAnchorElement>(`nav[aria-label="Main navigation"] a[href="${href}"]`)!
@@ -161,7 +161,7 @@ describe("sidebar plan badges for paid screens", () => {
       expect(link, name).not.toBeNull()
       expect(link.tagName).toBe("A")
       expect(link.getAttribute("aria-disabled")).toBeNull()
-      expect(link.textContent).toBe(`${name}${href === "/portal/audit" ? "Enterprise" : "Pro"}`)
+      expect(link.textContent).toBe(href === "/portal/audit" ? "Recent activity" : name + "Pro")
     }
     // Screens Community has carry no badge.
     for (const href of ["/portal/dashboard", "/portal/tenants", "/portal/backup", "/portal/drift", "/portal/oib"]) expect(sidebarLink(container, href).textContent).not.toMatch(/Pro$|Enterprise$/)
@@ -171,7 +171,7 @@ describe("sidebar plan badges for paid screens", () => {
     licenseStatus.current = { ...statusFor("pro"), tenants: [{ ...tenantEntry("t-1", "pro"), auditLog: false }, tenantEntry("t-2", "pro")] }
     selectTenant()
     const container = await render(createElement(DesktopLayout))
-    expect(sidebarLink(container, "/portal/audit").textContent).toBe("Audit LogEnterprise")
+    expect(sidebarLink(container, "/portal/audit").textContent).toBe("Recent activity")
     expect(sidebarLink(container, "/portal/sync").textContent).toBe("Copy to Tenants")
   })
 
@@ -229,7 +229,7 @@ describe("sidebar plan badges for paid screens", () => {
       document.body.replaceChildren()
       licenseStatus.current = { ...statusFor("community"), tenants: [] }
       const community = await render(createElement(DesktopLayout))
-      for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(community, href).textContent).toBe(`${name}${href === "/portal/audit" ? "Enterprise" : "Pro"}`)
+      for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(community, href).textContent).toBe(href === "/portal/audit" ? "Recent activity" : name + "Pro")
       expect(sidebarLink(community, "/portal/frameworks/cis-benchmarks").textContent).toBe("CIS BenchmarksPro")
     })
 
@@ -237,7 +237,7 @@ describe("sidebar plan badges for paid screens", () => {
       notSignedIn()
       licenseStatus.current = { ...statusFor("community"), tenants: [tenantEntry("t-1", "pro", false)] }
       const container = await render(createElement(DesktopLayout))
-      for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(container, href).textContent).toBe(`${name}${href === "/portal/audit" ? "Enterprise" : "Pro"}`)
+      for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(container, href).textContent).toBe(href === "/portal/audit" ? "Recent activity" : name + "Pro")
     })
   })
 
@@ -245,7 +245,7 @@ describe("sidebar plan badges for paid screens", () => {
     selectTenant()
     licenseStatus.current = { ...statusFor("msp"), tenants: [{ ...tenantEntry("t-1", "msp"), entitled: false }] }
     const container = await render(createElement(DesktopLayout))
-    for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(container, href).textContent).toBe(`${name}${href === "/portal/audit" ? "Enterprise" : "Pro"}`)
+    for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(container, href).textContent).toBe(href === "/portal/audit" ? "Recent activity" : name + "Pro")
     expect(sidebarLink(container, "/portal/frameworks/cis-benchmarks").textContent).toBe("CIS BenchmarksPro")
   })
 
@@ -381,26 +381,13 @@ describe("Settings section list", () => {
   })
 })
 
-describe("View All Activity on the dashboard", () => {
-  const button = async (plan: "community" | "pro" | "msp" | null) => {
-    const container = await render(createElement(ViewAllActivityButton, { plan }))
-    return container.querySelector("button")!
-  }
-
-  it("carries the Enterprise badge for Community and still opens the audit log", async () => {
-    const community = await button("community")
-    expect(community.textContent).toBe("View All ActivityEnterprise")
-    expect(community.disabled).toBe(false)
-    act(() => community.click())
-    expect(routerPush).toHaveBeenCalledWith("/portal/audit")
-  })
-
-  it("shows no badge on Pro, MSP or while the plan is not known", async () => {
-    expect((await render(createElement(ViewAllActivityButton, { plan: "pro", auditLog: false }))).textContent).toBe("View All ActivityEnterprise")
-    expect((await button("pro")).textContent).toBe("View All Activity")
-    expect((await button("msp")).textContent).toBe("View All Activity")
-    expect((await button(null)).textContent).toBe("View All Activity")
-  })
+it("opens Recent activity without a plan badge on the dashboard", async () => {
+  const container = await render(createElement(ViewAllActivityButton))
+  const button = container.querySelector("button")!
+  expect(button.textContent).toBe("View All Activity")
+  expect(button.disabled).toBe(false)
+  act(() => button.click())
+  expect(routerPush).toHaveBeenCalledWith("/portal/audit")
 })
 
 
@@ -967,7 +954,7 @@ describe("sidebar preferences and search", () => {
     act(() => pinned.querySelector<HTMLButtonElement>('[aria-label="Unpin Entra ID"]')!.click())
     expect(sidebarLink(again, "/portal/backup?service=entra").closest("#nav-items-Protect")).not.toBeNull()
     search(again, "audit")
-    act(() => again.querySelector<HTMLButtonElement>('[aria-label="Pin Audit Log"]')!.click())
+    act(() => again.querySelector<HTMLButtonElement>('[aria-label="Pin Audit trail"]')!.click())
     search(again, "")
     expect(sidebarLink(again, "/portal/audit").closest('[aria-label="Pinned"]')).not.toBeNull()
   })

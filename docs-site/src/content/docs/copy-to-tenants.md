@@ -116,7 +116,7 @@ Choose what happens before anything is written:
 * **Back up first** (the default): each target is backed up first, using that tenant's backup settings (**Settings**, backup scope). If the backup does not cover every policy type this copy changes, or fails, nothing is changed in that tenant. A target without backup storage cannot be backed up, so it is left out unless you choose **Skip the backup**.
 * **Skip the backup**: no backup is taken. Rollback still works from the saved versions in a target tenant that has backup storage: TenuVault saves the current version of every policy it changes before writing, and a rollback always takes a backup first. Those saved versions are kept on this device only; without a backup they are the only copy. In a target tenant without backup storage a rollback cannot run, so the review says on that target: "Rollback needs backup storage in this tenant. Without it, this copy cannot be rolled back from TenuVault."
 
-Click **Approve and copy to N tenants**. Every ready target is approved and applied on its own, with the backup you chose. The backup choice is stored with each target's approval, so its apply, any retry and an apply from **Details** use the same choice, also when you open the copy again later. While another change is being applied to the same tenant, an approval is refused; approve again when that change finishes. Copy to Tenants records no reviewer name or decision note; the approval is recorded with the signed-in admin in the [audit log](/audit-log/).
+Click **Approve and copy to N tenants**. Every ready target is approved and applied on its own, with the backup you chose. The backup choice is stored with each target's approval, so its apply, any retry and an apply from **Details** use the same choice, also when you open the copy again later. While another change is being applied to the same tenant, an approval is refused; approve again when that change finishes. Copy to Tenants records no reviewer name or decision note; the approval is recorded with the signed-in admin in the [audit trail](/audit-log/).
 
 <span id="4-sync"></span>
 
@@ -197,5 +197,5 @@ If the linked policy was deleted in the target, the next copy creates it again a
 
 * [Changes](/changes/)
 * [Restore to another tenant](/restore/cross-tenant/)
-* [Audit log](/audit-log/)
+* [Audit trail](/audit-log/)
 * [Plans and features](/licensing/)

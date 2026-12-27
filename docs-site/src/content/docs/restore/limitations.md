@@ -184,7 +184,7 @@ The journal keeps up to 1,000 records. When it is full, TenuVault removes comple
 
 ### Missing change details
 
-A job that stops unexpectedly can contain both recorded item outcomes and items whose write outcome is uncertain or unattempted. Review uncertain items in the affected service’s admin center before retrying. Older audit entries can show **Change details unavailable**. See [Audit Log](/audit-log/) for the fields kept in new events.
+A job that stops unexpectedly can contain both recorded item outcomes and items whose write outcome is uncertain or unattempted. Review uncertain items in the affected service’s admin center before retrying. Older audit entries can show **Change details unavailable**. See [Audit trail](/audit-log/) for the fields kept in new events.
 
 ## Directory objects that are never restored
 

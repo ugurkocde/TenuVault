@@ -1,3 +1,4 @@
+import { auditFacts } from "../api/audit-coverage"
 import type { RecoveryPage } from "./copies"
 import { execFile } from "node:child_process"
 import type { KeyValueStore } from "../storage/secure-store"
@@ -24,11 +25,12 @@ export async function managedRequest(executable: string, tenant: string, request
 }
 
 export class ServiceDisconnected extends Error {}
+class GroupAccessLost extends ServiceDisconnected {}
 class ServiceUnavailable extends Error {}
 
 export function serviceFailure(code: unknown) {
   if (code === 3) return new ServiceDisconnected("This tenant's Windows service is not installed.")
-  if (code === 4) return new ServiceDisconnected("Access denied. Check Windows operator group membership.")
+  if (code === 4) return new GroupAccessLost("Access denied. Check Windows operator group membership.")
   if (code === 5) return new ServiceUnavailable(SERVICE_BUSY)
   const message = "Cannot reach the Windows service. Check the service status and try again."
   return code === 1 ? new ServiceUnavailable(message) : new Error(message)
@@ -38,7 +40,7 @@ export const managedKey = (tenant: string) => "managed.connected." + tenant.toLo
 
 export class ManagedConnections {
   constructor(private store: KeyValueStore, private executable: string, private desktopVersion: string,
-    private send = managedRequest) {}
+    private send = managedRequest, private lastCopy?: (id: string, instance?: string) => string | null) {}
 
   private setup?: { tenant: string; clientId: string; importId: string }
 
@@ -53,9 +55,59 @@ export class ManagedConnections {
     return { [managedKey(tenant)]: "yes" }
   }
 
-  disconnect(tenant: string) {
+  usedService(tenant: string) {
+    return this.store.get(managedKey(tenant)) === "yes" || this.store.get("managed.used." + tenant.toLowerCase()) === "yes"
+  }
+
+  private auditReads = new Map<string, Promise<ManagedStatus | null>>()
+
+  async auditStatus(tenant: string, token: string | null) {
+    const id = tenant.toLowerCase()
+    if (!this.usedService(id)) return undefined
+    const facts = auditFacts(this.store)
+    if (!facts.service(id) && this.store.get(managedKey(id)) === "yes") facts.observe(id, {}, undefined, true)
+    if (this.store.get(managedKey(id)) !== "yes") return null
+    let read = this.auditReads.get(id)
+    if (!read) {
+      read = this.connectedStatus(id, token).then(status => status ?? null, () => null)
+        .finally(() => this.auditReads.delete(id))
+      this.auditReads.set(id, read)
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([read, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 3000) })])
+    } finally { clearTimeout(timer) }
+  }
+
+  disconnect(tenant: string, denied = false) {
+    if (this.store.get(managedKey(tenant)) === "yes") {
+      auditFacts(this.store).disconnect(tenant.toLowerCase(), denied)
+      this.store.set("managed.used." + tenant.toLowerCase(), "yes")
+    }
     if (this.setup?.tenant === tenant.toLowerCase()) this.setup = undefined
     this.store.delete(managedKey(tenant))
+  }
+
+  connect(tenant: string, status: ManagedStatus) {
+    if (this.store.get(managedKey(tenant)) === "yes") return
+    this.store.set(managedKey(tenant), "yes")
+    this.observe(tenant, status, false)
+  }
+
+  private observe(tenant: string, status: ManagedStatus, existing: boolean) {
+    try {
+      if (existing && this.store.get(managedKey(tenant)) !== "yes") return
+      const id = tenant.toLowerCase()
+      const facts = auditFacts(this.store)
+      const prior = facts.service(id)
+      facts.observe(id, status, this.lastCopy?.(id, prior?.instance), existing)
+      if (status.auditFailure || status.auditGaps?.length) {
+        const open = facts.gaps(id).filter(row => row.source === "windows-service" && !row.accepted)
+        const latest = open.findLast(row => row.range && row.count !== null)
+        status.auditFailure = latest?.range ? { ...latest.range, count: latest.count!, source: "windows-service" } : undefined
+        status.auditGaps = status.auditGaps?.filter(gap => open.some(row => row.id === gap.id))
+      }
+    } catch { /* Do not block a service operation on local recording. */ }
   }
 
   async request(tenant: string, action: ManagedAction, token: string | null) {
@@ -71,9 +123,10 @@ export class ManagedConnections {
       const status = result.status
       if (!compatibleService(status)) throw new Error("Incompatible Windows service. Run Install-TenuVaultService.ps1 with -Update.")
       status.desktopVersion = this.desktopVersion
+      this.observe(tenant, status, true)
       return result
     } catch (error) {
-      if (error instanceof ServiceDisconnected) this.disconnect(tenant)
+      if (error instanceof ServiceDisconnected) this.disconnect(tenant, error instanceof GroupAccessLost)
       throw error
     }
   }

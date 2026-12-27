@@ -288,3 +288,22 @@ it("reads the initial service status with a secondary folder over the private du
     rmSync(root, { force: true, recursive: true })
   }
 })
+
+it("retries audit delivery with no entitlement while backups remain paused", async () => {
+  const { AuditSink } = await import("../src/main/api/audit-sink")
+  const retry = vi.spyOn(AuditSink.prototype, "retry")
+  const root = mkdtempSync(join(tmpdir(), "tv-audit-worker-"))
+  writeFileSync(join(root, "deployment.json"), "{}")
+  const worker = startWorker(tenant, root, "1.0", [], randomBytes(32))
+  try {
+    worker.activate()
+    await new Promise(resolve => setImmediate(resolve))
+    expect(retry).toHaveBeenCalledOnce()
+    const recovered = await worker.dispatch("S-1-5-21", { request: { action: "recoverAudit" } })
+    expect(recovered.status.recoveryFailed).toBe(0)
+  } finally {
+    retry.mockRestore()
+    await worker.stop()
+    rmSync(root, { force: true, recursive: true })
+  }
+})

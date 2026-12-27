@@ -1,3 +1,5 @@
+import { managedAudit } from "./audit"
+import { allowsAuditLog } from "../../shared/plans"
 import { DEFAULT_SELECTION } from "../../shared/services/modules"
 import { createCipheriv, createDecipheriv, createHash, createPublicKey, randomBytes } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
@@ -64,6 +66,8 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       return Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]).toString()
     },
   })
+  const auditInstance = state.get("audit.instance") ?? randomBytes(16).toString("hex")
+  if (!state.get("audit.instance")) state.set("audit.instance", auditInstance)
   const db = new DatabaseSync(join(root, "managed.sqlite"))
   if (Number(db.prepare("PRAGMA user_version").get()?.user_version) > MANAGED_SCHEMA) throw new Error("Unsupported service database")
   db.exec("PRAGMA auto_vacuum=FULL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS operations (actor TEXT, action TEXT, time TEXT DEFAULT CURRENT_TIMESTAMP)")
@@ -126,11 +130,36 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   let lastTick: string | undefined
   let transfer: Promise<void> | undefined
   const shutdown = new AbortController()
+  const serviceReader = (id: string) => {
+    const status = reader.status(id)
+    const tokens = status && reader.tokens({ tenantId: id, clientId: status.clientId, trigger: "scheduled", storageAccountName: account })
+    if (!tokens || tokens.mode !== "app-only" || !tokens.registrationId) throw new Error("Verify Backup Reader")
+    return { ...tokens, mode: "app-only" as const, registrationId: tokens.registrationId }
+  }
+  const serviceFetch: typeof fetch = async (input, init) => {
+    const request = new Request(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, shutdown.signal]) : shutdown.signal })
+    const url = new URL(request.url)
+    if (localAccountFromUrl(url) === local && account === local) return handleLocalBlobRequest(store, request)
+    if (url.protocol !== "https:" || !(url.hostname === "graph.microsoft.com" || (account !== local && url.hostname === account + ".blob.core.windows.net"))) throw new Error("Unexpected service endpoint")
+    return fetch(request, { redirect: "error" })
+  }
+  // managedAudit validates the account bound to each encrypted queue item.
+  const auditFetch: typeof fetch = async (input, init) => {
+    const request = new Request(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, shutdown.signal]) : shutdown.signal })
+    const url = new URL(request.url)
+    if (localAccountFromUrl(url) === local) return handleLocalBlobRequest(store, request)
+    if (!/^https:\/\/[a-z0-9]{3,24}\.blob\.core\.windows\.net$/.test(url.origin)) throw new Error("Unexpected audit endpoint")
+    return fetch(request, { redirect: "error" })
+  }
+  const audit = managedAudit(state, tenant, account, serviceVersion, auditFetch, () => serviceReader(tenant))
   let controller = new AbortController()
+  let delivery: Promise<void> | undefined
   const tick = async () => {
     if (running) return
     lastTick = new Date().toISOString()
-    if (!proof()) return
+    delivery ??= audit.retry().finally(() => { delivery = undefined })
+    const entitlement = proof()
+    if (!entitlement) return
     running = true
     try {
       const now = Date.now()
@@ -143,19 +172,9 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
         background: work => {
           if (!transfer) transfer = work().finally(() => { transfer = undefined })
         },
-        reader: id => {
-          const status = reader.status(id)
-          const tokens = status && reader.tokens({ tenantId: id, clientId: status.clientId, trigger: "scheduled", storageAccountName: account })
-          if (!tokens || tokens.mode !== "app-only" || !tokens.registrationId) throw new Error("Verify Backup Reader")
-          return { ...tokens, mode: "app-only", registrationId: tokens.registrationId }
-        },
-        fetch: async (input, init) => {
-          const request = new Request(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, shutdown.signal]) : shutdown.signal })
-          const url = new URL(request.url)
-          if (localAccountFromUrl(url) === local && account === local) return handleLocalBlobRequest(store, request)
-          if (url.protocol !== "https:" || !(url.hostname === "graph.microsoft.com" || (account !== local && url.hostname === account + ".blob.core.windows.net"))) throw new Error("Unexpected service endpoint")
-          return fetch(request, { redirect: "error" })
-        },
+        reader: serviceReader, fetch: serviceFetch,
+        audit: audit.callbacks,
+        archiveIntuneAudit: id => id === tenant && allowsAuditLog(entitlement.plan, entitlement.auditLog),
         destination: (_, id) => {
           if (!location || id !== destinationId) throw new Error("Review deployment")
           const target = location.kind === "folder" ? folderTarget(id, location.root) : s3Target({ ...location, id }, undefined, signal)
@@ -163,6 +182,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
         },
       }, tenant, new Date(now))
       lastTick = new Date().toISOString()
+    delivery ??= audit.retry().finally(() => { delivery = undefined })
       const last = result.reconciled
         ? { time: parseBackupName(result.reconciled.folder)!.timestamp, status: result.reconciled.status, backup: result.reconciled.missing ? undefined : result.reconciled.folder }
         : result.job && { time: lastTick, status: managedResult(result.job), backup: result.job.backupFolder, staging: result.staging }
@@ -186,6 +206,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     shutdown.abort()
     while (running) await new Promise(resolve => setTimeout(resolve, 100))
     await transfer
+    await delivery
     db.close()
   }
   const dispatch = async (actor: string, input: { token?: string; request: ManagedAction }, mark?: (step: RequestStep) => void) => {
@@ -202,9 +223,10 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     const operator = access(actor)
     mark?.("authorize")
     const action = request.action
-    if (action !== "read" && action !== "discard" && !proof(token)) throw new Error("Activate Pro or Enterprise on this tenant first.")
+    if (action !== "read" && action !== "discard" && action !== "recoverAudit" && !proof(token)) throw new Error("Activate Pro or Enterprise on this tenant first.")
     const operation = action !== "read" && !(action === "index" && request.before) && db.prepare("INSERT INTO operations(actor,action) VALUES(?,?)").run(actor, action)
     mark?.("execute")
+    let recoveryFailed: number | undefined
     let file: string | undefined
     let index
     if (action === "index") {
@@ -225,6 +247,9 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       if (running || !interrupted) throw new Error("No interrupted slot")
       state.delete("interrupted")
       interrupted = false
+    } else if (action === "recoverAudit") {
+      await delivery
+      recoveryFailed = (await audit.recoverToCurrent()).failed
     } else if (action === "retryCopies") {
       if (!destinationId || transfer || running) throw new Error("Wait for the current transfer.")
       queue.retry(destinationId, tenant)
@@ -288,13 +313,14 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       serviceVersion, protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA, lastTick, lastUpdate: readServiceUpdate(process.execPath),
       lastSuccess: JSON.parse(state.get("lastSuccess") ?? "null") ?? undefined,
       operations: db.prepare(`SELECT actor,action,time,completed FROM operations
-        WHERE action IN ('index','recovery','saved','save','discard','certificate','verify','cancelRenewal','retryCopies','acknowledge')
+        WHERE action IN ('index','recovery','saved','save','discard','certificate','verify','cancelRenewal','retryCopies','recoverAudit','acknowledge')
         ORDER BY rowid DESC LIMIT 10`).all().map(row => ({
         actor: String(row.actor), action: String(row.action), time: String(row.time).replace(" ", "T") + "Z", completed: !!row.completed,
       })),
       savedKey, secondaryId: destinationId,
       destination: location?.kind === "folder" ? location.root : location ? "s3://" + location.bucket + "/" + location.prefix : undefined,
-      stagingPending,
+      auditInstance, auditLatest: state.get("audit.latest") ?? undefined, auditFailures: audit.failures(), auditGaps: audit.gaps(),
+      recoveryFailed, auditFailure: audit.failure(), auditPending: audit.pending(), stagingPending,
       transferring: !!transfer, copies, pending: unfinishedCopies(copies),
       last: JSON.parse(state.get("last") ?? "null") ?? undefined, interrupted, running,
       expires: license ? new Date(license.exp * 1000).toISOString() : undefined,

@@ -1027,6 +1027,16 @@ describe("visible CIS actions", () => {
     expect(container.textContent).toContain("A hidden finding shares this exclusion")
   })
 
+  it("returns from a single finding to all results when a sibling is hidden", async () => {
+    const { click, container } = await freshResults({ sibling: "Present" })
+    await click("Select all deviating (2)")
+    await act(async () => container.querySelector<HTMLElement>('summary[id^="finding-"]')!.click())
+    await waitFor(() => !!container.querySelector("#hub-detail"))
+    await click("Show all findings")
+    await waitFor(() => !container.querySelector("#hub-detail"))
+    expect(buttonNamed(container, "Deploy whole benchmark policies")?.disabled).toBe(false)
+  })
+
   it("explains whole-policy deployment when Open hides a passing setting", async () => {
     const { click, container } = await freshResults({ sibling: "Present" })
     await click("Select all deviating (2)")

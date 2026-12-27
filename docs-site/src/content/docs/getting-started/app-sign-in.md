@@ -56,4 +56,4 @@ A new tenant is connected with an administrator's sign-in as usual. Turn app sig
 * **Email alerts** need a signed-in administrator, so they pause while nobody is signed in. Teams, webhook and local alerts continue.
 * **Conditional Access change alerts** need a permission the Backup Reader does not hold. Use the [Azure watcher](/notifications/) for them.
 * **If the identity stops working**, for example because its certificate expired, TenuVault asks for an administrator's sign-in instead. It never keeps reading with an identity it could not verify.
-* **Audit log.** Work without an administrator is recorded as **App sign-in (read-only)** or the Backup Reader. A change is recorded with the administrator's name.
+* **Audit trail.** Work without an administrator is recorded as **App sign-in (read-only)** or the Backup Reader. A change is recorded with the administrator's name.

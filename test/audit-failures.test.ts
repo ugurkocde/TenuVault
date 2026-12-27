@@ -39,7 +39,7 @@ it('queues a route event before authentication failure and returns an error', as
 it('returns pending counts even when authentication prevents reading history', async () => {
   const { POST } = await import('../src/portal/app/api/audit/logs/route')
   const { queueEvent } = await import('../src/portal/lib/audit/outbox')
-  queueEvent('store', entry)
+  queueEvent('store', { ...entry, user: { ...entry.user, tenantId: '11111111-1111-1111-1111-111111111111' } })
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 401 })))
   const response = await POST(new NextRequest('http://tenuvault.internal/api/audit/logs', { method: 'POST', body: JSON.stringify({ tenantId: '11111111-1111-1111-1111-111111111111', appId: 'app', clientSecret: 'test', storageAccountName: 'store' }) }))
   expect(response.status).toBe(500)
@@ -81,4 +81,67 @@ it.each(Object.values(AuditEventType).filter(type => !DESKTOP_AUDIT_EVENT_TYPES.
   store.set('audit.pending-events', JSON.stringify({ store: [legacy] }))
   setAuditOutboxStore(store)
   expect(pendingEvents('store')).toEqual([legacy])
+})
+
+const tenantId = '11111111-1111-1111-1111-111111111111'
+const listing = (date: string) => new Response('<Blobs>' + ['broken', 'valid'].map(name =>
+  `<Blob><Name>${name}.json</Name><Last-Modified>${date}</Last-Modified></Blob>`).join('') + '</Blobs>')
+
+for (const storageAccountName of ['store', 'tvlocal-' + tenantId]) {
+  it.each([true, false])(`keeps damaged old files and continues on ${storageAccountName} (preview %s)`, async preview => {
+    const deleted: string[] = []
+    const storage = new AuditStorageService({ storageAccountName, accessToken: '', fetch: async (url, init) => {
+      if (String(url).includes('comp=list')) return listing('2020-01-01T00:00:00Z')
+      if (init?.method === 'DELETE') {
+        deleted.push(new URL(String(url)).pathname)
+        return new Response(null, { status: 202 })
+      }
+      if (String(url).endsWith('broken.json')) return new Response(preview ? '' : '{"entries":[')
+      return Response.json({ entries: [{ user: { tenantId } }] })
+    } })
+    const progress = { count: 0, files: 0, cutoff: '' }
+    expect(await storage.cleanupOldLogs(tenantId, 90, progress, preview)).toEqual({ kept: 1, deleted: preview ? 0 : 1 })
+    expect(progress).toMatchObject({ unreadable: 1, count: 1 })
+    expect(deleted).toEqual(preview ? [] : ['/audit-logs/valid.json'])
+  })
+
+  it.each([409, 503])(`propagates failed reads of old files on ${storageAccountName} (%s)`, async status => {
+    const storage = new AuditStorageService({ storageAccountName, accessToken: '', fetch: async url =>
+      String(url).includes('comp=list') ? listing('2020-01-01T00:00:00Z')
+        : new Response(null, { status, headers: { 'x-ms-error-code': storageAccountName === 'store' ? 'InventoryIncomplete' : 'Other' } }) })
+    await expect(storage.cleanupOldLogs(tenantId)).rejects.toThrow(String(status))
+  })
+}
+
+it.each([503, 409, 404, 'invalid JSON'])('checks all audit pages before deletion when the second page returns %s', async result => {
+  const root = '2020/01/01/audit-log-20200101-event-test.json'
+  const pages = 'job-details/2020-01-01/test/'
+  const deleted: string[] = []
+  const storage = new AuditStorageService({ storageAccountName: 'store', accessToken: '', fetch: async (url, init) => {
+    if (String(url).includes('comp=list')) return new Response(`<Blobs><Blob><Name>${root}</Name><Last-Modified>2020-01-01</Last-Modified></Blob></Blobs>`)
+    const name = new URL(String(url)).pathname.slice('/audit-logs/'.length)
+    if (init?.method === 'DELETE') {
+      expect(new Headers(init.headers).get('if-match')).toBe(name)
+      deleted.push(name)
+      return new Response(null, { status: 202 })
+    }
+    if (name === pages + '1.json') return result === 'invalid JSON' ? new Response('{')
+      : new Response(null, { status: Number(result), headers: { 'x-ms-error-code': 'InventoryIncomplete' } })
+    const entries = [{ id: 'test', timestamp: '2020-01-01T00:00:00Z', user: { tenantId }, job: { detailPages: 3 } }]
+    return Response.json(name === root ? { entries } : { tenantId }, { headers: { etag: name } })
+  } })
+  for (const preview of [true, false]) {
+    const progress = { count: 0, files: 0, cutoff: '' }
+    const cleanup = storage.cleanupOldLogs(tenantId, 90, progress, preview)
+    if (result === 404) {
+      expect(await cleanup).toEqual({ deleted: preview ? 0 : 3, kept: 0 })
+      expect(progress.count).toBe(1)
+    } else if (result === 'invalid JSON') {
+      expect.soft(await cleanup).toEqual({ deleted: 0, kept: 1 })
+      expect.soft(progress).toMatchObject({ count: 0, unreadable: 1 })
+    } else {
+      await expect.soft(cleanup).rejects.toThrow(String(result))
+    }
+    expect.soft(deleted).toEqual(!preview && result === 404 ? [pages + '0.json', pages + '2.json', root] : [])
+  }
 })

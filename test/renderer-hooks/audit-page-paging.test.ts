@@ -47,6 +47,7 @@ function stubApi(count: (call: LogsCall) => number) {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body))
     if (String(input) === "/api/audit/stats") return Response.json({ data: { summary: { totalEvents: 0, successRate: "0%" } } })
+    if (String(input) === "/api/list-backups") return Response.json({ backups: [] })
     calls.push(body)
     return Response.json({ data: Array.from({ length: count(body) }, (_, index) => entry(body.filter.offset + index)), pendingCount: 0 })
   }))
@@ -73,7 +74,7 @@ describe("Audit log paging", () => {
     state.loaded = false
     stubApi(() => 0)
     await render()
-    expect(document.querySelector("h1")?.textContent).toBe("Audit Log")
+    expect(document.querySelector("h1")?.textContent).toBe("Audit trail")
     expect(document.querySelector(".animate-spin")).toBeTruthy()
     expect(text()).not.toContain("Enterprise")
     expect(fetch).not.toHaveBeenCalled()
@@ -92,12 +93,12 @@ describe("Audit log paging", () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it("shows a locked preview for a tenant missing from a loaded status", async () => {
+  it("offers a retry for a tenant missing from a loaded status", async () => {
     state.selected = tenant(1, "one")
     state.missing = true
     stubApi(() => 0)
     await render()
-    expect(text()).toContain("Included in TenuVault Enterprise")
+    expect(text()).toContain("Could not load license status")
     expect(document.querySelector(".animate-spin")).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -117,11 +118,12 @@ describe("Audit log paging", () => {
     if (allowed) {
       expect(fetch).toHaveBeenCalled()
       expect(text()).not.toContain("Enterprise")
-      expect(button("Export")).toBeDefined()
+      expect(button("Export evidence")).toBeDefined()
       expect(button("Remove entries older than 90 days").getAttribute("aria-disabled")).toBeNull()
     } else {
-      expect(fetch).not.toHaveBeenCalled()
-      expect(text()).toContain("Included in TenuVault Enterprise")
+      expect(fetch).toHaveBeenCalledWith("/api/list-backups", expect.anything())
+      expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/audit/"), expect.anything())
+      expect(text()).toContain("Recent activity")
     }
   })
 
@@ -129,7 +131,7 @@ describe("Audit log paging", () => {
     state.selected = null
     const root = await render()
     expect(document.querySelector('a[href="/portal/onboarding"]')?.textContent).toBe("Connect a tenant")
-    expect(button("Export")).toBeUndefined()
+    expect(button("Export evidence")).toBeUndefined()
     state.tenants = [tenant(1, "one"), tenant(2, "two")]
     await act(async () => root.render(createElement(MemoryRouter, null, createElement(AuditPage))))
     const picker = document.querySelector("select")!
@@ -144,7 +146,7 @@ describe("Audit log paging", () => {
     state.selected = tenant(1, "fixture")
     stubApi(() => 0)
     await render("/?event=BACKUP_FAILED")
-    expect(button("Export").disabled).toBe(true)
+    expect(button("Export evidence").disabled).toBe(true)
     await act(async () => button("Filters").click())
     const selects = document.querySelectorAll<HTMLSelectElement>("select[multiple]")
     const severity = selects[1]!
@@ -291,4 +293,186 @@ describe("Audit log after switching tenants", () => {
     expect(text()).toContain("222")
     expect(text()).not.toContain("111")
   })
+})
+
+it.each(["tenant", "storage", "access"])("discards a pending export and cleanup after a change of %s", async change => {
+  state.selected = tenant(1, "one")
+  const pending: Array<() => void> = []
+  const reads: string[] = []
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit) => {
+    if (input.endsWith("/list-backups")) return Response.json({ backups: [] })
+    if (JSON.parse(String(init.body)).preview) return Response.json({ count: 3, cutoff: new Date().toISOString() })
+    if (input.endsWith("/export") || input.endsWith("/cleanup")) {
+      return new Promise<Response>(resolve => pending.push(() => resolve(Response.json({ success: true }))))
+    }
+    reads.push(input)
+    return Response.json({ data: input.endsWith("/stats") ? null : [entry(0)] })
+  }))
+  Object.assign(URL, { createObjectURL: vi.fn(), revokeObjectURL: vi.fn() })
+  const root = await render()
+  const trigger = button("Export evidence")
+  await act(async () => { trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); trigger.click() })
+  const item = document.querySelector<HTMLElement>("[role=menuitem]")!
+  await act(async () => { item.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })); item.click() })
+  await act(async () => button("Remove entries older than 90 days").click())
+  await act(async () => button("Remove entries").click())
+  expect(pending.length).toBeGreaterThanOrEqual(2)
+  if (change === "tenant") state.selected = tenant(2, "two")
+  if (change === "storage") state.selected.resources.storageAccountName = "newstore"
+  if (change === "access") state.auditLog = false
+  await act(async () => root.render(createElement(MemoryRouter, null, createElement(AuditPage))))
+  const before = reads.length
+  await act(async () => pending.forEach(resolve => resolve()))
+  expect(reads).toHaveLength(before)
+  expect(URL.createObjectURL).not.toHaveBeenCalled()
+})
+
+it("applies review before paging and opens related events for the same operation", async () => {
+  state.selected = tenant(1, "one")
+  const filters: Array<{ needsReview?: boolean; operationId?: string }> = []
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit) => {
+    if (input.endsWith("/stats")) return Response.json({ data: null })
+    const { filter } = JSON.parse(String(init.body))
+    filters.push(filter)
+    return Response.json({ data: [{ ...entry(filter.operationId ? 2 : 1), context: { correlationId: "op" } }] })
+  }))
+  await render()
+  await act(async () => button("Needs review").click())
+  expect(filters.at(-1)).toMatchObject({ needsReview: true, offset: 0 })
+  await act(async () => document.querySelector<HTMLButtonElement>("tbody button")!.click())
+  expect(filters.at(-1)?.operationId).toBe("op")
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("action 2")
+})
+
+it.each(["community", "pro"] as const)("opens only the newest five backups on restricted %s", async plan => {
+  state.selected = tenant(3, "recent-" + plan)
+  state.plan = plan
+  state.auditLog = false
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    expect(path).toBe("/api/list-backups")
+    return Response.json({ backups: Array.from({ length: 7 }, (_, index) => ({
+      id: "run-" + index, timestamp: new Date(1700000000000 + index * 1000).toISOString(), status: index === 6 ? "Failed" : "Success", type: "scheduled",
+    })) })
+  }))
+  await render()
+  expect([...document.querySelectorAll('a[href*="?backup="]')].map(a => a.getAttribute("href"))).toEqual(
+    [6, 6, 5, 4, 3, 2].map(index => "/portal/backup?backup=run-" + index))
+  expect(text()).not.toContain("Export evidence")
+})
+
+it("shows coverage lists, neutral starts and copyable raw event details", async () => {
+  state.selected = tenant(1, "one")
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("stats") ? Response.json({}) :
+    Response.json({ data: [{ ...entry(1), details: { outcome: "started" } }] })))
+  await render()
+  expect(text()).toContain("Not recorded")
+  expect(document.querySelector("tbody .lucide-circle-check-big")).toBeNull()
+  await act(async () => document.querySelector<HTMLButtonElement>("tbody button")!.click())
+  expect(document.querySelector('[role="dialog"] details')?.textContent).toContain("event-1")
+  expect(button("Copy")).toBeTruthy()
+})
+
+it("places the closed whole-history inventory after activity and reports the total and unreadable files", async () => {
+  state.selected = tenant(1, "one")
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
+    if (path.endsWith("stats")) return Response.json({})
+    const body = JSON.parse(String(init.body))
+    return Response.json(body.unassigned ? { total: 130, unreadable: 2, data: [entry(2)] } : { canReadUnassigned: true, data: [entry(1)] })
+  }))
+  await render()
+  const panel = [...document.querySelectorAll("details")].find(el => el.querySelector("summary")?.textContent?.includes("Not assigned to a tenant"))
+  expect(panel?.open).toBe(false)
+  expect(panel?.querySelector("summary")?.textContent).not.toContain("(130)")
+  expect(vi.mocked(fetch).mock.calls.some(([, init]) => JSON.parse(String(init?.body)).unassigned)).toBe(false)
+  await act(async () => { panel!.open = true; panel!.dispatchEvent(new Event("toggle")) })
+  expect(panel?.querySelector("summary")?.textContent).toContain("(130)")
+  expect(panel?.textContent).toContain("Files that could not be read: 2")
+  expect(panel?.querySelector("table")?.textContent).toContain("action 2")
+  expect(document.querySelector("table")?.textContent).not.toContain("action 2")
+  expect(text().indexOf("Recorded activity")).toBeLessThan(text().indexOf("Not assigned to a tenant"))
+})
+
+it("accepts only the displayed gap and keeps the accepted fact in storage details", async () => {
+  state.selected = tenant(1, "one")
+  const time = "2026-10-01T01:00:00Z"
+  let accepted: { at: string; by: string } | undefined
+  let finish!: () => void
+  const reload = new Promise<void>(resolve => { finish = resolve })
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
+    if (path.endsWith("stats")) return Response.json({})
+    const input = JSON.parse(String(init.body))
+    if (input.acceptGaps) {
+      expect(input.acceptGaps).toEqual([{ id: "gap", count: 2 }])
+      accepted = { at: time, by: "Alex" }
+    } else if (accepted) await reload
+    return Response.json({ Coverage: { knownGaps: [{ id: "gap", source: "desktop", noticed: time, range: null, count: 2, accepted }] }, data: [entry(1)] })
+  }))
+  await render()
+  expect(document.querySelector("[data-audit-notice]")?.textContent).toContain("Recording failed")
+  await act(async () => button("Accept").click())
+  expect(button("Accept").disabled).toBe(true)
+  await act(async () => finish())
+  expect(document.querySelector("[data-audit-notice]")).toBeNull()
+  expect(text()).toContain("Accepted by Alex")
+})
+
+it.each([51, 52, 500])("healthy paging has no coverage warning (%i)", async total => {
+  state.selected = tenant(1, "one")
+  stubApi(() => total)
+  await render()
+  expect(document.querySelector("[data-audit-notice]")).toBeNull()
+}, 30000)
+
+it("only offers cloud recovery for a current confirmed backlog", async () => {
+  state.selected = tenant(1, "one")
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("stats") ? Response.json({}) :
+    Response.json({ data: [], Coverage: { knownGaps: [], cloud: { linked: true, readable: true, waiting: 4 } } })))
+  await render()
+  expect(document.querySelector("[data-audit-notice] a")?.getAttribute("href")).toContain("runner=azure")
+})
+
+it("shows unavailable and read facts in storage without a notice", async () => {
+  state.selected = tenant(1, "one")
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("stats") ? Response.json({}) :
+    Response.json({ data: [], Coverage: { knownGaps: [], desktopWaiting: 3, unreadableFiles: 1, unassignedExcluded: 2, incompleteDetails: 1,
+      service: { connected: true, readable: false, waiting: 4, lastCopy: null }, cloud: { linked: true, readable: false, waiting: null } } })))
+  await render()
+  expect(document.querySelector("[data-audit-notice]")).toBeNull()
+  expect(document.querySelector("details")?.textContent).toContain("Status unavailable")
+  expect(text()).toContain("Files that could not be read: 1")
+})
+
+it.each(["history", "recoverAudit"])("clears service gaps after %s succeeds", async action => {
+  state.selected = tenant(1, "one")
+  let healthy = false
+  const managed = vi.fn(async () => { healthy = true })
+  vi.doMock("@desktop/lib/bridge", () => ({ bridge: { backups: { managed } } }))
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("stats") ? Response.json({}) :
+    Response.json({ data: [], Coverage: { knownGaps: [], service: { connected: true, readable: true,
+      waiting: !healthy && action === "recoverAudit" ? 2 : 0, lastCopy: !healthy && action === "history" ? null : new Date().toISOString() } } })))
+  try {
+    await render()
+    const first = document.querySelector<HTMLButtonElement>("[data-audit-notice] button")!
+    await act(async () => first.click())
+    if (action === "recoverAudit") {
+      expect(managed).not.toHaveBeenCalled()
+      const accept = [...document.querySelectorAll("button")].find(button => button !== first && button.textContent === "Recover waiting entries")!
+      await act(async () => accept.click())
+    }
+    await vi.waitFor(() => expect(managed).toHaveBeenCalledWith("one", { action }))
+    expect(document.querySelector("[data-audit-notice]")).toBeNull()
+  } finally { vi.doUnmock("@desktop/lib/bridge") }
+})
+
+it("describes different service storage and partial scans without offering a local copy", async () => {
+  state.selected = tenant(1, "one")
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("stats") ? Response.json({}) :
+    Response.json({ data: [], Coverage: { knownGaps: [], service: { connected: true, readable: true, storage: "tvlocal-one",
+      storageDiffers: true, waiting: 0, lastCopy: null }, cloud: { linked: true, readable: true, waiting: 3, scanPartial: true, olderUnchecked: true } } })))
+  await render()
+  expect(text()).toContain("Service storage differs from this trail")
+  expect(text()).toContain("Scan partial")
+  expect(text()).toContain("Older receipts not checked")
+  expect(document.querySelector("[data-audit-notice]")?.textContent).toContain("at least 3 entries waiting")
+  expect(document.querySelector("[data-audit-notice] button")).toBeNull()
 })

@@ -174,6 +174,8 @@ describe("Cloud audit contract", () => {
     page503: RestartRun
     pageCancelled: RestartRun
     privateList: RestartRun
+    receiptDenied: RestartRun
+    receiptAndWriteDenied: RestartRun
     auditWriteDenied: RestartRun
     identity: { token: string; calls: number }
     transport: { budgeted: number; unbudgeted: number }
@@ -349,6 +351,43 @@ describe("Cloud audit contract", () => {
     expect(restartCases().transport).toEqual({ budgeted: 1, unbudgeted: 3 })
   }, 60_000)
 
+  it.runIf(Boolean(pwsh)).each([["receiptDenied", 0], ["receiptAndWriteDenied", 1]] as const)(
+    "counts a missing receipt only when direct delivery failed (%s)", async (scenario, pending) => {
+      const { parseCloudStatus } = await import("../src/shared/cloud-backup")
+      const { auditFacts, saveCloudLink } = await import("../src/main/api/audit-coverage")
+      const { memoryStore } = await import("./helpers")
+      const run = restartCases()[scenario]
+      const status = parseCloudStatus(JSON.parse(run.blobs[statusUri]!), TENANT, auditStatus(run))
+      expect(status).toMatchObject({ auditReceiptFailed: true, auditPending: pending })
+      expect(auditFiles(run)).toHaveLength(1 - pending)
+      const store = memoryStore()
+      const key = "renderer.tenuvault_cloud_backup_" + TENANT
+      saveCloudLink(store, key, JSON.stringify({ tenantId: TENANT, linked: true, storageAccount: "stcontoso" }))
+      const facts = auditFacts(store)
+      await facts.cloud(TENANT, async () => status)
+      const gaps = facts.gaps(TENANT)
+      expect(gaps).toHaveLength(pending)
+      saveCloudLink(store, key, null)
+      // Denied receipt access also leaves older receipts unchecked on unlink.
+      if (pending) expect(facts.gaps(TENANT)).toEqual(gaps)
+      else expect(facts.gaps(TENANT)).toMatchObject([{ source: "cloud", count: null, range: null }])
+    }, 60_000)
+
+  it.runIf(Boolean(pwsh))("keeps the runbook pending lower bound when older receipts are unchecked", async () => {
+    const { parseCloudStatus } = await import("../src/shared/cloud-backup")
+    const { auditFacts } = await import("../src/main/api/audit-coverage")
+    const { memoryStore } = await import("./helpers")
+    const run = restartCases().auditWriteDenied
+    const receipt = auditStatus(run)
+    const status = parseCloudStatus(JSON.parse(run.blobs[statusUri]!), TENANT, receipt)
+    const store = memoryStore()
+    store.set("renderer.tenuvault_cloud_backup_" + TENANT, JSON.stringify({ tenantId: TENANT, linked: true, storageAccount: "stcontoso" }))
+    const cloud = await auditFacts(store).cloud(TENANT, async () => status)
+    expect(receipt.AuditPending).toBeGreaterThan(0)
+    expect(cloud).toMatchObject({ waiting: receipt.AuditPending, readable: true, scanPartial: receipt.AuditScanIncomplete,
+      olderUnchecked: receipt.AuditOlderUnchecked })
+  }, 60_000)
+
   it.runIf(Boolean(pwsh))("reports audit write denial in the error stream and completes the backup", () => {
     const run = restartCases().auditWriteDenied
     expect(run.error).toBeNull()
@@ -370,12 +409,27 @@ describe("Cloud audit contract", () => {
     expect(new Set(lists.map(call => new URL(call.uri).searchParams.get("prefix")!).filter(prefix => prefix.startsWith("audit-receipts/"))).size).toBe(14)
   }, 60_000)
 
-  it.runIf(Boolean(pwsh))("retains known undelivered counts outside the automatic UTC window until operator replay", () => {
+  it.runIf(Boolean(pwsh))("retains known undelivered counts outside the automatic UTC window until operator replay", async () => {
     const script = fileURLToPath(new URL("./fixtures/cloud-backup/audit-replay.ps1", import.meta.url))
     const result = JSON.parse(execFileSync(pwsh!, ["-NoProfile", "-File", script, "-Aged"], { encoding: "utf8" }))
     expect(result.replay).toMatchObject({ Count: 1, Older: 0 })
     expect(result.replayAgain).toMatchObject({ Count: 1, Older: 1, OlderUnchecked: true })
     expect(result.operator).toMatchObject({ Count: 0, Older: 0, OlderUnchecked: false })
+    const { parseCloudStatus } = await import("../src/shared/cloud-backup")
+    const { auditFacts, saveCloudLink } = await import("../src/main/api/audit-coverage")
+    const { memoryStore } = await import("./helpers")
+    const store = memoryStore()
+    const receipt = auditStatus(result)
+    const status = parseCloudStatus(JSON.parse(result.blobs[statusUri]), TENANT, receipt)
+    const key = "renderer.tenuvault_cloud_backup_" + TENANT
+    saveCloudLink(store, key, JSON.stringify({ tenantId: TENANT, linked: true, storageAccount: "stcontoso" }))
+    const facts = auditFacts(store)
+    expect(receipt).toMatchObject({ AuditOlderPending: 1, AuditOlderUnchecked: true })
+    expect(await facts.cloud(TENANT, async () => status)).toMatchObject({
+      waiting: receipt.AuditPending, readable: true, olderUnchecked: true, scanPartial: receipt.AuditScanIncomplete,
+    })
+    saveCloudLink(store, key, null)
+    expect(facts.gaps(TENANT)).toMatchObject([{ source: "cloud", count: receipt.AuditPending }])
   }, 60_000)
 
   it.runIf(Boolean(pwsh))("runs the configured change report and preserves the job result when the audit receipt is denied", () => {
@@ -594,8 +648,8 @@ describe("Cloud audit contract", () => {
 
   it("describes cloud audit records by runbook version in the history and replay sections", () => {
     const guide = readFileSync(new URL("../docs-site/src/content/docs/backups/cloud.md", import.meta.url), "utf8")
-    expect(guide).toMatch(/Audit Log.*starting with runbook 1\.5\.0/)
-    expect(guide).not.toMatch(/audit log.*gets no entries/i)
+    expect(guide).toMatch(/Audit trail.*starting with runbook 1\.5\.0/)
+    expect(guide).not.toMatch(/audit (?:log|trail).*gets no entries/i)
     expect(guide).toContain("the latest run's audit delivery health")
   })
 

@@ -1,3 +1,4 @@
+import { managedAudit } from "../src/main/managed-backup/audit"
 import { randomUUID } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { AuditSink, setMainAuditSink } from "../src/main/api/audit-sink"
@@ -139,9 +140,9 @@ it("quarantines corrupt audit state and allows new audit events", async () => {
   local.set("audit.restore-receipts", '{"id":null}')
   const remote = storage()
   const sink = new AuditSink({ store: local, bind: () => binding, transport: async () => remote.service })
-  expect(local.get("audit.restore-jobs.quarantine")).toBe("{invalid")
-  expect(local.get("audit.restore-receipts.quarantine")).toBe('{"id":null}')
   expect(local.get("audit.restore-jobs")).toBeNull()
+  expect(local.get("audit.restore-receipts")).toBeNull()
+  expect(local.keys().filter(key => key.includes(".quarantine."))).toHaveLength(2)
   await sink.record(binding, input(job()))
   expect(remote.blobs.size).toBe(1)
 })
@@ -177,7 +178,7 @@ it("journals an App Backup preparation failure when the outbox cannot be written
   const logs = await auditLogs(new NextRequest("http://tenuvault.internal/api/audit/logs", {
     method: "POST", body: JSON.stringify({ tenantId, storageAccountName, appId: registration, clientSecret: "test" }),
   }))
-  expect(await logs.json()).toMatchObject({ success: true, pendingCount: 1 })
+  expect(await logs.json()).toMatchObject({ success: true, Coverage: { desktopWaiting: 1 } })
 
   outboxUnavailable = false
   const restarted = new AuditSink(options)
@@ -792,4 +793,221 @@ it("keeps ordinary and large backup folder names as audit resource IDs", async (
   expect(auditId("backup-2026-11-21-000000")).toBe("backup-2026-11-21-000000")
   expect(auditId("backup-large-2026-11-21-000000")).toBe("backup-large-2026-11-21-000000")
   expect(auditId("backup-other-2026-11-21")).toMatch(/^sha256-/)
+})
+
+it("replays Windows service events once after restart and lost acknowledgments", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {})
+  const state = memoryStore()
+  const remote = storage()
+  const reader = { mode: "app-only" as const, registrationId: registration, storage: async () => "storage", graph: async () => "" }
+  const restart = () => managedAudit(state, tenantId, storageAccountName, "1.0.0", fetch, () => reader)
+  const service = restart()
+  const run = { id: randomUUID(), tenantId, storageAccountName, status: "Running" as const,
+    progress: 0, progressMessage: "", log: [], startTime: new Date().toISOString(), backupFolder: "backup-2026-11-15-120000" }
+  const request = { tenantId, storageAccountName, clientId: registration, trigger: "scheduled" as const }
+  remote.deny()
+  service.callbacks.onStarted!(run, request, reader)
+  service.callbacks.onFinished!({ ...run, status: "Completed", totalPolicies: 4 }, request, reader)
+  await new Promise(resolve => setImmediate(resolve))
+  expect(service.pending()).toBe(2)
+  remote.allow()
+  remote.lose()
+  await restart().retry()
+  await restart().retry()
+  expect(remote.blobs.size).toBe(2)
+  expect(service.pending()).toBe(0)
+  const records = await remote.service.queryAllLogs(dateFilter)
+  expect(records.map(row => row.eventType).sort()).toEqual(["BACKUP_COMPLETED", "BACKUP_STARTED"])
+  expect(records.every(row => row.job?.operationId === run.id && row.details?.source === "windows-service")).toBe(true)
+})
+
+it("previews root entry counts and keeps the root discoverable after a detail deletion fails", async () => {
+  const remote = storage()
+  const sink = new AuditSink({ bind: () => binding, transport: async () => remote.service })
+  await sink.record(binding, input(job(Array.from({ length: 105 }, () => ({ folder: "Policy", outcome: "updated" })))))
+  for (const key of remote.blobs.keys()) remote.ages.set(key, new Date(0).toUTCString())
+  const preview = { count: 0, files: 0, cutoff: "" }
+  await remote.service.cleanupOldLogs(tenantId, 90, preview, true)
+  expect(preview.count).toBe(1)
+  expect(preview).toHaveProperty("oldest")
+  expect(remote.blobs.size).toBe(3)
+  const original = fetch
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    init?.method === "DELETE" && url.endsWith("/1.json") ? new Response(null, { status: 403 }) : original(url, init))
+  const progress = { ...preview, count: 0 }
+  await expect(remote.service.cleanupOldLogs(tenantId, 90, progress)).rejects.toThrow("403")
+  expect(progress).toMatchObject({ files: 1, count: 0 })
+  expect([...remote.blobs.keys()].some(key => key.includes("-event-"))).toBe(true)
+  vi.stubGlobal("fetch", original)
+  await sink.record(binding, { action: "Clean up audit trail", resource: input(job()).resource, eventType: AuditEventType.CONFIG_UPDATED })
+  await remote.service.cleanupOldLogs(tenantId, 90, progress)
+  expect(remote.blobs.size).toBe(1)
+  expect([...remote.blobs.values()][0]!.body).toContain("Clean up audit trail")
+})
+
+it("counts and recovers service events after both primary and reader change", async () => {
+  const state = memoryStore()
+  const remote = storage()
+  const reader = { mode: "app-only" as const, registrationId: registration, storage: async () => "storage", graph: async () => "" }
+  const first = managedAudit(state, tenantId, storageAccountName, "1.0", fetch, () => reader)
+  const run = { id: randomUUID(), tenantId, storageAccountName, status: "Completed" as const,
+    progress: 100, progressMessage: "", log: [], startTime: new Date().toISOString() }
+  remote.deny()
+  first.callbacks.onFinished!(run, { tenantId, storageAccountName, clientId: registration }, reader)
+  await new Promise(resolve => setImmediate(resolve))
+  remote.allow()
+  const next = managedAudit(state, tenantId, "newstore", "1.0", fetch, () => ({ ...reader, registrationId: randomUUID() }))
+  await next.retry()
+  expect(next.pending()).toBe(1)
+  await next.recoverToCurrent()
+  expect(next.pending()).toBe(0)
+  expect([...remote.blobs.values()][0]!.body).toContain('"originalAccount":"audittest"')
+})
+
+it("previews old producer tests separately, with the oldest eligible entry", async () => {
+  const remote = storage()
+  const name = "/producer-tests/" + tenantId + "/backup-reader-old.json"
+  remote.blobs.set(name, { body: JSON.stringify({ tenantId, type: "audit-access-test" }), timestamp: null })
+  remote.ages.set(name, new Date(0).toUTCString())
+  const preview = { count: 0, files: 0, cutoff: "" }
+  await remote.service.cleanupOldLogs(tenantId, 90, preview, true)
+  expect(preview).toMatchObject({ count: 0, probes: 1 })
+  await remote.service.cleanupOldLogs(tenantId, 90, preview)
+  expect(remote.blobs.size).toBe(0)
+})
+
+it("reconciles an interrupted service run without losing its service source", async () => {
+  const state = memoryStore()
+  const remote = storage()
+  const reader = { mode: "app-only" as const, registrationId: registration, storage: async () => "storage", graph: async () => "" }
+  const restart = () => managedAudit(state, tenantId, storageAccountName, "1.0.0", fetch, () => reader)
+  const run = { id: randomUUID(), tenantId, storageAccountName, status: "Running" as const, progress: 0,
+    progressMessage: "", log: [], startTime: new Date().toISOString(), backupFolder: "backup-2026-11-15-120000" }
+  restart().callbacks.onStarted!(run, { tenantId, storageAccountName, clientId: registration, trigger: "scheduled" }, reader)
+  await new Promise(resolve => setImmediate(resolve))
+  await restart().retry()
+  const rows = await remote.service.queryAllLogs(dateFilter)
+  expect(rows).toHaveLength(2)
+  expect(rows.every(row => row.details?.source === "windows-service")).toBe(true)
+})
+
+it("tries the bound service account even beyond a normal retry batch", async () => {
+  const state = memoryStore()
+  storage()
+  const reader = { mode: "app-only" as const, registrationId: registration, storage: async () => "storage", graph: async () => "" }
+  const targets: string[] = []
+  const monitor: typeof fetch = (url, init) => {
+    if (init?.method === "PUT") targets.push(new URL(String(url)).hostname)
+    return fetch(url, init)
+  }
+  const service = managedAudit(state, tenantId, "newstore", "1.0.0", monitor, () => reader)
+  const entries = Array.from({ length: 101 }, () => ({
+    ...input({ ...job(), producer: "backup-reader" as const, registrationId: registration }),
+    id: randomUUID(), timestamp: new Date().toISOString(), user: { ...binding.user, tenantId }, result: AuditResult.SUCCESS,
+    severity: AuditSeverity.INFO, context: { ipAddress: "unknown", userAgent: "TenuVault Desktop" },
+  }))
+  state.set("audit.pending-events", JSON.stringify({ [storageAccountName]: entries }))
+  await service.recoverToCurrent()
+  expect(targets).toHaveLength(101)
+  expect(new Set(targets)).toEqual(new Set(["audittest.blob.core.windows.net"]))
+})
+
+it.each([true, false])("continues after one failed service recovery and identifies the delivering reader only when known (%s)", async known => {
+  const state = memoryStore()
+  const remote = storage()
+  const reader = { mode: "app-only" as const, registrationId: registration, storage: async () => "storage", graph: async () => "" }
+  const service = managedAudit(state, tenantId, storageAccountName, "1.0", fetch, () => reader)
+  const run = { id: randomUUID(), tenantId, storageAccountName, status: "Completed" as const, progress: 100,
+    progressMessage: "", log: [], startTime: new Date().toISOString() }
+  remote.deny()
+  for (let i = 0; i < 2; i++) service.callbacks.onFinished!({ ...run, id: randomUUID() }, { tenantId, storageAccountName, clientId: registration }, reader)
+  await new Promise(resolve => setImmediate(resolve))
+  remote.allow()
+  const replacement = randomUUID()
+  const bad = pendingEvents(storageAccountName)[0]!.id
+  const next = managedAudit(state, tenantId, storageAccountName, "1.0",
+    (url, init) => String(url).includes(bad) ? Promise.resolve(new Response(null, { status: 403 })) : fetch(url, init),
+    () => ({ ...reader, registrationId: replacement, auditUser: known ? { ...binding.user, id: "33333333-3333-3333-3333-333333333333" } : undefined }))
+  expect(await next.recoverToCurrent()).toEqual({ failed: 1 })
+  expect(next.pending()).toBe(1)
+  const delivered = JSON.parse([...remote.blobs.values()][0]!.body).entries[0].job
+  expect(delivered.deliveredByPrincipalId).toBe(known ? "33333333-3333-3333-3333-333333333333" : undefined)
+})
+
+it("serializes recovery behind an in-flight original-account retry", async () => {
+  const state = memoryStore()
+  const remote = storage()
+  const reader = { mode: "app-only" as const, registrationId: registration, storage: async () => "storage", graph: async () => "" }
+  const first = managedAudit(state, tenantId, storageAccountName, "1.0", fetch, () => reader)
+  const run = { id: randomUUID(), tenantId, storageAccountName, status: "Completed" as const,
+    progress: 100, progressMessage: "", log: [], startTime: new Date().toISOString() }
+  remote.deny()
+  first.callbacks.onFinished!(run, { tenantId, storageAccountName, clientId: registration }, reader)
+  await new Promise(resolve => setImmediate(resolve))
+  remote.allow()
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const writes: string[] = []
+  const next = managedAudit(state, tenantId, "newstore", "1.0", async (url, init) => {
+    if (init?.method === "PUT") {
+      writes.push(new URL(String(url)).hostname)
+      if (writes.length === 1) await gate
+    }
+    return fetch(url, init)
+  }, () => reader)
+  const retry = next.retry()
+  await new Promise(resolve => setImmediate(resolve))
+  const recover = next.recoverToCurrent()
+  await new Promise(resolve => setImmediate(resolve))
+  release()
+  await Promise.all([retry, recover])
+  expect(writes).toEqual(["audittest.blob.core.windows.net"])
+  expect(next.pending()).toBe(0)
+})
+
+it("counts a failed move once when the destination also has pending entries", async () => {
+  const state = memoryStore()
+  const remote = storage()
+  const reader = { mode: "app-only" as const, registrationId: registration, storage: async () => "storage", graph: async () => "" }
+  remote.deny()
+  for (const account of [storageAccountName, "newstore"]) {
+    const service = managedAudit(state, tenantId, account, "1.0", fetch, () => reader)
+    const run = { id: randomUUID(), tenantId, storageAccountName: account, status: "Completed" as const, progress: 100,
+      progressMessage: "", log: [], startTime: new Date().toISOString() }
+    service.callbacks.onFinished!(run, { tenantId, storageAccountName: account, clientId: registration }, reader)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  const next = managedAudit(state, tenantId, "newstore", "1.0", fetch, () => reader)
+  expect(await next.recoverToCurrent()).toEqual({ failed: 2 })
+  expect(pendingEvents(storageAccountName)).toHaveLength(0)
+  expect(pendingEvents("newstore")).toHaveLength(2)
+})
+
+it("quarantines one damaged queue item without blocking another service event", async () => {
+  const state = memoryStore()
+  const remote = storage()
+  const reader = { mode: "app-only" as const, registrationId: registration, storage: async () => "storage", graph: async () => "" }
+  const service = managedAudit(state, tenantId, storageAccountName, "1.0", fetch, () => reader)
+  remote.deny()
+  service.callbacks.onFinished!({ id: randomUUID(), tenantId, storageAccountName, status: "Completed", progress: 100,
+    progressMessage: "", log: [], startTime: new Date().toISOString() }, { tenantId, storageAccountName, clientId: registration }, reader)
+  await new Promise(resolve => setImmediate(resolve))
+  state.set("audit.pending-events", JSON.stringify({ [storageAccountName]: [null, ...pendingEvents(storageAccountName)] }))
+  remote.allow()
+  expect(await service.recoverToCurrent()).toEqual({ failed: 1 })
+  expect(service.pending()).toBe(0)
+  expect(service.gaps()).toMatchObject([{ count: 1 }])
+  expect(remote.blobs.size).toBe(1)
+  expect(await service.recoverToCurrent()).toEqual({ failed: 0 })
+})
+
+it("delivers service device damage with unknown count to the desktop only once", async () => {
+  const { auditFacts } = await import("../src/main/api/audit-coverage")
+  const state = memoryStore()
+  state.set("audit.pending-events", "{bad")
+  const service = managedAudit(state, tenantId, storageAccountName, "1.0", fetch, () => { throw Error() })
+  await service.retry()
+  const desktop = auditFacts(memoryStore())
+  for (let i = 0; i < 2; i++) desktop.observe(tenantId, { auditGaps: service.gaps() })
+  expect(desktop.gaps(tenantId)).toMatchObject([{ source: "windows-service", count: null, range: null }])
 })

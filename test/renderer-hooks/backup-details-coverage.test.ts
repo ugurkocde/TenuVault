@@ -65,7 +65,9 @@ describe("Backup Details and coverage", () => {
     state.plan = plan
     state.auditLog = auditLog
     const text = details(backup({ auditArchive: { from: "2026-11-09T02:00:00Z", to: "2026-11-10T02:00:00Z", count: 10 } }))
-    expect(text.includes("Export audit log (JSON)")).toBe(visible)
+    expect(text.includes("Intune audit archive")).toBe(visible)
+    expect(text.includes("Export archive (JSON)")).toBe(visible)
+    expect(text.includes("Export CSV")).toBe(visible)
   })
 
   it.each([["complete", "Complete"], ["incomplete", "Coverage incomplete"], [null, "Coverage unknown"]] as const)("labels changes and restoration for %s coverage", (coverage, label) => {

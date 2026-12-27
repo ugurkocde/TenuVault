@@ -1,6 +1,7 @@
+import { LOCAL_STORAGE_PREFIX } from '../../../shared/constants'
 import { randomUUID } from 'node:crypto'
 import { auditId, mcpExecutionContext, projectEntry, projectItem } from './projection'
-import { acknowledgeEvent, acknowledgeEvents, pendingEvents, queueEvent } from './outbox'
+import { acknowledgeEvent, acknowledgeEvents, pendingEvents, queueEvent, readyForDelivery } from './outbox'
 import { BlobListError, decodeXml, listBlobPages } from '../storage/list'
 import { mapLimit } from '../../../shared/map-limit'
 import { MetadataCache } from '../storage/metadata-cache'
@@ -278,12 +279,12 @@ export class AuditStorageService {
 
   pendingCount(tenantId?: string): number {
     return pendingEvents(this.credentials.storageAccountName)
-      .filter(entry => !tenantId || !entry.user.tenantId || entry.user.tenantId.toLowerCase() === tenantId.toLowerCase()).length
+      .filter(entry => !tenantId || (this.credentials.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX) && !entry.user.tenantId) || entry.user.tenantId?.toLowerCase() === tenantId.toLowerCase()).length
   }
 
   async retryPending(tenantId?: string): Promise<number> {
-    const entries = pendingEvents(this.credentials.storageAccountName)
-      .filter(entry => !tenantId || !entry.user.tenantId || entry.user.tenantId.toLowerCase() === tenantId.toLowerCase()).slice(0, 100)
+    const entries = pendingEvents(this.credentials.storageAccountName).filter(readyForDelivery)
+      .filter(entry => !tenantId || (this.credentials.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX) && !entry.user.tenantId) || entry.user.tenantId?.toLowerCase() === tenantId.toLowerCase()).slice(0, 100)
     const saved = new Set<string>()
     let writable = false
     try {
@@ -328,22 +329,55 @@ export class AuditStorageService {
     return { ...entry, job: { ...job, items: pages.flatMap(page => page ?? []), detailsIncomplete: pages.includes(null) || undefined } }
   }
 
-  async queryLogs(filter: AuditLogFilter): Promise<AuditLogEntry[]> {
+  /** Separate inventory only. Never feed an unstamped entry into a tenant query. */
+  async unassignedHistory(offset: number, limit: number) {
+    if (this.credentials.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)) return { rows: [], total: 0, unreadable: 0 }
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new AuditRangeError('Invalid page')
+    let listing: string
+    try {
+      listing = await listBlobPages(`${this.getBaseUrl()}/${AUDIT_CONTAINER}?restype=container&comp=list`, this.credentials.accessToken, undefined, this.fetch)
+    } catch (error) {
+      if (error instanceof BlobListError && error.status === 404 && !error.completedPages) return { rows: [], total: 0, unreadable: 0 }
+      throw error
+    }
+    const blobs = [...listing.matchAll(/<Blob>[\s\S]*?<\/Blob>/g)].map(([xml]) => ({
+      name: decodeXml(xml.match(/<Name>([^<]+)<\/Name>/)?.[1] ?? ''),
+      version: xml.match(/<Etag>([^<]+)<\/Etag>/i)?.[1] ?? '',
+    })).filter(({ name }) => name.endsWith('.json') && !/^(job-details|producer-tests)\//.test(name))
+    const rows = new Map<string, AuditLogEntry>()
+    let unreadable = 0
+    await mapLimit(blobs, AUDIT_READ_CONCURRENCY, async ({ name, version }) => {
+      try {
+        const entries = await this.readLogBlob({ name, dayPath: name, timestamp: null, version })
+        if (entries.some(item => !item?.id || !Number.isFinite(Date.parse(item.timestamp)) || !item.resource)) throw new Error()
+        for (const entry of entries) if (!entry.user.tenantId) rows.set(entry.id, entry)
+      } catch { unreadable++ }
+    })
+    return { total: rows.size, unreadable, rows: [...rows.values()]
+      .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp) || a.id.localeCompare(b.id))
+      .slice(offset, offset + limit) }
+  }
+
+  reportReadGaps = false
+  readonly auditRead = { unreadable: 0, partialRead: false }
+
+  async queryLogs(filter: AuditLogFilter, unassigned?: Set<string>): Promise<AuditLogEntry[]> {
     const offset = filter.offset ?? 0
     const limit = filter.limit ?? 100
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) {
       throw new AuditRangeError('Choose a limit from 1 to 1000 and a non-negative offset.')
     }
-    const entries = await this.query(filter, offset + limit)
+    const entries = await this.query(filter, offset + limit, unassigned)
+    this.auditRead.partialRead ||= offset > 0 || entries.length > limit
     return mapLimit(entries.slice(offset, offset + limit), AUDIT_READ_CONCURRENCY, entry => this.withDetails(entry))
   }
 
   /** Complete matching history for exports and aggregates, independent of UI pagination. */
-  async queryAllLogs(filter: AuditLogFilter): Promise<AuditLogEntry[]> {
-    return mapLimit(await this.query(filter), AUDIT_READ_CONCURRENCY, entry => this.withDetails(entry))
+  async queryAllLogs(filter: AuditLogFilter, unassigned?: Set<string>): Promise<AuditLogEntry[]> {
+    return mapLimit(await this.query(filter, undefined, unassigned), AUDIT_READ_CONCURRENCY, entry => this.withDetails(entry))
   }
 
-  private async query(filter: AuditLogFilter, needed?: number): Promise<AuditLogEntry[]> {
+  private async query(filter: AuditLogFilter, needed?: number, unassigned?: Set<string>): Promise<AuditLogEntry[]> {
     const defaultDates = auditDateFilter(defaultAuditDateRange())
     const startDate = filter.startDate || new Date(defaultDates.startDate!)
     const endDate = filter.endDate || new Date(defaultDates.endDate!)
@@ -377,11 +411,24 @@ export class AuditStorageService {
     const allEntries = new Map<string, AuditLogEntry>()
     const add = (blob: AuditBlob, entries: AuditLogEntry[]) => {
       for (const entry of entries) {
+        if (filter.tenantId && !entry.user.tenantId && !this.credentials.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)) {
+          const time = Date.parse(entry.timestamp)
+          if (time >= startTime && time <= endTime) unassigned?.add(entry.id)
+          continue
+        }
+        // A duplicate ID under a different tenant must not displace this tenant's entry.
+        if (filter.tenantId && entry.user.tenantId && entry.user.tenantId.toLowerCase() !== filter.tenantId.toLowerCase()) continue
         // An upgrade retry under both local and UTC days still counts once.
         if (!allEntries.has(entry.id) || this.getLogFilePath(new Date(entry.timestamp)) === blob.dayPath) allEntries.set(entry.id, entry)
       }
     }
-    const read = async (blob: AuditBlob) => add(blob, await this.readLogBlob(blob))
+    const read = async (blob: AuditBlob) => {
+      try { add(blob, await this.readLogBlob(blob)) }
+      catch (error) {
+        if (!unassigned || !this.reportReadGaps) throw error
+        this.auditRead.unreadable++
+      }
+    }
     // Older daily files do not expose event timestamps. Read them with a cap and cache
     // their contents by ETag rather than guessing order from upload time or random IDs.
     await mapLimit(blobs.filter((blob) => blob.timestamp === null), AUDIT_READ_CONCURRENCY, read)
@@ -395,7 +442,7 @@ export class AuditStorageService {
     let filtered = this.filterEntries([...allEntries.values()], filter, startTime, endTime)
     for (let index = 0; index < ordered.length;) {
       const cutoff = filtered[needed! - 1]
-      if (paginated && cutoff && (ordered[index]!.timestamp! < Date.parse(cutoff.timestamp) || (ordered[index]!.timestamp === Date.parse(cutoff.timestamp) && this.eventId(ordered[index]!).localeCompare(cutoff.id) > 0))) break
+      if (paginated && cutoff && (ordered[index]!.timestamp! < Date.parse(cutoff.timestamp) || (ordered[index]!.timestamp === Date.parse(cutoff.timestamp) && this.eventId(ordered[index]!).localeCompare(cutoff.id) > 0))) { this.auditRead.partialRead = true; break }
       const count = Math.max(1, Math.min(AUDIT_READ_CONCURRENCY, needed! - filtered.length))
       await mapLimit(ordered.slice(index, index + count), AUDIT_READ_CONCURRENCY, read)
       index += count
@@ -419,7 +466,7 @@ export class AuditStorageService {
       if (!Array.isArray(file.entries) || (blob.timestamp !== null && (file.entries.length !== 1 || Date.parse(file.entries[0]!.timestamp) !== blob.timestamp || file.entries[0]!.id !== this.eventId(blob)))) {
         throw new Error('Audit history is unavailable: an event file does not match its listing metadata')
       }
-      return file.entries
+      return file.entries.map(entry => entry.user ? entry : { ...entry, user: { id: 'unknown', name: 'Unknown user', email: '' } })
     })
     return blob.version ? cache.read(key, blob.version, load) : load()
   }
@@ -431,8 +478,7 @@ export class AuditStorageService {
       return timestamp >= startTime && timestamp <= endTime
     })
     if (filter.tenantId) {
-      filteredEntries = entriesForTenant(filteredEntries, filter.tenantId)
-      if (filter.requireTenantStamp) filteredEntries = filteredEntries.filter(entry => !!entry.user.tenantId)
+      filteredEntries = entriesForTenant(filteredEntries, filter.tenantId, !filter.requireTenantStamp && this.credentials.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX))
     }
     
     const action = filter.action?.toLowerCase()
@@ -476,11 +522,15 @@ export class AuditStorageService {
       )
     }
     
+    if (filter.needsReview) filteredEntries = filteredEntries.filter(entry =>
+      entry.result !== AuditResult.SUCCESS || [AuditSeverity.WARNING, AuditSeverity.ERROR, AuditSeverity.CRITICAL].includes(entry.severity))
+    if (filter.operationId) filteredEntries = filteredEntries.filter(entry =>
+      (entry.job?.operationId ?? entry.context?.correlationId) === filter.operationId)
     if (filter.searchQuery) {
       const query = filter.searchQuery.toLowerCase()
       const reference = auditId(filter.searchQuery)?.toLowerCase()
       filteredEntries = filteredEntries.filter(e => 
-        e.action.toLowerCase().includes(query) ||
+        e.id.toLowerCase() === query || e.action.toLowerCase().includes(query) ||
         e.user.email.toLowerCase().includes(query) ||
         e.user.name.toLowerCase().includes(query) ||
         e.resource.name.toLowerCase().includes(query) ||
@@ -535,10 +585,12 @@ export class AuditStorageService {
   }
 
   async getStats(filter: AuditLogFilter): Promise<AuditLogStats> {
-    const allEntries = await this.query(filter)
+    const unassigned = new Set<string>()
+    const allEntries = await this.query(filter, undefined, unassigned)
     
     const stats: AuditLogStats = {
       totalEvents: allEntries.length,
+      unassignedCount: unassigned.size,
       eventsByType: {} as Record<AuditEventType, number>,
       eventsBySeverity: {} as Record<AuditSeverity, number>,
       eventsByResult: {} as Record<AuditResult, number>,
@@ -626,12 +678,13 @@ export class AuditStorageService {
   /**
    * Deletes this tenant's audit files older than the retention period. A file is deleted only
    * when every entry in it names this tenant; files with entries of another tenant or without
-   * a tenant stay. Reads every listing page, and any failed list, read or delete throws so the
-   * caller never reports a cleanup that did not happen.
+   * a tenant stay. Files with invalid JSON are counted and kept.
    */
-  async cleanupOldLogs(tenantId: string, retentionDays = RETENTION_DAYS): Promise<{ deleted: number; kept: number }> {
+  async cleanupOldLogs(tenantId: string, retentionDays = RETENTION_DAYS, progress: { count: number; files: number; cutoff: string; oldest?: string; probes?: number; unreadable?: number } = { count: 0, files: 0, cutoff: "" }, preview = false): Promise<{ deleted: number; kept: number }> {
     const tenant = tenantId.toLowerCase()
-    const cutoffDate = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000)
+    const latest = Date.now() - retentionDays * 86400_000
+    const cutoffDate = new Date(progress.cutoff ? Math.min(Date.parse(progress.cutoff), latest) : latest)
+    progress.cutoff = cutoffDate.toISOString()
     let text: string
     try {
       text = await listBlobPages(`${this.getBaseUrl()}/${AUDIT_CONTAINER}?restype=container&comp=list`, this.credentials.accessToken, undefined, this.fetch)
@@ -646,24 +699,53 @@ export class AuditStorageService {
       const blobXml = blobMatch[0]
       const name = blobXml.match(/<Name>([^<]+)<\/Name>/)?.[1]
       const lastModified = blobXml.match(/<Last-Modified>([^<]+)<\/Last-Modified>/)?.[1]
-      if (!name || !lastModified || !(new Date(lastModified) < cutoffDate)) continue
+      const local = this.credentials.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)
+      if (!name || !lastModified || decodeXml(name).startsWith('retired-service/')) continue
+      const oldFile = new Date(lastModified) < cutoffDate
+      if (!local && !oldFile) continue
       // Detail pages can be staged long before the immutable root becomes visible.
       if (decodeXml(name).startsWith('job-details/')) continue
       let blobUrl: string
       try { blobUrl = this.blobUrl(decodeXml(name)) } catch { continue }
       const file = await this.fetch(blobUrl, { headers: this.getHeaders() })
       if (file.status === 404) continue
-      if (!file.ok) throw new Error(`An audit file could not be read (${file.status}); nothing more was deleted.`)
-      const data = await file.json().catch(() => null)
+      if (!file.ok) {
+        const damaged = file.status === 409 && file.headers.get('x-ms-error-code') === 'InventoryIncomplete'
+        if (!local || (oldFile && !damaged)) throw new Error(`An audit file could not be read (${file.status}); nothing more was deleted.`)
+        progress.unreadable = (progress.unreadable ?? 0) + 1
+        kept++
+        continue
+      }
+      const content = await file.text()
+      let data
+      try {
+        data = JSON.parse(content)
+      } catch {
+        progress.unreadable = (progress.unreadable ?? 0) + 1
+        kept++
+        continue
+      }
       const entries = data?.entries as AuditLogEntry[] | undefined
+      const serviceCopy = local && Array.isArray(entries) && entries.length > 0 &&
+        (file.headers.get('x-ms-meta-service_copy') === '1' || entries.every(entry => entry?.details?.source === 'windows-service'))
+      if (serviceCopy) {
+        // Older copies lack the source time. Their local file date is the conservative fallback.
+        const source = Date.parse(file.headers.get('x-ms-meta-service_modified') ?? lastModified)
+        const cutoff = cutoffDate.getTime()
+        if (!(source < cutoff) || !entries!.every(entry => {
+          const time = Date.parse(entry.timestamp)
+          return time < cutoff || time > Date.now()
+        })) continue
+      } else if (!oldFile) continue
       const owned = /^producer-tests\//.test(decodeXml(name)) ? typeof data?.tenantId === 'string' && data.tenantId.toLowerCase() === tenant : Array.isArray(entries) && entries.length > 0 && entries.every((entry) => typeof entry?.user?.tenantId === 'string' && entry.user.tenantId.toLowerCase() === tenant)
       if (!owned) {
         kept++
         continue
       }
-      const response = await this.fetch(blobUrl, { method: 'DELETE', headers: this.getHeaders() })
-      if (!response.ok && response.status !== 404) throw new Error(`An audit file could not be deleted (${response.status}); ${deleted} older file${deleted === 1 ? ' was' : 's were'} deleted before it.`)
-      deleted++
+      // Check the whole event before counting it, retiring a service copy or deleting any page.
+      const details: { url: string; etag: string | null }[] = []
+      let unreadable = false
+      let foreignPages = 0
       for (const entry of entries ?? []) {
         const pages = entry.job?.detailPages
         if (!pages || !Number.isSafeInteger(pages) || pages < 1 || pages > MAX_DETAIL_PAGES ||
@@ -673,15 +755,55 @@ export class AuditStorageService {
           const detailUrl = this.blobUrl(this.detailPath(entry, index))
           const page = await this.fetch(detailUrl, { headers: this.getHeaders() })
           if (page.status === 404) continue
+          if (local && page.status === 409 && page.headers.get('x-ms-error-code') === 'InventoryIncomplete') {
+            unreadable = true
+            continue
+          }
           if (!page.ok) throw new Error(`An audit detail page could not be read (${page.status}).`)
-          const pageTenant = (await page.json().catch(() => null))?.tenantId
-          if (typeof pageTenant !== "string" || pageTenant.toLowerCase() !== tenant) { kept++; continue }
-          const removed = await this.fetch(detailUrl, { method: 'DELETE', headers: this.getHeaders() })
-          if (removed.status === 404) continue
-          if (!removed.ok) throw new Error(`An audit detail page could not be deleted (${removed.status}).`)
-          deleted++
+          const body = await page.text()
+          let pageTenant
+          try { pageTenant = JSON.parse(body)?.tenantId } catch {
+            unreadable = true
+            continue
+          }
+          if (typeof pageTenant !== 'string' || pageTenant.toLowerCase() !== tenant) { foreignPages++; continue }
+          details.push({ url: detailUrl, etag: page.headers.get('etag') })
         }
       }
+      if (unreadable) {
+        progress.unreadable = (progress.unreadable ?? 0) + 1
+        kept++
+        continue
+      }
+      kept += foreignPages
+      if (preview) {
+        if (!entries) progress.probes = (progress.probes ?? 0) + 1
+        for (const entry of entries ?? []) {
+          const time = Date.parse(entry.timestamp)
+          if (Number.isFinite(time) && (!progress.oldest || time < Date.parse(progress.oldest))) progress.oldest = new Date(time).toISOString()
+        }
+        progress.count += entries?.length ?? 0
+        continue
+      }
+      // Keep an encrypted, profile-local receipt so another service history copy
+      // cannot republish a deliberately removed event. No event content is retained.
+      if (serviceCopy) await this.putImmutable('retired-service/' + decodeXml(name) + '.marker',
+        { tenantId: tenant }, saved => saved?.tenantId === tenant)
+      const conditional = (etag: string | null) => etag ? { ...this.getHeaders(), 'If-Match': etag } : this.getHeaders()
+      // A retry can find the remaining pages only while the root still exists.
+      for (const { url, etag } of details) {
+        const removed = await this.fetch(url, { method: 'DELETE', headers: conditional(etag) })
+        if (removed.status === 404) continue
+        if (!removed.ok) throw new Error(`An audit detail page could not be deleted (${removed.status}).`)
+        progress.files++
+        deleted++
+      }
+      const response = await this.fetch(blobUrl, { method: 'DELETE', headers: conditional(file.headers.get('etag')) })
+      if (!response.ok && response.status !== 404) throw new Error(`An audit file could not be deleted (${response.status}); ${deleted} older file${deleted === 1 ? ' was' : 's were'} deleted before it.`)
+      if (response.status === 404) continue
+      progress.count += entries?.length ?? 0
+      progress.files++
+      deleted++
     }
     return { deleted, kept }
   }

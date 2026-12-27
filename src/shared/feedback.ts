@@ -69,7 +69,7 @@ const FEEDBACK_PAGES: ReadonlyArray<readonly [prefix: string, label: string]> = 
   ["/portal/alerts", "Alerts"],
   ["/portal/oib", "OpenIntuneBaseline"],
   ["/portal/reports", "Reports"],
-  ["/portal/audit", "Audit Log"],
+  ["/portal/audit", "Audit trail"],
   ["/portal/mcp", "Local MCP"],
   ["/portal/governance", "Governance"],
   ["/portal/changes", "Changes"],

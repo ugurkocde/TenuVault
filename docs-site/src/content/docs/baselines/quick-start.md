@@ -63,7 +63,7 @@ The platforms, their versions and development status come from the upstream `rel
 | **Customize**: your own baseline under My baselines | | Yes | Yes |
 | **Also deploy to** other connected tenants in one run, with groups per tenant | | | Yes |
 
-Community works in its one licensed tenant. Features that need a higher plan carry a plan badge, and the app refuses them in the main process as well. **Also deploy to** needs Enterprise on every tenant it reaches. Deployments, drift fixes and undo are written to the [audit log](/audit-log/); viewing it requires [audit log access](/audit-log/#plan-requirements).
+Community works in its one licensed tenant. Features that need a higher plan carry a plan badge, and the app refuses them in the main process as well. **Also deploy to** needs Enterprise on every tenant it reaches. Deployments, drift fixes and undo are written to the [audit trail](/audit-log/); viewing it requires [audit trail access](/audit-log/#plan-requirements).
 
 ## Requirements
 

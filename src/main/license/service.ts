@@ -1585,6 +1585,16 @@ export class LicenseService {
     })
   }
 
+  hasInstalledKey(): boolean {
+    this.load()
+    return !!this.state?.key
+  }
+
+  matchesInstalledKey(candidate: string): boolean {
+    this.load()
+    return this.state?.key === candidate.trim()
+  }
+
   /**
    * Replaces this machine's key with another one, such as a trial key with the paid key.
    * The new key is activated for the signed-in tenants while the current key and its

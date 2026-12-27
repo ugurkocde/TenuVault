@@ -108,11 +108,11 @@ Before uninstalling the desktop, run `.\Install-TenuVaultService.ps1 -TenantId $
 | Roles | Each admin needs [the roles for the services they use](/getting-started/requirements/#admins-who-use-tenuvault), including write access for supported restores. For Azure storage, each admin also needs **Storage Blob Data Contributor** and read access (for example **Reader**) on the storage account. The [storage setup script](/getting-started/create-storage-account/) grants both to one admin group. |
 | License | The key holder shares the license with the tenant, so the other admins need no key of their own. See [Share the license with your tenant's admins](/licensing/manage/#share-the-license-with-your-tenants-admins). Each tenant can be active on up to 5 installations. |
 | Backups | Choose the same storage account in **Your Azure storage account** on every computer. Backups made by one admin appear for all of them, for [drift detection](/drift/), [restore](/restore/) and download. |
-| Audit log | Kept in the same storage account. Admins with [audit log access](/audit-log/) can see who started each action. |
+| Audit trail | Kept in the same storage account. Admins with [audit trail access](/audit-log/) can see who started each action. |
 
 ## Set up a second admin
 
-Each admin needs their own access to the Azure Storage account that holds the backups and audit log. You can hand over settings with a file or set up the second computer by hand.
+Each admin needs their own access to the Azure Storage account that holds the backups and audit trail. You can hand over settings with a file or set up the second computer by hand.
 
 To share settings yourself, open **Settings** > **Import and export**, select **Export settings**, tick the tenant and **Include connection details**, and send the file. The file holds the tenant ID, the client ID, the storage account and settings such as the services that are on and what is backed up. It holds no secret or sign-in. See [Import and export](/settings/#import-and-export).
 

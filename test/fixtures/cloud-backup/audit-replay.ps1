@@ -56,6 +56,12 @@ if ($Budgeted -or $Aged) {
     $replayAgain = if ($Aged) { Invoke-TvAuditReplay $context -Today ([DateTime]::UtcNow.Date.AddDays(15)) 3>$null }
         else { Invoke-TvAuditReplay $context 3>$null }
     if ($Aged) {
+        # Publish both real status files while the known receipt is outside the automatic window.
+        $context.RunId = $runId
+        Set-TvCloudStatus $context "CompletedWithWarnings" "Saved" "backup-2026-11-20-120000"
+        $PSDefaultParameterValues['Invoke-TvAuditReplay:Today'] = [DateTime]::UtcNow.Date.AddDays(15)
+        Complete-TvAuditRun $context "CompletedWithWarnings" "backup-2026-11-20-120000" 10 1 "scheduled" "BACKUP_WARNINGS" 3>$null
+        $PSDefaultParameterValues.Remove('Invoke-TvAuditReplay:Today')
         $script:denied = $false
         $operator = Invoke-TvAuditReplay $context -Today ([DateTime]::UtcNow.Date.AddDays(15)) -IncludeOlder 3>$null
     }

@@ -20,7 +20,7 @@ Recovery drills are included in Pro and Enterprise. A Pro drill runs in the same
 
 * **Copies only.** Every policy is restored as a new copy named `[Drill]` followed by its original name, also in another tenant. Existing policies are never changed or replaced.
 * **No assignments.** Copies are never assigned, so they reach no users or devices.
-* **The normal restore.** The drill uses the same restore as **Restore from this backup**. The disclaimer, the restore checks, Multi Admin Approval, the restore write history and the audit log all apply.
+* **The normal restore.** The drill uses the same restore as **Restore from this backup**. The disclaimer, the restore checks, Multi Admin Approval, the restore write history and the audit trail all apply.
 * **Intune configuration only.** Conditional Access, other Entra ID types, tenant-wide settings and inventory are left out. So are Multi Admin Approval policies and device cleanup rules, because a copy of those acts on the tenant even without assignments.
 
 A drill restores up to 50 policies at a time.
@@ -75,7 +75,7 @@ The PDF log is built from the stored drill and can be saved again at any time fr
 * A copy that is already gone counts as **Already gone**.
 * A copy that Multi Admin Approval protects stays listed with **Needs approval**. Delete it in the Intune admin center after approval.
 
-Each cleanup is recorded as one entry in the [audit log](/audit-log/) of the tenant the copies were deleted from, with the outcome of every copy.
+Each cleanup is recorded as one entry in the [audit trail](/audit-log/) of the tenant the copies were deleted from, with the outcome of every copy.
 
 Deleting drill copies works on every plan, also after a downgrade, so copies are never stranded in a tenant. When TenuVault cannot sign in to the tenant the drill restored into, or that tenant has no active license, nothing is deleted. The message says so, and the copy IDs in the PDF log let you delete the copies in Intune.
 

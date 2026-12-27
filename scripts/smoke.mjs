@@ -2216,11 +2216,16 @@ await check("correlated restore audit row expands and exports its item details",
       script.src = document.querySelector('script[type="module"]').src
       doc.head.appendChild(script)
     })()`)
-    const row = `[...${frame}.contentDocument.querySelectorAll('details[data-audit-operation="${operation}"]')].find(el => el.getBoundingClientRect().width > 0)`
+    const opener = `[...${frame}.contentDocument.querySelectorAll("tbody button")].find(el => el.innerText.includes("Restore backup in place"))`
+    assert(await waitForCondition(`!!(${opener})`), "restore entry missing")
+    await evaluate(`(${opener}).click()`)
+    const row = `[...${frame}.contentDocument.querySelectorAll('[role=dialog] details[data-audit-operation="${operation}"]')].find(el => el.getBoundingClientRect().width > 0)`
     assert(await waitForCondition(`!!(${row})`), "correlated audit row missing")
     await evaluate(`(${row}).querySelector('summary').click()`)
     assert(await waitForCondition(`(${row}).open && (${row}).innerText.includes('update description') && (${row}).innerText.includes('Unattempted') && (${row}).innerText.includes('${run}')`), "restore job outcomes or run ID missing")
-    await evaluate(`[...${frame}.contentDocument.querySelectorAll('button')].find(el => el.innerText.trim() === 'Export')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`)
+    await evaluate(`${frame}.contentDocument.querySelector('[role=dialog] > button.absolute').click()`)
+    assert(await waitForCondition(`!${frame}.contentDocument.querySelector('[role=dialog]')`), "audit dialog did not close")
+    await evaluate(`[...${frame}.contentDocument.querySelectorAll('button')].find(el => el.innerText.trim() === 'Export evidence')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))`)
     const option = `[...${frame}.contentDocument.querySelectorAll('[role=menuitem]')].find(el => el.innerText.includes('Export as JSON'))`
     assert(await waitForCondition(`!!(${option})`), "audit export menu did not open")
     await evaluate(`(${option}).click()`)
@@ -2248,7 +2253,7 @@ await check("Local MCP explains cloud processing and refuses activation on Commu
 await check("paid roadmap screens explain their plan and the server refuses Community", async () => {
   // The sidebar entries of paid screens stay links; a plan without any of their screens adds the plan badge.
   for (const [hash, name, badge] of [
-    ["#/portal/audit", "Audit Log", "Enterprise"],
+    ["#/portal/audit", "Recent activity", ""],
     ["#/portal/governance", "Governance", "Pro"],
     ["#/portal/changes", "Changes", "Pro"],
     ["#/portal/operations", "Operations", "Pro"],
