@@ -145,3 +145,24 @@ it("retains scoped recording failures across restart and acknowledgement without
     expect(text).toContain("may be incomplete")
   }
 })
+
+it.each(["Start tenant trial", "Activate license", "Replace license"] as const)("holds %s until the first storage binding across restart", async action => {
+  const { memoryStore } = await import("./helpers")
+  const { auditChange } = await import("../src/main/api/operation-audit")
+  const store = memoryStore()
+  setAuditOutboxStore(store)
+  let ready = false
+  const user = { id: "operator", email: "", name: "Operator" }
+  const restart = () => new AuditSink({ store, actor: () => user,
+    bind: tenant => ready ? { tenantId: tenant, storageAccountName: "store", user } : undefined,
+    transport: async () => { throw new Error("offline") } })
+  setMainAuditSink(restart())
+  await auditChange([tenantId], action, () => true)
+  const next = restart()
+  expect(next.failure(tenantId)).toBeUndefined()
+  expect(next.pendingForTenant(tenantId)).toBe(2)
+  ready = true
+  await next.retry()
+  expect(pendingEvents("store").map(item => item.details?.outcome)).toEqual(["started", "succeeded"])
+  expect(pendingEvents("store")[0]?.user.id).toBe("operator")
+})

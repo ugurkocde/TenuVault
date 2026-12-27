@@ -14,7 +14,8 @@ export function operationAudit(tenant: string, action: string, facts: Facts = {}
   const sink = mainAuditSink()
   const operationId = randomUUID()
   try {
-    const binding = sink?.bind(tenant)
+    const binding = sink?.bind(tenant) ?? (["Start tenant trial", "Activate license", "Replace license"].includes(action)
+      ? sink?.beforeSetup(tenant) : undefined)
     if (sink && binding) return (outcome: Outcome, extra: Facts = {}) => {
       const refused = outcome === "refused"
       const failed = refused || outcome === "failed"
@@ -28,7 +29,11 @@ export function operationAudit(tenant: string, action: string, facts: Facts = {}
       }).catch(warn)
     }
   } catch { warn() }
-  return () => sink?.markFailure(tenant)
+  let reported = false
+  return () => {
+    if (!reported) sink?.markFailure(tenant)
+    reported = true
+  }
 }
 
 export function evidenceAudit(path: string, input: Record<string, unknown>, metadata: ExecutionMetadata) {

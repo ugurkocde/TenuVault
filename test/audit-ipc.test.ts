@@ -22,7 +22,7 @@ function harness(channel: string, extra = {}) {
     mainWindow: { webContents: { send: step("send") } }, tray: { refresh: step("refresh") }, health: { check: step("check"), connectionsChanged: step("changed") },
     signedInTenants: () => { effects.push("tenants"); return [id] }, withStatus: async (run: () => unknown) => { effects.push("begin"); await run(); effects.push("status"); return "ok" },
     license: { setKey: step("activate"), replaceKey: step("replace"), entitlementToken: () => "test" },
-    rendererStorageKey: String, rendererStorageValue: String, connectedTenantIds: () => [id], tenantProfile: () => ({ storageAccountName: "store" }),
+    retryAudit: step("retry"), rendererStorageKey: String, rendererStorageValue: String, connectedTenantIds: () => [id], tenantProfile: () => ({ storageAccountName: "store" }),
     process: { platform: "win32" }, __TV_LAB_BUILD__: false, connectedTenant: String, localStorageAccountName: () => "local",
     managed: { request: async () => { effects.push("request"); return { status: "saved" } } },
     appStore: { set: step("persist") }, managedKey: String, ...extra,
@@ -48,7 +48,7 @@ it.each([["setKey", "activate"], ["replaceKey", "replace"]])("license:%s preserv
 it("storage:set saves before invalidating health", () => {
   const { invoke, effects } = harness("storage:set")
   expect(invoke("tenuvault_tenants", "[]")).toBeUndefined()
-  expect(effects).toEqual(["save", "changed"])
+  expect(effects).toEqual(["save", "retry", "changed"])
 })
 it("backups:managed commits the connection after a successful save", async () => {
   const { invoke, effects } = harness("backups:managed")

@@ -1438,6 +1438,7 @@ async function bootstrap(): Promise<void> {
     (input, init) => withRouteTenant(tenantId, () => handleLocalBlobRequest(getLocalStore(), new Request(input, init)), account)
   const serviceCopyKey = (id: string, folder: string) => "audit.serviceCopy." + id + "." + createHash("sha256").update(folder).digest("hex")
   const auditSink = new AuditSink({
+    actor: backupAuditActor,
     serviceStatus: id => managed.auditStatus(id, license.entitlementToken(id)),
     serviceCopy: id => managed.usedService(id) ? appStore.get(serviceCopyKey(id, localFolder())) : undefined,
     store: encrypted ? appStore : undefined,
@@ -2751,6 +2752,7 @@ async function bootstrap(): Promise<void> {
     if (name === "tenuvault_tenants") {
       const previous = new Map(previousTenants.map(id => [id, tenantProfile(id)]))
       connections.saveProfiles(text)
+      void retryAudit()
       for (const [id, profile] of previous) {
         const next = tenantProfile(id)
         if (!profile || !next) continue

@@ -7,7 +7,7 @@ import type { KeyValueStore } from '../storage/secure-store'
 import type { BackupRunIdentity } from '../backup/run-history'
 import { AuditEventType, AuditResult, AuditSeverity, type AuditJob, type AuditJobItem, type AuditLogEntry, type AuditUser, type CreateAuditLogInput } from '~/lib/audit/types'
 import { projectEntry, projectItem } from '~/lib/audit/projection'
-import { pendingEvents, queueEvent, queuedAccounts, readyForDelivery } from '~/lib/audit/outbox'
+import { moveEvent, pendingEvents, queueEvent, queuedAccounts, readyForDelivery } from '~/lib/audit/outbox'
 import { AuditStorageService } from '~/lib/audit/storage'
 import { executionMetadata } from './execution-metadata'
 
@@ -17,7 +17,10 @@ export interface AuditBinding {
   user: AuditUser
 }
 
+const awaitingStorage = 'awaiting-storage:'
+
 interface AuditSinkOptions {
+  actor?: (tenant: string) => AuditUser
   serviceStatus?: (tenant: string) => Promise<{ auditPending?: number | null; auditFailure?: RecordingFailure } | null | undefined>
   serviceFailure?: (tenant: string) => Promise<RecordingFailure | undefined>
   serviceCopy?: (tenant: string) => string | null | undefined
@@ -125,6 +128,11 @@ export class AuditSink {
     return binding
   }
 
+  beforeSetup(tenant: string): AuditBinding | undefined {
+    if (!isGuid(tenant) || !this.options.actor) return
+    return { tenantId: tenant, storageAccountName: awaitingStorage + tenant.toLowerCase(), user: this.options.actor(tenant) }
+  }
+
   private save(next: Record<string, Checkpoint>): void {
     this.options.store?.set(JOURNAL, JSON.stringify(next))
     this.checkpoints = next
@@ -212,7 +220,7 @@ export class AuditSink {
         this.finishCheckpoint(checkpoint)
       }
     }
-    if (readyForDelivery(entry)) await this.deliver(binding.storageAccountName, entry)
+    if (!binding.storageAccountName.startsWith(awaitingStorage) && readyForDelivery(entry)) await this.deliver(binding.storageAccountName, entry)
   }
 
   private async deliver(account: string, entry: AuditLogEntry): Promise<void> {
@@ -428,7 +436,18 @@ export class AuditSink {
         for (const entry of all ? pending : pending.slice(offset, offset + 100)) {
           // Keep outbox evidence until any stale on-disk checkpoint has been removed.
           if (this.checkpoints[entry.id]) continue
-          try { await this.deliver(account, entry) } catch { /* A pending event cannot block the next tenant. */ }
+          try {
+            let destination = account
+            if (account.startsWith(awaitingStorage)) {
+              const tenant = entry.user.tenantId
+              if (!tenant || account !== awaitingStorage + tenant) continue
+              const binding = this.bind(tenant)
+              if (!binding || binding.tenantId.toLowerCase() !== tenant) continue
+              destination = binding.storageAccountName
+              moveEvent(account, destination, entry)
+            }
+            await this.deliver(destination, entry)
+          } catch { /* A pending event cannot block the next tenant. */ }
         }
       }
     } finally {
