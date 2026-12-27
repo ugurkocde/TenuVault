@@ -57,7 +57,7 @@ The audit trail lives in the tenant's backup storage, in a container named `audi
 * **This device:** encrypted like the backups.
 * **Your Azure storage account:** stored as plain JSON. Anyone with read access to the container can read it.
 
-Audit events are recorded for every plan. Viewing, exporting and cleaning them up requires [audit trail access](#plan-requirements). In Azure, the app only displays and exports entries stamped with the selected tenant ID. It counts unstamped entries separately without showing their contents. In a tenant’s own local storage, older entries without a tenant ID remain readable. After a downgrade or when a license ends, the recorded history stays in the tenant's storage.
+Audit events are recorded for every plan. Viewing, exporting and cleaning them up requires [audit trail access](#plan-requirements). In Azure, the app only displays and exports entries stamped with the selected tenant ID. Open **Not assigned to a tenant** to review unstamped entries across all dates. They stay out of tenant exports. In a tenant’s own local storage, older entries without a tenant ID remain readable. After a downgrade or when a license ends, the recorded history stays in the tenant's storage.
 
 Backup retention does not delete audit events. If you change where a tenant's backups go, the audit trail shown is the one in the newly selected storage.
 
@@ -70,6 +70,8 @@ TenuVault attempts to queue events before delivery. A failed recording does not 
 * If they "are kept encrypted on this device", keep this installation until they are saved.
 * If they "are held in memory for this session", keep TenuVault open until they are saved.
 
+For local shared backups, import the recovery key and copy service history into each operator profile. Repeat the copy to see newer service events. Existing entries are verified and kept. In shared administration, **Recover waiting entries** retries delivery to the original account before moving remaining events to current storage. Moved events retain the original account name.
+
 Replaying an event keeps its original ID and date. The table, totals and exports count it once. The backup outcome remains available while audit delivery is pending. For cloud jobs, check [cloud backup status and replay](/backups/cloud/#audit-events-and-replay).
 
 ## View the audit trail
@@ -80,11 +82,13 @@ Select a tenant and open **Audit trail**. Check the tenant and storage account a
 
 ## Find events
 
-The list opens on the last seven days. Choose a range of up to 90 days per query. Timestamps are in UTC. Hover over one for local time. Use **Needs review** for unsuccessful results and warnings or errors. Search by actor, action, resource or event ID, or filter by event type, severity and result. Search checks the event summary before loading separate detail pages.
+The list opens on the last seven UTC days. Both date pickers use UTC. Choose a range of up to 90 days per query. Timestamps are in UTC. Hover over one for local time. Use **Needs review** for unsuccessful results and warnings or errors. Search by actor, action, resource or event ID, or filter by event type, severity and result. Search checks the event summary before loading separate detail pages.
 
 Select an action to inspect the actor, source, trigger, result and event ID. Related entries share an operation ID and fall within the selected period. Older records can lack these fields. A missing detail page leaves the summary visible with a warning.
 
 ## Export the audit trail
+
+CSV begins with notice, tenant, export time, completeness and filter rows. A blank line separates them from the original nine columns (Timestamp, Operation, Event type, Actor, Affected scope, Outcome, Severity, Correlation ID, Details). Event ID is appended. Outcomes use sentence case, including Succeeded for completed jobs and Partial for jobs with warnings. Both CSV and JSON count unstamped entries excluded in the period and exported entries with incomplete details.
 
 Choose **Export evidence** and select JSON or CSV. Both formats include all matching entries across pages, the tenant ID, export time, filter summary and pending delivery information. Free-text searches are represented by a fingerprint to avoid including sensitive search text. Exports omit credentials and policy payloads. Treat the files as sensitive because they can identify people and resources.
 

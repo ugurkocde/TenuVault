@@ -183,3 +183,10 @@ it.each(["json", "csv"])("describes excluded and incomplete entries in %s", asyn
   expect(text).toContain("Entries with incomplete details: 1")
   expect(text).toContain("may be incomplete")
 })
+
+it("keeps the original CSV columns after a blank line and normalizes success", () => {
+  const csv = auditExportCSV([entry("one"), entry("two", { details: { outcome: "succeeded" } })],
+    { tenantId: TENANT, exportedAt: "2026-09-30T00:00:00Z", filter, pendingCount: 0 })
+  expect(csv.replaceAll('"', "")).toContain("\r\n\r\nTimestamp,Operation,Event type,Actor,Affected scope,Outcome,Severity,Correlation ID,Details,Event ID")
+  expect(csv.match(/Succeeded/g)).toHaveLength(2)
+})

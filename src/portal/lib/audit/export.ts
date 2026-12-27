@@ -90,6 +90,14 @@ export function auditExportJSON(entries: AuditLogEntry[], meta: AuditExportMeta)
   }, null, 2)
 }
 
+function csvOutcome(entry: AuditLogEntry) {
+  const status = entry.details?.outcome ?? entry.job?.status
+  if (!status) return outcomeLabel(entry.result)
+  if (status === 'completed') return 'Succeeded'
+  if (status === 'warnings') return 'Partial'
+  return status.charAt(0).toUpperCase() + status.slice(1).toLowerCase()
+}
+
 /** CSV export: notice rows, then one row per operation. */
 export function auditExportCSV(entries: AuditLogEntry[], meta: AuditExportMeta): string {
   const rows: unknown[][] = [
@@ -98,11 +106,12 @@ export function auditExportCSV(entries: AuditLogEntry[], meta: AuditExportMeta):
     ['Exported', meta.exportedAt],
     ['Completeness', completeness(entries, meta).completeness],
     ['Filters', JSON.stringify(filterSummary(meta.filter))],
+    [],
     ['Timestamp', 'Operation', 'Event type', 'Actor', 'Affected scope', 'Outcome', 'Severity', 'Correlation ID', 'Details', 'Event ID'],
     ...entries.map(redactAuditEntry).map(entry => [
       entry.timestamp, entry.action, entry.eventType, actorLabel(entry),
       `${entry.resource?.type ?? 'unknown'}: ${entry.resource?.name ?? 'Unknown'}${entry.resource?.id ? ` (${entry.resource.id})` : ''}`,
-      entry.details?.outcome ?? entry.job?.status ?? outcomeLabel(entry.result), entry.severity, entry.context?.correlationId ?? '', entry.job || entry.details ? JSON.stringify({ ...entry.details, job: entry.job }) : '', entry.id,
+      csvOutcome(entry), entry.severity, entry.context?.correlationId ?? '', entry.job || entry.details ? JSON.stringify({ ...entry.details, job: entry.job }) : '', entry.id,
     ]),
   ]
   return rows.map(row => row.map(cell => csvCell(typeof cell === 'string' ? redactText(cell) : cell)).join(',')).join('\r\n')
