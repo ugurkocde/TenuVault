@@ -172,15 +172,15 @@
     },
     {
       "id": "FV-20",
-      "title": "Run a framework comparison",
+      "title": "Compare your tenant with Cyber Essentials",
       "docsFile": "src/content/docs/baselines/frameworks.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-20-native-framework/f21348b00ece36b2/fv-20-native-framework.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-20-native-framework/f21348b00ece36b2/fv-20-native-framework-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-20-native-framework/f21348b00ece36b2/fv-20-native-framework.vtt",
-      "transcriptMarkdown": "# Run a framework comparison\n\n**00:00:04.000** Open a framework and choose the platforms in scope. Here, Windows, macOS and Conditional Access.\n\n**00:00:16.133** Select Compare again. TenuVault only reads the tenant while it compares its policies.\n\n**00:00:28.667** Each capability counts once: Matches, Different, Missing, Unknown or Outside scope.\n\n**00:00:37.467** Select Different to see the expected and observed value, and the policy that sets it.\n\n**00:00:47.133** Unknown lists what could not be checked, including requirements without a policy detector.\n\n**00:00:57.767** Collection coverage shows which policy types were read. A read gap stays visible here.\n\n**00:01:07.767** In Comparison history, select Show changes since to see which observations changed.\n",
-      "videoSha256": "f21348b00ece36b286ff9b1ffbea0896a0a64ba26eb24f435c7d2c80ec886ca2",
-      "publishedAt": "2026-12-14T00:17:56.626Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-20-native-framework/a6c3a61ebd1b191a/fv-20-native-framework.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-20-native-framework/a6c3a61ebd1b191a/fv-20-native-framework-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-20-native-framework/a6c3a61ebd1b191a/fv-20-native-framework.vtt",
+      "transcriptMarkdown": "# Compare your tenant with Cyber Essentials\n\n**00:00:02.400** Open Cyber Essentials under Frameworks.\n\n**00:00:06.067** Check the tenant for this read-only review.\n\n**00:00:10.000** Review the selected platforms.\n\n**00:00:13.067** Check whether Conditional Access is included.\n\n**00:00:17.133** Run the comparison.\n\n**00:00:20.300** Read the score alongside its coverage.\n\n**00:00:23.900** Select Different to see mismatched values.\n\n**00:00:27.767** Find the BitLocker requirement.\n\n**00:00:30.900** Compare the expected and observed values.\n\n**00:00:34.700** Select Unknown to investigate missing data.\n\n**00:00:38.633** Review the missing evidence for AutoPlay.\n\n**00:00:42.433** The observed value is unavailable.\n\n**00:00:45.767** Expand Collection coverage and limitations.\n\n**00:00:49.700** Administrative templates could not be read.\n",
+      "videoSha256": "a6c3a61ebd1b191a901e4c30755d8d78052d33281cb6e6f856efc172b4827e5d",
+      "publishedAt": "2026-12-27T22:17:23.400Z"
     },
     {
       "id": "FV-21",
