@@ -76,8 +76,8 @@ export async function POST(request: NextRequest) {
     }
     if (body.unassigned === true) {
       if (local || mcp) return NextResponse.json({ error: "Unavailable" }, { status: 403 })
-      const rows = await storageService.unassignedHistory(filter?.offset ?? 0, filter?.limit ?? 100)
-      return NextResponse.json({ data: rows.map(redactAuditEntry) })
+      const { rows, total, unreadable } = await storageService.unassignedHistory(filter?.offset ?? 0, filter?.limit ?? 100)
+      return NextResponse.json({ data: rows.map(redactAuditEntry), total, unreadable })
     }
     const auditFilter: AuditLogFilter = {
       tenantId,
@@ -112,6 +112,7 @@ export async function POST(request: NextRequest) {
       success: true,
       data: logs.map(redactAuditEntry),
       count: logs.length,
+      canReadUnassigned: !mcp && !local,
       failures: mcp ? [] : await mainAuditSink()?.failures(tenant, auditFilter),
       serviceCopiedAt: local ? mainAuditSink()?.serviceCopy(tenant) : undefined,
       serviceIncomplete: account.startsWith(LOCAL_STORAGE_PREFIX) && mainAuditSink()?.serviceIncomplete(tenant),

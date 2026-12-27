@@ -331,24 +331,31 @@ export class AuditStorageService {
 
   /** Separate inventory only. Never feed an unstamped entry into a tenant query. */
   async unassignedHistory(offset: number, limit: number) {
-    if (this.credentials.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)) return []
+    if (this.credentials.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)) return { rows: [], total: 0, unreadable: 0 }
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new AuditRangeError('Invalid page')
     let listing: string
     try {
       listing = await listBlobPages(`${this.getBaseUrl()}/${AUDIT_CONTAINER}?restype=container&comp=list`, this.credentials.accessToken, undefined, this.fetch)
     } catch (error) {
-      if (error instanceof BlobListError && error.status === 404 && !error.completedPages) return []
+      if (error instanceof BlobListError && error.status === 404 && !error.completedPages) return { rows: [], total: 0, unreadable: 0 }
       throw error
     }
-    const names = [...listing.matchAll(/<Name>([^<]+)<\/Name>/g)].map(match => decodeXml(match[1]!))
-      .filter(name => name.endsWith('.json') && !/^(job-details|producer-tests)\//.test(name))
+    const blobs = [...listing.matchAll(/<Blob>[\s\S]*?<\/Blob>/g)].map(([xml]) => ({
+      name: decodeXml(xml.match(/<Name>([^<]+)<\/Name>/)?.[1] ?? ''),
+      version: xml.match(/<Etag>([^<]+)<\/Etag>/i)?.[1] ?? '',
+    })).filter(({ name }) => name.endsWith('.json') && !/^(job-details|producer-tests)\//.test(name))
     const rows = new Map<string, AuditLogEntry>()
-    await mapLimit(names, AUDIT_READ_CONCURRENCY, async name => {
-      const entries = await this.readLogBlob({ name, dayPath: name, timestamp: null, version: '' })
-      for (const entry of entries) if (!entry.user.tenantId) rows.set(entry.id, entry)
+    let unreadable = 0
+    await mapLimit(blobs, AUDIT_READ_CONCURRENCY, async ({ name, version }) => {
+      try {
+        const entries = await this.readLogBlob({ name, dayPath: name, timestamp: null, version })
+        if (entries.some(item => !item?.id || !Number.isFinite(Date.parse(item.timestamp)) || !item.resource)) throw new Error()
+        for (const entry of entries) if (!entry.user.tenantId) rows.set(entry.id, entry)
+      } catch { unreadable++ }
     })
-    return [...rows.values()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp) || a.id.localeCompare(b.id))
-      .slice(offset, offset + limit)
+    return { total: rows.size, unreadable, rows: [...rows.values()]
+      .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp) || a.id.localeCompare(b.id))
+      .slice(offset, offset + limit) }
   }
 
   async queryLogs(filter: AuditLogFilter): Promise<AuditLogEntry[]> {

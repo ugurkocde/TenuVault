@@ -231,6 +231,7 @@ function AuditPageContent() {
   const [copying, setCopying] = useState(false)
   const [unassignedPage, setUnassignedPage] = useState<number | null>(null)
   const [unassigned, setUnassigned] = useState<AuditLogEntry[] | null>(null)
+  const [inventory, setInventory] = useState<{ total: number; unreadable: number }>()
   const [inventoryError, setInventoryError] = useState(false)
   useEffect(() => {
     if (unassignedPage === null || !allowed) return
@@ -244,7 +245,10 @@ function AuditPageContent() {
     }).then(async response => {
       if (!response.ok) throw new Error()
       const data = await response.json()
-      if (!request.signal.aborted) setUnassigned(data.data)
+      if (!request.signal.aborted) {
+        setUnassigned(data.data)
+        setInventory({ total: data.total, unreadable: data.unreadable })
+      }
     }).catch(() => { if (!request.signal.aborted) setInventoryError(true) })
     return () => request.abort()
   }, [unassignedPage, allowed])
@@ -382,6 +386,7 @@ function AuditPageContent() {
       setFailures(data.failures ?? [])
       setServiceIncomplete(!!data.serviceIncomplete)
       setServiceCopy(data.serviceCopiedAt)
+      if (data.canReadUnassigned) setUnassignedPage(current => current ?? 0)
       setPendingCount(data.pendingCount ?? 0)
       setPendingDurable(data.pendingDurable === true)
     } catch (err) {
@@ -640,17 +645,6 @@ function AuditPageContent() {
   return (
     <div className="flex-1 p-8">
       <div className="mx-auto max-w-7xl space-y-5">
-        {selectedTenant?.resources?.storageAccountName && !selectedTenant.resources.storageAccountName.startsWith("tvlocal-") &&
-          <details className="text-sm" onToggle={event => setUnassignedPage(event.currentTarget.open ? 0 : null)}>
-            <summary className="cursor-pointer">{ui("audit.unassignedHistory")}</summary>
-            {inventoryError ? <p role="alert">{ui("audit.failedToFetchAuditLogs")}</p> : !unassigned ? <p>{ui("common.loading")}</p> : <>
-              <p>{ui("audit.unassigned", { total: unassigned.slice(0, 50).length })}</p>
-              {unassigned.slice(0, 50).map(row => <p key={row.id} className="border-b py-2">{new Date(row.timestamp).toLocaleString(uiLocale(), { timeZone: "UTC" })} {utc} · {entryAction(row)} · {actor(row)} · {result(row)}</p>)}
-              <Button disabled={!unassignedPage} onClick={() => setUnassignedPage((unassignedPage ?? 0) - 1)}>{ui("common.previous")}</Button>
-              <Button disabled={unassigned.length <= 50} onClick={() => setUnassignedPage((unassignedPage ?? 0) + 1)}>{ui("common.next")}</Button>
-            </>}
-          </details>}
-        {statsError && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{uiKnown(statsError)}</div>}
         {/* Header */}
         <div>
           <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
@@ -706,9 +700,10 @@ function AuditPageContent() {
                 } catch { if (active.current) toast(ui("audit.failedToFetchAuditLogs"), "error") }
               }}>{ui("common.acknowledge")}</Button>
             </div>)}
-        {serviceIncomplete && <p role="alert">{ui("audit.serviceIncomplete")}</p>}
-        {pendingCount === null && (lastRefresh || error) && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingAuditEventsCouldNot")}</div>}
-        {pendingCount !== null && pendingCount > 0 && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingCountAuditEventS", { pendingCount })}{" "}{pendingDurable ? ui("audit.theyAreKeptEncryptedOn") : ui("audit.theyAreHeldInMemory")}{" "}{ui("audit.refreshThisHistoryToRetry")}</div>}
+            {statsError && <p role="alert">{uiKnown(statsError)}</p>}
+            {serviceIncomplete && <p className="rounded-xl border bg-card p-4" role="alert">{ui("audit.serviceIncomplete")}</p>}
+            {pendingCount === null && (lastRefresh || error) && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingAuditEventsCouldNot")}</div>}
+            {pendingCount !== null && pendingCount > 0 && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingCountAuditEventS", { pendingCount })}{" "}{pendingDurable ? ui("audit.theyAreKeptEncryptedOn") : ui("audit.theyAreHeldInMemory")}{" "}{ui("audit.refreshThisHistoryToRetry")}</div>}
             {serviceCopy !== undefined && <div className="flex items-center justify-between gap-3 rounded-xl border bg-card px-4 py-2">
               <span>{serviceCopy ? ui("audit.copyUntil", { time: utcTime(serviceCopy) }) : ui("audit.neverCopied")}</span>
               <Button size="sm" variant="outline" disabled={copying} onClick={async () => {
@@ -971,6 +966,26 @@ function AuditPageContent() {
           )}
         </div>
         </section>
+        {unassignedPage !== null && <details className="rounded-3xl bg-card p-6 text-sm">
+          <summary className="cursor-pointer font-medium">{ui("audit.unassignedHistory")} ({inventory?.total ?? ui("common.unknown")})</summary>
+          {!!inventory?.unreadable && <p role="alert" className="mt-3">{ui("audit.unreadableFiles", { total: inventory.unreadable })}</p>}
+          {inventoryError ? <p role="alert">{ui("audit.failedToFetchAuditLogs")}</p> : !unassigned ? <p role="status">{ui("common.loading")}</p> : <>
+            <table className="mt-4 w-full table-fixed text-left">
+              <thead className="border-b text-xs text-muted-foreground"><tr>
+                <th className="py-3">{ui("audit.timestamp")} {utc}</th><th>{ui("audit.action")}</th><th>{ui("audit.actor")}</th>
+                <th>{ui("audit.sourceTrigger")}</th><th>{ui("audit.result")}</th>
+              </tr></thead>
+              <tbody className="divide-y">{unassigned.slice(0, 50).map(row => <tr key={row.id} className="break-words">
+                <td className="py-3"><time title={new Date(row.timestamp).toLocaleString(uiLocale())}>{utcTime(row.timestamp)}</time></td>
+                <td>{entryAction(row)}</td><td>{actor(row)}</td><td>{source(row)} · {trigger(row)}</td><td>{result(row)}</td>
+              </tr>)}</tbody>
+            </table>
+            {(!!unassignedPage || unassigned.length > 50) && <div className="mt-4 flex justify-end gap-2">
+              <Button variant="outline" disabled={!unassignedPage} onClick={() => setUnassignedPage(unassignedPage - 1)}>{ui("common.previous")}</Button>
+              <Button variant="outline" disabled={unassigned.length <= 50} onClick={() => setUnassignedPage(unassignedPage + 1)}>{ui("common.next")}</Button>
+            </div>}
+          </>}
+        </details>}
         <details className="text-sm text-muted-foreground">
           <summary className="cursor-pointer font-medium text-foreground">{ui("audit.about")}</summary>
           <div className="mt-4 grid grid-cols-2 gap-6 rounded-xl border bg-card p-5">

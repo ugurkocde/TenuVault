@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Mevcut Microsoft oturumunuz otomatik olarak kullanılır."
   },
   "audit": {
+    "unreadableFiles": "Okunamayan dosyalar: {{total}}",
     "recoveryFailed": "Kurtarmadan sonra bekleyen kayıtlar: {{total}}",
     "neverCopied": "Hizmet kayıtları henüz kopyalanmadı",
     "copyUntil": "Hizmet kayıtları {{time}} tarihine kadar kopyalandı",

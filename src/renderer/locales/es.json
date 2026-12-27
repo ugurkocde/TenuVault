@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Su sesión de Microsoft existente se usa automáticamente."
   },
   "audit": {
+    "unreadableFiles": "Archivos ilegibles: {{total}}",
     "recoveryFailed": "Entradas pendientes tras la recuperación: {{total}}",
     "neverCopied": "Entradas del servicio aún sin copiar",
     "copyUntil": "Entradas del servicio copiadas hasta {{time}}",

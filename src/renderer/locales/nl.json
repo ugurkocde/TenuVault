@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Uw bestaande Microsoft-sessie wordt automatisch gebruikt."
   },
   "audit": {
+    "unreadableFiles": "Onleesbare bestanden: {{total}}",
     "recoveryFailed": "Vermeldingen in wachtrij na herstel: {{total}}",
     "neverCopied": "Servicevermeldingen nog niet gekopieerd",
     "copyUntil": "Servicevermeldingen gekopieerd tot {{time}}",

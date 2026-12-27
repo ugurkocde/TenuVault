@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Ihre vorhandene Microsoft-Sitzung wird automatisch verwendet."
   },
   "audit": {
+    "unreadableFiles": "Nicht lesbare Dateien: {{total}}",
     "recoveryFailed": "Nach Wiederherstellung ausstehende Einträge: {{total}}",
     "neverCopied": "Diensteinträge noch nicht kopiert",
     "copyUntil": "Diensteinträge kopiert bis {{time}}",

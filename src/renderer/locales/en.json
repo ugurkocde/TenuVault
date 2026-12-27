@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Your existing Microsoft session is used automatically."
   },
   "audit": {
+    "unreadableFiles": "Files that could not be read: {{total}}",
     "recoveryFailed": "Entries still waiting after recovery: {{total}}",
     "neverCopied": "Service entries not copied yet",
     "copyUntil": "Service entries copied up to {{time}}",
