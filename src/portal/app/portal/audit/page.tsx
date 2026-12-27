@@ -94,7 +94,7 @@ function AuditJobDetails({ entry }: { entry: AuditLogEntry }) {
         {job.registrationId && <p>{ui("audit.producerRegistrationRegistrationId", { registrationId: job.registrationId })}</p>}
         {job.producerPrincipalId && <p>{ui("audit.originalProducerIdentityProducerPrincipal", { producerPrincipalId: job.producerPrincipalId })}</p>}
         {job.detailsIncomplete && <p role="status">{ui("audit.someAuditItemDetailsAre")}</p>}
-        <p>{uiKnown(stageLabels[job.stage] ?? job.stage.replaceAll("-", " "))} · {ui(auditStatus[job.status])}{job.trigger ? ` · ${uiKnown(triggerLabels[job.trigger] ?? job.trigger)}` : ""}</p>
+        <p>{uiKnown(stageLabels[job.stage] ?? job.stage.replaceAll("-", " "))} · {entry.details?.outcome === "started" ? ui("backup.started") : ui(auditStatus[job.status])}{job.trigger ? ` · ${uiKnown(triggerLabels[job.trigger] ?? job.trigger)}` : ""}</p>
         {job.reason && <p>{auditReasonText(job.reason)}</p>}
         <p>{Object.entries(job.counts).map(([name, count]) => `${uiKnown(countLabels[name] ?? name)}: ${count}`).join(" · ")}</p>
         {items.slice(page * pageSize, (page + 1) * pageSize).map((item, index) => (

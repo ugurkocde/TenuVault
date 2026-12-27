@@ -14,7 +14,7 @@ vi.mock("../../src/renderer/lib/toast", () => ({ toast: vi.fn() }))
 
 const copies = { location: { kind: "folder", root: "Example" }, lastBackup: "backup-2026-12-15-010000",
   lastObject: "a".repeat(64) + ".tvc", capturedAt: "2026-12-15T01:00:00Z", lastVerified: Date.now(), needsAttention: 1, pending: 0 }
-const service = { revision: 3, account: "tvlocal-example", copies, pending: 1, secondaryId: "id",
+const service = { auditPending: 2, revision: 3, account: "tvlocal-example", copies, pending: 1, secondaryId: "id",
   policy: { schedule: { enabled: true, frequency: "daily", time: "01:00", timeZone: "Europe/Berlin" }, scope: { excluded: [] }, retentionDays: 30 },
   lastTick: "2026-12-16T04:00:00Z", lastSuccess: { time: copies.capturedAt, backup: copies.lastBackup },
   operations: [{ actor: "S-1-5-21-42", action: "recovery", completed: true, time: copies.capturedAt }] }
@@ -51,6 +51,7 @@ it("keeps the setup guide on connection errors and distinguishes a paused licenc
   expect(container.textContent).toContain("Paused, refresh the service licence")
   expect(container.textContent).toContain("Last successful backup")
   expect(container.textContent).toContain("Last service check")
+  expect(container.textContent).toContain("2 audit event(s) remain unsaved")
   expect(container.textContent).toContain("Export recovery key · Completed")
   expect(container.textContent).toContain("S-1-5-21-42")
   expect(container.textContent).toContain("Copies are failing, retention is paused")

@@ -231,7 +231,7 @@ export interface AuditLogEntry {
 }
 
 export interface AuditLogFilter {
-  /** Only this tenant's entries; entries recorded before tenants were stamped are kept. */
+  /** Only a tenant-bound local store may include unstamped entries. */
   tenantId?: string
   requireTenantStamp?: boolean
   startDate?: Date

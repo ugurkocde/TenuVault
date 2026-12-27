@@ -101,6 +101,9 @@ function ServiceSettings({ tenant }: { tenant: string }) {
         {!licensed && !licencePaused && <p>{ui("settings.openALicensedProOr")}</p>}
         <p>{status.lastTick ? ui("settings.lastServiceCheckCheckedAt", { checkedAt: new Date(status.lastTick).toLocaleString(uiLocale()) }) : ui("settings.lastServiceCheckNoCheck")}</p>
         <p>{lastSuccess ? ui("settings.lastSuccessfulBackupTimeBackup", { time: new Date(lastSuccess.time).toLocaleString(uiLocale()), backup: lastSuccess.backup }) : ui("settings.lastSuccessfulBackupNoSuccess")}</p>
+        {status.auditPending === null && <p role="alert">{ui("audit.pendingAuditEventsCouldNot")}</p>}
+        {typeof status.auditPending === "number" && status.auditPending > 0 &&
+          <p role="status">{ui("audit.windows")} · {ui("audit.pendingCountAuditEventS", { pendingCount: status.auditPending })}</p>}
         {status.last && <p>{ui("settings.lastResultStatusTimeBackup", { status: uiKnown(status.last.status), time: new Date(status.last.time).toLocaleString(uiLocale()), backup: status.last.backup })}</p>}
         <p>{status.account.startsWith("tvlocal-") ? ui("settings.encryptedServiceStorageOnThis") : ui("settings.azureStorageAccount", { account: status.account })}</p>
         <p>{ui("settings.serviceServiceVersionProtocolProtocol", { serviceVersion: status.serviceVersion, protocolVersion: status.protocolVersion, schemaVersion: status.schemaVersion })}</p>
