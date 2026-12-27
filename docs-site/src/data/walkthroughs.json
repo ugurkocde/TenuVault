@@ -294,16 +294,16 @@
     },
     {
       "id": "FV-32",
-      "title": "Publish a golden standard and adopt it per customer",
+      "title": "Publish and preview a golden standard",
       "docsFile": "src/content/docs/governance.md",
       "docsSection": "create-a-golden-standard-enterprise",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-32-golden-standards/7b638f49ac5af31a/fv-32-golden-standards.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-32-golden-standards/7b638f49ac5af31a/fv-32-golden-standards-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-32-golden-standards/7b638f49ac5af31a/fv-32-golden-standards.vtt",
-      "transcriptMarkdown": "# Publish a golden standard and adopt it per customer\n\n**00:00:04.000** Golden standards keeps immutable versions with their source and change notes. What changed compares a version with the one before.\n\n**00:00:13.900** In New standard, enter a key and name, keep Settings Catalog exports as the source, and paste the policy exports.\n\n**00:00:26.133** Tenant-specific values become parameters. Add a parameter appends one entry to the JSON below, which stays editable.\n\n**00:00:43.267** Select Publish standard. The version is stored without tenant evidence and can be adopted for each customer.\n\n**00:00:51.833** A customer keeps its adopted version. Configure for the new version starts the upgrade with the customer’s own parameters and overlay.\n\n**00:01:06.000** Preview effective settings shows the changes per policy. Create change set then sends them through review before anything is written.\n\n**00:01:18.033** Load portfolio shows each customer’s adopted version, pending upgrade and deviation. Unassessed deviation is never shown as 0.\n",
-      "videoSha256": "7b638f49ac5af31a0690eb9add0fe72d7fa70d85c82b0487e17093d82405cbd0",
-      "publishedAt": "2026-12-14T11:23:44.328Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-32-golden-standards/a59c9c003813f105/fv-32-golden-standards.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-32-golden-standards/a59c9c003813f105/fv-32-golden-standards-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-32-golden-standards/a59c9c003813f105/fv-32-golden-standards.vtt",
+      "transcriptMarkdown": "# Publish and preview a golden standard\n\n**00:00:02.400** Start a new standard in Governance.\n\n**00:00:05.800** Choose a unique key.\n\n**00:00:08.767** Give the standard a name.\n\n**00:00:11.733** Record the source of the policies.\n\n**00:00:15.067** Paste the Settings Catalog exports.\n\n**00:00:18.467** Add the parameter to the JSON.\n\n**00:00:21.600** Check the parameter in the JSON.\n\n**00:00:24.800** Describe what changed.\n\n**00:00:27.767** Publish the standard.\n\n**00:00:30.900** Check the new standard and version.\n\n**00:00:34.300** Find Adopt for the current tenant.\n\n**00:00:37.633** Open an existing adoption to preview an upgrade.\n\n**00:00:41.900** Configure the adoption for version 2.\n\n**00:00:45.433** Preview the effective settings.\n\n**00:00:48.567** Check the change to the screen lock default.\n\n**00:00:52.567** Review the preview before creating a change set.\n",
+      "videoSha256": "a59c9c003813f1052adc8632d138906255b0b12903b05fe206b02f23f5a1e313",
+      "publishedAt": "2026-12-27T22:16:50.086Z"
     },
     {
       "id": "FV-34",
