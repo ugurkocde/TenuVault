@@ -9,7 +9,7 @@ import { isGuid } from "../src/shared/security"
 import { routes } from "../src/main/features/cis-remediation"
 import { recheck } from "../src/main/features/cis-remediation/recheck"
 import { getChangeSet } from "../src/main/features/change-sets/engine"
-import { listAll, readCurrent } from "../src/main/features/change-sets/graph"
+import { graphMessage, listAll, readCurrent } from "../src/main/features/change-sets/graph"
 import { snapshotHash, writableBody, type ChangeSetRecord } from "../src/main/features/change-sets/model"
 import { assessPolicySet, setCisBenchmarksPlanProvider, setInternalCisBenchmarksEnabled } from "../src/main/frameworks/service"
 import { loadWorkspace, saveWorkspace, setFrameworkStore } from "../src/main/frameworks/workspaces"
@@ -24,20 +24,20 @@ const reference = "synthetic 1.0"
 const archive = "device_vendor_msft_policy_config_defender_allowarchivescanning"
 const email = "device_vendor_msft_policy_config_defender_allowemailscanning"
 const removable = "device_vendor_msft_policy_config_defender_allowfullscanremovabledrivescanning"
-const screenSaver = "com.apple.screensaver_com.apple.screensaver"
+const loginWindow = "com.apple.loginwindow_com.apple.loginwindow"
 const choice = (id: string, value: string) => ({
   "@odata.type": "#microsoft.graph.deviceManagementConfigurationChoiceSettingInstance",
   settingDefinitionId: id, choiceSettingValue: { value: id + "_" + value, children: [] },
 })
 const setting = (id: string, value: string): Item => ({ settingInstance: choice(id, value) })
-const grouped = (password: boolean, delay?: number): Item => ({ settingInstance: {
+const grouped = (showFullName: boolean, retries?: number): Item => ({ settingInstance: {
   "@odata.type": "#microsoft.graph.deviceManagementConfigurationGroupSettingCollectionInstance",
-  settingDefinitionId: screenSaver, groupSettingCollectionValue: [{ children: [
-    choice("com.apple.screensaver_askforpassword", String(password)),
-    ...(delay === undefined ? [] : [{
+  settingDefinitionId: loginWindow, groupSettingCollectionValue: [{ children: [
+    choice("com.apple.loginwindow_showfullname", String(showFullName)),
+    ...(retries === undefined ? [] : [{
       "@odata.type": "#microsoft.graph.deviceManagementConfigurationSimpleSettingInstance",
-      settingDefinitionId: "com.apple.screensaver_askforpassworddelay",
-      simpleSettingValue: { "@odata.type": "#microsoft.graph.deviceManagementConfigurationIntegerSettingValue", value: delay },
+      settingDefinitionId: "com.apple.loginwindow_retriesuntilhint",
+      simpleSettingValue: { "@odata.type": "#microsoft.graph.deviceManagementConfigurationIntegerSettingValue", value: retries },
     }]),
   ] }],
 } })
@@ -58,6 +58,28 @@ function requestKind(path: string, method: string) {
   if (route?.endsWith("/assignments") || route?.endsWith("/assign")) return method + " scope"
   if (route?.startsWith("deviceManagement/configurationPolicyTemplates")) return "template"
   return method + " policy"
+}
+
+// Graph can echo names, policy values and request metadata. Only emit
+// diagnostic vocabulary and public setting identifiers from these scenarios.
+const diagnosticWords = new Set(("a an and are as at be been by can cannot collection configuration contain could dependent does doesnt duplicate " +
+  "error exist exists failed for found from group has have identifier in insufficient invalid is it least missing must no not occurred of on one " +
+  "or permission permissions policy provided request required resource setting settings specified supported template the this to type unable " +
+  "unknown valid validation value values was were with write access denied forbidden badrequest authorization privileges operation " +
+  "allowed already assignment assignments conflict definition definitions device id instance instances name object parameter property target " +
+  "com.apple.screensaver_modulename com.apple.loginwindow_showfullname com.apple.loginwindow_retriesuntilhint").split(" "))
+for (const id of [archive, email, removable, loginWindow]) diagnosticWords.add(id)
+
+export function labWriteReason(body: Item, status: number) {
+  const fallback = "No safe diagnostic message"
+  if (typeof (body?.error as Item | undefined)?.message !== "string") return fallback
+  let message: string
+  try { message = graphMessage(body, status) } catch { return fallback }
+  const short = message.split(/(?:operation|activity|request|correlation)\s*id\b|https?:|url:|[\r\n]/i)[0]!.replace(/[ -]+$/, "")
+  const reason = short.split(/\s+/).slice(0, 40).map(word =>
+    diagnosticWords.has(word.toLowerCase().replace(/[.,:]$/, "")) ? word : "[redacted]"
+  ).join(" ").replace(/(?:\[redacted\] ?)+/g, "[redacted] ").trim().slice(0, 240)
+  return reason && reason !== "[redacted]" ? reason : fallback
 }
 
 /** Both runs exercise the same journal, routes, live reads and ownership checks.
@@ -86,12 +108,17 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
     finally { requests.push({ kind, ms: performance.now() - start }) }
   }
   const metrics: { step: string; operation: string; status: string; kind: string; requests: number; ms: number }[] = []
-  const raw = graphCaller(token, timed)
-  const journal = graphCaller(token, timed, { tenant: lab })
+  const reportWrites = (call: GraphCall): GraphCall => async (method, path, body, options) => {
+    const result = await call(method, path, body, options)
+    if (method !== "GET" && result.status >= 400) log(requestKind(path, method) + " " + result.status + ": " + labWriteReason(result.body, result.status))
+    return result
+  }
+  const raw = reportWrites(graphCaller(token, timed))
+  const journal = reportWrites(graphCaller(token, timed, { tenant: lab }))
   let cleanupGraph: GraphCall | undefined
   const run = labResources(prefix, (...args) => (cleanupGraph ?? raw)(...args), log, pause)
   async function cleanup(cleanupTransport = transport) {
-    cleanupGraph = graphCaller(token, cleanupTransport)
+    cleanupGraph = reportWrites(graphCaller(token, cleanupTransport))
     await run.cleanup()
   }
   let refuseUpdate = false, loseResponse = false
@@ -366,33 +393,33 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
       }
       await step("group collection", async () => {
         const mac = (name: string, root: Item) => ({ ...policy(name, [root]), platforms: "macOS", technologies: "mdm,appleRemoteManagement" })
-        const groupPolicy = await seed(mac("grouped", grouped(false, 60)))
-        const expectGroup = async (password: boolean, delay: number) => {
+        const groupPolicy = await seed(mac("grouped", grouped(false, 3)))
+        const expectGroup = async (showFullName: boolean, retries: number) => {
           const root = ((await live(groupPolicy)).settings as Item[])[0]!
-          check(rootMatches(grouped(password, delay).settingInstance!, root.settingInstance!), "Unexpected password choice or delay")
+          check(rootMatches(grouped(showFullName, retries).settingInstance!, root.settingInstance!), "Unexpected login window choice or retry count")
           return root
         }
-        // The pack specifies only the choice. The existing delay must survive
+        // The pack specifies only the choice. The existing retry count must survive
         // both replacement and Undo, including a second review after an edit.
         const applyChoice = async () => {
           const id = await plan(mac("group-fix", grouped(true)))
           await fix(id)
-          await expectGroup(true, 60)
+          await expectGroup(true, 3)
           return id
         }
         await undo(await applyChoice())
-        await expectGroup(false, 60)
+        await expectGroup(false, 3)
         const groupFix = await applyChoice()
-        await edit(groupPolicy, [grouped(true, 120)])
-        const changedGroup = await expectGroup(true, 120)
-        blockedSubtree(grouped(false, 60), grouped(true, 60), changedGroup, screenSaver)
+        await edit(groupPolicy, [grouped(true, 5)])
+        const changedGroup = await expectGroup(true, 5)
+        blockedSubtree(grouped(false, 3), grouped(true, 3), changedGroup, loginWindow)
         const groupPreview = await post("rollback-preview", { id: groupFix })
-        check(groupPreview.operations[0]?.blocked?.includes(screenSaver) && groupPreview.operations[0].blocked.includes("manually"), "Missing manual collection recovery")
+        check(groupPreview.operations[0]?.blocked?.includes(loginWindow) && groupPreview.operations[0].blocked.includes("manually"), "Missing manual collection recovery")
         await post("rollback-create", { id: groupFix }, 409)
-        await expectGroup(true, 120)
-        await edit(groupPolicy, [grouped(true, 60)])
+        await expectGroup(true, 5)
+        await edit(groupPolicy, [grouped(true, 3)])
         await undo(groupFix)
-        await expectGroup(false, 60)
+        await expectGroup(false, 3)
         await remove(catalog, groupPolicy)
       })
       await step("broad refusals and lost response", async () => {

@@ -4,7 +4,7 @@ import type { GraphCall } from "../src/portal/lib/policies/graph-restore"
 import type { Item } from "../src/shared/intune/registry"
 import { FakeTenant } from "./feature-change-sets-fakes"
 import { TENANT_A } from "./feature-helpers"
-import { cisScenario } from "./cis-hub-scenario"
+import { cisScenario, labWriteReason } from "./cis-hub-scenario"
 
 const definitions = new Set([
   "device_vendor_msft_policy_config_defender_allowarchivescanning",
@@ -13,13 +13,22 @@ const definitions = new Set([
   "com.apple.screensaver_com.apple.screensaver",
   "com.apple.screensaver_askforpassword",
   "com.apple.screensaver_askforpassworddelay",
-  "com.apple.screensaver_loginwindowidletime",
+  "com.apple.screensaver_modulename",
+  "com.apple.loginwindow_com.apple.loginwindow",
+  "com.apple.loginwindow_showfullname",
+  "com.apple.loginwindow_retriesuntilhint",
 ])
 function knownDefinitions(value: unknown): boolean {
   if (!value || typeof value !== "object") return true
   if ("settingDefinitionId" in value && !definitions.has(String(value.settingDefinitionId))) return false
   return Object.values(value).every(knownDefinitions)
 }
+
+const missingModule = "Setting group collection doesnt contain required dependent settings. Required dependent settings are com.apple.screensaver_modulename."
+const refusal = () => ({ error: { code: "BadRequest", message: JSON.stringify({
+  Message: missingModule + " - Operation ID (for customer support): private-operation - Activity ID: private-activity - Url: https://example.invalid/private",
+  HttpHeaders: "private-header",
+}) } })
 
 function offline(failGroup = false, steps?: string) {
   const tenant = new FakeTenant(TENANT_A)
@@ -54,7 +63,15 @@ function offline(failGroup = false, steps?: string) {
       if (route!.endsWith("/members") && tenant.groups.has(id)) return ok({ value: [] })
     }
     if (route!.startsWith(catalog) && body?.settings && !knownDefinitions(body.settings)) return ok({ error: { code: "UnknownDefinition" } }, 400)
-    if (failGroup && method === "POST" && route === catalog && String(body?.name).endsWith("-grouped")) return ok({}, 400)
+    if (route!.startsWith(catalog) && Array.isArray(body?.settings)) {
+      for (const setting of body.settings as Item[]) {
+        const settingInstance = setting.settingInstance as Item | undefined
+        if (settingInstance?.settingDefinitionId !== "com.apple.screensaver_com.apple.screensaver") continue
+        const groups = settingInstance.groupSettingCollectionValue as Item[]
+        if (!groups?.length || groups.some(group => !(group.children as Item[])?.some(child => child.settingDefinitionId === "com.apple.screensaver_modulename"))) return ok(refusal(), 400)
+      }
+    }
+    if (failGroup && method === "POST" && route === catalog && String(body?.name).endsWith("-grouped")) return ok(refusal(), 400)
     const result = await send(method, path, body)
     if (route!.startsWith(catalog + "/") && result.status === 404) return ok({ error: { code: "BadRequest", message: "ResourceNotFound" } }, 400)
     return result
@@ -91,6 +108,8 @@ it("runs every isolated lab step and cleanup through the offline transport", asy
 it("continues independent cases after a failure, cleans up and fails the run", async () => {
   const { tenant, scenario, lines } = offline(true)
   try { await expect(scenario.run()).rejects.toThrow(/failed/) } finally { await scenario.cleanup() }
+  expect(lines).toContain("POST policy 400: " + missingModule)
+  expect(lines.join("\n")).not.toMatch(/private|https:|Operation ID|Activity ID/)
   expect(lines.some(line => line.includes("group collection | failed"))).toBe(true)
   expect(lines.some(line => line.includes("template | ok"))).toBe(true)
   expect(tenant.policies.size + tenant.groups.size).toBe(0)
@@ -103,7 +122,7 @@ it("runs just the selected macOS case and verifies both recovery cycles", async 
   const writes = tenant.calls.filter(call => call.method === "PUT")
   expect(writes).toHaveLength(6)
   expect(writes.every(call => call.body?.platforms === "macOS")).toBe(true)
-  expect(writes.every(call => JSON.stringify(call.body).includes("com.apple.screensaver_askforpassworddelay"))).toBe(true)
+  expect(writes.every(call => JSON.stringify(call.body).includes("com.apple.loginwindow_retriesuntilhint"))).toBe(true)
 })
 
 it("rejects unknown case names before starting and rejects unknown nested definitions offline", async () => {
@@ -113,4 +132,19 @@ it("rejects unknown case names before starting and rejects unknown nested defini
     settingDefinitionId: "com.apple.screensaver_com.apple.screensaver", groupSettingCollectionValue: [{ children: [{ settingDefinitionId: "unknown" }] }],
   } }] })
   expect(response.status).toBe(400)
+  expect(response.body.error).toEqual({ code: "UnknownDefinition" })
+})
+
+it("requires the screen saver module in each collection entry", async () => {
+  const { graph } = offline()
+  const response = await graph("POST", "deviceManagement/configurationPolicies", { settings: [{ settingInstance: {
+    settingDefinitionId: "com.apple.screensaver_com.apple.screensaver",
+    groupSettingCollectionValue: [{ children: [{ settingDefinitionId: "com.apple.screensaver_askforpassword" }] }],
+  } }] })
+  expect(response).toEqual({ status: 400, body: refusal() })
+})
+
+it("limits plain refusal messages to diagnostic words and public setting IDs", () => {
+  const message = "Invalid policy name Example Private tenant@example.invalid " + TENANT_A + " https://example.invalid/details"
+  expect(labWriteReason({ error: { message } }, 400)).toBe("Invalid policy name [redacted]")
 })
