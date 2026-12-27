@@ -116,3 +116,9 @@ it.each(["guard", "recheck"])("ends cleanup after a thrown %s and records the co
     body: JSON.stringify({ tenantId, cutoff }) }), undefined, fail)).rejects.toBe(error)
   expect(pendingEvents("store").map(row => [row.details?.outcome, row.details?.cutoff])).toEqual([["started", cutoff], ["failed", cutoff]])
 })
+
+it("retains known denial routes without persisting unexpected paths or query strings", async () => {
+  const { projectDetails } = await import("../src/portal/lib/audit/projection")
+  expect(projectDetails({ route: "/api/restore-backup" })?.route).toBe("/api/restore-backup")
+  expect(projectDetails({ route: "/api/restore-backup?key=private" })?.route).toBeUndefined()
+})

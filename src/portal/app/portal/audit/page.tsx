@@ -51,6 +51,23 @@ function CleanupButton({ plan, auditLog, cleaning, loading, onCleanup }: { plan:
 }
 
 const utcTime = (value: string) => new Date(value).toLocaleString(uiLocale(), { timeZone: "UTC", dateStyle: "medium", timeStyle: "medium" }) + " UTC"
+const routeLabels: Record<string, UiKey> = {
+  "/api/restore-backup": uiSource("known.api.restoreBackup"),
+  "/api/restore-directory": uiSource("directoryRestore.directoryRestore"),
+  "/api/restore-configuration": uiSource("common.restore"),
+  "/api/revert-policy": uiSource("drift.revertPolicy"),
+  "/api/oib": uiSource("common.openintunebaseline"),
+  "/api/frameworks": uiSource("common.frameworks"),
+  "/api/promotion": uiSource("common.changes"),
+  "/api/baseline-upgrades": uiSource("common.baselines"),
+  "/api/custom-baselines": uiSource("oib.customBaselines"),
+  "/api/standards": uiSource("governance.standards"),
+  "/api/cis-remediation": uiSource("common.cisBenchmarks"),
+  "/api/recovery-drill": uiSource("common.recoveryDrill"),
+  "/api/identity-recovery": uiSource("directoryRestore.directoryRestore"),
+  "/api/notifications": uiSource("common.notifications"),
+  "/api/audit/cleanup": uiSource("audit.cleanupAction"),
+}
 const actionLabels: Record<string, UiKey> = {
   "Export audit trail": uiSource("audit.trailExport"), // i18n-ignore: stored action
   "Export Intune audit archive": uiSource("audit.archiveExport"), // i18n-ignore: stored action
@@ -558,6 +575,10 @@ function AuditPageContent() {
   }
 
   const actionText = (action: string) => Object.hasOwn(actionLabels, action) ? ui(actionLabels[action]!) : uiKnown(action)
+  const entryAction = (entry: AuditLogEntry) => {
+    const route = entry.details?.route
+    return route && Object.hasOwn(routeLabels, route) ? ui(routeLabels[route]!) + " · " + actionText(entry.action) : actionText(entry.action)
+  }
   const actor = (entry: AuditLogEntry) => /^(user|unknown|unknown user|system)$/i.test(entry.user.name)
     ? entry.user.email || ui("backup.notRecorded") : auditActorText(entry)
   const source = (entry: AuditLogEntry) => entry.details?.source === "windows-service" ? ui("audit.windows")
@@ -624,7 +645,7 @@ function AuditPageContent() {
             <summary className="cursor-pointer">{ui("audit.unassignedHistory")}</summary>
             {inventoryError ? <p role="alert">{ui("audit.failedToFetchAuditLogs")}</p> : !unassigned ? <p>{ui("common.loading")}</p> : <>
               <p>{ui("audit.unassigned", { total: unassigned.slice(0, 50).length })}</p>
-              {unassigned.slice(0, 50).map(row => <p key={row.id} className="border-b py-2">{new Date(row.timestamp).toLocaleString(uiLocale(), { timeZone: "UTC" })} {utc} · {actionText(row.action)} · {actor(row)} · {result(row)}</p>)}
+              {unassigned.slice(0, 50).map(row => <p key={row.id} className="border-b py-2">{new Date(row.timestamp).toLocaleString(uiLocale(), { timeZone: "UTC" })} {utc} · {entryAction(row)} · {actor(row)} · {result(row)}</p>)}
               <Button disabled={!unassignedPage} onClick={() => setUnassignedPage((unassignedPage ?? 0) - 1)}>{ui("common.previous")}</Button>
               <Button disabled={unassigned.length <= 50} onClick={() => setUnassignedPage((unassignedPage ?? 0) + 1)}>{ui("common.next")}</Button>
             </>}
@@ -878,7 +899,7 @@ function AuditPageContent() {
                     </time></td>
                     <td className="pr-3"><button className="flex items-center gap-2 text-left font-medium" type="button" onClick={() => setDetail(log)}>
                       <span className="rounded-lg bg-muted p-2">{getEventIcon(log.eventType)}</span>
-                      <span className="break-words">{actionText(log.action)}<span className="block text-xs font-normal text-muted-foreground">{auditEventText(log.eventType)}</span></span>
+                      <span className="break-words">{entryAction(log)}<span className="block text-xs font-normal text-muted-foreground">{auditEventText(log.eventType)}</span></span>
                     </button></td>
                     <td className="break-words pr-3">{actor(log)}{log.user.email !== actor(log) && <span className="block text-xs text-muted-foreground">{log.user.email}</span>}</td>
                     <td className="break-words pr-2">{source(log)}<span className="block text-xs text-muted-foreground">{trigger(log)}</span></td>
@@ -951,7 +972,7 @@ function AuditPageContent() {
         </details>
         <Dialog open={!!detail} onOpenChange={open => { if (!open) setDetail(null) }}>
           {detail && <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
-            <DialogTitle>{actionText(detail.action)}</DialogTitle>
+            <DialogTitle>{entryAction(detail)}</DialogTitle>
             <DialogDescription>{utcTime(detail.timestamp)} · {result(detail)} · {auditSeverityText(detail.severity)}</DialogDescription>
             <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 break-all text-sm">
               <dt>{ui("audit.actor")}</dt><dd>{actor(detail)} {detail.user.email !== actor(detail) && detail.user.email}</dd>
@@ -966,7 +987,7 @@ function AuditPageContent() {
             {operation && <div className="space-y-2 border-t pt-4 text-sm">
               <h3 className="font-medium">{ui("audit.related")}</h3>
               {relatedError && <p role="alert">{ui("audit.failedToFetchAuditLogs")}</p>}
-              {related.filter(row => row.id !== detail.id).map(row => <button type="button" className="block text-left underline" key={row.id} onClick={() => setDetail(row)}>{utcTime(row.timestamp)} · {actionText(row.action)} · {result(row)}</button>)}
+              {related.filter(row => row.id !== detail.id).map(row => <button type="button" className="block text-left underline" key={row.id} onClick={() => setDetail(row)}>{utcTime(row.timestamp)} · {entryAction(row)} · {result(row)}</button>)}
             </div>}
             <details className="border-t pt-4 text-sm">
               <summary className="cursor-pointer font-medium">{ui("common.details")}</summary>
