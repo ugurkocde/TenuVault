@@ -65,9 +65,6 @@ export function setCisRemediationProvider(provider: ((tenantId: string) => boole
 export function setCisBenchmarksPlanProvider(provider: ((tenantId: string) => Plan | null) | null): void {
   setCisRemediationProvider(provider ? id => allowsCisRemediation(provider(id), undefined) : null)
 }
-type CommunityGrant = import("../license/cis-grant").AssessmentGrant & { current: () => boolean; appId: string }
-let communityGrant: ((tenant: string) => Promise<CommunityGrant | null>) | null = null
-export function setCommunityGrantProvider(provider: typeof communityGrant): void { communityGrant = provider }
 let cisEntitlementProvider: ((tenantId: string) => string | null) | null = null
 /**
  * Bootstrap hook wiring CIS content delivery to the license service. The provider
@@ -588,30 +585,6 @@ function addCisException(workspace: FrameworkWorkspace, body: RecordJson, today:
 const MAX_EXCEPTION_BATCH = 500
 
 export async function handleFramework(body: RecordJson): Promise<unknown> {
-  // Separate actions never fall through to paid delivery. Only the main process
-  // can supply the grant, including when a previously saved pack is rechecked.
-  const community = body.action === "community-catalog" || body.action === "community-pack" || body.action === "community-assess"
-  let grant: CommunityGrant | null = null
-  const available = () => grant && grant.current() && grant.expires > Date.now()
-  const deliveryToken = (tenantId: string) => {
-    if (!community) return cisEntitlementToken(tenantId)
-    if (!available()) throw new FrameworkError(CIS_POLICIES_NOT_DELIVERED, 403)
-    return grant!.token
-  }
-  if (community) {
-    if (body.frameworkId !== "cis-benchmarks" || typeof body.tenantId !== "string" || (body.action === "community-pack" && body.level !== 1)) throw new FrameworkError(CIS_POLICIES_NOT_DELIVERED, 403)
-    const tenant = body.tenantId.toLowerCase()
-    grant = await communityGrant?.(tenant).catch(() => null) ?? null
-    if (!available()) {
-      if (body.action === "community-catalog") return { benchmarks: [] }
-      throw new FrameworkError(CIS_POLICIES_NOT_DELIVERED, 403)
-    }
-    if (body.action === "community-assess") {
-      const packs = loadWorkspace(tenant, "cis-benchmarks").deliveredPacks?.filter(pack => pack.level === 1 && body.reference === `${pack.benchmark} ${pack.version} Level 1`)
-      if (body.appId !== grant!.appId || !isDeliveredSubset(packs, parsePolicies(body.policies))) throw new FrameworkError(CIS_POLICIES_NOT_DELIVERED, 403)
-    }
-    body = { ...body, action: body.action === "community-catalog" ? "cis-catalog" : body.action === "community-pack" ? "cis-fetch-pack" : "assess-start" }
-  }
   // The sample CIS readiness report is built from synthetic data only: no tenant, workspace, plan
   // or CIS content is involved, so every plan can open it. It names no tenant, so no branding applies.
   if (body.action === "cis-sample-pdf") {
@@ -753,11 +726,7 @@ export async function handleFramework(body: RecordJson): Promise<unknown> {
     if (typeof body.tenantId !== "string" || !body.tenantId) throw new FrameworkError("Select a tenant and framework.")
     try {
       if (body.action === "cis-catalog") {
-        const catalog = await fetchCisCatalog(deliveryToken(body.tenantId))
-        if (community) {
-          if (!available()) return { benchmarks: [] }
-          catalog.benchmarks = catalog.benchmarks.filter(item => item.levels.includes(1)).map(item => ({ ...item, levels: [1] }))
-        }
+        const catalog = await fetchCisCatalog(cisEntitlementToken(body.tenantId))
         requireEnabledFramework(body.frameworkId)
         for (const benchmark of catalog.benchmarks) cisBenchmarkNames.set(`${benchmark.id}@${benchmark.version}`, benchmark.name)
         return catalog
@@ -768,14 +737,13 @@ export async function handleFramework(body: RecordJson): Promise<unknown> {
       if (!BENCHMARK_ID_PATTERN.test(benchmark) || benchmark.length > MAX_CIS_BENCHMARK_ID_LENGTH || !VERSION_PATTERN.test(version) || level === null) throw new FrameworkError("Select a benchmark, version and level.")
       // A pack that could not be saved is not fetched: an unreadable workspace fails before any download.
       loadWorkspace(body.tenantId, body.frameworkId)
-      const pack = await fetchCisPack({ benchmark, version, level }, deliveryToken(body.tenantId))
+      const pack = await fetchCisPack({ benchmark, version, level }, cisEntitlementToken(body.tenantId))
       // The list is optional: without one the readiness view shows the CIS notice only, as before.
-      const list = await fetchCisList({ benchmark, version, level }, deliveryToken(body.tenantId))
+      const list = await fetchCisList({ benchmark, version, level }, cisEntitlementToken(body.tenantId))
       requireEnabledFramework(body.frameworkId)
       let policies: BaselinePolicy[]
       try { policies = parsePolicies(pack.policies); if (pack.recommendations) policies = attachRecommendations(policies, pack.recommendations) }
       catch (error) { throw new FrameworkError(error instanceof Error ? error.message : "The CIS pack is invalid.") }
-      if (community && (!available() || policies.some(p => p.recommendations?.some(item => item.level !== 1)))) throw new FrameworkError(CIS_POLICIES_NOT_DELIVERED, 403)
       // The validated benchmark, version, Level and catalog display name travel in the provenance, so saved assessments keep them.
       const benchmarkName = cisBenchmarkNames.get(`${pack.benchmark}@${pack.version}`) ?? knownBenchmarkName(pack.benchmark)
       policies = policies.map(policy => ({ ...policy, provenance: { ...policy.provenance, benchmark: pack.benchmark, version: pack.version, level: `Level ${pack.level}`, ...(benchmarkName ? { benchmarkName } : {}) } }))

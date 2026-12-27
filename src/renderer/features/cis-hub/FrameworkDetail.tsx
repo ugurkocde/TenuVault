@@ -462,10 +462,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   // CIS work (catalog, pack loads, runs) starts only once the signed-in tenant's plan is known to include
   // CIS Benchmarks, so an unresolved plan sends nothing the main process would refuse, and a later plan
   // change is followed.
-  const community = isCis && plan === "community"
-  const [grantedTenant, setGrantedTenant] = useState<string>()
-  const cisAllowed = isCis && (canUse(plan, "baselineAllPlatforms") || (community && !!credentials?.tenantId && grantedTenant === credentials.tenantId))
-  const canAssess = cisAllowed && (!community || policies.every(policy => policy.provenance?.level === "Level 1"))
+  const cisAllowed = isCis && canUse(plan, "baselineAllPlatforms")
   // Until the plan is known, neither the picker nor the preview shows, so a Pro tenant never sees the preview flash.
   const cisPlanPending = isCis && !cisAllowed && selectedPlan === undefined
   // CIS Benchmarks is Pro and MSP. A plan without it (Community, no license, or a tenant whose plan
@@ -626,12 +623,12 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     void openWorkspace(() => true, false).catch(showOpenError)
   }
   useEffect(() => {
-    if (!workspace || historical || JSON.stringify({ policies, reference }) === suppressedDraft.current) return
+    if ((isCis && !cisAllowed && !kitImport) || !workspace || historical || JSON.stringify({ policies, reference }) === suppressedDraft.current) return
     suppressedDraft.current = null
     let active = true
     void workspaceRequest("workspace-save", { policies, reference }).then(saved => { if (active) setWorkspace(saved) }).catch(e => { if (active) { setError(ui("frameworks.workspaceWasNotSavedError", { error: uiKnown(errorText(e)) })); setErrorAt("compare") } })
     return () => { active = false }
-  }, [policies, reference, !!workspace, historical])
+  }, [policies, reference, !!workspace, historical, cisAllowed, kitImport])
   const chosen = isCis ? [] : assessment?.findings.filter(f => selected.has(f.key)) ?? []
   const payloads = [...new Set(chosen.map(f => f.policyIndex))].map(index => remediationPayload(policies[index]!, chosen.filter(f => f.policyIndex === index).map(f => policies[index]!.settings[f.settingIndex]!), reference))
   function reset() { setExclusion(null); setOpenNote(""); setHistorical(false); setAssessment(null); setSelected(new Set()); setPreview(false); setConfirmed(false); setCreation(null); setPage(0) }
@@ -697,7 +694,8 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     void trackCisJob(capturedPack, () => startJob(capturedPack))
   }
   async function startJob(pack: CisRunPack) {
-    return (await request<{ jobId: string }>({ action: community ? "community-assess" : "assess-start", tenantId: credentials?.tenantId, appId: credentials?.appId, frameworkId: framework.id, reference: pack.reference, policies: pack.policies })).jobId
+    requireCurrentCisAccess()
+    return (await request<{ jobId: string }>({ action: "assess-start", tenantId: credentials?.tenantId, appId: credentials?.appId, frameworkId: framework.id, reference: pack.reference, policies: pack.policies })).jobId
   }
   /**
    * Follows one assessment job until it finishes. A re-run leaves the shown results in place
@@ -787,40 +785,34 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     const current = () => mountedRef.current && cisRunGeneration.current === runGeneration && catalogGeneration.current === mine
     setCisCatalogLoading(true); setCisCatalogMessage("")
     try {
-      const catalog = await request<CisCatalog>({ action: community ? "community-catalog" : "cis-catalog", tenantId, frameworkId: framework.id })
+      const catalog = await request<CisCatalog>({ action: "cis-catalog", tenantId, frameworkId: framework.id })
       if (!current()) return
       setCisCatalog(catalog.benchmarks)
-      if (community) {
-        setGrantedTenant(catalog.benchmarks.length ? tenantId : undefined)
-        return
-      }
       rememberCisCatalog(tenantId, catalog.benchmarks)
       if (!catalog.benchmarks.length) setCisCatalogMessage(ui("frameworks.noBenchmarksAreAvailableFrom"))
     } catch (e) {
       if (!current()) return
-      if (community) { setGrantedTenant(undefined); return }
       setCisCatalogMessage((e instanceof Error && errorText(e)) || ui("frameworks.theAvailableBenchmarksCouldNot"))
     } finally { if (catalogGeneration.current === mine && mountedRef.current) setCisCatalogLoading(false) }
   }
   // The catalog loads when the page opens, so a benchmark can be chosen without a click first,
   // and again on the way back to setup when a run made the first answer stale.
   useEffect(() => {
-    setGrantedTenant(undefined)
-    if ((community || cisAllowed) && credentials?.tenantId) void loadCisCatalog()
+    if (cisAllowed && credentials?.tenantId) void loadCisCatalog()
     return () => { catalogGeneration.current++ }
   }, [plan, credentials?.tenantId])
-  useEffect(() => { if (!community && (stage === "setup" || contentStage === "home") && cisAllowed && !cisCatalog && !cisCatalogLoading && !cisCatalogMessage) void loadCisCatalog() }, [stage, contentStage, cisAllowed])
+  useEffect(() => { if ((stage === "setup" || contentStage === "home") && cisAllowed && !cisCatalog && !cisCatalogLoading && !cisCatalogMessage) void loadCisCatalog() }, [stage, contentStage, cisAllowed])
   // Display names of the settings and choices on screen, read once per definition; the same
   // stale-response rule as a run applies, and without names the raw values stay.
   const shownFindings = cisRun?.findings.length ? cisRun.findings : assessment?.findings
   useEffect(() => {
-    if (!isCis || !credentials?.tenantId || !credentials.appId || !shownFindings?.length) return
+    if (!cisAllowed || !credentials?.tenantId || !credentials.appId || !shownFindings?.length) return
     const runGeneration = cisRunGeneration.current
     const ids = settingDefinitionIdsIn(shownFindings.flatMap(finding => [finding.recommended, ...finding.observed.map(observation => observation.value)]))
     void loadCisSettingNames({ tenantId: credentials.tenantId, appId: credentials.appId }, ids)
       .then(read => { if (mountedRef.current && cisRunGeneration.current === runGeneration) setSettingNames(read) })
       .catch(() => undefined)
-  }, [isCis, credentials?.tenantId, assessment?.runId, cisRun?.findings.length])
+  }, [cisAllowed, credentials?.tenantId, assessment?.runId, cisRun?.findings.length])
   // Actions that open something further down the page bring it into view.
   useEffect(() => {
     if (!scrollTarget) return
@@ -829,9 +821,10 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   }, [scrollTarget, contentStage])
   const scrollTo = (target: "results" | "exclusions" | "saved") => setScrollTarget({ target, at: Date.now() })
   async function loadDeliveredPack(benchmark: CisBenchmark, level: 1 | 2, start = false) {
+    if (!cisAllowed) return
     setPackRetry({ benchmark, level })
     await perform(ui("frameworks.loadingBenchmarkPack"), async () => {
-      const result = await request<{ benchmark: string; version: string; level: number; reference: string; policyCount: number; settingCount: number }>({ action: community ? "community-pack" : "cis-fetch-pack", tenantId: credentials?.tenantId, frameworkId: framework.id, benchmark: benchmark.id, version: benchmark.version, level })
+      const result = await request<{ benchmark: string; version: string; level: number; reference: string; policyCount: number; settingCount: number }>({ action: "cis-fetch-pack", tenantId: credentials?.tenantId, frameworkId: framework.id, benchmark: benchmark.id, version: benchmark.version, level })
       reset()
       setLoadedKitLevel(null)
       const saved = await workspaceRequest("workspace-load")
@@ -842,7 +835,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
       }
     }, "load")
   }
-  /** CIS content exports built in the renderer follow the same plan rule as the main process. */
+  /** New assessments and exports follow the same plan rule as the main process. */
   function requireCurrentCisAccess(): void {
     if (!canUse(plan, "baselineAllPlatforms")) throw new Error(upgradeMessage("baselineAllPlatforms"))
   }
@@ -1225,7 +1218,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
       {framework.source && <a href={framework.source} target="_blank" rel="noreferrer" className={button}>{ui("common.source")} <ExternalLink className="h-4 w-4" aria-hidden="true" /></a>}
     </div>
     </>}
-    {error && errorAt === "load" && <p role="alert" className="mt-4 flex flex-wrap items-center gap-2 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800"><span>{uiKnown(error)}</span>{packRetry && <button type="button" className="font-medium text-blue-700 hover:underline disabled:opacity-50" disabled={!!busy || !credentials} onClick={() => void loadDeliveredPack(packRetry.benchmark, packRetry.level)}>{ui("common.retry")}</button>}</p>}
+    {error && errorAt === "load" && <p role="alert" className="mt-4 flex flex-wrap items-center gap-2 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800"><span>{uiKnown(error)}</span>{cisAllowed && packRetry && <button type="button" className="font-medium text-blue-700 hover:underline disabled:opacity-50" disabled={!!busy || !credentials} onClick={() => void loadDeliveredPack(packRetry.benchmark, packRetry.level)}>{ui("common.retry")}</button>}</p>}
     {historyNotice && <p role="status" className="mt-4 text-sm text-amber-800">{historyNotice}</p>}
     {error && (errorAt === "compare" || (errorAt === "cleanup" && !historyFull)) && !isHistoryFullError(error) && !(unreadable && isWorkspaceUnreadableError(error)) && <p role="alert" className="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800">{uiKnown(error)}</p>}
     {isCis && !fix && contentStage !== "results" && historyAlert}
@@ -1235,7 +1228,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
       {cisNeedsSignIn && (selectedTenant ? <p role="status">{ui("frameworks.signInToSelectedTenant", { selectedTenantName: selectedTenant.name })}</p> : <TenantPrompt />)}
       {cisAllowed && !cisCatalog?.length && <button className={button} disabled={historyFull} {...historyBlocked} onClick={() => setSetupRequested(true)}>{cisCatalogMessage || ui("frameworks.availableBenchmarks")}</button>}
       {cisAllowed && !!cisCatalog?.length && workspace &&
-      <CisHome setup={() => setSetupRequested(true)} history={workspace.history} community={community} catalog={cisCatalog} trend={trend.filter(point => workspace.history.some(item => item.assessment.runId === point.runId && item.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase()))} historyBlocked={historyBlocked} disabled={!!busy || !!cisRun || !!pendingJob}
+      <CisHome setup={() => setSetupRequested(true)} history={workspace.history} catalog={cisCatalog} trend={trend.filter(point => workspace.history.some(item => item.assessment.runId === point.runId && item.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase()))} historyBlocked={historyBlocked} disabled={!!busy || !!cisRun || !!pendingJob}
         open={id => {
           const entry = workspace.history.find(item => item.assessment.runId === id && item.assessment.tenantId.toLowerCase() === credentials?.tenantId.toLowerCase())
           if (entry) { openSaved(entry); navigateHub("results", id) }
@@ -1262,17 +1255,17 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
         {historical && <p role="status" className="mt-1 text-sm text-amber-800">{savedViewNotice}</p>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className={historical ? primary : button} disabled={!!busy || !!cisRun || !canAssess || !credentials || !policies.length || !reference.trim() || historyFull} {...historyBlocked} onClick={startCisAssessment}>{cisRun ? ui("frameworks.reRunning") : ui("frameworks.runAgain")}</button>
+        <button type="button" className={historical ? primary : button} disabled={!!busy || !!cisRun || !cisAllowed || !credentials || !policies.length || !reference.trim() || historyFull} {...historyBlocked} onClick={startCisAssessment}>{cisRun ? ui("frameworks.reRunning") : ui("frameworks.runAgain")}</button>
         <button className={button} disabled={historyFull} {...historyBlocked} onClick={() => setSetupRequested(true)}>{ui("frameworks.newAssessment")}</button>
         {credentials && <button className={button} onClick={() => navigateHub("history")}>{ui("common.history")}</button>}
-        {(!community || historical) && <CisExportMenu plan={plan} disabled={!!busy} readinessDisabled={!readiness} onPdf={exportCisPdf} onFindingsCsv={() => exportSaved("csv", assessment.runId)} onFindingsJson={() => exportSaved("json", assessment.runId)} onReadinessCsv={() => exportReadiness("csv")} onReadinessJson={() => exportReadiness("json")} />}
+        {(cisAllowed || historical) && <CisExportMenu plan={plan} disabled={!!busy} readinessDisabled={!readiness} onPdf={exportCisPdf} onFindingsCsv={() => exportSaved("csv", assessment.runId)} onFindingsJson={() => exportSaved("json", assessment.runId)} onReadinessCsv={() => exportReadiness("csv")} onReadinessJson={() => exportReadiness("json")} />}
       </div>
       {/* Why Run again is unavailable, in words, not only in a hover title. */}
       {!cisRun && credentials && cisLocked && <p className="w-full text-sm text-amber-800">{uiKnown(upgradeMessage("baselineAllPlatforms"))}{" "}{ui("frameworks.savedResultsStayReadable")}</p>}
       {!cisRun && !credentials && <p className="w-full text-sm text-amber-800">{selectedTenant?.name ? ui("frameworks.runAgainNeedsASignedIn", { tenant: selectedTenant.name }) : ui("frameworks.runAgainNeedsASigned")}</p>}
       {outOfDate && <div role="status" aria-label={ui("frameworks.resultsOutOfDate")} className="flex w-full flex-wrap items-center justify-between gap-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-950">
         <span>{ui("frameworks.outOfDateChangesWere", { appliedAt: formatLocaleDateTime(appliedAt!) })}</span>
-        <button type="button" className={button} disabled={!!busy || !!cisRun || !canAssess || !credentials || !policies.length || !reference.trim() || historyFull} {...historyBlocked} onClick={startCisAssessment}>{ui("frameworks.runAgain")}</button>
+        <button type="button" className={button} disabled={!!busy || !!cisRun || !cisAllowed || !credentials || !policies.length || !reference.trim() || historyFull} {...historyBlocked} onClick={startCisAssessment}>{ui("frameworks.runAgain")}</button>
       </div>}
       {exportStatus("header")}
     </div>}
@@ -1321,7 +1314,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     {isCis && contentStage === "setup" && <section aria-labelledby="cis-delivered-title" className="mb-5 rounded-3xl bg-white p-7 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
       <div className="flex flex-wrap items-center justify-between gap-3"><h2 id="cis-delivered-title" className="text-xl font-medium tracking-tight">{ui("frameworks.1LoadBenchmark")}</h2><span className="text-sm text-gray-500">{cisAllowed && cisCatalog ? ui("frameworks.cisCatalogCountBenchmarksAvailable", { cisCatalogCount: cisCatalog.length }) : ui("frameworks.deliveryService")}</span></div>
       <p className="mt-2 text-sm text-gray-600">{ui("frameworks.loadABenchmarkPackFrom")}</p>
-      {policies.length > 0 && reference && <p className="mt-2 text-sm text-gray-800">{ui("frameworks.loadedReferenceCountPoliciesCompare", { count: policies.length, reference: referenceDisplayName(reference, packBenchmarkName(policies)) })}</p>}
+      {cisAllowed && policies.length > 0 && reference && <p className="mt-2 text-sm text-gray-800">{ui("frameworks.loadedReferenceCountPoliciesCompare", { count: policies.length, reference: referenceDisplayName(reference, packBenchmarkName(policies)) })}</p>}
       {cisLocked && <p className="mt-3 text-sm text-gray-600">{ui("frameworks.benchmarkPacksAreDeliveredTo")}</p>}
       {cisPlanPending && <p role="status" className="mt-3 text-sm text-gray-500">{ui("frameworks.checkingThePlanOfThe")}</p>}
       {cisNeedsSignIn && selectedTenant && <p className="mt-3 text-sm text-amber-800">{ui("frameworks.signInToSelectedTenant", { selectedTenantName: selectedTenant.name })}</p>}
@@ -1339,7 +1332,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
       </div>)}</div>}
       </>}
     </section>}
-    {(!isCis || (contentStage === "setup" && (kitImport || (policies.length > 0 && !fromKit)))) && <section {...(isCis ? { "aria-label": ui("frameworks.otherBenchmarkSources") } : { "aria-labelledby": "pack-title" })} className="rounded-3xl bg-white p-7 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
+    {(!isCis || (contentStage === "setup" && (kitImport || (cisAllowed && policies.length > 0 && !fromKit)))) && <section {...(isCis ? { "aria-label": ui("frameworks.otherBenchmarkSources") } : { "aria-labelledby": "pack-title" })} className="rounded-3xl bg-white p-7 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
       {!isCis && <div className="flex flex-wrap items-center justify-between gap-3"><h2 id="pack-title" className="text-xl font-medium tracking-tight">{ui("frameworks.1ChooseYourPolicyPack")}</h2><span className="text-sm text-gray-500">{policies.length ? ui("frameworks.policiesCountPoliciesLoaded", { policiesCount: policies.length }) : ui("frameworks.noPackLoaded")}</span></div>}
       {!isCis && <p className="mt-2 text-sm text-gray-600">{ui("frameworks.importOneOrMoreSettings")}</p>}
       {!isCis && <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -1468,7 +1461,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     </section>}
     {(!isCis || contentStage === "setup" || contentStage === "results") && <section {...(isCis && contentStage === "results" ? { "aria-label": ui("frameworks.assessmentResults") } : { "aria-labelledby": "compare-title" })} className={cn("mt-5 rounded-3xl bg-white p-7 shadow-[0_1px_2px_rgba(22,21,20,0.04)]", isCis && contentStage === "results" && assessment?.runId === revealedRunId && "run-results-reveal")}>
       {(!isCis || contentStage !== "results") && <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 id="compare-title" className="text-xl font-medium tracking-tight">{ui("frameworks.2CompareWithYourTenant")}</h2>{selectedTenant ? <p className="mt-1 text-sm text-gray-600">{ui("frameworks.selectedTenantSelectedTenantName", { selectedTenantName: selectedTenant.name })}</p> : <TenantPrompt description={ui("frameworks.compareTheSelectedPoliciesWith")} />}{isCis && selectedTenant && !credentials && <p className="mt-1 text-sm text-amber-800">{ui("frameworks.theAssessmentNeedsASigned", { selectedTenantName: selectedTenant.name })}</p>}</div>
-        {isCis ? <button className={primary} disabled={!!busy || !!cisRun || !canAssess || !credentials || !policies.length || !reference.trim() || historyFull} {...historyBlocked} onClick={startCisAssessment}>{cisRun ? ui("frameworks.assessmentRunning") : assessment ? ui("frameworks.runAgain") : ui("frameworks.startAssessment")}</button> : <button className={primary} disabled={!!busy || comparing || !credentials || !policies.length || !reference.trim() || historyFull} {...historyBlocked} onClick={() => {
+        {isCis ? <button className={primary} disabled={!!busy || !!cisRun || !cisAllowed || !credentials || !policies.length || !reference.trim() || historyFull} {...historyBlocked} onClick={startCisAssessment}>{cisRun ? ui("frameworks.assessmentRunning") : assessment ? ui("frameworks.runAgain") : ui("frameworks.startAssessment")}</button> : <button className={primary} disabled={!!busy || comparing || !credentials || !policies.length || !reference.trim() || historyFull} {...historyBlocked} onClick={() => {
           if (!compareKey) return
           reset(); setError(""); setErrorAt("compare")
           const chosenReference = reference
@@ -1504,7 +1497,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
           <button className={button} onClick={() => visitFinding()}>{ui("frameworks.backToResults")}</button>
         </div>}
         {isCis && !selectedFinding && <>
-          {!historical && !!deviatingKeys.length && !selected.size && (canRemediate || !community) && <button className="float-right text-sm font-medium text-blue-700" disabled={!!busy || !!creation} onClick={selectAllDeviating}>{ui("frameworks.selectAllDeviatingDeviatingKeys", { deviatingKeysCount: deviatingKeys.length })}</button>}
+          {!historical && !!deviatingKeys.length && !selected.size && cisAllowed && <button className="float-right text-sm font-medium text-blue-700" disabled={!!busy || !!creation} onClick={selectAllDeviating}>{ui("frameworks.selectAllDeviatingDeviatingKeys", { deviatingKeysCount: deviatingKeys.length })}</button>}
           <h2 id="hub-findings" tabIndex={-1} className="mb-3 text-xl font-medium">{ui("common.findings")}</h2>
           {!canRemediate && <p className="mb-3 text-sm text-gray-600">{ui("frameworks.hubEnterprise")}</p>}
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -1512,7 +1505,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
               { value: "Open", label: ui("common.open"), count: searched.filter(openFinding).length },
               { value: "All", label: ui("frameworks.hubAllSettings"), count: searched.length },
               { value: "Manual", label: ui("frameworks.hubManualChecks"), count: manualCount },
-              ...(!community || Object.keys(workspace?.work?.entries ?? {}).length ? [{ value: "Owned" as const, label: ui("frameworks.hubOwned"), count: searched.filter(owned).length }] : []),
+              ...(cisAllowed || Object.keys(workspace?.work?.entries ?? {}).length ? [{ value: "Owned" as const, label: ui("frameworks.hubOwned"), count: searched.filter(owned).length }] : []),
             ]} />
           </div>
           {filter !== "Manual" && <>
@@ -1563,7 +1556,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
               <span className="text-xs font-normal text-gray-600">{ui("frameworks.countFindings", { count: group.total })} · {statusMixLabel(group.counts)}</span>
             </h3>}
             {group.findings.map(f => <CisFindingRow key={f.key} finding={f} work={findingWork(f, assessment)} scopeNames={scopeNames} expanded={!!selectedFinding} manualOpen={!!selectedFinding} visit={visitFinding}
-            selectable={!historical && (canRemediate || !community)} names={settingNames} onAssign={canRemediate && !historical ? policyId => setAssignmentTarget({ runId: assessment.runId, findingKey: f.key, platform: policies[f.policyIndex]!.platforms, policyId }) : undefined} onFix={canRemediate && !historical ? () => setFix({ assessment, policies, findings: [f] }) : undefined} excluded={excludedKeys.has(f.key)} recommendations={recommendationsForFinding(policies, f)} disabled={!!busy || !!creation || historical} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}
+            selectable={!historical && cisAllowed} names={settingNames} onAssign={canRemediate && !historical ? policyId => setAssignmentTarget({ runId: assessment.runId, findingKey: f.key, platform: policies[f.policyIndex]!.platforms, policyId }) : undefined} onFix={canRemediate && !historical ? () => setFix({ assessment, policies, findings: [f] }) : undefined} excluded={excludedKeys.has(f.key)} recommendations={recommendationsForFinding(policies, f)} disabled={!!busy || !!creation || historical} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}
           </Fragment>)}
         </div> : <>
         <div className="space-y-2">{findings.slice(page * 50, (page + 1) * 50).map(f => <FindingRow key={f.key} finding={f} disabled={!!busy || !!creation || historical || (!!framework.comparisonOnly && framework.id !== "cis-benchmarks")} remediable={framework.id === "cis-benchmarks"} checked={selected.has(f.key)} onChange={() => { setSelected(old => { const next = new Set(old); next.has(f.key) ? next.delete(f.key) : next.add(f.key); return next }); setPreview(false); setConfirmed(false) }} />)}</div>

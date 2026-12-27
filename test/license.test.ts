@@ -1,3 +1,4 @@
+import { cisGuard } from "../src/main/api/cis-gate"
 import { planGuard } from "../src/main/api/plan-gates"
 import { allows, allowsAuditLog, allowsCisRemediation, FEATURE_PLAN, planLabel, type Feature } from "../src/shared/plans"
 import { feedbackPlanLabel } from "../src/shared/feedback"
@@ -1692,6 +1693,24 @@ describe("LicenseService without a sign-in", () => {
 })
 
 describe("LicenseService Community plan", () => {
+  it("refuses CIS downloads on Community without requesting proof or contacting a service", async () => {
+    answer = () => denied("tenant_not_licensed")
+    const idToken = vi.fn(async () => "signed.in.proof")
+    const license = service({ idToken })
+    await expect(license.requireEntitlement(TENANT)).resolves.toBe("community")
+    idToken.mockClear()
+    calls.length = 0
+    const guard = cisGuard(tenant => license.entitlementToken(tenant))
+    for (const action of ["cis-catalog", "cis-fetch-pack"]) {
+      const request = new Request("http://tenuvault.internal/api/frameworks", {
+        method: "POST", body: JSON.stringify({ action, tenantId: TENANT, frameworkId: "cis-benchmarks", level: 1 }),
+      })
+      expect((await guard(request))?.status).toBe(401)
+    }
+    expect(idToken).not.toHaveBeenCalled()
+    expect(calls).toEqual([])
+  })
+
   it("covers one tenant without a license and refuses a second", async () => {
     answer = () => denied("tenant_not_licensed")
     const license = service()
@@ -2824,29 +2843,4 @@ describe("tenant hashes on the license wire", () => {
       })
     } finally { vi.useRealTimers() }
   })
-})
-
-it("requests a separate Community assessment grant with signed-in proof and accepts 60 seconds of clock skew", async () => {
-  const proof = "x." + Buffer.from(JSON.stringify({ tid: TENANT })).toString("base64url") + ".y"
-  const license = service({ idTokenValue: proof })
-  vi.spyOn(license, "requireEntitlement").mockResolvedValue("community")
-  license.status([TENANT])
-  const iat = Math.floor(Date.now() / 1000) + 60
-  const body = "cis1." + Buffer.from(JSON.stringify({ v: 1, aud: "cis-assessment", tenantId: TENANT, installId: INSTALL, level: 1, iat, exp: iat + 120 })).toString("base64url")
-  const grant = body + "." + sign(null, Buffer.from(body), privateKey).toString("base64url")
-  answer = ({ action }) => Response.json(action === "health" ? { cisCommunityAssessment: true } : { grant })
-  await expect(license.communityCisGrant(TENANT, () => true)).resolves.toMatchObject({ token: grant })
-  expect(calls.at(-1)).toMatchObject({ action: "assessment-grant", body: { idToken: proof, installId: INSTALL, level: 1 } })
-  await expect(license.communityCisGrant(TENANT_B, () => true)).resolves.toBeNull()
-  expect(calls.map(c => c.action)).toEqual(["health", "assessment-grant"])
-})
-
-it("never submits Community proof unless health explicitly offers the grant", async () => {
-  const proof = "x." + Buffer.from(JSON.stringify({ tid: TENANT })).toString("base64url") + ".y"
-  const license = service({ idTokenValue: proof })
-  vi.spyOn(license, "requireEntitlement").mockResolvedValue("community")
-  license.status([TENANT])
-  answer = () => Response.json({})
-  await expect(license.communityCisGrant(TENANT, () => true)).resolves.toBeNull()
-  expect(calls.map(c => c.action)).toEqual(["health"])
 })

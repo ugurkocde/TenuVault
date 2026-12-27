@@ -424,12 +424,9 @@ describe("CIS Benchmarks route", () => {
     expect(container.textContent).not.toContain("Coming soon")
     expect(container.textContent).not.toContain("Refresh available benchmarks")
     expect(container.querySelector("#cis-delivered-title")?.textContent).toBe("1. Load benchmark")
-    // No catalog, pack or recommendation list is requested for Community, and no pack is saved.
-    expect(actions(fetch).filter((action) => /^cis-(catalog|fetch|list)/.test(action))).toEqual([])
-    for (const [, init] of fetch.mock.calls) {
-      const body = JSON.parse(String((init as RequestInit).body)) as { action: string; policies?: unknown[] }
-      if (body.action === "workspace-save") expect(body.policies).toEqual([])
-    }
+    // Only the local workspace is opened to find saved assessments after a downgrade.
+    expect(actions(fetch)).toEqual(["workspace-open"])
+    expect(preview?.textContent).toContain("CIS Benchmarks is included in TenuVault Pro and Enterprise.")
     vi.unstubAllGlobals()
   })
 
@@ -479,7 +476,7 @@ describe("CIS Benchmarks route", () => {
     // One request: the sample, built in main from synthetic data and saved there. No tenant, pack or list.
     expect(sent).toEqual([{ action: "cis-sample-pdf", save: "dialog" }])
     expect(preview.textContent).toContain("TenuVault sample CIS readiness report (sample data).pdf")
-    expect(actions(fetch).filter((action) => /^cis-(catalog|fetch|list)/.test(action))).toEqual([])
+    expect(actions(fetch)).toEqual(["workspace-open", "cis-sample-pdf"])
     vi.unstubAllGlobals()
   })
 

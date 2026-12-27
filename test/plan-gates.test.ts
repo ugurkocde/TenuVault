@@ -159,6 +159,23 @@ describe("planGuard for frameworks and OpenIntuneBaseline", () => {
     }
   })
 
+  it("refuses Community CIS delivery, assessments and forward changes while preserving saved results and recovery", async () => {
+    const frameworkId = "cis-benchmarks"
+    for (const action of ["cis-catalog", "cis-fetch-pack", "assess", "assess-start"]) {
+      const request = post({ action, frameworkId, level: 1 })
+      expect((await community(request.clone()))?.status).toBe(402)
+      expect(await pro(request.clone())).toBeNull()
+      expect(await msp(request)).toBeNull()
+    }
+    for (const action of ["plan", "fix", "apply", "assignment-plan", "assignment-continue", "retry"]) {
+      expect((await community(post({ action }, "/api/cis-remediation")))?.status).toBe(402)
+    }
+    for (const action of ["workspace-open", "workspace-load", "cis-sample-pdf"]) {
+      expect(await community(post({ action, frameworkId }))).toBeNull()
+    }
+    expect(await community(post({ action: "rollback-apply" }, "/api/cis-remediation"))).toBeNull()
+  })
+
   it("answers 402 to a Community streamed CIS assessment and lets Pro through", async () => {
     for (const action of ["assess-start", "assess-status"]) {
       const cis = post({ action, frameworkId: "cis-benchmarks", jobId: "job-1" })
