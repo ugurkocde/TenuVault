@@ -755,6 +755,18 @@
       "transcriptMarkdown": "# Review an Entra group restore\n\n**00:00:02.400** Filter the backup to Entra ID.\n\n**00:00:05.467** Choose the backup with the group.\n\n**00:00:08.733** Expand Groups.\n\n**00:00:11.900** Find the Finance laptops group.\n\n**00:00:15.033** Select Review this group.\n\n**00:00:18.200** Membership has a separate review.\n\n**00:00:21.467** Preview changes to the group.\n\n**00:00:24.600** Check the saved group description.\n\n**00:00:27.933** Approve only this change.\n\n**00:00:31.100** Run the restore only after review.\n",
       "videoSha256": "cdacfe0bd67fe7b275ac558b38e9d573541ebce1f592132a1fc7bd475a748676",
       "publishedAt": "2026-12-27T22:15:10.600Z"
+    },
+    {
+      "id": "FV-73",
+      "title": "Check coverage for ADMX templates and files",
+      "docsFile": "src/content/docs/backups/admin-center-coverage.mdx",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-73-admin-center-coverage/0e1c272784e7a08a/fv-73-admin-center-coverage.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-73-admin-center-coverage/0e1c272784e7a08a/fv-73-admin-center-coverage-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-73-admin-center-coverage/0e1c272784e7a08a/fv-73-admin-center-coverage.vtt",
+      "transcriptMarkdown": "# Check coverage for ADMX templates and files\n\n**00:00:02.400** Open the Intune coverage table.\n\n**00:00:05.567** Select the Devices area.\n\n**00:00:08.733** Show features you can restore.\n\n**00:00:11.900** Find Administrative templates.\n\n**00:00:14.967** Check which ADMX files must be present.\n\n**00:00:18.633** Show features saved for reference.\n\n**00:00:21.967** Find the entry for imported files.\n\n**00:00:25.300** Reimport the original files in Intune.\n",
+      "videoSha256": "0e1c272784e7a08a7a7fac700f50079d16d4a4cd875982a560b2b42fb5772f6c",
+      "publishedAt": "2026-12-27T22:16:57.356Z"
     }
   ]
 }
