@@ -28,15 +28,15 @@
     },
     {
       "id": "FV-03",
-      "title": "Tenant Dashboard & First-Backup Next Steps",
+      "title": "Review your first backup",
       "docsFile": "src/content/docs/getting-started/first-backup.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-03-tenant-dashboard/e120d44db34858e4/fv-03-tenant-dashboard.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-03-tenant-dashboard/e120d44db34858e4/fv-03-tenant-dashboard-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-03-tenant-dashboard/e120d44db34858e4/fv-03-tenant-dashboard.vtt",
-      "transcriptMarkdown": "# Tenant Dashboard & First-Backup Next Steps\n\n**00:00:04.000** Last backup shows when the run finished. Tenant Health reflects the newest successful backup.\n\n**00:00:17.033** Policies protected counts items in the latest complete backup and breaks them down by policy type.\n\n**00:00:30.100** On Pro, read the saved baseline score alongside its assessed date, coverage, and unknown count.\n\n**00:00:43.033** The first-backup banner links to your saved backup and to the schedule for future runs.\n\n**00:00:55.967** View backup opens the saved run in Backup History. Review its coverage and contents there.\n",
-      "videoSha256": "e120d44db34858e47444676f39cb3d4ac7a7912b14cfc7a8d9a76dbbc92e406d",
-      "publishedAt": "2026-12-13T19:22:24.397Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-03-tenant-dashboard/47a9c2857bf578b4/fv-03-tenant-dashboard.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-03-tenant-dashboard/47a9c2857bf578b4/fv-03-tenant-dashboard-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-03-tenant-dashboard/47a9c2857bf578b4/fv-03-tenant-dashboard.vtt",
+      "transcriptMarkdown": "# Review your first backup\n\n**00:00:02.400** Find your first backup on the dashboard.\n\n**00:00:06.133** Check that the run completed.\n\n**00:00:09.133** Check when the backup ran.\n\n**00:00:12.067** Review the total number of policies saved.\n\n**00:00:15.933** Check the count for each policy type.\n\n**00:00:19.467** Select View backup.\n\n**00:00:22.600** Confirm the backup date and time.\n\n**00:00:25.867** Check read access for both services.\n\n**00:00:29.333** Verify where the backup is stored.\n",
+      "videoSha256": "47a9c2857bf578b4e843fe9b788fdabc2c7194e6ff44e52ad56ccd7b44027b99",
+      "publishedAt": "2026-12-27T22:09:57.368Z"
     },
     {
       "id": "FV-04",
