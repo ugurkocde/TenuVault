@@ -2,11 +2,11 @@ import type { ExistingPolicyAction } from "../../../shared/oib/types"
 import { typeForFolder, type Item } from "../../../shared/intune/registry"
 import { matchesTenantPolicyName } from "../../../shared/intune/policy-name"
 import { parsePolicies, type BaselinePolicy } from "../../../shared/frameworks/policies"
-import { frameworks, type Framework } from "../../../shared/frameworks/catalog"
+import { frameworkFeature, frameworks, type Framework } from "../../../shared/frameworks/catalog"
 import { createEvidenceManifest } from "../../../shared/compliance/manifest"
-import { comparisonCounts, FRAMEWORK_SOURCE_COMMIT, type NativeAssessment } from "../../../shared/compliance/native"
+import { comparisonCounts, frameworkSourceCommit, type NativeAssessment } from "../../../shared/compliance/native"
 import type { AssessmentScope } from "../../../shared/compliance/types"
-import { allows, CIS_FRAMEWORKS, PlanRequired, type Plan } from "../../../shared/plans"
+import { allows, PlanRequired, type Plan } from "../../../shared/plans"
 import { assessPolicySet } from "../../frameworks/service"
 import { loadNcsc } from "../../frameworks/ncsc"
 import { OIB_REPO, type OibPlatform } from "../../../shared/oib/types"
@@ -867,14 +867,15 @@ export async function compareWithFramework(deps: FeatureDeps, sources: CustomBas
   if (!framework) throw new FeatureError("Unknown framework.")
   if (framework.disabledReason) throw new FeatureError(framework.disabledReason, 403)
   if (framework.id === "cis-benchmarks") throw new FeatureError("CIS Benchmarks packs are compared on the CIS Benchmarks page.", 403)
-  if (CIS_FRAMEWORKS.has(framework.id) && !allows(context.plan, "baselineAllPlatforms")) throw new PlanRequired("baselineAllPlatforms")
+  const feature = frameworkFeature(framework.id)
+  if (feature && !allows(context.plan, feature)) throw new PlanRequired(feature)
   const title = `${baseline.name} v${version.version} and ${framework.name}`
 
   if (target.kind === "native") {
     if (!framework.nativeId) throw new FeatureError("This framework has no native comparison.")
     const data = baselineEvidence(version.policies, version.createdAt)
     data.assessmentScope = target.scope
-    const manifest = await createEvidenceManifest(data, target.scope, framework.nativeId)
+    const manifest = await createEvidenceManifest(data, target.scope, framework.nativeId, context.plan)
     const selected = manifest.assessment.frameworks.find((entry) => entry.framework.id === framework.nativeId)
     if (!selected) throw new FeatureError("Native framework definition unavailable.", 500)
     const ids = new Set(selected.controls.flatMap((control) => [...control.capabilityIds, ...control.excludedCapabilityIds]))
@@ -883,12 +884,13 @@ export async function compareWithFramework(deps: FeatureDeps, sources: CustomBas
       runId: `baseline-${version.id}`,
       tenantId,
       frameworkId: framework.id,
-      sourceCommit: FRAMEWORK_SOURCE_COMMIT,
+      sourceCommit: frameworkSourceCommit(framework.id),
       snapshotSha256: manifest.snapshotSha256,
       rulesetSha256: manifest.rulesetSha256,
       licenseNotice: framework.licenseNotice ?? "",
       assessment: { ...manifest.assessment, frameworks: [selected], capabilities: manifest.assessment.capabilities.filter((capability) => ids.has(capability.capability.id)) },
     }
+    if (feature && !allows(await deps.plan(tenantId), feature)) throw new PlanRequired(feature)
     const counts = comparisonCounts(native)
     requireActive(getBaseline(deps, tenantId, baseline.id), "compare it with a framework")
     return deps.records.create<ComparisonRecord>(COMPARISONS, tenantId, {

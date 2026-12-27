@@ -7,8 +7,8 @@ import type { FeatureTabProps } from "./types"
 export interface HubTab {
   id: string
   label: UiKey
-  feature: Feature
-  path: FeatureRoutePath
+  feature: Feature | "community"
+  path?: FeatureRoutePath
   /** What the screen does, for the locked preview. */
   summary: UiKey
   points: UiKey[]
@@ -25,9 +25,24 @@ export interface Hub {
 /** The roadmap workflows and alerts, grouped into hubs so the sidebar stays short. */
 export const HUBS: Hub[] = [
   {
+    id: "documentation",
+    title: uiSource("documentation.hub"),
+    description: uiSource("documentation.description"),
+    tabs: [
+      {
+        id: "export",
+        label: uiSource("common.export"),
+        feature: "community",
+        summary: uiSource("documentation.readOnly"),
+        points: [],
+        Component: lazy(() => import("./documentation/DocumentationTab")),
+      },
+    ],
+  },
+  {
     id: "reports",
     title: uiSource("common.reports"),
-    description: uiSource("hubs.whatChangedBetweenTwoBackups"),
+    description: uiSource("documentation.reportsDescription"),
     tabs: [
       {
         id: "changes",
@@ -37,6 +52,30 @@ export const HUBS: Hub[] = [
         summary: uiSource("hubs.aReportOfEveryAdded"),
         points: [uiSource("hubs.pdfWithYourBrandingMarkdown"), uiSource("hubs.sentByEmailToAny"), uiSource("hubs.readsOnlyYourBackupsAnd")],
         Component: lazy(() => import("./reports/ChangeReportsTab")),
+      },
+      {
+        id: "compare",
+        label: uiSource("common.compare"),
+        feature: "documentationComparison",
+        summary: uiSource("documentation.compareSummary"),
+        points: [uiSource("documentation.twoPoints"), uiSource("documentation.privacy")],
+        Component: lazy(() => import("./documentation/CompareTab")),
+      },
+      {
+        id: "schedule",
+        label: uiSource("common.schedule"),
+        feature: "scheduledDocumentation",
+        summary: uiSource("documentation.scheduleSummary"),
+        points: [uiSource("documentation.retention"), uiSource("documentation.privacy")],
+        Component: lazy(() => import("./documentation/SchedulePanel")),
+      },
+      {
+        id: "evidence",
+        label: uiSource("documentation.evidence"),
+        feature: "periodEvidence",
+        summary: uiSource("documentation.package"),
+        points: [uiSource("documentation.dates"), uiSource("documentation.separate")],
+        Component: lazy(() => import("./documentation/EvidenceTab")),
       },
     ],
   },

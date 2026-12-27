@@ -1,0 +1,42 @@
+---
+title: Tenant documentation
+description: Create a PDF or editable Word document from live Microsoft Intune and Microsoft Entra ID configurations in TenuVault Desktop.
+---
+
+Use **Oversight → Documentation** in the Desktop sidebar to document the current configuration of a connected tenant. Desktop reads Microsoft Graph without changing the tenant. You can start before your first backup. This page neither reads nor creates backups.
+
+Community, Pro and Enterprise include PDF and Word exports for every tenant covered by your plan. Community covers one tenant. On Pro and Enterprise, both formats use your [branding settings](/settings/#pdf-branding).
+
+## Create a configuration PDF
+
+1. Select the tenant in the tenant switcher and open **Oversight → Documentation**.
+2. Choose **Microsoft Intune**, **Microsoft Entra ID** or both. Select **Load configurations**.
+3. Review the collection time and warnings. All configurations start selected. Select or clear whole sections or individual configurations. To export only matching items, clear the selection, search by section or configuration name and select all shown results. Searching alone keeps hidden items selected.
+4. Check the selected counts for each product. Select **Create PDF** and choose a destination in the system save dialog. For an editable file, select **Create Word document** (.docx).
+
+Desktop uses your selection from the loaded collection. It does not read the settings again when you save. The document shows separate collection and generation times.
+
+**Refresh configurations** reads the tenant again and selects everything in the new list. **Change scope** clears the collection and returns to the product choices. If the list expires or the connection changes, load the configurations again and review your selection.
+
+## Coverage and warnings
+
+* **Microsoft Intune** includes Settings Catalog and endpoint security policies, device configuration, compliance, Windows updates, apps and app protection, enrollment, script settings, roles and assignments.
+* **Microsoft Entra ID** includes Conditional Access, named locations, authentication strengths, authentication methods, guest invitation and default user permissions, directory roles, app registrations, enterprise applications, access reviews, privileged role schedules, domains and cross-tenant access settings. The enterprise application list omits default Microsoft services.
+
+Conditional Access uses the Microsoft Graph beta endpoint to include controls such as token protection and continuous access evaluation. If role definitions are available, role targets include their names and IDs. Authentication strengths show allowed method combinations and the number of combination restrictions returned by Graph. The document omits individual restriction values, such as security key model identifiers.
+
+Intune app protection policies include conditional launch actions, device compliance requirements, encryption and access limits where configured. Time limits use the durations returned by Graph. For example, `PT12H` means 12 hours and `P30D` means 30 days. Autopilot profiles show language, locale and setup options. Device name templates stay hidden.
+
+The authentication methods policy shows the state of each method and counts of included and excluded targets. Reading that policy requires `Policy.Read.AuthenticationMethod` or another permission that grants access. Cross-tenant access includes inbound and outbound consent, collaboration and direct connect access, tenant restrictions and target counts. Counts refer to entries in the policy. For example, **1 · All users** means one entry covers every user. Individual target identifiers stay hidden in these summaries.
+
+Coverage depends on the connection's [Microsoft Graph permissions](/security/permissions/) and the signed-in administrator's access. Some configurations show counts or IDs. **Complete** refers to the supported fields in a section. **Selected fields only** marks a summary, such as an app inventory or script settings. **Partial** means details are missing or unsupported. **Unavailable** means Desktop could not read the section. An empty result after a failed read does not establish that the tenant has no configurations in that section.
+
+Expand a partial Intune section to see which configurations have omitted properties. The count beside a configuration and in its exported details covers top-level properties returned by Graph that contain settings Desktop could not show. This includes withheld OMA values in custom profiles and presentation values in administrative templates. It excludes metadata, empty values and fields the query did not request. Sensitive values stay hidden.
+
+You can export available configurations despite gaps. Check access for any missing sections and refresh after correcting permissions. If the list is too large, load one product at a time. If the document is too large, export smaller selections separately.
+
+## Protect the document
+
+Desktop keeps only redacted configuration details in memory for export, for up to 30 minutes or until you leave the page. It omits script contents and withholds sensitive values. The saved file is unencrypted and can still contain tenant and group names, object IDs, policy settings and assignments. Choose a private destination and review the file before sharing it.
+
+For historical changes, backup comparisons, scheduled reports or period evidence, open [Oversight → Reports](/reports/).

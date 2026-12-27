@@ -1,10 +1,10 @@
 import { z } from "zod"
-import { frameworks } from "./frameworks/catalog"
+import { frameworks, frameworkFeature } from "./frameworks/catalog"
 import { COVERAGE_ROWS, type CoverageRow } from "./intune/coverage-catalog"
 import { expandedEntraScope } from "./intune/entra-scope"
 import { INTUNE_TYPES } from "./intune/registry"
 import { compareVersions } from "./oib/match"
-import { CIS_FRAMEWORKS, COMMUNITY_RETENTION_DAYS, FEATURE_PLAN, featureName, type Feature } from "./plans"
+import { COMMUNITY_RETENTION_DAYS, FEATURE_PLAN, featureName, type Feature } from "./plans"
 import { backupServiceForFolder } from "./services/presentation"
 
 const stable = z.string().regex(/^\d+\.\d+\.\d+$/)
@@ -35,7 +35,7 @@ export const featureManifestSchema = z.object({
 })
 export type FeatureManifest = z.infer<typeof featureManifestSchema>
 
-const freeFrameworks = frameworks.filter(f => !f.disabledReason && !CIS_FRAMEWORKS.has(f.id) && f.id !== "custom")
+const freeFrameworks = frameworks.filter(f => !f.disabledReason && !frameworkFeature(f.id) && f.id !== "custom")
 const community = {
   manualBackup: "Manual backups",
   weeklySchedule: "Weekly scheduled backups",
@@ -43,11 +43,12 @@ const community = {
   singleRestore: "Restore one item as a new, unassigned copy",
   compareBackups: "Compare backups and detect configuration drift",
   baselineDeployment: "Deploy, compare and validate OpenIntuneBaseline policies",
+  tenantDocumentation: "Live Intune and Entra ID configuration documentation in PDF and Word",
   frameworkAssessments: `Assess settings against ${freeFrameworks.map(f => f.name).join(", ")}`,
   importedPolicies: "Assess your own imported Settings Catalog policies",
   appBackup: "App Backup on Windows and installer restore to the original tenant",
   backupExport: "Export backup archives",
-  reportExport: "Export assessment reports as PDF, CSV or JSON",
+  reportExport: "Export Community assessment reports as PDF, CSV or JSON",
   localEncryption: "Encryption of local backups",
 }
 

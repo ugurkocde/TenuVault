@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { collectNativeEvidence, graphEvidenceReader } from '../src/main/frameworks/collector'
 import { createEvidenceManifest } from '../src/shared/compliance/manifest'
-import { frameworks } from '../src/shared/frameworks/catalog'
+import { frameworkFeature, frameworks } from '../src/shared/frameworks/catalog'
 import { generateNativeFrameworkPDF } from '../src/shared/compliance/report-pdf'
 import { comparisonCounts, FRAMEWORK_SOURCE_COMMIT, type NativeAssessment } from '../src/shared/compliance/native'
 
@@ -25,7 +25,7 @@ describe.skipIf(!file)('Lokka lab Graph evidence replay', () => {
     const summary = []
     const output = process.env.TENUVAULT_FRAMEWORK_PDF_DIR
     if (output) mkdirSync(output, { recursive: true })
-    for (const framework of frameworks.filter(f => f.nativeId)) {
+    for (const framework of frameworks.filter(f => f.nativeId && !frameworkFeature(f.id))) {
       const selectedManifest = await createEvidenceManifest(data, {}, framework.nativeId)
       const selected = manifest.assessment.frameworks.find(f => f.framework.id === framework.nativeId)!
       const ids = new Set(selected.controls.flatMap(c => [...c.capabilityIds, ...c.excludedCapabilityIds]))

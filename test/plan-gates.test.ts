@@ -53,7 +53,7 @@ describe("requiredFeature", () => {
     expect(requiredFeature("/api/backup/start", { storageAccountName: "contosobackups" })).toBe("azureStorage")
   })
 
-  it("lets Community assess every framework except CIS", () => {
+  it("lets Community assess existing free policy packs", () => {
     const windows = [{ name: "Win - OIB - SC - Test", platforms: "windows10" }]
     const macos = [{ name: "MacOS - OIB - FileVault", platforms: "macOS" }]
     for (const frameworkId of ["microsoft", "custom", "stig", "ncsc-dsg"]) {
@@ -63,14 +63,14 @@ describe("requiredFeature", () => {
     for (const frameworkId of ["cis-benchmarks", "cis-controls"]) expect(requiredFeature("/api/frameworks", { action: "assess", frameworkId, policies: windows })).toBe("baselineAllPlatforms")
   })
 
-  it("gates streamed CIS assessments like synchronous assess and leaves other frameworks free", () => {
+  it("gates streamed CIS assessments like synchronous assess and leaves existing free packs available", () => {
     for (const action of ["assess-start", "assess-status"]) {
       for (const frameworkId of ["cis-benchmarks", "cis-controls"]) expect(requiredFeature("/api/frameworks", { action, frameworkId, tenantId: TENANT })).toBe("baselineAllPlatforms")
       for (const frameworkId of ["microsoft", "custom", "stig", "ncsc-dsg"]) expect(requiredFeature("/api/frameworks", { action, frameworkId, tenantId: TENANT })).toBeNull()
     }
   })
 
-  it("keeps framework reports free except for CIS content", () => {
+  it("preserves existing Community and CIS report gates", () => {
     const exports = ["native-pdf", "native-csv", "native-json", "workspace-pdf", "workspace-csv", "workspace-json"]
     for (const action of exports) {
       for (const frameworkId of ["iso-27001", "essential-eight", "ncsc-dsg", "custom", "microsoft", "oib", undefined]) expect(requiredFeature("/api/frameworks", { action, frameworkId, tenantId: TENANT })).toBeNull()
@@ -118,6 +118,17 @@ describe("planGuard for frameworks and OpenIntuneBaseline", () => {
   const msp = planGuard(async () => "msp")
   const unlicensed = planGuard(async () => null)
 
+  it.each(["nis2-2022-2555", "dora-2022-2554"])("requires an active Pro or Enterprise plan for %s", async frameworkId => {
+    for (const action of ["native-start", "native-assess", "native-pdf", "native-json", "native-csv", "assess", "assess-start", "workspace-pdf", "workspace-json", "workspace-csv"]) {
+      const request = post({ action, frameworkId })
+      expect((await community(request))?.status).toBe(402)
+      expect((await unlicensed(request))?.status).toBe(403)
+      expect(await pro(request)).toBeNull()
+      expect(await msp(request)).toBeNull()
+    }
+    expect(await community(post({ action: "native-history", frameworkId }))).toBeNull()
+  })
+
   it("lets Community deploy and compare every platform in its one tenant", async () => {
     for (const platform of ["windows", "macos", "win365", "byod"]) {
       for (const action of ["oib-load", "oib-compare", "oib-validate", "oib-runs", "oib-undo"]) expect(await community(oib({ action, platform }))).toBeNull()
@@ -149,7 +160,7 @@ describe("planGuard for frameworks and OpenIntuneBaseline", () => {
     expect(await msp(bulk.clone())).toBeNull()
   })
 
-  it("lets every plan export non-CIS framework reports and needs Pro for CIS reports", async () => {
+  it("keeps ISO reports free and needs Pro for CIS reports", async () => {
     for (const action of ["native-pdf", "native-csv", "native-json", "workspace-pdf", "workspace-csv", "workspace-json"]) {
       for (const guard of [community, pro, msp]) expect(await guard(post({ action, frameworkId: "iso-27001", runId: "r" }))).toBeNull()
       const cis = post({ action, frameworkId: "cis-benchmarks", runId: "r" })

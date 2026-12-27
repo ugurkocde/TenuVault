@@ -3,7 +3,7 @@ import { TenantPrompt } from "../components/TenantPrompt"
 import { IntunePageGuard } from "../components/IntunePageGuard"
 import { RequestedTenant } from "../components/RequestedTenant"
 import { Suspense, useEffect } from "react"
-import { Link, Navigate, useParams, useSearchParams } from "react-router-dom"
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom"
 import { useSelectedTenant, useTenants } from "~/contexts/TenantContext"
 import { cn } from "~/lib/utils"
 import { HUBS } from "../features/hubs"
@@ -17,6 +17,14 @@ import { useLicense, useTenantPlan } from "../lib/license"
  * below it, whatever that screen stored on an earlier plan.
  */
 export default function HubPage({ hubId }: { hubId: string }) {
+  const { tabId } = useParams()
+  const { search } = useLocation()
+  if (hubId === "reports" && tabId === "documentation") {
+    return <Navigate to={{ pathname: "/portal/documentation", search }} replace />
+  }
+  if (hubId === "documentation" && tabId && ["compare", "schedule", "evidence"].includes(tabId)) {
+    return <Navigate to={{ pathname: "/portal/reports/" + tabId, search }} replace />
+  }
   return <RequestedTenant><HubContent hubId={hubId} /></RequestedTenant>
 }
 
@@ -32,7 +40,11 @@ function HubContent({ hubId }: { hubId: string }) {
     if (!requestedTenant || !tenants.length) return
     const match = tenants.find((tenant) => tenant.credentials?.tenantId.toLowerCase() === requestedTenant)
     if (match && match.id !== selectedTenant?.id) setSelectedTenantId(match.id)
-    setParams({}, { replace: true })
+    setParams(previous => {
+      previous.delete("tenant")
+      if (previous.has("backup")) previous.set("sourceTenant", requestedTenant)
+      return previous
+    }, { replace: true })
   }, [requestedTenant, tenants])
   const plan = useTenantPlan(selectedTenant?.credentials?.tenantId)
   // Once the license status is known, a tenant without a usable plan (not signed in or not
@@ -41,18 +53,21 @@ function HubContent({ hubId }: { hubId: string }) {
   const known = status !== null
   const hub = HUBS.find((candidate) => candidate.id === hubId)
   if (!hub) return <Navigate to="/portal/dashboard" replace />
-  const tab = hub.tabs.find((candidate) => candidate.id === tabId) ?? hub.tabs[0]!
-  const allowed = canUse(plan, tab.feature)
+  const tab = hub.tabs.find(candidate => candidate.id === tabId) ?? hub.tabs[0]!
+  const allowed = tab.feature === "community" ? plan !== null : canUse(plan, tab.feature)
   const intune = hubId === "changes" || (hubId === "governance" && !["deviations", "customizations"].includes(tab.id))
+  const screenKey = hubId === "documentation" || hubId === "reports"
+    ? JSON.stringify([tab.id, selectedTenant?.id, selectedTenant?.credentials?.tenantId, selectedTenant?.resources?.storageAccountName, plan])
+    : `${tab.id}:${selectedTenant?.id}`
   const content = selectedTenant && <>
-    {known && !allowed && <LockedPreview feature={tab.feature} summary={ui(tab.summary)} points={tab.points.map((point) => ui(point))} />}
+    {known && !allowed && tab.feature !== "community" && <LockedPreview feature={tab.feature} summary={ui(tab.summary)} points={tab.points.map((point) => ui(point))} />}
     <Suspense fallback={<div className="h-24 animate-pulse rounded-3xl bg-card" />}>
-      <tab.Component key={`${tab.id}:${selectedTenant.id}`} tenant={selectedTenant} plan={plan} allowed={allowed} />
+      <tab.Component key={screenKey} tenant={selectedTenant} plan={plan} allowed={allowed} />
     </Suspense>
   </>
 
   return (
-    <div className="mx-auto max-w-[1600px] space-y-6 p-6 lg:p-8">
+    <div className="mx-auto w-full min-w-0 max-w-[1600px] space-y-6 p-4 sm:p-6 lg:p-8 [overflow-wrap:anywhere]">
       <div>
         <h1 className="text-4xl font-light tracking-tight text-gray-900">{ui(hub.title)}</h1>
         <p className="mt-2 text-sm text-gray-600">
@@ -69,12 +84,12 @@ function HubContent({ hubId }: { hubId: string }) {
             to={`/portal/${hub.id}/${candidate.id}`}
             aria-current={candidate.id === tab.id ? "page" : undefined}
             className={cn(
-              "flex h-10 items-center gap-2 rounded-full px-4 text-sm font-medium transition-colors",
+              "flex min-h-10 items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-colors",
               candidate.id === tab.id ? "bg-primary text-primary-foreground" : "bg-card text-gray-700 hover:bg-secondary",
             )}
           >
             {ui(candidate.label)}
-            {known && !canUse(plan, candidate.feature) && <PlanBadge feature={candidate.feature} />}
+            {known && candidate.feature !== "community" && !canUse(plan, candidate.feature) && <PlanBadge feature={candidate.feature} />}
           </Link>
         ))}
       </nav>

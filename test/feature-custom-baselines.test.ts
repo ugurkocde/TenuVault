@@ -691,6 +691,20 @@ describe("/api/custom-baselines", () => {
     expect(listed.body.comparisons[0].findings).toBeUndefined()
   })
 
+  it.each(["nis2-2022-2555", "dora-2022-2554"])("limits %s baseline comparisons to the authorized plan and available evidence", async frameworkId => {
+    const context = setup()
+    const baseline = await customize(context)
+    const request = { action: "compare-framework", id: baseline.id, framework: { kind: "native", frameworkId } }
+    const result = await context.post(request)
+    expect(result.status).toBe(200)
+    expect(result.body.comparison.native.assessment.frameworks[0].framework.id).toBe(frameworkId)
+    expect(result.body.comparison.counts.matches).toBe(0)
+    expect(result.body.comparison.counts.unableToCheck).toBeGreaterThan(0)
+    const downgraded = setup({ [TENANT_A]: "community" })
+    Object.assign(downgraded.deps, { records: context.deps.records })
+    expect((await downgraded.post(request)).status).toBe(402)
+  })
+
   it("keeps native evidence a baseline cannot provide unknown, never matching or missing", async () => {
     const context = setup()
     const baseline = await customize(context)

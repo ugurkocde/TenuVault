@@ -42,6 +42,14 @@ Each feature below is **off by default**.
 
 TenuVault contains no analytics or crash reporting. Feedback goes to tenuvault.com only when you click **Send feedback**. Setup diagnostics are sent only when a new install chooses **Share** after the first backup or enables sharing in Settings, and only for 30 days after that.
 
+## Tenant documentation and period evidence
+
+[Documentation](/tenant-documentation/) makes read-only Microsoft Graph requests for the selected tenant's Intune or Entra ID configuration. Desktop holds the redacted fields for export in memory for up to 30 minutes. Leaving the page or changing scope clears the collection. Saving uses the selected configurations without another Graph collection. No backup is read or created.
+
+[Reports](/reports/) uses saved records for comparisons, scheduled local documents and period evidence, including backups in your configured Azure storage when applicable. Change reports can also read audit events from Microsoft Graph. Desktop renders the files locally without sending report contents to TenuVault.
+
+PDF, Word and ZIP exports are unencrypted. Redacted documents can still identify tenants, policies and groups. Period evidence can include actor names if you opt in. Restrict access to the destination and check its sync and sharing settings. Backup encryption and retention do not cover exports. Scheduled documents have their own retention setting.
+
 ## Local MCP access
 
 [Local MCP](/mcp/) is off by default. The server and AI client communicate on the same computer. **When your client uses a cloud model, it sends tool results outside your Microsoft tenant to its AI provider, including in read-only mode.** Only connect a client and model approved for this data. TenuVault does not send the whole backup archive to a model when you install a client.

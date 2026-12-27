@@ -210,6 +210,9 @@ import { backupAuthorization, featureAccess, withRecoveryBackups } from "./featu
 import { TenantRecords } from "./features/records"
 import { DriftJobs, driftScanRoutes } from "./drift/jobs"
 import { driftAttributionRoutes } from "./drift/attribution"
+import { recoverStaging } from "./documentation/files"
+import { DocumentationService } from "./documentation/service"
+import { documentationAction } from "./documentation/errors"
 import { afterScheduledBackup, alertOnBackupComparison } from "./features/reports"
 import { MODULES, MODULE_BY_ID, type ModuleId } from "../shared/services/modules"
 import type { PackConsentResult } from "../shared/pack-consent"
@@ -467,7 +470,9 @@ async function bootstrap(): Promise<void> {
   let appSignIn: AppSignIn | undefined
   const readsWithApp = (tenantId: string) => appSignIn?.active(tenantId) === true
   let onMcpSignOut: ((tenantId: string) => void) | undefined
+  let onReportAccountChange: ((tenantId: string) => void) | undefined
   const notifyAccountChange = (tenantId: string) => {
+    onReportAccountChange?.(tenantId)
     // Sign-out removes the account before MSAL finishes clearing its cache. Invalidate all pending
     // observations now, including the reader's, even when that later cache operation fails.
     if (!accounts.get(tenantId)) {
@@ -1068,7 +1073,7 @@ async function bootstrap(): Promise<void> {
     externalFetch: withNetworkErrors(chromiumFetch),
     get printPdf(): FeatureDeps["printPdf"] {
       if (headless) return undefined
-      return (html, options) => printHtmlToPdf(html, options, (window) => new BrowserWindow(window))
+      return (html, options, signal) => printHtmlToPdf(html, options, (window) => new BrowserWindow(window), signal)
     },
     pdfBranding: (tenantId) => pdfBrandingFor(tenantId),
     appVersion: () => app.getVersion(),
@@ -1470,6 +1475,39 @@ async function bootstrap(): Promise<void> {
     },
   })
   setMainAuditSink(auditSink)
+
+  if (encrypted) void recoverStaging(appStore).catch(() => console.warn("[reports] Interrupted export cleanup failed."))
+  const documentation = new DocumentationService({
+    deps: featureDeps, appStore, encrypted, fetch: bridgedFetch, backupFolder: localFolder,
+    token: async profile => (await tokenFor(profile.tenantId, profile.clientId, RESOURCE_SCOPES.storage)).accessToken,
+    destination: async (name, format) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return
+      const result = await dialog.showSaveDialog(mainWindow, {
+        title: "Save tenant report", defaultPath: join(app.getPath("documents"), name),
+        filters: [{ name: format === "docx" ? "Word document" : format === "zip" ? "Evidence archive" : "PDF document", extensions: [format] }],
+      })
+      return result.canceled ? undefined : result.filePath
+    },
+    folder: async () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: "Choose a private folder for scheduled reports", properties: ["openDirectory", "createDirectory"],
+      })
+      return result.canceled ? undefined : result.filePaths[0]
+    },
+  })
+  onReportAccountChange = tenantId => {
+    documentation.clear(tenantId)
+    if (!headless && isGuid(tenantId) && accounts.get(tenantId)) void documentation.sync(tenantId)
+  }
+  app.on("before-quit", () => documentation.clear())
+  app.on("browser-window-created", (_event, window) => {
+    window.webContents.on("did-start-navigation", details => {
+      if (window === mainWindow && details.isMainFrame && !details.isSameDocument) documentation.clear()
+    })
+    window.once("closed", () => { if (window === mainWindow) documentation.clear() })
+  })
+
   // The window and the hidden runner share Electron's profile lock. A prior holder's run cannot still be active.
   runHistory.remember(auditSink.backupCheckpoints())
   auditSink.recover()
@@ -1685,7 +1723,10 @@ async function bootstrap(): Promise<void> {
     origin.notifyKey ??= trigger === "scheduled" && slot && !liveBefore.has(job.id) ? `slot:${slot}` : job.backupFolder ?? `job:${job.id}`
     const localNotified = cancelled ? false : await notifyBackupOutcome(job, trigger, origin.notifyKey)
     // A change report of this backup, when the tenant asked for one; it needs the admin's sign-in.
-    if (ok && trigger === "scheduled") finishRunWork(afterScheduledBackup(featureDeps, tenantId, job.backupFolder ?? null).catch(() => undefined))
+    if (ok && trigger === "scheduled") {
+      finishRunWork(afterScheduledBackup(featureDeps, tenantId, job.backupFolder ?? null).catch(() => undefined))
+      finishRunWork(documentation.sync(tenantId, job.backupFolder ?? undefined))
+    }
     // Also after runs with the admin's sign-in: an expired reader no longer runs, but still needs renewing.
     finishRunWork(remindBackupReaderRenewal(tenantId, profile.name).catch(() => undefined))
     if (!ok && !cancelled && !origin.notified) {
@@ -2700,6 +2741,7 @@ async function bootstrap(): Promise<void> {
     return withStatus(async () => {
       const removeReader = prepareReaderRemoval(tenantId)
       scheduler.remove(tenantId)
+      documentation.scheduler.remove(tenantId)
       await license
         .releaseTenant(tenantId)
         .catch((error: unknown) => console.warn(`[license] Could not release ${tenantId}:`, error))
@@ -3419,6 +3461,20 @@ async function bootstrap(): Promise<void> {
     if (result.ok) feedbackSnapshots.discard(id)
     return result
   })
+  handleTrusted("documentation:collect", (event, tenantId, workloads, job) => documentationAction(() =>
+    documentation.collect(tenantId, workloads, job, progress => {
+      if (!event.sender.isDestroyed()) event.sender.send("documentation:progress", progress)
+    })))
+  handleTrusted("documentation:exportLive", (_event, handle, indexes, format, job) =>
+    documentationAction(() => documentation.exportLive(handle, indexes, format, job)))
+  handleTrusted("documentation:preview", (_event, request, job) => documentationAction(() => documentation.preview(request, job)))
+  handleTrusted("documentation:evidence", (_event, request, job) => documentationAction(() => documentation.evidence(request, job)))
+  handleTrusted("documentation:evidenceBatch", (_event, requests, job) => documentationAction(() => documentation.evidenceBatch(requests, job)))
+  handleTrusted("documentation:save", (_event, handle, format, acknowledged) => documentationAction(() => documentation.save(handle, format, acknowledged)))
+  handleTrusted("documentation:cancel", (_event, id) => documentation.cancel(id))
+  handleTrusted("documentation:schedule", (_event, tenant) => documentationAction(() => documentation.scheduler.status(tenant)))
+  handleTrusted("documentation:configure", (_event, tenant, rule) => documentationAction(() => documentation.scheduler.configure(tenant, rule)))
+  handleTrusted("documentation:retry", (_event, tenant) => documentationAction(() => documentation.retry(tenant)))
   handleTrusted("reports:savePdf", async (_event, report: unknown, fileName: unknown) =>
     saveFileWithDialog(await prepareOibReportFile(report, fileName, (html, options) => printHtmlToPdf(html, options, (window) => new BrowserWindow(window))), "Save PDF report"))
   handleTrusted("reports:saveFile", (_event, data: unknown, fileName: unknown, encoding: unknown) => saveExportFile(data, fileName, encoding))
@@ -3663,6 +3719,11 @@ async function bootstrap(): Promise<void> {
     }
     tray.create()
     scheduler.start()
+    // Backups from the service or Azure can arrive while Desktop is closed or asleep.
+    const syncReports = () => { if (!quitting) void documentation.sync() }
+    syncReports()
+    powerMonitor.on("resume", syncReports)
+    setInterval(syncReports, 15 * 60_000).unref()
     app.on("before-quit", startFeatures(featureDeps))
     setInterval(checkTrialNotifications, 60_000)
     setInterval(() => void refreshLicenses(), LICENSE_REFRESH_MS)

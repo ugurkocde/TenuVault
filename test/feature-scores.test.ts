@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { comparisonCounts } from "../src/shared/compliance/native"
+import { readHistory } from "../src/main/features/scores/history"
 import { routes } from "../src/main/features/scores"
 import { buildTrend, compatibility, identityOf, scoreFromCounts, scoreRun, freshness } from "../src/main/features/scores/formula"
 import { call, fakeDeps, TENANT_A, TENANT_B, TENANT_C } from "./feature-helpers"
@@ -149,6 +150,15 @@ describe("/api/scores route", () => {
 })
 
 describe("portfolio scores", () => {
+  it.each(["nis2-2022-2555", "dora-2022-2554"])("checks the target tenant before aggregating saved %s evidence", async frameworkId => {
+    const fake = fakeFrameworksApi({})
+    const deps = fakeDeps({ plans: { [TENANT_A]: "msp", [TENANT_B]: "community" }, api: fake.api })
+    expect((await readHistory(deps, TENANT_B, frameworkId)).status).toBe("unavailable")
+    expect(fake.calls).toHaveLength(0)
+    expect((await readHistory(deps, TENANT_A, frameworkId)).status).toBe("ok")
+    expect(fake.calls).toHaveLength(1)
+  })
+
   it("needs MSP and reads only the named tenants, with per-tenant freshness and coverage", async () => {
     const saved = {
       [`${TENANT_A}:nist-csf`]: [makeRun({ runId: "a", tenantId: TENANT_A, at: "2026-09-29T00:00:00Z", caps: { x: ["matches", "unknown"] } })],

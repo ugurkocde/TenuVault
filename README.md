@@ -54,13 +54,14 @@ Rather set it up together? Book a [free setup call](https://www.tenuvault.com/se
 - **Backup storage and schedules.** Back up on demand or on a desktop schedule, to encrypted local storage or your Azure storage account. [Azure Automation](https://docs.tenuvault.com/backups/cloud/) supports Intune and separately configured Conditional Access on Pro and Enterprise.
 - **[Shared Windows service](https://docs.tenuvault.com/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer).** On Pro and Enterprise, admins on one Windows computer can manage a shared schedule that runs even when everyone is signed out.
 - **[Secondary copies](https://docs.tenuvault.com/settings/#secondary-copies).** On Pro and Enterprise, keep an encrypted recovery copy of new backups in a separate folder, on a network share or in Amazon S3.
+- **[Tenant documentation](https://docs.tenuvault.com/tenant-documentation/).** Create a PDF or editable Word document from live Microsoft Intune and Microsoft Entra ID settings on Community, Pro and Enterprise, even before your first backup. Pro and Enterprise include branding, [backup comparisons and scheduled local reports](https://docs.tenuvault.com/reports/). Enterprise adds a separate evidence ZIP per tenant for a selected period.
 - **[Drift detection](https://www.tenuvault.com/intune-drift-detection).** See what changed between backups, down to the setting, and export the result
   as JSON or CSV.
 - **[Local MCP](https://docs.tenuvault.com/mcp/)** lets Pro, Pro trial and Enterprise admins choose tenants and connect [GitHub Copilot, Codex, Claude or another local client](https://docs.tenuvault.com/mcp/clients/). Check backup health, coverage, storage, schedules and cached connection status. Search or compare policies and preview a restore. Start read-only and verify each restore on your device.
 - **OpenIntuneBaseline.** Deploy, compare and validate OpenIntuneBaseline policies from the latest
   upstream version, with a backup first and undo per run. New policies are created unassigned.
 - **Frameworks.** Compare your Intune configuration with framework controls such as NIST, ISO 27001
-  and UK NCSC Device Security Guidance. See how to [compare Intune with security frameworks](https://www.tenuvault.com/guides/compare-intune-with-security-frameworks).
+  and UK NCSC Device Security Guidance. Pro and Enterprise also include individual [NIS2 and DORA technical assessments](https://docs.tenuvault.com/governance/#nis2-and-dora) for selected controls. See how to [compare Intune with security frameworks](https://www.tenuvault.com/guides/compare-intune-with-security-frameworks).
 - **Deprecated settings.** Find Settings Catalog policies that still use settings Microsoft marks
   as deprecated or obsolete, in the hygiene scan (Pro and Enterprise), and get a warning in the restore
   wizard before restoring one. See how to [find deprecated Intune settings](https://www.tenuvault.com/guides/find-deprecated-intune-settings).

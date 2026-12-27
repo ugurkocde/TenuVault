@@ -1,10 +1,12 @@
+import { frameworkFeature } from "../frameworks/catalog";
+import { allows, PlanRequired, type Plan } from "../plans";
 import {
   assessCompliance,
   complianceFrameworks,
   COMPLIANCE_RULESET_VERSION,
   type ComplianceExportData,
 } from "./engine";
-import { COMPLIANCE_CAPABILITIES } from "./capabilities";
+import { REGULATORY_CAPABILITIES } from "./capabilities";
 import { COMPLIANCE_DETECTOR_VERSION } from "./detector-version";
 import type { AssessmentScope, ComplianceCapability, FrameworkDefinition } from "./types";
 
@@ -35,7 +37,7 @@ async function sha256(value: unknown): Promise<string> {
 /** Hash only this framework and the capability definitions it actually maps. Scope is a separate identity. */
 export function frameworkRulesetSha256(
   framework: FrameworkDefinition,
-  capabilities: readonly ComplianceCapability[] = COMPLIANCE_CAPABILITIES,
+  capabilities: readonly ComplianceCapability[] = REGULATORY_CAPABILITIES,
   detectorVersion = COMPLIANCE_DETECTOR_VERSION,
 ): Promise<string> {
   const ids = new Set(Object.entries(framework.mappings).filter(([, controls]) => controls.length).map(([id]) => id));
@@ -53,10 +55,13 @@ export async function createEvidenceManifest(
   data: ComplianceExportData,
   scope: AssessmentScope = data.assessmentScope ?? {},
   frameworkId = "nist-800-53-r5",
+  plan: Plan = "community",
 ) {
-  const assessment = assessCompliance(data, scope);
-  const framework = complianceFrameworks(scope).find((definition) => definition.id === frameworkId);
+  const feature = frameworkFeature(frameworkId);
+  if (feature && !allows(plan, feature)) throw new PlanRequired(feature);
+  const framework = complianceFrameworks(scope, feature === "regulatoryAssessments").find((definition) => definition.id === frameworkId);
   if (!framework) throw new Error("Native framework definition unavailable.");
+  const assessment = assessCompliance(data, scope, feature ? framework : undefined);
   // Branding and report generation time do not alter the source snapshot fingerprint.
   const snapshot = { ...data };
   delete snapshot.branding;

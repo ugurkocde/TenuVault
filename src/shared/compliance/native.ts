@@ -1,5 +1,11 @@
 import type { CapabilityResult, ComplianceAssessment } from './types'
 
+import { frameworkFeature } from '../frameworks/catalog'
+
+export function frameworkSourceCommit(id: string): string {
+  return frameworkFeature(id) === 'regulatoryAssessments' ? '71c8da75b6eb49c0dc8ce3f1fa0057e11ce06071' : FRAMEWORK_SOURCE_COMMIT
+}
+
 export const FRAMEWORK_SOURCE_COMMIT = '38998301541c06a6a4a2f6e099277a6c39eb84f6'
 export const FRAMEWORK_USAGE_NOTICE = 'Independent TenuVault configuration mapping. Framework names and identifiers are factual references. No publisher affiliation, endorsement, audit opinion, certification or complete compliance assessment is implied. Expected values are our technical interpretation. A configuration match does not prove effective access or device enforcement.'
 
@@ -19,6 +25,8 @@ export interface NativeAssessment {
 export function capabilityComparison(result: CapabilityResult): 'matches' | 'different' | 'missing' | 'unableToCheck' | 'outsideScope' {
   const checks = result.checks.filter(check => check.assessmentStatus !== 'outsideScope')
   if (result.status === 'notApplicable' || (!checks.length && result.checks.length)) return 'outsideScope'
+  if (result.regulatoryException === 'conflict') return 'different'
+  if (result.regulatoryException === 'incomplete') return 'unableToCheck'
   const assigned = checks.filter(check => check.assignment?.state === 'assigned')
   const matching = assigned.filter(check => check.assessmentStatus === 'checked' && check.result === 'matches')
   const groups = result.capability.requiredGroups ?? []

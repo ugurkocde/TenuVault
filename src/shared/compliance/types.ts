@@ -20,7 +20,7 @@ export type EvidenceKind =
 export type ValueExpectation =
   | { kind: "equals"; value: string | number | boolean }
   | { kind: "oneOf"; values: ReadonlyArray<string | number | boolean> }
-  | { kind: "atLeast"; value: number }
+  | { kind: "atLeast"; value: number; integer?: true }
   | { kind: "atMost"; value: number }
   | { kind: "nonEmptyString" };
 
@@ -135,6 +135,7 @@ export type CapabilityStatus =
   | "noEvidence";
 
 export interface CapabilityResult {
+  regulatoryException?: "conflict" | "incomplete";
   capability: ComplianceCapability;
   status: CapabilityStatus;
   evidence: CapabilityEvidence[];

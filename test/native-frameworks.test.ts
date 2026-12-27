@@ -4,7 +4,7 @@ import { handleNativeFramework, setNativeFrameworkAuthorization, setNativeFramew
 import { assessCompliance, complianceFrameworks }  from '../src/shared/compliance/engine'
 import { COMPLIANCE_CAPABILITIES } from '../src/shared/compliance/capabilities'
 import { COMPLIANCE_DETECTOR_VERSION } from '../src/shared/compliance/detector-version'
-import { frameworks } from '../src/shared/frameworks/catalog'
+import { frameworkFeature, frameworks } from '../src/shared/frameworks/catalog'
 import { requiredFeatures } from '../src/main/api/plan-gates'
 import { createEvidenceManifest, frameworkRulesetSha256 } from '../src/shared/compliance/manifest'
 import { ISO_27001, SOC_2, BSI_IT_GRUNDSCHUTZ, DEF_STAN_05_138 } from '../src/shared/compliance'
@@ -136,8 +136,9 @@ describe('native collector and rights boundaries', () => {
     await expect(handleNativeFramework({ ...body, action: 'native-history' })).rejects.toThrow('Denied')
   })
   it('offers all ten source frameworks for Community and blocks both CIS paths', async () => {
-    expect(frameworks.filter(f => f.nativeId)).toHaveLength(10)
-    for (const framework of frameworks.filter(f => f.nativeId)) for (const action of ['native-assess', 'native-history', 'native-pdf']) expect(requiredFeatures('/api/frameworks', { action, frameworkId: framework.id })).toEqual([])
+    const free = frameworks.filter(f => f.nativeId && !frameworkFeature(f.id))
+    expect(free.map(f => f.id)).toEqual(['nist-csf', 'nist-800-53', 'nist-800-171', 'essential-eight', 'bsi', 'nist-800-171-r2', 'iso-27001', 'soc2', 'def-stan', 'cyber-essentials'])
+    for (const framework of free) for (const action of ['native-assess', 'native-history', 'native-pdf']) expect(requiredFeatures('/api/frameworks', { action, frameworkId: framework.id })).toEqual([])
     const fetch = vi.fn(); vi.stubGlobal('fetch', fetch)
     for (const frameworkId of ['cis-benchmarks', 'cis-controls']) await expect(handleNativeFramework({ action: 'native-assess', frameworkId })).rejects.toMatchObject({ status: 403 })
     for (const action of ['assess', 'create']) await expect(handleFramework({ action, frameworkId: 'iso-27001' })).rejects.toMatchObject({ status: 403 })
@@ -156,8 +157,13 @@ describe('native collector and rights boundaries', () => {
       writeFileSync(join(root, 'src/shared/compliance/frameworks/cis.ts'), 'uncleared')
       expect(() => checkFrameworkRights(root)).toThrow('no reviewed rights entry')
       rmSync(join(root, 'src/shared/compliance/frameworks/cis.ts'))
-      writeFileSync(join(root, 'src/shared/compliance/frameworks/iso-27001.ts'), 'changed')
-      expect(() => checkFrameworkRights(root)).toThrow('Review content rights')
+      for (const name of ['nis2', 'dora', 'iso-27001']) {
+        const path = join(root, 'src/shared/compliance/frameworks', name + '.ts')
+        const previous = readFileSync(path)
+        writeFileSync(path, 'changed')
+        expect(() => checkFrameworkRights(root)).toThrow('Review content rights')
+        writeFileSync(path, previous)
+      }
     } finally { rmSync(root, { recursive: true, force: true }) }
   })
   it('keeps restricted publisher text out of distributed definitions and packages source notices', () => {

@@ -12,7 +12,7 @@ import { typeForFolder } from "../../../../shared/intune/registry"
 import { backupReadCoverage, recordedBackupTypes } from "../../../../shared/intune/backup-read-coverage"
 import { describeScope } from "../../../../shared/intune/scope"
 import { backupChangeSearch, comparable, summarize, type BackupFingerprint, type ChangeSummary } from "../../../../shared/intune/backup-changes"
-import { BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, LOCAL_STORAGE_PREFIX, MAX_BACKUP_ARCHIVE_BYTES } from "../../../../shared/constants"
+import { BACKUP_OWNER_FILE, BACKUP_RUN_RECORD_FILE, LOCAL_STORAGE_PREFIX, localStorageAccountName, MAX_BACKUP_ARCHIVE_BYTES } from "../../../../shared/constants"
 import { mapLimit } from "../../../../shared/map-limit"
 import { MetadataCache } from "~/lib/storage/metadata-cache"
 import { manifestStatus } from "../../../../shared/intune/backup-status"
@@ -193,6 +193,7 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
     id: name,
     name,
     timestamp,
+    ...(typeof metadata?.CompletedAt === "string" && Number.isFinite(Date.parse(metadata.CompletedAt)) && { completedAt: new Date(metadata.CompletedAt).toISOString() }),
     timestampPrecision: timestamp === date ? "day" : "second",
     lastModified: timestamp,
     folder: `${name}/`,
@@ -248,6 +249,7 @@ async function describeBackup(storageAccountName: string, name: string, accessTo
     runbookVersion: metadata?.RunbookVersion ?? metadata?.runbookVersion ?? null,
     runId,
     ownerTenantId: owner.kind === 'owned' || owner.kind === 'other' ? owner.tenantId : null,
+    owned: owner.kind === "owned" || (owner.kind === "untagged" && storageAccountName.toLowerCase() === localStorageAccountName(tenantId)),
     ownerKind: owner.kind,
     foreign: foreignMarker || Boolean(metadataResult.foreign),
     unresolved: owner.kind === 'unreadable' && !foreignMarker,

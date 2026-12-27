@@ -1,3 +1,4 @@
+import { frameworkFeature } from '../frameworks/catalog'
 import { CAPABILITY_STATUS_COLORS, CAPABILITY_STATUS_LABELS, CHECK_RESULT_COLORS, CHECK_RESULT_LABELS, COLLECTION_FAMILY_LABELS, COLLECTION_STATUS_LABELS, CONTROL_STATUS_COLORS, CONTROL_STATUS_LABELS, PLATFORM_LABELS, formatReportDate } from './presentation'
 import { known, say, sayLocale } from '../localize'
 import { coverageLine, exclusionsLine, findingRemediationLine, headlineText, levelCheckLine, levelHeadlineText, manualRemediationLine, rateText, recommendationRemediationLine, unassignedLine } from './cis-report-text'
@@ -143,7 +144,8 @@ export function generateNativeFrameworkPDF(run: NativeAssessment, context: Expor
   const capabilities = new Map(run.assessment.capabilities.map(c => [c.capability.id, c]))
   const outcomeOf = new Map(run.assessment.capabilities.map(c => [c.capability.id, capabilityComparison(c)]))
   const coverage = coverageText(framework)
-  const countsSentence = say("Counts cover capabilities once, using the best assigned policy evidence. Unassigned policies cannot count as matches. Individual setting observations follow. Assignment scope, group membership, exclusions, filters, actual device state and effective access must be reviewed separately.")
+  const regulatory = frameworkFeature(run.frameworkId) === 'regulatoryAssessments'
+  const countsSentence = regulatory ? known("Each capability counts once. Conflicting assigned settings count as different. Incomplete evidence counts as unknown. Unassigned policies cannot count as matches.") : say("Counts cover capabilities once, using the best assigned policy evidence. Unassigned policies cannot count as matches. Individual setting observations follow. Assignment scope, group membership, exclusions, filters, actual device state and effective access must be reviewed separately.")
 
   drawCover(layout, {
     eyebrow: say("Independent configuration comparison"), title: name, subtitle: framework.framework.version,
@@ -320,7 +322,9 @@ export function generateNativeFrameworkPDF(run: NativeAssessment, context: Expor
   layout.heading(say("Attribution"), { keep: 30 })
   const provider = rights.providers.find(p => p.id === framework.framework.id)
   const attribution = [
-    'Framework detector code adapted from IntuneDocumentation, Ugur Koc and contributors, under Elastic License 2.0. Adapted on 30 September 2026 for TenuVault desktop collection, original restricted-framework descriptions and stored-comparison reports. The accompanying framework-NOTICES.txt contains the license and publisher attribution.',
+    regulatory
+      ? 'NIS2 and DORA mappings and inactivity checks adapted from IntuneDocumentation-Website, Ugur Koc and contributors, under Elastic License 2.0 on 27 December 2026. See framework-NOTICES.txt for sources and attribution.'
+      : 'Framework detector code adapted from IntuneDocumentation, Ugur Koc and contributors, under Elastic License 2.0. Adapted on 30 September 2026 for TenuVault desktop collection, original restricted-framework descriptions and stored-comparison reports. The accompanying framework-NOTICES.txt contains the license and publisher attribution.',
     `Publisher content basis: ${provider?.sourceContentLicense ?? 'Original independent mapping'}`,
     ...(run.frameworkId === 'essential-eight' ? ['Australian Signals Directorate, © Commonwealth of Australia 2026. Selected November 2023 model entries adapted for Intune comparisons. Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/ . Changes: technical evidence mapping, scope selection and desktop reporting. No endorsement.'] : []),
     ...(run.frameworkId === 'cyber-essentials' ? ['Contains public sector information from NCSC licensed under the Open Government Licence v3.0: https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/ . Crown copyright. Adapted technical mapping; no certification or endorsement.'] : []),

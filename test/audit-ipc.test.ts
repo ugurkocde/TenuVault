@@ -96,12 +96,13 @@ it("license:releaseTenant keeps removal order and emits no schedule or reader ch
   })
   const { invoke, effects } = harness("license:releaseTenant", {
     scheduler, isTenantId: () => true,
+    documentation: { scheduler: { remove: (tenant: string) => calls.push("reports-" + tenant) } },
     license: { releaseTenant: async () => calls.push("release") }, auth: { signOut: async () => calls.push("out") },
     backupReader: { status: () => null, remove: () => calls.push("clear") },
     health: { forget: () => calls.push("forget") }, operationAudit: () => calls.push("unexpected"),
   })
   expect(await invoke(id)).toBe("ok")
-  expect(calls).toEqual(["remove", "release", "out", "clear", "forget"])
+  expect(calls).toEqual(["remove", "reports-" + id, "release", "out", "clear", "forget"])
   expect(effects).toEqual(["begin", "status"])
 })
 

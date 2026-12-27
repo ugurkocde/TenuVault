@@ -90,7 +90,7 @@ export type Layout = ReturnType<typeof createLayout>
  * The built-in Helvetica has no Turkish letters. Arimo has the same metrics, so the layout stays the
  * same. Other languages keep Helvetica, which needs no embedded font.
  */
-function useTurkishFont(doc: jsPDF) {
+export function useArimoFont(doc: jsPDF) {
   for (const [style, data] of [['normal', arimoRegular], ['bold', arimoBold], ['italic', arimoItalic]] as const) {
     doc.addFileToVFS(`Arimo-${style}.ttf`, data.slice(data.indexOf(',') + 1))
     doc.addFont(`Arimo-${style}.ttf`, 'Arimo', style)
@@ -101,7 +101,7 @@ function useTurkishFont(doc: jsPDF) {
 
 export function createLayout(options: LayoutOptions) {
   const doc = new jsPDF({ unit: 'mm', format: 'a4', compress: true })
-  if (sayLocale() === 'tr') useTurkishFont(doc)
+  if (sayLocale() === 'tr') useArimoFont(doc)
   const { sanitize, theme } = options
   // Idempotent: cleaning a cleaned string changes nothing, so measured and drawn text agree. Text is
   // never reworded here: tenant data prints as recorded, and product authored text names its brand

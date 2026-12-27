@@ -140,7 +140,7 @@ export function App() {
                       <Route path="frameworks/:frameworkId" element={<IntunePageGuard><FrameworksPage /></IntunePageGuard>} />
                       <Route path="baselines" element={<IntunePageGuard><BaselinesPage /></IntunePageGuard>} />
                       <Route path="baselines/:baselineId" element={<IntunePageGuard><BaselinesPage /></IntunePageGuard>} />
-                      {["governance", "changes", "operations", "reports"].map((hub) => (
+                      {["governance", "changes", "operations", "documentation", "reports"].map((hub) => (
                         <Route key={hub} path={`${hub}/:tabId?`} element={<HubPage hubId={hub} />} />
                       ))}
                       <Route path="alerts/:tabId?" element={<HubPage hubId="alerts" />} />

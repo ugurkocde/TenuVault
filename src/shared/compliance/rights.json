@@ -151,6 +151,36 @@
       "sha256": "a2427429954601cb96658b19573592a3c7a8355c65e9830612ac3423fdb5b2aa",
       "publisher": "NCSC",
       "attributionNotice": "framework-NOTICES.txt"
+    },
+    {
+      "id": "nis2-2022-2555",
+      "file": "nis2.ts",
+      "edition": "Directive (EU) 2022/2555, Art. 21(2)",
+      "source": "https://eur-lex.europa.eu/eli/dir/2022/2555/oj",
+      "contentMode": "attributed-open-material",
+      "sourceContentLicense": "EUR-Lex reuse notice, Commission Decision 2011/833/EU",
+      "mappingCodeLicense": "Elastic-2.0",
+      "mappingSourceCommit": "71c8da75b6eb49c0dc8ce3f1fa0057e11ce06071",
+      "distributionDecision": "included",
+      "changedAt": "2026-12-27",
+      "sha256": "bc52a71aa7f3b4574fe187815785eb09b29f75f05008ea696e2beb185fb8e194",
+      "publisher": "European Union",
+      "attributionNotice": "framework-NOTICES.txt"
+    },
+    {
+      "id": "dora-2022-2554",
+      "file": "dora.ts",
+      "edition": "Regulation (EU) 2022/2554 and RTS (EU) 2024/1774",
+      "source": "https://eur-lex.europa.eu/eli/reg/2022/2554/oj",
+      "contentMode": "attributed-open-material",
+      "sourceContentLicense": "EUR-Lex reuse notice, Commission Decision 2011/833/EU",
+      "mappingCodeLicense": "Elastic-2.0",
+      "mappingSourceCommit": "71c8da75b6eb49c0dc8ce3f1fa0057e11ce06071",
+      "distributionDecision": "included",
+      "changedAt": "2026-12-27",
+      "sha256": "137780c3ff324b914210e83b2bb95a204d001c5f0ed74d4921677e7d12185197",
+      "publisher": "European Union",
+      "attributionNotice": "framework-NOTICES.txt"
     }
   ],
   "excluded": [

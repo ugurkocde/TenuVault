@@ -1001,6 +1001,7 @@ export interface TenuVaultBridge {
     /** Drops the snapshot of this opening and its screenshot. */
     discardCapture: (openingId: string) => Promise<void>
   }
+  documentation: import("./documentation").DocumentationBridge
   reports: {
     /** Generates a PDF of an OpenIntuneBaseline report in the main process and asks where to save it. */
     savePdf: (report: ReportPayload, fileName: string) => Promise<{ saved: boolean; path?: string }>

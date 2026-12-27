@@ -23,6 +23,7 @@ import { createRequire } from "node:module"
 import { availableParallelism, tmpdir, uptime } from "node:os"
 import { join, resolve } from "node:path"
 import { createSmokePage } from "./smoke-page.mjs"
+import { checkReports } from "./reports-smoke.mjs"
 import { checkSchedulePanel } from "./schedule-panel-smoke.mjs"
 import { checkBackupCancel, checkSignInRequired } from "./backup-cancel-smoke.mjs"
 import { checkAppBackupCompletion } from "./app-backup-completion-smoke.mjs"
@@ -33,6 +34,7 @@ const require = createRequire(join(process.cwd(), "package.json"))
 const desktopDir = resolve(import.meta.dirname, "..")
 const shotsDir = resolve(process.argv[2] ?? join(desktopDir, "out", "smoke"))
 const packagedApp = process.env.TENUVAULT_SMOKE_APP
+const reportsOnly = process.env.TENUVAULT_SMOKE_SECTION === "reports"
 const upgradeProfile = process.env.TENUVAULT_SMOKE_SECTION === "backup-upgrade"
 
 // A packaged build would check for updates like an installed app; the suite switches the update
@@ -98,6 +100,8 @@ const profile = mkdtempSync(join(tmpdir(), "tenuvault-smoke-"))
 mkdirSync(shotsDir, { recursive: true })
 
 const args = [...(packagedApp ? [] : [desktopDir]), `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`]
+// The focused Reports fixture supplies license status locally. Block Chromium license health traffic.
+if (reportsOnly) args.push("--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND")
 if (!packagedApp) args.push(`--inspect=127.0.0.1:${inspectorPort}`)
 // The policy's mark, so recovery after a killed run can tell this app is still running.
 if (updatePolicy?.token) args.push(`${RUN_SWITCH}=${updatePolicy.token}`)
@@ -358,6 +362,11 @@ if (upgradeProfile) {
     const saved = await evaluate(`window.tenuvault.preferences.set({ retentionDays: 3210 })`)
     assert(saved?.retentionDays === 3210, "The app did not save the setting")
   })
+  await finish()
+}
+
+if (reportsOnly) {
+  await checkReports({ check, evaluate, waitForCondition, screenshot, assert })
   await finish()
 }
 

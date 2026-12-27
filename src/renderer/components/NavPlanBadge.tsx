@@ -10,7 +10,7 @@ export const NAV_PLAN_FEATURES: Readonly<Record<string, readonly Feature[]>> = {
   "/portal/mcp": ["mcpServer"],
   "/portal/audit": ["auditLog"],
   "/portal/sync": ["sync"],
-  ...Object.fromEntries(HUBS.map((hub) => [`/portal/${hub.id}`, hub.tabs.map((tab) => tab.feature)])),
+  ...Object.fromEntries(HUBS.filter(hub => !hub.tabs.some(tab => tab.feature === "community")).map((hub) => [`/portal/${hub.id}`, hub.tabs.map((tab) => tab.feature)])),
 }
 
 /**
