@@ -695,6 +695,18 @@
       "transcriptMarkdown": "# Save and import a recovery key\n\n**00:00:02.400** In Settings, open Storage and recovery.\n\n**00:00:06.067** Use the fingerprint to identify your key.\n\n**00:00:09.867** Select Save recovery key and pick a folder.\n\n**00:00:13.800** Move the key into a password manager.\n\n**00:00:17.333** On a new device, choose Import a recovery key.\n\n**00:00:21.467** Paste only the key value here.\n\n**00:00:24.533** Select Import when the key is in place.\n\n**00:00:28.200** Older keys still work for past backups.\n",
       "videoSha256": "5c194e254fa98e922de4eeeb72736428a324269268a8adce3bee083b6afe3a41",
       "publishedAt": "2026-12-27T22:11:46.963Z"
+    },
+    {
+      "id": "FV-68",
+      "title": "Add groups and devices to Entra ID backups",
+      "docsFile": "src/content/docs/backups/entra.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-68-entra/f97536e11df06b90/fv-68-entra.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-68-entra/f97536e11df06b90/fv-68-entra-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-68-entra/f97536e11df06b90/fv-68-entra.vtt",
+      "transcriptMarkdown": "# Add groups and devices to Entra ID backups\n\n**00:00:02.400** In Settings, open Services and permissions.\n\n**00:00:06.333** Find the Entra ID section.\n\n**00:00:09.300** Expand Areas and access.\n\n**00:00:12.467** Review which membership IDs are saved.\n\n**00:00:16.067** Turn on Groups.\n\n**00:00:19.233** Confirm Groups is on.\n\n**00:00:22.200** Review which device details are saved.\n\n**00:00:25.800** Turn on Devices.\n\n**00:00:28.967** Confirm Devices is on.\n\n**00:00:31.900** Run a backup to verify read access.\n",
+      "videoSha256": "f97536e11df06b90e90ed8a4afc853aabfd71417e3a601fa350aeb38088070c7",
+      "publishedAt": "2026-12-27T22:12:13.136Z"
     }
   ]
 }
