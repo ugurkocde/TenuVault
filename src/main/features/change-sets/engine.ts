@@ -898,18 +898,21 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
       // Refuse before reconciliation can turn an undone, uncertain write
       // back into a fresh PUT. The tenant write lock covers this check.
       const priorUndos = rollbackAttempts(deps, tenant, record)
+      const undone = verifiedUndos(priorUndos)
       const unresolved = new Set<string>()
       for (const prior of priorUndos) {
         for (const op of prior.operations) {
-          const status = prior.results[op.key]?.status
-          if (op.targetId && (status === "writing" || status === "uncertain")) unresolved.add(op.targetId)
+          const result = prior.results[op.key]
+          if (!op.targetId || (result?.status !== "writing" && result?.status !== "uncertain")) continue
+          const verifiedAt = undone.get(op.targetId)
+          if (verifiedAt && result.at && verifiedAt > result.at) continue
+          unresolved.add(op.targetId)
         }
       }
       if (record.operations.some(op => {
         const result = record.results[op.key]
         return result?.status !== "verified" && unresolved.has(op.targetId ?? result?.objectId ?? "")
       })) throw new FeatureError("Reconcile the undo first.", 409)
-      const undone = verifiedUndos(priorUndos)
       if (record.operations.some(op => {
         const result = record.results[op.key]
         return result?.status !== "verified" && undone.has(op.targetId ?? result?.objectId ?? "")

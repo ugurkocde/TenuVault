@@ -1107,6 +1107,33 @@ it.each(["writing", "uncertain"] as const)("blocks the original retry after two 
   expect(c.tenant.writeCount()).toBe(writes)
 })
 
+it("prefers a later verified Undo for the same target over an earlier uncertain one", async () => {
+  const c = setup()
+  const { post, fix } = await mixedReview(c, "none")
+  c.tenant.failWrite = () => "lost"
+  const first = (await fix()).body.changeSet
+  expect(first.status).toBe("uncertain")
+  const undo = async () => {
+    expect((await post({ action: "rollback-create" })).status).toBe(200)
+    const review = (await post({ action: "rollback-review" })).body
+    await post({ action: "rollback-approve", contentHash: review.contentHash, targetFingerprint: review.targetFingerprint })
+    return (await post({ action: "rollback-apply", contentHash: review.contentHash, confirm: true })).body.changeSet
+  }
+  c.tenant.failWrite = () => 503
+  const earlier = await undo()
+  expect(earlier.status).toBe("uncertain")
+  c.deps.now = () => new Date("2027-01-01T00:00:00Z")
+  c.tenant.failWrite = undefined
+  const later = await undo()
+  expect(later.id).not.toBe(earlier.id)
+  expect(later.status).toBe("applied")
+  const writes = c.tenant.writeCount()
+  const retry = await post({ action: "retry", contentHash: first.contentHash, confirm: true })
+  expect(retry.status).toBe(409)
+  expect(retry.body.error).toBe("This change was undone. Plan again before applying it.")
+  expect(c.tenant.writeCount()).toBe(writes)
+})
+
 it("refuses a lost-response retry after verified Undo and allows Undo for a newer write", async () => {
   const c = setup()
   const { post, fix, live } = await mixedReview(c, "none")
