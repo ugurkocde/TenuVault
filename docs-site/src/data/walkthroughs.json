@@ -334,12 +334,12 @@
       "title": "Brand your PDF reports",
       "docsFile": "src/content/docs/settings.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-36-pdf-branding/8f13ea63973d2569/fv-36-pdf-branding.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-36-pdf-branding/8f13ea63973d2569/fv-36-pdf-branding-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-36-pdf-branding/8f13ea63973d2569/fv-36-pdf-branding.vtt",
-      "transcriptMarkdown": "# Brand your PDF reports\n\n**00:00:04.000** In Settings, open PDF branding. The cover preview beside the fields shows the default design.\n\n**00:00:13.733** Enter the company name. It replaces TenuVault on the cover and in the footer.\n\n**00:00:23.667** Upload a PNG or JPEG logo. It appears top left on the cover instead of the TenuVault mark.\n\n**00:00:33.400** Set the primary and accent colors as hex values. The cover band and highlights follow them.\n\n**00:00:46.000** Add who prepared the report and its classification. Footer text replaces the footer on every page.\n\n**00:01:00.200** Save branding. New PDF exports use it, and Reset to TenuVault design brings back the default.\n",
-      "videoSha256": "8f13ea63973d2569b849b2836c824c3b92705c2b0ebd6a056a1265f57f096fa1",
-      "publishedAt": "2026-12-14T00:19:18.815Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-36-pdf-branding/4a306ed0fe2be87c/fv-36-pdf-branding.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-36-pdf-branding/4a306ed0fe2be87c/fv-36-pdf-branding-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-36-pdf-branding/4a306ed0fe2be87c/fv-36-pdf-branding.vtt",
+      "transcriptMarkdown": "# Brand your PDF reports\n\n**00:00:02.400** In Settings, open PDF branding.\n\n**00:00:05.533** Enter your company name.\n\n**00:00:08.500** Upload a PNG or JPEG logo.\n\n**00:00:11.667** Choose your primary color.\n\n**00:00:14.633** Set the accent color.\n\n**00:00:17.600** Name the person or team behind the report.\n\n**00:00:21.467** Add a document classification.\n\n**00:00:24.533** Set the footer text.\n\n**00:00:27.500** Check the cover preview.\n\n**00:00:30.467** Save the branding.\n\n**00:00:33.633** Check that new PDF exports will use it.\n",
+      "videoSha256": "4a306ed0fe2be87cecf0d01ba3a352a703e1ab4f68e6fefd1b61747ea23e4c6a",
+      "publishedAt": "2026-12-27T22:15:07.535Z"
     },
     {
       "id": "FV-37",
