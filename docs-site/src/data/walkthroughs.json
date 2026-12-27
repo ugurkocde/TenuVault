@@ -731,6 +731,18 @@
       "transcriptMarkdown": "# Back up selected Intune configuration types\n\n**00:00:02.400** Open Run Backup for your tenant.\n\n**00:00:05.600** Choose Custom to select individual types.\n\n**00:00:09.400** Expand Intune device configuration.\n\n**00:00:12.800** Include device configuration profiles.\n\n**00:00:16.400** Include settings catalog policies.\n\n**00:00:19.733** Check the estimate for both types.\n\n**00:00:23.067** Start the backup.\n\n**00:00:26.233** Follow the Intune backup.\n\n**00:00:29.200** Refresh the backup timeline.\n\n**00:00:32.367** Check that all 25 policies were saved.\n",
       "videoSha256": "40aea22aa002461fe4af080fe643f6514fcda9dc99dd4ace77f8c0654d1e480c",
       "publishedAt": "2026-12-27T22:13:49.941Z"
+    },
+    {
+      "id": "FV-71",
+      "title": "Review Intune assignments before a restore",
+      "docsFile": "src/content/docs/restore/intune.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-71-intune/d06f6536fe18690b/fv-71-intune.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-71-intune/d06f6536fe18690b/fv-71-intune-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-71-intune/d06f6536fe18690b/fv-71-intune.vtt",
+      "transcriptMarkdown": "# Review Intune assignments before a restore\n\n**00:00:02.400** Open the Service filter.\n\n**00:00:05.567** Filter backup contents to Intune.\n\n**00:00:08.833** Choose the latest backup.\n\n**00:00:12.000** Find the policy by name.\n\n**00:00:16.200** Select the policy to restore.\n\n**00:00:19.333** Open the restore options.\n\n**00:00:22.467** Keep the original policy in place.\n\n**00:00:25.800** Include the original assignments.\n\n**00:00:29.067** Review the proposed copy.\n\n**00:00:32.233** Copies will reach devices at check-in.\n\n**00:00:35.833** Review the assigned groups.\n\n**00:00:38.800** Confirm the intended group is listed.\n",
+      "videoSha256": "d06f6536fe18690bb95fbcdd43bb2ae74893088fad0d6195078e2d63e9eee798",
+      "publishedAt": "2026-12-27T22:14:21.484Z"
     }
   ]
 }
