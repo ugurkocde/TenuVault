@@ -2029,6 +2029,8 @@
     "hubStepReview": "Schrittweise prüfen",
     "hubNoSetting": "Bisher legt keine Richtlinie diesen Wert fest.",
     "hubViewManual": "Manuelle Schritte anzeigen",
+    "hubPolicyHidden": "Zeigen Sie alle Befunde an, um vollständige Richtlinien bereitzustellen.",
+    "hubPolicyExcluded": "Eine ausgewählte Richtlinie enthält eine ausgeschlossene Einstellung.",
     "hubSharedExclusion": "Ein ausgeblendeter Befund verwendet denselben Ausschluss. Zeigen Sie alle Befunde an, um sie gemeinsam auszuschließen.",
     "hubFixShown": "{{count}} angezeigte beheben",
     "hubFixAll": "Alle {{count}} beheben",

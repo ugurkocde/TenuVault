@@ -766,7 +766,7 @@ it("never opens a positional finding from a missing or unspecified run", async (
   }
 })
 
-it("keeps following a pending comparison, refreshes protected sources and freezes the next open review", async () => {
+async function pendingComparison() {
   appInfo.mockResolvedValue({ internalCisBenchmarks: true })
   const before = assessment("before", "Missing", "2026-10-17T10:00:00Z")
   before.findings.push({ ...before.findings[0]!, key: "0:1", settingId: "second", settingIndex: 1 })
@@ -780,12 +780,14 @@ it("keeps following a pending comparison, refreshes protected sources and freeze
     return { body: { jobId: null } }
   } })
   let checked = false
+  let received = false
   const plans: Record<string, unknown>[] = []
   const fixes: Record<string, unknown>[] = []
   const service = globalThis.fetch
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     if (path !== "/api/cis-remediation") return service(path, init)
     const { action } = JSON.parse(String(init?.body))
+    if (action === "get" && checked) received = true
     if (action === "fix") fixes.push(JSON.parse(String(init?.body)))
     if (action === "plan") {
       plans.push(JSON.parse(String(init?.body)))
@@ -806,10 +808,18 @@ it("keeps following a pending comparison, refreshes protected sources and freeze
   await act(async () => buttonNamed(document.body, "Close")!.click())
   expect(container.textContent).toContain("2 findings to review")
   expect(loads()).toBe(beforeSubmit + 1)
+  return { container, plans, fixes, finish: async () => {
+    state.current = workspace([after, before])
+    checked = true
+    await waitFor(() => received, 5500)
+  } }
+}
+
+it("keeps following a pending comparison, refreshes protected sources and freezes the next open review", async () => {
+  const { container, plans, fixes, finish } = await pendingComparison()
   await act(async () => buttonNamed(container, "Fix all 2")!.click())
   await waitFor(() => buttonNamed(document.body, "Back up and fix")?.disabled === false)
-  state.current = workspace([after, before])
-  checked = true
+  await finish()
   await waitFor(() => buttonNamed(container, "Fix all 2") === undefined && container.textContent.includes("1 finding to review"), 5500)
   expect(container.textContent).toContain("1 finding to review")
   expect(buttonNamed(container, "Fix all 1")).toBeUndefined()
@@ -821,6 +831,24 @@ it("keeps following a pending comparison, refreshes protected sources and freeze
   expect(document.querySelectorAll('[role=dialog] fieldset')).toHaveLength(2)
   await act(async () => buttonNamed(document.body, "Back up and fix")!.click())
   expect(fixes[1]).toMatchObject({ id: "test2", contentHash: "content", targetFingerprint: "target" })
+})
+
+it("preserves typed exclusion text until the dialog closes before switching to the checked run", async () => {
+  const { container, finish } = await pendingComparison()
+  await act(async () => container.querySelector<HTMLInputElement>('[aria-label="Assessment results"] input[type=checkbox]')!.click())
+  await act(async () => buttonNamed(container, "Exclude from score (1)")!.click())
+  const owner = () => document.querySelector<HTMLInputElement>("#cis-exclusion input")
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(owner(), "Review owner")
+    owner()!.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  await finish()
+  await flush()
+  expect(owner()?.value).toBe("Review owner")
+  expect(container.textContent).toContain("2 findings to review")
+  await act(async () => buttonNamed(document.body, "Cancel")!.click())
+  await waitFor(() => container.textContent.includes("1 finding to review"))
+  expect(owner()).toBeNull()
 })
 
 it("shows the Enterprise portfolio on Pro home", async () => {
@@ -884,13 +912,20 @@ it("resolves legacy readiness keys without using the newest unrelated pack", asy
 })
 
 describe("visible CIS actions", () => {
-  async function freshResults(options: { duplicate?: boolean; splitDuplicate?: boolean; excluded?: boolean } = {}) {
+  async function freshResults(options: { sibling?: "Present" | "Missing"; duplicate?: boolean; splitDuplicate?: boolean; excluded?: boolean } = {}) {
     appInfo.mockResolvedValue({ internalCisBenchmarks: true })
     const pack = [policy, { ...policy, name: "Second policy", provenance: { ...policy.provenance, level: "Level 2" } }]
     const run = assessment("visible", "Missing", "2026-10-17T10:00:00Z")
     const first = run.findings[0]!
     run.findings.push({ ...first, key: "1:0", policyIndex: 1, policyName: "Second policy", settingId: "another_setting" })
     Object.assign(run.findings[1]!, { status: "Different", observed: [{ policyName: "Example", policyId: "example", value: first.recommended }] })
+    if (options.sibling) {
+      const sibling = { ...first, key: "0:1", settingIndex: 1, settingId: "sibling", status: options.sibling }
+      if (sibling.status === "Present") Object.assign(sibling, { observed: [{ policyName: "Assigned", policyId: "assigned", value: first.recommended,
+        targeting: { state: "configured", targets: [{ kind: "allDevices" }], limitations: [] } }] })
+      run.findings.push(sibling)
+      pack[0] = { ...policy, settings: [...policy.settings, policy.settings[0]!] }
+    }
     if (options.duplicate) {
       pack.push(policy)
       run.findings.push({ ...first, key: "2:0", policyIndex: 2 })
@@ -990,6 +1025,37 @@ describe("visible CIS actions", () => {
     expect(buttonNamed(container, "Fix 1 selected")?.disabled).toBe(false)
     expect(buttonNamed(container, "Exclude from score (0)")?.disabled).toBe(true)
     expect(container.textContent).toContain("A hidden finding shares this exclusion")
+  })
+
+  it("explains whole-policy deployment when Open hides a passing setting", async () => {
+    const { click, container } = await freshResults({ sibling: "Present" })
+    await click("Select all deviating (2)")
+    expect(buttonNamed(container, "Deploy whole benchmark policies")).toBeUndefined()
+    expect(container.textContent).toContain("Show all findings to deploy whole policies")
+    await click("Show all findings")
+    expect(buttonNamed(container, "Deploy whole benchmark policies")?.disabled).toBe(false)
+  })
+
+  it("explains why an excluded setting blocks whole-policy deployment", async () => {
+    const { click, container } = await freshResults({ sibling: "Missing", excluded: true })
+    await click("Select all deviating (3)")
+    expect(container.textContent).toContain("A selected policy contains an excluded setting.")
+    expect(buttonNamed(container, "Deploy whole benchmark policies")).toBeUndefined()
+    await click("All settings3")
+    expect(buttonNamed(container, "Deploy whole benchmark policies")).toBeUndefined()
+  })
+
+  it("names the unselected visible duplicate covered by one exclusion", async () => {
+    const { click, container } = await freshResults({ duplicate: true, splitDuplicate: true })
+    await act(async () => container.querySelector<HTMLInputElement>('[aria-label="Assessment results"] input[type=checkbox]')!.click())
+    await click("Exclude from score (1)")
+    const dialog = document.querySelector('[role=dialog]')!
+    expect(dialog.textContent).toContain("Exclude 2 findings from the score")
+    const rows = [...dialog.querySelectorAll("li")].map(row => row.textContent)
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toContain("Missing")
+    expect(rows[1]).toContain("Different")
+    expect(rows.every(label => label?.includes("Synthetic policy"))).toBe(true)
   })
 
   it("plans only visible policies after a selection becomes hidden", async () => {

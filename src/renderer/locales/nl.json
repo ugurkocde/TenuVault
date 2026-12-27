@@ -2029,6 +2029,8 @@
     "hubStepReview": "Stap voor stap controleren",
     "hubNoSetting": "Geen enkel beleid stelt dit nog in.",
     "hubViewManual": "Handmatige stappen bekijken",
+    "hubPolicyHidden": "Toon alle bevindingen om volledige beleidsregels te implementeren.",
+    "hubPolicyExcluded": "Een geselecteerde beleidsregel bevat een uitgesloten instelling.",
     "hubSharedExclusion": "Deze uitsluiting geldt ook voor een verborgen bevinding. Toon alle bevindingen om ze samen uit te sluiten.",
     "hubFixShown": "{{count}} getoonde oplossen",
     "hubFixAll": "Alle {{count}} oplossen",

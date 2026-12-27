@@ -2029,6 +2029,8 @@
     "hubStepReview": "Revisar paso a paso",
     "hubNoSetting": "Ninguna directiva define este valor todavía.",
     "hubViewManual": "Ver pasos manuales",
+    "hubPolicyHidden": "Muestre todos los hallazgos para implementar directivas completas.",
+    "hubPolicyExcluded": "Una directiva seleccionada contiene una configuración excluida.",
     "hubSharedExclusion": "Un hallazgo oculto comparte esta exclusión. Muestre todos los hallazgos para excluirlos juntos.",
     "hubFixShown": "Corregir {{count}} visibles",
     "hubFixAll": "Corregir los {{count}}",

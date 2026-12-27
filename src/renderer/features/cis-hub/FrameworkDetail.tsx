@@ -949,13 +949,19 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   const visibleKeys = new Set(findings.map(f => f.key))
   const selectedPolicies = new Set(selectedActions.map(f => f.policyIndex))
   // Deploying a complete policy must never bring back hidden or excluded settings.
-  const wholePoliciesVisible = !assessment?.findings.some(f => selectedPolicies.has(f.policyIndex) && (!visibleKeys.has(f.key) || excludedKeys.has(f.key)))
+  const policyFindings = assessment?.findings.filter(f => selectedPolicies.has(f.policyIndex)) ?? []
+  const policyHasExclusion = policyFindings.some(f => excludedKeys.has(f.key)) || (!selectedKeys.size && findings.some(f => selected.has(f.key) && excludedKeys.has(f.key)))
+  const policyHasHidden = policyFindings.some(f => !visibleKeys.has(f.key))
   const activeIdentities = new Set((exceptions ?? []).filter(exception => isActive(exception, today)).map(exception => exceptionKey(exception.benchmark, exception.version, exception.level, exception.policyName, exception.settingId)))
   const identityOf = (finding: Finding) => exceptionKey(readiness!.benchmark, readiness!.version, kitLevelForPolicy(policies[finding.policyIndex]), finding.policyName, finding.settingId)
   const hiddenIdentities = new Set(readiness && selectedActions.length ? assessment?.findings.filter(f => !visibleKeys.has(f.key) && f.status !== "Present").map(identityOf) : [])
   const candidates = readiness ? new Map(selectedActions.map(f => [identityOf(f), f] as const)) : new Map<string, Finding>()
   const sharedExclusion = [...candidates.keys()].some(key => hiddenIdentities.has(key) && !activeIdentities.has(key))
   const excludable = [...candidates].filter(([key]) => !activeIdentities.has(key) && !hiddenIdentities.has(key)).map(([, finding]) => finding)
+  // The request carries one item per identity. Its effect includes every matching
+  // occurrence in this run, even if the admin checked only one of them.
+  const reviewedIdentities = new Set(readiness && exclusion ? exclusion.findings.map(identityOf) : [])
+  const coveredFindings = reviewedIdentities.size ? assessment?.findings.filter(f => f.status !== "Present" && reviewedIdentities.has(identityOf(f))) ?? [] : []
   const excludeSelected = async ({ owner, reason, expiresOn }: { owner: string; reason: string; expiresOn: string }) => {
     if (!readiness || busy || !exclusion || exclusion.runId !== assessment?.runId) return
     const targets = exclusion.findings
@@ -1044,6 +1050,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   }, [view, savedRun, workspace, workspaceLoading, assessment?.runId])
 
   const pendingCheck = useRef<string | null>(null)
+  const editingExclusion = exclusion !== null
   // Keep following a submitted change after the dialog closes. Never move a
   // different assessment or an unrelated benchmark to the completed run.
   useEffect(() => {
@@ -1071,6 +1078,9 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
         }
         if (!check || check.state === "unavailable") return watch(undefined)
         if (check.state === "checked") {
+          // Closing the form restarts this effect and reads the latest workspace,
+          // including any exclusion just saved against the original assessment.
+          if (editingExclusion) return
           const saved = await workspaceRequest("workspace-load")
           if (!active) return
           const checked = saved.history.find(item => item.assessment.runId === check.runId && item.assessment.tenantId.toLowerCase() === credentials.tenantId.toLowerCase())
@@ -1094,7 +1104,7 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
     }
     void poll()
     return () => { active = false; clearTimeout(timer) }
-  }, [verification, credentials?.tenantId, view, savedRun])
+  }, [verification, credentials?.tenantId, view, savedRun, editingExclusion])
   const isShownEntry = (entry: { assessment: Assessment }) => !!assessment && entry.assessment.runId === assessment.runId && entry.assessment.assessedAt === assessment.assessedAt && entry.assessment.reference === assessment.reference
   const shownEntries = isCis && contentStage === "results" && workspace ? workspace.history.filter(isShownEntry) : []
   const savedHistoryRows = workspace?.history.map((entry, index) => { const shown = shownEntries.length === 1 && shownEntries[0] === entry; return <div key={`${entry.assessment.runId}:${index}`} className="mt-3 flex flex-wrap items-center gap-3 border-t pt-3 text-sm">
@@ -1574,10 +1584,12 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
         <Dialog open={exclusion !== null} onOpenChange={open => { if (!open && !busy) setExclusion(null) }}>
           <DialogContent onCloseAutoFocus={e => { e.preventDefault(); (excludeButton.current?.isConnected ? excludeButton.current : document.getElementById("cis-exclusions"))?.focus() }}>
             <DialogHeader>
-              <DialogTitle>{ui("frameworks.excludeCountFindingsFromThe", { count: exclusion?.findings.length ?? 0 })}</DialogTitle>
+              <DialogTitle>{ui("frameworks.excludeCountFindingsFromThe", { count: coveredFindings.length })}</DialogTitle>
               <DialogDescription>{ui("frameworks.useThisForSettingsYou")}</DialogDescription>
             </DialogHeader>
-            {exclusion && <ul className="max-h-32 overflow-auto text-sm">{exclusion.findings.map(f => <li key={f.key}>{settingDisplayName(f.settingId, settingNames)} · {f.policyName}</li>)}</ul>}
+            {exclusion && <ul className="max-h-32 overflow-auto text-sm">{coveredFindings.map(f =>
+              <li key={f.key}>{settingDisplayName(f.settingId, settingNames)} · {f.policyName} (#{f.policyIndex + 1}) · {uiKnown(f.status)}</li>
+            )}</ul>}
             {exclusion && <form id="cis-exclusion" className="grid gap-3 sm:grid-cols-2" onSubmit={e => { e.preventDefault(); void excludeSelected(exclusion) }}>
               <label className="block text-xs font-medium text-gray-700">{ui("common.owner")}<input required value={exclusion.owner} disabled={!!busy} onChange={e => setExclusion({ ...exclusion, owner: e.target.value })} className="mt-1 w-full rounded-full border border-gray-300 px-3 py-1.5 text-sm font-normal" /></label>
               <label className="block text-xs font-medium text-gray-700">{ui("frameworks.expiryDate")}<input required type="date" min={today} value={exclusion.expiresOn} disabled={!!busy} onChange={e => setExclusion({ ...exclusion, expiresOn: e.target.value })} className="mt-1 w-full rounded-full border border-gray-300 px-3 py-1.5 text-sm font-normal" /></label>
@@ -1721,7 +1733,14 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
           </details>}
         </section>}
         </details>}
-        {framework.id === "cis-benchmarks" ? canRemediate && !historical && !outOfDate && selectedKeys.size > 0 && wholePoliciesVisible ? <CisRemediationPanel tenant={selectedTenant ?? undefined} assessment={assessment} policies={policies} reference={reference} selectedKeys={selectedKeys} readOnly={historical} onPlanned={goHistory} /> : null : framework.comparisonOnly ? <p className="mt-5 border-t pt-4 text-sm text-gray-600">{ui("frameworks.thisPackIsAvailableFor")}</p>
+        {isCis ? canRemediate && !historical && !outOfDate && (selectedKeys.size > 0 || policyHasExclusion) && (
+          policyHasExclusion ? <p role="status" className="mt-4 border-t pt-4 text-sm">{ui("frameworks.hubPolicyExcluded")}</p>
+          : policyHasHidden ? <p role="status" className="mt-4 flex flex-wrap items-center gap-2 border-t pt-4 text-sm">
+            {ui("frameworks.hubPolicyHidden")}
+            <button type="button" className="font-medium underline" onClick={showAllFindings}>{ui("frameworks.showAllFindings")}</button>
+          </p>
+          : <CisRemediationPanel tenant={selectedTenant ?? undefined} assessment={assessment} policies={policies} reference={reference} selectedKeys={selectedKeys} readOnly={historical} onPlanned={goHistory} />
+        ) : framework.comparisonOnly ? <p className="mt-5 border-t pt-4 text-sm text-gray-600">{ui("frameworks.thisPackIsAvailableFor")}</p>
         : <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t pt-4"><p className="text-sm text-gray-600">{ui("frameworks.countMissingRootSettingsSelected", { count: chosen.length })} · {ui("common.countNewPolicies", { count: payloads.length })}{hiddenSelectedText && ` · ${hiddenSelectedText}`}</p><button className={primary} disabled={!chosen.length || !!busy || !!creation || historical} onClick={() => { setPreview(true); setConfirmed(false) }}>{ui("frameworks.previewRecommendedPolicies")}</button></div>}
       </>}
     </section>}

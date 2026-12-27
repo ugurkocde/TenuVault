@@ -102,7 +102,7 @@ Assignments requested with a new policy run as a separate linked change after th
 
 ### Deploy whole benchmark policies
 
-For an advanced deployment, select findings and expand **Deploy whole benchmark policies**. This creates a new, unassigned copy of each selected benchmark policy, including settings you did not select. Review the additional settings, then open the plan in **Remediation history** for approval and deployment.
+Select findings and expand **Deploy whole benchmark policies**. If a filter hides any settings in the selected policies, click **Show all findings** first. A policy with an excluded setting cannot be deployed as a whole. This creates a new, unassigned copy of each selected benchmark policy, including settings you did not select. Review the additional settings, then open the plan in **Remediation history** for approval and deployment.
 
 ### Check the outcome
 

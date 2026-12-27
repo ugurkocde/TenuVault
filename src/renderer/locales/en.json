@@ -2029,6 +2029,8 @@
     "hubStepReview": "Review step by step",
     "hubNoSetting": "No policy sets this yet.",
     "hubViewManual": "View manual steps",
+    "hubPolicyHidden": "Show all findings to deploy whole policies",
+    "hubPolicyExcluded": "A selected policy contains an excluded setting.",
     "hubSharedExclusion": "A hidden finding shares this exclusion. Show all findings to exclude them together.",
     "hubFixShown": "Fix {{count}} shown",
     "hubFixAll": "Fix all {{count}}",

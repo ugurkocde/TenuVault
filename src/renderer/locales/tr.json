@@ -2029,6 +2029,8 @@
     "hubStepReview": "Adım adım gözden geçir",
     "hubNoSetting": "Henüz hiçbir ilke bu değeri ayarlamıyor.",
     "hubViewManual": "El ile düzeltme adımlarını göster",
+    "hubPolicyHidden": "İlkelerin tamamını dağıtmak için tüm bulguları gösterin.",
+    "hubPolicyExcluded": "Seçilen ilkelerden biri dışlanmış bir ayar içeriyor.",
     "hubSharedExclusion": "Gizli bir bulgu da bu dışlamayı paylaşıyor. Birlikte dışlamak için tüm bulguları gösterin.",
     "hubFixShown": "Gösterilen {{count}} bulguyu düzelt",
     "hubFixAll": "{{count}} bulgunun tümünü düzelt",

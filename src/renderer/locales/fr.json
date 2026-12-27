@@ -2029,6 +2029,8 @@
     "hubStepReview": "Vérifier étape par étape",
     "hubNoSetting": "Aucune stratégie ne définit encore cette valeur.",
     "hubViewManual": "Voir les étapes manuelles",
+    "hubPolicyHidden": "Affichez tous les constats pour déployer des stratégies entières.",
+    "hubPolicyExcluded": "Une stratégie sélectionnée contient un paramètre exclu.",
     "hubSharedExclusion": "Un résultat masqué partage cette exclusion. Affichez tous les résultats pour les exclure ensemble.",
     "hubFixShown": "Corriger les {{count}} résultats affichés",
     "hubFixAll": "Corriger les {{count}} résultats",
