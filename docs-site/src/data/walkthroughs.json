@@ -124,15 +124,15 @@
     },
     {
       "id": "FV-13",
-      "title": "Local encrypted storage and recovery",
+      "title": "Find your local backup folder",
       "docsFile": "src/content/docs/backups/storage.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-13-local-storage/0e971e4c6ae299e2/fv-13-local-storage.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-13-local-storage/0e971e4c6ae299e2/fv-13-local-storage-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-13-local-storage/0e971e4c6ae299e2/fv-13-local-storage.vtt",
-      "transcriptMarkdown": "# Local encrypted storage and recovery\n\n**00:00:04.000** In Settings, open Storage and recovery. TenuVault encrypts each local backup file with AES-256-GCM.\n\n**00:00:13.967** Change folder chooses where TenuVault looks for local backups. Move existing backup files separately to keep them visible.\n\n**00:00:24.900** Save recovery key prepares a bundle with this device’s current and previous keys. Keep it in a safe place, such as a password manager.\n\n**00:00:35.833** Import a recovery key opens a form for a matching bundle. Import makes that key active for new backups and keeps earlier keys readable.\n\n**00:00:46.167** Import backup archive opens the file picker for a ZIP or TAR backup. The next scene stages the review you would see after selecting a file.\n\n**00:00:56.833** In this staged review, check the source tenant, backup ID, and SHA-256. A trusted archive can be imported for offline preview without applying policy changes.\n",
-      "videoSha256": "0e971e4c6ae299e26e9d89b6fbefb05321b447ccc66861e2e08a98ede91fd73d",
-      "publishedAt": "2026-12-13T19:23:17.970Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-13-local-storage/edeb96ee2c8b9dce/fv-13-local-storage.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-13-local-storage/edeb96ee2c8b9dce/fv-13-local-storage-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-13-local-storage/edeb96ee2c8b9dce/fv-13-local-storage.vtt",
+      "transcriptMarkdown": "# Find your local backup folder\n\n**00:00:02.400** In Settings, open Storage and recovery.\n\n**00:00:06.067** Find Backups on this device.\n\n**00:00:09.033** Check the current backup folder.\n\n**00:00:12.233** Use Open folder to view your backups.\n\n**00:00:15.767** Use Change folder for future backups.\n\n**00:00:19.300** Move existing backups separately.\n\n**00:00:22.567** Save your recovery key in a secure place.\n",
+      "videoSha256": "edeb96ee2c8b9dce3475e60b362b368fdbd825dfae1e4d0cce294d0439c54264",
+      "publishedAt": "2026-12-27T22:13:16.947Z"
     },
     {
       "id": "FV-17",
