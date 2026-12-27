@@ -599,6 +599,18 @@
       "transcriptMarkdown": "# Set up a Splunk webhook\n\n**00:00:02.400** In Alerts, add a channel.\n\n**00:00:05.567** Open the list of channel kinds.\n\n**00:00:08.700** Select Webhook for an HTTPS POST.\n\n**00:00:11.967** Give the channel a name.\n\n**00:00:16.167** Select the Splunk HEC raw preset.\n\n**00:00:19.433** Paste the raw URL with its source type.\n\n**00:00:23.633** Keep the default flat JSON format.\n\n**00:00:26.967** Paste the HEC token without a prefix.\n\n**00:00:31.167** Save the webhook channel.\n\n**00:00:34.333** Use Send test to check delivery in Splunk.\n",
       "videoSha256": "fcc18ab0efd25d506e2bb2c154a72226f3871d10504f479bf89136b2383507b0",
       "publishedAt": "2026-12-27T22:13:47.969Z"
+    },
+    {
+      "id": "FV-60",
+      "title": "Prepare an Azure backup schedule",
+      "docsFile": "src/content/docs/backups/cloud.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-60-cloud/6349605acf3f9c3c/fv-60-cloud.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-60-cloud/6349605acf3f9c3c/fv-60-cloud-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-60-cloud/6349605acf3f9c3c/fv-60-cloud.vtt",
+      "transcriptMarkdown": "# Prepare an Azure backup schedule\n\n**00:00:02.400** Confirm the Azure storage account.\n\n**00:00:05.733** Run automatic backups in Azure.\n\n**00:00:08.900** Select the PowerShell setup script.\n\n**00:00:12.300** Choose a weekly schedule.\n\n**00:00:15.467** Check the backup day.\n\n**00:00:18.433** Review the scheduled time.\n\n**00:00:21.400** Save the setup script as a PowerShell file.\n\n**00:00:25.333** Save the runbook in the runbooks folder.\n\n**00:00:29.067** Copy the command for your Azure admin.\n\n**00:00:32.667** Add a failure alert address before setup.\n\n**00:00:36.467** Paste the output from your Azure admin.\n",
+      "videoSha256": "6349605acf3f9c3c15a01c12b0fcb3b87272f9695daa5fee68c96b065f54bc5e",
+      "publishedAt": "2026-12-27T22:14:32.498Z"
     }
   ]
 }
