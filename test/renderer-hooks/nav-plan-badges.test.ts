@@ -113,7 +113,7 @@ function selectTenant(appId = "app-1") {
   selectedTenantState.current = { id: 1, name: "Contoso", credentials: { tenantId: "t-1", appId, clientSecret: "" } }
 }
 
-const PAID_ENTRIES = [["Audit Log", "/portal/audit"], ["Copy to Tenants", "/portal/sync"], ["Governance", "/portal/governance"], ["Changes", "/portal/changes"], ["Operations", "/portal/operations"], ["Reports", "/portal/reports"], ["Alerts", "/portal/alerts"]] as const
+const PAID_ENTRIES = [["Audit trail", "/portal/audit"], ["Copy to Tenants", "/portal/sync"], ["Governance", "/portal/governance"], ["Changes", "/portal/changes"], ["Operations", "/portal/operations"], ["Reports", "/portal/reports"], ["Alerts", "/portal/alerts"]] as const
 
 function sidebarLink(container: HTMLElement, href: string): HTMLAnchorElement {
   return container.querySelector<HTMLAnchorElement>(`nav[aria-label="Main navigation"] a[href="${href}"]`)!
@@ -171,7 +171,7 @@ describe("sidebar plan badges for paid screens", () => {
     licenseStatus.current = { ...statusFor("pro"), tenants: [{ ...tenantEntry("t-1", "pro"), auditLog: false }, tenantEntry("t-2", "pro")] }
     selectTenant()
     const container = await render(createElement(DesktopLayout))
-    expect(sidebarLink(container, "/portal/audit").textContent).toBe("Audit LogEnterprise")
+    expect(sidebarLink(container, "/portal/audit").textContent).toBe("Audit trailEnterprise")
     expect(sidebarLink(container, "/portal/sync").textContent).toBe("Copy to Tenants")
   })
 
@@ -967,7 +967,7 @@ describe("sidebar preferences and search", () => {
     act(() => pinned.querySelector<HTMLButtonElement>('[aria-label="Unpin Entra ID"]')!.click())
     expect(sidebarLink(again, "/portal/backup?service=entra").closest("#nav-items-Protect")).not.toBeNull()
     search(again, "audit")
-    act(() => again.querySelector<HTMLButtonElement>('[aria-label="Pin Audit Log"]')!.click())
+    act(() => again.querySelector<HTMLButtonElement>('[aria-label="Pin Audit trail"]')!.click())
     search(again, "")
     expect(sidebarLink(again, "/portal/audit").closest('[aria-label="Pinned"]')).not.toBeNull()
   })

@@ -73,7 +73,7 @@ describe("Audit log paging", () => {
     state.loaded = false
     stubApi(() => 0)
     await render()
-    expect(document.querySelector("h1")?.textContent).toBe("Audit Log")
+    expect(document.querySelector("h1")?.textContent).toBe("Audit trail")
     expect(document.querySelector(".animate-spin")).toBeTruthy()
     expect(text()).not.toContain("Enterprise")
     expect(fetch).not.toHaveBeenCalled()
@@ -117,7 +117,7 @@ describe("Audit log paging", () => {
     if (allowed) {
       expect(fetch).toHaveBeenCalled()
       expect(text()).not.toContain("Enterprise")
-      expect(button("Export")).toBeDefined()
+      expect(button("Export evidence")).toBeDefined()
       expect(button("Remove entries older than 90 days").getAttribute("aria-disabled")).toBeNull()
     } else {
       expect(fetch).not.toHaveBeenCalled()
@@ -129,7 +129,7 @@ describe("Audit log paging", () => {
     state.selected = null
     const root = await render()
     expect(document.querySelector('a[href="/portal/onboarding"]')?.textContent).toBe("Connect a tenant")
-    expect(button("Export")).toBeUndefined()
+    expect(button("Export evidence")).toBeUndefined()
     state.tenants = [tenant(1, "one"), tenant(2, "two")]
     await act(async () => root.render(createElement(MemoryRouter, null, createElement(AuditPage))))
     const picker = document.querySelector("select")!
@@ -144,7 +144,7 @@ describe("Audit log paging", () => {
     state.selected = tenant(1, "fixture")
     stubApi(() => 0)
     await render("/?event=BACKUP_FAILED")
-    expect(button("Export").disabled).toBe(true)
+    expect(button("Export evidence").disabled).toBe(true)
     await act(async () => button("Filters").click())
     const selects = document.querySelectorAll<HTMLSelectElement>("select[multiple]")
     const severity = selects[1]!
@@ -307,7 +307,7 @@ it.each(["tenant", "storage", "access"])("discards a pending export and cleanup 
   }))
   Object.assign(URL, { createObjectURL: vi.fn(), revokeObjectURL: vi.fn() })
   const root = await render()
-  const trigger = button("Export")
+  const trigger = button("Export evidence")
   await act(async () => { trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); trigger.click() })
   const item = document.querySelector<HTMLElement>("[role=menuitem]")!
   await act(async () => { item.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })); item.click() })
@@ -322,4 +322,21 @@ it.each(["tenant", "storage", "access"])("discards a pending export and cleanup 
   await act(async () => pending.forEach(resolve => resolve()))
   expect(reads).toHaveLength(before)
   expect(URL.createObjectURL).not.toHaveBeenCalled()
+})
+
+it("applies review before paging and opens related events for the same operation", async () => {
+  state.selected = tenant(1, "one")
+  const filters: Array<{ needsReview?: boolean; operationId?: string }> = []
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit) => {
+    if (input.endsWith("/stats")) return Response.json({ data: null })
+    const { filter } = JSON.parse(String(init.body))
+    filters.push(filter)
+    return Response.json({ data: [{ ...entry(filter.operationId ? 2 : 1), context: { correlationId: "op" } }] })
+  }))
+  await render()
+  await act(async () => button("Needs review").click())
+  expect(filters.at(-1)).toMatchObject({ needsReview: true, offset: 0 })
+  await act(async () => document.querySelector<HTMLButtonElement>("tbody button")!.click())
+  expect(filters.at(-1)?.operationId).toBe("op")
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("action 2")
 })

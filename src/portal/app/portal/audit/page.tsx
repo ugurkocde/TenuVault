@@ -7,10 +7,10 @@ import { useState, useLayoutEffect, useEffect, useRef, Suspense } from "react"
 import { Link, useSearchParams } from "react-router-dom"
 import { useSelectedTenant } from "~/contexts/TenantContext"
 import { Button } from "~/components/ui/button"
-import { 
-  Shield, 
-  Download, 
-  RefreshCw, 
+import {
+  Shield,
+  Download,
+  RefreshCw,
   Search,
   Calendar,
   Filter,
@@ -31,6 +31,7 @@ import { GatedButton, LockedPreview } from "@desktop/components/PlanGate"
 import { tenantLicense, tenantPlan, useLicense } from "@desktop/lib/license"
 import { toast } from "@desktop/lib/toast"
 import { OWN_OPERATION_NOTICE } from "~/lib/audit/export"
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "~/components/ui/dialog"
 import { useConfirm } from "~/components/ConfirmDialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "~/components/ui/dropdown-menu"
 import { auditActorText, auditEventText, auditRateText, auditReasonText, auditResourceName, auditResourceText, auditResultText, auditSeverityText } from "~/lib/audit-text"
@@ -48,6 +49,7 @@ function CleanupButton({ plan, auditLog, cleaning, loading, onCleanup }: { plan:
   )
 }
 
+const utc = "UTC" // i18n-ignore: time zone
 const auditStatus = { completed: uiSource("common.completed"), warnings: uiSource("common.completedWithWarnings"), failed: uiSource("common.failed"), cancelled: uiSource("common.cancelled"), pending: uiSource("audit.pendingApproval"), uncertain: uiSource("audit.uncertain") }
 const itemOutcomes = { created: uiSource("common.created"), updated: uiSource("common.updated"), unchanged: uiSource("audit.unchanged"), skipped: uiSource("audit.skipped"), failed: uiSource("common.failed"), partial: uiSource("common.partial"), pending: uiSource("audit.pendingApproval"), unattempted: uiSource("audit.unattempted"), uncertain: uiSource("audit.uncertain") }
 const stageLabels = { terminal: uiSource("audit.terminal"), "approval-submit": uiSource("audit.approvalSubmit"), "approval-attempt": uiSource("audit.approvalAttempt"), "approval-complete": uiSource("audit.approvalComplete"), "approval-withdraw": uiSource("audit.approvalWithdraw"), policy: uiSource("common.policyInline") }
@@ -137,7 +139,28 @@ function AuditPageContent() {
   const [showFilters, setShowFilters] = useState(false)
   const [stats, setStats] = useState<any>(null)
   const [autoRefresh, setAutoRefresh] = useState(true)
-  const [lastRefresh, setLastRefresh] = useState(new Date())
+  const [lastRefresh, setLastRefresh] = useState<Date | null>(null)
+  const [needsReview, setNeedsReview] = useState(false)
+  const [detail, setDetail] = useState<AuditLogEntry | null>(null)
+  const [related, setRelated] = useState<AuditLogEntry[]>([])
+  const [relatedError, setRelatedError] = useState(false)
+  const operation = detail?.job?.operationId ?? detail?.context?.correlationId
+  useEffect(() => {
+    setRelated([])
+    setRelatedError(false)
+    if (!operation || operation === "unknown" || !allowed) return
+    const request = new AbortController()
+    void fetch("/api/audit/logs", {
+      signal: request.signal, method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...selectedTenant?.credentials, storageAccountName: selectedTenant?.resources?.storageAccountName,
+        filter: { ...dateFilter, operationId: operation, limit: 100 } }),
+    }).then(async response => {
+      if (!response.ok) throw new Error()
+      const result = await response.json()
+      if (!request.signal.aborted) setRelated(result.data)
+    }).catch(() => { if (!request.signal.aborted) setRelatedError(true) })
+    return () => request.abort()
+  }, [operation, dateRange, allowed])
   // The page belongs to one query: any change to the tenant, dates, filters or applied
   // search starts again at page 1 without a separate reset that could race the fetch.
   const tenantKey = selectedTenant ? `${selectedTenant.id}:${selectedTenant.credentials?.tenantId ?? ""}:${selectedTenant.resources?.storageAccountName ?? ""}` : ""
@@ -153,7 +176,7 @@ function AuditPageContent() {
     setFilters((current) => ({ ...current, eventTypes: linkEvent && (Object.values(AuditEventType) as string[]).includes(linkEvent) ? [linkEvent as AuditEventType] : [] }))
     if (linkQuery || linkEvent) setDateRange(wideAuditDateRange())
   }, [linkQuery, linkEvent])
-  const queryKey = JSON.stringify([tenantKey, dateRange, filters, appliedSearch])
+  const queryKey = JSON.stringify([tenantKey, dateRange, filters, appliedSearch, needsReview])
   const [pageState, setPageState] = useState({ key: queryKey, page: 1 })
   const pagination = { page: pageState.key === queryKey ? pageState.page : 1, pageSize: 50 }
   const firstShown = (pagination.page - 1) * pagination.pageSize + 1
@@ -224,7 +247,7 @@ function AuditPageContent() {
           storageAccountName: selectedTenant.resources?.storageAccountName,
           filter: {
             ...dateFilter,
-            searchQuery: appliedSearch || undefined,
+            searchQuery: appliedSearch || undefined, needsReview,
             eventTypes: filters.eventTypes.length > 0 ? filters.eventTypes : undefined,
             severities: filters.severities.length > 0 ? filters.severities : undefined,
             results: filters.results.length > 0 ? filters.results : undefined,
@@ -247,6 +270,7 @@ function AuditPageContent() {
       const data = await response.json()
       if (request.signal.aborted) return
       const entries: AuditLogEntry[] = data.data || []
+      setLastRefresh(new Date())
       setLogs(entries.slice(0, pagination.pageSize))
       setHasMore(entries.length > pagination.pageSize)
       setPendingCount(data.pendingCount ?? 0)
@@ -315,7 +339,7 @@ function AuditPageContent() {
   refresh.current = () => {
     fetchLogs()
     fetchStats()
-    setLastRefresh(new Date())
+
   }
   useEffect(() => {
     if (!autoRefresh || !tenantKey || !allowed) return
@@ -356,7 +380,7 @@ function AuditPageContent() {
               ...dateFilter,
               // The export must match the list on screen, which was fetched with the submitted
               // search, not text typed into the box since then.
-              searchQuery: appliedSearch || undefined,
+              searchQuery: appliedSearch || undefined, needsReview,
               eventTypes: filters.eventTypes.length > 0 ? filters.eventTypes : undefined,
               severities: filters.severities.length > 0 ? filters.severities : undefined,
               results: filters.results.length > 0 ? filters.results : undefined,
@@ -437,19 +461,16 @@ function AuditPageContent() {
     return <Activity className="w-4 h-4" />
   }
 
-  // Get severity color
-  const getSeverityColor = (severity: AuditSeverity) => {
-    switch (severity) {
-      case AuditSeverity.CRITICAL:
-        return 'text-primary-foreground bg-primary'
-      case AuditSeverity.ERROR:
-        return 'text-red-700 bg-red-50'
-      case AuditSeverity.WARNING:
-        return 'text-amber-800 bg-amber-50'
-      default:
-        return 'text-blue-700 bg-blue-50'
-    }
-  }
+  const actor = (entry: AuditLogEntry) => /^(user|unknown|unknown user|system)$/i.test(entry.user.name)
+    ? entry.user.email || ui("backup.notRecorded") : auditActorText(entry)
+  const source = (entry: AuditLogEntry) => entry.details?.source === "windows-service" ? ui("audit.windows")
+    : entry.job?.producer === "backup-reader" ? "Backup Reader" : entry.job?.producer === "cloud-runbook" ? "Azure Automation" // i18n-ignore: product names
+    : entry.context?.userAgent?.includes("MCP") || entry.details?.trigger === "mcp" ? "MCP" : "TenuVault"
+  const trigger = (entry: AuditLogEntry) => entry.job?.trigger ? ui(triggerLabels[entry.job.trigger] ?? "common.unknown")
+    : entry.details?.trigger === "manual" ? ui("audit.manual") : entry.details?.trigger === "mcp" ? "MCP" : ui("backup.notRecorded")
+  const result = (entry: AuditLogEntry) => entry.details?.outcome === "started" ? ui("backup.started")
+    : entry.details?.outcome === "refused" ? ui("audit.refused") : entry.details?.outcome === "cancelled" ? ui("common.cancelled")
+    : entry.job ? ui(auditStatus[entry.job.status]) : auditResultText(entry.result)
 
   // Get result icon
   const getResultIcon = (result: AuditResult) => {
@@ -518,7 +539,7 @@ function AuditPageContent() {
 
   return (
     <div className="flex-1 p-8">
-      <div className="mx-auto max-w-7xl space-y-8">
+      <div className="mx-auto max-w-7xl space-y-5">
         {pendingCount === null && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingAuditEventsCouldNot")}</div>}
         {pendingCount !== null && pendingCount > 0 && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingCountAuditEventS", { pendingCount })}{" "}{pendingDurable ? ui("audit.theyAreKeptEncryptedOn") : ui("audit.theyAreHeldInMemory")}{" "}{ui("audit.refreshThisHistoryToRetry")}</div>}
         {stats?.unassignedCount > 0 && <p role="status">{ui("audit.unassigned", { total: stats.unassignedCount })}</p>}
@@ -528,11 +549,51 @@ function AuditPageContent() {
           <div className="flex flex-col gap-6 lg:flex-row lg:items-end lg:justify-between">
             <div>
               <h1 className="text-4xl font-medium tracking-tight text-gray-900">{ui("common.auditLog")}</h1>
-              <p className="mt-2 max-w-3xl text-base text-gray-500">{uiKnown(OWN_OPERATION_NOTICE)}</p>
+              <p className="mt-2 text-sm text-muted-foreground">{selectedTenant.name} · {selectedTenant.resources?.storageAccountName}</p>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
-              {confirmDialog}
-              <CleanupButton plan={plan} auditLog={license?.auditLog} cleaning={cleaning} loading={loading} onCleanup={() => void handleCleanup()} />
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="lg"
+                onClick={() => {
+                  fetchLogs()
+                  fetchStats()
+
+                }}
+                disabled={loading}
+              >
+                <RefreshCw className={`w-4 h-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
+                {ui("common.refresh")}
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="lg" disabled={loading || !!error || logs.length === 0}>
+                    <Download className="w-4 h-4 mr-2" />
+                    {ui("audit.exportEvidence")}
+                    <ChevronDown className="w-3 h-3 ml-1" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-72">
+                  <div className="space-y-1 p-3 text-xs text-muted-foreground">
+                    <p className="font-medium text-foreground">{dateRange.startDate} / {dateRange.endDate}</p>
+                    <p>{ui("audit.exportNote")}</p>
+                    <p>{[needsReview ? ui("appBackup.needsReview") : ui("common.all"), appliedSearch, ...filters.eventTypes.map(auditEventText), ...filters.severities.map(auditSeverityText), ...filters.results.map(auditResultText)].filter(Boolean).join(" · ")}</p>
+                  </div>
+                  <DropdownMenuItem onSelect={() => void handleExport('json')}>{ui("audit.exportAsJson")}</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => void handleExport('csv')}>{ui("audit.exportAsCsv")}</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          </div>
+
+          <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl bg-card px-5 py-3 text-sm text-muted-foreground">
+            <span>{ui("common.waiting")} {pendingCount ?? ui("common.unknown")}</span>
+            <span>{ui("audit.integrity")}</span>
+            <span>{ui("audit.retention")}</span>
+            <details className="ml-auto">
+              <summary className="cursor-pointer font-medium text-foreground">{ui("common.details")}</summary>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                {stats && <span>{ui("audit.totalEvents")} {stats.summary.totalEvents} · {ui("audit.successRate")} {auditRateText(stats.summary.successRate)}</span>}
               {/* Auto-refresh toggle */}
               <div className="flex h-11 items-center gap-2 rounded-full border border-gray-200 bg-white px-4">
                 <input
@@ -545,75 +606,26 @@ function AuditPageContent() {
                 <label htmlFor="auto-refresh" className="text-sm text-gray-600">
                   {ui("audit.autoRefresh")}
                 </label>
-                {autoRefresh && (
-                  <span className="text-xs text-gray-500">
-                    {ui("audit.lastLastRefresh", { lastRefresh: lastRefresh.toLocaleTimeString(uiLocale()) })}
-                  </span>
-                )}
               </div>
-              <Button
-                variant="outline"
-                size="lg"
-                onClick={() => {
-                  fetchLogs()
-                  fetchStats()
-                  setLastRefresh(new Date())
-                }}
-                disabled={loading}
-              >
-                <RefreshCw className={`w-4 h-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
-                {ui("common.refresh")}
-              </Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button size="lg" disabled={loading || !!error || logs.length === 0}>
-                    <Download className="w-4 h-4 mr-2" />
-                    {ui("common.export")}
-                    <ChevronDown className="w-3 h-3 ml-1" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-48">
-                  <DropdownMenuItem onSelect={() => void handleExport('json')}>{ui("audit.exportAsJson")}</DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => void handleExport('csv')}>{ui("audit.exportAsCsv")}</DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
+                <CleanupButton plan={plan} auditLog={license?.auditLog} cleaning={cleaning} loading={loading} onCleanup={() => void handleCleanup()} />
+              </div>
+            </details>
+            {confirmDialog}
           </div>
-
-          {/* Stats Summary */}
-          {stats && (
-            <div className="grid grid-cols-2 gap-4 mt-8">
-              <div className="rounded-3xl bg-white p-6">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <p className="text-sm text-gray-500">{ui("audit.totalEvents")}</p>
-                    <p className="mt-3 text-3xl font-medium tracking-tight text-gray-900">{stats.summary.totalEvents}</p>
-                  </div>
-                  <span className="flex h-10 w-10 items-center justify-center rounded-full bg-gray-100">
-                    <Activity className="w-4 h-4 text-gray-600" />
-                  </span>
-                </div>
-              </div>
-              <div className="rounded-3xl bg-white p-6">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <p className="text-sm text-gray-500">{ui("audit.successRate")}</p>
-                    <p className="mt-3 text-3xl font-medium tracking-tight text-green-700">{auditRateText(stats.summary.successRate)}</p>
-                  </div>
-                  <span className="flex h-10 w-10 items-center justify-center rounded-full bg-green-50">
-                    <CheckCircle2 className="w-4 h-4 text-green-700" />
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
-
-        {/* Search and Filters */}
-        <div>
-          <div className="space-y-4">
+        <section className="rounded-3xl bg-card p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-medium">{ui("audit.recorded")}</h2>
+            {lastRefresh && <span className="text-xs text-muted-foreground">{ui("audit.lastRead", { time: lastRefresh.toLocaleTimeString(uiLocale(), { timeZone: "UTC" }) + " UTC" })}</span>}
+          </div>
+          <div className="space-y-3">
             {/* Search Bar */}
-            <form onSubmit={handleSearch} className="flex gap-2">
+            <form onSubmit={handleSearch} className="flex items-center gap-2">
+              <div className="flex rounded-full bg-muted p-1">
+                {[false, true].map(review => <button key={String(review)} type="button" aria-pressed={review === needsReview}
+                  className="rounded-full px-3 py-2 text-sm aria-pressed:bg-primary aria-pressed:text-primary-foreground"
+                  onClick={() => setNeedsReview(review)}>{review ? ui("appBackup.needsReview") : ui("common.all")}</button>)}
+              </div>
               <div className="relative flex-1">
                 <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
                 <input
@@ -641,7 +653,7 @@ function AuditPageContent() {
                   id="audit-from" type="date"
                   value={dateRange.startDate}
                   onChange={(e) => setDateRange(prev => ({ ...prev, startDate: e.target.value }))}
-                  className="border-0 bg-transparent px-1 text-sm text-gray-900 focus:outline-none"
+                  className="border-0 bg-transparent px-1 text-sm text-gray-900 focus-visible:ring-2"
                 />
               </div>
               <div className="flex h-9 items-center gap-2 rounded-full border border-gray-200 bg-white pl-4 pr-2">
@@ -650,7 +662,7 @@ function AuditPageContent() {
                   id="audit-to" type="date"
                   value={dateRange.endDate}
                   onChange={(e) => setDateRange(prev => ({ ...prev, endDate: e.target.value }))}
-                  className="border-0 bg-transparent px-1 text-sm text-gray-900 focus:outline-none"
+                  className="border-0 bg-transparent px-1 text-sm text-gray-900 focus-visible:ring-2"
                 />
               </div>
               <Button
@@ -721,8 +733,6 @@ function AuditPageContent() {
               </div>
             )}
           </div>
-        </div>
-
         {/* Logs Table/Cards */}
         <div className="rounded-3xl bg-white overflow-hidden">
           {loading ? (
@@ -749,126 +759,29 @@ function AuditPageContent() {
             </div>
           ) : (
             <>
-              {/* Desktop Table View */}
-              <div className="hidden lg:block overflow-x-auto">
-                <table className="w-full">
-                <thead className="border-b border-gray-100">
-                  <tr>
-                    <th className="text-left px-6 py-4 text-xs font-medium text-gray-500">
-                      {ui("audit.timestamp")}
-                    </th>
-                    <th className="text-left px-6 py-4 text-xs font-medium text-gray-500">
-                      {ui("audit.event")}
-                    </th>
-                    <th className="text-left px-6 py-4 text-xs font-medium text-gray-500">
-                      {ui("common.user")}
-                    </th>
-                    <th className="text-left px-6 py-4 text-xs font-medium text-gray-500">
-                      {ui("audit.action")}
-                    </th>
-                    <th className="text-left px-6 py-4 text-xs font-medium text-gray-500">
-                      {ui("audit.resource")}
-                    </th>
-                    <th className="text-left px-6 py-4 text-xs font-medium text-gray-500">
-                      {ui("audit.result")}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {logs.map((log) => (
-                    <tr key={log.id} className="hover:bg-gray-50">
-                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                        <div>
-                          <div>{new Date(log.timestamp).toLocaleDateString(uiLocale())}</div>
-                          <div className="text-xs text-gray-500">
-                            {new Date(log.timestamp).toLocaleTimeString(uiLocale())}
-                          </div>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="flex items-center gap-2">
-                          {getEventIcon(log.eventType)}
-                          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium capitalize ${getSeverityColor(log.severity)}`}>
-                            {auditSeverityText(log.severity)}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap text-sm">
-                        <div>
-                          <div className="font-medium text-gray-900">{auditActorText(log)}</div>
-                          <div className="text-xs text-gray-500">{log.user.email}</div>
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 text-sm text-gray-900">
-                        {uiKnown(log.action)}
-                        {log.job ? <AuditJobDetails entry={log} /> : log.eventType.startsWith("RESTORE_") ? <p className="mt-1 text-xs text-gray-500">{ui("audit.changeDetailsUnavailable")}</p> : null}
-                      </td>
-                      <td className="px-6 py-4 text-sm text-gray-900">
-                        <div>
-                          <div className="font-medium">{auditResourceName(log)}</div>
-                          <div className="text-xs text-gray-500">{auditResourceText(log.resource.type)}</div>
-                          {typeof log.details?.link === "string" && log.details.link.startsWith("/portal/") && (
-                            <Link to={log.details.link} className="text-xs font-medium text-gray-900 underline underline-offset-2">{ui("audit.openDecidingScreen")}</Link>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <div className="flex items-center gap-2">
-                          {getResultIcon(log.result)}
-                          <span className="text-sm">{log.job ? ui(auditStatus[log.job.status]) : auditResultText(log.result)}</span>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+              <table className="mt-3 w-full table-fixed text-left text-sm">
+                <thead className="border-b text-xs text-muted-foreground"><tr>
+                  <th className="w-[16%] py-3">{ui("audit.timestamp")} {utc}</th>
+                  <th className="w-[28%]">{ui("audit.action")}</th>
+                  <th className="w-[22%]">{ui("audit.actor")}</th>
+                  <th className="w-[18%]">{ui("common.source")}</th>
+                  <th>{ui("audit.result")}</th>
+                </tr></thead>
+                <tbody className="divide-y">
+                  {logs.map(log => <tr key={log.id} className="cursor-pointer hover:bg-muted/50 focus-within:bg-muted/50" onClick={() => setDetail(log)}>
+                    <td className="py-3 tabular-nums"><time dateTime={log.timestamp} title={new Date(log.timestamp).toLocaleString(uiLocale())}>
+                      {log.timestamp.slice(11, 19)}<span className="block text-xs text-muted-foreground">{log.timestamp.slice(0, 10)}</span>
+                    </time></td>
+                    <td className="pr-3"><button className="flex items-center gap-2 text-left font-medium" type="button" onClick={() => setDetail(log)}>
+                      <span className="rounded-lg bg-muted p-2">{getEventIcon(log.eventType)}</span>
+                      <span className="break-words">{uiKnown(log.action)}<span className="block text-xs font-normal text-muted-foreground">{auditEventText(log.eventType)}</span></span>
+                    </button></td>
+                    <td className="break-words pr-3">{actor(log)}{log.user.email !== actor(log) && <span className="block text-xs text-muted-foreground">{log.user.email}</span>}</td>
+                    <td className="break-words pr-2">{source(log)}<span className="block text-xs text-muted-foreground">{trigger(log)}</span></td>
+                    <td><span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2 py-1 text-xs">{getResultIcon(log.result)}{result(log)}</span></td>
+                  </tr>)}
                 </tbody>
-                </table>
-              </div>
-
-              {/* Mobile Card View */}
-              <div className="block lg:hidden">
-                <div className="divide-y divide-gray-100">
-                  {logs.map((log) => (
-                    <div key={log.id} className="p-4 hover:bg-gray-50">
-                      <div className="flex items-start justify-between mb-2">
-                        <div className="flex items-center gap-2">
-                          {getEventIcon(log.eventType)}
-                          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium capitalize ${getSeverityColor(log.severity)}`}>
-                            {auditSeverityText(log.severity)}
-                          </span>
-                        </div>
-                        <div className="text-xs text-gray-500">
-                          {new Date(log.timestamp).toLocaleTimeString(uiLocale())}
-                        </div>
-                      </div>
-                      
-                      <div className="space-y-2">
-                        <div>
-                          <p className="font-medium text-sm text-gray-900">{uiKnown(log.action)}</p>
-                          {log.job ? <AuditJobDetails entry={log} /> : log.eventType.startsWith("RESTORE_") ? <p className="text-xs text-gray-500">{ui("audit.changeDetailsUnavailable")}</p> : null}
-                          <p className="text-xs text-gray-600 mt-0.5">
-                            {auditResourceText(log.resource.type)}: {auditResourceName(log)}
-                            {typeof log.details?.link === "string" && log.details.link.startsWith("/portal/") && (
-                              <> <Link to={log.details.link} className="font-medium text-gray-900 underline underline-offset-2">{ui("audit.openDecidingScreen")}</Link></>
-                            )}
-                          </p>
-                        </div>
-                        
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <p className="text-xs font-medium text-gray-700">{auditActorText(log)}</p>
-                            <p className="text-xs text-gray-500">{log.user.email}</p>
-                          </div>
-                          <div className="flex items-center gap-1">
-                            {getResultIcon(log.result)}
-                            <span className="text-xs text-gray-600">{log.job ? ui(auditStatus[log.job.status]) : auditResultText(log.result)}</span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              
+              </table>
               {/* Pagination */}
               {logs.length > 0 && (
                 <div className="flex flex-col sm:flex-row items-center justify-between px-4 sm:px-6 py-4 border-t border-gray-100 gap-4">
@@ -920,6 +833,34 @@ function AuditPageContent() {
             </>
           )}
         </div>
+        </section>
+        <details className="text-sm text-muted-foreground">
+          <summary className="cursor-pointer font-medium text-foreground">{ui("audit.about")}</summary>
+          <p className="mt-2">{uiKnown(OWN_OPERATION_NOTICE)}</p><p>{ui("audit.limits")}</p>
+        </details>
+        <Dialog open={!!detail} onOpenChange={open => { if (!open) setDetail(null) }}>
+          {detail && <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
+            <DialogTitle>{uiKnown(detail.action)}</DialogTitle>
+            <DialogDescription>{detail.timestamp} · {result(detail)} · {auditSeverityText(detail.severity)}</DialogDescription>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-3 break-all text-sm">
+              <dt>{ui("audit.actor")}</dt><dd>{actor(detail)} {detail.user.email}</dd>
+              <dt>{ui("common.source")}</dt><dd>{source(detail)} · {trigger(detail)}</dd>
+              <dt>{ui("audit.resource")}</dt><dd>{auditResourceText(detail.resource.type)} · {auditResourceName(detail)} · {detail.resource.id}</dd>
+              <dt>{ui("audit.event")}</dt><dd>{auditEventText(detail.eventType)}</dd>
+              <dt>{ui("known.backupApi.eventId")}</dt><dd>{detail.id}</dd>
+              {detail.details?.count != null && <><dt>{ui("audit.totalEvents")}</dt><dd>{detail.details.count}</dd></>}
+              {detail.details?.cutoff && <><dt>{ui("audit.to")}</dt><dd>{detail.details.cutoff}</dd></>}
+            </dl>
+            {detail.job ? <AuditJobDetails key={detail.id} entry={detail} /> : detail.eventType.startsWith("RESTORE_") && <p>{ui("audit.changeDetailsUnavailable")}</p>}
+            {typeof detail.details?.link === "string" && detail.details.link.startsWith("/portal/") && <Link className="underline" to={detail.details.link}>{ui("audit.openDecidingScreen")}</Link>}
+            {operation && <div className="space-y-2 border-t pt-4 text-sm">
+              <h3 className="font-medium">{ui("audit.related")}</h3>
+              <p className="break-all text-xs text-muted-foreground">{operation}</p>
+              {relatedError && <p role="alert">{ui("audit.failedToFetchAuditLogs")}</p>}
+              {related.filter(row => row.id !== detail.id).map(row => <button type="button" className="block text-left underline" key={row.id} onClick={() => setDetail(row)}>{row.timestamp} · {uiKnown(row.action)} · {result(row)}</button>)}
+            </div>}
+          </DialogContent>}
+        </Dialog>
       </div>
     </div>
   )
