@@ -18,6 +18,7 @@ export interface AuditBinding {
 }
 
 interface AuditSinkOptions {
+  serviceStatus?: (tenant: string) => Promise<{ auditPending?: number | null; auditFailure?: RecordingFailure } | null | undefined>
   serviceFailure?: (tenant: string) => Promise<RecordingFailure | undefined>
   serviceCopy?: (tenant: string) => string | null | undefined
   store?: KeyValueStore
@@ -169,10 +170,20 @@ export class AuditSink {
     if (current && current.last === notice.last && current.count === notice.count) this.persistFailure(tenant, { ...current, acknowledged: true })
   }
 
-  async failures(tenant: string, filter: AuditLogFilter) {
+  async coverage(tenant: string, filter: AuditLogFilter, local: boolean) {
+    const status = await this.options.serviceStatus?.(tenant).catch(() => null)
+    const servicePending = status === undefined ? undefined :
+      typeof status?.auditPending === 'number' && Number.isSafeInteger(status.auditPending) && status.auditPending >= 0 ? status.auditPending : null
+    let pendingCount: number | null = null
+    try { pendingCount = this.pendingForTenant(tenant) } catch { /* Report unknown. */ }
+    return { pendingCount, servicePending, serviceCopiedAt: local ? this.serviceCopy(tenant) : undefined,
+      serviceIncomplete: local && this.serviceIncomplete(tenant), failures: await this.failures(tenant, filter, status?.auditFailure) }
+  }
+
+  async failures(tenant: string, filter: AuditLogFilter, reported?: RecordingFailure) {
     const service = this.failure(tenant, 'windows-service')
     try {
-      const latest = await this.options.serviceFailure?.(tenant)
+      const latest = reported ?? await this.options.serviceFailure?.(tenant)
       if (latest && (!service || latest.last > service.last || (latest.last === service.last && latest.count > service.count))) {
         this.persistFailure(tenant, { source: 'windows-service', count: latest.count, first: latest.first, last: latest.last })
       }

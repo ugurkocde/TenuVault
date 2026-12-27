@@ -1,3 +1,4 @@
+import { auditCompleteness } from "../../../main/api/audit-completeness"
 import { csvCell } from '../../../shared/security'
 import { REDACTED, redactSecrets, redactText } from '../../../shared/compliance/export'
 import { auditId, projectEntry } from './projection'
@@ -47,28 +48,11 @@ export interface AuditExportMeta {
   pendingCount: number | null
   unassignedCount?: number
   failures?: import("./types").RecordingFailure[]
+  servicePending?: number | null
+  unreadable?: number
+  partialRead?: boolean
   serviceIncomplete?: boolean
   serviceCopiedAt?: string | null
-}
-
-function pendingNote(pending: number | null): string {
-  if (pending === null) return 'Events waiting to be saved could not be counted; this export may be incomplete.'
-  return pending ? `${pending} recorded events are still waiting to be saved to storage and are not in this export.` : 'No recorded events were waiting to be saved.'
-}
-
-function completeness(entries: AuditLogEntry[], meta: AuditExportMeta) {
-  const incompleteDetails = entries.filter(entry => entry.job?.detailsIncomplete).length
-  const unassignedCount = meta.unassignedCount ?? 0
-  const copy = meta.serviceCopiedAt
-  const service = copy === undefined ? undefined : copy ? `Service entries copied up to ${copy}` : 'Service entries not copied yet'
-  const stale = copy === null || (copy !== undefined && Date.parse(copy) < (meta.filter.endDate?.getTime() ?? Date.parse(meta.exportedAt)))
-  const gaps = stale || meta.pendingCount !== 0 || incompleteDetails || unassignedCount || meta.failures?.length || meta.serviceIncomplete
-  return {
-    incompleteDetails, unassignedCount,
-    completeness: [service, pendingNote(meta.pendingCount), `Unassigned entries excluded in this period: ${unassignedCount}.`,
-      `Entries with incomplete details: ${incompleteDetails}.`, ...(meta.failures ?? []).map(item => `Recording failed (${item.source}): ${item.count}, ${item.first} / ${item.last}.`),
-      meta.serviceIncomplete && 'Service history import incomplete.', gaps && 'This export may be incomplete.'].filter(Boolean).join(' '),
-  }
 }
 
 function filterSummary(filter: AuditLogFilter) {
@@ -87,7 +71,7 @@ export function auditExportJSON(entries: AuditLogEntry[], meta: AuditExportMeta)
     tenantId: meta.tenantId.toLowerCase(),
     exportedAt: meta.exportedAt,
     filter: filterSummary(meta.filter),
-    ...completeness(entries, meta),
+    ...auditCompleteness(entries, meta),
     redaction: `Tokens, credentials, secrets, policy payloads and stack traces are replaced with ${REDACTED} or omitted.`,
     count: entries.length,
     logs: entries.map(redactAuditEntry),
@@ -108,7 +92,7 @@ export function auditExportCSV(entries: AuditLogEntry[], meta: AuditExportMeta):
     ['Notice', OWN_OPERATION_NOTICE],
     ['Tenant', meta.tenantId.toLowerCase()],
     ['Exported', meta.exportedAt],
-    ['Completeness', completeness(entries, meta).completeness],
+    ['Completeness', auditCompleteness(entries, meta).completeness],
     ['Filters', JSON.stringify(filterSummary(meta.filter))],
     [],
     ['Timestamp', 'Operation', 'Event type', 'Actor', 'Affected scope', 'Outcome', 'Severity', 'Correlation ID', 'Details', 'Event ID'],

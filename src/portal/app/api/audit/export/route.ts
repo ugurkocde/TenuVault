@@ -1,3 +1,4 @@
+import { auditCompleteness } from "../../../../../main/api/audit-completeness"
 import { LOCAL_STORAGE_PREFIX } from "../../../../../shared/constants"
 import { isGuid } from "../../../../../shared/security"
 import { known, say, sayLocale } from "../../../../../shared/localize"
@@ -58,7 +59,7 @@ function actorText(log: AuditLogEntry): string {
   return actor === 'Not recorded' ? say("Not recorded") : actor
 }
 
-function generatePDFContent(logs: AuditLogEntry[]): string {
+function generatePDFContent(logs: AuditLogEntry[], completeness: string): string {
   // For now, return a simple HTML that can be converted to PDF client-side
   // In production, you might want to use a proper PDF generation library
   const html = `
@@ -88,6 +89,7 @@ function generatePDFContent(logs: AuditLogEntry[]): string {
         <p>${escape(say("Generated: {{time}}", { time: new Date().toISOString() }))}</p>
         <p>${escape(say("Total Records: {{count}}", { count: logs.length }))}</p>
         <p>${escape(known(OWN_OPERATION_NOTICE))}</p>
+        <p>${escape(completeness)}</p>
       </div>
       <table>
         <thead>
@@ -179,14 +181,11 @@ export async function POST(request: NextRequest) {
 
     // Every matching entry of this tenant only, independent of UI pagination.
     const excluded = new Set<string>()
+    storageService.reportReadGaps = true
     const logs = await storageService.queryAllLogs(auditFilter, excluded)
-    let pendingCount: number | null = null
-    try {
-      pendingCount = mainAuditSink()?.pendingForStorage(storageAccountName, tenantId) ?? storageService.pendingCount(tenantId)
-    } catch { /* Reported as unknown in the export. */ }
-    const meta = { tenantId, exportedAt: new Date().toISOString(), filter: auditFilter, pendingCount, unassignedCount: excluded.size,
-      serviceCopiedAt: local ? mainAuditSink()?.serviceCopy(tenantId) : undefined,
-      failures: await mainAuditSink()?.failures(tenantId, auditFilter), serviceIncomplete: local && mainAuditSink()?.serviceIncomplete(tenantId) }
+    const coverage = await mainAuditSink()?.coverage(tenantId, auditFilter, local)
+    const meta = { tenantId, exportedAt: new Date().toISOString(), filter: auditFilter, unassignedCount: excluded.size,
+      ...storageService.auditRead, ...(coverage ?? { pendingCount: storageService.pendingCount(tenantId) }) }
 
     // Generate export based on format
     let content: string
@@ -207,7 +206,7 @@ export async function POST(request: NextRequest) {
         break
 
       case 'pdf':
-        content = generatePDFContent(logs.map(redactAuditEntry))
+        content = generatePDFContent(logs.map(redactAuditEntry), auditCompleteness(logs, meta).completeness)
         contentType = 'text/html' // Return HTML for client-side PDF generation
         filename = `audit-logs-${new Date().toISOString().split('T')[0]}.html`
         break

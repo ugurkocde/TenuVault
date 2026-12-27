@@ -1438,7 +1438,7 @@ async function bootstrap(): Promise<void> {
     (input, init) => withRouteTenant(tenantId, () => handleLocalBlobRequest(getLocalStore(), new Request(input, init)), account)
   const serviceCopyKey = (id: string, folder: string) => "audit.serviceCopy." + id + "." + createHash("sha256").update(folder).digest("hex")
   const auditSink = new AuditSink({
-    serviceFailure: async id => (await managed.auditStatus(id, license.entitlementToken(id)))?.auditFailure,
+    serviceStatus: id => managed.auditStatus(id, license.entitlementToken(id)),
     serviceCopy: id => managed.usedService(id) ? appStore.get(serviceCopyKey(id, localFolder())) : undefined,
     store: encrypted ? appStore : undefined,
     bind: (tenantId) => {
@@ -2905,7 +2905,7 @@ async function bootstrap(): Promise<void> {
         const { copied, skipped } = await copyVerifiedBackups(source, folder, backupKeys.existingKeyring(), path => {
           if (isStableBackupFolder(path, source) || isStableBackupFolder(source, path)) throw new Error("Choose a separate local folder.")
         }, current.account)
-        if (!skipped) {
+        if (!skipped && current.auditPending === 0) {
           appStore.set(serviceCopyKey(id, folder), snapshot)
           appStore.delete("audit.serviceIncomplete." + id)
         }

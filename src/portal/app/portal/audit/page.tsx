@@ -227,6 +227,7 @@ function AuditPageContent() {
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null)
   const [needsReview, setNeedsReview] = useState(false)
   const [detail, setDetail] = useState<AuditLogEntry | null>(null)
+  const [coverage, setCoverage] = useState<{ gaps?: boolean; servicePending?: number | null; unreadable?: number }>({})
   const [serviceCopy, setServiceCopy] = useState<string | null>()
   const [copying, setCopying] = useState(false)
   const [unassignedPage, setUnassignedPage] = useState<number | null>(null)
@@ -386,8 +387,9 @@ function AuditPageContent() {
       setFailures(data.failures ?? [])
       setServiceIncomplete(!!data.serviceIncomplete)
       setServiceCopy(data.serviceCopiedAt)
+      setCoverage({ gaps: data.gaps, servicePending: data.servicePending, unreadable: data.unreadable })
       if (data.canReadUnassigned) setUnassignedPage(current => current ?? 0)
-      setPendingCount(data.pendingCount ?? 0)
+      setPendingCount(data.pendingCount ?? null)
       setPendingDurable(data.pendingDurable === true)
     } catch (err) {
       if (request.signal.aborted) return
@@ -697,10 +699,13 @@ function AuditPageContent() {
                     body: JSON.stringify({ ...selectedTenant.credentials, storageAccountName: selectedTenant.resources?.storageAccountName, acknowledgeFailure: item }) })
                   if (!response.ok) throw new Error()
                   if (active.current) void fetchLogs()
-                } catch { if (active.current) toast(ui("audit.failedToFetchAuditLogs"), "error") }
+                } catch { if (active.current) toast(ui("audit.acknowledgeFailed"), "error") }
               }}>{ui("common.acknowledge")}</Button>
             </div>)}
             {statsError && <p role="alert">{uiKnown(statsError)}</p>}
+            {coverage.gaps && <p role="status" className="font-medium">{ui("audit.unknownCoverage")}
+              {!!coverage.unreadable && <> {ui("audit.unreadableFiles", { total: coverage.unreadable })}</>}</p>}
+            {coverage.servicePending !== undefined && <p>{ui("audit.serviceWaiting", { total: coverage.servicePending ?? ui("common.unknown") })}</p>}
             {serviceIncomplete && <p className="rounded-xl border bg-card p-4" role="alert">{ui("audit.serviceIncomplete")}</p>}
             {pendingCount === null && (lastRefresh || error) && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingAuditEventsCouldNot")}</div>}
             {pendingCount !== null && pendingCount > 0 && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingCountAuditEventS", { pendingCount })}{" "}{pendingDurable ? ui("audit.theyAreKeptEncryptedOn") : ui("audit.theyAreHeldInMemory")}{" "}{ui("audit.refreshThisHistoryToRetry")}</div>}

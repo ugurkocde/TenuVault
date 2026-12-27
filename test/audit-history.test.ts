@@ -198,3 +198,39 @@ it.each([null, "2026-09-20T00:00:00.000Z", "2026-09-26T00:00:00.000Z"])("reports
     expect(text.includes("may be incomplete")).toBe(!serviceCopiedAt || Date.parse(serviceCopiedAt) < filter.endDate.getTime())
   }
 })
+
+it.each(["desktop", "service", "unknown", "never copied", "old copy", "recording", "unassigned", "details", "unreadable", "clean"])(
+  "reports %s consistently across the page, MCP, JSON, CSV and PDF", async source => {
+    const { AuditSink, setMainAuditSink } = await import("../src/main/api/audit-sink")
+    const { executionMetadata } = await import("../src/main/api/execution-metadata")
+    const { AuditStorageService } = await import("../src/portal/lib/audit/storage")
+    const local = source.includes("cop")
+    const fields = { storageAccountName: local ? "tvlocal-" + TENANT : "store" }
+    const rows = source === "unassigned" ? history() : [entry("mine")]
+    if (source === "details") rows[0]!.job = { detailsIncomplete: true } as AuditLogEntry["job"]
+    storage(rows)
+    if (source === "unreadable") vi.spyOn(AuditStorageService.prototype as unknown as { readLogBlob(): Promise<never> }, "readLogBlob").mockRejectedValue(new Error("offline"))
+    if (source === "desktop") queueEvent("elsewhere", entry("waiting"))
+    const sink = new AuditSink({ bind: () => undefined, transport: async () => { throw new Error() },
+      serviceStatus: async () => source === "unknown" ? null : { auditPending: source === "service" ? 3 : 0 },
+      serviceCopy: () => source === "old copy" ? "2025-01-01T00:00:00Z" : null })
+    if (source === "recording") {
+      vi.useFakeTimers()
+      vi.setSystemTime(new Date("2026-09-24T12:00:00Z"))
+      sink.markFailure(TENANT)
+      vi.useRealTimers()
+    }
+    setMainAuditSink(sink)
+    try {
+      const read = async () => (await queryLogs(new NextRequest("http://tenuvault.internal/api/audit/logs", { method: "POST", body: body({ ...fields, filter }) }))).json()
+      const page = await read()
+      const mcp = await executionMetadata.run({ trigger: "mcp" }, read)
+      expect(page.completeness).toBeTruthy()
+      expect(page.completeness.includes("may be incomplete")).toBe(source !== "clean")
+      expect(mcp.completeness).toBe(page.completeness)
+      for (const format of ["json", "csv", "pdf"]) {
+        const response = await exportLogs(new NextRequest("http://tenuvault.internal/api/audit/export", { method: "POST", body: body({ ...fields, exportOptions: { format, filter } }) }))
+        expect(await response.text()).toContain(page.completeness)
+      }
+    } finally { setMainAuditSink(undefined); vi.restoreAllMocks() }
+  })

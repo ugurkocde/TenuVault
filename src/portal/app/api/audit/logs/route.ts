@@ -2,6 +2,7 @@ import { executionMetadata } from "../../../../../main/api/execution-metadata"
 import { LOCAL_STORAGE_PREFIX } from "../../../../../shared/constants"
 import { isGuid } from "../../../../../shared/security"
 import { mainAuditSink } from "../../../../../main/api/audit-sink"
+import { auditCompleteness } from "../../../../../main/api/audit-completeness"
 import { pendingEvents, auditOutboxIsDurable } from "~/lib/audit/outbox"
 import { type NextRequest, NextResponse } from "next/server"
 import { AuditStorageService, AuditRangeError } from "~/lib/audit/storage"
@@ -105,18 +106,19 @@ export async function POST(request: NextRequest) {
 
     // Query logs
     const queued = mcp ? null : await storageService.retryPending(tenantId)
-    const pendingCount = mainAuditSink()?.pendingForStorage(account, tenant) ?? queued
-    const logs = await storageService.queryLogs(auditFilter)
+    const excluded = new Set<string>()
+    storageService.reportReadGaps = true
+    const logs = await storageService.queryLogs(auditFilter, excluded)
+    const coverage = await mainAuditSink()?.coverage(tenant, auditFilter, local) ?? { pendingCount: queued }
+    const summary = auditCompleteness(logs, { tenantId: tenant, exportedAt: new Date().toISOString(), filter: auditFilter,
+      unassignedCount: excluded.size, ...storageService.auditRead, ...coverage })
 
     return NextResponse.json({
       success: true,
       data: logs.map(redactAuditEntry),
       count: logs.length,
       canReadUnassigned: !mcp && !local,
-      failures: mcp ? [] : await mainAuditSink()?.failures(tenant, auditFilter),
-      serviceCopiedAt: local ? mainAuditSink()?.serviceCopy(tenant) : undefined,
-      serviceIncomplete: account.startsWith(LOCAL_STORAGE_PREFIX) && mainAuditSink()?.serviceIncomplete(tenant),
-      pendingCount,
+      ...coverage, ...summary,
       pendingDurable: auditOutboxIsDurable(),
       filter: auditFilter,
     })

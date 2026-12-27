@@ -400,11 +400,13 @@ it("shows missing service copies and lets admins acknowledge a recording failure
       expect(input.acknowledgeFailure).toEqual({ ...gap, acknowledged: false })
       acknowledged = true
     }
-    return Response.json({ serviceCopiedAt: null, data: [entry(1)], failures: [{ ...gap, acknowledged }] })
+    return Response.json({ gaps: true, servicePending: 4, serviceCopiedAt: null, data: [entry(1)], failures: [{ ...gap, acknowledged }] })
   }))
   await render()
   expect(text().indexOf("Audit trail")).toBeLessThan(text().indexOf("Recording failed"))
   expect(text()).toContain("Service entries not copied yet")
+  expect(text()).toContain("Waiting in Windows service (4)")
+  expect(text()).toContain("Coverage is incomplete or unknown.")
   expect(button("Copy service history…")).toBeTruthy()
   await act(async () => button("Acknowledge").click())
   expect(acknowledged).toBe(true)

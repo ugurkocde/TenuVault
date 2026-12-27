@@ -358,13 +358,17 @@ export class AuditStorageService {
       .slice(offset, offset + limit) }
   }
 
-  async queryLogs(filter: AuditLogFilter): Promise<AuditLogEntry[]> {
+  reportReadGaps = false
+  readonly auditRead = { unreadable: 0, partialRead: false }
+
+  async queryLogs(filter: AuditLogFilter, unassigned?: Set<string>): Promise<AuditLogEntry[]> {
     const offset = filter.offset ?? 0
     const limit = filter.limit ?? 100
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 1000) {
       throw new AuditRangeError('Choose a limit from 1 to 1000 and a non-negative offset.')
     }
-    const entries = await this.query(filter, offset + limit)
+    const entries = await this.query(filter, offset + limit, unassigned)
+    this.auditRead.partialRead ||= offset > 0 || entries.length > limit
     return mapLimit(entries.slice(offset, offset + limit), AUDIT_READ_CONCURRENCY, entry => this.withDetails(entry))
   }
 
@@ -418,7 +422,13 @@ export class AuditStorageService {
         if (!allEntries.has(entry.id) || this.getLogFilePath(new Date(entry.timestamp)) === blob.dayPath) allEntries.set(entry.id, entry)
       }
     }
-    const read = async (blob: AuditBlob) => add(blob, await this.readLogBlob(blob))
+    const read = async (blob: AuditBlob) => {
+      try { add(blob, await this.readLogBlob(blob)) }
+      catch (error) {
+        if (!unassigned || !this.reportReadGaps) throw error
+        this.auditRead.unreadable++
+      }
+    }
     // Older daily files do not expose event timestamps. Read them with a cap and cache
     // their contents by ETag rather than guessing order from upload time or random IDs.
     await mapLimit(blobs.filter((blob) => blob.timestamp === null), AUDIT_READ_CONCURRENCY, read)
@@ -432,7 +442,7 @@ export class AuditStorageService {
     let filtered = this.filterEntries([...allEntries.values()], filter, startTime, endTime)
     for (let index = 0; index < ordered.length;) {
       const cutoff = filtered[needed! - 1]
-      if (paginated && cutoff && (ordered[index]!.timestamp! < Date.parse(cutoff.timestamp) || (ordered[index]!.timestamp === Date.parse(cutoff.timestamp) && this.eventId(ordered[index]!).localeCompare(cutoff.id) > 0))) break
+      if (paginated && cutoff && (ordered[index]!.timestamp! < Date.parse(cutoff.timestamp) || (ordered[index]!.timestamp === Date.parse(cutoff.timestamp) && this.eventId(ordered[index]!).localeCompare(cutoff.id) > 0))) { this.auditRead.partialRead = true; break }
       const count = Math.max(1, Math.min(AUDIT_READ_CONCURRENCY, needed! - filtered.length))
       await mapLimit(ordered.slice(index, index + count), AUDIT_READ_CONCURRENCY, read)
       index += count
