@@ -149,10 +149,22 @@ export class AuditSink {
     })
   }
 
+  private readonly unsaved = new Set<string>()
+
+  private flushMarkers() {
+    for (const key of this.unsaved) {
+      try {
+        this.options.store?.set(key, JSON.stringify(this.markers.get(key)))
+        this.unsaved.delete(key)
+      } catch { warning() }
+    }
+  }
+
   private readonly markers = new Map<string, RecordingFailure>()
 
   failure(tenant: string, source: RecordingFailure['source'] = 'desktop'): RecordingFailure | undefined {
     const key = 'audit.failure.' + source + '.' + tenant.toLowerCase()
+    this.flushMarkers()
     try { return this.markers.get(key) ?? JSON.parse(this.options.store?.get(key) ?? 'null') ?? undefined }
     catch { return this.markers.get(key) }
   }
@@ -160,7 +172,8 @@ export class AuditSink {
   private persistFailure(tenant: string, marker: RecordingFailure) {
     const key = 'audit.failure.' + marker.source + '.' + tenant.toLowerCase()
     this.markers.set(key, marker)
-    try { this.options.store?.set(key, JSON.stringify(marker)) } catch { warning() }
+    this.unsaved.add(key)
+    this.flushMarkers()
   }
 
   markFailure(tenant: string) {
@@ -201,6 +214,7 @@ export class AuditSink {
   }
 
   async record(binding: AuditBinding, input: CreateAuditLogInput, stamp?: { id: string; timestamp: string }): Promise<void> {
+    this.flushMarkers()
     const entry = this.entry(binding, input, stamp)
     const checkpoint = { binding: { ...binding, user: entry.user }, entry }
     if (isBackupCheckpoint(entry) && entry.job?.status === 'uncertain' && entry.job.reason === 'WRITE_UNCONFIRMED') {
@@ -421,6 +435,7 @@ export class AuditSink {
   }
 
   async retry(all = false): Promise<void> {
+    this.flushMarkers()
     if (this.retrying) return
     this.retrying = true
     try {

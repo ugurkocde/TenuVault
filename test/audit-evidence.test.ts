@@ -166,3 +166,17 @@ it.each(["Start tenant trial", "Activate license", "Replace license"] as const)(
   expect(pendingEvents("store").map(item => item.details?.outcome)).toEqual(["started", "succeeded"])
   expect(pendingEvents("store")[0]?.user.id).toBe("operator")
 })
+
+it("counts an unbound operation once and retries an unsaved marker on subsequent reads", async () => {
+  const { memoryStore } = await import("./helpers")
+  const { auditChange } = await import("../src/main/api/operation-audit")
+  const store = memoryStore()
+  const restart = () => new AuditSink({ store, bind: () => undefined, transport: async () => { throw new Error() } })
+  const sink = restart()
+  setMainAuditSink(sink)
+  const fail = vi.spyOn(store, "set").mockImplementation(() => { throw new Error("busy") })
+  await auditChange([tenantId], "Change schedule", () => true)
+  fail.mockRestore()
+  expect(sink.failure(tenantId)?.count).toBe(1)
+  expect(restart().failure(tenantId)?.count).toBe(1)
+})
