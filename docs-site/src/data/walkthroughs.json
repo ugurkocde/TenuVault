@@ -378,15 +378,15 @@
     },
     {
       "id": "FV-40",
-      "title": "Browse and export stored app installers",
+      "title": "Export a saved app installer",
       "docsFile": "src/content/docs/apps/app-backup.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-40-stored-installers/e5fb5b78416e0e9a/fv-40-stored-installers.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-40-stored-installers/e5fb5b78416e0e9a/fv-40-stored-installers-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-40-stored-installers/e5fb5b78416e0e9a/fv-40-stored-installers.vtt",
-      "transcriptMarkdown": "# Browse and export stored app installers\n\n**00:00:04.000** In App Backup, open Backups to see the stored packages in this tenant’s connected installer folder.\n\n**00:00:13.967** Search backups and archives by app label or filename to narrow the list.\n\n**00:00:24.900** Captured from Intune identifies an Intune backup. Open File details to check its SHA-256 and content version before you use it.\n\n**00:00:35.967** A legacy local archive is a previously selected file. Export archive retrieves that file. Restore to tenant is available for captured backups.\n\n**00:00:47.000** If a stored source is unreadable, check its folder and the matching recovery key. The warning can appear alongside other readable packages.\n\n**00:00:57.567** Export installer retrieves the original installer payload. Choose a new filename on a destination with hard-link support. Existing files are preserved.\n",
-      "videoSha256": "e5fb5b78416e0e9a8dda427deac3a79221bdd6d108de17ae1b6033064f84f9bf",
-      "publishedAt": "2026-12-13T19:23:33.829Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-40-stored-installers/d75aef1ace799087/fv-40-stored-installers.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-40-stored-installers/d75aef1ace799087/fv-40-stored-installers-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-40-stored-installers/d75aef1ace799087/fv-40-stored-installers.vtt",
+      "transcriptMarkdown": "# Export a saved app installer\n\n**00:00:02.400** In App Backup, select Backups.\n\n**00:00:05.900** Search by app name or filename.\n\n**00:00:10.000** Find the Intune capture.\n\n**00:00:12.900** Open File details.\n\n**00:00:15.600** Check the SHA-256 hash.\n\n**00:00:18.400** Confirm the content version.\n\n**00:00:21.100** Select Export installer.\n\n**00:00:24.100** Choose a folder that supports hard links.\n\n**00:00:27.500** Enter a new ZIP filename.\n\n**00:00:32.000** Select Save.\n\n**00:00:35.600** Your ZIP is ready in the Exports folder.\n",
+      "videoSha256": "d75aef1ace799087a3b0b8a5fcb0cabaaa347d650f4662a1a2723d46c6c01e15",
+      "publishedAt": "2026-12-27T22:01:11.387Z"
     },
     {
       "id": "FV-43",
