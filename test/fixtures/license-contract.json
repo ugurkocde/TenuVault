@@ -145,6 +145,10 @@
     "conversion": "converted_at is reporting only; running trials remain joinable and refreshable. Converted trials cannot extend. An organization mapping, including a stale mapping, refuses start_trial with licensed but does not stop an existing trial refresh."
   },
   "optionalTokenClaims": {
+    "cisRemediation": {
+      "description": "Only false is valid when present. The service sends false for new Pro subscriptions and new Pro trials. Absence preserves Pro access. Enterprise (msp) always has access.",
+      "value": false
+    },
     "auditLog": {
       "description": "Only false is valid when present. The service sends false for new Pro subscriptions and new Pro trials. Absence preserves Pro access. Enterprise (msp) always has access.",
       "value": false

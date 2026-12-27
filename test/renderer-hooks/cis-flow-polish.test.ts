@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+const tenantPlan = vi.hoisted(() => vi.fn(() => "pro"))
 const appInfo = vi.hoisted(() => vi.fn())
 const tenantId = "11111111-1111-1111-1111-111111111111"
 const appId = "22222222-2222-2222-2222-222222222222"
@@ -18,7 +19,7 @@ vi.mock("../../src/portal/contexts/TenantContext", () => ({
   useTenantById: () => undefined, useTenants: () => [],
 }))
 vi.mock("../../src/renderer/lib/license", () => ({
-  useTenantPlan: () => "pro",
+  useTenantPlan: tenantPlan,
   useLicense: () => ({ status: null, error: null, refresh: async () => undefined }),
   tenantLicense: () => undefined,
   tenantPlan: () => null,
@@ -76,7 +77,7 @@ function mount(element: React.ReactElement): HTMLDivElement {
   act(() => { root.render(element) })
   return container
 }
-const renderPage = () => mount(createElement(MemoryRouter, { initialEntries: ["/portal/frameworks/cis-benchmarks"] }, createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) }))))
+const renderPage = () => mount(createElement(MemoryRouter, { initialEntries: ["/portal/frameworks/cis-benchmarks?view=results"] }, createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) }))))
 async function waitFor(check: () => boolean, ms = 3000): Promise<void> {
   const until = Date.now() + ms
   while (!check()) {
@@ -100,6 +101,7 @@ afterEach(() => {
   clearCisCatalogs()
   clearCisSettingNames()
   vi.unstubAllGlobals()
+  tenantPlan.mockReset()
   vi.clearAllMocks()
 })
 
@@ -156,14 +158,19 @@ describe("CIS flow on the page", () => {
     expect(container.querySelector('[aria-label="Available benchmarks"]')).toBeNull()
   })
 
-  it("shows finding detail by setting name and option label, with the raw id as secondary text", async () => {
-    stubService()
+  it.each(["pro", "community"])("loads setting and option names for a saved assessment on %s with an empty cache", async plan => {
+    tenantPlan.mockReturnValue(plan)
+    appInfo.mockResolvedValue({ internalCisBenchmarks: false })
+    clearCisSettingNames()
+    const actions = stubService()
     await refreshInternalCisBenchmarks()
     const container = renderPage()
     await waitFor(() => container.textContent!.includes("Require Encryption"))
-    const row = container.querySelector(`input[aria-label="Select finding Require Encryption from Synthetic policy"]`)!.closest("div")!
+    expect(actions).toContainEqual({ action: "cis-setting-names", frameworkId: "cis-benchmarks", tenantId, appId, ids: [ENCRYPTION] })
+    if (plan === "community") expect(actions.map(body => body.action)).toEqual(["workspace-open", "cis-setting-names"])
+    const row = container.querySelector("details.group")!
     const summary = row.querySelector("summary")!
-    expect(summary.querySelector(".font-mono")!.textContent).toBe(ENCRYPTION)
+    expect(row.querySelector(".font-mono")!.textContent).toBe(ENCRYPTION)
     expect([...summary.querySelectorAll("span")].some(span => span.textContent === "Require Encryption")).toBe(true)
     const lists = [...row.querySelectorAll("ul li")].map(item => item.textContent)
     expect(lists).toContain("Require Encryption: Selected option: Enabled")
@@ -186,8 +193,8 @@ describe("CIS flow on the page", () => {
     await refreshInternalCisBenchmarks()
     const container = renderPage()
     await waitFor(() => container.textContent!.includes("Enable Assessment"))
-    const row = container.querySelector('input[aria-label="Select finding Com.apple.systempolicy.control from macOS policy"]')!.closest("div")!
-    expect(row.querySelector("summary .font-mono")!.textContent).toBe(group)
+    const row = container.querySelector("details.group")!
+    expect(row.querySelector(".font-mono")!.textContent).toBe(group)
     const lists = [...row.querySelectorAll("ul li")].map(item => item.textContent)
     expect(lists).toContain("com.apple.systempolicy.control: Enable Assessment: Selected option: True")
     expect(container.textContent).not.toContain("Top Level Setting Group Collection")
@@ -221,11 +228,10 @@ describe("CIS flow on the page", () => {
     stubService()
     await refreshInternalCisBenchmarks()
     const container = renderPage()
-    await waitFor(() => !!buttonNamed(container, "Saved assessments (1)"))
-    await click(buttonNamed(container, "Saved assessments (1)"))
+    await waitFor(() => !!buttonNamed(container, "View read-only"))
     const panel = container.querySelector('details[aria-label="Saved assessment history"]') as HTMLDetailsElement
+    await act(async () => { panel.querySelector("summary")!.click() })
     expect(panel.open).toBe(true)
-    expect(scrolled).toContain(panel)
     // The run on screen is marked Shown, and showing it again is unavailable with the reason.
     const shown = buttonNamed(container, "View read-only")!
     expect(shown.disabled).toBe(true)
@@ -280,7 +286,7 @@ describe("CIS remediation history", () => {
     expect(container.textContent).toContain("by Ada Admin")
     expect(container.textContent).toContain("Source version Microsoft Intune for Windows 11 5.0.0 Level 1.")
     expect(container.textContent).not.toContain("intune-windows11")
-    expect(container.textContent).toContain("Updates 1 existing tenant policy in place for the Different findings. 1 of them is assigned and keeps its assignments")
+    expect(container.textContent).toContain("Updates 1 existing tenant policy in place for the Different findings. 1 of them keeps its existing assignments. Verify device status in Intune.")
     // The planned difference reads by setting and option name.
     await click([...container.querySelectorAll("button")].find(item => item.textContent?.includes("Tenant policy")))
     await waitFor(() => container.textContent!.includes("Require Encryption: Disabled to Enabled"))

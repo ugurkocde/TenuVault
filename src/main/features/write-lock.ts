@@ -5,6 +5,12 @@
  */
 const writers = new Map<string, string>()
 
+// A comparison that overlaps even a completed writer must discard its read.
+const generations = new Map<string, number>()
+export function writeGeneration(tenantId: string) {
+  return generations.get(tenantId.toLowerCase()) ?? 0
+}
+
 export class TenantWriteConflict extends Error {
   readonly status = 409
 
@@ -24,6 +30,7 @@ export async function withTenantWrite<T>(tenantId: string, label: string, fn: ()
   const active = writers.get(tenant)
   if (active !== undefined) throw new TenantWriteConflict(active)
   writers.set(tenant, label)
+  generations.set(tenant, writeGeneration(tenant) + 1)
   try {
     return await fn()
   } finally {

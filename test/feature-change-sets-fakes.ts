@@ -151,6 +151,9 @@ export class FakeTenant {
     const [route, query = ""] = path.split("?")
     const segments = route!.split("/")
     if (route === "deviceManagement/configurationPolicies") {
+      if (query.includes("$filter=name") && !query.includes("$skiptoken")) {
+        return { status: 200, body: { value: [], "@odata.nextLink": "https://graph.microsoft.com/beta/" + path + "&$skiptoken=second" } }
+      }
       const expand = query.includes("$expand=assignments")
       return { status: 200, body: { value: [...this.policies.values()].map((policy) => ({ id: policy.id ?? null, name: policy.name ?? null, platforms: policy.platforms ?? null, technologies: policy.technologies ?? null, templateReference: policy.templateReference ?? null, lastModifiedDateTime: policy.lastModifiedDateTime ?? null, ...(expand ? { assignments: policy.assignments ?? [] } : {}) })) } }
     }

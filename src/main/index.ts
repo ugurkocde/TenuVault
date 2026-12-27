@@ -179,7 +179,7 @@ import { migrateLegacyOibRuns, setOibFeatures, setOibStore } from "./oib/service
 import { setOibCacheDir } from "./oib/source"
 import { setSettingsCatalogSource } from "./settings-catalog/catalog"
 import { setFrameworkStore } from "./frameworks/workspaces"
-import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisBenchmarksPlanProvider, setCisEntitlementProvider, setFrameworkExportSaver, setInternalCisBenchmarksProvider } from "./frameworks/service"
+import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisRemediationProvider, setCisEntitlementProvider, setFrameworkExportSaver, setInternalCisBenchmarksProvider } from "./frameworks/service"
 import { setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl, setCisContentFetch } from "./frameworks/cis-content"
 import { setNativeFrameworkStore, setNativeFrameworkAuthorization, setNativeFrameworkNotifier } from "./frameworks/native"
 import { savedRetentionPolicy } from "../shared/backup-retention"
@@ -1144,7 +1144,7 @@ async function bootstrap(): Promise<void> {
   const checkDisclaimer = disclaimerGuard(disclaimer)
   // The internal CIS claim enables Build Kit import only; CIS Benchmarks follows the tenant's plan.
   setInternalCisBenchmarksProvider(() => license.cisInternal())
-  setCisBenchmarksPlanProvider((tenantId) => license.plan(tenantId))
+  setCisRemediationProvider((tenantId) => license.cisRemediationAllowed(tenantId))
   setCisEntitlementProvider((tenantId) => license.entitlementToken(tenantId))
   // Framework exports the main process built are saved here directly, so they never round-trip through the renderer.
   setAuditArchiveSaver((data, fileName) => saveFileWithDialog(prepareGeneratedFile(data, fileName, "utf8")))
@@ -1162,6 +1162,7 @@ async function bootstrap(): Promise<void> {
     (tenantId) => license.requireEntitlement(tenantId).catch(() => null),
     (source, target) => otherTenantOfLicense(license.status([]).tenants, source, target),
     (tenantId) => license.auditLogAllowed(tenantId),
+    (tenantId) => license.cisRemediationAllowed(tenantId),
   ))
   // Progress polls of an assessment the plan guard admitted at start read only that job, bound to
   // its tenant, so they do not stall behind a slow license refresh.

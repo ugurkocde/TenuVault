@@ -303,3 +303,33 @@ describe("CIS exception service actions", () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 })
+
+it("keeps local work across reruns and downgrades without changing assessment evidence or exceptions", async () => {
+  const { setNativeFrameworkAuthorization } = await import("../src/main/frameworks/native")
+  const { workKey } = await import("../src/shared/frameworks/cis-work")
+  const { requiredFeatures } = await import("../src/main/api/plan-gates")
+  memoryStore()
+  const { assessment, policies } = assessed()
+  recordAssessment(assessment, policies)
+  const finding = assessment.findings[0]!
+  const key = workKey(policies, finding)!
+  const work = { owner: "Team A", note: "Check scope", due: "2028-02-29" }
+  const input = { action: "workspace-cis-work", tenantId, frameworkId: assessment.frameworkId, runId: assessment.runId, findingKey: finding.key, work }
+  expect(requiredFeatures("/api/frameworks", input)).toEqual(["baselineAllPlatforms"])
+  setNativeFrameworkAuthorization(async () => "pro")
+  await expect(handleFramework({ ...input, work: { ...work, due: "2027-02-29" } })).rejects.toThrow()
+  await expect(handleFramework({ ...input, tenantId: "22222222-2222-2222-2222-222222222222" })).rejects.toThrow()
+  await handleFramework(input)
+  recordAssessment({ ...assessment, runId: "again" }, policies)
+  const workspace = loadWorkspace(tenantId, assessment.frameworkId)
+  expect(workspace.work).toEqual({ version: 1, entries: { [key]: work } })
+  expect(workspace.exceptions).toBeUndefined()
+  expect(workspace.history[0]?.assessment.findings).toEqual(assessment.findings)
+  expect(workKey([...policies].reverse(), { ...finding, policyIndex: policies.length - 1 - finding.policyIndex })).toBe(key)
+  for (const change of [{ level: 2 }, { version: "2" }, { benchmark: "other" }] as import("../src/shared/frameworks/policies").RecordJson[]) {
+    expect(workKey(policies.map(p => ({ ...p, provenance: { ...p.provenance, ...change } })), finding)).not.toBe(key)
+  }
+  setNativeFrameworkAuthorization(async () => "community")
+  await expect(handleFramework(input)).rejects.toMatchObject({ status: 402 })
+  await expect(handleFramework({ ...input, action: "workspace-load" })).resolves.toMatchObject({ work: workspace.work })
+})

@@ -34,6 +34,7 @@ export const canRead = (deps: Pick<FeatureDeps, "actor" | "reads">, tenantId: st
 
 export interface FeatureDeps {
   records: TenantRecords
+  recheckCis?: (tenantId: string, changeSetId: string) => Promise<void>
   /** The tenant's plan; throws when the tenant is not signed in or not licensed. */
   plan: (tenantId: string) => Promise<Plan>
   /** Whether both tenants have an active Pro or MSP entitlement, including Pro trials (two-tenant actions). */

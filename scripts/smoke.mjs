@@ -967,7 +967,8 @@ await check("framework catalog includes native providers, CIS Benchmarks by plan
   assert(await evaluate(`[...document.querySelectorAll('[aria-label="Framework list"] a, [aria-label="Framework list"] span')].some(a => a.textContent.includes("CIS Controls"))`), "CIS Controls missing under Frameworks")
   await screenshot("14-framework-catalog")
   // The CIS page states the certified scope and hides the Build Kit import without the internal claim.
-  await go("#/portal/frameworks/cis-benchmarks", "1. Load benchmark")
+  await go("#/portal/frameworks/cis-benchmarks", "CIS Benchmarks Certified for Assessment and Remediation")
+  assert(!(await evaluate('document.querySelector("#cis-results-header, #cis-delivered-title")')), "CIS home also rendered results or setup")
   assert(await waitForText("CIS Benchmarks Certified for Assessment and Remediation"), "CIS certification statement missing")
   assert(!(await evaluate(`document.body.innerText.includes("CIS comparisons are coming soon.")`)), "CIS Benchmarks still shows Coming soon")
   assert(!(await evaluate(`document.body.innerText.includes("Build Kit import")`)), "Build Kit import shown without the internal claim")

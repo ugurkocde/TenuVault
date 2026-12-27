@@ -194,7 +194,8 @@ describe("Governance CIS card links", () => {
     expect(summary.textContent).toContain("33.3%")
     // A read-only result offers no selection: it says so in place of Select all deviating.
     expect([...container.querySelectorAll("button")].some(button => button.textContent?.startsWith("Select all deviating"))).toBe(false)
-    expect(container.textContent).toContain("Read-only. Run again to select findings.")
+    expect(container.textContent).toContain("Showing a saved assessment. Run again to get current evidence")
+    expect(container.querySelector('[aria-label="Assessment results"] input[type="checkbox"]')).toBeNull()
   })
 
   it("keeps a requested run on screen while another assessment runs, and follows it only on View progress", async () => {
@@ -231,8 +232,8 @@ describe("Governance CIS card links", () => {
     expect(container.querySelector('[aria-label="Results header"]')!.textContent).toContain("Synthetic Windows 1.0.0 Level 1")
   })
 
-  it("opens the newest saved assessment without a note when no run is named", async () => {
-    const { container } = await renderCisPage("")
+  it("opens the newest saved assessment on the results route when no run is named", async () => {
+    const { container } = await renderCisPage("?view=results")
     expect(container.textContent).not.toContain("was not found")
     expect(container.querySelector('[aria-label="Results header"]')!.textContent).toContain("Synthetic Windows 1.0.0 Level 1")
   })

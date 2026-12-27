@@ -8,7 +8,7 @@ import type { Stored } from "../records"
 import { FeatureError } from "../route"
 import { applyChangeSet, approveChangeSet, createChangeSet, getChangeSet, previewChangeSet, previewRollback, createRollbackChangeSet, type ChangeSetPreview, type OperationInput, type RollbackPreview } from "../change-sets/engine"
 import { readCurrent } from "../change-sets/graph"
-import { MAX_OPERATIONS, type ChangeSetRecord } from "../change-sets/model"
+import { snapshotHash, MAX_OPERATIONS, type ChangeSetRecord } from "../change-sets/model"
 import { cisBenchmarksAllowed, FrameworkError, requireDeliveredCisPolicies } from "../../frameworks/service"
 import { PlanRequired } from "../../../shared/plans"
 import { findingRemediation } from "../../../shared/frameworks/cis-certification"
@@ -26,7 +26,7 @@ import type { GraphCall } from "../../../portal/lib/policies/graph-restore"
  * to the same-name fingerprint an approval checks again before writing.
  */
 
-export const OFFLINE_PREVIEW_NOTICE = "This preview is an offline comparison against the last assessment. It is not a tenant dry run: approval and apply read the tenant again, and a changed tenant stops the apply before anything is written."
+export const OFFLINE_PREVIEW_NOTICE = "Planning uses the saved assessment and reads current tenant policies. Approval and apply check them again. A change stops deployment. Device behavior is not simulated."
 export const UNASSIGNED_NOTICE = "New benchmark policies are created with no assignments. Nothing takes effect until an administrator assigns them deliberately in Intune. Assignments are never copied in this flow."
 export const RECOMPARE_NOTICE = "Run the comparison again from this screen after an apply or rollback to verify which findings closed or recovered."
 
@@ -48,6 +48,8 @@ export interface CisRemediationRecord extends ListedRecord {
   reference: string
   /** Display name of the benchmark when the planner knew it; older records have none. */
   benchmarkName?: string | null
+  pendingAssignment?: import("../../../shared/oib/assignments").OibAssignmentSpec
+  assignmentOf?: string
   runId: string | null
   items: CisRemediationItem[]
   changeSetId: string | null
@@ -55,6 +57,7 @@ export interface CisRemediationRecord extends ListedRecord {
 }
 
 export interface PlanCisInput {
+  dialog?: boolean
   title: string
   reference: string
   benchmarkName?: string | null
@@ -62,12 +65,13 @@ export interface PlanCisInput {
   policies: unknown
   findings: Finding[]
   selectedFindingKeys?: string[]
+  createFindingKeys?: string[]
   selectedPolicyIndexes?: number[]
 }
 
-/** Refuses CIS Benchmarks work for a tenant whose current plan does not include it (Pro and MSP do). */
+/** Refuses forward changes outside the signed remediation entitlement. */
 export function requireCisBenchmarksEnabled(tenantId: string): void {
-  if (!cisBenchmarksAllowed(tenantId)) throw new PlanRequired("baselineAllPlatforms")
+  if (!cisBenchmarksAllowed(tenantId)) throw new PlanRequired("cisRemediation")
 }
 
 function loadCisRemediation(deps: FeatureDeps, tenantId: string, id: string): Stored<CisRemediationRecord> {
@@ -81,10 +85,10 @@ export type ListedCisRemediation = Omit<Stored<CisRemediationRecord>, "history">
 
 /** Every deployment of a tenant, newest first, without record history. */
 export function listCisRemediations(deps: FeatureDeps, tenantId: string): ListedCisRemediation[] {
-  return deps.records.list<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(({ history: _history, ...record }) => ({
-    ...record,
-    rollbackStatus: record.rollbackChangeSetId ? deps.records.get<ChangeSetRecord>(DOMAINS.changeSets, tenantId, record.rollbackChangeSetId)?.status ?? null : null,
-  }))
+  return deps.records.list<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(({ history: _history, ...record }) => {
+    const undo = record.rollbackChangeSetId && deps.records.get<ChangeSetRecord>(DOMAINS.changeSets, tenantId, record.rollbackChangeSetId)
+    return { ...record, rollbackStatus: !undo ? null : undo.undoIncomplete && undo.status === "applied" ? "partial" : undo.status }
+  })
 }
 
 export function getCisRemediation(deps: FeatureDeps, tenantId: string, id: string): Stored<CisRemediationRecord> {
@@ -101,6 +105,13 @@ export function syncCisRemediationOutcome(deps: FeatureDeps, tenantId: string, i
   const record = loadCisRemediation(deps, tenantId, id)
   if (!record.changeSetId) return record
   const changeSet = deps.records.get<ChangeSetRecord>(DOMAINS.changeSets, tenantId, record.changeSetId)
+  if (record.assignmentOf && changeSet?.status === "applied") {
+    const parent = loadCisRemediation(deps, tenantId, record.assignmentOf)
+    if (parent.pendingAssignment) deps.records.update<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId, parent.id, row => {
+      const { pendingAssignment: _pending, ...rest } = row
+      return rest
+    }, { actor: null, reason: "Recorded benchmark verification" })
+  }
   if (!changeSet || (changeSet.status === record.status && changeSet.summary === record.summary)) return record
   return deps.records.update<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId, id, (current) => ({ ...current, status: changeSet.status, summary: changeSet.summary }), { actor: null, reason: `Change set is ${changeSet.status}` })!
 }
@@ -188,6 +199,7 @@ export async function planCisRemediation(deps: FeatureDeps, tenantId: string, in
   const findings = Array.isArray(input.findings) ? input.findings : []
   const whole = Array.isArray(input.selectedPolicyIndexes) && input.selectedPolicyIndexes.length > 0
   const findingKeys = new Set(input.selectedFindingKeys ?? [])
+  const createKeys = new Set(input.createFindingKeys ?? [])
   if (whole && findingKeys.size) throw new FeatureError("Select either findings or whole benchmark policies, not both.")
   if (!whole && !findingKeys.size) throw new FeatureError("Select deviating findings or whole benchmark policies.")
   const type = typeForFolder("ConfigurationPolicies")!
@@ -214,7 +226,7 @@ export async function planCisRemediation(deps: FeatureDeps, tenantId: string, in
       // The same rule the per-recommendation remediation indication shows (cis-certification.ts).
       if (findingRemediation(finding.status) !== "remediable") throw new FeatureError("Only deviating findings (Different or Missing) can be remediated. Present findings need no change and Review findings need a profile choice first.")
       if (!policies[finding.policyIndex]?.settings[finding.settingIndex]) throw new FeatureError("A selected finding does not match the benchmark pack.")
-      const observed = finding.status === "Different" ? [...new Set(finding.observed.map((observation) => observation.policyId))] : []
+      const observed = finding.status === "Different" && !createKeys.has(key) ? [...new Set(finding.observed.map((observation) => observation.policyId))] : []
       // Missing settings, and a Different finding with no observation, go into the new policy of their pack policy.
       if (!observed.length) creates.set(finding.policyIndex, [...(creates.get(finding.policyIndex) ?? []), finding])
       for (const policyId of observed) {
@@ -269,7 +281,7 @@ export async function planCisRemediation(deps: FeatureDeps, tenantId: string, in
     const observedName = selected[0]!.observed.find((observation) => observation.policyId === targetId)?.policyName ?? targetId
     planned.push({
       item: { policyIndex: Math.min(...selected.map((finding) => finding.policyIndex)), policyName: names.join(", "), action: "update", targetId, targetName: String(live[type.nameKey] ?? observedName), findingKeys: selected.map((finding) => finding.key), assignedExposure: assignments.length > 0, assignmentCount: assignments.length },
-      operation: { folder: type.folder, action: "update", targetId, proposed: mergedBody(live, selected.map((finding) => policies[finding.policyIndex]!.settings[finding.settingIndex]!)), assignments: null, source: { tenantId: tenant, objectId: targetId, version: typeof live.lastModifiedDateTime === "string" ? live.lastModifiedDateTime : null, label: names.join(", ").slice(0, 200) } },
+      operation: { folder: type.folder, action: "update", targetId, cisBase: snapshotHash(type, live), cisRoots: selected.map(f => settingIdOf(policies[f.policyIndex]!.settings[f.settingIndex])!), proposed: mergedBody(live, selected.map((finding) => policies[finding.policyIndex]!.settings[finding.settingIndex]!)), assignments: null, source: { tenantId: tenant, objectId: targetId, version: typeof live.lastModifiedDateTime === "string" ? live.lastModifiedDateTime : null, label: names.join(", ").slice(0, 200) } },
     })
   }
   if (!planned.length) throw new FeatureError("The selected findings already match the benchmark in the tenant. Run the assessment again to refresh the results.", 409)
@@ -286,7 +298,7 @@ export async function planCisRemediation(deps: FeatureDeps, tenantId: string, in
   let changeSet: Stored<ChangeSetRecord>
   try {
     requireCisBenchmarksEnabled(tenantId)
-    changeSet = await createChangeSet(deps, tenant, { title: input.title, origin: { workflow: "cis-remediation", recordId: record.id }, sourceVersion: input.reference.slice(0, 2000), operations }, actor)
+    changeSet = await createChangeSet(deps, tenant, { title: input.title, dialog: input.dialog, origin: { workflow: "cis-remediation", recordId: record.id }, sourceVersion: input.reference.slice(0, 2000), operations }, actor)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     deps.records.update<CisRemediationRecord>(DOMAINS.cisRemediations, tenant, record.id, (current) => ({ ...current, status: "blocked", summary: `The change set could not be frozen: ${message}` }), { actor, reason: "Blocked: change set could not be created" })
@@ -329,20 +341,20 @@ export async function previewCisRemediation(deps: FeatureDeps, tenantId: string,
   return { deployment, changeSet: { ...preview, notice: `${OFFLINE_PREVIEW_NOTICE} ${preview.notice}` }, offlineNotice: OFFLINE_PREVIEW_NOTICE, unassignedNotice: UNASSIGNED_NOTICE, recompareNotice: RECOMPARE_NOTICE, policies }
 }
 
-export async function approveCisRemediation(deps: FeatureDeps, tenantId: string, id: string, input: { contentHash: string; targetFingerprint: string; reviewer?: string | null; note?: string | null }, actor: string | null): Promise<Stored<ChangeSetRecord>> {
+export async function approveCisRemediation(deps: FeatureDeps, tenantId: string, id: string, input: { oneClick?: boolean; contentHash: string; targetFingerprint: string; reviewer?: string | null; note?: string | null }, actor: string | null): Promise<Stored<ChangeSetRecord>> {
   requireCisBenchmarksEnabled(tenantId)
   const deployment = getCisRemediation(deps, tenantId, id)
   if (!deployment.changeSetId) throw new FeatureError("This benchmark deployment is blocked. Resolve its findings and plan again.", 409)
   return approveChangeSet(deps, tenantId, deployment.changeSetId, input, actor)
 }
 
-export async function applyCisRemediation(deps: FeatureDeps, tenantId: string, id: string, input: { contentHash: string; confirmed: boolean }, actor: string | null): Promise<{ deployment: Stored<CisRemediationRecord>; changeSet: Stored<ChangeSetRecord> }> {
+export async function applyCisRemediation(deps: FeatureDeps, tenantId: string, id: string, input: { contentHash: string; targetFingerprint?: string; linkedCheckId?: string; confirmed: boolean }, actor: string | null): Promise<{ deployment: Stored<CisRemediationRecord>; changeSet: Stored<ChangeSetRecord> }> {
   requireCisBenchmarksEnabled(tenantId)
   const deployment = getCisRemediation(deps, tenantId, id)
   if (!deployment.changeSetId) throw new FeatureError("This benchmark deployment is blocked. Resolve its findings and plan again.", 409)
   // Assignments are never copied in this flow: refuse a frozen change set that would set any.
   const changeSet = getChangeSet(deps, tenantId, deployment.changeSetId)
-  if (changeSet.operations.some((operation) => operation.setsAssignments)) throw new FeatureError("This benchmark deployment would set assignments. Plan it again; assignments are never copied in this flow.", 409)
+  if (changeSet.operations.some((operation) => operation.setsAssignments && !operation.assignmentBase)) throw new FeatureError("This benchmark deployment would set assignments. Plan it again; assignments are never copied in this flow.", 409)
   try {
     const applied = await applyChangeSet(deps, tenantId, deployment.changeSetId, input, actor)
     return { deployment: syncCisRemediationOutcome(deps, tenantId, id), changeSet: applied }
@@ -384,7 +396,7 @@ export async function previewCisRollback(deps: FeatureDeps, tenantId: string, id
   return { ...preview, recompareNotice: RECOMPARE_NOTICE }
 }
 
-export async function createCisRollback(deps: FeatureDeps, tenantId: string, id: string, input: { title?: string | null; ticket?: string | null }, actor: string | null): Promise<Stored<ChangeSetRecord>> {
+export async function createCisRollback(deps: FeatureDeps, tenantId: string, id: string, input: { acknowledged?: string; title?: string | null; ticket?: string | null }, actor: string | null): Promise<Stored<ChangeSetRecord>> {
   const changeSet = deploymentChangeSet(deps, tenantId, id)
   const rollback = await createRollbackChangeSet(deps, tenantId, changeSet.id, input, actor)
   deps.records.update<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId, id, (current) => ({ ...current, rollbackChangeSetId: rollback.id }), { actor, reason: "Created a rollback change set" })

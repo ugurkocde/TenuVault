@@ -174,3 +174,11 @@ describe("run screen phase and heading", () => {
     expect(run({ phase: "comparing", packPolicies: 0, comparedPolicies: 3 })).toBe(45)
   })
 })
+
+it("links a completed job to its own run and an older notification to the same pack", async () => {
+  const { assessmentJobLink } = await import("../src/shared/frameworks/cis-run")
+  const job = { frameworkId: "cis-benchmarks", tenantId: "example", reference: "synthetic-os 1.0 Level 2", runId: null }
+  expect(assessmentJobLink(job)).toBe("/portal/frameworks/cis-benchmarks?tenant=example&benchmark=synthetic-os&version=1.0&level=2")
+  expect(assessmentJobLink({ ...job, runId: "exact" })).toBe("/portal/frameworks/cis-benchmarks?tenant=example&run=exact")
+  expect(assessmentJobLink({ ...job, frameworkId: "custom" })).toBe("/portal/frameworks/custom?tenant=example")
+})

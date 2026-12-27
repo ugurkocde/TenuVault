@@ -20,8 +20,8 @@ export const CIS_PLAN_ADDITIONS: readonly UiKey[] = [
   uiSource("cisPreview.assessmentOfTheTenantAgainst"),
   uiSource("cisPreview.readinessPerLevelWithThe"),
   uiSource("cisPreview.manualRecommendationsAndRecommendationsMarked"),
-  uiSource("cisPreview.remediationPerRecommendationThroughA"),
   uiSource("cisPreview.pdfCsvAndJsonExports"),
+  uiSource("cisPreview.remediationPerRecommendationThroughA"),
   uiSource("cisPreview.onMspCisScoresAcross"),
 ]
 

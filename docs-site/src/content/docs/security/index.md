@@ -52,7 +52,7 @@ Backups on your device are encrypted with AES-256-GCM before they are written to
 
 ## What TenuVault the company can see
 
-TenuVault talks to tenuvault.com for license checks, the App Backup capture check, CIS Benchmarks content on Pro and Enterprise, and feedback or setup diagnostics you choose to send. [Network connections and data flows](/security/data-flows/) lists the requests in detail.
+TenuVault talks to tenuvault.com for license checks, the App Backup capture check, CIS Benchmarks content, and feedback or setup diagnostics you choose to send. Only Pro and Enterprise download CIS content. The Community preview and sample report send no CIS content requests or sign-in proof. [Network connections and data flows](/security/data-flows/) lists the requests in detail.
 
 | TenuVault can see | When |
 | --- | --- |
@@ -61,7 +61,7 @@ TenuVault talks to tenuvault.com for license checks, the App Backup capture chec
 | The client ID of your app registration | When a license key is activated or refreshed for a tenant you are signed in to, so the license can be shared with that tenant's other admins. |
 | A random installation ID | Each activation and refresh. It is generated on your machine and identifies this installation, not you. |
 | Your operating system (Windows or macOS) and the TenuVault version | When a tenant is activated, and with organization license checks. The App Backup capture check also names them, in its standard `User-Agent` header. |
-| The signed entitlement from your last license check | When you open the CIS Benchmarks page or load a benchmark on Pro or Enterprise, and when you buy during or after a trial. It contains your license key ID, the activation ID, the tenant ID, the installation ID, your plan and, where it applies, whether the audit log is included. See [CIS Benchmarks content](/security/data-flows/#cis-benchmarks-content). |
+| The signed entitlement from your last license check | When you open the CIS Benchmarks page or load a benchmark on Pro or Enterprise, and when you buy during or after a trial. It contains your license key ID, the activation ID, the tenant ID, the installation ID, your plan and, where it applies, whether the audit log and CIS remediation are included. See [CIS Benchmarks content](/security/data-flows/#cis-benchmarks-content). |
 | A Microsoft ID token for your sign-in | When a license is shared with your tenant, or when you use a license your organization shared. The token contains identity claims such as your name and user principal name. The licensing service verifies it with Microsoft's public signing keys to confirm which tenant and app registration you signed in to, and does not store it. |
 | Your public IP address | As with any web request. The licensing service uses it only to rate limit requests. |
 | That an App Backup installer capture is starting | Each time you select **Start backup** in App Backup on Windows. The request carries one random value made for it, and no Microsoft token, tenant ID, license key or installation ID. See [Capture check](/security/data-flows/#capture-check). |

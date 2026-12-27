@@ -94,7 +94,11 @@ Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://ww
 | Native framework comparisons | Yes | Yes | Yes |
 | Framework PDF reports and CSV or JSON exports (except CIS Benchmarks) | Yes | Yes | Yes |
 | Administrator-imported Microsoft, STIG and Custom comparisons | Yes | Yes | Yes |
-| [CIS Benchmarks](/baselines/cis-benchmarks/) assessments, remediation, PDF reports and CSV or JSON exports | | Yes | Yes |
+| [CIS Benchmarks](/baselines/cis-benchmarks/) assessment at all available Levels, evidence, manual steps and re-check | | Yes | Yes |
+| CIS reports, exports, history, trends, follow-up and exceptions | | Yes | Yes |
+| CIS fixes, bulk fixes, assignments and automatic re-checks | | Existing terms only | Yes |
+| CIS portfolio | | | Yes |
+| Read saved CIS results and roll back applied changes | Yes | Yes | Yes |
 | Dashboard baseline scores | | Yes | Yes |
 | Policy conflict and hygiene explorer | | Yes | Yes |
 | Baseline upgrades that keep your customizations | | Yes | Yes |
@@ -114,7 +118,7 @@ Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://ww
 | Actions across several tenants: **Backup Selected**, **Copy to other tenants instead** when restoring, **Also deploy to** in OpenIntuneBaseline | | | Yes |
 
 :::note
-Community includes New Deployment, Existing Deployment comparison, Policy Validation and deployment of new policies for every OpenIntuneBaseline platform, and framework PDF, CSV and JSON reports for every framework except CIS Benchmarks. Pro subscriptions bought before this change keep access to the audit log and the Intune audit archive until the end of their current term. After a plan ends, saved CIS Benchmarks assessments stay readable and applied CIS deployments can still be rolled back; new CIS assessments, deployments and exports need Pro or Enterprise. CIS Controls is not available yet on any plan.
+Community includes New Deployment, Existing Deployment comparison, Policy Validation and deployment of new policies for every OpenIntuneBaseline platform, and framework PDF, CSV and JSON reports for every framework except CIS Benchmarks. Pro subscriptions bought before this change keep access to the audit log and the Intune audit archive until the end of their current term. Existing Pro subscriptions with CIS remediation keep it through the current term. Community shows a CIS Benchmarks preview and a sample report. Benchmark content and assessments require Pro or Enterprise. CIS Controls is not available yet on any plan.
 :::
 
 TenuVault enforces these limits in the app itself, not just in the interface. When you try a feature your plan does not include, the app shows which plan includes it, for example: "Replacing items in place: included in TenuVault Pro and Enterprise. Upgrade on the License page." Features that need a higher plan are marked with a plan badge in the app. The badges in the sidebar follow the plan of the selected tenant once you are signed in to it. With no tenant selected, or a selected tenant you are not signed in to, they follow the license key on this computer, or Community without one. While a plan is still being checked, for example right after you sign in, no badge shows.
@@ -123,7 +127,7 @@ Actions across several tenants need the Enterprise plan on every tenant they tou
 
 ## What Pro adds
 
-Pro covers two tenants and includes daily scheduled backups, the optional [Backup Reader](/backups/backup-reader/) for scheduled backups under strict Conditional Access, custom backup history, your own Azure storage, restoring several items at once, replacing items in place, restoring assignments, directory restore for Entra ID groups, reverting drifted policies and [recovery drills](/restore/recovery-drill/) in the same tenant. It also includes dashboard baseline scores, the policy conflict and hygiene explorer, baseline upgrades that keep your customizations, Dev to Prod settings promotion, [Copy to Tenants](/copy-to-tenants/) for one target per run, scheduled health reviews, organization customizations, custom baselines and full white-label PDF reports with your logo and colors. For Dev to Prod and single-target Copy to Tenants, both tenants in the run need Pro, a Pro trial or Enterprise. Pro also restores a backup into the other tenant of the same license, as unassigned copies: both tenants are licensed by the same key, or both run a Pro trial on this computer. See [Restore to another tenant](/restore/cross-tenant/). It includes [CIS Benchmarks](/baselines/cis-benchmarks/): assessments, remediation and reports against benchmark packs delivered to licensed installations. Community keeps its existing backup, restore, drift, OpenIntuneBaseline and non-CIS framework features.
+Pro covers two tenants and includes daily scheduled backups, the optional [Backup Reader](/backups/backup-reader/) for scheduled backups under strict Conditional Access, custom backup history, your own Azure storage, restoring several items at once, replacing items in place, restoring assignments, directory restore for Entra ID groups, reverting drifted policies and [recovery drills](/restore/recovery-drill/) in the same tenant. It also includes dashboard baseline scores, the policy conflict and hygiene explorer, baseline upgrades that keep your customizations, Dev to Prod settings promotion, [Copy to Tenants](/copy-to-tenants/) for one target per run, scheduled health reviews, organization customizations, custom baselines and full white-label PDF reports with your logo and colors. For Dev to Prod and single-target Copy to Tenants, both tenants in the run need Pro, a Pro trial or Enterprise. Pro also restores a backup into the other tenant of the same license, as unassigned copies: both tenants are licensed by the same key, or both run a Pro trial on this computer. See [Restore to another tenant](/restore/cross-tenant/). It includes [CIS Benchmarks](/baselines/cis-benchmarks/): all available Levels, reports, trends, follow-up and exceptions. Community keeps its existing backup, restore, drift, OpenIntuneBaseline and non-CIS framework features.
 
 ## How tenants are counted
 

@@ -5,7 +5,7 @@ import { CheckCircle2, ChevronDown, ChevronUp, LoaderCircle, X, XCircle } from "
 import { Progress } from "~/components/ui/progress"
 import { useSelectedTenant, useTenants } from "~/contexts/TenantContext"
 import { cn } from "~/lib/utils"
-import { cisRunDisplayPhase, cisRunHeading, cisRunProgress } from "../../shared/frameworks/cis-run"
+import { assessmentJobLink, cisRunDisplayPhase, cisRunHeading, cisRunProgress } from "../../shared/frameworks/cis-run"
 import { clearFinishedBackgroundTasks, dismissBackgroundTask, noteBackgroundTaskTenant, taskHref, taskText, useBackgroundTasks } from "../lib/background-tasks"
 import { useCisJobs } from "../lib/cis-jobs"
 import { cancelDriftScan, useDriftJobs } from "../lib/drift-jobs"
@@ -196,7 +196,7 @@ export function BackgroundTasksPanel() {
       percent,
       status: job.status === "done" ? "completed" : job.status,
       startedAt: Date.parse(job.startedAt),
-      href: `/portal/frameworks/${job.frameworkId}?tenant=${job.tenantId}`,
+      href: assessmentJobLink(job),
       tenantId: job.tenantId,
     }, job.finishedAt ?? undefined)
   }

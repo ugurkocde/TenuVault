@@ -163,6 +163,7 @@ export function statusForTenant(status: LicenseStatus, tenantId: string | undefi
     ...status,
     plan: own ? tenant.plan : null,
     auditLog: own ? tenant.auditLog : undefined,
+    cisRemediation: own ? tenant.cisRemediation : undefined,
     tenantLimit: own ? tenant.tenants : null,
     trial,
     trialEndsAt: trial ? tenant.trialEndsAt ?? tenant.validUntil : null,

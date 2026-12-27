@@ -71,6 +71,9 @@ function FindingRow({ tenant, finding, readOnly, onChanged }: { tenant: Tenant; 
   const acknowledge = useMutation({ mutationFn: () => healthApi.acknowledge(tenant, finding.id), onSuccess: onChanged, onError: (error) => toast(error instanceof Error ? uiKnown(error.message) : ui("common.failed"), "error") })
   const saveOwner = useMutation({ mutationFn: () => healthApi.owner(tenant, finding.id, owner.trim() || null), onSuccess: () => { toast(ui("healthReview.ownerSaved"), "success"); onChanged() }, onError: (error) => toast(error instanceof Error ? uiKnown(error.message) : ui("common.failed"), "error") })
   const resolved = finding.state === "resolved"
+  const link = finding.link === "/portal/frameworks/cis-benchmarks" && tenant.credentials?.tenantId
+    ? finding.link + "?" + new URLSearchParams({ tenant: tenant.credentials.tenantId, ...(finding.check === "cis-readiness" ? { signal: finding.key } : {}) })
+    : finding.link
   return (
     <li className="py-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -85,7 +88,7 @@ function FindingRow({ tenant, finding, readOnly, onChanged }: { tenant: Tenant; 
         {finding.link && (
           <>
             {" "}
-            <Link to={finding.link} className="font-medium text-gray-900 underline underline-offset-2">{ui("common.open")}</Link>
+            <Link to={link} className="font-medium text-gray-900 underline underline-offset-2">{ui("common.open")}</Link>
           </>
         )}
       </p>

@@ -3,46 +3,16 @@ import type { BaselinePolicy } from "./policies"
 
 export type CisStepState = "complete" | "current" | "upcoming"
 
-export interface CisFlowStep {
-  step: 1 | 2 | 3
-  label: string
-  state: CisStepState
-}
+export type CisFlowPhase = "assess" | "understand" | "remediate" | "verify"
 
-export const CIS_FLOW_LABELS = ["Load benchmark", "Compare with tenant", "Review results"] as const
-
-/**
- * Stepper state for the CIS page, derived from whether a benchmark pack is loaded, whether an assessment exists, whether a run is active,
- * and whether setup is shown over existing results after New assessment. While a run is active step 2 is current, even when an older
- * assessment is still loaded for a re-run. In setup over results, step 1 or 2 is current by what is loaded, as without results.
- */
-export function cisFlowSteps(hasPack: boolean, hasAssessment: boolean, isRunning = false, inSetup = false): CisFlowStep[] {
-  if (isRunning) {
-    return [
-      { step: 1, label: CIS_FLOW_LABELS[0], state: hasPack ? "complete" : "upcoming" },
-      { step: 2, label: CIS_FLOW_LABELS[1], state: "current" },
-      { step: 3, label: CIS_FLOW_LABELS[2], state: "upcoming" },
-    ]
-  }
-  if (hasAssessment && !inSetup) {
-    return [
-      { step: 1, label: CIS_FLOW_LABELS[0], state: hasPack ? "complete" : "upcoming" },
-      { step: 2, label: CIS_FLOW_LABELS[1], state: "complete" },
-      { step: 3, label: CIS_FLOW_LABELS[2], state: "current" },
-    ]
-  }
-  if (hasPack) {
-    return [
-      { step: 1, label: CIS_FLOW_LABELS[0], state: "complete" },
-      { step: 2, label: CIS_FLOW_LABELS[1], state: "current" },
-      { step: 3, label: CIS_FLOW_LABELS[2], state: "upcoming" },
-    ]
-  }
-  return [
-    { step: 1, label: CIS_FLOW_LABELS[0], state: "current" },
-    { step: 2, label: CIS_FLOW_LABELS[1], state: "upcoming" },
-    { step: 3, label: CIS_FLOW_LABELS[2], state: "upcoming" },
-  ]
+export function cisFlowSteps(phase: CisFlowPhase) {
+  const phases = ["assess", "understand", "remediate", "verify"] as const
+  const current = phases.indexOf(phase)
+  return phases.map((name, index) => ({
+    step: index + 1,
+    name,
+    state: (index === current ? "current" : index < current ? "complete" : "upcoming") as CisStepState,
+  }))
 }
 
 export type CisStage = "setup" | "running" | "results"

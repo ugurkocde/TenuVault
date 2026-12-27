@@ -77,7 +77,7 @@ describe("cisSignals", () => {
     const signals = cisSignals(tenantId)
     expect(signals.length).toBeGreaterThan(0)
     const level1 = signals.find(signal => signal.key.startsWith("cis-readiness:1:"))
-    expect(level1).toMatchObject({ tenantId, source: "cis", severity: "high", state: "open", link: "/portal/frameworks/cis-benchmarks", observedAt: "2026-02-01T00:00:00.000Z", evidence: [] })
+    expect(level1).toMatchObject({ tenantId, source: "cis", severity: "high", state: "open", link: "/portal/frameworks/cis-benchmarks?tenant=" + tenantId + "&run=run-2", observedAt: "2026-02-01T00:00:00.000Z", evidence: [] })
     expect(level1?.key).toBe("cis-readiness:1:fakebook-os:9-9-9")
     expect(level1?.title).toContain("Level 1")
     expect(level1?.title).toContain("fakebook-os")

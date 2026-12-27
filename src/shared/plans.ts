@@ -19,6 +19,7 @@ export type Feature =
   | "directoryRestore"
   | "driftRevert"
   | "auditLog"
+  | "cisRemediation"
   | "baselineAllPlatforms"
   | "crossTenant"
   | "bulkActions"
@@ -52,6 +53,7 @@ export const FEATURE_PLAN: Record<Feature, Exclude<Plan, "community">> = {
   directoryRestore: "pro",
   driftRevert: "pro",
   auditLog: "msp",
+  cisRemediation: "msp",
   baselineAllPlatforms: "pro",
   crossTenant: "msp",
   bulkActions: "msp",
@@ -85,7 +87,8 @@ const FEATURE_NAMES: Record<Feature, string> = {
   directoryRestore: "Directory restore",
   driftRevert: "One click revert of drifted policies",
   auditLog: "The audit log",
-  baselineAllPlatforms: "CIS Benchmarks assessments, remediation and reports",
+  baselineAllPlatforms: "CIS Benchmarks assessments and reports",
+  cisRemediation: "CIS Benchmarks remediation",
   crossTenant: "The cross tenant dashboard",
   bulkActions: "Actions across several tenants",
   baselineScores: "Dashboard baseline scores",
@@ -121,8 +124,13 @@ export function allowsAuditLog(plan: Plan | null, auditLog: false | undefined): 
   return plan === "msp" || (plan === "pro" && auditLog !== false)
 }
 
-// A literal auditLog check needs the signed claim. Generic feature lists still use the plan matrix.
-export type PlanOnlyFeature<F extends Feature> = [F] extends ["auditLog"] ? never : F
+/** A verified Pro entitlement predating the split keeps remediation through its term. */
+export function allowsCisRemediation(plan: Plan | null, claim: false | undefined): boolean {
+  return plan === "msp" || (plan === "pro" && claim === undefined)
+}
+
+// These checks need the signed claim. Generic feature lists still use the plan matrix.
+export type PlanOnlyFeature<F extends Feature> = [F] extends ["auditLog" | "cisRemediation"] ? never : F
 
 export function allows<F extends Feature>(plan: Plan, feature: F & PlanOnlyFeature<F>): boolean {
   return RANK[plan] >= RANK[FEATURE_PLAN[feature]]

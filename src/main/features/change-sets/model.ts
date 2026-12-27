@@ -87,6 +87,10 @@ export interface ChangeOperation {
    * Whether the operation sets assignments. False leaves assignments untouched on update and
    * creates the object unassigned; assignments are only set after a separate targeting review.
    */
+  /** Assignment-only update. The merge was prepared against this exact live snapshot. */
+  cisRoots?: string[]
+  cisBase?: string
+  assignmentBase?: string
   setsAssignments: boolean
   /** sha256 of the reviewed, target-resolved assignments, null when not set. */
   assignmentsHash: string | null
@@ -153,6 +157,20 @@ export type ChangeSetStatus =
  * `proposalId` and `preChange.captureId`, so progress updates never copy it into history.
  */
 export interface ChangeSetRecord extends ListedRecord {
+  undoIncomplete?: boolean
+  dialogSession?: string
+  cisCheck?: {
+    runId: string
+    state: "pending" | "unavailable" | "checked"
+    failures?: number
+    retryAt?: number
+    reason?: "access" | "plan" | "pack" | "history" | "read"
+    historyLimit?: "count" | "size"
+    historyUpdatedAt?: string
+    findings?: Array<Pick<import("../../../shared/frameworks/policies").Finding, "key" | "settingId" | "status"> & {
+      scope: Array<Pick<import("../../../shared/frameworks/policies").Observation, "policyName" | "targeting">>
+    }>
+  }
   status: ChangeSetStatus
   kind: "change" | "rollback"
   /** The workflow that created it and its record, for example { workflow: "promotion", recordId }. */
@@ -229,7 +247,7 @@ export function contentHashOf(record: Pick<ChangeSetRecord, "kind" | "targetTena
     targetTenantId: record.targetTenantId.toLowerCase(),
     sourceTenantId: record.sourceTenantId?.toLowerCase() ?? null,
     sourceVersion: record.sourceVersion,
-    operations: record.operations.map(({ key, folder, action, targetId, name, proposedHash, setsAssignments, assignmentsHash }) => ({ key, folder, action, targetId, name, proposedHash, setsAssignments, assignmentsHash })),
+    operations: record.operations.map(({ key, folder, action, targetId, name, proposedHash, setsAssignments, assignmentsHash, assignmentBase, cisBase, cisRoots }) => ({ key, folder, action, targetId, name, proposedHash, setsAssignments, assignmentsHash, ...(assignmentBase ? { assignmentBase } : {}), ...(cisBase ? { cisBase } : {}), ...(cisRoots ? { cisRoots } : {}) })),
     dependencies: record.dependencies,
     rollbackOf: record.rollbackOf,
   })

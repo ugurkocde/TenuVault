@@ -1,13 +1,14 @@
 import { approvalSignal, approvalMessage } from "../../shared/intune/approval"
 import { assignmentEvidence, type AssignmentEvidence } from "../../shared/frameworks/evidence"
-import { loadWorkspace, saveWorkspace, deleteWorkspace, keepReadLists, pruneHistory, recordAssessment, recordCreation, workspaceCapacity, workspaceView, type FrameworkWorkspace } from "./workspaces"
+import { validWork, workKey } from "../../shared/frameworks/cis-work"
+import { loadWorkspace, saveWorkspace, deleteWorkspace, keepReadLists, pruneHistory, recordAssessment, recordCreation, workspaceCapacity, workspaceView, waitingChecks, type FrameworkWorkspace } from "./workspaces"
 import { HISTORY_FULL_MESSAGE, KEEP_NEWEST_ASSESSMENTS, MAX_WORKSPACE_HISTORY } from "../../shared/frameworks/workspace-history"
 import { tenantLabel, workspaceExportCSV, workspaceExportJSON, workspaceHistoryJSON } from "../../shared/compliance/export"
 import { createHash, randomUUID } from "node:crypto"
 import { frameworks } from "../../shared/frameworks/catalog"
 import { comparePolicies, parsePolicies, record, remediationPayload, type Assessment, type BaselinePolicy, type Finding, type LandscapePolicy, type RecordJson } from "../../shared/frameworks/policies"
 import { DELEGATED_CLIENT_SECRET } from "../../shared/constants"
-import { allows, CIS_FRAMEWORKS, type Plan } from "../../shared/plans"
+import { allowsCisRemediation, CIS_FRAMEWORKS, type Plan } from "../../shared/plans"
 import { loadNcsc } from "./ncsc"
 import { pdfBrandingFor } from "../pdf-branding"
 import { validateRecommendationList } from "../../shared/frameworks/cis-manual"
@@ -52,13 +53,18 @@ export function setInternalCisBenchmarksEnabled(value: boolean | null): void { i
  * deliberately no environment or settings fallback.
  */
 export function setInternalCisBenchmarksProvider(provider: (() => boolean) | null): void { internalCisProvider = provider }
-let cisPlanProvider: ((tenantId: string) => Plan | null) | null = null
+let remediationProvider: ((tenantId: string) => boolean) | null = null
 /**
  * Bootstrap hook wiring the CIS Benchmarks plan gate to the license service. The provider
- * returns a tenant's plan as a verified entitlement on this machine shows it, without a
+ * reads the tenant’s verified remediation entitlement without a
  * network call. Without a provider, CIS Benchmarks remediation is refused for every tenant.
  */
-export function setCisBenchmarksPlanProvider(provider: ((tenantId: string) => Plan | null) | null): void { cisPlanProvider = provider }
+export function setCisRemediationProvider(provider: ((tenantId: string) => boolean) | null): void { remediationProvider = provider }
+
+/** Adapter for plan-only fixtures representing legacy signed entitlements. */
+export function setCisBenchmarksPlanProvider(provider: ((tenantId: string) => Plan | null) | null): void {
+  setCisRemediationProvider(provider ? id => allowsCisRemediation(provider(id), undefined) : null)
+}
 let cisEntitlementProvider: ((tenantId: string) => string | null) | null = null
 /**
  * Bootstrap hook wiring CIS content delivery to the license service. The provider
@@ -87,14 +93,13 @@ export function internalCisBenchmarksEnabled(): boolean {
 }
 
 /**
- * Whether a tenant's current plan includes CIS Benchmarks (Pro or MSP). Checked by work that
+ * Whether the current entitlement includes remediation. Checked by work that
  * writes to the tenant from CIS content, before every Graph attempt, so a plan that ends during
  * a deployment stops it. The plan guard checks requests before they reach a handler.
  */
 export function cisBenchmarksAllowed(tenantId: string): boolean {
   try {
-    const plan = cisPlanProvider?.(tenantId) ?? null
-    return plan !== null && allows(plan, "baselineAllPlatforms")
+    return remediationProvider?.(tenantId) === true
   } catch {
     return false
   }
@@ -198,7 +203,7 @@ export interface LandscapeProgress { read: number; total: number; policyName: st
 /** Re-reads of one policy whose settings do not match its reported count before the read fails. */
 const SETTINGS_REREADS = 2
 
-async function landscape(token: string, onProgress?: (progress: LandscapeProgress) => void, beforeNetwork?: () => void): Promise<LandscapePolicy[]> {
+export async function landscape(token: string, onProgress?: (progress: LandscapeProgress) => void, beforeNetwork?: () => void): Promise<LandscapePolicy[]> {
   // Expanding settings severely reduces Graph's page size. Read the policy list first,
   // then each settings collection with bounded concurrency and its own continuation.
   beforeNetwork?.()
@@ -610,12 +615,23 @@ export async function handleFramework(body: RecordJson): Promise<unknown> {
   if (typeof body.action === "string" && body.action.startsWith("workspace-")) {
     if (typeof body.tenantId !== "string" || typeof body.frameworkId !== "string" || (!legacy && !frameworks.some(f => f.id === body.frameworkId))) throw new FrameworkError("Select a tenant and framework.")
     const tenantKey = body.tenantId.toLowerCase()
+    const identity = { tenantId: tenantKey, frameworkId: body.frameworkId }
+    // A reset must be able to identify dependent checks even if the workspace is unreadable.
+    if (body.action === "workspace-waiting-checks") return waitingChecks(identity)
     if (["workspace-delete", "workspace-delete-assessment", "workspace-prune-history"].includes(body.action)) {
       if (tenantWriteLabel(tenantKey) === WRITE_LABEL) throw new FrameworkError("Wait for policy creation to finish before deleting its assessment.", 409)
-      for (const [id, run] of runs) if (run.assessment.tenantId === tenantKey && run.assessment.frameworkId === body.frameworkId && (body.action === "workspace-delete" || (body.action === "workspace-delete-assessment" && id === body.runId))) runs.delete(id)
+      if (body.action !== "workspace-prune-history") {
+        const acknowledged = new Set(Array.isArray(body.checkIds) ? body.checkIds : [])
+        if (waitingChecks(identity).some(check => (body.action === "workspace-delete" || check.runId === body.runId) && !acknowledged.has(check.id))) {
+          throw new FrameworkError("A waiting re-check needs this assessment. Refresh saved assessments and confirm deletion again.", 409)
+        }
+      }
     }
-    // Deleting does not read the saved workspace first, so it also resets one that cannot be read.
-    if (body.action === "workspace-delete") { deleteWorkspace(body.tenantId, body.frameworkId); return workspaceView(loadWorkspace(body.tenantId, body.frameworkId)) }
+    if (body.action === "workspace-delete") {
+      deleteWorkspace(tenantKey, body.frameworkId)
+      for (const [id, run] of runs) if (run.assessment.tenantId === tenantKey && run.assessment.frameworkId === body.frameworkId) runs.delete(id)
+      return workspaceView(loadWorkspace(tenantKey, body.frameworkId))
+    }
     if (body.action === "workspace-open") {
       // The saved workspace and the running assessment as one consistent answer: when a job was
       // admitted or finished while the workspace was read, both are read again.
@@ -627,7 +643,25 @@ export async function handleFramework(body: RecordJson): Promise<unknown> {
         if (jobGeneration(tenantKey, frameworkId) === before || attempt >= 2) return { workspace, activeJob: running }
       }
     }
+    if (body.action === "workspace-cis-work") {
+      if (body.frameworkId !== "cis-benchmarks") throw new FrameworkError("Select a tenant and framework.")
+      const { authorizeFrameworkTenant } = await import("./native")
+      await authorizeFrameworkTenant(tenantKey, true)
+    }
     const workspace = loadWorkspace(body.tenantId, body.frameworkId)
+    if (body.action === "workspace-cis-work") {
+      const entries = workspace.history.filter(item => item.assessment.runId === body.runId)
+      const entry = entries[0]
+      const finding = entry?.assessment.findings.find(item => item.key === body.findingKey)
+      const key = entry && finding && workKey(entry.policies, finding)
+      if (!key || entries.length !== 1 || !validWork(body.work)) throw new FrameworkError("The finding could not be updated.")
+      const { owner, due, note } = body.work
+      const log = workspace.work ??= { version: 1, entries: {} }
+      if (!owner.trim() && !due && !note.trim()) delete log.entries[key]
+      else log.entries[key] = { owner: owner.trim(), due, note: note.trim() }
+      saveWorkspace(workspace)
+      return workspaceView(workspace)
+    }
     if (["workspace-pdf", "workspace-csv", "workspace-json", "workspace-cis-pdf"].includes(body.action)) {
       const exported = await exportWorkspace(body, workspace)
       if (body.save !== "dialog") return exported
@@ -652,6 +686,7 @@ export async function handleFramework(body: RecordJson): Promise<unknown> {
     } else if (body.action === "workspace-delete-assessment") {
       workspace.history = workspace.history.filter(entry => entry.assessment.runId !== body.runId)
       saveWorkspace(workspace)
+      for (const [id, run] of runs) if (run.assessment.tenantId === tenantKey && run.assessment.frameworkId === body.frameworkId && id === body.runId) runs.delete(id)
     } else if (body.action === "workspace-prune-history") {
       if (typeof body.keep !== "number" || !Number.isInteger(body.keep) || body.keep < KEEP_NEWEST_ASSESSMENTS || body.keep > MAX_WORKSPACE_HISTORY) throw new FrameworkError(`Choose how many saved assessments to keep, from ${KEEP_NEWEST_ASSESSMENTS} to ${MAX_WORKSPACE_HISTORY}.`)
       const removed = new Set(pruneHistory(workspace, body.keep))

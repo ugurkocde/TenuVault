@@ -100,7 +100,7 @@ async function renderSaved(extraHistory: (assessment: Record<string, unknown>) =
     const opening = path === "/api/frameworks" && String(init?.body).includes('"workspace-open"')
     return new Response(JSON.stringify(path === "/api/cis-remediation" ? { deployments: [] } : opening ? { workspace, activeJob: null } : workspace), { status: 200, headers: { "Content-Type": "application/json" } })
   }))
-  const container = render(createElement(MemoryRouter, { initialEntries: ["/portal/frameworks/cis-benchmarks"] },
+  const container = render(createElement(MemoryRouter, { initialEntries: ["/portal/frameworks/cis-benchmarks?view=results"] },
     createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) }))))
   await flush()
   return container
@@ -131,18 +131,19 @@ describe("CIS page numbers", () => {
   })
 
   it("marks the excluded finding, never lets a Review finding be selected and names saved runs by time and rate", async () => {
+    licenseStatus.current = { tenants: [{ tenantId, plan: "pro", entitled: true }] }
     const container = await renderSaved()
-    // The checkbox is named by the setting, not its raw id.
-    expect(container.querySelector(`input[aria-label="Select finding ${humanSettingLabel("synthetic_alpha")} from Synthetic policy"]`)).not.toBeNull()
-    const row = (settingId: string) => [...container.querySelectorAll('[aria-label="Assessment results"] summary')].find(item => item.textContent?.includes(settingId))!.closest("details")!.parentElement!
+    // Saved results cannot be selected.
+    expect(container.querySelector(`input[aria-label="Select finding ${humanSettingLabel("synthetic_alpha")} from Synthetic policy"]`)).toBeNull()
+    const row = (settingId: string) => [...container.querySelectorAll('[aria-label="Assessment results"] summary')].find(item => item.textContent?.includes(humanSettingLabel(settingId)))!.closest("details")!.parentElement!
     expect(row("synthetic_alpha").textContent).toContain("Excluded")
     expect(row("synthetic_beta").textContent).not.toContain("Excluded")
     expect(row("synthetic_gamma").textContent).not.toContain("Excluded")
-    // A Review finding has no checkbox, only a spacer of the same width, so its title lines up with the others.
+    // A Review finding has no checkbox.
     expect(container.querySelector('input[aria-label="Select finding Synthetic gamma from Synthetic policy"]')).toBeNull()
     // Present findings never get one either.
     expect(container.querySelector('input[aria-label="Select finding Synthetic beta from Synthetic policy"]')).toBeNull()
-    for (const id of ["synthetic_beta", "synthetic_gamma"]) expect(row(id).firstElementChild?.matches('span[aria-hidden="true"].w-4.shrink-0')).toBe(true)
+
     const saved = container.querySelector('[aria-label="Saved assessment history"]')!
     // The reference already names the Level, so the row shows the rate once.
     expect(saved.textContent).toContain("synthetic-os 9.9.9 Level 1 · 33.3% · 3 findings")
@@ -189,12 +190,18 @@ describe("CIS page numbers", () => {
     expect(viewButtons(twins)).toEqual([{ shown: false, disabled: false }, { shown: false, disabled: false }])
   })
 
-  it("lines up finding titles, marks the shown saved run and shows Portfolio as a titled card", async () => {
+  it("keeps saved findings available without Enterprise portfolio access", async () => {
     const container = await renderSaved()
-    // Every status badge has one fixed width with centered text, so the titles after it start at the same place.
-    const badges = [...container.querySelectorAll('[aria-label="Assessment results"] section summary > span:first-child')]
-    expect(badges.map(badge => badge.textContent)).toEqual(["Missing", "Present", "Review"])
-    for (const badge of badges) expect([badge.classList.contains("w-[5.5rem]"), badge.classList.contains("text-center")]).toEqual([true, true])
+    expect(container.querySelector('details[aria-label="Portfolio"]')).toBeNull()
+    expect(container.querySelector("#cis-results-header")).not.toBeNull()
+  })
+
+  it("lines up finding titles, marks the shown saved run and shows Portfolio as a titled card", async () => {
+    licenseStatus.current = { tenants: [{ tenantId, plan: "msp", entitled: true }] }
+    const container = await renderSaved()
+    const rows = [...container.querySelectorAll('[aria-label="Assessment results"] details.group > summary')]
+    expect(rows.map(row => row.children[1]?.firstElementChild?.textContent)).toEqual(["Missing", "Present", "Review"])
+    expect(rows.every(row => row.classList.contains("grid"))).toBe(true)
     // The saved run on screen is marked Shown; showing it again is unavailable with the reason, Delete stays.
     const saved = container.querySelector('[aria-label="Saved assessment history"]')!
     const row = saved.querySelector(".border-t")!
@@ -205,6 +212,7 @@ describe("CIS page numbers", () => {
     expect(view.getAttribute("aria-label")).toBe("View read-only, already shown")
     expect([...row.querySelectorAll("button")].find(item => item.textContent === "Delete")?.disabled).toBe(false)
     // Portfolio is a collapsed card with a heading and one line on what it shows.
+    await act(async () => { [...container.querySelectorAll("button")].find(item => item.textContent === "CIS Benchmarks ›")!.click() })
     const portfolio = container.querySelector('details[aria-label="Portfolio"]') as HTMLDetailsElement
     expect(portfolio.open).toBe(false)
     expect(portfolio.className).toContain("rounded-3xl")

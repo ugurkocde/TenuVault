@@ -72,7 +72,7 @@ describe("CIS remediation history", () => {
     expect(state("applied")).toMatchObject({ label: "rolled back", rollback: null })
     expect(state("rejected")).toMatchObject({ label: "applied", rollback: { label: "rollback rejected" } })
     expect(state("failed")).toMatchObject({ label: "applied", rollback: { label: "rollback failed" } })
-    expect(state("partial")).toMatchObject({ label: "applied", rollback: { label: "rollback failed" } })
+    expect(state("partial")).toMatchObject({ label: "applied", rollback: { label: "partly undone" } })
     for (const pending of ["in-review", "approved", "stale", "applying", "uncertain", null]) expect(state(pending).rollback?.label).toBe("rollback pending")
     expect(state(null, null)).toMatchObject({ label: "applied", rollback: null })
   })
@@ -125,7 +125,7 @@ describe("CIS remediation history", () => {
     await act(async () => { (rows[0] as HTMLButtonElement).click() })
     await flush()
     expect(calls.find((call) => call.action === "get")?.body).toMatchObject({ id: NEWER, tenantId: TENANT_ID })
-    expect(container.textContent).toContain("Preview rollback")
+    expect([...container.querySelectorAll("button")].map(button => button.textContent?.trim())).toContain("Undo")
     expect(container.textContent).toContain("Rollback of Remediate benchmark findings")
   })
 
