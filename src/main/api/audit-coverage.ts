@@ -15,7 +15,7 @@ export function auditCoverage(entries: AuditLogEntry[], meta: Partial<Facts> & {
 }
 
 type Service = Omit<NonNullable<Facts["service"]>, "lastCopy"> & { instance?: string }
-type Cloud = NonNullable<Facts["cloud"]> & { link?: string }
+type Cloud = NonNullable<Facts["cloud"]> & { link?: string; receiptGap?: boolean }
 const now = () => new Date().toISOString()
 const valid = (count: unknown): count is number => Number.isSafeInteger(count) && Number(count) >= 0
 const timestamp = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value))
@@ -156,7 +156,8 @@ class AuditFacts {
     const old = this.read<Cloud>(key)
     const previous = typeof old?.linked === "boolean" && knownQueue(old) ? old : undefined
     if (previous?.linked && previous.link !== link && (previous.waiting !== 0 || previous.scanPartial)) {
-      this.gap(id, "cloud", previous.waiting || null)
+      const remaining = previous.waiting ? previous.waiting - (previous.receiptGap ? 1 : 0) : null
+      if (remaining !== 0) this.gap(id, "cloud", remaining)
     }
     const cloud = link ? previous?.link === link ? previous : { ...unknownQueue, linked: true, link }
       : previous && { ...previous, linked: false, readable: false, link: undefined }
@@ -168,14 +169,16 @@ class AuditFacts {
     if (!cloud) return
     const status = account && await read?.(account).catch(() => null)
     const current = this.cloudLink(id).cloud
-    const publicFacts = ({ link: _link, ...facts }: Cloud) => facts
+    const publicFacts = ({ link: _link, receiptGap: _receiptGap, ...facts }: Cloud) => facts
     if (cloud.link !== current?.link) return current && publicFacts({ ...current, readable: false })
     cloud.readable = !!status && valid(status.auditPending)
-    if (status && status.auditReceiptFailed && status.lastRunAt && Number.isFinite(Date.parse(status.lastRunAt))) {
-      this.gap(id, "cloud", 1, { count: 1, first: status.lastRunAt, last: status.lastRunAt })
+    const receiptGap = status && status.auditReceiptFailed && status.auditPending !== 0 && timestamp(status.lastRunAt) ? status.lastRunAt : undefined
+    if (receiptGap) {
+      this.gap(id, "cloud", 1, { count: 1, first: receiptGap, last: receiptGap })
     }
     if (status && cloud.readable) {
       // The replay total already includes older receipts, even on a partial scan.
+      cloud.receiptGap = !!receiptGap
       cloud.waiting = status.auditPending!
       cloud.scanPartial = status.auditScanIncomplete
       cloud.olderUnchecked = status.auditOlderUnchecked

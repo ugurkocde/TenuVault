@@ -174,6 +174,8 @@ describe("Cloud audit contract", () => {
     page503: RestartRun
     pageCancelled: RestartRun
     privateList: RestartRun
+    receiptDenied: RestartRun
+    receiptAndWriteDenied: RestartRun
     auditWriteDenied: RestartRun
     identity: { token: string; calls: number }
     transport: { budgeted: number; unbudgeted: number }
@@ -348,6 +350,28 @@ describe("Cloud audit contract", () => {
     expect(restartCases().identity).toEqual({ token: "token", calls: 3 })
     expect(restartCases().transport).toEqual({ budgeted: 1, unbudgeted: 3 })
   }, 60_000)
+
+  it.runIf(Boolean(pwsh)).each([["receiptDenied", 0], ["receiptAndWriteDenied", 1]] as const)(
+    "counts a missing receipt only when direct delivery failed (%s)", async (scenario, pending) => {
+      const { parseCloudStatus } = await import("../src/shared/cloud-backup")
+      const { auditFacts, saveCloudLink } = await import("../src/main/api/audit-coverage")
+      const { memoryStore } = await import("./helpers")
+      const run = restartCases()[scenario]
+      const status = parseCloudStatus(JSON.parse(run.blobs[statusUri]!), TENANT, auditStatus(run))
+      expect(status).toMatchObject({ auditReceiptFailed: true, auditPending: pending })
+      expect(auditFiles(run)).toHaveLength(1 - pending)
+      const store = memoryStore()
+      const key = "renderer.tenuvault_cloud_backup_" + TENANT
+      saveCloudLink(store, key, JSON.stringify({ tenantId: TENANT, linked: true, storageAccount: "stcontoso" }))
+      const facts = auditFacts(store)
+      await facts.cloud(TENANT, async () => status)
+      const gaps = facts.gaps(TENANT)
+      expect(gaps).toHaveLength(pending)
+      saveCloudLink(store, key, null)
+      // Denied receipt access also leaves older receipts unchecked on unlink.
+      if (pending) expect(facts.gaps(TENANT)).toEqual(gaps)
+      else expect(facts.gaps(TENANT)).toMatchObject([{ source: "cloud", count: null, range: null }])
+    }, 60_000)
 
   it.runIf(Boolean(pwsh))("keeps the runbook pending lower bound when older receipts are unchecked", async () => {
     const { parseCloudStatus } = await import("../src/shared/cloud-backup")

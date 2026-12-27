@@ -160,3 +160,13 @@ it("writes one human readable multiline Coverage cell with UTC dates", () => {
   expect(csv).toContain("Known gap: Azure Automation, at least 3 entries, time unknown, noticed 10 Sept 2026 00:00 UTC, accepted by Alex")
   expect(csv).not.toContain("knownGaps")
 })
+
+it.each([true, false])("deducts only the current status receipt gap on unlink (same status %s)", async same => {
+  const { store, sink } = setup()
+  const key = "renderer.tenuvault_cloud_backup_" + tenant
+  saveCloudLink(store, key, JSON.stringify({ tenantId: tenant, linked: true, storageAccount: "shared" }))
+  await sink.coverage(tenant, "shared", async () => ({ auditPending: 3, auditReceiptFailed: true, lastRunAt: time }))
+  if (!same) await sink.coverage(tenant, "shared", async () => ({ auditPending: 3, lastRunAt: later }))
+  saveCloudLink(store, key, null)
+  expect((await sink.coverage(tenant, "shared")).knownGaps?.map(row => row.count)).toEqual([1, same ? 2 : 3])
+})
