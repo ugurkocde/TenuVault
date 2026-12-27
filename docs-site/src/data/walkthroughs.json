@@ -647,6 +647,18 @@
       "transcriptMarkdown": "# Check recovery readiness\n\n**00:00:02.400** Open Restore in Backup & Restore.\n\n**00:00:05.667** Choose the backup you want to check.\n\n**00:00:09.133** Expand Recovery readiness.\n\n**00:00:12.300** This policy can be restored automatically.\n\n**00:00:16.167** This app needs a manual step.\n\n**00:00:19.167** Recover the original installer.\n\n**00:00:22.300** Look for missing object mappings.\n\n**00:00:25.567** Upload the installer again in Intune.\n",
       "videoSha256": "8b9617375b56285f2dd4b2f21d2176ddd5726af4020fe9e9025d446c9f895388",
       "publishedAt": "2026-12-27T22:16:38.207Z"
+    },
+    {
+      "id": "FV-64",
+      "title": "Create your own app registration",
+      "docsFile": "src/content/docs/getting-started/app-registration.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-64-app-registration/a53e50659cec2a1c/fv-64-app-registration.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-64-app-registration/a53e50659cec2a1c/fv-64-app-registration-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-64-app-registration/a53e50659cec2a1c/fv-64-app-registration.vtt",
+      "transcriptMarkdown": "# Create your own app registration\n\n**00:00:02.400** Choose Your own app registration.\n\n**00:00:05.667** Expand What the setup does.\n\n**00:00:08.833** Review how delegated access works.\n\n**00:00:12.167** Check the two setup permissions.\n\n**00:00:15.367** Select Set up with Microsoft sign-in.\n\n**00:00:18.900** Use an admin account in the browser.\n\n**00:00:22.367** TenuVault creates the registration.\n\n**00:00:25.767** Setup grants tenant-wide admin consent.\n\n**00:00:29.433** Wait for Microsoft to accept sign-ins.\n\n**00:00:33.033** Confirm TenuVault can read Intune.\n\n**00:00:36.367** Continue to Storage.\n\n**00:00:39.533** You can now choose where to save backups.\n",
+      "videoSha256": "a53e50659cec2a1cf91b1655a70121744f8c8f09642d83f309efd9e152ad20ad",
+      "publishedAt": "2026-12-27T22:11:06.650Z"
     }
   ]
 }
