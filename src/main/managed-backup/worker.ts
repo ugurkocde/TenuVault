@@ -221,9 +221,10 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     const operator = access(actor)
     mark?.("authorize")
     const action = request.action
-    if (action !== "read" && action !== "discard" && !proof(token)) throw new Error("Activate Pro or Enterprise on this tenant first.")
+    if (action !== "read" && action !== "discard" && action !== "recoverAudit" && !proof(token)) throw new Error("Activate Pro or Enterprise on this tenant first.")
     const operation = action !== "read" && !(action === "index" && request.before) && db.prepare("INSERT INTO operations(actor,action) VALUES(?,?)").run(actor, action)
     mark?.("execute")
+    let recoveryFailed: number | undefined
     let file: string | undefined
     let index
     if (action === "index") {
@@ -246,7 +247,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       interrupted = false
     } else if (action === "recoverAudit") {
       await delivery
-      await audit.recoverToCurrent()
+      recoveryFailed = (await audit.recoverToCurrent()).failed
     } else if (action === "retryCopies") {
       if (!destinationId || transfer || running) throw new Error("Wait for the current transfer.")
       queue.retry(destinationId, tenant)
@@ -316,7 +317,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       })),
       savedKey, secondaryId: destinationId,
       destination: location?.kind === "folder" ? location.root : location ? "s3://" + location.bucket + "/" + location.prefix : undefined,
-      auditFailure: audit.failure(), auditPending: audit.pending(), stagingPending,
+      recoveryFailed, auditFailure: audit.failure(), auditPending: audit.pending(), stagingPending,
       transferring: !!transfer, copies, pending: unfinishedCopies(copies),
       last: JSON.parse(state.get("last") ?? "null") ?? undefined, interrupted, running,
       expires: license ? new Date(license.exp * 1000).toISOString() : undefined,

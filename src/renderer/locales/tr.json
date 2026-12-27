@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Mevcut Microsoft oturumunuz otomatik olarak kullanılır."
   },
   "audit": {
+    "recoveryFailed": "Kurtarmadan sonra bekleyen kayıtlar: {{total}}",
     "neverCopied": "Hizmet kayıtları henüz kopyalanmadı",
     "copyUntil": "Hizmet kayıtları {{time}} tarihine kadar kopyalandı",
     "writeFailed": "Yazma başarısız",
@@ -312,7 +313,7 @@
     "unassignedHistory": "Kiracıya atanmamış · Tüm tarihler · Dışa aktarılmaz",
     "recordingFailed": "Kayıt başarısız. Bazı kayıtlar kuyruğa alınamadı.",
     "serviceIncomplete": "Hizmet geçmişi eksik. Kurtarma anahtarını kontrol edip yeniden kopyalayın.",
-    "recoverExplain": "Bekleyen kayıtlar geçerli depoya gönderilsin mi? Taşınan kayıtlarda özgün hesap belirtilir.",
+    "recoverExplain": "Bekleyen kayıtlar geçerli depoya gönderilsin mi? Taşınan kayıtlarda özgün hesap belirtilir. Çalışma durumu belirsiz kalabilir.",
     "recoverService": "Bekleyen kayıtları kurtar",
     "storageRetention": "Depolama ve saklama",
     "latest": "Son yedekleme",

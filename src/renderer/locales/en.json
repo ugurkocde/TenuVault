@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Your existing Microsoft session is used automatically."
   },
   "audit": {
+    "recoveryFailed": "Entries still waiting after recovery: {{total}}",
     "neverCopied": "Service entries not copied yet",
     "copyUntil": "Service entries copied up to {{time}}",
     "writeFailed": "Write failed",
@@ -312,7 +313,7 @@
     "unassignedHistory": "Not assigned to a tenant · All dates · Excluded from exports",
     "recordingFailed": "Recording failed. Some entries could not be queued.",
     "serviceIncomplete": "Service history could not be fully copied. Check the recovery key and copy history again.",
-    "recoverExplain": "Send undelivered entries to current storage? Each moved entry names its original account.",
+    "recoverExplain": "Send undelivered entries to current storage? Each moved entry names its original account. A run may remain Uncertain.",
     "recoverService": "Recover waiting entries",
     "storageRetention": "Storage and retention",
     "latest": "Latest backup",

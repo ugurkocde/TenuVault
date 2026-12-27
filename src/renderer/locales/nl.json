@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Uw bestaande Microsoft-sessie wordt automatisch gebruikt."
   },
   "audit": {
+    "recoveryFailed": "Vermeldingen in wachtrij na herstel: {{total}}",
     "neverCopied": "Servicevermeldingen nog niet gekopieerd",
     "copyUntil": "Servicevermeldingen gekopieerd tot {{time}}",
     "writeFailed": "Schrijven mislukt",
@@ -312,7 +313,7 @@
     "unassignedHistory": "Niet aan een tenant toegewezen · Alle datums · Uitgesloten van exports",
     "recordingFailed": "Registratie mislukt. Sommige vermeldingen konden niet in de wachtrij worden gezet.",
     "serviceIncomplete": "Servicegeschiedenis onvolledig. Controleer de herstelsleutel en kopieer opnieuw.",
-    "recoverExplain": "Wachtende vermeldingen naar de huidige opslag sturen? Elke verplaatste vermelding noemt het oorspronkelijke account.",
+    "recoverExplain": "Wachtende vermeldingen naar de huidige opslag sturen? Elke verplaatste vermelding noemt het oorspronkelijke account. Een uitvoering kan onzeker blijven.",
     "recoverService": "Wachtende vermeldingen herstellen",
     "storageRetention": "Opslag en bewaartermijn",
     "latest": "Laatste back-up",

@@ -911,3 +911,24 @@ it("tries the bound service account even beyond a normal retry batch", async () 
   expect(targets).toHaveLength(101)
   expect(new Set(targets)).toEqual(new Set(["audittest.blob.core.windows.net"]))
 })
+
+it("continues after one failed service recovery and identifies the delivering reader", async () => {
+  const state = memoryStore()
+  const remote = storage()
+  const reader = { mode: "app-only" as const, registrationId: registration, storage: async () => "storage", graph: async () => "" }
+  const service = managedAudit(state, tenantId, storageAccountName, "1.0", fetch, () => reader)
+  const run = { id: randomUUID(), tenantId, storageAccountName, status: "Completed" as const, progress: 100,
+    progressMessage: "", log: [], startTime: new Date().toISOString() }
+  remote.deny()
+  for (let i = 0; i < 2; i++) service.callbacks.onFinished!({ ...run, id: randomUUID() }, { tenantId, storageAccountName, clientId: registration }, reader)
+  await new Promise(resolve => setImmediate(resolve))
+  remote.allow()
+  const replacement = randomUUID()
+  const bad = pendingEvents(storageAccountName)[0]!.id
+  const next = managedAudit(state, tenantId, storageAccountName, "1.0",
+    (url, init) => String(url).includes(bad) ? Promise.resolve(new Response(null, { status: 403 })) : fetch(url, init),
+    () => ({ ...reader, registrationId: replacement }))
+  expect(await next.recoverToCurrent()).toEqual({ failed: 1 })
+  expect(next.pending()).toBe(1)
+  expect([...remote.blobs.values()][0]!.body).toContain(replacement)
+})

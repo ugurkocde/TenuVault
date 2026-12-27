@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Ihre vorhandene Microsoft-Sitzung wird automatisch verwendet."
   },
   "audit": {
+    "recoveryFailed": "Nach Wiederherstellung ausstehende Einträge: {{total}}",
     "neverCopied": "Diensteinträge noch nicht kopiert",
     "copyUntil": "Diensteinträge kopiert bis {{time}}",
     "writeFailed": "Schreiben fehlgeschlagen",
@@ -312,7 +313,7 @@
     "unassignedHistory": "Keinem Mandanten zugeordnet · Alle Zeiträume · Vom Export ausgeschlossen",
     "recordingFailed": "Aufzeichnung fehlgeschlagen. Einige Einträge konnten nicht vorgemerkt werden.",
     "serviceIncomplete": "Dienstverlauf unvollständig. Wiederherstellungsschlüssel prüfen und erneut kopieren.",
-    "recoverExplain": "Nicht zugestellte Einträge an den aktuellen Speicher senden? Jeder verschobene Eintrag nennt das ursprüngliche Konto.",
+    "recoverExplain": "Nicht zugestellte Einträge an den aktuellen Speicher senden? Jeder verschobene Eintrag nennt das ursprüngliche Konto. Ein Lauf kann den Status „Ungewiss“ behalten.",
     "recoverService": "Wartende Einträge wiederherstellen",
     "storageRetention": "Speicher und Aufbewahrung",
     "latest": "Letzte Sicherung",

@@ -2870,7 +2870,7 @@ async function bootstrap(): Promise<void> {
     if (process.platform !== "win32" || __TV_LAB_BUILD__) throw new Error("Shared scheduling requires a Windows installation.")
     const id = connectedTenant(tenant).toLowerCase()
     const token = license.entitlementToken(id)
-    if (!token && action.action !== "read" && action.action !== "discard") throw new Error("Activate Pro or Enterprise for this tenant first.")
+    if (!token && action.action !== "read" && action.action !== "discard" && action.action !== "recoverAudit") throw new Error("Activate Pro or Enterprise for this tenant first.")
     const send = (request: ManagedAction) => request.action === "save"
       ? auditChange([id], "Change shared schedule and retention", () => managed.request(id, request, token))
       : managed.request(id, request, token)

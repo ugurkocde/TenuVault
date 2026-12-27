@@ -61,17 +61,25 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
       await this.retry(true)
       // A checkpoint whose old manifest cannot be read retains its uncertain outcome.
       await sink.recoverBackups(async (_binding, entry) => entry)
+      let failed = 0
       for (const originalAccount of queuedAccounts()) {
         for (const entry of pendingEvents(originalAccount)) {
           if (entry.user.tenantId !== tenant) continue
-          const service = new AuditStorageService({ storageAccountName: account, fetch,
-            provisionContainer: local, accessToken: local ? "" : await reader().storage() })
-          await service.deliver(originalAccount === account ? entry : {
-            ...entry, details: { ...entry.details, originalAccount },
-          })
-          if (originalAccount !== account) acknowledgeEvent(originalAccount, entry.id)
+          try {
+            const tokens = local ? undefined : reader()
+            const service = new AuditStorageService({ storageAccountName: account, fetch,
+              provisionContainer: local, accessToken: tokens ? await tokens.storage() : "" })
+            const moved = originalAccount === account ? entry : {
+              ...entry, details: { ...entry.details, originalAccount: entry.details?.originalAccount ?? originalAccount },
+            }
+            if (tokens?.registrationId && entry.job?.producer === "backup-reader" && tokens.registrationId !== entry.job.registrationId) {
+              await service.deliverReaderAsAdmin(moved, { ...actor, id: tokens.auditUser?.id ?? tokens.registrationId })
+            } else await service.deliver(moved)
+            if (originalAccount !== account) acknowledgeEvent(originalAccount, entry.id)
+          } catch { failed++ }
         }
       }
+      return { failed }
     },
     async retry(all = false) {
       try {

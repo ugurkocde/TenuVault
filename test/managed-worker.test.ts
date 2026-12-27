@@ -299,6 +299,8 @@ it("retries audit delivery with no entitlement while backups remain paused", asy
     worker.activate()
     await new Promise(resolve => setImmediate(resolve))
     expect(retry).toHaveBeenCalledOnce()
+    const recovered = await worker.dispatch("S-1-5-21", { request: { action: "recoverAudit" } })
+    expect(recovered.status.recoveryFailed).toBe(0)
   } finally {
     retry.mockRestore()
     await worker.stop()
