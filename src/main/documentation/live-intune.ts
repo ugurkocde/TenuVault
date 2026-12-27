@@ -208,8 +208,10 @@ export async function collectIntune(reader: LiveReader): Promise<DocumentSection
       for (const item of projected.items) {
         const source = byId.get(item.id)
         if (item.name === "Name not captured") item.name = label
-        if (source) enrich(folder, source, item)
-        else warn()
+        if (source) {
+          enrich(folder, source, item)
+          if (item.omitted) warn()
+        } else warn()
         section.items.push(item)
       }
     } catch (error) {

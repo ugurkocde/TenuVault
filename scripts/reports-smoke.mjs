@@ -4,7 +4,7 @@ import { deepStrictEqual } from "node:assert"
 const tenantId = "11111111-1111-1111-1111-111111111111"
 
 // Runs in the outer renderer. Only the child running the built UI sees the fixture.
-async function mount(plan, tenantId) {
+async function mount(plan, tenantId, route = "reports") {
   const tenant = {
     id: 1, name: "Contoso Reports", domain: "reports.example.test", tags: [], status: "healthy",
     credentials: { tenantId, appId: "22222222-2222-2222-2222-222222222222", clientSecret: "fixture" },
@@ -37,7 +37,7 @@ async function mount(plan, tenantId) {
       input.dispatchEvent(new win.Event(select ? "change" : "input", { bubbles: true }))
     },
   }
-  frame.contentWindow.location.hash = plan === "msp" ? "#/portal/documentation/evidence" : "#/portal/reports"
+  frame.contentWindow.location.hash = "#/portal/" + route
   frame.contentWindow.tenuvault = {
     ...real,
     auth: { ...real.auth, onSignInRequired: () => () => {}, accounts: async () => [{ tenantId, name: "Alex" }] },
@@ -134,7 +134,7 @@ export async function checkReports({ check, evaluate, waitForCondition, screensh
     await run(`${link}.click()`)
     await expect(`${link}?.getAttribute("aria-current") === "page"`, `${route} did not open`)
   }
-  for (const plan of ["community", "pro"]) {
+  for (const plan of ["community", "pro", "msp"]) {
     await check(`Documentation hub on ${plan}`, async () => {
       await evaluate(`(${mount})(${JSON.stringify(plan)}, ${JSON.stringify(tenantId)})`)
       await expect('f.doc.querySelector("h1")?.textContent === "Reports"', "missing separate Reports screen")
@@ -153,9 +153,11 @@ export async function checkReports({ check, evaluate, waitForCondition, screensh
       const search = `f.doc.querySelector('fieldset input[type="search"]')`
       await run(`f.change(${search}, "Require MFA")`)
       await click("Select all shown")
-      await click("Create PDF")
-      await expect('f.doc.body.innerText.includes("Document saved.")', "document was not saved")
-      deepStrictEqual(await run("f.saves[0].slice(0,3)"), ["live-" + plan, [30], "pdf"])
+      for (const [index, label, format] of [[0, "Create PDF", "pdf"], [1, "Create Word document", "docx"]]) {
+        await click(label)
+        await expect(`f.saves.length === ${index + 1} && f.doc.body.innerText.includes("Document saved.")`, `${format} was not saved`)
+        deepStrictEqual(await run(`f.saves[${index}].slice(0,3)`), ["live-" + plan, [30], format])
+      }
       assert(!await run("f.previews.length || f.reads.length"), "documentation touched backup reports")
       await run(`f.change(${search}, "LongName")`)
       await expect('f.doc.body.innerText.includes("LongName")', "search failed")
@@ -197,7 +199,7 @@ export async function checkReports({ check, evaluate, waitForCondition, screensh
     await evaluate("window.__reports?.frame.remove(); delete window.__reports")
   }
   await check("Reports Enterprise period evidence from the former Documentation URL", async () => {
-    await evaluate(`(${mount})("msp", ${JSON.stringify(tenantId)})`)
+    await evaluate(`(${mount})("msp", ${JSON.stringify(tenantId)}, "documentation/evidence")`)
     await expect('f.doc.querySelectorAll("input[type=date]").length === 2', "evidence date range missing")
     assert(await run('f.link("reports/evidence")?.getAttribute("aria-current") === "page" && f.link("reports")?.getAttribute("aria-current") === "page"'), "legacy link did not open the evidence tab")
     await run('f.change(f.doc.querySelectorAll("input[type=date]")[0], "2026-11-01")')

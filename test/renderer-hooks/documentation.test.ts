@@ -47,7 +47,7 @@ const live: LivePreview = {
   handle: "live", collectedAt: "2026-03-01T10:00:00Z",
   sections: [
     { workload: "intune", label: "Settings Catalog", status: "complete", warnings: [], items: [
-      { index: 0, name: "Windows Hello", settings: 6, assignments: 1 },
+      { index: 0, name: "Windows Hello", settings: 6, assignments: 1, omitted: 3 },
       { index: 1, name: "Phone security", settings: 2, assignments: 2 },
     ] },
     { workload: "entra", label: "Conditional Access", status: "partial", warnings: ["Read denied"], items: [
@@ -104,6 +104,7 @@ it("lets Community document current configurations without consulting backups or
   await click(button("Clear"))
   expect(button("Create PDF").disabled).toBe(true)
   await change(host.querySelector('input[type="search"]')!, "hello")
+  expect(host.textContent).toContain("Top-level properties omitted · 3")
   await click(button("Select all shown"))
   await click(button("Create PDF"))
   expect(api.exportLive).toHaveBeenCalledWith("live", [0], "pdf", expect.any(String))

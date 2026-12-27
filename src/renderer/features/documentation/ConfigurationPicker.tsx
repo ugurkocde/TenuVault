@@ -57,6 +57,7 @@ function SectionRow({ section, selected, onChange, matching }: Picker & { sectio
           <span className="min-w-0 flex-1">
             <span className="block">{item.name}</span>
             <span className="mt-1 block text-xs text-muted-foreground">{ui("documentation.details", { fields: item.settings, assignments: item.assignments })}</span>
+            {!!item.omitted && <span className="mt-1 block text-xs text-amber-700 dark:text-amber-400">{uiKnown("Top-level properties omitted")} · {item.omitted}</span>}
           </span>
         </label>)}
       {limit < section.items.length && <Button variant="ghost" size="sm" onClick={() => setLimit(limit + 50)}>{ui("documentation.showMore")}</Button>}

@@ -10053,6 +10053,7 @@
       "thisTenantIsNotCovered": "Deze tenant valt niet onder het actieve abonnement.",
       "tooManyConfigurationsLoadOne": "Te veel configuraties. Laad één workload tegelijk.",
       "tooManyRetainedBackupsReview": "Er zijn te veel back-ups bewaard. Controleer de bewaarinstellingen van de tenant.",
+      "topLevelPropertiesOmitted": "Weggelaten eigenschappen op het hoogste niveau",
       "trustCompliantDevices": "Compatibele apparaten vertrouwen",
       "trustHybridJoinedDevices": "Hybride gekoppelde apparaten vertrouwen",
       "trustMultifactorAuthentication": "Meervoudige verificatie vertrouwen",

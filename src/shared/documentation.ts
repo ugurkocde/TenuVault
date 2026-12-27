@@ -3,6 +3,8 @@ export type DocumentFormat = "pdf" | "docx"
 export interface DocumentItem {
   id: string
   name: string
+  /** Count of configured top-level properties omitted from a live export. */
+  omitted?: number
   fields: Array<{
     label: string
     value: string
@@ -105,7 +107,7 @@ export interface LivePreview {
     label: string
     status: DocumentSection["status"]
     warnings: string[]
-    items: Array<{ index: number; name: string; settings: number; assignments: number }>
+    items: Array<{ index: number; name: string; settings: number; assignments: number; omitted?: number }>
   }>
 }
 export interface LiveProgress { job: string; workload: Workload; label: string }

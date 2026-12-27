@@ -6,11 +6,12 @@ import JSZip from "jszip"
 import { expect, it, onTestFinished, vi } from "vitest"
 import { DocumentationService } from "../src/main/documentation/service"
 import { liveReader } from "../src/main/documentation/live-reader"
+import type { Plan } from "../src/shared/plans"
 import type { GraphCall } from "../src/portal/lib/policies/graph-restore"
 import { fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
 
 const secret = "PRIVATE_PAYLOAD"
-function fixture() {
+function fixture(plan: Plan = "community") {
   const dir = mkdtempSync(join(tmpdir(), "tv-config-"))
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
   const graph = vi.fn<GraphCall>(async (_method, path): ReturnType<GraphCall> => {
@@ -31,9 +32,9 @@ function fixture() {
   const api = vi.fn()
   const profile = fakeDeps().tenant(TENANT_A)!
   const printPdf = vi.fn(async () => Buffer.from("%PDF-test"))
-  const deps = fakeDeps({ plans: { [TENANT_A]: "community" }, graph: () => graph, api, printPdf,
+  const deps = fakeDeps({ plans: { [TENANT_A]: plan }, graph: () => graph, api, printPdf,
     tenant: id => id === TENANT_A ? { ...profile, storageAccountName: "" } : null,
-    pdfBranding: vi.fn(),
+    pdfBranding: vi.fn(async () => ({ companyName: "Contoso Consulting" })),
   })
   const destination = vi.fn(async (name: string): Promise<string | undefined> => join(dir, name))
   const service = new DocumentationService({
@@ -44,8 +45,8 @@ function fixture() {
   return { service, graph, api, deps, destination, output, dir, printPdf }
 }
 
-it("exports selected live values without a backup, a storage account or any Graph requests at save time", async () => {
-  const { service, graph, api, deps, destination, printPdf, output } = fixture()
+it.each(["community", "pro", "msp"] as const)("%s exports live PDF and Word without backups, storage or Graph requests at save time", async plan => {
+  const { service, graph, api, deps, destination, printPdf, output } = fixture(plan)
   const progress = vi.fn()
   const job = randomUUID()
   const live = await service.collect(TENANT_A, ["intune", "entra"], job, progress)
@@ -60,11 +61,13 @@ it("exports selected live values without a backup, a storage account or any Grap
   const mfa = items.find(item => item.name === "MFA for all")!
   expect(graph.mock.calls.every(([method]) => method === "GET")).toBe(true)
   expect(camera.index).not.toBe(mfa.index)
+  expect(camera.omitted).toBe(1)
   graph.mockClear()
   expect(await service.exportLive(live.handle, [camera.index], "pdf", randomUUID())).toEqual({ saved: true })
   expect(destination.mock.lastCall![0]).toMatch(/^Intune-configuration-.*\.pdf$/)
   const html = vi.mocked(deps.printPdf!).mock.calls[0]![0]
   expect(html).toContain("Camera policy")
+  expect(html).toContain("Top-level properties omitted")
   expect(html).toContain("Intune role assignments")
   expect(html).not.toContain("Incomplete assignment without an ID")
   expect(html).not.toMatch(/MFA for all|PRIVATE_PAYLOAD|Backup:|Named locations/)
@@ -75,7 +78,11 @@ it("exports selected live values without a backup, a storage account or any Grap
   expect(xml).toContain("MFA for all")
   expect(xml).toContain("Access denied by Microsoft Graph.")
   expect(xml).not.toMatch(/Camera policy|Intune role assignments|PRIVATE_PAYLOAD|Backup:/)
-  expect(deps.pdfBranding).not.toHaveBeenCalled()
+  const brand = plan === "community" ? "TenuVault" : "Contoso Consulting"
+  expect(html).toContain(brand)
+  expect(xml).toContain(brand)
+  if (plan === "community") expect(deps.pdfBranding).not.toHaveBeenCalled()
+  else expect(deps.pdfBranding).toHaveBeenCalledWith(TENANT_A)
   expect(graph).not.toHaveBeenCalled()
   expect(api).not.toHaveBeenCalled()
   expect([...deps.store.values]).toEqual([])

@@ -171,6 +171,18 @@ describe("live Entra configuration", () => {
     expect(sections.find(s => s.folder === "ClaimsMappingPolicies")?.status).toBe("partial")
   })
 
+  it("uses the default role assignment scope fields without requesting an unsupported $select", async () => {
+    const path = "roleManagement/directory/roleAssignments"
+    const source = reader({
+      [path]: [{ roleDefinitionId: "role", principalId: "principal", appScopeId: "/applications/example", extra: "CANARY" }],
+      "roleManagement/directory/roleDefinitions": [{ id: "role", displayName: "Operator" }],
+    })
+    const result = (await collectEntra(source)).find(s => s.folder === "DirectoryRoleAssignments")
+    expect(source.list).toHaveBeenCalledWith(path, expect.anything())
+    expect(result).toMatchObject({ status: "complete", items: [{ assignments: ["principal · /applications/example"] }] })
+    expect(JSON.stringify(result)).not.toContain("CANARY")
+  })
+
   it("distinguishes empty, refused and partial reads, retaining role IDs and successful PIM results", async () => {
     const source = reader({
       "roleManagement/directory/roleAssignments": [{ roleDefinitionId: "role", principalId: "principal", directoryScopeId: "/" }],

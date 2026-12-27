@@ -10053,6 +10053,7 @@
       "thisTenantIsNotCovered": "La formule active ne couvre pas ce locataire.",
       "tooManyConfigurationsLoadOne": "Trop de configurations. Chargez une seule charge de travail à la fois.",
       "tooManyRetainedBackupsReview": "Trop de sauvegardes sont conservées. Vérifiez les paramètres de rétention du locataire.",
+      "topLevelPropertiesOmitted": "Propriétés de premier niveau omises",
       "trustCompliantDevices": "Faire confiance aux appareils conformes",
       "trustHybridJoinedDevices": "Faire confiance aux appareils joints de manière hybride",
       "trustMultifactorAuthentication": "Faire confiance à l’authentification multifacteur",

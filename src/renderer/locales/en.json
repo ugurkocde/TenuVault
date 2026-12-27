@@ -10053,6 +10053,7 @@
       "thisTenantIsNotCovered": "This tenant is not covered by the active plan.",
       "tooManyConfigurationsLoadOne": "Too many configurations. Load one workload at a time.",
       "tooManyRetainedBackupsReview": "Too many retained backups. Review the tenant's retention settings.",
+      "topLevelPropertiesOmitted": "Top-level properties omitted",
       "trustCompliantDevices": "Trust compliant devices",
       "trustHybridJoinedDevices": "Trust hybrid joined devices",
       "trustMultifactorAuthentication": "Trust multifactor authentication",

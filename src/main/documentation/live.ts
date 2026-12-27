@@ -91,7 +91,9 @@ export class LiveDocumentation {
     const preview = sections.map(({ workload, label, status, warnings, items }) => ({
       workload, label, status, warnings,
       items: items.map(item => ({
-        index: count++, name: item.name, settings: item.fields.filter(field => !field.coverage).length, assignments: item.assignments.filter(target => target !== "Assignments not fully captured").length,
+        index: count++, name: item.name, settings: item.fields.filter(field => !field.coverage).length,
+        assignments: item.assignments.filter(target => target !== "Assignments not fully captured").length,
+        ...(item.omitted && { omitted: item.omitted }),
       })),
     }))
     if (count > 25_000) throw new DocumentationError("Too many configurations. Load one workload at a time.")

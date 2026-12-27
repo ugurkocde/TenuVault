@@ -10053,6 +10053,7 @@
       "thisTenantIsNotCovered": "Der aktive Plan deckt diesen Mandanten nicht ab.",
       "tooManyConfigurationsLoadOne": "Zu viele Konfigurationen. Laden Sie jeweils nur eine Workload.",
       "tooManyRetainedBackupsReview": "Es werden zu viele Sicherungen aufbewahrt. Prüfen Sie die Aufbewahrungseinstellungen des Mandanten.",
+      "topLevelPropertiesOmitted": "Ausgelassene Eigenschaften der obersten Ebene",
       "trustCompliantDevices": "Konformen Geräten vertrauen",
       "trustHybridJoinedDevices": "Hybrid eingebundenen Geräten vertrauen",
       "trustMultifactorAuthentication": "Mehrstufiger Authentifizierung vertrauen",

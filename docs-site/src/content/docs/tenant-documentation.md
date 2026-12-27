@@ -5,7 +5,7 @@ description: Create a PDF or editable Word document from live Microsoft Intune a
 
 Use **Oversight → Documentation** in the Desktop sidebar to document the current configuration of a connected tenant. Desktop reads Microsoft Graph without changing the tenant. You can start before your first backup. This page neither reads nor creates backups.
 
-Community includes PDF and Word exports for one covered tenant. On Pro and Enterprise, both formats use your [branding settings](/settings/#pdf-branding).
+Community, Pro and Enterprise include PDF and Word exports for every tenant covered by your plan. Community covers one tenant. On Pro and Enterprise, both formats use your [branding settings](/settings/#pdf-branding).
 
 ## Create a configuration PDF
 
@@ -28,6 +28,8 @@ Conditional Access uses the Microsoft Graph beta endpoint to include controls su
 The authentication methods policy shows the state of each method and counts of included and excluded targets. Reading that policy requires `Policy.Read.AuthenticationMethod` or another permission that grants access.
 
 Coverage depends on the connection's [Microsoft Graph permissions](/security/permissions/) and the signed-in administrator's access. Some configurations show only selected fields, counts or IDs. **Complete** refers to the supported fields in a section. **Partial** means details are missing or unsupported. **Unavailable** means Desktop could not read the section. An empty result after a failed read does not establish that the tenant has no configurations in that section.
+
+For legacy Intune device configuration, compliance and enrollment policies, expand a partial section to see which configurations have omitted properties. The count beside a configuration and in its exported details tells you how many top-level properties contain settings Desktop could not show. Sensitive values stay hidden.
 
 You can export available configurations despite gaps. Check access for any missing sections and refresh after correcting permissions. If the list is too large, load one product at a time. If the document is too large, export smaller selections separately.
 

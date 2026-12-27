@@ -10053,6 +10053,7 @@
       "thisTenantIsNotCovered": "El plan activo no cubre este inquilino.",
       "tooManyConfigurationsLoadOne": "Hay demasiadas configuraciones. Cargue una sola carga de trabajo a la vez.",
       "tooManyRetainedBackupsReview": "Se conservan demasiadas copias de seguridad. Revise la configuración de retención del inquilino.",
+      "topLevelPropertiesOmitted": "Propiedades de nivel superior omitidas",
       "trustCompliantDevices": "Confiar en dispositivos compatibles",
       "trustHybridJoinedDevices": "Confiar en dispositivos unidos de forma híbrida",
       "trustMultifactorAuthentication": "Confiar en la autenticación multifactor",

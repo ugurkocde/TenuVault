@@ -135,7 +135,9 @@ export async function collectEntra(reader: LiveReader): Promise<DocumentSection[
   })
 
   section("DirectoryRoleAssignments", "Directory role assignments and custom roles", async result => {
-    const assignments = await list("roleManagement/directory/roleAssignments?$select=id,roleDefinitionId,principalId,directoryScopeId")
+    // Directory role assignments reject an explicit $select of appScopeId.
+    // Use the default scope fields and project only the identifiers below.
+    const assignments = await list("roleManagement/directory/roleAssignments")
     let definitions: Item[] = []
     try {
       definitions = await list(roles)

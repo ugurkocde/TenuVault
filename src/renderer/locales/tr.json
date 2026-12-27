@@ -10053,6 +10053,7 @@
       "thisTenantIsNotCovered": "Etkin plan bu kiracıyı kapsamıyor.",
       "tooManyConfigurationsLoadOne": "Çok fazla yapılandırma var. Her seferinde yalnızca bir iş yükü yükleyin.",
       "tooManyRetainedBackupsReview": "Çok fazla yedek saklanıyor. Kiracının saklama ayarlarını inceleyin.",
+      "topLevelPropertiesOmitted": "Atlanan üst düzey özellikler",
       "trustCompliantDevices": "Uyumlu cihazlara güven",
       "trustHybridJoinedDevices": "Hibrit katılmış cihazlara güven",
       "trustMultifactorAuthentication": "Çok faktörlü kimlik doğrulamasına güven",

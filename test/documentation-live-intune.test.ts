@@ -1,7 +1,9 @@
 import { resolve } from "node:path"
+import JSZip from "jszip"
 import { afterEach, expect, it } from "vitest"
 import { collectIntune } from "../src/main/documentation/live-intune"
 import type { LiveReader } from "../src/main/documentation/live-reader"
+import { renderLiveDocument } from "../src/main/documentation/live-render"
 import { resetSettingsCatalog, setSettingsCatalogSource } from "../src/main/settings-catalog/catalog"
 import type { Item } from "../src/shared/intune/registry"
 
@@ -78,6 +80,84 @@ it("documents live settings, nested choices, assignments, compliance actions and
   expect(calls.filter(path => path.startsWith("groups/"))).toEqual(["groups/" + groupId + "?$select=id,displayName"])
   expect(calls.join(" ")).not.toMatch(/getOma|plainText|scriptContent|managedDevices|users\/|autopilotDeviceIdentities|https:/i)
   expect(JSON.stringify(sections)).not.toContain(secret)
+})
+
+it("documents compliance settings and single-platform enrollment restrictions in both formats", async () => {
+  const { reader } = fixture({
+    "deviceManagement/deviceCompliancePolicies": [
+      { id: "apple", "@odata.type": "#microsoft.graph.iosCompliancePolicy", passcodeRequired: true, passcodeMinimumLength: 8,
+        passcodeBlockSimple: true, passcodeMinutesOfInactivityBeforeLock: 5, managedEmailProfileRequired: true, securityBlockJailbrokenDevices: true },
+      { id: "android", "@odata.type": "#microsoft.graph.androidWorkProfileCompliancePolicy", securityRequireVerifyApps: true,
+        securityDisableUsbDebugging: true, securityRequireSafetyNetAttestationBasicIntegrity: true, minAndroidSecurityPatchLevel: "2026-03-01",
+        workProfileRequirePassword: true, workProfilePasswordMinimumLength: 7 },
+      { id: "windows", "@odata.type": "#microsoft.graph.windows10CompliancePolicy", tpmRequired: true, rtpEnabled: false,
+        memoryIntegrityEnabled: true, validOperatingSystemBuildRanges: [{ description: secret }] },
+      { id: "mac", "@odata.type": "#microsoft.graph.macOSCompliancePolicy", firewallEnableStealthMode: true, systemIntegrityProtectionEnabled: true },
+    ],
+    "deviceManagement/deviceEnrollmentConfigurations": [
+      { id: "enrollment", "@odata.type": "#microsoft.graph.deviceEnrollmentPlatformRestrictionConfiguration", priority: 2,
+        platformType: "windows", platformRestriction: { platformBlocked: false, personalDeviceEnrollmentBlocked: true, osMinimumVersion: "10.0" } },
+    ],
+  })
+  const sections = (await collectIntune(reader)).filter(s => ["CompliancePolicies", "EnrollmentConfigurations"].includes(s.folder))
+  for (const section of sections) expect(section.status).toBe("complete")
+  const fields = (id: string) => Object.fromEntries(sections.flatMap(s => s.items).find(i => i.id === id)!.fields.map(f => [f.label, f.value]))
+  expect(fields("apple")).toMatchObject({ "Passcode required": "true", "Passcode minimum length": "8", "Passcode block simple": "true",
+    "Passcode minutes of inactivity before lock": "5", "Managed email profile required": "true", "Security block jailbroken devices": "true" })
+  expect(fields("android")).toMatchObject({ "Security require verify apps": "true", "Security disable USB debugging": "true",
+    "Security require safety net attestation basic integrity": "true", "Min android security patch level": "2026-03-01",
+    "Work profile require password": "true", "Work profile password minimum length": "7" })
+  expect(fields("windows")).toMatchObject({ "TPM required": "true", "Real-time protection enabled": "false", "Memory integrity enabled": "true",
+    "Valid operating system build ranges (count)": "1" })
+  expect(fields("mac")).toMatchObject({ "Firewall enable stealth mode": "true", "System integrity protection enabled": "true" })
+  expect(fields("enrollment")).toMatchObject({ "Platform type": "Windows", "Windows · Platform blocked": "false",
+    "Windows · Personal device enrollment blocked": "true", "Windows · OS minimum version": "10.0" })
+  const doc = { tenantId: "tenant", tenantName: "Sample", collectedAt: "now", generatedAt: "now",
+    sections: sections.map(s => ({ ...s, workload: "intune" as const })) }
+  let html = ""
+  await renderLiveDocument(doc, "pdf", undefined, reader.signal, async markup => { html = markup; return Buffer.from("%PDF-test") })
+  const word = await JSZip.loadAsync(await renderLiveDocument(doc, "docx", undefined, reader.signal))
+  for (const body of [html, await word.file("word/document.xml")!.async("string")]) {
+    for (const label of ["Passcode required", "Security disable USB debugging", "TPM required", "Windows · Platform blocked"]) expect(body).toContain(label)
+    expect(body).not.toContain(secret)
+  }
+})
+
+it("identifies each incomplete configuration without exposing unsupported properties or Wi-Fi credentials", async () => {
+  const { reader } = fixture({
+    "deviceManagement/deviceConfigurations": [
+      { id: "ios", "@odata.type": "#microsoft.graph.iosGeneralDeviceConfiguration", airDropBlocked: true, description: secret,
+        roleScopeTagIds: ["0"], createdDateTime: "today", lastModifiedDateTime: "today", version: 3, supportsScopeTags: false,
+        unconfigured: "notConfigured", blank: " ", missing: null, empty: [], emptyObject: {}, "field@odata.context": secret },
+      { id: "unknown", "@odata.type": "#microsoft.graph.newDeviceConfiguration", unsupportedText: secret,
+        unsupportedZero: 0, unsupportedFlag: false, unsupportedObject: { a: secret, b: true } },
+      { id: "wifi", "@odata.type": "#microsoft.graph.windowsWifiConfiguration", wifiSecurityType: "wpa2Personal",
+        connectAutomatically: true, preSharedKey: secret, ssid: secret },
+      { id: "health", "@odata.type": "#microsoft.graph.windowsHealthMonitoringConfiguration",
+        configDeviceHealthMonitoringScope: "bootPerformance, windowsUpdates", configDeviceHealthMonitoringCustomScope: secret },
+      { id: "updates", "@odata.type": "#microsoft.graph.windowsUpdateForBusinessConfiguration", qualityUpdatesPauseStartDate: "2026-03-01" },
+      { id: "general", "@odata.type": "#microsoft.graph.windows10GeneralConfiguration", defenderMonitorFileActivity: "monitorAllFiles" },
+    ],
+    "deviceManagement/deviceEnrollmentConfigurations": [
+      { id: "nested", platformType: "windows", platformRestriction: { platformBlocked: false, unsupportedChild: secret } },
+    ],
+  })
+  const sections = await collectIntune(reader)
+  const devices = sections.find(s => s.folder === "DeviceConfigurations")!
+  expect(devices.status).toBe("partial")
+  const item = (id: string) => devices.items.find(i => i.id === id)!
+  expect(item("ios").fields).toContainEqual({ label: "Air drop blocked", value: "true" })
+  expect(item("ios").omitted).toBeUndefined()
+  expect(item("unknown").omitted).toBe(4)
+  expect(item("unknown").fields).toContainEqual({ label: "Top-level properties omitted", value: "4", coverage: true })
+  expect(item("wifi").fields).toContainEqual({ label: "Connect automatically", value: "true" })
+  expect(item("wifi").omitted).toBe(2)
+  expect(item("health").fields).toContainEqual({ label: "Device health monitoring scope", value: "Boot performance, Windows updates" })
+  expect(item("health").omitted).toBe(1)
+  expect(item("updates").fields).toContainEqual({ label: "Quality updates pause start date", value: "2026-03-01" })
+  expect(item("general").fields).toContainEqual({ label: "Defender monitor file activity", value: "Monitor all files" })
+  expect(sections.find(s => s.folder === "EnrollmentConfigurations")).toMatchObject({ status: "partial", items: [{ omitted: 1 }] })
+  expect(JSON.stringify(sections)).not.toMatch(/NEVER_PRINT_X92|unsupportedText|unsupportedZero|unsupportedFlag|unsupportedObject|unsupportedChild|preSharedKey|ssid/i)
 })
 
 it("keeps denied, partial and successful empty collections distinct and continues after errors", async () => {
