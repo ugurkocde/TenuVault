@@ -367,15 +367,15 @@
     },
     {
       "id": "FV-39",
-      "title": "Replace a policy and restore its assignments",
+      "title": "Replace a policy and restore assignments",
       "docsFile": "src/content/docs/restore/modes.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-39-replace-in-place/04ba279fc38dfa73/fv-39-replace-in-place.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-39-replace-in-place/04ba279fc38dfa73/fv-39-replace-in-place-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-39-replace-in-place/04ba279fc38dfa73/fv-39-replace-in-place.vtt",
-      "transcriptMarkdown": "# Replace a policy and restore its assignments\n\n**00:00:04.000** The policy was changed and unassigned after the last backup. Select it in that backup.\n\n**00:00:19.733** Choose Replace in place, and separately decide to restore the assignments.\n\n**00:00:33.900** The review checks the tenant as it is now and names what will be overwritten.\n\n**00:00:45.433** The policy is back to its backed-up settings, assigned to the same group again.\n",
-      "videoSha256": "04ba279fc38dfa733bc478a6975e6d926b66954617bb68c81fc5f54335cd9b65",
-      "publishedAt": "2026-12-14T19:08:36.818Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-39-replace-in-place/d3d1a7ecc16dd4a2/fv-39-replace-in-place.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-39-replace-in-place/d3d1a7ecc16dd4a2/fv-39-replace-in-place-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-39-replace-in-place/d3d1a7ecc16dd4a2/fv-39-replace-in-place.vtt",
+      "transcriptMarkdown": "# Replace a policy and restore assignments\n\n**00:00:02.400** Choose the latest backup.\n\n**00:00:05.567** Find the policy by name.\n\n**00:00:09.767** Select the policy to restore.\n\n**00:00:12.933** Open the restore options.\n\n**00:00:16.067** Select Replace in place.\n\n**00:00:19.233** Restore the saved assignments too.\n\n**00:00:22.567** Review the proposed changes.\n\n**00:00:25.733** Check which setting will change.\n\n**00:00:28.933** The overwrite includes assignments.\n\n**00:00:32.333** Confirm the overwrite.\n\n**00:00:35.500** Restore the policy in place.\n\n**00:00:38.667** Verify the policy was restored.\n",
+      "videoSha256": "d3d1a7ecc16dd4a2971fdd81508b75349645fcc8971ce6456cef1b26e62b9361",
+      "publishedAt": "2026-12-27T22:10:26.300Z"
     },
     {
       "id": "FV-40",
