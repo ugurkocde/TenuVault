@@ -434,12 +434,12 @@
       "docsFile": "src/content/docs/baselines/frameworks.md",
       "docsSection": "compare-your-tenant-with-a-policy-pack",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-46-policy-pack/11e8d5a68dad59b4/fv-46-policy-pack.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-46-policy-pack/11e8d5a68dad59b4/fv-46-policy-pack-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-46-policy-pack/11e8d5a68dad59b4/fv-46-policy-pack.vtt",
-      "transcriptMarkdown": "# Compare a policy pack\n\n**00:00:04.000** Open UK NCSC Device Security Guidance and select Load NCSC Windows 2025.\n\n**00:00:15.733** The source version is filled in. Expand the loaded policies and remove a profile you do not use.\n\n**00:00:28.700** Select Run comparison. TenuVault reads your Settings Catalog policies and their assignments.\n\n**00:00:40.633** Each setting is Present, Missing, Different or Review. The header counts the tenant policies read.\n\n**00:00:49.400** Select Different and expand a finding. The recommended value sits next to your policy and its targeting.\n\n**00:00:59.900** Review means the pack holds two values for a setting. Decide which one applies to your devices.\n\n**00:01:08.167** Search a setting or policy name. The counts on each filter follow the search.\n\n**00:01:19.100** The NCSC pack is for comparison and reports. Export a PDF report, CSV or JSON.\n",
-      "videoSha256": "11e8d5a68dad59b404bbedf7dfe6f8297d035debdb9758c94a4c5485e98da2a8",
-      "publishedAt": "2026-12-14T11:24:13.173Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-46-policy-pack/a0a5ef1d94238412/fv-46-policy-pack.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-46-policy-pack/a0a5ef1d94238412/fv-46-policy-pack-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-46-policy-pack/a0a5ef1d94238412/fv-46-policy-pack.vtt",
+      "transcriptMarkdown": "# Compare a policy pack\n\n**00:00:02.400** Load the NCSC Windows 2025 policy pack.\n\n**00:00:06.067** Expand the nine loaded policies.\n\n**00:00:09.267** Check which policies the pack includes.\n\n**00:00:12.933** Collapse the policy list.\n\n**00:00:16.067** Run the comparison.\n\n**00:00:19.233** Check how many tenant policies were read.\n\n**00:00:23.033** Show settings with different values.\n\n**00:00:26.500** Expand the Defender cloud block level.\n\n**00:00:30.100** The pack recommends option 4.\n\n**00:00:33.100** The tenant uses option 2.\n\n**00:00:36.067** Check whether the policy is assigned.\n",
+      "videoSha256": "a0a5ef1d9423841208d02c31d020ee6b19e39b80a1460d837e9b10a519766545",
+      "publishedAt": "2026-12-27T22:12:34.446Z"
     },
     {
       "id": "FV-47",
