@@ -70,3 +70,57 @@ it.each([true, false])("auth:signOut binds the reader removal before sign-out on
   expect(await invoke(id)).toBeUndefined()
   expect(calls).toEqual(present ? ["bind", "leave", "out", "remove", "record", "health"] : ["leave", "out", "remove", "health"])
 })
+
+it("backupReader:remove binds before leaving app sign-in, deletes once and returns the new state", () => {
+  const calls: string[] = []
+  const { invoke, effects } = harness("backupReader:remove", {
+    readerTenant: String, readerState: () => { calls.push("state"); return "removed" },
+    leaveAppSignIn: () => calls.push("leave"),
+    backupReader: { status: () => true, remove: () => calls.push("remove") },
+    operationAudit: () => { calls.push("bind"); return (result: string) => calls.push(result) },
+  })
+  expect(invoke(id)).toBe("removed")
+  expect(calls).toEqual(["bind", "leave", "started", "remove", "succeeded", "state"])
+  expect(effects).toEqual(["license"])
+})
+
+it("license:releaseTenant keeps removal order and emits no schedule or reader change when absent", async () => {
+  const calls: string[] = []
+  const scheduler = { stored: () => [], remove: () => calls.push("remove") }
+  const install = source.slice(source.indexOf("  scheduler.remove ="), source.indexOf("  appSignIn.enable ="))
+  runInNewContext(stripTypeScriptTypes(install), {
+    scheduler, auditedSetter: (remove: () => void, action: string, scope: (tenant: string) => string[]) => (tenant: string) => {
+      if (scope(tenant).length) calls.push(action)
+      remove()
+    },
+  })
+  const { invoke, effects } = harness("license:releaseTenant", {
+    scheduler, isTenantId: () => true,
+    license: { releaseTenant: async () => calls.push("release") }, auth: { signOut: async () => calls.push("out") },
+    backupReader: { status: () => null, remove: () => calls.push("clear") },
+    health: { forget: () => calls.push("forget") }, operationAudit: () => calls.push("unexpected"),
+  })
+  expect(await invoke(id)).toBe("ok")
+  expect(calls).toEqual(["remove", "release", "out", "clear", "forget"])
+  expect(effects).toEqual(["begin", "status"])
+})
+
+it("records only activation when Replace license installs the first key", async () => {
+  const actions: string[] = []
+  const license = {
+    hasInstalledKey: () => false, matchesInstalledKey: () => false,
+    setKey: async (_key: string, _targets: string[]) => {},
+    replaceKey: async (key: string, targets: string[]) => license.setKey(key, targets),
+  }
+  const install = source.slice(source.indexOf("  const activated = (id: string, key:"), source.indexOf('  handleTrusted("preferences:get"'))
+  runInNewContext(stripTypeScriptTypes(install), {
+    license, auditedSetter: (run: typeof license.setKey, action: string, scope: (key: string, ids: string[]) => string[]) =>
+      (key: string, ids: string[]) => {
+        if (scope(key, ids).length) actions.push(action)
+        return run(key, ids)
+      },
+  })
+  const { invoke } = harness("license:replaceKey", { license })
+  expect(await invoke("fixture")).toBe("ok")
+  expect(actions).toEqual(["Activate license"])
+})

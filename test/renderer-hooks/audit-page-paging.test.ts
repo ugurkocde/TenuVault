@@ -371,3 +371,42 @@ it("shows coverage lists, neutral starts and copyable raw event details", async 
   expect(document.querySelector('[role="dialog"] details')?.textContent).toContain("event-1")
   expect(button("Copy")).toBeTruthy()
 })
+
+it("places the closed whole-history inventory after activity and reports the total and unreadable files", async () => {
+  state.selected = tenant(1, "one")
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
+    if (path.endsWith("stats")) return Response.json({})
+    const body = JSON.parse(String(init.body))
+    return Response.json(body.unassigned ? { total: 130, unreadable: 2, data: [entry(2)] } : { canReadUnassigned: true, data: [entry(1)] })
+  }))
+  await render()
+  const panel = [...document.querySelectorAll("details")].find(el => el.querySelector("summary")?.textContent?.includes("Not assigned to a tenant"))
+  expect(panel?.open).toBe(false)
+  expect(panel?.querySelector("summary")?.textContent).toContain("(130)")
+  expect(panel?.textContent).toContain("Files that could not be read: 2")
+  expect(panel?.querySelector("table")?.textContent).toContain("action 2")
+  expect(document.querySelector("table")?.textContent).not.toContain("action 2")
+  expect(text().indexOf("Recorded activity")).toBeLessThan(text().indexOf("Not assigned to a tenant"))
+})
+
+it("shows missing service copies and lets admins acknowledge a recording failure below the title", async () => {
+  state.selected = tenant(1, "one")
+  let acknowledged = false
+  const gap = { first: "2026-10-01T01:00:00Z", last: "2026-10-01T02:00:00Z", count: 2, source: "desktop" }
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
+    if (path.endsWith("stats")) return Response.json({})
+    const input = JSON.parse(String(init.body))
+    if (input.acknowledgeFailure) {
+      expect(input.acknowledgeFailure).toEqual({ ...gap, acknowledged: false })
+      acknowledged = true
+    }
+    return Response.json({ serviceCopiedAt: null, data: [entry(1)], failures: [{ ...gap, acknowledged }] })
+  }))
+  await render()
+  expect(text().indexOf("Audit trail")).toBeLessThan(text().indexOf("Recording failed"))
+  expect(text()).toContain("Service entries not copied yet")
+  expect(button("Copy service history…")).toBeTruthy()
+  await act(async () => button("Acknowledge").click())
+  expect(acknowledged).toBe(true)
+  expect(text()).not.toContain("Recording failed")
+})
