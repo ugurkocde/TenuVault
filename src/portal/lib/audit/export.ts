@@ -49,6 +49,7 @@ export interface AuditExportMeta {
   unassignedCount?: number
   failures?: import("./types").RecordingFailure[]
   servicePending?: number | null
+  lastServicePending?: number
   unreadable?: number
   partialRead?: boolean
   serviceIncomplete?: boolean

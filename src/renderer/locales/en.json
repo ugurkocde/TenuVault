@@ -313,6 +313,7 @@
     "probes": "Access test files to remove: {{total}}.",
     "unassignedHistory": "Not assigned to a tenant · All dates · Excluded from exports",
     "recordingFailed": "Recording failed. Some entries could not be queued.",
+    "lastServicePending": "Last known count: {{total}}",
     "serviceWaiting": "Waiting in Windows service ({{total}})",
     "unknownCoverage": "Coverage is incomplete or unknown.",
     "acknowledgeFailed": "Could not acknowledge the recording failure.",

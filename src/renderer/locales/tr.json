@@ -313,6 +313,7 @@
     "probes": "Kaldırılacak erişim testi dosyaları: {{total}}.",
     "unassignedHistory": "Kiracıya atanmamış · Tüm tarihler · Dışa aktarılmaz",
     "recordingFailed": "Kayıt başarısız. Bazı kayıtlar kuyruğa alınamadı.",
+    "lastServicePending": "Bilinen son sayı: {{total}}",
     "serviceWaiting": "Windows hizmetinde bekleyen ({{total}})",
     "unknownCoverage": "Kapsam eksik veya bilinmiyor.",
     "acknowledgeFailed": "Kayıt hatası onaylanamadı.",

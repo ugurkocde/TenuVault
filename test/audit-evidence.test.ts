@@ -180,3 +180,12 @@ it("counts an unbound operation once and retries an unsaved marker on subsequent
   expect(sink.failure(tenantId)?.count).toBe(1)
   expect(restart().failure(tenantId)?.count).toBe(1)
 })
+
+it("reports the last known service queue as stale when the next read times out", async () => {
+  let available = true
+  const sink = new AuditSink({ bind: () => undefined, transport: async () => { throw new Error() },
+    serviceStatus: async () => available ? { auditPending: 5 } : null })
+  expect((await sink.coverage(tenantId, {}, false)).servicePending).toBe(5)
+  available = false
+  expect(await sink.coverage(tenantId, {}, false)).toMatchObject({ servicePending: null, lastServicePending: 5 })
+})

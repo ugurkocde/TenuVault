@@ -124,3 +124,17 @@ it("records only activation when Replace license installs the first key", async 
   expect(await invoke("fixture")).toBe("ok")
   expect(actions).toEqual(["Activate license"])
 })
+
+it.each([null, undefined, 2, 0])("only records a complete history copy with a confirmed empty queue (%s)", async auditPending => {
+  const keys: string[] = []
+  const { invoke } = harness("backups:managed", {
+    process: { platform: "win32", env: { ProgramData: "shared" } }, join: String,
+    managed: { request: async () => ({ status: { account: "local", auditPending } }) },
+    dialog: { showMessageBox: async () => ({ response: 1 }) }, assertLocalFolderIdle: () => {}, importingArchive: false,
+    localFolder: () => "folder", backupKeys: { existingKeyring: () => [] }, serviceCopyKey: () => "copy",
+    copyVerifiedBackups: async () => ({ copied: 1, skipped: 0 }),
+    appStore: { set: (key: string) => keys.push(key), delete: () => {} },
+  })
+  await invoke(id, { action: "history" })
+  expect(keys.includes("copy")).toBe(auditPending === 0)
+})

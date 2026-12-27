@@ -313,6 +313,7 @@
     "probes": "Zu entfernende Zugriffstestdateien: {{total}}.",
     "unassignedHistory": "Keinem Mandanten zugeordnet · Alle Zeiträume · Vom Export ausgeschlossen",
     "recordingFailed": "Aufzeichnung fehlgeschlagen. Einige Einträge konnten nicht vorgemerkt werden.",
+    "lastServicePending": "Letzter bekannter Stand: {{total}}",
     "serviceWaiting": "Im Windows-Dienst ausstehend ({{total}})",
     "unknownCoverage": "Die Abdeckung ist unvollständig oder unbekannt.",
     "acknowledgeFailed": "Der Aufzeichnungsfehler konnte nicht bestätigt werden.",

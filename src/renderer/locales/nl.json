@@ -313,6 +313,7 @@
     "probes": "Te verwijderen toegangstestbestanden: {{total}}.",
     "unassignedHistory": "Niet aan een tenant toegewezen · Alle datums · Uitgesloten van exports",
     "recordingFailed": "Registratie mislukt. Sommige vermeldingen konden niet in de wachtrij worden gezet.",
+    "lastServicePending": "Laatst bekende aantal: {{total}}",
     "serviceWaiting": "In behandeling bij de Windows-service ({{total}})",
     "unknownCoverage": "De dekking is onvolledig of onbekend.",
     "acknowledgeFailed": "De registratiefout kon niet worden bevestigd.",

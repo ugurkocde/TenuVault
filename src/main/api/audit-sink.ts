@@ -191,13 +191,18 @@ export class AuditSink {
     if (current && current.last === notice.last && current.count === notice.count) this.persistFailure(tenant, { ...current, acknowledged: true })
   }
 
+  private readonly lastPending = new Map<string, number>()
+
   async coverage(tenant: string, filter: AuditLogFilter, local: boolean) {
     const status = await this.options.serviceStatus?.(tenant).catch(() => null)
     const servicePending = status === undefined ? undefined :
       typeof status?.auditPending === 'number' && Number.isSafeInteger(status.auditPending) && status.auditPending >= 0 ? status.auditPending : null
     let pendingCount: number | null = null
     try { pendingCount = this.pendingForTenant(tenant) } catch { /* Report unknown. */ }
-    return { pendingCount, servicePending, serviceCopiedAt: local ? this.serviceCopy(tenant) : undefined,
+    const id = tenant.toLowerCase()
+    if (typeof servicePending === 'number') this.lastPending.set(id, servicePending)
+    const lastServicePending = servicePending === null ? this.lastPending.get(id) : undefined
+    return { pendingCount, servicePending, lastServicePending, serviceCopiedAt: local ? this.serviceCopy(tenant) : undefined,
       serviceIncomplete: local && this.serviceIncomplete(tenant), failures: await this.failures(tenant, filter, status?.auditFailure) }
   }
 

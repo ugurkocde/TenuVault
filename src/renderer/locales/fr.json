@@ -313,6 +313,7 @@
     "probes": "Fichiers de test d’accès à supprimer : {{total}}.",
     "unassignedHistory": "Sans locataire · Toutes les dates · Hors export",
     "recordingFailed": "Échec de l’enregistrement. Certaines entrées n’ont pas pu être mises en attente.",
+    "lastServicePending": "Dernier nombre connu: {{total}}",
     "serviceWaiting": "En attente dans le service Windows ({{total}})",
     "unknownCoverage": "La couverture est incomplète ou inconnue.",
     "acknowledgeFailed": "Impossible de confirmer la prise en compte de l’échec d’enregistrement.",

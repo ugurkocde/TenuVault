@@ -313,6 +313,7 @@
     "probes": "Archivos de prueba de acceso para eliminar: {{total}}.",
     "unassignedHistory": "Sin inquilino asignado · Todas las fechas · Excluidas de las exportaciones",
     "recordingFailed": "Error al registrar. Algunas entradas no se pudieron poner en cola.",
+    "lastServicePending": "Último recuento conocido: {{total}}",
     "serviceWaiting": "En espera en el servicio de Windows ({{total}})",
     "unknownCoverage": "La cobertura es incompleta o desconocida.",
     "acknowledgeFailed": "No se pudo confirmar el error de registro.",

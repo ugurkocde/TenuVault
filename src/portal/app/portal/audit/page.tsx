@@ -227,7 +227,7 @@ function AuditPageContent() {
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null)
   const [needsReview, setNeedsReview] = useState(false)
   const [detail, setDetail] = useState<AuditLogEntry | null>(null)
-  const [coverage, setCoverage] = useState<{ gaps?: boolean; servicePending?: number | null; unreadable?: number }>({})
+  const [coverage, setCoverage] = useState<{ gaps?: boolean; servicePending?: number | null; lastServicePending?: number; unreadable?: number }>({})
   const [serviceCopy, setServiceCopy] = useState<string | null>()
   const [copying, setCopying] = useState(false)
   const [canReadUnassigned, setCanReadUnassigned] = useState(false)
@@ -388,7 +388,7 @@ function AuditPageContent() {
       setFailures(data.failures ?? [])
       setServiceIncomplete(!!data.serviceIncomplete)
       setServiceCopy(data.serviceCopiedAt)
-      setCoverage({ gaps: data.gaps, servicePending: data.servicePending, unreadable: data.unreadable })
+      setCoverage({ gaps: data.gaps, servicePending: data.servicePending, lastServicePending: data.lastServicePending, unreadable: data.unreadable })
       setCanReadUnassigned(!!data.canReadUnassigned)
       setPendingCount(data.pendingCount ?? null)
       setPendingDurable(data.pendingDurable === true)
@@ -710,7 +710,8 @@ function AuditPageContent() {
             {statsError && <p role="alert">{uiKnown(statsError)}</p>}
             {coverage.gaps && <p role="status" className="font-medium">{ui("audit.unknownCoverage")}
               {!!coverage.unreadable && <> {ui("audit.unreadableFiles", { total: coverage.unreadable })}</>}</p>}
-            {coverage.servicePending !== undefined && <p>{ui("audit.serviceWaiting", { total: coverage.servicePending ?? ui("common.unknown") })}</p>}
+            {coverage.servicePending !== undefined && <p>{ui("audit.serviceWaiting", { total: coverage.servicePending ?? ui("common.unknown") })}
+              {coverage.lastServicePending !== undefined && <> · {ui("audit.lastServicePending", { total: coverage.lastServicePending })}</>}</p>}
             {serviceIncomplete && <p className="rounded-xl border bg-card p-4" role="alert">{ui("audit.serviceIncomplete")}</p>}
             {pendingCount === null && (lastRefresh || error) && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingAuditEventsCouldNot")}</div>}
             {pendingCount !== null && pendingCount > 0 && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingCountAuditEventS", { pendingCount })}{" "}{pendingDurable ? ui("audit.theyAreKeptEncryptedOn") : ui("audit.theyAreHeldInMemory")}{" "}{ui("audit.refreshThisHistoryToRetry")}</div>}
