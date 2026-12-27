@@ -148,3 +148,14 @@ it('matches review and operation filters before paging and includes filter prove
     expect(result).not.toContain('theirs')
   }
 })
+
+it('keeps unstamped local history while isolating same-ID entries across tenants', async () => {
+  const { AuditStorageService } = await import('../src/portal/lib/audit/storage')
+  storage([history()[1]!, ...history().map(row => ({ ...row, id: row.id === 'mine' ? 'theirs' : row.id }))])
+  const local = new AuditStorageService({ storageAccountName: 'tvlocal-' + TENANT, accessToken: '' })
+  const shared = new AuditStorageService({ storageAccountName: 'store', accessToken: '' })
+  const scope = { tenantId: TENANT, ...filter }
+  expect((await local.queryLogs(scope)).map(row => row.id)).toEqual(['theirs', 'legacy'])
+  expect((await shared.queryLogs(scope)).map(row => row.user.tenantId)).toEqual([TENANT])
+  expect((await shared.queryLogs({ ...scope, tenantId: OTHER })).map(row => row.user.tenantId)).toEqual([OTHER])
+})

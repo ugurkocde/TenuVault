@@ -383,6 +383,8 @@ export class AuditStorageService {
           if (time >= startTime && time <= endTime) unassigned?.add(entry.id)
           continue
         }
+        // A duplicate ID under a different tenant must not displace this tenant's entry.
+        if (filter.tenantId && entry.user.tenantId && entry.user.tenantId.toLowerCase() !== filter.tenantId.toLowerCase()) continue
         // An upgrade retry under both local and UTC days still counts once.
         if (!allEntries.has(entry.id) || this.getLogFilePath(new Date(entry.timestamp)) === blob.dayPath) allEntries.set(entry.id, entry)
       }
