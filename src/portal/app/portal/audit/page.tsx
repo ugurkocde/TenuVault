@@ -649,7 +649,7 @@ function AuditPageContent() {
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-72">
                   <div className="space-y-2 break-words p-3 text-xs text-muted-foreground">
-                    <p className="font-medium text-foreground">{dateRange.startDate} / {dateRange.endDate}</p>
+                    <p className="font-medium text-foreground">{dateFilter.startDate}<br />{dateFilter.endDate} {utc}</p>
                     <p>{ui("audit.exportNote")}</p>
                     <p>{[needsReview ? ui("appBackup.needsReview") : ui("common.all"), appliedSearch, ...filters.eventTypes.map(auditEventText), ...filters.severities.map(auditSeverityText), ...filters.results.map(auditResultText)].filter(Boolean).join(" · ")}</p>
                   </div>
@@ -724,7 +724,7 @@ function AuditPageContent() {
             {/* Date Range and Filter Toggle */}
             <div className="flex flex-wrap gap-2 items-center">
               <div className="flex h-9 items-center gap-2 rounded-full border border-gray-200 bg-white pl-4 pr-2">
-                <label htmlFor="audit-from" className="text-xs text-gray-500">{ui("audit.from")}</label>
+                <label htmlFor="audit-from" className="text-xs text-gray-500">{ui("audit.from")} {utc}</label>
                 <input
                   id="audit-from" type="date"
                   value={dateRange.startDate}
@@ -733,7 +733,7 @@ function AuditPageContent() {
                 />
               </div>
               <div className="flex h-9 items-center gap-2 rounded-full border border-gray-200 bg-white pl-4 pr-2">
-                <label htmlFor="audit-to" className="text-xs text-gray-500">{ui("audit.to")}</label>
+                <label htmlFor="audit-to" className="text-xs text-gray-500">{ui("audit.to")} {utc}</label>
                 <input
                   id="audit-to" type="date"
                   value={dateRange.endDate}
@@ -925,7 +925,7 @@ function AuditPageContent() {
               <dt>{ui("audit.event")}</dt><dd>{auditEventText(detail.eventType)}</dd>
               <dt>{ui("known.backupApi.eventId")}</dt><dd>{detail.id}</dd>
               {detail.details?.count != null && <><dt>{ui("audit.count")}</dt><dd>{detail.details.count}</dd></>}
-              {detail.details?.cutoff && <><dt>{ui("audit.to")}</dt><dd>{detail.details.cutoff}</dd></>}
+              {detail.details?.cutoff && <><dt>{ui("audit.to")} {utc}</dt><dd>{detail.details.cutoff}</dd></>}
             </dl>
             {detail.job ? <AuditJobDetails key={detail.id} entry={detail} /> : detail.eventType.startsWith("RESTORE_") && <p>{ui("audit.changeDetailsUnavailable")}</p>}
             {typeof detail.details?.link === "string" && detail.details.link.startsWith("/portal/") && <Link className="underline" to={detail.details.link}>{ui("audit.openDecidingScreen")}</Link>}
