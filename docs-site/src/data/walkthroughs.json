@@ -52,15 +52,15 @@
     },
     {
       "id": "FV-05",
-      "title": "Schedule local backups",
+      "title": "Schedule backups on this computer",
       "docsFile": "src/content/docs/backups/schedules.mdx",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-05-scheduled-backups/15a5545a35b72bca/fv-05-scheduled-backups.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-05-scheduled-backups/15a5545a35b72bca/fv-05-scheduled-backups-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-05-scheduled-backups/15a5545a35b72bca/fv-05-scheduled-backups.vtt",
-      "transcriptMarkdown": "# Schedule local backups\n\n**00:00:04.000** In Backup, open Schedule and find On this computer under Automatic backups.\n\n**00:00:13.567** This example runs on Mondays at 9:00. Community supports one weekly run.\n\n**00:00:23.700** On Pro or MSP, choose Daily and Add time. These changes are a draft until you select Save.\n\n**00:00:34.733** Use Next runs to confirm when the draft would run in the selected time zone.\n\n**00:00:44.800** Background backups shows an active Windows runner. The computer must be awake and you must be signed in.\n\n**00:00:55.833** This Pro example keeps 90 days. Cleanup runs after a successful backup and always keeps the newest backup.\n",
-      "videoSha256": "15a5545a35b72bca1742bc3280aa27fcb5da98194220f60c14c72e7dfc86c1e2",
-      "publishedAt": "2026-12-13T19:22:41.135Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-05-scheduled-backups/42fc696d202d148e/fv-05-scheduled-backups.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-05-scheduled-backups/42fc696d202d148e/fv-05-scheduled-backups-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-05-scheduled-backups/42fc696d202d148e/fv-05-scheduled-backups.vtt",
+      "transcriptMarkdown": "# Schedule backups on this computer\n\n**00:00:02.400** In Backup & Restore, open Schedule.\n\n**00:00:05.800** Choose On this computer.\n\n**00:00:08.767** Check the current weekly schedule.\n\n**00:00:12.100** On Pro or Enterprise, choose Daily.\n\n**00:00:15.500** Use Add time for a second daily backup.\n\n**00:00:19.167** Review the two start times.\n\n**00:00:22.133** Check the next runs in the preview.\n\n**00:00:25.533** Select Save to apply the schedule.\n",
+      "videoSha256": "42fc696d202d148eeb457e7add078952f371f6cd0f3be2f1e17f88a2ed48c6e0",
+      "publishedAt": "2026-12-27T22:11:29.478Z"
     },
     {
       "id": "FV-06",
