@@ -9,7 +9,7 @@ Several admins can use TenuVault for the same tenant, each on their own computer
 
 ## Share a schedule on one Windows computer
 
-Pro and MSP operators can manage one tenant schedule from separate Windows profiles. The optional service runs while everyone is signed out. Each operator signs in personally for manual actions and restores.
+Pro and Enterprise operators can manage one tenant schedule from separate Windows profiles. The optional service runs while everyone is signed out. Each operator signs in personally for manual actions and restores.
 
 :::caution[Choose a dedicated operator group]
 Operators can export the service recovery key and change the schedule. Create a dedicated local or domain group and add only trusted administrators. The installer accepts groups with a relative ID of 1000 or higher and the built-in Administrators group.
@@ -108,7 +108,7 @@ Before uninstalling the desktop, run `.\Install-TenuVaultService.ps1 -TenantId $
 | Roles | Each admin needs [the roles for the services they use](/getting-started/requirements/#admins-who-use-tenuvault), including write access for supported restores. For Azure storage, each admin also needs **Storage Blob Data Contributor** and read access (for example **Reader**) on the storage account. The [storage setup script](/getting-started/create-storage-account/) grants both to one admin group. |
 | License | The key holder shares the license with the tenant, so the other admins need no key of their own. See [Share the license with your tenant's admins](/licensing/manage/#share-the-license-with-your-tenants-admins). Each tenant can be active on up to 5 installations. |
 | Backups | Choose the same storage account in **Your Azure storage account** on every computer. Backups made by one admin appear for all of them, for [drift detection](/drift/), [restore](/restore/) and download. |
-| Audit log | Kept in the same storage account, so every admin sees who started each action. See [Audit log](/audit-log/). |
+| Audit log | Kept in the same storage account. Admins with [audit log access](/audit-log/) can see who started each action. |
 
 ## Set up a second admin
 
