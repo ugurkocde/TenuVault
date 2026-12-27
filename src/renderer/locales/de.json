@@ -489,7 +489,7 @@
     "durationChange": "Änderung der Dauer",
     "encryptedValueNotSavedNeeds": "Verschlüsselter Wert nicht gespeichert: Wiederherstellungszugriff erforderlich",
     "everythingMadeBeforeBackupChoices": "Alles (erstellt, bevor es eine Sicherungsauswahl gab)",
-    "exportAuditLogJson": "Überwachungsprotokoll exportieren (JSON)",
+    "exportAuditLogJson": "Archiv exportieren (JSON)",
     "exporting": "Wird exportiert...",
     "failedToDownloadBackup": "Sicherung konnte nicht heruntergeladen werden",
     "failedToDownloadBackupError": "Sicherung konnte nicht heruntergeladen werden: {{error}}",

@@ -489,7 +489,7 @@
     "durationChange": "Wijziging in duur",
     "encryptedValueNotSavedNeeds": "Versleutelde waarde niet opgeslagen: hersteltoegang vereist",
     "everythingMadeBeforeBackupChoices": "Alles (gemaakt voordat er back-upkeuzes bestonden)",
-    "exportAuditLogJson": "Auditlogboek exporteren (JSON)",
+    "exportAuditLogJson": "Archief exporteren (JSON)",
     "exporting": "Exporteren...",
     "failedToDownloadBackup": "Kan de back-up niet downloaden",
     "failedToDownloadBackupError": "Kan de back-up niet downloaden: {{error}}",

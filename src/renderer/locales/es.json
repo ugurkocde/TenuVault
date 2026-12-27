@@ -489,7 +489,7 @@
     "durationChange": "Cambio en la duración",
     "encryptedValueNotSavedNeeds": "Valor cifrado no guardado: requiere acceso de restauración",
     "everythingMadeBeforeBackupChoices": "Todo (creada antes de que existieran las opciones de copia de seguridad)",
-    "exportAuditLogJson": "Exportar el registro de auditoría (JSON)",
+    "exportAuditLogJson": "Exportar archivo (JSON)",
     "exporting": "Exportando...",
     "failedToDownloadBackup": "No se pudo descargar la copia de seguridad",
     "failedToDownloadBackupError": "No se pudo descargar la copia de seguridad: {{error}}",

@@ -30,7 +30,7 @@ These existing annual subscriptions do not renew automatically when the current 
 
 Pro includes best-effort email support without an SLA, custom security questionnaires or vendor onboarding.
 
-Enterprise includes security questionnaires and a written SLA. Support hours are Monday to Friday, 09:00 to 17:00 CET. We respond within 8 business hours for P1 issues that block a restore and within 2 business days for standard requests. Enterprise includes the [audit log](/audit-log/) and the Intune audit archive.
+Enterprise includes security questionnaires and a written SLA. Support hours are Monday to Friday, 09:00 to 17:00 CET. We respond within 8 business hours for P1 issues that block a restore and within 2 business days for standard requests. Enterprise includes the [audit trail](/audit-log/) and the Intune audit archive.
 
 ## Free trial, no card needed
 
@@ -38,7 +38,7 @@ Connecting an eligible tenant starts a 14-day trial automatically. No card or em
 
 <!-- nightly-0.7 -->
 
-Starting with 0.7.0, the app also accepts trials that include Enterprise features when the licensing service issues them. Look for **Trial** on the License page. You can use all Pro features plus the cross-tenant dashboard, the audit log, bulk actions, portfolio views and golden standards on up to two eligible tenants per installation. Each tenant needs its own coverage. Choose Enterprise to keep those features after the trial. Older versions continue to receive Pro trials.
+Starting with 0.7.0, the app also accepts trials that include Enterprise features when the licensing service issues them. Look for **Trial** on the License page. You can use all Pro features plus the cross-tenant dashboard, the audit trail, bulk actions, portfolio views and golden standards on up to two eligible tenants per installation. Each tenant needs its own coverage. Choose Enterprise to keep those features after the trial. Older versions continue to receive Pro trials.
 
 The dashboard card appears only on an installation without a saved license key, even one that covers other tenants, and only for a signed-in Community tenant that no license covers, that never had a trial on this installation, while tenant trials are available, the installation has trials left and no choice of the Community tenant is pending. While it shows, the Community notice above the dashboard is hidden. **Start free trial** starts the trial for that tenant right away, with no card and no email, and the card is replaced by a **Pro trial** or **Trial** line with the days remaining. The trial lasts up to 14 days: when the tenant's trial already runs on another installation, it joins that trial with its existing end date. **Not now** hides the card for that tenant for good, also after a restart; you can still start the trial on the License page. When the trial service refuses the trial, the card shows the reason once and does not come back for that tenant. When the start fails for another reason, such as no connection to the trial service, the error stays on the dashboard until you close it, and you can try again later. Once the service says the installation has used its trials, no card is offered on it again, also after removing tenants or deactivating the license. Nothing in Community changes whether you start the trial or not. When the trial ends, this tenant continues on Community Free unless another tenant uses Community by then, in which case it needs a license; backups and settings are kept.
 
@@ -85,8 +85,9 @@ Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://ww
 | [Directory restore](/restore/identity/#groups) (Entra ID groups) | | Yes | Yes |
 | One click revert of drifted policies | | Yes | Yes |
 | [Recovery drill](/restore/recovery-drill/): timed restore of unassigned copies, a check against the backup and a PDF log | | Yes, in the same tenant | Yes, in the same or another tenant |
-| Audit log: view, search, export (JSON, CSV) and remove entries older than 90 days | No | No | Yes |
-| [Intune audit archive](/audit-log/#archived-intune-audit-events) | No | No | Yes |
+| Record operations and open recent backups | Yes | Yes | Yes |
+| [Audit trail](/audit-log/) with search, evidence exports and manual cleanup | No | Existing grants | Yes |
+| [Intune audit archive](/audit-log/#archived-intune-audit-events) | No | Existing grants | Yes |
 | OpenIntuneBaseline: New Deployment, Existing Deployment comparison and Policy Validation for Windows, macOS, Windows 365 and BYOD | Yes | Yes | Yes |
 | OpenIntuneBaseline: deploy new policies, with undo | Yes | Yes | Yes |
 | OpenIntuneBaseline: review and apply policy updates and **Fix drift** | | Yes | Yes |
@@ -118,7 +119,7 @@ Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://ww
 | Actions across several tenants: **Backup Selected**, **Copy to other tenants instead** when restoring, **Also deploy to** in OpenIntuneBaseline | | | Yes |
 
 :::note
-Community includes New Deployment, Existing Deployment comparison, Policy Validation and deployment of new policies for every OpenIntuneBaseline platform, and framework PDF, CSV and JSON reports for every framework except CIS Benchmarks. Pro subscriptions bought before this change keep access to the audit log and the Intune audit archive until the end of their current term. Existing Pro subscriptions with CIS remediation keep it through the current term. Community needs a signed-in tenant and a separate Level 1 grant. Until the service offers it, Community shows a preview. CIS Controls is not available yet on any plan.
+Community includes New Deployment, Existing Deployment comparison, Policy Validation and deployment of new policies for every OpenIntuneBaseline platform, and framework PDF, CSV and JSON reports for every framework except CIS Benchmarks. Existing Pro keys retain the audit trail and Intune audit archive unless the signed license explicitly excludes them. Cached paid access can continue offline for up to 14 days after term end. Existing Pro subscriptions with CIS remediation keep it through the current term. Community needs a signed-in tenant and a separate Level 1 grant. Until the service offers it, Community shows a preview. CIS Controls is not available yet on any plan.
 :::
 
 TenuVault enforces these limits in the app itself, not just in the interface. When you try a feature your plan does not include, the app shows which plan includes it, for example: "Replacing items in place: included in TenuVault Pro and Enterprise. Upgrade on the License page." Features that need a higher plan are marked with a plan badge in the app. The badges in the sidebar follow the plan of the selected tenant once you are signed in to it. With no tenant selected, or a selected tenant you are not signed in to, they follow the license key on this computer, or Community without one. While a plan is still being checked, for example right after you sign in, no badge shows.

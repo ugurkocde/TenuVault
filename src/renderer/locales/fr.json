@@ -489,7 +489,7 @@
     "durationChange": "Évolution de la durée",
     "encryptedValueNotSavedNeeds": "Valeur chiffrée non enregistrée : accès de restauration requis",
     "everythingMadeBeforeBackupChoices": "Tout (créée avant l'introduction des choix de sauvegarde)",
-    "exportAuditLogJson": "Exporter le journal d'audit (JSON)",
+    "exportAuditLogJson": "Exporter l’archive (JSON)",
     "exporting": "Exportation...",
     "failedToDownloadBackup": "Impossible de télécharger la sauvegarde",
     "failedToDownloadBackupError": "Impossible de télécharger la sauvegarde : {{error}}",

@@ -489,7 +489,7 @@
     "durationChange": "Süre değişikliği",
     "encryptedValueNotSavedNeeds": "Şifrelenmiş değer kaydedilmedi: geri yükleme erişimi gerekli",
     "everythingMadeBeforeBackupChoices": "Her şey (yedekleme seçenekleri sunulmadan önce oluşturuldu)",
-    "exportAuditLogJson": "Denetim günlüğünü dışa aktar (JSON)",
+    "exportAuditLogJson": "Arşivi dışa aktar (JSON)",
     "exporting": "Dışarı aktarılıyor...",
     "failedToDownloadBackup": "Yedek indirilemedi",
     "failedToDownloadBackupError": "Yedek indirilemedi: {{error}}",

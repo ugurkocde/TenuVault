@@ -489,7 +489,7 @@
     "durationChange": "Duration change",
     "encryptedValueNotSavedNeeds": "Encrypted value not saved: needs restore access",
     "everythingMadeBeforeBackupChoices": "Everything (made before backup choices existed)",
-    "exportAuditLogJson": "Export audit log (JSON)",
+    "exportAuditLogJson": "Export archive (JSON)",
     "exporting": "Exporting...",
     "failedToDownloadBackup": "Failed to download backup",
     "failedToDownloadBackupError": "Failed to download backup: {{error}}",
