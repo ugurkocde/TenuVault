@@ -539,6 +539,18 @@
       "transcriptMarkdown": "# Copy from a backup to another tenant\n\n**00:00:02.400** Choose the latest backup.\n\n**00:00:05.567** Find the policy by name.\n\n**00:00:09.767** Select the policy to restore.\n\n**00:00:12.933** Open the restore options.\n\n**00:00:16.067** Choose Fabrikam as the destination.\n\n**00:00:19.467** Copies use the Default scope tag.\n\n**00:00:22.733** Review the copy plan.\n\n**00:00:25.900** Confirm Contoso will stay unchanged.\n\n**00:00:29.367** Copy the policy to Fabrikam.\n\n**00:00:32.533** Verify the copy in the target tenant.\n",
       "videoSha256": "34a658ed227220254d63bd82ae79a86b76602b5626e1db2030f585396ec6cdf8",
       "publishedAt": "2026-12-27T22:11:58.860Z"
+    },
+    {
+      "id": "FV-55",
+      "title": "Restore a policy with Multi Admin Approval",
+      "docsFile": "src/content/docs/restore/multi-admin-approval.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-55-multi-admin-approval/eb2663be65301990/fv-55-multi-admin-approval.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-55-multi-admin-approval/eb2663be65301990/fv-55-multi-admin-approval-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-55-multi-admin-approval/eb2663be65301990/fv-55-multi-admin-approval.vtt",
+      "transcriptMarkdown": "# Restore a policy with Multi Admin Approval\n\n**00:00:02.400** Choose the latest backup.\n\n**00:00:05.567** Find the policy by name.\n\n**00:00:09.767** Select the policy to restore.\n\n**00:00:12.933** Open the restore options.\n\n**00:00:16.067** Review the protected restore.\n\n**00:00:19.233** Explain why you need the copy.\n\n**00:00:23.433** Submit the restore for approval.\n\n**00:00:26.633** The request is now with Intune.\n\n**00:00:29.767** Open the approval queue.\n\n**00:00:32.900** A second admin approves in Intune.\n\n**00:00:36.233** Refresh after the admin approves.\n\n**00:00:39.500** Check the approval status.\n\n**00:00:42.467** Complete the approved restore.\n\n**00:00:45.633** Verify the request is complete.\n",
+      "videoSha256": "eb2663be65301990362ea282e07b1fc104682b29cf22b6b43bb814ac48b90f03",
+      "publishedAt": "2026-12-27T22:11:16.256Z"
     }
   ]
 }
