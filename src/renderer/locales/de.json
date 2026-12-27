@@ -290,6 +290,8 @@
     "yourExistingMicrosoftSessionIs": "Ihre vorhandene Microsoft-Sitzung wird automatisch verwendet."
   },
   "audit": {
+    "recoverExplain": "Nicht zugestellte Einträge an den aktuellen Speicher senden? Jeder verschobene Eintrag nennt das ursprüngliche Konto.",
+    "recoverService": "Wartende Einträge wiederherstellen",
     "storageRetention": "Speicher und Aufbewahrung",
     "latest": "Letzte Sicherung",
     "sourceTrigger": "Quelle und Auslöser",

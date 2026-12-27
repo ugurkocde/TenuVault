@@ -843,3 +843,22 @@ it("previews root entry counts and keeps the root discoverable after a detail de
   expect(remote.blobs.size).toBe(1)
   expect([...remote.blobs.values()][0]!.body).toContain("Clean up audit trail")
 })
+
+it("counts and recovers service events after both primary and reader change", async () => {
+  const state = memoryStore()
+  const remote = storage()
+  const reader = { mode: "app-only" as const, registrationId: registration, storage: async () => "storage", graph: async () => "" }
+  const first = managedAudit(state, tenantId, storageAccountName, "1.0", fetch, () => reader)
+  const run = { id: randomUUID(), tenantId, storageAccountName, status: "Completed" as const,
+    progress: 100, progressMessage: "", log: [], startTime: new Date().toISOString() }
+  remote.deny()
+  first.callbacks.onFinished!(run, { tenantId, storageAccountName, clientId: registration }, reader)
+  await new Promise(resolve => setImmediate(resolve))
+  remote.allow()
+  const next = managedAudit(state, tenantId, "newstore", "1.0", fetch, () => ({ ...reader, registrationId: randomUUID() }))
+  await next.retry()
+  expect(next.pending()).toBe(1)
+  await next.recoverToCurrent()
+  expect(next.pending()).toBe(0)
+  expect([...remote.blobs.values()][0]!.body).toContain('"originalAccount":"audittest"')
+})

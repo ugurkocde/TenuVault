@@ -414,6 +414,10 @@ export class AuditSink {
     return this.countPending(queuedAccounts(), entry => entry.user.tenantId === tenant.toLowerCase() && entry.job?.producer === producer)
   }
 
+  pendingForTenant(tenant: string): number {
+    return this.countPending(queuedAccounts(), entry => entry.user.tenantId?.toLowerCase() === tenant.toLowerCase())
+  }
+
   pendingForStorage(account: string, tenant: string): number {
     return this.countPending([account], (entry, boundAccount) => boundAccount === account &&
       ((account.startsWith(LOCAL_STORAGE_PREFIX) && !entry.user.tenantId) || entry.user.tenantId?.toLowerCase() === tenant.toLowerCase()))

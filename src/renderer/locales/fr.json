@@ -290,6 +290,8 @@
     "yourExistingMicrosoftSessionIs": "Votre session Microsoft existante est utilisée automatiquement."
   },
   "audit": {
+    "recoverExplain": "Envoyer les entrées en attente au stockage actuel ? Chaque entrée déplacée indique le compte initial.",
+    "recoverService": "Récupérer les entrées en attente",
     "storageRetention": "Stockage et conservation",
     "latest": "Dernière sauvegarde",
     "sourceTrigger": "Source et déclencheur",

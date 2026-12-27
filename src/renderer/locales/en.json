@@ -290,6 +290,8 @@
     "yourExistingMicrosoftSessionIs": "Your existing Microsoft session is used automatically."
   },
   "audit": {
+    "recoverExplain": "Send undelivered entries to current storage? Each moved entry names its original account.",
+    "recoverService": "Recover waiting entries",
     "storageRetention": "Storage and retention",
     "latest": "Latest backup",
     "sourceTrigger": "Source and trigger",

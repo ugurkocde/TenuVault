@@ -141,7 +141,15 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     if (url.protocol !== "https:" || !(url.hostname === "graph.microsoft.com" || (account !== local && url.hostname === account + ".blob.core.windows.net"))) throw new Error("Unexpected service endpoint")
     return fetch(request, { redirect: "error" })
   }
-  const audit = managedAudit(state, tenant, account, serviceVersion, serviceFetch, () => serviceReader(tenant))
+  // managedAudit validates the account bound to each encrypted queue item.
+  const auditFetch: typeof fetch = async (input, init) => {
+    const request = new Request(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, shutdown.signal]) : shutdown.signal })
+    const url = new URL(request.url)
+    if (localAccountFromUrl(url) === local) return handleLocalBlobRequest(store, request)
+    if (!/^https:\/\/[a-z0-9]{3,24}\.blob\.core\.windows\.net$/.test(url.origin)) throw new Error("Unexpected audit endpoint")
+    return fetch(request, { redirect: "error" })
+  }
+  const audit = managedAudit(state, tenant, account, serviceVersion, auditFetch, () => serviceReader(tenant))
   let controller = new AbortController()
   const tick = async () => {
     if (running) return
@@ -233,6 +241,8 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       if (running || !interrupted) throw new Error("No interrupted slot")
       state.delete("interrupted")
       interrupted = false
+    } else if (action === "recoverAudit") {
+      await audit.recoverToCurrent()
     } else if (action === "retryCopies") {
       if (!destinationId || transfer || running) throw new Error("Wait for the current transfer.")
       queue.retry(destinationId, tenant)
@@ -296,7 +306,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       serviceVersion, protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA, lastTick, lastUpdate: readServiceUpdate(process.execPath),
       lastSuccess: JSON.parse(state.get("lastSuccess") ?? "null") ?? undefined,
       operations: db.prepare(`SELECT actor,action,time,completed FROM operations
-        WHERE action IN ('index','recovery','saved','save','discard','certificate','verify','cancelRenewal','retryCopies','acknowledge')
+        WHERE action IN ('index','recovery','saved','save','discard','certificate','verify','cancelRenewal','retryCopies','recoverAudit','acknowledge')
         ORDER BY rowid DESC LIMIT 10`).all().map(row => ({
         actor: String(row.actor), action: String(row.action), time: String(row.time).replace(" ", "T") + "Z", completed: !!row.completed,
       })),

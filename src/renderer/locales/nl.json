@@ -290,6 +290,8 @@
     "yourExistingMicrosoftSessionIs": "Uw bestaande Microsoft-sessie wordt automatisch gebruikt."
   },
   "audit": {
+    "recoverExplain": "Wachtende vermeldingen naar de huidige opslag sturen? Elke verplaatste vermelding noemt het oorspronkelijke account.",
+    "recoverService": "Wachtende vermeldingen herstellen",
     "storageRetention": "Opslag en bewaartermijn",
     "latest": "Laatste back-up",
     "sourceTrigger": "Bron en aanleiding",

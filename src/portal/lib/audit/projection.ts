@@ -140,6 +140,7 @@ export function projectJob(job: AuditJob): AuditJob {
 export function projectDetails(input?: AuditDetails): AuditDetails | undefined {
   if (!input) return undefined
   const safe: AuditDetails = {}
+  if (typeof input.originalAccount === 'string' && /^(?:[a-z0-9]{3,24}|tvlocal-[a-f0-9-]{36})$/.test(input.originalAccount)) safe.originalAccount = input.originalAccount
   if (typeof input.cutoff === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(input.cutoff)) safe.cutoff = input.cutoff
   for (const key of numericDetails) if (Number.isSafeInteger(input[key]) && input[key] >= 0) safe[key] = input[key]
   for (const key of ['backupSkipped', 'assigned', 'assignedToPilotGroup']) if (typeof input[key] === 'boolean') safe[key] = input[key]

@@ -290,6 +290,8 @@
     "yourExistingMicrosoftSessionIs": "Mevcut Microsoft oturumunuz otomatik olarak kullanılır."
   },
   "audit": {
+    "recoverExplain": "Bekleyen kayıtlar geçerli depoya gönderilsin mi? Taşınan kayıtlarda özgün hesap belirtilir.",
+    "recoverService": "Bekleyen kayıtları kurtar",
     "storageRetention": "Depolama ve saklama",
     "latest": "Son yedekleme",
     "sourceTrigger": "Kaynak ve tetikleyici",

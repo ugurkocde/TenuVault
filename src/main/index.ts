@@ -2894,7 +2894,7 @@ async function bootstrap(): Promise<void> {
         buttons: ["Cancel", "Discard and stop"], cancelId: 0, defaultId: 0 })
       return choice.response === 1 ? (await send(action)).status : current
     }
-    if (!["read", "verify", "save", "acknowledge", "cancelRenewal", "retryCopies"].includes(action.action)) throw new Error("Unknown shared action")
+    if (!["read", "verify", "save", "acknowledge", "cancelRenewal", "recoverAudit", "retryCopies"].includes(action.action)) throw new Error("Unknown shared action")
     const response = await send(action)
     appStore.set(managedKey(id), "yes")
     return response.status

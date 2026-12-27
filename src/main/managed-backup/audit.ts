@@ -5,7 +5,7 @@ import { BACKUP_RUN_RECORD_FILE, localStorageAccountName } from "../../shared/co
 import { backupStoragePath } from "../../shared/backup-storage"
 import { isBackupName } from "../../shared/intune/backup-names"
 import { AuditStorageService } from "~/lib/audit/storage"
-import { setAuditOutboxStore } from "~/lib/audit/outbox"
+import { acknowledgeEvent, pendingEvents, queuedAccounts, setAuditOutboxStore } from "~/lib/audit/outbox"
 import { AuditEventType, AuditResult, AuditSeverity } from "~/lib/audit/types"
 import type { KeyValueStore } from "../storage/secure-store"
 
@@ -17,8 +17,8 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
   setAuditOutboxStore(store)
   const local = account === localStorageAccountName(tenant)
   const token = async (target: string, registration?: string) => {
-    if (target !== account) throw new Error("Primary changed")
-    if (local) return ""
+    if (target === localStorageAccountName(tenant)) return ""
+    if (!/^[a-z0-9]{3,24}$/.test(target)) throw new Error("Invalid storage account")
     const tokens = reader()
     if (!registration || tokens.registrationId !== registration) throw new Error("Backup Reader required")
     return tokens.storage()
@@ -27,8 +27,8 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
     store, bind: () => undefined,
     transport: async (target, entry) => {
       if (entry.user.tenantId !== tenant) throw new Error("Unexpected local account")
-      return new AuditStorageService({ storageAccountName: account, accessToken: await token(target, entry.job?.registrationId),
-        provisionContainer: local, fetch })
+      return new AuditStorageService({ storageAccountName: target, accessToken: await token(target, entry.job?.registrationId),
+        provisionContainer: target === localStorageAccountName(tenant), fetch })
     },
   })
   const actor = { id: "service", name: "Backup Reader service principal", email: "" }
@@ -51,7 +51,23 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
   return {
     callbacks,
     pending: () => {
-      try { return sink.pendingForStorage(account, tenant) } catch { return null }
+      try { return sink.pendingForTenant(tenant) } catch { return null }
+    },
+    async recoverToCurrent() {
+      await this.retry()
+      // A checkpoint whose old manifest cannot be read retains its uncertain outcome.
+      await sink.recoverBackups(async (_binding, entry) => entry)
+      for (const originalAccount of queuedAccounts()) {
+        for (const entry of pendingEvents(originalAccount)) {
+          if (entry.user.tenantId !== tenant) continue
+          const service = new AuditStorageService({ storageAccountName: account, fetch,
+            provisionContainer: local, accessToken: local ? "" : await reader().storage() })
+          await service.deliver(originalAccount === account ? entry : {
+            ...entry, details: { ...entry.details, originalAccount },
+          })
+          if (originalAccount !== account) acknowledgeEvent(originalAccount, entry.id)
+        }
+      }
     },
     async retry() {
       try {
@@ -59,7 +75,7 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
           const access = await token(binding.storageAccountName, entry.job?.registrationId)
           const read = async (folder: string, file = "metadata.json") => {
             if (!isBackupName(folder)) return new Response(null, { status: 404 })
-            return fetch(`https://${account}.blob.core.windows.net/${backupStoragePath(folder + "/" + file)}`, {
+            return fetch(`https://${binding.storageAccountName}.blob.core.windows.net/${backupStoragePath(folder + "/" + file)}`, {
               headers: { Authorization: `Bearer ${access}`, "x-ms-version": "2021-12-02", "x-ms-date": new Date().toUTCString() },
               signal: AbortSignal.timeout(15000),
             })

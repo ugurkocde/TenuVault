@@ -21,6 +21,7 @@ const operations: Record<string, UiKey> = {
   recovery: uiSource("settings.exportRecoveryKey"), saved: uiSource("settings.confirmKeySaved"), save: uiSource("settings.saveSharedSettings"),
   discard: uiSource("settings.discardCopies"), certificate: uiSource("settings.exportCertificate"), verify: uiSource("settings.verifyBackupReader"),
   cancelRenewal: uiSource("settings.cancelRenewal"), retryCopies: uiSource("settings.retryCopies"), acknowledge: uiSource("settings.acknowledgeInterruption"),
+  recoverAudit: uiSource("audit.recoverService"),
   index: uiSource("settings.exportRecoveryIndex"),
 }
 
@@ -103,7 +104,9 @@ function ServiceSettings({ tenant }: { tenant: string }) {
         <p>{lastSuccess ? ui("settings.lastSuccessfulBackupTimeBackup", { time: new Date(lastSuccess.time).toLocaleString(uiLocale()), backup: lastSuccess.backup }) : ui("settings.lastSuccessfulBackupNoSuccess")}</p>
         {status.auditPending === null && <p role="alert">{ui("audit.pendingAuditEventsCouldNot")}</p>}
         {typeof status.auditPending === "number" && status.auditPending > 0 &&
-          <p role="status">{ui("audit.windows")} · {ui("audit.pendingCountAuditEventS", { pendingCount: status.auditPending })}</p>}
+          <p role="status">{ui("audit.windows")} · {ui("audit.pendingCountAuditEventS", { pendingCount: status.auditPending })} <Button size="sm" variant="outline" disabled={busy} onClick={async () => {
+            if (await confirm({ title: ui("audit.recoverService"), confirmLabel: ui("audit.recoverService"), description: ui("audit.recoverExplain") })) await run({ action: "recoverAudit" })
+          }}>{ui("audit.recoverService")}</Button></p>}
         {status.last && <p>{ui("settings.lastResultStatusTimeBackup", { status: uiKnown(status.last.status), time: new Date(status.last.time).toLocaleString(uiLocale()), backup: status.last.backup })}</p>}
         <p>{status.account.startsWith("tvlocal-") ? ui("settings.encryptedServiceStorageOnThis") : ui("settings.azureStorageAccount", { account: status.account })}</p>
         <p>{ui("settings.serviceServiceVersionProtocolProtocol", { serviceVersion: status.serviceVersion, protocolVersion: status.protocolVersion, schemaVersion: status.schemaVersion })}</p>
