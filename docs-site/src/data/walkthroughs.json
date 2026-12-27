@@ -307,15 +307,15 @@
     },
     {
       "id": "FV-34",
-      "title": "Upgrade a baseline and keep your customizations",
+      "title": "Upgrade a baseline safely",
       "docsFile": "src/content/docs/changes.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-34-baseline-upgrades/43cc8140e3c7de2a/fv-34-baseline-upgrades.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-34-baseline-upgrades/43cc8140e3c7de2a/fv-34-baseline-upgrades-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-34-baseline-upgrades/43cc8140e3c7de2a/fv-34-baseline-upgrades.vtt",
-      "transcriptMarkdown": "# Upgrade a baseline and keep your customizations\n\n**00:00:04.000** In Changes, Baseline upgrades lists the installed OpenIntuneBaseline version and how often you customized it.\n\n**00:00:15.233** Compare with v3.6 checks the installed version, your tenant and the new release against each other.\n\n**00:00:25.333** Expand a policy to see each setting. Your own changes are kept; a conflicting edit needs your choice.\n\n**00:00:42.000** Create change set lists every policy update. Review it against the live tenant, then approve it.\n\n**00:01:01.800** Apply to tenant names the target tenant and asks you to confirm before anything is written.\n\n**00:01:11.233** The policies are backed up first, then written and read back. Each operation shows its verified result.\n",
-      "videoSha256": "43cc8140e3c7de2a77e78333d8a87901d2ca117c0864927d99d0cb595237c709",
-      "publishedAt": "2026-12-14T00:19:02.585Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-34-baseline-upgrades/2a9074eb945b63b6/fv-34-baseline-upgrades.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-34-baseline-upgrades/2a9074eb945b63b6/fv-34-baseline-upgrades-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-34-baseline-upgrades/2a9074eb945b63b6/fv-34-baseline-upgrades.vtt",
+      "transcriptMarkdown": "# Upgrade a baseline safely\n\n**00:00:02.400** Check for a newer OpenIntuneBaseline release.\n\n**00:00:06.467** Compare the installed and new versions.\n\n**00:00:10.133** Open the Defender policy.\n\n**00:00:13.300** Find the customization you want to keep.\n\n**00:00:17.033** Save your conflict resolutions.\n\n**00:00:20.200** Check that your customization was kept.\n\n**00:00:23.867** Create a change set.\n\n**00:00:27.033** Compare it with the live tenant.\n\n**00:00:30.233** Approve the reviewed changes.\n\n**00:00:33.400** Select Apply to tenant.\n\n**00:00:36.567** Read the recovery limits before confirming.\n\n**00:00:40.500** Back up the tenant and apply the changes.\n\n**00:00:44.300** Check the result for Defender.\n\n**00:00:47.367** Confirm the change was verified.\n",
+      "videoSha256": "2a9074eb945b63b6d294d7453abcc7ee10bec973566bb507d5c6a79762d4ba97",
+      "publishedAt": "2026-12-27T22:13:17.256Z"
     },
     {
       "id": "FV-35",
