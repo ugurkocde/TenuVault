@@ -481,15 +481,15 @@
     },
     {
       "id": "FV-50",
-      "title": "Review and forget proxy sign-in",
+      "title": "Forget proxy credentials",
       "docsFile": "src/content/docs/getting-started/requirements.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-50-proxy-sign-in/8470628cd08dc1ad/fv-50-proxy-sign-in.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-50-proxy-sign-in/8470628cd08dc1ad/fv-50-proxy-sign-in-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-50-proxy-sign-in/8470628cd08dc1ad/fv-50-proxy-sign-in.vtt",
-      "transcriptMarkdown": "# Review and forget proxy sign-in\n\n**00:00:04.000** In Settings, open Sign-in. The Proxy sign-in card appears below Tenants when a proxy sign-in is kept.\n\n**00:00:19.900** Each line names the proxy and the user name. Saved on this computer survives a restart, the other lasts until TenuVault quits.\n\n**00:00:36.167** Select Forget proxy sign-in to remove them. TenuVault asks again the next time the proxy requires it.\n\n**00:00:44.200** With nothing kept, the Proxy sign-in card no longer shows. Only the tenant sign-ins remain.\n",
-      "videoSha256": "8470628cd08dc1ad517423467eaa67812dc81f01453098c7c4e8e51af157afd7",
-      "publishedAt": "2026-12-14T00:19:42.558Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-50-proxy-sign-in/74b928a6e0518446/fv-50-proxy-sign-in.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-50-proxy-sign-in/74b928a6e0518446/fv-50-proxy-sign-in-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-50-proxy-sign-in/74b928a6e0518446/fv-50-proxy-sign-in.vtt",
+      "transcriptMarkdown": "# Forget proxy credentials\n\n**00:00:02.400** In Settings, open Sign-in.\n\n**00:00:05.567** Find Proxy sign-in below Tenants.\n\n**00:00:08.833** Check the two proxy addresses.\n\n**00:00:11.900** Saved credentials survive a restart.\n\n**00:00:15.367** This one lasts until TenuVault quits.\n\n**00:00:18.900** Forget both proxy sign-ins.\n\n**00:00:22.033** Your tenant account stays signed in.\n",
+      "videoSha256": "74b928a6e0518446ff60ac0a67445059520a16fe9d8a6caaaa62f5d6c7c40adf",
+      "publishedAt": "2026-12-27T22:15:17.199Z"
     },
     {
       "id": "FV-51",
