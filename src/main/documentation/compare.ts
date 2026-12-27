@@ -20,7 +20,7 @@ function values(item: DocumentItem) {
   fields.set("Display name", [{ label: "Display name", value: item.name }])
   for (const field of item.fields) {
     if (field.setting || field.coverage) continue
-    const key = "Setting · " + field.label
+    const key = "Setting · " + (field.countOf ?? field.label)
     const entries = fields.get(key) ?? []
     entries.push(field)
     fields.set(key, entries)
@@ -29,7 +29,8 @@ function values(item: DocumentItem) {
   return new Map([...fields].map(([label, entries]) => [label, {
     keys: entries.map(entry => entry.referenceId ?? entry.value).sort(),
     display: entries.map(entry => entry.value),
-    unset: entries.every(entry => entry.unset),
+    empty: entries.every(entry => entry.empty),
+    count: entries.some(entry => entry.countOf),
   }]))
 }
 
@@ -146,12 +147,13 @@ function compareItem(before: DocumentItem, after: DocumentItem): DocumentItem | 
   const fields = []
   for (const key of new Set([...old.keys(), ...current.keys()])) {
     const a = old.get(key), b = current.get(key)
-    // Graph can start or stop returning a null property without a policy edit.
-    // Preserve "Unset" when the other capture has a concrete value.
-    if ((!a && b?.unset) || (!b && a?.unset)) continue
+    // Missing, null and [] are equivalent for optional inventory properties.
+    // Keep the captured representation when the other side has a real value.
+    if ((a?.empty ?? true) && (b?.empty ?? true)) continue
     if (JSON.stringify(a?.keys) === JSON.stringify(b?.keys)) continue
-    for (const value of a?.display ?? ["Not captured"]) fields.push({ label: key + " · Before", value })
-    for (const value of b?.display ?? ["Not captured"]) fields.push({ label: key + " · After", value })
+    const label = a?.count || b?.count ? key + " (count)" : key
+    for (const value of a?.display ?? ["Not captured"]) fields.push({ label: label + " · Before", value })
+    for (const value of b?.display ?? ["Not captured"]) fields.push({ label: label + " · After", value })
   }
   const signatures = new Map<string, number>()
   compareSettings(settingTree(before, signatures), settingTree(after, signatures), fields)

@@ -8,8 +8,10 @@ export interface DocumentItem {
     value: string
     /** A disclosure about the export, never a configuration change. */
     coverage?: true
-    /** Graph returned null for an optional inventory property. */
-    unset?: true
+    /** A null or empty inventory field can also be omitted by Graph. */
+    empty?: true
+    /** Base property label shared by a collection count and a captured null. */
+    countOf?: string
     /** Stable identity when the value includes a resolved name. */
     referenceId?: string
     /** Within this item, parent indexes reconstruct the definition path and group instances. */

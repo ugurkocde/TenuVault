@@ -111,21 +111,18 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     const resolved = text(names?.get(lookupKey(target)), true)
     return resolved ? `${resolved} (${target}${reference ? ", reference name v1" : ""})` : `${target} (name not captured)`
   }
-  function values(label: string, value: unknown) {
-    if (value === undefined) return
-    const show = (v: unknown) => {
-      const shown = scalar(v) || token(v) || (/version$/i.test(label) && typeof v === "string" && /^(Windows (10|11), version )?[0-9.H]{1,20}$/i.test(v) ? v : "")
-      field(label, shown || hidden, v === null ? { unset: true } : undefined)
-    }
-    if (Array.isArray(value)) each(value, show)
-    else show(value)
-  }
   const paths = inventoryFields.get(folder)?.split(" ") ?? []
   for (const path of paths) {
     if (!path) continue
     const value = path.split(".").reduce<unknown>((parent, part) => object(parent)?.[part], source)
-    if (Array.isArray(value)) field(humanize(path) + " (count)", String(value.length))
-    else values(humanize(path), value)
+    if (value === undefined) continue
+    const label = humanize(path)
+    if (Array.isArray(value)) {
+      field(label + " (count)", String(value.length), { countOf: label, ...(value.length === 0 && { empty: true }) })
+    } else {
+      const version = /version$/i.test(label) && typeof value === "string" && /^(Windows (10|11), version )?[0-9.H]{1,20}$/i.test(value)
+      field(label, scalar(value) || token(value) || (version ? value : hidden), value === null ? { empty: true } : undefined)
+    }
   }
   if (Array.isArray(source.omaSettings)) field("OMA values", hidden, { coverage: true })
   if (folder === "BuiltInRoleAssignments") field("Role permissions", "Not fully captured", { coverage: true })

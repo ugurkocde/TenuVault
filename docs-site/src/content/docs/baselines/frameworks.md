@@ -144,7 +144,9 @@ This changes scores in 0.3.0. Earlier score and trend history is not comparable 
 
 When older history is present, the framework or scores page shows: "Compliance scoring changed in this version. Scores are now per capability and only count assigned policies, so they are not comparable with earlier history." It is shown once: after it first appears, it does not repeat on other framework pages or the scores page. Dismissing it also saves the preference on this machine, shared across tenants.
 
-The ruleset hash covers the selected framework, the capabilities it maps and an explicit detector version. Changes to unrelated frameworks do not reset this framework's history. The selected platforms and profile remain separate comparison boundaries.
+The ruleset hash covers the selected framework, the capabilities it maps and the detector version shared by all native frameworks. A mapping change affects only that framework. A detector version change affects all native frameworks. The selected platforms and profile remain separate comparison boundaries.
+
+TenuVault 0.7.0 adds NIS2 and DORA support with detector version 12. Comparisons saved under version 11 or earlier no longer count toward current scores or trends, even for unchanged mappings such as NIST CSF 2.0. Select **Compare again** for each framework to start a new trend. The upgrade does not delete or recalculate saved results. You can still view history and export results with the same permissions as before.
 
 ### Comparison history
 

@@ -92,6 +92,30 @@ it("ignores absent versus null inventory properties while reporting actual value
   expect((await delta(undefined, true))[0]?.fields.map(f => f.value)).toEqual(["Not captured", "true"])
 })
 
+it.each([
+  ["CompliancePolicies", "scheduledActionsForRule"],
+  ["DeviceConfigurations", "omaSettings"],
+  ["Apps", "categories"],
+])("compares optional %s.%s counts without treating an empty collection as a change", async (folder, property) => {
+  type Collection = Item[] | null | undefined
+  const capture = (day: "01" | "02", value: Collection) => snapshot(day, {
+    [folder]: [{ id: "p", assignments: [], ...(value !== undefined && { [property]: value }) }],
+  })
+  const delta = async (before: Collection, after: Collection) =>
+    compareDocuments(await capture("01", before), await capture("02", after)).sections[1]!.items
+  for (const empty of [null, undefined]) {
+    expect(await delta(empty, [])).toEqual([])
+    expect(await delta([], empty)).toEqual([])
+  }
+  const two = [{ id: "a" }, { id: "b" }]
+  const added = (await delta(null, two))[0]!.fields
+  expect(added.map(f => f.value)).toEqual(["Unset", "2"])
+  expect(added.every(f => f.label.includes("(count)"))).toBe(true)
+  expect((await delta(two, null))[0]?.fields.map(f => f.value)).toEqual(["2", "Unset"])
+  expect((await delta([], two))[0]?.fields.map(f => f.value)).toEqual(["0", "2"])
+  expect((await delta(two, undefined))[0]?.fields.map(f => f.value)).toEqual(["2", "Not captured"])
+})
+
 it("ignores ADMX disclosure changes but compares the definition's enabled state", async () => {
   const capture = (day: "01" | "02", enabled: boolean, values: number[]) => snapshot(day, {
     GroupPolicyConfigurations: [{ id: "admx", assignments: [], definitionValues: [

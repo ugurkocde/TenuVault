@@ -25,7 +25,11 @@ For administrative templates (ADMX), the report shows the definition ID and whet
 
 On Pro or Enterprise, open **Documentation → Compare** and select the newer backup first, then choose an earlier backup from the same tenant under **Compare with baseline**. Both PDF and Word use your [branding settings](/settings/#pdf-branding).
 
-The report compares documented fields and assignments only in complete sections with unique object IDs in both backups. You need at least one such section. Desktop matches Settings Catalog entries by definition and group, so reordering alone does not count as a change. Compare and period evidence ignore differences in coverage notes and omitted property counts. For optional inventory fields, a missing property and an explicit null are equivalent. Setting or clearing a value still counts as a change. Redacted changes and changes undone between captures can be invisible. For matching audit events, use [Change reports](/reports/). Community still includes [backup comparison](/backups/compare/) and [drift detection](/drift/).
+The report compares documented fields and assignments only in complete sections with unique object IDs in both backups. You need at least one such section. Desktop matches Settings Catalog entries by definition and group, so reordering alone does not count as a change.
+
+Compare and period evidence ignore differences in coverage notes and omitted property counts. For optional inventory fields, a missing property, an explicit null and an empty collection are equivalent. Setting or clearing a value still counts as a change. For example, when a collection grows from null to two entries, the comparison shows **Unset** and **2**.
+
+Redacted changes and changes undone between captures can be invisible. For matching audit events, use [Change reports](/reports/). Community still includes [backup comparison](/backups/compare/) and [drift detection](/drift/).
 
 ## Schedule local reports
 

@@ -257,6 +257,7 @@ describe("documentation service", () => {
         { id: "count", displayName: "Omitted count", assignments: [], existingProperty: null },
         { id: "inventory", displayName: "Inventory", assignments: [] },
         { id: "nullable", displayName: "Optional setting", assignments: [], ...(current && { cameraBlocked: null }) },
+        { id: "collection", displayName: "Empty collection", assignments: [], omaSettings: current ? [] : null },
         { id: "camera", displayName: "Camera policy", assignments: [], cameraBlocked: current && changed },
       ]
       const Items = Object.fromEntries(policies.map(item => {
