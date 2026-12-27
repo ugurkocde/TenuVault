@@ -793,6 +793,19 @@
       "transcriptMarkdown": "# Turn off setup diagnostics\n\n**00:00:02.400** In Settings, open About.\n\n**00:00:05.567** A check mark means sharing is on.\n\n**00:00:08.833** Diagnostics include Microsoft error codes.\n\n**00:00:12.700** Sharing lasts 30 days after you agree.\n\n**00:00:16.300** This link lists everything shared.\n\n**00:00:19.633** Opting out requests deletion of past events.\n\n**00:00:23.633** Clear Share setup diagnostics.\n\n**00:00:26.800** Confirm the box stays unchecked.\n",
       "videoSha256": "14be8c8c3d2244265c1ca9202d1c71df01a8295aa386279d520c38056ee12685",
       "publishedAt": "2026-12-27T22:18:14.895Z"
+    },
+    {
+      "id": "FV-76",
+      "title": "Verify deployment policies",
+      "docsFile": "src/content/docs/deploy.mdx",
+      "docsSection": "control-automatic-updates",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-76-deploy/05de8b92f6888555/fv-76-deploy.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-76-deploy/05de8b92f6888555/fv-76-deploy-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-76-deploy/05de8b92f6888555/fv-76-deploy.vtt",
+      "transcriptMarkdown": "# Verify deployment policies\n\n**00:00:02.400** After a restart, open Settings.\n\n**00:00:05.567** Select Updates.\n\n**00:00:08.733** Check who manages updates.\n\n**00:00:11.700** Automatic updates should be locked off.\n\n**00:00:15.367** Open About to check diagnostics.\n\n**00:00:18.567** Check that sharing is locked off.\n\n**00:00:21.833** Look for the policy message.\n\n**00:00:24.800** Open More in the sidebar.\n\n**00:00:27.967** Select Local MCP.\n\n**00:00:31.100** Confirm Local MCP is disabled by policy.\n",
+      "videoSha256": "05de8b92f6888555d0e08a4b9ea153def4d7f3c4ea1efd19dcdd1d903c627fd4",
+      "publishedAt": "2026-12-27T22:18:24.360Z"
     }
   ]
 }
