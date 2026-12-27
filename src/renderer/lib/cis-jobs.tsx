@@ -1,3 +1,4 @@
+import { assessmentJobLink } from "../../shared/frameworks/cis-run"
 import { uiKnown, uiText, useUiText } from "@desktop/lib/i18n"
 import { useEffect, useSyncExternalStore } from "react"
 import { useLocation } from "react-router-dom"
@@ -106,7 +107,7 @@ export function CisJobNotifier() {
   useCisJobs()
   useEffect(() => onCisJobFinished((job) => {
     // The route selects the tenant the assessment ran for, which may not be the one on screen.
-    const route = `/portal/frameworks/${job.frameworkId}?tenant=${job.tenantId}`
+    const route = assessmentJobLink(job)
     // The framework page of that tenant shows its own result, so a toast there would only repeat it.
     if (pathname === `/portal/frameworks/${job.frameworkId}` && selected === job.tenantId && document.hasFocus()) return
     if (job.status === "done") toast(ui("frameworks.assessmentOfReferenceIsReady", { reference: job.reference }), "success", { label: ui("common.viewResults"), href: route })

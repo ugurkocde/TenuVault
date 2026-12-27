@@ -350,11 +350,11 @@ describe("CIS Benchmarks route", () => {
     expect(frameworksLinks.some((link) => link.textContent.trim() === "Frameworks")).toBe(false)
   })
 
-  function renderCisRoute(): HTMLDivElement {
+  function renderCisRoute(query = "view=results"): HTMLDivElement {
     return render(
       createElement(
         MemoryRouter,
-        { initialEntries: ["/portal/frameworks/cis-benchmarks?view=results"] },
+        { initialEntries: ["/portal/frameworks/cis-benchmarks?" + query] },
         createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) })),
       ),
     )
@@ -513,6 +513,19 @@ describe("CIS Benchmarks route", () => {
       return Response.json(body.includes("workspace-open") ? { workspace, activeJob: null } : workspace)
     })
   }
+
+  it("keeps sign-in available for a notification with no saved tenants", async () => {
+    appInfo.mockResolvedValue({ internalCisBenchmarks: false })
+    licenseStatus.current = { ...communityStatus(), communityTenantId: null, tenants: [] }
+    selectedTenantState.current = null
+    const fetch = sampleFetch()
+    vi.stubGlobal("fetch", fetch)
+    const container = renderCisRoute("tenant=former&run=old")
+    await flush()
+    expect(container.querySelector(PREVIEW)).not.toBeNull()
+    expect(actions(fetch).filter(action => CIS_CONTENT_ACTION.test(action))).toEqual([])
+    vi.unstubAllGlobals()
+  })
 
   it("shows the preview with no tenant selected, as on a fresh install, and sends no CIS content request", async () => {
     appInfo.mockResolvedValue({ internalCisBenchmarks: false })

@@ -209,7 +209,7 @@ export async function collectSignals(deps: FeatureDeps, tenantId: string): Promi
         signals.push(signal)
       }
     } catch {
-      unreadable.push(entry.source)
+      unreadable.push(entry.source.link === "/portal/frameworks/cis-benchmarks" ? { ...entry.source, link: entry.source.link + "?tenant=" + encodeURIComponent(tenantId) } : entry.source)
     }
   }
   return { signals, evaluated: unreadable.length === 0, unreadable }

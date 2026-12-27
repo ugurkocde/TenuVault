@@ -23,13 +23,22 @@ export default function FrameworksPage() {
   const [params, setParams] = useSearchParams()
   const requestedTenant = params.get("tenant")?.toLowerCase()
   useEffect(() => {
-    if (!requestedTenant || !tenants.length) return
-    const match = tenants.find(t => t.credentials?.tenantId.toLowerCase() === requestedTenant)
-    if (match && match.id !== selectedTenant?.id) setSelectedTenantId(match.id)
+    if (!requestedTenant || (!tenants.length && requestedTenant !== selectedTenant?.credentials?.tenantId.toLowerCase())) return
+    const match = selectedTenant?.credentials?.tenantId.toLowerCase() === requestedTenant ? selectedTenant : tenants.find(t => t.credentials?.tenantId.toLowerCase() === requestedTenant)
+    if (match && match.id !== selectedTenant?.id) {
+      setSelectedTenantId(match.id)
+      if (frameworkId === CIS_BENCHMARKS_ID) return
+    }
     // A saved run named next to the tenant stays for that tenant's CIS page, which reads it once its
     // workspace is open; without the tenant it has nothing to open.
-    setParams(old => { const next = new URLSearchParams(old); next.delete("tenant"); if (!match) for (const key of CIS_OPEN_PARAMS) next.delete(key); return next }, { replace: true })
-  }, [requestedTenant, tenants])
+    setParams(old => {
+      const next = new URLSearchParams(old)
+      next.delete("tenant")
+      if (!match) for (const key of CIS_OPEN_PARAMS) next.delete(key)
+      else if (frameworkId === CIS_BENCHMARKS_ID && !next.has("run") && !next.has("savedRun") && (!next.has("view") || next.get("view") === "results")) next.set("latest", "1")
+      return next
+    }, { replace: true })
+  }, [requestedTenant, tenants, selectedTenant?.id, frameworkId])
   const [query, setQuery] = useState("")
   const framework = catalog.find(f => f.id === frameworkId)
   if (frameworkId && !framework) return <div className="p-8"><h1 className="text-2xl font-semibold">{ui("frameworks.frameworkNotFound")}</h1><Link className="mt-4 inline-block text-blue-700" to="/portal/frameworks">{ui("frameworks.browseFrameworks")}</Link></div>
@@ -39,6 +48,8 @@ export default function FrameworksPage() {
     <p role="status" className="mt-5 rounded-3xl bg-secondary px-6 py-5 text-sm text-foreground"><strong className="block">{ui("common.comingSoon")}</strong>{uiKnown(framework.disabledReason)}</p>
   </div>
   if (framework?.nativeId) return <Suspense fallback={<p role="status" className="p-8">{ui("frameworks.loadingFramework")}</p>}><NativeFrameworkPage key={`${framework.id}:${selectedTenant?.credentials?.tenantId ?? "none"}`} framework={framework} /></Suspense>
+  // Consume tenant links before opening the workspace, even when this hub is already mounted.
+  if (frameworkId === CIS_BENCHMARKS_ID && requestedTenant && (tenants.length || selectedTenant?.credentials)) return <p role="status">{ui("frameworks.loadingSavedAssessments")}</p>
   if (framework) return <FrameworkDetail key={`${framework.id}:${selectedTenant?.credentials?.tenantId ?? "none"}`} framework={framework} standalone={framework.id === CIS_BENCHMARKS_ID} kitImport={internalKitImportEnabled(internalCis)} />
   const matches = searchEffectiveFrameworks(catalog, query)
   return <div className="mx-auto max-w-6xl p-6 lg:p-8">

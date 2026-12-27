@@ -1,7 +1,7 @@
 import { approvalSignal, approvalMessage } from "../../shared/intune/approval"
 import { assignmentEvidence, type AssignmentEvidence } from "../../shared/frameworks/evidence"
 import { validWork, workKey } from "../../shared/frameworks/cis-work"
-import { loadWorkspace, saveWorkspace, deleteWorkspace, keepReadLists, pruneHistory, recordAssessment, recordCreation, workspaceCapacity, workspaceView, type FrameworkWorkspace } from "./workspaces"
+import { loadWorkspace, saveWorkspace, deleteWorkspace, keepReadLists, pruneHistory, recordAssessment, recordCreation, workspaceCapacity, workspaceView, waitingChecks, type FrameworkWorkspace } from "./workspaces"
 import { HISTORY_FULL_MESSAGE, KEEP_NEWEST_ASSESSMENTS, MAX_WORKSPACE_HISTORY } from "../../shared/frameworks/workspace-history"
 import { tenantLabel, workspaceExportCSV, workspaceExportJSON, workspaceHistoryJSON } from "../../shared/compliance/export"
 import { createHash, randomUUID } from "node:crypto"
@@ -644,7 +644,7 @@ export async function handleFramework(body: RecordJson): Promise<unknown> {
     const tenantKey = body.tenantId.toLowerCase()
     if (["workspace-delete", "workspace-delete-assessment", "workspace-prune-history"].includes(body.action)) {
       if (tenantWriteLabel(tenantKey) === WRITE_LABEL) throw new FrameworkError("Wait for policy creation to finish before deleting its assessment.", 409)
-      for (const [id, run] of runs) if (run.assessment.tenantId === tenantKey && run.assessment.frameworkId === body.frameworkId && (body.action === "workspace-delete" || (body.action === "workspace-delete-assessment" && id === body.runId))) runs.delete(id)
+      for (const [id, run] of runs) if (run.assessment.tenantId === tenantKey && run.assessment.frameworkId === body.frameworkId && body.action === "workspace-delete") runs.delete(id)
     }
     // Deleting does not read the saved workspace first, so it also resets one that cannot be read.
     if (body.action === "workspace-delete") { deleteWorkspace(body.tenantId, body.frameworkId); return workspaceView(loadWorkspace(body.tenantId, body.frameworkId)) }
@@ -700,8 +700,13 @@ export async function handleFramework(body: RecordJson): Promise<unknown> {
       }
       saveWorkspace(workspace)
     } else if (body.action === "workspace-delete-assessment") {
+      const acknowledged = new Set(Array.isArray(body.checkIds) ? body.checkIds : [])
+      if (waitingChecks(workspace).some(check => check.runId === body.runId && !acknowledged.has(check.id))) {
+        throw new FrameworkError("A waiting re-check needs this assessment. Refresh saved assessments and confirm deletion again.", 409)
+      }
       workspace.history = workspace.history.filter(entry => entry.assessment.runId !== body.runId)
       saveWorkspace(workspace)
+      for (const [id, run] of runs) if (run.assessment.tenantId === tenantKey && run.assessment.frameworkId === body.frameworkId && id === body.runId) runs.delete(id)
     } else if (body.action === "workspace-prune-history") {
       if (typeof body.keep !== "number" || !Number.isInteger(body.keep) || body.keep < KEEP_NEWEST_ASSESSMENTS || body.keep > MAX_WORKSPACE_HISTORY) throw new FrameworkError(`Choose how many saved assessments to keep, from ${KEEP_NEWEST_ASSESSMENTS} to ${MAX_WORKSPACE_HISTORY}.`)
       const removed = new Set(pruneHistory(workspace, body.keep))

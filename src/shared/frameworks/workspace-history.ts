@@ -25,3 +25,14 @@ export const WORKSPACE_UNREADABLE_MESSAGE = "The saved workspace cannot be read"
 export function isWorkspaceUnreadableError(message: string): boolean {
   return message.includes(WORKSPACE_UNREADABLE_MESSAGE)
 }
+
+export interface WaitingCheck { id: string; title: string; runId: string }
+
+/** Keep the newest runs plus any older sources a waiting verification still needs. */
+export function removableRuns<T extends { assessment: { runId: string; assessedAt: string } }>(history: T[], checks: WaitingCheck[] = [], keep = KEEP_NEWEST_ASSESSMENTS): T[] {
+  const sources = new Set(checks.map(check => check.runId))
+  return history.slice()
+    .sort((a, b) => Date.parse(b.assessment.assessedAt) - Date.parse(a.assessment.assessedAt))
+    .slice(Math.max(keep, KEEP_NEWEST_ASSESSMENTS))
+    .filter(run => !sources.has(run.assessment.runId))
+}

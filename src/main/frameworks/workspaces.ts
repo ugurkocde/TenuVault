@@ -5,7 +5,7 @@ import { validateRecommendationList, type RecommendationList } from '../../share
 import { validateExceptions, type CisException } from '../../shared/frameworks/cis-exceptions'
 import { packLevels } from '../../shared/frameworks/cis-readiness'
 import { validateDeliveredPacks, type DeliveredCisPack } from './cis-delivered'
-import { HISTORY_FULL_MESSAGE, KEEP_NEWEST_ASSESSMENTS, MAX_WORKSPACE_BYTES, MAX_WORKSPACE_HISTORY, WORKSPACE_UNREADABLE_MESSAGE, type WorkspaceCapacity } from '../../shared/frameworks/workspace-history'
+import { HISTORY_FULL_MESSAGE, removableRuns, type WaitingCheck, MAX_WORKSPACE_BYTES, MAX_WORKSPACE_HISTORY, WORKSPACE_UNREADABLE_MESSAGE, type WorkspaceCapacity } from '../../shared/frameworks/workspace-history'
 
 export interface AssessmentRecord {
   assessment: Assessment
@@ -32,7 +32,7 @@ export interface FrameworkWorkspace {
   deliveredPacks?: DeliveredCisPack[]
 }
 /** A workspace as the framework service returns it, with how full its history is. */
-export type WorkspaceView = FrameworkWorkspace & { capacity: WorkspaceCapacity }
+export type WorkspaceView = FrameworkWorkspace & { capacity: WorkspaceCapacity; waitingChecks?: WaitingCheck[] }
 const memory = new Map<string, string>()
 let store: KeyValueStore = { get: key => memory.get(key) ?? null, set: (key, value) => { memory.set(key, value) }, delete: key => { memory.delete(key) } }
 export function setFrameworkStore(value: KeyValueStore): void { store = value }
@@ -109,19 +109,24 @@ export function workspaceCapacity(workspace: FrameworkWorkspace): WorkspaceCapac
   if (JSON.stringify(workspace).length + next > MAX_WORKSPACE_BYTES) return { ...base, full: true, reason: 'size' }
   return { ...base, full: false, reason: null }
 }
-export function workspaceView(workspace: FrameworkWorkspace): WorkspaceView { return { ...workspace, capacity: workspaceCapacity(workspace) } }
-/**
- * Removes every saved assessment except the newest `keep`, by assessment date, in one save.
- * Returns the run IDs that were removed.
- */
+let checkProvider: ((tenant: string) => WaitingCheck[]) | undefined
+
+export function setWorkspaceCheckProvider(provider?: typeof checkProvider) { checkProvider = provider }
+
+export function waitingChecks(workspace: FrameworkWorkspace): WaitingCheck[] {
+  return workspace.frameworkId === 'cis-benchmarks' ? checkProvider?.(workspace.tenantId) ?? [] : []
+}
+
+export function workspaceView(workspace: FrameworkWorkspace): WorkspaceView {
+  const checks = waitingChecks(workspace)
+  return { ...workspace, capacity: workspaceCapacity(workspace), ...(checks.length ? { waitingChecks: checks } : {}) }
+}
+
 export function pruneHistory(workspace: FrameworkWorkspace, requestedKeep: number): string[] {
-  // The newest assessments are never removed, whatever the caller asks for.
-  const keep = Math.max(requestedKeep, KEEP_NEWEST_ASSESSMENTS)
-  const newest = new Set(workspace.history.map((entry, index) => ({ index, at: Date.parse(entry.assessment.assessedAt) }))
-    .sort((a, b) => b.at - a.at || a.index - b.index).slice(0, keep).map(item => item.index))
-  const removed = workspace.history.filter((_, index) => !newest.has(index)).map(entry => entry.assessment.runId)
+  const entries = new Set(removableRuns(workspace.history, waitingChecks(workspace), requestedKeep))
+  const removed = workspace.history.filter(entry => entries.has(entry)).map(entry => entry.assessment.runId)
   if (!removed.length) return []
-  workspace.history = workspace.history.filter((_, index) => newest.has(index))
+  workspace.history = workspace.history.filter(entry => !entries.has(entry))
   saveWorkspace(workspace)
   return removed
 }

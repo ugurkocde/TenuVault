@@ -1,11 +1,11 @@
 import { recheck, startRechecks } from "../src/main/features/cis-remediation/recheck"
 import { getChangeSet } from "../src/main/features/change-sets/engine"
-import { loadWorkspace, pruneHistory, saveWorkspace } from "../src/main/frameworks/workspaces"
+import { workspaceView, loadWorkspace, pruneHistory, saveWorkspace } from "../src/main/frameworks/workspaces"
 import { parsePolicies } from "../src/shared/frameworks/policies"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { applyCisRemediation, approveCisRemediation, createCisRollback, listCisRemediations, OFFLINE_PREVIEW_NOTICE, planCisRemediation, previewCisRemediation, previewCisRollback, RECOMPARE_NOTICE } from "../src/main/features/cis-remediation/engine"
 import { applyChangeSet, approveChangeSet, previewChangeSet } from "../src/main/features/change-sets/engine"
-import { setCisRemediationProvider, setCisBenchmarksPlanProvider, setInternalCisBenchmarksEnabled } from "../src/main/frameworks/service"
+import { handleFramework, setCisRemediationProvider, setCisBenchmarksPlanProvider, setInternalCisBenchmarksEnabled } from "../src/main/frameworks/service"
 import { upgradeMessage, type Plan } from "../src/shared/plans"
 import type { Finding } from "../src/shared/frameworks/policies"
 import { call, fakeDeps, TENANT_A } from "./feature-helpers"
@@ -636,34 +636,41 @@ it("applies at the history cap and saves the same check only after explicit prun
   }))
   const workspace = () => loadWorkspace(TENANT_A, "cis-benchmarks")
   saveWorkspace({ ...workspace(), history })
-  const deployment = await planCisRemediation(deps, TENANT_A, { title: "Test", runId: "source-0", reference: "synthetic", policies, findings, selectedFindingKeys: ["0:0"] }, "Admin")
+  const deployment = await planCisRemediation(deps, TENANT_A, { title: "Test", runId: "source-49", reference: "synthetic", policies, findings, selectedFindingKeys: ["0:0"] }, "Admin")
   const { changeSet } = await previewCisRemediation(deps, TENANT_A, deployment.id)
   const post = (body: Record<string, unknown>) => call(cisRoutes(deps), "/api/cis-remediation", { tenantId: TENANT_A, id: deployment.id, ...body })
   const applied = (await post({ action: "fix", contentHash: changeSet.contentHash, targetFingerprint: changeSet.targetFingerprint, confirm: true })).body.changeSet
   expect(applied.status).toBe("applied")
   const read = vi.fn(async () => [])
   const check = () => getChangeSet(deps, TENANT_A, applied.id).cisCheck
-  await recheck(deps, TENANT_A, applied.id, read)
-  expect(check()).toMatchObject({ state: "unavailable", reason: "history", historyLimit: "count", historyUpdatedAt: workspace().updatedAt })
-  expect(read).not.toHaveBeenCalled()
-  expect(workspace().history).toEqual(history)
-  expect(pruneHistory(workspace(), 10)).toHaveLength(40)
-  // The actual result can be larger than the estimate based on the newest run.
-  const storage = await import("../src/main/frameworks/workspaces")
-  const { HISTORY_FULL_MESSAGE } = await import("../src/shared/frameworks/workspace-history")
-  const save = vi.spyOn(storage, "saveWorkspace").mockImplementationOnce(() => { throw new Error(HISTORY_FULL_MESSAGE) })
+  const stop = startRechecks(deps)
   try {
+    expect(workspaceView(workspace()).waitingChecks).toEqual([{ runId: "source-49", id: applied.id, title: "Test" }])
+    await recheck(deps, TENANT_A, applied.id, read)
+    expect(check()).toMatchObject({ state: "unavailable", reason: "history", historyLimit: "count", historyUpdatedAt: workspace().updatedAt })
+    expect(read).not.toHaveBeenCalled()
+    await expect(handleFramework({ action: "workspace-delete-assessment", tenantId: TENANT_A, frameworkId: "cis-benchmarks", runId: "source-49" })).rejects.toThrow("waiting re-check")
+    expect(workspace().history).toEqual(history)
+    expect(pruneHistory(workspace(), 10)).toHaveLength(39)
+    deps.recheckCis = vi.fn(async () => {})
+    // The actual result can be larger than the estimate based on the newest run.
+    const storage = await import("../src/main/frameworks/workspaces")
+    const { HISTORY_FULL_MESSAGE } = await import("../src/shared/frameworks/workspace-history")
+    const save = vi.spyOn(storage, "saveWorkspace").mockImplementationOnce(() => { throw new Error(HISTORY_FULL_MESSAGE) })
+    try {
+      expect((await post({ action: "check-again" })).status).toBe(200)
+      await recheck(deps, TENANT_A, applied.id, read)
+      expect(check()).toMatchObject({ state: "unavailable", reason: "history", historyLimit: "size", historyUpdatedAt: workspace().updatedAt })
+      expect(workspace().history).toEqual([...history.slice(0, 10), history[49]])
+    } finally { save.mockRestore() }
     expect((await post({ action: "check-again" })).status).toBe(200)
     await recheck(deps, TENANT_A, applied.id, read)
-    expect(check()).toMatchObject({ state: "unavailable", reason: "history", historyLimit: "size", historyUpdatedAt: workspace().updatedAt })
-    expect(workspace().history).toEqual(history.slice(0, 10))
-  } finally { save.mockRestore() }
-  expect((await post({ action: "check-again" })).status).toBe(200)
-  await recheck(deps, TENANT_A, applied.id, read)
-  expect(check()).toMatchObject({ state: "checked", runId: applied.cisCheck.runId })
-  expect(workspace().history.slice(1)).toEqual(history.slice(0, 10))
-  expect(workspace().history[0]?.policies).toEqual(pack)
-  expect(tenant.writeCount()).toBe(1)
+    expect(check()).toMatchObject({ state: "checked", runId: applied.cisCheck.runId })
+    expect(workspace().history.slice(1)).toEqual([...history.slice(0, 10), history[49]])
+    expect(workspace().history[0]?.policies).toEqual(pack)
+    expect(tenant.writeCount()).toBe(1)
+    expect(pruneHistory(workspace(), 10)).toContain("source-49")
+  } finally { stop() }
 })
 
 it("resumes a pending check once with the original pack and keeps a newer draft", async () => {

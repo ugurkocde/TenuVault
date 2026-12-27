@@ -94,3 +94,14 @@ describe("health review findings load state", () => {
     expect((await render(new QueryClient(), list({ status: "success", error: null }))).textContent).toContain("No open findings in the latest review")
   })
 })
+
+it("routes a stored CIS health finding to the latest result for its tenant and benchmark", async () => {
+  const finding = { id: "sample", key: "cis-readiness:1:synthetic-os:1-0", family: "signals" as const, check: "cis-readiness",
+    severity: "medium" as const, state: "open" as const, title: "Test", reason: "Test", observedAt: null, evidenceAt: null,
+    firstSeenAt: "", lastSeenAt: "", resolvedAt: null, occurrence: 1, owner: null, acknowledgedAt: null, acknowledgedBy: null,
+    link: "/portal/frameworks/cis-benchmarks", history: [] }
+  const container = await render(new QueryClient(), createElement(FindingsList, { tenant, findings: [finding], readOnly: true, onChanged: () => undefined }))
+  const params = new URL(container.querySelector("a")!.href).searchParams
+  expect(params.get("tenant")).toBe(TENANT)
+  expect(params.get("signal")).toBe(finding.key)
+})

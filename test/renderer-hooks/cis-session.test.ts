@@ -27,13 +27,13 @@ vi.mock("../../src/renderer/lib/cis-jobs", async (importOriginal) => ({
 }))
 vi.mock("../../src/portal/contexts/TenantContext", () => ({
   useSelectedTenant: () => ({ selectedTenant: { id: "local", name: "Synthetic tenant", credentials: { tenantId, appId: "22222222-2222-2222-2222-222222222222" } }, selectedTenantId: "local", setSelectedTenantId: () => undefined }),
-  useTenants: () => [],
+  useTenants: () => [{ id: "local", name: "Synthetic tenant", credentials: { tenantId } }, { id: "other", name: "Other", credentials: { tenantId: "other" } }],
 }))
 vi.mock("../../src/renderer/lib/license", () => ({
   useTenantPlan: () => "pro",
   useLicense: () => ({ status: null, error: null, refresh: async () => undefined }),
-  tenantLicense: () => undefined,
-  tenantPlan: () => null,
+  tenantLicense: (_status: unknown, id: string) => id === "other" ? "msp" : undefined,
+  tenantPlan: (plan: string) => plan ?? null,
 }))
 vi.mock("../../src/portal/components/ConfirmDialog", () => ({
   useConfirm: () => ({ confirm: async (options: { title: string; confirmLabel?: string; destructive?: boolean }) => { confirmCalls.push(options); return true }, confirmDialog: null }),
@@ -804,4 +804,64 @@ it("keeps following a pending comparison after closing Fix and refreshes the rem
   expect(container.querySelector("footer details")?.hasAttribute("open")).toBe(false)
   expect(container.textContent).not.toContain("Out of date")
   expect(buttonNamed(container, "Fix")).toBeTruthy()
+})
+
+it("shows the Enterprise portfolio on Pro home", async () => {
+  stubService({})
+  const { container } = render("/portal/frameworks/cis-benchmarks")
+  await flush()
+  expect(container.querySelector('details[aria-label="Portfolio"]')).not.toBeNull()
+})
+
+it.each(["", "&view=results"])("opens the latest matching result from a tenant link despite a newer draft %s", async suffix => {
+  const { state } = stubService({ history: [saved, fresh] })
+  state.current.reference = "Other draft"
+  const { container } = render("/portal/frameworks/cis-benchmarks?tenant=" + tenantId + "&benchmark=synthetic-os" + suffix)
+  await flush()
+  expect(levelSummary(container)).toContain("100%")
+})
+
+it("shows the current drop outside details", async () => {
+  stubService({ history: [saved, { ...fresh, assessedAt: "2026-10-14T10:00:00Z" }] })
+  const { container } = render()
+  await flush()
+  expect([...container.querySelectorAll('[role="alert"]')].some(node => !node.closest("details") && node.textContent?.includes("readiness dropped"))).toBe(true)
+})
+
+it("combines status and Level with the current tab and clears them", async () => {
+  const { state } = stubService({})
+  const policies = [policy, { ...policy, name: "Other", provenance: { ...policy.provenance, level: "Level 2" } }]
+  state.current.policies = policies
+  state.current.history = [{ policies, assessment: { ...saved, findings: [...saved.findings, { ...fresh.findings[0]!, policyIndex: 1, key: "1:0" }] } }]
+  const { container } = render()
+  await flush()
+  const select = async (label: string, value: string) => {
+    const node = container.querySelector<HTMLSelectElement>('select[aria-label="' + label + '"]')!
+    await act(async () => { node.value = value; node.dispatchEvent(new Event("change", { bubbles: true })) })
+  }
+  await select("Filter by level", "2")
+  await select("Result", "Missing")
+  expect(container.textContent).toContain("0 of 2 findings")
+  await act(async () => { buttonNamed(container, "Clear search")!.click() })
+  expect(container.textContent).toContain("2 of 2 findings")
+  await select("Result", "Present")
+  expect(container.textContent).toContain("1 of 2 findings")
+  await act(async () => { buttonNamed(container, "Group by policy")!.click() })
+  expect(buttonNamed(container, "Group by policy")?.getAttribute("aria-pressed")).toBe("true")
+})
+
+it("keeps the publisher source link on the hub", async () => {
+  stubService({})
+  const { container } = render("/portal/frameworks/cis-benchmarks")
+  await flush()
+  expect(container.querySelector('a[href="https://www.cisecurity.org/benchmark/intune"]')).not.toBeNull()
+})
+
+it("resolves legacy readiness keys without using the newest unrelated pack", async () => {
+  const { state } = stubService({ history: [fresh, saved] })
+  state.current.history[0]!.assessment = { ...fresh, reference: "other 9.9.9 Level 1" }
+  const { container } = render("/portal/frameworks/cis-benchmarks?tenant=" + tenantId + "&signal=cis-readiness:1:synthetic-os:9-9-9")
+  await flush()
+  expect(levelSummary(container)).toContain("0%")
+  expect(levelSummary(container)).not.toContain("100%")
 })

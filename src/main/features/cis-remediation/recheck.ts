@@ -3,7 +3,7 @@ import { abandonedDialog, rejectChangeSet } from "../change-sets/engine"
 import { syncCisRemediationOutcome } from "./engine"
 import { tenantWriteLabel, writeGeneration } from "../write-lock"
 import { assessPolicySet, cisBenchmarksAllowed, landscape, requireDeliveredCisPolicies, tokenFor } from "../../frameworks/service"
-import { loadWorkspace, saveWorkspace, workspaceCapacity } from "../../frameworks/workspaces"
+import { loadWorkspace, saveWorkspace, setWorkspaceCheckProvider, workspaceCapacity } from "../../frameworks/workspaces"
 import { policyDigest } from "../../frameworks/cis-delivered"
 import { canRead, withTenantConnection, type FeatureDeps } from "../deps"
 import { DOMAINS } from "../domains"
@@ -94,6 +94,15 @@ export async function recheck(deps: FeatureDeps, tenantId: string, id: string, r
 }
 
 export function startRechecks(deps: FeatureDeps) {
+  // Resolve from the journal on every cleanup, including after a restart or rollback.
+  setWorkspaceCheckProvider(tenantId => deps.records.list<ChangeSetRecord>(DOMAINS.changeSets, tenantId).flatMap(set => {
+    const check = set.cisCheck
+    if (!check || !(check.state === "pending" || (check.state === "unavailable" && check.reason === "history"))) return []
+    if (set.origin.workflow !== "cis-remediation" || !set.origin.recordId) return []
+    const deployment = deps.records.get<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId, set.origin.recordId)
+    if (!deployment?.runId || deployment.tenantId !== tenantId || deployment.changeSetId !== (set.rollbackOf ?? set.id)) return []
+    return [{ id: set.id, title: set.title, runId: deployment.runId }]
+  }))
   // Serialize linked operations by run ID so a second reader reuses the saved run.
   const queue = new Map<string, Promise<void>>()
   const pending = new Map<string, string>()
@@ -144,5 +153,5 @@ export function startRechecks(deps: FeatureDeps) {
   tick()
   const timer = setInterval(tick, 15000)
   timer.unref()
-  return () => { stopped = true; clearInterval(timer); delete deps.recheckCis }
+  return () => { stopped = true; setWorkspaceCheckProvider(); clearInterval(timer); delete deps.recheckCis }
 }
