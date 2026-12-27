@@ -493,15 +493,15 @@
     },
     {
       "id": "FV-51",
-      "title": "Find support and send feedback",
+      "title": "Find support and share feedback",
       "docsFile": "src/content/docs/troubleshooting.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-51-support-feedback/ffbf50ef3bee35c1/fv-51-support-feedback.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-51-support-feedback/ffbf50ef3bee35c1/fv-51-support-feedback-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-51-support-feedback/ffbf50ef3bee35c1/fv-51-support-feedback.vtt",
-      "transcriptMarkdown": "# Find support and send feedback\n\n**00:00:04.000** In Settings, open About to see the installed TenuVault version and links to the license and website.\n\n**00:00:17.800** Help at the bottom of the sidebar opens What’s new, Share feedback and Support.\n\n**00:00:26.833** Support links to the documentation, email support on Pro and MSP, and a free setup call.\n\n**00:00:39.500** Share feedback asks two questions. The screenshot is optional and starts unticked every time.\n\n**00:00:51.367** Describe what you tried and what got in your way. Sent with your feedback lists everything that goes along.\n\n**00:01:12.067** Nothing is sent until you select Send feedback. Cancel keeps your answers while TenuVault runs.\n",
-      "videoSha256": "ffbf50ef3bee35c1dd6701a89d6a2b57a47452dc2bf05ffc7749d117346fd6c0",
-      "publishedAt": "2026-12-14T00:19:50.123Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-51-support-feedback/11d4433809c8a1c2/fv-51-support-feedback.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-51-support-feedback/11d4433809c8a1c2/fv-51-support-feedback-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-51-support-feedback/11d4433809c8a1c2/fv-51-support-feedback.vtt",
+      "transcriptMarkdown": "# Find support and share feedback\n\n**00:00:02.400** Open More at the bottom of the sidebar.\n\n**00:00:06.067** Select Support.\n\n**00:00:09.233** Choose a guide, email or a setup call.\n\n**00:00:12.833** Close Support.\n\n**00:00:16.000** Open More again.\n\n**00:00:19.167** Select Share feedback.\n\n**00:00:22.333** Describe what you tried to do.\n\n**00:00:25.400** Explain what got in your way.\n\n**00:00:28.400** Check for private details before attaching.\n\n**00:00:32.333** Review what the app will send.\n\n**00:00:35.400** Select Send feedback when ready.\n",
+      "videoSha256": "11d4433809c8a1c25291d2bde2cb0521e83c185284763890989351a4c6ead5b9",
+      "publishedAt": "2026-12-27T22:15:53.965Z"
     },
     {
       "id": "FV-52",
