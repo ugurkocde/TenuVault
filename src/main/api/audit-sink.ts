@@ -1,3 +1,5 @@
+import type { CloudBackupStatus } from "../../shared/cloud-backup"
+import type { ServiceUse } from "../../shared/audit-coverage"
 import type { RecordingFailure, AuditLogFilter } from '~/lib/audit/types'
 import { LOCAL_STORAGE_PREFIX } from '../../shared/constants'
 import { randomUUID } from 'node:crypto'
@@ -22,7 +24,9 @@ const awaitingStorage = 'awaiting-storage:'
 interface AuditSinkOptions {
   serviceWorker?: boolean
   actor?: (tenant: string) => AuditUser
-  serviceStatus?: (tenant: string) => Promise<{ auditPending?: number | null; auditFailure?: RecordingFailure } | null | undefined>
+  serviceUse?: (tenant: string) => ServiceUse | undefined
+  retireService?: (tenant: string) => void
+  serviceStatus?: (tenant: string) => Promise<{ auditPending?: number | null; auditFailure?: RecordingFailure; auditFailures?: RecordingFailure[]; auditLatest?: string } | null | undefined>
   serviceFailure?: (tenant: string) => Promise<RecordingFailure | undefined>
   serviceCopy?: (tenant: string) => string | null | undefined
   store?: KeyValueStore
@@ -214,26 +218,58 @@ export class AuditSink {
 
   private readonly lastPending = new Map<string, number>()
 
-  async coverage(tenant: string, filter: AuditLogFilter, local: boolean) {
+  retireService(tenant: string) {
+    if (!this.options.retireService) throw new Error('Service unavailable')
+    this.options.retireService(tenant.toLowerCase())
+  }
+
+  private async cloudCoverage(tenant: string, read?: (account: string) => Promise<Partial<CloudBackupStatus> | null>) {
+    const key = 'audit.cloudQueue.' + tenant
+    try {
+      const setup = JSON.parse(this.options.store?.get('renderer.tenuvault_cloud_backup_' + tenant) ?? 'null')
+      if (setup?.tenantId?.toLowerCase() !== tenant || setup.linked !== true) return {}
+      const cloud = await read?.(setup.storageAccount).catch(() => null) ?? null
+      if (cloud && cloud.auditPending !== undefined && !cloud.auditStatusUnavailable && !cloud.auditScanIncomplete && !cloud.auditOlderUnchecked) {
+        this.options.store?.set(key, JSON.stringify({ cloudConfirmed: new Date().toISOString(),
+          cloudPrevious: cloud.auditPending + (cloud.auditOlderPending ?? 0) + Number(!!cloud.auditReceiptFailed) }))
+        return { cloud }
+      }
+      const previous = JSON.parse(this.options.store?.get(key) ?? '{}')
+      return { cloud, cloudConfirmed: previous.cloudConfirmed as string | undefined, cloudPrevious: previous.cloudPrevious as number | undefined }
+    } catch { return { cloud: null } }
+  }
+
+  async coverage(tenant: string, filter: AuditLogFilter, local: boolean, readCloud?: (account: string) => Promise<Partial<CloudBackupStatus> | null>) {
+    tenant = tenant.toLowerCase()
+    const cloud = this.cloudCoverage(tenant, readCloud)
     const status = await this.options.serviceStatus?.(tenant).catch(() => null)
-    const servicePending = status === undefined ? undefined :
+    const serviceUse = this.options.serviceUse?.(tenant)
+    const servicePending = status === undefined && !serviceUse ? undefined :
       typeof status?.auditPending === 'number' && Number.isSafeInteger(status.auditPending) && status.auditPending >= 0 ? status.auditPending : null
     let pendingCount: number | null = null
-    try { pendingCount = this.pendingForTenant(tenant) } catch { /* Report unknown. */ }
+    try {
+      pendingCount = this.countPending(queuedAccounts(), entry => entry.user.tenantId?.toLowerCase() === tenant &&
+        Date.parse(entry.timestamp) >= (filter.startDate?.getTime() ?? 0) && Date.parse(entry.timestamp) <= (filter.endDate?.getTime() ?? Infinity))
+    } catch { /* Report unknown. */ }
     const id = tenant.toLowerCase()
     if (typeof servicePending === 'number') this.lastPending.set(id, servicePending)
-    const lastServicePending = servicePending === null ? this.lastPending.get(id) : undefined
-    return { pendingCount, servicePending, lastServicePending, serviceCopiedAt: local ? this.serviceCopy(tenant) : undefined,
+    const lastServicePending = servicePending === null ? serviceUse?.count ?? this.lastPending.get(id) : undefined
+    for (const row of status?.auditFailures ?? []) this.mergeServiceFailure(tenant, row)
+    return { ...await cloud, serviceUse, serviceLatest: status?.auditLatest, pendingCount, servicePending, lastServicePending, serviceCopiedAt: local ? this.serviceCopy(tenant) : undefined,
       serviceIncomplete: local && this.serviceIncomplete(tenant), failures: await this.failures(tenant, filter, status?.auditFailure) }
   }
 
+  private mergeServiceFailure(tenant: string, latest: RecordingFailure) {
+    const saved = this.failureRanges(tenant, 'windows-service').find(row => row.first === latest.first)
+    if (!saved || latest.last > saved.last || latest.count > saved.count) {
+      this.persistFailure(tenant, { source: 'windows-service', count: latest.count, first: latest.first, last: latest.last })
+    }
+  }
+
   async failures(tenant: string, filter: AuditLogFilter, reported?: RecordingFailure) {
-    const service = this.failure(tenant, 'windows-service')
     try {
       const latest = reported ?? await this.options.serviceFailure?.(tenant)
-      if (latest && (!service || latest.last > service.last || (latest.last === service.last && latest.count > service.count))) {
-        this.persistFailure(tenant, { source: 'windows-service', count: latest.count, first: latest.first, last: latest.last })
-      }
+      if (latest) this.mergeServiceFailure(tenant, latest)
     } catch { /* Retain the last known service notice when the service is unreachable. */ }
     return [...this.failureRanges(tenant), ...this.failureRanges(tenant, 'windows-service')].filter((item): item is RecordingFailure =>
       !!item && Date.parse(item.last) >= (filter.startDate?.getTime() ?? 0) && Date.parse(item.first) <= (filter.endDate?.getTime() ?? Infinity))

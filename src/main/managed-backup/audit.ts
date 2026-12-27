@@ -24,6 +24,9 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
     return tokens.storage()
   }
   const sink = new AuditSink({
+    onDelivery: (_account, _entry, error) => {
+      if (!error) try { store.set("audit.latest", new Date().toISOString()) } catch { warn() }
+    },
     store, serviceWorker: true, bind: () => undefined,
     transport: async (target, entry) => {
       if (entry.user.tenantId !== tenant) throw new Error("Unexpected local account")
@@ -96,6 +99,7 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
           if (tokens?.registrationId && entry.job?.producer === "backup-reader" && tokens.registrationId !== entry.job.registrationId) {
             await service.deliverReaderAsAdmin(moved, { ...actor, id: tokens.auditUser?.id ?? "" })
           } else await service.deliver(moved)
+          try { store.set("audit.latest", new Date().toISOString()) } catch { warn() }
         } catch { failed++ }
       }
     }
@@ -103,6 +107,7 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
   }
   return {
     callbacks,
+    failures: () => sink.failureRanges(tenant).map(row => ({ ...row, source: "windows-service" as const })),
     failure: () => {
       const notice = sink.failure(tenant)
       return notice && { ...notice, source: "windows-service" as const }

@@ -1,3 +1,4 @@
+import { operationAudit } from "../../../../../main/api/operation-audit"
 import { executionMetadata } from "../../../../../main/api/execution-metadata"
 import { LOCAL_STORAGE_PREFIX } from "../../../../../shared/constants"
 import { isGuid } from "../../../../../shared/security"
@@ -40,12 +41,13 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
     const { 
-      tenantId, 
+      tenantId: requestedTenant,
       appId, 
       clientSecret, 
       storageAccountName,
       filter
     } = body
+    const tenantId = typeof requestedTenant === "string" ? requestedTenant.toLowerCase() : ""
 
     const local = typeof storageAccountName === "string" && storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)
     if (!tenantId || (!local && (!appId || !clientSecret)) || !storageAccountName) {
@@ -60,6 +62,18 @@ export async function POST(request: NextRequest) {
 
     account = storageAccountName
     tenant = tenantId.toLowerCase()
+    const mcp = executionMetadata.getStore()?.trigger === "mcp"
+    if (body.retireService || body.acknowledgeFailure) {
+      const sink = mainAuditSink()
+      if (mcp || !sink) return NextResponse.json({ error: "Unavailable" }, { status: 403 })
+      if (body.retireService === true) {
+        const record = operationAudit(tenant, "Accept retired service gap")
+        record("started")
+        try { sink.retireService(tenant); record("succeeded", { count: 1 }) }
+        catch { record("refused"); return NextResponse.json({ error: "Unavailable" }, { status: 409 }) }
+      } else sink.acknowledgeFailure(tenant, body.acknowledgeFailure)
+      return NextResponse.json({ success: true })
+    }
     // Get access token for Azure Storage
     const accessToken = await getAccessToken(tenantId, appId ?? "", clientSecret ?? "")
 
@@ -70,11 +84,6 @@ export async function POST(request: NextRequest) {
     })
 
     // Parse filter parameters
-    const mcp = executionMetadata.getStore()?.trigger === "mcp"
-    if (body.acknowledgeFailure && !mcp) {
-      mainAuditSink()?.acknowledgeFailure(tenant, body.acknowledgeFailure)
-      return NextResponse.json({ success: true })
-    }
     if (body.unassigned === true) {
       if (local || mcp) return NextResponse.json({ error: "Unavailable" }, { status: 403 })
       const { rows, total, unreadable } = await storageService.unassignedHistory(filter?.offset ?? 0, filter?.limit ?? 100)

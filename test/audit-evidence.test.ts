@@ -246,3 +246,33 @@ it("merges recording gaps within one hour and retains the newest fifty separate 
     expect(await sink.failures(tenantId, { startDate: between, endDate: between })).toEqual([])
   } finally { vi.useRealTimers() }
 })
+
+it("reads only linked tenant cloud queues and retains the confirmation on failure", async () => {
+  const { memoryStore } = await import("./helpers")
+  const store = memoryStore()
+  const read = vi.fn(async () => ({ auditPending: 0 }))
+  const sink = new AuditSink({ store, bind: () => undefined, transport: async () => { throw new Error() } })
+  expect((await sink.coverage(tenantId, {}, false, read)).cloud).toBeUndefined()
+  expect(read).not.toHaveBeenCalled()
+  store.set("renderer.tenuvault_cloud_backup_" + tenantId, JSON.stringify({ tenantId, linked: true, storageAccount: "store" }))
+  expect((await sink.coverage(tenantId, {}, false, read)).cloud).toMatchObject({ auditPending: 0 })
+  read.mockRejectedValueOnce(new Error("offline"))
+  expect(await sink.coverage(tenantId, {}, false, read)).toMatchObject({ cloud: null, cloudPrevious: 0, cloudConfirmed: expect.any(String) })
+})
+
+it("records retirement with the bound actor and refuses it through MCP", async () => {
+  const { POST } = await import("../src/portal/app/api/audit/logs/route")
+  const { executionMetadata } = await import("../src/main/api/execution-metadata")
+  const { NextRequest } = await import("../src/main/api/next-server-shim")
+  const retireService = vi.fn()
+  vi.stubGlobal("fetch", async () => Response.json({ access_token: "mock" }))
+  setMainAuditSink(new AuditSink({ retireService, bind: tenant => ({ tenantId: tenant, storageAccountName: "store",
+    user: { id: "operator", name: "Operator", email: "" } }), transport: async () => { throw new Error("offline") } }))
+  const run = () => POST(new NextRequest("http://tenuvault.internal/api/audit/logs", { method: "POST",
+    body: JSON.stringify({ tenantId, storageAccountName: "store", appId: "app", clientSecret: "test", retireService: true }) }))
+  expect((await executionMetadata.run({ trigger: "mcp" }, run)).status).toBe(403)
+  expect(retireService).not.toHaveBeenCalled()
+  expect((await run()).status).toBe(200)
+  expect(retireService).toHaveBeenCalledWith(tenantId)
+  expect(pendingEvents("store").at(-1)).toMatchObject({ action: "Accept retired service gap", user: { id: "operator" } })
+})

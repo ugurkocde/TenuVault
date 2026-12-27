@@ -34,12 +34,13 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
     const { 
-      tenantId, 
+      tenantId: requestedTenant,
       appId, 
       clientSecret, 
       storageAccountName,
       filter
     } = body
+    const tenantId = typeof requestedTenant === "string" ? requestedTenant.toLowerCase() : ""
 
     const local = typeof storageAccountName === "string" && storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)
     if (!tenantId || (!local && (!appId || !clientSecret)) || !storageAccountName) {

@@ -1439,6 +1439,8 @@ async function bootstrap(): Promise<void> {
   const serviceCopyKey = (id: string, folder: string) => "audit.serviceCopy." + id + "." + createHash("sha256").update(folder).digest("hex")
   const auditSink = new AuditSink({
     actor: backupAuditActor,
+    serviceUse: id => managed.serviceUse(id),
+    retireService: id => managed.retireService(id),
     serviceStatus: id => managed.auditStatus(id, license.entitlementToken(id)),
     serviceCopy: id => managed.usedService(id) ? appStore.get(serviceCopyKey(id, localFolder())) : undefined,
     store: encrypted ? appStore : undefined,

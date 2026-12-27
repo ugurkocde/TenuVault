@@ -109,3 +109,17 @@ it("shares one audit status read and returns unknown after three seconds", async
     expect(send).toHaveBeenCalledTimes(1)
   } finally { vi.useRealTimers() }
 })
+
+it.each([0, 3])("persists service use and last confirmed count %i after uninstall and restart", async count => {
+  const store = memoryStore()
+  store.set(managedKey(tenant), "yes")
+  const status = { revision: 1, serviceVersion: "1", protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA, auditPending: count } as ManagedStatus
+  const client = new ManagedConnections(store, "", "1", async () => ({ status }))
+  await client.auditStatus(tenant.toUpperCase(), null)
+  expect(() => client.retireService(tenant)).toThrow()
+  client.disconnect(tenant)
+  const next = new ManagedConnections(store, "", "1")
+  expect(next.serviceUse(tenant)).toMatchObject({ connected: false, confirmed: expect.any(String), count })
+  next.retireService(tenant)
+  expect(next.serviceUse(tenant)?.retired).toBe(true)
+})

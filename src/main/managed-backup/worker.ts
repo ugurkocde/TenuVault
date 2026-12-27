@@ -317,6 +317,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       })),
       savedKey, secondaryId: destinationId,
       destination: location?.kind === "folder" ? location.root : location ? "s3://" + location.bucket + "/" + location.prefix : undefined,
+      auditLatest: state.get("audit.latest") ?? undefined, auditFailures: audit.failures(),
       recoveryFailed, auditFailure: audit.failure(), auditPending: audit.pending(), stagingPending,
       transferring: !!transfer, copies, pending: unfinishedCopies(copies),
       last: JSON.parse(state.get("last") ?? "null") ?? undefined, interrupted, running,
