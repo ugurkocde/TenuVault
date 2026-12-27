@@ -44,7 +44,9 @@ TenuVault contains no analytics or crash reporting. Feedback goes to tenuvault.c
 
 ## Tenant documentation and period evidence
 
-Desktop generates [tenant documents and evidence packages](/tenant-documentation/) on this computer from saved records. It reads your configured backup storage, including Azure when selected. It makes no live Graph lookup to fill gaps and sends no report contents to TenuVault for rendering.
+[Documentation](/tenant-documentation/) makes read-only Microsoft Graph requests for the selected tenant's Intune or Entra ID configuration. Desktop holds the redacted fields for export in memory for up to 30 minutes. Leaving the page or changing scope clears the collection. Saving uses the selected configurations without another Graph collection. No backup is read or created.
+
+[Reports](/reports/) uses saved records for comparisons, scheduled local documents and period evidence, including backups in your configured Azure storage when applicable. Change reports can also read audit events from Microsoft Graph. Desktop renders the files locally without sending report contents to TenuVault.
 
 PDF, Word and ZIP exports are unencrypted. Redacted documents can still identify tenants, policies and groups. Period evidence can include actor names if you opt in. Restrict access to the destination and check its sync and sharing settings. Backup encryption and retention do not cover exports. Scheduled documents have their own retention setting.
 

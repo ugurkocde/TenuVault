@@ -37,26 +37,26 @@ function EvidenceForm({ current }: { current: string }) {
   const requests = selected.map(tenantId => ({ tenantId, start, end, frameworks: ids, includeActors }))
   const datesValid = /^\d{4}-\d{2}-\d{2}$/.test(start) && /^\d{4}-\d{2}-\d{2}$/.test(end) && start <= end && Date.parse(end) - Date.parse(start) < 366 * 86400000
   const valid = selected.length > 0 && selected.length <= 20 && selected.length === selection.length && ids.length > 0 && datesValid
-  return <Tile className="gap-5 text-sm">
+  return <Tile className="@container gap-5 text-sm">
     <div>
       <h2 className="flex items-center gap-2 text-lg font-medium"><Archive className="size-5" />{ui("documentation.evidence")}</h2>
       <p className="mt-1 text-gray-600">{ui("documentation.package")} {ui("documentation.dates")}</p>
     </div>
-    <div className="grid max-w-xl gap-3 sm:grid-cols-2">
-      <label>{ui("documentation.start")}<input type="date" className={field} max={end} value={start} onChange={event => setStart(event.target.value)} /></label>
-      <label>{ui("documentation.end")}<input type="date" className={field} min={start} value={end} onChange={event => setEnd(event.target.value)} /></label>
+    <div className="grid max-w-xl gap-3 @lg:grid-cols-2">
+      <label className="min-w-0">{ui("documentation.start")}<input type="date" className={field} max={end} value={start} onChange={event => setStart(event.target.value)} /></label>
+      <label className="min-w-0">{ui("documentation.end")}<input type="date" className={field} min={start} value={end} onChange={event => setEnd(event.target.value)} /></label>
     </div>
     {start && end && !datesValid && <p role="alert" className="text-red-700">{ui("documentation.dates")}</p>}
-    <fieldset>
+    <fieldset className="min-w-0">
       <legend className="mb-2 font-medium">{ui("common.frameworks")}</legend>
-      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-2 @lg:grid-cols-2 @4xl:grid-cols-3">
         {supported.map(item => <label className="flex gap-2" key={item.id}>
           <input type="checkbox" className={check} checked={ids.includes(item.id)} onChange={() => setIds(toggle(ids, item.id))} />
           {item.name}
         </label>)}
       </div>
     </fieldset>
-    <fieldset className="rounded-2xl bg-gray-50 p-4">
+    <fieldset className="min-w-0 rounded-2xl bg-gray-50 p-4">
       <legend className="font-medium">{ui("common.tenants")}</legend>
       <p className="mb-3 text-gray-600">{ui("documentation.separate")}</p>
       {Array.from(customers, ([id, name]) => <label key={id} className="mb-2 flex flex-wrap gap-2">

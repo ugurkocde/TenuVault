@@ -216,7 +216,7 @@ Click an entry to open its **Backup Details**:
 
 | Part | What it shows |
 | --- | --- |
-| Buttons | **View Changes** ([Compare backups](/backups/compare/)), **Generate documentation** ([export as PDF or Word](/tenant-documentation/#document-a-backup)), **Download** ([export as ZIP](/backups/storage/#export-a-backup-as-a-zip-file)) and **Restore from this backup** ([Restore supported configuration](/restore/)) |
+| Buttons | **View Changes** ([Compare backups](/backups/compare/)), **Download** ([export as ZIP](/backups/storage/#export-a-backup-as-a-zip-file)) and **Restore from this backup** ([Restore supported configuration](/restore/)) |
 | Warnings | Read failures and missing access have separate counts. Open **Details** to see the types and reasons recorded for each service. Older backups may report an unknown cause. |
 | Totals | **Items**, **Size**, **Duration** and **Changes since the previous backup** |
 | **Contents** | Item counts per area. Expand an area for counts per type, and to see how many of its types the backup did not include. Areas left out entirely show **Not included**. |

@@ -11,7 +11,7 @@ Open **Governance** in the sidebar, then choose a screen at the top of the page.
 
 The **Overview** is the landing screen. It reads only what the other Governance screens already show (saved comparisons, the latest hygiene scan, stored standards records), so every figure names its source and age: the latest baseline score with coverage, open definite and possible hygiene findings, accepted deviations with expired ones marked, and standard deviations and pending upgrades. **Needs attention** lists what waits first, each with a link to its owning screen. **Export evidence pack** saves one dated JSON with the scores, hygiene findings, adoption states, customizations and the accepted deviations register, headed by a notice that states what the evidence is and is not, and how fresh each section is. Each screen also names its own source and age in a "Source:" line, because scores, hygiene and standards are snapshots of different ages, not one live truth.
 
-For a date range, Enterprise users can open [Period evidence](/tenant-documentation/#period-evidence) to collect available historical records in a separate ZIP for each tenant. The Overview JSON remains available on Pro and Enterprise for a snapshot of the latest saved results.
+For a date range, Enterprise users can open [Reports → Period evidence](/reports/#period-evidence) to collect available historical records in a separate ZIP for each tenant. The Overview JSON remains available on Pro and Enterprise for a snapshot of the latest saved results.
 
 <figure class="docs-screenshot">
   <a href="/images/screenshots/governance.webp" aria-label="Open full-size screenshot: governance">

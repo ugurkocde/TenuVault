@@ -7,7 +7,7 @@ import { inspectLogo, LOGO_LIMIT } from "../pdf-branding"
 import { renderPdf } from "./render-pdf"
 import { renderWord } from "./render-word"
 
-function reportLogo(url: string): Report["logo"] {
+export function reportLogo(url: string): Report["logo"] {
   const format = url.startsWith("data:image/png;") ? "png" : "jpeg"
   const bytes = Buffer.from(url.slice(url.indexOf(",") + 1), "base64")
   if (bytes.length > LOGO_LIMIT) throw new DocumentationError("Report logo exceeds 1 MB.")

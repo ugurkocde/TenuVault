@@ -1,4 +1,4 @@
-/** Only counts, capture facts and coverage cross the desktop bridge. */
+/** Only display names, counts and coverage cross the bridge. Configuration values stay in main. */
 export type DocumentFormat = "pdf" | "docx"
 export interface DocumentItem {
   id: string
@@ -89,7 +89,30 @@ export interface DocumentSchedule extends DocumentRule {
   destination?: string
   last?: { at: string; outcome: "saved" | "failed" | "skipped"; message: string }
 }
+export type Workload = "intune" | "entra"
+export interface LiveDocument {
+  tenantId: string
+  tenantName: string
+  collectedAt: string
+  generatedAt: string
+  sections: Array<DocumentSection & { workload: Workload }>
+}
+export interface LivePreview {
+  handle: string
+  collectedAt: string
+  sections: Array<{
+    workload: Workload
+    label: string
+    status: DocumentSection["status"]
+    warnings: string[]
+    items: Array<{ index: number; name: string; settings: number; assignments: number }>
+  }>
+}
+export interface LiveProgress { job: string; workload: Workload; label: string }
 export interface DocumentationBridge {
+  collect: (tenantId: string, workloads: Workload[], job: string) => Promise<LivePreview>
+  onProgress: (listener: (value: LiveProgress) => void) => () => void
+  exportLive: (handle: string, indexes: number[], format: DocumentFormat, job: string) => Promise<{ saved: boolean }>
   preview: (request: DocumentRequest, job: string) => Promise<DocumentPreview>
   evidence: (request: EvidenceRequest, job: string) => Promise<DocumentPreview>
   evidenceBatch: (requests: EvidenceRequest[], job: string) => Promise<DocumentPreview[]>

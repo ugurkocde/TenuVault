@@ -43,7 +43,7 @@ const community = {
   singleRestore: "Restore one item as a new, unassigned copy",
   compareBackups: "Compare backups and detect configuration drift",
   baselineDeployment: "Deploy, compare and validate OpenIntuneBaseline policies",
-  tenantDocumentation: "Tenant documentation from a backup",
+  tenantDocumentation: "Live Intune and Entra ID configuration documentation in PDF and Word",
   frameworkAssessments: `Assess settings against ${freeFrameworks.map(f => f.name).join(", ")}`,
   importedPolicies: "Assess your own imported Settings Catalog policies",
   appBackup: "App Backup on Windows and installer restore to the original tenant",

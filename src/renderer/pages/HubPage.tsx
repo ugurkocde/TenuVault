@@ -19,10 +19,11 @@ import { useLicense, useTenantPlan } from "../lib/license"
 export default function HubPage({ hubId }: { hubId: string }) {
   const { tabId } = useParams()
   const { search } = useLocation()
-  // Keep the tenant and backup on links made before Documentation had its own hub.
-  if (hubId === "reports" && (tabId === "documentation" || tabId === "evidence")) {
-    const target = tabId === "documentation" ? "export" : "evidence"
-    return <Navigate to={{ pathname: "/portal/documentation/" + target, search }} replace />
+  if (hubId === "reports" && tabId === "documentation") {
+    return <Navigate to={{ pathname: "/portal/documentation", search }} replace />
+  }
+  if (hubId === "documentation" && tabId && ["compare", "schedule", "evidence"].includes(tabId)) {
+    return <Navigate to={{ pathname: "/portal/reports/" + tabId, search }} replace />
   }
   return <RequestedTenant><HubContent hubId={hubId} /></RequestedTenant>
 }
@@ -55,12 +56,7 @@ function HubContent({ hubId }: { hubId: string }) {
   const tab = hub.tabs.find(candidate => candidate.id === tabId) ?? hub.tabs[0]!
   const allowed = tab.feature === "community" ? plan !== null : canUse(plan, tab.feature)
   const intune = hubId === "changes" || (hubId === "governance" && !["deviations", "customizations"].includes(tab.id))
-  const documentation = hubId === "documentation"
-  const sourceTenant = params.get("sourceTenant")?.toLowerCase()
-  const backup = params.get("backup")
-  const backupSearch = documentation && backup && sourceTenant && sourceTenant === selectedTenant?.credentials?.tenantId.toLowerCase()
-    ? new URLSearchParams({ backup, sourceTenant }).toString() : ""
-  const screenKey = documentation
+  const screenKey = hubId === "documentation" || hubId === "reports"
     ? JSON.stringify([tab.id, selectedTenant?.id, selectedTenant?.credentials?.tenantId, selectedTenant?.resources?.storageAccountName, plan])
     : `${tab.id}:${selectedTenant?.id}`
   const content = selectedTenant && <>
@@ -71,7 +67,7 @@ function HubContent({ hubId }: { hubId: string }) {
   </>
 
   return (
-    <div className="mx-auto max-w-[1600px] space-y-6 p-6 lg:p-8">
+    <div className="mx-auto w-full min-w-0 max-w-[1600px] space-y-6 p-4 sm:p-6 lg:p-8 [overflow-wrap:anywhere]">
       <div>
         <h1 className="text-4xl font-light tracking-tight text-gray-900">{ui(hub.title)}</h1>
         <p className="mt-2 text-sm text-gray-600">
@@ -85,13 +81,10 @@ function HubContent({ hubId }: { hubId: string }) {
         {hub.tabs.map((candidate) => (
           <Link
             key={candidate.id}
-            to={{
-              pathname: `/portal/${hub.id}/${candidate.id}`,
-              search: candidate.id === "export" || candidate.id === "compare" ? backupSearch : "",
-            }}
+            to={`/portal/${hub.id}/${candidate.id}`}
             aria-current={candidate.id === tab.id ? "page" : undefined}
             className={cn(
-              "flex h-10 items-center gap-2 rounded-full px-4 text-sm font-medium transition-colors",
+              "flex min-h-10 items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-colors",
               candidate.id === tab.id ? "bg-primary text-primary-foreground" : "bg-card text-gray-700 hover:bg-secondary",
             )}
           >

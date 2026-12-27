@@ -1,3 +1,5 @@
+import { LiveDocumentation } from "./live"
+import type { LiveProgress } from "../../shared/documentation"
 import { DocumentationError } from "./errors"
 import { randomUUID } from "node:crypto"
 import { z } from "zod"
@@ -68,9 +70,11 @@ function previewQueue(request: Request) {
 export class DocumentationService {
   private tickets = new Map<string, Ticket>()
   private jobs = new Map<string, AbortController>()
+  private readonly live: LiveDocumentation
   readonly scheduler: DocumentationScheduler
 
   constructor(private readonly io: Context) {
+    this.live = new LiveDocumentation(io)
     this.scheduler = new DocumentationScheduler({
       deps: io.deps, store: io.appStore, choose: io.folder, backupFolder: io.backupFolder,
       authorize: async id => {
@@ -173,6 +177,14 @@ export class DocumentationService {
     })
   }
 
+  collect(tenantId: string, workloads: unknown, job: string, progress: (event: LiveProgress) => void = () => {}) {
+    return this.running(one.parse(job), signal => this.live.collect(tenantId, workloads, job, signal, progress))
+  }
+
+  exportLive(handle: string, indexes: unknown, format: unknown, job: string) {
+    return this.running(one.parse(job), signal => this.live.save(one.parse(handle), indexes, format, signal))
+  }
+
   async preview(input: unknown, job: string) {
     return (await this.prepare([documentRequest.parse(input)], job))[0]!
   }
@@ -185,8 +197,10 @@ export class DocumentationService {
   cancel(id: string) {
     this.jobs.get(id)?.abort()
     this.tickets.delete(id)
+    if (typeof id === "string" && id) this.live.clear(id)
   }
   clear() {
+    this.live.clear()
     this.tickets.clear()
     for (const job of this.jobs.values()) job.abort()
   }

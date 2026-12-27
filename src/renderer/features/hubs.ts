@@ -33,9 +33,25 @@ export const HUBS: Hub[] = [
         id: "export",
         label: uiSource("common.export"),
         feature: "community",
-        summary: uiSource("documentation.privacy"),
+        summary: uiSource("documentation.readOnly"),
         points: [],
         Component: lazy(() => import("./documentation/DocumentationTab")),
+      },
+    ],
+  },
+  {
+    id: "reports",
+    title: uiSource("common.reports"),
+    description: uiSource("documentation.reportsDescription"),
+    tabs: [
+      {
+        id: "changes",
+        label: uiSource("hubs.changeReports"),
+        feature: "changeReports",
+        path: "/api/reports",
+        summary: uiSource("hubs.aReportOfEveryAdded"),
+        points: [uiSource("hubs.pdfWithYourBrandingMarkdown"), uiSource("hubs.sentByEmailToAny"), uiSource("hubs.readsOnlyYourBackupsAnd")],
+        Component: lazy(() => import("./reports/ChangeReportsTab")),
       },
       {
         id: "compare",
@@ -43,7 +59,7 @@ export const HUBS: Hub[] = [
         feature: "documentationComparison",
         summary: uiSource("documentation.compareSummary"),
         points: [uiSource("documentation.twoPoints"), uiSource("documentation.privacy")],
-        Component: lazy(() => import("./documentation/DocumentationTab").then(module => ({ default: module.CompareTab }))),
+        Component: lazy(() => import("./documentation/CompareTab")),
       },
       {
         id: "schedule",
@@ -60,22 +76,6 @@ export const HUBS: Hub[] = [
         summary: uiSource("documentation.package"),
         points: [uiSource("documentation.dates"), uiSource("documentation.separate")],
         Component: lazy(() => import("./documentation/EvidenceTab")),
-      },
-    ],
-  },
-  {
-    id: "reports",
-    title: uiSource("common.reports"),
-    description: uiSource("hubs.whatChangedBetweenTwoBackups"),
-    tabs: [
-      {
-        id: "changes",
-        label: uiSource("hubs.changeReports"),
-        feature: "changeReports",
-        path: "/api/reports",
-        summary: uiSource("hubs.aReportOfEveryAdded"),
-        points: [uiSource("hubs.pdfWithYourBrandingMarkdown"), uiSource("hubs.sentByEmailToAny"), uiSource("hubs.readsOnlyYourBackupsAnd")],
-        Component: lazy(() => import("./reports/ChangeReportsTab")),
       },
     ],
   },

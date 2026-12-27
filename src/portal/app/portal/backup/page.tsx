@@ -1,6 +1,5 @@
 "use client"
 
-import { documentSource } from "@desktop/features/documentation/document-source"
 import { toast } from "@desktop/lib/toast"
 import { uiKnown, uiLocale, useUiText } from "@desktop/lib/i18n"
 import { TenantPrompt } from "@desktop/components/TenantPrompt"
@@ -845,11 +844,6 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
           <p className="text-sm text-gray-500">{backupDate(backup.timestamp)}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {documentSource(backup) && <Button asChild size="sm" variant="outline">
-            <Link to={`/portal/documentation/export?${new URLSearchParams({ tenant: String(credentials.tenantId), backup: backup.id })}`}>
-              {ui("documentation.generate")}
-            </Link>
-          </Button>}
           <Button variant="outline" size="sm" onClick={onChanges} disabled={!backup.changes || unavailable} title={backup.changes ? undefined : ui("backup.thereIsNoEarlierBackup")}>
             <GitBranch className="mr-1 h-4 w-4" />
             {ui("backup.viewChanges")}

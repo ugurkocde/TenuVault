@@ -22,7 +22,7 @@ export function ScopePicker({ folders, onChange, backup }: {
     if (backup.notRead?.includes(folder) || backup.failedTypes?.includes(folder)) return ui("common.unavailable")
     return backup.counts?.[folder] ?? (backup.emptyTypes?.includes(folder) ? 0 : "—")
   }
-  return <fieldset className="min-w-0 space-y-3">
+  return <fieldset className="@container min-w-0 space-y-3">
     <legend className="font-medium">{ui("recoveryDrill.scope")}</legend>
     <div className="flex flex-wrap gap-2">
       <Button size="sm" variant={!folders ? "default" : "outline"} aria-pressed={!folders} onClick={() => { setQuery(""); onChange() }}>{ui("common.all")}</Button>
@@ -33,13 +33,13 @@ export function ScopePicker({ folders, onChange, backup }: {
         value={query} onChange={event => setQuery(event.target.value)} />
       <span role="status">{ui("common.countSelected", { count: folders.length })}</span>
     </div>}
-    {folders && <div className="grid gap-3 lg:grid-cols-2">
+    {folders && <div className="grid gap-3 @2xl:grid-cols-2">
       {groups.map(({ id, label, types }) => {
         const filtered = types.filter(type => [type.folder, uiKnown(type.label), label].some(text => text.toLowerCase().includes(search)))
         const ids = filtered.map(type => type.folder)
         const all = ids.length > 0 && ids.every(folder => folders.includes(folder))
-        return <div key={id} className="rounded-2xl bg-gray-50 p-3">
-          <div className="mb-2 flex items-center justify-between gap-2">
+        return <div key={id} className="min-w-0 rounded-2xl bg-gray-50 p-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium">{label} · {ids.filter(folder => folders.includes(folder)).length}/{ids.length}</span>
             <button type="button" disabled={!ids.length} className="text-sm underline disabled:opacity-50" onClick={() => onChange(all ? folders.filter(folder => !ids.includes(folder)) : [...new Set([...folders, ...ids])])}>
               {all ? ui("common.clear") : search ? ui("common.selectAllShown") : ui("common.selectAll")}

@@ -234,6 +234,9 @@ const bridge: TenuVaultPreloadBridge = {
     apply: (importId, itemIds, appearance) => invoke("settings:apply", importId, itemIds, appearance),
   },
   documentation: {
+    collect: (tenantId, workloads, job) => invoke("documentation:collect", tenantId, workloads, job),
+    onProgress: listener => subscribe("documentation:progress", listener),
+    exportLive: (handle, indexes, format, job) => invoke("documentation:exportLive", handle, indexes, format, job),
     preview: (request, job) => invoke("documentation:preview", request, job),
     evidence: (request, job) => invoke("documentation:evidence", request, job),
     evidenceBatch: (requests, job) => invoke("documentation:evidenceBatch", requests, job),

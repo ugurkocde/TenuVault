@@ -56,16 +56,6 @@ function renderBackup(entry: BackupSummary): HTMLDivElement {
 const details = (entry: BackupSummary) => renderBackup(entry).textContent ?? ""
 
 describe("Backup Details and coverage", () => {
-  it("links Community to the selected owned snapshot and omits unavailable sources", () => {
-    state.plan = "community"
-    const entry = backup({ owned: true })
-    const page = renderBackup(entry)
-    const link = page.querySelector('a[href*="/documentation/export"]')
-    expect(link?.getAttribute("href")).toBe(`/portal/documentation/export?tenant=${tenant.credentials.tenantId}&backup=${entry.id}`)
-    expect(details(backup({ owned: false }))).not.toContain("Generate documentation")
-    expect(details(backup({ owned: true, status: "running" }))).not.toContain("Generate documentation")
-  })
-
   it.each([
     ["pro", undefined, true],
     ["pro", false, false],

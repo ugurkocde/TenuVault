@@ -1,0 +1,145 @@
+import { randomUUID } from "node:crypto"
+import { z } from "zod"
+import type { DocumentFormat, LiveDocument, LivePreview, LiveProgress } from "../../shared/documentation"
+import { allows } from "../../shared/plans"
+import { operationAudit } from "../api/operation-audit"
+import { canRead, withTenantConnection, type FeatureDeps } from "../features/deps"
+import type { KeyValueStore } from "../storage/secure-store"
+import { DocumentationError } from "./errors"
+import { publishDocument } from "./files"
+import { collectEntra } from "./live-entra"
+import { collectIntune } from "./live-intune"
+import { liveReader } from "./live-reader"
+import { renderLiveDocument } from "./live-render"
+import { tenantSchema } from "./validation"
+
+const workloads = z.array(z.enum(["intune", "entra"])).min(1).max(2).refine(values => new Set(values).size === values.length)
+const selection = z.array(z.number().int().nonnegative()).min(1).max(25_000)
+const expired = () => new DocumentationError("The configuration list expired or the connection changed. Load configurations again.")
+const ttl = 30 * 60_000
+interface Context {
+  deps: FeatureDeps
+  appStore: KeyValueStore
+  encrypted: boolean
+  destination: (name: string, format: DocumentFormat) => Promise<string | undefined>
+}
+interface Collection {
+  handle: string
+  identity: string
+  expires: number
+  document: LiveDocument
+  count: number
+}
+
+// The picker receives names and counts only. Keep the redacted fields in memory
+// so a second Graph read cannot change what was selected during a save dialog.
+export class LiveDocumentation {
+  private current?: Collection
+  private timer?: ReturnType<typeof setTimeout>
+
+  constructor(private readonly io: Context) {}
+
+  clear(handle?: string) {
+    if (handle && this.current?.handle !== handle) return
+    clearTimeout(this.timer)
+    this.current = undefined
+  }
+
+  private async bind(id: string) {
+    const { deps } = this.io
+    const tenant = deps.tenant(id)
+    if (!tenant || tenant.tenantId.toLowerCase() !== id || !canRead(deps, id)) throw new DocumentationError("Choose a connected tenant.")
+    const plan = await deps.plan(id)
+    if (!plan) throw new DocumentationError("This tenant is not covered by the active plan.")
+    const identity = JSON.stringify([id, tenant.name, tenant.clientId, plan, deps.actor(id)?.id, deps.reads?.(id)])
+    return { tenant, plan, identity }
+  }
+
+  async collect(input: unknown, requested: unknown, job: string, signal: AbortSignal, progress: (event: LiveProgress) => void): Promise<LivePreview> {
+    const tenantId = tenantSchema.parse(input)
+    const scope = workloads.parse(requested)
+    const { deps } = this.io
+    const { tenant, identity } = await this.bind(tenantId)
+    const sections: LiveDocument["sections"] = []
+    await withTenantConnection(deps, tenantId, async () => {
+      signal.throwIfAborted()
+      const graph = await deps.graph(tenantId).catch(() => {
+        throw new DocumentationError("Could not connect to Microsoft Graph. Check your sign-in and try again.")
+      })
+      for (const workload of scope) {
+        signal.throwIfAborted()
+        const reader = liveReader(tenantId, graph, signal, label => {
+          if (!signal.aborted) progress({ job, workload, label })
+        })
+        const result = await (workload === "intune" ? collectIntune : collectEntra)(reader)
+        for (const section of result) sections.push({ ...section, workload })
+      }
+    })
+    signal.throwIfAborted()
+    if ((await this.bind(tenantId)).identity !== identity) throw expired()
+    signal.throwIfAborted()
+    let count = 0
+    const handle = randomUUID()
+    const collectedAt = deps.now().toISOString()
+    const preview = sections.map(({ workload, label, status, warnings, items }) => ({
+      workload, label, status, warnings,
+      items: items.map(item => ({
+        index: count++, name: item.name, settings: item.fields.filter(field => !field.coverage).length, assignments: item.assignments.filter(target => target !== "Assignments not fully captured").length,
+      })),
+    }))
+    if (count > 25_000) throw new DocumentationError("Too many configurations. Load one workload at a time.")
+    const document = { tenantId, tenantName: tenant.name, collectedAt, generatedAt: collectedAt, sections }
+    this.clear()
+    this.current = { handle, identity, document, count, expires: deps.now().getTime() + ttl }
+    this.timer = setTimeout(() => this.clear(handle), ttl)
+    this.timer.unref()
+    return { handle, collectedAt, sections: preview }
+  }
+
+  async save(handle: string, indexes: unknown, requested: unknown, signal: AbortSignal) {
+    const ticket = this.current
+    if (!ticket || ticket.handle !== handle) throw expired()
+    const { document, count } = ticket
+    const { tenantId } = document
+    const { deps } = this.io
+    const format = z.enum(["pdf", "docx"]).parse(requested)
+    const selected = new Set(selection.parse(indexes))
+    if ([...selected].some(index => index >= count)) throw new DocumentationError("Select configurations from the current list.")
+    const verify = async () => {
+      signal.throwIfAborted()
+      const binding = await this.bind(tenantId)
+      signal.throwIfAborted()
+      if (ticket !== this.current || ticket.expires <= deps.now().getTime() || binding.identity !== ticket.identity) throw expired()
+      return binding
+    }
+    await verify()
+    // Use array positions from this specific collection. Duplicate names or Graph
+    // IDs in different workloads must never select additional configurations.
+    let index = 0
+    const sections = document.sections.map(section => ({
+      ...section, items: section.items.filter(() => selected.has(index++)),
+    }))
+    const included = new Set(sections.filter(section => section.items.length).map(section => section.workload))
+    // Keep failed or incomplete reads that offered no selectable rows, but
+    // never bring a deliberately deselected section or product into the file.
+    const chosen = sections.filter((section, i) => section.items.length || (
+      included.has(section.workload) && !document.sections[i]!.items.length && section.status !== "complete"
+    ))
+    const partial = chosen.some(section => section.status !== "complete" || section.warnings.length)
+    const title = [included.has("intune") && "Intune", included.has("entra") && "Entra-ID"].filter(Boolean).join("-")
+    const record = operationAudit(tenantId, "Export tenant documentation", { format, count: selected.size })
+    try {
+      const path = await this.io.destination(`${title}-configuration-${tenantId}-${document.collectedAt.slice(0, 10)}.${format}`, format)
+      if (!path) { record("cancelled"); return { saved: false } }
+      const { plan } = await verify()
+      const branding = allows(plan, "pdfBranding") ? await deps.pdfBranding?.(tenantId) : undefined
+      const bytes = await renderLiveDocument({ ...document, sections: chosen, generatedAt: deps.now().toISOString() }, format, branding, signal, deps.printPdf)
+      await publishDocument(path, format, bytes, async () => { await verify() }, undefined, this.io.encrypted ? this.io.appStore : undefined)
+      record(partial ? "partial" : "succeeded")
+      return { saved: true }
+    } catch (error) {
+      record(signal.aborted ? "cancelled" : "failed")
+      throw error
+    }
+  }
+}

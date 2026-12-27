@@ -3,19 +3,22 @@ import { createRoot, type Root } from "react-dom/client"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { FeatureTabProps } from "../../src/renderer/features/types"
-import type { DocumentPreview, DocumentRule } from "../../src/shared/documentation"
+import type { DocumentPreview, DocumentRule, LivePreview } from "../../src/shared/documentation"
 import HubPage from "../../src/renderer/pages/HubPage"
-import DocumentationTab, { CompareTab } from "../../src/renderer/features/documentation/DocumentationTab"
+import CompareTab from "../../src/renderer/features/documentation/CompareTab"
+import DocumentationTab from "../../src/renderer/features/documentation/DocumentationTab"
 import ScheduleTab from "../../src/renderer/features/documentation/SchedulePanel"
 import EvidenceTab from "../../src/renderer/features/documentation/EvidenceTab"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const selectedPlan = vi.hoisted(() => ({ value: "community" }))
 const api = vi.hoisted(() => ({
+  onAccountsChanged: vi.fn((_listener: () => void) => () => {}),
+  collect: vi.fn(), exportLive: vi.fn(), onProgress: vi.fn(() => () => {}),
   preview: vi.fn(), save: vi.fn(), evidence: vi.fn(), evidenceBatch: vi.fn(),
   cancel: vi.fn(async (_id: string) => {}), schedule: vi.fn(), configure: vi.fn(), retry: vi.fn(),
 }))
-vi.mock("@desktop/lib/bridge", () => ({ bridge: { documentation: api } }))
+vi.mock("@desktop/lib/bridge", () => ({ bridge: { documentation: api, auth: { onAccountsChanged: api.onAccountsChanged } } }))
 const customers = vi.hoisted(() => ["alpha", "beta", "free"].map(id => ({
   id, name: id, credentials: { tenantId: id }, resources: { storageAccountName: "local" },
 })))
@@ -40,12 +43,26 @@ const result: DocumentPreview = {
   handle: "one", capturedAt: "2026-02-01", backupId: "current", partial: true, warnings: ["Incomplete inventory"],
   sections: [{ folder: "Groups", label: "Groups", count: 0, status: "partial", warnings: ["Read denied"] }],
 }
+const live: LivePreview = {
+  handle: "live", collectedAt: "2026-03-01T10:00:00Z",
+  sections: [
+    { workload: "intune", label: "Settings Catalog", status: "complete", warnings: [], items: [
+      { index: 0, name: "Windows Hello", settings: 6, assignments: 1 },
+      { index: 1, name: "Phone security", settings: 2, assignments: 2 },
+    ] },
+    { workload: "entra", label: "Conditional Access", status: "partial", warnings: ["Read denied"], items: [
+      { index: 2, name: "Require MFA", settings: 3, assignments: 4 },
+    ] },
+  ],
+}
 const rule: DocumentRule = { enabled: false, format: "pdf", cadence: "each", keep: 3 }
 let host: HTMLDivElement
 let root: Root
 beforeEach(() => {
   vi.clearAllMocks()
   selectedPlan.value = "community"
+  api.collect.mockResolvedValue(live)
+  api.exportLive.mockResolvedValue({ saved: true })
   api.preview.mockResolvedValue(result)
   api.schedule.mockResolvedValue(rule)
   api.configure.mockImplementation(async (_tenant, next) => next)
@@ -74,23 +91,42 @@ const change = async (item: HTMLInputElement | HTMLSelectElement, value: string)
 const select = (index: number) => host.querySelectorAll("select")[index]!
 const box = (text: string) => [...host.querySelectorAll("label")].find(label => label.textContent?.includes(text))!.querySelector("input")!
 
-it("preselects an owned Community backup and requires confirmation for a partial Word file", async () => {
+it("lets Community document current configurations without consulting backups or paid services", async () => {
   await show("community")
-  expect(select(0).value).toBe("current")
-  expect(select(0).textContent).not.toMatch(/unowned|unfinished/)
-  expect(host.querySelectorAll("select")).toHaveLength(2)
+  expect(host.textContent).not.toMatch(/backup|compare|evidence|schedule/i)
+  expect(api.collect).not.toHaveBeenCalled()
+  await click(box("Microsoft Entra ID"))
+  await click(button("Load configurations"))
+  expect(api.collect).toHaveBeenCalledWith("alpha", ["intune"], expect.any(String))
   expect(api.schedule).not.toHaveBeenCalled()
-  await change(select(1), "docx")
-  await click(button("Preview"))
+  expect(api.preview).not.toHaveBeenCalled()
   expect(host.textContent).toContain("Read denied")
-  expect(button("Save DOCX").disabled).toBe(true)
-  await click(box("I reviewed"))
-  await click(button("Save DOCX"))
-  expect(api.save).toHaveBeenCalledWith("one", "docx", true)
-  expect(host.textContent).toContain("abc123")
+  await click(button("Clear"))
+  expect(button("Create PDF").disabled).toBe(true)
+  await change(host.querySelector('input[type="search"]')!, "hello")
+  await click(button("Select all shown"))
+  await click(button("Create PDF"))
+  expect(api.exportLive).toHaveBeenCalledWith("live", [0], "pdf", expect.any(String))
+  expect(host.textContent).toContain("Document saved.")
   await show("pro", "evidence")
   expect(host.textContent).toBe("")
   expect(api.evidence).not.toHaveBeenCalled()
+})
+
+it("supports combined selection by product, section, and configuration, and clears results on a scope change", async () => {
+  await show("pro")
+  await click(button("Load configurations"))
+  expect(api.collect).toHaveBeenCalledWith("alpha", ["intune", "entra"], expect.any(String))
+  await click(host.querySelector('input[aria-label="Microsoft Entra ID"]')!)
+  await click(host.querySelector('button[aria-expanded]')!)
+  await click(box("Windows Hello"))
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="Settings Catalog"]')!.indeterminate).toBe(true)
+  await click(button("Create Word document"))
+  expect(api.exportLive).toHaveBeenCalledWith("live", [1], "docx", expect.any(String))
+  await click(button("Change scope"))
+  expect(api.cancel).toHaveBeenCalledWith("live")
+  expect(host.textContent).not.toContain("Windows Hello")
+  expect(button("Create PDF")).toBeUndefined()
 })
 
 it("passes the baseline and selected folders and invalidates the preview after a scope change", async () => {
@@ -107,19 +143,29 @@ it("passes the baseline and selected folders and invalidates the preview after a
   expect(button("Save PDF")).toBeUndefined()
 })
 
-it("cancels the job on tenant switch and releases a late reply without reusing the linked source", async () => {
-  let resolve!: (preview: DocumentPreview) => void
-  api.preview.mockReturnValueOnce(new Promise<DocumentPreview>(done => { resolve = done }))
+it("cancels the job on tenant switch and drops a late response", async () => {
+  let resolve!: (preview: LivePreview) => void
+  api.collect.mockReturnValueOnce(new Promise<LivePreview>(done => { resolve = done }))
   await show("community")
-  await click(button("Preview"))
-  const job = api.preview.mock.calls[0]![1]
+  await click(button("Load configurations"))
+  const job = api.collect.mock.calls[0]![2]
   expect(job).toMatch(/^[a-f0-9-]{36}$/)
   await show("community", "export", 1)
   expect(api.cancel).toHaveBeenCalledWith(job)
-  await act(async () => resolve(result))
-  expect(api.cancel).toHaveBeenCalledWith("one")
-  expect(select(0).value).toBe("")
-  expect(button("Preview").disabled).toBe(true)
+  await act(async () => resolve(live))
+  expect(api.cancel).toHaveBeenCalledWith("live")
+  expect(button("Create PDF")).toBeUndefined()
+})
+
+it("purges displayed names and releases the collection when the signed-in account changes", async () => {
+  await show("community")
+  await click(button("Load configurations"))
+  await click(host.querySelector('button[aria-expanded]')!)
+  expect(host.textContent).toContain("Windows Hello")
+  act(() => api.onAccountsChanged.mock.lastCall![0]())
+  expect(api.cancel).toHaveBeenCalledWith("live")
+  expect(host.textContent).not.toContain("Windows Hello")
+  expect(button("Create PDF")).toBeUndefined()
 })
 
 it("shows incomplete discovery separately from the saved report and clears it after retry", async () => {
@@ -189,60 +235,50 @@ async function hub(path: string) {
     }))))))
 }
 
-it.each(["/portal/documentation/export", "/portal/reports/documentation"])("preserves Backup Details through %s and releases previews on navigation", async path => {
+it.each(["/portal/documentation", "/portal/documentation/export", "/portal/reports/documentation"])("opens only the live picker from %s", async path => {
   await hub(path + "?tenant=alpha&backup=current")
   expect(host.querySelector("h1")?.textContent).toBe("Documentation")
-  expect(select(0).value).toBe("current")
-  const links = [...host.querySelectorAll<HTMLAnchorElement>("nav a")]
-  expect(links.map(item => item.textContent)).toEqual(["Export", "ComparePro", "SchedulePro", "Period evidenceEnterprise"])
-  expect(links[0]?.getAttribute("aria-current")).toBe("page")
-  await click(button("Preview"))
-  await click(links[1]!)
-  expect(api.cancel).toHaveBeenCalledWith("one")
   expect(host.querySelector("select")).toBeNull()
-  await click(links[2]!)
-  expect(api.schedule).not.toHaveBeenCalled()
-  await click(links[3]!)
-  expect(api.evidence).not.toHaveBeenCalled()
-  expect(host.querySelector('input[type="date"]')).toBeNull()
+  expect(host.querySelector("nav")).toBeNull()
+  expect(host.textContent).not.toMatch(/backup|evidence|schedule|compare/i)
+  expect(button("Load configurations")).toBeDefined()
 })
 
-it("defaults to export for Pro and carries only the selected tenant's backup to comparison", async () => {
+it("moves comparison and scheduling into Reports and releases the previous preview", async () => {
   selectedPlan.value = "pro"
-  await hub("/portal/documentation")
-  expect(host.querySelector('nav [aria-current="page"]')?.textContent).toBe("Export")
-  await change(select(0), "current")
-  const compare = host.querySelector<HTMLAnchorElement>('a[href*="/documentation/compare"]')!
-  await click(compare)
+  await hub("/portal/documentation/compare?tenant=alpha&backup=current")
+  expect(host.querySelector("h1")?.textContent).toBe("Reports")
+  expect(host.querySelector('nav [aria-current="page"]')?.textContent).toBe("Compare")
   expect(select(0).value).toBe("current")
+  expect(select(0).textContent).not.toMatch(/unowned|unfinished/)
   expect(button("Preview").disabled).toBe(true)
   await change(select(1), "old")
   await click(button("Preview"))
   expect(api.preview).toHaveBeenLastCalledWith(expect.objectContaining({ backupId: "current", compareTo: "old" }), expect.any(String))
-  await click(host.querySelector<HTMLAnchorElement>('a[href*="/documentation/schedule"]')!)
+  await click(host.querySelector<HTMLAnchorElement>('a[href*="/reports/schedule"]')!)
   expect(api.cancel).toHaveBeenCalledWith("one")
   expect(api.schedule).toHaveBeenCalledWith("alpha")
 })
 
-it("redirects the former Reports evidence URL to the Enterprise evidence tab", async () => {
+it("opens period evidence in Reports from the previous Enterprise URL", async () => {
   selectedPlan.value = "msp"
-  await hub("/portal/reports/evidence")
-  expect(host.querySelector("h1")?.textContent).toBe("Documentation")
+  await hub("/portal/documentation/evidence")
+  expect(host.querySelector("h1")?.textContent).toBe("Reports")
   expect(host.querySelector('nav [aria-current="page"]')?.textContent).toBe("Period evidence")
   expect(host.querySelectorAll('input[type="date"]')).toHaveLength(2)
 })
 
-it("requires a fresh preview after the native save dialog is dismissed", async () => {
-  api.preview.mockResolvedValueOnce({ ...result, warnings: [], partial: false, sections: [] })
-  api.save.mockResolvedValueOnce({ saved: false })
+it("keeps the existing selection on a cancelled save or failed refresh", async () => {
+  api.exportLive.mockResolvedValueOnce({ saved: false })
   await show("community")
-  await click(button("Preview"))
-  await click(button("Save PDF"))
-  expect(api.save).toHaveBeenCalledWith("one", "pdf", false)
-  expect(button("Save PDF")).toBeUndefined()
-  expect(host.textContent).toContain("Save cancelled")
-  await click(button("Preview"))
-  expect(api.preview).toHaveBeenCalledTimes(2)
+  await click(button("Load configurations"))
+  await click(button("Create PDF"))
+  expect(host.textContent).not.toContain("Document saved.")
+  api.collect.mockRejectedValueOnce(Error("Read denied"))
+  await click(button("Refresh configurations"))
+  expect(host.querySelector('[role=alert]')?.textContent).toBe("Read denied")
+  await click(button("Create PDF"))
+  expect(api.exportLive).toHaveBeenLastCalledWith("live", [0, 1, 2], "pdf", expect.any(String))
 })
 
 it("sends a single evidence request with names only after opt-in", async () => {

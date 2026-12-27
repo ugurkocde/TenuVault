@@ -321,9 +321,14 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     if (depth > 10) return warn(truncated)
     const wrapper = object(raw)
     const instance = object(wrapper?.settingInstance) ?? wrapper
-    const definition = id(instance?.settingDefinitionId)
-    if (!instance || !definition) return warn(incomplete)
     const settings = catalog?.catalog.settings
+    // ADMX-backed definitions use "~", and some Linux settings end in "_$type".
+    // Also admit exact IDs from the local catalog without relaxing object IDs.
+    const rawDefinition = instance?.settingDefinitionId
+    const definition = typeof rawDefinition === "string" ? rawDefinition : ""
+    if (!instance || !definition ||
+      (!(settings && Object.hasOwn(settings, definition)) &&
+        (!/^[a-z0-9][a-z0-9._~$:-]{0,319}$/i.test(definition) || redactMcpPayload(definition) === REDACTED))) return warn(incomplete)
     const known = settings && Object.hasOwn(settings, definition) ? settings[definition] : undefined
     const identity = { definitionId: definition, parent }
     const emit = (title: string, value: string) => field(title, value, { setting: identity })
@@ -403,7 +408,8 @@ function idType(entry?: Item) {
 export async function projectSections(input: Input): Promise<{ sections: DocumentSection[]; catalogHash?: string }> {
   const { snapshots, signal } = input
   signal.throwIfAborted()
-  const catalog = await loadSettingsCatalog()
+  const needsCatalog = ["ConfigurationPolicies", "ComplianceSettingsPolicies", "ReusablePolicySettings"].some(folder => snapshots.has(folder))
+  const catalog = needsCatalog ? await loadSettingsCatalog() : null
   signal.throwIfAborted()
   const refs = references(input)
   const sections: DocumentSection[] = []

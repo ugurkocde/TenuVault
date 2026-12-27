@@ -107,9 +107,9 @@ Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://ww
 | [Copy to Tenants](/copy-to-tenants/): copy settings to other tenants | | Yes, one target per run | Yes |
 | [Restore a backup into another tenant](/restore/cross-tenant/) as unassigned copies | | Into the other tenant of your Pro license | Into any number of tenants |
 | Scheduled health review and notifications | | Yes | Yes |
-| [Tenant documentation](/tenant-documentation/) from one backup as PDF or Word | Yes | Yes | Yes |
-| Branded tenant documents, two-backup report comparisons and scheduled local exports | No | Yes | Yes |
-| [Period evidence](/tenant-documentation/#period-evidence) with a separate ZIP per tenant | No | No | Yes |
+| [Live Intune and Entra ID documentation](/tenant-documentation/) as PDF or Word | Yes | Yes | Yes |
+| Document branding, [backup comparison reports](/reports/#compare-two-captures) and [scheduled local reports](/reports/#schedule-local-reports) | No | Yes | Yes |
+| [Reports → Period evidence](/reports/#period-evidence) with a separate ZIP per tenant | No | No | Yes |
 | [Change reports](/reports/): what changed and who changed it, as PDF, Markdown or JSON, and by email after every scheduled backup | | Yes | Yes |
 | Organization baseline customizations | | Yes | Yes |
 | Custom baselines from OpenIntuneBaseline or a tenant snapshot | | Yes | Yes |

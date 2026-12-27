@@ -3461,6 +3461,12 @@ async function bootstrap(): Promise<void> {
     if (result.ok) feedbackSnapshots.discard(id)
     return result
   })
+  handleTrusted("documentation:collect", (event, tenantId, workloads, job) => documentationAction(() =>
+    documentation.collect(tenantId, workloads, job, progress => {
+      if (!event.sender.isDestroyed()) event.sender.send("documentation:progress", progress)
+    })))
+  handleTrusted("documentation:exportLive", (_event, handle, indexes, format, job) =>
+    documentationAction(() => documentation.exportLive(handle, indexes, format, job)))
   handleTrusted("documentation:preview", (_event, request, job) => documentationAction(() => documentation.preview(request, job)))
   handleTrusted("documentation:evidence", (_event, request, job) => documentationAction(() => documentation.evidence(request, job)))
   handleTrusted("documentation:evidenceBatch", (_event, requests, job) => documentationAction(() => documentation.evidenceBatch(requests, job)))

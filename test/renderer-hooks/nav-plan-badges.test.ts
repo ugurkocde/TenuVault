@@ -146,15 +146,15 @@ describe("sidebar plan badges for paid screens", () => {
   it("keeps Documentation active on nested tabs with Reports as a distinct paid destination", async () => {
     licenseStatus.current = statusFor("community")
     selectTenant()
-    const container = await render(createElement(DesktopLayout), "/portal/documentation/compare")
+    const container = await render(createElement(DesktopLayout), "/portal/documentation/export")
     const docs = sidebarLink(container, "/portal/documentation")
     expect(docs.textContent).toBe("Documentation")
     expect(docs.getAttribute("aria-current")).toBe("page")
     const reports = sidebarLink(container, "/portal/reports")
     expect(reports.hasAttribute("aria-current")).toBe(false)
     expect(reports.textContent).toBe("ReportsPro")
-    expect(HUBS.find(h => h.id === "reports")?.tabs.map(t => t.id)).toEqual(["changes"])
-    expect(HUBS.find(h => h.id === "documentation")?.tabs.map(t => t.id)).toEqual(["export", "compare", "schedule", "evidence"])
+    expect(HUBS.find(h => h.id === "documentation")?.tabs.map(t => t.id)).toEqual(["export"])
+    expect(HUBS.find(h => h.id === "reports")?.tabs.map(t => t.id)).toEqual(["changes", "compare", "schedule", "evidence"])
   })
 
   it("lists Sync directly under Drift Detection, with its hint", async () => {

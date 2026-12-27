@@ -195,7 +195,7 @@ export default defineConfig({
 						},
 						{ label: 'Drift detection', slug: 'drift' },
 						{ label: 'Documentation', slug: 'tenant-documentation' },
-						{ label: 'Change reports', slug: 'reports' },
+						{ label: 'Reports', slug: 'reports' },
 						{ label: 'Audit trail', slug: 'audit-log' },
 						{
 							label: 'Local MCP',

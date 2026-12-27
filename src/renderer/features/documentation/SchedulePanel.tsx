@@ -47,7 +47,7 @@ export function SchedulePanel({ tenantId }: { tenantId: string }) {
     } finally { setBusy(false) }
   }
   const last = schedule?.last
-  return <Tile className="gap-3 text-sm" aria-busy={busy}>
+  return <Tile className="@container gap-3 text-sm [&_button]:h-auto [&_button]:min-h-10 [&_button]:max-w-full [&_button]:whitespace-normal" aria-busy={busy}>
     <h2 className="flex items-center gap-2 text-lg font-medium"><CalendarClock className="size-5" />{ui("documentation.after")}</h2>
     <p className="text-gray-600">{ui("documentation.scheduleSummary")}</p>
     {busy && <p role="status">{ui("common.loading")}</p>}
@@ -88,7 +88,7 @@ function RuleEditor({ schedule, busy, onSave, cancel }: {
   const [cadence, setCadence] = useState(schedule.cadence)
   const [keep, setKeep] = useState(schedule.enabled ? String(schedule.keep) : "")
   return <fieldset disabled={busy} className="min-w-0 space-y-4">
-    <div className="grid gap-3 md:grid-cols-3">
+    <div className="grid items-end gap-3 @2xl:grid-cols-3 [&_label]:min-w-0">
       <FormatPicker format={format} onChange={setFormat} />
       <label>{ui("settings.frequency")}
         <select className={field} value={cadence} onChange={event => setCadence(event.target.value as DocumentRule["cadence"])}>

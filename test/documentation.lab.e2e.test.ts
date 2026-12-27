@@ -118,3 +118,50 @@ it.skipIf(!token || process.env.TENUVAULT_DOCUMENTATION_LAB !== "1")("documents 
     await rm(root, { recursive: true, force: true })
   }
 }, 300_000)
+
+it.skipIf(!token || process.env.TENUVAULT_DOCUMENTATION_LAB !== "1")("exports current Intune and Entra settings on Community without backup storage", async () => {
+  const tenantId = "ffc10f05-e837-4803-81b1-7c4dee678c2a"
+  const claims = JSON.parse(Buffer.from(token!.split(".")[1]!, "base64url").toString("utf8"))
+  expect(claims.tid).toBe(tenantId)
+  const { graphCaller } = await import("../src/portal/lib/policies/graph-restore")
+  const { setSettingsCatalogSource, resetSettingsCatalog } = await import("../src/main/settings-catalog/catalog")
+  const root = await mkdtemp(join(tmpdir(), "e2e-tenuvault-configurations-"))
+  let reads = 0
+  let unexpected = 0
+  const refuse = async (): Promise<never> => { unexpected++; throw Error("Unexpected request") }
+  const deps = fakeDeps({
+    plans: { [tenantId]: "community" }, now: () => new Date(), api: refuse,
+    graph: () => graphCaller(token!, async (input, init) => {
+      const request = new Request(input, init)
+      if (new URL(request.url).origin !== "https://graph.microsoft.com" || request.method !== "GET") return refuse()
+      reads++
+      return fetch(request, { redirect: "error" })
+    }),
+  })
+  const service = new DocumentationService({
+    deps, appStore: deps.store, encrypted: true, token: refuse, folder: refuse, fetch: refuse,
+    destination: async (_, format) => join(root, "configuration." + format),
+  })
+  try {
+    setSettingsCatalogSource(join(process.cwd(), "resources/settings-catalog"))
+    const live = await service.collect(tenantId, ["intune", "entra"], randomUUID())
+    const selected = ["Settings Catalog and endpoint security", "Conditional Access policies"].map(label => {
+      const item = live.sections.find(s => s.label === label)?.items.find(i => i.settings > 0)
+      if (!item) throw Error("Missing live section: " + label)
+      return item.index
+    })
+    const collected = reads
+    expect(collected).toBeGreaterThan(0)
+    expect(await service.exportLive(live.handle, selected, "docx", randomUUID())).toEqual({ saved: true })
+    const file = await JSZip.loadAsync(await readFile(join(root, "configuration.docx")), { checkCRC32: true })
+    const text = await file.file("word/document.xml")!.async("string")
+    expect(["Settings Catalog and endpoint security", "Conditional Access policies"].every(label => text.includes(label))).toBe(true)
+    expect(text.includes("Backup:")).toBe(false)
+    expect(reads).toBe(collected)
+    expect(unexpected).toBe(0)
+  } finally {
+    service.clear()
+    resetSettingsCatalog()
+    await rm(root, { recursive: true, force: true })
+  }
+}, 600_000)

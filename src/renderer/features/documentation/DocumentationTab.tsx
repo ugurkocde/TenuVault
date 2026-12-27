@@ -1,88 +1,179 @@
-import { useState } from "react"
-import { Link, useSearchParams } from "react-router-dom"
-import { FileText, GitCompare } from "lucide-react"
+import { useLayoutEffect, useRef, useState } from "react"
+import { Link } from "react-router-dom"
+import { Check, CheckCircle2, FileText, Fingerprint, Loader2, MonitorSmartphone, RefreshCw, ShieldCheck } from "lucide-react"
 import { Tile } from "~/components/dashboard/tiles"
 import { Button } from "~/components/ui/button"
-import { backupDate } from "~/lib/backup-job-display"
-import type { BackupSummary } from "~/components/backup/types"
-import type { DocumentFormat } from "../../../shared/documentation"
-import { useBackupList } from "../../lib/backup-list"
+import type { DocumentFormat, LivePreview, LiveProgress, Workload } from "../../../shared/documentation"
 import { bridge } from "../../lib/bridge"
-import { uiKnown, useUiText } from "../../lib/i18n"
-import { canUse } from "../../components/PlanGate"
+import { uiKnown, uiLocale, useUiText } from "../../lib/i18n"
 import type { FeatureTabProps } from "../types"
-import { documentSource } from "./document-source"
-import { ScopePicker } from "./ScopePicker"
-import { DocumentReview, field, FormatPicker } from "./DocumentReview"
+import { ConfigurationPicker, services, productName } from "./ConfigurationPicker"
 
-export default function DocumentationTab(props: FeatureTabProps) {
-  return <DocumentForm {...props} compare={false} />
-}
+const release = (id: string) => { void bridge.documentation.cancel(id).catch(() => undefined) }
+const action = "h-auto min-h-10 max-w-full shrink whitespace-normal"
 
-export function CompareTab(props: FeatureTabProps) {
-  if (!props.allowed || !canUse(props.plan, "documentationComparison")) return null
-  return <DocumentForm {...props} compare />
-}
-
-function DocumentForm({ tenant, allowed, compare }: FeatureTabProps & { compare: boolean }) {
+export default function DocumentationTab({ tenant, allowed }: FeatureTabProps) {
   const ui = useUiText()
-  const [params, setParams] = useSearchParams()
   const tenantId = tenant.credentials?.tenantId
-  const list = useBackupList(allowed ? tenant : null)
-  const linkedTenant = params.get("tenant") ?? params.get("sourceTenant")
-  const source = linkedTenant?.toLowerCase() === tenantId?.toLowerCase() ? params.get("backup") ?? "" : ""
-  const [baseline, setBaseline] = useState("")
-  const [folders, setFolders] = useState<string[]>()
-  const [format, setFormat] = useState<DocumentFormat>("pdf")
   if (!allowed || !tenantId) return <Tile><Link className="underline" to="/portal/tenants">{ui("common.signInRequired")}</Link></Tile>
-  const backups = list.backups?.filter(documentSource) ?? []
-  const backup = backups.find(item => item.id === source)
-  const earlier = backup ? backups.filter(item => Date.parse(item.timestamp) < Date.parse(backup.timestamp)) : []
-  const compareTo = compare && baseline ? baseline : undefined
-  const valid = !!backup && (!compare || earlier.some(item => item.id === compareTo))
-  const choose = (id: string) => {
-    setBaseline("")
-    setParams(id ? { backup: id, sourceTenant: tenantId.toLowerCase() } : {}, { replace: true })
+  return <Workspace key={tenantId} tenantId={tenantId} />
+}
+
+function Workspace({ tenantId }: { tenantId: string }) {
+  const ui = useUiText()
+  const [scope, setScope] = useState<Workload[]>([...services])
+  const [preview, setPreview] = useState<LivePreview>()
+  const [selected, setSelected] = useState(new Set<number>())
+  const [progress, setProgress] = useState<LiveProgress>()
+  const [busy, setBusy] = useState<"load" | DocumentFormat>()
+  const [error, setError] = useState("")
+  const [saved, setSaved] = useState(false)
+  const pending = useRef<string | null>(null)
+  const active = useRef<string | null>(null)
+  const reset = () => {
+    if (pending.current) release(pending.current)
+    if (active.current) release(active.current)
+    pending.current = active.current = null
   }
-  const request = { tenantId, backupId: source, folders, compareTo }
-  const options = (choices: BackupSummary[]) => choices.map(item =>
-    <option key={item.id} value={item.id}>{backupDate(item.timestamp)} · {item.id}</option>)
-  return (
-    <Tile className="gap-5 text-sm">
-      <div>
-        <h2 className="flex items-center gap-2 text-lg font-medium">
-          {compare ? <GitCompare className="size-5" /> : <FileText className="size-5" />}
-          {compare ? ui("documentation.compareTitle") : ui("documentation.title")}
-        </h2>
-        <p className="mt-1 text-gray-600">{compare ? ui("documentation.compareSummary") : ui("documentation.privacy")}</p>
-      </div>
-      {list.error && <div role="alert">{uiKnown(list.error)} <Button variant="outline" onClick={() => void list.refresh({ force: true })}>{ui("common.retry")}</Button></div>}
-      {list.backups === null && list.loading ? <p role="status">{ui("common.loading")}</p> : !backups.length ? <div className="space-y-3">
-        <p>{ui("documentation.empty")}</p>
-        <Button asChild><Link to="/portal/backup">{ui("documentation.create")}</Link></Button>
-      </div> : <>
-        <div className={compare ? "grid items-end gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_10rem]" : "grid items-end gap-3 md:grid-cols-[minmax(0,1fr)_10rem]"}>
-          <label className="min-w-0">{compare ? ui("documentation.newer") : ui("common.backup")}
-            <select className={field} value={backup ? source : ""} onChange={event => choose(event.target.value)}>
-              <option value="">{ui("common.chooseABackup")}</option>
-              {options(backups)}
-            </select>
+  useLayoutEffect(() => {
+    const off = bridge.documentation.onProgress(event => {
+      if (pending.current === event.job) setProgress(event)
+    })
+    const accounts = bridge.auth.onAccountsChanged(() => {
+      reset()
+      setPreview(undefined)
+      setSelected(new Set())
+      setBusy(undefined)
+      setSaved(false)
+      setError("")
+    })
+    return () => { off(); accounts(); reset() }
+  }, [])
+  useLayoutEffect(() => {
+    if (!preview) return
+    const timer = setTimeout(() => {
+      release(preview.handle)
+      active.current = null
+      setPreview(undefined)
+      setSelected(new Set())
+      setSaved(false)
+      setError(ui("documentation.expired"))
+    }, 30 * 60_000)
+    return () => clearTimeout(timer)
+  }, [preview])
+  const run = async (operation: "load" | DocumentFormat) => {
+    if (pending.current) return
+    const job = crypto.randomUUID()
+    pending.current = job
+    setBusy(operation)
+    setProgress(undefined)
+    setError("")
+    setSaved(false)
+    try {
+      if (operation === "load") {
+        const result = await bridge.documentation.collect(tenantId, scope, job)
+        if (pending.current !== job) { release(result.handle); return }
+        active.current = result.handle
+        setPreview(result)
+        setSelected(new Set(result.sections.flatMap(section => section.items.map(item => item.index))))
+      } else if (preview) {
+        const result = await bridge.documentation.exportLive(preview.handle, [...selected], operation, job)
+        if (pending.current === job) setSaved(result.saved)
+      }
+    } catch (reason) {
+      if (pending.current === job) setError(reason instanceof Error ? uiKnown(reason.message) : ui("documentation.liveFailed"))
+    } finally {
+      if (pending.current === job) {
+        pending.current = null
+        setBusy(undefined)
+      }
+    }
+  }
+  const status = busy ? <div className="flex flex-wrap items-center gap-3" role="status">
+    <Loader2 className="size-4 shrink-0 animate-spin" />
+    <span className="min-w-0 flex-1">{busy === "load" ? ui("documentation.readingLive") : ui("documentation.creating")}
+      {progress && <span className="block text-xs text-muted-foreground">{ui(productName[progress.workload])} · {uiKnown(progress.label)}</span>}
+    </span>
+    <Button size="sm" variant="outline" onClick={() => {
+      if (pending.current) release(pending.current)
+      pending.current = null
+      setBusy(undefined)
+    }}>{ui("common.cancel")}</Button>
+  </div> : error ? <p role="alert" className="text-red-700">{error}</p> : saved ?
+    <p role="status" className="flex items-center gap-2"><CheckCircle2 className="size-4 shrink-0 text-emerald-600" />{ui("documentation.liveSaved")}</p> : null
+
+  if (!preview) return <Tile className="@container gap-5 p-5 text-sm sm:p-7">
+    <fieldset className="min-w-0" disabled={!!busy}>
+      <legend className="mb-4 text-xl font-medium tracking-tight">{ui("documentation.products")}</legend>
+      <div className="grid gap-3 @xl:grid-cols-2">
+        {services.map(workload => {
+          const Icon = workload === "intune" ? MonitorSmartphone : Fingerprint
+          const checked = scope.includes(workload)
+          return <label key={workload} className="relative flex min-w-0 cursor-pointer items-start gap-4 rounded-2xl border border-border p-5 transition-colors hover:bg-secondary/60 has-checked:border-foreground/60 has-checked:bg-secondary/50 has-focus-visible:ring-2 has-focus-visible:ring-ring">
+            <input type="checkbox" className="peer sr-only" checked={checked} onChange={() => {
+              setScope(checked ? scope.filter(item => item !== workload) : [...scope, workload])
+              setError("")
+            }} />
+            <Icon aria-hidden className="mt-0.5 size-6 shrink-0" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-base font-medium">{ui(productName[workload])}</span>
+              <span className="mt-1 block leading-relaxed text-muted-foreground">{ui(workload === "intune" ? "documentation.intuneSummary" : "documentation.entraSummary")}</span>
+            </span>
+            <span aria-hidden className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-md border border-foreground/50 peer-checked:bg-primary peer-checked:text-primary-foreground">
+              {checked && <Check className="size-4" />}
+            </span>
           </label>
-          {compare && <label className="min-w-0">{ui("documentation.compare")}
-            <select className={field} disabled={!earlier.length} value={compareTo ?? ""} onChange={event => setBaseline(event.target.value)}>
-              <option value="">{ui("common.chooseABackup")}</option>
-              {options(earlier)}
-            </select>
-          </label>}
-          <FormatPicker format={format} onChange={setFormat} />
+        })}
+      </div>
+    </fieldset>
+    <div className="flex flex-wrap items-center justify-between gap-4 border-t pt-5">
+      <p className="flex min-w-0 max-w-xl flex-[1_1_18rem] items-start gap-2 leading-relaxed text-muted-foreground">
+        <ShieldCheck className="mt-0.5 size-4 shrink-0" />{ui("documentation.readOnly")}
+      </p>
+      {!busy && <Button className={action} disabled={!scope.length} onClick={() => void run("load")}>{ui("documentation.load")}</Button>}
+    </div>
+    {status}
+  </Tile>
+
+  const total = preview.sections.reduce((sum, section) => sum + section.items.length, 0)
+  return <div className="@container min-w-0 space-y-4 text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-muted-foreground">{ui("documentation.collected", { date: new Date(preview.collectedAt).toLocaleString(uiLocale()) })}</span>
+      <div className="flex flex-wrap gap-2">
+        <Button className={action} variant="ghost" disabled={!!busy} onClick={() => {
+          reset()
+          setPreview(undefined)
+          setSaved(false)
+          setError("")
+        }}>{ui("documentation.changeScope")}</Button>
+        <Button className={action} variant="outline" disabled={!!busy} onClick={() => void run("load")}><RefreshCw />{ui("documentation.refreshLive")}</Button>
+      </div>
+    </div>
+    <div className="grid min-w-0 items-start gap-4 @3xl:grid-cols-[minmax(0,1fr)_17rem] @5xl:grid-cols-[minmax(0,1fr)_20rem]">
+      <Tile className="order-first gap-2 p-4 @3xl:sticky @3xl:top-4 @3xl:order-last @3xl:gap-4 @3xl:p-5">
+        <h2 className="hidden items-center gap-2 text-lg font-medium @3xl:flex"><FileText className="size-5 shrink-0" />{ui("documentation.exportTitle")}</h2>
+        <p className="tabular-nums">{ui("documentation.selection", { selected: selected.size, total })}</p>
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs @3xl:grid @3xl:gap-y-2 @3xl:border-y @3xl:py-3 @3xl:text-sm">
+          {scope.map(workload => <div key={workload} className="flex items-start justify-between gap-1.5 text-muted-foreground">
+            <span>{ui(productName[workload])}</span>
+            <span className="shrink-0 tabular-nums">{preview.sections.reduce((sum, s) => sum + (s.workload === workload ? s.items.filter(item => selected.has(item.index)).length : 0), 0)}</span>
+          </div>)}
         </div>
-        {((source && !backup) || (compareTo && !valid)) && <p role="alert">{ui("documentation.missing")}</p>}
-        {compare && backup && !earlier.length && <p role="status">{ui("documentation.noEarlier")}</p>}
-        {compareTo && valid && <p className="text-gray-600">{ui("documentation.twoPoints")}</p>}
-        <ScopePicker folders={folders} onChange={setFolders} backup={backup} />
-        <DocumentReview key={JSON.stringify([request, valid, format])} names={[tenant.name]} format={format}
-          disabled={!valid || folders?.length === 0} prepare={async job => [await bridge.documentation.preview(request, job)]} />
-      </>}
-    </Tile>
-  )
+        <div className="mt-1 flex flex-wrap gap-2">
+          {(["pdf", "docx"] as const).map(format =>
+            <Button className={action + " flex-[1_1_12rem]"} key={format} variant={format === "pdf" ? "default" : "outline"}
+              disabled={!!busy || !selected.size} onClick={() => void run(format)}>
+              {ui(format === "pdf" ? "documentation.createPdf" : "documentation.createWord")}
+            </Button>)}
+        </div>
+        {status}
+        <p className="text-xs leading-relaxed text-muted-foreground">{ui("documentation.redaction")}</p>
+      </Tile>
+      <ConfigurationPicker key={preview.handle} preview={preview} selected={selected} disabled={!!busy} onChange={next => {
+        setSelected(next)
+        setSaved(false)
+        setError("")
+      }} />
+    </div>
+  </div>
 }
