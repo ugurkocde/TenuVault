@@ -16,15 +16,15 @@
     },
     {
       "id": "FV-02",
-      "title": "Connect your first tenant",
+      "title": "Connect a tenant and run your first backup",
       "docsFile": "src/content/docs/getting-started/first-launch.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-02-onboarding/5fbf53f79c1f5fda/fv-02-onboarding.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-02-onboarding/5fbf53f79c1f5fda/fv-02-onboarding-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-02-onboarding/5fbf53f79c1f5fda/fv-02-onboarding.vtt",
-      "transcriptMarkdown": "# Connect your first tenant\n\n**00:00:04.000** On first launch, choose Connect your tenant.\n\n**00:00:09.300** Pick the TenuVault app, where an admin approves read access for backup.\n\n**00:00:20.500** Sign in with Microsoft. The sign-in finishes in your browser.\n\n**00:00:27.733** Keep backups encrypted on this device, or in your own Azure storage account.\n\n**00:00:36.267** Start the first backup. It only reads your tenant.\n\n**00:00:44.833** When the backup is done, set up weekly backups and save your recovery key.\n",
-      "videoSha256": "5fbf53f79c1f5fdaa5da355c0bd79e7a9639a2eccb094d9b5273b3e3ebf0a8a6",
-      "publishedAt": "2026-12-14T19:07:58.830Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-02-onboarding/f8836303ac7b4548/fv-02-onboarding.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-02-onboarding/f8836303ac7b4548/fv-02-onboarding-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-02-onboarding/f8836303ac7b4548/fv-02-onboarding.vtt",
+      "transcriptMarkdown": "# Connect a tenant and run your first backup\n\n**00:00:02.400** Select Connect your tenant.\n\n**00:00:05.567** Choose the TenuVault app.\n\n**00:00:08.733** Start Microsoft sign-in.\n\n**00:00:11.900** Sign in to your tenant in the browser.\n\n**00:00:15.500** Confirm TenuVault can read Intune.\n\n**00:00:18.833** Continue to Storage.\n\n**00:00:21.967** Keep the encrypted local folder.\n\n**00:00:25.167** Start your first backup.\n\n**00:00:28.333** Follow the backup progress.\n\n**00:00:31.300** Check that the backup finished.\n\n**00:00:34.433** Save your recovery key.\n\n**00:00:37.567** Store the key in a password manager.\n",
+      "videoSha256": "f8836303ac7b454811f1258020dbc7f363fcffa097336dbf1eccb81241d1e10b",
+      "publishedAt": "2026-12-27T22:09:22.180Z"
     },
     {
       "id": "FV-03",
