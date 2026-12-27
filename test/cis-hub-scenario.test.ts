@@ -1,0 +1,81 @@
+import { randomUUID } from "node:crypto"
+import { expect, it } from "vitest"
+import type { GraphCall } from "../src/portal/lib/policies/graph-restore"
+import type { Item } from "../src/shared/intune/registry"
+import { FakeTenant } from "./feature-change-sets-fakes"
+import { TENANT_A } from "./feature-helpers"
+import { cisScenario } from "./cis-hub-scenario"
+
+function offline(failGroup = false) {
+  const tenant = new FakeTenant(TENANT_A)
+  const send = tenant.graph(false)
+  const replicating = new Set<string>()
+  const catalog = "deviceManagement/configurationPolicies"
+  const templates = "deviceManagement/configurationPolicyTemplates"
+  const template = { id: "synthetic-template", templateFamily: "endpointSecurityAntivirus", platforms: "windows10", technologies: "mdm", lifecycleState: "active" }
+  const instance = { settingDefinitionId: "device_vendor_msft_policy_config_defender_allowarchivescanning", settingInstanceTemplateId: randomUUID(), choiceSettingValueTemplate: { settingValueTemplateId: randomUUID() } }
+  const ok = (body: Item, status = 200) => ({ status, body })
+  const graph: GraphCall = async (method, path, body) => {
+    const [route, query] = path.split("?")
+    const params = new URLSearchParams(query)
+    const filter = params.get("$filter")
+    if (method === "GET" && filter && !params.has("$skiptoken")) {
+      return ok({ value: [], "@odata.nextLink": "https://graph.microsoft.com/beta/" + path + "&$skiptoken=second" })
+    }
+    if (route === templates && method === "GET") return ok({ value: [template] })
+    if (route === templates + "/" + template.id + "/settingTemplates" && method === "GET") return ok({ value: [{ settingInstanceTemplate: instance }] })
+    if (route === "groups" && method === "POST") {
+      const id = randomUUID()
+      const group = { ...body, id }
+      tenant.groups.set(id, group)
+      replicating.add(id)
+      return ok(group, 201)
+    }
+    if (route === "groups" && filter?.startsWith("id in ")) return ok({ value: [...tenant.groups.values()].filter(g => filter.includes(String(g.id))) })
+    if (route!.startsWith("groups/")) {
+      const id = route!.split("/")[1]!
+      if (method === "DELETE") return ok({}, tenant.groups.delete(id) ? 204 : 404)
+      if (replicating.delete(id)) return ok({}, 404)
+      if (route!.endsWith("/members") && tenant.groups.has(id)) return ok({ value: [] })
+    }
+    if (failGroup && method === "POST" && route === catalog && String(body?.name).endsWith("-grouped")) return ok({}, 400)
+    const result = await send(method, path, body)
+    if (route!.startsWith(catalog + "/") && result.status === 404) return ok({ error: { code: "BadRequest", message: "ResourceNotFound" } }, 400)
+    return result
+  }
+  const transport: typeof fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    if (url.origin !== "https://graph.microsoft.com" || !url.pathname.startsWith("/beta/")) throw new Error("Unexpected origin")
+    const result = await graph(init!.method as Parameters<GraphCall>[0], url.pathname.slice(6) + url.search, init?.body ? JSON.parse(String(init.body)) : undefined)
+    return new Response(result.status === 204 ? null : JSON.stringify(result.body), { status: result.status })
+  }
+  const lines: string[] = []
+  const scenario = cisScenario({ tenant: TENANT_A, prefix: "tv-check-" + randomUUID() + "-", token: "offline", transport, log: line => lines.push(line), pause: async () => {}, report: () => {} })
+  return { tenant, scenario, lines }
+}
+
+it("runs every isolated lab step and cleanup through the offline transport", async () => {
+  const { tenant, scenario, lines } = offline()
+  try { await scenario.run() } finally { await scenario.cleanup() }
+  expect(tenant.policies.size).toBe(0)
+  expect(tenant.groups.size).toBe(0)
+  expect(lines.at(-1)).toMatch(/Cleanup verified/)
+  const outcomes = lines.filter(line => line.includes(" | "))
+  console.log(outcomes.join("\n"))
+  expect(outcomes).toEqual(["unrelated edit", "selected edit", "mixed bulk and choice", "gone", "blocked", "partial",
+    "group collection", "broad refusals and lost response", "assignments and guarded delete", "template"].map(step => step + " | ok"))
+  const mixed = scenario.metrics.filter(row => row.step === "mixed bulk and choice" && row.operation === "fix")
+  expect(mixed.find(row => row.kind === "policy list")?.requests).toBe(2)
+  expect(mixed.some(row => row.kind === "name filter")).toBe(false)
+  expect(mixed[0]!.requests).toBe(mixed.slice(1).reduce((sum, row) => sum + row.requests, 0))
+  expect(mixed.every(row => row.ms >= 0)).toBe(true)
+  console.table(mixed)
+})
+
+it("continues independent cases after a failure, cleans up and fails the run", async () => {
+  const { tenant, scenario, lines } = offline(true)
+  try { await expect(scenario.run()).rejects.toThrow(/failed/) } finally { await scenario.cleanup() }
+  expect(lines.some(line => line.includes("group collection | failed"))).toBe(true)
+  expect(lines.some(line => line.includes("template | ok"))).toBe(true)
+  expect(tenant.policies.size + tenant.groups.size).toBe(0)
+})
