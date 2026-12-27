@@ -743,6 +743,18 @@
       "transcriptMarkdown": "# Review Intune assignments before a restore\n\n**00:00:02.400** Open the Service filter.\n\n**00:00:05.567** Filter backup contents to Intune.\n\n**00:00:08.833** Choose the latest backup.\n\n**00:00:12.000** Find the policy by name.\n\n**00:00:16.200** Select the policy to restore.\n\n**00:00:19.333** Open the restore options.\n\n**00:00:22.467** Keep the original policy in place.\n\n**00:00:25.800** Include the original assignments.\n\n**00:00:29.067** Review the proposed copy.\n\n**00:00:32.233** Copies will reach devices at check-in.\n\n**00:00:35.833** Review the assigned groups.\n\n**00:00:38.800** Confirm the intended group is listed.\n",
       "videoSha256": "d06f6536fe18690bb95fbcdd43bb2ae74893088fad0d6195078e2d63e9eee798",
       "publishedAt": "2026-12-27T22:14:21.484Z"
+    },
+    {
+      "id": "FV-72",
+      "title": "Review an Entra group restore",
+      "docsFile": "src/content/docs/restore/identity.mdx",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-72-identity/cdacfe0bd67fe7b2/fv-72-identity.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-72-identity/cdacfe0bd67fe7b2/fv-72-identity-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-72-identity/cdacfe0bd67fe7b2/fv-72-identity.vtt",
+      "transcriptMarkdown": "# Review an Entra group restore\n\n**00:00:02.400** Filter the backup to Entra ID.\n\n**00:00:05.467** Choose the backup with the group.\n\n**00:00:08.733** Expand Groups.\n\n**00:00:11.900** Find the Finance laptops group.\n\n**00:00:15.033** Select Review this group.\n\n**00:00:18.200** Membership has a separate review.\n\n**00:00:21.467** Preview changes to the group.\n\n**00:00:24.600** Check the saved group description.\n\n**00:00:27.933** Approve only this change.\n\n**00:00:31.100** Run the restore only after review.\n",
+      "videoSha256": "cdacfe0bd67fe7b275ac558b38e9d573541ebce1f592132a1fc7bd475a748676",
+      "publishedAt": "2026-12-27T22:15:10.600Z"
     }
   ]
 }
