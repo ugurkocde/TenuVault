@@ -37,6 +37,29 @@ function validEntry(entry: unknown): entry is AuditLogEntry {
   }
   return true
 }
+/** The service store belongs to one tenant. Isolate damaged entries before retrying valid siblings. */
+export function quarantineDamagedEvents(): number {
+  const pending = read()
+  const damaged: unknown[] = []
+  for (const [account, entries] of Object.entries(pending)) {
+    pending[account] = (Array.isArray(entries) ? entries : [entries]).filter(entry => {
+      try {
+        if (validEntry(entry)) {
+          projectEntry(entry)
+          return true
+        }
+      } catch { /* Invalid nested fields also need isolation. */ }
+      damaged.push(entry)
+      return false
+    })
+  }
+  if (damaged.length) {
+    store?.set(KEY + '.quarantine.' + crypto.randomUUID(), JSON.stringify(damaged))
+    write(pending)
+  }
+  return damaged.length
+}
+
 export function pendingEvents(account: string): AuditLogEntry[] { const value = read()[account]; if (value === undefined) return []; if (!Array.isArray(value) || value.some(entry => !validEntry(entry))) throw new Error('Audit retry queue cannot be read'); return value }
 export function queuedAccounts(): string[] { return Object.keys(read()) }
 const minute = (entry: AuditLogEntry) => Math.floor(Date.parse(entry.timestamp) / 60000)

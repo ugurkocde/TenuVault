@@ -176,11 +176,11 @@ export class AuditSink {
     this.flushMarkers()
   }
 
-  markFailure(tenant: string) {
+  markFailure(tenant: string, count = 1) {
     if (!isGuid(tenant)) return
     const before = this.failure(tenant)
     const now = new Date().toISOString()
-    this.persistFailure(tenant, { source: 'desktop', first: before?.first ?? now, last: now, count: (before?.count ?? 0) + 1 })
+    this.persistFailure(tenant, { source: 'desktop', first: before?.first ?? now, last: now, count: (before?.count ?? 0) + count })
   }
 
   recordingFailed(tenant: string) { return !!this.failure(tenant) }

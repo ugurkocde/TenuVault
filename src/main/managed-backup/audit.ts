@@ -5,7 +5,7 @@ import { BACKUP_RUN_RECORD_FILE, localStorageAccountName } from "../../shared/co
 import { backupStoragePath } from "../../shared/backup-storage"
 import { isBackupName } from "../../shared/intune/backup-names"
 import { AuditStorageService } from "~/lib/audit/storage"
-import { moveEvent, pendingEvents, queuedAccounts, setAuditOutboxStore } from "~/lib/audit/outbox"
+import { quarantineDamagedEvents, moveEvent, pendingEvents, queuedAccounts, setAuditOutboxStore } from "~/lib/audit/outbox"
 import { AuditEventType, AuditResult, AuditSeverity } from "~/lib/audit/types"
 import type { KeyValueStore } from "../storage/secure-store"
 
@@ -55,7 +55,10 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
     return result
   }
   async function retry(all = false) {
+    let damaged = 0
     try {
+      damaged = quarantineDamagedEvents()
+      if (damaged) sink.markFailure(tenant, damaged)
       await sink.recoverBackups(async (binding, entry) => {
         const access = await token(binding.storageAccountName, entry.job?.registrationId)
         const read = async (folder: string, file = "metadata.json") => {
@@ -69,12 +72,12 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
       })
       await sink.retry(all)
     } catch { warn() }
+    return damaged
   }
   async function recoverToCurrent() {
-    await retry(true)
+    let failed = await retry(true)
     // A checkpoint whose old manifest cannot be read retains its uncertain outcome.
     await sink.recoverBackups(async (_binding, entry) => entry)
-    let failed = 0
     // Visit the destination first so a failed move cannot be counted again in this pass.
     const sources = queuedAccounts().filter(source => source !== account)
     for (const originalAccount of [account, ...sources]) {
@@ -91,7 +94,7 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
           // never send this event back to its previous storage on a later tick.
           if (originalAccount !== account) moveEvent(originalAccount, account, moved)
           if (tokens?.registrationId && entry.job?.producer === "backup-reader" && tokens.registrationId !== entry.job.registrationId) {
-            await service.deliverReaderAsAdmin(moved, { ...actor, id: tokens.auditUser?.id ?? tokens.registrationId })
+            await service.deliverReaderAsAdmin(moved, { ...actor, id: tokens.auditUser?.id ?? "" })
           } else await service.deliver(moved)
         } catch { failed++ }
       }
@@ -107,7 +110,7 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
     pending: () => {
       try { return sink.pendingForTenant(tenant) } catch { return null }
     },
-    retry: () => enqueue(() => retry()),
+    retry: () => enqueue(async () => { await retry() }),
     recoverToCurrent: () => enqueue(recoverToCurrent),
   }
 }
