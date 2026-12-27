@@ -111,53 +111,58 @@ export class ApiHost {
         for (const refuse of refusals) refuse([402, 403].includes(response.status) ? "refused" : "failed")
       }
     }
-    const blocked = await this.options.guard?.(request)
-    if (blocked) {
-      auditOutcome(blocked)
-      return blocked
-    }
-
-    const body = request.method === "GET" || request.method === "HEAD" ? "" : await request.clone().text()
-    // Internal callers can withdraw approval while the asynchronous request guards run.
-    recheck?.()
-    // Bound before the route takes its token, so a sign-in that changes meanwhile never moves the audit.
-    try { this.options.beforeRoute?.(request, body, metadata) } catch (error) { console.error(`[api] ${request.method} ${url.pathname} could not capture the audit binding:`, error) }
-    // The archive stream keeps reading storage during the native save. Hold the route's tenant
-    // context and local folder guard until the save settles.
-    const release = this.options.holdAdministrator?.([...administrator].filter(isGuid))
-    const response = await withRouteTenant(tenantId, () => executionMetadata.run(metadata, async () => {
-      let response: Response
-      try {
-        response = await handler(new NextRequest(request))
-      } catch (error) {
-        console.error(`[api] ${request.method} ${url.pathname} failed:`, error)
-        response = Response.json(
-          { error: error instanceof Error ? error.message : "Unexpected error" },
-          { status: 500 },
-        )
+    try {
+      const blocked = await this.options.guard?.(request)
+      if (blocked) {
+        auditOutcome(blocked)
+        return blocked
       }
-      if (this.options.transform) response = await this.options.transform(response)
-      // A failed save is audited as a failed download. A cancelled save dialog is no download at all.
-      if (response.ok && response.headers.get("content-type") === "application/x-tar" && this.options.saveDownload) {
+
+      const body = request.method === "GET" || request.method === "HEAD" ? "" : await request.clone().text()
+      // Internal callers can withdraw approval while the asynchronous request guards run.
+      recheck?.()
+      // Bound before the route takes its token, so a sign-in that changes meanwhile never moves the audit.
+      try { this.options.beforeRoute?.(request, body, metadata) } catch (error) { console.error(`[api] ${request.method} ${url.pathname} could not capture the audit binding:`, error) }
+      // The archive stream keeps reading storage during the native save. Hold the route's tenant
+      // context and local folder guard until the save settles.
+      const release = this.options.holdAdministrator?.([...administrator].filter(isGuid))
+      const response = await withRouteTenant(tenantId, () => executionMetadata.run(metadata, async () => {
+        let response: Response
         try {
-          response = await this.options.saveDownload(response)
+          response = await handler(new NextRequest(request))
         } catch (error) {
-          console.error(`[api] ${request.method} ${url.pathname} could not save the archive:`, error)
-          // Keep raw filesystem errors and paths out of the renderer.
-          response = error instanceof Error && "code" in error && error.code === "EEXIST"
-            ? Response.json({ error: "A file already exists at the selected location. Choose a new filename and try again." }, { status: 409 })
-            : Response.json({ error: "The archive could not be saved. No file was written." }, { status: 500 })
+          console.error(`[api] ${request.method} ${url.pathname} failed:`, error)
+          response = Response.json(
+            { error: error instanceof Error ? error.message : "Unexpected error" },
+            { status: 500 },
+          )
         }
+        if (this.options.transform) response = await this.options.transform(response)
+        // A failed save is audited as a failed download. A cancelled save dialog is no download at all.
+        if (response.ok && response.headers.get("content-type") === "application/x-tar" && this.options.saveDownload) {
+          try {
+            response = await this.options.saveDownload(response)
+          } catch (error) {
+            console.error(`[api] ${request.method} ${url.pathname} could not save the archive:`, error)
+            // Keep raw filesystem errors and paths out of the renderer.
+            response = error instanceof Error && "code" in error && error.code === "EEXIST"
+              ? Response.json({ error: "A file already exists at the selected location. Choose a new filename and try again." }, { status: 409 })
+              : Response.json({ error: "The archive could not be saved. No file was written." }, { status: 500 })
+          }
+        }
+        return response
+      }), storageAccountName).finally(() => release?.())
+      try {
+        auditOutcome(response)
+        this.options.onHandled?.(request, body, response, metadata)
+      } catch (error) {
+        console.error(`[api] ${request.method} ${url.pathname} onHandled failed:`, error)
       }
       return response
-    }), storageAccountName).finally(() => release?.())
-    try {
-      auditOutcome(response)
-      this.options.onHandled?.(request, body, response, metadata)
     } catch (error) {
-      console.error(`[api] ${request.method} ${url.pathname} onHandled failed:`, error)
+      finishEvidence?.(new Response(null, { status: 500 }))
+      throw error
     }
-    return response
   }
 
   /** IPC entry point: rebuilds a Request from the renderer and serializes the Response. */

@@ -38,13 +38,14 @@ export function evidenceAudit(path: string, input: Record<string, unknown>, meta
   if (!cleanup && !archive && path !== "/api/audit/export") return
   const format = archive ? input.auditArchiveFormat : (input.exportOptions as { format?: unknown })?.format
   const days = cleanup ? typeof input.retentionDays === "number" ? input.retentionDays : 90 : undefined
+  const confirmed = cleanup && typeof input.cutoff === "string" ? input.cutoff : undefined
   const record = operationAudit(input.tenantId, cleanup ? "Clean up audit trail" : archive ? "Export Intune audit archive" : "Export audit trail", {
-    format: typeof format === "string" ? format : undefined, retentionDays: days,
+    format: typeof format === "string" ? format : undefined, retentionDays: days, cutoff: confirmed,
   }, metadata, archive && typeof input.backupId === "string" ? input.backupId : undefined)
   record("started")
   return (response: Response) => {
     const count = Number(response.headers.get("x-audit-count"))
-    const cutoff = response.headers.get("x-audit-cutoff") ?? undefined
+    const cutoff = response.headers.get("x-audit-cutoff") ?? confirmed
     record(response.headers.has(DOWNLOAD_CANCELLED_HEADER) ? "cancelled" : response.ok ? "succeeded" :
       [402, 403].includes(response.status) ? "refused" : response.headers.has("x-audit-partial") ? "partial" : "failed", { count, cutoff })
   }

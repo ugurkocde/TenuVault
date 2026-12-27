@@ -99,3 +99,19 @@ it.each([400, 401, 428, 500])("does not classify a prompt or technical error as 
   await host.dispatch(new Request("http://tenuvault.internal" + path, { method: "POST", body: JSON.stringify({ tenantId }) }))
   expect(pendingEvents("store").some(entry => entry.details?.outcome === "refused")).toBe(false)
 })
+
+it.each(["guard", "recheck"])("ends cleanup after a thrown %s and records the confirmed cutoff", async stage => {
+  vi.spyOn(console, "warn").mockImplementation(() => {})
+  setMainAuditSink(new AuditSink({
+    bind: tenant => ({ tenantId: tenant, storageAccountName: "store", user: { id: "operator", email: "", name: "Operator" } }),
+    transport: async () => { throw new Error("offline") },
+  }))
+  const cutoff = "2026-01-01T00:00:00.000Z"
+  const path = "/api/audit/cleanup"
+  const error = new Error("approval withdrawn")
+  const fail = () => { throw error }
+  const host = new ApiHost({ guard: stage === "guard" ? fail : undefined, routes: { [path]: { POST: () => new Response() } } })
+  await expect(host.dispatch(new Request("http://tenuvault.internal" + path, { method: "POST",
+    body: JSON.stringify({ tenantId, cutoff }) }), undefined, fail)).rejects.toBe(error)
+  expect(pendingEvents("store").map(row => [row.details?.outcome, row.details?.cutoff])).toEqual([["started", cutoff], ["failed", cutoff]])
+})
