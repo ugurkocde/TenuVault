@@ -587,6 +587,18 @@
       "transcriptMarkdown": "# Add TenuVault to Codex\n\n**00:00:02.400** Find your approved client in Local MCP.\n\n**00:00:06.067** Select Install beside Codex.\n\n**00:00:09.233** Check the tenant you are sharing.\n\n**00:00:12.500** Review what the AI provider can receive.\n\n**00:00:16.233** Confirm the installation.\n\n**00:00:19.400** Configured means the entry was saved.\n\n**00:00:22.933** Start a new Codex session.\n\n**00:00:25.900** Ask Codex to list your shared tenants.\n",
       "videoSha256": "497309e899d8310e7268fcc1afa508d115f1d58a098dbcf608f1dbff326e96f5",
       "publishedAt": "2026-12-27T22:12:56.823Z"
+    },
+    {
+      "id": "FV-59",
+      "title": "Set up a Splunk webhook",
+      "docsFile": "src/content/docs/siem-webhooks.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-59-siem-webhooks/fcc18ab0efd25d50/fv-59-siem-webhooks.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-59-siem-webhooks/fcc18ab0efd25d50/fv-59-siem-webhooks-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-59-siem-webhooks/fcc18ab0efd25d50/fv-59-siem-webhooks.vtt",
+      "transcriptMarkdown": "# Set up a Splunk webhook\n\n**00:00:02.400** In Alerts, add a channel.\n\n**00:00:05.567** Open the list of channel kinds.\n\n**00:00:08.700** Select Webhook for an HTTPS POST.\n\n**00:00:11.967** Give the channel a name.\n\n**00:00:16.167** Select the Splunk HEC raw preset.\n\n**00:00:19.433** Paste the raw URL with its source type.\n\n**00:00:23.633** Keep the default flat JSON format.\n\n**00:00:26.967** Paste the HEC token without a prefix.\n\n**00:00:31.167** Save the webhook channel.\n\n**00:00:34.333** Use Send test to check delivery in Splunk.\n",
+      "videoSha256": "fcc18ab0efd25d506e2bb2c154a72226f3871d10504f479bf89136b2383507b0",
+      "publishedAt": "2026-12-27T22:13:47.969Z"
     }
   ]
 }
