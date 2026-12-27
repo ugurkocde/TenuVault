@@ -6,7 +6,22 @@ import { FakeTenant } from "./feature-change-sets-fakes"
 import { TENANT_A } from "./feature-helpers"
 import { cisScenario } from "./cis-hub-scenario"
 
-function offline(failGroup = false) {
+const definitions = new Set([
+  "device_vendor_msft_policy_config_defender_allowarchivescanning",
+  "device_vendor_msft_policy_config_defender_allowemailscanning",
+  "device_vendor_msft_policy_config_defender_allowfullscanremovabledrivescanning",
+  "com.apple.screensaver_com.apple.screensaver",
+  "com.apple.screensaver_askforpassword",
+  "com.apple.screensaver_askforpassworddelay",
+  "com.apple.screensaver_loginwindowidletime",
+])
+function knownDefinitions(value: unknown): boolean {
+  if (!value || typeof value !== "object") return true
+  if ("settingDefinitionId" in value && !definitions.has(String(value.settingDefinitionId))) return false
+  return Object.values(value).every(knownDefinitions)
+}
+
+function offline(failGroup = false, steps?: string) {
   const tenant = new FakeTenant(TENANT_A)
   const send = tenant.graph(false)
   const replicating = new Set<string>()
@@ -38,6 +53,7 @@ function offline(failGroup = false) {
       if (replicating.delete(id)) return ok({}, 404)
       if (route!.endsWith("/members") && tenant.groups.has(id)) return ok({ value: [] })
     }
+    if (route!.startsWith(catalog) && body?.settings && !knownDefinitions(body.settings)) return ok({ error: { code: "UnknownDefinition" } }, 400)
     if (failGroup && method === "POST" && route === catalog && String(body?.name).endsWith("-grouped")) return ok({}, 400)
     const result = await send(method, path, body)
     if (route!.startsWith(catalog + "/") && result.status === 404) return ok({ error: { code: "BadRequest", message: "ResourceNotFound" } }, 400)
@@ -50,8 +66,8 @@ function offline(failGroup = false) {
     return new Response(result.status === 204 ? null : JSON.stringify(result.body), { status: result.status })
   }
   const lines: string[] = []
-  const scenario = cisScenario({ tenant: TENANT_A, prefix: "tv-check-" + randomUUID() + "-", token: "offline", transport, log: line => lines.push(line), pause: async () => {}, report: () => {} })
-  return { tenant, scenario, lines }
+  const scenario = cisScenario({ steps, tenant: TENANT_A, prefix: "tv-check-" + randomUUID() + "-", token: "offline", transport, log: line => lines.push(line), pause: async () => {}, report: () => {} })
+  return { tenant, scenario, lines, graph }
 }
 
 it("runs every isolated lab step and cleanup through the offline transport", async () => {
@@ -78,4 +94,23 @@ it("continues independent cases after a failure, cleans up and fails the run", a
   expect(lines.some(line => line.includes("group collection | failed"))).toBe(true)
   expect(lines.some(line => line.includes("template | ok"))).toBe(true)
   expect(tenant.policies.size + tenant.groups.size).toBe(0)
+})
+
+it("runs just the selected macOS case and verifies both recovery cycles", async () => {
+  const { scenario, lines, tenant } = offline(false, "group collection")
+  try { await scenario.run() } finally { await scenario.cleanup() }
+  expect(lines.filter(line => line.includes(" | "))).toEqual(["group collection | ok"])
+  const writes = tenant.calls.filter(call => call.method === "PUT")
+  expect(writes).toHaveLength(6)
+  expect(writes.every(call => call.body?.platforms === "macOS")).toBe(true)
+  expect(writes.every(call => JSON.stringify(call.body).includes("com.apple.screensaver_askforpassworddelay"))).toBe(true)
+})
+
+it("rejects unknown case names before starting and rejects unknown nested definitions offline", async () => {
+  expect(() => offline(false, "gone,missing step")).toThrow(/Unknown/)
+  const { graph } = offline()
+  const response = await graph("POST", "deviceManagement/configurationPolicies", { settings: [{ settingInstance: {
+    settingDefinitionId: "com.apple.screensaver_com.apple.screensaver", groupSettingCollectionValue: [{ children: [{ settingDefinitionId: "unknown" }] }],
+  } }] })
+  expect(response.status).toBe(400)
 })

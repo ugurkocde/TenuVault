@@ -45,7 +45,7 @@ describe.skipIf(!enabled)("CIS hub isolated lab", () => {
       check(url.origin === "https://graph.microsoft.com" && url.pathname.startsWith("/beta/"), "Outside lab Graph beta")
       return fetch(input, { ...init, redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]) })
     }
-    const scenario = cisScenario({ tenant: lab, token, prefix, transport: transport(deadline), deadline, log, report: rows => output.table(rows) })
+    const scenario = cisScenario({ steps: cleanupOnly ? undefined : process.env.TENUVAULT_CIS_LAB_STEPS, tenant: lab, token, prefix, transport: transport(deadline), deadline, log, report: rows => output.table(rows) })
     writeFileSync(logPath, "", { flag: "wx", mode: 0o600 })
     log(prefix)
     cleanup = () => scenario.cleanup(transport(AbortSignal.timeout(570_000)))

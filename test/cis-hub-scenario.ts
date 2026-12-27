@@ -24,18 +24,24 @@ const reference = "synthetic 1.0"
 const archive = "device_vendor_msft_policy_config_defender_allowarchivescanning"
 const email = "device_vendor_msft_policy_config_defender_allowemailscanning"
 const removable = "device_vendor_msft_policy_config_defender_allowfullscanremovabledrivescanning"
-const domain = "vendor_msft_firewall_mdmstore_domainprofile"
+const screenSaver = "com.apple.screensaver_com.apple.screensaver"
 const choice = (id: string, value: string) => ({
   "@odata.type": "#microsoft.graph.deviceManagementConfigurationChoiceSettingInstance",
   settingDefinitionId: id, choiceSettingValue: { value: id + "_" + value, children: [] },
 })
 const setting = (id: string, value: string): Item => ({ settingInstance: choice(id, value) })
-const grouped = (logging: string, sibling: string): Item => ({ settingInstance: {
+const grouped = (password: boolean, delay?: number): Item => ({ settingInstance: {
   "@odata.type": "#microsoft.graph.deviceManagementConfigurationGroupSettingCollectionInstance",
-  settingDefinitionId: domain, groupSettingCollectionValue: [{ children: [
-    choice(domain + "_enablelogdroppedpackets", logging), choice(domain + "_enablelogsuccessconnections", sibling),
+  settingDefinitionId: screenSaver, groupSettingCollectionValue: [{ children: [
+    choice("com.apple.screensaver_askforpassword", String(password)),
+    ...(delay === undefined ? [] : [{
+      "@odata.type": "#microsoft.graph.deviceManagementConfigurationSimpleSettingInstance",
+      settingDefinitionId: "com.apple.screensaver_askforpassworddelay",
+      simpleSettingValue: { "@odata.type": "#microsoft.graph.deviceManagementConfigurationIntegerSettingValue", value: delay },
+    }]),
   ] }],
 } })
+
 export function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new ScenarioError(message)
 }
@@ -56,7 +62,7 @@ function requestKind(path: string, method: string) {
 
 /** Both runs exercise the same journal, routes, live reads and ownership checks.
  * Only the transport and the wait between replication checks differ. */
-export function cisScenario({ tenant: lab, token, prefix, transport, log, pause, report = console.table, deadline }: {
+export function cisScenario({ tenant: lab, token, prefix, transport, log, pause, report = console.table, deadline, steps }: {
   tenant: string
   token: string
   prefix: string
@@ -65,7 +71,12 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
   pause?: (ms: number) => Promise<void>
   report?: typeof console.table
   deadline?: AbortSignal
+  steps?: string
 }) {
+  const names = ["unrelated edit", "selected edit", "mixed bulk and choice", "gone", "blocked", "partial",
+    "group collection", "broad refusals and lost response", "assignments and guarded delete", "template"] as const
+  const selection = steps === undefined ? null : new Set(steps.split(",").map(name => name.trim()))
+  if (selection) for (const name of selection) check(names.some(valid => valid === name), "Unknown lab step. Choose from " + names.join(", "))
   const requests: { kind: string; ms: number }[] = []
   const timed: typeof fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input)
@@ -90,7 +101,8 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
   // Each case has a fresh inventory. A failed case stays in the cleanup
   // registry but cannot become a target in a later case.
   const scoped = new Set<string>()
-  async function step(name: string, scenario: () => Promise<void>) {
+  async function step(name: typeof names[number], scenario: () => Promise<void>) {
+    if (selection && !selection.has(name)) return
     deadline?.throwIfAborted()
     stepName = name
     phase = "setup"
@@ -324,7 +336,7 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
 
         await remove(catalog, target)
       })
-      for (const mode of ["gone", "blocked", "partial"]) {
+      for (const mode of ["gone", "blocked", "partial"] as const) {
         await step(mode, async () => {
           const target = await seed(policy("target-" + mode, original))
           const id = await plan(desired, policy(mode, [setting(removable, "1")]))
@@ -353,20 +365,34 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
         })
       }
       await step("group collection", async () => {
-        const groupPolicy = await seed(policy("grouped", [grouped("false", "false")]))
-        const groupFix = await plan(policy("group-fix", [grouped("true", "false")]))
-        await fix(groupFix)
-        await edit(groupPolicy, [grouped("true", "true")])
-        // Even one group collection entry has no stable identity. A replaced
-        // entry and a sibling edit are both manual without a definition bound.
-        const changedGroup = ((await live(groupPolicy)).settings as Item[])[0]!
-        blockedSubtree(grouped("false", "false"), grouped("true", "false"), changedGroup, domain)
+        const mac = (name: string, root: Item) => ({ ...policy(name, [root]), platforms: "macOS", technologies: "mdm,appleRemoteManagement" })
+        const groupPolicy = await seed(mac("grouped", grouped(false, 60)))
+        const expectGroup = async (password: boolean, delay: number) => {
+          const root = ((await live(groupPolicy)).settings as Item[])[0]!
+          check(rootMatches(grouped(password, delay).settingInstance!, root.settingInstance!), "Unexpected password choice or delay")
+          return root
+        }
+        // The pack specifies only the choice. The existing delay must survive
+        // both replacement and Undo, including a second review after an edit.
+        const applyChoice = async () => {
+          const id = await plan(mac("group-fix", grouped(true)))
+          await fix(id)
+          await expectGroup(true, 60)
+          return id
+        }
+        await undo(await applyChoice())
+        await expectGroup(false, 60)
+        const groupFix = await applyChoice()
+        await edit(groupPolicy, [grouped(true, 120)])
+        const changedGroup = await expectGroup(true, 120)
+        blockedSubtree(grouped(false, 60), grouped(true, 60), changedGroup, screenSaver)
         const groupPreview = await post("rollback-preview", { id: groupFix })
-        check(groupPreview.operations[0]?.blocked?.includes(domain), "Edited collection must be blocked")
+        check(groupPreview.operations[0]?.blocked?.includes(screenSaver) && groupPreview.operations[0].blocked.includes("manually"), "Missing manual collection recovery")
         await post("rollback-create", { id: groupFix }, 409)
-        check(rootMatches(grouped("true", "true").settingInstance!, ((await live(groupPolicy)).settings as Item[])[0]!.settingInstance!), "Sibling lost")
-        await edit(groupPolicy, [grouped("true", "false")])
+        await expectGroup(true, 120)
+        await edit(groupPolicy, [grouped(true, 60)])
         await undo(groupFix)
+        await expectGroup(false, 60)
         await remove(catalog, groupPolicy)
       })
       await step("broad refusals and lost response", async () => {
