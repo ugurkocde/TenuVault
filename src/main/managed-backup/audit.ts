@@ -24,7 +24,7 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
     return tokens.storage()
   }
   const sink = new AuditSink({
-    store, bind: () => undefined,
+    store, serviceWorker: true, bind: () => undefined,
     transport: async (target, entry) => {
       if (entry.user.tenantId !== tenant) throw new Error("Unexpected local account")
       return new AuditStorageService({ storageAccountName: target, accessToken: await token(target, entry.job?.registrationId),

@@ -37,11 +37,20 @@ function validEntry(entry: unknown): entry is AuditLogEntry {
   }
   return true
 }
-/** The service store belongs to one tenant. Isolate damaged entries before retrying valid siblings. */
-export function quarantineDamagedEvents(): number {
-  const pending = read()
-  const damaged: unknown[] = []
+/** Preserve the original bytes if the envelope is damaged. Never guess a tenant for unattributed data. */
+export function quarantineDamagedEvents(report?: (account: string, tenant?: string) => void): number {
+  const raw = store?.get(KEY)
+  let pending: Record<string, AuditLogEntry[]>
+  try { pending = read() }
+  catch (error) {
+    if (!store || raw == null) throw error
+    store.set(KEY + '.quarantine', raw)
+    store.delete(KEY)
+    return 1
+  }
+  let count = 0
   for (const [account, entries] of Object.entries(pending)) {
+    const damaged: unknown[] = []
     pending[account] = (Array.isArray(entries) ? entries : [entries]).filter(entry => {
       try {
         if (validEntry(entry)) {
@@ -52,12 +61,16 @@ export function quarantineDamagedEvents(): number {
       damaged.push(entry)
       return false
     })
+    if (!damaged.length) continue
+    store?.set(KEY + '.quarantine.' + crypto.randomUUID(), JSON.stringify({ account, damaged }))
+    for (const item of damaged) {
+      const tenant = record(item) && record(item.user) ? item.user.tenantId : undefined
+      report?.(account, typeof tenant === 'string' ? tenant.toLowerCase() : undefined)
+    }
+    count += damaged.length
   }
-  if (damaged.length) {
-    store?.set(KEY + '.quarantine.' + crypto.randomUUID(), JSON.stringify(damaged))
-    write(pending)
-  }
-  return damaged.length
+  if (count) write(pending)
+  return count
 }
 
 export function pendingEvents(account: string): AuditLogEntry[] { const value = read()[account]; if (value === undefined) return []; if (!Array.isArray(value) || value.some(entry => !validEntry(entry))) throw new Error('Audit retry queue cannot be read'); return value }

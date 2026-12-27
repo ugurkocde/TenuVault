@@ -7,7 +7,7 @@ import type { KeyValueStore } from '../storage/secure-store'
 import type { BackupRunIdentity } from '../backup/run-history'
 import { AuditEventType, AuditResult, AuditSeverity, type AuditJob, type AuditJobItem, type AuditLogEntry, type AuditUser, type CreateAuditLogInput } from '~/lib/audit/types'
 import { projectEntry, projectItem } from '~/lib/audit/projection'
-import { moveEvent, pendingEvents, queueEvent, queuedAccounts, readyForDelivery } from '~/lib/audit/outbox'
+import { quarantineDamagedEvents, moveEvent, pendingEvents, queueEvent, queuedAccounts, readyForDelivery } from '~/lib/audit/outbox'
 import { AuditStorageService } from '~/lib/audit/storage'
 import { executionMetadata } from './execution-metadata'
 
@@ -20,6 +20,7 @@ export interface AuditBinding {
 const awaitingStorage = 'awaiting-storage:'
 
 interface AuditSinkOptions {
+  serviceWorker?: boolean
   actor?: (tenant: string) => AuditUser
   serviceStatus?: (tenant: string) => Promise<{ auditPending?: number | null; auditFailure?: RecordingFailure } | null | undefined>
   serviceFailure?: (tenant: string) => Promise<RecordingFailure | undefined>
@@ -160,26 +161,35 @@ export class AuditSink {
     }
   }
 
-  private readonly markers = new Map<string, RecordingFailure>()
+  private readonly markers = new Map<string, RecordingFailure[]>()
 
-  failure(tenant: string, source: RecordingFailure['source'] = 'desktop'): RecordingFailure | undefined {
+  failureRanges(tenant: string, source: RecordingFailure['source'] = 'desktop'): RecordingFailure[] {
     const key = 'audit.failure.' + source + '.' + tenant.toLowerCase()
     this.flushMarkers()
-    try { return this.markers.get(key) ?? JSON.parse(this.options.store?.get(key) ?? 'null') ?? undefined }
-    catch { return this.markers.get(key) }
+    try {
+      const saved = this.markers.get(key) ?? JSON.parse(this.options.store?.get(key) ?? '[]')
+      return Array.isArray(saved) ? saved : saved ? [saved] : []
+    } catch { return [] }
+  }
+
+  failure(tenant: string, source: RecordingFailure['source'] = 'desktop') {
+    return this.failureRanges(tenant, source).at(-1)
   }
 
   private persistFailure(tenant: string, marker: RecordingFailure) {
     const key = 'audit.failure.' + marker.source + '.' + tenant.toLowerCase()
-    this.markers.set(key, marker)
+    const ranges = this.failureRanges(tenant, marker.source).filter(item => item.first !== marker.first)
+    this.markers.set(key, [...ranges, marker].sort((a, b) => Date.parse(a.first) - Date.parse(b.first)).slice(-50))
     this.unsaved.add(key)
     this.flushMarkers()
   }
 
   markFailure(tenant: string, count = 1) {
     if (!isGuid(tenant)) return
-    const before = this.failure(tenant)
+    const latest = this.failure(tenant)
     const now = new Date().toISOString()
+    const elapsed = latest ? Date.parse(now) - Date.parse(latest.first) : Infinity
+    const before = elapsed >= 0 && elapsed <= 3600000 ? latest : undefined
     this.persistFailure(tenant, { source: 'desktop', first: before?.first ?? now, last: now, count: (before?.count ?? 0) + count })
   }
 
@@ -187,8 +197,19 @@ export class AuditSink {
 
   acknowledgeFailure(tenant: string, notice: RecordingFailure) {
     if (!['desktop', 'windows-service'].includes(notice?.source)) return
-    const current = this.failure(tenant, notice.source)
+    const current = this.failureRanges(tenant, notice.source).find(item => item.first === notice.first)
     if (current && current.last === notice.last && current.count === notice.count) this.persistFailure(tenant, { ...current, acknowledged: true })
+  }
+
+  private isolateDamage() {
+    if (this.options.serviceWorker) return
+    try {
+      quarantineDamagedEvents((account, tenant) => {
+        const owner = account.startsWith(LOCAL_STORAGE_PREFIX) ? account.slice(LOCAL_STORAGE_PREFIX.length) :
+          account.startsWith(awaitingStorage) ? account.slice(awaitingStorage.length) : tenant
+        if (owner && (!tenant || owner === tenant)) this.markFailure(owner)
+      })
+    } catch { warning() }
   }
 
   private readonly lastPending = new Map<string, number>()
@@ -214,7 +235,7 @@ export class AuditSink {
         this.persistFailure(tenant, { source: 'windows-service', count: latest.count, first: latest.first, last: latest.last })
       }
     } catch { /* Retain the last known service notice when the service is unreachable. */ }
-    return [this.failure(tenant), this.failure(tenant, 'windows-service')].filter((item): item is RecordingFailure =>
+    return [...this.failureRanges(tenant), ...this.failureRanges(tenant, 'windows-service')].filter((item): item is RecordingFailure =>
       !!item && Date.parse(item.last) >= (filter.startDate?.getTime() ?? 0) && Date.parse(item.first) <= (filter.endDate?.getTime() ?? Infinity))
   }
 
@@ -425,6 +446,7 @@ export class AuditSink {
 
   /** Called at startup before new work is admitted. Never replay Graph writes. */
   recover(): void {
+    this.isolateDamage()
     for (const [id, checkpoint] of Object.entries(this.checkpoints)) {
       try {
         if (!checkpoint.finished) {
@@ -444,6 +466,7 @@ export class AuditSink {
     this.flushMarkers()
     if (this.retrying) return
     this.retrying = true
+    this.isolateDamage()
     try {
       for (const [id, checkpoint] of Object.entries(this.checkpoints)) {
         if (checkpoint.finished) {

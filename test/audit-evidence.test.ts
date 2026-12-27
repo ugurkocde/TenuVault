@@ -146,7 +146,7 @@ it("retains scoped recording failures across restart and acknowledgement without
   }
 })
 
-it.each(["Start tenant trial", "Activate license", "Replace license"] as const)("holds %s until the first storage binding across restart", async action => {
+it.each(["Start tenant trial", "Activate license", "Replace license", "Change retention", "Change schedule"] as const)("holds %s until the first storage binding across restart", async action => {
   const { memoryStore } = await import("./helpers")
   const { auditChange } = await import("../src/main/api/operation-audit")
   const store = memoryStore()
@@ -198,4 +198,51 @@ it("counts a setup operation once when both attempts to queue it fail", async ()
   setAuditOutboxStore({ get: () => null, set: () => { throw new Error("full") }, delete: () => {} })
   await auditChange([tenantId], "Activate license", () => true)
   expect(sink.failure(tenantId)?.count).toBe(1)
+})
+
+it("skips an unsaved tenant release without marking failure", async () => {
+  const { auditChange } = await import("../src/main/api/operation-audit")
+  const sink = new AuditSink({ bind: () => undefined, transport: async () => { throw new Error() } })
+  setMainAuditSink(sink)
+  await auditChange([tenantId], "Release license", () => true)
+  expect(sink.failure(tenantId)).toBeUndefined()
+  expect(sink.pendingForTenant(tenantId)).toBe(0)
+})
+
+it("quarantines desktop damage by account and tenant and moves malformed queues aside", async () => {
+  const { memoryStore } = await import("./helpers")
+  const store = memoryStore()
+  setAuditOutboxStore(store)
+  const sink = new AuditSink({ store, bind: () => undefined, transport: async () => { throw new Error() } })
+  const other = "22222222-2222-2222-2222-222222222222"
+  store.set("audit.pending-events", JSON.stringify({ shared: [{ user: { tenantId } }], other: [null] }))
+  await sink.retry()
+  expect(sink.failure(tenantId)?.count).toBe(1)
+  expect(sink.failure(other)).toBeUndefined()
+  expect(pendingEvents("shared")).toEqual([])
+  store.set("audit.pending-events", "{bad")
+  await sink.retry()
+  expect(store.get("audit.pending-events.quarantine")).toBe("{bad")
+  expect(sink.failure(other)).toBeUndefined()
+  expect(pendingEvents("other")).toEqual([])
+})
+
+it("merges recording gaps within one hour and retains the newest fifty separate ranges", async () => {
+  const { memoryStore } = await import("./helpers")
+  const store = memoryStore()
+  const restart = () => new AuditSink({ store, bind: () => undefined, transport: async () => { throw new Error() } })
+  vi.useFakeTimers()
+  try {
+    const sink = restart()
+    for (let i = 0; i < 53; i++) {
+      vi.setSystemTime(new Date(1_800_000_000_000 + i * 7200000))
+      sink.markFailure(tenantId)
+      sink.markFailure(tenantId)
+    }
+    const rows = await restart().failures(tenantId, {})
+    expect(rows).toHaveLength(50)
+    expect(rows.every(row => row.count === 2)).toBe(true)
+    const between = new Date(Date.now() - 3600000)
+    expect(await sink.failures(tenantId, { startDate: between, endDate: between })).toEqual([])
+  } finally { vi.useRealTimers() }
 })

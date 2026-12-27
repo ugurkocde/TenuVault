@@ -11,6 +11,7 @@ const warn = () => console.warn("[audit] Audit delivery requires attention")
 
 /** Bind once. Never pass a request payload, response text or exception to the recorder. */
 export function operationAudit(tenant: string, action: string, facts: Facts = {}, metadata?: ExecutionMetadata, backup?: string) {
+  tenant = tenant.toLowerCase()
   const sink = mainAuditSink()
   const operationId = randomUUID()
   let reported = false
@@ -19,8 +20,9 @@ export function operationAudit(tenant: string, action: string, facts: Facts = {}
     reported = true
   }
   try {
-    const binding = sink?.bind(tenant) ?? (["Start tenant trial", "Activate license", "Replace license"].includes(action)
-      ? sink?.beforeSetup(tenant) : undefined)
+    const stored = sink?.bind(tenant)
+    if (!stored && action === "Release license") return () => {}
+    const binding = stored ?? sink?.beforeSetup(tenant)
     if (sink && binding) return (outcome: Outcome, extra: Facts = {}) => {
       const refused = outcome === "refused"
       const failed = refused || outcome === "failed"
