@@ -819,6 +819,19 @@
       "transcriptMarkdown": "# Check the sign-in for scheduled backups\n\n**00:00:02.400** Open Schedule in Backup & Restore.\n\n**00:00:05.733** Check where the backup runs.\n\n**00:00:08.700** Find the overnight sign-in guidance.\n\n**00:00:12.167** Check which identity runs the schedule.\n\n**00:00:15.833** Your session can expire overnight.\n\n**00:00:19.167** Open Background backups in Settings.\n\n**00:00:22.633** Find the optional read-only Backup Reader.\n\n**00:00:26.500** Start setup with your Entra admin.\n",
       "videoSha256": "f2d1e4884db0b6eb3acb9dbcad175065c3eb3899a04bea1d10c1a72275c5aba3",
       "publishedAt": "2026-12-27T22:19:41.745Z"
+    },
+    {
+      "id": "FV-78",
+      "title": "Create storage in the Azure portal",
+      "docsFile": "src/content/docs/getting-started/create-storage-account.md",
+      "docsSection": "create-the-storage-account-manually",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-78-create-storage-account/43ec0a074e3c161e/fv-78-create-storage-account.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-78-create-storage-account/43ec0a074e3c161e/fv-78-create-storage-account-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-78-create-storage-account/43ec0a074e3c161e/fv-78-create-storage-account.vtt",
+      "transcriptMarkdown": "# Create storage in the Azure portal\n\n**00:00:02.400** In Azure, start a new storage account.\n\n**00:00:06.000** Choose a dedicated resource group.\n\n**00:00:09.333** Enter a unique storage account name.\n\n**00:00:12.800** Choose a region for your backups.\n\n**00:00:16.067** Check performance and redundancy.\n\n**00:00:19.333** Keep the Hot access tier.\n\n**00:00:22.300** Enable soft delete for blobs.\n\n**00:00:25.300** Enable it for containers too.\n\n**00:00:28.300** Set both retention periods to seven days.\n\n**00:00:32.100** Require secure transfer.\n\n**00:00:35.067** Disable anonymous access and shared keys.\n\n**00:00:38.867** Check that the minimum is TLS 1.2.\n\n**00:00:42.200** Review the account settings.\n\n**00:00:45.167** Create the storage account.\n\n**00:00:48.133** Open Access Control (IAM) on the account.\n\n**00:00:51.933** Add a role assignment.\n\n**00:00:54.900** Choose Storage Blob Data Contributor.\n\n**00:00:58.433** Assign it to your Intune admin group.\n\n**00:01:01.967** Add a second assignment for Reader.\n\n**00:01:05.367** Choose the same group.\n\n**00:01:08.333** Confirm Azure added the role.\n",
+      "videoSha256": "43ec0a074e3c161ee2c3fa82c989a4b8439b95d45df805716c9eca8257cbd27d",
+      "publishedAt": "2026-12-27T22:20:07.174Z"
     }
   ]
 }
