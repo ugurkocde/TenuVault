@@ -84,7 +84,7 @@ async function listAllFresh(graph: GraphCall, path: string): Promise<Item[]> {
 }
 
 /** Graph says the object does not exist: 404, or 400 ResourceNotFound as Settings Catalog answers reads and deletes. */
-const notFound = (response: { status: number; body: Item }): boolean => response.status === 404 || (response.status === 400 && /ResourceNotFound/i.test(JSON.stringify(response.body)))
+export const notFound = (response: { status: number; body: Item }): boolean => response.status === 404 || (response.status === 400 && /ResourceNotFound/i.test(JSON.stringify(response.body)))
 
 /** One GET; null on 404 (or the Settings Catalog 400 ResourceNotFound), GraphReadError otherwise. */
 export async function getOne(graph: GraphCall, path: string): Promise<Item | null> {

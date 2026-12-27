@@ -78,3 +78,12 @@ it("recovers unrecorded creations by prefix, then lists both collections again",
   expect(log).toHaveBeenCalledWith(catalog + "/" + id)
   expect(send.mock.calls.filter(([, path]) => path.includes("?$select="))).toHaveLength(4)
 })
+
+it("accepts Settings Catalog ResourceNotFound on reads and DELETE without skipping cleanup", async () => {
+  const absent = { status: 400, body: { error: { code: "BadRequest", message: "ResourceNotFound" } } }
+  const graph = vi.fn<GraphCall>(async () => absent)
+  const run = labResources(prefix, graph, vi.fn(), pause)
+  run.record(catalog, id)
+  await run.remove(catalog, id)
+  expect(graph.mock.calls.map(([method]) => method)).toEqual(["GET", "DELETE", "GET", "GET", "GET"])
+})

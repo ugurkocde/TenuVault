@@ -1,5 +1,5 @@
 import type { GraphCall } from "../src/portal/lib/policies/graph-restore"
-import { listAll } from "../src/main/features/change-sets/graph"
+import { listAll, notFound } from "../src/main/features/change-sets/graph"
 import { isGuid } from "../src/shared/security"
 import { typeForFolder } from "../src/shared/intune/registry"
 
@@ -24,7 +24,7 @@ export function labResources(prefix: string, graph: GraphCall, log: (line: strin
   async function readOwned(collection: string, id: string) {
     if (!ids(collection).has(id) || !isGuid(id)) throw new Error("Outside lab run")
     const result = await graph("GET", collection + "/" + id)
-    if (result.status === 404) return null
+    if (notFound(result)) return null
     if (result.status !== 200) throw new Error("Ownership read failed " + result.status)
     const inner = result.body.value
     const row = collection === catalog && inner && typeof inner === "object" && !Array.isArray(inner) ? inner : result.body
@@ -40,7 +40,7 @@ export function labResources(prefix: string, graph: GraphCall, log: (line: strin
     for (let attempt = 0; attempt < 30; attempt++) {
       if (await readOwned("groups", id)) {
         const members = await graph("GET", "groups/" + id + "/members?$top=1&$select=id")
-        if (members.status !== 404) return emptyGroup(id)
+        if (!notFound(members)) return emptyGroup(id)
       }
       await pause(2000)
     }
@@ -65,7 +65,7 @@ export function labResources(prefix: string, graph: GraphCall, log: (line: strin
     // the create response or an exact-prefix listing. Never skip DELETE on 404.
     if (await readOwned(collection, id) && collection === "groups") await emptyGroup(id)
     const result = await graph("DELETE", collection + "/" + id, undefined, { noRetry: true })
-    if (result.status >= 300 && result.status !== 404) throw new Error("Cleanup refused " + result.status)
+    if (result.status >= 300 && !notFound(result)) throw new Error("Cleanup refused " + result.status)
     let missing = 0
     for (let i = 0; i < 12; i++) {
       await pause(1500)
