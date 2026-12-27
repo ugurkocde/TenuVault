@@ -180,6 +180,13 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
     } catch (e) { setError(e instanceof Error ? uiKnown(e.message) : ui("common.theRequestFailed")) }
   }
   const title = findings.length === 1 ? settingDisplayName(findings[0]!.settingId, names) : ui("frameworks.hubSelected", { count: findings.length })
+  const progressText = () => {
+    if (progress?.status === "applied") return ui(assign ? "frameworks.hubCheckingAssignments" : "frameworks.hubRecheckStep")
+    if (!progress?.preChange) return ui("frameworks.hubBackupCheck")
+    const results = Object.values(progress.results)
+    if (create.size && results.some(r => r.status === "pending") && !results.some(r => r.status === "writing")) return ui("frameworks.hubScan")
+    return ui("frameworks.hubApplying")
+  }
   const checked = result?.cisCheck?.state === "checked"
   const fixed = checked && result?.status === "applied" ? result.cisCheck?.findings?.filter(f =>
     f.status === "Present" && f.scope.some(s => s.targeting?.state === "configured" && s.targeting.targets.some(t => t.kind !== "exclusion"))).length ?? 0 : 0
@@ -200,6 +207,7 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
           [ui("frameworks.hubRecheckStep"), result?.cisCheck?.state === "checked"],
         ].map(([label, done], index) => <li key={index} className={done ? "text-green-800" : "text-gray-600"}>{done ? "✓" : index + 1} {label}</li>)}
       </ol>}
+      {applying && <p role="status">{progressText()} {ui("frameworks.hubLargeTenant")}</p>}
       {!submitted && findings.map(f => <fieldset key={f.key} className="grid gap-2 text-sm sm:grid-cols-2">
         <legend className="mb-1 break-all font-medium">{settingDisplayName(f.settingId, names)} · {uiKnown(f.status)}</legend>
         {[true, false].map(newPolicy => <label key={String(newPolicy)} className="flex cursor-pointer items-start gap-2 rounded-2xl border p-3 has-[:checked]:border-primary has-[:checked]:bg-gray-50 has-[:disabled]:cursor-default">
@@ -220,7 +228,7 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
         </label>)}
         {!preview && create.has(f.key) && f.observed.length > 0 && <p className="text-amber-800">{ui("frameworks.hubConflict", { policies: f.observed.map(o => o.policyName).join(", ") })}</p>}
       </fieldset>)}
-      {!preview && !error && <p role="status">{ui(create.size ? "frameworks.hubScan" : "common.loading")}</p>}
+      {!preview && !error && <p role="status">{create.size ? ui("frameworks.hubScan") + " " + ui("frameworks.hubLargeTenant") : ui("common.loading")}</p>}
       {preview?.operations.map(op => {
         const labels = preview.assignmentNames ?? {}
         const outcome = result?.results[op.key]
@@ -257,7 +265,6 @@ export function FixDialog({ tenant, assessment, policies, findings, names, onClo
       {incomplete && <p role="alert">{ui("frameworks.hubIncomplete")}</p>}
       {tenant.credentials && <RestoreAccess credentials={tenant.credentials} issues={issues} checking={access.checking} error={access.error} onCheck={access.refresh} />}
       {error && <p role="alert">{error}</p>}
-      {applying && <p role="status">{ui(create.size && !progress?.preChange && !result ? "frameworks.hubScan" : "shared.applying")}</p>}
       {submitted && !applying && review && result?.status !== "applied" && <p role="status">{result ? uiKnown(result.summary) : ui("frameworks.hubUnknown")}</p>}
       <DialogFooter className="flex-wrap gap-2">
         <Button variant="outline" disabled={applying} onClick={() => onClose(undefined, result?.cisCheck?.runId)}>{ui("common.close")}</Button>

@@ -11,12 +11,17 @@ vi.mock("../../src/renderer/features/cis-remediation/CisRemediationHistory", () 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 it("reviews replacements by default and binds a single confirm to the new choice", async () => {
+  let finish!: () => void
+  const waitForFix = new Promise<void>(resolve => { finish = resolve })
+  let applying = true
   const calls: Record<string, unknown>[] = []
   vi.stubGlobal("fetch", async (_path: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body))
     calls.push(body)
     if (body.action === "plan") return Response.json({ deployment: { id: String(calls.length) } })
     if (body.action === "preview") return Response.json({ changeSet: { operations: [], blockers: [], contentHash: "content", targetFingerprint: body.id } })
+    if (body.action === "fix") await waitForFix
+    if (body.action === "get" && applying) return Response.json({ changeSet: { status: "applying", preChange: { backupFolder: "backup" }, results: { example: { status: "pending" } } } })
     return Response.json({ changeSet: { status: "applied", results: {}, summary: "Done" } })
   })
   const container = document.createElement("div")
@@ -42,6 +47,12 @@ it("reviews replacements by default and binds a single confirm to the new choice
     expect(calls.filter(c => c.action === "plan")[1]?.createFindingKeys).toEqual(["second", "first"])
     const confirm = [...document.querySelectorAll("button")].find(b => b.textContent === "Back up and fix")!
     await act(async () => { confirm.click(); confirm.click() })
+    expect(document.body.textContent).toContain("Backing up and checking tenant policies")
+    expect(document.body.textContent).toContain("Large tenants can take longer.")
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 800)) })
+    expect(document.body.textContent).toContain("Checking tenant policies for conflicting settings")
+    applying = false
+    await act(async () => finish())
     expect(calls.filter(call => call.action === "fix")).toMatchObject([{ id: "4", contentHash: "content", targetFingerprint: "4", confirm: true }])
   } finally {
     await act(async () => root.unmount())
