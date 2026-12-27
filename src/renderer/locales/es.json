@@ -12850,6 +12850,7 @@
     "itMayShowTenantPolicy": "Puede mostrar nombres de inquilinos, directivas o usuarios.",
     "keepBackupsFor": "Conservar copias de seguridad durante",
     "keepBackupsForTrayAnd": "\"Conservar copias de seguridad durante\", opciones de la bandeja del sistema y de actualizaciones, apariencia y personalización de marca de los PDF.",
+    "keepOff": "Mantener desactivada",
     "keepRunningInTheMenu": "Mantener en ejecución en la barra de menús al cerrar la ventana",
     "keepRunningInTheTray": "Mantener en ejecución en la bandeja del sistema al cerrar la ventana",
     "keepTheCurrentChoiceOff": "Mantener la opción actual (desactivada en una configuración inicial nueva)",

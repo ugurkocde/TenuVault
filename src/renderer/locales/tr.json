@@ -12850,6 +12850,7 @@
     "itMayShowTenantPolicy": "Kiracı, ilke veya kullanıcı adlarını gösterebilir.",
     "keepBackupsFor": "Yedekleri saklama süresi",
     "keepBackupsForTrayAnd": "Yedekleri saklama süresi, sistem tepsisi ve güncelleştirme ayarları, görünüm ve PDF markalaması.",
+    "keepOff": "Kapalı tut",
     "keepRunningInTheMenu": "Pencereyi kapattığımda menü çubuğunda çalışmaya devam et",
     "keepRunningInTheTray": "Pencereyi kapattığımda sistem tepsisinde çalışmaya devam et",
     "keepTheCurrentChoiceOff": "Geçerli seçimi koru (yeni kurulumda kapalı)",
