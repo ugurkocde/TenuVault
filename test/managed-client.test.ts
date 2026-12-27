@@ -80,3 +80,32 @@ it("reports long pipe contention as busy and permits a later read without discon
     expect(serviceFailure(1).message).toContain("Cannot reach")
   } finally { vi.useRealTimers() }
 })
+
+it.each([3, 4])("preserves service history coverage across two exports around disconnect %i", async code => {
+  const store = memoryStore()
+  store.set(managedKey(tenant), "yes")
+  const client = new ManagedConnections(store, "", "1", async () => { throw serviceFailure(code) })
+  const { auditExportJSON } = await import("../src/portal/lib/audit/export")
+  const evidence = () => auditExportJSON([], { tenantId: tenant, filter: {}, exportedAt: new Date().toISOString(),
+    pendingCount: 0, serviceCopiedAt: client.usedService(tenant) ? null : undefined })
+  expect(evidence()).toContain("Service entries not copied yet")
+  await client.connectedStatus(tenant, null)
+  expect(store.get(managedKey(tenant))).toBeNull()
+  expect(evidence()).toContain("Service entries not copied yet")
+  expect(new ManagedConnections(store, "", "1").usedService(tenant)).toBe(true)
+  expect(client.usedService(randomUUID())).toBe(false)
+})
+
+it("shares one audit status read and returns unknown after three seconds", async () => {
+  vi.useFakeTimers()
+  try {
+    const store = memoryStore()
+    store.set(managedKey(tenant), "yes")
+    const send = vi.fn(() => new Promise<never>(() => {}))
+    const client = new ManagedConnections(store, "", "1", send)
+    const reads = [client.auditStatus(tenant, null), client.auditStatus(tenant, null)]
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(await Promise.all(reads)).toEqual([null, null])
+    expect(send).toHaveBeenCalledTimes(1)
+  } finally { vi.useRealTimers() }
+})

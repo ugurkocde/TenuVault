@@ -1438,8 +1438,8 @@ async function bootstrap(): Promise<void> {
     (input, init) => withRouteTenant(tenantId, () => handleLocalBlobRequest(getLocalStore(), new Request(input, init)), account)
   const serviceCopyKey = (id: string, folder: string) => "audit.serviceCopy." + id + "." + createHash("sha256").update(folder).digest("hex")
   const auditSink = new AuditSink({
-    serviceFailure: async id => (await managed.connectedStatus(id, license.entitlementToken(id)))?.auditFailure,
-    serviceCopy: id => appStore.get(managedKey(id)) === "yes" ? appStore.get(serviceCopyKey(id, localFolder())) : undefined,
+    serviceFailure: async id => (await managed.auditStatus(id, license.entitlementToken(id)))?.auditFailure,
+    serviceCopy: id => managed.usedService(id) ? appStore.get(serviceCopyKey(id, localFolder())) : undefined,
     store: encrypted ? appStore : undefined,
     bind: (tenantId) => {
       const profile = isGuid(tenantId) ? tenantProfile(tenantId) : null

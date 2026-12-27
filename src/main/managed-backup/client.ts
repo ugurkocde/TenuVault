@@ -53,7 +53,30 @@ export class ManagedConnections {
     return { [managedKey(tenant)]: "yes" }
   }
 
+  usedService(tenant: string) {
+    return this.store.get(managedKey(tenant)) === "yes" || this.store.get("managed.used." + tenant.toLowerCase()) === "yes"
+  }
+
+  private auditReads = new Map<string, Promise<ManagedStatus | null>>()
+
+  async auditStatus(tenant: string, token: string | null) {
+    const id = tenant.toLowerCase()
+    if (!this.usedService(id)) return undefined
+    if (this.store.get(managedKey(id)) !== "yes") return null
+    let read = this.auditReads.get(id)
+    if (!read) {
+      read = this.connectedStatus(id, token).then(status => status ?? null, () => null)
+        .finally(() => this.auditReads.delete(id))
+      this.auditReads.set(id, read)
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      return await Promise.race([read, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), 3000) })])
+    } finally { clearTimeout(timer) }
+  }
+
   disconnect(tenant: string) {
+    if (this.store.get(managedKey(tenant)) === "yes") this.store.set("managed.used." + tenant.toLowerCase(), "yes")
     if (this.setup?.tenant === tenant.toLowerCase()) this.setup = undefined
     this.store.delete(managedKey(tenant))
   }
