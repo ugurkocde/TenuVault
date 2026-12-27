@@ -4,7 +4,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom"
 import { ArrowRight } from "lucide-react"
 import { useSelectedTenant, useTenants } from "~/contexts/TenantContext"
 import { cn } from "~/lib/utils"
-import { frameworks as catalog, type Framework } from "../../shared/frameworks/catalog"
+import { frameworkFeature, frameworks as catalog, type Framework } from "../../shared/frameworks/catalog"
 import { CIS_BENCHMARKS_ID, internalKitImportEnabled, searchEffectiveFrameworks } from "../../shared/frameworks/cis-internal"
 import { CIS_OPEN_PARAMS } from "../../shared/frameworks/cis-run"
 import { useInternalCisBenchmarks } from "../lib/internal-cis"
@@ -96,7 +96,7 @@ function FrameworkCatalogItem({ framework: f }: { framework: Framework }) {
     <h3 className="mt-4 text-base font-medium text-gray-900">{uiKnown(f.name)}</h3>
     <p className="mt-0.5 text-xs text-gray-500">{uiKnown(f.publisher)}</p>
     <p className="mt-3 flex-1 text-sm text-gray-600">{uiKnown(f.description)}</p>
-    <p className="mt-4 text-xs text-gray-500">{f.disabledReason ? uiKnown(f.kind) : f.nativeId ? ui("frameworks.communityPdfCsvAndJson") : f.id === "ncsc-dsg" ? ui("frameworks.windowsPackIncludedPdfCsv") : f.id === CIS_BENCHMARKS_ID ? ui("frameworks.proAndMspDeliveredBenchmark") : ui("frameworks.bringYourReviewedPolicyMappings")}</p>
+    <p className="mt-4 text-xs text-gray-500">{f.disabledReason ? uiKnown(f.kind) : f.nativeId ? frameworkFeature(f.id) ? ui("frameworks.regulatoryPlan") : ui("frameworks.communityPdfCsvAndJson") : f.id === "ncsc-dsg" ? ui("frameworks.windowsPackIncludedPdfCsv") : f.id === CIS_BENCHMARKS_ID ? ui("frameworks.proAndMspDeliveredBenchmark") : ui("frameworks.bringYourReviewedPolicyMappings")}</p>
   </>
   const shell = "flex h-full flex-col rounded-3xl bg-white p-6 shadow-[0_1px_2px_rgba(22,21,20,0.04)]"
   return f.disabledReason

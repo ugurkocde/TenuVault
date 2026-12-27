@@ -1,3 +1,4 @@
+import { frameworkFeature } from "../../shared/frameworks/catalog"
 import { restoreApprovals, type OibApprovalLink } from "../storage/restore-approvals"
 import { isLocalAccount } from "../storage/blob-emulator"
 import { allows, allowsAuditLog, allowsCisRemediation, CIS_FRAMEWORKS, OTHER_TENANT_RESTORE_NOTE, upgradeMessage, type Feature, type Plan } from "../../shared/plans"
@@ -79,10 +80,10 @@ export function requiredFeatures(pathname: string, body: Record<string, unknown>
     case "/api/audit/cleanup":
       return ["auditLog"]
     case "/api/frameworks": {
-      // Community assesses and exports every framework; licensed CIS content (assessments and
-      // reports) is paid.
+      const feature = typeof body.frameworkId === "string" ? frameworkFeature(body.frameworkId) : null
       const action = typeof body.action === "string" ? body.action : ""
-      if ((action === "assess" || action === "assess-start" || action === "assess-status" || action === "cis-catalog" || action === "cis-fetch-pack" || action === "workspace-cis-work" || action.startsWith("workspace-cis-exception-") || FRAMEWORK_EXPORTS.has(action)) && typeof body.frameworkId === "string" && CIS_FRAMEWORKS.has(body.frameworkId)) return ["baselineAllPlatforms"]
+      if (feature === "regulatoryAssessments" && (action === "native-start" || action === "native-assess" || action === "assess" || action === "assess-start" || FRAMEWORK_EXPORTS.has(action))) return [feature]
+      if ((action === "assess" || action === "assess-start" || action === "assess-status" || action === "cis-catalog" || action === "cis-fetch-pack" || action === "workspace-cis-work" || action.startsWith("workspace-cis-exception-") || FRAMEWORK_EXPORTS.has(action)) && feature === "baselineAllPlatforms") return [feature]
       return []
     }
     case "/api/oib": {
@@ -210,7 +211,7 @@ export function planGuard(
     }
     for (const tenantId of [body.tenantId, ...targets]) {
       const plan = await planFor(tenantId)
-      if (!plan && (features.includes("auditLog") || features.includes("cisRemediation"))) {
+      if (!plan && (features.includes("regulatoryAssessments") || features.includes("auditLog") || features.includes("cisRemediation"))) {
         return Response.json({ error: "The license could not be verified. Retry activation on the License page." }, { status: 403 })
       }
       // Single tenant calls leave an unusable tenant to the request itself. A bulk run must be

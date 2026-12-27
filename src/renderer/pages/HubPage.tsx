@@ -3,7 +3,7 @@ import { TenantPrompt } from "../components/TenantPrompt"
 import { IntunePageGuard } from "../components/IntunePageGuard"
 import { RequestedTenant } from "../components/RequestedTenant"
 import { Suspense, useEffect } from "react"
-import { Link, Navigate, useParams, useSearchParams } from "react-router-dom"
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom"
 import { useSelectedTenant, useTenants } from "~/contexts/TenantContext"
 import { cn } from "~/lib/utils"
 import { HUBS } from "../features/hubs"
@@ -23,6 +23,7 @@ export default function HubPage({ hubId }: { hubId: string }) {
 function HubContent({ hubId }: { hubId: string }) {
   const ui = useUiText()
   const { tabId } = useParams()
+  const location = useLocation()
   const { selectedTenant, setSelectedTenantId } = useSelectedTenant()
   const tenants = useTenants()
   // Links from background task notifications name the tenant the work ran for.
@@ -32,7 +33,11 @@ function HubContent({ hubId }: { hubId: string }) {
     if (!requestedTenant || !tenants.length) return
     const match = tenants.find((tenant) => tenant.credentials?.tenantId.toLowerCase() === requestedTenant)
     if (match && match.id !== selectedTenant?.id) setSelectedTenantId(match.id)
-    setParams({}, { replace: true })
+    setParams(previous => {
+      previous.delete("tenant")
+      if (previous.has("backup")) previous.set("sourceTenant", requestedTenant)
+      return previous
+    }, { replace: true })
   }, [requestedTenant, tenants])
   const plan = useTenantPlan(selectedTenant?.credentials?.tenantId)
   // Once the license status is known, a tenant without a usable plan (not signed in or not
@@ -41,13 +46,18 @@ function HubContent({ hubId }: { hubId: string }) {
   const known = status !== null
   const hub = HUBS.find((candidate) => candidate.id === hubId)
   if (!hub) return <Navigate to="/portal/dashboard" replace />
-  const tab = hub.tabs.find((candidate) => candidate.id === tabId) ?? hub.tabs[0]!
-  const allowed = canUse(plan, tab.feature)
+  // Keep existing change-report links working while Community lands on its free tab.
+  const defaultTab = hubId === "reports" && plan !== "community" ? "changes" : hub.tabs[0]!.id
+  const tab = hub.tabs.find(candidate => candidate.id === (tabId ?? defaultTab)) ?? hub.tabs[0]!
+  const allowed = tab.feature === "community" ? plan !== null : canUse(plan, tab.feature)
   const intune = hubId === "changes" || (hubId === "governance" && !["deviations", "customizations"].includes(tab.id))
+  const screenKey = hubId === "reports" && tab.id !== "changes"
+    ? JSON.stringify([location.key, selectedTenant?.id, selectedTenant?.credentials?.tenantId, selectedTenant?.resources?.storageAccountName])
+    : `${tab.id}:${selectedTenant?.id}`
   const content = selectedTenant && <>
-    {known && !allowed && <LockedPreview feature={tab.feature} summary={ui(tab.summary)} points={tab.points.map((point) => ui(point))} />}
+    {known && !allowed && tab.feature !== "community" && <LockedPreview feature={tab.feature} summary={ui(tab.summary)} points={tab.points.map((point) => ui(point))} />}
     <Suspense fallback={<div className="h-24 animate-pulse rounded-3xl bg-card" />}>
-      <tab.Component key={`${tab.id}:${selectedTenant.id}`} tenant={selectedTenant} plan={plan} allowed={allowed} />
+      <tab.Component key={screenKey} tenant={selectedTenant} plan={plan} allowed={allowed} />
     </Suspense>
   </>
 
@@ -74,7 +84,7 @@ function HubContent({ hubId }: { hubId: string }) {
             )}
           >
             {ui(candidate.label)}
-            {known && !canUse(plan, candidate.feature) && <PlanBadge feature={candidate.feature} />}
+            {known && candidate.feature !== "community" && !canUse(plan, candidate.feature) && <PlanBadge feature={candidate.feature} />}
           </Link>
         ))}
       </nav>

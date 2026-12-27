@@ -1,4 +1,5 @@
-import { frameworks } from "../../../shared/frameworks/catalog"
+import { allows, upgradeMessage } from "../../../shared/plans"
+import { frameworkFeature, frameworks } from "../../../shared/frameworks/catalog"
 import { COMPLIANCE_DETECTOR_VERSION } from "../../../shared/compliance/detector-version"
 import type { NativeAssessment } from "../../../shared/compliance/native"
 import type { FeatureDeps } from "../deps"
@@ -61,6 +62,8 @@ export async function readHistory(deps: FeatureDeps, tenantId: string, framework
   const frameworkName = NATIVE_FRAMEWORKS.find((framework) => framework.id === frameworkId)?.name ?? frameworkId
   const base = { frameworkId, frameworkName }
   try {
+    const feature = frameworkFeature(frameworkId)
+    if (feature && !allows(await deps.plan(tenant), feature)) throw new Error(upgradeMessage(feature))
     const response = await deps.api("/api/frameworks", tenant, { action: "native-history", frameworkId })
     const body = (await response.json().catch(() => null)) as { history?: unknown; notice?: unknown; currentRunIds?: unknown; scoringChanged?: unknown; error?: unknown } | null
     if (!response.ok || !body || !Array.isArray(body.history)) {

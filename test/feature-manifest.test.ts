@@ -57,9 +57,15 @@ it("counts the release registry by service, including Conditional Access in Entr
 })
 
 it("names every gated feature and uses its lowest plan", () => {
+  expect(manifest.features.find(f => f.id === "framework-assessments")?.name).not.toMatch(/NIS2|DORA|CIS Benchmarks/)
+  expect(manifest.features).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: "regulatory-assessments", plan: "pro" }),
+    expect.objectContaining({ id: "scheduled-documentation", plan: "pro" }),
+    expect.objectContaining({ id: "period-evidence", plan: "msp" }),
+  ]))
   expect(manifest.features.filter(f => f.plan === "community").map(f => f.id)).toEqual([
     "manual-backup", "weekly-schedule", "backup-history", "single-restore", "compare-backups", "baseline-deployment",
-    "framework-assessments", "imported-policies", "app-backup", "backup-export", "report-export", "local-encryption",
+    "tenant-documentation", "framework-assessments", "imported-policies", "app-backup", "backup-export", "report-export", "local-encryption",
   ])
   expect(manifest.features.filter(f => f.plan !== "community")).toEqual(Object.entries(FEATURE_PLAN).map(([key, plan]) => ({
     id: key.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`), name: expect.stringMatching(/\S/), plan,

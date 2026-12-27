@@ -1,0 +1,260 @@
+import { createHash, randomUUID } from "node:crypto"
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { inflateSync } from "node:zlib"
+import JSZip from "jszip"
+import { describe, expect, it, onTestFinished, vi } from "vitest"
+import { documentationAction } from "../src/main/documentation/errors"
+import { DocumentationService } from "../src/main/documentation/service"
+import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
+import { backupStoragePath } from "../src/shared/backup-storage"
+import { localStorageAccountName } from "../src/shared/constants"
+import { PlanRequired, type Plan } from "../src/shared/plans"
+import { fakeDeps, TENANT_A, TENANT_B } from "./feature-helpers"
+import { pageStreams } from "./pdf-text"
+
+const backupId = "backup-2026-12-10-120000"
+const earlier = "backup-2026-12-09-120000"
+const timestamp = "2026-12-10T12:05:00.000Z"
+const request = { tenantId: TENANT_A, backupId, folders: ["Apps"] }
+const batch = [TENANT_A, TENANT_B].map(tenantId => ({
+  tenantId, start: "2026-12-10", end: "2026-12-11", frameworks: ["soc2"], includeActors: false,
+}))
+const secret = "PRIVATE_INSTALL_ARGUMENT"
+const sha = (data: string | Buffer) => createHash("sha256").update(data).digest("hex")
+const stale = /preview the report again/i
+
+function fixture(plan: Plan = "community", second: Plan = plan) {
+  const dir = mkdtempSync(join(tmpdir(), "tv-documentation-"))
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+  const api = vi.fn(async (path: string) => {
+    expect(path).toBe("/api/list-backups")
+    return Response.json({ backups: [{ id: backupId, owned: true, timestamp, status: "Success" }] })
+  })
+  const deps = fakeDeps({
+    plans: { [TENANT_A]: plan, [TENANT_B]: second }, api,
+    now: () => new Date("2026-12-27T13:00:00Z"),
+  })
+  const blobs = new Map<string, unknown>()
+  function seed(tenant: string, id: string, displayName: string) {
+    const origin = "https://" + localStorageAccountName(tenant) + ".blob.core.windows.net/"
+    const item = { id: "app1", displayName, assignments: [], installCommandLine: secret }
+    const meta = {
+      BackupFolder: id, TenantId: tenant, Status: "Success",
+      CompletedAt: id === earlier ? "2026-12-09T12:05:00.000Z" : timestamp,
+      Items: { "Apps/app1": { file: "app1.json", hash: snapshotHash(item), sha256: sha(JSON.stringify(item)) } },
+    }
+    blobs.set(origin + backupStoragePath(id + "/metadata.json"), meta)
+    blobs.set(origin + backupStoragePath(id + "/Apps/app1.json"), item)
+    return meta
+  }
+  const meta = seed(TENANT_A, backupId, "Current app")
+  seed(TENANT_B, backupId, "Other app")
+  const fetcher = vi.fn<typeof fetch>(async input => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    if (url.searchParams.get("comp") === "list") return new Response("<EnumerationResults><Blobs/></EnumerationResults>")
+    return blobs.has(url.href) ? Response.json(blobs.get(url.href)) : new Response(null, { status: 404 })
+  })
+  const destination = vi.fn(async (name: string): Promise<string | undefined> => join(dir, name))
+  const service = new DocumentationService({
+    deps, appStore: deps.store, encrypted: true, fetch: fetcher, destination,
+    token: async () => { throw Error("Unexpected cloud token request") }, folder: async () => undefined,
+  })
+  const output = () => readFileSync(join(dir, destination.mock.lastCall![0]))
+  return { service, deps, dir, destination, output, meta, seed, fetcher, api }
+}
+
+// Arimo is embedded with per-face glyph codes. Decode the visible text before checking redaction.
+function pdfText(bytes: Buffer) {
+  const source = bytes.toString("latin1")
+  const object = (id: string) => source.split("\n" + id + " 0 obj\n")[1]!.split("endobj")[0]!
+  const maps = new Map<string, Map<string, string>>()
+  for (const [, font, id] of source.matchAll(/\/(F\d+) (\d+) 0 R/g)) {
+    const cmap = object(/\/ToUnicode (\d+) 0 R/.exec(object(id!))![1]!)
+    const stream = inflateSync(Buffer.from(cmap.split("stream\n")[1]!, "latin1")).toString()
+    maps.set(font!, new Map([...stream.matchAll(/<([\da-f]{4})><([\da-f]{4})>/gi)].map(m =>
+      [m[1]!, String.fromCharCode(parseInt(m[2]!, 16))])))
+  }
+  return pageStreams(bytes).flatMap(page => [...page.matchAll(/BT\s+\/(F\d+) [^]*?<([\da-f]+)>\s*Tj/gi)].map(([, font, hex]) =>
+    hex!.replace(/.{4}/g, glyph => maps.get(font!)!.get(glyph.toLowerCase()) ?? "�"))).join("\n")
+}
+
+async function docxText(bytes: Buffer) {
+  return (await JSZip.loadAsync(bytes)).file("word/document.xml")!.async("string")
+}
+
+describe("documentation service", () => {
+  it.each(["pdf", "docx"] as const)("exports Community %s with only projected fields and consumes the ticket", async format => {
+    const { service, output, destination } = fixture()
+    const preview = await service.preview(request, randomUUID())
+    expect(preview).toMatchObject({ partial: false, sections: [{ folder: "Apps", count: 1 }] })
+    expect(JSON.stringify(preview)).not.toMatch(/Current app|PRIVATE_INSTALL_ARGUMENT/)
+    expect(await service.save(preview.handle, format, false)).toMatchObject({ saved: true })
+    const text = format === "pdf" ? pdfText(output()) : await docxText(output())
+    expect(text).toContain("Current app")
+    expect(text).not.toContain(secret)
+    await expect(service.save(preview.handle, format, true)).rejects.toThrow(stale)
+    expect(destination).toHaveBeenCalledOnce()
+  })
+
+  it("requires Pro to compare and renders both sides of the change", async () => {
+    const input = { ...request, compareTo: earlier }
+    const community = fixture()
+    await expect(community.service.preview(input, randomUUID())).rejects.toThrow(PlanRequired)
+    expect(community.fetcher).not.toHaveBeenCalled()
+    const { seed, service, output } = fixture("pro")
+    seed(TENANT_A, earlier, "Original app")
+    const preview = await service.preview(input, randomUUID())
+    expect(preview.sections).toMatchObject([{ folder: "comparison" }, { folder: "Apps", count: 1 }])
+    await service.save(preview.handle, "docx", false)
+    const xml = await docxText(output())
+    expect(xml).toContain("Original app")
+    expect(xml).toContain("Current app")
+    expect(xml).not.toContain(secret)
+  })
+
+  it("requires acknowledgement for incomplete coverage before opening a dialog", async () => {
+    const { service, destination, meta } = fixture()
+    meta.Status = "CompletedWithWarnings"
+    const preview = await service.preview(request, randomUUID())
+    expect(preview.partial).toBe(true)
+    await expect(service.save(preview.handle, "pdf", false)).rejects.toThrow(/coverage warnings/)
+    expect(destination).not.toHaveBeenCalled()
+    expect(await service.save(preview.handle, "docx", true)).toMatchObject({ saved: true })
+  })
+
+  it("refuses a signed-out profile before touching tenant data, including in a batch", async () => {
+    const { service, deps, fetcher, api } = fixture("msp")
+    deps.actor = id => id === TENANT_A ? { id, name: "Signed in" } : null
+    await expect(service.evidenceBatch(batch, randomUUID())).rejects.toThrow(/connected tenant/)
+    expect(api).not.toHaveBeenCalled()
+    expect(fetcher).not.toHaveBeenCalled()
+    deps.reads = () => true
+    expect(await service.evidenceBatch(batch, randomUUID())).toHaveLength(2)
+  })
+
+  it("keeps upstream errors, invalid fields and private paths out of IPC errors", async () => {
+    const { service } = fixture()
+    await expect(documentationAction(() => service.preview({ ...request, [secret]: true }, randomUUID()))).rejects.toThrow("Check the tenant, source and report options.")
+    await expect(documentationAction(() => { throw new Error(secret) })).rejects.toThrow(/^Unable to prepare the report/)
+    await expect(documentationAction(() => { throw Object.assign(new Error(secret), { code: "ENOSPC" }) })).rejects.toThrow(/^There is not enough space/)
+  })
+
+  it("rejects foreign local storage and foreign backup metadata", async () => {
+    const { service, deps, meta, fetcher } = fixture()
+    const tenant = deps.tenant
+    deps.tenant = id => ({ ...tenant(id)!, storageAccountName: localStorageAccountName(TENANT_B) })
+    await expect(service.preview(request, randomUUID())).rejects.toThrow(/another tenant/)
+    expect(fetcher).not.toHaveBeenCalled()
+    deps.tenant = tenant
+    meta.TenantId = TENANT_B
+    await expect(service.preview(request, randomUUID())).rejects.toThrow(/ownership/)
+  })
+
+  it("rejects malformed or ambiguous requests before reading storage", async () => {
+    const { service, fetcher, api } = fixture("msp")
+    for (const fields of [{ backupId: "../bad" }, { compareTo: backupId }, { folders: ["Apps", "Apps"] }, { path: "/tmp" }]) {
+      await expect(service.preview({ ...request, ...fields }, randomUUID())).rejects.toThrow()
+    }
+    await expect(service.preview(request, "bad")).rejects.toThrow()
+    await expect(service.evidence({ ...batch[0], start: "2026-12-12" }, randomUUID())).rejects.toThrow()
+    expect(() => service.evidenceBatch([batch[0], batch[0]], randomUUID())).toThrow()
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(api).not.toHaveBeenCalled()
+  })
+
+  it("rejects incompatible formats before choosing a destination", async () => {
+    const { service, destination } = fixture("msp")
+    const doc = await service.preview(request, randomUUID())
+    const evidence = await service.evidence(batch[0], randomUUID())
+    await expect(service.save(doc.handle, "zip", true)).rejects.toThrow(/format/)
+    await expect(service.save(evidence.handle, "pdf", true)).rejects.toThrow(/format/)
+    expect(destination).not.toHaveBeenCalled()
+  })
+
+  it.each(["actor", "plan", "source", "expiry"] as const)("rechecks %s after the save dialog", async change => {
+    const { service, deps, seed, destination, dir } = fixture("pro")
+    const { handle } = await service.preview(request, randomUUID())
+    destination.mockImplementationOnce(async name => {
+      if (change === "actor") deps.actor = () => ({ id: "other", name: "Other" })
+      if (change === "plan") deps.plan = async () => "community"
+      if (change === "source") seed(TENANT_A, backupId, "Replaced app")
+      if (change === "expiry") deps.now = () => new Date("2026-12-27T13:16:00Z")
+      return join(dir, name)
+    })
+    await expect(service.save(handle, "docx", false)).rejects.toThrow(stale)
+    expect(readdirSync(dir)).toEqual([])
+    await expect(service.save(handle, "docx", false)).rejects.toThrow(stale)
+    expect(destination).toHaveBeenCalledOnce()
+  })
+
+  it("cancels a running preview, discards a ticket and consumes a dismissed save", async () => {
+    const { service, destination, dir } = fixture()
+    const job = randomUUID()
+    const running = service.preview(request, job)
+    service.cancel(job)
+    await expect(running).rejects.toMatchObject({ name: "AbortError" })
+    const discarded = await service.preview(request, job)
+    service.cancel(discarded.handle)
+    await expect(service.save(discarded.handle, "pdf", false)).rejects.toThrow(stale)
+    const { handle } = await service.preview(request, job)
+    destination.mockResolvedValueOnce(undefined)
+    expect(await service.save(handle, "pdf", false)).toEqual({ saved: false })
+    await expect(service.save(handle, "pdf", false)).rejects.toThrow(stale)
+    expect(readdirSync(dir)).toEqual([])
+  })
+
+  it("prevents publication when a save is cancelled with the dialog open", async () => {
+    const { service, destination, dir } = fixture()
+    const { handle } = await service.preview(request, randomUUID())
+    destination.mockImplementationOnce(async name => {
+      service.cancel(handle)
+      return join(dir, name)
+    })
+    await expect(service.save(handle, "pdf", false)).rejects.toMatchObject({ name: "AbortError" })
+    expect(readdirSync(dir)).toEqual([])
+  })
+
+  it("authorizes the entire batch before reading any tenant history", async () => {
+    const { service, api, fetcher } = fixture("msp", "pro")
+    await expect(service.evidenceBatch(batch, randomUUID())).rejects.toThrow(PlanRequired)
+    expect(api).not.toHaveBeenCalled()
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it("exports separate evidence archives with verifiable manifests for both eligible tenants", async () => {
+    const { service, output } = fixture("msp")
+    const previews = await service.evidenceBatch(batch, randomUUID())
+    expect(previews).toHaveLength(2)
+    for (const [i, preview] of previews.entries()) {
+      const tenantId = batch[i]!.tenantId
+      const other = batch[1 - i]!.tenantId
+      expect(preview).toMatchObject({ partial: true, backupId })
+      const result = await service.save(preview.handle, "zip", true)
+      expect(result.saved).toBe(true)
+      const zip = await JSZip.loadAsync(output())
+      const manifest = await zip.file("manifest.json")!.async("string")
+      expect(sha(manifest)).toBe(result.digest)
+      const inventory = JSON.parse(manifest)
+      expect(inventory.tenantId).toBe(tenantId)
+      expect(inventory.files.map((file: { path: string }) => file.path).sort())
+        .toEqual(Object.keys(zip.files).filter(path => path !== "manifest.json").sort())
+      expect(JSON.parse(await zip.file("coverage.json")!.async("string"))).toMatchObject({ tenantId, partial: true, includeActors: false })
+      expect(JSON.parse(await zip.file("runs.json")!.async("string")).rows).toMatchObject([{ id: backupId }])
+      const summary = pdfText(await zip.file("summary.pdf")!.async("nodebuffer"))
+      expect(summary).toContain(tenantId)
+      expect(summary).not.toContain(other)
+      expect(summary).not.toContain(secret)
+      for (const file of inventory.files) {
+        const bytes = await zip.file(file.path)!.async("nodebuffer")
+        expect(file).toMatchObject({ bytes: bytes.length, sha256: sha(bytes) })
+        if (file.path.endsWith(".json")) {
+          expect(JSON.parse(bytes.toString()).tenantId).toBe(tenantId)
+          expect(bytes.toString()).not.toContain(other)
+          expect(bytes.toString()).not.toContain(secret)
+        }
+      }
+    }
+  })
+})

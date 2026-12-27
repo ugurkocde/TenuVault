@@ -1,3 +1,4 @@
+import { SESSION_LOCK_CAPABILITIES } from "./session-lock";
 import {
   TECHNICAL_CAPABILITIES,
   VERIFIED_CATALOG_SIGNALS,
@@ -711,3 +712,6 @@ export const COMPLIANCE_CAPABILITIES: readonly ComplianceCapability[] =
       ...(VERIFIED_CATALOG_SIGNALS[capability.id] ?? []),
     ],
   }));
+
+// Keep the additional detectors out of Community comparisons and their coverage.
+export const REGULATORY_CAPABILITIES = [...COMPLIANCE_CAPABILITIES, ...SESSION_LOCK_CAPABILITIES];

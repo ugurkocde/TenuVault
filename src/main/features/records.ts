@@ -137,6 +137,11 @@ export class TenantRecords {
     else for (const [key, value] of Object.entries(migrated)) store.set(key, value)
   }
 
+  /** Read committed evidence without the normal reader's repair or quarantine side effects. */
+  evidenceSnapshot(domain: string, tenantId: string): string | null {
+    return this.store.get(this.key(domain, tenantId))
+  }
+
   list<T>(domain: string, tenantId: string): Stored<T>[] {
     return structuredClone(this.readRecords<T>(domain, tenantId))
   }

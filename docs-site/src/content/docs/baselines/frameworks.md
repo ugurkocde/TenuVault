@@ -5,7 +5,7 @@ description: Compare Intune configuration evidence with native framework mapping
 
 **Frameworks** compares your tenant's Intune configuration with a framework, setting by setting. There are two workflows:
 
-* **Native comparisons** check your tenant against ten built-in technical mappings: NIST CSF 2.0, NIST SP 800-53 Rev. 5, NIST SP 800-171 Rev. 3 and Rev. 2, ASD Essential Eight, Cyber Essentials, ISO/IEC 27001:2022, SOC 2, BSI IT-Grundschutz and UK MOD Def Stan 05-138. They are read-only: nothing is imported and nothing is created in your tenant.
+* **Native comparisons** include ten Community mappings: NIST CSF 2.0, NIST SP 800-53 Rev. 5, NIST SP 800-171 Rev. 3 and Rev. 2, ASD Essential Eight, Cyber Essentials, ISO/IEC 27001:2022, SOC 2, BSI IT-Grundschutz and UK MOD Def Stan 05-138. Pro and Enterprise also include NIS2 and DORA. All are read-only: nothing is imported and nothing is created in your tenant.
 * **Policy-pack comparisons** check your Settings Catalog policies against a versioned pack: the UK NCSC Device Security Guidance Windows pack, or a pack you import for Microsoft Security Baselines, DISA STIG or Custom Baselines. Except for the NCSC pack, which is comparison only, this workflow can also create the missing settings as new, unassigned policies.
 
 The results are configuration findings, not an audit, a certification, an achieved maturity level or proof of compliance with the full framework. For how this differs from deploying Intune security baselines, see how to [compare Intune with security frameworks](https://www.tenuvault.com/guides/compare-intune-with-security-frameworks).
@@ -14,7 +14,7 @@ OpenIntuneBaseline is not part of the framework catalog. It has its own **OpenIn
 
 ## The framework catalog
 
-Select **Frameworks** in the sidebar to open the catalog. It shows every framework as a card, grouped into framework comparisons, baselines and policy packs, and frameworks that are coming soon. The search box on the catalog filters by name, publisher or type. The sidebar lists each framework by name beneath **Frameworks**, except CIS Benchmarks, which has its own entry in the sidebar; use the arrow next to **Frameworks** to fold the list away. The catalog has sixteen entries:
+Select **Frameworks** in the sidebar to open the catalog. It shows every framework as a card, grouped into framework comparisons, baselines and policy packs, and frameworks that are coming soon. The search box on the catalog filters by name, publisher or type. The sidebar lists each framework by name beneath **Frameworks**, except CIS Benchmarks, which has its own entry in the sidebar; use the arrow next to **Frameworks** to fold the list away. The catalog has eighteen entries.
 
 | Framework | Publisher | Type | Comparison source |
 | --- | --- | --- | --- |
@@ -22,6 +22,8 @@ Select **Frameworks** in the sidebar to open the catalog. It shows every framewo
 | UK NCSC Device Security Guidance | UK National Cyber Security Centre | Baseline | 2025 Windows Settings Catalog pack loads directly; comparison and reports only |
 | CIS Benchmarks | Center for Internet Security | Benchmark | Benchmark packs and assessments require Pro or Enterprise. See [CIS Benchmarks](/baselines/cis-benchmarks/) |
 | CIS Controls | Center for Internet Security | Control framework | Coming soon |
+| NIS2 | European Union | Control framework | Technical comparison of selected Article 21(2) measures on Pro and Enterprise |
+| DORA | European Union | Control framework | Technical comparison of selected DORA and RTS points on Pro and Enterprise |
 | NIST CSF 2.0 | NIST | Control framework | Native comparison |
 | NIST SP 800-53 Rev. 5 | NIST | Control framework | Native comparison |
 | NIST SP 800-171 Rev. 3 | NIST | Control framework | Native comparison |
@@ -50,14 +52,23 @@ Native framework pages link to the publisher with **Publisher reference**. Polic
   <figcaption>The framework catalog offers the available comparison workflows. Captured from the current app; no assessment was run. Select the image to view it full size.</figcaption>
 </figure>
 
+## NIS2 and DORA technical evidence
+
+Pro and Enterprise can run comparisons and export saved results to PDF, CSV and JSON. Community shows a fictional example and can still read previously saved comparisons for an authorized tenant. Reports preserve the original collection date, assessment date, detector version and ruleset hash. A later ruleset marks a saved result as outdated. It never recalculates that result.
+
+NIS2 covers six of the ten Article 21(2) measures. DORA covers 15 selected points from Articles 9 and 10 and the delegated ICT risk management rules. Each point has supporting configuration evidence only. These counts measure the mapping, not the share of the law satisfied. Neither comparison proves device enforcement, operational effectiveness or legal compliance.
+
+Inactivity checks accept a positive configured timeout. They cannot establish whether the interval is appropriate or whether the session ends. Conditional Access policies can show a requirement for MFA. Authentication method enablement, weak method disablement and security defaults remain unassessed. Review conflicting policies, assignment filters, exclusions and collection gaps before relying on any match.
+
 ## What your plan includes
 
 | | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Compare with the UK NCSC Device Security Guidance Windows pack | Yes | Yes | Yes |
-| Native framework comparisons | Yes | Yes | Yes |
-| PDF reports and CSV or JSON exports (every framework except CIS Benchmarks) | Yes | Yes | Yes |
+| Ten Community native comparisons listed above | Yes | Yes | Yes |
+| PDF, CSV and JSON for Community comparisons and packs | Yes | Yes | Yes |
 | Compare administrator-imported Microsoft, STIG or Custom packs | Yes | Yes | Yes |
+| NIS2 and DORA assessments and exports | Fictional preview | Yes | Yes |
 | [CIS Benchmarks](/baselines/cis-benchmarks/) assessment at all available Levels, evidence, manual steps and re-check | | Yes | Yes |
 | CIS reports, exports, history, trends, follow-up and exceptions | | Yes | Yes |
 | CIS fixes, bulk fixes, assignments and automatic re-checks | | Existing terms only | Yes |
@@ -65,7 +76,7 @@ Native framework pages link to the publisher with **Publisher reference**. Polic
 | Read saved CIS results and roll back applied changes | Yes | Yes | Yes |
 | Create missing settings from a policy-pack comparison | Yes | Yes | Yes |
 
-Non-CIS native comparisons, the UK NCSC Device Security Guidance pack, administrator-imported Microsoft, STIG and Custom comparisons, and their PDF, CSV and JSON reports are free in Community. CIS reports require Pro or Enterprise. Enterprise includes fixes and assignment management. Existing Pro terms with remediation retain it until renewal. CIS Controls is not available yet on any plan.
+The ten Community native comparisons listed above, the UK NCSC Device Security Guidance pack, administrator-imported Microsoft, STIG and Custom comparisons, and their PDF, CSV and JSON reports are free in Community. CIS reports require Pro or Enterprise. Enterprise includes fixes and assignment management. Existing Pro terms with remediation retain it until renewal. CIS Controls is not available yet on any plan.
 
 Every report and export is built on this device from the saved comparison or assessment, without reading the tenant again. It names the tenant, framework, version and profile, the assessed scope, the collection date, the supported coverage, what stayed unknown and the limitations, and states that it does not certify the tenant and does not prove device enforcement. Secrets, tokens and credentials are redacted. You choose where the file is saved; nothing is uploaded.
 
@@ -95,12 +106,12 @@ The comparison runs in the background, so you can keep using TenuVault:
 
 ### 3. Review the results
 
-From TenuVault 0.3.0, summary tiles count each capability once, using the best evidence from an assigned policy. Thirty policies that configure BitLocker still contribute one matching capability. Multiple properties for the same capability also contribute one vote. Unassigned policies remain visible in the evidence, but cannot count as matches:
+Summary tiles count each capability once. The ten Community mappings use the best assigned policy evidence. NIS2 and DORA count conflicting assigned evidence as **Different** and incomplete evidence as **Unknown**. Thirty policies that configure BitLocker still contribute one matching capability. Multiple properties for the same capability also contribute one vote. Unassigned policies remain visible in the evidence, but cannot count as matches:
 
 | Result | Meaning |
 | --- | --- |
 | **Matches** | Assigned policy evidence matches the capability. Required setting groups must be together on one policy. |
-| **Different** | Assigned policy evidence is different and no complete assigned match was found. |
+| **Different** | Assigned policy evidence differs and no complete assigned match was found, or a regulatory comparison found conflicting assigned values. |
 | **Missing** | No assigned policy provides the capability, or required setting groups are missing. |
 | **Unknown** | TenuVault could not read the evidence, for example because a read failed or a value is masked. Governance scores use the same term and leave these results out of the score. |
 | **Outside scope** | The capability applies to a platform you did not select, including Conditional Access when it is deselected. |
@@ -127,7 +138,7 @@ Expected values are TenuVault's interpretation unless a check identifies a publi
 
 ### Per-capability score and the 0.3.0 reset
 
-The native configuration score is **matching capabilities / (matching + different + missing capabilities)**. Each capability contributes one vote using its best assigned evidence. Unknown capabilities stay out of the score and appear in **coverage = evaluated / (evaluated + unknown)**. Outside scope capabilities are excluded. With no evaluated capability, there is no score.
+The native configuration score is **matching capabilities / (matching + different + missing capabilities)**. Each capability contributes one vote under the rules above. Unknown capabilities stay out of the score and appear in **coverage = evaluated / (evaluated + unknown)**. Outside scope capabilities are excluded. With no evaluated capability, there is no score.
 
 This changes scores in 0.3.0. Earlier score and trend history is not comparable with the new results. Saved comparisons remain readable on the framework page, but current scores and trends start with comparisons collected under the new ruleset and detector version. Run **Compare again** to establish a new starting point.
 

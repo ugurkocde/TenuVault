@@ -5,7 +5,7 @@ import { loadWorkspace, saveWorkspace, deleteWorkspace, keepReadLists, pruneHist
 import { HISTORY_FULL_MESSAGE, KEEP_NEWEST_ASSESSMENTS, MAX_WORKSPACE_HISTORY } from "../../shared/frameworks/workspace-history"
 import { tenantLabel, workspaceExportCSV, workspaceExportJSON, workspaceHistoryJSON } from "../../shared/compliance/export"
 import { createHash, randomUUID } from "node:crypto"
-import { frameworks } from "../../shared/frameworks/catalog"
+import { frameworkFeature, frameworks } from "../../shared/frameworks/catalog"
 import { comparePolicies, parsePolicies, record, remediationPayload, type Assessment, type BaselinePolicy, type Finding, type LandscapePolicy, type RecordJson } from "../../shared/frameworks/policies"
 import { DELEGATED_CLIENT_SECRET } from "../../shared/constants"
 import { allowsCisRemediation, CIS_FRAMEWORKS, type Plan } from "../../shared/plans"
@@ -613,6 +613,7 @@ export async function handleFramework(body: RecordJson): Promise<unknown> {
     catch (error) { throw new FrameworkError(error instanceof Error ? error.message : "The NCSC pack could not be loaded.", 502) }
   }
   if (typeof body.action === "string" && body.action.startsWith("workspace-")) {
+    if (typeof body.frameworkId === "string" && frameworkFeature(body.frameworkId) === "regulatoryAssessments") throw new FrameworkError("Use the native read-only comparison for this framework.", 403)
     if (typeof body.tenantId !== "string" || typeof body.frameworkId !== "string" || (!legacy && !frameworks.some(f => f.id === body.frameworkId))) throw new FrameworkError("Select a tenant and framework.")
     const tenantKey = body.tenantId.toLowerCase()
     const identity = { tenantId: tenantKey, frameworkId: body.frameworkId }

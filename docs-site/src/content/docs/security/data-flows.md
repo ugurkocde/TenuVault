@@ -42,6 +42,12 @@ Each feature below is **off by default**.
 
 TenuVault contains no analytics or crash reporting. Feedback goes to tenuvault.com only when you click **Send feedback**. Setup diagnostics are sent only when a new install chooses **Share** after the first backup or enables sharing in Settings, and only for 30 days after that.
 
+## Tenant documentation and period evidence
+
+Desktop generates [tenant documents and evidence packages](/tenant-documentation/) on this computer from saved records. It reads your configured backup storage, including Azure when selected. It makes no live Graph lookup to fill gaps and sends no report contents to TenuVault for rendering.
+
+PDF, Word and ZIP exports are unencrypted. Redacted documents can still identify tenants, policies and groups. Period evidence can include actor names if you opt in. Restrict access to the destination and check its sync and sharing settings. Backup encryption and retention do not cover exports. Scheduled documents have their own retention setting.
+
 ## Local MCP access
 
 [Local MCP](/mcp/) is off by default. The server and AI client communicate on the same computer. **When your client uses a cloud model, it sends tool results outside your Microsoft tenant to its AI provider, including in read-only mode.** Only connect a client and model approved for this data. TenuVault does not send the whole backup archive to a model when you install a client.

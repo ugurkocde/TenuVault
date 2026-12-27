@@ -15,6 +15,7 @@ const jobStore = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   emit() { for (const listener of this.listeners) listener() },
   set(job: FrameworkJob | undefined) { this.job = job; this.emit() },
+  plan: "community" as string | null,
   cancel: vi.fn(),
 }))
 
@@ -36,13 +37,13 @@ vi.mock("../../src/renderer/lib/background-tasks", () => ({
 vi.mock("../../src/portal/contexts/TenantContext", () => ({
   useSelectedTenant: () => ({ selectedTenant: { id: "local", name: "Synthetic tenant", credentials: { tenantId, appId: "22222222-2222-2222-2222-222222222222" } } }),
 }))
-vi.mock("../../src/renderer/lib/license", () => ({ useTenantPlan: () => "community" }))
+vi.mock("../../src/renderer/lib/license", () => ({ useTenantPlan: () => jobStore.plan }))
 vi.mock("../../src/portal/components/ConfirmDialog", () => ({
   useConfirm: () => ({ confirm: async () => true, confirmDialog: null }),
 }))
 
 import NativeFrameworkPage from "../../src/renderer/pages/NativeFrameworkPage"
-import type { Framework } from "../../src/shared/frameworks/catalog"
+import { frameworks, type Framework } from "../../src/shared/frameworks/catalog"
 
 const framework: Framework = {
   id: "synthetic-framework", name: "Synthetic Framework", publisher: "Synthetic", kind: "Control framework",
@@ -83,7 +84,7 @@ function holdHistory(): void {
   historyGate = new Promise<void>(resolve => { releaseHistory = resolve })
 }
 
-function render(): HTMLDivElement {
+function render(selected = framework): HTMLDivElement {
   vi.stubGlobal("fetch", vi.fn(async (_path: string, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as { action?: string }
     if (body.action === "native-info") return Response.json({ rights: { edition: "Synthetic", sourceContentLicense: "None", contentMode: "independent-reference", strategies: [] } })
@@ -98,7 +99,7 @@ function render(): HTMLDivElement {
   act(() => {
     root = createRoot(container)
     roots.push(root)
-    root.render(createElement(QueryClientProvider, { client }, createElement(MemoryRouter, null, createElement(NativeFrameworkPage, { framework }))))
+    root.render(createElement(QueryClientProvider, { client }, createElement(MemoryRouter, null, createElement(NativeFrameworkPage, { framework: selected }))))
   })
   return container
 }
@@ -114,6 +115,7 @@ function setJob(job: FrameworkJob | undefined): void {
 afterEach(() => {
   for (const root of roots.splice(0)) act(() => root.unmount())
   for (const container of containers.splice(0)) container.remove()
+  jobStore.plan = "community"
   jobStore.job = undefined
   jobStore.cancel.mockClear()
   history = []
@@ -123,6 +125,23 @@ afterEach(() => {
 })
 
 describe("NativeFrameworkPage run overlay", () => {
+  it.each(["community", null, "pro", "msp"])("gates regulatory comparison and saved exports for %s", async plan => {
+    jobStore.plan = plan
+    const paid = plan === "pro" || plan === "msp"
+    const provider = frameworks.find(item => item.id === "nis2-2022-2555")!
+    const example = render(provider)
+    await flush()
+    expect(example.textContent?.includes("Fictional example")).toBe(!paid)
+    expect(Array.from(example.querySelectorAll("button")).find(b => b.textContent === "Compare settings")?.disabled).toBe(!paid)
+    history = [{ ...nativeRun("saved"), frameworkId: provider.id }]
+    const saved = render(provider)
+    await flush()
+    expect(saved.textContent).toContain("Synthetic note.")
+    for (const format of ["PDF", "CSV", "JSON"]) {
+      expect(Array.from(saved.querySelectorAll("button")).find(b => b.textContent?.includes(format))?.disabled).toBe(!paid)
+    }
+  })
+
   it("shows the running comparison as a full-page overlay and reveals the loaded result", async () => {
     const container = render()
     await flush()

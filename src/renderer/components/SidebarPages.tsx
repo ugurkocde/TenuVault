@@ -50,7 +50,7 @@ const navigationGroups: NavGroup[] = [
   // OpenIntuneBaseline, CIS Benchmarks and Frameworks are rendered by their own components after these items.
   { id: "Baselines", label: uiSource("common.baselines"), items: [{ name: uiSource("common.settingsExplorer"), href: "/portal/settings-explorer", icon: BookOpen }] },
   { id: "Oversight", label: uiSource("shell.oversight"), items: [
-    { name: uiSource("common.reports"), href: "/portal/reports", icon: FileText, hint: uiSource("shell.whatChangedSettingBySetting") },
+    { name: uiSource("common.reports"), href: "/portal/reports", icon: FileText, hint: uiSource("documentation.description") },
     { name: uiSource("common.auditLog"), href: "/portal/audit", icon: Shield, hint: uiSource("shell.whatTenuvaultDidWhenAnd") },
     { name: uiSource("common.governance"), href: "/portal/governance", icon: ClipboardCheck, hint: uiSource("shell.postureAcceptedDeviationsAndStandards") },
     { name: uiSource("common.changes"), href: "/portal/changes", icon: GitPullRequest, hint: uiSource("shell.reviewedAndApprovedTenantWrites") },

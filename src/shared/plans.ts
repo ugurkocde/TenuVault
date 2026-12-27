@@ -23,6 +23,9 @@ export type Feature =
   | "baselineAllPlatforms"
   | "crossTenant"
   | "bulkActions"
+  | "regulatoryAssessments"
+  | "scheduledDocumentation"
+  | "periodEvidence"
   | "baselineScores"
   | "hygieneExplorer"
   | "baselineUpgrades"
@@ -57,6 +60,9 @@ export const FEATURE_PLAN: Record<Feature, Exclude<Plan, "community">> = {
   baselineAllPlatforms: "pro",
   crossTenant: "msp",
   bulkActions: "msp",
+  regulatoryAssessments: "pro",
+  scheduledDocumentation: "pro",
+  periodEvidence: "msp",
   baselineScores: "pro",
   hygieneExplorer: "pro",
   baselineUpgrades: "pro",
@@ -91,6 +97,9 @@ const FEATURE_NAMES: Record<Feature, string> = {
   cisRemediation: "CIS Benchmarks remediation",
   crossTenant: "The cross tenant dashboard",
   bulkActions: "Actions across several tenants",
+  regulatoryAssessments: "NIS2 and DORA technical assessments and reports",
+  scheduledDocumentation: "Scheduled tenant documentation",
+  periodEvidence: "Evidence across a reporting period",
   baselineScores: "Dashboard baseline scores",
   hygieneExplorer: "The policy conflict and hygiene explorer",
   baselineUpgrades: "Baseline upgrades that keep your customizations",
@@ -111,7 +120,7 @@ const FEATURE_NAMES: Record<Feature, string> = {
   recoveryDrill: "Recovery drills with a timed restore, a comparison with the backup and a PDF log",
 }
 
-/** Licensed CIS content: its assessments and reports need baselineAllPlatforms; other frameworks are free. */
+/** Licensed CIS content: its assessments and reports need baselineAllPlatforms. */
 export const CIS_FRAMEWORKS: ReadonlySet<string> = new Set(["cis-benchmarks", "cis-controls"])
 
 /** Backup history kept on Community, in days. */

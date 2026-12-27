@@ -297,6 +297,14 @@ describe("backups the list cannot place", () => {
   const stopped = "backup-2026-09-26-020000"
   const shared = { ...blobs, [`${stopped}/${BACKUP_OWNER_FILE}`]: { Source: "TenuVault Desktop", TenantId: "tenant", RunId: "desktop-stopped" }, [`${stopped}/DeviceConfigurations/A.json`]: { id: "1" } }
 
+  it("distinguishes confirmed ownership from untagged Azure backups for documentation", async () => {
+    storage({ ...blobs, [`${newer}/metadata.json`]: { TenantId: args.tenantId, Status: "Success" } })
+    const response = await listBackups(request({}))
+    const { backups } = await response.json()
+    expect(backups).toContainEqual(expect.objectContaining({ id: newer, owned: true }))
+    expect(backups).toContainEqual(expect.objectContaining({ id: older, owned: false }))
+  })
+
   it("leaves out a folder whose ownership marker could not be read, in both list modes, and counts it", async () => {
     storage(shared)
     const served = globalThis.fetch as unknown as (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>

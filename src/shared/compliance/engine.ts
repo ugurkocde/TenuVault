@@ -15,7 +15,7 @@ import {
   collectConfigurations,
   capabilityCollectionGaps,
 } from "./coverage";
-import { COMPLIANCE_CAPABILITIES } from "./capabilities";
+import { COMPLIANCE_CAPABILITIES, REGULATORY_CAPABILITIES } from "./capabilities";
 import { BSI_IT_GRUNDSCHUTZ } from "./frameworks/bsi-it-grundschutz";
 import { CYBER_ESSENTIALS } from "./frameworks/cyber-essentials";
 import { DEF_STAN_05_138 } from "./frameworks/def-stan-05-138";
@@ -23,6 +23,8 @@ import { ISO_27001 } from "./frameworks/iso-27001";
 import { NIST_800_53 } from "./frameworks/nist-800-53";
 import { NIST_800_171 } from "./frameworks/nist-800-171";
 import { NIST_800_171_R3 } from "./frameworks/nist-800-171-r3";
+import { NIS2 } from "./frameworks/nis2";
+import { DORA } from "./frameworks/dora";
 import { NIST_CSF } from "./frameworks/nist-csf";
 import { SOC_2 } from "./frameworks/soc2";
 import type {
@@ -49,7 +51,7 @@ export type ComplianceExportData = Omit<DetailedExportData, "groupNames"> & {
 export const COMPLIANCE_DISCLAIMER =
   "This assessment reports technical evidence found in the Intune tenant configuration. It is not a compliance certification and does not replace an audit. Absence of evidence means no matching Intune policy was detected, not that a requirement is unmet through other means.";
 
-export const COMPLIANCE_RULESET_VERSION = "2026.10.01-tenuvault.1";
+export const COMPLIANCE_RULESET_VERSION = "2026.12.27-tenuvault.1";
 
 const controlIdCollator = new Intl.Collator("en", {
   numeric: true,
@@ -67,7 +69,7 @@ function satisfies(value: unknown, expectation: ValueExpectation): boolean {
     case "oneOf":
       return expectation.values.some((candidate) => candidate === value);
     case "atLeast":
-      return typeof value === "number" && value >= expectation.value;
+      return typeof value === "number" && (!expectation.integer || Number.isSafeInteger(value)) && value >= expectation.value;
     case "atMost":
       return typeof value === "number" && value <= expectation.value;
     case "nonEmptyString":
@@ -924,6 +926,7 @@ export function assessFramework(
 export function assessCompliance(
   data: ComplianceExportData,
   scope: AssessmentScope = data.assessmentScope ?? {},
+  selected?: FrameworkDefinition,
 ): ComplianceAssessment {
   scope = {
     ...scope,
@@ -931,7 +934,27 @@ export function assessCompliance(
       scope.essentialEightMaturityLevel,
     ),
   };
-  const capabilities = assessCapabilities(data, COMPLIANCE_CAPABILITIES, scope);
+  const detectors = selected
+    ? REGULATORY_CAPABILITIES.filter(cap => selected.mappings[cap.id]?.length)
+    : COMPLIANCE_CAPABILITIES;
+  const capabilities = assessCapabilities(data, detectors, scope);
+  // Keep the observed checks, including contrary values, even when they cannot
+  // support a positive regulatory finding. Saved Community scoring is unchanged.
+  if (selected) {
+    for (const result of capabilities) {
+      if (result.status === "notApplicable") continue;
+      const incomplete = result.checks.some(check =>
+        check.assignment?.state === "unknown" ||
+        (check.assessmentStatus === "unableToCheck" && check.assignment?.state !== "notAssigned"),
+      );
+      if (result.status === "conflictingEvidence") {
+        result.regulatoryException = "conflict";
+      } else if (incomplete) {
+        result.regulatoryException = "incomplete";
+        result.status = "collectionIncomplete";
+      }
+    }
+  }
   return {
     generatedAt: new Date().toISOString(),
     disclaimer: COMPLIANCE_DISCLAIMER,
@@ -946,12 +969,13 @@ export function assessCompliance(
       deviceState: "notCollected",
       effectiveAccess: "unverified",
     },
-    frameworks: complianceFrameworks(scope).map((framework) => assessFramework(capabilities, framework, scope)),
+    frameworks: (selected ? [selected] : complianceFrameworks(scope)).map((framework) => assessFramework(capabilities, framework, scope)),
   };
 }
 
-export function complianceFrameworks(scope: AssessmentScope = {}): FrameworkDefinition[] {
+export function complianceFrameworks(scope: AssessmentScope = {}, includeRegulatory = false): FrameworkDefinition[] {
   return [
+    ...(includeRegulatory ? [NIS2, DORA] : []),
     NIST_800_53, NIST_CSF, BSI_IT_GRUNDSCHUTZ, ISO_27001, SOC_2,
     DEF_STAN_05_138, CYBER_ESSENTIALS, NIST_800_171, NIST_800_171_R3,
     essentialEightFramework(essentialEightLevel(scope.essentialEightMaturityLevel)),

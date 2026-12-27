@@ -113,7 +113,7 @@ function selectTenant(appId = "app-1") {
   selectedTenantState.current = { id: 1, name: "Contoso", credentials: { tenantId: "t-1", appId, clientSecret: "" } }
 }
 
-const PAID_ENTRIES = [["Audit trail", "/portal/audit"], ["Copy to Tenants", "/portal/sync"], ["Governance", "/portal/governance"], ["Changes", "/portal/changes"], ["Operations", "/portal/operations"], ["Reports", "/portal/reports"], ["Alerts", "/portal/alerts"]] as const
+const PAID_ENTRIES = [["Audit trail", "/portal/audit"], ["Copy to Tenants", "/portal/sync"], ["Governance", "/portal/governance"], ["Changes", "/portal/changes"], ["Operations", "/portal/operations"], ["Alerts", "/portal/alerts"]] as const
 
 function sidebarLink(container: HTMLElement, href: string): HTMLAnchorElement {
   return container.querySelector<HTMLAnchorElement>(`nav[aria-label="Main navigation"] a[href="${href}"]`)!
@@ -139,8 +139,8 @@ describe("sidebar plan badges for paid screens", () => {
     expect(NAV_PLAN_FEATURES["/portal/mcp"]).toEqual(["mcpServer"])
     expect(NAV_PLAN_FEATURES["/portal/audit"]).toEqual(["auditLog"])
     expect(NAV_PLAN_FEATURES["/portal/sync"]).toEqual(["sync"])
-    for (const hub of HUBS) expect(NAV_PLAN_FEATURES[`/portal/${hub.id}`]).toEqual(hub.tabs.map((tab) => tab.feature))
-    expect(Object.keys(NAV_PLAN_FEATURES).sort()).toEqual(["/portal/alerts", "/portal/audit", "/portal/changes", "/portal/governance", "/portal/mcp", "/portal/operations", "/portal/reports", "/portal/sync"])
+    for (const hub of HUBS.filter(hub => hub.id !== "reports")) expect(NAV_PLAN_FEATURES[`/portal/${hub.id}`]).toEqual(hub.tabs.map((tab) => tab.feature))
+    expect(Object.keys(NAV_PLAN_FEATURES).sort()).toEqual(["/portal/alerts", "/portal/audit", "/portal/changes", "/portal/governance", "/portal/mcp", "/portal/operations", "/portal/sync"])
   })
 
   it("lists Sync directly under Drift Detection, with its hint", async () => {
@@ -164,7 +164,7 @@ describe("sidebar plan badges for paid screens", () => {
       expect(link.textContent).toBe(href === "/portal/audit" ? "Recent activity" : name + "Pro")
     }
     // Screens Community has carry no badge.
-    for (const href of ["/portal/dashboard", "/portal/tenants", "/portal/backup", "/portal/drift", "/portal/oib"]) expect(sidebarLink(container, href).textContent).not.toMatch(/Pro$|Enterprise$/)
+    for (const href of ["/portal/dashboard", "/portal/tenants", "/portal/backup", "/portal/drift", "/portal/oib", "/portal/reports"]) expect(sidebarLink(container, href).textContent).not.toMatch(/Pro$|Enterprise$/)
   })
 
   it("marks the audit log for restricted Pro, even when another tenant has access", async () => {

@@ -14,6 +14,104 @@ The installed `framework-NOTICES.txt` retains the IntuneDocumentation Elastic Li
 
 Read-only Lokka lab validation on 30 September 2026 captured 160 policies through 501 individual Graph GETs grouped into 42 HTTP batches (plus initial discovery probes). All ten mapping/PDF generators passed replay through the desktop collector without collection failures. Source regression tests cover typed values, compound/same-policy prerequisites, assignment uncertainty, conflict evidence, platform scope and incomplete collections. Raw tenant evidence and generated reports are kept outside Git.
 
+## NIS2 and DORA technical evidence
+
+Pro and Enterprise can run comparisons and export saved results to PDF, CSV and JSON. Community shows a fictional example and can still read previously saved comparisons for an authorized tenant. Reports preserve the original collection date, assessment date, detector version and ruleset hash. A later ruleset marks a saved result as outdated. It never recalculates that result.
+
+NIS2 covers six of the ten Article 21(2) measures. DORA covers 15 selected points from Articles 9 and 10 and the delegated ICT risk management rules. Each point has supporting configuration evidence only. These counts measure the mapping, not the share of the law satisfied. Neither comparison proves device enforcement, operational effectiveness or legal compliance.
+
+Inactivity checks accept a positive configured timeout. They cannot establish whether the interval is appropriate or whether the session ends. Conditional Access policies can show a requirement for MFA. Authentication method enablement, weak method disablement and security defaults remain unassessed. Conflicting assigned settings count as different. Incomplete evidence counts as unknown. Review assignment filters and exclusions before relying on any match.
+
+### Coverage by source
+
+| Live mapping | Supported with Intune | Conditional on optional Conditional Access reads | Unassessed | Mapped capabilities | Detector signals |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| NIS2 Article 21(2) | 5 | 1 | 4 | 60 | 163 |
+| Selected DORA and RTS points | 12 | 3 | 0 | 62 | 169 |
+
+The conditional references are 21.2.j, DORA 9(4)(d), RTS 13(d) and RTS 21(f)(ii). Other references may also have optional signals. NIS2 points a, c, d and f remain outside the mapping. DORA Articles 5, 6, 8, 11–14, 17–23, 24–27, 28–30 and 45 are outside the selected set. Totals count unique capabilities and their signal definitions once per framework across all platforms. Actual availability depends on scope, read access and policy type. There is no validated historical backup adapter for these comparisons. All ten NIS2 and fifteen selected DORA references remain unassessed from backup. A custom baseline comparison is limited to the baseline's Settings Catalog data and cannot establish tenant assignment.
+
+### Detector inventory
+
+The first segment of each capability ID names the platform. A dash means an empty source mapping. Detector IDs resolve to the exact field and expected value in the capability catalog. The table lists live input fields or setting identifiers. Settings Catalog identifiers use the collected settings tree, administrative template IDs use definition values, and OMA-URI paths use readable values only. Device configuration and compliance properties require the exact declared Graph type. App data transfer uses managed app protection policies and the app read grant. Other device rows use the configuration read grant. Each requires an included assignment, with a block action for compliance policies. Tenant rows use the optional Conditional Access grant and an enabled policy with relevant grant controls and targeting. No row consumes a backup field.
+
+The three unavailable source capabilities are `tenant-phishing-resistant-method-enabled`, `tenant-weak-methods-disabled` and `tenant-security-defaults-enabled`. Each would contribute to 21.2.j, DORA 9(4)(d) and RTS 21(f)(ii). The live collector lacks the required method targets and security defaults. No permission or lab scope was added. The four lock detectors use minutes for compliance, including iOS screen timeout, and minutes for Windows DeviceLock with its enabled parent. The Windows interactive logon limit uses seconds.
+
+The synthetic cases in `test/regulatory-assessments.test.ts` pin the control and signal counts, exercise assignment and block-action failures and verify plan boundaries. `test/native-compliance-engine.test.ts` covers the shared signal and assignment rules. These tests are separate from the historical lab run described above.
+
+| Capability | NIS2 point | DORA or RTS reference | Live detector inputs |
+| --- | --- | --- | --- |
+| `android-app-data-transfer` | i | DORA 9(4)(c), RTS 11(2)(e) | `allowedOutboundDataTransferDestinations` |
+| `android-app-source-restriction` | g | RTS 11(2)(c) | `appsBlockInstallFromUnknownSources` · `workProfileBlockPersonalAppInstallsFromUnknownSources` |
+| `android-device-integrity` | g | RTS 11(2)(b) | `securityBlockJailbrokenDevices` · `securityRequireSafetyNetAttestationBasicIntegrity` |
+| `android-inactivity-lock` | — | DORA 9(4)(c), RTS 13(l) | `passwordMinutesOfInactivityBeforeLock` |
+| `android-minimum-os-version` | e | — | `osMinimumVersion` |
+| `android-password-required` | i | DORA 9(4)(c) | `passwordRequired` |
+| `android-storage-encryption` | h | DORA 9(2), RTS 6(2)(a) | `storageRequireDeviceEncryption` · `storageRequireEncryption` |
+| `ios-app-data-transfer` | i | DORA 9(4)(c), RTS 11(2)(e) | `allowedOutboundDataTransferDestinations` |
+| `ios-inactivity-lock` | — | DORA 9(4)(c), RTS 13(l) | `passcodeMinutesOfInactivityBeforeScreenTimeout` |
+| `ios-jailbreak-block` | g | RTS 11(2)(b) | `securityBlockJailbrokenDevices` |
+| `ios-minimum-os-version` | e | — | `osMinimumVersion` |
+| `ios-passcode-required` | i | DORA 9(4)(c) | `passcodeRequired` |
+| `macos-browser-intrusive-ads-blocked` | g | RTS 11(2)(b) | `com.apple.managedclient.preferences_adssettingforintrusiveadssites` |
+| `macos-disk-encryption` | h | DORA 9(2), RTS 6(2)(a) | `com.apple.mcx.filevault2_enable` · `com.apple.mcx.filevault2_forceenableinsetupassistant` · `fileVaultEnabled` · `storageRequireEncryption` |
+| `macos-firewall` | g | RTS 11(2)(b) | `firewallEnabled` |
+| `macos-gatekeeper` | g | RTS 11(2)(c) | `gatekeeperAllowedAppSource` |
+| `macos-inactivity-lock` | — | DORA 9(4)(c), RTS 13(l) | `passwordMinutesOfInactivityBeforeLock` |
+| `macos-minimum-os-version` | e | — | `osMinimumVersion` |
+| `macos-office-macros-disabled` | g | RTS 11(2)(b) | `com.apple.managedclient.preferences_visualbasicentirelydisabled` · `com.apple.managedclient.preferences_visualbasicmacroexecutionstate` |
+| `macos-password-required` | i | DORA 9(4)(c) | `passwordRequired` |
+| `macos-system-integrity` | g | RTS 11(2)(b) | `systemIntegrityProtectionEnabled` |
+| `tenant-compliant-device-required` | i | DORA 9(4)(c), RTS 13(d) | `conditionalAccessCompliantDevice` |
+| `tenant-mfa-all-apps` | j | DORA 9(4)(d), RTS 21(f)(ii) | `conditionalAccessMfaAllApps` |
+| `tenant-mfa-required` | j | DORA 9(4)(d), RTS 21(f)(ii) | `conditionalAccessMfa` |
+| `tenant-phishing-resistant-mfa` | j | DORA 9(4)(d), RTS 21(f)(ii) | `conditionalAccessPhishingResistantMfa` |
+| `windows-adobe-child-process-block` | g | RTS 11(2)(d) | `defenderAdobeReaderLaunchChildProcess` · `device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockadobereaderfromcreatingchildprocesses` |
+| `windows-antivirus-required` | g | RTS 11(2)(d) | `antivirusRequired` · `defenderEnabled` |
+| `windows-application-control` | g | RTS 11(2)(c) | `appLockerApplicationControl` |
+| `windows-applocker-rule-collections` | g | RTS 11(2)(c) | `appLockerRuleCollections` |
+| `windows-automatic-updates` | e | DORA 9(4)(f), RTS 10(4)(c) | `automaticUpdateMode` · `device_vendor_msft_policy_config_update_allowautoupdate` · `./Device/Vendor/MSFT/Policy/Config/Update/AllowAutoUpdate` |
+| `windows-behavior-monitoring` | g | RTS 11(2)(d) | `defenderRequireBehaviorMonitoring` · `defenderAllowBehaviorMonitoring` |
+| `windows-browser-intrusive-ads-blocked` | g | RTS 11(2)(b) | `device_vendor_msft_policy_config_chromeintunev1~policy~googlechrome_adssettingforintrusiveadssites_adssettingforintrusiveadssites` · `device_vendor_msft_policy_config_microsoft_edgev78diff~policy~microsoft_edge_adssettingforintrusiveadssites_adssettingforintrusiveadssites` |
+| `windows-browser-java-blocked` | g | RTS 11(2)(b) | `device_vendor_msft_policy_config_internetexplorer_internetzonejavapermissions_iz_partname1c00` · `device_vendor_msft_policy_config_internetexplorer_lockeddowninternetzonejavapermissions_iz_partname1c00` |
+| `windows-browser-security-settings-managed` | g | RTS 11(2)(b) | `device_vendor_msft_policy_config_internetexplorer_internetzonejavapermissions_iz_partname1c00` · `device_vendor_msft_policy_config_internetexplorer_lockeddowninternetzonejavapermissions_iz_partname1c00` · `device_vendor_msft_policy_config_chromeintunev1~policy~googlechrome_adssettingforintrusiveadssites_adssettingforintrusiveadssites` · `device_vendor_msft_policy_config_microsoft_edgev78diff~policy~microsoft_edge_adssettingforintrusiveadssites_adssettingforintrusiveadssites` |
+| `windows-code-integrity` | g | RTS 11(2)(b) | `codeIntegrityEnabled` |
+| `windows-cortana-disabled` | — | — | Unused |
+| `windows-credential-guard` | i | RTS 11(2)(b) | `deviceGuardLocalSystemAuthorityCredentialGuardSettings` · `device_vendor_msft_policy_config_deviceguard_lsacfgflags` |
+| `windows-credential-theft-protection` | — | RTS 11(2)(d) | `defenderPreventCredentialStealingType` · `device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockcredentialstealingfromwindowslocalsecurityauthoritysubsystem` |
+| `windows-disk-encryption` | h | DORA 9(2), RTS 6(2)(a) | `device_vendor_msft_bitlocker_requiredeviceencryption` · `bitLockerEncryptDevice` · `bitLockerEnabled` · `storageRequireEncryption` · `./Device/Vendor/MSFT/BitLocker/RequireDeviceEncryption` |
+| `windows-firewall` | g | RTS 11(2)(b) | `vendor_msft_firewall_mdmstore_domainprofile_enablefirewall` · `vendor_msft_firewall_mdmstore_privateprofile_enablefirewall` · `vendor_msft_firewall_mdmstore_publicprofile_enablefirewall` · `firewallProfileDomain.firewallEnabled` · `firewallProfilePrivate.firewallEnabled` · `firewallProfilePublic.firewallEnabled` · `activeFirewallRequired` · `./Vendor/MSFT/Firewall/MdmStore/DomainProfile/EnableFirewall` · `./Vendor/MSFT/Firewall/MdmStore/PrivateProfile/EnableFirewall` · `./Vendor/MSFT/Firewall/MdmStore/PublicProfile/EnableFirewall` |
+| `windows-ie-disabled` | g | RTS 11(2)(b) | `device_vendor_msft_policy_config_internetexplorer_disableinternetexplorerapp` · `device_vendor_msft_policy_config_internetexplorer_disableinternetexplorerapp_v2` · `45eae1fe-a9e1-480a-b647-35c8b8e2bf66` · `d34324d3-2769-4216-98f2-a7569d835e3f` |
+| `windows-inactivity-lock` | — | DORA 9(4)(c), RTS 13(l) | `device_vendor_msft_policy_config_devicelock_maxinactivitytimedevicelock` · `device_vendor_msft_policy_config_localpoliciessecurityoptions_interactivelogon_machineinactivitylimit_v2` · `passwordMinutesOfInactivityBeforeLock` |
+| `windows-laps-management` | i | RTS 21(e)(ii) | `device_vendor_msft_laps_policies_backupdirectory` |
+| `windows-lsa-protection` | i | RTS 11(2)(b) | `device_vendor_msft_policy_config_localsecurityauthority_configurelsaprotectedprocess` |
+| `windows-memory-integrity` | g | RTS 11(2)(b) | `memoryIntegrityEnabled` · `device_vendor_msft_policy_config_virtualizationbasedtechnology_hypervisorenforcedcodeintegrity` |
+| `windows-microsoft-account-blocked` | — | — | Unused |
+| `windows-minimum-os-version` | e | — | `osMinimumVersion` |
+| `windows-network-inspection` | g | RTS 11(2)(d) | `defenderRequireNetworkInspectionSystem` · `defenderAllowIntrusionPreventionSystem` |
+| `windows-office-child-process-block` | g | RTS 11(2)(d) | `defenderOfficeAppsLaunchChildProcessType` · `device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockallofficeapplicationsfromcreatingchildprocesses` |
+| `windows-office-executable-block` | g | RTS 11(2)(d) | `defenderOfficeAppsExecutableContentCreationOrLaunchType` · `device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockofficeapplicationsfromcreatingexecutablecontent` |
+| `windows-office-injection-block` | g | RTS 11(2)(d) | `defenderOfficeAppsOtherProcessInjectionType` · `device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockofficeapplicationsfrominjectingcodeintootherprocesses` |
+| `windows-office-internet-macros-blocked` | g | RTS 11(2)(b) | `user_vendor_msft_policy_config_excel16v2~policy~l_microsoftofficeexcel~l_exceloptions~l_security~l_trustcenter_l_blockmacroexecutionfrominternet` · `user_vendor_msft_policy_config_word16v2~policy~l_microsoftofficeword~l_wordoptions~l_security~l_trustcenter_l_blockmacroexecutionfrominternet` · `user_vendor_msft_policy_config_ppt16v2~policy~l_microsoftofficepowerpoint~l_powerpointoptions~l_security~l_trustcenter_l_blockmacroexecutionfrominternet` |
+| `windows-office-macro-antivirus` | g | RTS 11(2)(d) | `user_vendor_msft_policy_config_office16v2~policy~l_microsoftofficesystem~l_securitysettings_l_macroruntimescanscope_l_macroruntimescanscopeenum` · `760a68e7-e246-4ad4-9f32-711a28d36f5d` |
+| `windows-office-macro-settings-managed` | g | RTS 11(2)(b) | `user_vendor_msft_policy_config_office16v2~policy~l_microsoftofficesystem~l_securitysettings_l_disablevbaforofficeapplications319` · `device_vendor_msft_policy_config_office16v2~policy~l_microsoftofficemachine~l_securitysettingsmachine_l_disablevbaforofficeapplications` · `user_vendor_msft_policy_config_pub16v2~policy~l_microsoftofficepublisher~l_security~l_trustcenter_l_vbawarningspolicy_l_empty0` · `user_vendor_msft_policy_config_proj16v2~policy~l_proj~l_projectoptions~l_security~l_trustcenter_l_vbawarningspolicy_l_empty` · `user_vendor_msft_policy_config_excel16v2~policy~l_microsoftofficeexcel~l_exceloptions~l_security~l_trustcenter_l_vbawarningspolicy_l_empty4` · `user_vendor_msft_policy_config_ppt16v2~policy~l_microsoftofficepowerpoint~l_powerpointoptions~l_security~l_trustcenter_l_vbawarningspolicy_l_empty3` · `user_vendor_msft_policy_config_access16v2~policy~l_microsoftofficeaccess~l_applicationsettings~l_security~l_trustcenter_l_vbawarningspolicy_l_empty` · `user_vendor_msft_policy_config_visio16v2~policy~l_microsoftvisio~l_visiooptions~l_security~l_trustcenter_l_vbawarningspolicy_l_empty` · `user_vendor_msft_policy_config_word16v2~policy~l_microsoftofficeword~l_wordoptions~l_security~l_trustcenter_l_vbawarningspolicy_l_empty19` · `3aab9919-b73b-4f2b-8a60-77c2c348e825` · `3aff273e-f47d-4622-acd5-5c62aea1c628` · `08955ec2-bbba-4946-8e79-f95afb56ddb7` · `3f3fba34-b645-4b86-abdd-45f17b1f041a` · `4f2c0a1a-26ea-484e-94d4-9165209a57ab` · `52b5cba1-3b1f-44ec-9593-bbd734679b26` · `c2a54448-21f7-438c-9132-467f1ca57f37` · `e92ea21b-8d97-4cc3-80c9-dd396c3d61e4` · `user_vendor_msft_policy_config_excel16v2~policy~l_microsoftofficeexcel~l_exceloptions~l_security~l_trustcenter_l_blockmacroexecutionfrominternet` · `user_vendor_msft_policy_config_word16v2~policy~l_microsoftofficeword~l_wordoptions~l_security~l_trustcenter_l_blockmacroexecutionfrominternet` · `user_vendor_msft_policy_config_ppt16v2~policy~l_microsoftofficepowerpoint~l_powerpointoptions~l_security~l_trustcenter_l_blockmacroexecutionfrominternet` |
+| `windows-office-macro-win32-block` | g | RTS 11(2)(d) | `defenderOfficeMacroCodeAllowWin32ImportsType` · `device_vendor_msft_policy_config_defender_attacksurfacereductionrules_blockwin32apicallsfromofficemacros` |
+| `windows-office-macros-disabled` | g | RTS 11(2)(b) | `user_vendor_msft_policy_config_office16v2~policy~l_microsoftofficesystem~l_securitysettings_l_disablevbaforofficeapplications319` · `device_vendor_msft_policy_config_office16v2~policy~l_microsoftofficemachine~l_securitysettingsmachine_l_disablevbaforofficeapplications` · `user_vendor_msft_policy_config_pub16v2~policy~l_microsoftofficepublisher~l_security~l_trustcenter_l_vbawarningspolicy_l_empty0` · `user_vendor_msft_policy_config_proj16v2~policy~l_proj~l_projectoptions~l_security~l_trustcenter_l_vbawarningspolicy_l_empty` · `user_vendor_msft_policy_config_excel16v2~policy~l_microsoftofficeexcel~l_exceloptions~l_security~l_trustcenter_l_vbawarningspolicy_l_empty4` · `user_vendor_msft_policy_config_ppt16v2~policy~l_microsoftofficepowerpoint~l_powerpointoptions~l_security~l_trustcenter_l_vbawarningspolicy_l_empty3` · `user_vendor_msft_policy_config_access16v2~policy~l_microsoftofficeaccess~l_applicationsettings~l_security~l_trustcenter_l_vbawarningspolicy_l_empty` · `user_vendor_msft_policy_config_visio16v2~policy~l_microsoftvisio~l_visiooptions~l_security~l_trustcenter_l_vbawarningspolicy_l_empty` · `user_vendor_msft_policy_config_word16v2~policy~l_microsoftofficeword~l_wordoptions~l_security~l_trustcenter_l_vbawarningspolicy_l_empty19` · `3aab9919-b73b-4f2b-8a60-77c2c348e825` · `3aff273e-f47d-4622-acd5-5c62aea1c628` · `08955ec2-bbba-4946-8e79-f95afb56ddb7` · `3f3fba34-b645-4b86-abdd-45f17b1f041a` · `4f2c0a1a-26ea-484e-94d4-9165209a57ab` · `52b5cba1-3b1f-44ec-9593-bbd734679b26` · `c2a54448-21f7-438c-9132-467f1ca57f37` · `e92ea21b-8d97-4cc3-80c9-dd396c3d61e4` |
+| `windows-office-signed-macros` | g | RTS 11(2)(b) | `user_vendor_msft_policy_config_pub16v2~policy~l_microsoftofficepublisher~l_security~l_trustcenter_l_vbawarningspolicy_l_empty0` · `user_vendor_msft_policy_config_proj16v2~policy~l_proj~l_projectoptions~l_security~l_trustcenter_l_vbawarningspolicy_l_empty` · `user_vendor_msft_policy_config_excel16v2~policy~l_microsoftofficeexcel~l_exceloptions~l_security~l_trustcenter_l_vbawarningspolicy_l_empty4` · `user_vendor_msft_policy_config_ppt16v2~policy~l_microsoftofficepowerpoint~l_powerpointoptions~l_security~l_trustcenter_l_vbawarningspolicy_l_empty3` · `user_vendor_msft_policy_config_access16v2~policy~l_microsoftofficeaccess~l_applicationsettings~l_security~l_trustcenter_l_vbawarningspolicy_l_empty` · `user_vendor_msft_policy_config_visio16v2~policy~l_microsoftvisio~l_visiooptions~l_security~l_trustcenter_l_vbawarningspolicy_l_empty` · `user_vendor_msft_policy_config_word16v2~policy~l_microsoftofficeword~l_wordoptions~l_security~l_trustcenter_l_vbawarningspolicy_l_empty19` · `08955ec2-bbba-4946-8e79-f95afb56ddb7` · `3f3fba34-b645-4b86-abdd-45f17b1f041a` · `4f2c0a1a-26ea-484e-94d4-9165209a57ab` · `52b5cba1-3b1f-44ec-9593-bbd734679b26` · `c2a54448-21f7-438c-9132-467f1ca57f37` · `e92ea21b-8d97-4cc3-80c9-dd396c3d61e4` |
+| `windows-office-v3-signatures` | — | — | Unused |
+| `windows-password-required` | i | DORA 9(4)(c) | `device_vendor_msft_policy_config_devicelock_devicepasswordenabled` · `passwordRequired` · `./Device/Vendor/MSFT/Policy/Config/DeviceLock/DevicePasswordEnabled` |
+| `windows-periodic-antimalware-scan` | g | RTS 11(2)(d) | `scheduledAntivirusScan` |
+| `windows-powershell-module-logging` | b | DORA 10(1) | `device_vendor_msft_policy_config_admx_powershellexecutionpolicy_enablemodulelogging_listbox_modulenames` |
+| `windows-powershell-scriptblock-logging` | b | DORA 10(1) | `device_vendor_msft_policy_config_windowspowershell_turnonpowershellscriptblocklogging` · `user_vendor_msft_policy_config_windowspowershell_turnonpowershellscriptblocklogging` |
+| `windows-powershell-transcription` | b | DORA 10(1) | `user_vendor_msft_policy_config_admx_powershellexecutionpolicy_enabletranscripting` · `device_vendor_msft_policy_config_admx_powershellexecutionpolicy_enabletranscripting` |
+| `windows-process-creation-logging` | b | DORA 10(1) | `device_vendor_msft_policy_config_audit_detailedtracking_auditprocesscreation` · `device_vendor_msft_policy_config_admx_auditsettings_includecmdline` |
+| `windows-quality-update-deadline` | e | DORA 9(4)(f), RTS 10(4)(c) | `qualityUpdateDeadline` |
+| `windows-realtime-antimalware` | g | RTS 11(2)(d) | `device_vendor_msft_policy_config_defender_allowrealtimemonitoring` · `defenderRequireRealTimeMonitoring` · `rtpEnabled` · `./Device/Vendor/MSFT/Policy/Config/Defender/AllowRealtimeMonitoring` |
+| `windows-remote-credential-guard` | i | RTS 11(2)(b) | `device_vendor_msft_policy_config_admx_credssp_restrictedremoteadministration_restrictedremoteadministrationdrop` |
+| `windows-secure-boot` | g | RTS 11(2)(b) | `secureBootEnabled` |
+| `windows-telemetry-minimized` | — | — | Unused |
+| `windows-virtualization-security` | — | RTS 11(2)(b) | `virtualizationBasedSecurityEnabled` · `deviceGuardEnableVirtualizationBasedSecurity` |
+
 The sections below describe the existing imported policy-pack workflow. Their family and history limits apply to that workflow, not the new native comparisons.
 
 The desktop sidebar has an expandable, searchable framework catalog. Each framework has its own route and source/coverage description. Catalog entries and assessment providers are independent, so another framework can reuse the policy-pack workflow without adding another assessment engine.
@@ -22,9 +120,9 @@ OpenIntuneBaseline (OIB) is no longer a catalog entry: it has its own sidebar se
 
 ## Framework catalog
 
-The catalog has sixteen entries: the ten native mappings listed above, UK NCSC Device Security Guidance, Microsoft Security Baselines, DISA STIG, Custom Baselines, CIS Benchmarks and CIS Controls. CIS Benchmarks has its own sidebar entry; CIS Controls displays **Coming soon**.
+The catalog has eighteen entries including the ten Community mappings, NIS2, DORA, UK NCSC Device Security Guidance, Microsoft Security Baselines, DISA STIG, Custom Baselines, CIS Benchmarks and CIS Controls. CIS Benchmarks has its own sidebar entry; CIS Controls displays **Coming soon**.
 
-Non-CIS native comparisons and administrator-imported Microsoft, STIG and Custom comparisons are available in Community. CIS Benchmarks assessments and reports require Pro or Enterprise. For remediation, `license.cisRemediationAllowed` admits Enterprise and existing Pro terms without the signed `cisRemediation: false` opt-out. CIS Controls is not offered. Native comparisons do not accept policy imports or create policies.
+The ten Community native mappings listed above and administrator-imported Microsoft, STIG and Custom comparisons are available in Community. CIS Benchmarks assessments and reports require Pro or Enterprise. For remediation, `license.cisRemediationAllowed` admits Enterprise and existing Pro terms without the signed `cisRemediation: false` opt-out. CIS Controls is not offered. Native comparisons do not accept policy imports or create policies.
 
 ## Available assessment
 

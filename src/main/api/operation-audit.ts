@@ -6,7 +6,7 @@ import { mainAuditSink } from "./audit-sink"
 import type { ExecutionMetadata } from "./execution-metadata"
 
 type Outcome = "started" | "succeeded" | "failed" | "partial" | "refused" | "cancelled"
-type Facts = { route?: string; count?: number; cutoff?: string; format?: string; retentionDays?: number }
+type Facts = { manifestSha256?: string; route?: string; count?: number; cutoff?: string; format?: string; retentionDays?: number }
 const warn = () => console.warn("[audit] Audit delivery requires attention")
 
 /** Bind once. Never pass a request payload, response text or exception to the recorder. */
@@ -30,7 +30,7 @@ export function operationAudit(tenant: string, action: string, facts: Facts = {}
       void sink.record(binding, {
         eventType: refused ? AuditEventType.SECURITY_PERMISSION_DENIED : action.startsWith("Export ") ? AuditEventType.CONFIG_EXPORTED : AuditEventType.CONFIG_UPDATED,
         action: action === "Write refused" && !refused ? "Write failed" : action, resource: { type: backup ? "backup" : "tenant", id: backup || tenant, name: action },
-        details: { source: "desktop", trigger: metadata?.trigger ?? "manual", operationId, outcome, ...facts, ...extra },
+        details: { source: "desktop", trigger: metadata?.trigger ?? (action === "Export scheduled documentation" ? "scheduled" : "manual"), operationId, outcome, ...facts, ...extra },
         result: failed ? AuditResult.FAILURE : partial ? AuditResult.PARTIAL : AuditResult.SUCCESS,
         severity: refused ? AuditSeverity.ERROR : partial ? AuditSeverity.WARNING : AuditSeverity.INFO,
       }, undefined, reportFailure).catch(warn)

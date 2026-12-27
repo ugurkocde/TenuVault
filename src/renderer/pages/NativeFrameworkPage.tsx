@@ -8,7 +8,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, Download, ExternalLink, FileJson, FileSpreadsheet, History, Info, LoaderCircle, X } from 'lucide-react'
 import { cn } from '~/lib/utils'
 import { useSelectedTenant } from '~/contexts/TenantContext'
-import type { Framework } from '../../shared/frameworks/catalog'
+import { frameworkFeature, type Framework } from '../../shared/frameworks/catalog'
 import { FRAMEWORK_USAGE_NOTICE, capabilityComparison, comparisonCounts, compareNativeAssessments, type NativeAssessment } from '../../shared/compliance/native'
 import { collectionReadGaps } from '../../shared/compliance/counted'
 import { allows } from '../../shared/plans'
@@ -104,6 +104,9 @@ export default function NativeFrameworkPage({ framework }: { framework: Framewor
   const sawRunningJob = useRef<string | null>(null)
   const sawForKey = useRef<string | undefined>(undefined)
   const [loadSettledJobId, setLoadSettledJobId] = useState<string | null>(null)
+  const plan = useTenantPlan(credentials?.tenantId)
+  const feature = frameworkFeature(framework.id)
+  const locked = feature && (!plan || !allows(plan, feature))
   const [cancelError, setCancelError] = useState<{ jobId: string; message: string } | null>(null)
   const [revealedRunId, setRevealedRunId] = useState<string | null>(null)
   // Tracked during render, reset before record in the same pass, and finishing derived from
@@ -125,6 +128,7 @@ export default function NativeFrameworkPage({ framework }: { framework: Framewor
   const exportKey = (format: 'pdf' | 'csv' | 'json', runId: string) => `export:${framework.id}:${runId}:${format}`
   const exportRun = (format: 'pdf' | 'csv' | 'json', runId: string) => {
     const requestBody = { ...body, tenantName: selectedTenant?.name, action: `native-${format}`, runId }
+    if (locked) return
     startBackgroundTask(exportKey(format, runId), { title: () => ui("frameworks.frameworkFormatExport", { framework: framework.name, format: format.toUpperCase() }), detail: () => ui("frameworks.buildingTheFormatExport", { format: format.toUpperCase() }), href: `/portal/frameworks/${framework.id}`, tenantId: credentials?.tenantId }, async () => {
       const response = await fetch('/api/frameworks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(requestBody) })
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error ?? ui("frameworks.exportFailed"))
@@ -189,7 +193,7 @@ export default function NativeFrameworkPage({ framework }: { framework: Framewor
     try { await work() } catch (e) { setError(e instanceof Error ? uiKnown(e.message) : ui("common.theRequestFailed")) } finally { setBusy('') }
   }
   const start = () => void perform('Starting comparison', async () => { // i18n-ignore: compared busy key, not shown
-    if (!credentials) return
+    if (!credentials || locked) return
     setRevealedRunId(null)
     const started = await startFrameworkJob({ tenantId: credentials.tenantId, appId: credentials.appId, frameworkId: framework.id, scope })
     dismissedJobs.add(job?.jobId ?? '')
@@ -211,7 +215,6 @@ export default function NativeFrameworkPage({ framework }: { framework: Framewor
   const counts = run ? comparisonCounts(run) : null
   // The baseline score of the comparison on screen, read from /api/scores like the Governance card, on plans that include scores.
   const client = useQueryClient()
-  const plan = useTenantPlan(credentials?.tenantId)
   const scoring = plan !== null && allows(plan, 'baselineScores')
   const score = useQuery({ queryKey: ['scores-detail', credentials?.tenantId, framework.id, run?.runId], queryFn: () => loadDetail(selectedTenant!, framework.id, run!.runId), enabled: scoring && !!run && !!selectedTenant, retry: false })
   const scoreData = freshData(score)
@@ -222,7 +225,7 @@ export default function NativeFrameworkPage({ framework }: { framework: Framewor
     (!term || `${cap.capability.name} ${cap.capability.id} ${cap.checks.map(c => `${c.settingId} ${c.policyName ?? ''}`).join(' ')}`.toLowerCase().includes(term)) &&
     (status === 'all' || capabilityComparison(cap) === status)) ?? []
   const failedJob = job && (job.status === 'failed' || job.status === 'cancelled') && !dismissedJobs.has(job.jobId) ? job : null
-  const disabledReason = !credentials ? ui("frameworks.selectASignedInTenant") : !scope.platforms?.length ? ui("frameworks.selectAtLeastOnePlatform") : ''
+  const disabledReason = !credentials ? ui("frameworks.selectASignedInTenant") : locked ? ui("frameworks.regulatoryPlan") : !scope.platforms?.length ? ui("frameworks.selectAtLeastOnePlatform") : ''
 
   return <div className="mx-auto max-w-6xl p-6 lg:p-8">
     {confirmDialog}
@@ -244,13 +247,14 @@ export default function NativeFrameworkPage({ framework }: { framework: Framewor
     <nav aria-label={ui("frameworks.breadcrumb")} className="text-sm text-gray-500"><Link className="text-blue-700 hover:underline" to="/portal/frameworks">{ui("common.frameworks")}</Link><span className="mx-2" aria-hidden="true">/</span><span aria-current="page">{framework.name}</span></nav>
     <header className="flex flex-wrap items-start justify-between gap-4">
       <div className="min-w-0 max-w-3xl">
-        <p className="text-xs font-medium text-gray-500">{ui("frameworks.publisherIndependentMappingCommunity", { publisher: framework.publisher })}</p>
+        <p className="text-xs font-medium text-gray-500">{feature ? ui("frameworks.regulatoryPlan") : ui("frameworks.publisherIndependentMappingCommunity", { publisher: framework.publisher })}</p>
         <h1 className="mt-2 text-3xl font-semibold tracking-tight text-gray-950">{framework.name}</h1>
         <p className="mt-2 text-gray-600">{uiKnown(framework.description)}</p>
       </div>
       <a href={framework.source} target="_blank" rel="noreferrer" className={button}>{ui("frameworks.publisherReference")} <ExternalLink className="size-4" aria-hidden="true" /></a>
     </header>
 
+    {locked && !run && <p className="rounded-2xl bg-blue-50 p-4 text-sm text-blue-900">{ui("frameworks.regulatoryExample")}</p>}
     <details className={cn(disclosure, 'bg-blue-50/60 py-4 lg:py-4')}>
       <summary className={summaryRow}>
         <span className="flex items-center gap-3 text-sm"><Info className="size-4 shrink-0 text-blue-700" aria-hidden="true" /><span><strong className="font-medium text-gray-900">{ui("frameworks.aboutThisComparison")}</strong><span className="text-gray-600"> {ui("frameworks.whatIsComparedContentSourcesAnd")}</span></span></span>
@@ -312,7 +316,7 @@ export default function NativeFrameworkPage({ framework }: { framework: Framewor
           </div>
           <div className="flex flex-wrap gap-2">
             {([['pdf', ui("common.pdfReport"), Download], ['csv', 'CSV', FileSpreadsheet], ['json', 'JSON', FileJson]] as const).map(([format, label, Icon]) =>
-              <button type="button" key={format} className={button} disabled={exportingFormat(format, run.runId)} onClick={() => exportRun(format, run.runId)}>
+              <button type="button" key={format} className={button} disabled={!!locked || exportingFormat(format, run.runId)} onClick={() => exportRun(format, run.runId)}>
                 {exportingFormat(format, run.runId) ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <Icon className="size-4" aria-hidden="true" />}{label}
               </button>)}
           </div>
@@ -331,7 +335,7 @@ export default function NativeFrameworkPage({ framework }: { framework: Framewor
           <Link className="text-blue-700 hover:underline" to="/portal/governance/scores">{ui("frameworks.howTheScoreIsCounted")}</Link>
         </p>}
         <p className="mt-5 text-sm leading-6 text-gray-600">{coverageText(result) ?? ui("frameworks.controlsCountSelectedTechnicalReferences", { controlsCount: result.controls.length })} {complianceText(result.framework.note)}</p>
-        <p className="mt-2 text-xs text-gray-500">{ui("frameworks.countsCoverCapabilitiesOnceUsing")}</p>
+        <p className="mt-2 text-xs text-gray-500">{feature ? ui("frameworks.regulatoryCounts") : ui("frameworks.countsCoverCapabilitiesOnceUsing")}</p>
       </section>
 
 

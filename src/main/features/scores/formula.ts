@@ -17,7 +17,7 @@ import type { CapabilityStatus, CompliancePlatform, TechnicalCheck } from "../..
  * With no evaluated capability there is no score at all ("not scored"), never 0 % or 100 %.
  */
 export const SCORE_FORMULA =
-  "Score = matching / (matching + different + missing) over evaluated capabilities. Each capability counts once using its best assigned policy evidence. Unassigned policies cannot count as matches. Unknown results are left out of the score and shown as coverage = evaluated / (evaluated + unknown). Outside scope results are not counted. No evaluated capability means no score."
+  "Score = matching / (matching + different + missing) over evaluated capabilities. Each capability counts once using assigned policy evidence. Unassigned policies cannot count as matches. Unknown results are left out of the score and shown as coverage = evaluated / (evaluated + unknown). Outside scope results are not counted. No evaluated capability means no score."
 
 /** Days after which a saved comparison is shown as stale. */
 export const STALE_AFTER_DAYS = 30

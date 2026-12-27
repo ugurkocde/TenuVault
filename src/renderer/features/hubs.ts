@@ -7,8 +7,8 @@ import type { FeatureTabProps } from "./types"
 export interface HubTab {
   id: string
   label: UiKey
-  feature: Feature
-  path: FeatureRoutePath
+  feature: Feature | "community"
+  path?: FeatureRoutePath
   /** What the screen does, for the locked preview. */
   summary: UiKey
   points: UiKey[]
@@ -27,8 +27,16 @@ export const HUBS: Hub[] = [
   {
     id: "reports",
     title: uiSource("common.reports"),
-    description: uiSource("hubs.whatChangedBetweenTwoBackups"),
+    description: uiSource("documentation.description"),
     tabs: [
+      {
+        id: "documentation",
+        label: uiSource("documentation.title"),
+        feature: "community",
+        summary: uiSource("documentation.privacy"),
+        points: [],
+        Component: lazy(() => import("./reports/DocumentationTab")),
+      },
       {
         id: "changes",
         label: uiSource("hubs.changeReports"),
@@ -37,6 +45,14 @@ export const HUBS: Hub[] = [
         summary: uiSource("hubs.aReportOfEveryAdded"),
         points: [uiSource("hubs.pdfWithYourBrandingMarkdown"), uiSource("hubs.sentByEmailToAny"), uiSource("hubs.readsOnlyYourBackupsAnd")],
         Component: lazy(() => import("./reports/ChangeReportsTab")),
+      },
+      {
+        id: "evidence",
+        label: uiSource("documentation.evidence"),
+        feature: "periodEvidence",
+        summary: uiSource("documentation.package"),
+        points: [uiSource("documentation.dates"), uiSource("documentation.separate")],
+        Component: lazy(() => import("./reports/EvidenceTab")),
       },
     ],
   },

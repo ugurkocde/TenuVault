@@ -15,11 +15,13 @@ const fingerprints: Record<number, string> = {
   9: "85c5e9f1067565d33f17aa2393ec3b4f5a6c2b5a48867a9327521257f6306c2c",
   10: "d2edf7d1f8c1fc36389f146205bc0049cbc9141da17ab39d4f5c1975fce4b72d",
   11: "6ba3cc364e73dc5f3a272af77ec735202a06f6d0b826c2d5b9d846cea81734d4",
+  12: "3f46f95c6075b36da9b21cc4c77aeab24587339430eefd84b6f294e71eb446c5",
 };
 const detectorFiles = [
   "src/main/features/scores/formula.ts",
   "src/shared/compliance/framework-summary.ts",
   "src/shared/compliance/engine.ts",
+  "src/shared/compliance/session-lock.ts",
   "src/shared/compliance/native.ts",
   "src/shared/compliance/policy-checks.ts",
   "src/shared/compliance/policy-check-observation.ts",

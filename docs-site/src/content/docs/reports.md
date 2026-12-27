@@ -3,6 +3,8 @@ title: "Change reports"
 description: Review changes across Entra ID and Intune backups. Export a report or send it by email.
 ---
 
+For a redacted PDF or Word document from one backup, open [Tenant documentation](/tenant-documentation/). Enterprise users can also [collect evidence for a period](/tenant-documentation/#period-evidence).
+
 A change report documents added, changed and deleted policies between two backups. It includes the old and new values of changed settings, up to 300 settings per new or deleted policy, and the actors identified by matching audit events. It also summarizes changes to covered directory records. Reports are made from your backups and the audit logs only. Nothing in the tenant is changed.
 
 Open **Reports** in the sidebar. The page works on the tenant selected in the tenant switcher.
@@ -18,7 +20,7 @@ Change reports cover saved Entra ID and Intune configuration. Conditional Access
 | Send by email, on demand or after every scheduled backup | No | Yes | Yes |
 | PDF with your logo and colors | No | Yes, with [PDF branding](/settings/#pdf-branding) | Yes, with [PDF branding](/settings/#pdf-branding) |
 
-Reports generated on a paid plan stay readable and can still be saved as PDF, Markdown or JSON after a downgrade. See [Plans and features](/licensing/).
+Change reports generated on a paid plan stay readable and can still be saved as PDF, Markdown or JSON after a downgrade. See [Plans and features](/licensing/).
 
 ## Generate a report
 

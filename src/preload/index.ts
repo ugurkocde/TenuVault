@@ -233,6 +233,16 @@ const bridge: TenuVaultPreloadBridge = {
     preview: (importId, appearance) => invoke("settings:preview", importId, appearance),
     apply: (importId, itemIds, appearance) => invoke("settings:apply", importId, itemIds, appearance),
   },
+  documentation: {
+    preview: (request, job) => invoke("documentation:preview", request, job),
+    evidence: (request, job) => invoke("documentation:evidence", request, job),
+    evidenceBatch: (requests, job) => invoke("documentation:evidenceBatch", requests, job),
+    save: (handle, format, acknowledged) => invoke("documentation:save", handle, format, acknowledged),
+    cancel: id => invoke("documentation:cancel", id),
+    schedule: tenant => invoke("documentation:schedule", tenant),
+    configure: (tenant, rule) => invoke("documentation:configure", tenant, rule),
+    retry: tenant => invoke("documentation:retry", tenant),
+  },
   reports: {
     savePdf: (report, fileName) => invoke("reports:savePdf", report, fileName),
     saveFile: (data, fileName, encoding = "utf8") => invoke("reports:saveFile", data, fileName, encoding),

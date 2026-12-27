@@ -11,6 +11,8 @@ Open **Governance** in the sidebar, then choose a screen at the top of the page.
 
 The **Overview** is the landing screen. It reads only what the other Governance screens already show (saved comparisons, the latest hygiene scan, stored standards records), so every figure names its source and age: the latest baseline score with coverage, open definite and possible hygiene findings, accepted deviations with expired ones marked, and standard deviations and pending upgrades. **Needs attention** lists what waits first, each with a link to its owning screen. **Export evidence pack** saves one dated JSON with the scores, hygiene findings, adoption states, customizations and the accepted deviations register, headed by a notice that states what the evidence is and is not, and how fresh each section is. Each screen also names its own source and age in a "Source:" line, because scores, hygiene and standards are snapshots of different ages, not one live truth.
 
+For a date range, Enterprise users can open [Period evidence](/tenant-documentation/#period-evidence) to collect available historical records in a separate ZIP for each tenant. The Overview JSON remains available on Pro and Enterprise for a snapshot of the latest saved results.
+
 <figure class="docs-screenshot">
   <a href="/images/screenshots/governance.webp" aria-label="Open full-size screenshot: governance">
     <img src="/images/screenshots/governance.webp" alt="Governance brings scores, findings, deviations and standards together" width="2880" height="2000" loading="lazy" decoding="async" />
@@ -28,6 +30,15 @@ The **Overview** is the landing screen. It reads only what the other Governance 
 | Golden standards, adoption and portfolio | No | No | Yes |
 
 When the selected tenant's plan includes none of the Governance screens, the **Governance** entry in the sidebar shows a **Pro** badge. It still opens Governance. On a plan that does not include a screen, the tab shows a plan badge and a locked preview that describes what the screen does, with **See plans**. Records that were already created and stored on an earlier plan stay readable after a downgrade; only creating new records needs the plan. Baseline scores are the exception: scores are computed on request and never stored, so after a downgrade there is no stored score to read and the tab shows only its locked preview. See [Plans and features](/licensing/).
+
+## NIS2 and DORA
+
+On Pro or Enterprise, open [Framework coverage](/baselines/frameworks/) to run and export an individual assessment. Save the comparison to review its technical score and coverage here.
+
+* **NIS2** covers selected risk management measures in Article 21(2). Review organizational measures and national requirements separately.
+* **DORA** covers selected ICT protection and detection controls under Articles 9 and 10. Governance, testing, incident reporting and third-party risk need separate evidence.
+
+Neither assessment verifies device enforcement, determines legal compliance or provides certification.
 
 ## Baseline scores
 

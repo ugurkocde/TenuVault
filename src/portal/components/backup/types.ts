@@ -10,6 +10,7 @@ export interface BackupSummary {
   /** How the backup started; null for backups made before this was recorded. */
   type: "manual" | "scheduled" | "tray" | null
   status: string
+  owned?: boolean
   failedItemsOnly?: true
   totalPolicies: number
   /** Items per registry folder. */

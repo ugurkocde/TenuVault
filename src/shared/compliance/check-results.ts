@@ -82,6 +82,7 @@ export function comparableValue(
 ): boolean {
   const finite = typeof value !== "number" || Number.isFinite(value);
   if (!finite) return false;
+  if (expected.kind === "atLeast" && expected.integer) return Number.isSafeInteger(value);
   if (expected.kind === "equals") return typeof value === typeof expected.value;
   if (expected.kind === "oneOf")
     return expected.values.some((item) => typeof item === typeof value);
