@@ -683,6 +683,18 @@
       "transcriptMarkdown": "# Choose storage for the first backup\n\n**00:00:02.400** Local backups are encrypted by default.\n\n**00:00:06.067** Check the local backup folder.\n\n**00:00:09.133** For Azure, choose your storage account.\n\n**00:00:12.800** Choose the storage account.\n\n**00:00:15.767** Check the resource group and region.\n\n**00:00:19.233** Wait for the automatic access check.\n\n**00:00:22.700** Start your first backup.\n\n**00:00:25.833** Follow the backup progress.\n\n**00:00:28.800** Check that the backup finished.\n",
       "videoSha256": "b193ee84ad9c698690f3eb1aae377f63320eba499eaa2c3d1633fcea34de2b28",
       "publishedAt": "2026-12-27T22:11:24.761Z"
+    },
+    {
+      "id": "FV-67",
+      "title": "Save and import a recovery key",
+      "docsFile": "src/content/docs/security/encryption.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-67-encryption/5c194e254fa98e92/fv-67-encryption.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-67-encryption/5c194e254fa98e92/fv-67-encryption-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-67-encryption/5c194e254fa98e92/fv-67-encryption.vtt",
+      "transcriptMarkdown": "# Save and import a recovery key\n\n**00:00:02.400** In Settings, open Storage and recovery.\n\n**00:00:06.067** Use the fingerprint to identify your key.\n\n**00:00:09.867** Select Save recovery key and pick a folder.\n\n**00:00:13.800** Move the key into a password manager.\n\n**00:00:17.333** On a new device, choose Import a recovery key.\n\n**00:00:21.467** Paste only the key value here.\n\n**00:00:24.533** Select Import when the key is in place.\n\n**00:00:28.200** Older keys still work for past backups.\n",
+      "videoSha256": "5c194e254fa98e922de4eeeb72736428a324269268a8adce3bee083b6afe3a41",
+      "publishedAt": "2026-12-27T22:11:46.963Z"
     }
   ]
 }
