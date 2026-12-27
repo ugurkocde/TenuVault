@@ -5,7 +5,7 @@ import { BACKUP_RUN_RECORD_FILE, localStorageAccountName } from "../../shared/co
 import { backupStoragePath } from "../../shared/backup-storage"
 import { isBackupName } from "../../shared/intune/backup-names"
 import { AuditStorageService } from "~/lib/audit/storage"
-import { acknowledgeEvent, pendingEvents, queuedAccounts, setAuditOutboxStore } from "~/lib/audit/outbox"
+import { moveEvent, pendingEvents, queuedAccounts, setAuditOutboxStore } from "~/lib/audit/outbox"
 import { AuditEventType, AuditResult, AuditSeverity } from "~/lib/audit/types"
 import type { KeyValueStore } from "../storage/secure-store"
 
@@ -48,6 +48,54 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
     },
   }
   sink.recover()
+  let tail = Promise.resolve()
+  const enqueue = <T>(work: () => Promise<T>) => {
+    const result = tail.then(work)
+    tail = result.then(() => undefined, warn)
+    return result
+  }
+  async function retry(all = false) {
+    try {
+      await sink.recoverBackups(async (binding, entry) => {
+        const access = await token(binding.storageAccountName, entry.job?.registrationId)
+        const read = async (folder: string, file = "metadata.json") => {
+          if (!isBackupName(folder)) return new Response(null, { status: 404 })
+          return fetch(`https://${binding.storageAccountName}.blob.core.windows.net/${backupStoragePath(folder + "/" + file)}`, {
+            headers: { Authorization: `Bearer ${access}`, "x-ms-version": "2021-12-02", "x-ms-date": new Date().toUTCString() },
+            signal: AbortSignal.timeout(15000),
+          })
+        }
+        return reconcileBackupAudit(entry, () => read(entry.resource.id), read, folder => read(folder, BACKUP_RUN_RECORD_FILE))
+      })
+      await sink.retry(all)
+    } catch { warn() }
+  }
+  async function recoverToCurrent() {
+    await retry(true)
+    // A checkpoint whose old manifest cannot be read retains its uncertain outcome.
+    await sink.recoverBackups(async (_binding, entry) => entry)
+    let failed = 0
+    for (const originalAccount of queuedAccounts()) {
+      for (const entry of pendingEvents(originalAccount)) {
+        if (entry.user.tenantId !== tenant) continue
+        try {
+          const tokens = local ? undefined : reader()
+          const service = new AuditStorageService({ storageAccountName: account, fetch,
+            provisionContainer: local, accessToken: tokens ? await tokens.storage() : "" })
+          const moved = originalAccount === account ? entry : {
+            ...entry, details: { ...entry.details, originalAccount: entry.details?.originalAccount ?? originalAccount },
+          }
+          // Persist the new destination before the first PUT. A lost response must
+          // never send this event back to its previous storage on a later tick.
+          if (originalAccount !== account) moveEvent(originalAccount, account, moved)
+          if (tokens?.registrationId && entry.job?.producer === "backup-reader" && tokens.registrationId !== entry.job.registrationId) {
+            await service.deliverReaderAsAdmin(moved, { ...actor, id: tokens.auditUser?.id ?? tokens.registrationId })
+          } else await service.deliver(moved)
+        } catch { failed++ }
+      }
+    }
+    return { failed }
+  }
   return {
     callbacks,
     failure: () => {
@@ -57,45 +105,7 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
     pending: () => {
       try { return sink.pendingForTenant(tenant) } catch { return null }
     },
-    async recoverToCurrent() {
-      await this.retry(true)
-      // A checkpoint whose old manifest cannot be read retains its uncertain outcome.
-      await sink.recoverBackups(async (_binding, entry) => entry)
-      let failed = 0
-      for (const originalAccount of queuedAccounts()) {
-        for (const entry of pendingEvents(originalAccount)) {
-          if (entry.user.tenantId !== tenant) continue
-          try {
-            const tokens = local ? undefined : reader()
-            const service = new AuditStorageService({ storageAccountName: account, fetch,
-              provisionContainer: local, accessToken: tokens ? await tokens.storage() : "" })
-            const moved = originalAccount === account ? entry : {
-              ...entry, details: { ...entry.details, originalAccount: entry.details?.originalAccount ?? originalAccount },
-            }
-            if (tokens?.registrationId && entry.job?.producer === "backup-reader" && tokens.registrationId !== entry.job.registrationId) {
-              await service.deliverReaderAsAdmin(moved, { ...actor, id: tokens.auditUser?.id ?? tokens.registrationId })
-            } else await service.deliver(moved)
-            if (originalAccount !== account) acknowledgeEvent(originalAccount, entry.id)
-          } catch { failed++ }
-        }
-      }
-      return { failed }
-    },
-    async retry(all = false) {
-      try {
-        await sink.recoverBackups(async (binding, entry) => {
-          const access = await token(binding.storageAccountName, entry.job?.registrationId)
-          const read = async (folder: string, file = "metadata.json") => {
-            if (!isBackupName(folder)) return new Response(null, { status: 404 })
-            return fetch(`https://${binding.storageAccountName}.blob.core.windows.net/${backupStoragePath(folder + "/" + file)}`, {
-              headers: { Authorization: `Bearer ${access}`, "x-ms-version": "2021-12-02", "x-ms-date": new Date().toUTCString() },
-              signal: AbortSignal.timeout(15000),
-            })
-          }
-          return reconcileBackupAudit(entry, () => read(entry.resource.id), read, folder => read(folder, BACKUP_RUN_RECORD_FILE))
-        })
-        await sink.retry(all)
-      } catch { warn() }
-    },
+    retry: () => enqueue(() => retry()),
+    recoverToCurrent: () => enqueue(recoverToCurrent),
   }
 }

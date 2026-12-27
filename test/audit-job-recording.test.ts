@@ -932,3 +932,34 @@ it("continues after one failed service recovery and identifies the delivering re
   expect(next.pending()).toBe(1)
   expect([...remote.blobs.values()][0]!.body).toContain(replacement)
 })
+
+it("serializes recovery behind an in-flight original-account retry", async () => {
+  const state = memoryStore()
+  const remote = storage()
+  const reader = { mode: "app-only" as const, registrationId: registration, storage: async () => "storage", graph: async () => "" }
+  const first = managedAudit(state, tenantId, storageAccountName, "1.0", fetch, () => reader)
+  const run = { id: randomUUID(), tenantId, storageAccountName, status: "Completed" as const,
+    progress: 100, progressMessage: "", log: [], startTime: new Date().toISOString() }
+  remote.deny()
+  first.callbacks.onFinished!(run, { tenantId, storageAccountName, clientId: registration }, reader)
+  await new Promise(resolve => setImmediate(resolve))
+  remote.allow()
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const writes: string[] = []
+  const next = managedAudit(state, tenantId, "newstore", "1.0", async (url, init) => {
+    if (init?.method === "PUT") {
+      writes.push(new URL(String(url)).hostname)
+      if (writes.length === 1) await gate
+    }
+    return fetch(url, init)
+  }, () => reader)
+  const retry = next.retry()
+  await new Promise(resolve => setImmediate(resolve))
+  const recover = next.recoverToCurrent()
+  await new Promise(resolve => setImmediate(resolve))
+  release()
+  await Promise.all([retry, recover])
+  expect(writes).toEqual(["audittest.blob.core.windows.net"])
+  expect(next.pending()).toBe(0)
+})

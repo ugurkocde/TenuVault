@@ -67,6 +67,16 @@ export function queueEvent(account: string, entry: AuditLogEntry): void {
   if (entries.length >= 10000) throw new Error('Audit retry queue is full. Restore storage access before recording more events.')
   write({ ...pending, [account]: [...entries, entry] })
 }
+/** Atomically rebind an explicitly recovered event in the encrypted service outbox. */
+export function moveEvent(from: string, to: string, entry: AuditLogEntry) {
+  const pending = read()
+  const source = pending[from] ?? []
+  const target = pending[to] ?? []
+  if (!source.some(item => item.id === entry.id && item.user.tenantId === entry.user.tenantId)
+    || target.some(item => item.id === entry.id) || target.length >= 10000) throw new Error('Audit retry queue cannot be read')
+  write({ ...pending, [from]: source.filter(item => item.id !== entry.id), [to]: [...target, entry] })
+}
+
 export function acknowledgeEvents(account: string, ids: ReadonlySet<string>): void {
   if (!ids.size) return
   const pending = read()
