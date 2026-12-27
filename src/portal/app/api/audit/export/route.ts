@@ -1,3 +1,4 @@
+import { cloudAuditReader } from "../../../../../main/api/audit-cloud"
 import { auditCompleteness } from "../../../../../main/api/audit-completeness"
 import { LOCAL_STORAGE_PREFIX } from "../../../../../shared/constants"
 import { isGuid } from "../../../../../shared/security"
@@ -183,7 +184,7 @@ export async function POST(request: NextRequest) {
     const excluded = new Set<string>()
     storageService.reportReadGaps = true
     const logs = await storageService.queryAllLogs(auditFilter, excluded)
-    const coverage = await mainAuditSink()?.coverage(tenantId, auditFilter, local)
+    const coverage = await mainAuditSink()?.coverage(tenantId, auditFilter, local, cloudAuditReader(tenantId, storageAccountName, accessToken))
     const meta = { tenantId, exportedAt: new Date().toISOString(), filter: auditFilter, unassignedCount: excluded.size,
       ...storageService.auditRead, ...(coverage ?? { pendingCount: storageService.pendingCount(tenantId) }) }
 

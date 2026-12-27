@@ -234,3 +234,27 @@ it.each(["desktop", "service", "unknown", "never copied", "old copy", "recording
       }
     } finally { setMainAuditSink(undefined); vi.restoreAllMocks() }
   })
+
+it("reads the linked cloud status in page and exports and clears the notice after recovery", async () => {
+  const { AuditSink, setMainAuditSink } = await import("../src/main/api/audit-sink")
+  const { memoryStore } = await import("./helpers")
+  const store = memoryStore()
+  store.set("renderer.tenuvault_cloud_backup_" + TENANT, JSON.stringify({ tenantId: TENANT, linked: true, storageAccount: "store" }))
+  setMainAuditSink(new AuditSink({ store, bind: () => undefined, transport: async () => { throw new Error() } }))
+  let pending = 3
+  storage([])
+  const base = fetch
+  vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) => String(url).includes("cloud-backup-status-")
+    ? Response.json({ Source: "TenuVault Cloud Backup", TenantId: TENANT, AuditCapability: true, AuditPending: pending })
+    : base(url, init))
+  try {
+    const read = async () => (await queryLogs(new NextRequest("http://tenuvault.internal/api/audit/logs", { method: "POST", body: body({ filter }) }))).json()
+    expect((await read()).sources.cloudQueue).toMatchObject({ state: "gap", count: 3 })
+    for (const format of ["csv", "json", "pdf"]) {
+      const result = await exportLogs(new NextRequest("http://tenuvault.internal/api/audit/export", { method: "POST", body: body({ exportOptions: { format, filter } }) }))
+      expect(await result.text()).toContain("Cloud audit delivery gaps: 3")
+    }
+    pending = 0
+    expect((await read()).gaps).toBe(false)
+  } finally { setMainAuditSink(undefined) }
+})

@@ -477,10 +477,10 @@ export function registerMcpTools(server: McpServer, { adapter, activity, diagnos
   }, async (input, ctx) => {
     const since = input.since ? new Date(input.since).toISOString() : undefined
     const eventTypes = Object.values(AuditEventType).find(type => type === input.action?.toUpperCase())
-    const data = await dispatch<{ data: unknown[]; completeness?: string; servicePending?: number | null; pendingCount?: number | null; pendingDurable?: boolean }>(ctx, "/api/audit/logs", {
+    const data = await dispatch<{ data: unknown[]; moreEntries?: boolean; sources?: import("../../shared/audit-coverage").AuditSources; completeness?: string; servicePending?: number | null; pendingCount?: number | null; pendingDurable?: boolean }>(ctx, "/api/audit/logs", {
       filter: { startDate: since, action: eventTypes ? undefined : input.action, eventTypes: eventTypes ? [eventTypes] : undefined, limit: input.limit },
     })
-    return { entries: data.data, completeness: data.completeness, servicePending: data.servicePending, pendingCount: data.pendingCount, pendingDurable: data.pendingDurable,
+    return { entries: data.data, sources: data.sources, moreEntries: data.moreEntries, completeness: data.completeness, servicePending: data.servicePending, pendingCount: data.pendingCount, pendingDurable: data.pendingDurable,
       mcpActivity: activity.recent(ctx.tenantId, input.limit, since, input.action) }
   })
 
