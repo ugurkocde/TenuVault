@@ -443,15 +443,15 @@
     },
     {
       "id": "FV-47",
-      "title": "Review interrupted restore writes",
+      "title": "Review interrupted restores",
       "docsFile": "src/content/docs/restore/limitations.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-47-restore-write-history/c9047753c01417ad/fv-47-restore-write-history.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-47-restore-write-history/c9047753c01417ad/fv-47-restore-write-history-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-47-restore-write-history/c9047753c01417ad/fv-47-restore-write-history.vtt",
-      "transcriptMarkdown": "# Review interrupted restore writes\n\n**00:00:04.000** In Settings, Storage and recovery holds the restore write history for the tenant you choose, newest first.\n\n**00:00:17.267** Uncertain means the response was lost. TenuVault blocks the same write until you resolve it.\n\n**00:00:31.533** If the object exists in the Intune admin center, Confirm applied asks for its object ID. Cancel closes the form without saving.\n\n**00:00:43.867** If it does not exist, Confirm not applied allows another attempt. Only choose it after checking the tenant.\n\n**00:00:52.833** A reconciled write keeps its object ID. Correct applied ID fixes a wrong ID, and Allow a new operation clears the record.\n\n**00:01:08.333** Refresh history reads the journal again, for example after a retry from the restore wizard.\n",
-      "videoSha256": "c9047753c01417adb25c7f7275e5abed52512d84cba8ad1b66ab99ef43df0303",
-      "publishedAt": "2026-12-14T00:19:34.179Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-47-restore-write-history/7b56d43f106d7462/fv-47-restore-write-history.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-47-restore-write-history/7b56d43f106d7462/fv-47-restore-write-history-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-47-restore-write-history/7b56d43f106d7462/fv-47-restore-write-history.vtt",
+      "transcriptMarkdown": "# Review interrupted restores\n\n**00:00:02.400** Open Storage and recovery in Settings.\n\n**00:00:06.000** Find Restore write history.\n\n**00:00:08.967** Look for an uncertain request.\n\n**00:00:12.033** Check this request in the Intune admin center.\n\n**00:00:16.167** If it succeeded, choose Confirm applied.\n\n**00:00:19.900** Provide the object ID from Intune.\n\n**00:00:23.233** Cancel to leave the request unresolved.\n\n**00:00:26.900** If nothing changed, choose Confirm not applied.\n\n**00:00:31.100** Read the warning before allowing a retry.\n\n**00:00:34.900** If you are unsure, cancel.\n\n**00:00:38.067** The uncertain request stays blocked.\n",
+      "videoSha256": "7b56d43f106d7462464be59ccfaac99f03bb31bacb53277ef5efd0c91bbf0864",
+      "publishedAt": "2026-12-27T22:13:57.529Z"
     },
     {
       "id": "FV-48",
