@@ -689,7 +689,7 @@ function AuditPageContent() {
           <div className="space-y-2 text-sm [&:not(:empty)]:mt-4">
             {failures.filter(item => !item.acknowledged).map(item => <div key={item.source} role="alert" className="flex items-center justify-between gap-4 rounded-xl border border-destructive/40 bg-destructive/5 p-4">
               <div><p className="font-medium">{ui("audit.recordingFailed")}</p>
-                <p>{item.source === "windows-service" ? ui("audit.windows") : "TenuVault"} · {ui("audit.count")} {item.count} · {utcTime(item.first)} → {utcTime(item.last)}</p>
+                <p>{/* i18n-ignore: product name */}{item.source === "windows-service" ? ui("audit.windows") : "TenuVault"} · {ui("audit.count")} {item.count} · {utcTime(item.first)} → {utcTime(item.last)}</p>
               </div>
               <Button variant="outline" size="sm" onClick={async () => {
                 try {

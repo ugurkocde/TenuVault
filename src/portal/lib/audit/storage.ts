@@ -690,7 +690,10 @@ export class AuditStorageService {
       const blobXml = blobMatch[0]
       const name = blobXml.match(/<Name>([^<]+)<\/Name>/)?.[1]
       const lastModified = blobXml.match(/<Last-Modified>([^<]+)<\/Last-Modified>/)?.[1]
-      if (!name || !lastModified || !(new Date(lastModified) < cutoffDate)) continue
+      const local = this.credentials.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)
+      if (!name || !lastModified || decodeXml(name).startsWith('retired-service/')) continue
+      const oldFile = new Date(lastModified) < cutoffDate
+      if (!local && !oldFile) continue
       // Detail pages can be staged long before the immutable root becomes visible.
       if (decodeXml(name).startsWith('job-details/')) continue
       let blobUrl: string
@@ -700,6 +703,9 @@ export class AuditStorageService {
       if (!file.ok) throw new Error(`An audit file could not be read (${file.status}); nothing more was deleted.`)
       const data = await file.json().catch(() => null)
       const entries = data?.entries as AuditLogEntry[] | undefined
+      const serviceCopy = local && Array.isArray(entries) && entries.length > 0 &&
+        (file.headers.get('x-ms-meta-service_copy') === '1' || entries.every(entry => entry?.details?.source === 'windows-service'))
+      if (serviceCopy ? !entries!.every(entry => Date.parse(entry.timestamp) < cutoffDate.getTime()) : !oldFile) continue
       const owned = /^producer-tests\//.test(decodeXml(name)) ? typeof data?.tenantId === 'string' && data.tenantId.toLowerCase() === tenant : Array.isArray(entries) && entries.length > 0 && entries.every((entry) => typeof entry?.user?.tenantId === 'string' && entry.user.tenantId.toLowerCase() === tenant)
       if (!owned) {
         kept++
@@ -714,6 +720,10 @@ export class AuditStorageService {
         progress.count += entries?.length ?? 0
         continue
       }
+      // Keep an encrypted, profile-local receipt so another service history copy
+      // cannot republish a deliberately removed event. No event content is retained.
+      if (serviceCopy) await this.putImmutable('retired-service/' + decodeXml(name) + '.marker',
+        { tenantId: tenant }, saved => saved?.tenantId === tenant)
       const conditional = (response: Response) => {
         const etag = response.headers.get("etag")
         return etag ? { ...this.getHeaders(), "If-Match": etag } : this.getHeaders()

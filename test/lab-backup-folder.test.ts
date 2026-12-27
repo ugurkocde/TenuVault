@@ -127,3 +127,24 @@ it("copies service audit pages and roots once per operator without replacing con
   expect((await copyVerifiedBackups(stable, lab, keys, guard, account)).skipped).toBeGreaterThan(0)
   expect(await new LocalBlobStore(lab, keys).list(account, container)).toHaveLength(2)
 })
+
+it("cleans service copies by event date and does not reimport retired roots or pages", async () => {
+  const { handleLocalBlobRequest } = await import("../src/main/storage/blob-emulator")
+  const { AuditStorageService } = await import("../src/portal/lib/audit/storage")
+  const { stable, lab, guard, store } = await setup()
+  const tenantId = account.slice(8)
+  const root = "2020/01/01/audit-log-20200101-event-test.json"
+  const container = "audit-logs"
+  await store.createContainer(account, container)
+  await store.put(account, container, root, Buffer.from(JSON.stringify({ entries: [{ id: "test", timestamp: "2020-01-01T01:00:00Z",
+    user: { tenantId }, details: { source: "windows-service" }, job: { detailPages: 1 } }] })), "application/json")
+  await store.put(account, container, "job-details/2020-01-01/test/0.json", Buffer.from(JSON.stringify({ tenantId, items: [] })), "application/json")
+  await copyVerifiedBackups(stable, lab, keys, guard, account)
+  const operator = new LocalBlobStore(lab, keys)
+  const service = new AuditStorageService({ storageAccountName: account, accessToken: "",
+    fetch: (url, init) => handleLocalBlobRequest(operator, new Request(url, init)) })
+  expect((await service.cleanupOldLogs(tenantId)).deleted).toBe(2)
+  await copyVerifiedBackups(stable, lab, keys, guard, account)
+  expect((await operator.list(account, container)).filter(blob => blob.name.endsWith(".json"))).toHaveLength(0)
+  expect(await store.list(account, container)).toHaveLength(2)
+})
