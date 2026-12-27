@@ -230,6 +230,7 @@ function AuditPageContent() {
   const [coverage, setCoverage] = useState<{ gaps?: boolean; servicePending?: number | null; unreadable?: number }>({})
   const [serviceCopy, setServiceCopy] = useState<string | null>()
   const [copying, setCopying] = useState(false)
+  const [canReadUnassigned, setCanReadUnassigned] = useState(false)
   const [unassignedPage, setUnassignedPage] = useState<number | null>(null)
   const [unassigned, setUnassigned] = useState<AuditLogEntry[] | null>(null)
   const [inventory, setInventory] = useState<{ total: number; unreadable: number }>()
@@ -388,7 +389,7 @@ function AuditPageContent() {
       setServiceIncomplete(!!data.serviceIncomplete)
       setServiceCopy(data.serviceCopiedAt)
       setCoverage({ gaps: data.gaps, servicePending: data.servicePending, unreadable: data.unreadable })
-      if (data.canReadUnassigned) setUnassignedPage(current => current ?? 0)
+      setCanReadUnassigned(!!data.canReadUnassigned)
       setPendingCount(data.pendingCount ?? null)
       setPendingDurable(data.pendingDurable === true)
     } catch (err) {
@@ -971,8 +972,11 @@ function AuditPageContent() {
           )}
         </div>
         </section>
-        {unassignedPage !== null && <details className="rounded-3xl bg-card p-6 text-sm">
-          <summary className="cursor-pointer font-medium">{ui("audit.unassignedHistory")} ({inventory?.total ?? ui("common.unknown")})</summary>
+        {canReadUnassigned && <details className="rounded-3xl bg-card p-6 text-sm" onToggle={event => {
+          if (event.currentTarget.open) setUnassignedPage(current => current ?? 0)
+          else setUnassignedPage(null)
+        }}>
+          <summary className="cursor-pointer font-medium">{ui("audit.unassignedHistory")}{inventory && <> ({inventory.total})</>}</summary>
           {!!inventory?.unreadable && <p role="alert" className="mt-3">{ui("audit.unreadableFiles", { total: inventory.unreadable })}</p>}
           {inventoryError ? <p role="alert">{ui("audit.failedToFetchAuditLogs")}</p> : !unassigned ? <p role="status">{ui("common.loading")}</p> : <>
             <table className="mt-4 w-full table-fixed text-left">
@@ -986,8 +990,8 @@ function AuditPageContent() {
               </tr>)}</tbody>
             </table>
             {(!!unassignedPage || unassigned.length > 50) && <div className="mt-4 flex justify-end gap-2">
-              <Button variant="outline" disabled={!unassignedPage} onClick={() => setUnassignedPage(unassignedPage - 1)}>{ui("common.previous")}</Button>
-              <Button variant="outline" disabled={unassigned.length <= 50} onClick={() => setUnassignedPage(unassignedPage + 1)}>{ui("common.next")}</Button>
+              <Button variant="outline" disabled={!unassignedPage} onClick={() => setUnassignedPage((unassignedPage ?? 0) - 1)}>{ui("common.previous")}</Button>
+              <Button variant="outline" disabled={unassigned.length <= 50} onClick={() => setUnassignedPage((unassignedPage ?? 0) + 1)}>{ui("common.next")}</Button>
             </div>}
           </>}
         </details>}
