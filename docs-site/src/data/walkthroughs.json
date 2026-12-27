@@ -505,16 +505,16 @@
     },
     {
       "id": "FV-52",
-      "title": "Monitor background tasks",
+      "title": "Track a background review",
       "docsFile": "src/content/docs/operations.md",
       "docsSection": "run-a-review-now",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-52-background-tasks/8021cfcfe7974bec/fv-52-background-tasks.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-52-background-tasks/8021cfcfe7974bec/fv-52-background-tasks-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-52-background-tasks/8021cfcfe7974bec/fv-52-background-tasks.vtt",
-      "transcriptMarkdown": "# Monitor background tasks\n\n**00:00:04.000** In Operations, a health review reads every stored backup. The last review found one open finding.\n\n**00:00:16.767** Select Review now. Background activity shows the running task, and you can move on to another page.\n\n**00:00:26.067** When it finishes, the panel marks it done and a notice links to the result.\n\n**00:00:34.967** View results opens the page with the new review. The open finding is resolved.\n\n**00:00:45.700** Hide folds the panel away. Clear removes finished tasks. Failures stay until you dismiss them.\n\n**00:00:57.267** In Settings, Background backups keeps TenuVault running in the tray or menu bar when you close the window.\n",
-      "videoSha256": "8021cfcfe7974becbf3fdeac4f6e1618b864cd531082fda3947d4b70c18190fc",
-      "publishedAt": "2026-12-14T11:24:36.872Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-52-background-tasks/3098d09f4e7f3e8f/fv-52-background-tasks.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-52-background-tasks/3098d09f4e7f3e8f/fv-52-background-tasks-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-52-background-tasks/3098d09f4e7f3e8f/fv-52-background-tasks.vtt",
+      "transcriptMarkdown": "# Track a background review\n\n**00:00:02.400** Check the open finding in Operations.\n\n**00:00:05.933** Start a fresh health review.\n\n**00:00:09.100** Open Settings while the review runs.\n\n**00:00:12.567** Track progress in Background activity.\n\n**00:00:16.167** Look for the completion notice.\n\n**00:00:19.300** Select View results.\n\n**00:00:22.467** The latest review has no open findings.\n",
+      "videoSha256": "3098d09f4e7f3e8f7b73f1c6f507cecdfbe271dcb2420e1b81bcaaa8bbad23fe",
+      "publishedAt": "2026-12-27T22:16:26.202Z"
     },
     {
       "id": "FV-53",
