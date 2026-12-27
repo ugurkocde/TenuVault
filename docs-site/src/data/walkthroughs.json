@@ -659,6 +659,18 @@
       "transcriptMarkdown": "# Create your own app registration\n\n**00:00:02.400** Choose Your own app registration.\n\n**00:00:05.667** Expand What the setup does.\n\n**00:00:08.833** Review how delegated access works.\n\n**00:00:12.167** Check the two setup permissions.\n\n**00:00:15.367** Select Set up with Microsoft sign-in.\n\n**00:00:18.900** Use an admin account in the browser.\n\n**00:00:22.367** TenuVault creates the registration.\n\n**00:00:25.767** Setup grants tenant-wide admin consent.\n\n**00:00:29.433** Wait for Microsoft to accept sign-ins.\n\n**00:00:33.033** Confirm TenuVault can read Intune.\n\n**00:00:36.367** Continue to Storage.\n\n**00:00:39.533** You can now choose where to save backups.\n",
       "videoSha256": "a53e50659cec2a1cf91b1655a70121744f8c8f09642d83f309efd9e152ad20ad",
       "publishedAt": "2026-12-27T22:11:06.650Z"
+    },
+    {
+      "id": "FV-65",
+      "title": "Turn on read-only app sign-in",
+      "docsFile": "src/content/docs/getting-started/app-sign-in.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-65-app-sign-in/25c2112c83a4cf49/fv-65-app-sign-in.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-65-app-sign-in/25c2112c83a4cf49/fv-65-app-sign-in-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-65-app-sign-in/25c2112c83a4cf49/fv-65-app-sign-in.vtt",
+      "transcriptMarkdown": "# Turn on read-only app sign-in\n\n**00:00:02.400** In Settings, open Background backups.\n\n**00:00:05.933** Start with a verified Backup Reader.\n\n**00:00:09.400** Select Use app sign-in.\n\n**00:00:12.567** Review when an admin must sign in.\n\n**00:00:15.900** Confirm to end the admin session.\n\n**00:00:19.167** The Backup Reader now reads this tenant.\n\n**00:00:22.900** Check the tenant under Sign-in.\n\n**00:00:26.033** Verify the administrator is signed out.\n\n**00:00:29.700** Changes still require an administrator.\n",
+      "videoSha256": "25c2112c83a4cf492f6eb4c0202289270ee44643143717bfb18bbe4b55990fd7",
+      "publishedAt": "2026-12-27T22:13:26.073Z"
     }
   ]
 }
