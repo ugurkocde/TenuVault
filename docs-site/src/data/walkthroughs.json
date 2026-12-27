@@ -707,6 +707,18 @@
       "transcriptMarkdown": "# Add groups and devices to Entra ID backups\n\n**00:00:02.400** In Settings, open Services and permissions.\n\n**00:00:06.333** Find the Entra ID section.\n\n**00:00:09.300** Expand Areas and access.\n\n**00:00:12.467** Review which membership IDs are saved.\n\n**00:00:16.067** Turn on Groups.\n\n**00:00:19.233** Confirm Groups is on.\n\n**00:00:22.200** Review which device details are saved.\n\n**00:00:25.800** Turn on Devices.\n\n**00:00:28.967** Confirm Devices is on.\n\n**00:00:31.900** Run a backup to verify read access.\n",
       "videoSha256": "f97536e11df06b90e90ed8a4afc853aabfd71417e3a601fa350aeb38088070c7",
       "publishedAt": "2026-12-27T22:12:13.136Z"
+    },
+    {
+      "id": "FV-69",
+      "title": "Enable Conditional Access backups",
+      "docsFile": "src/content/docs/backups/conditional-access.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-69-conditional-access/fe169a58d9a83690/fv-69-conditional-access.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-69-conditional-access/fe169a58d9a83690/fv-69-conditional-access-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-69-conditional-access/fe169a58d9a83690/fv-69-conditional-access.vtt",
+      "transcriptMarkdown": "# Enable Conditional Access backups\n\n**00:00:02.400** In Settings, open Services and permissions.\n\n**00:00:06.333** Find the Entra ID section.\n\n**00:00:09.300** Expand Areas and access.\n\n**00:00:12.467** Review the three supported types.\n\n**00:00:15.733** Turn on Conditional Access.\n\n**00:00:18.900** Confirm Conditional Access is on.\n\n**00:00:22.167** Backup and restore need separate permissions.\n\n**00:00:26.233** Run a backup to verify read access.\n",
+      "videoSha256": "fe169a58d9a836909ab7e1658ceeb7328af452eb919337a8a939ab5183637af8",
+      "publishedAt": "2026-12-27T22:12:57.979Z"
     }
   ]
 }
