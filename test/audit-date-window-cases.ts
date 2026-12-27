@@ -157,8 +157,8 @@ export function auditDateWindowTests(zone: string, originalTZ: string | undefine
       const csv = await exportLogs(request('export', { exportOptions: { format: 'csv', filter } }))
       expect(csv.status).toBe(200)
       const lines = (await csv.text()).split('\r\n')
-      expect(lines).toHaveLength(7)
-      expect(lines[6]).toContain(timestamp)
+      expect(lines).toHaveLength(8)
+      expect(lines[7]).toContain(timestamp)
     })
 
     it.each([-1, 1])('finds an older local-date file %s day from its timestamp', async (offset) => {

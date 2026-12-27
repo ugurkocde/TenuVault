@@ -10,8 +10,8 @@ vi.mock('react', async original => ({
   useEffect: () => undefined,
   useState: (initial: unknown) => {
     const hook = state.hook++
-    if (hook === 10) return [true, vi.fn()]
-    if (hook === 11) return [{ summary: { totalEvents: 8, successRate: '75%', criticalEvents: 0, securityAlerts: 0 } }, vi.fn()]
+    if (hook === 12) return [true, vi.fn()]
+    if (hook === 13) return [{ summary: { totalEvents: 8, successRate: '75%', criticalEvents: 0, securityAlerts: 0 } }, vi.fn()]
     return [typeof initial === 'function' ? initial() : initial, vi.fn()]
   },
 }))
@@ -37,7 +37,7 @@ it('shows the operation totals without permanently empty security cards', () => 
   expect(html).toContain('Total Events 8')
   expect(html).toContain('Success Rate')
   expect(html).toContain('Success Rate 75%')
-  expect(html).toContain('not a complete Microsoft tenant audit')
+  expect(html).toContain('Actions in the Intune admin center or other tools')
   expect(html).not.toContain('Critical Events')
   expect(html).not.toContain('Security Alerts')
 })
