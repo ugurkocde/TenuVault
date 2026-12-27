@@ -24,8 +24,8 @@ function harness(channel: string, extra = {}) {
     license: { setKey: step("activate"), replaceKey: step("replace"), entitlementToken: () => "test" },
     retryAudit: step("retry"), rendererStorageKey: String, rendererStorageValue: String, connectedTenantIds: () => [id], tenantProfile: () => ({ storageAccountName: "store" }),
     process: { platform: "win32" }, __TV_LAB_BUILD__: false, connectedTenant: String, localStorageAccountName: () => "local",
-    managed: { request: async () => { effects.push("request"); return { status: "saved" } } },
-    appStore: { set: step("persist") }, managedKey: String, ...extra,
+    managed: { connect: step("persist"), request: async () => { effects.push("request"); return { status: "saved" } } },
+    appStore: { set: step("persist") }, ...extra,
   })
   return { invoke: (...args: unknown[]) => callback(null, ...args), effects }
 }

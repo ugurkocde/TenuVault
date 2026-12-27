@@ -5,7 +5,7 @@ import { saveRecoveryIndex, saveServiceKey } from "./managed-backup/export"
 import { launchWorker } from "./managed-backup/launch"
 import { folderTarget } from "./managed-backup/targets"
 import { reviewStoredCopy } from "./managed-backup/copies"
-import { managedKey, ManagedConnections } from "./managed-backup/client"
+import { ManagedConnections } from "./managed-backup/client"
 import { parseBackupName } from "../shared/intune/backup-names"
 import { BlobWriter } from "./backup/blob-writer"
 import { DesktopCopies, checkedS3, copyHoldAlerts, sameCopyLocation } from "./managed-backup/desktop"
@@ -2945,7 +2945,7 @@ async function bootstrap(): Promise<void> {
     }
     if (!["read", "verify", "save", "acknowledge", "cancelRenewal", "recoverAudit", "retryCopies"].includes(action.action)) throw new Error("Unknown shared action")
     const response = await send(action)
-    appStore.set(managedKey(id), "yes")
+    managed.connect(id, response.status)
     return response.status
   })
   const renewManaged = async () => {

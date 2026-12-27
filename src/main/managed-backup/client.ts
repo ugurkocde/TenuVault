@@ -88,6 +88,28 @@ export class ManagedConnections {
     this.store.delete(managedKey(tenant))
   }
 
+  connect(tenant: string, status: ManagedStatus) {
+    if (this.store.get(managedKey(tenant)) === "yes") return
+    this.store.set(managedKey(tenant), "yes")
+    this.observe(tenant, status, false)
+  }
+
+  private observe(tenant: string, status: ManagedStatus, existing: boolean) {
+    try {
+      if (existing && this.store.get(managedKey(tenant)) !== "yes") return
+      const id = tenant.toLowerCase()
+      const facts = auditFacts(this.store)
+      const prior = facts.service(id)
+      facts.observe(id, status, this.lastCopy?.(id, prior?.instance), existing)
+      if (status.auditFailure || status.auditGaps?.length) {
+        const open = facts.gaps(id).filter(row => row.source === "windows-service" && !row.accepted)
+        const latest = open.findLast(row => row.range && row.count !== null)
+        status.auditFailure = latest?.range ? { ...latest.range, count: latest.count!, source: "windows-service" } : undefined
+        status.auditGaps = status.auditGaps?.filter(gap => open.some(row => row.id === gap.id))
+      }
+    } catch { /* Do not block a service operation on local recording. */ }
+  }
+
   async request(tenant: string, action: ManagedAction, token: string | null) {
     try {
       if (action.action !== "read") await this.request(tenant, { action: "read" }, null)
@@ -101,18 +123,7 @@ export class ManagedConnections {
       const status = result.status
       if (!compatibleService(status)) throw new Error("Incompatible Windows service. Run Install-TenuVaultService.ps1 with -Update.")
       status.desktopVersion = this.desktopVersion
-      try {
-        const id = tenant.toLowerCase()
-        const facts = auditFacts(this.store)
-        const prior = facts.service(id)
-        facts.observe(id, status, this.lastCopy?.(id, prior?.instance), this.usedService(id))
-        if (status.auditFailure || status.auditGaps?.length) {
-          const open = facts.gaps(id).filter(row => row.source === "windows-service" && !row.accepted)
-          const latest = open.findLast(row => row.range && row.count !== null)
-          status.auditFailure = latest?.range ? { ...latest.range, count: latest.count!, source: "windows-service" } : undefined
-          status.auditGaps = status.auditGaps?.filter(gap => open.some(row => row.id === gap.id))
-        }
-      } catch { /* Do not block a service operation on local recording. */ }
+      this.observe(tenant, status, true)
       return result
     } catch (error) {
       if (error instanceof ServiceDisconnected) this.disconnect(tenant, error instanceof GroupAccessLost)

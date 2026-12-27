@@ -178,3 +178,22 @@ it("marks prior use on upgrade and stops showing accepted service damage in sett
   expect(next?.auditGaps).toEqual([])
   expect(facts.gaps(tenant)).toHaveLength(2)
 })
+
+it("ignores cancelled joins and observes the first committed service connection", async () => {
+  const store = memoryStore()
+  const status = { revision: 1, serviceVersion: "1", protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA,
+    auditPending: 2 } as ManagedStatus
+  const client = new ManagedConnections(store, "", "1", async () => ({ status }))
+  const facts = auditFacts(store)
+  await client.request(tenant, { action: "read" }, null)
+  client.preview(tenant, randomUUID(), "cancelled")
+  expect(facts.service(tenant)).toBeUndefined()
+  const response = await client.request(tenant, { action: "read" }, null)
+  client.connect(tenant, response.status)
+  expect(store.get(managedKey(tenant))).toBe("yes")
+  expect(facts.service(tenant)).toMatchObject({ connected: true, waiting: 2 })
+  expect(facts.service(tenant)?.inUseBefore).toBeUndefined()
+  client.disconnect(tenant)
+  await client.request(tenant, { action: "read" }, null)
+  expect(facts.service(tenant)?.connected).toBe(false)
+})
