@@ -193,6 +193,54 @@ describe("scheduled documentation", () => {
     expect(read).toHaveBeenCalledTimes(2)
   })
 
+  it("shows a warning once and saves a real PDF for the next eligible backup in the same week", async () => {
+    const { scheduler, restart, enable, backups, read } = setup()
+    await enable({ cadence: "weekly" })
+    backups.push({ ...saturday, status: "CompletedWithWarnings" })
+    await scheduler.reconcile(tenant, false, saturday.id)
+    expect(scheduler.status(tenant).last).toMatchObject({ outcome: "skipped", message: expect.stringMatching(/completed with warnings/) })
+    expect(read).not.toHaveBeenCalled()
+    const actual = await vi.importActual<typeof import("../src/main/documentation/render")>("../src/main/documentation/render")
+    vi.mocked(renderDocument).mockImplementationOnce(actual.renderDocument)
+    backups.push(sunday)
+    await restart().reconcile(tenant)
+    expect(read).toHaveBeenCalledOnce()
+    const [name] = await readdir(folder)
+    const bytes = await readFile(join(folder, name!))
+    expect(bytes.toString("ascii", 0, 5)).toBe("%PDF-")
+    expect(bytes.toString("ascii").trimEnd()).toMatch(/%%EOF$/)
+    expect(scheduler.status(tenant).last).toMatchObject({ outcome: "saved", message: name })
+  })
+
+  it("retires missing failures and notifications only after complete discovery", async () => {
+    const { scheduler, enable, backups, read, api, values, restart } = setup()
+    await enable()
+    backups.push(saturday)
+    read.mockRejectedValueOnce(new Error("Unavailable"))
+    await scheduler.reconcile(tenant)
+    backups.pop()
+    const ledger = () => JSON.parse([...values.values()][0]!)
+    api.mockResolvedValueOnce(Response.json({ backups, unresolved: true }))
+    await restart().reconcile(tenant, false, sunday.id)
+    expect(ledger()).toMatchObject({ failed: [{ id: saturday.id }], pending: [sunday.id] })
+    await restart().reconcile(tenant)
+    expect(ledger()).toMatchObject({ failed: [], pending: [], last: { outcome: "skipped", message: expect.stringMatching(/retention/) } })
+    backups.push(monday)
+    await restart().reconcile(tenant)
+    expect(scheduler.status(tenant).last?.outcome).toBe("saved")
+    expect(await readdir(folder)).toHaveLength(1)
+  })
+
+  it("disables an unreadable saved rule without loading it", async () => {
+    const { scheduler, enable, values } = setup()
+    await enable()
+    values.set([...values.keys()][0]!, "{")
+    expect(() => scheduler.status(tenant)).toThrow()
+    await scheduler.configure(tenant, { ...rule, enabled: false })
+    expect(values.size).toBe(0)
+    expect(scheduler.status(tenant).enabled).toBe(false)
+  })
+
   it("keeps a missing completion visible after restart and retries when available", async () => {
     const { scheduler, restart, enable, backups } = setup()
     await enable()
@@ -203,6 +251,29 @@ describe("scheduled documentation", () => {
     expect(scheduler.status(tenant).last?.outcome).toBe("saved")
   })
 
+  it("keeps an unpublished source pending across incomplete scans and publishes it once when it returns", async () => {
+    const { scheduler, enable, backups, api, read, restart, values } = setup()
+    await enable()
+    const [key, json] = [...values][0]!
+    const state = JSON.parse(json)
+    state.publishing = { id: monday.id, name: "TenuVault-" + tenant + "-20260202T120000Z-0123456789abcdef0123.pdf",
+      digest: digestOf(pdf), bucket: monday.runId }
+    values.set(key, JSON.stringify(state))
+    for (let scan = 0; scan < 2; scan++) {
+      api.mockResolvedValueOnce(Response.json({ backups, unresolved: true }))
+      await restart().reconcile(tenant)
+      const ledger = JSON.parse(values.get(key)!)
+      expect(ledger.pending).toEqual([monday.id])
+      expect(ledger.publishing).toBeUndefined()
+    }
+    backups.push(monday)
+    await restart().reconcile(tenant)
+    await restart().reconcile(tenant)
+    expect(scheduler.status(tenant).last?.outcome).toBe("saved")
+    expect(read).toHaveBeenCalledOnce()
+    expect(await readdir(folder)).toHaveLength(1)
+  })
+
   it("recognizes the published bytes after interruption before recording success", async () => {
     const { scheduler, enable, backups, read, restart, values } = setup()
     await enable()
@@ -210,7 +281,10 @@ describe("scheduled documentation", () => {
     await scheduler.reconcile(tenant)
     const [key, json] = [...values][0]!
     const state = JSON.parse(json)
-    state.publishing = { ...state.files.pop(), bucket: state.done.pop() }
+    state.publishing = { ...state.files.pop(), bucket: state.done.pop(), id: monday.id }
+    state.pending = [monday.id]
+    state.failed = [{ id: monday.id, attempts: 1, bucket: monday.runId }]
+    backups.pop()
     delete state.last
     values.set(key, JSON.stringify(state))
     await restart().reconcile(tenant)

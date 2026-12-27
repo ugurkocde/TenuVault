@@ -6,6 +6,7 @@ import { allows, PlanRequired, type Plan } from "../../shared/plans"
 import { isGuid } from "../../shared/security"
 import { assertStorageAccountName } from "../../shared/storage-account"
 import { localStorageAccountName } from "../../shared/constants"
+import { mainAuditSink } from "../api/audit-sink"
 import { operationAudit } from "../api/operation-audit"
 import { canRead, type FeatureDeps, type TenantProfile } from "../features/deps"
 import { isLocalAccount, withRouteTenant } from "../storage/blob-emulator"
@@ -41,6 +42,7 @@ interface Ticket {
   identity: string
   generatedAt: string
   hash: string
+  pendingAtPreview: number | null
   partial: boolean
   expires: number
 }
@@ -50,6 +52,16 @@ const purpose = (request: Request): Purpose => "frameworks" in request ? "eviden
 const paid = { compare: "changeReports", schedule: "scheduledDocumentation", evidence: "periodEvidence" } as const
 const one = z.string().refine(isGuid)
 const stale = () => new DocumentationError("The tenant, plan or source changed. Preview the report again.")
+
+// Queue state describes the preview instant. A background delivery before Save
+// must not invalidate an otherwise identical set of retained facts.
+function previewQueue(request: Request) {
+  if ("frameworks" in request) {
+    try { return mainAuditSink()?.pendingForTenant(request.tenantId) ?? null }
+    catch { /* Queue state remains unknown. */ }
+  }
+  return null
+}
 
 /** The renderer holds only a one-use capability and section counts. Resolve the
  * source again after the native dialog closes and compare to the user's preview. */
@@ -100,7 +112,7 @@ export class DocumentationService {
     return this.io.deps.withTenantConnection ? this.io.deps.withTenantConnection(tenantId, run) : run()
   }
 
-  private async assemble(request: Request, binding: Binding, generatedAt: string, signal: AbortSignal) {
+  private async assemble(request: Request, binding: Binding, generatedAt: string, signal: AbortSignal, pendingAtPreview: number | null) {
     const { deps, appStore } = this.io
     return this.sources(binding, signal, async ({ storage, audit }) => {
       const read = async (id: string, folders?: string[]) => {
@@ -110,7 +122,7 @@ export class DocumentationService {
       }
       if ("frameworks" in request) {
         const { sources, incomplete } = await sourceHistory(deps, request.tenantId)
-        const result = await buildEvidence({ request, generatedAt, sources, deps, storage, appStore, audit, read })
+        const result = await buildEvidence({ request, generatedAt, pendingAtPreview, sources, deps, storage, appStore, audit, read })
         if (incomplete) {
           result.document.warnings.push("Some backup history could not be verified and is excluded.")
           const coverage = JSON.parse(result.files["coverage.json"]!)
@@ -146,12 +158,13 @@ export class DocumentationService {
       const pending = new Map<string, Ticket>()
       for (const [index, request] of requests.entries()) {
         const binding = bindings[index]!
-        const result = await this.assemble(request, binding, generatedAt, signal)
+        const pendingAtPreview = previewQueue(request)
+        const result = await this.assemble(request, binding, generatedAt, signal, pendingAtPreview)
         const { document } = result
         const handle = randomUUID()
         const partial = documentPartial(document)
         const hash = digestOf(JSON.stringify(result))
-        pending.set(handle, { request, generatedAt, hash, identity: binding.identity, partial, expires: this.io.deps.now().getTime() + 15 * 60_000 })
+        pending.set(handle, { request, generatedAt, pendingAtPreview, hash, identity: binding.identity, partial, expires: this.io.deps.now().getTime() + 15 * 60_000 })
         previews.push({ handle, partial, capturedAt: document.capturedAt, backupId: document.backupId, warnings: document.warnings,
           sections: document.sections.map(({ items, ...facts }) => ({ ...facts, count: facts.observations?.count ?? items.length })) })
       }
@@ -206,7 +219,7 @@ export class DocumentationService {
         const path = await this.io.destination("TenuVault-" + tenant + "-" + label + "." + format, format)
         if (!path) { record("cancelled"); return { saved: false } }
         const binding = await this.check(ticket, signal)
-        const result = await this.assemble(request, binding, ticket.generatedAt, signal)
+        const result = await this.assemble(request, binding, ticket.generatedAt, signal, ticket.pendingAtPreview)
         if (digestOf(JSON.stringify(result)) !== ticket.hash) throw stale()
         // The existing branding preference is machine-wide. A customer evidence ZIP
         // must never inherit another customer's logo or prepared-by field.

@@ -48,6 +48,7 @@ function* content(doc: TenantDocument, theme: BrandTheme, title: string): Genera
   }
   section = "Coverage"
   yield line("heading", "Coverage")
+  yield line("note", "Complete covers documented fields only. Other captured properties may be omitted.")
   const count = doc.sections.reduce((n, s) => n + (s.observations?.count ?? s.items.length), 0)
   const unit = doc.sections.some(s => s.observations) ? "Observations" : "Items"
   yield line("summary", `Sections: ${doc.sections.length}     ${unit}: ${count}`)

@@ -1,3 +1,4 @@
+import { graphUserPolicy, graphWorkloadPolicy } from "./fixtures/directory-graph-v1"
 import { afterEach, expect, it, vi } from "vitest"
 import { resolve } from "node:path"
 import { projectSections } from "../src/main/documentation/projection"
@@ -149,4 +150,87 @@ it("marks malformed CA targets partial and never resolves ambiguous names", asyn
   expect(policy.status).toBe("partial")
   expect(JSON.stringify(policy)).toContain("g (name not captured)")
   expect(JSON.stringify(policy)).not.toContain(canary)
+})
+
+const blockPolicy = {
+  id: "p", state: "enabled", ...graphUserPolicy,
+  grantControls: {
+    operator: "OR", builtInControls: ["block"], termsOfUse: [], customAuthenticationFactors: [],
+    "authenticationStrength@odata.context": canary, authenticationStrength: null,
+  },
+  sessionControls: null,
+}
+
+it("accepts v1 user and workload policy shapes without treating empty properties or OData metadata as controls", async () => {
+  const section = (await run({ ConditionalAccessPolicies: [
+    blockPolicy, { ...blockPolicy, id: "w", ...graphWorkloadPolicy, sessionControls: { newer: null, extras: [], empty: {} } },
+  ] })).sections[0]!
+  expect(section.status).toBe("complete")
+  expect(JSON.stringify(section)).toContain("ServicePrincipalsInMyTenant")
+  expect(JSON.stringify(section)).not.toContain(canary)
+})
+
+it("shows flow restrictions, insider risk, custom factor counts and session details alongside a block", async () => {
+  const section = (await run({ ConditionalAccessPolicies: [{
+    ...blockPolicy,
+    conditions: {
+      ...graphUserPolicy.conditions, users: { includeUsers: ["All"] },
+      authenticationFlows: { transferMethods: "deviceCodeFlow, authenticationTransfer" }, insiderRiskLevels: "elevated",
+    },
+    grantControls: { ...blockPolicy.grantControls, customAuthenticationFactors: [canary] },
+    sessionControls: {
+      disableResilienceDefaults: false, continuousAccessEvaluation: { mode: "strictLocation" },
+      signInFrequency: { isEnabled: true, type: "hours", value: 4, authenticationType: "primaryAndSecondaryAuthentication", frequencyInterval: "timeBased" },
+      cloudAppSecurity: { isEnabled: true, cloudAppSecurityType: "blockDownloads" },
+    },
+  }] })).sections[0]!
+  expect(section.status).toBe("complete")
+  const item = section.items[0]!
+  expect(item.assignments).toContain("Include users · All")
+  expect(Object.fromEntries(item.fields.map(f => [f.label, f.value]))).toMatchObject({
+    "Authentication flows · Transfer methods": "deviceCodeFlow, authenticationTransfer",
+    "Insider risk levels": "elevated", "Grant control": "block", "Custom authentication factors (count)": "1",
+    "Continuous access evaluation mode": "strictLocation", "Disable resilience defaults": "false",
+    "Sign in frequency authentication type": "primaryAndSecondaryAuthentication", "Sign in frequency value": "4",
+    "Cloud app security type": "blockDownloads",
+  })
+  expect(JSON.stringify(section)).not.toContain(canary)
+})
+
+it("flags undocumented CA restrictions on the item and section without printing keys or values", async () => {
+  const unknown = { [canary + "Password"]: { secret: canary } }
+  const changes: Item[] = [
+    { conditions: { ...blockPolicy.conditions, ...unknown } },
+    { conditions: { ...blockPolicy.conditions, authenticationFlows: { transferMethods: canary } } },
+    { conditions: { ...blockPolicy.conditions, users: { includeUsers: ["All"], [canary]: false } } },
+    { grantControls: { ...blockPolicy.grantControls, ...unknown } },
+    { sessionControls: { [canary]: 0 } },
+    { sessionControls: { continuousAccessEvaluation: { mode: "disabled", ...unknown } } },
+    { conditions: { ...blockPolicy.conditions, authenticationFlows: {} } },
+    { conditions: { ...blockPolicy.conditions, applications: {} } },
+    { conditions: null }, { sessionControls: canary },
+  ]
+  for (const change of changes) {
+    const section = (await run({ ConditionalAccessPolicies: [{ ...blockPolicy, ...change }] })).sections[0]!
+    expect(section.status).toBe("partial")
+    expect(section.warnings).toHaveLength(1)
+    expect(JSON.stringify(section.items)).toContain("Policy scope or controls may be incomplete.")
+    expect(JSON.stringify(section)).not.toContain(canary)
+  }
+})
+
+it("distinguishes captured, withheld and absent names while keeping inventory coverage informational", async () => {
+  const section = (await run({ DeviceConfigurations: [
+    { id: "p", displayName: "Win <Prod> policy", cameraBlocked: true, usbBlocked: false, assignments: [], [canary]: canary, privateKey: canary },
+    { id: "q", displayName: "Bearer " + canary, assignments: [] }, { id: "r", assignments: [] },
+  ] })).sections[0]!
+  expect(section.status).toBe("complete")
+  expect(section.warnings).toEqual([])
+  expect(section.items.map(i => i.name)).toEqual(["Win <Prod> policy", "Name withheld", "Name not captured"])
+  expect(section.items[0]?.fields).toEqual([
+    { label: "Camera blocked", value: "true" }, { label: "USB blocked", value: "false" },
+    { label: "Top-level properties omitted", value: "2" },
+  ])
+  expect(section.items[1]?.fields).toContainEqual({ label: "Coverage", value: "Inventory only" })
+  expect(JSON.stringify(section)).not.toMatch(/NEVER_PRINT_X92|privateKey/)
 })

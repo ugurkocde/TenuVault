@@ -4,7 +4,7 @@ const protection = "pinRequired minimumPinLength maximumPinRetries fingerprintBl
 const script = "runAsAccount runAs32Bit enforceSignatureCheck runAsRoot retryCount"
 const compliance = "passwordRequired passwordMinimumLength passwordExpirationDays passwordMinutesOfInactivityBeforeLock passwordPreviousPasswordBlockCount storageRequireEncryption secureBootEnabled codeIntegrityEnabled bitLockerEnabled firewallEnabled antivirusRequired antiSpywareRequired osMinimumVersion osMaximumVersion scheduledActionsForRule"
 export const inventoryFields = new Map(Object.entries({
-  DeviceConfigurations: compliance + " omaSettings qualityUpdatesDeferralPeriodInDays featureUpdatesDeferralPeriodInDays driversExcluded qualityUpdatesPaused featureUpdatesPaused",
+  DeviceConfigurations: compliance + " cameraBlocked usbBlocked bluetoothBlocked screenCaptureBlocked storageBlockRemovableStorage wiFiBlocked factoryResetBlocked omaSettings qualityUpdatesDeferralPeriodInDays featureUpdatesDeferralPeriodInDays driversExcluded qualityUpdatesPaused featureUpdatesPaused",
   ConfigurationPolicies: "platforms technologies settingCount",
   GroupPolicyConfigurations: "definitionValues",
   ImportedAdmxFiles: "status",
@@ -95,5 +95,7 @@ export const enumValues = new Set((
   "mfa compliantDevice domainJoinedDevice approvedApplication compliantApplication passwordChange block AND OR " +
   "low medium high hidden unknownFutureValue browser mobileAppsAndDesktopClients exchangeActiveSync other " +
   "internalGuest b2bCollaborationGuest b2bCollaborationMember b2bDirectConnectUser otherExternalUser serviceProvider enumerated " +
+  "deviceCodeFlow authenticationTransfer minor moderate elevated easSupported windowsPhone riskRemediation verifiedID " +
+  "primaryAndSecondaryAuthentication secondaryAuthentication mcasConfigured monitorOnly blockDownloads strictEnforcement strictLocation " +
   "everyTime timeBased days hours always never reportOnly"
 ).toLowerCase().split(" "))

@@ -25,14 +25,16 @@ const incomplete = "Some captured details were incomplete or unsupported."
 const hidden = "Value withheld"
 const object = (v: unknown): Item | undefined => v && typeof v === "object" && !Array.isArray(v) ? v as Item : undefined
 const id = (v: unknown) => typeof v === "string" && v.length <= 256 && /^[a-z0-9][a-z0-9_.:-]*$/i.test(v) && redactMcpPayload(v) !== REDACTED ? v : ""
-const text = (v: unknown) => {
+const text = (v: unknown, name = false) => {
   if (typeof v !== "string" || v.length > 1024) return ""
   const value = v.replace(/[\p{Cc}\p{Cs}\p{Bidi_Control}\u2028\u2029\ufffe\uffff]/gu, " ").replace(/\s+/gu, " ").trim()
-  if (redactMcpPayload(value) === REDACTED || /[<>{}]|:\/\/|(?:password|token|secret|key|authorization)\s*[:=]|[a-z0-9+/]{64}/i.test(value)) return ""
+  // The renderers escape literal name tags. Keep rejecting markup, payloads and credentials.
+  const checked = name ? value.replace(/<[a-z][a-z0-9_-]{0,30}>/gi, " ") : value
+  if (redactMcpPayload(value) === REDACTED || /[<>{}]|:\/\/|(?:password|token|secret|key|authorization)\s*[:=]|[a-z0-9+/]{64}/i.test(checked)) return ""
   return [...value].length > 160 ? [...value].slice(0, 159).join("") + "…" : value
 }
 const lookupKey = (key: string) => isGuid(key) ? key.toLowerCase() : key
-const named = (v: Item) => text(v.displayName) || text(v.name)
+const named = (v: Item) => text(v.displayName, true) || text(v.name, true) || ([v.displayName, v.name].some(n => typeof n === "string" && n.trim()) ? "Name withheld" : "")
 const token = (v: unknown) => typeof v === "string" && v.length <= 160 && /^[a-z0-9, ]+$/i.test(v) && v.split(",").every(s => enumValues.has(s.trim().toLowerCase())) ? v : ""
 function scalar(v: unknown) {
   if (v === null) return "Unset"
@@ -100,7 +102,7 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
       return "Identifier not captured"
     }
     const reference = names === roles || names === apps
-    const resolved = text(names?.get(lookupKey(target)))
+    const resolved = text(names?.get(lookupKey(target)), true)
     return resolved ? `${resolved} (${target}${reference ? ", reference name v1" : ""})` : `${target} (name not captured)`
   }
   function values(label: string, value: unknown) {
@@ -112,7 +114,8 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     if (Array.isArray(value)) each(value, show)
     else show(value)
   }
-  for (const path of inventoryFields.get(folder)?.split(" ") ?? []) {
+  const paths = inventoryFields.get(folder)?.split(" ") ?? []
+  for (const path of paths) {
     if (!path) continue
     const value = path.split(".").reduce<unknown>((parent, part) => object(parent)?.[part], source)
     if (Array.isArray(value)) field(humanize(path) + " (count)", String(value.length))
@@ -173,53 +176,128 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
   }
 
   if (folder === "ConditionalAccessPolicies") {
-    const conditions = object(source.conditions)
-    const grant = object(source.grantControls)
-    for (const key of ["users", "applications", "clientApplications", "locations", "platforms", "devices"]) {
-      if (conditions?.[key] != null && !object(conditions[key])) warn(incomplete)
+    let limited = false
+    const unsupported = () => {
+      limited = true
+      warn(incomplete)
     }
-    if (source.grantControls != null && !grant) warn(incomplete)
-    if (!conditions || !["enabled", "disabled", REPORT_ONLY].includes(id(source.state))) warn(incomplete)
+    // Validate each container where it is consumed. Never print unrecognized keys or values.
+    function container(value: unknown, keys: string): Item | undefined {
+      if (value == null) return
+      const record = object(value)
+      if (!record) {
+        unsupported()
+        return
+      }
+      const known = keys.split(" ")
+      for (const [property, v] of Object.entries(record)) {
+        if (known.includes(property) || /^(?:authenticationStrength)?@odata\.(context|type|id|etag)$/.test(property)) continue
+        if (v == null || v === "" || (typeof v === "object" && !Object.keys(v).length)) continue
+        unsupported()
+        break
+      }
+      return record
+    }
+    function option(label: string, value: unknown) {
+      if (value == null) return
+      const show = (v: unknown) => {
+        const shown = token(v)
+        if (!shown || /unknownFutureValue/i.test(shown)) unsupported()
+        field(label, shown || hidden)
+      }
+      if (Array.isArray(value)) each(value, show)
+      else show(value)
+    }
+    const conditions = container(source.conditions, "users applications clientApplications locations platforms devices authenticationFlows clientAppTypes signInRiskLevels userRiskLevels servicePrincipalRiskLevels insiderRiskLevels agentIdRiskLevels")
+    const grant = container(source.grantControls, "operator builtInControls termsOfUse customAuthenticationFactors authenticationStrength")
+    const controls = {
+      signInFrequency: ["type", "value", "frequencyInterval", "authenticationType"],
+      persistentBrowser: ["mode"], cloudAppSecurity: ["cloudAppSecurityType"],
+      applicationEnforcedRestrictions: [], secureSignInSession: [], continuousAccessEvaluation: ["mode"],
+    }
+    const session = container(source.sessionControls, "disableResilienceDefaults " + Object.keys(controls).join(" "))
+    if (!conditions || (!grant && !session) || !["enabled", "disabled", REPORT_ONLY].includes(id(source.state))) unsupported()
     field("State", source.state === REPORT_ONLY ? "Report-only" : token(source.state) || "Unknown")
-    const targets = (parent: Item | undefined, property: string, names?: Names) => {
+    const targets = (parent: Item | undefined, property: string, names?: Names, label = humanize(property)) => {
       if (parent?.[property] == null) return
-      each(parent[property], v => assign(humanize(property) + " · " + (specials.has(id(v)) ? id(v) : ref(v, names))))
+      each(parent[property], v => assign(label + " · " + (specials.has(id(v)) ? id(v) : ref(v, names))))
     }
-    const users = object(conditions?.users)
-    const applications = object(conditions?.applications)
-    const clients = object(conditions?.clientApplications)
+    const users = container(conditions?.users, "includeUsers excludeUsers includeGroups excludeGroups includeRoles excludeRoles includeGuestsOrExternalUsers excludeGuestsOrExternalUsers")
+    const applications = container(conditions?.applications, "includeApplications excludeApplications includeUserActions includeAuthenticationContextClassReferences applicationFilter")
+    const clients = container(conditions?.clientApplications, "includeServicePrincipals excludeServicePrincipals servicePrincipalFilter")
+    const locations = container(conditions?.locations, "includeLocations excludeLocations")
+    const platforms = container(conditions?.platforms, "includePlatforms excludePlatforms")
+    const devices = container(conditions?.devices, "deviceFilter")
+    const populated = (v: unknown) => Array.isArray(v) && v.length > 0
+    if (![users?.includeUsers, users?.includeGroups, users?.includeRoles, clients?.includeServicePrincipals].some(populated)
+      && !users?.includeGuestsOrExternalUsers && !clients?.servicePrincipalFilter) unsupported()
+    if (![applications?.includeApplications, applications?.includeUserActions, applications?.includeAuthenticationContextClassReferences].some(populated)
+      && !applications?.applicationFilter) unsupported()
     for (const action of ["exclude", "include"]) {
       targets(users, action + "Users")
       targets(users, action + "Groups", refs.Groups)
       targets(users, action + "Roles", roles)
       targets(applications, action + "Applications", apps)
       targets(clients, action + "ServicePrincipals")
-      targets(object(conditions?.locations), action + "Locations", refs.Locations)
-      values(humanize(action + "Platforms"), object(conditions?.platforms)?.[action + "Platforms"])
-      const guests = object(users?.[action + "GuestsOrExternalUsers"])
+      targets(locations, action + "Locations", refs.Locations)
+      option(humanize(action + "Platforms"), platforms?.[action + "Platforms"])
+      const guestLabel = humanize(action + "GuestsOrExternalUsers")
+      const guests = container(users?.[action + "GuestsOrExternalUsers"], "guestOrExternalUserTypes externalTenants")
       if (guests) {
         const guestTypes = token(guests.guestOrExternalUserTypes)
-        assign(humanize(action + "GuestsOrExternalUsers") + (guestTypes ? " · " + guestTypes : ""))
-        const tenants = object(guests.externalTenants)
-        values("External tenant scope", tenants?.membershipKind)
-        targets(tenants, "members")
+        if (!guestTypes) unsupported()
+        assign(guestLabel + " · " + (guestTypes || hidden))
+        const tenants = container(guests.externalTenants, "membershipKind members")
+        option(guestLabel + " · External tenant scope", tenants?.membershipKind)
+        targets(tenants, "members", undefined, guestLabel + " · Members")
       }
     }
     targets(applications, "includeUserActions")
     targets(applications, "includeAuthenticationContextClassReferences", refs.Context)
-    for (const property of ["clientAppTypes", "signInRiskLevels", "userRiskLevels", "servicePrincipalRiskLevels"]) values(humanize(property), conditions?.[property])
-    for (const [label, filter] of [["Device", object(conditions?.devices)?.deviceFilter], ["Application", applications?.applicationFilter], ["Workload", clients?.servicePrincipalFilter]] as const) {
-      if (filter) field(label + " filter", (token(object(filter)?.mode) || "Unknown") + " · rule withheld")
+    for (const property of ["clientAppTypes", "signInRiskLevels", "userRiskLevels", "servicePrincipalRiskLevels", "insiderRiskLevels", "agentIdRiskLevels"]) option(humanize(property), conditions?.[property])
+    const flows = container(conditions?.authenticationFlows, "transferMethods")
+    if (flows && !token(flows.transferMethods)) unsupported()
+    option("Authentication flows · Transfer methods", flows?.transferMethods)
+    for (const [label, filter] of [["Device", devices?.deviceFilter], ["Application", applications?.applicationFilter], ["Workload", clients?.servicePrincipalFilter]] as const) {
+      const setting = container(filter, "mode rule")
+      if (setting) {
+        const mode = setting.mode === "exclude" || setting.mode === "include" ? setting.mode : "Unknown"
+        if (mode === "Unknown" || !setting.rule) unsupported()
+        field(label + " filter", mode + " · rule withheld")
+      }
     }
-    values("Grant operator", grant?.operator)
-    values("Grant control", grant?.builtInControls)
+    option("Grant operator", grant?.operator)
+    option("Grant control", grant?.builtInControls)
     targets(grant, "termsOfUse", refs.Terms)
-    if (grant?.authenticationStrength) field("Authentication strength", ref(object(grant.authenticationStrength)?.id, refs.Strength))
-    const session = object(source.sessionControls)
-    for (const control of ["signInFrequency", "persistentBrowser", "cloudAppSecurity", "applicationEnforcedRestrictions", "disableResilienceDefaults", "secureSignInSession"]) {
-      const setting = object(session?.[control])
-      values(humanize(control), setting?.isEnabled ?? session?.[control])
-      if (setting) for (const property of ["mode", "type", "value", "frequencyInterval"]) values(humanize(control + "." + property), setting[property])
+    if (grant?.customAuthenticationFactors != null) {
+      if (!Array.isArray(grant.customAuthenticationFactors)) unsupported()
+      else if (grant.customAuthenticationFactors.length) field("Custom authentication factors (count)", String(grant.customAuthenticationFactors.length))
+    }
+    const strength = container(grant?.authenticationStrength, "id displayName description createdDateTime modifiedDateTime policyType requirementsSatisfied allowedCombinations combinationConfigurations")
+    if (strength) field("Authentication strength", ref(strength.id, refs.Strength))
+    function flag(label: string, value: unknown) {
+      if (value == null) return
+      if (typeof value !== "boolean") unsupported()
+      else field(label, String(value))
+    }
+    flag("Disable resilience defaults", session?.disableResilienceDefaults)
+    for (const [control, properties] of Object.entries(controls)) {
+      const setting = container(session?.[control], ["isEnabled", ...properties].join(" "))
+      if (!setting) continue
+      if (control === "continuousAccessEvaluation" ? !token(setting.mode) : setting.isEnabled == null) unsupported()
+      flag(humanize(control), setting.isEnabled)
+      for (const property of properties) {
+        const label = humanize(property === "cloudAppSecurityType" ? property : control + "." + property)
+        const value = setting[property]
+        if (property !== "value") option(label, value)
+        else if (typeof value === "number" && Number.isSafeInteger(value)) field(label, String(value))
+        else if (value != null) unsupported()
+      }
+    }
+    if (limited) {
+      // Keep the caveat before any block control, even on a truncated policy.
+      if (item.fields.length >= LIMIT) item.fields.pop()
+      item.fields.unshift({ label: "Coverage", value: "Policy scope or controls may be incomplete." })
     }
   }
 
@@ -276,6 +354,17 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     const definition = id(row?.definitionId)
     field("Setting " + (definition || "unknown"), definition && !isSecretKey(definition) && row?.isEncrypted !== true ? scalar(row?.value) || hidden : hidden)
   })
+  if (folder !== "ConditionalAccessPolicies") {
+    // Count only top-level properties. Never expose the names of omitted keys.
+    const shown = new Set(["id", "name", "displayName", ...paths.map(path => path.split(".")[0])])
+    if (item.assignments.length) shown.add("assignments")
+    if (folder === "ConfigurationPolicies" || folder === "ComplianceSettingsPolicies") shown.add("settings")
+    if (folder === "Groups") shown.add("groupTypes")
+    if (folder === "AuthenticationMethodsPolicy") shown.add("authenticationMethodConfigurations")
+    const omitted = Object.keys(source).filter(k => !k.includes("@odata.") && !shown.has(k)).length
+    if (omitted) field("Top-level properties omitted", String(omitted))
+    else if (!item.fields.length) field("Coverage", "Inventory only")
+  }
   return item
 }
 

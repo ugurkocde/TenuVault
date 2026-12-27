@@ -19,6 +19,7 @@ export interface EvidenceInput {
   request: EvidenceRequest
   sources: DocumentSource[]
   generatedAt: string
+  pendingAtPreview?: number | null
   storage: DocumentStorage
   deps: FeatureDeps
   read: (backupId: string) => Promise<TenantDocument>
@@ -30,6 +31,9 @@ export const iso = (ms: number) => new Date(ms).toISOString()
 export const day = 86_400_000
 export function check(value: unknown): asserts value {
   if (!value) throw new DocumentationError("Invalid or corrupt evidence source. Check the retained history.")
+}
+export function capacity(value: unknown): asserts value {
+  if (!value) throw new DocumentationError("Evidence exceeds the export limit. Choose a shorter period or fewer frameworks.")
 }
 export function time(value: string) {
   check(
@@ -67,7 +71,7 @@ export class Chapter {
         this.warnings.add("Conflicting copies of an event were found. Only the first observation is shown.")
       return
     }
-    check(this.rows.length < 20_000)
+    capacity(this.rows.length < 100_000)
     this.seen.set(row.id, hash)
     this.rows.push(row)
   }
@@ -75,6 +79,8 @@ export class Chapter {
 export class Period {
   start: number
   end: number
+  readonly cutoff: number
+  readonly requestedEnd: number
   tenant: string
   constructor(readonly input: EvidenceInput) {
     const { request } = input
@@ -82,12 +88,15 @@ export class Period {
     this.tenant = request.tenantId.toLowerCase()
     this.owner(input.storage.tenantId)
     this.start = time(request.start)
-    this.end = time(request.end) + day
+    this.requestedEnd = time(request.end) + day
+    this.cutoff = time(input.generatedAt)
+    if (this.start > this.cutoff) throw new DocumentationError("Choose a period that has already started.")
+    this.end = Math.min(this.requestedEnd, this.cutoff + 1)
     check(
       iso(this.start).slice(0, 10) === request.start &&
-        iso(this.end - day).slice(0, 10) === request.end &&
+        iso(this.requestedEnd - day).slice(0, 10) === request.end &&
         this.end > this.start &&
-        this.end - this.start <= 366 * day,
+        this.requestedEnd - this.start <= 366 * day,
     )
   }
   owner(id: string) {
@@ -101,18 +110,19 @@ export class Period {
     check(typeof id === "string" && id.length && id.length <= 1024)
     return sha(this.tenant + "/" + id)
   }
-  load<T>(chapter: Chapter, key: string, domain = false, label = domain ? key : chapter.label): T | undefined {
+  load<T>(chapter: Chapter, key: string, domain = false, label = domain ? key : chapter.label, whenMissing?: T): T | undefined {
     let raw
     try {
       raw = domain ? this.input.deps.records.evidenceSnapshot(key, this.tenant) : this.input.appStore?.get(key)
     } catch {
       raw = undefined
     }
+    if (raw === null && whenMissing !== undefined) return whenMissing
     if (raw == null) {
       chapter.warnings.add(raw === null ? label + " has no retained source." : label + " could not be accessed.")
       return
     }
-    check(raw.length <= 24_000_000)
+    capacity(raw.length <= 24_000_000)
     try {
       const data = JSON.parse(raw)
       check(data !== null && typeof data === "object")
@@ -333,7 +343,7 @@ export function nativeHistory(p: Period) {
           continue
         }
         for (const observation of observations) {
-          check(checks.length < 50_000)
+          capacity(checks.length < 50_000)
           const { assignment, policyId, actualValue, settingId, result, assessmentStatus } = observation
           const known = settings?.has(settingId)
           const scalar = known && typeof actualValue === "string" && /^(?:true|false|-?\d{1,8})$/.test(actualValue)
@@ -351,7 +361,8 @@ export function nativeHistory(p: Period) {
         }
       }
       for (const c of result.controls) {
-        check(controls.length < 50_000 && typeof c.control.id === "string" && /^[\w.:() /-]{1,128}$/.test(c.control.id))
+        capacity(controls.length < 50_000)
+        check(typeof c.control.id === "string" && /^[\w.:() /-]{1,128}$/.test(c.control.id))
         controls.push({
           framework: id,
           control: c.control.id,

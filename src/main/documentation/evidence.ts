@@ -3,7 +3,7 @@ import JSZip from "jszip"
 import type { DocumentSection, DocumentSource, TenantDocument } from "../../shared/documentation"
 import { isBackupName, isFailedItemBackup } from "../../shared/intune/backup-names"
 import { auditHistory, intuneHistory } from "./evidence-audit"
-import { Chapter, Period, check, governance, iso, nativeHistory, sha, time, type EvidenceInput } from "./evidence-history"
+import { Chapter, Period, capacity, check, governance, iso, nativeHistory, sha, time, type EvidenceInput } from "./evidence-history"
 import { compareDocuments } from "./compare"
 
 type Evidence = { document: TenantDocument; files: Record<string, string> }
@@ -24,7 +24,7 @@ async function snapshots(p: Period, eligible: DocumentSource[]) {
       p.input.storage.signal.throwIfAborted()
       let doc = cache.get(source.id)
       if (!doc) {
-        check(cache.size < 6)
+        capacity(cache.size < 6)
         doc = await p.input.read(source.id)
         p.owner(doc.tenantId)
         check(doc.backupId === source.id && !doc.unverified)
@@ -82,7 +82,7 @@ export async function buildEvidence(input: EvidenceInput): Promise<Evidence> {
   const p = new Period(input)
   const { storage, request, generatedAt, sources } = input
   storage.signal.throwIfAborted()
-  check(sources.length <= 10_000 && request.frameworks.length <= 32)
+  capacity(sources.length <= 10_000 && request.frameworks.length <= 32)
   const { chapters, controls, checks } = nativeHistory(p)
   const retained = governance(p)
   const runs = new Chapter(
@@ -94,6 +94,7 @@ export async function buildEvidence(input: EvidenceInput): Promise<Evidence> {
   for (const s of sources.toSorted((a, b) => time(a.capturedAt) - time(b.capturedAt) || a.id.localeCompare(b.id))) {
     check(isBackupName(s.id) && !ids.has(s.id))
     ids.add(s.id)
+    if (time(s.capturedAt) > p.cutoff) continue
     const valid = completed.test(s.status) && !isFailedItemBackup(s.id)
     if (valid) eligible.push(s)
     if (p.inside(s.capturedAt))
@@ -132,12 +133,14 @@ export async function buildEvidence(input: EvidenceInput): Promise<Evidence> {
     ],
     sections: [],
   }
+  if (p.end < p.requestedEnd)
+    document.warnings.push(`Evidence includes activity only through the preview time of ${generatedAt}.`)
   const files: Record<string, string> = {}
   let total = 0
   function save(name: string, value: object) {
     const json = JSON.stringify({ tenantId: p.tenant, generatedAt, version, ...value })
     total += Buffer.byteLength(json)
-    check(total <= limit)
+    capacity(total <= limit)
     files[name + ".json"] = json
   }
   const summary = []
@@ -204,7 +207,8 @@ export async function buildEvidence(input: EvidenceInput): Promise<Evidence> {
   save("coverage", {
     start: request.start,
     end: request.end,
-    endExclusive: iso(p.end),
+    endExclusive: iso(p.requestedEnd),
+    observedEndExclusive: iso(p.end),
     partial: true,
     includeActors: request.includeActors,
     sources: summary,
@@ -218,13 +222,8 @@ export async function buildEvidence(input: EvidenceInput): Promise<Evidence> {
 export async function packEvidence(evidence: Evidence, pdf: Buffer): Promise<{ bytes: Buffer; digest: string }> {
   const { tenantId, generatedAt } = evidence.document
   const files = Object.keys(evidence.files).sort()
-  check(
-    files.length <= 48 &&
-      files.includes("coverage.json") &&
-      files.includes("control-to-source.json") &&
-      pdf.length > 0 &&
-      pdf.length <= limit,
-  )
+  capacity(files.length <= 48 && pdf.length <= limit)
+  check(files.includes("coverage.json") && files.includes("control-to-source.json") && pdf.length > 0)
   check(!files.includes("summary.pdf"))
   const zip = new JSZip()
   const date = new Date("1980-01-01T00:00:00Z")
@@ -235,7 +234,8 @@ export async function packEvidence(evidence: Evidence, pdf: Buffer): Promise<{ b
     if (path !== "summary.pdf") {
       check(typeof bytes === "string")
       size += Buffer.byteLength(bytes)
-      check(/^[a-z0-9-]+\.json$/.test(path) && path !== "manifest.json" && size <= limit)
+      check(/^[a-z0-9-]+\.json$/.test(path) && path !== "manifest.json")
+      capacity(size <= limit)
       const payload = JSON.parse(bytes)
       check(payload.tenantId === tenantId && payload.generatedAt === generatedAt)
     }
@@ -252,6 +252,6 @@ export async function packEvidence(evidence: Evidence, pdf: Buffer): Promise<{ b
   })
   zip.file("manifest.json", manifest, { date })
   const bytes = await zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" })
-  check(bytes.length <= limit)
+  capacity(bytes.length <= limit)
   return { bytes, digest: sha(manifest) }
 }

@@ -10,8 +10,9 @@ import {
   auditArchiveWindow,
 } from "../../shared/intune/audit-archive"
 import { isBackupName } from "../../shared/intune/backup-names"
-import { mainAuditSink } from "../api/audit-sink"
-import { Chapter, check, choice, count, day, iso, type Period, sha, time } from "./evidence-history"
+import { OTHER_TENANT_BACKUP, readOwnedBackup } from "../../portal/lib/policies/backup-owner"
+import { MAX_BACKUP_ARCHIVE_BYTES } from "../../shared/constants"
+import { Chapter, capacity, check, choice, count, day, iso, type Period, sha, time } from "./evidence-history"
 
 function actor(p: Period, name: unknown) {
   if (typeof name !== "string" || !name.trim()) return { actorAvailable: false }
@@ -25,11 +26,14 @@ export async function auditHistory(p: Period) {
     "Missing or empty storage cannot establish continuous coverage. Service and cloud queues were not contacted.",
   )
   // AuditSink.coverage repairs damaged queues and migrates legacy markers. Read
-  // only the tenant's persisted gap ledger and the non-mutating queue count.
-  const ledger = p.load<KnownGap[]>(trail, "audit.gaps." + p.tenant, false, "Audit gap ledger")
-  check(ledger === undefined || (Array.isArray(ledger) && ledger.length <= 5000))
+  // only the tenant's persisted gap ledger. It is first created when a gap
+  // occurs, so an absent ledger means no recorded gaps as of the cutoff.
+  const ledger = p.load<KnownGap[]>(trail, "audit.gaps." + p.tenant, false, "Audit gap ledger", [])
+  check(ledger === undefined || Array.isArray(ledger))
+  capacity(!ledger || ledger.length <= 5000)
   const gaps = []
   for (const gap of ledger ?? []) {
+    if (time(gap.noticed) > p.cutoff) continue
     if (gap.range && (time(gap.range.last) < p.start || time(gap.range.first) >= p.end)) continue
     gaps.push({
       id: p.ref(gap.id),
@@ -37,19 +41,14 @@ export async function auditHistory(p: Period) {
       count: gap.count === null ? null : count(gap.count),
       noticed: iso(time(gap.noticed)),
       range: gap.range ? { first: iso(time(gap.range.first)), last: iso(time(gap.range.last)) } : null,
-      acceptedAt: gap.accepted ? iso(time(gap.accepted.at)) : null,
+      acceptedAt: gap.accepted && time(gap.accepted.at) <= p.cutoff ? iso(time(gap.accepted.at)) : null,
     })
   }
   if (gaps.length)
     trail.warnings.add(
       `${gaps.length} known recording gaps, including ${gaps.filter((g) => g.acceptedAt).length} acknowledged.`,
     )
-  let pending: number | null = null
-  try {
-    pending = mainAuditSink()?.pendingForTenant(p.tenant) ?? null
-  } catch {
-    /* Queue state remains unknown. */
-  }
+  const pending = p.input.pendingAtPreview ?? null
   if (pending !== 0)
     trail.warnings.add(
       pending === null ? "Pending desktop delivery is unknown." : `${pending} desktop events await delivery.`,
@@ -75,16 +74,17 @@ export async function auditHistory(p: Period) {
         trail.warnings.add("One or more audit windows were inaccessible.")
         continue
       }
-      check(entries.length <= 20_000 && excluded.size <= 20_000)
-      windows.push({ ...window, returned: entries.length })
+      capacity(entries.length <= 100_000 && excluded.size <= 100_000)
+      let returned = 0
       for (const e of entries) {
+        const at = time(e.timestamp)
+        if (at < start || at >= end) continue
         if (!e.user.tenantId) {
           excluded.add(e.id)
           continue
         }
         p.owner(e.user.tenantId)
-        const at = time(e.timestamp)
-        if (at < start || at >= end) continue
+        returned++
         trail.add({
           id: p.ref(e.id),
           at: iso(at),
@@ -95,6 +95,7 @@ export async function auditHistory(p: Period) {
           ...actor(p, e.user.name),
         })
       }
+      windows.push({ ...window, returned })
     }
     if (audit.auditRead.unreadable || audit.auditRead.partialRead)
       trail.warnings.add("Some audit storage could not be read.")
@@ -120,34 +121,41 @@ export async function intuneHistory(p: Period, sources: DocumentSource[]) {
   )
   const { storage } = p.input
   let budget = 64 * 1024 * 1024
-  async function bytes(path: string, limit: number) {
-    storage.signal.throwIfAborted()
-    const response = await storage.read(path).catch(() => undefined)
-    storage.signal.throwIfAborted()
-    if (!response?.ok) {
-      intune.warnings.add(response?.status === 404 ? "An archive source was absent." : "An archive source was inaccessible.")
-      return
-    }
+  async function bounded(response: Response, limit: number) {
     const value = await readBytesCapped(response, Math.min(budget, limit))
-    check(value)
+    storage.signal.throwIfAborted()
+    capacity(value)
     budget -= value.length
     return value
   }
+  // The shared resolver may also need the marker of an older backup. Charge
+  // both reads to the same budget, preserving an absent vs unreadable marker.
+  async function ownershipFile(path: string) {
+    storage.signal.throwIfAborted()
+    const response = await storage.read(path).catch(error => {
+      // Preserve the shared resolver's explicit other-tenant refusal for
+      // older encrypted backups, even when the storage read itself fails.
+      if (error instanceof Error && error.name === "FetchApplicationError") throw error
+      return undefined
+    })
+    storage.signal.throwIfAborted()
+    if (!response) return new Response(null, { status: 503 })
+    if (!response.ok) return response
+    return new Response(Buffer.from(await bounded(response, MAX_BACKUP_ARCHIVE_BYTES)))
+  }
   const windows: Array<{ source: string; from: string; to: string; count: number; sha256: string; partial: boolean }> = []
   // A later backup can contain the final days of the requested period.
-  const candidates = sources.filter((s) => time(s.capturedAt) >= p.start && !s.id.startsWith("backup-large-"))
-  if (candidates.length > 48) intune.warnings.add("Only the first 48 eligible archive sources were checked.")
-  for (const source of candidates.slice(0, 48)) {
+  for (const source of sources) {
+    if (time(source.capturedAt) < p.start || source.id.startsWith("backup-large-")) continue
     check(isBackupName(source.id))
-    const data = await bytes(source.id + "/metadata.json", 8 * 1024 * 1024)
-    if (!data) continue
-    let metadata
-    try {
-      metadata = JSON.parse(new TextDecoder("utf8", { fatal: true }).decode(data))
-    } catch {
-      throw new DocumentationError("Corrupt Intune archive metadata.")
+    const result = await readOwnedBackup(ownershipFile, source.id, p.tenant, storage.storageAccountName)
+    storage.signal.throwIfAborted()
+    if (!result.ok && result.error === OTHER_TENANT_BACKUP) throw new DocumentationError("Evidence tenant mismatch.")
+    if (!result.ok || !result.owned || !result.metadata) {
+      intune.warnings.add("An archive source could not be verified and was excluded.")
+      continue
     }
-    p.owner(metadata.TenantId)
+    const metadata = result.metadata
     if (metadata.SourceTenantId !== undefined) p.owner(metadata.SourceTenantId)
     check(metadata.BackupFolder === undefined || metadata.BackupFolder === source.id)
     if (metadata.AuditArchiveWarning === true && time(source.capturedAt) < p.end)
@@ -171,11 +179,12 @@ export async function intuneHistory(p: Period, sources: DocumentSource[]) {
     check(window)
     const from = time(window.from),
       to = time(window.to)
-    if (from >= p.end && !entry.searchIncomplete && !metadata.AuditArchiveClockAhead) break
     if (from >= p.end) continue
     if (to < p.start) continue
-    const raw = await bytes(source.id + "/" + AUDIT_ARCHIVE_FILE, AUDIT_ARCHIVE_MAX_BYTES)
-    if (!raw) throw new DocumentationError("A declared Intune archive could not be verified.")
+    const response = await storage.read(source.id + "/" + AUDIT_ARCHIVE_FILE).catch(() => undefined)
+    storage.signal.throwIfAborted()
+    if (!response?.ok) throw new DocumentationError("A declared Intune archive could not be verified.")
+    const raw = await bounded(response, AUDIT_ARCHIVE_MAX_BYTES)
     check(sha(Buffer.from(raw)) === entry.sha256)
     let archive
     try {
@@ -184,12 +193,11 @@ export async function intuneHistory(p: Period, sources: DocumentSource[]) {
       throw new DocumentationError("Corrupt Intune audit archive.")
     }
     const { value } = archive
-    check(value.length <= 50_000)
+    capacity(value.length <= 100_000)
     const partial =
       metadata.AuditArchivePartial === true ||
       metadata.AuditArchiveClockAhead === true ||
-      entry.searchIncomplete === true ||
-      to < time(source.capturedAt) - 1000
+      entry.searchIncomplete === true
     if (partial) intune.warnings.add("Some archive searches or collection windows may be incomplete.")
     windows.push({ source: source.id, from: iso(from), to: iso(to), count: value.length, sha256: entry.sha256, partial })
     for (const event of value) {

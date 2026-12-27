@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { inflateSync } from "node:zlib"
 import JSZip from "jszip"
 import { describe, expect, it, onTestFinished, vi } from "vitest"
+import { type AuditSink, mainAuditSink, setMainAuditSink } from "../src/main/api/audit-sink"
 import { documentationAction } from "../src/main/documentation/errors"
 import { DocumentationService } from "../src/main/documentation/service"
 import { snapshotHash } from "../src/portal/lib/policies/backup-manifest"
@@ -221,6 +222,23 @@ describe("documentation service", () => {
     await expect(service.evidenceBatch(batch, randomUUID())).rejects.toThrow(PlanRequired)
     expect(api).not.toHaveBeenCalled()
     expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it("keeps the preview queue count when pending events are delivered before saving", async () => {
+    const { service, output, seed } = fixture("msp")
+    const old = mainAuditSink()
+    onTestFinished(() => setMainAuditSink(old))
+    const pendingForTenant = vi.fn(() => 3)
+    setMainAuditSink({ pendingForTenant } as unknown as AuditSink)
+    const preview = await service.evidence(batch[0], randomUUID())
+    expect(pendingForTenant).toHaveBeenCalledWith(TENANT_A)
+    setMainAuditSink(undefined)
+    expect((await service.save(preview.handle, "zip", true)).saved).toBe(true)
+    const zip = await JSZip.loadAsync(output())
+    expect(JSON.parse(await zip.file("coverage.json")!.async("string")).audit.pending).toBe(3)
+    const second = await service.evidence(batch[0], randomUUID())
+    seed(TENANT_A, backupId, "Changed before save")
+    await expect(service.save(second.handle, "zip", true)).rejects.toThrow(stale)
   })
 
   it("exports separate evidence archives with verifiable manifests for both eligible tenants", async () => {

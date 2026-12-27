@@ -6,6 +6,7 @@ import type { EvidenceInput } from "../src/main/documentation/evidence-history"
 import { TenantRecords } from "../src/main/features/records"
 import type { FeatureDeps } from "../src/main/features/deps"
 import type { AuditLogEntry } from "../src/portal/lib/audit/types"
+import { BACKUP_OWNER_FILE, localStorageAccountName, MAX_BACKUP_ARCHIVE_BYTES } from "../src/shared/constants"
 import { AUDIT_ARCHIVE_FILE } from "../src/shared/intune/audit-archive"
 
 const tenantId = "11111111-1111-1111-1111-111111111111"
@@ -232,6 +233,97 @@ describe("retained period evidence", () => {
     expect(JSON.stringify(files)).not.toContain("Secret")
     blobs.set(next + "/" + AUDIT_ARCHIVE_FILE, data + " ")
     await expect(buildEvidence(input)).rejects.toThrow(/corrupt/)
+  })
+
+  it("reaches the last of 200 daily archives without marking ordinary backup duration as a gap", async () => {
+    const { input, blobs } = fixture()
+    input.generatedAt = "2027-01-01T00:00:00Z"
+    input.request.end = "2026-12-31"
+    input.sources.length = 0
+    for (let i = 0; i < 200; i++) {
+      const ms = Date.UTC(2026, 0, i + 1)
+      const from = new Date(ms).toISOString()
+      const to = new Date(ms + 86400_000).toISOString()
+      const id = "backup-" + to.slice(0, 10) + "-000000"
+      input.sources.push({ id, capturedAt: new Date(ms + 86460_000).toISOString(), status: "Success", scheduled: true })
+      const value = i === 199 ? [{ id: "last-event", activityDateTime: to }] : []
+      const window = { from, to, count: value.length }
+      const data = JSON.stringify({ window, value })
+      blobs.set(id + "/metadata.json", JSON.stringify({
+        TenantId: tenantId, Status: "Success", Items: {}, AuditArchive: { ...window, sha256: sha(data) },
+      }))
+      blobs.set(id + "/" + AUDIT_ARCHIVE_FILE, data)
+    }
+    const { files } = await buildEvidence(input)
+    const windows = JSON.parse(files["coverage.json"]!).intune
+    expect(windows).toHaveLength(200)
+    expect(windows[199]).toMatchObject({ partial: false, count: 1 })
+    expect(JSON.parse(files["intune.json"]!).rows).toEqual([expect.objectContaining({ at: windows[199].to })])
+  })
+
+  it("uses the ownership marker or the tenant's local store and refuses conflicting stamps", async () => {
+    const { input, blobs } = fixture()
+    input.sources = [input.sources[1]!]
+    const window = { from: "2026-03-31T00:00:00Z", to: at, count: 0 }
+    const data = JSON.stringify({ window, value: [] })
+    const metadata = { Status: "Success", Items: {}, AuditArchive: { ...window, sha256: sha(data) } }
+    blobs.set(last + "/metadata.json", JSON.stringify(metadata))
+    blobs.set(last + "/" + AUDIT_ARCHIVE_FILE, data)
+    const marker = last + "/" + BACKUP_OWNER_FILE
+    const windows = async () => JSON.parse((await buildEvidence(input)).files["coverage.json"]!).intune
+    expect(await windows()).toHaveLength(0)
+    expect((await buildEvidence(input)).files["intune.json"]).toContain("could not be verified and was excluded")
+    blobs.set(marker, JSON.stringify({ TenantId: tenantId }))
+    expect(await windows()).toHaveLength(1)
+    input.storage.storageAccountName = localStorageAccountName(tenantId)
+    blobs.delete(marker)
+    expect(await windows()).toHaveLength(1)
+    blobs.set(marker, "{")
+    expect(await windows()).toHaveLength(0)
+    blobs.set(marker, JSON.stringify({ TenantId: other }))
+    await expect(windows()).rejects.toThrow(/tenant mismatch/)
+    blobs.set(last + "/metadata.json", JSON.stringify({ ...metadata, TenantId: other }))
+    await expect(windows()).rejects.toThrow(/tenant mismatch/)
+    blobs.set(last + "/metadata.json", JSON.stringify({ ...metadata, TenantId: tenantId, SourceTenantId: other }))
+    await expect(windows()).rejects.toThrow(/tenant mismatch/)
+  })
+
+  it("includes 30,000 valid events and distinguishes capacity from damaged history", async () => {
+    const { input } = fixture()
+    const event = { timestamp: at, user: { tenantId }, eventType: "BACKUP_COMPLETED", result: "SUCCESS" }
+    const events = Array.from({ length: 30_000 }, (_, i) => ({ ...event, id: String(i) } as AuditLogEntry))
+    input.audit = {
+      reportReadGaps: false, auditRead: { unreadable: 0, partialRead: false }, queryAllLogs: async () => events,
+    }
+    const result = await buildEvidence(input)
+    expect(JSON.parse(result.files["trail.json"]!).rows).toHaveLength(events.length)
+    const zip = await JSZip.loadAsync((await packEvidence(result, Buffer.from("%PDF-test"))).bytes)
+    expect(JSON.parse(await zip.file("trail.json")!.async("string")).count).toBe(events.length)
+    input.storage.read = async () => new Response("{}", { headers: { "content-length": String(MAX_BACKUP_ARCHIVE_BYTES + 1) } })
+    await expect(buildEvidence(input)).rejects.toThrow(/Choose a shorter period or fewer frameworks/)
+  })
+
+  it("fixes the observation cutoff at preview even for today's activity and later archives", async () => {
+    const { input, local } = fixture()
+    input.request.end = "2026-04-02"
+    const events = [{ id: "old", timestamp: at, user: { tenantId }, eventType: "BACKUP_COMPLETED", result: "SUCCESS" } as AuditLogEntry]
+    const queryAllLogs = vi.fn(async () => events)
+    input.audit = { reportReadGaps: false, auditRead: { unreadable: 0, partialRead: false }, queryAllLogs }
+    const result = await buildEvidence(input)
+    expect(queryAllLogs).toHaveBeenLastCalledWith(expect.objectContaining({ endDate: new Date(input.generatedAt) }), expect.any(Set))
+    expect(result.document.warnings.join(" ")).toContain(input.generatedAt)
+    expect(JSON.parse(result.files["coverage.json"]!)).toMatchObject({
+      endExclusive: "2026-04-03T00:00:00.000Z", observedEndExclusive: "2026-04-02T00:00:00.001Z",
+    })
+    const later = "2026-04-02T00:00:01.000Z"
+    events.push({ ...events[0]!, id: "new", timestamp: later })
+    input.sources.push({ id: "backup-2026-04-02-000001", capturedAt: later, scheduled: true, status: "Success" })
+    local.set("audit.gaps." + tenantId, JSON.stringify([{ id: "new-gap", source: "desktop", count: 1, noticed: later, range: null }]))
+    expect((await buildEvidence(input)).files).toEqual(result.files)
+    events[0]!.id = "prior-event-changed"
+    expect((await buildEvidence(input)).files["trail.json"]).not.toEqual(result.files["trail.json"])
+    input.request.start = "2026-04-03"
+    await expect(buildEvidence(input)).rejects.toThrow(/already started/)
   })
 
   it("never repairs corrupt history, accepts foreign stamps or exports an empty pack", async () => {

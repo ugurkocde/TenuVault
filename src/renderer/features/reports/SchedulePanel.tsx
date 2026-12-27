@@ -17,6 +17,8 @@ export function SchedulePanel({ tenantId }: { tenantId: string }) {
   const [revision, setRevision] = useState(0)
   useEffect(() => {
     let current = true
+    setSchedule(undefined)
+    setEditing(false)
     setBusy(true)
     setError("")
     bridge.documentation.schedule(tenantId).then(value => {
@@ -42,7 +44,12 @@ export function SchedulePanel({ tenantId }: { tenantId: string }) {
     <h2 className="flex items-center gap-2 text-lg font-medium"><CalendarClock className="size-5" />{ui("documentation.after")}</h2>
     {busy && <p role="status">{ui("common.loading")}</p>}
     {error && <p role="alert">{error}</p>}
-    {!schedule && !busy && <Button className="self-start" onClick={() => setRevision(revision + 1)}>{ui("common.retry")}</Button>}
+    {!schedule && !busy && <div className="flex flex-wrap gap-2">
+      <Button onClick={() => setRevision(revision + 1)}>{ui("common.retry")}</Button>
+      <Button variant="outline" onClick={() => update({ enabled: false, format: "pdf", keep: 12, cadence: "each" })}>
+        {ui("documentation.disable")}
+      </Button>
+    </div>}
     {schedule && <>
       {schedule.enabled && <div role="status" className="break-all rounded-xl bg-gray-50 p-3">
         <p>{schedule.format.toUpperCase()} · {schedule.cadence === "each" ? ui("documentation.each") : schedule.cadence === "weekly" ? ui("settings.weekly") : ui("settings.monthly")} · {ui("documentation.keep")} {schedule.keep}</p>

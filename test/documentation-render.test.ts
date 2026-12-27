@@ -1,7 +1,10 @@
+import type { Item } from "../src/shared/intune/registry"
+import { projectSections } from "../src/main/documentation/projection"
 import { inflateSync } from "node:zlib"
 import { DOMParser } from "@xmldom/xmldom"
 import JSZip from "jszip"
 import { describe, expect, it } from "vitest"
+import { compareDocuments } from "../src/main/documentation/compare"
 import { renderDocument } from "../src/main/documentation/render"
 import type { TenantDocument } from "../src/shared/documentation"
 import { pageStreams } from "./pdf-text"
@@ -63,6 +66,30 @@ function verify(text: string) {
 }
 
 describe("documentation exports", () => {
+  it("prints only changed assignment occurrences even with hundreds of long targets", async () => {
+    const before = fixture()
+    before.sections = before.sections.slice(0, 1)
+    const section = before.sections[0]!
+    section.status = "complete"
+    section.warnings = []
+    const targets = Array.from({ length: 480 }, (_, index) => "Include " + "group".repeat(16) + index)
+    section.items[0]!.assignments = [...targets, "Repeat", "Repeat"]
+    const after = structuredClone(before)
+    after.backupId = "backup-2"
+    after.capturedAt = "2026-01-02T10:00:00Z"
+    const assignments = after.sections[0]!.items[0]!.assignments.reverse()
+    expect(compareDocuments(before, after).sections[1]!.items).toHaveLength(0)
+    assignments.shift()
+    assignments.push("New target")
+    const comparison = compareDocuments(before, after)
+    expect(comparison.sections[1]!.items[0]!.assignments).toEqual(["Added · New target", "Removed · Repeat"])
+    const zip = await JSZip.loadAsync(await renderDocument(comparison, "docx"))
+    const xml = await zip.file("word/document.xml")!.async("string")
+    expect(xml).toContain("Added · New target")
+    expect(xml).toContain("Removed · Repeat")
+    expect(xml).not.toContain(targets[0])
+  })
+
   it("embeds Arimo and preserves long identifiers across pages with first-page warnings", async () => {
     const doc = fixture()
     doc.warnings.push("Settings Catalog — Missing filters")
@@ -128,4 +155,28 @@ describe("documentation exports", () => {
     await expect(pending).rejects.toMatchObject({ name: "AbortError" })
     await expect(renderDocument({ ...doc, tenantName: "x".repeat(30001) }, "docx")).rejects.toThrow(/too large/)
   })
+})
+
+it("renders coverage limits and literal policy names from captured configuration in both exports", async () => {
+  const { sections } = await projectSections({
+    snapshots: new Map<string, Item[]>([["DeviceConfigurations", [
+      { id: "p", displayName: "Win <Prod> policy", cameraBlocked: true, assignments: [], clientSecret: "never-publish" },
+      { id: "q", displayName: "password=never-publish", assignments: [] },
+    ]]]),
+    groupNames: new Map(), signal: new AbortController().signal,
+  })
+  const doc = { ...fixture(), warnings: [], sections }
+  const pdf = extractPdf(await renderDocument(doc, "pdf")).join("\n")
+  const zip = await JSZip.loadAsync(await renderDocument(doc, "docx"))
+  const xml = await zip.file("word/document.xml")!.async("string")
+  expect(xml).not.toContain("<Prod>")
+  const word = new DOMParser().parseFromString(xml, "application/xml").documentElement!.textContent!
+  for (const text of [pdf, word]) {
+    expect(text).toContain("Complete covers documented fields only.")
+    expect(text).toContain("Win <Prod> policy")
+    expect(text).toContain("Name withheld")
+    expect(text).toContain("Camera blocked: true")
+    expect(text).toContain("Top-level properties omitted: 1")
+    expect(text).not.toMatch(/clientSecret|never-publish|Warning:/)
+  }
 })

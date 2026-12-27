@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { z } from "zod"
 import type { DocumentRule, DocumentSchedule, DocumentSource, TenantDocument } from "../../shared/documentation"
+import { BACKUP_WARNINGS_NOTE } from "../../shared/intune/drill"
 import type { FeatureDeps } from "../features/deps"
 import type { KeyValueStore } from "../storage/secure-store"
 import { operationAudit } from "../api/operation-audit"
@@ -29,8 +30,9 @@ interface Saved {
   done: string[]
   failed: { id: string; bucket: string; attempts: number }[]
   skipped: string[]
+  warned?: string[]
   pending: string[]
-  publishing?: { name: string; digest: string; bucket: string }
+  publishing?: { id?: string; name: string; digest: string; bucket: string }
 }
 interface Scheduling {
   deps: FeatureDeps
@@ -120,9 +122,12 @@ export class DocumentationScheduler {
       await outsideBackups(state.directory.path, this.io.backupFolder?.())
       if (await this.io.authorize(tenant) !== state.account || !active()) throw new DocumentationError("Schedule paused.")
     }
+    const setLast = (outcome: "saved" | "failed" | "skipped", message: string) => {
+      state.last = { at: deps.now().toISOString(), outcome, message }
+    }
     const note = (outcome: "saved" | "failed" | "skipped", message: string) => {
       if (!active()) return
-      state.last = { at: deps.now().toISOString(), outcome, message }
+      setLast(outcome, message)
       store.set(key(tenant), JSON.stringify(state))
     }
     // Remember the exact folder even when discovery is temporarily offline.
@@ -139,10 +144,14 @@ export class DocumentationScheduler {
         if (await matchingReport(state.directory, prior.name, prior.digest)) {
           state.done.push(prior.bucket)
           state.failed = state.failed.filter(f => f.bucket !== prior.bucket)
+          state.pending = state.pending.filter(id => id !== prior.id)
           if (state.rule.keep) state.files.push({ name: prior.name, digest: prior.digest })
           delete state.publishing
           note("saved", prior.name)
-        } else delete state.publishing
+        } else {
+          if (prior.id && !state.pending.includes(prior.id)) state.pending.push(prior.id)
+          delete state.publishing
+        }
       }
       const { sources, incomplete } = await sourceHistory(deps, tenant)
       if (sources.length > 10_000) {
@@ -150,7 +159,7 @@ export class DocumentationScheduler {
         return
       }
       const candidates = sources.filter(row => row.scheduled && row.capturedAt >= state.since &&
-        Date.parse(row.capturedAt) <= deps.now().getTime() && /^(success|succeeded|completed)$/i.test(row.status))
+        Date.parse(row.capturedAt) <= deps.now().getTime() && /^(success|succeeded|completed|completedwithwarnings)$/i.test(row.status))
         .sort((a, b) => a.capturedAt.localeCompare(b.capturedAt) || a.id.localeCompare(b.id))
       // At most one successful document per cadence slot. A failed earlier backup
       // does not prevent attempts for later slots or hide a missing source.
@@ -159,13 +168,37 @@ export class DocumentationScheduler {
       state.pending = state.pending.filter(id => !available.has(id))
       const seen = new Set(state.done)
       const skipped = new Set(state.skipped)
-      if (!incomplete) state.skipped = state.skipped.filter(id => available.has(id))
-      const outstanding = state.pending.length > 0
+      const warned = new Set(state.warned)
+      // Only a complete scan can retire missing sources. Report the gap once,
+      // then let subsequent saves stand. Discovery still picks up late arrivals.
+      const missing = !incomplete && (state.pending.length > 0 || state.failed.some(f => !available.has(f.id)))
+      if (!incomplete) {
+        state.pending = []
+        state.failed = state.failed.filter(f => available.has(f.id))
+        state.skipped = state.skipped.filter(id => available.has(id))
+        for (const id of warned) if (!available.has(id)) warned.delete(id)
+      }
+      state.warned = [...warned]
+      const historyGap = "Some backup history could not be read. Check access and retention before retrying."
+      if (missing) setLast("skipped", historyGap)
       store.set(key(tenant), JSON.stringify(state))
+      let newWarning = false
       let attempts = 0
       for (const row of candidates) {
         const bucket = slot(row, state.rule.cadence)
-        if (seen.has(bucket) || (!retry && skipped.has(row.id))) continue
+        if (seen.has(bucket)) continue
+        if (/^completedwithwarnings$/i.test(row.status)) {
+          if (!warned.has(row.id)) {
+            warned.add(row.id)
+            state.warned.push(row.id)
+            state.failed = state.failed.filter(f => f.id !== row.id)
+            // Batch warning-only runs into the next ledger write.
+            newWarning = true
+            setLast("skipped", BACKUP_WARNINGS_NOTE)
+          }
+          continue
+        }
+        if (!retry && skipped.has(row.id)) continue
         const failure = state.failed.find(f => f.id === row.id)
         if (!retry && failure && failure.attempts >= 3) continue
         if (++attempts > 32) { note("skipped", "More backups are waiting for the next sync."); break }
@@ -186,7 +219,7 @@ export class DocumentationScheduler {
           const name = "TenuVault-" + tenant + "-" + row.capturedAt.slice(0, 19).replace(/[-:]/g, "") + "Z-" + hash.slice(0, 20) + "." + state.rule.format
           await validate()
           const digest = digestOf(bytes)
-          state.publishing = { name, digest, bucket }
+          state.publishing = { id: row.id, name, digest, bucket }
           store.set(key(tenant), JSON.stringify(state))
           await publishDocument(join(state.directory.path, name), state.rule.format, bytes, validate, state.directory, store)
           delete state.publishing
@@ -198,7 +231,7 @@ export class DocumentationScheduler {
           if (state.rule.keep) state.files.push({ name, digest })
           const prune = state.files.splice(0, Math.max(0, state.files.length - state.rule.keep))
           // Limit the retained cursor without treating an incomplete scan as a watermark.
-          if (state.done.length > 4096 && !incomplete && !state.failed.length && !outstanding) {
+          if (state.done.length > 4096 && !incomplete && !state.failed.length && !missing) {
             state.done = state.done.slice(-2048)
             state.since = candidates[Math.max(0, candidates.indexOf(row) - 1024)]!.capturedAt
           }
@@ -222,9 +255,10 @@ export class DocumentationScheduler {
           note("failed", "A report could not be saved. Check the backup, destination, file format and plan, then retry.")
         }
       }
-      if (incomplete || outstanding || state.failed.some(f => !available.has(f.id))) {
-        note("skipped", "Some backup history could not be read. Check access and retention before retrying.")
+      if (incomplete || missing) {
+        note("skipped", historyGap)
       } else if (state.failed.length) note("failed", "Some reports were not saved. Check the source and destination, then retry.")
+      else if (newWarning && active()) store.set(key(tenant), JSON.stringify(state))
     } catch { note("failed", "Documentation is paused. Check this tenant's plan and storage connection.") }
   }
 }

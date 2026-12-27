@@ -13,7 +13,7 @@ Use **Reports → Tenant documentation** to show how a tenant was configured whe
 
 Coverage depends on [what the backup captured](/backups/coverage/). The report can show Settings Catalog settings, assignments, Conditional Access rules and selected details from other supported Intune and Entra collections. Some entries show only counts or IDs. Desktop omits secrets and script contents and withholds unsupported values. It never looks up today's configuration to fill historical gaps.
 
-**Complete** applies only to the documented scope. **Partial** means some details are missing, for example after a failed read or a size limit. **Excluded** means the backup omitted that collection by choice. **Unavailable** means Desktop cannot confirm a usable capture. A zero count in an incomplete section cannot establish that the tenant had no such objects.
+**Complete** applies only to the documented scope. **Partial** means some details are missing, for example after a failed read or a size limit. **Excluded** means the backup omitted that collection by choice. **Unavailable** means Desktop cannot confirm a usable capture. An **Inventory only** entry lists an object without its settings. The report flags omitted properties and marks unsupported Conditional Access conditions as partial. A zero count in an incomplete section cannot establish that the tenant had no such objects.
 
 ## Compare two captures
 
@@ -27,13 +27,17 @@ On Pro or Enterprise, open **After scheduled backup** and select **Set up schedu
 
 Desktop uses successful scheduled backups captured after setup. Choose every scheduled backup, or limit output to one report per week or month. The Desktop background scheduler can write reports with the app window closed. For backups run by a provider, Desktop processes eligible backups on the next app sync. Keep the source backups available until then.
 
-Check the last result in **After scheduled backup**. For incomplete coverage, review and export manually. For a failed save, check storage access and the destination, then select **Retry**. After a successful save, Desktop removes older scheduled reports beyond the limit. Backup retention is separate.
+Check the last result in **After scheduled backup**. Desktop skips backups that finish with warnings. For those backups or incomplete coverage, review and export manually. For a failed save, check storage access and the destination, then select **Retry**. After a successful save, Desktop removes older scheduled reports beyond the limit. Backup retention is separate.
 
 ## Period evidence
 
 On Enterprise, open **Reports → Period evidence**. Choose up to 366 days including both dates in UTC, the frameworks and up to 20 covered tenants. Include actor names only if you can share personal data. Select **Preview**, review each tenant's coverage and authorize each ZIP separately. Save each customer's files in a separate location. Evidence summaries use the TenuVault design so a shared branding setting cannot put the wrong logo in a customer archive.
 
+For a period that includes today, the preview time is the cutoff for new events. The pending delivery count is also taken at preview. If a retained observation changes before you save, preview again. In `coverage.json`, `endExclusive` is the requested boundary and `observedEndExclusive` is the cutoff used for the evidence.
+
 Start with `summary.pdf` and `coverage.json`. Check the first and last observations, warnings and distance of each backup from the period boundary. A backup from before the period provides context only. If both boundaries use the same backup, there is no comparison.
+
+Desktop checks retained Intune audit archives, including later backups whose audit windows overlap the period. If the evidence exceeds the export limit, select a shorter period or fewer frameworks.
 
 The ZIP draws on retained records such as saved assessments, change decisions, recovery drills and audit archives. Use `control-to-source.json` to trace the selected controls. Match the source and capability to `technical-checks.json` for the recorded check, assignment state and tenant-specific policy reference. Numeric and Boolean observations may be included. Free text and unknown settings are withheld. Every package is partial. Expired records, disabled collection and unreadable sources leave gaps. Missing records cannot establish that no activity occurred.
 

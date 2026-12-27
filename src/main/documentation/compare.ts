@@ -24,7 +24,6 @@ function values(item: DocumentItem) {
     entries.push(value)
     fields.set(key, entries)
   }
-  fields.set("Assignments", [...item.assignments].sort())
   return fields
 }
 
@@ -35,10 +34,19 @@ function compareItem(before: DocumentItem, after: DocumentItem): DocumentItem | 
   for (const key of new Set([...old.keys(), ...current.keys()])) {
     const a = old.get(key), b = current.get(key)
     if (JSON.stringify(a) === JSON.stringify(b)) continue
-    fields.push({ label: key + " · Before", value: a?.join("\n") ?? "Not captured" })
-    fields.push({ label: key + " · After", value: b?.join("\n") ?? "Not captured" })
+    for (const value of a ?? ["Not captured"]) fields.push({ label: key + " · Before", value })
+    for (const value of b ?? ["Not captured"]) fields.push({ label: key + " · After", value })
   }
-  if (fields.length) return { id: after.id, name: "Changed · " + after.name, fields, assignments: [] }
+  // Count occurrences so reordering is ignored and repeated targets survive.
+  const deltas = new Map<string, number>()
+  for (const target of before.assignments) deltas.set(target, (deltas.get(target) ?? 0) - 1)
+  for (const target of after.assignments) deltas.set(target, (deltas.get(target) ?? 0) + 1)
+  const assignments = []
+  for (const target of [...deltas.keys()].sort()) {
+    const delta = deltas.get(target)!
+    for (let i = 0; i < Math.abs(delta); i++) assignments.push((delta > 0 ? "Added · " : "Removed · ") + target)
+  }
+  if (fields.length || assignments.length) return { id: after.id, name: "Changed · " + after.name, fields, assignments }
 }
 
 function compareSection(folder: string, a?: DocumentSection, b?: DocumentSection): DocumentSection {

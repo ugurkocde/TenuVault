@@ -117,6 +117,17 @@ it("cancels the job on tenant switch and releases a late reply without reusing t
   expect(button("Preview").disabled).toBe(true)
 })
 
+it("offers retry and disable when the saved schedule cannot be loaded", async () => {
+  api.schedule.mockRejectedValue(new Error("Unreadable schedule"))
+  await show("pro")
+  await click(button("Retry"))
+  expect(api.schedule).toHaveBeenCalledTimes(2)
+  await click(button("Disable schedule"))
+  expect(api.configure).toHaveBeenCalledWith("alpha", { enabled: false, format: "pdf", keep: 12, cadence: "each" })
+  expect(button("Set up scheduled reports")).toBeDefined()
+  expect(button("Disable schedule")).toBeUndefined()
+})
+
 it("only configures scheduled output on opt-in with explicit retention and supports retry and disable", async () => {
   await show("pro")
   await click(button("Set up scheduled reports"))

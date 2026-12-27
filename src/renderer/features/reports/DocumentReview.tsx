@@ -13,8 +13,8 @@ export function FormatPicker({ format, onChange }: { format: DocumentFormat; onC
   const ui = useUiText()
   return <label>{ui("notifications.format")}
     <select className={field} value={format} onChange={event => onChange(event.target.value as DocumentFormat)}>
-      <option value="pdf">PDF</option>
-      <option value="docx">Word (.docx)</option>
+      <option value="pdf">{ui("common.pdf")}</option>
+      <option value="docx">{ui("documentation.word")}</option>
     </select>
   </label>
 }
