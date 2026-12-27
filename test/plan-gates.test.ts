@@ -170,7 +170,7 @@ describe("planGuard for frameworks and OpenIntuneBaseline", () => {
     for (const action of ["plan", "fix", "apply", "assignment-plan", "assignment-continue", "retry"]) {
       expect((await community(post({ action }, "/api/cis-remediation")))?.status).toBe(402)
     }
-    for (const action of ["workspace-open", "workspace-load", "cis-sample-pdf"]) {
+    for (const action of ["workspace-open", "workspace-load", "cis-sample-pdf", "cis-setting-names"]) {
       expect(await community(post({ action, frameworkId }))).toBeNull()
     }
     expect(await community(post({ action: "rollback-apply" }, "/api/cis-remediation"))).toBeNull()

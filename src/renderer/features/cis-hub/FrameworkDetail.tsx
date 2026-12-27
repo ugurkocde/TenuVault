@@ -806,13 +806,13 @@ export function FrameworkDetail({ framework, standalone = false, kitImport = fal
   // stale-response rule as a run applies, and without names the raw values stay.
   const shownFindings = cisRun?.findings.length ? cisRun.findings : assessment?.findings
   useEffect(() => {
-    if (!cisAllowed || !credentials?.tenantId || !credentials.appId || !shownFindings?.length) return
+    if (!isCis || !credentials?.tenantId || !credentials.appId || !shownFindings?.length) return
     const runGeneration = cisRunGeneration.current
     const ids = settingDefinitionIdsIn(shownFindings.flatMap(finding => [finding.recommended, ...finding.observed.map(observation => observation.value)]))
     void loadCisSettingNames({ tenantId: credentials.tenantId, appId: credentials.appId }, ids)
       .then(read => { if (mountedRef.current && cisRunGeneration.current === runGeneration) setSettingNames(read) })
       .catch(() => undefined)
-  }, [cisAllowed, credentials?.tenantId, assessment?.runId, cisRun?.findings.length])
+  }, [isCis, credentials?.tenantId, assessment?.runId, cisRun?.findings.length])
   // Actions that open something further down the page bring it into view.
   useEffect(() => {
     if (!scrollTarget) return
