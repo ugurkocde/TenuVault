@@ -67,12 +67,12 @@
       "title": "Restore a policy as a copy",
       "docsFile": "src/content/docs/restore/index.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-06-restore-copy/c48746c8d0ad415d/fv-06-restore-copy.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-06-restore-copy/c48746c8d0ad415d/fv-06-restore-copy-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-06-restore-copy/c48746c8d0ad415d/fv-06-restore-copy.vtt",
-      "transcriptMarkdown": "# Restore a policy as a copy\n\n**00:00:04.000** In Backup & Restore, open Restore and choose the backup to restore from.\n\n**00:00:10.800** Search the backup and select the policy. Community restores one item at a time.\n\n**00:00:21.467** Create copies leaves everything that exists untouched and adds a [Restored] copy.\n\n**00:00:30.367** Review the plan: one new copy, created unassigned next to the current policy.\n\n**00:00:39.300** Before TenuVault first changes a tenant, read and accept the disclaimer once.\n\n**00:00:50.233** The copy is created in Intune. Open it there to check it before you assign it.\n",
-      "videoSha256": "c48746c8d0ad415dc75036413047403ce7faf3a4d39ddfb042f9b0b4a5492948",
-      "publishedAt": "2026-12-14T19:08:05.834Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-06-restore-copy/4d24a1bf2f7a806e/fv-06-restore-copy.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-06-restore-copy/4d24a1bf2f7a806e/fv-06-restore-copy-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-06-restore-copy/4d24a1bf2f7a806e/fv-06-restore-copy.vtt",
+      "transcriptMarkdown": "# Restore a policy as a copy\n\n**00:00:02.400** Choose the latest backup.\n\n**00:00:05.567** Find the policy by name.\n\n**00:00:09.767** Select the policy to restore.\n\n**00:00:12.933** Open the restore options.\n\n**00:00:16.067** Keep Create copies selected.\n\n**00:00:19.033** Check the prefix for the new copy.\n\n**00:00:22.367** Review the restore plan.\n\n**00:00:25.533** Confirm the copy will be unassigned.\n\n**00:00:29.000** Create the copy.\n\n**00:00:32.167** Verify the new copy was created.\n",
+      "videoSha256": "4d24a1bf2f7a806e89246b214384c984eabd86115ba3b8821aec739650680629",
+      "publishedAt": "2026-12-27T22:09:34.122Z"
     },
     {
       "id": "FV-07",
