@@ -208,15 +208,15 @@
     },
     {
       "id": "FV-23",
-      "title": "Manage connected tenants",
+      "title": "Organize connected tenants with tags",
       "docsFile": "src/content/docs/tenants.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-23-connected-tenants/4d23cd6468d4b825/fv-23-connected-tenants.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-23-connected-tenants/4d23cd6468d4b825/fv-23-connected-tenants-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-23-connected-tenants/4d23cd6468d4b825/fv-23-connected-tenants.vtt",
-      "transcriptMarkdown": "# Manage connected tenants\n\n**00:00:04.000** Tenant Management lists every connected tenant with its live counts, backup storage and last sync.\n\n**00:00:14.767** Search by name or domain to find one tenant in a long list.\n\n**00:00:22.933** Use Manage Tags to group tenants, for example by stage or region.\n\n**00:00:35.100** Select tenants to back up or tag several at once. Bulk backup needs the MSP plan.\n\n**00:00:44.833** The tenant switcher picks the tenant every page works on, and connects another tenant.\n\n**00:00:54.067** Remove a tenant to sign out, stop its schedule and free its license slot. Its backups are kept.\n",
-      "videoSha256": "4d23cd6468d4b825e3daf15b0c31b4bf62a93c5afe8abfc269bbe1bdfd4f06b6",
-      "publishedAt": "2026-12-14T00:18:22.437Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-23-connected-tenants/27f938090ee2854c/fv-23-connected-tenants.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-23-connected-tenants/27f938090ee2854c/fv-23-connected-tenants-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-23-connected-tenants/27f938090ee2854c/fv-23-connected-tenants.vtt",
+      "transcriptMarkdown": "# Organize connected tenants with tags\n\n**00:00:02.400** In Tenants, find the Contoso card.\n\n**00:00:05.733** Open the tenant actions menu.\n\n**00:00:08.900** Select Manage Tags.\n\n**00:00:12.067** Add the Compliance tag.\n\n**00:00:15.233** Add the Europe tag.\n\n**00:00:18.400** Review the current tags.\n\n**00:00:21.333** Save the tags.\n\n**00:00:24.467** Verify both tags on the Contoso card.\n",
+      "videoSha256": "27f938090ee2854c53f2a6998f1efdbea2a756e914b4257beb31db6afe0b7402",
+      "publishedAt": "2026-12-27T22:17:46.527Z"
     },
     {
       "id": "FV-26",
