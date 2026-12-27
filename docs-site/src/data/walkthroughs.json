@@ -404,16 +404,16 @@
     },
     {
       "id": "FV-44",
-      "title": "Manage OpenIntuneBaseline assignments",
+      "title": "Review baseline assignments",
       "docsFile": "src/content/docs/baselines/quick-start.md",
       "docsSection": "assignments",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-44-oib-assignments/81667f0a637b9e66/fv-44-oib-assignments.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-44-oib-assignments/81667f0a637b9e66/fv-44-oib-assignments-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-44-oib-assignments/81667f0a637b9e66/fv-44-oib-assignments.vtt",
-      "transcriptMarkdown": "# Manage OpenIntuneBaseline assignments\n\n**00:00:04.000** Open Assignments under Manage and choose the platform. Here, Windows.\n\n**00:00:12.900** Find deployed policies lists the OIB policies in the tenant, each marked as a device or user policy.\n\n**00:00:21.433** Filter on Device, then Select all selects only the policies shown.\n\n**00:00:29.000** The review reads each policy’s current assignments. Add keeps them and adds the groups you choose.\n\n**00:00:39.100** Search for a device group and select it. Each policy shows its assignments now and after the change.\n\n**00:00:52.900** Continue to confirm the change. It backs up the affected policy types first, and nothing changes if that fails.\n",
-      "videoSha256": "81667f0a637b9e6617f00668b8821d8d3d268b972ebff079d1aeaea1797a723d",
-      "publishedAt": "2026-12-14T11:23:58.460Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-44-oib-assignments/173079286c9693a1/fv-44-oib-assignments.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-44-oib-assignments/173079286c9693a1/fv-44-oib-assignments-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-44-oib-assignments/173079286c9693a1/fv-44-oib-assignments.vtt",
+      "transcriptMarkdown": "# Review baseline assignments\n\n**00:00:02.400** Select Windows in Assignments.\n\n**00:00:05.567** Find the policies already deployed.\n\n**00:00:08.967** Filter for device policies.\n\n**00:00:12.133** Select all three device policies.\n\n**00:00:15.400** Review the assignment changes.\n\n**00:00:18.567** Search for a group under Device groups.\n\n**00:00:22.233** Choose Contoso Pilot Devices.\n\n**00:00:25.400** Compare the current and proposed groups.\n\n**00:00:29.133** Continue to the confirmation.\n\n**00:00:32.300** Check the assignment summary.\n\n**00:00:35.300** Back up and assign when ready.\n",
+      "videoSha256": "173079286c9693a1a862e9ec07e5c1a1bc64cfd87d401998fac467ae1c6b965d",
+      "publishedAt": "2026-12-27T22:10:55.904Z"
     },
     {
       "id": "FV-45",
