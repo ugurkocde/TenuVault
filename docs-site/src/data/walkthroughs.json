@@ -139,12 +139,12 @@
       "title": "Run a recovery drill",
       "docsFile": "src/content/docs/restore/recovery-drill.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-17-recovery-drill/b69ece27a0e54b54/fv-17-recovery-drill.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-17-recovery-drill/b69ece27a0e54b54/fv-17-recovery-drill-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-17-recovery-drill/b69ece27a0e54b54/fv-17-recovery-drill.vtt",
-      "transcriptMarkdown": "# Run a recovery drill\n\n**00:00:04.000** In Recovery drill, choose the backup to recover from and where the copies go.\n\n**00:00:12.300** Pick up to 50 Intune items. Each is restored as an unassigned [Drill] copy.\n\n**00:00:28.067** The drill times the restore, reads every copy back and compares it with the backup.\n\n**00:00:39.000** Read what the drill does not prove, and save the PDF log for your recovery plan.\n\n**00:00:47.833** Delete the drill copies. Only the IDs this drill created are removed.\n",
-      "videoSha256": "b69ece27a0e54b54c4a60314ef72fdb735276e67f93003cee43464e4a0dc97ec",
-      "publishedAt": "2026-12-14T19:08:20.265Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-17-recovery-drill/7f680e977a8d7b7c/fv-17-recovery-drill.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-17-recovery-drill/7f680e977a8d7b7c/fv-17-recovery-drill-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-17-recovery-drill/7f680e977a8d7b7c/fv-17-recovery-drill.vtt",
+      "transcriptMarkdown": "# Run a recovery drill\n\n**00:00:02.400** Check the backup for this drill.\n\n**00:00:05.600** Choose which policies to test.\n\n**00:00:08.767** Select the Defender policy.\n\n**00:00:11.933** Add the device lock policy.\n\n**00:00:15.100** Run the drill with unassigned copies.\n\n**00:00:18.633** Verify both copies match the backup.\n\n**00:00:22.100** Use Save PDF log to keep the results.\n\n**00:00:25.633** Remove the test copies.\n\n**00:00:28.800** Confirm the two copies to delete.\n\n**00:00:32.067** Verify that no drill copies remain.\n",
+      "videoSha256": "7f680e977a8d7b7ca529de0ffe872d85ac3699f73c7283fb09eafde94c68e6d8",
+      "publishedAt": "2026-12-27T22:09:54.856Z"
     },
     {
       "id": "FV-18",
