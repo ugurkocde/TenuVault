@@ -44,7 +44,7 @@ const enums: Record<string, readonly string[]> = {
   kind: ['apply', 'rollback'],
   decision: ['created', 'revised', 'reopened', 'acknowledged', 'false-positive'],
 }
-const stableDetails = ['operationId', 'runId', 'backupId', 'backupFolder', 'originRecordId', 'changeSetId', 'rollbackOf', 'recordId', 'adoptionId']
+const stableDetails = ['route', 'operationId', 'runId', 'backupId', 'backupFolder', 'originRecordId', 'changeSetId', 'rollbackOf', 'recordId', 'adoptionId']
 const fixedActions = new Set([
   'Export audit trail', 'Export Intune audit archive', 'Clean up audit trail', 'Write refused',
   'Remove Backup Reader', 'Change service access', 'Change MCP settings', 'Start tenant trial', 'Release license', 'Change shared schedule and retention',

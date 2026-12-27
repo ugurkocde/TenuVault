@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Mevcut Microsoft oturumunuz otomatik olarak kullanılır."
   },
   "audit": {
+    "recordingFailed": "Kayıt başarısız. Bazı kayıtlar kuyruğa alınamadı.",
     "serviceIncomplete": "Hizmet geçmişi eksik. Kurtarma anahtarını kontrol edip yeniden kopyalayın.",
     "recoverExplain": "Bekleyen kayıtlar geçerli depoya gönderilsin mi? Taşınan kayıtlarda özgün hesap belirtilir.",
     "recoverService": "Bekleyen kayıtları kurtar",

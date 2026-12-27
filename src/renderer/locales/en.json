@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Your existing Microsoft session is used automatically."
   },
   "audit": {
+    "recordingFailed": "Recording failed. Some entries could not be queued.",
     "serviceIncomplete": "Service history could not be fully copied. Check the recovery key and copy history again.",
     "recoverExplain": "Send undelivered entries to current storage? Each moved entry names its original account.",
     "recoverService": "Recover waiting entries",

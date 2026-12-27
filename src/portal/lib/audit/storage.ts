@@ -1,7 +1,7 @@
 import { LOCAL_STORAGE_PREFIX } from '../../../shared/constants'
 import { randomUUID } from 'node:crypto'
 import { auditId, mcpExecutionContext, projectEntry, projectItem } from './projection'
-import { acknowledgeEvent, acknowledgeEvents, pendingEvents, queueEvent } from './outbox'
+import { acknowledgeEvent, acknowledgeEvents, pendingEvents, queueEvent, readyForDelivery } from './outbox'
 import { BlobListError, decodeXml, listBlobPages } from '../storage/list'
 import { mapLimit } from '../../../shared/map-limit'
 import { MetadataCache } from '../storage/metadata-cache'
@@ -283,7 +283,7 @@ export class AuditStorageService {
   }
 
   async retryPending(tenantId?: string): Promise<number> {
-    const entries = pendingEvents(this.credentials.storageAccountName)
+    const entries = pendingEvents(this.credentials.storageAccountName).filter(readyForDelivery)
       .filter(entry => !tenantId || (this.credentials.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX) && !entry.user.tenantId) || entry.user.tenantId?.toLowerCase() === tenantId.toLowerCase()).slice(0, 100)
     const saved = new Set<string>()
     let writable = false

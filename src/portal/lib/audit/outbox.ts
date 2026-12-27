@@ -39,6 +39,12 @@ function validEntry(entry: unknown): entry is AuditLogEntry {
 }
 export function pendingEvents(account: string): AuditLogEntry[] { const value = read()[account]; if (value === undefined) return []; if (!Array.isArray(value) || value.some(entry => !validEntry(entry))) throw new Error('Audit retry queue cannot be read'); return value }
 export function queuedAccounts(): string[] { return Object.keys(read()) }
+const minute = (entry: AuditLogEntry) => Math.floor(Date.parse(entry.timestamp) / 60000)
+// A window stays mutable only while it is excluded from all delivery paths.
+export function readyForDelivery(entry: AuditLogEntry): boolean {
+  return entry.action !== 'Write refused' || !entry.details?.route || minute(entry) < Math.floor(Date.now() / 60000)
+}
+
 export function queueEvent(account: string, entry: AuditLogEntry): void {
   const pending = read()
   const entries = pending[account] ?? []
@@ -46,6 +52,17 @@ export function queueEvent(account: string, entry: AuditLogEntry): void {
   if (queued) {
     if (JSON.stringify(projectEntry(queued)) !== JSON.stringify(projectEntry(entry))) throw new Error('An audit event with this ID already exists in the outbox')
     return
+  }
+  if (!readyForDelivery(entry)) {
+    const group = entries.find(item => item.action === entry.action && minute(item) === minute(entry)
+      && item.details?.route === entry.details?.route && item.user.tenantId === entry.user.tenantId
+      && item.user.id === entry.user.id && item.user.email === entry.user.email && item.user.name === entry.user.name)
+    if (group) {
+      group.details = { ...group.details, count: (group.details?.count ?? 1) + 1 }
+      write(pending)
+      return
+    }
+    if (entries.length >= 1000) throw new Error('Audit capacity reserved for operations')
   }
   if (entries.length >= 10000) throw new Error('Audit retry queue is full. Restore storage access before recording more events.')
   write({ ...pending, [account]: [...entries, entry] })

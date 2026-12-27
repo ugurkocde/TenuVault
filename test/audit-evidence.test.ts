@@ -32,7 +32,7 @@ it.each([
     body: JSON.stringify({ tenantId, auditArchiveFormat: "json", clientSecret: "never-stored", backupId: "backup-2026-09-24-120000" }) }))
   expect(response.status).toBe(status)
   const records = pendingEvents("store")
-  expect(records.at(-1)).toMatchObject({ action, user: { tenantId, name: "Operator" }, details: { outcome, count: status >= 400 && status < 500 ? 0 : 5 } })
+  expect(records.at(-1)).toMatchObject({ action, user: { tenantId, name: "Operator" }, details: { outcome, count: action === "Write refused" ? 1 : status >= 400 && status < 500 ? 0 : 5 } })
   expect(JSON.stringify(records)).not.toContain("never-stored")
   if (action !== "Write refused") {
     expect(records[0]?.details?.outcome).toBe("started")
@@ -66,4 +66,25 @@ it("requires a recording decision for security setters shared with imports and o
     if (method === "enabled") continue // read-only
     expect(source.includes(`${owner}.${method} = auditedSetter(`), method).toBe(true)
   }
+})
+
+it("groups repeated write refusals by actor and route and exposes queue failures", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {})
+  let actor = "first"
+  const sink = new AuditSink({
+    bind: tenant => ({ tenantId: tenant, storageAccountName: "store", user: { id: actor, email: "", name: actor } }),
+    transport: async () => { throw new Error("offline") },
+  })
+  setMainAuditSink(sink)
+  const path = "/api/restore-backup"
+  const host = new ApiHost({ guard: () => new Response(null, { status: 403 }), routes: { [path]: { POST: () => new Response() } } })
+  const attempt = () => host.dispatch(new Request("http://tenuvault.internal" + path, { method: "POST", body: JSON.stringify({ tenantId }) }))
+  await attempt()
+  await attempt()
+  actor = "second"
+  await attempt()
+  expect(pendingEvents("store").map(entry => entry.details?.count)).toEqual([2, 1])
+  setAuditOutboxStore({ get: () => null, set: () => { throw new Error("full") }, delete: () => {} })
+  expect((await attempt()).status).toBe(403)
+  expect(sink.recordingFailed(tenantId)).toBe(true)
 })

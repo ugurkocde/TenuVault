@@ -6,7 +6,7 @@ import { mainAuditSink } from "./audit-sink"
 import type { ExecutionMetadata } from "./execution-metadata"
 
 type Outcome = "started" | "succeeded" | "failed" | "partial" | "refused" | "cancelled"
-type Facts = { count?: number; cutoff?: string; format?: string; retentionDays?: number }
+type Facts = { route?: string; count?: number; cutoff?: string; format?: string; retentionDays?: number }
 const warn = () => console.warn("[audit] Audit delivery requires attention")
 
 /** Bind once. Never pass a request payload, response text or exception to the recorder. */

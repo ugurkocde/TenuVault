@@ -180,6 +180,7 @@ function AuditPageContent() {
   const plan = tenantPlan(license)
   const allowed = allowsAuditLog(plan, license?.auditLog)
   const [cleaning, setCleaning] = useState(false)
+  const [recordingFailed, setRecordingFailed] = useState(false)
   const [serviceIncomplete, setServiceIncomplete] = useState(false)
   const [pendingCount, setPendingCount] = useState<number | null>(null)
   const [pendingDurable, setPendingDurable] = useState(false)
@@ -332,6 +333,7 @@ function AuditPageContent() {
       setLastRefresh(new Date())
       setLogs(entries.slice(0, pagination.pageSize))
       setHasMore(entries.length > pagination.pageSize)
+      setRecordingFailed(!!data.recordingFailed)
       setServiceIncomplete(!!data.serviceIncomplete)
       setPendingCount(data.pendingCount ?? 0)
       setPendingDurable(data.pendingDurable === true)
@@ -583,6 +585,7 @@ function AuditPageContent() {
   return (
     <div className="flex-1 p-8">
       <div className="mx-auto max-w-7xl space-y-5">
+        {recordingFailed && <p role="alert">{ui("audit.recordingFailed")}</p>}
         {serviceIncomplete && <p role="alert">{ui("audit.serviceIncomplete")}</p>}
         {pendingCount === null && (lastRefresh || error) && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingAuditEventsCouldNot")}</div>}
         {pendingCount !== null && pendingCount > 0 && <div role="alert" className="rounded-xl bg-amber-50 p-4 text-amber-900">{ui("audit.pendingCountAuditEventS", { pendingCount })}{" "}{pendingDurable ? ui("audit.theyAreKeptEncryptedOn") : ui("audit.theyAreHeldInMemory")}{" "}{ui("audit.refreshThisHistoryToRetry")}</div>}

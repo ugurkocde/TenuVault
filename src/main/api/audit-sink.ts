@@ -6,7 +6,7 @@ import type { KeyValueStore } from '../storage/secure-store'
 import type { BackupRunIdentity } from '../backup/run-history'
 import { AuditEventType, AuditResult, AuditSeverity, type AuditJob, type AuditJobItem, type AuditLogEntry, type AuditUser, type CreateAuditLogInput } from '~/lib/audit/types'
 import { projectEntry, projectItem } from '~/lib/audit/projection'
-import { pendingEvents, queueEvent, queuedAccounts } from '~/lib/audit/outbox'
+import { pendingEvents, queueEvent, queuedAccounts, readyForDelivery } from '~/lib/audit/outbox'
 import { AuditStorageService } from '~/lib/audit/storage'
 import { executionMetadata } from './execution-metadata'
 
@@ -137,6 +137,9 @@ export class AuditSink {
     })
   }
 
+  private readonly failedTenants = new Set<string>()
+  recordingFailed(tenant: string) { return this.failedTenants.has(tenant.toLowerCase()) }
+
   async record(binding: AuditBinding, input: CreateAuditLogInput, stamp?: { id: string; timestamp: string }): Promise<void> {
     const entry = this.entry(binding, input, stamp)
     const checkpoint = { binding: { ...binding, user: entry.user }, entry }
@@ -150,11 +153,14 @@ export class AuditSink {
     else {
       try { queueEvent(binding.storageAccountName, entry) }
       catch (error) {
-        if (!isStandaloneTerminal(entry)) throw error
+        if (!isStandaloneTerminal(entry)) {
+          this.failedTenants.add(binding.tenantId.toLowerCase())
+          throw error
+        }
         this.finishCheckpoint(checkpoint)
       }
     }
-    await this.deliver(binding.storageAccountName, entry)
+    if (readyForDelivery(entry)) await this.deliver(binding.storageAccountName, entry)
   }
 
   private async deliver(account: string, entry: AuditLogEntry): Promise<void> {
@@ -364,10 +370,10 @@ export class AuditSink {
         }
       }
       for (const account of queuedAccounts()) {
-        const pending = pendingEvents(account)
+        const pending = pendingEvents(account).filter(readyForDelivery)
         const offset = (this.retryOffsets.get(account) ?? 0) % Math.max(1, pending.length)
-        this.retryOffsets.set(account, offset + 10)
-        for (const entry of pending.slice(offset, offset + 10)) {
+        this.retryOffsets.set(account, offset + 100)
+        for (const entry of pending.slice(offset, offset + 100)) {
           // Keep outbox evidence until any stale on-disk checkpoint has been removed.
           if (this.checkpoints[entry.id]) continue
           try { await this.deliver(account, entry) } catch { /* A pending event cannot block the next tenant. */ }

@@ -290,6 +290,7 @@
     "yourExistingMicrosoftSessionIs": "Uw bestaande Microsoft-sessie wordt automatisch gebruikt."
   },
   "audit": {
+    "recordingFailed": "Registratie mislukt. Sommige vermeldingen konden niet in de wachtrij worden gezet.",
     "serviceIncomplete": "Servicegeschiedenis onvolledig. Controleer de herstelsleutel en kopieer opnieuw.",
     "recoverExplain": "Wachtende vermeldingen naar de huidige opslag sturen? Elke verplaatste vermelding noemt het oorspronkelijke account.",
     "recoverService": "Wachtende vermeldingen herstellen",
