@@ -358,6 +358,20 @@ describe("PDF exports use the branding of the tenant's plan", () => {
     await expect(printHtmlToPdf("<p>x</p>", print, open(true))).rejects.toThrow("print failed")
     expect(events.at(-1)).toBe("destroy")
     expect(existsSync(dirname(loaded))).toBe(false)
+    for (const phase of ["load", "print"]) {
+      const controller = new AbortController()
+      const page = open(false)(REPORT_WINDOW)
+      const hang = () => {
+        controller.abort()
+        return new Promise<never>(() => {})
+      }
+      if (phase === "load") page.loadFile = path => { loaded = path; return hang() }
+      else page.webContents.printToPDF = hang
+      events.length = 0
+      await expect(printHtmlToPdf("<p>x</p>", print, () => page, controller.signal)).rejects.toMatchObject({ name: "AbortError" })
+      expect(events.filter(event => event === "destroy")).toHaveLength(1)
+      expect(existsSync(dirname(loaded))).toBe(false)
+    }
   })
 
   it("brands native and policy pack PDF exports only for a tenant on Pro or MSP", async () => {

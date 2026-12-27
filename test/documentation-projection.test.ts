@@ -161,6 +161,14 @@ const blockPolicy = {
   sessionControls: null,
 }
 
+it("discloses missing details on legacy strength references without preventing comparisons or schedules", async () => {
+  const section = (await run({ ConditionalAccessPolicies: [{
+    ...blockPolicy, grantControls: { operator: "OR", authenticationStrength: { id: "legacy" } },
+  }] })).sections[0]!
+  expect(section.status).toBe("complete")
+  expect(section.items[0]?.fields).toContainEqual({ label: "Authentication strength details", value: "Not fully captured", coverage: true })
+})
+
 it("keeps an expanded authentication strength complete without treating its Graph metadata as controls", async () => {
   const strength = {
     id: "s", policyType: "builtIn", requirementsSatisfied: "mfa", displayName: "Multifactor authentication",

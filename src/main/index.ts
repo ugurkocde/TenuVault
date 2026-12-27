@@ -1073,7 +1073,7 @@ async function bootstrap(): Promise<void> {
     externalFetch: withNetworkErrors(chromiumFetch),
     get printPdf(): FeatureDeps["printPdf"] {
       if (headless) return undefined
-      return (html, options) => printHtmlToPdf(html, options, (window) => new BrowserWindow(window))
+      return (html, options, signal) => printHtmlToPdf(html, options, (window) => new BrowserWindow(window), signal)
     },
     pdfBranding: (tenantId) => pdfBrandingFor(tenantId),
     appVersion: () => app.getVersion(),

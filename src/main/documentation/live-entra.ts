@@ -109,7 +109,7 @@ export async function collectEntra(reader: LiveReader): Promise<DocumentSection[
         signal.throwIfAborted()
       }
     }
-    const projected = await projectSections({ snapshots, groupNames: new Map(), signal })
+    const projected = await projectSections({ snapshots, groupNames: new Map(), signal, live: true })
     const ca = projected.sections.find(s => s.folder === result.folder)
     if (!ca) throw Error("Conditional Access projection unavailable")
     result.items = ca.items
@@ -125,8 +125,7 @@ export async function collectEntra(reader: LiveReader): Promise<DocumentSection[
         policyType: "Policy type", requirementsSatisfied: "Requirements satisfied", "allowedCombinations[]": "Allowed combination count",
       })
       if (!item) continue
-      if (!Array.isArray(row.allowedCombinations)) warn(result)
-      strengthDetails(row, (label, value) => item.fields.push({ label, value }), () => warn(result))
+      strengthDetails(row, (label, value, meta) => item.fields.push({ label, value, ...meta }), () => warn(result), true)
     }
   })
   inventory("TermsOfUseAgreements", "Terms of use", terms, {

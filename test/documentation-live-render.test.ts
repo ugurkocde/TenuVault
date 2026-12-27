@@ -32,7 +32,8 @@ describe("live configuration documentation", () => {
     const value = "π".repeat(9000) + "<img src='https://invalid'>"
     doc.sections[0]!.items[0]!.fields.push({ label: "Long setting", value })
     const bytes = await renderLiveDocument(doc, "pdf", { companyName: "Example & Co", footerText: "</style>" }, signal,
-      async (html, options) => {
+      async (html, options, printSignal) => {
+        expect(printSignal).toBe(signal)
         expect(options).toMatchObject({ generateDocumentOutline: true, generateTaggedPDF: true, printBackground: true })
         expect(html).toContain("default-src 'none'")
         expect(html).toContain("Example &amp; Co")
@@ -48,7 +49,7 @@ describe("live configuration documentation", () => {
         expect(html).toContain("all supported fields")
         expect(html).toContain("Exclude Pilot")
         expect(html).toContain("policy-42")
-        expect(html).toContain("<td>Enabled</td><td>false</td>")
+        expect(html).toContain("<td>Enabled</td><td>No</td>")
         expect(html).toContain("<td>Grace period</td><td>0</td>")
         return pdf
       })
@@ -62,7 +63,7 @@ describe("live configuration documentation", () => {
     const xml = await zip.file("word/document.xml")!.async("string")
     expect(xml).toContain("all supported fields")
     for (const text of ["東京 &amp; Köln", "Configurations: 1", "Settings: 2", "Assignments: 2", "Access denied",
-      "policy-42", "Enabled: false", "Grace period: 0", "Exclude Pilot", "Device access�&lt;script&gt;"]) expect(xml).toContain(text)
+      "policy-42", "Enabled: No", "Grace period: 0", "Exclude Pilot", "Device access�&lt;script&gt;"]) expect(xml).toContain(text)
     expect(xml).not.toMatch(/SECRET-CANARY|backup|restore|<script|audit/i)
     expect(await zip.file("word/styles.xml")!.async("string")).toContain("w:outlineLvl")
   })

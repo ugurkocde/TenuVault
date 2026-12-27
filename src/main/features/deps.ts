@@ -91,7 +91,7 @@ export interface FeatureDeps {
    */
   arm?: (tenantId: string, request: ArmRequest) => Promise<ArmResponse>
   /** Prints report HTML to PDF in a hidden, locked-down window (report-export.ts). */
-  printPdf?: (html: string, options: OibPrintOptions) => Promise<Uint8Array>
+  printPdf?: (html: string, options: OibPrintOptions, signal?: AbortSignal) => Promise<Uint8Array>
   /** The PDF branding the tenant's plan allows. */
   pdfBranding?: (tenantId: string) => Promise<PdfBranding | undefined>
   /** The running app's version, for evidence records. */

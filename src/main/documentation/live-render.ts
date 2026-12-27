@@ -63,7 +63,8 @@ async function project(doc: LiveDocument, signal: AbortSignal): Promise<LiveRepo
       if (++configurations % 128 === 0) await setImmediate(undefined, { signal })
       const fields: Array<[string, string]> = []
       for (const field of item.fields) {
-        fields.push([clean(field.label), clean(field.value)])
+        const value = field.value === "true" ? "Yes" : field.value === "false" ? "No" : field.value
+        fields.push([clean(field.label), clean(value)])
         if (!field.coverage) settings++
         if (fields.length % 512 === 0) await setImmediate(undefined, { signal })
       }
@@ -136,7 +137,7 @@ export async function renderLiveDocument(doc: LiveDocument, format: DocumentForm
   signal.throwIfAborted()
   let bytes: Buffer
   if (format === "pdf" && printPdf) {
-    bytes = await printLivePdf(data, theme, printPdf)
+    bytes = await printLivePdf(data, theme, printPdf, signal)
   } else {
     // Headless hosts do not supply a Chromium printer.
     const report = { theme, logo, signal, paragraphs: paragraphs(data, theme) }

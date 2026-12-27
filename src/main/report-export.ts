@@ -33,20 +33,34 @@ export type HtmlPrinter = (html: string, options: OibPrintOptions) => Promise<Ui
  * and navigation are denied, the HTML is written to a private temporary folder as a 0600 file and
  * loaded from there, and the window and folder are removed afterwards, also on failure.
  */
-export async function printHtmlToPdf(html: string, options: OibPrintOptions, open: (options: BrowserWindowConstructorOptions) => ReportWindow): Promise<Uint8Array> {
+export async function printHtmlToPdf(html: string, options: OibPrintOptions, open: (options: BrowserWindowConstructorOptions) => ReportWindow,
+  signal?: AbortSignal): Promise<Uint8Array> {
+  signal?.throwIfAborted()
   const folder = await mkdtemp(join(tmpdir(), "tenuvault-report-"))
   let page: ReportWindow | undefined
+  let onAbort: (() => void) | undefined
   try {
+    signal?.throwIfAborted()
     page = open(REPORT_WINDOW)
     page.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
     page.webContents.on("will-navigate", (event) => event.preventDefault())
     const file = join(folder, "report.html")
-    await writeFile(file, html, { encoding: "utf8", mode: 0o600 })
-    await page.loadFile(file)
-    return await page.webContents.printToPDF(options)
+    await writeFile(file, html, { encoding: "utf8", mode: 0o600, signal })
+    signal?.throwIfAborted()
+    // Neither loadFile nor printToPDF accepts an AbortSignal. Release the job
+    // and destroy the window even if Chromium never settles its promise.
+    const aborted = new Promise<never>((_, reject) => {
+      if (!signal) return
+      onAbort = () => reject(signal.reason)
+      signal.addEventListener("abort", onAbort, { once: true })
+    })
+    await Promise.race([page.loadFile(file), aborted])
+    signal?.throwIfAborted()
+    return await Promise.race([page.webContents.printToPDF(options), aborted])
   } finally {
-    page?.destroy()
-    await rm(folder, { recursive: true, force: true }).catch(() => undefined)
+    if (onAbort) signal?.removeEventListener("abort", onAbort)
+    try { page?.destroy() }
+    finally { await rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined) }
   }
 }
 

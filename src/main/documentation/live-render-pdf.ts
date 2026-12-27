@@ -97,7 +97,7 @@ function section(s: Section, index: number) {
   </section>`
 }
 
-export async function printLivePdf(data: LiveReport, theme: BrandTheme, print: NonNullable<FeatureDeps["printPdf"]>) {
+export async function printLivePdf(data: LiveReport, theme: BrandTheme, print: NonNullable<FeatureDeps["printPdf"]>, signal: AbortSignal) {
   const brand = brandName(theme)
   const vars = Object.entries(themeCssVariables(theme)).map(([key, value]) => key + ":" + value).join(";")
   const tenant = shorten(data.tenant, 90)
@@ -133,5 +133,5 @@ export async function printLivePdf(data: LiveReport, theme: BrandTheme, print: N
     pageSize: "A4", printBackground: true, preferCSSPageSize: true, displayHeaderFooter: false,
     generateDocumentOutline: true, generateTaggedPDF: true,
     margins: { top: 19 / 25.4, bottom: 19 / 25.4, left: 16 / 25.4, right: 16 / 25.4 },
-  }))
+  }, signal))
 }

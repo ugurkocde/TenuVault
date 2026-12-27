@@ -31,9 +31,29 @@ describe("live Entra configuration", () => {
     const section = sections.find(s => s.folder === "AuthenticationStrengths")!
     expect(section.status).toBe("complete")
     expect(section.items[0]!.fields).toEqual(expect.arrayContaining([
-      { label: "Allowed combination", value: "FIDO2" }, { label: "Combination restrictions (count)", value: "1" },
+      { label: "Allowed combination", value: "FIDO2" }, expect.objectContaining({ label: "Combination restrictions (count)", value: "1" }),
     ]))
     expect(JSON.stringify(section)).not.toContain("CANARY")
+  })
+
+  it("flags missing or empty live methods and absent restrictions on both strength and policy", async () => {
+    const strengths: Item[] = [
+      { id: "s" }, { id: "s", allowedCombinations: [], combinationConfigurations: [] }, { id: "s", allowedCombinations: ["fido2"] },
+    ]
+    for (const strength of strengths) {
+      const sections = await collectEntra(reader({
+        "identity/conditionalAccess/authenticationStrength/policies": [strength],
+        "identity/conditionalAccess/policies": [{
+          id: "p", state: "enabled", grantControls: { operator: "OR", authenticationStrength: strength },
+          conditions: { users: { includeUsers: ["All"] }, applications: { includeApplications: ["All"] } },
+        }],
+      }))
+      for (const folder of ["AuthenticationStrengths", "ConditionalAccessPolicies"]) {
+        const section = sections.find(s => s.folder === folder)!
+        expect(section.status).toBe("partial")
+        expect(section.items[0]?.fields).toContainEqual({ label: "Authentication strength details", value: "Not fully captured", coverage: true })
+      }
+    }
   })
 
   it("requests beta Conditional Access controls and carries them and targeted role names into both exports", async () => {

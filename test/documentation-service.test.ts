@@ -240,6 +240,28 @@ describe("documentation service", () => {
     expect(readdirSync(dir)).toEqual([])
   })
 
+  it("starts the historical processing timer after the dialog and still enforces preview expiry", async () => {
+    const { service, deps, destination, dir, output } = fixture("pro")
+    const { handle } = await service.preview(request, randomUUID())
+    const timeout = vi.spyOn(AbortSignal, "timeout")
+    onTestFinished(() => timeout.mockRestore())
+    const opened = deps.now().getTime()
+    destination.mockImplementationOnce(async name => {
+      expect(timeout).not.toHaveBeenCalledWith(600_000)
+      deps.now = () => new Date(opened + 11 * 60_000)
+      return join(dir, name)
+    })
+    await service.save(handle, "docx", true)
+    expect(timeout).toHaveBeenCalledWith(600_000)
+    expect(await docxText(output())).toContain("Current app")
+    const another = await service.preview(request, randomUUID())
+    destination.mockImplementationOnce(async name => {
+      deps.now = () => new Date(opened + 27 * 60_000)
+      return join(dir, name)
+    })
+    await expect(service.save(another.handle, "pdf", true)).rejects.toThrow(stale)
+  })
+
   it("prevents publication when a save is cancelled with the dialog open", async () => {
     const { service, destination, dir } = fixture()
     const { handle } = await service.preview(request, randomUUID())

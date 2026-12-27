@@ -232,14 +232,16 @@ export class DocumentationService {
     if (evidence ? format !== "zip" : format !== "pdf" && format !== "docx") throw new DocumentationError("Choose a supported report format.")
     if (ticket.partial && acknowledged !== true) throw new DocumentationError("Review and confirm the coverage warnings first.")
     this.tickets.delete(handle)
-    return this.running(handle, [request.tenantId], async signal => {
+    return this.withJob(handle, [request.tenantId], async (cancellation, startProcessing) => {
       const tenant = request.tenantId
+      let signal = cancellation
       await this.check(ticket, signal)
       const record = operationAudit(tenant, evidence ? "Export period evidence" : "Export tenant documentation", { format }, undefined, evidence ? undefined : request.backupId)
       try {
         const label = evidence ? "evidence-" + request.start + "-" + request.end : (request.compareTo ? "comparison-" : "") + request.backupId
         const path = await this.io.destination("TenuVault-" + tenant + "-" + label + "." + format, format)
         if (!path) { record("cancelled"); return { saved: false } }
+        signal = startProcessing()
         const binding = await this.check(ticket, signal)
         const result = await this.assemble(request, binding, ticket.generatedAt, signal, ticket.pendingAtPreview)
         if (digestOf(JSON.stringify(result)) !== ticket.hash) throw stale()

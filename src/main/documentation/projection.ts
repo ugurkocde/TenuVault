@@ -15,6 +15,7 @@ interface Input {
   snapshots: Map<string, Item[]>
   groupNames: Map<string, string>
   signal: AbortSignal
+  live?: boolean
 }
 type Catalog = Awaited<ReturnType<typeof loadSettingsCatalog>>
 type Names = Map<string, string>
@@ -73,9 +74,16 @@ const methods = new Set((
   "federatedSingleFactor federatedMultiFactor qrCodePin"
 ).split(" "))
 
-export function strengthDetails(source: Item, field: (label: string, value: string, meta?: { countOf: string; empty?: true }) => void,
-  unsupported: () => void) {
+export function strengthDetails(source: Item, field: (label: string, value: string, meta?: Omit<DocumentItem["fields"][number], "label" | "value">) => void,
+  unsupported: () => void, live: boolean) {
   const combinations = source.allowedCombinations
+  const restrictions = source.combinationConfigurations
+  // Older snapshots can contain only the strength reference. Keep it
+  // comparable, but disclose the gap. A live read should return both lists.
+  if (!Array.isArray(combinations) || !combinations.length || !Array.isArray(restrictions)) {
+    field("Authentication strength details", "Not fully captured", { coverage: true })
+    if (live) unsupported()
+  }
   if (source["allowedCombinations@odata.nextLink"] || source["combinationConfigurations@odata.nextLink"]) unsupported()
   if (Array.isArray(combinations)) {
     if (combinations.length > LIMIT) unsupported()
@@ -85,7 +93,6 @@ export function strengthDetails(source: Item, field: (label: string, value: stri
       field("Allowed combination", modes.sort().map(mode => mode === "fido2" ? "FIDO2" : humanize(mode)).join(" + "))
     }
   } else if (combinations != null) unsupported()
-  const restrictions = source.combinationConfigurations
   if (Array.isArray(restrictions)) {
     field("Combination restrictions (count)", String(restrictions.length), {
       countOf: "Combination restrictions", ...(!restrictions.length && { empty: true }),
@@ -98,7 +105,7 @@ function references(input: Input) {
   return {
     Groups: from("Groups"), Locations: from("NamedLocations"), Strength: from("AuthenticationStrengths"),
     Terms: from("TermsOfUseAgreements"), Context: from("AuthenticationContexts"), Filters: from("AssignmentFilters"),
-    Assignments: input.groupNames, Apps: from("Apps"), RoleTemplates: from("DirectoryRoleTemplates"),
+    Assignments: input.groupNames, Apps: from("Apps"), RoleTemplates: from("DirectoryRoleTemplates"), live: !!input.live,
   }
 }
 type References = ReturnType<typeof references>
@@ -156,7 +163,7 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     }
   }
   if (Array.isArray(source.omaSettings)) field("OMA values", hidden, { coverage: true })
-  if (folder === "AuthenticationStrengths") strengthDetails(source, field, () => warn(incomplete))
+  if (folder === "AuthenticationStrengths") strengthDetails(source, field, () => warn(incomplete), refs.live)
   if (folder === "BuiltInRoleAssignments") field("Role permissions", "Not fully captured", { coverage: true })
   if (folder === "Groups" && Array.isArray(source.groupTypes)) {
     if (source.groupTypes.length > LIMIT) warn(truncated)
@@ -327,7 +334,7 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     const strength = container(grant?.authenticationStrength, "id displayName description createdDateTime modifiedDateTime policyType requirementsSatisfied allowedCombinations combinationConfigurations")
     if (strength) {
       referenceField("Authentication strength", strength.id, refs.Strength)
-      strengthDetails(strength, field, unsupported)
+      strengthDetails(strength, field, unsupported, refs.live)
     }
     function flag(label: string, value: unknown) {
       if (value == null) return
