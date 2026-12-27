@@ -184,15 +184,15 @@
     },
     {
       "id": "FV-21",
-      "title": "Edit and update a custom baseline",
+      "title": "Save a new custom baseline version",
       "docsFile": "src/content/docs/baselines/custom-baselines.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-21-custom-baselines/77d6f9b0efbf4b5f/fv-21-custom-baselines.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-21-custom-baselines/77d6f9b0efbf4b5f/fv-21-custom-baselines-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-21-custom-baselines/77d6f9b0efbf4b5f/fv-21-custom-baselines.vtt",
-      "transcriptMarkdown": "# Edit and update a custom baseline\n\n**00:00:04.000** My baselines lists your own baselines, customized from OpenIntuneBaseline or taken from a backup.\n\n**00:00:12.800** Open a baseline to see its base release, current version and the policies it leaves out.\n\n**00:00:23.167** Search the settings and change a value. Saving needs a change note and creates a new version.\n\n**00:00:38.933** History keeps every version with its note. Earlier versions never change.\n\n**00:00:47.200** In OIB updates, review the changes in the newer release. Your edits carry forward.\n\n**00:01:00.833** Both sides changed Cloud Block Level. Choose Keep mine or Take new, then save your decisions.\n\n**00:01:12.367** Save the updated version, then open Review deployment. New policies start unassigned.\n",
-      "videoSha256": "77d6f9b0efbf4b5f54e6c712ae75818a2dfd10f9d83624f27901ee9d77ccbfc7",
-      "publishedAt": "2026-12-14T00:18:05.778Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-21-custom-baselines/ceafae598a5c532c/fv-21-custom-baselines.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-21-custom-baselines/ceafae598a5c532c/fv-21-custom-baselines-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-21-custom-baselines/ceafae598a5c532c/fv-21-custom-baselines.vtt",
+      "transcriptMarkdown": "# Save a new custom baseline version\n\n**00:00:02.400** In My baselines, select the Windows standard.\n\n**00:00:06.467** Select Search settings.\n\n**00:00:09.633** Search for “cloud block”.\n\n**00:00:12.567** Find Cloud Block Level under Defender.\n\n**00:00:16.167** Check the current value.\n\n**00:00:19.133** Choose Zero Tolerance for this example.\n\n**00:00:22.800** Add a note explaining the change.\n\n**00:00:26.067** Check the note before saving.\n\n**00:00:29.067** Save as version 3.\n\n**00:00:32.233** Verify that version 3 is the current draft.\n\n**00:00:36.167** Open History.\n\n**00:00:39.333** Check the saved note beside version 3.\n",
+      "videoSha256": "ceafae598a5c532c6b2d1f3fc4a16245c52edffb31c86feca5249ec637eed444",
+      "publishedAt": "2026-12-27T22:17:14.281Z"
     },
     {
       "id": "FV-22",
