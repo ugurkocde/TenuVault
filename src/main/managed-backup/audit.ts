@@ -26,12 +26,12 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
   const sink = new AuditSink({
     store, bind: () => undefined,
     transport: async (target, entry) => {
-      if (entry.user.tenantId !== tenant) throw new Error("Unexpected service tenant")
+      if (entry.user.tenantId !== tenant) throw new Error("Unexpected local account")
       return new AuditStorageService({ storageAccountName: account, accessToken: await token(target, entry.job?.registrationId),
         provisionContainer: local, fetch })
     },
   })
-  const actor = { id: "service", name: "Windows backup service", email: "" }
+  const actor = { id: "service", name: "Backup Reader service principal", email: "" }
   const callbacks: Pick<BackupEngineDeps, "onStarted" | "onFinished"> = {
     onStarted(job, request, tokens) {
       const { binding, input, stamp } = backupAudit(job, request, tokens, actor, version)
@@ -60,7 +60,7 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
           const read = async (folder: string, file = "metadata.json") => {
             if (!isBackupName(folder)) return new Response(null, { status: 404 })
             return fetch(`https://${account}.blob.core.windows.net/${backupStoragePath(folder + "/" + file)}`, {
-              headers: { Authorization: "Bearer " + access, "x-ms-version": "2021-12-02", "x-ms-date": new Date().toUTCString() },
+              headers: { Authorization: `Bearer ${access}`, "x-ms-version": "2021-12-02", "x-ms-date": new Date().toUTCString() },
               signal: AbortSignal.timeout(15000),
             })
           }

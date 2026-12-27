@@ -1,3 +1,4 @@
+import { auditChange, operationAudit } from "./api/operation-audit"
 import { failWorker } from "./managed-backup/entry"
 import { saveRecoveryIndex, saveServiceKey } from "./managed-backup/export"
 import { launchWorker } from "./managed-backup/launch"
@@ -1795,7 +1796,7 @@ async function bootstrap(): Promise<void> {
   handleTrusted("backgroundLaunch:retry", () => reconcileBackgroundLaunch(true))
 
   handleTrusted("schedules:list", () => scheduler.list())
-  handleTrusted("schedules:set", (_event, schedule: ScheduleInput) => withPlanError(async () => {
+  handleTrusted("schedules:set", (_event, schedule: ScheduleInput) => auditChange([schedule.tenantId], "Change schedule", () => withPlanError(async () => {
     const id = schedule.tenantId.toLowerCase()
     if (schedule.enabled && process.platform === "win32" && !__TV_LAB_BUILD__) {
       const current = await managed.connectedStatus(id, license.entitlementToken(id))
@@ -1804,14 +1805,19 @@ async function bootstrap(): Promise<void> {
     const current = scheduler.list().find((saved) => saved.tenantId === id)
     scheduler.set(prepareScheduleInput(schedule, license.plan(schedule.tenantId), current))
     return scheduler.list()
-  }))
-  handleTrusted("schedules:remove", (_event, tenantId: string) => {
+  })))
+  handleTrusted("schedules:remove", (_event, tenantId: string) => auditChange([tenantId], "Change schedule", async () => {
     scheduler.remove(tenantId)
     return scheduler.list()
-  })
+  }))
   handleTrusted("schedules:refusals", (_event, tenantId: unknown) => (typeof tenantId === "string" ? refusals.list(tenantId) : []))
+  const retentionChanges = (changes: Partial<AppPreferences>) => {
+    const before = preferences.get()
+    return (["retentionDays", "retentionMonths", "retentionYears"] as const)
+      .some(key => changes[key] !== undefined && changes[key] !== before[key]) ? connectedTenantIds() : []
+  }
   handleTrusted("preferences:get", () => currentPreferences())
-  handleTrusted("preferences:set", async (_event, changes: Partial<AppPreferences>) => {
+  handleTrusted("preferences:set", async (_event, changes: Partial<AppPreferences>) => auditChange(retentionChanges(changes), "Change retention", async () => {
     const { autoUpdateManaged: _managed, systemLanguage: _system, ...rest } = changes
     if (rest.retentionMonths !== undefined || rest.retentionYears !== undefined) {
       const canEditTiers = connectedTenantIds().some((tenantId) => {
@@ -1826,7 +1832,7 @@ async function bootstrap(): Promise<void> {
       tray.refresh()
     }
     return currentPreferences()
-  })
+  }))
   // The Backup Reader is set up per tenant in Settings > Background backups. Its setup is offered in installed Windows and macOS builds.
   const readerSupported = process.platform === "win32" || process.platform === "darwin"
   const pendingReaderAudit = (tenantId: string) => {
@@ -2288,7 +2294,7 @@ async function bootstrap(): Promise<void> {
     return tenantId.toLowerCase()
   }
   handleTrusted("auth:appSignIn", (_event, tenantId: unknown) => appSignIn!.state(appSignInTenant(tenantId)))
-  handleTrusted("auth:setAppSignIn", (_event, tenantId: unknown, enabled: unknown) => withPlanError(async () => {
+  handleTrusted("auth:setAppSignIn", (_event, tenantId: unknown, enabled: unknown) => auditChange(isGuid(tenantId) ? [tenantId] : [], "Change app sign-in", () => withPlanError(async () => {
     const tenant = appSignInTenant(tenantId)
     if (enabled === true) {
       await requireReaderPlan(tenant)
@@ -2300,7 +2306,7 @@ async function bootstrap(): Promise<void> {
     } else leaveAppSignIn(tenant)
     mainWindow?.webContents.send("health:changed", tenant)
     return appSignIn!.state(tenant)
-  }))
+  })))
   handleTrusted("auth:endAdministratorSignIn", async (_event, tenantId: unknown) => {
     const tenant = appSignInTenant(tenantId)
     if (appSignIn!.changing(tenant)) {
@@ -2545,7 +2551,7 @@ async function bootstrap(): Promise<void> {
   handleTrusted("auth:refreshRestoreAccess", async (_event, tenant: unknown) => {
     if (isGuid(tenant)) await capabilities.refreshRestoreAccessBounded(tenant)
   })
-  handleTrusted("auth:switchConnection", async (_event, tenantId: unknown, target: unknown) => {
+  handleTrusted("auth:switchConnection", async (_event, tenantId: unknown, target: unknown) => auditChange(isGuid(tenantId) ? [tenantId] : [], "Change sign-in method", async () => {
     const outcome = await connections.switchForIpc(tenantId, target, returnToApp)
     if ("error" in outcome) return outcome
     const { account, ...result } = outcome.result
@@ -2554,7 +2560,7 @@ async function bootstrap(): Promise<void> {
     try { mainWindow?.webContents.send("schedules:changed", scheduler.list()); tray.refresh() } catch { /* Schedule list refreshes on open. */ }
     void Promise.resolve().then(() => health.check(account.tenantId, "signIn")).catch(() => undefined)
     return { result }
-  })
+  }))
   handleTrusted("auth:savedDirectoryRestores", (_event, tenantId: unknown) => {
     if (typeof tenantId !== "string") throw new Error("Choose a signed-in tenant.")
     return directoryRestoreUnfinished(tenantId)
@@ -2633,11 +2639,15 @@ async function bootstrap(): Promise<void> {
   handleTrusted("license:refresh", () => withStatus(refreshAndRenew))
   handleTrusted("license:setKey", (_event, key: unknown) => {
     if (typeof key !== "string" || key.length > 256) throw new Error("Enter a valid license key.")
-    return withStatus(() => license.setKey(key, signedInTenants()))
+    const targets = signedInTenants()
+    return auditChange(targets, "Activate license", () => withStatus(() => license.setKey(key, targets)),
+      (status, id) => status.tenants.some(t => t.tenantId === id.toLowerCase() && t.activated))
   })
   handleTrusted("license:replaceKey", (_event, key: unknown) => {
     if (typeof key !== "string" || key.length > 256) throw new Error("Enter a valid license key.")
-    return withStatus(() => license.replaceKey(key, signedInTenants()))
+    const targets = signedInTenants()
+    return auditChange(targets, "Replace license", () => withStatus(() => license.replaceKey(key, targets)),
+      (status, id) => status.tenants.some(t => t.tenantId === id.toLowerCase() && t.activated))
   })
   handleTrusted("license:retry", (_event, tenantId: unknown) => {
     if (tenantId !== undefined && tenantId !== null && !isTenantId(tenantId)) throw new Error("Unknown tenant.")
@@ -2646,9 +2656,9 @@ async function bootstrap(): Promise<void> {
   handleTrusted("license:setShared", (_event, tenantId: unknown, shared: unknown) => {
     if (!isTenantId(tenantId)) throw new Error("Unknown tenant.")
     if (typeof shared !== "boolean") throw new Error("Choose whether to share the license.")
-    return withStatus(() => license.setShared(tenantId, shared))
+    return auditChange([tenantId], "Change license sharing", () => withStatus(() => license.setShared(tenantId, shared)))
   })
-  handleTrusted("license:deactivate", () => withStatus(() => license.deactivate()))
+  handleTrusted("license:deactivate", () => auditChange(connectedTenantIds(), "Remove license", () => withStatus(() => license.deactivate())))
   handleTrusted("license:checkNewTenant", (_event, tenantId: unknown) => {
     if (!isTenantId(tenantId)) throw new Error("Unknown tenant.")
     return withPlanError(() => withStatus(() => requireForNewTenant(tenantId)))
@@ -2706,7 +2716,14 @@ async function bootstrap(): Promise<void> {
     const firstTenant = name === "tenuvault_tenants" && connectedTenantIds().length === 0
     const previousTenants = name === "tenuvault_tenants" ? connectedTenantIds() : []
     if (name === "tenuvault_tenants") {
+      const previous = new Map(previousTenants.map(id => [id, tenantProfile(id)]))
       connections.saveProfiles(text)
+      for (const [id, profile] of previous) {
+        const next = tenantProfile(id)
+        if (!profile || !next) continue
+        if (profile.storageAccountName !== next.storageAccountName) operationAudit(id, "Change storage")("succeeded", { count: 1 })
+        if (profile.clientId !== next.clientId) operationAudit(id, "Change sign-in method")("succeeded", { count: 1 })
+      }
     } else appStore.set(RENDERER_STORAGE_PREFIX + name, text)
     if (name === "tenuvault_tenants") for (const tenant of new Set([...previousTenants, ...connectedTenantIds()])) health.connectionsChanged(tenant)
     if (firstTenant && connectedTenantIds().length > 0) diagnostics?.record({ name: "tenant_added" })
@@ -3031,9 +3048,13 @@ async function bootstrap(): Promise<void> {
   }
   const setLocalFolder = (folder: string) => {
     guardBackupWrites?.(folder)
+    const changed = localFolder() !== folder
     appStore.set(LOCAL_FOLDER_KEY, folder)
     localStore = null
     checkStore = null
+    if (changed) for (const id of connectedTenantIds()) {
+      if (tenantProfile(id)?.storageAccountName === localStorageAccountName(id)) operationAudit(id, "Change storage")("succeeded", { count: 1 })
+    }
   }
   const useLabFolder = async (source: string, copy: boolean) => {
     if (!guardBackupWrites) throw new Error("The backup folder action is unavailable.")

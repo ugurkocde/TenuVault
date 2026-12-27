@@ -38,3 +38,20 @@ it.each([
     expect(records[0]?.context.correlationId).toBe(records[1]?.context.correlationId)
   }
 })
+
+it("records license outcomes per tenant without recording values or blocking on delivery", async () => {
+  const { auditChange } = await import("../src/main/api/operation-audit")
+  vi.spyOn(console, "warn").mockImplementation(() => {})
+  const second = "22222222-2222-2222-2222-222222222222"
+  setMainAuditSink(new AuditSink({
+    bind: id => ({ tenantId: id, storageAccountName: "store", user: { id: "operator", email: "", name: "Operator" } }),
+    transport: async () => { throw new Error("offline") },
+  }))
+  const change = () => ({ key: "secret-value" })
+  expect(await auditChange([tenantId, second], "Replace license", change, (_, id) => id === tenantId)).toEqual(change())
+  await auditChange([tenantId], "Change schedule", () => ({ planError: "secret-value" }))
+  await expect(auditChange([second], "Change retention", () => { throw new Error("secret-value") })).rejects.toThrow()
+  const records = pendingEvents("store")
+  expect(records.map(row => row.details?.outcome)).toEqual(["started", "started", "succeeded", "refused", "started", "refused", "started", "failed"])
+  expect(JSON.stringify(records)).not.toContain("secret-value")
+})

@@ -1,3 +1,4 @@
+import { PlanRequired } from "../../shared/plans"
 import { randomUUID } from "node:crypto"
 import { AuditEventType, AuditResult, AuditSeverity } from "~/lib/audit/types"
 import { DOWNLOAD_CANCELLED_HEADER } from "../../shared/constants"
@@ -46,5 +47,26 @@ export function evidenceAudit(path: string, input: Record<string, unknown>, meta
     const cutoff = response.headers.get("x-audit-cutoff") ?? undefined
     record(response.headers.has(DOWNLOAD_CANCELLED_HEADER) ? "cancelled" : response.ok ? "succeeded" :
       response.status < 500 ? "refused" : response.headers.has("x-audit-partial") ? "partial" : "failed", { count, cutoff })
+  }
+}
+
+type Change = "Activate license" | "Replace license" | "Remove license" | "Change license sharing" |
+  "Change retention" | "Change schedule" | "Change storage" | "Change sign-in method" | "Change app sign-in"
+
+export async function auditChange<T>(ids: string[], action: Change, run: () => T | Promise<T>,
+  accepted?: (result: T, tenant: string) => boolean): Promise<T> {
+  const records = [...new Set(ids)].map(id => ({ id, record: operationAudit(id, action) }))
+  for (const { record } of records) record("started")
+  try {
+    const result = await run()
+    const refused = result && typeof result === "object" && ("planError" in result || "error" in result)
+    for (const { id, record } of records) {
+      if (refused || (accepted && !accepted(result, id))) record("refused", { count: 0 })
+      else record("succeeded", { count: 1 })
+    }
+    return result
+  } catch (error) {
+    for (const { record } of records) record(error instanceof PlanRequired ? "refused" : "failed", { count: 0 })
+    throw error
   }
 }
