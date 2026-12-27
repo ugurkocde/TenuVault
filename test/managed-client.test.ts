@@ -106,11 +106,11 @@ it.each([[3, 0], [3, 3], [4, 0]] as const)("disconnect %i after a full copy with
   const client = new ManagedConnections(store, "", "1", async () => {
     if (!online) throw serviceFailure(code)
     return { status: { revision: 1, serviceVersion: "1", protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA,
-      auditPending: count, auditLatest: time } as ManagedStatus }
+      account: "tvlocal-" + tenant, auditPending: count, auditLatest: time } as ManagedStatus }
   })
   const sink = new AuditSink({ store, bind: () => undefined, transport: async () => { throw Error() },
     serviceStatus: id => client.auditStatus(id, null), serviceCopy: () => time })
-  const read = async () => auditCoverage([], await sink.coverage(tenant, true))
+  const read = async () => auditCoverage([], await sink.coverage(tenant, "tvlocal-" + tenant))
   const before = await read()
   expect(auditActions(before)).toEqual(count ? ["recover"] : [])
   online = false
@@ -127,14 +127,54 @@ it("detects a replacement and keeps each operator's copy separate", async () => 
     const store = memoryStore()
     const facts = auditFacts(store)
     facts.observe(tenant, { auditInstance: "a", auditPending: 3 })
-    facts.observe(tenant, { auditInstance: "b", auditPending: 0, auditLatest: "2025-01-01" })
+    facts.observe(tenant, { account: "tvlocal-" + tenant, auditInstance: "b", auditPending: 0, auditLatest: "2025-01-01" })
     const sink = new AuditSink({ store, bind: () => undefined, transport: async () => { throw Error() },
       serviceStatus: async () => ({ auditPending: 0 }), serviceCopy: () => copy })
-    const block = auditCoverage([], await sink.coverage(tenant, true))
+    const block = auditCoverage([], await sink.coverage(tenant, "tvlocal-" + tenant))
     const copied = copy === "2025-02-01"
     expect(block.service).toEqual({ connected: true, readable: true, firstSeen: expect.any(String), confirmed: expect.any(String),
-      waiting: 0, newestEntry: "2025-01-01", lastCopy: copied ? copy : null })
+      storage: "tvlocal-" + tenant, storageDiffers: false, waiting: 0, lastDelivered: "2025-01-01", lastCopy: copied ? copy : null })
     expect(block.knownGaps).toMatchObject([{ source: "service", count: 3 }])
     expect(auditActions(block)).toEqual(copied ? ["accept"] : ["copy", "accept"])
   }
+})
+
+it.each([["azure", "tvlocal-" + tenant, false], ["tvlocal-" + tenant, "azure", false],
+  ["tvlocal-" + tenant, "tvlocal-" + tenant, true], ["azure", "other", false]] as const)(
+  "uses service storage %s with profile %s for the copy action", async (account, profile, copy) => {
+    const store = memoryStore()
+    auditFacts(store).observe(tenant, { account, auditPending: 0 })
+    const sink = new AuditSink({ store, bind: () => undefined, transport: async () => { throw Error() },
+      serviceStatus: async () => ({ account, auditPending: 0 }) })
+    const block = auditCoverage([], await sink.coverage(tenant, profile))
+    expect(block.service).toMatchObject({ storage: account, storageDiffers: account !== profile })
+    expect(block.service?.lastCopy).toBe(account.startsWith("tvlocal-") ? null : undefined)
+    expect(auditActions(block)).toEqual(copy ? ["copy"] : [])
+  })
+
+it("records uncopied local delivery on service replacement even with an empty queue", () => {
+  const facts = auditFacts(memoryStore())
+  const account = "tvlocal-" + tenant
+  facts.observe(tenant, { account, auditInstance: "a", auditLatest: "2026-01-02", auditPending: 0 })
+  facts.observe(tenant, { account, auditInstance: "b", auditPending: 0 }, "2026-01-01")
+  expect(facts.gaps(tenant)).toMatchObject([{ source: "service", count: null }])
+})
+
+it("marks prior use on upgrade and stops showing accepted service damage in settings", async () => {
+  const store = memoryStore()
+  store.set(managedKey(tenant), "yes")
+  const time = "2026-01-02T00:00:00Z"
+  const client = new ManagedConnections(store, "", "1", async () => ({ status: {
+    account: "store", revision: 1, serviceVersion: "1", protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA,
+    auditPending: 0, auditFailure: { source: "windows-service", count: 2, first: time, last: time },
+    auditGaps: [{ source: "device", count: null, id: "damage", noticed: time, range: null }],
+  } as ManagedStatus }))
+  const facts = auditFacts(store)
+  expect((await client.auditStatus(tenant, null))?.auditFailure?.count).toBe(2)
+  expect(facts.service(tenant)?.inUseBefore).toBe(true)
+  facts.accept(tenant, facts.gaps(tenant), "Alex")
+  const next = await client.auditStatus(tenant, null)
+  expect(next?.auditFailure).toBeUndefined()
+  expect(next?.auditGaps).toEqual([])
+  expect(facts.gaps(tenant)).toHaveLength(2)
 })

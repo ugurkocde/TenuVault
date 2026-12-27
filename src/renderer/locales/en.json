@@ -316,7 +316,7 @@
     "lastServicePending": "Last known count: {{total}}",
     "serviceWaiting": "Waiting in Windows service ({{total}})",
     "openCloud": "Open cloud backup",
-    "cloudQueue": "Cloud backup audit entries ({{total}})",
+    "cloudQueue": "Cloud backup: at least {{total}} entries waiting",
     "missingTenant": "Entries without a tenant ({{total}})",
     "acknowledgeFailed": "Could not accept this gap.",
     "serviceIncomplete": "Service history could not be fully copied. Check the recovery key and copy history again.",
@@ -505,7 +505,14 @@
     "cloudSource": "Cloud backup",
     "linked": "Connected",
     "statusUnavailable": "Status unavailable",
-    "disconnected": "Disconnected"
+    "disconnected": "Disconnected",
+    "atLeast": "At least {{total}} entries",
+    "partialScan": "Scan partial",
+    "olderUnchecked": "Older receipts not checked",
+    "firstSeen": "First seen by this profile {{time}}",
+    "inUseBefore": "In use before {{time}}",
+    "lastDelivered": "Last delivered {{time}}",
+    "differentStorage": "Service storage differs from this trail"
   },
   "backgroundTaskStore": {
     "theTaskFailed": "The task failed."
@@ -3061,7 +3068,11 @@
       "undoOpenintunebaselineRun": "Undo OpenIntuneBaseline run",
       "unexpectedError": "Unexpected error",
       "unknownUser": "Unknown user",
-      "coverageNotice": "TenuVault lists what it knows about missing entries. It does not certify that this export is complete."
+      "coverageNotice": "TenuVault lists what it knows about missing entries. It does not certify that this export is complete.",
+      "azureAutomationAudit": "Azure Automation",
+      "desktopQueue": "Desktop queue",
+      "desktopQueueLabel": "Desktop queue: ",
+      "deviceQueue": "Device queue"
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "Copy encrypted service backups and audit entries for {{1}} to this profile?",

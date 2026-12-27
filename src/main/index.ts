@@ -615,7 +615,10 @@ async function bootstrap(): Promise<void> {
   const { authorizeTenant } = backupAccess
   const managedExecutable = app.isPackaged ? join(process.resourcesPath, "managed", "TenuVault.Service.exe")
     : join(app.getAppPath(), "out", "helper", "managed", "TenuVault.Service.exe")
-  const managed = new ManagedConnections(appStore, managedExecutable, app.getVersion())
+  const serviceCopyKey = (id: string, folder: string, instance?: string) =>
+    "audit.serviceCopy." + id + "." + createHash("sha256").update(folder + (instance ?? "")).digest("hex")
+  const lastServiceCopy = (id: string, instance?: string) => appStore.get(serviceCopyKey(id, localFolder(), instance))
+  const managed = new ManagedConnections(appStore, managedExecutable, app.getVersion(), undefined, lastServiceCopy)
   const refreshAndRenew = () => license.refreshAll().finally(() => { void renewManaged() })
   const refreshLicenses = () => refreshAndRenew().catch((error: unknown) => console.warn("[license]", error))
 
@@ -1437,12 +1440,10 @@ async function bootstrap(): Promise<void> {
   const auditByApp = (tenantId: string) => !accounts.get(tenantId) && readsWithApp(tenantId)
   const fetchLocalAudit = (tenantId: string, account: string): typeof fetch =>
     (input, init) => withRouteTenant(tenantId, () => handleLocalBlobRequest(getLocalStore(), new Request(input, init)), account)
-  const serviceCopyKey = (id: string, folder: string, instance?: string) =>
-    "audit.serviceCopy." + id + "." + createHash("sha256").update(folder + (instance ?? "")).digest("hex")
   const auditSink = new AuditSink({
     actor: backupAuditActor, facts: auditFacts(appStore),
     serviceStatus: id => managed.auditStatus(id, license.entitlementToken(id)),
-    serviceCopy: id => managed.usedService(id) ? appStore.get(serviceCopyKey(id, localFolder(), auditFacts(appStore).service(id)?.instance)) : undefined,
+    serviceCopy: id => lastServiceCopy(id, auditFacts(appStore).service(id)?.instance),
     store: encrypted ? appStore : undefined,
     bind: (tenantId) => {
       const profile = isGuid(tenantId) ? tenantProfile(tenantId) : null

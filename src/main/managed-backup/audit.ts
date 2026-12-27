@@ -1,3 +1,4 @@
+import { auditFacts } from "../api/audit-coverage"
 import { AuditSink } from "../api/audit-sink"
 import { backupAudit, reconcileBackupAudit } from "../backup/audit"
 import type { BackupEngineDeps, RunTokens } from "../backup/engine"
@@ -60,8 +61,9 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
   async function retry(all = false) {
     let damaged = 0
     try {
-      damaged = quarantineDamagedEvents()
-      if (damaged) sink.markFailure(tenant, damaged)
+      let unknown = false
+      damaged = quarantineDamagedEvents(account => { if (!account) unknown = true })
+      if (damaged) auditFacts(store).gap(tenant, "queue", unknown ? null : damaged)
       await sink.recoverBackups(async (binding, entry) => {
         const access = await token(binding.storageAccountName, entry.job?.registrationId)
         const read = async (folder: string, file = "metadata.json") => {
@@ -107,6 +109,7 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
   }
   return {
     callbacks,
+    gaps: () => auditFacts(store).gaps(tenant).filter(row => row.source === "device" || row.source === "queue"),
     failures: () => sink.failureRanges(tenant).map(row => ({ ...row, source: "windows-service" as const })),
     failure: () => {
       const notice = sink.failure(tenant)

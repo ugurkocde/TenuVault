@@ -316,7 +316,7 @@
     "lastServicePending": "Laatst bekende aantal: {{total}}",
     "serviceWaiting": "In behandeling bij de Windows-service ({{total}})",
     "openCloud": "Cloudback-up openen",
-    "cloudQueue": "Audititems van cloudback-up ({{total}})",
+    "cloudQueue": "Cloudback-up: minstens {{total}} items in de wachtrij",
     "missingTenant": "Items zonder tenant ({{total}})",
     "acknowledgeFailed": "Dit hiaat kon niet worden geaccepteerd.",
     "serviceIncomplete": "Servicegeschiedenis onvolledig. Controleer de herstelsleutel en kopieer opnieuw.",
@@ -505,7 +505,14 @@
     "cloudSource": "Cloudback-up",
     "linked": "Verbonden",
     "statusUnavailable": "Status niet beschikbaar",
-    "disconnected": "Verbinding verbroken"
+    "disconnected": "Verbinding verbroken",
+    "atLeast": "Minstens {{total}} items",
+    "partialScan": "Gedeeltelijk gescand",
+    "olderUnchecked": "Oudere ontvangstbewijzen niet gecontroleerd",
+    "firstSeen": "Voor het eerst door dit profiel gezien op {{time}}",
+    "inUseBefore": "In gebruik vóór {{time}}",
+    "lastDelivered": "Laatst afgeleverd op {{time}}",
+    "differentStorage": "Service en audittrail gebruiken verschillende opslag"
   },
   "backgroundTaskStore": {
     "theTaskFailed": "De taak is mislukt."
@@ -3061,7 +3068,11 @@
       "undoOpenintunebaselineRun": "OpenIntuneBaseline-uitvoering ongedaan maken",
       "unexpectedError": "Onverwachte fout",
       "unknownUser": "Onbekende gebruiker",
-      "coverageNotice": "TenuVault vermeldt wat bekend is over ontbrekende items. Het verklaart niet dat deze export volledig is."
+      "coverageNotice": "TenuVault vermeldt wat bekend is over ontbrekende items. Het verklaart niet dat deze export volledig is.",
+      "azureAutomationAudit": "Azure Automation",
+      "desktopQueue": "Desktopwachtrij",
+      "desktopQueueLabel": "Desktopwachtrij: ",
+      "deviceQueue": "Apparaatwachtrij"
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "Versleutelde serviceback-ups en auditvermeldingen voor {{1}} naar dit profiel kopiëren?",

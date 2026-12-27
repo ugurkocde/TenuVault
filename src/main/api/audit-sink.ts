@@ -25,7 +25,7 @@ interface AuditSinkOptions {
   serviceWorker?: boolean
   facts?: ReturnType<typeof auditFacts>
   actor?: (tenant: string) => AuditUser
-  serviceStatus?: (tenant: string) => Promise<{ auditPending?: number | null; auditFailure?: RecordingFailure; auditFailures?: RecordingFailure[]; auditLatest?: string } | null | undefined>
+  serviceStatus?: (tenant: string) => Promise<Partial<import("../../shared/managed-backup").ManagedStatus> | null | undefined>
   serviceCopy?: (tenant: string) => string | null | undefined
   store?: KeyValueStore
   bind: (tenant: string) => AuditBinding | undefined
@@ -161,26 +161,27 @@ export class AuditSink {
   }
 
   failure(tenant: string) { return this.failureRanges(tenant).at(-1) }
-  recordingFailed(tenant: string) { return !!this.failure(tenant) }
   markFailure(tenant: string, count = 1) {
     if (isGuid(tenant)) this.facts.gap(tenant.toLowerCase(), "desktop", count)
   }
 
-  accept(tenant: string, ids: string[]) {
+  accept(tenant: string, shown: { id: string; count: number | null }[]) {
     const actor = this.bind(tenant)?.user ?? this.options.actor?.(tenant)
-    if (!actor || !Array.isArray(ids)) throw Error()
-    this.facts.accept(tenant, ids, actor.email || actor.name || actor.id)
+    if (!actor || !Array.isArray(shown)) throw Error()
+    return this.facts.accept(tenant, shown, actor.email || actor.name || actor.id)
   }
 
   private isolateDamage() {
     if (this.options.serviceWorker) return
     try {
+      const counts = new Map<string, number | null>()
       quarantineDamagedEvents((account, tenant) => {
         const owner = account.startsWith(LOCAL_STORAGE_PREFIX) ? account.slice(LOCAL_STORAGE_PREFIX.length) :
           account.startsWith(awaitingStorage) ? account.slice(awaitingStorage.length) : tenant
-        if (owner && isGuid(owner) && (!tenant || owner === tenant)) this.facts.gap(owner, "queue", 1)
-        else this.facts.gap("device", "device", account ? 1 : null)
+        const id = owner && isGuid(owner) && (!tenant || owner === tenant) ? owner.toLowerCase() : "device"
+        counts.set(id, account ? (counts.get(id) ?? 0) + 1 : null)
       })
+      for (const [id, count] of counts) this.facts.gap(id, id === "device" ? "device" : "queue", count)
     } catch { warning() }
   }
 
@@ -188,7 +189,7 @@ export class AuditSink {
     return this.facts.cloud(tenant.toLowerCase(), async linked => linked === account ? status : null)
   }
 
-  async coverage(tenant: string, local: boolean, readCloud?: (account: string) => Promise<Partial<CloudBackupStatus> | null>) {
+  async coverage(tenant: string, profile: string, readCloud?: (account: string) => Promise<Partial<CloudBackupStatus> | null>) {
     const id = tenant.toLowerCase()
     this.isolateDamage()
     const cloud = this.facts.cloud(id, readCloud)
@@ -198,9 +199,11 @@ export class AuditSink {
     try { pendingCount = this.pendingForTenant(id) } catch { /* No current count. */ }
     let copy
     try { copy = this.options.serviceCopy?.(id) } catch { /* No confirmed copy. */ }
+    const storage = status?.account ?? use?.storage ?? null
     const service = use && { firstSeen: use.firstSeen, confirmed: use.confirmed, waiting: use.waiting, connected: use.connected,
-      readable: !!status && use.readable, newestEntry: use.newestEntry,
-      lastCopy: local ? copy && Date.parse(copy) <= Date.now() ? copy : null : undefined }
+      readable: !!status && use.readable, lastDelivered: use.lastDelivered, inUseBefore: use.inUseBefore,
+      storage, storageDiffers: storage ? storage !== profile : undefined,
+      lastCopy: storage?.startsWith(LOCAL_STORAGE_PREFIX) ? copy && Date.parse(copy) <= Date.now() ? copy : null : undefined }
     return { pendingCount, service, cloud: await cloud, knownGaps: this.facts.gaps(id) }
   }
 

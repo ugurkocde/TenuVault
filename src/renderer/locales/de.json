@@ -316,7 +316,7 @@
     "lastServicePending": "Letzter bekannter Stand: {{total}}",
     "serviceWaiting": "Im Windows-Dienst ausstehend ({{total}})",
     "openCloud": "Cloudsicherung öffnen",
-    "cloudQueue": "Prüfeinträge der Cloudsicherung ({{total}})",
+    "cloudQueue": "Cloudsicherung: Mindestens {{total}} Einträge warten",
     "missingTenant": "Einträge ohne Mandanten ({{total}})",
     "acknowledgeFailed": "Diese Lücke konnte nicht akzeptiert werden.",
     "serviceIncomplete": "Dienstverlauf unvollständig. Wiederherstellungsschlüssel prüfen und erneut kopieren.",
@@ -505,7 +505,14 @@
     "cloudSource": "Cloudsicherung",
     "linked": "Verbunden",
     "statusUnavailable": "Status nicht verfügbar",
-    "disconnected": "Getrennt"
+    "disconnected": "Getrennt",
+    "atLeast": "Mindestens {{total}} Einträge",
+    "partialScan": "Scan unvollständig",
+    "olderUnchecked": "Ältere Belege nicht geprüft",
+    "firstSeen": "Von diesem Profil erstmals erkannt am {{time}}",
+    "inUseBefore": "In Verwendung vor {{time}}",
+    "lastDelivered": "Zuletzt zugestellt am {{time}}",
+    "differentStorage": "Dienst und Protokoll verwenden unterschiedliche Speicher"
   },
   "backgroundTaskStore": {
     "theTaskFailed": "Die Aufgabe ist fehlgeschlagen."
@@ -3061,7 +3068,11 @@
       "undoOpenintunebaselineRun": "OpenIntuneBaseline-Lauf rückgängig machen",
       "unexpectedError": "Unerwarteter Fehler",
       "unknownUser": "Unbekannter Benutzer",
-      "coverageNotice": "TenuVault listet auf, was über fehlende Einträge bekannt ist. Es bestätigt nicht die Vollständigkeit dieses Exports."
+      "coverageNotice": "TenuVault listet auf, was über fehlende Einträge bekannt ist. Es bestätigt nicht die Vollständigkeit dieses Exports.",
+      "azureAutomationAudit": "Azure Automation",
+      "desktopQueue": "Desktop-Warteschlange",
+      "desktopQueueLabel": "Desktop-Warteschlange: ",
+      "deviceQueue": "Gerätewarteschlange"
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "Verschlüsselte Dienstsicherungen und Protokolleinträge für {{1}} in dieses Profil kopieren?",

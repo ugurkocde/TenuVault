@@ -87,7 +87,7 @@ it.each([403, 500])("groups repeated write attempts by actor and route and expos
   expect(pendingEvents("store").map(entry => entry.details?.count)).toEqual([2, 1])
   setAuditOutboxStore({ get: () => null, set: () => { throw new Error("full") }, delete: () => {} })
   expect((await attempt()).status).toBe(status)
-  expect(sink.recordingFailed(tenantId)).toBe(true)
+  expect(sink.failure(tenantId)).toBeDefined()
 })
 
 it.each([400, 401, 428, 500])("does not classify a prompt or technical error as denial (%i)", async status => {
@@ -132,12 +132,13 @@ it("retains scoped recording failures across restart and acknowledgement without
   setMainAuditSink(restart())
   operationAudit(tenantId, "Change schedule")("succeeded")
   const sink = restart()
-  const { knownGaps } = await sink.coverage(tenantId, false)
+  const { knownGaps } = await sink.coverage(tenantId, "shared")
   expect(knownGaps).toMatchObject([{ count: 1, source: "desktop" }])
-  expect((await sink.coverage("22222222-2222-2222-2222-222222222222", false)).knownGaps).toEqual([])
+  expect((await sink.coverage("22222222-2222-2222-2222-222222222222", "shared")).knownGaps).toEqual([])
   const meta = { tenantId, exportedAt: new Date().toISOString(), filter: { endDate: new Date(0) }, pendingCount: 0, knownGaps }
+  expect(auditExportCSV([], meta)).toContain("Known gap: Desktop")
+  expect(auditExportJSON([], meta)).toContain(knownGaps[0]!.noticed)
   for (const text of [auditExportCSV([], meta), auditExportJSON([], meta)]) {
-    expect(text).toContain(knownGaps[0]!.noticed)
     expect(text).toContain("does not certify")
   }
 })
@@ -204,14 +205,14 @@ it("quarantines desktop damage by account and tenant and moves malformed queues 
   const other = "22222222-2222-2222-2222-222222222222"
   store.set("audit.pending-events", JSON.stringify({ shared: [{ user: { tenantId } }], other: [null] }))
   await sink.retry()
-  expect((await sink.coverage(tenantId, false)).knownGaps.map(gap => gap.source)).toEqual(["queue", "device"])
-  expect((await sink.coverage(other, false)).knownGaps.map(gap => gap.source)).toEqual(["device"])
+  expect((await sink.coverage(tenantId, "shared")).knownGaps.map(gap => gap.source)).toEqual(["queue", "device"])
+  expect((await sink.coverage(other, "shared")).knownGaps.map(gap => gap.source)).toEqual(["device"])
   expect(pendingEvents("shared")).toEqual([])
   store.set("audit.pending-events", "{bad")
   await sink.retry()
   store.set("audit.pending-events", "{bad2")
   await sink.retry()
-  const gaps = (await sink.coverage(other, false)).knownGaps
+  const gaps = (await sink.coverage(other, "shared")).knownGaps
   expect(gaps.map(row => row.count)).toEqual([1, null, null])
   expect(JSON.stringify(gaps)).not.toContain(tenantId)
   expect(sink.failure(other)).toBeUndefined()
@@ -241,12 +242,12 @@ it("reads only linked tenant cloud queues and retains the confirmation on failur
   const store = memoryStore()
   const read = vi.fn(async () => ({ auditPending: 0 }))
   const sink = new AuditSink({ store, bind: () => undefined, transport: async () => { throw new Error() } })
-  expect((await sink.coverage(tenantId, false, read)).cloud).toBeUndefined()
+  expect((await sink.coverage(tenantId, "shared", read)).cloud).toBeUndefined()
   expect(read).not.toHaveBeenCalled()
   store.set("renderer.tenuvault_cloud_backup_" + tenantId, JSON.stringify({ tenantId, linked: true, storageAccount: "store" }))
-  expect((await sink.coverage(tenantId, false, read)).cloud).toMatchObject({ waiting: 0, readable: true })
+  expect((await sink.coverage(tenantId, "shared", read)).cloud).toMatchObject({ waiting: 0, readable: true })
   read.mockRejectedValueOnce(new Error("offline"))
-  expect(await sink.coverage(tenantId, false, read)).toMatchObject({ cloud: { readable: false, waiting: 0, confirmed: expect.any(String) } })
+  expect(await sink.coverage(tenantId, "shared", read)).toMatchObject({ cloud: { readable: false, waiting: 0, confirmed: expect.any(String) } })
 })
 
 it("records acceptance with the bound actor and refuses it through MCP", async () => {
@@ -259,12 +260,17 @@ it("records acceptance with the bound actor and refuses it through MCP", async (
     user: { id: "operator", name: "Operator", email: "" } }), transport: async () => { throw new Error("offline") } })
   setMainAuditSink(sink)
   sink.markFailure(tenantId)
-  const gap = (await sink.coverage(tenantId, false)).knownGaps[0]!
-  const run = () => POST(new NextRequest("http://tenuvault.internal/api/audit/logs", { method: "POST",
-    body: JSON.stringify({ tenantId, storageAccountName: "store", appId: "app", clientSecret: "test", acceptGaps: [gap.id], by: "forged" }) }))
+  const gap = (await sink.coverage(tenantId, "shared")).knownGaps[0]!
+  const run = (id = gap.id) => POST(new NextRequest("http://tenuvault.internal/api/audit/logs", { method: "POST",
+    body: JSON.stringify({ tenantId, storageAccountName: "store", appId: "app", clientSecret: "test", acceptGaps: [{ id, count: gap.count }], by: "forged" }) }))
   expect((await executionMetadata.run({ trigger: "mcp" }, run)).status).toBe(403)
-  expect((await sink.coverage(tenantId, false)).knownGaps[0]?.accepted).toBeUndefined()
+  expect((await sink.coverage(tenantId, "shared")).knownGaps[0]?.accepted).toBeUndefined()
   expect((await run()).status).toBe(200)
-  expect((await sink.coverage(tenantId, false)).knownGaps).toEqual([{ ...gap, accepted: { by: "Operator", at: expect.any(String) } }])
+  expect((await sink.coverage(tenantId, "shared")).knownGaps).toEqual([{ ...gap, accepted: { by: "Operator", at: expect.any(String) } }])
+  const before = pendingEvents("store").length
+  expect((await run()).status).toBe(200)
+  expect(pendingEvents("store")).toHaveLength(before)
   expect(pendingEvents("store").at(-1)).toMatchObject({ action: "Accept audit gap", user: { id: "operator" } })
+  expect((await run("missing")).status).toBe(409)
+  expect(pendingEvents("store").at(-1)?.details?.outcome).toBe("failed")
 })

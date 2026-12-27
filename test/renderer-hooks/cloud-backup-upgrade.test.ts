@@ -8,7 +8,7 @@ import type { CloudBackupConfig, CloudBackupStatus } from "../../src/shared/clou
 vi.mock("@desktop/lib/bridge", () => ({ bridge: { backups: { scope: async () => ({ scope: { excluded: [] } }) } } }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-it("asks for a runbook update until Azure reports version 1.11.0 or later", async () => {
+it("checks the runbook version and counts older pending audit receipts only once", async () => {
   const config: CloudBackupConfig = {
     tenantId: "tenant", subscriptionId: "subscription", resourceGroup: "rg", automationAccount: "automation",
     storageAccount: "store", scheduleName: "Daily", frequency: "daily", time: "", weekday: 0, timeZone: "UTC", tenantKey: "tenant", linked: true,
@@ -35,7 +35,11 @@ it("asks for a runbook update until Azure reports version 1.11.0 or later", asyn
     expect.soft(node.textContent).toContain("include the latest Intune types in scheduled backups")
     await render("1.11.0")
     expect.soft(node.textContent).not.toContain("Update the Azure backup runbook.")
+    status.auditPending = 3
+    status.auditOlderPending = 2
+    status.auditOlderUnchecked = true
     await render("1.12.0")
+    expect(node.textContent).toContain("At least 3 Azure audit events are pending delivery.")
     expect.soft(node.textContent).not.toContain("Update the Azure backup runbook.")
     await render("1.1.0")
     expect(node.textContent).toContain("recovery key from Key Vault")

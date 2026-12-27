@@ -316,7 +316,7 @@
     "lastServicePending": "Último recuento conocido: {{total}}",
     "serviceWaiting": "En espera en el servicio de Windows ({{total}})",
     "openCloud": "Abrir copia de seguridad en la nube",
-    "cloudQueue": "Entradas de auditoría de copia en la nube ({{total}})",
+    "cloudQueue": "Copia en la nube: al menos {{total}} entradas en espera",
     "missingTenant": "Entradas sin inquilino ({{total}})",
     "acknowledgeFailed": "No se pudo aceptar este vacío.",
     "serviceIncomplete": "Historial del servicio incompleto. Compruebe la clave de recuperación y vuelva a copiar.",
@@ -505,7 +505,14 @@
     "cloudSource": "Copia de seguridad en la nube",
     "linked": "Conectado",
     "statusUnavailable": "Estado no disponible",
-    "disconnected": "Desconectado"
+    "disconnected": "Desconectado",
+    "atLeast": "Al menos {{total}} entradas",
+    "partialScan": "Análisis parcial",
+    "olderUnchecked": "No se comprobaron los recibos anteriores",
+    "firstSeen": "Este perfil lo detectó por primera vez el {{time}}",
+    "inUseBefore": "En uso antes del {{time}}",
+    "lastDelivered": "Última entrega el {{time}}",
+    "differentStorage": "El servicio y el historial usan almacenamientos distintos"
   },
   "backgroundTaskStore": {
     "theTaskFailed": "Error en la tarea."
@@ -3061,7 +3068,11 @@
       "undoOpenintunebaselineRun": "Deshacer ejecución de OpenIntuneBaseline",
       "unexpectedError": "Error inesperado",
       "unknownUser": "Usuario desconocido",
-      "coverageNotice": "TenuVault enumera lo que sabe sobre las entradas que faltan. No certifica que esta exportación esté completa."
+      "coverageNotice": "TenuVault enumera lo que sabe sobre las entradas que faltan. No certifica que esta exportación esté completa.",
+      "azureAutomationAudit": "Azure Automation",
+      "desktopQueue": "Cola de escritorio",
+      "desktopQueueLabel": "Cola de escritorio: ",
+      "deviceQueue": "Cola del dispositivo"
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "¿Copiar las copias cifradas del servicio y las entradas de auditoría de {{1}} en este perfil?",

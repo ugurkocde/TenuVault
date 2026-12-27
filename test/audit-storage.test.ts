@@ -47,7 +47,12 @@ it.each(['json', 'csv'])('exports every matching record as %s', async (format) =
   }))
   expect(response.status).toBe(200)
   if (format === 'json') expect((await response.json()).logs).toHaveLength(240)
-  else expect((await response.text()).split('\n')).toHaveLength(247)
+  else {
+    // Metadata includes a quoted multiline Coverage cell. Count only the table after the blank row.
+    const [header, ...records] = (await response.text()).split('\r\n\r\n')[1]!.split('\r\n')
+    expect(header).toMatch(/^Timestamp,/)
+    expect(records).toHaveLength(240)
+  }
 })
 it.each([404, 503])('does not export a truncated result when a continuation page returns %s', async (status) => {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => new URL(String(input)).searchParams.get('marker')

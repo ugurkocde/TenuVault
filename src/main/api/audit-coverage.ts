@@ -1,3 +1,5 @@
+import { LOCAL_STORAGE_PREFIX } from "../../shared/constants"
+import type { ManagedStatus } from "../../shared/managed-backup"
 import type { AuditCoverage, KnownGap } from "../../shared/audit-coverage"
 import type { CloudBackupConfig, CloudBackupStatus } from "../../shared/cloud-backup"
 import type { AuditLogEntry, RecordingFailure } from "~/lib/audit/types"
@@ -45,13 +47,25 @@ class AuditFacts {
   }
   gaps(id: string): KnownGap[] {
     this.flush()
-    const rows = this.read<KnownGap[]>("audit.gaps." + id)
+    const key = "audit.gaps." + id
+    let raw: string | null | undefined
+    let rows: KnownGap[] | undefined
+    try {
+      raw = this.dirty.get(key) ?? this.store?.get(key)
+      if (raw != null) rows = JSON.parse(raw)
+    } catch { /* Preserve unreadable bytes below. */ }
     const gaps = Array.isArray(rows) ? rows.filter(row => row && typeof row.id === "string" && timestamp(row.noticed) &&
+      ["desktop", "windows-service", "service", "cloud", "device", "queue"].includes(row.source) &&
       (row.count === null || valid(row.count)) && (!row.range || (timestamp(row.range.first) && timestamp(row.range.last))) &&
       (!row.accepted || (typeof row.accepted.by === "string" && timestamp(row.accepted.at)))) : []
+    if (raw != null && (!Array.isArray(rows) || gaps.length !== rows.length)) {
+      this.dirty.set(key + ".quarantine." + crypto.randomUUID(), raw)
+      gaps.push({ id: crypto.randomUUID(), source: id === "device" ? "device" : "queue", noticed: now(), count: null, range: null })
+      this.save(key, gaps)
+    }
     if (id !== "device") {
       // Import recording markers once, preserving the original interval and count.
-      if (!rows) for (const source of ["desktop", "windows-service"] as const) {
+      if (raw == null) for (const source of ["desktop", "windows-service"] as const) {
         const saved = this.read<RecordingFailure | RecordingFailure[]>("audit.failure." + source + "." + id)
         for (const row of Array.isArray(saved) ? saved : [saved]) {
           if (row && timestamp(row.first) && timestamp(row.last) && valid(row.count)) gaps.push({ id: crypto.randomUUID(),
@@ -81,31 +95,56 @@ class AuditFacts {
       : source === "desktop" ? { first: noticed, last: noticed } : null })
     this.save("audit.gaps." + id, rows)
   }
-  accept(id: string, ids: string[], by: string) {
+  accept(id: string, shown: Pick<KnownGap, "id" | "count">[], by: string) {
     const rows = this.gaps(id)
-    const selected = rows.filter(row => !row.accepted && ids.includes(row.id))
-    if (!selected.length || selected.length !== ids.length) throw Error()
-    for (const row of selected) row.accepted = { by, at: now() }
-    this.save("audit.gaps." + id, rows)
+    let changed = 0
+    if (!shown.length) throw Error()
+    for (const { id: key, count } of shown) {
+      const row = rows.find(item => item.id === key)
+      if (!row) throw Error()
+      if (row.accepted) continue
+      if (count !== row.count) {
+        if (row.source !== "desktop" || !valid(count) || !count || !row.count || count > row.count) throw Error()
+        rows.push({ ...row, id: crypto.randomUUID(), count: row.count - count, noticed: row.range?.last ?? now() })
+        row.count = count
+      }
+      row.accepted = { by, at: now() }
+      changed++
+    }
+    if (changed) this.save("audit.gaps." + id, rows)
+    return changed
   }
   service(id: string) {
-    const use = this.read<Service>("audit.serviceUse." + id)
-    return typeof use?.connected === "boolean" && knownQueue(use) && timestamp(use.firstSeen) &&
-      (use.newestEntry === null || timestamp(use.newestEntry)) ? use : undefined
+    const use = this.read<Service & { newestEntry?: string }>("audit.serviceUse." + id)
+    if (!use || typeof use !== "object") return
+    use.lastDelivered ??= use.newestEntry ?? null
+    return typeof use.connected === "boolean" && knownQueue(use) && timestamp(use.firstSeen) &&
+      (use.lastDelivered === null || timestamp(use.lastDelivered)) ? use : undefined
   }
-  observe(id: string, status: { auditInstance?: string; auditPending?: number | null; auditLatest?: string; auditFailures?: RecordingFailure[]; auditFailure?: RecordingFailure }) {
+  observe(id: string, status: Partial<ManagedStatus>, lastCopy?: string | null, existing = false) {
     const old = this.service(id)
     const replaced = old?.instance && status.auditInstance && old.instance !== status.auditInstance
     if (replaced && old.connected && old.waiting !== 0) this.gap(id, "service", old.waiting)
+    if (replaced && old.storage?.startsWith(LOCAL_STORAGE_PREFIX) && old.lastDelivered &&
+      !(lastCopy && Date.parse(lastCopy) <= Date.now() && Date.parse(lastCopy) >= Date.parse(old.lastDelivered))) {
+      this.gap(id, "service", null)
+    }
     const prior = replaced ? undefined : old
-    const use: Service = { ...unknownQueue, ...prior, firstSeen: old?.firstSeen ?? now(), instance: status.auditInstance ?? prior?.instance,
-      connected: true, readable: valid(status.auditPending), newestEntry: status.auditLatest ?? prior?.newestEntry ?? null }
+    const use: Service = { ...unknownQueue, ...prior, firstSeen: prior?.firstSeen ?? now(),
+      inUseBefore: prior?.inUseBefore ?? (!old && existing ? true : undefined), storage: status.account ?? prior?.storage ?? null,
+      instance: status.auditInstance ?? prior?.instance,
+      connected: true, readable: valid(status.auditPending), lastDelivered: status.auditLatest ?? prior?.lastDelivered ?? null }
     if (valid(status.auditPending)) { use.waiting = status.auditPending; use.confirmed = now() }
     this.save("audit.serviceUse." + id, use)
     for (const row of status.auditFailures ?? (status.auditFailure ? [status.auditFailure] : [])) this.gap(id, "windows-service", row.count, row)
+    if (status.auditGaps?.length) {
+      const gaps = this.gaps(id)
+      const missing = status.auditGaps.filter(gap => !gaps.some(row => row.id === gap.id))
+      if (missing.length) this.save("audit.gaps." + id, gaps.concat(missing.map(gap => ({ ...gap, source: "windows-service" as const }))))
+    }
   }
   disconnect(id: string, denied: boolean) {
-    const use = this.service(id) ?? { ...unknownQueue, firstSeen: now(), newestEntry: null }
+    const use = this.service(id) ?? { ...unknownQueue, firstSeen: now(), inUseBefore: true, storage: null, lastDelivered: null }
     if (denied || use.waiting !== 0) this.gap(id, "service", denied ? null : use.waiting)
     this.save("audit.serviceUse." + id, { ...use, connected: false, readable: false })
   }
@@ -116,7 +155,9 @@ class AuditFacts {
     const key = "audit.cloudQueue." + id
     const old = this.read<Cloud>(key)
     const previous = typeof old?.linked === "boolean" && knownQueue(old) ? old : undefined
-    if (previous?.linked && previous.link !== link && previous.waiting !== 0) this.gap(id, "cloud", previous.waiting)
+    if (previous?.linked && previous.link !== link && (previous.waiting !== 0 || previous.scanPartial)) {
+      this.gap(id, "cloud", previous.waiting || null)
+    }
     const cloud = link ? previous?.link === link ? previous : { ...unknownQueue, linked: true, link }
       : previous && { ...previous, linked: false, readable: false, link: undefined }
     if (cloud && previous?.link !== link) this.save(key, cloud)
@@ -127,17 +168,21 @@ class AuditFacts {
     if (!cloud) return
     const status = account && await read?.(account).catch(() => null)
     const current = this.cloudLink(id).cloud
-    if (cloud.link !== current?.link) return current && { linked: current.linked, readable: false, confirmed: current.confirmed, waiting: current.waiting }
-    cloud.readable = !!status && valid(status.auditPending) && !status.auditStatusUnavailable && !status.auditScanIncomplete && !status.auditOlderUnchecked
+    const publicFacts = ({ link: _link, ...facts }: Cloud) => facts
+    if (cloud.link !== current?.link) return current && publicFacts({ ...current, readable: false })
+    cloud.readable = !!status && valid(status.auditPending)
     if (status && status.auditReceiptFailed && status.lastRunAt && Number.isFinite(Date.parse(status.lastRunAt))) {
       this.gap(id, "cloud", 1, { count: 1, first: status.lastRunAt, last: status.lastRunAt })
     }
     if (status && cloud.readable) {
-      cloud.waiting = status.auditPending! + (status.auditOlderPending ?? 0)
+      // The replay total already includes older receipts, even on a partial scan.
+      cloud.waiting = status.auditPending!
+      cloud.scanPartial = status.auditScanIncomplete
+      cloud.olderUnchecked = status.auditOlderUnchecked
       cloud.confirmed = now()
       this.save(key, cloud)
     }
-    return { linked: cloud.linked, readable: cloud.readable, confirmed: cloud.confirmed, waiting: cloud.waiting }
+    return publicFacts(cloud)
   }
 }
 

@@ -316,7 +316,7 @@
     "lastServicePending": "Bilinen son sayı: {{total}}",
     "serviceWaiting": "Windows hizmetinde bekleyen ({{total}})",
     "openCloud": "Bulut yedeklemesini aç",
-    "cloudQueue": "Bulut yedeklemesi denetim kayıtları ({{total}})",
+    "cloudQueue": "Bulut yedeklemesi: en az {{total}} kayıt bekliyor",
     "missingTenant": "Kiracısı olmayan kayıtlar ({{total}})",
     "acknowledgeFailed": "Bu boşluk kabul edilemedi.",
     "serviceIncomplete": "Hizmet geçmişi eksik. Kurtarma anahtarını kontrol edip yeniden kopyalayın.",
@@ -505,7 +505,14 @@
     "cloudSource": "Bulut yedeklemesi",
     "linked": "Bağlı",
     "statusUnavailable": "Durum alınamıyor",
-    "disconnected": "Bağlantı kesildi"
+    "disconnected": "Bağlantı kesildi",
+    "atLeast": "En az {{total}} kayıt",
+    "partialScan": "Kısmi tarama",
+    "olderUnchecked": "Eski alındılar kontrol edilmedi",
+    "firstSeen": "Bu profilin ilk görme zamanı: {{time}}",
+    "inUseBefore": "{{time}} öncesinde kullanımdaydı",
+    "lastDelivered": "Son teslim: {{time}}",
+    "differentStorage": "Hizmet ve denetim izi farklı depolama alanları kullanıyor"
   },
   "backgroundTaskStore": {
     "theTaskFailed": "Görev başarısız oldu."
@@ -3061,7 +3068,11 @@
       "undoOpenintunebaselineRun": "OpenIntuneBaseline çalıştırmasını geri al",
       "unexpectedError": "Beklenmeyen hata",
       "unknownUser": "Bilinmeyen kullanıcı",
-      "coverageNotice": "TenuVault eksik kayıtlar hakkında bildiklerini listeler. Bu dışa aktarımın eksiksiz olduğunu onaylamaz."
+      "coverageNotice": "TenuVault eksik kayıtlar hakkında bildiklerini listeler. Bu dışa aktarımın eksiksiz olduğunu onaylamaz.",
+      "azureAutomationAudit": "Azure Automation",
+      "desktopQueue": "Masaüstü kuyruğu",
+      "desktopQueueLabel": "Masaüstü kuyruğu: ",
+      "deviceQueue": "Cihaz kuyruğu"
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "{{1}} için şifreli hizmet yedekleri ve denetim kayıtları bu profile kopyalansın mı?",

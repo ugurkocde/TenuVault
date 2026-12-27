@@ -194,7 +194,7 @@ export function CloudBackupSettings({ tenant, plan, auditLog, cloud, scopeVersio
   const storageMoved = Boolean(storageAccount && config?.storageAccount && storageAccount.toLowerCase() !== config.storageAccount.toLowerCase())
   const oldRunbook = cloud.status && cloudRunbookNeedsUpgrade(cloud.status.runbookVersion)
   const audit = cloud.status
-  const auditEventCount = (audit?.auditPending ?? 0) + (audit?.auditOlderPending ?? 0)
+  const auditEventCount = audit?.auditPending ?? 0
   const auditNeedsReview = audit && (!audit.auditCapability || audit.auditStatusUnavailable || auditEventCount > 0 || audit.auditScanIncomplete || audit.auditOlderUnchecked || audit.auditReceiptFailed)
   const select = "h-10 rounded-full border border-gray-300 bg-white px-4 text-sm"
 

@@ -1,3 +1,4 @@
+import type { AuditCoverage } from "../../../shared/audit-coverage"
 import { auditCoverage } from "../../../main/api/audit-coverage"
 import { csvCell } from '../../../shared/security'
 import { REDACTED, redactSecrets, redactText } from '../../../shared/compliance/export'
@@ -47,9 +48,9 @@ export interface AuditExportMeta {
   /** Events recorded on this device that are not yet in storage, or null when unknown. */
   pendingCount: number | null
   unassignedCount?: number
-  knownGaps?: import("../../../shared/audit-coverage").KnownGap[]
-  service?: import("../../../shared/audit-coverage").AuditCoverage["service"]
-  cloud?: import("../../../shared/audit-coverage").AuditCoverage["cloud"]
+  knownGaps?: AuditCoverage["knownGaps"]
+  service?: AuditCoverage["service"]
+  cloud?: AuditCoverage["cloud"]
   unreadable?: number
 }
 
@@ -84,13 +85,49 @@ function csvOutcome(entry: AuditLogEntry) {
   return status.charAt(0).toUpperCase() + status.slice(1).toLowerCase()
 }
 
+function coverageCell(facts: AuditCoverage) {
+  const utc = (at: string) => new Date(at).toLocaleString('en-GB', {
+    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
+  }).replace(',', '') + ' UTC'
+  const { desktopWaiting, service, cloud } = facts
+  const lines = ['Desktop queue: ' + (desktopWaiting === null ? 'count unknown' : desktopWaiting + ' waiting') + '.']
+  const queue = (source: NonNullable<AuditCoverage['service'] | AuditCoverage['cloud']>) => [
+    source.confirmed ? 'last checked ' + utc(source.confirmed) : 'no confirmed check',
+    source.waiting === null ? 'count unknown' : ('linked' in source ? 'at least ' : '') + source.waiting + ' waiting',
+  ]
+  if (service) lines.push('Windows service: ' + [
+    ...queue(service),
+    service.lastCopy === null ? 'history never copied by this profile' : service.lastCopy && 'history copied by this profile ' + utc(service.lastCopy),
+    service.connected ? 'connected' : 'disconnected', service.connected && !service.readable && 'status unavailable',
+    service.storage ? 'storage ' + service.storage : 'storage unknown', service.storageDiffers && 'different from this trail',
+    service.firstSeen && (service.inUseBefore ? 'in use before ' : 'first seen by this profile ') + utc(service.firstSeen),
+    service.lastDelivered && 'last delivered ' + utc(service.lastDelivered),
+  ].filter(Boolean).join(', ') + '.')
+  if (cloud) lines.push('Azure Automation: ' + [
+    ...queue(cloud), cloud.linked ? 'linked' : 'unlinked', cloud.linked && !cloud.readable && 'status unavailable',
+    cloud.scanPartial && 'scan partial', cloud.olderUnchecked && 'older receipts not checked',
+  ].filter(Boolean).join(', ') + '.')
+  lines.push('Entries without a tenant excluded: ' + facts.unassignedExcluded + '. Entries with incomplete details: ' +
+    facts.incompleteDetails + '. Unreadable files: ' + facts.unreadableFiles + '.')
+  for (const gap of facts.knownGaps) {
+    const source = { desktop: 'Desktop', device: 'Device queue', queue: 'Desktop queue', service: 'Windows service',
+      'windows-service': 'Windows service', cloud: 'Azure Automation' }[gap.source]
+    lines.push('Known gap: ' + [
+      source, gap.count === null ? 'count unknown' : (gap.source === 'cloud' ? 'at least ' : '') + gap.count + (gap.count === 1 ? ' entry' : ' entries'),
+      gap.range ? utc(gap.range.first) + ' to ' + utc(gap.range.last) : 'time unknown', 'noticed ' + utc(gap.noticed),
+      gap.accepted && 'accepted by ' + gap.accepted.by + ' at ' + utc(gap.accepted.at),
+    ].filter(Boolean).join(', ') + '.')
+  }
+  return [...lines, facts.notice].join('\r\n')
+}
+
 /** CSV export: notice rows, then one row per operation. */
 export function auditExportCSV(entries: AuditLogEntry[], meta: AuditExportMeta): string {
   const rows: unknown[][] = [
     ['Notice', OWN_OPERATION_NOTICE],
     ['Tenant', meta.tenantId.toLowerCase()],
     ['Exported', meta.exportedAt],
-    ['Coverage', JSON.stringify(auditCoverage(entries, meta))],
+    ['Coverage', coverageCell(auditCoverage(entries, meta))],
     ['Filters', JSON.stringify(filterSummary(meta.filter))],
     [],
     ['Timestamp', 'Operation', 'Event type', 'Actor', 'Affected scope', 'Outcome', 'Severity', 'Correlation ID', 'Details', 'Event ID'],

@@ -13,8 +13,8 @@ interface QueueFacts {
 }
 export interface AuditCoverage {
   desktopWaiting: number | null
-  service?: QueueFacts & { firstSeen: string | null; connected: boolean; newestEntry: string | null; lastCopy?: string | null }
-  cloud?: QueueFacts & { linked: boolean }
+  service?: QueueFacts & { firstSeen: string | null; connected: boolean; inUseBefore?: boolean; storage: string | null; storageDiffers?: boolean; lastDelivered: string | null; lastCopy?: string | null }
+  cloud?: QueueFacts & { linked: boolean; scanPartial?: boolean; olderUnchecked?: boolean }
   knownGaps: KnownGap[]
   unassignedExcluded: number
   incompleteDetails: number
@@ -26,7 +26,7 @@ export function auditActions({ service, cloud, knownGaps }: AuditCoverage) {
   const actions: ("recover" | "copy" | "cloud" | "accept")[] = []
   if (service?.connected && service.readable) {
     if (service.waiting) actions.push("recover")
-    else if (service.lastCopy === null || (service.lastCopy && service.newestEntry && Date.parse(service.newestEntry) > Date.parse(service.lastCopy))) actions.push("copy")
+    else if (!service.storageDiffers && (service.lastCopy === null || (service.lastCopy && service.lastDelivered && Date.parse(service.lastDelivered) > Date.parse(service.lastCopy)))) actions.push("copy")
   }
   if (cloud?.linked && cloud.readable && cloud.waiting) actions.push("cloud")
   if (knownGaps.some(row => !row.accepted)) actions.push("accept")

@@ -3,7 +3,6 @@ export interface RecordingFailure {
   first: string
   last: string
   count: number
-  acknowledged?: boolean
 }
 
 export enum AuditEventType {

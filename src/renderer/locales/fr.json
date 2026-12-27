@@ -316,7 +316,7 @@
     "lastServicePending": "Dernier nombre connu: {{total}}",
     "serviceWaiting": "En attente dans le service Windows ({{total}})",
     "openCloud": "Ouvrir la sauvegarde cloud",
-    "cloudQueue": "Entrées d’audit de sauvegarde cloud ({{total}})",
+    "cloudQueue": "Sauvegarde cloud : au moins {{total}} entrées en attente",
     "missingTenant": "Entrées sans locataire ({{total}})",
     "acknowledgeFailed": "Impossible d’accepter cette lacune.",
     "serviceIncomplete": "Historique du service incomplet. Vérifiez la clé de récupération et relancez la copie.",
@@ -505,7 +505,14 @@
     "cloudSource": "Sauvegarde cloud",
     "linked": "Connecté",
     "statusUnavailable": "État indisponible",
-    "disconnected": "Déconnecté"
+    "disconnected": "Déconnecté",
+    "atLeast": "Au moins {{total}} entrées",
+    "partialScan": "Analyse partielle",
+    "olderUnchecked": "Anciens reçus non vérifiés",
+    "firstSeen": "Détecté pour la première fois par ce profil le {{time}}",
+    "inUseBefore": "En service avant le {{time}}",
+    "lastDelivered": "Dernière livraison le {{time}}",
+    "differentStorage": "Le service et le journal utilisent des stockages différents"
   },
   "backgroundTaskStore": {
     "theTaskFailed": "La tâche a échoué."
@@ -3061,7 +3068,11 @@
       "undoOpenintunebaselineRun": "Annuler l'exécution OpenIntuneBaseline",
       "unexpectedError": "Erreur inattendue",
       "unknownUser": "Utilisateur inconnu",
-      "coverageNotice": "TenuVault indique ce qu’il sait des entrées manquantes. Il ne certifie pas que cet export est complet."
+      "coverageNotice": "TenuVault indique ce qu’il sait des entrées manquantes. Il ne certifie pas que cet export est complet.",
+      "azureAutomationAudit": "Azure Automation",
+      "desktopQueue": "File du bureau",
+      "desktopQueueLabel": "File du bureau: ",
+      "deviceQueue": "File de l’appareil"
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "Copier les sauvegardes chiffrées du service et les entrées du journal pour {{1}} dans ce profil ?",

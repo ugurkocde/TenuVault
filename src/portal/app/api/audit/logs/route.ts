@@ -68,9 +68,13 @@ export async function POST(request: NextRequest) {
       const sink = mainAuditSink()
       if (mcp || !sink) return NextResponse.json({ error: "Unavailable" }, { status: 403 })
       const record = operationAudit(tenant, "Accept audit gap")
-      record("started")
-      try { sink.accept(tenant, body.acceptGaps); record("succeeded", { count: body.acceptGaps.length }) }
-      catch { record("refused"); return NextResponse.json({ error: "Unavailable" }, { status: 409 }) }
+      try {
+        const count = sink.accept(tenant, body.acceptGaps)
+        if (count) record("succeeded", { count })
+      } catch {
+        record("failed")
+        return NextResponse.json({ error: "Unavailable" }, { status: 409 })
+      }
       return NextResponse.json({ success: true })
     }
     // Get access token for Azure Storage
@@ -117,7 +121,7 @@ export async function POST(request: NextRequest) {
     const excluded = new Set<string>()
     storageService.reportReadGaps = true
     const logs = await storageService.queryLogs(auditFilter, excluded)
-    const coverage = await mainAuditSink()?.coverage(tenant, local, cloudAuditReader(tenant, storageAccountName, accessToken)) ?? { pendingCount: queued }
+    const coverage = await mainAuditSink()?.coverage(tenant, storageAccountName, cloudAuditReader(tenant, storageAccountName, accessToken)) ?? { pendingCount: queued }
     const Coverage = auditCoverage(logs, { unassignedCount: excluded.size, ...storageService.auditRead, ...coverage })
 
     return NextResponse.json({

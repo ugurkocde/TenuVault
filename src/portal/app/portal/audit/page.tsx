@@ -654,19 +654,19 @@ function AuditPageContent() {
   const gapLabel = (gap: KnownGap) => [
     { desktop: ui("audit.recordingFailed"), "windows-service": ui("audit.windows"), service: ui("audit.windows"),
       cloud: ui("audit.cloudSource"), device: ui("audit.deviceDamage"), queue: ui("audit.queueDamage") }[gap.source],
-    ui("audit.count") + " " + (gap.count ?? ui("common.unknown")),
+    gap.source === "cloud" && gap.count ? ui("audit.atLeast", { total: gap.count }) : ui("audit.count") + " " + (gap.count ?? ui("common.unknown")),
     gap.range ? utcTime(gap.range.first) + " → " + utcTime(gap.range.last) : ui("audit.timeUnknown"),
     ui("audit.noticed", { time: utcTime(gap.noticed) }),
     gap.accepted && ui("audit.acceptedBy", { actor: gap.accepted.by, time: utcTime(gap.accepted.at) }),
   ].filter(Boolean).join(" · ")
-  const manage = async (action: string, id?: string) => {
+  const manage = async (action: string, gap?: KnownGap) => {
     const tenant = selectedTenant.credentials?.tenantId
     if (!tenant || !active.current) return
     setCopying(true)
     try {
       if (action === "accept") {
         const response = await fetch("/api/audit/logs", { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...selectedTenant.credentials, storageAccountName: selectedTenant.resources?.storageAccountName, acceptGaps: [id] }) })
+          body: JSON.stringify({ ...selectedTenant.credentials, storageAccountName: selectedTenant.resources?.storageAccountName, acceptGaps: [{ id: gap?.id, count: gap?.count }] }) })
         if (!response.ok) throw new Error()
       } else if (action === "copy" || action === "recover") {
         if (action === "recover" && !await confirm({ title: ui("audit.recoverService"), confirmLabel: ui("audit.recoverService"), description: ui("audit.recoverExplain") })) return
@@ -676,7 +676,7 @@ function AuditPageContent() {
     } catch {
       if (active.current) toast(action === "accept" ? ui("audit.acknowledgeFailed") : action === "copy" ? ui("audit.serviceIncomplete") : ui("audit.failedToFetchAuditLogs"), "error")
     } finally {
-      if (active.current) { setCopying(false); void fetchLogs(); void fetchStats() }
+      if (active.current) { await Promise.all([fetchLogs(), fetchStats()]); if (active.current) setCopying(false) }
     }
   }
 
@@ -729,7 +729,7 @@ function AuditPageContent() {
             {notices.map(action => action === "accept" ? gaps.filter(gap => !gap.accepted).map(gap => (
               <div key={gap.id} className="flex items-center justify-between gap-3 py-1">
                 <p>{ui("audit.knownGap")} · {gapLabel(gap)}</p>
-                <Button variant="outline" size="sm" disabled={copying} onClick={() => void manage(action, gap.id)}>{ui("audit.accept")}</Button>
+                <Button variant="outline" size="sm" disabled={copying} onClick={() => void manage(action, gap)}>{ui("audit.accept")}</Button>
               </div>
             )) : (
               <div key={action} className="flex flex-wrap items-center justify-between gap-2 py-1">
@@ -752,9 +752,17 @@ function AuditPageContent() {
               {[service, cloud].map((source, i) => source && <p key={i} className="mt-2">
                 {i ? ui("audit.cloudSource") : ui("audit.windows")} · {("connected" in source ? source.connected : source.linked)
                   ? source.readable ? ui("audit.linked") : ui("audit.statusUnavailable") : ui("audit.disconnected")}
-                {" · "}{ui("audit.lastServicePending", { total: source.waiting ?? ui("common.unknown") })}
+                {" · "}{i && source.waiting !== null ? ui("audit.atLeast", { total: source.waiting }) : ui("audit.lastServicePending", { total: source.waiting ?? ui("common.unknown") })}
                 {source.confirmed && <> · {utcTime(source.confirmed)}</>}
-                {"lastCopy" in source && source.lastCopy !== undefined && <> · {copyLabel}</>}
+                {"connected" in source && <>
+                  {source.storage && <> · {source.storage}</>}
+                  {source.storageDiffers && <> · {ui("audit.differentStorage")}</>}
+                  {source.firstSeen && <> · {source.inUseBefore ? ui("audit.inUseBefore", { time: utcTime(source.firstSeen) }) : ui("audit.firstSeen", { time: utcTime(source.firstSeen) })}</>}
+                  {source.lastDelivered && <> · {ui("audit.lastDelivered", { time: utcTime(source.lastDelivered) })}</>}
+                  {source.lastCopy !== undefined && <> · {copyLabel}</>}
+                </>}
+                {"linked" in source && source.scanPartial && <> · {ui("audit.partialScan")}</>}
+                {"linked" in source && source.olderUnchecked && <> · {ui("audit.olderUnchecked")}</>}
               </p>)}
               {!!coverage?.unassignedExcluded && <p>{ui("audit.missingTenant", { total: coverage.unassignedExcluded })}</p>}
               {!!coverage?.incompleteDetails && <p>{ui("audit.someAuditItemDetailsAre")} ({coverage.incompleteDetails})</p>}

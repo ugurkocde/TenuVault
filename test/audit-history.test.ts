@@ -75,7 +75,7 @@ describe('own-operation history exports', () => {
     expect(json.Coverage.desktopWaiting).toBe(2)
     const csv = auditExportCSV(history(), { ...meta, pendingCount: null })
     expect(csv).toContain('not a complete Microsoft tenant audit')
-    expect(csv).toContain('desktopWaiting""' + ':null')
+    expect(csv).toContain('Desktop queue: count unknown.')
     expect(csv).not.toContain(JWT)
   })
 })
@@ -107,7 +107,7 @@ describe('own-operation history routes', () => {
     storage(history())
     queueEvent('store', entry('pending'))
     const csv = await (await exportLogs(new NextRequest('http://tenuvault.internal/api/audit/export', { method: 'POST', body: body({ exportOptions: { format: 'csv', filter } }) }))).text()
-    expect(csv).toContain('desktopWaiting"":1')
+    expect(csv).toContain('Desktop queue: 1 waiting.')
   })
 
   it('pages this tenant only in the history view', async () => {
@@ -180,8 +180,8 @@ it.each(["json", "csv"])("describes excluded and incomplete entries in %s", asyn
   }))
   const text = await response.text()
   expect(text).toContain("Coverage")
-  expect(text).toMatch(/unassignedExcluded.{1,12}1/)
-  expect(text).toMatch(/incompleteDetails.{1,12}1/)
+  expect(text).toMatch(/(?:unassignedExcluded|Entries without a tenant excluded).{1,12}1/)
+  expect(text).toMatch(/(?:incompleteDetails|Entries with incomplete details).{1,12}1/)
   expect(text).toContain("does not certify")
 })
 
@@ -220,7 +220,7 @@ it("reads the linked cloud status in page and exports and clears the notice afte
     expect((await read()).Coverage.cloud).toMatchObject({ readable: true, waiting: 3 })
     for (const format of ["csv", "json", "pdf"]) {
       const result = await exportLogs(new NextRequest("http://tenuvault.internal/api/audit/export", { method: "POST", body: body({ exportOptions: { format, filter } }) }))
-      expect(await result.text()).toMatch(/waiting.{1,12}3/)
+      expect(await result.text()).toMatch(/waiting.{1,12}3|at least 3 waiting/)
     }
     pending = 0
     expect((await read()).Coverage.cloud.waiting).toBe(0)

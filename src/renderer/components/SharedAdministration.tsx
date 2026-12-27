@@ -103,6 +103,7 @@ function ServiceSettings({ tenant }: { tenant: string }) {
         <p>{status.lastTick ? ui("settings.lastServiceCheckCheckedAt", { checkedAt: new Date(status.lastTick).toLocaleString(uiLocale()) }) : ui("settings.lastServiceCheckNoCheck")}</p>
         <p>{lastSuccess ? ui("settings.lastSuccessfulBackupTimeBackup", { time: new Date(lastSuccess.time).toLocaleString(uiLocale()), backup: lastSuccess.backup }) : ui("settings.lastSuccessfulBackupNoSuccess")}</p>
         {!!status.recoveryFailed && <p role="alert">{ui("audit.recoveryFailed", { total: status.recoveryFailed })}</p>}
+        {status.auditGaps?.map(gap => <p role="alert" key={gap.id}>{ui("audit.queueDamage")} · {ui("audit.count")} {gap.count ?? ui("common.unknown")}</p>)}
         {status.auditFailure && <p role="alert">{ui("audit.recordingFailed")} · {ui("audit.count")} {status.auditFailure.count} · {status.auditFailure.first} → {status.auditFailure.last}</p>}
         {status.auditPending === null && <p role="alert">{ui("audit.pendingAuditEventsCouldNot")}</p>}
         {typeof status.auditPending === "number" && status.auditPending > 0 &&

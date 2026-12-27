@@ -40,7 +40,7 @@ export const managedKey = (tenant: string) => "managed.connected." + tenant.toLo
 
 export class ManagedConnections {
   constructor(private store: KeyValueStore, private executable: string, private desktopVersion: string,
-    private send = managedRequest) {}
+    private send = managedRequest, private lastCopy?: (id: string, instance?: string) => string | null) {}
 
   private setup?: { tenant: string; clientId: string; importId: string }
 
@@ -65,7 +65,7 @@ export class ManagedConnections {
     const id = tenant.toLowerCase()
     if (!this.usedService(id)) return undefined
     const facts = auditFacts(this.store)
-    if (!facts.service(id) && this.store.get(managedKey(id)) === "yes") facts.observe(id, {})
+    if (!facts.service(id) && this.store.get(managedKey(id)) === "yes") facts.observe(id, {}, undefined, true)
     if (this.store.get(managedKey(id)) !== "yes") return null
     let read = this.auditReads.get(id)
     if (!read) {
@@ -101,7 +101,18 @@ export class ManagedConnections {
       const status = result.status
       if (!compatibleService(status)) throw new Error("Incompatible Windows service. Run Install-TenuVaultService.ps1 with -Update.")
       status.desktopVersion = this.desktopVersion
-      try { auditFacts(this.store).observe(tenant.toLowerCase(), status) } catch { /* Do not block a service operation on local recording. */ }
+      try {
+        const id = tenant.toLowerCase()
+        const facts = auditFacts(this.store)
+        const prior = facts.service(id)
+        facts.observe(id, status, this.lastCopy?.(id, prior?.instance), this.usedService(id))
+        if (status.auditFailure || status.auditGaps?.length) {
+          const open = facts.gaps(id).filter(row => row.source === "windows-service" && !row.accepted)
+          const latest = open.findLast(row => row.range && row.count !== null)
+          status.auditFailure = latest?.range ? { ...latest.range, count: latest.count!, source: "windows-service" } : undefined
+          status.auditGaps = status.auditGaps?.filter(gap => open.some(row => row.id === gap.id))
+        }
+      } catch { /* Do not block a service operation on local recording. */ }
       return result
     } catch (error) {
       if (error instanceof ServiceDisconnected) this.disconnect(tenant, error instanceof GroupAccessLost)

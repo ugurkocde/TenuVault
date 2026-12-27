@@ -396,18 +396,22 @@ it("accepts only the displayed gap and keeps the accepted fact in storage detail
   state.selected = tenant(1, "one")
   const time = "2026-10-01T01:00:00Z"
   let accepted: { at: string; by: string } | undefined
+  let finish!: () => void
+  const reload = new Promise<void>(resolve => { finish = resolve })
   vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
     if (path.endsWith("stats")) return Response.json({})
     const input = JSON.parse(String(init.body))
     if (input.acceptGaps) {
-      expect(input.acceptGaps).toEqual(["gap"])
+      expect(input.acceptGaps).toEqual([{ id: "gap", count: 2 }])
       accepted = { at: time, by: "Alex" }
-    }
+    } else if (accepted) await reload
     return Response.json({ Coverage: { knownGaps: [{ id: "gap", source: "desktop", noticed: time, range: null, count: 2, accepted }] }, data: [entry(1)] })
   }))
   await render()
   expect(document.querySelector("[data-audit-notice]")?.textContent).toContain("Recording failed")
   await act(async () => button("Accept").click())
+  expect(button("Accept").disabled).toBe(true)
+  await act(async () => finish())
   expect(document.querySelector("[data-audit-notice]")).toBeNull()
   expect(text()).toContain("Accepted by Alex")
 })
@@ -458,4 +462,17 @@ it.each(["history", "recoverAudit"])("clears service gaps after %s succeeds", as
     await vi.waitFor(() => expect(managed).toHaveBeenCalledWith("one", { action }))
     expect(document.querySelector("[data-audit-notice]")).toBeNull()
   } finally { vi.doUnmock("@desktop/lib/bridge") }
+})
+
+it("describes different service storage and partial scans without offering a local copy", async () => {
+  state.selected = tenant(1, "one")
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("stats") ? Response.json({}) :
+    Response.json({ data: [], Coverage: { knownGaps: [], service: { connected: true, readable: true, storage: "tvlocal-one",
+      storageDiffers: true, waiting: 0, lastCopy: null }, cloud: { linked: true, readable: true, waiting: 3, scanPartial: true, olderUnchecked: true } } })))
+  await render()
+  expect(text()).toContain("Service storage differs from this trail")
+  expect(text()).toContain("Scan partial")
+  expect(text()).toContain("Older receipts not checked")
+  expect(document.querySelector("[data-audit-notice]")?.textContent).toContain("at least 3 entries waiting")
+  expect(document.querySelector("[data-audit-notice] button")).toBeNull()
 })
