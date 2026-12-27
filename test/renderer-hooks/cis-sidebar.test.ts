@@ -408,7 +408,12 @@ describe("CIS Benchmarks route", () => {
     expect(preview?.textContent).toContain("TenuVault checks 88 of 90 recommendations automatically; the rest are listed for a manual check.")
     expect(preview?.textContent).toContain("TenuVault checks all 52 recommendations automatically.")
     // What the plans add, then the ways to get them.
-    for (const line of CIS_PLAN_ADDITIONS) expect(preview?.textContent).toContain(uiText(line))
+    const additions = [...preview!.querySelectorAll('ul[aria-label="What Pro and Enterprise add"] > li')].map(item => item.textContent)
+    expect(additions).toEqual(CIS_PLAN_ADDITIONS.map(line => uiText(line)))
+    expect(additions.slice(-2)).toEqual([
+      expect.stringMatching(/^On Enterprise, remediation per recommendation/),
+      "On Enterprise, CIS scores across the tenants in your portfolio.",
+    ])
     // The listed recommendations are named as the results page names them: Manual, Not assessed and Not covered.
     expect(preview?.textContent).toContain("Manual recommendations and recommendations marked Not assessed or Not covered by the benchmark pack, listed with their CIS text for a manual check.")
     // Plain words: no dashes used as punctuation anywhere in the preview.

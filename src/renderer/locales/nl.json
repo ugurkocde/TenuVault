@@ -790,7 +790,7 @@
     "pdfCsvAndJsonExports": "PDF-, CSV- en JSON-exports van bevindingen en gereedheid.",
     "preparingSampleReport": "Voorbeeldrapport voorbereiden",
     "readinessPerLevelWithThe": "Gereedheid per Level met het slagingspercentage en de dekking van de benchmark.",
-    "remediationPerRecommendationThroughA": "Correctie per aanbeveling via een gecontroleerde implementatie, met een back-up vóór de wijziging, teruglezen erna en terugdraaiing. Nieuwe beleidsregels worden zonder toewijzingen gemaakt; afwijkende instellingen worden bijgewerkt in de beleidsregels die ze bevatten, en die behouden hun toewijzingen.",
+    "remediationPerRecommendationThroughA": "Met Enterprise kunt u elke aanbeveling afzonderlijk uitvoeren via een gecontroleerde implementatie, met een back-up vooraf, controle achteraf door de instellingen opnieuw uit te lezen en de mogelijkheid om de wijziging terug te draaien. Nieuwe beleidsregels hebben aanvankelijk geen toewijzingen. Bestaande beleidsregels behouden hun toewijzingen als u een instelling wijzigt.",
     "tenuvaultChecksAllTotalRecommendations": "TenuVault controleert alle {{total}} aanbevelingen automatisch.",
     "tenuvaultChecksAutomatedOfTotal": "TenuVault controleert {{automated}} van {{total}} aanbevelingen automatisch; de overige worden vermeld voor een handmatige controle.",
     "theSampleReportIsA": "Het voorbeeldrapport is een PDF met een fictieve tenant, fictieve resultaten en voorbeeldaanbevelingen, opgeslagen op een locatie die u kiest. Er is geen licentie nodig om het te openen.",

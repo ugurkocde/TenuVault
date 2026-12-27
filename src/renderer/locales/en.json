@@ -790,7 +790,7 @@
     "pdfCsvAndJsonExports": "PDF, CSV and JSON exports of findings and readiness.",
     "preparingSampleReport": "Preparing sample report",
     "readinessPerLevelWithThe": "Readiness per Level with the pass rate and the coverage of the benchmark.",
-    "remediationPerRecommendationThroughA": "Remediation per recommendation through a reviewed deployment, with a backup before the change, read-back after it and rollback. New policies are created with no assignments; settings that differ are updated in the policies that hold them, which keep their assignments.",
+    "remediationPerRecommendationThroughA": "On Enterprise, remediation per recommendation through a reviewed deployment, with a backup before the change, read-back after it and rollback. New policies start unassigned. Existing policies keep their assignments when you update a setting.",
     "tenuvaultChecksAllTotalRecommendations": "TenuVault checks all {{total}} recommendations automatically.",
     "tenuvaultChecksAutomatedOfTotal": "TenuVault checks {{automated}} of {{total}} recommendations automatically; the rest are listed for a manual check.",
     "theSampleReportIsA": "The sample report is a PDF with a fictional tenant, fictional results and placeholder recommendations, saved where you choose. No license is needed to open it.",

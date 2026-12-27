@@ -790,7 +790,7 @@
     "pdfCsvAndJsonExports": "PDF-, CSV- und JSON-Exporte von Befunden und CIS-Bereitschaft.",
     "preparingSampleReport": "Beispielbericht wird vorbereitet",
     "readinessPerLevelWithThe": "CIS-Bereitschaft pro Level mit der Erfüllungsquote und der Abdeckung des Benchmarks.",
-    "remediationPerRecommendationThroughA": "Behebung pro Empfehlung über eine geprüfte Bereitstellung, mit einer Sicherung vor der Änderung, erneutem Auslesen danach und Rollback. Neue Richtlinien werden ohne Zuweisungen erstellt. Abweichende Einstellungen werden in den Richtlinien aktualisiert, die sie enthalten; diese behalten ihre Zuweisungen.",
+    "remediationPerRecommendationThroughA": "Mit Enterprise können Sie einzelne Empfehlungen über eine geprüfte Bereitstellung umsetzen. TenuVault erstellt vor der Änderung eine Sicherung, liest die Einstellungen danach erneut aus und ermöglicht ein Rollback. Neue Richtlinien sind zunächst nicht zugewiesen. Bestehende Richtlinien behalten ihre Zuweisungen, wenn Sie eine Einstellung ändern.",
     "tenuvaultChecksAllTotalRecommendations": "TenuVault prüft alle {{total}} Empfehlungen automatisch.",
     "tenuvaultChecksAutomatedOfTotal": "TenuVault prüft {{automated}} von {{total}} Empfehlungen automatisch. Die übrigen werden für eine manuelle Prüfung aufgelistet.",
     "theSampleReportIsA": "Der Beispielbericht ist eine PDF-Datei mit einem fiktiven Mandanten, fiktiven Ergebnissen und Platzhalterempfehlungen, gespeichert an einem Ort Ihrer Wahl. Zum Öffnen ist keine Lizenz erforderlich.",

@@ -790,7 +790,7 @@
     "pdfCsvAndJsonExports": "Exportations PDF, CSV et JSON des constats et de la préparation.",
     "preparingSampleReport": "Préparation de l'exemple de rapport",
     "readinessPerLevelWithThe": "Préparation par Level avec le taux de réussite et la couverture du benchmark.",
-    "remediationPerRecommendationThroughA": "Correction par recommandation au moyen d'un déploiement examiné, avec une sauvegarde avant la modification, une relecture après celle-ci et une restauration de l'état antérieur. Les nouvelles stratégies sont créées sans aucune affectation ; les paramètres différents sont mis à jour dans les stratégies qui les contiennent, lesquelles conservent leurs affectations.",
+    "remediationPerRecommendationThroughA": "Avec Enterprise, correction par recommandation au moyen d’un déploiement examiné, avec une sauvegarde avant la modification, une relecture après celle-ci et une restauration possible de l’état antérieur. Les nouvelles stratégies sont créées sans affectation. Les stratégies existantes conservent leurs affectations lors de la mise à jour d’un paramètre.",
     "tenuvaultChecksAllTotalRecommendations": "TenuVault vérifie automatiquement l'ensemble des {{total}} recommandations.",
     "tenuvaultChecksAutomatedOfTotal": "TenuVault vérifie automatiquement {{automated}} recommandations sur {{total}} ; les autres sont répertoriées pour une vérification manuelle.",
     "theSampleReportIsA": "L'exemple de rapport est un PDF avec un locataire fictif, des résultats fictifs et des recommandations d'exemple, enregistré à l'emplacement de votre choix. Aucune licence n'est nécessaire pour l'ouvrir.",

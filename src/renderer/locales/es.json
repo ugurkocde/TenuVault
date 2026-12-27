@@ -790,7 +790,7 @@
     "pdfCsvAndJsonExports": "Exportaciones a PDF, CSV y JSON de los hallazgos y la preparación.",
     "preparingSampleReport": "Preparando informe de ejemplo",
     "readinessPerLevelWithThe": "Preparación por Level con la tasa de cumplimiento y la cobertura del benchmark.",
-    "remediationPerRecommendationThroughA": "Corrección por recomendación mediante una implementación revisada, con una copia de seguridad antes del cambio, relectura posterior y reversión. Las directivas nuevas se crean sin asignaciones; las opciones de configuración diferentes se actualizan en las directivas que las contienen, que conservan sus asignaciones.",
+    "remediationPerRecommendationThroughA": "En Enterprise, corrección por recomendación mediante una implementación revisada, con una copia de seguridad antes del cambio, relectura posterior y reversión. Las directivas nuevas se crean sin asignaciones. Las directivas existentes conservan sus asignaciones al actualizar una opción de configuración.",
     "tenuvaultChecksAllTotalRecommendations": "TenuVault comprueba automáticamente las {{total}} recomendaciones.",
     "tenuvaultChecksAutomatedOfTotal": "TenuVault comprueba automáticamente {{automated}} de {{total}} recomendaciones; el resto se enumera para una comprobación manual.",
     "theSampleReportIsA": "El informe de ejemplo es un PDF con un inquilino ficticio, resultados ficticios y recomendaciones de marcador de posición, que se guarda donde usted elija. No se necesita ninguna licencia para abrirlo.",

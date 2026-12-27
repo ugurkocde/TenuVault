@@ -87,6 +87,8 @@ Expand a finding to see the recommended value beside the observed values. **Manu
 
 ### Fix one or more settings
 
+**Fix** requires Enterprise. Existing Pro subscriptions that include remediation keep it through the current term.
+
 On a current assessment, click **Fix** beside a finding or select several findings and click **Fix**. Check the tenant, policy names, values and assignment scope in the dialog.
 
 * **Create a new policy** is the default for **Missing**. A new policy starts unassigned. If another policy still sets a different value, assigning both to the same devices can cause a conflict. Check the policies named in the warning.
@@ -110,7 +112,7 @@ Check each write and its read-back, the comparison with the same pack and the as
 
 ### Roll back
 
-A rollback is a new change set built from the state TenuVault captured before the apply. It deletes the policies the deployment created and writes back the previous settings of the policies it updated, through the same review, approval, backup and read-back as the deployment. It stays available after your plan ends, so you can always undo a deployment that was applied while the tenant was on Pro or Enterprise. Review the live assignments before deleting a created policy. To undo only an assignment change, open its separate record in **Remediation history**.
+A rollback is a new change set built from the state TenuVault captured before the apply. It deletes the policies the deployment created and writes back the previous settings of the policies it updated, through the same review, approval, backup and read-back as the deployment. Rollback stays available after your plan ends, including for deployments made under an earlier Pro subscription. Review the live assignments before deleting a created policy. To undo only an assignment change, open its separate record in **Remediation history**.
 
 A rollback does not always restore everything automatically:
 

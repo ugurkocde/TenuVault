@@ -790,7 +790,7 @@
     "pdfCsvAndJsonExports": "Bulguların ve hazırlığın PDF, CSV ve JSON olarak dışarı aktarılması.",
     "preparingSampleReport": "Örnek rapor hazırlanıyor",
     "readinessPerLevelWithThe": "Başarı oranı ve kıyaslama kapsamıyla birlikte Level başına hazırlık.",
-    "remediationPerRecommendationThroughA": "Değişiklikten önce yedekleme, sonrasında geri okuma ve geri alma içeren incelenmiş bir dağıtımla öneri bazında düzeltme. Yeni ilkeler atama olmadan oluşturulur; farklı olan ayarlar, bunları içeren ve atamalarını koruyan ilkelerde güncelleştirilir.",
+    "remediationPerRecommendationThroughA": "Enterprise planında, değişiklikten önce yedekleme, sonrasında geri okuma ve geri alma içeren incelenmiş bir dağıtımla öneri bazında düzeltme. Yeni ilkeler atama olmadan oluşturulur. Bir ayarı güncelleştirdiğinizde mevcut ilkelerin atamaları korunur.",
     "tenuvaultChecksAllTotalRecommendations": "TenuVault {{total}} önerinin tümünü otomatik olarak denetler.",
     "tenuvaultChecksAutomatedOfTotal": "TenuVault {{total}} öneriden {{automated}} tanesini otomatik olarak denetler; geri kalanlar el ile denetim için listelenir.",
     "theSampleReportIsA": "Örnek rapor; kurgusal bir kiracı, kurgusal sonuçlar ve yer tutucu öneriler içeren, seçtiğiniz yere kaydedilen bir PDF'dir. Açmak için lisans gerekmez.",
