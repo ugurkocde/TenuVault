@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, symlink, writeFile, readFile, mkdir } from "node:fs/promises"
+import { mkdtemp, readdir, utimes, rm, symlink, writeFile, readFile, mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { afterEach, expect, it, vi } from "vitest"
@@ -163,7 +163,7 @@ it("skips a damaged recent file and uses the source file age for future service 
     fetch: async url => {
       if (String(url).includes("comp=list")) return new Response("<Blobs>" + ["broken", "recent", "future", "old"].map(id =>
         "<Blob><Name>" + id + ".json</Name><Last-Modified>" + now + "</Last-Modified></Blob>").join("") + "</Blobs>")
-      if (String(url).includes("broken")) return new Response("invalid JSON")
+      if (String(url).includes("broken")) return new Response(null, { status: 500 })
       const timestamp = String(url).includes("future") ? "2099-01-01T00:00:00Z" : String(url).includes("recent") ? now : old
       return Response.json({ entries: [{ timestamp, user: { tenantId }, details: { source: "windows-service" } }] },
         { headers: { "x-ms-meta-service_modified": old } })
@@ -171,4 +171,39 @@ it("skips a damaged recent file and uses the source file age for future service 
   const progress = { count: 0, files: 0, cutoff: "" }
   await service.cleanupOldLogs(tenantId, 90, progress, true)
   expect(progress).toMatchObject({ count: 2, unreadable: 1 })
+})
+
+it.each([
+  { old: false, preview: true }, { old: false, preview: false },
+  { old: true, preview: true }, { old: true, preview: false },
+])("keeps a damaged encrypted audit file alongside a healthy old file (old $old, preview $preview)", async ({ old, preview }) => {
+  const { handleLocalBlobRequest } = await import("../src/main/storage/blob-emulator")
+  const { AuditStorageService } = await import("../src/portal/lib/audit/storage")
+  const { stable, store } = await setup()
+  const tenantId = account.slice(8)
+  const container = "audit-logs"
+  const dir = join(stable, account, container)
+  const files = async () => (await readdir(dir)).filter(name => name.endsWith(".tvb"))
+  const date = new Date("2020-01-01")
+  const body = Buffer.from(JSON.stringify({ entries: [{ user: { tenantId } }] }))
+  await store.createContainer(account, container)
+  await store.put(account, container, "broken.json", body, "application/json")
+  const broken = join(dir, (await files())[0]!)
+  const damaged = await readFile(broken)
+  damaged[damaged.length - 1] = damaged[damaged.length - 1]! ^ 1
+  await writeFile(broken, damaged)
+  if (old) await utimes(broken, date, date)
+  await store.put(account, container, "valid.json", body, "application/json")
+  const valid = join(dir, (await files()).find(name => join(dir, name) !== broken)!)
+  await utimes(valid, date, date)
+
+  const reader = new LocalBlobStore(stable, keys)
+  const service = new AuditStorageService({ storageAccountName: account, accessToken: "",
+    fetch: (url, init) => handleLocalBlobRequest(reader, new Request(url, init)) })
+  const progress = { count: 0, files: 0, cutoff: "" }
+  expect(await service.cleanupOldLogs(tenantId, 90, progress, preview)).toEqual({ kept: 1, deleted: preview ? 0 : 1 })
+  expect(progress).toMatchObject({ unreadable: 1, count: 1 })
+  expect(await readFile(broken)).toEqual(damaged)
+  if (preview) expect(await readFile(valid)).toBeTruthy()
+  else await expect(readFile(valid)).rejects.toMatchObject({ code: "ENOENT" })
 })

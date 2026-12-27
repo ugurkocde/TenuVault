@@ -709,7 +709,13 @@ export class AuditStorageService {
       try { blobUrl = this.blobUrl(decodeXml(name)) } catch { continue }
       const file = await this.fetch(blobUrl, { headers: this.getHeaders() })
       if (file.status === 404) continue
-      if (!file.ok) throw new Error(`An audit file could not be read (${file.status}); nothing more was deleted.`)
+      if (!file.ok) {
+        const damaged = file.status === 409 && file.headers.get('x-ms-error-code') === 'InventoryIncomplete'
+        if (!local || (oldFile && !damaged)) throw new Error(`An audit file could not be read (${file.status}); nothing more was deleted.`)
+        progress.unreadable = (progress.unreadable ?? 0) + 1
+        kept++
+        continue
+      }
       const content = await file.text()
       let data
       try {

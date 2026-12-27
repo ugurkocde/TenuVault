@@ -105,10 +105,10 @@ for (const storageAccountName of ['store', 'tvlocal-' + tenantId]) {
     expect(deleted).toEqual(preview ? [] : ['/audit-logs/valid.json'])
   })
 
-  it(`propagates failed audit reads on ${storageAccountName}`, async () => {
+  it.each([409, 503])(`propagates failed reads of old files on ${storageAccountName} (%s)`, async status => {
     const storage = new AuditStorageService({ storageAccountName, accessToken: '', fetch: async url =>
-      String(url).includes('comp=list') ? listing(storageAccountName === 'store' ? '2020-01-01T00:00:00Z' : new Date().toISOString())
-        : new Response(null, { status: 503 }) })
-    await expect(storage.cleanupOldLogs(tenantId)).rejects.toThrow('503')
+      String(url).includes('comp=list') ? listing('2020-01-01T00:00:00Z')
+        : new Response(null, { status, headers: { 'x-ms-error-code': storageAccountName === 'store' ? 'InventoryIncomplete' : 'Other' } }) })
+    await expect(storage.cleanupOldLogs(tenantId)).rejects.toThrow(String(status))
   })
 }
