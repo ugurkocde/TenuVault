@@ -151,9 +151,11 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   }
   const audit = managedAudit(state, tenant, account, serviceVersion, auditFetch, () => serviceReader(tenant))
   let controller = new AbortController()
+  let delivery: Promise<void> | undefined
   const tick = async () => {
     if (running) return
     lastTick = new Date().toISOString()
+    delivery ??= audit.retry().finally(() => { delivery = undefined })
     const entitlement = proof()
     if (!entitlement) return
     running = true
@@ -162,7 +164,6 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       if (now - Number(state.get("seen") ?? 0) > 3600_000) state.set("seen", String(now))
       if (!transfer) controller = new AbortController()
       const signal = AbortSignal.any([controller.signal, shutdown.signal])
-      void audit.retry()
       const result = await runManagedTick({
         policies, account, store, queue, signal, keys: () => keys.existingKeyring(),
         key: () => keys.keyring()[0]!,
@@ -179,6 +180,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
         },
       }, tenant, new Date(now))
       lastTick = new Date().toISOString()
+    delivery ??= audit.retry().finally(() => { delivery = undefined })
       const last = result.reconciled
         ? { time: parseBackupName(result.reconciled.folder)!.timestamp, status: result.reconciled.status, backup: result.reconciled.missing ? undefined : result.reconciled.folder }
         : result.job && { time: lastTick, status: managedResult(result.job), backup: result.job.backupFolder, staging: result.staging }
@@ -202,6 +204,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
     shutdown.abort()
     while (running) await new Promise(resolve => setTimeout(resolve, 100))
     await transfer
+    await delivery
     db.close()
   }
   const dispatch = async (actor: string, input: { token?: string; request: ManagedAction }, mark?: (step: RequestStep) => void) => {
@@ -242,6 +245,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       state.delete("interrupted")
       interrupted = false
     } else if (action === "recoverAudit") {
+      await delivery
       await audit.recoverToCurrent()
     } else if (action === "retryCopies") {
       if (!destinationId || transfer || running) throw new Error("Wait for the current transfer.")
