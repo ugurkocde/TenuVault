@@ -635,6 +635,18 @@
       "transcriptMarkdown": "# Check Intune backup coverage\n\n**00:00:02.400** Open What’s covered in Backup & Restore.\n\n**00:00:06.133** Filter by Endpoint security.\n\n**00:00:09.300** Search for firewall policies.\n\n**00:00:12.467** Find the matching firewall feature.\n\n**00:00:15.867** Check whether the policy can be restored.\n\n**00:00:19.667** Reusable settings are restored first.\n",
       "videoSha256": "e75e3cecb774e1817f55ebd44f536c2e73174ba587a7cc9f82d1402994437458",
       "publishedAt": "2026-12-27T22:16:12.918Z"
+    },
+    {
+      "id": "FV-63",
+      "title": "Check recovery readiness",
+      "docsFile": "src/content/docs/restore/disaster-recovery.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-63-disaster-recovery/8b9617375b56285f/fv-63-disaster-recovery.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-63-disaster-recovery/8b9617375b56285f/fv-63-disaster-recovery-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-63-disaster-recovery/8b9617375b56285f/fv-63-disaster-recovery.vtt",
+      "transcriptMarkdown": "# Check recovery readiness\n\n**00:00:02.400** Open Restore in Backup & Restore.\n\n**00:00:05.667** Choose the backup you want to check.\n\n**00:00:09.133** Expand Recovery readiness.\n\n**00:00:12.300** This policy can be restored automatically.\n\n**00:00:16.167** This app needs a manual step.\n\n**00:00:19.167** Recover the original installer.\n\n**00:00:22.300** Look for missing object mappings.\n\n**00:00:25.567** Upload the installer again in Intune.\n",
+      "videoSha256": "8b9617375b56285f2dd4b2f21d2176ddd5726af4020fe9e9025d446c9f895388",
+      "publishedAt": "2026-12-27T22:16:38.207Z"
     }
   ]
 }
