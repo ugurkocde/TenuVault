@@ -1,0 +1,73 @@
+import { AuditSink } from "../api/audit-sink"
+import { backupAudit, reconcileBackupAudit } from "../backup/audit"
+import type { BackupEngineDeps, RunTokens } from "../backup/engine"
+import { BACKUP_RUN_RECORD_FILE, localStorageAccountName } from "../../shared/constants"
+import { backupStoragePath } from "../../shared/backup-storage"
+import { isBackupName } from "../../shared/intune/backup-names"
+import { AuditStorageService } from "~/lib/audit/storage"
+import { setAuditOutboxStore } from "~/lib/audit/outbox"
+import { AuditEventType, AuditResult, AuditSeverity } from "~/lib/audit/types"
+import type { KeyValueStore } from "../storage/secure-store"
+
+const warn = () => console.warn("[audit] Service audit delivery requires attention")
+
+/** The service runs one worker process per tenant. Its encrypted store owns the retry queue. */
+export function managedAudit(store: KeyValueStore, tenant: string, account: string, version: string,
+  fetch: BackupEngineDeps["fetch"], reader: () => RunTokens) {
+  setAuditOutboxStore(store)
+  const local = account === localStorageAccountName(tenant)
+  const token = async (target: string, registration?: string) => {
+    if (target !== account) throw new Error("Primary changed")
+    if (local) return ""
+    const tokens = reader()
+    if (!registration || tokens.registrationId !== registration) throw new Error("Backup Reader required")
+    return tokens.storage()
+  }
+  const sink = new AuditSink({
+    store, bind: () => undefined,
+    transport: async (target, entry) => {
+      if (entry.user.tenantId !== tenant) throw new Error("Unexpected service tenant")
+      return new AuditStorageService({ storageAccountName: account, accessToken: await token(target, entry.job?.registrationId),
+        provisionContainer: local, fetch })
+    },
+  })
+  const actor = { id: "service", name: "Windows backup service", email: "" }
+  const callbacks: Pick<BackupEngineDeps, "onStarted" | "onFinished"> = {
+    onStarted(job, request, tokens) {
+      const { binding, input, stamp } = backupAudit(job, request, tokens, actor, version)
+      try { sink.checkpointBackup(binding, input, stamp) } catch { warn() }
+      void sink.record(binding, { ...input, eventType: AuditEventType.BACKUP_STARTED, action: "Start backup",
+        severity: AuditSeverity.INFO, result: AuditResult.SUCCESS,
+        job: { ...input.job, status: "pending", reason: undefined },
+        details: { source: "windows-service", outcome: "started" },
+      }, { id: "start-" + job.id, timestamp: job.startTime }).catch(warn)
+    },
+    onFinished(job, request, tokens) {
+      const { binding, input, stamp } = backupAudit(job, request, tokens ?? reader(), actor, version)
+      void sink.record(binding, { ...input, details: { source: "windows-service" } }, stamp).catch(warn)
+    },
+  }
+  sink.recover()
+  return {
+    callbacks,
+    pending: () => {
+      try { return sink.pendingForStorage(account, tenant) } catch { return null }
+    },
+    async retry() {
+      try {
+        await sink.recoverBackups(async (binding, entry) => {
+          const access = await token(binding.storageAccountName, entry.job?.registrationId)
+          const read = async (folder: string, file = "metadata.json") => {
+            if (!isBackupName(folder)) return new Response(null, { status: 404 })
+            return fetch(`https://${account}.blob.core.windows.net/${backupStoragePath(folder + "/" + file)}`, {
+              headers: { Authorization: "Bearer " + access, "x-ms-version": "2021-12-02", "x-ms-date": new Date().toUTCString() },
+              signal: AbortSignal.timeout(15000),
+            })
+          }
+          return reconcileBackupAudit(entry, () => read(entry.resource.id), read, folder => read(folder, BACKUP_RUN_RECORD_FILE))
+        })
+        await sink.retry()
+      } catch { warn() }
+    },
+  }
+}

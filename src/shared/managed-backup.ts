@@ -59,6 +59,7 @@ export function compatibleService(status: ManagedStatus) {
 }
 
 export interface ManagedStatus {
+  auditPending?: number | null
   serviceVersion: string
   protocolVersion: number
   schemaVersion: number

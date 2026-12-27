@@ -34,7 +34,7 @@ const enums: Record<string, readonly string[]> = {
   trigger: ['manual', 'mcp', 'scheduled'],
   outcome: ['started', 'succeeded', 'failed', 'partial', 'refused', 'cancelled'],
   format: ['csv', 'json', 'pdf'],
-  source: ['desktop', 'desktop-frameworks', 'desktop-oib', 'desktop-change-sets', 'schedule', 'desktop-governance'],
+  source: ['windows-service', 'desktop', 'desktop-frameworks', 'desktop-oib', 'desktop-change-sets', 'schedule', 'desktop-governance'],
   method: ['POST'],
   path: ['/api/backup/start', '/api/download-backup'],
   status: ['Completed', 'Failed', 'PartiallyCompleted', 'AwaitingApproval', 'applied', 'partial', 'failed'],

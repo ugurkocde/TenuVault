@@ -1,3 +1,4 @@
+import { managedAudit } from "../src/main/managed-backup/audit"
 import { randomUUID } from "node:crypto"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { AuditSink, setMainAuditSink } from "../src/main/api/audit-sink"
@@ -792,4 +793,30 @@ it("keeps ordinary and large backup folder names as audit resource IDs", async (
   expect(auditId("backup-2026-11-21-000000")).toBe("backup-2026-11-21-000000")
   expect(auditId("backup-large-2026-11-21-000000")).toBe("backup-large-2026-11-21-000000")
   expect(auditId("backup-other-2026-11-21")).toMatch(/^sha256-/)
+})
+
+it("replays Windows service events once after restart and lost acknowledgments", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {})
+  const state = memoryStore()
+  const remote = storage()
+  const reader = { mode: "app-only" as const, registrationId: registration, storage: async () => "storage", graph: async () => "" }
+  const restart = () => managedAudit(state, tenantId, storageAccountName, "1.0.0", fetch, () => reader)
+  const service = restart()
+  const run = { id: randomUUID(), tenantId, storageAccountName, status: "Running" as const,
+    progress: 0, progressMessage: "", log: [], startTime: new Date().toISOString(), backupFolder: "backup-2026-11-15-120000" }
+  const request = { tenantId, storageAccountName, clientId: registration, trigger: "scheduled" as const }
+  remote.deny()
+  service.callbacks.onStarted!(run, request, reader)
+  service.callbacks.onFinished!({ ...run, status: "Completed", totalPolicies: 4 }, request, reader)
+  await new Promise(resolve => setImmediate(resolve))
+  expect(service.pending()).toBe(2)
+  remote.allow()
+  remote.lose()
+  await restart().retry()
+  await restart().retry()
+  expect(remote.blobs.size).toBe(2)
+  expect(service.pending()).toBe(0)
+  const records = await remote.service.queryAllLogs(dateFilter)
+  expect(records.map(row => row.eventType).sort()).toEqual(["BACKUP_COMPLETED", "BACKUP_STARTED"])
+  expect(records.every(row => row.job?.operationId === run.id && row.details?.source === "windows-service")).toBe(true)
 })

@@ -1,3 +1,5 @@
+import { managedAudit } from "./audit"
+import { allowsAuditLog } from "../../shared/plans"
 import { DEFAULT_SELECTION } from "../../shared/services/modules"
 import { createCipheriv, createDecipheriv, createHash, createPublicKey, randomBytes } from "node:crypto"
 import { DatabaseSync } from "node:sqlite"
@@ -126,36 +128,42 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
   let lastTick: string | undefined
   let transfer: Promise<void> | undefined
   const shutdown = new AbortController()
+  const serviceReader = (id: string) => {
+    const status = reader.status(id)
+    const tokens = status && reader.tokens({ tenantId: id, clientId: status.clientId, trigger: "scheduled", storageAccountName: account })
+    if (!tokens || tokens.mode !== "app-only" || !tokens.registrationId) throw new Error("Verify Backup Reader")
+    return { ...tokens, mode: "app-only" as const, registrationId: tokens.registrationId }
+  }
+  const serviceFetch: typeof fetch = async (input, init) => {
+    const request = new Request(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, shutdown.signal]) : shutdown.signal })
+    const url = new URL(request.url)
+    if (localAccountFromUrl(url) === local && account === local) return handleLocalBlobRequest(store, request)
+    if (url.protocol !== "https:" || !(url.hostname === "graph.microsoft.com" || (account !== local && url.hostname === account + ".blob.core.windows.net"))) throw new Error("Unexpected service endpoint")
+    return fetch(request, { redirect: "error" })
+  }
+  const audit = managedAudit(state, tenant, account, serviceVersion, serviceFetch, () => serviceReader(tenant))
   let controller = new AbortController()
   const tick = async () => {
     if (running) return
     lastTick = new Date().toISOString()
-    if (!proof()) return
+    const entitlement = proof()
+    if (!entitlement) return
     running = true
     try {
       const now = Date.now()
       if (now - Number(state.get("seen") ?? 0) > 3600_000) state.set("seen", String(now))
       if (!transfer) controller = new AbortController()
       const signal = AbortSignal.any([controller.signal, shutdown.signal])
+      void audit.retry()
       const result = await runManagedTick({
         policies, account, store, queue, signal, keys: () => keys.existingKeyring(),
         key: () => keys.keyring()[0]!,
         background: work => {
           if (!transfer) transfer = work().finally(() => { transfer = undefined })
         },
-        reader: id => {
-          const status = reader.status(id)
-          const tokens = status && reader.tokens({ tenantId: id, clientId: status.clientId, trigger: "scheduled", storageAccountName: account })
-          if (!tokens || tokens.mode !== "app-only" || !tokens.registrationId) throw new Error("Verify Backup Reader")
-          return { ...tokens, mode: "app-only", registrationId: tokens.registrationId }
-        },
-        fetch: async (input, init) => {
-          const request = new Request(input, { ...init, signal: init?.signal ? AbortSignal.any([init.signal, shutdown.signal]) : shutdown.signal })
-          const url = new URL(request.url)
-          if (localAccountFromUrl(url) === local && account === local) return handleLocalBlobRequest(store, request)
-          if (url.protocol !== "https:" || !(url.hostname === "graph.microsoft.com" || (account !== local && url.hostname === account + ".blob.core.windows.net"))) throw new Error("Unexpected service endpoint")
-          return fetch(request, { redirect: "error" })
-        },
+        reader: serviceReader, fetch: serviceFetch,
+        audit: audit.callbacks,
+        archiveIntuneAudit: id => id === tenant && allowsAuditLog(entitlement.plan, entitlement.auditLog),
         destination: (_, id) => {
           if (!location || id !== destinationId) throw new Error("Review deployment")
           const target = location.kind === "folder" ? folderTarget(id, location.root) : s3Target({ ...location, id }, undefined, signal)
@@ -294,7 +302,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       })),
       savedKey, secondaryId: destinationId,
       destination: location?.kind === "folder" ? location.root : location ? "s3://" + location.bucket + "/" + location.prefix : undefined,
-      stagingPending,
+      auditPending: audit.pending(), stagingPending,
       transferring: !!transfer, copies, pending: unfinishedCopies(copies),
       last: JSON.parse(state.get("last") ?? "null") ?? undefined, interrupted, running,
       expires: license ? new Date(license.exp * 1000).toISOString() : undefined,
