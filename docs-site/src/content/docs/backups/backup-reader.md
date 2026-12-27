@@ -120,7 +120,7 @@ A successful read keeps **Verified by the last backup on [date] with your sign-i
 
 ## Requirements
 
-* **Pro or MSP** for the tenant.
+* **Pro or Enterprise** for the tenant.
 * The **installed Windows or macOS app**, where scheduled backups run.
 * An **Entra administrator** for the setup script (see [Who has to do what](#who-has-to-do-what)). In most companies this is not the Intune administrator who uses TenuVault, so plan for a handoff.
 * For backups in Azure: an **Azure administrator** for the storage script.
@@ -161,7 +161,7 @@ Agree before you start:
 
 Having these values ready saves a round of messages with each administrator:
 
-* The tenant: its name or ID, and confirmation that the tenant is on Pro or MSP and connected in the installed app.
+* The tenant: its name or ID, and confirmation that the tenant is on Pro or Enterprise and connected in the installed app.
 * Your decision on `-IncludeDeviceCategories` (see above).
 * For Azure backups: the subscription ID, resource group name and storage account name of the tenant's backup storage, plus the object ID of your Intune admin security group (the storage script always needs `-AdminGroupId`, even on a rerun). Your Azure administrator can look each of these up, but the storage account name must be the one the tenant actually uses in TenuVault.
 * A time when your Entra administrator (and Azure administrator) can activate their privileged role if they use PIM. An eligible role that is not activated cannot run the scripts.
@@ -229,7 +229,7 @@ They run the command from the request. The role assignment to the Backup Reader 
 * **Masked values.** If Microsoft refuses to return an encrypted OMA-URI value in plain text, the profile is saved with `****` and listed in the backup's metadata. They count as a warning. Restoring such a profile from that backup is blocked, because it would send `****` to devices. Run a manual backup with your sign-in to capture the values when Microsoft returns them; retention keeps the newest backup that has them in plain text.
 * **Left-out types.** Without the device inventory permission, device categories and device clean-up rules are left out and listed as "not readable by the Backup Reader". A change that writes those types needs a backup that has them, which TenuVault makes with your sign-in before the change anyway.
 * **Retention in Azure Storage.** The Backup Reader cannot delete, so expired backups stay until the next backup made with your sign-in, which applies retention to all backups of the tenant with the usual protections. Backups on this device follow retention as usual.
-* **Audit log.** Each physical run records a terminal event as the Backup Reader service principal, including when you are signed out. The backup and audit event share a run ID. A device backup writes audit to encrypted local storage. For Azure backups, run `New-TenuVaultStorage.ps1` again with the same storage account and `-BackupReaderAppId`, wait for Azure role propagation and select **Test again**. Each test creates and reads a fresh canary in `audit-logs` to verify that the Reader still has create access. It checks that Azure denies overwriting the audit blob and deleting either test blob. The backup probe reuses `producer-tests/<tenant ID>/backup-reader.json`. The storage owner can expire the audit canaries under `producer-tests/<tenant ID>/`. The Backup Writer can overwrite current backup blobs. The storage owner chooses versioning or immutability. A warning about excessive permissions means a broader or inherited grant needs review. Existing backups keep their original history.
+* **Audit trail.** Each physical run records a terminal event as the Backup Reader service principal, including when you are signed out. The backup and audit event share a run ID. A device backup writes audit to encrypted local storage. For Azure backups, run `New-TenuVaultStorage.ps1` again with the same storage account and `-BackupReaderAppId`, wait for Azure role propagation and select **Test again**. Each test creates and reads a fresh canary in `audit-logs` to verify that the Reader still has create access. It checks that Azure denies overwriting the audit blob and deleting either test blob. The backup probe reuses `producer-tests/<tenant ID>/backup-reader.json`. The storage owner can expire the audit canaries under `producer-tests/<tenant ID>/`. The Backup Writer can overwrite current backup blobs. The storage owner chooses versioning or immutability. A warning about excessive permissions means a broader or inherited grant needs review. Existing backups keep their original history.
 * **License.** A license key keeps working with the Backup Reader alone. A license your organization shared with the tenant is confirmed with your Microsoft sign-in, so sign in to TenuVault at least once every 14 days.
 
 ## Renew the certificate

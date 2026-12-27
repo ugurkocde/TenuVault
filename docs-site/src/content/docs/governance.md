@@ -3,7 +3,7 @@ title: "Governance"
 description: Read baseline scores, review policy conflicts and hygiene findings, and record organization customizations and golden standards.
 ---
 
-Governance answers three questions for the tenant selected in the tenant switcher: are we compliant, where do we deviate on purpose, and who accepted it? It groups six screens: **Overview**, **Baseline scores**, **Conflicts and hygiene**, **Accepted deviations**, **Customizations**, and **Golden standards**. Decisions made on these screens (hygiene reviews, customizations, standard adoptions and exception decisions) are recorded in the [audit log](/audit-log/). Golden standard publications are shared across customers, so they stay in the version's own history instead of one customer's audit log. Applying changes happens in [Changes](/changes/), never here.
+Governance answers three questions for the tenant selected in the tenant switcher: are we compliant, where do we deviate on purpose, and who accepted it? It groups six screens: **Overview**, **Baseline scores**, **Conflicts and hygiene**, **Accepted deviations**, **Customizations**, and **Golden standards**. Decisions made on these screens (hygiene reviews, customizations, standard adoptions and exception decisions) are recorded in the [audit trail](/audit-log/). Golden standard publications are shared across customers, so they stay in the version's own history instead of one customer's audit trail. Applying changes happens in [Changes](/changes/), never here.
 
 Open **Governance** in the sidebar, then choose a screen at the top of the page. Without a connected tenant the page says "Connect or select a tenant to use governance." and no screen runs.
 
@@ -20,7 +20,7 @@ The **Overview** is the landing screen. It reads only what the other Governance 
 
 ## What your plan includes
 
-| Screen | Community | Pro | MSP |
+| Screen | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Overview and Baseline scores | No | Yes | Yes |
 | Conflicts and hygiene | No | Yes | Yes |
@@ -81,16 +81,16 @@ The scores update as soon as a framework comparison or an OpenIntuneBaseline val
 
 OpenIntuneBaseline cards count expected settings instead of capabilities. Only a full validation, **Validate all** in Policy Validation, sets the card score and trend. A single policy check is saved in history but does not change the score. A platform with only single policy checks is listed under **Saved results without a score**. The version on the card is the OIB reference and commit, for example `windows-v4.0 @ 1cc71a9`, with the full commit shown below it. A trend connects only validations of the same OIB reference and the same commit. A published release tag points at one commit, so its validations stay on one trend; a branch that moves to a new commit starts a new trend, and the earlier validations are listed with "Framework version changed" as the reason. A saved validation without a recorded commit is never connected to another one. A saved validation that cannot be read is left out on its own and does not hide the other validations of its platform.
 
-### Portfolio scores (MSP)
+### Portfolio scores (Enterprise)
 
-With MSP, the **Portfolio** section at the bottom of the screen shows scores per customer tenant from each tenant's own saved comparisons.
+With Enterprise, the **Portfolio** section at the bottom of the screen shows scores per customer tenant from each tenant's own saved comparisons.
 
 1. Click **Load portfolio**, or **Refresh portfolio** after the first load.
 2. In the table, use **Details** on a row to open how that tenant's score is counted.
 
 A framework whose saved results set no score, such as comparisons scored under older rules or OpenIntuneBaseline single policy checks, shows the date of its newest saved result and the reason instead of a coverage figure. A tenant without any saved comparison reads "No saved comparison yet."
 
-Tenants without an MSP license or without sign-in are listed as not included and are never guessed.
+Tenants without an Enterprise license or without sign-in are listed as not included and are never guessed.
 
 ### Limits
 
@@ -146,11 +146,11 @@ Deprecated does not prove a setting no longer applies on devices, and the catalo
 3. To mark a finding that does not apply, write the reason first, then click **Mark as false positive**. The button stays disabled until a reason is entered.
 4. To return an acknowledged or false positive finding to the open list, write a reason for reopening if you want one, then click **Reopen**.
 
-Reviews never change or delete a policy. A review is reopened automatically when the evidence changes. The **History** section of a finding lists earlier reviews, and each review decision is recorded in the [audit log](/audit-log/) and listed in [Accepted deviations](#accepted-deviations). **Document this setting as a customization** records a deliberate difference with the setting and policy prefilled.
+Reviews never change or delete a policy. A review is reopened automatically when the evidence changes. The **History** section of a finding lists earlier reviews, and each review decision is recorded in the [audit trail](/audit-log/) and listed in [Accepted deviations](#accepted-deviations). **Document this setting as a customization** records a deliberate difference with the setting and policy prefilled.
 
-### Fleet summary (MSP)
+### Fleet summary (Enterprise)
 
-With MSP, the **Fleet summary** section shows stored findings per customer tenant. Click **Load fleet summary**, or **Refresh fleet** after the first load, to see each tenant's latest collection, open definite and possible counts, reviewed count, and the top of its queue. Each customer is scanned and reviewed on its own. Tenants without an MSP license or without sign-in are listed as not included.
+With Enterprise, the **Fleet summary** section shows stored findings per customer tenant. Click **Load fleet summary**, or **Refresh fleet** after the first load, to see each tenant's latest collection, open definite and possible counts, reviewed count, and the top of its queue. Each customer is scanned and reviewed on its own. Tenants without an Enterprise license or without sign-in are listed as not included.
 
 ### Limits
 
@@ -165,7 +165,7 @@ OpenIntuneBaseline adds a documented customization when you accept a setting in 
 
 ## Customizations and golden standards
 
-These are two screens. **Customizations** (Pro and MSP) records where this tenant deliberately differs from its installed baseline. **Golden standards** (MSP) keeps reusable, versioned standards that you adopt per customer tenant through reviewed change sets.
+These are two screens. **Customizations** (Pro and Enterprise) records where this tenant deliberately differs from its installed baseline. **Golden standards** (Enterprise) keeps reusable, versioned standards that you adopt per customer tenant through reviewed change sets.
 
 ### Document a customization
 
@@ -182,7 +182,7 @@ Records are versioned and nothing here changes the tenant. For an active record,
   <figcaption>Record a deliberate customization with its setting, reason, owner and review date. Initial workspace; no record was saved. Select the image to view it full size.</figcaption>
 </figure>
 
-### Create a golden standard (MSP)
+### Create a golden standard (Enterprise)
 
 1. In **Golden standards**, fill in the **New standard** form: **Key (lowercase, hyphens)**, **Name** and **Change notes**.
 2. Choose the **Source**: **Settings Catalog exports**, then enter a **Source reference** and paste **Policies (JSON array of Settings Catalog exports)**, or **OpenIntuneBaseline (latest release)**, then choose the **Platform**. The exact commit is recorded with the standard.
@@ -191,7 +191,7 @@ Records are versioned and nothing here changes the tenant. For an active record,
 
 Versions are immutable and stored without tenant evidence. Tenant specific values are parameters, and tenant references must be bound to a reference parameter. On a published version, click **What changed** to compare it with the previous version, or **New version** to publish the next version from the latest one. A new base version never changes a customer tenant by itself.
 
-### Adopt a standard for a customer (MSP)
+### Adopt a standard for a customer (Enterprise)
 
 1. On the latest version of a standard, click **Adopt for** followed by the tenant name.
 2. In **Standards adopted by** the tenant, click the adoption to open it.
@@ -202,9 +202,9 @@ Versions are immutable and stored without tenant evidence. Tenant specific value
 
 Customers keep their adopted version until you adopt a newer one for them. When a newer version exists, **Configure for** the new version starts the same reviewed flow. In **Standards adopted by** the tenant, click **Export CSV** or **Export JSON** to save the adoption states currently shown.
 
-### Adoption across customers (MSP)
+### Adoption across customers (Enterprise)
 
-The **Adoption across customers** section shows the adopted version, pending upgrade, deviation and assessment freshness per tenant. When some policies of an adoption could not be assessed, the deviation is shown as unknown, never as 0. Click **Load portfolio** to fill the table. Connected tenants without MSP are named as not included.
+The **Adoption across customers** section shows the adopted version, pending upgrade, deviation and assessment freshness per tenant. When some policies of an adoption could not be assessed, the deviation is shown as unknown, never as 0. Click **Load portfolio** to fill the table. Connected tenants without Enterprise are named as not included.
 
 ### Limits
 

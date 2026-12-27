@@ -33,7 +33,7 @@ describe("plan prompt trial and purchase actions", () => {
       const requested = mode === "msp" ? "msp" : plan
       await act(async () => root!.render(createElement(MemoryRouter, null, createElement("span", null, createElement(PlanPromptButton, { plan: requested, source, variant: "outline", size: "sm" })))))
       const buttons = [...container.querySelectorAll("button")]
-      const purchase = buttons.find(button => /^(Buy Pro|Buy MSP|See plans)$/.test(button.textContent!.trim()))
+      const purchase = buttons.find(button => /^(Buy Pro|Buy Enterprise|See plans)$/.test(button.textContent!.trim()))
       expect(purchase, mode).toBeTruthy()
       expect(purchase!.className).toContain("border")
       expect(purchase!.className).toContain("h-8")

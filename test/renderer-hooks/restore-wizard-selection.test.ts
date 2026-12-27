@@ -282,10 +282,10 @@ describe("restore wizard item selection", () => {
     expect(selectAll).toBeDefined()
     expect(selectAll.textContent).toBe("Select allPro")
     expect(selectAll.getAttribute("aria-disabled")).toBe("true")
-    expect(selectAll.title).toBe("Restoring several items at once: included in TenuVault Pro and MSP. Upgrade on the License page.")
+    expect(selectAll.title).toBe("Restoring several items at once: included in TenuVault Pro and Enterprise. Upgrade on the License page.")
     await act(async () => selectAll.click())
     expect(selectedCount(container)).toBe("0")
-    expect(document.body.textContent).toContain("Included in TenuVault Pro and MSP")
+    expect(document.body.textContent).toContain("Included in TenuVault Pro and Enterprise")
     // Per group selection stays a Pro control.
     expect(container.querySelector('[aria-label="Select all configuration profile"]')).toBeNull()
   })

@@ -265,8 +265,37 @@ effect with the next release that contains it. Call it out in that release's not
 docs-site plan tables saying "from the next release" until the stable release ships. Merged
 changes reach nightly users first.
 
-The audit log (viewing, searching, exporting and removing old entries) is Pro and MSP. Every
-plan records events; Community sees a locked preview on the Audit Log page.
+## Verify the audit trail before release
+
+Every plan records operations. Check **Recent activity** on Community and on Pro with a signed
+`auditLog: false` claim. Enterprise and Pro without the claim can read, search, export, remove
+old entries and archive events. Check the existing offline grace period after term end.
+
+Use an installed Windows service in a test environment and two operator profiles.
+
+1. Copy local service history in only one profile. Disconnect, uninstall, then repeat with the
+   operator removed from the Windows group. Compare exports before and after each change.
+   Check Coverage for the copy date in each profile, last confirmed queue count and known
+   gaps. Accept a gap, then export a past period. The gap and acceptance must remain visible.
+2. Leave entries waiting in Azure, then switch to local storage. Verify both profiles report
+   the service queue. A copy while entries wait must leave the previous copy time unchanged.
+3. Hang the service and then stop it. Verify the audit page shows unavailable status in Storage and retention within
+   three seconds of the status request. Restart and verify the queue count returns.
+4. Kill the worker during a backup. Restart and verify the run has one start and one outcome
+   after recovery. An unconfirmed outcome may remain Uncertain.
+5. Let the license lapse and replace the Backup Reader. Recover queued entries. Check the
+   original actor, available delivering identity, destination and absence of duplicate entries.
+6. Skew one profile's clock. Compare the two profiles' UTC timestamps and cleanup previews.
+   New service files must survive cleanup even when an entry has an old timestamp.
+
+Use live test storage with two tenants sharing one container.
+
+1. Include unstamped entries. Check tenant separation on the dashboard, audit trail, exports
+   and MCP. Open the separate unassigned list and compare its count with the source.
+2. Use the real add-only reader role, lose a successful write reply and retry. Verify one
+   stored event and no silent loss when the reader cannot confirm the write.
+3. Populate more than 4,000 files. Check pagination, totals, waiting entries and unreadable
+   files across pages. Compare JSON, CSV, printable output and MCP coverage notes.
 
 ## Verify the local MCP server
 
@@ -414,7 +443,7 @@ Backups that only skip types for missing access count as successful and still sh
 
 - Directory restore opt-in adds only the admitted operation scopes and the read scopes needed for protection. Backup, Backup Reader provisioning, allowlist and renewal remain unchanged. Account state, recycle recovery, invitations, licenses, Microsoft 365 groups, dynamic rules, privileged groups and nested principals remain blocked. Recreated identities get new IDs and need reference review; recreated users need sign-in setup in Entra.
 
-- Directory restore for eligible Entra ID groups requires Pro or MSP.
+- Directory restore for eligible Entra ID groups requires Pro or Enterprise.
 
 - Settings, Storage and recovery now saves designated recovery account IDs per tenant and shows guarded restore results, saved reference reports and read-back reconciliation. Guarded history has no manual outcome reset. Protected identity resolution includes group members, group owners and PIM eligibility; incomplete safety reads block a future identity write.
 
@@ -520,7 +549,7 @@ Put these in the next stable release's notes, then remove them here.
 - **Restore capability.** Every type has a restore capability, and a type without one is never
   written to a tenant by restore, revert, change sets, Sync, baselines or the copy to another
   tenant. Every type of earlier versions keeps what it could do.
-- **Recovery drill copies.** A recovery drill (new in 0.6, Pro; MSP for a drill into another
+- **Recovery drill copies.** A recovery drill (new in 0.6, Pro; Enterprise for a drill into another
   tenant) names its copies `[Drill] <name>`, also in another tenant, where a normal copy keeps the
   original name. **Delete drill copies** deletes only the IDs the drill recorded, and only while
   the name still starts with `[Drill] `, so a renamed copy is kept. Versions before 0.6 have no

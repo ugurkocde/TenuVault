@@ -37,6 +37,16 @@
       "permanent": true
     },
     {
+      "source": "/app-backup",
+      "destination": "/apps/app-backup/",
+      "permanent": true
+    },
+    {
+      "source": "/app-backup/",
+      "destination": "/apps/app-backup/",
+      "permanent": true
+    },
+    {
       "source": "/readme",
       "destination": "/getting-started/",
       "permanent": true

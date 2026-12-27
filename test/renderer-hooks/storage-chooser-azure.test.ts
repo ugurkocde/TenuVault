@@ -304,7 +304,7 @@ describe("azureStorageBlocker", () => {
     expect(azureStorageBlocker({ ...ready, selected: false, verified: false })).toBe("To continue, choose a storage account.")
     expect(azureStorageBlocker({ ...ready, accountCount: 0 })).toContain("ask an Azure administrator")
     expect(azureStorageBlocker({ ...ready, accountsLoaded: false, accountCount: 0, selected: false, verified: false })).toBe("Loading your storage accounts...")
-    expect(azureStorageBlocker({ ...ready, community: true })).toContain("needs Pro or MSP")
+    expect(azureStorageBlocker({ ...ready, community: true })).toContain("needs Pro or Enterprise")
   })
 })
 

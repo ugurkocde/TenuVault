@@ -75,7 +75,7 @@ $script:HttpClient | Add-Member ScriptMethod SendAsync {
     }
     if ($script:scenario -eq "transportDown") { throw "Transport unavailable" }
     if ($script:scenario -eq "resultsDenied" -and $uri.StartsWith($script:resultBase)) { return New-Response 403 "Results container denied" }
-    if ($script:scenario -eq "receiptDenied" -and $uri -like "*/audit-receipts/*") { return New-Response 403 "Receipt denied" }
+    if ($script:scenario -in "receiptDenied", "receiptAndWriteDenied" -and $uri -like "*/audit-receipts/*") { return New-Response 403 "Receipt denied" }
     if ($script:scenario -eq "startDenied" -and $uri.EndsWith("/start.json")) { return New-Response 403 "Start denied" }
     if ($script:scenario -eq "terminalReadDenied" -and $uri.EndsWith("/terminal.json") -and $method -eq "Get") { return New-Response 403 "Terminal read denied" }
     if ($uri -like "https://graph.microsoft.com/*") {
@@ -123,7 +123,7 @@ $script:HttpClient | Add-Member ScriptMethod SendAsync {
     if ($method -eq "Put") {
         if ($uri -eq $script:statusUri -and $script:scenario -eq "status503") { return New-Response 503 "Schedule status storage unavailable" }
         if ($uri -like "*/audit-logs/*") {
-            if ($script:scenario -eq "auditWriteDenied") { return New-Response 403 "Audit create denied" }
+            if ($script:scenario -in "auditWriteDenied", "receiptAndWriteDenied") { return New-Response 403 "Audit create denied" }
             if (-not $ifNoneMatch) { return New-Response 403 "Overwrite denied" }
         }
         if ($ifNoneMatch -eq "*" -and $script:blobs.ContainsKey($uri)) { return New-Response 412 "Already exists" }
@@ -191,7 +191,7 @@ if (-not $ParityOnly) {
     $script:blobs = $interrupted.Clone()
     $results.terminalReadDenied = Invoke-Probe "terminalReadDenied" -Restart
 
-    foreach ($name in @("startDenied", "resultsDenied", "graph401", "receiptDenied", "auditWriteDenied")) {
+    foreach ($name in @("startDenied", "resultsDenied", "graph401", "receiptDenied", "receiptAndWriteDenied", "auditWriteDenied")) {
         $script:blobs.Clear()
         $results[$name] = Invoke-Probe $name
     }

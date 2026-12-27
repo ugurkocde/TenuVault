@@ -9,6 +9,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/com
 import { SERVICE_BUSY, type ManagedAction, type ManagedStatus, type SharedDraft } from "../../shared/managed-backup"
 import { INTUNE_TYPES } from "../../shared/intune/registry"
 import { DEFAULT_SCOPE } from "../../shared/intune/scope"
+import { allowsAuditLog } from "../../shared/plans"
+import { tenantLicense, tenantPlan, useLicense } from "../lib/license"
 import { bridge } from "../lib/bridge"
 import { scheduleTimeZones } from "../lib/schedule-draft"
 import { weekdayName } from "../lib/schedules"
@@ -21,11 +23,14 @@ const operations: Record<string, UiKey> = {
   recovery: uiSource("settings.exportRecoveryKey"), saved: uiSource("settings.confirmKeySaved"), save: uiSource("settings.saveSharedSettings"),
   discard: uiSource("settings.discardCopies"), certificate: uiSource("settings.exportCertificate"), verify: uiSource("settings.verifyBackupReader"),
   cancelRenewal: uiSource("settings.cancelRenewal"), retryCopies: uiSource("settings.retryCopies"), acknowledge: uiSource("settings.acknowledgeInterruption"),
+  recoverAudit: uiSource("audit.recoverService"),
   index: uiSource("settings.exportRecoveryIndex"),
 }
 
 function ServiceSettings({ tenant }: { tenant: string }) {
   const ui = useUiText()
+  const license = tenantLicense(useLicense().status, tenant)
+  const damageRole = allowsAuditLog(tenantPlan(license), license?.auditLog) ? "alert" : undefined
   const [status, setStatus] = useState<ManagedStatus>()
   const [revision, setRevision] = useState(0)
   const { confirm, confirmDialog } = useConfirm()
@@ -101,6 +106,14 @@ function ServiceSettings({ tenant }: { tenant: string }) {
         {!licensed && !licencePaused && <p>{ui("settings.openALicensedProOr")}</p>}
         <p>{status.lastTick ? ui("settings.lastServiceCheckCheckedAt", { checkedAt: new Date(status.lastTick).toLocaleString(uiLocale()) }) : ui("settings.lastServiceCheckNoCheck")}</p>
         <p>{lastSuccess ? ui("settings.lastSuccessfulBackupTimeBackup", { time: new Date(lastSuccess.time).toLocaleString(uiLocale()), backup: lastSuccess.backup }) : ui("settings.lastSuccessfulBackupNoSuccess")}</p>
+        {!!status.recoveryFailed && <p role="alert">{ui("audit.recoveryFailed", { total: status.recoveryFailed })}</p>}
+        {status.auditGaps?.map(gap => <p role={damageRole} key={gap.id}>{ui("audit.queueDamage")} · {ui("audit.count")} {gap.count ?? ui("common.unknown")}</p>)}
+        {status.auditFailure && <p role={damageRole}>{ui("audit.recordingFailed")} · {ui("audit.count")} {status.auditFailure.count} · {status.auditFailure.first} → {status.auditFailure.last}</p>}
+        {status.auditPending === null && <p role="alert">{ui("audit.pendingAuditEventsCouldNot")}</p>}
+        {typeof status.auditPending === "number" && status.auditPending > 0 &&
+          <p role="status">{ui("audit.windows")} · {ui("audit.pendingCountAuditEventS", { pendingCount: status.auditPending })} <Button size="sm" variant="outline" disabled={busy} onClick={async () => {
+            if (await confirm({ title: ui("audit.recoverService"), confirmLabel: ui("audit.recoverService"), description: ui("audit.recoverExplain") })) await run({ action: "recoverAudit" })
+          }}>{ui("audit.recoverService")}</Button></p>}
         {status.last && <p>{ui("settings.lastResultStatusTimeBackup", { status: uiKnown(status.last.status), time: new Date(status.last.time).toLocaleString(uiLocale()), backup: status.last.backup })}</p>}
         <p>{status.account.startsWith("tvlocal-") ? ui("settings.encryptedServiceStorageOnThis") : ui("settings.azureStorageAccount", { account: status.account })}</p>
         <p>{ui("settings.serviceServiceVersionProtocolProtocol", { serviceVersion: status.serviceVersion, protocolVersion: status.protocolVersion, schemaVersion: status.schemaVersion })}</p>

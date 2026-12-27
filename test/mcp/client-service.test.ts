@@ -94,7 +94,7 @@ function makeHarness(options: {
     mcpServiceExecPath: options.execPath ?? "/Applications/TenuVault.app/Contents/MacOS/TenuVault",
     mcpServiceDisabledByPolicy: !!options.disabledByPolicy,
     mcpServiceEligibleTenantIds: async () => {
-      if (options.entitled === false) throw new Error("The local MCP server: included in TenuVault Pro and MSP. Upgrade on the License page.")
+      if (options.entitled === false) throw new Error("The local MCP server: included in TenuVault Pro and Enterprise. Upgrade on the License page.")
       return options.tenantIds ?? [tenantId]
     },
     mcpServiceApplyConfigChange: async previous => {

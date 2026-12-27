@@ -1,10 +1,12 @@
+import type { AuditCoverage } from "../../../shared/audit-coverage"
+import { auditCoverage } from "../../../main/api/audit-coverage"
 import { csvCell } from '../../../shared/security'
 import { REDACTED, redactSecrets, redactText } from '../../../shared/compliance/export'
-import { projectEntry } from './projection'
+import { auditId, projectEntry } from './projection'
 import { AuditResult, type AuditLogEntry, type AuditLogFilter } from './types'
 
 /**
- * Raw export of TenuVault's own operation history (Pro and MSP). Pure: the routes read the
+ * Raw export of TenuVault's own operation history. Pure: the routes read the
  * entries, this module decides what leaves the device and how it is described.
  */
 
@@ -32,12 +34,11 @@ export function actorLabel(entry: AuditLogEntry): string {
 }
 
 /**
- * Only entries of the requested tenant. Entries record their tenant from this release on;
- * older entries without one are kept, because they come from the tenant's own storage.
+ * Only a tenant-bound local store can establish ownership without a stamp.
  */
-export function entriesForTenant(entries: AuditLogEntry[], tenantId: string): AuditLogEntry[] {
+export function entriesForTenant(entries: AuditLogEntry[], tenantId: string, local = false): AuditLogEntry[] {
   const tenant = tenantId.toLowerCase()
-  return entries.filter(entry => !entry.user?.tenantId || entry.user.tenantId.toLowerCase() === tenant)
+  return entries.filter(entry => entry.user?.tenantId ? entry.user.tenantId.toLowerCase() === tenant : local)
 }
 
 export interface AuditExportMeta {
@@ -46,11 +47,20 @@ export interface AuditExportMeta {
   filter: AuditLogFilter
   /** Events recorded on this device that are not yet in storage, or null when unknown. */
   pendingCount: number | null
+  unassignedCount?: number
+  knownGaps?: AuditCoverage["knownGaps"]
+  service?: AuditCoverage["service"]
+  cloud?: AuditCoverage["cloud"]
+  unreadable?: number
 }
 
-function pendingNote(pending: number | null): string {
-  if (pending === null) return 'Events waiting to be saved could not be counted; this export may be incomplete.'
-  return pending ? `${pending} recorded events are still waiting to be saved to storage and are not in this export.` : 'No recorded events were waiting to be saved.'
+function filterSummary(filter: AuditLogFilter) {
+  return {
+    startDate: filter.startDate, endDate: filter.endDate,
+    searchQuery: auditId(filter.searchQuery),
+    eventTypes: filter.eventTypes, severities: filter.severities, results: filter.results,
+    needsReview: filter.needsReview === true, sortBy: filter.sortBy, sortOrder: filter.sortOrder,
+  }
 }
 
 /** JSON export: notice, provenance and the redacted entries. */
@@ -59,16 +69,56 @@ export function auditExportJSON(entries: AuditLogEntry[], meta: AuditExportMeta)
     notice: OWN_OPERATION_NOTICE,
     tenantId: meta.tenantId.toLowerCase(),
     exportedAt: meta.exportedAt,
-    filter: {
-      startDate: meta.filter.startDate, endDate: meta.filter.endDate,
-      eventTypes: meta.filter.eventTypes, severities: meta.filter.severities, results: meta.filter.results,
-      sortBy: meta.filter.sortBy, sortOrder: meta.filter.sortOrder,
-    },
-    completeness: pendingNote(meta.pendingCount),
+    filter: filterSummary(meta.filter),
+    Coverage: auditCoverage(entries, meta),
     redaction: `Tokens, credentials, secrets, policy payloads and stack traces are replaced with ${REDACTED} or omitted.`,
     count: entries.length,
     logs: entries.map(redactAuditEntry),
   }, null, 2)
+}
+
+function csvOutcome(entry: AuditLogEntry) {
+  const status = entry.details?.outcome ?? entry.job?.status
+  if (!status) return outcomeLabel(entry.result)
+  if (status === 'completed') return 'Succeeded'
+  if (status === 'warnings') return 'Partial'
+  return status.charAt(0).toUpperCase() + status.slice(1).toLowerCase()
+}
+
+function coverageCell(facts: AuditCoverage) {
+  const utc = (at: string) => new Date(at).toLocaleString('en-GB', {
+    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC',
+  }).replace(',', '') + ' UTC'
+  const { desktopWaiting, service, cloud } = facts
+  const lines = ['Desktop queue: ' + (desktopWaiting === null ? 'count unknown' : desktopWaiting + ' waiting') + '.']
+  const queue = (source: NonNullable<AuditCoverage['service'] | AuditCoverage['cloud']>) => [
+    source.confirmed ? 'last checked ' + utc(source.confirmed) : 'no confirmed check',
+    source.waiting === null ? 'count unknown' : ('linked' in source ? 'at least ' : '') + source.waiting + ' waiting',
+  ]
+  if (service) lines.push('Windows service: ' + [
+    ...queue(service),
+    service.lastCopy === null ? 'history never copied by this profile' : service.lastCopy && 'history copied by this profile ' + utc(service.lastCopy),
+    service.connected ? 'connected' : 'disconnected', service.connected && !service.readable && 'status unavailable',
+    service.storage ? 'storage ' + service.storage : 'storage unknown', service.storageDiffers && 'different from this trail',
+    service.firstSeen && (service.inUseBefore ? 'in use before ' : 'first seen by this profile ') + utc(service.firstSeen),
+    service.lastDelivered && 'last delivered ' + utc(service.lastDelivered),
+  ].filter(Boolean).join(', ') + '.')
+  if (cloud) lines.push('Azure Automation: ' + [
+    ...queue(cloud), cloud.linked ? 'linked' : 'unlinked', cloud.linked && !cloud.readable && 'status unavailable',
+    cloud.scanPartial && 'scan partial', cloud.olderUnchecked && 'older receipts not checked',
+  ].filter(Boolean).join(', ') + '.')
+  lines.push('Entries without a tenant excluded: ' + facts.unassignedExcluded + '. Entries with incomplete details: ' +
+    facts.incompleteDetails + '. Unreadable files: ' + facts.unreadableFiles + '.')
+  for (const gap of facts.knownGaps) {
+    const source = { desktop: 'Desktop', device: 'Device queue', queue: 'Desktop queue', service: 'Windows service',
+      'windows-service': 'Windows service', cloud: 'Azure Automation' }[gap.source]
+    lines.push('Known gap: ' + [
+      source, gap.count === null ? 'count unknown' : (gap.source === 'cloud' ? 'at least ' : '') + gap.count + (gap.count === 1 ? ' entry' : ' entries'),
+      gap.range ? utc(gap.range.first) + ' to ' + utc(gap.range.last) : 'time unknown', 'noticed ' + utc(gap.noticed),
+      gap.accepted && 'accepted by ' + gap.accepted.by + ' at ' + utc(gap.accepted.at),
+    ].filter(Boolean).join(', ') + '.')
+  }
+  return [...lines, facts.notice].join('\r\n')
 }
 
 /** CSV export: notice rows, then one row per operation. */
@@ -77,13 +127,14 @@ export function auditExportCSV(entries: AuditLogEntry[], meta: AuditExportMeta):
     ['Notice', OWN_OPERATION_NOTICE],
     ['Tenant', meta.tenantId.toLowerCase()],
     ['Exported', meta.exportedAt],
-    ['Completeness', pendingNote(meta.pendingCount)],
+    ['Coverage', coverageCell(auditCoverage(entries, meta))],
+    ['Filters', JSON.stringify(filterSummary(meta.filter))],
     [],
-    ['Timestamp', 'Operation', 'Event type', 'Actor', 'Affected scope', 'Outcome', 'Severity', 'Correlation ID', 'Details'],
+    ['Timestamp', 'Operation', 'Event type', 'Actor', 'Affected scope', 'Outcome', 'Severity', 'Correlation ID', 'Details', 'Event ID'],
     ...entries.map(redactAuditEntry).map(entry => [
       entry.timestamp, entry.action, entry.eventType, actorLabel(entry),
       `${entry.resource?.type ?? 'unknown'}: ${entry.resource?.name ?? 'Unknown'}${entry.resource?.id ? ` (${entry.resource.id})` : ''}`,
-      entry.job?.status ?? outcomeLabel(entry.result), entry.severity, entry.context?.correlationId ?? '', entry.job || entry.details ? JSON.stringify({ ...entry.details, job: entry.job }) : '',
+      csvOutcome(entry), entry.severity, entry.context?.correlationId ?? '', entry.job || entry.details ? JSON.stringify({ ...entry.details, job: entry.job }) : '', entry.id,
     ]),
   ]
   return rows.map(row => row.map(cell => csvCell(typeof cell === 'string' ? redactText(cell) : cell)).join(',')).join('\r\n')

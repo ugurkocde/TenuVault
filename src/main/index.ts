@@ -1,9 +1,11 @@
+import { auditFacts, saveCloudLink } from "./api/audit-coverage"
+import { auditedSetter, auditChange, operationAudit } from "./api/operation-audit"
 import { failWorker } from "./managed-backup/entry"
 import { saveRecoveryIndex, saveServiceKey } from "./managed-backup/export"
 import { launchWorker } from "./managed-backup/launch"
 import { folderTarget } from "./managed-backup/targets"
 import { reviewStoredCopy } from "./managed-backup/copies"
-import { managedKey, ManagedConnections } from "./managed-backup/client"
+import { ManagedConnections } from "./managed-backup/client"
 import { parseBackupName } from "../shared/intune/backup-names"
 import { BlobWriter } from "./backup/blob-writer"
 import { DesktopCopies, checkedS3, copyHoldAlerts, sameCopyLocation } from "./managed-backup/desktop"
@@ -32,7 +34,7 @@ import { WizardSignIn, wizardChoice, wizardFailure } from "./auth/wizard-sign-in
 import { PackConsentFlow } from "./auth/pack-consent"
 import { ConnectionSwitchError } from "./auth/switch-failure"
 import { admittedPermissionPacks, APPLICATION_METADATA_RESTORE_PACK, AZURE_STORAGE_PACKS, tenantPermissionPacks, resourcePackScopes, resourceScopes, isPackWriteScope, missingPackScopes, type PermissionPack } from "../shared/services/permission-packs"
-import { rulesOf, syncWatcherAlerts } from "./features/notifications/service"
+import { syncWatcherAlerts } from "./features/notifications/service"
 import type { AuditWatchRecord } from "./features/notifications/model"
 import { DOMAINS } from "./features/domains"
 import { backupStoragePath } from "../shared/backup-storage"
@@ -93,12 +95,8 @@ import { isGuid, isMicrosoftLoginUrl, sameRendererDocument } from "../shared/sec
 import { rendererStorageKey, rendererStorageValue } from "./renderer-storage"
 import { prepareGeneratedFile, prepareSaveFile, type PreparedFile } from "./save-file"
 import { pdfBrandingFor, PdfBrandingPolicy, PdfBrandingStore, setPdfBrandingPolicy, validateBranding } from "./pdf-branding"
-import { APPEARANCE_STORAGE_KEY, needsSharedAccess, RUNBOOK_ROLES, STORAGE_ROLES } from "../shared/hosted-settings"
-import type { AppearanceSetting } from "../shared/settings-transfer"
-import { StorageResponseError } from "./backup/request"
-import { HostedSettingsClient, HostedSettingsError, invalidSettings, record as hostedRecord } from "./hosted-settings/client"
-import { HostedSettingsSync } from "./hosted-settings/service"
-import { InvalidHostedDocument, SettingsTransfer } from "./settings-transfer/service"
+import { APPEARANCE_STORAGE_KEY, type AppearanceSetting } from "../shared/settings-transfer"
+import { SettingsTransfer } from "./settings-transfer/service"
 import { readSettingsFile, writeSettingsFile } from "./settings-transfer/file"
 import { settingsFileName } from "../shared/settings-transfer"
 import { prepareOibReportFile, printHtmlToPdf } from "./report-export"
@@ -125,7 +123,7 @@ import { buildPackReviewPlan, createRestoreAccessRefresh, createRestorePackVerif
 import { ConnectionCapabilities } from "./auth/connection-capabilities"
 import { connectionChoice, connectionCoverage } from "./auth/connection-coverage"
 import { BackupEngine, verifyStorageAccess, type BackupJob } from "./backup/engine"
-import { BackupScheduler, notifiedStatus, reportsResult, runUnattended, scheduledResult } from "./backup/scheduler"
+import { BackupScheduler, retireSharedSchedules, notifiedStatus, reportsResult, runUnattended, scheduledResult } from "./backup/scheduler"
 import { runTrayBackups } from "./backup/tray-backup"
 import { announceCommunityChoice, prepareScheduledCoverage, scheduledCoverage } from "./backup/schedule-prepare"
 import { isCommunitySchedule } from "../shared/schedule-slots"
@@ -183,7 +181,7 @@ import { migrateLegacyOibRuns, setOibFeatures, setOibStore } from "./oib/service
 import { setOibCacheDir } from "./oib/source"
 import { setSettingsCatalogSource } from "./settings-catalog/catalog"
 import { setFrameworkStore } from "./frameworks/workspaces"
-import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisBenchmarksPlanProvider, setCisEntitlementProvider, setFrameworkExportSaver, setInternalCisBenchmarksProvider } from "./frameworks/service"
+import { internalCisBenchmarksEnabled, isAdmittedAssessStatus, setCisRemediationProvider, setCisEntitlementProvider, setFrameworkExportSaver, setInternalCisBenchmarksProvider } from "./frameworks/service"
 import { setCisContentEnvOverrideAllowed, setCisContentFallbackBaseUrl, setCisContentFetch } from "./frameworks/cis-content"
 import { setNativeFrameworkStore, setNativeFrameworkAuthorization, setNativeFrameworkNotifier } from "./frameworks/native"
 import { savedRetentionPolicy } from "../shared/backup-retention"
@@ -436,6 +434,7 @@ async function bootstrap(): Promise<void> {
   }
   // Read before anything writes: only an install without any saved state is asked about setup diagnostics.
   const freshInstall = appStore.keys().length === 0 && !startedOver
+  const schedulesReady = retireSharedSchedules(appStore)
 
   // Proxy sign-ins: asked once per proxy in the window, remembered in the encrypted store
   // (for this session only without OS encryption).
@@ -467,7 +466,6 @@ async function bootstrap(): Promise<void> {
   // App sign-in: tenants that read with their Backup Reader instead of an admin's session. Set once the reader exists.
   let appSignIn: AppSignIn | undefined
   const readsWithApp = (tenantId: string) => appSignIn?.active(tenantId) === true
-  let onHostedSignOut: ((tenantId: string) => void) | undefined
   let onMcpSignOut: ((tenantId: string) => void) | undefined
   const notifyAccountChange = (tenantId: string) => {
     // Sign-out removes the account before MSAL finishes clearing its cache. Invalidate all pending
@@ -479,7 +477,6 @@ async function bootstrap(): Promise<void> {
         health.signedOut(tenantId)
         onMcpSignOut?.(tenantId)
       }
-      onHostedSignOut?.(tenantId)
     } else health.connectionsChanged(tenantId)
     mainWindow?.webContents.send("auth:accountsChanged", tenantId)
   }
@@ -612,13 +609,16 @@ async function bootstrap(): Promise<void> {
   const backupAccess = backupAuthorization({
     license,
     tokenFor: (tenantId, clientId, scope, forceRefresh) => tokenFor(tenantId, clientId, scope, forceRefresh),
-    // Community keeps 30 days of history; Pro and MSP keep what the admin chooses (0 keeps everything).
+    // Community keeps 30 days of history; Pro and Enterprise keep what the admin chooses (0 keeps everything).
     retentionDays: (tenantId) => effectiveRetentionDays(preferences.get().retentionDays, license.plan(tenantId)),
   })
   const { authorizeTenant } = backupAccess
   const managedExecutable = app.isPackaged ? join(process.resourcesPath, "managed", "TenuVault.Service.exe")
     : join(app.getAppPath(), "out", "helper", "managed", "TenuVault.Service.exe")
-  const managed = new ManagedConnections(appStore, managedExecutable, app.getVersion())
+  const serviceCopyKey = (id: string, folder: string, instance?: string) =>
+    "audit.serviceCopy." + id + "." + createHash("sha256").update(folder + (instance ?? "")).digest("hex")
+  const lastServiceCopy = (id: string, instance?: string) => appStore.get(serviceCopyKey(id, localFolder(), instance))
+  const managed = new ManagedConnections(appStore, managedExecutable, app.getVersion(), undefined, lastServiceCopy)
   const refreshAndRenew = () => license.refreshAll().finally(() => { void renewManaged() })
   const refreshLicenses = () => refreshAndRenew().catch((error: unknown) => console.warn("[license]", error))
 
@@ -988,10 +988,7 @@ async function bootstrap(): Promise<void> {
         if (!headless) void health.check(request.tenantId, "beforeBackup", { reader: job.authMode === "app-only" }).catch(() => undefined)
       }
     },
-    archiveIntuneAudit: (tenantId) => {
-      const plan = license.plan(tenantId)
-      return plan !== null && allows(plan, "auditLog")
-    },
+    archiveIntuneAudit: (tenantId) => license.auditLogAllowed(tenantId),
     onStarted: (job, request, tokens) => {
       runHistory.remember([job])
       checkpointBackupAudit(auditSink, job, request, tokens, backupAuditActor(job.tenantId), app.getVersion())
@@ -1152,7 +1149,7 @@ async function bootstrap(): Promise<void> {
   const checkDisclaimer = disclaimerGuard(disclaimer)
   // The internal CIS claim enables Build Kit import only; CIS Benchmarks follows the tenant's plan.
   setInternalCisBenchmarksProvider(() => license.cisInternal())
-  setCisBenchmarksPlanProvider((tenantId) => license.plan(tenantId))
+  setCisRemediationProvider((tenantId) => license.cisRemediationAllowed(tenantId))
   setCisEntitlementProvider((tenantId) => license.entitlementToken(tenantId))
   // Framework exports the main process built are saved here directly, so they never round-trip through the renderer.
   setAuditArchiveSaver((data, fileName) => saveFileWithDialog(prepareGeneratedFile(data, fileName, "utf8")))
@@ -1169,6 +1166,8 @@ async function bootstrap(): Promise<void> {
   const planGate = withRecoveryBackups(planGuard(
     (tenantId) => license.requireEntitlement(tenantId).catch(() => null),
     (source, target) => otherTenantOfLicense(license.status([]).tenants, source, target),
+    (tenantId) => license.auditLogAllowed(tenantId),
+    (tenantId) => license.cisRemediationAllowed(tenantId),
   ))
   // Progress polls of an assessment the plan guard admitted at start read only that job, bound to
   // its tenant, so they do not stall behind a slow license refresh.
@@ -1252,7 +1251,7 @@ async function bootstrap(): Promise<void> {
         if (engine.isRunActive(tenant, account, runId)) return "running"
         if (runHistory.owns(tenant, account, runId)) return "incomplete"
       }) },
-      ...backupRoutes(engine, (tenantId) => scopes.get(tenantId).scope, (tenant, account) => azureBackupBlocker(tenant, account)),
+      ...backupRoutes(engine, (tenantId) => scopes.get(tenantId).scope),
       ...featureRoutes(featureDeps),
       ...driftScanRoutes(driftJobs),
       ...driftAttributionRoutes(driftJobs, featureDeps),
@@ -1435,6 +1434,9 @@ async function bootstrap(): Promise<void> {
   const fetchLocalAudit = (tenantId: string, account: string): typeof fetch =>
     (input, init) => withRouteTenant(tenantId, () => handleLocalBlobRequest(getLocalStore(), new Request(input, init)), account)
   const auditSink = new AuditSink({
+    actor: backupAuditActor, facts: auditFacts(appStore),
+    serviceStatus: id => managed.auditStatus(id, license.entitlementToken(id)),
+    serviceCopy: id => lastServiceCopy(id, auditFacts(appStore).service(id)?.instance),
     store: encrypted ? appStore : undefined,
     bind: (tenantId) => {
       const profile = isGuid(tenantId) ? tenantProfile(tenantId) : null
@@ -1659,8 +1661,6 @@ async function bootstrap(): Promise<void> {
       failedAttempts.record({ tenantId, trigger, slot, message: refused })
       return { status: "Failed" as const, message: refused }
     }
-    const accessBlocker = azureBackupBlocker(tenantId, profile.storageAccountName, trigger === "scheduled")
-    if (accessBlocker) return { status: "Failed" as const, message: accessBlocker }
     // A slot caught up well after its time (TenuVault was not running) says so first. Only the
     // first attempt of the slot reports it; retries of the same slot do not.
     if (trigger === "scheduled" && slot && !afterFailure && Date.now() - Date.parse(slot) > LATE_SLOT_MS) {
@@ -1715,7 +1715,7 @@ async function bootstrap(): Promise<void> {
     if (!headless) tray.refresh()
     void reconcileBackgroundLaunch()
   }, () => new Date(), (tenantId) => scheduledCoverage(license, tenantId, tenantProfile(tenantId), connections.needsSignInMethod(tenantId)), async () => { await prepareCoverage(scheduler); pushLicense() }, (tenantId) => {
-    notifyAndOpen(say("Backup schedule now weekly"), `${tenantProfile(tenantId)?.name ?? say("This tenant")}: ${say("Runs weekly on Community. Daily and flexible schedules need Pro or MSP.")}`)
+    notifyAndOpen(say("Backup schedule now weekly"), `${tenantProfile(tenantId)?.name ?? say("This tenant")}: ${say("Runs weekly on Community. Daily and flexible schedules need Pro or Enterprise.")}`)
   }, (tenantId, reason) => {
     if (reason === "choice") { pushLicense(); return }
     if (reason === "signInMethod") {
@@ -1723,10 +1723,8 @@ async function bootstrap(): Promise<void> {
       return
     }
     notifyAndOpen(say("Paused: Azure storage needs Pro"), `${tenantProfile(tenantId)?.name ?? say("This tenant")}: ${say("Open TenuVault to switch to local backups. Existing Azure backups are kept.")}`)
-  }, tenantId => engine.hasLargeTypes(tenantId, scopes.get(tenantId).scope), (tenantId, blocked) => hostedSettings.canRunSchedule(tenantId, blocked), (tenantId, slot, reason) => {
-    refusals.record({ tenantId, tenantName: tenantProfile(tenantId)?.name ?? "This tenant", trigger: "scheduled", slot, reason })
-    finishRunWork(emitLateBackup(featureDeps, tenantId, slot, { skipReason: reason }).catch(() => undefined))
-  })
+  }, tenantId => engine.hasLargeTypes(tenantId, scopes.get(tenantId).scope),
+  schedulesReady ? undefined : () => retireSharedSchedules(appStore))
 
   const tray = new AppTray({
     open: showWindow,
@@ -1804,7 +1802,6 @@ async function bootstrap(): Promise<void> {
       const current = await managed.connectedStatus(id, license.entitlementToken(id))
       if (current?.policy?.schedule.enabled) throw new Error("Pause the shared schedule before enabling a personal schedule.")
     }
-    if (schedule.enabled) await hostedSettings.assertScheduleSave(id)
     const current = scheduler.list().find((saved) => saved.tenantId === id)
     scheduler.set(prepareScheduleInput(schedule, license.plan(schedule.tenantId), current))
     return scheduler.list()
@@ -1814,6 +1811,42 @@ async function bootstrap(): Promise<void> {
     return scheduler.list()
   })
   handleTrusted("schedules:refusals", (_event, tenantId: unknown) => (typeof tenantId === "string" ? refusals.list(tenantId) : []))
+  const retentionChanges = (changes: Partial<AppPreferences>) => {
+    const before = preferences.get()
+    return (["retentionDays", "retentionMonths", "retentionYears"] as const)
+      .some(key => changes[key] !== undefined && changes[key] !== before[key]) ? connectedTenantIds() : []
+  }
+  const oneTenant = (id: string) => [id]
+  // Install once on shared service instances before exposing them to IPC or imports.
+  preferences.set = auditedSetter(preferences.set.bind(preferences), "Change retention", retentionChanges)
+  scheduler.set = auditedSetter(scheduler.set.bind(scheduler), "Change schedule", input => [input.tenantId])
+  scheduler.remove = auditedSetter(scheduler.remove.bind(scheduler), "Change schedule",
+    id => scheduler.stored().some(item => item.tenantId.toLowerCase() === id.toLowerCase()) ? [id] : [])
+  appSignIn.enable = auditedSetter(appSignIn.enable.bind(appSignIn), "Change app sign-in", oneTenant)
+  appSignIn.disable = auditedSetter(appSignIn.disable.bind(appSignIn), "Change app sign-in", oneTenant)
+  // Capture the administrator while signed in, but keep credential deletion after sign-out.
+  const prepareReaderRemoval = (tenantId: string) => {
+    let record: ReturnType<typeof operationAudit> | undefined
+    try { if (backupReader.status(tenantId)) record = operationAudit(tenantId, "Remove Backup Reader") }
+    catch { /* An unreadable credential must still be removable. */ }
+    return () => {
+      record?.("started")
+      try { backupReader.remove(tenantId); record?.("succeeded", { count: 1 }) }
+      catch (error) { record?.("failed", { count: 0 }); throw error }
+    }
+  }
+  moduleSettings.setAccess = auditedSetter(moduleSettings.setAccess.bind(moduleSettings), "Change service access", oneTenant)
+  moduleSettings.set = auditedSetter(moduleSettings.set.bind(moduleSettings), "Change service access", oneTenant)
+  moduleSettings.setArea = auditedSetter(moduleSettings.setArea.bind(moduleSettings), "Change service access", oneTenant)
+  license.releaseTenant = auditedSetter(license.releaseTenant.bind(license), "Release license", oneTenant)
+  license.startTenantTrial = auditedSetter(license.startTenantTrial.bind(license), "Start tenant trial", oneTenant)
+  license.setShared = auditedSetter(license.setShared.bind(license), "Change license sharing", oneTenant)
+  license.deactivate = auditedSetter(license.deactivate.bind(license), "Remove license", connectedTenantIds)
+  const activated = (id: string, key: string) => license.matchesInstalledKey(key) &&
+    license.status([id]).tenants.some(t => t.tenantId === id.toLowerCase() && t.activated)
+  license.setKey = auditedSetter(license.setKey.bind(license), "Activate license", (_key, targets) => targets, activated)
+  license.replaceKey = auditedSetter(license.replaceKey.bind(license), "Replace license",
+    (key, targets) => !license.hasInstalledKey() || license.matchesInstalledKey(key) ? [] : targets, activated)
   handleTrusted("preferences:get", () => currentPreferences())
   handleTrusted("preferences:set", async (_event, changes: Partial<AppPreferences>) => {
     const { autoUpdateManaged: _managed, systemLanguage: _system, ...rest } = changes
@@ -2039,8 +2072,9 @@ async function bootstrap(): Promise<void> {
   })
   handleTrusted("backupReader:remove", (_event, tenantId: unknown) => {
     const tenant = readerTenant(tenantId)
+    const removeReader = prepareReaderRemoval(tenant)
     leaveAppSignIn(tenant)
-    backupReader.remove(tenant)
+    removeReader()
     pushLicense()
     return readerState(tenant)
   })
@@ -2057,52 +2091,24 @@ async function bootstrap(): Promise<void> {
     preferences,
     notifications: featureDeps,
     autoUpdateManaged: () => autoUpdateManaged,
-    branding: { get: () => pdfBranding.get(), set: (value) => pdfBranding.set(value), clear: () => pdfBranding.clear(), available: () => pdfBranding.available(), validate: validateBranding,
-      prepare: (value) => pdfBranding.prepare(value), savePrepared: (value) => pdfBranding.savePrepared(value) },
+    branding: { get: () => pdfBranding.get(), set: (value) => pdfBranding.set(value), available: () => pdfBranding.available(), validate: validateBranding },
     modules: moduleSettings,
     scopes,
     schedules: {
       list: () => scheduler.stored(),
       sharedEnabled: async id => process.platform === "win32" && !__TV_LAB_BUILD__ &&
         !!(await managed.connectedStatus(id, license.entitlementToken(id)))?.policy?.schedule.enabled,
-      remove: (tenant) => scheduler.remove(tenant),
-      pause: (input) => { scheduler.set(input) },
       // The plan rule of the schedule settings, checked as an enabled schedule so a paused one gets it too;
       // the reviewed values are then saved as they are.
-      set: (input, hosted, takeover) => {
-        if (!hosted && input.enabled) hostedSettings.assertLocalSchedule(input.tenantId)
+      set: (input) => {
         const current = scheduler.stored().find((schedule) => schedule.tenantId === input.tenantId.toLowerCase())
         prepareScheduleInput({ ...input, enabled: true }, license.plan(input.tenantId), current)
-        return scheduler.set(input, takeover)
+        return scheduler.set(input)
       },
-    },
-    hostedAccess: {
-      storage: async (tenant, storage, wizardId) => {
-        const clientId = hostedClient(tenant, wizardId)
-        const results = await Promise.all([
-          verifyAzureStorage(tenant, clientId, storage.storageAccountName, wizardId, true).then(() => "granted", (error: unknown) =>
-            error instanceof StorageResponseError && error.code === "AuthorizationPermissionMismatch" ? "missing" : "unknown"),
-          hostedArmRead(tenant, clientId, wizardId, storage.subscriptionId, storage.resourceGroupName,
-            "Microsoft.Storage/storageAccounts", storage.storageAccountName, "2023-05-01"),
-        ])
-        return { missing: STORAGE_ROLES.filter((_, index) => results[index] === "missing"), unconfirmed: STORAGE_ROLES.filter((_, index) => results[index] === "unknown") }
-      },
-      runbook: async (tenant, config, wizardId) => {
-        if (!config.subscriptionId) throw new Error("Automation account access is unavailable.")
-        const result = await hostedArmRead(tenant, hostedClient(tenant, wizardId), wizardId, config.subscriptionId,
-          config.resourceGroup, "Microsoft.Automation/automationAccounts", config.automationAccount, "2023-11-01")
-        return { missing: result === "missing" ? RUNBOOK_ROLES : [], ...(result === "unknown" && { unconfirmed: RUNBOOK_ROLES }) }
-      },
-      saveProfiles: (value) => connections.saveProfiles(value),
     },
     plan: (tenantId) => license.plan(tenantId),
     appVersion: app.getVersion(),
   })
-  function hostedClient(tenant: string, wizardId?: string): string {
-    const clientId = wizardId === undefined ? accounts.get(tenant)?.clientId : azureStorageSession(tenant, wizardId)?.account.clientId
-    if (!clientId) throw new Error("Sign in to this tenant first.")
-    return clientId
-  }
   async function armToken(tenant: string, clientId: string, wizardId?: string): Promise<string> {
     return clientId === TENUVAULT_CLIENT_ID
       ? azureStorageToken(tenant, wizardId, "management")
@@ -2114,19 +2120,6 @@ async function bootstrap(): Promise<void> {
       fetch: fetchPendingAzure,
     })
   }
-  async function hostedArmRead(tenant: string, clientId: string, wizardId: string | undefined, subscriptionId: string,
-    resourceGroup: string, provider: string, resource: string, apiVersion: string) {
-    try {
-      const [subscription, group, name] = [subscriptionId, resourceGroup, resource].map(encodeURIComponent)
-      const response = await adminArm(tenant, clientId, wizardId)({ method: "GET", path: `/subscriptions/${subscription}/resourceGroups/${group}/providers/${provider}/${name}?api-version=${apiVersion}`, signal: AbortSignal.timeout(15_000) })
-      if (response.status === 200) return "granted"
-      if (response.status === 403 && hostedRecord(hostedRecord(response.body)?.error)?.code === "AuthorizationFailed") return "missing"
-    } catch { /* Without an Azure authorization response the role is unconfirmed. */ }
-    return "unknown"
-  }
-  function azureBackupBlocker(tenant: string, account: string, scheduled = false) {
-    if (isGuid(tenant) && !isLocalAccount(account)) return hostedSettings.azureBackupBlocker(tenant, scheduled ? account : undefined)
-  }
   const appearanceKey = RENDERER_STORAGE_PREFIX + APPEARANCE_STORAGE_KEY
   const getAppearance = (): AppearanceSetting => {
     const saved = appStore.get(appearanceKey)
@@ -2136,120 +2129,6 @@ async function bootstrap(): Promise<void> {
   handleTrusted("windowChrome:setTheme", (_event, theme: unknown) => {
     if (theme !== "light" && theme !== "dark") throw new Error("Invalid window theme")
     if (process.platform === "win32") mainWindow?.setTitleBarOverlay(windowsTitleBarOverlay(theme))
-  })
-  const hostedClientApi = new HostedSettingsClient(LICENSE_API_BASE, chromiumFetch)
-  const hostedSettings = new HostedSettingsSync({
-    store: appStore,
-    client: hostedClientApi,
-    clearSkipped: tenant => scheduler.clearSkipped(tenant),
-    setRetention: (retentionDays) => preferences.set({ retentionDays }),
-    account: (tenant) => {
-      const account = accounts.get(tenant)
-      return account ? JSON.stringify([account.clientId, account.homeAccountId]) : null
-    },
-    identity: (tenant, current) => license.hostedSettingsIdentity(tenant, current),
-    capture: (tenant) => settingsTransfer.exportHosted(tenant),
-    ruleIds: tenant => rulesOf(featureDeps, tenant).map(rule => rule.id),
-    linkedCloud: (tenant) => settingsTransfer.linkedCloud(tenant),
-    prepare: async (tenant, settings, installId, claim, alternate, takeover) => {
-      try {
-        return await settingsTransfer.prepareHosted(tenant, settings, getAppearance(), installId, claim, alternate, takeover)
-      } catch (error) {
-        if (error instanceof InvalidHostedDocument) throw invalidSettings()
-        throw error
-      }
-    },
-    changed: (state) => mainWindow?.webContents.send("hostedSettings:changed", state),
-    applied: (event) => {
-      mainWindow?.webContents.send("hostedSettings:applied", event)
-      if (event.result.items.some(({ id }) => id.startsWith(`${event.tenantId}:service:`) || id.endsWith(":storage"))) {
-        health.connectionsChanged(event.tenantId)
-        mainWindow?.webContents.send("health:changed", event.tenantId)
-      }
-    },
-  })
-  onHostedSignOut = (tenantId) => hostedSettings.signedOut(tenantId)
-  let queuedHostedCheck = false
-  const queueHostedCheck = () => {
-    if (queuedHostedCheck) return
-    queuedHostedCheck = true
-    queueMicrotask(() => {
-      queuedHostedCheck = false
-      hostedSettings.localChanged()
-    })
-  }
-  appStore.onChanged(queueHostedCheck)
-  workspaceStore.onChanged((keys) => {
-    if (keys.some((key) => /^records\.v1\.notification-(rules|channels|audit-watch|card-layout)\./.test(key))) queueHostedCheck()
-  })
-  let hostedSettingsReady = false
-  let startupLicenseRefresh: Promise<unknown> | undefined
-  handleTrusted("hostedSettings:ready", (_event, appearance: unknown) => {
-    if (hostedSettingsReady) return
-    if (appStore.get(appearanceKey) === null && (appearance === "light" || appearance === "dark" || appearance === "system")) {
-      appStore.set(appearanceKey, appearance)
-    }
-    hostedSettingsReady = true
-    const tenants = signedInTenants()
-    void Promise.resolve(startupLicenseRefresh).then(() => Promise.all(tenants.filter(tenant => accounts.get(tenant)).map(tenant => hostedSettings.signedIn(tenant))))
-      .catch(() => console.warn("[hosted-settings] Could not check shared settings at startup"))
-  })
-  handleTrusted("hostedSettings:state", (_event, tenant) => hostedSettings.state(tenant))
-  handleTrusted("hostedSettings:setEnabled", (_event, tenant, enabled) => hostedSettings.setEnabled(tenant, enabled))
-  handleTrusted("hostedSettings:refreshOwner", (_event, tenant) => hostedSettings.refreshOwner(tenant))
-  handleTrusted("hostedSettings:sync", (_event, tenant) => hostedSettings.sync(tenant))
-  handleTrusted("hostedSettings:retry", (_event, tenant) => hostedSettings.retry(tenant))
-  const onboardingWaiting = new Set<string>()
-  handleTrusted("hostedSettings:useDifferentSetup", (_event, tenant, confirm, onboarding) =>
-    hostedSettings.useDifferentSetup(tenant, confirm, onboarding === true && typeof tenant === "string" && onboardingWaiting.has(tenant.toLowerCase())))
-  handleTrusted("hostedSettings:useSharedSetup", (_event, tenant) => {
-    if (isGuid(tenant) && license.plan(tenant) === "community") throw new Error("Activate a license before returning to shared Azure storage.")
-    return hostedSettings.useSharedSetup(tenant)
-  })
-  handleTrusted("hostedSettings:onboarding", async (_event, tenantId, wizardId) => {
-    if (!isGuid(tenantId) || (wizardId !== undefined && typeof wizardId !== "string")) return {}
-    const tenant = tenantId.toLowerCase()
-    onboardingWaiting.delete(tenant)
-    const { alternate } = hostedSettings.state(tenant)
-    if (alternate) return { alternate }
-    const staged = typeof wizardId === "string" ? wizard.azureStorageSignIn(wizardId, tenant) : undefined
-    const account = staged?.account ?? accounts.get(tenant)
-    if (!account || (wizardId !== undefined && !staged)) return {}
-    const current = () => staged ? wizard.azureStorageSignIn(wizardId, tenant) === staged : accounts.get(tenant)?.homeAccountId === account.homeAccountId
-    const proof = staged?.idToken ? { clientId: account.clientId, idToken: staged.idToken } : undefined
-    try {
-      const identity = await license.hostedSettingsIdentity(tenant, current, proof)
-      if (!identity || !current()) return {}
-      const response = await hostedClientApi.request(identity, { action: "read" }, AbortSignal.timeout(15_000))
-      if (response.kind !== "read" || !current()) return {}
-      if (staged && (response.settings.tenant.storage || response.settings.tenant.cloudBackup)) {
-        try {
-          await pendingAzurePlan(tenant, wizardId)
-        } catch (error) {
-          if (current() && error instanceof CommunityLimitError) return { notice: error.message }
-        }
-        if (!current()) return {}
-        if (!license.plan(tenant)) return { notice: new PlanRequired("azureStorage").message }
-      }
-      // Community cannot request Azure tokens. A plan refusal says nothing about Azure roles.
-      const community = !!response.settings.tenant.storage && license.plan(tenant) === "community"
-      const { storage, needsAccess } = await settingsTransfer.hostedResources(tenant, response.settings.tenant, wizardId, community)
-      if (!current()) return {}
-      if (storage || needsSharedAccess(needsAccess)) onboardingWaiting.add(tenant)
-      return { storage, needsAccess, ...(community && { community }) }
-    } catch (error) {
-      if (current() && error instanceof HostedSettingsError && error.kind === "admin-required") return { notice: error.message }
-      return {}
-    }
-  })
-  handleTrusted("hostedSettings:resolveRetention", (_event, tenant, review, decision) => hostedSettings.resolveRetention(tenant, review, decision))
-  handleTrusted("hostedSettings:claimSchedule", (_event, tenant, confirm) => {
-    if (confirm !== true) throw new Error("Confirm the schedule should move to this profile.")
-    return hostedSettings.claimSchedule(tenant)
-  })
-  handleTrusted("hostedSettings:stopSharing", (_event, tenant, confirm) => {
-    if (confirm !== true) throw new Error("Confirm that sharing should stop for everyone.")
-    return hostedSettings.stopSharing(tenant)
   })
   handleTrusted("settings:export", (_event, options: unknown) =>
     saveFileWithDialog(prepareGeneratedFile(settingsTransfer.exportFile(options), settingsFileName(new Date()), "utf8"), "Export settings"))
@@ -2400,7 +2279,6 @@ async function bootstrap(): Promise<void> {
     if (stage) await license.startOnboardingTrial(account.tenantId).catch(() => undefined).finally(pushLicense)
     else {
       await requireForNewTenant(account.tenantId)
-      void hostedSettings.signedIn(account.tenantId)
     }
     // A tenant that is signed in to for the first time is not connected yet; its first check comes with its first backup.
     void health.check(account.tenantId, "signIn").catch(() => undefined)
@@ -2417,7 +2295,6 @@ async function bootstrap(): Promise<void> {
     } finally {
       pushLicense()
     }
-    void hostedSettings.signedIn(account.tenantId)
     return account
   })
   const reauthenticate = async (tenantId: string, clientId: string, scope: string = RESOURCE_SCOPES.graph) => {
@@ -2425,11 +2302,12 @@ async function bootstrap(): Promise<void> {
     return auth.reauthenticate(tenantId, clientId, scope).finally(returnToApp)
   }
   handleTrusted("auth:signOut", async (_event, tenantId: string) => {
+    const removeReader = prepareReaderRemoval(tenantId)
     // First, so the sign-out is a full one: nothing keeps reading the tenant with its app.
     leaveAppSignIn(tenantId)
     await auth.signOut(tenantId)
     // The Backup Reader's private key goes with the tenant's sign-in on this computer.
-    backupReader.remove(tenantId)
+    removeReader()
     health.signedOut(tenantId)
     pushLicense()
   })
@@ -2521,7 +2399,6 @@ async function bootstrap(): Promise<void> {
     enroll: ({ method, staged }, profile, choice) => {
       const tenant = staged.account.tenantId
       connections.enroll(tenant, { method }, profile, staged, moduleSettings.choiceEntries(tenant, choice))
-      void hostedSettings.signedIn(tenant)
       try { appStore.delete(WIZARD_LICENSE_KEY); notifyAccountChange(tenant); mainWindow?.webContents.send("health:changed", tenant); pushLicense() } catch { console.warn("[auth] Could not notify the window of the sign-in change") }
       void health.check(tenant, "signIn").catch(() => undefined)
     },
@@ -2560,7 +2437,6 @@ async function bootstrap(): Promise<void> {
       connections.enroll(signedIn.tenantId, { method: "ownApp", clientId }, profile, { account: signedIn, accessToken: "" }, {
         ...moduleSettings.choiceEntries(signedIn.tenantId, choice), ...managed.enrollment(signedIn.tenantId, clientId, importId),
       })
-      void hostedSettings.signedIn(signedIn.tenantId)
       try { notifyAccountChange(signedIn.tenantId); mainWindow?.webContents.send("health:changed", signedIn.tenantId) } catch { console.warn("[auth] Could not notify the window of the sign-in change") }
       return { result: true }
     } catch (error) { return wizardFailure(error) }
@@ -2708,17 +2584,16 @@ async function bootstrap(): Promise<void> {
   handleTrusted("auth:refreshRestoreAccess", async (_event, tenant: unknown) => {
     if (isGuid(tenant)) await capabilities.refreshRestoreAccessBounded(tenant)
   })
-  handleTrusted("auth:switchConnection", async (_event, tenantId: unknown, target: unknown) => {
+  handleTrusted("auth:switchConnection", async (_event, tenantId: unknown, target: unknown) => auditChange(isGuid(tenantId) ? [tenantId] : [], "Change sign-in method", async () => {
     const outcome = await connections.switchForIpc(tenantId, target, returnToApp)
     if ("error" in outcome) return outcome
     const { account, ...result } = outcome.result
-    void hostedSettings.signedIn(account.tenantId)
     try { notifyAccountChange(account.tenantId) } catch { console.warn("[auth] Could not notify the window of the sign-in change") }
     try { pushLicense() } catch { console.warn("[auth] Could not notify the window of the license status") }
     try { mainWindow?.webContents.send("schedules:changed", scheduler.list()); tray.refresh() } catch { /* Schedule list refreshes on open. */ }
     void Promise.resolve().then(() => health.check(account.tenantId, "signIn")).catch(() => undefined)
     return { result }
-  })
+  }))
   handleTrusted("auth:savedDirectoryRestores", (_event, tenantId: unknown) => {
     if (typeof tenantId !== "string") throw new Error("Choose a signed-in tenant.")
     return directoryRestoreUnfinished(tenantId)
@@ -2823,12 +2698,13 @@ async function bootstrap(): Promise<void> {
   handleTrusted("license:releaseTenant", (_event, tenantId: unknown) => {
     if (!isTenantId(tenantId)) throw new Error("Unknown tenant.")
     return withStatus(async () => {
+      const removeReader = prepareReaderRemoval(tenantId)
       scheduler.remove(tenantId)
       await license
         .releaseTenant(tenantId)
         .catch((error: unknown) => console.warn(`[license] Could not release ${tenantId}:`, error))
       await auth.signOut(tenantId)
-      backupReader.remove(tenantId)
+      removeReader()
       health.forget(tenantId)
     })
   })
@@ -2870,8 +2746,17 @@ async function bootstrap(): Promise<void> {
     const firstTenant = name === "tenuvault_tenants" && connectedTenantIds().length === 0
     const previousTenants = name === "tenuvault_tenants" ? connectedTenantIds() : []
     if (name === "tenuvault_tenants") {
+      const previous = new Map(previousTenants.map(id => [id, tenantProfile(id)]))
       connections.saveProfiles(text)
-    } else appStore.set(RENDERER_STORAGE_PREFIX + name, text)
+      void retryAudit()
+      for (const [id, profile] of previous) {
+        const next = tenantProfile(id)
+        if (!profile || !next) continue
+        if (profile.storageAccountName !== next.storageAccountName) operationAudit(id, "Change storage")("succeeded", { count: 1 })
+        if (profile.clientId !== next.clientId) operationAudit(id, "Change sign-in method")("succeeded", { count: 1 })
+      }
+    } else if (name.startsWith("tenuvault_cloud_backup_")) saveCloudLink(appStore, RENDERER_STORAGE_PREFIX + name, text)
+    else appStore.set(RENDERER_STORAGE_PREFIX + name, text)
     if (name === "tenuvault_tenants") for (const tenant of new Set([...previousTenants, ...connectedTenantIds()])) health.connectionsChanged(tenant)
     if (firstTenant && connectedTenantIds().length > 0) diagnostics?.record({ name: "tenant_added" })
   })
@@ -2879,6 +2764,7 @@ async function bootstrap(): Promise<void> {
     const name = rendererStorageKey(key)
     const previousTenants = name === "tenuvault_tenants" ? connectedTenantIds() : []
     if (name === "tenuvault_tenants") connections.saveProfiles(null)
+    else if (name.startsWith("tenuvault_cloud_backup_")) saveCloudLink(appStore, RENDERER_STORAGE_PREFIX + name, null)
     else appStore.delete(RENDERER_STORAGE_PREFIX + name)
     for (const tenant of previousTenants) health.connectionsChanged(tenant)
   })
@@ -2984,8 +2870,10 @@ async function bootstrap(): Promise<void> {
     if (process.platform !== "win32" || __TV_LAB_BUILD__) throw new Error("Shared scheduling requires a Windows installation.")
     const id = connectedTenant(tenant).toLowerCase()
     const token = license.entitlementToken(id)
-    if (!token && action.action !== "read" && action.action !== "discard") throw new Error("Activate Pro or MSP for this tenant first.")
-    const send = (request: ManagedAction) => managed.request(id, request, token)
+    if (!token && action.action !== "read" && action.action !== "discard" && action.action !== "recoverAudit") throw new Error("Activate Pro or Enterprise for this tenant first.")
+    const send = (request: ManagedAction) => request.action === "save"
+      ? auditChange([id], "Change shared schedule and retention", () => managed.request(id, request, token))
+      : managed.request(id, request, token)
     if (action.action === "save") {
       const profile = tenantProfile(id)!
       const storage = profile.storageAccountName === localStorageAccountName(id) ? { kind: "local" as const }
@@ -3004,19 +2892,26 @@ async function bootstrap(): Promise<void> {
       if (current.account !== localStorageAccountName(id) || current.running || !process.env.ProgramData) throw new Error("Check service storage and wait for the backup to finish.")
       const source = join(process.env.ProgramData, "TenuVaultBackup-" + id, "Backups")
       const choice = await dialog.showMessageBox(mainWindow!, { type: "question", title: "Copy service history",
-        message: `Copy encrypted service backups for ${id} to this profile?`,
+        message: `Copy encrypted service backups and audit entries for ${id} to this profile?`,
         detail: "Import the service recovery key first. Existing backups will be kept. No changes will be made to Microsoft Intune.",
         buttons: ["Cancel", "Copy and verify"], defaultId: 0, cancelId: 0 })
       if (choice.response !== 1) return current
       assertLocalFolderIdle(false)
       importingArchive = true
       try {
-        const { copied, skipped } = await copyVerifiedBackups(source, localFolder(), backupKeys.existingKeyring(), path => {
+        const snapshot = new Date().toISOString()
+        const folder = localFolder()
+        const { copied, skipped, auditSkipped = 0 } = await copyVerifiedBackups(source, folder, backupKeys.existingKeyring(), path => {
           if (isStableBackupFolder(path, source) || isStableBackupFolder(source, path)) throw new Error("Choose a separate local folder.")
         }, current.account)
-        await dialog.showMessageBox(mainWindow!, { type: skipped ? "warning" : "info", title: "Shared backup history",
-          message: `Verified ${copied} backup folders. Skipped ${skipped} unreadable or conflicting folders or files.`,
-          detail: "If backups are missing, check the service recovery key and try again after the backup finishes." })
+        if (!auditSkipped && current.auditPending === 0) {
+          appStore.set(serviceCopyKey(id, folder, current.auditInstance), snapshot)
+        }
+        await dialog.showMessageBox(mainWindow!, { type: skipped || auditSkipped || current.auditPending !== 0 ? "warning" : "info", title: "Shared backup history",
+          message: `Verified ${copied} backup folders. Skipped ${skipped} backup folders and ${auditSkipped} audit files.`,
+          detail: current.auditPending == null ? "Refresh service status before copying history again."
+            : current.auditPending > 0 ? "Choose Recover waiting entries before copying service history again."
+            : "If backups are missing, check the service recovery key and try again after the backup finishes." })
       } finally { importingArchive = false }
       return current
     }
@@ -3041,9 +2936,9 @@ async function bootstrap(): Promise<void> {
         buttons: ["Cancel", "Discard and stop"], cancelId: 0, defaultId: 0 })
       return choice.response === 1 ? (await send(action)).status : current
     }
-    if (!["read", "verify", "save", "acknowledge", "cancelRenewal", "retryCopies"].includes(action.action)) throw new Error("Unknown shared action")
+    if (!["read", "verify", "save", "acknowledge", "cancelRenewal", "recoverAudit", "retryCopies"].includes(action.action)) throw new Error("Unknown shared action")
     const response = await send(action)
-    appStore.set(managedKey(id), "yes")
+    managed.connect(id, response.status)
     return response.status
   })
   const renewManaged = async () => {
@@ -3195,9 +3090,13 @@ async function bootstrap(): Promise<void> {
   }
   const setLocalFolder = (folder: string) => {
     guardBackupWrites?.(folder)
+    const changed = localFolder() !== folder
     appStore.set(LOCAL_FOLDER_KEY, folder)
     localStore = null
     checkStore = null
+    if (changed) for (const id of connectedTenantIds()) {
+      if (tenantProfile(id)?.storageAccountName === localStorageAccountName(id)) operationAudit(id, "Change storage")("succeeded", { count: 1 })
+    }
   }
   const useLabFolder = async (source: string, copy: boolean) => {
     if (!guardBackupWrites) throw new Error("The backup folder action is unavailable.")
@@ -3299,20 +3198,13 @@ async function bootstrap(): Promise<void> {
     checkStore = null
     return backupSettings()
   })
-  async function verifyAzureStorage(tenantId: string, clientId: string, account: string, wizardId?: unknown, hosted = false) {
-    const fetchForCheck: typeof fetch = hosted
-      ? (url, init) => fetchPendingAzure(url, { ...init, signal: AbortSignal.timeout(15_000) })
-      : fetchPendingAzure
+  async function verifyAzureStorage(tenantId: string, clientId: string, account: string, wizardId?: unknown) {
     if (typeof clientId === "string" && clientId.toLowerCase() === TENUVAULT_CLIENT_ID) {
       if (isLocalAccount(account)) throw new Error("Choose an Azure storage account.")
       const token = await azureStorageToken(tenantId, wizardId, "storage")
-      return verifyStorageAccess(fetchForCheck, account, async () => token, hosted ? "check" : "setup")
+      return verifyStorageAccess(fetchPendingAzure, account, async () => token)
     }
     capabilities.requireResource(tenantId, RESOURCE_SCOPES.storage)
-    if (hosted) {
-      const token = (await auth.getAccessToken(tenantId, clientId, RESOURCE_SCOPES.storage)).accessToken
-      return verifyStorageAccess(fetchForCheck, account, async () => token, "check")
-    }
     await license.requireEntitlement(tenantId, { retry: true })
     await verifyStorageAccess(bridgedFetch, account, async () =>
       (await administratorToken(tenantId, clientId, "https://storage.azure.com/.default")).accessToken,
@@ -3332,7 +3224,6 @@ async function bootstrap(): Promise<void> {
     signInWithDeviceCode: async (tenant, onCode, signal) => {
       const client = appBackupClientId(tenant, connections.activeProfiles())
       await auth.signInWithDeviceCode(tenant, client, onCode, signal)
-      void hostedSettings.signedIn(tenant)
       pushLicense()
     },
     loadRestoreSettings: async (tenant, appId) => readRestoreSnapshot(tenant, appId, (await auth.getAccessToken(tenant, signedInClient(tenant), RESOURCE_SCOPES.graph)).accessToken, bridgedFetch, "current-settings"),
@@ -3709,6 +3600,7 @@ async function bootstrap(): Promise<void> {
     mcpServiceDefaultPort: __TV_LAB_BUILD__ ? 47622 : 47621,
     mcpServiceOnStatusChanged: (mcpNextStatus) => mainWindow?.webContents.send("mcp:statusChanged", mcpNextStatus),
   })
+  mcpSetupService.applySettingsPatch = auditedSetter(mcpSetupService.applySettingsPatch.bind(mcpSetupService), "Change MCP settings", connectedTenantIds)
   mcpSetupService.enforceManagedPolicy()
   onMcpSignOut = tenantId => {
     mcpSetupService?.invalidateVerifications()
@@ -3777,8 +3669,7 @@ async function bootstrap(): Promise<void> {
     void retryAudit()
     setInterval(retryAudit, 60_000)
     setInterval(() => void appSignIn!.sweep(), SWEEP_MS)
-    startupLicenseRefresh = refreshLicenses()
-    void startupLicenseRefresh.then(checkUncheckedTenants)
+    void refreshLicenses().then(checkUncheckedTenants)
     return true
   }
   startInteractive = () => {
@@ -3806,6 +3697,7 @@ async function bootstrap(): Promise<void> {
   if (tickRequested && !startedScheduled) tickScheduler()
   if (startedScheduled) {
     await runHeadless({
+      schedulesReady,
       tick: async () => {
         await initialReconciliation
         if (preferences.get().closedAppBackups && scheduler.hasEnabled()) await scheduler.tick()

@@ -11,7 +11,7 @@ function fixture() {
   const entries: AuditLogEntry[] = Array.from({ length: 240 }, (_, i) => ({
     id: String(i), timestamp: `2026-09-${i < 120 ? '24' : '25'}T12:00:00Z`,
     eventType: AuditEventType.BACKUP_COMPLETED, severity: AuditSeverity.INFO,
-    user: { id: 'user', email: 'admin@example.com', name: 'Admin' }, action: `Backup ${i}`,
+    user: { tenantId: '11111111-1111-1111-1111-111111111111', id: 'user', email: 'admin@example.com', name: 'Admin' }, action: `Backup ${i}`,
     resource: { type: 'backup', id: 'backup', name: 'Backup' }, result: AuditResult.SUCCESS,
     context: { ipAddress: '', userAgent: 'test' },
   }))
@@ -47,7 +47,12 @@ it.each(['json', 'csv'])('exports every matching record as %s', async (format) =
   }))
   expect(response.status).toBe(200)
   if (format === 'json') expect((await response.json()).logs).toHaveLength(240)
-  else expect((await response.text()).split('\n')).toHaveLength(246)
+  else {
+    // Metadata includes a quoted multiline Coverage cell. Count only the table after the blank row.
+    const [header, ...records] = (await response.text()).split('\r\n\r\n')[1]!.split('\r\n')
+    expect(header).toMatch(/^Timestamp,/)
+    expect(records).toHaveLength(240)
+  }
 })
 it.each([404, 503])('does not export a truncated result when a continuation page returns %s', async (status) => {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => new URL(String(input)).searchParams.get('marker')

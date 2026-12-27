@@ -25,6 +25,18 @@ describe("scheduled launch arguments", () => {
 })
 
 describe("headless lifecycle", () => {
+  it("reports a failed upgrade without running a closed-app schedule", async () => {
+    const tick = vi.fn()
+    const log = vi.fn()
+    await runHeadless({
+      schedulesReady: false, tick, log, drain: vi.fn(), retryAudit: vi.fn(), flushNotifications: vi.fn(),
+      isHeadless: () => true, quit: vi.fn(),
+    })
+    expect(tick).not.toHaveBeenCalled()
+    expect(log).toHaveBeenCalledWith("Could not upgrade saved schedules. Skipping this run.")
+    expect(log).toHaveBeenCalledWith("Run failed; quitting")
+  })
+
   it.each([false, true])("waits for detached jobs and respects interactive opening (%s)", async (promoted) => {
     let release!: () => void
     const pending = new Promise<void>(resolve => { release = resolve })

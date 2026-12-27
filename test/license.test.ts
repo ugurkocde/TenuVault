@@ -1,3 +1,7 @@
+import { cisGuard } from "../src/main/api/cis-gate"
+import { planGuard } from "../src/main/api/plan-gates"
+import { allows, allowsAuditLog, allowsCisRemediation, FEATURE_PLAN, planLabel, type Feature } from "../src/shared/plans"
+import { feedbackPlanLabel } from "../src/shared/feedback"
 import { ConnectionCapabilities } from "../src/main/auth/connection-capabilities"
 import { TENUVAULT_CLIENT_ID } from "../src/shared/tenant-connection"
 import { prepareScheduledCoverage } from "../src/main/backup/schedule-prepare"
@@ -14,6 +18,7 @@ import {
   LicenseService,
   THROTTLE_MAX_WAIT_MS,
   TOKEN_SIGNATURE_PROBLEM,
+  decodeToken,
   entitlementCurrent,
   type LicenseServiceOptions,
 } from "../src/main/license/service"
@@ -537,6 +542,157 @@ describe("LicenseService key activations", () => {
     await license.refreshAll()
     expect(entitled(license)).toBe(false)
     expect(license.status([TENANT]).tenants[0]).toMatchObject({ activated: false, message: expect.stringMatching(/revoked/) })
+  })
+
+  it.each([
+    ["msp", 5, "Enterprise"],
+    ["msp", 3, "Enterprise"],
+    ["msp", 10, "Enterprise"],
+    ["pro", 2, "Pro"],
+  ] as const)("preserves a signed %s key for %i tenants across restart and refresh", async (plan, tenants, label) => {
+    const claims = { plan, tenants }
+    answer = () => granted("act-a", claims, claims)
+    const active = service()
+    await active.setKey("TEST-LICENSE-KEY", [TENANT])
+    const check = (license: LicenseService) => {
+      expect(license.status([TENANT])).toMatchObject({ plan, tenantLimit: tenants, tenants: [{ entitled: true, plan, tenants, source: "key" }] })
+      const current = license.plan(TENANT)!
+      expect(planLabel(current)).toBe(label)
+      expect(feedbackPlanLabel(current)).toBe(label)
+      expect(license.auditLogAllowed(TENANT)).toBe(true)
+      for (const feature of Object.keys(FEATURE_PLAN) as Feature[]) {
+        if (FEATURE_PLAN[feature] === "pro") expect(allows(current, feature), feature).toBe(true)
+      }
+      for (const feature of ["goldenStandards", "bulkActions", "crossTenant"] as const)
+        expect(allows(current, feature), feature).toBe(plan === "msp")
+    }
+    check(active)
+    const restarted = service()
+    check(restarted)
+    await restarted.refreshAll()
+    expect(calls.map(call => call.action)).toContain("refresh")
+    check(restarted)
+  })
+
+  it.each([true, null, 0, "false", {}])("rejects an invalid signed cisRemediation value %j", cisRemediation => {
+    expect(decodeToken(token({ cisRemediation }), [publicKey])).toBeNull()
+  })
+
+  it.each([
+    ["pro", undefined, true],
+    ["pro", false, false],
+    ["msp", false, true],
+    ["msp", undefined, true],
+  ] as const)("uses the signed %s cisRemediation claim %s after refresh, restart and offline", async (plan, cisRemediation, expected) => {
+    const claims = { plan, tenants: plan === "pro" ? 2 : 5, cisRemediation }
+    answer = () => granted("act-a", { plan }, claims)
+    const active = service()
+    await active.setKey("TEST-LICENSE-KEY", [TENANT])
+    const check = async (license: LicenseService) => {
+      const status = license.status([TENANT])
+      const tenant = status.tenants[0]!
+      expect(tenant.cisRemediation).toBe(cisRemediation)
+      expect(status.cisRemediation).toBe(cisRemediation)
+      expect(allowsCisRemediation(tenant.plan, tenant.cisRemediation)).toBe(expected)
+      expect(license.cisRemediationAllowed(TENANT)).toBe(expected)
+      for (const feature of Object.keys(FEATURE_PLAN) as Feature[]) {
+        if (FEATURE_PLAN[feature] === "pro") expect(allows(tenant.plan!, feature), feature).toBe(true)
+      }
+      const gate = planGuard(id => license.requireEntitlement(id), undefined, undefined, id => license.cisRemediationAllowed(id))
+      for (const action of ["plan", "preview", "approve", "apply", "retry", "list", "get", "rollback-apply"]) {
+        const result = await gate(new Request("http://tenuvault.internal/api/cis-remediation", { method: "POST", body: JSON.stringify({ tenantId: TENANT, action }) }))
+        if (expected || ["list", "get", "rollback-apply"].includes(action)) expect(result, action).toBeNull()
+        else expect(await result?.json()).toMatchObject({ upgrade: "cisRemediation" })
+      }
+    }
+    await check(active)
+    await active.refreshAll()
+    await check(active)
+    const restarted = service()
+    await check(restarted)
+    answer = () => { throw new TypeError("offline") }
+    await restarted.refreshAll()
+    expect(restarted.status([TENANT]).offline).toBe(true)
+    await check(restarted)
+  })
+
+  it.each([true, null, 0, "false", {}])("rejects an invalid signed auditLog value %j", auditLog => {
+    expect(decodeToken(token({ auditLog }), [publicKey])).toBeNull()
+  })
+
+  it.each([
+    ["pro", undefined, true],
+    ["pro", false, false],
+    ["msp", false, true],
+    ["msp", undefined, true],
+  ] as const)("uses the signed %s auditLog claim %s after refresh, restart and offline", async (plan, auditLog, expected) => {
+    const claims = { plan, tenants: plan === "pro" ? 2 : 5, auditLog }
+    answer = () => granted("act-a", { plan }, claims)
+    const active = service()
+    await active.setKey("TEST-LICENSE-KEY", [TENANT])
+    const check = async (license: LicenseService) => {
+      const status = license.status([TENANT])
+      const tenant = status.tenants[0]!
+      expect(tenant.auditLog).toBe(auditLog)
+      expect(status.auditLog).toBe(auditLog)
+      expect(allowsAuditLog(tenant.plan, tenant.auditLog)).toBe(expected)
+      expect(license.auditLogAllowed(TENANT)).toBe(expected)
+      for (const feature of Object.keys(FEATURE_PLAN) as Feature[]) {
+        if (FEATURE_PLAN[feature] === "pro") expect(allows(tenant.plan!, feature), feature).toBe(true)
+      }
+      const gate = planGuard(id => license.requireEntitlement(id), undefined, id => license.auditLogAllowed(id))
+      for (const path of ["audit/logs", "audit/stats", "audit/export", "audit/cleanup", "download-backup", "audit/log"]) {
+        const body = { tenantId: TENANT, ...(path === "download-backup" ? { auditArchiveFormat: "json" } : {}) }
+        const result = await gate(new Request("http://tenuvault.internal/api/" + path, { method: "POST", body: JSON.stringify(body) }))
+        if (expected || path === "audit/log") expect(result, path).toBeNull()
+        else {
+          expect(result?.status, path).toBe(402)
+          expect(await result?.json()).toMatchObject({ upgrade: "auditLog", error: expect.stringContaining("included in TenuVault Enterprise") })
+        }
+      }
+    }
+    await check(active)
+    await active.refreshAll()
+    await check(active)
+    const restarted = service()
+    await check(restarted)
+    answer = () => { throw new TypeError("offline") }
+    await restarted.refreshAll()
+    expect(restarted.status([TENANT]).offline).toBe(true)
+    await check(restarted)
+  })
+
+  it("follows refreshed audit access and an Enterprise key replacement immediately", async () => {
+    const license = service()
+    answer = () => granted("act-1")
+    await license.setKey("TEST-LICENSE-KEY", [TENANT])
+    expect(license.auditLogAllowed(TENANT)).toBe(true)
+    answer = () => granted("act-1", {}, { auditLog: false })
+    await license.refreshAll()
+    expect(license.auditLogAllowed(TENANT)).toBe(false)
+    const enterprise = { plan: "msp", tenants: 3 }
+    answer = ({ action }) => action === "activate" ? granted("act-2", enterprise, enterprise) : Response.json({ success: true })
+    await license.replaceKey("TENU-PAID-KEY-0001", [TENANT])
+    expect(license.auditLogAllowed(TENANT)).toBe(true)
+    expect(license.status([TENANT]).tenants[0]?.auditLog).toBeUndefined()
+    expect(service().auditLogAllowed(TENANT)).toBe(true)
+  })
+
+  it.each([undefined, false] as const)("honors the audit claim %s on a shared Pro key", async auditLog => {
+    answer = () => granted("act-org", { source: "tenant" }, { auditLog })
+    await expect(service().requireEntitlement(TENANT)).resolves.toBe("pro")
+    const restarted = service()
+    expect(restarted.status([TENANT]).tenants[0]?.auditLog).toBe(auditLog)
+    expect(restarted.auditLogAllowed(TENANT)).toBe(auditLog !== false)
+  })
+
+  it("keeps an organization-shared Enterprise entitlement without a local key", async () => {
+    const claims = { plan: "msp", tenants: 5 }
+    answer = () => granted("act-org", { ...claims, source: "tenant" }, claims)
+    await expect(service().requireEntitlement(TENANT)).resolves.toBe("msp")
+    expect(service().status([TENANT])).toMatchObject({
+      hasKey: false, tenants: [{ entitled: true, plan: "msp", tenants: 5, source: "tenant" }],
+    })
   })
 
   it("picks up a plan and tenant quantity change for the same key on refresh", async () => {
@@ -1537,6 +1693,24 @@ describe("LicenseService without a sign-in", () => {
 })
 
 describe("LicenseService Community plan", () => {
+  it("refuses CIS downloads on Community without requesting proof or contacting a service", async () => {
+    answer = () => denied("tenant_not_licensed")
+    const idToken = vi.fn(async () => "signed.in.proof")
+    const license = service({ idToken })
+    await expect(license.requireEntitlement(TENANT)).resolves.toBe("community")
+    idToken.mockClear()
+    calls.length = 0
+    const guard = cisGuard(tenant => license.entitlementToken(tenant))
+    for (const action of ["cis-catalog", "cis-fetch-pack"]) {
+      const request = new Request("http://tenuvault.internal/api/frameworks", {
+        method: "POST", body: JSON.stringify({ action, tenantId: TENANT, frameworkId: "cis-benchmarks", level: 1 }),
+      })
+      expect((await guard(request))?.status).toBe(401)
+    }
+    expect(idToken).not.toHaveBeenCalled()
+    expect(calls).toEqual([])
+  })
+
   it("covers one tenant without a license and refuses a second", async () => {
     answer = () => denied("tenant_not_licensed")
     const license = service()

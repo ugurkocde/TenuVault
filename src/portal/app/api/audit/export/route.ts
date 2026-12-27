@@ -1,3 +1,5 @@
+import { cloudAuditReader } from "../../../../../main/api/audit-cloud"
+import { auditCoverage } from "../../../../../main/api/audit-coverage"
 import { LOCAL_STORAGE_PREFIX } from "../../../../../shared/constants"
 import { isGuid } from "../../../../../shared/security"
 import { known, say, sayLocale } from "../../../../../shared/localize"
@@ -58,7 +60,7 @@ function actorText(log: AuditLogEntry): string {
   return actor === 'Not recorded' ? say("Not recorded") : actor
 }
 
-function generatePDFContent(logs: AuditLogEntry[]): string {
+function generatePDFContent(logs: AuditLogEntry[], coverage: string): string {
   // For now, return a simple HTML that can be converted to PDF client-side
   // In production, you might want to use a proper PDF generation library
   const html = `
@@ -88,6 +90,7 @@ function generatePDFContent(logs: AuditLogEntry[]): string {
         <p>${escape(say("Generated: {{time}}", { time: new Date().toISOString() }))}</p>
         <p>${escape(say("Total Records: {{count}}", { count: logs.length }))}</p>
         <p>${escape(known(OWN_OPERATION_NOTICE))}</p>
+        <h2>Coverage</h2><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${escape(coverage)}</pre>
       </div>
       <table>
         <thead>
@@ -127,13 +130,14 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
     const { 
-      tenantId, 
+      tenantId: requestedTenant,
       appId, 
       clientSecret, 
       storageAccountName,
       exportOptions
     } = body
 
+    const tenantId = typeof requestedTenant === "string" ? requestedTenant.toLowerCase() : ""
     const local = typeof storageAccountName === "string" && storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)
     if (!tenantId || (!local && (!appId || !clientSecret)) || !storageAccountName || !exportOptions) {
       return NextResponse.json(
@@ -158,6 +162,7 @@ export async function POST(request: NextRequest) {
     const filter = exportOptions.filter || {}
     const auditFilter: AuditLogFilter = {
       tenantId,
+      requireTenantStamp: !local,
       startDate: filter.startDate ? new Date(filter.startDate) : undefined,
       endDate: filter.endDate ? new Date(filter.endDate) : undefined,
       eventTypes: filter.eventTypes as AuditEventType[],
@@ -166,6 +171,7 @@ export async function POST(request: NextRequest) {
       userEmails: filter.userEmails,
       resourceTypes: filter.resourceTypes,
       resourceIds: filter.resourceIds,
+      needsReview: filter?.needsReview === true,
       results: filter.results as AuditResult[],
       searchQuery: filter.searchQuery,
       ipAddress: filter.ipAddress,
@@ -175,12 +181,12 @@ export async function POST(request: NextRequest) {
     }
 
     // Every matching entry of this tenant only, independent of UI pagination.
-    const logs = await storageService.queryAllLogs(auditFilter)
-    let pendingCount: number | null = null
-    try {
-      pendingCount = mainAuditSink()?.pendingForStorage(storageAccountName, tenantId) ?? storageService.pendingCount(tenantId)
-    } catch { /* Reported as unknown in the export. */ }
-    const meta = { tenantId, exportedAt: new Date().toISOString(), filter: auditFilter, pendingCount }
+    const excluded = new Set<string>()
+    storageService.reportReadGaps = true
+    const logs = await storageService.queryAllLogs(auditFilter, excluded)
+    const coverage = await mainAuditSink()?.coverage(tenantId, storageAccountName, cloudAuditReader(tenantId, storageAccountName, accessToken))
+    const meta = { tenantId, exportedAt: new Date().toISOString(), filter: auditFilter, unassignedCount: excluded.size,
+      ...storageService.auditRead, ...(coverage ?? { pendingCount: storageService.pendingCount(tenantId) }) }
 
     // Generate export based on format
     let content: string
@@ -201,7 +207,7 @@ export async function POST(request: NextRequest) {
         break
 
       case 'pdf':
-        content = generatePDFContent(logs.map(redactAuditEntry))
+        content = generatePDFContent(logs.map(redactAuditEntry), JSON.stringify(auditCoverage(logs, meta), null, 2))
         contentType = 'text/html' // Return HTML for client-side PDF generation
         filename = `audit-logs-${new Date().toISOString().split('T')[0]}.html`
         break
@@ -217,6 +223,7 @@ export async function POST(request: NextRequest) {
     return new NextResponse(content, {
       status: 200,
       headers: {
+        'x-audit-count': String(logs.length),
         'Content-Type': contentType,
         'Content-Disposition': `attachment; filename="${filename}"`,
         'Cache-Control': 'no-cache',

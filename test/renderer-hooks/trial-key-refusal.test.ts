@@ -48,7 +48,7 @@ it("shows the same actions in a copied-key error toast with surrounding context"
   expect(buy()).toBeTruthy()
   expect(container.textContent).not.toContain(TRIAL_USED_MESSAGE)
   const mailto = container.querySelector<HTMLAnchorElement>('a[href^="mailto:support@tenuvault.com"]')!
-  expect(mailto.href).toBe("mailto:support@tenuvault.com?subject=TenuVault%20Pro%3A%20quote%20or%20invoice")
+  expect(mailto.href).toBe("mailto:support@tenuvault.com?subject=TenuVault%20Enterprise%3A%20quote%20or%20invoice")
   expect(container.textContent).not.toContain("Extend your trial")
   await act(async () => { buy().click(); mailto.click() })
   expect(state.external).toHaveBeenCalledWith(mailto.href)

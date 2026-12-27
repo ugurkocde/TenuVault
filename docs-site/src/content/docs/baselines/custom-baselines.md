@@ -18,13 +18,13 @@ Open **Frameworks** in the sidebar and select **My baselines** at the top of the
 
 ## What your plan includes
 
-| | Community | Pro | MSP |
+| | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Create, edit, deploy, rebase, compare, delete and archive baselines | No | Yes | Yes |
 | Read baselines, versions, deployments and comparisons stored earlier | Yes | Yes | Yes |
-| Deploy into another tenant | No | Any connected tenant on Pro, a Pro trial or MSP | Any connected tenant on Pro, a Pro trial or MSP |
+| Deploy into another tenant | No | Any connected tenant on Pro, a Pro trial or Enterprise | Any connected tenant on Pro, a Pro trial or Enterprise |
 
-On a plan without custom baselines, **My baselines** in the sidebar and on the OpenIntuneBaseline page shows a **Pro** badge. It still opens the list, which shows what Pro and MSP add and any baselines stored earlier.
+On a plan without custom baselines, **My baselines** in the sidebar and on the OpenIntuneBaseline page shows a **Pro** badge. It still opens the list, which shows what Pro and Enterprise add and any baselines stored earlier.
 
 The free **Custom Baselines** framework (import policy JSON on the Frameworks page and compare it with your tenant) is separate and stays free.
 

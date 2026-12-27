@@ -11,7 +11,7 @@ Change reports cover saved Entra ID and Intune configuration. Conditional Access
 
 ## What your plan includes
 
-| Feature | Community | Pro | MSP |
+| Feature | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Generate change reports | No | Yes | Yes |
 | Save as PDF, Markdown or JSON | No | Yes | Yes |
@@ -89,7 +89,7 @@ Email is sent through Microsoft Graph as the signed-in admin, like [email notifi
 2. Click **Save recipients**.
 3. Open a report and click **Send by email**.
 
-The message shows the summary and the first 20 changes, with the report attached as a PDF or as Markdown (**Attach as**). A PDF too large to send in one message is replaced by the Markdown file; when that is too large as well, the message says to open the report in TenuVault. A copy is kept in the signed-in admin's Sent Items. Every send is recorded in the [audit log](/audit-log/) as **Send change report**, with the number of recipients.
+The message shows the summary and the first 20 changes, with the report attached as a PDF or as Markdown (**Attach as**). A PDF too large to send in one message is replaced by the Markdown file; when that is too large as well, the message says to open the report in TenuVault. A copy is kept in the signed-in admin's Sent Items. Every send is recorded in the [audit trail](/audit-log/) as **Send change report**, with the number of recipients.
 
 ### Choose what recipients see
 

@@ -19,7 +19,7 @@ While no tenant is connected, TenuVault always opens the guided setup, **Set up 
 * **What TenuVault sends** opens the data flows page.
 * **I have a license key** opens license-key entry.
 
-To buy a license or ask for an invoice, use the **License** page after setup. See [Activate and manage your license](/licensing/manage/).
+To buy a license or ask for an Enterprise invoice, use the **License** page after setup. See [Activate and manage your license](/licensing/manage/).
 
 ## Connect your tenant
 

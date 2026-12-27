@@ -4,7 +4,7 @@ import { TENANT_ADMIN, inTenant } from "../../../shared/intune/admin-links"
 import { showFeaturePlanError } from "../../lib/plan-dialog"
 import { useState, type ReactNode } from "react"
 import { useTenantById } from "~/contexts/TenantContext"
-import { Link } from "react-router-dom"
+import { AuditLogLink } from "./AuditLogLink"
 import { CheckCircle2, ChevronDown, ChevronRight, Eye, History, RotateCcw, ShieldCheck, XCircle } from "lucide-react"
 import { Button } from "~/components/ui/button"
 import { Chip } from "~/components/dashboard/tiles"
@@ -49,10 +49,12 @@ const inputClass = "h-9 w-full rounded-full border border-gray-200 bg-white px-3
  * and decision note, for workflows that record neither; `backupSkipped` words the apply for a
  * change set whose stored choice is to apply without a backup.
  */
-export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollbackHint, embedded = false, intro, settingNames, sourceLabel, onApplied, decisionFields = true, backupSkipped = false }: { changeSet: ChangeSet; actions: ChangeSetActions | Pick<ChangeSetActions, "rollbackPreview" | "rollbackCreate"> | null; tenantName: string; onChanged: () => void; rollbackHint?: string; embedded?: boolean; intro?: ReactNode; settingNames?: SettingNames; sourceLabel?: string; onApplied?: () => void; decisionFields?: boolean; backupSkipped?: boolean }) {
+export function ChangeSetFlow({ changeSet, initialRollback, actions, tenantName, onChanged, rollbackHint, embedded = false, intro, settingNames, sourceLabel, onApplied, decisionFields = true, backupSkipped = false }: { changeSet: ChangeSet; initialRollback?: RollbackPreview; actions: ChangeSetActions | Pick<ChangeSetActions, "rollbackPreview" | "rollbackCreate"> | null; tenantName: string; onChanged: () => void; rollbackHint?: string; embedded?: boolean; intro?: ReactNode; settingNames?: SettingNames; sourceLabel?: string; onApplied?: () => void; decisionFields?: boolean; backupSkipped?: boolean }) {
   const ui = useUiText()
+  const cis = changeSet.origin?.workflow === "cis-remediation"
+  const [acknowledged, setAcknowledged] = useState<string>()
   const [preview, setPreview] = useState<ChangeSetPreview | null>(null)
-  const [rollback, setRollback] = useState<RollbackPreview | null>(null)
+  const [rollback, setRollback] = useState<RollbackPreview | null>(initialRollback?.changeSetId === changeSet.id ? initialRollback : null)
   const [busy, setBusy] = useState<string | null>(null)
   const [reviewer, setReviewer] = useState("")
   const [note, setNote] = useState("")
@@ -87,7 +89,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
     try { setPreview(await reviewActions!.preview()) } catch { setPreview(null) }
   }
   const step = stepOf(changeSet, preview)
-  const inWords = (list: Item[]) => list.map((assignment) => assignmentText(assignment, preview?.assignmentNames ?? {}, preview?.assignmentNames ?? {})).join("; ") || ui("common.noneInline")
+  const inWords = (list: Item[], names = preview?.assignmentNames ?? {}) => list.map((assignment) => assignmentText(assignment, names, names)).join("; ") || ui("common.noneInline")
   const creator = changeSetCreator(changeSet)
   const sourceVersion = sourceLabel ?? changeSet.sourceVersion
   // A stale change set is finished; only a new preview of the change creates a reviewable one.
@@ -108,6 +110,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
   const issues = actions ? access.issuesFor(changeSet.operations.map(operation => operation.folder)) : []
   const canApply = !!reviewActions && changeSet.status === "approved" && issues.length === 0
   const canRetry = !!reviewActions && issues.length === 0 && Object.values(changeSet.results).some(result => !(result.status === "approval" && result.partial) && result.status !== "verified") && ["partial", "failed", "uncertain", "applying"].includes(changeSet.status)
+  const eligible = rollback?.operations.filter(op => !op.blocked).length ?? 0
   const canRollback = !!actions && changeSet.kind === "change" && !!changeSet.preChange
 
   return (
@@ -132,7 +135,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
       <ol className="flex flex-wrap gap-2" aria-label={ui("common.steps")}>
         {STEPS.map((label, index) => (
           <li key={index} aria-current={index === step ? "step" : undefined} className={`rounded-full px-3 py-1 text-xs font-medium ${index === step ? "bg-gray-900 text-white dark:bg-gray-100 dark:text-gray-900" : index < step ? "bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300" : "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300"}`}>
-            {index + 1}. {ui(label)}
+            {index + 1}. {cis && index === 4 ? ui("frameworks.hubUndo") : ui(label)}
           </li>
         ))}
       </ol>
@@ -173,8 +176,10 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
                     {result?.status === "approval" && <a className="text-sm underline" href={inTenant(TENANT_ADMIN("multiAdminApproval").url, changeSet.tenantId)} target="_blank" rel="noreferrer">{ui("common.openMultiAdminApprovalIn")}</a>}
                     {result?.message && <p className="text-gray-700 dark:text-gray-300 text-pretty">{uiKnown(result.message)}</p>}
                     {live?.blockers.map((line, index) => <p key={`b${index}`} className="text-red-700 dark:text-red-400 text-pretty">{uiKnown(line)}</p>)}
+                    {!!live?.conflicts?.length && <p role="alert">{ui("frameworks.hubConflict", { policies: live.conflicts.join(", ") })}</p>}
                     {live?.warnings.map((line, index) => <p key={`w${index}`} className="text-amber-800 dark:text-amber-300 text-pretty">{uiKnown(line)}</p>)}
-                    {REVIEWED_IN_FULL.has(operation.folder) && live?.assignments && <>
+                    {live?.retainedAssignments && !operation.assignmentBase && <p>{ui("sync.assignmentsNowTargets", { targets: inWords(live.retainedAssignments) })}</p>}
+                    {(operation.assignmentBase || REVIEWED_IN_FULL.has(operation.folder)) && live?.assignments && <>
                       {operation.action === "update" && <p className="text-pretty text-gray-700 dark:text-gray-300">{live.assignments.current ? ui("sync.assignmentsNowTargets", { targets: inWords(live.assignments.current) }) : ui("sync.assignmentsNowUnread")}</p>}
                       <p className="text-pretty text-gray-700 dark:text-gray-300">{ui("sync.assignmentsAfterTargets", { targets: inWords(live.assignments.proposed) })}</p>
                       {operation.action === "update" && !live.assignments.proposed.length && live.assignments.current?.length !== 0 && <p className="text-pretty text-amber-800 dark:text-amber-300">{ui("shared.removesAllAssignments")}</p>}
@@ -226,7 +231,7 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
       {changeSet.review && (
         <p className="text-sm text-gray-600 dark:text-gray-400 text-pretty">
           {reviewText(changeSet.review)}{" "}
-          <Link to={`/portal/audit?q=${encodeURIComponent(changeSet.id)}`} className="font-medium text-gray-900 underline underline-offset-2 dark:text-gray-100">{ui("shared.viewInAuditLog")}</Link>
+          <AuditLogLink tenantId={changeSet.tenantId} decisionId={changeSet.id} className="font-medium text-gray-900 underline underline-offset-2 dark:text-gray-100">{ui("shared.viewInAuditLog")}</AuditLogLink>
         </p>
       )}
 
@@ -256,9 +261,9 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
 
       {canRollback && (
         <section aria-label={ui("common.rollback")} className="space-y-3">
-          <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={() => void run("rollback", async () => setRollback(await actions!.rollbackPreview()))}>
+          <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={() => void run("rollback", async () => { setAcknowledged(undefined); setRollback(await actions!.rollbackPreview()) })}>
             <RotateCcw className="h-4 w-4" />
-            {ui("shared.previewRollback")}
+            {ui(cis ? "frameworks.hubUndo" : "shared.previewRollback")}
           </Button>
           {rollback && (
             <div className="space-y-2 rounded-2xl bg-gray-50 p-4 text-sm dark:bg-gray-900">
@@ -267,14 +272,24 @@ export function ChangeSetFlow({ changeSet, actions, tenantName, onChanged, rollb
                 {rollback.operations.map((operation) => (
                   <li key={operation.key} className="text-gray-800 dark:text-gray-200">
                     <Chip tone={operation.blocked ? "danger" : "neutral"}>{operation.blocked ? ui("common.blockedInline") : ui(ACTION_LABELS[operation.action] ?? operation.action)}</Chip> {operation.name}
+                    {operation.changedSinceCreate && <p className="font-medium text-amber-800 dark:text-amber-300">{ui("frameworks.hubChangedPolicy")}</p>}
+                    {!!operation.diff?.length && <DiffList entries={operation.diff} truncated={operation.diffTruncated} names={settingNames} undo={cis ? operation.changedSinceCreate ? "delete" : "update" : undefined} />}
+                    {operation.currentAssignments && <span className="block">{ui("sync.assignmentsNowTargets", { targets: inWords(operation.currentAssignments, rollback.assignmentNames) })}</span>}
                     {operation.blocked && <span className="text-red-700 dark:text-red-400">: {uiKnown(operation.blocked)}</span>}
                     {operation.warnings.map((line, index) => <span key={index} className="block text-xs text-amber-800 dark:text-amber-300">{uiKnown(line)}</span>)}
                   </li>
                 ))}
               </ul>
+              {rollback.completed?.map((line, index) => <p key={index}>{uiKnown(line)}</p>)}
               {rollback.manual.length > 0 && <ul className="list-disc pl-5 text-gray-700 dark:text-gray-300">{rollback.manual.map((line, index) => <li key={index}>{uiKnown(line)}</li>)}</ul>}
-              <Button type="button" size="sm" disabled={!!busy || rollback.operations.every((operation) => operation.blocked)} onClick={() => void run("rollback-create", () => actions!.rollbackCreate(), rollbackHint ?? ui("shared.rollbackChangeSetCreatedReview"))}>
-                {ui("shared.createRollbackChangeSetFor")}
+              {rollback.acknowledgement && <label className="flex items-start gap-2 rounded-lg bg-amber-50 p-3 text-amber-950">
+                <input type="checkbox" className="mt-1" checked={acknowledged === rollback.acknowledgement} onChange={event => setAcknowledged(event.target.checked ? rollback.acknowledgement : undefined)} />
+                {ui("frameworks.hubDeleteAck")}
+              </label>}
+              <Button type="button" size="sm" disabled={!!busy || (!!rollback.acknowledgement && acknowledged !== rollback.acknowledgement) || !eligible} onClick={() => void run("rollback-create", () => rollback.acknowledgement ? actions!.rollbackCreate(acknowledged) : actions!.rollbackCreate(), rollbackHint ?? ui("shared.rollbackChangeSetCreatedReview"))}>
+                {cis && !rollback.operations.length ? ui("frameworks.hubNothingToUndo")
+                  : cis && eligible < rollback.operations.length ? ui("frameworks.hubUndoSubset", { eligible, total: rollback.operations.length })
+                    : ui(cis ? "frameworks.hubUndoReview" : "shared.createRollbackChangeSetFor")}
               </Button>
             </div>
           )}

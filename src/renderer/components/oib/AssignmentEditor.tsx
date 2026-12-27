@@ -232,7 +232,8 @@ const filterText = (platform: FilterPlatform, filter: string, mode: "include" | 
   : uiText("oib.platformFilterFilterExclude", { platform: uiKnown(FILTER_PLATFORM_LABELS[platform]), filter })
 
 /** The assignment choices for one tenant. `targets` says which policies they apply to. */
-export function AssignmentEditor({ state, targets, accessMissing, accessContext, onRecheck }: {
+export function AssignmentEditor({ state, targets, accessMissing, accessContext, onRecheck, policyLabel }: {
+  policyLabel?: string
   state: AssignmentState
   targets: AssignmentTargets
   accessMissing: boolean
@@ -248,6 +249,7 @@ export function AssignmentEditor({ state, targets, accessMissing, accessContext,
   const filters = useFilters(tenant, !accessMissing && targets.filterPlatforms.length > 0)
   const unmarkedTo = (choice: UnmarkedChoice) => choice === "both" ? ui("oib.assignToDeviceAndUser") : choice === "device" ? ui("oib.assignToDeviceGroups") : choice === "user" ? ui("oib.assignToUserGroups") : ui("oib.assignToNoGroups")
   const hintFor = (scope: "device" | "user") => {
+    if (policyLabel) return policyLabel
     const counts = [
       targets[scope] ? scopeCount(targets[scope], scope) : "",
       targets.unmarked && (spec.unmarked === "both" || spec.unmarked === scope) ? scopeCount(targets.unmarked, "unmarked") : "",
@@ -325,7 +327,7 @@ export function AssignmentEditor({ state, targets, accessMissing, accessContext,
         exclusionNotice={spec.excludeDeviceGroups.length && !includesKind(spec, "device") ? ui("oib.exclusionsOnlyApplyTogetherWith") : undefined} />
       <GroupPicker state={state} directory={directory} list={spec.excludeUserGroups} onChange={list => setSpec(s => ({ ...s, excludeUserGroups: list }))} blocked={inclusions} label={ui("oib.excludedUserGroups")} hint={ui("oib.excludedFromThePoliciesThatGet")} scope="user" used={user}
         exclusionNotice={spec.excludeUserGroups.length && !includesKind(spec, "user") ? ui("oib.exclusionsOnlyApplyTogetherWithUser") : undefined} />
-      {targets.unmarked > 0 && <label className="block text-sm font-medium text-gray-800">{ui("oib.policiesWithoutADeviceOr", { unmarked: targets.unmarked })}
+      {!policyLabel && targets.unmarked > 0 && <label className="block text-sm font-medium text-gray-800">{ui("oib.policiesWithoutADeviceOr", { unmarked: targets.unmarked })}
         <select value={spec.unmarked} onChange={e => setSpec(s => ({ ...s, unmarked: e.target.value as UnmarkedChoice }))} className="mt-2 block h-10 w-full rounded-full border border-gray-300 bg-white px-4 text-sm font-normal sm:w-[28rem]">
           {(["both", "device", "user", "none"] as const).map(choice => <option key={choice} value={choice}>{unmarkedTo(choice)}</option>)}
         </select>
@@ -358,7 +360,7 @@ export function AssignmentEditor({ state, targets, accessMissing, accessContext,
 }
 
 /** One line per scope saying where the policies go, for the review and confirmation. */
-export function assignmentSummary(data: AssignmentData, targets: AssignmentTargets): string[] {
+export function assignmentSummary(data: AssignmentData, targets: AssignmentTargets, policyLabel?: string): string[] {
   const spec = specFor(data, targets)
   const names = (list: OibGroupRef[]) => groupNames(data, list).join(", ")
   const unmarkedGroups = spec.unmarked === "both" ? [...spec.deviceGroups, ...spec.userGroups] : spec.unmarked === "device" ? spec.deviceGroups : spec.unmarked === "user" ? spec.userGroups : []
@@ -366,7 +368,7 @@ export function assignmentSummary(data: AssignmentData, targets: AssignmentTarge
   const unmarkedKinds = spec.unmarked === "both" ? ["device", "user"] as const : spec.unmarked === "none" ? [] : [spec.unmarked]
   const line = (count: number, scope: "device" | "user" | "unmarked", list: OibGroupRef[], targetsBuiltIn: string[]) => {
     const all = [...targetsBuiltIn, ...(list.length ? [names(list)] : [])]
-    return count ? `${scopeCount(count, scope)}: ${all.length ? all.join(", ") : uiText("common.unassignedInline")}` : ""
+    return count ? `${policyLabel ?? scopeCount(count, scope)}: ${all.length ? all.join(", ") : uiText("common.unassignedInline")}` : ""
   }
   const assigned = (targets.device && includesKind(spec, "device")) || (targets.user && includesKind(spec, "user")) || (targets.unmarked && (unmarkedGroups.length || builtIn([...unmarkedKinds]).length))
   const filters = Object.entries(spec.filters).flatMap(([p, c]) => c ? [filterText(p as FilterPlatform, c.name ?? c.id, c.mode)] : [])

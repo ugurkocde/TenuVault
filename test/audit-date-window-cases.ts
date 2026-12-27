@@ -73,11 +73,11 @@ export function auditDateWindowTests(zone: string, originalTZ: string | undefine
       expect((await store.list(ACCOUNT, 'audit-logs')).map(blob => blob.name)).toEqual([`${utcPath(new Date())}-event-now.json`])
 
       const range = defaultAuditDateRange()
-      expect(range.endDate).toBe(clock.slice(0, 10))
-      expect(range.startDate).toBe(`${clock.slice(0, 7)}-09`)
+      expect(range.endDate).toBe(new Date().toISOString().slice(0, 10))
+      expect(range.startDate).toBe(new Date(Date.now() - 6 * 86400000).toISOString().slice(0, 10))
       const filter = auditDateFilter(range)
-      expect(new Date(filter.startDate!).getHours()).toBe(0)
-      expect(new Date(filter.endDate!).getHours()).toBe(23)
+      expect(new Date(filter.startDate!).getUTCHours()).toBe(0)
+      expect(new Date(filter.endDate!).getUTCHours()).toBe(23)
       expect(new Date(filter.endDate!).getMilliseconds()).toBe(999)
 
       const logs = await queryLogs(request('logs', { filter }))
@@ -93,16 +93,16 @@ export function auditDateWindowTests(zone: string, originalTZ: string | undefine
       expect((await exported.json()).logs.map((log: AuditLogEntry) => log.id)).toEqual(['now'])
     })
 
-    it.each(['2026-01-15T12:00:00', zone === 'America/New_York' ? '2026-03-10T12:00:00' : '2026-10-06T12:00:00'])('defaults to seven local calendar days including today at %s', async (clock) => {
+    it.each(['2026-01-15T12:00:00', zone === 'America/New_York' ? '2026-03-10T12:00:00' : '2026-10-06T12:00:00'])('defaults to seven UTC calendar days including today at %s', async (clock) => {
       vi.useFakeTimers({ toFake: ['Date'] })
       vi.setSystemTime(new Date(clock))
       const { service, request } = await setup()
       const sixDaysAgo = new Date()
-      sixDaysAgo.setDate(sixDaysAgo.getDate() - 6)
-      sixDaysAgo.setHours(0, 0, 0, 0)
+      sixDaysAgo.setUTCDate(sixDaysAgo.getUTCDate() - 6)
+      sixDaysAgo.setUTCHours(0, 0, 0, 0)
       const sevenDaysAgo = new Date(sixDaysAgo)
-      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 1)
-      sevenDaysAgo.setHours(23, 59, 59, 999)
+      sevenDaysAgo.setUTCDate(sevenDaysAgo.getUTCDate() - 1)
+      sevenDaysAgo.setUTCHours(23, 59, 59, 999)
       await service.writeLog(entry('seven-days-ago', sevenDaysAgo.toISOString()))
       await service.writeLog(entry('six-days-ago', sixDaysAgo.toISOString()))
       await service.writeLog(entry('now'))
@@ -137,7 +137,7 @@ export function auditDateWindowTests(zone: string, originalTZ: string | undefine
       expect(await service.retryPending()).toBe(0)
       expect((await store.list(ACCOUNT, 'audit-logs')).map(blob => blob.name).sort()).toEqual([legacyPath, currentPath].sort())
 
-      const filter = auditDateFilter({ startDate: '2026-01-15', endDate: '2026-01-15' })
+      const filter = auditDateFilter({ startDate: timestamp.slice(0, 10), endDate: timestamp.slice(0, 10) })
       expect(await service.queryAllLogs({ startDate: new Date(filter.startDate!), endDate: new Date(filter.endDate!) })).toMatchObject([{ id: retry.id, timestamp: retry.timestamp }])
       for (const offset of [0, 1]) {
         const logs = await queryLogs(request('logs', { filter: { ...filter, limit: 1, offset } }))
@@ -156,9 +156,10 @@ export function auditDateWindowTests(zone: string, originalTZ: string | undefine
       expect((await json.json()).logs.map((log: AuditLogEntry) => log.id)).toEqual(['retry'])
       const csv = await exportLogs(request('export', { exportOptions: { format: 'csv', filter } }))
       expect(csv.status).toBe(200)
-      const lines = (await csv.text()).split('\r\n')
-      expect(lines).toHaveLength(7)
-      expect(lines[6]).toContain(timestamp)
+      const table = (await csv.text()).split('\r\n\r\n')[1]!.split('\r\n')
+      expect(table).toHaveLength(2)
+      expect(table[0]).toMatch(/^Timestamp,/)
+      expect(table[1]).toContain(timestamp)
     })
 
     it.each([-1, 1])('finds an older local-date file %s day from its timestamp', async (offset) => {
@@ -171,11 +172,12 @@ export function auditDateWindowTests(zone: string, originalTZ: string | undefine
       expect((await service.queryAllLogs({ startDate: new Date(timestamp), endDate: new Date(timestamp) })).map(log => log.id)).toEqual(['legacy'])
     })
 
-    it.each(['2026-01-15', ...(zone === 'America/New_York' ? ['2026-03-08', '2026-11-01'] : ['2026-04-05', '2026-10-04'])])('filters full local days on %s before pagination and aggregation', async (day) => {
+    it.each(['2026-01-15', ...(zone === 'America/New_York' ? ['2026-03-08', '2026-11-01'] : ['2026-04-05', '2026-10-04'])])('filters full UTC days on %s before pagination and aggregation', async (day) => {
       const { service, request } = await setup()
       const filter = auditDateFilter({ startDate: day, endDate: day })
       const start = Date.parse(filter.startDate!)
       const end = Date.parse(filter.endDate!)
+      expect(end - start).toBe(86400000 - 1)
       for (const [id, time] of [['before', start - 1], ['start', start], ['end', end], ['after', end + 1]] as const) {
         await service.writeLog(entry(id, new Date(time).toISOString()))
       }

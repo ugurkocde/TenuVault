@@ -70,7 +70,7 @@ export async function checkAppBackupCompletion({ check, evaluate, waitForConditi
       assert(await waitForCondition(`Boolean(${doc}.getElementById('restore-target'))`), "restore review did not load")
       const select = `${doc}.getElementById('restore-target')`
       const choose = tenantId => evaluate(`(() => { const select = ${doc}.getElementById('restore-target'); select.value = ${JSON.stringify(tenantId)}; select.dispatchEvent(new window.__appCompletionFrame.contentWindow.Event('change', {bubbles:true})); })()`)
-      const note = "Restoring into another tenant is included in TenuVault Pro and MSP for that tenant."
+      const note = "Restoring into another tenant is included in TenuVault Pro and Enterprise for that tenant."
       assert(await evaluate(`${select}.value === window.__appCompletion.source.tenantId`), "restore must default to the source tenant")
       assert(await evaluate(`${control("Restore unassigned app")}.disabled`), "restore must require destination confirmation")
       // The other tenant has no plan on record in this fixture, so the dialog explains the plan and blocks the restore.

@@ -546,7 +546,7 @@ describe("restore into another tenant needs the destination's plan", () => {
   })
   it("sends the refusal as the plan error the plan dialog reads", async () => {
     const { run } = await planService("community")
-    expect(await withPlanError(() => run(target))).toEqual({ planError: { code: "plan_required", message: expect.stringContaining("included in TenuVault Pro and MSP"), upgrade: "appRestoreOtherTenant" } })
+    expect(await withPlanError(() => run(target))).toEqual({ planError: { code: "plan_required", message: expect.stringContaining("included in TenuVault Pro and Enterprise"), upgrade: "appRestoreOtherTenant" } })
   })
 })
 

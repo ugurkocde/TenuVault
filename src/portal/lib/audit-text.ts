@@ -11,6 +11,8 @@ const eventLabels: Partial<Record<AuditEventType, UiKey>> = {
   BACKUP_DOWNLOADED: uiSource("audit.eventBackupDownloaded"),
   RESTORE_COMPLETED: uiSource("audit.eventRestoreCompleted"),
   RESTORE_FAILED: uiSource("audit.eventRestoreFailed"),
+  CONFIG_EXPORTED: uiSource("audit.exported"),
+  SECURITY_PERMISSION_DENIED: uiSource("audit.denied"),
   CONFIG_UPDATED: uiSource("audit.eventConfigUpdated"),
   POLICY_CREATED: uiSource("audit.eventPolicyCreated"),
   POLICY_REVERTED: uiSource("audit.eventPolicyReverted"),
@@ -66,12 +68,11 @@ const ownActors: Record<string, (entry: Pick<AuditLogEntry, "user" | "job">) => 
 }
 
 const show = (labels: Record<string, UiKey>, value: string, fallback: string) => Object.hasOwn(labels, value) ? uiText(labels[value]!) : fallback
-const upper = (text: string) => text.toLocaleUpperCase(uiLanguage())
+const sentence = (text: string) => text.charAt(0).toLocaleUpperCase(uiLanguage()) + text.slice(1)
 
-/** The filter lists event types, severities and results in capitals, as the record has them. */
-export const auditEventText = (type: AuditEventType) => upper(show(eventLabels, type, type.replace(/_/g, " ")))
-export const auditSeverityText = (severity: AuditSeverity) => upper(show(severityLabels, severity, severity))
-export const auditResultText = (result: AuditResult) => upper(show(resultLabels, result, result))
+export const auditEventText = (type: AuditEventType) => sentence(show(eventLabels, type, type.toLowerCase().replace(/_/g, " ")))
+export const auditSeverityText = (severity: AuditSeverity) => sentence(show(severityLabels, severity, severity))
+export const auditResultText = (result: AuditResult) => sentence(show(resultLabels, result, result))
 export const auditResourceText = (type: string) => show(resourceLabels, type, type)
 export const auditReasonText = (reason: string) => show(reasonLabels, reason, reason.toLowerCase().replaceAll("_", " "))
 export const auditActorText = (entry: Pick<AuditLogEntry, "user" | "job">) =>

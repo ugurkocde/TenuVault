@@ -66,7 +66,7 @@ export function TrialActions({ tenant, source }: { tenant?: TenantLicenseStatus;
   const days = status?.tenantTrialPolicy?.extensionDays
   const msp = (tenant?.trialPlan ?? tenant?.plan ?? status?.trialEndedPlan) === "msp"
   // i18n-ignore: subject of the email our support team receives
-  const mailto = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(msp ? "TenuVault MSP: quote or invoice" : "TenuVault Pro: quote or invoice")}`
+  const mailto = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent("TenuVault Enterprise: quote or invoice")}`
   return <div className="min-w-0 space-y-2 text-sm font-normal">
     <div className="flex flex-wrap items-center gap-2">
       <Button type="button" size="sm" disabled={busy} onClick={() => { setAction("buy"); void run(() => openCheckout(source)).finally(() => setAction(null)) }}>{ui("common.buyPro")}</Button>

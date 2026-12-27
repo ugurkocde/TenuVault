@@ -9,7 +9,7 @@ Each tenant keeps its backups in one location: encrypted on this device, or in y
 
 | | This device | Your Azure storage account |
 | --- | --- | --- |
-| Plans | All plans | Pro and MSP |
+| Plans | All plans | Pro and Enterprise |
 | Where | A folder on this computer or a network share | A storage account in your Azure subscription |
 | Encryption | AES-256-GCM by TenuVault, key protected by Windows or the macOS Keychain | Azure Storage encryption at rest; TenuVault stores plain JSON policies |
 | Who can read them | This device, or another computer with your recovery key | Everyone with a blob data role on the storage account, from any computer |
@@ -77,7 +77,7 @@ TenuVault checks each file's header when it reads the inventory. Damage further 
 
 ## Backups in your Azure storage account
 
-Use your own storage account when you want backups off the admin's computer, for example to share them between admins: every admin with access to the account sees, compares and restores the same backups, with no key to hand over. See [Work with other admins in one tenant](/getting-started/multiple-admins/). This needs Pro or MSP. If no storage account exists yet, [Create a storage account for TenuVault](/getting-started/create-storage-account/) covers the recommended settings, a setup script for your Azure administrator, and the role assignments for your admin group.
+Use your own storage account when you want backups off the admin's computer, for example to share them between admins: every admin with access to the account sees, compares and restores the same backups, with no key to hand over. See [Work with other admins in one tenant](/getting-started/multiple-admins/). This needs Pro or Enterprise. If no storage account exists yet, [Create a storage account for TenuVault](/getting-started/create-storage-account/) covers the recommended settings, a setup script for your Azure administrator, and the role assignments for your admin group.
 
 Before you choose it:
 
@@ -115,7 +115,7 @@ For private-endpoint-only storage, connect the desktop to a network that can res
 | --- | --- |
 | `intune-backups-large` | Large backups: claims and manifests under `backup-large-<UTC start time>/`, snapshots and shards under `payload/backup-large-<UTC start time>/` |
 | `intune-backups` | One folder per backup, named `backup-` and the UTC start time, with one file per object in a folder per type and a `metadata.json` summary |
-| `audit-logs` | The tenant's [audit log](/audit-log/), one file per event |
+| `audit-logs` | The tenant's [audit trail](/audit-log/), one file per event |
 
 Ordinary types always use `intune-backups`, including when a run also selects large types. A mixed run saves ordinary snapshots first and a companion `backup-large-...` folder with the same UTC start time and run ID. History shows one backup when reciprocal records name each other, their own folders, the same nonempty run ID and the same tenant. An ownership claim can identify an unfinished half in that row, but only two complete manifests can certify a complete run. Status and coverage combine both halves. A cancelled, running, interrupted, missing or unreadable companion makes the run incomplete, with a reason for each large type. A mismatched link never joins folders. Ordinary snapshots remain available for restore and comparison independently.
 
@@ -133,9 +133,9 @@ History omits large entries when large discovery fails and shows a warning with 
 
 For a Backup Reader provisioned by 0.5.x, ask your Azure administrator to rerun `New-TenuVaultStorage.ps1 -BackupReaderAppId <application ID>` with the usual storage arguments. It provisions `intune-backups-large` and the container-scoped **TenuVault Backup Writer** assignment. Check the identity being used has access to that container. Keep the reader's existing narrow role; a broader Contributor role is unnecessary. See [Storage write access for the Backup Reader](/backups/backup-reader/#step-3-your-azure-administrator-storage-write-access-azure-backups-only).
 
-Backup files are plain JSON, protected by Azure encryption at rest and your role assignments. Anyone who can read the container can read them, including the plain-text values of secret OMA-URI settings that a backup keeps so a restore can put them back. Anyone who can write to it is trusted like an Intune admin, because a restore writes what it finds there. Grant blob data roles on the account only to your Intune admin group. Audit log events are stored as plain JSON too. Backups made by earlier TenuVault versions stay encrypted with the key of the device that made them; see [Older encrypted Azure backups](/security/encryption/#older-encrypted-azure-backups).
+Backup files are plain JSON, protected by Azure encryption at rest and your role assignments. Anyone who can read the container can read them, including the plain-text values of secret OMA-URI settings that a backup keeps so a restore can put them back. Anyone who can write to it is trusted like an Intune admin, because a restore writes what it finds there. Grant blob data roles on the account only to your Intune admin group. Audit trail events are stored as plain JSON too. Backups made by earlier TenuVault versions stay encrypted with the key of the device that made them; see [Older encrypted Azure backups](/security/encryption/#older-encrypted-azure-backups).
 
-With the optional [Backup Reader](/backups/backup-reader/), scheduled backups write to `intune-backups` as that read-only app instead of as you. An Azure administrator grants it the custom **TenuVault Backup Writer** role on the two backup containers (read and write, no delete, no container creation) and turns on blob versioning; see [Let the Backup Reader write backups](/getting-started/create-storage-account/#optional-let-the-backup-reader-write-backups). The current Backup Reader records terminal events in `audit-logs` after you apply the audit writer grant. Earlier Reader versions did not write those events. See [Audit log](/audit-log/).
+With the optional [Backup Reader](/backups/backup-reader/), scheduled backups write to `intune-backups` as that read-only app instead of as you. An Azure administrator grants it the custom **TenuVault Backup Writer** role on the two backup containers (read and write, no delete, no container creation) and turns on blob versioning; see [Let the Backup Reader write backups](/getting-started/create-storage-account/#optional-let-the-backup-reader-write-backups). The current Backup Reader records terminal events in `audit-logs` after you apply the audit writer grant. Earlier Reader versions did not write those events. See [Audit trail](/audit-log/).
 
 With [cloud backups](/backups/cloud/), a runbook in your own Azure Automation account writes to `intune-backups` as its managed identity with the same writer role, and records each run in a `cloud-backup-status-<tenant>.json` blob in the same container. [Cloud backups](/backups/cloud/) describes how the runbook stores them. Cloud runbook 1.5.0 and later record terminal events in `audit-logs` with the audit writer grant. Older runbooks write backup files and status only.
 
@@ -174,14 +174,14 @@ The default is 30 days. The setting applies to every tenant on this computer. Th
 
 ### Monthly and yearly copies
 
-Pro and MSP can keep one backup per month and one per year after that period. For example, keep all backups for 30 days, then one a month for 12 months and one a year for 7 years. Under **Keep backups for**, set **Monthly copies** (0 to 120 months) and **Yearly copies** (0 to 50 years). **0** turns a copy off, which is the default. With **Forever**, every backup stays and no copies are needed.
+Pro and Enterprise can keep one backup per month and one per year after that period. For example, keep all backups for 30 days, then one a month for 12 months and one a year for 7 years. Under **Keep backups for**, set **Monthly copies** (0 to 120 months) and **Yearly copies** (0 to 50 years). **0** turns a copy off, which is the default. With **Forever**, every backup stays and no copies are needed.
 
 * **Which backup is kept.** The newest complete backup of the calendar month or year, in this computer's time zone. A backup that covers everything is preferred over one that leaves something out, for example types you excluded, types the Backup Reader cannot read, or hidden secret values. A backup that lost its large data, or an imported copy without it, only stays when the period has no other complete backup. A month without a complete backup has no copy and does not count.
 * **How many.** TenuVault counts the past months and years whose copy is older than the period in **Keep backups for**. The current month and year do not count: if their best backup is already older than that period, it stays in addition. A backup that lost its large data does not count either, so it can stay longer than the number you set. One backup can be both the monthly and the yearly copy.
 * **Backups with large data.** Both parts of a backup stay together. Backups that hold only large data get their own copies.
 * **Backups that cannot be read.** If TenuVault cannot read a backup, it keeps every backup from the same month and year until it can, and says so in the backup log. An older backup is removed only after TenuVault has verified the copies that take its place.
 * **On the timeline.** Backup History marks these backups as **Monthly copy**, **Yearly copy** or both.
-* **When a plan ends.** The copies you set stay. Community limits **Keep backups for** to 30 days, but TenuVault keeps counting months and years from the period you saved, and does not remove a copy because the plan changed. Changing the numbers needs Pro or MSP.
+* **When a plan ends.** The copies you set stay. Community limits **Keep backups for** to 30 days, but TenuVault keeps counting months and years from the period you saved, and does not remove a copy because the plan changed. Changing the numbers needs Pro or Enterprise.
 * **Older TenuVault versions** do not know monthly and yearly copies. A computer with an older version that uses the same storage removes backups by **Keep backups for** alone. Update every computer before you rely on the copies.
 * **The shared Windows service** does not delete backups in Azure and has no monthly or yearly copies. Backups it saves in a folder follow the number of days in its own policy.
 
@@ -199,7 +199,7 @@ Pro and MSP can keep one backup per month and one per year after that period. Fo
 * Backups on this device: automatic retention cleanup requires a drive that supports hard links, such as NTFS, APFS or ext4. On drives without hard links, such as exFAT or FAT32, TenuVault skips automatic deletes and logs a warning naming the backup folder. New backups, restores and imports keep working, and old backups stay in the folder until it is moved to a drive that supports hard links, such as a local NTFS, APFS or ext4 drive. Some network shares do not support hard links either, even when the server's drive does.
 * Backups on this device: while files in the folder are damaged or a backup is unavailable, retention deletes nothing and logs why cleanup is paused. The exception is a recovery conflict after interrupted cleanup: when only such conflicts exist, deletes that touch the conflicted backup are blocked and retention of unrelated expired backups continues. See [Damaged backup files](#damaged-backup-files).
 * In Azure, TenuVault removes payloads before their manifests. If a file changes during cleanup, TenuVault keeps the rest of that backup, reports any partial removal in the backup log, and proceeds with other eligible backups.
-* Retention deletes backup folders only. It does not delete audit log events.
+* Retention deletes backup folders only. It does not delete audit trail events.
 
 A backup that also holds Entra ID directory objects writes its `metadata.json` early and replaces it when the run ends. When an immutability policy or legal hold refuses that replacement, TenuVault creates a `run-status.json` beside it with the run's final result instead. Backup history, restore and downloads then use that result, so the backup stays usable and exports in full. Downloads leave the file itself out. A permission refusal is not treated this way: the backup fails.
 
@@ -217,13 +217,13 @@ Backup History shows a short remnant notice with known storage costs and recover
 Retention applies to every backup in the tenant's storage location, including backups made from other computers. If several admins share one Azure storage account, use the same daily, monthly and yearly settings and time zone on each computer. Each computer applies its own settings, so shorter settings on one can delete backups another would keep. See [Work with other admins in one tenant](/getting-started/multiple-admins/).
 :::
 
-On Community, all backups are kept for up to 30 days. A longer setting, or **Forever**, counts as 30 days for Community tenants. Pro and MSP tenants keep what you choose.
+On Community, all backups are kept for up to 30 days. A longer setting, or **Forever**, counts as 30 days for Community tenants. Pro and Enterprise tenants keep what you choose.
 
-On Community, when the oldest listed backup is at least 23 days old, a line above **Backup Timeline** shows its date, explains removal after the next complete backup and describes longer retention included in TenuVault Pro and MSP.
+On Community, when the oldest listed backup is at least 23 days old, a line above **Backup Timeline** shows its date, explains removal after the next complete backup and describes longer retention included in TenuVault Pro and Enterprise.
 
 ## Immutable storage
 
-Pro and MSP tenants using Azure storage can protect new backup blob versions with Azure's version-level immutability. A locked policy protects those versions from deletion until they expire, including when someone with delete access makes a mistake or an attacker gains that access. A write can still create a new current version in Azure. The protected version remains available through Azure version history. [Azure version-level immutability](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-version-level-worm-policies)
+Pro and Enterprise tenants using Azure storage can protect new backup blob versions with Azure's version-level immutability. A locked policy protects those versions from deletion until they expire, including when someone with delete access makes a mistake or an attacker gains that access. A write can still create a new current version in Azure. The protected version remains available through Azure version history. [Azure version-level immutability](https://learn.microsoft.com/en-us/azure/storage/blobs/immutable-version-level-worm-policies)
 
 Set the immutable period to at least the number of days you plan to keep all backups in TenuVault. To protect monthly and yearly copies for as long as they stay, it has to cover the longest of them. A copy whose Azure policy has ended stays in TenuVault as long as your settings keep it. For an expired backup, TenuVault checks all its current blobs before starting cleanup. If any has an active immutability policy, an unreadable immutability expiry, or a legal hold, the whole backup stays in Backup History. This also holds for a backup with large data that finished with warnings, was cancelled or stopped early: both of its parts stay while one is protected. Azure refuses to delete a protected file but not the unprotected files next to it, so without this check a partly protected backup could lose some of its files. A legal hold on a whole container keeps every backup in it. With a time-based policy on a whole container, a backup stays until the period has passed for its last file. TenuVault reads that period from Azure with the **Reader** role on the storage account, and keeps the backups if it cannot. The log shows the latest policy end when Azure provides one. A legal hold lasts until an Azure administrator clears it. Once a backup is past TenuVault retention and its blobs are eligible for deletion, the next complete backup made with an admin's sign-in can remove it.
 
@@ -236,7 +236,7 @@ To enable the policy, run the storage setup script with `-Immutable`. After test
 1. Open **Backup & Restore**, select a backup in the **Backup Timeline**.
 2. In **Backup Details**, click **Download**.
 
-TenuVault saves `backup-...zip` with the backup's files, its `metadata.json` and a `tenuvault-manifest.json` that names the source tenant. If any file cannot be read, the download fails instead of producing a partial archive. The download is recorded in the [audit log](/audit-log/).
+TenuVault saves `backup-...zip` with the backup's files, its `metadata.json` and a `tenuvault-manifest.json` that names the source tenant. If any file cannot be read, the download fails instead of producing a partial archive. The download is recorded in the [audit trail](/audit-log/).
 
 A ZIP download is refused before it starts when the backup's files total more than 128 MiB, one file exceeds 32 MiB, or the backup has more than 60,000 files, the total-size and file-count bounds that also apply to [importing a backup ZIP](#import-a-backup-from-a-zip-file). The entry count includes the export manifest. The metadata must still fit within 32 MiB after import adds the source tenant, archive fingerprint and review time. Restore such a backup from **Backup Details** instead of downloading it, or choose a smaller backup.
 

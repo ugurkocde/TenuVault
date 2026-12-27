@@ -1,3 +1,5 @@
+import { parsePackReference } from "./cis-certification"
+import { kitLevelForPolicy } from "./cis-flow"
 import type { Assessment, BaselinePolicy, Finding } from "./policies"
 import type { KitLevel } from "./cis-kit"
 
@@ -163,22 +165,24 @@ export function currentSavedAssessment(workspace: { policies: BaselinePolicy[]; 
 export interface CisOpenRequest {
   runId: string
   benchmark?: string
+  signal?: string
   version?: string
   level?: KitLevel
 }
 
-/** The CIS page search parameters run, benchmark, version and level; null without a run. */
+/** The CIS page search parameters run, benchmark, version and level; null unless an exact run or the latest result was requested. */
 export function cisOpenRequest(params: URLSearchParams): CisOpenRequest | null {
   const runId = params.get("run")?.trim()
-  if (!runId) return null
+  if (!runId && params.get("latest") !== "1") return null
+  const signal = params.get("signal")
   const benchmark = params.get("benchmark")?.trim()
   const version = params.get("version")?.trim()
   const level = params.get("level")
-  return { runId, ...(benchmark ? { benchmark } : {}), ...(version ? { version } : {}), ...(level === "1" || level === "2" ? { level: Number(level) as KitLevel } : {}) }
+  return { runId: runId ?? "", ...(signal ? { signal } : {}), ...(benchmark ? { benchmark } : {}), ...(version ? { version } : {}), ...(level === "1" || level === "2" ? { level: Number(level) as KitLevel } : {}) }
 }
 
 /** The search parameters of an open request, removed once the CIS page has read them. */
-export const CIS_OPEN_PARAMS = ["run", "benchmark", "version", "level"] as const
+export const CIS_OPEN_PARAMS = ["run", "benchmark", "version", "level", "latest", "signal"] as const
 
 export function cisRunSteps(phase: CisRunPhase): CisRunStep[] {
   const current = CURRENT_STEP[phase]
@@ -186,4 +190,44 @@ export function cisRunSteps(phase: CisRunPhase): CisRunStep[] {
     label,
     state: index < current ? "done" : index === current ? "current" : "waiting",
   }))
+}
+
+export function assessmentJobLink(job: { tenantId: string; frameworkId: string; reference: string; runId: string | null }): string {
+  const params = new URLSearchParams({ tenant: job.tenantId })
+  if (job.frameworkId === "cis-benchmarks") {
+    const pack = parsePackReference(job.reference)
+    if (job.runId) params.set("run", job.runId)
+    else if (pack) {
+      params.set("benchmark", pack.benchmark)
+      params.set("version", pack.version)
+      params.set("level", String(pack.level))
+    }
+  }
+  return "/portal/frameworks/" + job.frameworkId + "?" + params.toString()
+}
+
+export function requestedAssessment(history: { assessment: Assessment; policies: BaselinePolicy[] }[], tenantId: string, request: CisOpenRequest) {
+  const matches = history.filter(({ assessment, policies }) => {
+    if (assessment.tenantId.toLowerCase() !== tenantId.toLowerCase()) return false
+    if (request.runId) return assessment.runId === request.runId
+    if (!request.benchmark && !request.signal) return true
+    const pack = parsePackReference(assessment.reference)
+    const matchesPack = (benchmark: unknown, version: unknown, level: number) => request.signal
+      ? typeof benchmark === "string" && typeof version === "string" && readinessSignalKey(benchmark, version, level) === request.signal
+      : benchmark === request.benchmark &&
+      (!request.version || version === request.version) && (!request.level || request.level === level)
+    return pack ? matchesPack(pack.benchmark, pack.version, pack.level)
+      : policies.some(policy => matchesPack(policy.provenance?.benchmark, policy.provenance?.version, kitLevelForPolicy(policy)))
+  })
+  return matches.sort((a, b) => Date.parse(b.assessment.assessedAt) - Date.parse(a.assessment.assessedAt))[0]
+}
+
+function slug(value: string): string {
+  const cleaned = value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "")
+  return cleaned || "unknown"
+}
+
+/** Persisted health findings predate links with run IDs. */
+export function readinessSignalKey(benchmark: string, version: string, level: number) {
+  return `cis-readiness:${level}:${slug(benchmark)}:${slug(version)}`
 }

@@ -27,7 +27,7 @@ describe("cisGuard", () => {
       expect(requiredFeatures("/api/frameworks", { action, frameworkId: "cis-benchmarks" })).toEqual(["baselineAllPlatforms"])
     }
     for (const action of ["plan", "preview", "approve", "reject", "apply", "retry"]) {
-      expect(featureRouteFeatures("/api/cis-remediation", action)).toEqual(["baselineAllPlatforms"])
+      expect(featureRouteFeatures("/api/cis-remediation", action)).toEqual(["cisRemediation"])
     }
     // Stored deployments stay readable on every plan, and applied changes stay recoverable.
     expect(featureRouteFeatures("/api/cis-remediation", "list")).toEqual([])

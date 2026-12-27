@@ -140,7 +140,7 @@ export async function POST(request: NextRequest) {
       const save = async (content: string) => {
         const result = await saveAuditArchive!(content, fileName)
         // A cancelled dialog wrote no file, so there is no download to record.
-        return NextResponse.json({ fileName, ...result }, result.saved ? undefined : { headers: { [DOWNLOAD_CANCELLED_HEADER]: "1" } })
+        return NextResponse.json({ fileName, ...result }, { headers: result.saved ? { "x-audit-count": String(archive.value.length) } : { [DOWNLOAD_CANCELLED_HEADER]: "1" } })
       }
       if (auditArchiveFormat === "json") return save(JSON.stringify(archive))
       const rows = [["Window from (UTC)", "Window to (UTC)", "Event ID", "Timestamp", "Activity", "Operation", "Result", "Actor", "Resources (JSON)"]]

@@ -1,3 +1,4 @@
+import english from "../src/renderer/locales/en.json"
 import { describe, expect, it, vi } from "vitest"
 import { planGuard, requiredFeature, requiredFeatures } from "../src/main/api/plan-gates"
 import { backupRoutes } from "../src/main/api/desktop-routes"
@@ -11,12 +12,26 @@ const OTHER = "22222222-2222-2222-2222-222222222222"
 const CLIENT = "33333333-3333-3333-3333-333333333333"
 
 describe("Plan features", () => {
+  it("reserves MSP in English for managed service providers", () => {
+    const mentions: string[] = []
+    function visit(node: object, prefix = "") {
+      for (const [key, value] of Object.entries(node)) {
+        const path = prefix + key
+        if (typeof value === "string") {
+          if (value.includes("MSP")) mentions.push(path)
+        } else visit(value, path + ".")
+      }
+    }
+    visit(english)
+    expect(mentions.sort()).toEqual(["hubs.reusableVersionedGoldenStandardsFor", "known.scripts.entraTenantIdGuidTo"])
+  })
+
   it("gives Pro every Pro feature and keeps MSP features for MSP", () => {
     expect(allows("community", "fullRestore")).toBe(false)
     expect(allows("pro", "fullRestore")).toBe(true)
     expect(allows("pro", "crossTenant")).toBe(false)
     expect(allows("msp", "crossTenant")).toBe(true)
-    expect(upgradeMessage("crossTenant")).toMatch(/included in TenuVault MSP/)
+    expect(upgradeMessage("crossTenant")).toMatch(/included in TenuVault Enterprise/)
   })
 })
 
@@ -144,6 +159,23 @@ describe("planGuard for frameworks and OpenIntuneBaseline", () => {
     }
   })
 
+  it("refuses Community CIS delivery, assessments and forward changes while preserving saved results and recovery", async () => {
+    const frameworkId = "cis-benchmarks"
+    for (const action of ["cis-catalog", "cis-fetch-pack", "assess", "assess-start"]) {
+      const request = post({ action, frameworkId, level: 1 })
+      expect((await community(request.clone()))?.status).toBe(402)
+      expect(await pro(request.clone())).toBeNull()
+      expect(await msp(request)).toBeNull()
+    }
+    for (const action of ["plan", "fix", "apply", "assignment-plan", "assignment-continue", "retry"]) {
+      expect((await community(post({ action }, "/api/cis-remediation")))?.status).toBe(402)
+    }
+    for (const action of ["workspace-open", "workspace-load", "cis-sample-pdf", "cis-setting-names"]) {
+      expect(await community(post({ action, frameworkId }))).toBeNull()
+    }
+    expect(await community(post({ action: "rollback-apply" }, "/api/cis-remediation"))).toBeNull()
+  })
+
   it("answers 402 to a Community streamed CIS assessment and lets Pro through", async () => {
     for (const action of ["assess-start", "assess-status"]) {
       const cis = post({ action, frameworkId: "cis-benchmarks", jobId: "job-1" })
@@ -153,13 +185,16 @@ describe("planGuard for frameworks and OpenIntuneBaseline", () => {
     }
   })
 
-  it("keeps the audit log Pro and MSP and lets every plan write entries", async () => {
-    const audit = (path: string) => new Request(`http://tenuvault.internal${path}`, { method: "POST", body: JSON.stringify({ tenantId: TENANT, exportOptions: { format: "csv" } }) })
-    for (const path of ["/api/audit/logs", "/api/audit/stats", "/api/audit/export", "/api/audit/cleanup"]) {
+  it("keeps audit access for existing Pro keys and lets every plan write entries", async () => {
+    const audit = (path: string) => new Request(`http://tenuvault.internal${path}`, { method: "POST", body: JSON.stringify({ tenantId: TENANT, auditArchiveFormat: "csv", exportOptions: { format: "csv" } }) })
+    for (const path of ["/api/audit/logs", "/api/audit/stats", "/api/audit/export", "/api/audit/cleanup", "/api/download-backup"]) {
       const refused = await community(audit(path))
       expect(refused?.status).toBe(402)
-      expect(await refused?.json()).toMatchObject({ upgrade: "auditLog" })
+      expect(await refused?.json()).toMatchObject({ upgrade: "auditLog", error: expect.stringContaining("included in TenuVault Enterprise") })
       expect(await pro(audit(path))).toBeNull()
+      const unresolved = await unlicensed(audit(path))
+      expect(unresolved?.status).toBe(403)
+      expect(await unresolved?.json()).toEqual({ error: "The license could not be verified. Retry activation on the License page." })
     }
     expect(await community(audit("/api/audit/log"))).toBeNull()
   })

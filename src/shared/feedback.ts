@@ -69,7 +69,7 @@ const FEEDBACK_PAGES: ReadonlyArray<readonly [prefix: string, label: string]> = 
   ["/portal/alerts", "Alerts"],
   ["/portal/oib", "OpenIntuneBaseline"],
   ["/portal/reports", "Reports"],
-  ["/portal/audit", "Audit Log"],
+  ["/portal/audit", "Audit trail"],
   ["/portal/mcp", "Local MCP"],
   ["/portal/governance", "Governance"],
   ["/portal/changes", "Changes"],
@@ -116,7 +116,7 @@ export function feedbackTextProblem(text: string): string | undefined {
 }
 
 export function feedbackPlanLabel(plan: FeedbackPlan): string {
-  return plan === "msp" ? "MSP" : plan === "pro" ? "Pro" : plan === "community" ? "Community" : "No license"
+  return plan === "msp" ? "Enterprise" : plan === "pro" ? "Pro" : plan === "community" ? "Community" : "No license"
 }
 
 export function feedbackOsLabel(context: Pick<FeedbackContext, "os" | "osVersion">): string {

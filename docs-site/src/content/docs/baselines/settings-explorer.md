@@ -3,7 +3,7 @@ title: Settings Explorer
 description: Find Intune settings and see which policies configure them.
 ---
 
-Open **Settings Explorer** under **Baselines**. It is included in Community, Pro and MSP. You can browse the bundled catalog without connecting a tenant.
+Open **Settings Explorer** under **Baselines**. It is included in Community, Pro and Enterprise. You can browse the bundled catalog without connecting a tenant.
 
 ## Find a setting
 

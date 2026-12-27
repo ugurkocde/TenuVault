@@ -139,8 +139,8 @@ For **modified** and **deleted** policies that were not reverted yet, the expand
 
 | Button | What it does | Plans |
 | --- | --- | --- |
-| **Revert** (modified policies) | Puts the existing policy back to its backed-up version. The current settings are overwritten and reach devices at their next check-in. Assignments stay as they are. | Pro and MSP |
-| **Recreate** (deleted policies) | Recreates the policy from the backup under its original name. Assignments are not restored. | Pro and MSP |
+| **Revert** (modified policies) | Puts the existing policy back to its backed-up version. The current settings are overwritten and reach devices at their next check-in. Assignments stay as they are. | Pro and Enterprise |
+| **Recreate** (deleted policies) | Recreates the policy from the backup under its original name. Assignments are not restored. | Pro and Enterprise |
 | **Restore previous version as copy** (modified policies) | Creates a new, unassigned policy with the "[Restored]" prefix and the backed-up settings. The current policy stays intact. | All plans |
 | **Restore as copy** (deleted policies) | Creates the deleted policy again as a new, unassigned policy with the "[Restored]" prefix | All plans |
 
@@ -152,7 +152,7 @@ To run an action:
 
 A progress dialog shows each step: **Fetching policy from backup**, **Preparing policy data**, **Applying changes to the tenant** (or **Creating a policy in the tenant**), **Updating metadata** and **Refreshing drift detection**, which compares the same two backups again in the background. It cannot be cancelled once started. When it finishes, click **Done**, or the link to open the relevant admin center. If a step fails, the dialog shows **Operation Failed** with the reason.
 
-TenuVault records every revert and restore in the tenant's backup storage, so the change is marked **Reverted** and its history shows in later results. Each action is also recorded in the [audit log](/audit-log/).
+TenuVault records every revert and restore in the tenant's backup storage, so the change is marked **Reverted** and its history shows in later results. Each action is also recorded in the [audit trail](/audit-log/).
 
 An action that Intune cannot run is greyed out and shows its reason under the buttons instead of failing halfway. The common case is a deleted app that uses an installer file, such as a Win32 or line-of-business app: the configuration backup holds only the app details, so neither **Recreate** nor **Restore as copy** is offered. If its supported Win32 installer was captured earlier, use [App Backup’s restore flow](/apps/app-backup/#restore-to-the-same-or-another-tenant) to create an unassigned app. Otherwise obtain and upload the original installer through Intune. A changed installer app can still be **Reverted** in place; only restoring it as a copy is unavailable. Store, web and Microsoft 365 apps need no installer and keep both actions. See [What cannot be restored](/restore/limitations/).
 
@@ -179,7 +179,7 @@ The file is named after the tenant and the two compared backups, for example `dr
 
 ## Check drift across tenants
 
-With MSP, you can check all tenants at once:
+With Enterprise, you can check all tenants at once:
 
 1. Open **Tenants** and switch to the list view.
 2. In the **Drift** column header, click **Check all**.
@@ -191,11 +191,11 @@ TenuVault compares each tenant's two newest complete backups, one tenant after a
 Backup History uses the same comparison coverage as **View Changes**. When there are no confirmed changes and some types could not be compared, the history card says **No changes found in the types compared** and shows how many types were left out.
 
 * The **Drift** tile on the [Dashboard](/tenants/#the-tenant-dashboard) shows when backups were last compared, and **Check drift** opens this page.
-* Every comparison is recorded in the [audit log](/audit-log/) as "Detect drifts".
+* Every comparison is recorded in the [audit trail](/audit-log/) as "Detect drifts".
 
 ## Plan requirements
 
-| Feature | Community | Pro | MSP |
+| Feature | Community | Pro | Enterprise |
 | --- | --- | --- | --- |
 | Drift detection and export | Yes | Yes | Yes |
 | Restore a copy from a drift | Yes | Yes | Yes |

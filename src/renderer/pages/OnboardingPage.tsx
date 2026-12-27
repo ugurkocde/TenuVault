@@ -1,5 +1,4 @@
 import { UiText, uiKnown, uiPercent, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
-import { SharedSetupNotice, waitingForSharedAccess } from "../components/SharedSetupNotice"
 import { NoticeCard } from "../components/NoticeCard"
 import { OnboardingHeading, onboardingCard, onboardingLink, onboardingPrimary } from "../components/OnboardingCard"
 import { OnboardingSignIn, type MethodAvailability } from "../components/OnboardingSignIn"
@@ -26,7 +25,7 @@ import { Button } from "~/components/ui/button"
 import { Progress } from "~/components/ui/progress"
 import { cn } from "~/lib/utils"
 import type { RegistrationResult, SignedInAccount } from "../../shared/ipc"
-import type { AppearanceSetting, SetupConnection, TransferPreview } from "../../shared/settings-transfer"
+import { APPEARANCE_STORAGE_KEY, type AppearanceSetting, type SetupConnection, type TransferPreview } from "../../shared/settings-transfer"
 import { LOCAL_STORAGE_PREFIX, TRIAL_USED_MESSAGE } from "../../shared/constants"
 import { TrialKeyRefusalActions } from "../components/TenantTrial"
 import { StorageChooser } from "../components/StorageChooser"
@@ -52,7 +51,7 @@ function sameRegistration(account: SignedInAccount, connection: SetupConnection)
 
 function currentAppearance(): AppearanceSetting {
   try {
-    const value = localStorage.getItem("tenuvault-appearance")
+    const value = localStorage.getItem(APPEARANCE_STORAGE_KEY)
     return value === "light" || value === "dark" ? value : "system"
   } catch {
     return "system"
@@ -135,43 +134,15 @@ export default function OnboardingPage() {
   const [firstBackupLabel, setFirstBackupLabel] = useState("")
   const [resumed, setResumed] = useState(Boolean(initial && (initial.step !== -2)))
   const [checkingResume, setCheckingResume] = useState(Boolean(initial?.account))
-  const [localChoice, setChoice] = useState<StorageChoice | null>(null)
+  const [choice, setChoice] = useState<StorageChoice | null>(null)
   const storageTenant = step === 2 ? account?.tenantId : undefined
-  const wizardId = sharedSignIn?.id
-  const [preview, setPreview] = useState<{ tenant: string; wizardId?: string; setup?: Awaited<ReturnType<typeof bridge.hostedSettings.onboarding>> }>()
   const mounted = useRef(true)
-  const setupGeneration = useRef(0)
-  const readSetup = useCallback(async () => {
-    if (storageTenant && bridge.hostedSettings?.onboarding) {
-      const sent = ++setupGeneration.current
-      const setup = await bridge.hostedSettings.onboarding(storageTenant, wizardId)
-      if (!mounted.current || sent !== setupGeneration.current) return
-      setPreview({ tenant: storageTenant, wizardId, setup })
-    }
-  }, [storageTenant, wizardId])
-  useEffect(() => {
-    const request = readSetup()
-    const sent = setupGeneration.current
-    void request.catch(() => {
-      if (!mounted.current || sent !== setupGeneration.current || !storageTenant) return
-      setPreview(current => current?.tenant === storageTenant && current.wizardId === wizardId
-        ? current
-        : { tenant: storageTenant, wizardId, setup: undefined })
-    })
-    return () => { setupGeneration.current++ }
-  }, [readSetup, storageTenant, wizardId])
-  const setupSettled = preview !== undefined && preview.tenant === storageTenant && preview.wizardId === wizardId
-  const setupAccess = setupSettled ? preview.setup : undefined
-  const checkingSharedSetup = !!storageTenant && !!bridge.hostedSettings?.onboarding && !setupSettled
   const [communityAccount, setCommunityAccount] = useState<SignedInAccount>()
   const shown = tenantLicense(status, account?.tenantId)
   // Staged sign-ins can have a Community assignment before a tenant profile exists.
   const assigned = !shown && storageTenant && status?.communityTenantId?.toLowerCase() === storageTenant.toLowerCase()
     && !status.communityChoicePendingTenantIds?.includes(storageTenant.toLowerCase())
-  const shownPlan = tenantPlan(shown) ?? (assigned || setupAccess?.community || (account && communityAccount === account) ? "community" : null)
-  const localFallback = !!setupAccess?.storage && shownPlan === "community"
-  const waitingForAccess = !localFallback && waitingForSharedAccess(setupAccess)
-  const choice = checkingSharedSetup || waitingForAccess ? null : localFallback ? localChoice : setupAccess?.storage ?? localChoice
+  const shownPlan = tenantPlan(shown) ?? (assigned || (account && communityAccount === account) ? "community" : null)
   const [storageBlocker, setStorageBlocker] = useState<string | null>(null)
   const plan = useTenantPlan(account?.tenantId)
   const trialEnd = shownPlan && shown?.trial ? shown.trialEndsAt ?? shown.validUntil : null
@@ -668,9 +639,6 @@ export default function OnboardingPage() {
       return
     }
     try {
-      if (localFallback && choice.kind === "local") {
-        await bridge.hostedSettings.useDifferentSetup(account.tenantId.toLowerCase(), true, true)
-      }
       const creds = desktopTenantCredentials(account, fields.displayName || organizationName || "", choice)
       const tenant = { ...(await buildTenantProfile(creds, method === "ownApp", tenantDetails.current?.account === account ? tenantDetails.current.result : undefined)), createdAt: new Date().toISOString() }
       if (!mounted.current) return
@@ -1190,20 +1158,7 @@ export default function OnboardingPage() {
                   ? ui("onboarding.theSetupFileChoseThis")
                   : ui("onboarding.theSetupFileChoseThe", { storageAccountName: setup.connection.storage.storageAccountName })}</p>
               )}
-              {checkingSharedSetup && <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{ui("common.checkingForASharedBackup")}</p>}
-              {setupAccess?.notice && <p role="status" className="text-sm text-muted-foreground">{ui("onboarding.noticeYouCanStillChoose", { notice: uiKnown(setupAccess.notice) })}</p>}
-              {localFallback ? <p role="status" className="text-sm">{ui("onboarding.communityKeepsBackupsOnThis", { storageAccountName: setupAccess?.storage?.storageAccountName })}</p> :
-              <SharedSetupNotice key={account.tenantId} state={setupAccess} tenantId={account.tenantId} onCheck={readSetup}
-                onDifferent={async () => {
-                  await bridge.hostedSettings.useDifferentSetup(account.tenantId.toLowerCase(), true, true)
-                  await readSetup()
-                }}
-                onShared={async () => {
-                  await bridge.hostedSettings.useSharedSetup(account.tenantId)
-                  await readSetup()
-                }} />}
-              {!localFallback && setupAccess?.storage && !waitingForAccess && <p role="status" aria-live="polite" className="text-sm">{ui("onboarding.backupsWillGoToThe", { storageAccountName: setupAccess.storage.storageAccountName })}</p>}
-              {!checkingSharedSetup && !waitingForAccess && (localFallback || !setupAccess?.storage) && <StorageChooser
+              <StorageChooser
                 // A setup file opened while this step shows starts the chooser again with the file's storage.
                 key={setup ? `setup:${setup.importId}` : "manual"}
                 tenantId={account.tenantId}
@@ -1211,10 +1166,10 @@ export default function OnboardingPage() {
                 wizardId={sharedSignIn?.id}
                 onboarding
                 communityOnly={shownPlan === "community"}
-                initial={localFallback ? { kind: "local" } : setup && setup.connection.tenantId === account.tenantId.toLowerCase() ? setup.connection.storage : undefined}
+                initial={setup && setup.connection.tenantId === account.tenantId.toLowerCase() ? setup.connection.storage : undefined}
                 onChange={setChoice}
                 onBlockerChange={setStorageBlocker}
-              />}
+              />
               <div className="flex flex-col items-center gap-3 text-center">
                 {!choice && storageBlocker && <p role="status" className="text-sm text-gray-600">{uiKnown(storageBlocker)}</p>}
                 {shownPlan ? <p className="text-sm font-medium">

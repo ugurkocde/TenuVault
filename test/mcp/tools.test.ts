@@ -9,6 +9,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { CallToolResultSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js"
 import { INTERNAL_API_ORIGIN, DELEGATED_CLIENT_SECRET, localStorageAccountName } from "../../src/shared/constants"
 import { indexPath } from "../../src/shared/large-backup"
+import { planGuard } from "../../src/main/api/plan-gates"
 import type { Plan } from "../../src/shared/plans"
 import { ApiHost } from "../../src/main/api/host"
 import { executionMetadata } from "../../src/main/api/execution-metadata"
@@ -60,11 +61,13 @@ async function fixture(history?: (request: Request) => Promise<Response>, extraI
   const plans = new Map<string, Plan>([[TENANT_A, "pro"], [TENANT_B, "community"]])
   const activity = new McpActivity()
   const metadataSeen: Array<{ trigger?: string; correlationId?: string; tenantId: string; clientId?: string }> = []
+  const auditAllowed = vi.fn(() => true)
+  const guard = planGuard(async id => plans.get(id) ?? null, undefined, auditAllowed)
   const auditFilter = vi.fn()
   const audit = async (request: Request) => {
     const body = await request.json()
     auditFilter(body.filter)
-    return Response.json({ data: [{ id: "test-audit", tenantId: body.tenantId, clientSecret: "hidden" }], filter: body.filter })
+    return Response.json({ Coverage: { service: { readable: false }, knownGaps: [] }, data: [{ id: "test-audit", tenantId: body.tenantId, clientSecret: "hidden" }], filter: body.filter })
   }
   const bind = vi.fn((ids: readonly string[]) => new Map(ids.map(id => [id, CLIENT])))
   const host = new ApiHost({
@@ -74,6 +77,7 @@ async function fixture(history?: (request: Request) => Promise<Response>, extraI
       expect(body.clientSecret).toBe(DELEGATED_CLIENT_SECRET)
       expect(body.appId).toBe(CLIENT)
       expect(body.storageAccountName).toBe(localStorageAccountName(body.tenantId))
+      if (new URL(request.url).pathname === "/api/audit/logs") return guard(request)
       return null
     },
     onHandled: (_request, body, _response, metadata) => {
@@ -185,7 +189,7 @@ async function fixture(history?: (request: Request) => Promise<Response>, extraI
   const call = async (name: string, args: Record<string, unknown> = {}): Promise<CallToolResult> =>
     await client.callTool({ name, arguments: args }, CallToolResultSchema) as CallToolResult
   return {
-    call, client, adapter, metadataSeen, host, bind, auditFilter, plans, activity, fetchCalls, settings, recoveryExportRecorded,
+    call, client, adapter, metadataSeen, host, bind, auditFilter, auditAllowed, plans, activity, fetchCalls, settings, recoveryExportRecorded,
     setTenants: (ids: string[]) => { tenants = ids },
     setScopes: (value: string) => { scopes = value },
     setSignedIn: (value: boolean) => { signedIn = value },
@@ -400,6 +404,18 @@ describe("MCP read tool integration", () => {
     expect(attributed.structuredContent).toMatchObject({ actors: [{ id: `${FOLDER}/${ITEM_ID}`, actor: "Test automation" }] })
   })
 
+  it("names the refused audit feature for restricted Pro and Local MCP for Community", async () => {
+    const { call, auditAllowed, auditFilter } = await fixture()
+    auditAllowed.mockReturnValue(false)
+    expect((await call("get_audit_log", { tenantId: TENANT_A })).structuredContent).toMatchObject({
+      status: 402, error: expect.stringContaining("The audit log: included in TenuVault Enterprise"),
+    })
+    expect((await call("get_audit_log", { tenantId: TENANT_B })).structuredContent).toMatchObject({
+      status: 402, error: expect.stringContaining("Local MCP"),
+    })
+    expect(auditFilter).not.toHaveBeenCalled()
+  })
+
   it("reports missing Graph scopes or sign-in and reads tenant audit entries with isolated activity", async () => {
     const { call, setScopes, setSignedIn, plans, auditFilter } = await fixture()
     const selection = { tenantId: TENANT_A, items: [{ folder: FOLDER, itemId: ITEM_ID }] }
@@ -415,7 +431,7 @@ describe("MCP read tool integration", () => {
     plans.set(TENANT_B, "msp")
     await call("list_backups", { tenantId: TENANT_B })
     const log = await call("get_audit_log", { tenantId: TENANT_A, action: "compare_backup_with_live", limit: 2 })
-    expect(log.structuredContent).toMatchObject({ entries: [{ tenantId: TENANT_A, clientSecret: "[redacted by MCP policy]" }],
+    expect(log.structuredContent).toMatchObject({ Coverage: { service: { readable: false }, knownGaps: [] }, entries: [{ tenantId: TENANT_A, clientSecret: "[redacted by MCP policy]" }],
       mcpActivity: [{ tenantId: TENANT_A, clientName: "Test client", clientNameUnverified: true }, { tenantId: TENANT_A }] })
     expect(auditFilter).toHaveBeenCalledWith({ action: "compare_backup_with_live", limit: 2 })
   })

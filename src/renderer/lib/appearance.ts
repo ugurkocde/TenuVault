@@ -1,4 +1,4 @@
-import { APPEARANCE_STORAGE_KEY } from "../../shared/hosted-settings"
+import { APPEARANCE_STORAGE_KEY } from "../../shared/settings-transfer"
 import type { WindowChromeTheme } from "../../shared/ipc"
 
 export type Appearance = 'system' | 'light' | 'dark'
@@ -27,5 +27,5 @@ export function setAppearance(value: Appearance, save = true) {
 }
 const storedAppearance = window.tenuvault?.storage?.getItemSync?.(APPEARANCE_STORAGE_KEY)
 if (storedAppearance === "system" || storedAppearance === "light" || storedAppearance === "dark") setAppearance(storedAppearance, false)
-else applyAppearance()
+else setAppearance(getAppearance())
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyAppearance())

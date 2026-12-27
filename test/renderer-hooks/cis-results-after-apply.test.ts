@@ -75,7 +75,7 @@ function mount(element: React.ReactElement): HTMLDivElement {
   act(() => { root.render(element) })
   return container
 }
-const renderPage = () => mount(createElement(MemoryRouter, { initialEntries: ["/portal/frameworks/cis-benchmarks"] }, createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) }))))
+const renderPage = () => mount(createElement(MemoryRouter, { initialEntries: ["/portal/frameworks/cis-benchmarks?view=results"] }, createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) }))))
 async function waitFor(check: () => boolean, ms = 3000): Promise<void> {
   const until = Date.now() + ms
   while (!check()) {
@@ -142,9 +142,12 @@ describe("CIS results after changes and exclusions", () => {
     const actions = stubService()
     await refreshInternalCisBenchmarks()
     const container = renderPage()
+    await waitFor(() => !!buttonNamed(container, "History"))
+    await click(buttonNamed(container, "History"))
     await waitFor(() => !!buttonNamed(container, "Simulate apply"))
     expect(container.querySelector('[aria-label="Results out of date"]')).toBeNull()
     await click(buttonNamed(container, "Simulate apply"))
+    await click(buttonNamed(container, "Back to results"))
     const notice = container.querySelector('[aria-label="Results out of date"]')!
     expect(notice.textContent).toMatch(/^Out of date: changes were applied at .+\. Run again to verify\./)
     stubService(freshRun)

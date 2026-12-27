@@ -3,15 +3,15 @@ title: "Disaster recovery for tenant configuration"
 description: "Prepare to recover supported configuration after a lost device, policy change or tenant rebuild."
 faq:
   - question: "What should I do before I need to recover Intune configuration?"
-    answer: "Schedule backups, keep backups off the admin device (in an Azure storage account on Pro and MSP, or on a network share), save the recovery key in your password manager when backups stay on the device, keep an independent copy of important backups, check recovery readiness and practice a restore with a recovery drill (Pro and MSP) or with Create copies."
+    answer: "Schedule backups, keep backups off the admin device (in an Azure storage account on Pro and Enterprise, or on a network share), save the recovery key in your password manager when backups stay on the device, keep an independent copy of important backups, check recovery readiness and practice a restore with a recovery drill (Pro and Enterprise) or with Create copies."
   - question: "How do I restore Intune items that were deleted?"
-    answer: "Go to Backup & Restore > Backup History, pick the last backup from before the problem and click Restore from this backup. Select the items and choose Replace in place, which needs Pro or MSP. Deleted items are recreated under their original names. Turn on Restore assignments if their assignments must come back too."
+    answer: "Go to Backup & Restore > Backup History, pick the last backup from before the problem and click Restore from this backup. Select the items and choose Replace in place, which needs Pro or Enterprise. Deleted items are recreated under their original names. Turn on Restore assignments if their assignments must come back too."
   - question: "Can I read my backups on a new or reinstalled computer?"
     answer: "Yes. Install TenuVault, sign in with the same app registration, activate your license and point the tenant at the existing Azure storage account or backup folder. Azure backups need no key. Backups kept on a device, and Azure backups an earlier TenuVault version encrypted, need the recovery key, imported under Settings > Storage and recovery."
   - question: "What cannot be recovered automatically?"
     answer: "Anything Microsoft Graph does not export: app installer files, Apple automated device enrollment tokens, and private keys or other secret material. Upload the original installer again, renew the Apple token through Apple Business Manager or Apple School Manager, and run a new backup for profiles that hold a masked OMA-URI value."
   - question: "Can I rebuild Intune configuration in another tenant?"
-    answer: "Yes. Pro restores a backup into the other tenant of the same license, for example a replacement tenant licensed by the same key; MSP restores into any number of connected tenants. Copies keep their original names, get the Default scope tag and are never assigned, so you recreate groups, exclusions and filters and then assign the copies."
+    answer: "Yes. Pro restores a backup into the other tenant of the same license, for example a replacement tenant licensed by the same key; Enterprise restores into any number of connected tenants. Copies keep their original names, get the Default scope tag and are never assigned, so you recreate groups, exclusions and filters and then assign the copies."
 ---
 
 Plan how to recover from deleted or changed configuration, a lost admin device or a tenant rebuild. Use the workflow that matches the service and the types saved in your backup.
@@ -25,13 +25,13 @@ Check what the service can recover before starting an exercise:
 
 Work through this checklist for every tenant you protect:
 
-1. **Schedule backups.** Set a daily (Pro and MSP) or weekly schedule so a recent backup always exists. See [Schedule backups](/backups/schedules/).
+1. **Schedule backups.** Set a daily (Pro and Enterprise) or weekly schedule so a recent backup always exists. See [Schedule backups](/backups/schedules/).
 2. **Save the recovery key, for backups on the device.** Go to **Settings** > **Storage and recovery** and click **Save recovery key**. Store the file in your password manager. Without it, backups on the device can only be read on the device that made them. Azure backups do not need it. See [Encryption and recovery key](/security/encryption/).
-3. **Keep backups off the admin device.** Use an Azure storage account (Pro and MSP), which every admin with access can read from any computer, or point the local backup folder at a network share, where the files stay encrypted. See [Backup storage and retention](/backups/storage/).
+3. **Keep backups off the admin device.** Use an Azure storage account (Pro and Enterprise), which every admin with access can read from any computer, or point the local backup folder at a network share, where the files stay encrypted. See [Backup storage and retention](/backups/storage/).
 4. **Keep an independent copy.** A storage administrator can delete or lock a storage account. Keep a second copy of important backups under your own recovery policy.
 5. **Check recovery readiness.** Open a backup in the restore wizard and expand **Recovery readiness** to see which items restore automatically and which need manual work. See [Check recovery readiness](#check-recovery-readiness).
 6. **Keep installer backups and external artifacts.** Capture supported Win32 installers from Intune with [free App Backup](/apps/app-backup/) before they are needed, and keep a separate copy of its encrypted folder and recovery key. For unsupported installers and Apple tokens, record their trusted source and who can obtain or renew them.
-7. **Practice a restore.** [Run a recovery drill](/restore/recovery-drill/) (Pro and MSP): it restores chosen policies as unassigned `[Drill]` copies, times the restore, checks every copy against the backup and saves a PDF log as evidence. On Community, restore an item with **Create copies**. Copies are unassigned by default and never change existing items, so a test is safe.
+7. **Practice a restore.** [Run a recovery drill](/restore/recovery-drill/) (Pro and Enterprise): it restores chosen policies as unassigned `[Drill]` copies, times the restore, checks every copy against the backup and saves a PDF log as evidence. On Community, restore an item with **Create copies**. Copies are unassigned by default and never change existing items, so a test is safe.
 
 ## Choose the right workflow
 
@@ -39,11 +39,11 @@ Work through this checklist for every tenant you protect:
 | --- | --- |
 | One policy was changed and you want the old settings back | [Drift detection](/drift/) to review and revert it, or **Replace in place** in the restore wizard |
 | Items were deleted | **Replace in place**. Deleted items are recreated under their original names. |
-| Many items were changed or deleted | **Replace in place** with several items selected (Pro and MSP). Add **Restore assignments** if assignments must come back too. |
+| Many items were changed or deleted | **Replace in place** with several items selected (Pro and Enterprise). Add **Restore assignments** if assignments must come back too. |
 | You want to inspect an old version without touching the current one | **Create copies**, unassigned |
-| You want to rehearse a recovery and keep evidence of it | [Run a recovery drill](/restore/recovery-drill/) (Pro and MSP) |
+| You want to rehearse a recovery and keep evidence of it | [Run a recovery drill](/restore/recovery-drill/) (Pro and Enterprise) |
 | The admin device was lost or reinstalled | [Recover on a new device](#recover-on-a-new-device) |
-| Configuration must be rebuilt in another tenant | [Restore to another tenant](/restore/cross-tenant/): the other tenant of your Pro license, or any tenant with MSP |
+| Configuration must be rebuilt in another tenant | [Restore to another tenant](/restore/cross-tenant/): the other tenant of your Pro license, or any tenant with Enterprise |
 
 ## Recover lost or changed configuration
 
@@ -93,7 +93,7 @@ ZIP exports are not encrypted and can contain secrets such as OMA-URI values. Pr
 
 ## Rebuild in another tenant
 
-You can copy items from a backup of one connected tenant into another connected tenant. With Pro, the target is the other tenant of the same license: license the replacement tenant with the same key (a Pro key covers two tenants), connect it, and restore the backup into it. With MSP, the target can be any connected tenant with MSP. Copies keep their original names, get the Default scope tag and are never assigned. See [Restore to another tenant](/restore/cross-tenant/) for the full procedure, including dependency mappings for apps and app categories.
+You can copy items from a backup of one connected tenant into another connected tenant. With Pro, the target is the other tenant of the same license: license the replacement tenant with the same key (a Pro key covers two tenants), connect it, and restore the backup into it. With Enterprise, the target can be any connected tenant with Enterprise. Copies keep their original names, get the Default scope tag and are never assigned. See [Restore to another tenant](/restore/cross-tenant/) for the full procedure, including dependency mappings for apps and app categories.
 
 After the copy:
 
@@ -125,7 +125,7 @@ On **Choose what to restore**, expand **Recovery readiness for N objects**. For 
 
 Backup metadata cannot recreate private keys, installer payloads or Apple credentials that the Microsoft Graph API does not export.
 
-* **Apps with installers:** for a supported Win32 installer captured earlier, use [App Backup → Restore to tenant](/apps/app-backup/#restore-to-the-same-or-another-tenant) to create an unassigned app in the same tenant on every plan, or in another connected tenant with Pro, MSP or a Pro trial on record for that tenant. Review and test it before deployment. For unsupported apps or missing captures, obtain the original installer from a trusted source, verify its publisher and upload it through Intune. Review any dependency mapping separately.
+* **Apps with installers:** for a supported Win32 installer captured earlier, use [App Backup → Restore to tenant](/apps/app-backup/#restore-to-the-same-or-another-tenant) to create an unassigned app in the same tenant on every plan, or in another connected tenant with Pro, Enterprise or a Pro trial on record for that tenant. Review and test it before deployment. For unsupported apps or missing captures, obtain the original installer from a trusted source, verify its publisher and upload it through Intune. Review any dependency mapping separately.
 * **Apple automated device enrollment:** renew or upload the enrollment token through Apple Business Manager or Apple School Manager and Intune. Then [restore iOS/iPadOS and macOS profiles in place](/restore/intune/#apple-automated-device-enrollment).
 * **Masked secrets:** a profile whose backup holds a masked OMA-URI value (`****`) needs a new backup before it can be restored.
 

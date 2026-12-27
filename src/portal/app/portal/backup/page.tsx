@@ -28,10 +28,9 @@ import { RecoveryDrill } from "~/components/backup/recovery-drill"
 import { sizeText } from "@desktop/lib/duration"
 import { backupDate, backupDuration } from "~/lib/backup-job-display"
 import { statusKind, statusLabel, TRIGGER_LABEL, type BackupSummary, type BackupTenant, type StatusKind } from "~/components/backup/types"
-import { SharedSetupNotice, useHostedSetup, waitingForSharedAccess } from "@desktop/components/SharedSetupNotice"
 import { BackupSchedulePanel } from "@desktop/components/BackupSchedulePanel"
 import { RunBackupDialog } from "@desktop/components/RunBackupDialog"
-import { useLicense, useTenantPlan } from "@desktop/lib/license"
+import { tenantLicense, useLicense, useTenantPlan } from "@desktop/lib/license"
 import { otherTenantOfLicense } from "../../../../shared/other-tenant-restore"
 import { useBackupList } from "@desktop/lib/backup-list"
 import { bridge } from "@desktop/lib/bridge"
@@ -42,7 +41,7 @@ import { LegacySealedBackupsNotice } from "@desktop/components/LegacySealedBacku
 import { DamagedBackupFilesNotice } from "@desktop/components/DamagedBackupFilesNotice"
 import type { BackupRetention } from "../../../../shared/ipc"
 import { retentionBackupTime, selectRetentionTiers } from "../../../../shared/backup-retention"
-import { allows } from "../../../../shared/plans"
+import { allows, allowsAuditLog } from "../../../../shared/plans"
 import { compareBackupServices } from "../../../../shared/services/presentation"
 import { typeForFolder, type Item } from "../../../../shared/intune/registry"
 import { autopilotDevicesCsv } from "../../../../shared/intune/autopilot-devices"
@@ -150,7 +149,6 @@ export default function BackupRestorePage() {
     setSearchParams(next, { replace: true })
   }, [requestedTenant, tenants, selectedTenantId, setSelectedTenantId, searchParams, setSearchParams])
   const sharedTenant = selectedTenant?.credentials?.tenantId
-  const sharedSetup = useHostedSetup(sharedTenant)
   const plan = useTenantPlan(sharedTenant)
   const community = plan === "community"
   // Copying to other tenants is an MSP action; the main process also checks every target.
@@ -222,6 +220,7 @@ export default function BackupRestorePage() {
     .map((entry) => ({ tenantId: entry.credentials!.tenantId, appId: entry.credentials!.appId, name: entry.name, domain: entry.domain }))
   // Pro restores into the other tenant of its license, by the rule the main process enforces.
   const licenseStatus = useLicense().status
+  const auditLog = licenseStatus ? tenantLicense(licenseStatus, sharedTenant)?.auditLog : undefined
   const sourceTenantId = selectedTenant?.credentials?.tenantId
   const otherTenant = plan !== "pro" ? undefined : sourceTenantId && licenseStatus
     ? copyCandidates.find((candidate) => otherTenantOfLicense(licenseStatus.tenants, sourceTenantId, candidate.tenantId)) ?? null
@@ -408,14 +407,12 @@ export default function BackupRestorePage() {
               </SelectContent>
             </Select>
           )}
-          <Button size="lg" className="cursor-pointer bg-coral-600 text-white hover:bg-coral-700" disabled={!tenant || (waitingForSharedAccess(sharedSetup) && !tenant.storageAccountName.startsWith(LOCAL_STORAGE_PREFIX))} onClick={() => setRunOpen(true)}>
+          <Button size="lg" className="cursor-pointer bg-coral-600 text-white hover:bg-coral-700" disabled={!tenant} onClick={() => setRunOpen(true)}>
             <Play className="h-4 w-4" />
             {ui("common.runBackup")}
           </Button>
         </div>
       </div>
-
-      {sharedTenant && waitingForSharedAccess(sharedSetup) && <SharedSetupNotice compact state={sharedSetup} tenantId={sharedTenant} />}
 
       <nav className="inline-flex flex-wrap gap-1 rounded-full bg-white p-1.5 shadow-[0_1px_2px_rgba(22,21,20,0.04)]">
         {[
@@ -609,7 +606,7 @@ export default function BackupRestorePage() {
               onDownloadOrdinary={offerOrdinary ? () => void download(selected, true) : undefined}
               onExportDevices={() => void exportDevices(selected)}
               onRestore={() => restore(selected)}
-              auditTenant={plan && allows(plan, "auditLog") ? tenant : null}
+              auditTenant={allowsAuditLog(plan, auditLog) ? tenant : null}
             />
           )}
         </div>

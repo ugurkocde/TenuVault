@@ -72,7 +72,7 @@ it("reproduces both files and repeats headings on each page", () => {
   const pdf = featurePdf(again)
   expect(Buffer.from(pdf).equals(featurePdf(manifest))).toBe(true)
   const content = text(pdf)
-  expect(content).toMatch(/Community .* Pro .* MSP /)
+  expect(content).toMatch(/Community .* Pro .* Enterprise /)
   expect(content).not.toMatch(/Manage \/ |Overview \/ /)
   const pages = content.split("TenuVault features").slice(1)
   expect(pages.length).toBeGreaterThan(2)

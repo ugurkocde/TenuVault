@@ -5,22 +5,22 @@ faq:
   - question: "Does a recovery drill change my production policies?"
     answer: "No. A drill only creates new copies named [Drill] followed by the policy name. Copies are never assigned, so they reach no users or devices, and the policies in the backup are not touched. Delete drill copies removes the copies when you are done."
   - question: "Which plan includes recovery drills?"
-    answer: "Pro and MSP. Pro runs drills in the same tenant. MSP can also run a drill into another connected tenant, such as a lab tenant. Community shows a preview of the drill tab."
+    answer: "Pro and Enterprise. Pro runs drills in the same tenant. Enterprise can also run a drill into another connected tenant, such as a lab tenant. Community shows a preview of the drill tab."
   - question: "What does a recovery drill prove?"
     answer: "That TenuVault can recreate the chosen Intune policies from that backup, how long the restore and the check took, and which copies match the backup. It does not test assignments, Entra ID dependencies, external artifacts such as certificates or installers, or the time it takes to decide on a recovery. The PDF log lists these limits."
   - question: "What happens to drill copies after a downgrade?"
-    answer: "They can still be deleted. Delete drill copies works on every plan, so copies are never stranded in a tenant. Earlier drills and their PDF logs stay readable. Starting a new drill needs Pro, or MSP for another tenant."
+    answer: "They can still be deleted. Delete drill copies works on every plan, so copies are never stranded in a tenant. Earlier drills and their PDF logs stay readable. Starting a new drill needs Pro, or Enterprise for another tenant."
 ---
 
 A recovery drill rehearses an Intune recovery and keeps the evidence a disaster recovery plan asks for. It restores the policies you choose from a backup as unassigned copies, times the restore, reads every copy back and compares it with the backup, and saves the result as a PDF log.
 
-Recovery drills are included in Pro and MSP. A Pro drill runs in the same tenant. With MSP you can also drill into another connected tenant, for example a lab tenant. See [Plans and features](/licensing/).
+Recovery drills are included in Pro and Enterprise. A Pro drill runs in the same tenant. With Enterprise you can also drill into another connected tenant, for example a lab tenant. See [Plans and features](/licensing/).
 
 ## What a drill does
 
 * **Copies only.** Every policy is restored as a new copy named `[Drill]` followed by its original name, also in another tenant. Existing policies are never changed or replaced.
 * **No assignments.** Copies are never assigned, so they reach no users or devices.
-* **The normal restore.** The drill uses the same restore as **Restore from this backup**. The disclaimer, the restore checks, Multi Admin Approval, the restore write history and the audit log all apply.
+* **The normal restore.** The drill uses the same restore as **Restore from this backup**. The disclaimer, the restore checks, Multi Admin Approval, the restore write history and the audit trail all apply.
 * **Intune configuration only.** Conditional Access, other Entra ID types, tenant-wide settings and inventory are left out. So are Multi Admin Approval policies and device cleanup rules, because a copy of those acts on the tenant even without assignments.
 
 A drill restores up to 50 policies at a time.
@@ -28,7 +28,7 @@ A drill restores up to 50 policies at a time.
 ## Run a drill
 
 1. Go to **Backup & Restore** > **Recovery drill**.
-2. On **Backup and target**, choose a complete backup or one that completed with warnings. Under **Restore into**, keep your tenant, or with MSP choose another connected tenant. Click **Choose items**.
+2. On **Backup and target**, choose a complete backup or one that completed with warnings. Under **Restore into**, keep your tenant, or with Enterprise choose another connected tenant. Click **Choose items**.
    A backup that completed with warnings may be missing items. When you choose one, the drill says "This backup completed with warnings. Some items may be missing." Items the backup lacks are not offered, and the PDF log records that the source backup completed with warnings. Cancelled, failed, running and incomplete backups cannot be used.
 3. On **Items**, select up to 50 policies. Types that cannot be drilled are greyed out with the reason. If the tenant the copies go to lacks restore access for a service, a notice shows what to add.
 4. Click **Start timed drill**. A timer and a progress bar run while the copies are created. Then each copy is read back and compared with the backup.
@@ -75,7 +75,7 @@ The PDF log is built from the stored drill and can be saved again at any time fr
 * A copy that is already gone counts as **Already gone**.
 * A copy that Multi Admin Approval protects stays listed with **Needs approval**. Delete it in the Intune admin center after approval.
 
-Each cleanup is recorded as one entry in the [audit log](/audit-log/) of the tenant the copies were deleted from, with the outcome of every copy.
+Each cleanup is recorded as one entry in the [audit trail](/audit-log/) of the tenant the copies were deleted from, with the outcome of every copy.
 
 Deleting drill copies works on every plan, also after a downgrade, so copies are never stranded in a tenant. When TenuVault cannot sign in to the tenant the drill restored into, or that tenant has no active license, nothing is deleted. The message says so, and the copy IDs in the PDF log let you delete the copies in Intune.
 

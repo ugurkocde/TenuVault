@@ -82,16 +82,11 @@ export class UnreadableStoreError extends Error {
  */
 export class SecureStore {
   private values: Record<string, string> | null = null
-  private changeListener?: (keys: readonly string[]) => void
 
   constructor(
     private readonly filePath: string,
     private readonly cipher: Cipher,
   ) {}
-
-  onChanged(listener: (keys: readonly string[]) => void): void {
-    this.changeListener = listener
-  }
 
   get(key: string): string | null {
     return this.load()[key] ?? null
@@ -101,7 +96,6 @@ export class SecureStore {
     const values = { ...this.load(), [key]: value }
     this.flush(values)
     this.values = values
-    this.changeListener?.([key])
   }
 
   /** Publishes a group of values with one encryption, sync and atomic rename. */
@@ -111,7 +105,6 @@ export class SecureStore {
     for (const key of removed) delete values[key]
     this.flush(values)
     this.values = values
-    this.changeListener?.([...Object.keys(changes), ...removed])
   }
 
   delete(key: string): void {
@@ -120,7 +113,6 @@ export class SecureStore {
     const { [key]: _removed, ...values } = current
     this.flush(values)
     this.values = values
-    this.changeListener?.([key])
   }
 
   keys(): string[] {

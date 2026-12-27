@@ -10,7 +10,7 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
   const dailyButton = `${doc}.getElementById('schedule-frequency-daily')`
   const weeklyButton = `${doc}.getElementById('schedule-frequency-weekly')`
   const day = name => `${doc}.querySelector('#schedule-weekdays-label + div button[aria-label="${name}"]')`
-  const upgradeNote = "Daily and flexible backup schedules: included in TenuVault Pro and MSP."
+  const upgradeNote = "Daily and flexible backup schedules: included in TenuVault Pro and Enterprise."
   const automatic = `[...${body}.querySelectorAll("label")].find(label => label.textContent.includes("automatically"))?.querySelector('input[type="checkbox"]')`
 
   async function open(current = null, active = false) {
@@ -122,9 +122,9 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
       }`)
       for (let response = 0; response < 2; response++) {
         await evaluate(`window.__scheduleFixture.planChanged({ ...window.__scheduleFixture.status })`)
-        assert(await waitForCondition(`${body}.innerText.includes("Plan not verified") && !${body}.innerText.includes("Checking plan")`), "loaded MSP denial still shows Checking plan")
-        assert(await evaluate(`${body}.innerText.includes("Automatic backups need an active license.")`), "loaded MSP denial lost the coverage warning")
-        assert(await evaluate(`!${dailyButton}`), "uncovered MSP tenant offers Daily")
+        assert(await waitForCondition(`${body}.innerText.includes("Plan not verified") && !${body}.innerText.includes("Checking plan")`), "loaded Enterprise denial still shows Checking plan")
+        assert(await evaluate(`${body}.innerText.includes("Automatic backups need an active license.")`), "loaded Enterprise denial lost the coverage warning")
+        assert(await evaluate(`!${dailyButton}`), "uncovered Enterprise tenant offers Daily")
       }
       await community()
       assert(await evaluate(`${dailyButton}?.disabled === false`), "Community cannot explore Daily")
@@ -215,7 +215,7 @@ export async function checkSchedulePanel({ check, evaluate, waitForCondition, wa
       await evaluate(`window.tenuvault.schedules.set({ tenantId: ${JSON.stringify(tenantId)}, enabled: true, frequency: 'weekly', weekday: 1, time: '07:45' })`)
       await setValue("schedule-time", "09:00")
       await evaluate(`${save}.click()`)
-      assert(await waitForCondition(`${body}.querySelector('[role="dialog"]')?.innerText.includes('Included in TenuVault Pro and MSP')`), "schedule refusal did not open the plan dialog")
+      assert(await waitForCondition(`${body}.querySelector('[role="dialog"]')?.innerText.includes('Included in TenuVault Pro and Enterprise')`), "schedule refusal did not open the plan dialog")
       assert(await evaluate(`[...${body}.querySelectorAll('[role="dialog"] button')].some(button => button.textContent.trim() === 'Buy Pro')`), "plan dialog does not offer Buy Pro")
       assert(await evaluate(`!${body}.querySelector('[role="dialog"] input[type="email"]') && ![...${body}.querySelectorAll('[role="dialog"] a, [role="dialog"] button')].some(item => ['Start free trial', 'Start 30 day free trial'].includes(item.textContent.trim()))`), "plan dialog offers emailed trials")
       assert(await evaluate(`![...${body}.querySelectorAll('[role="dialog"] button')].some(button => button.textContent.trim() === 'See plans')`), "plan dialog offers plans instead of checkout")

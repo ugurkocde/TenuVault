@@ -3,9 +3,8 @@ import { POST } from '../src/portal/app/api/list-backups/route'
 import { NextRequest } from '../src/main/api/next-server-shim'
 import { useDashboardStats } from '../src/portal/hooks/dashboard/useDashboardStats'
 import type { TenantDashboardStats } from '../src/portal/hooks/dashboard/useDashboardStats'
-import { allows } from '../src/shared/plans'
 
-const state = vi.hoisted(() => ({ plans: ['community', 'pro'], tenants: [
+const state = vi.hoisted(() => ({ auditLog: undefined as false | undefined, plans: ['community', 'pro'], tenants: [
   { id: 1, name: 'First', credentials: { tenantId: 'first', appId: 'app', clientSecret: 'test' }, resources: { subscriptionId: 'local', resourceGroupName: 'local', storageAccountName: 'store' } },
   { id: 2, name: 'Second', credentials: { tenantId: 'second', appId: 'app', clientSecret: 'test' }, resources: { subscriptionId: 'local', resourceGroupName: 'local', storageAccountName: 'store' } },
 ] }))
@@ -17,13 +16,13 @@ vi.mock('@desktop/lib/bridge', () => ({ bridge: {
 } }))
 vi.mock('@desktop/lib/license', () => ({
   useLicense: () => ({ status: {} }),
-  tenantLicense: (_status: unknown, id: string) => state.plans[state.tenants.findIndex(tenant => tenant.credentials.tenantId === id)],
-  tenantPlan: (plan: string) => plan,
+  tenantLicense: (_status: unknown, id: string) => ({ plan: state.plans[state.tenants.findIndex(tenant => tenant.credentials.tenantId === id)], auditLog: state.auditLog }),
+  tenantPlan: (license: { plan: string }) => license.plan,
 }))
 const args = { tenantId: 'summary-tenant', appId: 'app', clientSecret: 'test', subscriptionId: 'local', resourceGroupName: 'local', storageAccountName: 'summary-store' }
 const request = (summary: boolean) => new NextRequest('http://tenuvault.internal/api/list-backups', { method: 'POST', body: JSON.stringify({ ...args, summary }) })
 afterEach(() => vi.unstubAllGlobals())
-beforeEach(() => { state.plans = ['community', 'pro'] })
+beforeEach(() => { state.auditLog = undefined; state.plans = ['community', 'pro'] })
 
 describe('dashboard summary inventory', () => {
   it('preserves every descriptor and caches metadata from one flat inventory', async () => {
@@ -79,7 +78,13 @@ describe('dashboard summary inventory', () => {
     const audits = fetcher.mock.calls.filter(([url]) => String(url) === '/api/audit/logs') as unknown as [string, RequestInit][]
     expect(audits).toHaveLength(1)
     expect(JSON.parse(String(audits[0]![1].body))).toMatchObject({ tenantId: 'second', filter: { limit: 20 } })
-    expect(allows('community', 'auditLog')).toBe(false)
+    state.auditLog = false
+    const restricted = useDashboardStats() as unknown as typeof query
+    expect(restricted.queryKey).not.toEqual(query.queryKey)
+    fetcher.mockClear()
+    await restricted.queryFn()
+    expect(fetcher.mock.calls.some(([url]) => String(url).includes('/audit/'))).toBe(false)
+    state.auditLog = undefined
     state.plans = ['pro', 'pro']
     const upgraded = useDashboardStats() as unknown as { queryKey: unknown[] }
     expect(upgraded.queryKey).not.toEqual(query.queryKey)

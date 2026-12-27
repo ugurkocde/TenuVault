@@ -1,6 +1,8 @@
 import type { Feature } from "../../shared/plans"
 import { HUBS } from "../features/hubs"
-import { entryBadgeFeature, useSelectedTenantPlan } from "../lib/selected-plan"
+import { useSelectedTenant } from "~/contexts/TenantContext"
+import { tenantLicense, useLicense } from "../lib/license"
+import { entryBadgeFeature, selectedTenantPlan } from "../lib/selected-plan"
 import { PlanBadge } from "./UpgradeNote"
 
 /** The paid features behind each sidebar entry that opens a paid screen: a hub's tabs, the audit log or Copy to Tenants. */
@@ -18,6 +20,10 @@ export const NAV_PLAN_FEATURES: Readonly<Record<string, readonly Feature[]>> = {
  * the screen behind it explains the plan.
  */
 export function NavPlanBadge({ features, className }: { features: readonly Feature[]; className?: string }) {
-  const feature = entryBadgeFeature(useSelectedTenantPlan(), features)
+  const { status, signedInTenantIds } = useLicense()
+  const tenantId = useSelectedTenant().selectedTenant?.credentials?.tenantId
+  const tenant = tenantLicense(status, tenantId)
+  const plan = selectedTenantPlan(status, tenantId, signedInTenantIds)
+  const feature = entryBadgeFeature(plan, features, tenant?.signedIn ? tenant.auditLog : status?.auditLog)
   return feature ? <PlanBadge feature={feature} className={className} /> : null
 }

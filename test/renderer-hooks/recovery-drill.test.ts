@@ -83,7 +83,7 @@ it("walks through the steps, keeps other tenants for MSP and deletes copies only
   const container = await render("pro")
   // Pro drills run in the same tenant; the lab tenant is offered as an MSP upgrade.
   expect([...container.querySelectorAll("option")].map((option) => option.textContent)).not.toContain("Fabrikam Lab")
-  expect(container.textContent).toContain("included in TenuVault MSP")
+  expect(container.textContent).toContain("included in TenuVault Enterprise")
   await act(async () => button("Choose items")!.click())
   await settle()
   expect(container.textContent).toContain("Recovery drills cover Intune configuration only.")

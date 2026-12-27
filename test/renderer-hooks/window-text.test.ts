@@ -38,11 +38,11 @@ describe("window text", () => {
 
   it("shows audit records in the interface language and keeps names", () => {
     const entry = { action: "Download backup", resource: { type: "policy" as const, id: "1", name: "Berlin policy" } }
-    expect(auditEventText(AuditEventType.BACKUP_COMPLETED)).toBe("BACKUP COMPLETED")
-    expect([auditResultText(AuditResult.SUCCESS), auditReasonText("WRITE_FAILED"), auditRateText("98.50%")]).toEqual(["SUCCESS", "write failed", "98.50%"])
+    expect(auditEventText(AuditEventType.BACKUP_COMPLETED)).toBe("Backup completed")
+    expect([auditResultText(AuditResult.SUCCESS), auditReasonText("WRITE_FAILED"), auditRateText("98.50%")]).toEqual(["Success", "write failed", "98.50%"])
     void i18n.changeLanguage("de")
-    expect(auditEventText(AuditEventType.BACKUP_COMPLETED)).toBe("SICHERUNG ABGESCHLOSSEN")
-    expect([auditResultText(AuditResult.SUCCESS), auditReasonText("WRITE_FAILED")]).toEqual(["ERFOLG", "Schreiben fehlgeschlagen"])
+    expect(auditEventText(AuditEventType.BACKUP_COMPLETED)).toBe("Sicherung abgeschlossen")
+    expect([auditResultText(AuditResult.SUCCESS), auditReasonText("WRITE_FAILED")]).toEqual(["Erfolg", "Schreiben fehlgeschlagen"])
     expect(auditRateText("98.50%")).toMatch(/^98,50\s%$/)
     const actor = (name: string, id: string, email = "", producer?: "backup-reader") => auditActorText({ user: { id, email, name }, ...(producer && { job: { producer } as never }) })
     expect(actor("Berlin Admin", "a", "berlin@contoso.com")).toBe("Berlin Admin")

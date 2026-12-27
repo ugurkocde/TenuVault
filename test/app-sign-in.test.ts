@@ -145,6 +145,8 @@ describe("what needs an administrator", () => {
     ["/api/promotion", { tenantId: A, action: "apply" }, [A]],
     ["/api/oib", { tenantId: A, action: "oib-deploy" }, [A]],
     ["/api/audit/cleanup", { tenantId: A }, [A]],
+    ["/api/audit/logs", { tenantId: A, acceptGaps: ["gap"] }, [A]],
+    ["/api/audit/logs", { tenantId: A }, []],
     ["/api/notifications", { tenantId: A, action: "watcher-deploy-start" }, [A]],
     ["/api/notifications", { tenantId: A, action: "push-watcher-alerts" }, [A]],
     ["/api/notifications", { tenantId: A, action: "revoke-pause-watcher" }, [A]],

@@ -1,3 +1,10 @@
+export interface RecordingFailure {
+  source: 'desktop' | 'windows-service'
+  first: string
+  last: string
+  count: number
+}
+
 export enum AuditEventType {
   // Authentication Events
   AUTH_LOGIN = 'AUTH_LOGIN',
@@ -83,6 +90,8 @@ export const DESKTOP_AUDIT_EVENT_TYPES: readonly AuditEventType[] = [
   AuditEventType.RESTORE_COMPLETED,
   AuditEventType.RESTORE_FAILED,
   AuditEventType.CONFIG_UPDATED,
+  AuditEventType.CONFIG_EXPORTED,
+  AuditEventType.SECURITY_PERMISSION_DENIED,
   AuditEventType.POLICY_CREATED,
   AuditEventType.POLICY_REVERTED,
   AuditEventType.POLICY_RESTORED,
@@ -229,8 +238,8 @@ export interface AuditLogEntry {
 }
 
 export interface AuditLogFilter {
-  /** Only this tenant's entries; entries recorded before tenants were stamped are kept. */
   tenantId?: string
+  /** Only a tenant-bound local store may include unstamped entries. */
   requireTenantStamp?: boolean
   startDate?: Date
   endDate?: Date
@@ -242,6 +251,8 @@ export interface AuditLogFilter {
   resourceTypes?: string[]
   resourceIds?: string[]
   results?: AuditResult[]
+  needsReview?: boolean
+  operationId?: string
   searchQuery?: string
   ipAddress?: string
   tags?: string[]
@@ -252,6 +263,7 @@ export interface AuditLogFilter {
 }
 
 export interface AuditLogStats {
+  unassignedCount?: number
   totalEvents: number
   eventsByType: Record<AuditEventType, number>
   eventsBySeverity: Record<AuditSeverity, number>

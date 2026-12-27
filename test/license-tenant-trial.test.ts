@@ -17,8 +17,8 @@ let enabled: boolean
 let canEnd: boolean
 let end: number
 let response: ((body: Record<string, unknown>) => Response) | undefined
-function entitlement(source = "trial", tenantId = tenant, plan = "pro") {
-  const payload = { v: 2, sub: source === "trial" ? "trial:0123456789abcdef" : "paid", act: source === "trial" ? "trial-0123456789abcdef0123456789abcdef" : "paid-1", plan, tenants: 2, tenantId, installId: install, status: "granted", iat: Date.now() / 1000, exp: end / 1000, ...(source === "trial" ? { trial: true, keyExp: end / 1000 } : {}) }
+function entitlement(source = "trial", tenantId = tenant, plan = "pro", auditLog?: false) {
+  const payload = { auditLog, cisRemediation: auditLog, v: 2, sub: source === "trial" ? "trial:0123456789abcdef" : "paid", act: source === "trial" ? "trial-0123456789abcdef0123456789abcdef" : "paid-1", plan, tenants: 2, tenantId, installId: install, status: "granted", iat: Date.now() / 1000, exp: end / 1000, ...(source === "trial" ? { trial: true, keyExp: end / 1000 } : {}) }
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url")
   return Response.json({ token: `${body}.${sign(null, Buffer.from(body), privateKey).toString("base64url")}`, activationId: payload.act, source, trial: source === "trial", keyExp: end / 1000, canEnd })
 }
@@ -59,6 +59,20 @@ describe("tenant trials", () => {
     const status = restarted.status([tenant])
     expect(status.trialEndedPlan).toBe(plan)
     expect(status.tenants[0]).toMatchObject({ entitled: false, trialPlan: plan, trialRefusal: plan === "msp" ? "This tenant already had a trial." : "This tenant already had a Pro trial." })
+  })
+
+  it.each(["pro", "msp"] as const)("carries auditLog false on a signed %s trial", async plan => {
+    response = body => body.action === "activate"
+      ? Response.json({ reason: "tenant_not_licensed" }, { status: 403 })
+      : entitlement("trial", tenant, plan, false)
+    const license = service()
+    await expect(connect(license)).resolves.toBe(plan)
+    await license.refreshAll()
+    const restarted = service()
+    await restarted.checkTrialHealth()
+    expect(restarted.status([tenant]).tenants[0]).toMatchObject({ source: "trial", plan, auditLog: false })
+    expect(restarted.cisRemediationAllowed(tenant)).toBe(plan === "msp")
+    expect(restarted.auditLogAllowed(tenant)).toBe(plan === "msp")
   })
 
   it("keeps the MSP trial label on Community without granting MSP until resume", async () => {

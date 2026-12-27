@@ -8,46 +8,13 @@ function policy(overrides: Partial<BaselinePolicy> = {}): BaselinePolicy {
 }
 
 describe("cisFlowSteps", () => {
-  it("marks step 1 current before a benchmark pack is loaded", () => {
-    expect(cisFlowSteps(false, false)).toEqual([
-      { step: 1, label: "Load benchmark", state: "current" },
-      { step: 2, label: "Compare with tenant", state: "upcoming" },
-      { step: 3, label: "Review results", state: "upcoming" },
-    ])
-  })
-
-  it("completes step 1 and makes step 2 current once a pack is loaded", () => {
-    expect(cisFlowSteps(true, false).map((item) => item.state)).toEqual(["complete", "current", "upcoming"])
-  })
-
-  it("completes steps 1 and 2 and makes step 3 current after assessment", () => {
-    expect(cisFlowSteps(true, true).map((item) => item.state)).toEqual(["complete", "complete", "current"])
-  })
-
-  it("does not complete step 1 for an assessment without a loaded pack, and makes step 3 current", () => {
-    expect(cisFlowSteps(false, true).map((item) => item.state)).toEqual(["upcoming", "complete", "current"])
-    expect(cisFlowSteps(false, true).filter((item) => item.state === "current")).toHaveLength(1)
-    expect(cisFlowSteps(false, true)[0]?.state).not.toBe("complete")
-    expect(cisFlowSteps(false, true)[2]?.state).toBe("current")
-  })
-
-  it("makes step 2 current while a run is active, even over an older assessment", () => {
-    expect(cisFlowSteps(true, true, true).map((item) => item.state)).toEqual(["complete", "current", "upcoming"])
-    expect(cisFlowSteps(false, true, true).map((item) => item.state)).toEqual(["upcoming", "current", "upcoming"])
-    expect(cisFlowSteps(true, true, true).filter((item) => item.state === "current")).toHaveLength(1)
-    expect(cisFlowSteps(true, true, true)[1]?.step).toBe(2)
-  })
-
-  it("does not make Review results current in setup after New assessment, whatever is loaded", () => {
-    expect(cisFlowSteps(true, true, false, true).map((item) => item.state)).toEqual(["complete", "current", "upcoming"])
-    expect(cisFlowSteps(false, true, false, true).map((item) => item.state)).toEqual(["current", "upcoming", "upcoming"])
-    // A run started from setup still makes step 2 current.
-    expect(cisFlowSteps(true, true, true, true).map((item) => item.state)).toEqual(["complete", "current", "upcoming"])
-  })
-
-  it("makes step 2 current while a first run is active", () => {
-    expect(cisFlowSteps(true, false, true).map((item) => item.state)).toEqual(["complete", "current", "upcoming"])
-    expect(cisFlowSteps(false, false, true).map((item) => item.state)).toEqual(["upcoming", "current", "upcoming"])
+  it.each(["assess", "understand", "remediate", "verify"] as const)("marks only %s as current", phase => {
+    const steps = cisFlowSteps(phase)
+    expect(steps.map(step => step.name)).toEqual(["assess", "understand", "remediate", "verify"])
+    expect(steps.filter(step => step.state === "current").map(step => step.name)).toEqual([phase])
+    const current = steps.findIndex(step => step.name === phase)
+    expect(steps.slice(0, current).every(step => step.state === "complete")).toBe(true)
+    expect(steps.slice(current + 1).every(step => step.state === "upcoming")).toBe(true)
   })
 })
 

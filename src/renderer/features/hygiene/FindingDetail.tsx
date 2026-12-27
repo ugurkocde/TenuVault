@@ -1,3 +1,4 @@
+import { AuditLogLink } from "../shared/AuditLogLink"
 import { UiText, uiKnown, useUiText } from "@desktop/lib/i18n"
 import { useState } from "react"
 import { Link } from "react-router-dom"
@@ -71,7 +72,7 @@ export function FindingDetail({ tenant, findingId, readOnly, onChanged }: { tena
           {finding.review.action === "false-positive"
             ? ui("hygiene.markedAsFalsePositiveBy", { admin: finding.review.by ?? ui("hygiene.unknownAdmin"), date: formatDate(finding.review.at) })
             : ui("hygiene.acknowledgedByAdminOnDate", { admin: finding.review.by ?? ui("hygiene.unknownAdmin"), date: formatDate(finding.review.at) })}{finding.review.note ? `: ${finding.review.note}` : "."}{" "}
-          <Link to={`/portal/audit?q=${encodeURIComponent(finding.id)}`} className="font-medium text-gray-900 underline underline-offset-2">{ui("hygiene.viewDecisionInAuditLog")}</Link>
+          <AuditLogLink tenantId={tenant.credentials?.tenantId} decisionId={finding.id} className="font-medium text-gray-900 underline underline-offset-2">{ui("hygiene.viewDecisionInAuditLog")}</AuditLogLink>
         </p>
       )}
 

@@ -4,7 +4,7 @@ import { Lock, Sparkles } from "lucide-react"
 import { Button } from "~/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "~/components/ui/dialog"
 import { cn } from "~/lib/utils"
-import { allows, FEATURE_PLAN, featureName, upgradeMessage, type Feature, type Plan } from "../../shared/plans"
+import { allows, allowsAuditLog, type PlanOnlyFeature, FEATURE_PLAN, featureName, upgradeMessage, type Feature, type Plan } from "../../shared/plans"
 import { PlanPromptButton } from "./PlanPromptButton"
 import { PlanBadge } from "./UpgradeNote"
 
@@ -20,8 +20,8 @@ import { PlanBadge } from "./UpgradeNote"
  * The main process enforces the same limits (plan-gates.ts, features/route.ts); these
  * components only explain them.
  */
-export function canUse(plan: Plan | null, feature: Feature): boolean {
-  return plan !== null && allows(plan, feature)
+export function canUse<F extends Feature>(plan: Plan | null, feature: F & PlanOnlyFeature<F>): boolean {
+  return plan !== null && allows<F>(plan, feature)
 }
 
 /** A short dialog that says which plan includes a feature, with the trial, the checkout or the plans. tenantId is the tenant the prompt acts on when it is not the selected tenant. */
@@ -49,7 +49,7 @@ export function UpgradeDialog({ feature, message, open, onOpenChange, onCloseAut
   )
 }
 
-type GatedButtonProps = ComponentProps<typeof Button> & { feature: Feature; plan: Plan | null }
+type GatedButtonProps = ComponentProps<typeof Button> & { feature: Feature; plan: Plan | null; auditLog?: false }
 
 /**
  * A button for a paid action. When the plan includes the feature it is an ordinary button.
@@ -57,9 +57,9 @@ type GatedButtonProps = ComponentProps<typeof Button> & { feature: Feature; plan
  * a click explains the plan instead of running the action. While the plan is loading it is
  * disabled.
  */
-export function GatedButton({ feature, plan, onClick, children, className, disabled, ...props }: GatedButtonProps) {
+export function GatedButton({ feature, plan, auditLog, onClick, children, className, disabled, ...props }: GatedButtonProps) {
   const [explaining, setExplaining] = useState(false)
-  if (canUse(plan, feature)) {
+  if (feature === "auditLog" ? allowsAuditLog(plan, auditLog) : canUse(plan, feature)) {
     return (
       <Button {...props} className={className} disabled={disabled} onClick={onClick}>
         {children}

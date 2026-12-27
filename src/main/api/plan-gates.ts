@@ -1,6 +1,6 @@
 import { restoreApprovals, type OibApprovalLink } from "../storage/restore-approvals"
 import { isLocalAccount } from "../storage/blob-emulator"
-import { allows, CIS_FRAMEWORKS, OTHER_TENANT_RESTORE_NOTE, upgradeMessage, type Feature, type Plan } from "../../shared/plans"
+import { allows, allowsAuditLog, allowsCisRemediation, CIS_FRAMEWORKS, OTHER_TENANT_RESTORE_NOTE, upgradeMessage, type Feature, type Plan } from "../../shared/plans"
 import { featureRouteFeatures, isFeatureRoute } from "../../shared/feature-routes"
 import { DRILL_PREFIX } from "../../shared/intune/drill"
 import { expandedEntraScope } from "../../shared/intune/entra-scope"
@@ -72,7 +72,7 @@ export function requiredFeatures(pathname: string, body: Record<string, unknown>
       return body.action === "revert" ? ["driftRevert"] : []
     case "/api/download-backup":
       return body.auditArchiveFormat === undefined ? [] : ["auditLog"]
-    // The audit log is Pro and MSP; /api/audit/log stays open so the main process can write entries.
+    // Audit reads require entitlement. Every plan can write entries via /api/audit/log.
     case "/api/audit/logs":
     case "/api/audit/stats":
     case "/api/audit/export":
@@ -82,7 +82,7 @@ export function requiredFeatures(pathname: string, body: Record<string, unknown>
       // Community assesses and exports every framework; licensed CIS content (assessments and
       // reports) is paid.
       const action = typeof body.action === "string" ? body.action : ""
-      if ((action === "assess" || action === "assess-start" || action === "assess-status" || action === "cis-catalog" || action === "cis-fetch-pack" || FRAMEWORK_EXPORTS.has(action)) && typeof body.frameworkId === "string" && CIS_FRAMEWORKS.has(body.frameworkId)) return ["baselineAllPlatforms"]
+      if ((action === "assess" || action === "assess-start" || action === "assess-status" || action === "cis-catalog" || action === "cis-fetch-pack" || action === "workspace-cis-work" || action.startsWith("workspace-cis-exception-") || FRAMEWORK_EXPORTS.has(action)) && typeof body.frameworkId === "string" && CIS_FRAMEWORKS.has(body.frameworkId)) return ["baselineAllPlatforms"]
       return []
     }
     case "/api/oib": {
@@ -145,7 +145,12 @@ function otherTenantCopyTarget(pathname: string, body: Record<string, unknown>):
  * (shared/other-tenant-restore.ts). Pro then restores a backup into the other tenant without MSP.
  * Without it, or when it fails, restores into another tenant need MSP as before.
  */
-export function planGuard(planOf: (tenantId: string) => Promise<Plan | null>, otherTenantOf?: (source: string, target: string) => boolean) {
+export function planGuard(
+  planOf: (tenantId: string) => Promise<Plan | null>,
+  otherTenantOf?: (source: string, target: string) => boolean,
+  auditLogAllowed?: (tenantId: string) => boolean,
+  cisRemediationAllowed?: (tenantId: string) => boolean,
+) {
   return async (request: Request): Promise<Response | null> => {
     if (request.method !== "POST") return null
     const pathname = new URL(request.url).pathname.replace(/\/$/, "")
@@ -205,10 +210,16 @@ export function planGuard(planOf: (tenantId: string) => Promise<Plan | null>, ot
     }
     for (const tenantId of [body.tenantId, ...targets]) {
       const plan = await planFor(tenantId)
+      if (!plan && (features.includes("auditLog") || features.includes("cisRemediation"))) {
+        return Response.json({ error: "The license could not be verified. Retry activation on the License page." }, { status: 403 })
+      }
       // Single tenant calls leave an unusable tenant to the request itself. A bulk run must be
       // refused as a whole before any work starts, so an unusable tenant refuses it here.
       if (tenantId === body.tenantId && !plan && !newCisAssessment && !metadataWrite && !directoryRestore && !((pathname === "/api/backup/start" || pathname === "/api/detect-drifts") && isBulk(body))) return null
-      const missing = features.find((feature) => !plan || !allows(plan, feature))
+      const missing = features.find((feature) => !plan || (feature === "auditLog"
+        ? !(auditLogAllowed?.(tenantId) ?? allowsAuditLog(plan, undefined))
+        : feature === "cisRemediation" ? !(cisRemediationAllowed?.(tenantId) ?? allowsCisRemediation(plan, undefined))
+        : !allows(plan, feature)))
       if (missing) return Response.json({ error: restoreCopy && missing === "bulkActions" ? OTHER_TENANT_RESTORE_NOTE : upgradeMessage(missing), upgrade: missing }, { status: 402 })
     }
     return null

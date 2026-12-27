@@ -1,6 +1,6 @@
 TENUVAULT DESKTOP END USER LICENSE AGREEMENT
 
-Version 1.3, 18 December 2026
+Version 1.4, 26 December 2026
 
 Ugurlabs UG (haftungsbeschraenkt), Duesseldorf, Germany ("Ugurlabs", "we", "us")
 
@@ -50,14 +50,15 @@ LAW DOES NOT ALLOW LIABILITY TO BE EXCLUDED, AS SET OUT IN SECTION 9.
     b) Pro: for the tenants owned by your organization and the installations
        covered by your license key, while your subscription or trial is
        active.
-    c) MSP: for the tenants and installations covered by your license key,
-       while your subscription or trial is active, including the tenants of
-       your customers as part of services you provide to them.
+    c) Enterprise (including existing MSP licenses): for the tenants and
+       installations covered by your license key, while your subscription
+       or trial is active, including the tenants of your customers as part
+       of services you provide to them.
 
     "Your organization" means you, or the legal entity you act for, together
     with the entities it controls, is controlled by, or is under common
     control with. Managing a tenant owned by a customer or other third party
-    requires an MSP plan or another commercial license from us.
+    requires an Enterprise plan or another commercial license from us.
 
 2.2 The features and limits of each plan are described on
     https://tenuvault.com/pricing and in the TenuVault documentation.
@@ -108,7 +109,7 @@ trademarks. All rights not expressly granted are reserved.
     it only within TenuVault and in the reports and exports TenuVault
     produces. You may share those reports and exports within your
     organization, with your auditors and advisers for your own compliance
-    work and, on the MSP plan, with the customer whose tenant a report
+    work and, on the Enterprise plan, with the customer whose tenant a report
     covers. You may not publish, redistribute or sublicense CIS
     content, or extract it from TenuVault for any other use. Assessment and
     remediation results are not a certification of your systems' compliance
@@ -148,17 +149,22 @@ trademarks. All rights not expressly granted are reserved.
 
 7. LICENSE CHECKS, UPDATES AND DATA
 
-Official Builds check licenses with our licensing service and download
-updates as described in the Terms of Use and the Privacy Policy at
-https://tenuvault.com/privacy. We receive neither the configuration backed up
-from your Microsoft tenant nor Microsoft access tokens. License checks send
-the license key or a Microsoft ID token, the tenant ID and an installation
-ID, as described in the Privacy Policy.
+Official Builds check licenses with our licensing service and download updates
+as described in the Terms of Use and the Privacy Policy at
+https://tenuvault.com/privacy. License and trial checks can send the license
+key, a short-lived Microsoft ID token, the tenant ID or its hash, client IDs,
+installation, activation and license key IDs, your license sharing choice, the
+operating system and the app version. A trial request can also tell us how the
+trial was started and include an email address if you choose to provide one.
+CIS Benchmarks downloads and trial checkouts can send your signed license
+entitlement, which contains license, tenant and installation IDs and your plan.
 
-Optional settings sync uses a Microsoft ID token to check for shared settings
-at sign-in. Only when an administrator enables sharing does it send us
-TenuVault preferences, PDF branding, service selections, backup scope and
-schedules, alert settings and Azure storage and runbook details.
+Official Builds do not sync your TenuVault settings with us or send us your
+Microsoft access tokens. They do not automatically send us the configuration
+backed up from your Microsoft tenant. Feedback you choose to send, including
+screenshots, can show your settings and tenant details. Setup diagnostics you
+choose to send can include your storage type, setup results, error codes, and
+app and device details. The Privacy Policy describes the data we process.
 
 
 8. NO WARRANTY

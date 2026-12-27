@@ -1,10 +1,13 @@
+import { featureCall } from "../../lib/feature-api"
+import { PATH } from "./api"
+import { Verification } from "../cis-hub/Verification"
 import { type UiKey, uiKnown, uiSource, uiText, useUiText } from "@desktop/lib/i18n"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import type { Tenant } from "~/contexts/TenantContext"
 import { Chip } from "~/components/dashboard/tiles"
 import { ChangeSetFlow } from "../shared/ChangeSetFlow"
-import { formatDate, STATUS_TONE, statusLabel } from "../shared/change-set"
+import { type RollbackPreview, formatDate, STATUS_TONE, statusLabel } from "../shared/change-set"
 import { cachedCisCatalog } from "../../lib/cis-catalog-cache"
 import { cachedCisSettingNames, loadCisSettingNames } from "../../lib/cis-setting-names"
 import { benchmarkTitle, diffDefinitionIds, knownBenchmarkName, referenceDisplayName } from "../../../shared/frameworks/cis-display"
@@ -21,8 +24,9 @@ export function deploymentState(deployment: Pick<Deployment, "status" | "rollbac
   const status = deployment.rollbackStatus
   const rollback = !deployment.rollbackChangeSetId ? null
     : status === "rejected" ? { label: uiSource("cisRemediation.rollbackRejected"), tone: "neutral" as const }
-      : status === "failed" || status === "partial" ? { label: uiSource("cisRemediation.rollbackFailed"), tone: "danger" as const }
-        : { label: uiSource("cisRemediation.rollbackPending"), tone: "warning" as const }
+      : status === "partial" ? { label: uiSource("cisRemediation.partlyUndone"), tone: "warning" as const }
+        : status === "failed" ? { label: uiSource("cisRemediation.rollbackFailed"), tone: "danger" as const }
+          : { label: uiSource("cisRemediation.rollbackPending"), tone: "warning" as const }
   return { label: statusLabel(deployment.status), tone: tone(deployment.status), rollback }
 }
 
@@ -94,7 +98,7 @@ export function deploymentImpactText(items: Deployment["items"]): string {
  * navigation, so an applied remediation can still be reviewed and rolled back.
  * `focus` opens a deployment that was just planned and reloads the list.
  */
-export function CisRemediationHistory({ tenant, focus, onApplied }: { tenant: Tenant; focus: { id: string; at: number } | null; onApplied?: (at: string) => void }) {
+export function CisRemediationHistory({ tenant, focus, onApplied, onCheck, canRemediate = true }: { onCheck?: (id: string, run: string, rollback: boolean) => void; canRemediate?: boolean; tenant: Tenant; focus: { id: string; at: number; rollback?: RollbackPreview } | null; onApplied?: (at: string) => void }) {
   const ui = useUiText()
   const tenantId = tenant.credentials?.tenantId
   const [deployments, setDeployments] = useState<Deployment[] | null>(null)
@@ -140,6 +144,16 @@ export function CisRemediationHistory({ tenant, focus, onApplied }: { tenant: Te
     scrolledFor.current = focus.at
     rows.current.get(focus.id)?.scrollIntoView?.({ behavior: "smooth", block: "start" })
   }, [focus?.at, deployments])
+  const comparison = detail?.rollbackChangeSet?.cisCheck ?? detail?.changeSet?.cisCheck
+  useEffect(() => {
+    if (comparison && detail?.deployment.runId) onCheck?.(detail.deployment.id, detail.deployment.runId, !!detail.rollbackChangeSet?.cisCheck)
+  }, [comparison?.runId, comparison?.state])
+  const waiting = (detail?.rollbackChangeSet?.cisCheck ?? detail?.changeSet?.cisCheck)?.state === "pending"
+  useEffect(() => {
+    if (!open || !waiting) return
+    const timer = setInterval(() => void loadDetail(open), 2500)
+    return () => clearInterval(timer)
+  }, [waiting, open, loadDetail])
   // Settings Catalog differences read by setting and option name once the names are read.
   const credentials = tenant.credentials
   useEffect(() => {
@@ -182,7 +196,18 @@ export function CisRemediationHistory({ tenant, focus, onApplied }: { tenant: Te
             {deployment.status === "blocked" && <p className="text-sm text-gray-600">{uiKnown(deployment.summary)}</p>}
             {detailError && <p role="alert" className="text-sm text-red-700">{detailError}</p>}
             {!shown && !detailError && deployment.changeSetId && <div className="h-12 animate-pulse rounded-2xl bg-gray-100" />}
-            {shown?.changeSet && <ChangeSetFlow changeSet={shown.changeSet} actions={deploymentActions(tenant, shown.deployment)} tenantName={tenant.name} onChanged={refresh} onApplied={applied} embedded settingNames={names} sourceLabel={deploymentReferenceLabel(shown.deployment.reference, tenantId, shown.deployment.benchmarkName)} intro={<p className="rounded-2xl bg-blue-50 px-4 py-3 text-sm text-gray-800">{deploymentImpactText(shown.deployment.items)}</p>} rollbackHint={ui("cisRemediation.rollbackChangeSetCreatedReview")} />}
+            {shown?.deployment.pendingAssignment && <p role="status" className="text-sm">
+              {uiKnown("Assignments were not applied. Review them after retrying.")}{" "}
+              {canRemediate && shown.changeSet?.status === "applied" && <button className="underline" onClick={async () => {
+                try {
+                  const { deployment: child } = await featureCall<{ deployment: Deployment }>(PATH, tenant, "assignment-continue", { id: deployment.id, assignmentTitle: ui("oib.manageAssignments") })
+                  await loadList()
+                  setOpen(child.id)
+                } catch (e) { setDetailError(e instanceof Error ? uiKnown(e.message) : ui("common.theRequestFailed")) }
+              }}>{ui("oib.manageAssignments")}</button>}
+            </p>}
+            <Verification check={shown?.rollbackChangeSet?.cisCheck ?? shown?.changeSet?.cisCheck} tenant={tenant} id={deployment.id} names={names} rollback={!!shown?.rollbackChangeSet?.cisCheck} refresh={refresh} />
+            {shown?.changeSet && <ChangeSetFlow initialRollback={focus?.id === deployment.id ? focus.rollback : undefined} changeSet={shown.changeSet} actions={deploymentActions(tenant, shown.deployment, canRemediate)} tenantName={tenant.name} onChanged={refresh} onApplied={applied} embedded settingNames={names} sourceLabel={deploymentReferenceLabel(shown.deployment.reference, tenantId, shown.deployment.benchmarkName)} intro={<p className="rounded-2xl bg-blue-50 px-4 py-3 text-sm text-gray-800">{shown.changeSet.operations.some(item => item.assignmentBase) ? ui("oib.manageAssignments") : deploymentImpactText(shown.deployment.items)}</p>} rollbackHint={ui("cisRemediation.rollbackChangeSetCreatedReview")} />}
             {shown?.rollbackChangeSet && <div className="space-y-2 border-t border-gray-100 pt-5">
               <p className="text-sm font-medium text-gray-900">{ui("common.rollback")}</p>
               <ChangeSetFlow changeSet={shown.rollbackChangeSet} actions={rollbackActions(tenant, shown.deployment)} tenantName={tenant.name} onChanged={refresh} onApplied={applied} settingNames={names} sourceLabel={deploymentReferenceLabel(shown.deployment.reference, tenantId, shown.deployment.benchmarkName)} />

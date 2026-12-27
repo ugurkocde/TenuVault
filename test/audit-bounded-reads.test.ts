@@ -112,3 +112,24 @@ it.each([false, true])('shares six reads across concurrent logs and complete exp
   expect(complete).toHaveLength(100)
   expect(world.stats().maximum).toBe(AUDIT_READ_CONCURRENCY)
 })
+
+it("caches unassigned pages by ETag and counts unreadable files without losing the total", async () => {
+  let reads = 0
+  let version = "first"
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const url = new URL(String(input))
+    if (url.searchParams.get("comp") === "list") return new Response(`<Blobs><Blob><Name>old.json</Name><Etag>${version}</Etag></Blob><Blob><Name>broken.json</Name></Blob></Blobs>`)
+    if (url.pathname.endsWith("broken.json")) return new Response(null, { status: 403 })
+    reads++
+    return Response.json({ entries: [entry(0), ...[1, 2, 3].map(i => ({ ...entry(i), user: undefined }))] })
+  })
+  for (const offset of [0, 1]) {
+    const result = await service().unassignedHistory(offset, 1)
+    expect(result).toMatchObject({ total: 3, unreadable: 1 })
+    expect(result.rows).toHaveLength(1)
+  }
+  expect(reads).toBe(1)
+  version = "second"
+  await service().unassignedHistory(0, 1)
+  expect(reads).toBe(2)
+})

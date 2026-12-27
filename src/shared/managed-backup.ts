@@ -40,7 +40,7 @@ export interface SharedConnection {
 }
 
 export type ManagedAction =
-  | { action: "read" | "cancelRenewal" | "retryCopies" | "history" | "certificate" | "recovery" | "saved" | "acknowledge" }
+  | { action: "read" | "cancelRenewal" | "recoverAudit" | "retryCopies" | "history" | "certificate" | "recovery" | "saved" | "acknowledge" }
   | { action: "index"; before?: number }
   | { action: "discard"; expected: number; pending: number }
   | { action: "verify"; clientId: string }
@@ -59,6 +59,13 @@ export function compatibleService(status: ManagedStatus) {
 }
 
 export interface ManagedStatus {
+  recoveryFailed?: number
+  auditInstance?: string
+  auditLatest?: string
+  auditGaps?: import("./audit-coverage").KnownGap[]
+  auditFailures?: import("../portal/lib/audit/types").RecordingFailure[]
+  auditFailure?: import("../portal/lib/audit/types").RecordingFailure
+  auditPending?: number | null
   serviceVersion: string
   protocolVersion: number
   schemaVersion: number

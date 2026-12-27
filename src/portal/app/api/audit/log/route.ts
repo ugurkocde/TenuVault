@@ -43,13 +43,14 @@ export async function POST(request: NextRequest) {
   try {
     const body: AuditLogRequest = await request.json()
     const { 
-      tenantId, 
+      tenantId: requestedTenant,
       appId, 
       clientSecret, 
       storageAccountName,
       user,
       logEntry
     } = body
+    const tenantId = typeof requestedTenant === "string" ? requestedTenant.toLowerCase() : ""
 
     if (!tenantId || !appId || !clientSecret || !storageAccountName || !user || !logEntry) {
       return NextResponse.json(

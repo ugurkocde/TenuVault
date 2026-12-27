@@ -29,8 +29,6 @@ const state = vi.hoisted(() => ({
   tenantsLoaded: true,
   tenants: [] as { credentials?: { tenantId?: string } }[],
   storageChoice: null as unknown,
-  hostedOnboarding: vi.fn(),
-  useDifferentSetup: vi.fn(),
   checkNewTenant: vi.fn(async (): Promise<unknown> => undefined),
   addTenant: vi.fn(),
   trialAction: vi.fn(async () => undefined),
@@ -61,7 +59,6 @@ vi.mock("../../src/renderer/lib/bridge", () => ({
     preferences: { get: async () => ({ firstBackupNoteSeen: true }) },
     schedules: { list: async () => [] },
     backups: { settings: async () => ({ recoveryExported: true }) },
-    hostedSettings: { onboarding: state.hostedOnboarding, useDifferentSetup: state.useDifferentSetup },
     app: { openExternal: state.openExternal },
     settingsTransfer: { preview: state.transferPreview, import: state.transferImport },
     diagnostics: { record: state.record, status: async () => state.diagnostics, reminderShown: async () => undefined, consent: async () => state.diagnostics, decline: async () => state.diagnostics },
@@ -126,7 +123,6 @@ beforeEach(() => {
   state.tenants = []
   state.tenantsLoaded = true
   state.storageChoice = null
-  state.hostedOnboarding.mockReset().mockResolvedValue({})
   state.license = null
   state.activeJobs = []
   state.diagnostics = { state: "ineligible", policy: false, reminder: { setup: false, signin: false } }
@@ -360,53 +356,6 @@ describe("OnboardingPage", () => {
     expect(container.querySelector<HTMLInputElement>("#clientId")!.value).toBe(CLIENT)
   })
 
-  it("shows a hosted settings role denial and keeps the storage choice available", async () => {
-    const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@example.test" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
-    state.accounts.mockResolvedValueOnce([account])
-    state.hostedOnboarding.mockResolvedValue({ notice: "Hosted sync requires an active Global Administrator or Intune Administrator role." })
-    const container = await render(createElement(OnboardingPage))
-    expect(container.textContent).toContain("Hosted sync requires an active Global Administrator or Intune Administrator role.")
-    expect(container.textContent).toContain("Storage chooser")
-  })
-
-  it("allows choosing storage when the shared setup lookup rejects", async () => {
-    const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@example.test" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
-    state.accounts.mockResolvedValueOnce([account])
-    let rejectSetup!: (error: Error) => void
-    state.hostedOnboarding.mockReturnValueOnce(new Promise((_resolve, reject) => { rejectSetup = reject }))
-
-    const container = await render(createElement(OnboardingPage))
-    expect(container.textContent).toContain("Checking for a shared backup setup…")
-    expect(button(container, "Start first backup")!.disabled).toBe(true)
-
-    state.storageChoice = { kind: "local" }
-    await act(async () => rejectSetup(new Error("Shared setup unavailable.")))
-    expect(container.textContent).not.toContain("Checking for a shared backup setup…")
-    expect(container.textContent).toContain("Storage chooser")
-    expect(button(container, "Start first backup")!.disabled).toBe(false)
-  })
-
-  it("keeps the shared setup notice visible when checking again fails", async () => {
-    const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@example.test" }
-    state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
-    state.accounts.mockResolvedValueOnce([account])
-    state.hostedOnboarding
-      .mockResolvedValueOnce({ needsAccess: { runbook: { automationAccount: "shared-backup", resourceGroup: "backups", missing: ["Reader"] } } })
-      .mockRejectedValueOnce(new Error("Shared setup unavailable."))
-
-    const container = await render(createElement(OnboardingPage))
-    expect(container.textContent).toContain("Shared setup, waiting for your access")
-    expect(container.textContent).not.toContain("Storage chooser")
-
-    await act(async () => button(container, "Check again")!.click())
-
-    expect(container.textContent).toContain("Shared setup, waiting for your access")
-    expect(container.textContent).toContain("Shared setup unavailable.")
-    expect(container.textContent).not.toContain("Storage chooser")
-  })
-
   it("frees the sign-in of an unsaved tenant before signing in to another one", async () => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@contoso.com" }
     state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 1, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
@@ -418,28 +367,20 @@ describe("OnboardingPage", () => {
     expect(container.querySelector("#tenant")).not.toBeNull()
   })
 
-  it.each([true, false])("starts a local backup with readable shared storage, Community known upfront: %s", async known => {
+  it.each([true, false])("starts a local backup, Community known upfront: %s", async known => {
     const account = { tenantId: TENANT, clientId: CLIENT, username: "admin@example.test" }
     state.store.set(DRAFT_KEY, JSON.stringify({ method: "ownApp", savedAt: Date.now(), step: 2, tenant: TENANT, clientId: CLIENT, displayName: "", account, signedInAt: Date.now() }))
     state.accounts.mockResolvedValueOnce([account])
-    state.hostedOnboarding.mockResolvedValue({ storage: { kind: "azure", storageAccountName: "sharedstorage" } })
     state.storageChoice = { kind: "local" }
     const community = { tenants: [{ tenantId: TENANT, plan: "community" }] }
     const request = vi.fn(async (url: string, _init?: RequestInit) => Response.json(url === "/api/backup/start" ? { jobId: "first" } : {}))
     vi.stubGlobal("fetch", request)
     if (known) state.license = community
-    else state.checkNewTenant.mockResolvedValueOnce(community)
     state.checkNewTenant.mockResolvedValueOnce(community)
     const container = await render(createElement(OnboardingPage))
-    if (!known) {
-      expect(container.textContent).toContain("Backups will go to the shared storage account")
-      await act(async () => button(container, "Start first backup")!.click())
-    }
     expect(container.textContent).toContain("Storage chooser")
-    expect(state.useDifferentSetup).not.toHaveBeenCalled()
     await act(async () => button(container, "Start first backup")!.click())
     await flush()
-    expect(state.useDifferentSetup).toHaveBeenCalledWith(TENANT.toLowerCase(), true, true)
     const start = request.mock.calls.find(([url]) => url === "/api/backup/start")
     expect(JSON.parse(String(start?.[1]?.body))).toMatchObject({ storageAccountName: expect.stringMatching(/^tvlocal-/) })
     expect(state.addJob).toHaveBeenCalledWith(expect.objectContaining({ jobId: "first" }))
@@ -592,7 +533,7 @@ it.each(["", "The tenant was not added. "])("offers Pro and support when signing
   expect(alert.textContent).toContain("This tenant already had a Pro trial.")
   expect(alert.textContent).not.toContain(message)
   expect(button(alert as HTMLElement, "Buy Pro")).toBeTruthy()
-  expect(alert.querySelector('a[href^="mailto:support@tenuvault.com?subject=TenuVault%20Pro"]')).toBeTruthy()
+  expect(alert.querySelector('a[href^="mailto:support@tenuvault.com?subject=TenuVault%20Enterprise"]')).toBeTruthy()
   expect(button(alert as HTMLElement, "Extend your trial")).toBeUndefined()
 })
 
@@ -1272,7 +1213,8 @@ describe("onboarding service choices", () => {
     vi.useFakeTimers()
     try {
       await act(async () => button(container, "Sign in with Microsoft")!.click())
-      await act(async () => vi.advanceTimersByTime(0))
+      // Let the transition frame finish before counting the permission timer.
+      await act(async () => vi.advanceTimersByTime(20))
       expect(container.textContent).toContain("Checking permissions")
       expect(vi.getTimerCount()).toBe(1)
       act(() => roots.pop()!.unmount())
@@ -1628,10 +1570,6 @@ describe("sign-in method wizard", () => {
 
   it.each(["tenuvaultApp", "ownApp"])("offers local storage before the Community profile exists with %s", async method => {
     state.license = { tenants: [], communityTenantId: TENANT.toUpperCase(), tenantTrialsEnabled: true }
-    state.hostedOnboarding.mockResolvedValue({
-      storage: { kind: "azure", storageAccountName: "sharedstorage" },
-      needsAccess: { storage: { missing: [], unconfirmed: ["Reader"] } },
-    })
     state.storageChoice = { kind: "local" }
     let container: Awaited<ReturnType<typeof render>>
     if (method === "tenuvaultApp") {
@@ -1647,12 +1585,10 @@ describe("sign-in method wizard", () => {
       state.accounts.mockResolvedValueOnce([account])
       container = await render(createElement(OnboardingPage))
     }
-    expect(container.textContent).toContain("Community keeps backups on this device")
-    expect(container.textContent).not.toContain("waiting for your access")
+    expect(container.textContent).toContain("Storage chooser")
     expect(container.textContent).not.toContain("Eligible tenants start")
     expect(button(container, "Start first backup")!.disabled).toBe(false)
     await act(async () => button(container, "Start first backup")!.click())
-    expect(state.useDifferentSetup).toHaveBeenCalledWith(TENANT.toLowerCase(), true, true)
   })
 
   it("enrolls the verified organization name shown during TenuVault app setup", async () => {

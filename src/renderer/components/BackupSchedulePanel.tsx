@@ -1,6 +1,4 @@
 import { UiText, uiKnown, uiLanguage, uiText, useUiText } from "@desktop/lib/i18n"
-import { OTHER_SCHEDULE_OWNER, UNCONFIRMED_SCHEDULE_OWNER, scheduleOwnerHelp, SHARED_ACCESS_PAUSE } from "../../shared/hosted-settings"
-import { useHostedSetup, waitingForSharedAccess } from "./SharedSetupNotice"
 import { useEffect, useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 import { AlertCircle, CalendarClock, CheckCircle2, Cloud, Database, HardDrive, Info, Layers, Loader2, Monitor, ShieldAlert } from "lucide-react"
@@ -78,9 +76,6 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const { confirm, confirmDialog } = useConfirm()
   const tenant = tenantProp ?? null
   const cloud = useCloudBackup(tenant, tenantId)
-  const sharedSetup = useHostedSetup(tenantId)
-  const waiting = waitingForSharedAccess(sharedSetup)
-  const ownedElsewhere = !sharedSetup?.alternate && !!sharedSetup?.otherScheduleOwnerSince
   const [scopeVersion, setScopeVersion] = useState(0)
   const [runnerChoice, setRunnerChoice] = useState<"computer" | "azure" | null>(null)
   const runnerKind = runnerChoice ?? (openCloudSetup || cloud.config?.linked ? "azure" : "computer")
@@ -149,13 +144,17 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const dirty = enabled !== (current?.enabled ?? false) ||
     (enabled && (!checked.schedule || !displayed || !sameRecurrence(checked.schedule, displayed)))
 
-  const save = async () => {
+  const save = () => {
     if (showUpgradeNote) return
     const input = keepSaved ? { ...normalizeSchedule(current), enabled } : checked.schedule
     if (!input) {
       setAttempted(true)
       return
     }
+    return saveSchedule(input)
+  }
+
+  const saveSchedule = async (input: ScheduleInput) => {
     setAttempted(false)
     setSaving(true)
     try {
@@ -163,7 +162,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
       if (input.enabled) retireFirstBackupHero(tenantId)
       drafts.delete(tenantId)
       setEdited(undefined)
-      toast(enabled ? ui("settings.scheduleSaved") : ui("settings.automaticBackupsPaused"), "success")
+      toast(input.enabled ? ui("settings.scheduleSaved") : ui("settings.automaticBackupsPaused"), "success")
     } catch (error) {
       if (!showFeaturePlanError(error)) toast(error instanceof Error ? error.message : String(error), "error")
     } finally {
@@ -185,16 +184,11 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
   const azurePaused = current?.enabled && azureBlocked
   // i18n-ignore: compared with the reason the main process stores
   const needsMethod = connectionNeedsMethod(connection) || Boolean(current?.pausedReason?.includes("Choose a sign-in method"))
-  const sharedPause = waiting
-    ? sharedSetup?.scheduleUsesValidatedStorage ? undefined : SHARED_ACCESS_PAUSE
-    : ownedElsewhere ? OTHER_SCHEDULE_OWNER : current?.lastSkipped?.reason
-  const reviewSharedSettings = sharedPause === SHARED_ACCESS_PAUSE || sharedPause === OTHER_SCHEDULE_OWNER || sharedPause === UNCONFIRMED_SCHEDULE_OWNER
-  const schedulePaused = !!sharedPause
   const otherPaused = !azurePaused && Boolean(current?.enabled && current.pausedReason)
-  const effective = useMemo(() => current?.enabled && !azurePaused && !otherPaused && !schedulePaused ? effectiveSchedule(current) : null, [current, azurePaused, otherPaused, schedulePaused])
+  const effective = useMemo(() => current?.enabled && !azurePaused && !otherPaused ? effectiveSchedule(current) : null, [current, azurePaused, otherPaused])
   const fallbackWeekday = community && effective ? current?.fallbackWeekday : undefined
-  const nextComputerRuns = useMemo(() => effective ? upcomingSlots(effective, new Date(), 3) : [], [effective])
-  const preview = dirty && enabled && planKnown && !azureBlocked && !otherPaused && !schedulePaused && !needsMethod &&
+  const nextComputerRuns = useMemo(() => effective && current?.nextRunAt ? upcomingSlots(effective, new Date(), 3) : [], [effective, current?.nextRunAt])
+  const preview = dirty && enabled && planKnown && !azureBlocked && !otherPaused && !needsMethod &&
     checked.schedule && !requiresScheduleUpgrade(plan, checked.schedule) ? checked.schedule : null
   const draftRuns = useMemo(() => preview ? upcomingSlots(preview, new Date(), 3) : [], [preview])
   const runs = dirty ? draftRuns : effective && !needsMethod ? nextComputerRuns : []
@@ -229,7 +223,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
               <span className="block font-medium text-gray-900">{ui("settings.onThisComputer")}</span>
               <span className="block text-xs text-gray-500">
                 {ui("settings.tenuvaultRunsTheBackupItself")}
-                {current?.enabled && !sharedPause ? ` ${describeSchedule(current)}.` : ""}
+                {current?.enabled ? ` ${describeSchedule(current)}.` : ""}
               </span>
             </span>
           </button>
@@ -251,19 +245,17 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           </button>
         </div>
 
+        {current?.pausedAfterSyncRemoval && !current.enabled && <NoticeCard tone="warning" summary={ui("common.pausedAfterSyncRemoval")}
+          action={<Button variant="outline" size="sm" disabled={saving || schedulesLoading || !!schedulesError}
+            onClick={() => void saveSchedule({ ...normalizeSchedule(current), enabled: false })}>{ui("settings.keepOff")}</Button>} />}
         {bothRunners && cloud.config && <NoticeCard tone="warning" summary={ui("settings.bothBackupRunnersAreOn")}
           details={ui("settings.thisComputerComputerScheduleAnd", { computerSchedule: describeSchedule(current!), azureSchedule: describeCloudSchedule(cloud.config) })} />}
 
         {runnerKind === "azure" ? (
-          <CloudBackupSettings tenant={tenant} plan={plan} cloud={cloud} scopeVersion={scopeVersion} />
-        ) : waiting ? <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
-          {sharedSetup?.scheduleUsesValidatedStorage ? ui("settings.confirmAzureAccessBeforeEditing") : uiKnown(SHARED_ACCESS_PAUSE)}
-        </p> : (
+          <CloudBackupSettings tenant={tenant} plan={plan} auditLog={license?.auditLog} cloud={cloud} scopeVersion={scopeVersion} />
+        ) : (
         <>
 
-        {sharedPause && <NoticeCard tone="warning" summary={uiKnown(sharedPause)}
-          details={sharedPause === OTHER_SCHEDULE_OWNER ? uiKnown(scheduleOwnerHelp(!!sharedSetup?.enabled)) : undefined}
-          action={reviewSharedSettings && <Link to={`/portal/settings?section=transfer&tenant=${tenantId}`} className={noticeActionClass}>{ui("settings.reviewSharedSettings")}</Link>} />}
         {fallbackWeekday !== undefined && current && <NoticeCard summary={ui("settings.runsWeeklyOnWeekdayAt", { weekday: weekdayName(fallbackWeekday), time: current.time })} />}
         {otherPaused && current?.pausedReason && (
           <NoticeCard
@@ -296,7 +288,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           action={<Button variant="outline" size="sm" onClick={reloadSchedules}>{ui("common.tryAgain")}</Button>} />}
 
         <label className="flex items-center gap-3 text-sm text-gray-800">
-          <input type="checkbox" className="h-4 w-4" checked={enabled} disabled={saving || (ownedElsewhere && !enabled)} onChange={event => updateDraft({ enabled: event.target.checked })} />
+          <input type="checkbox" className="h-4 w-4" checked={enabled} disabled={saving} onChange={event => updateDraft({ enabled: event.target.checked })} />
           {ui("settings.backUpTenantNameAutomatically", { tenantName })}
         </label>
 
@@ -307,7 +299,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
 
         <div className="space-y-2 border-t border-gray-100 pt-4">
           <div className="flex flex-wrap items-center gap-3">
-            <Button disabled={!dirty || showUpgradeNote || saving || (enabled && ownedElsewhere) || schedulesLoading || !!schedulesError || (enabled && !planKnown && !!checked.schedule && !isCommunitySchedule(checked.schedule))} onClick={() => void save()}>
+            <Button disabled={!dirty || showUpgradeNote || saving || schedulesLoading || !!schedulesError || (enabled && !planKnown && !!checked.schedule && !isCommunitySchedule(checked.schedule))} onClick={() => void save()}>
               {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {ui("common.save")}
             </Button>
@@ -426,12 +418,8 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
           </div>
           <div>
             <dt className="text-xs text-gray-500">{ui("settings.nextBackup")}</dt>
-            <dd className="mt-0.5 text-base text-gray-900">{azurePaused ? ui("settings.pausedAzureStorageNeedsPro") : uiKnown(current?.pausedReason ?? sharedPause) ?? formatWhen(current?.nextRunAt, effective?.timeZone)}</dd>
+            <dd className="mt-0.5 text-base text-gray-900">{azurePaused ? ui("settings.pausedAzureStorageNeedsPro") : uiKnown(current?.pausedReason) ?? formatWhen(current?.nextRunAt, effective?.timeZone)}</dd>
           </div>
-          {current?.lastSkipped && <div>
-            <dt className="text-xs text-gray-500">{ui("settings.lastSkippedBackup")}</dt>
-            <dd className="mt-0.5 text-base text-gray-900">{formatWhen(current.lastSkipped.slot)}</dd>
-          </div>}
           {runnerKind === "computer" && nextComputerRuns.length > 0 && <div>
             <dt className="text-xs text-gray-500">{ui("settings.upcomingBackupsOnThisComputer")}</dt>
             <dd><RunTimes runs={nextComputerRuns} timeZone={effective?.timeZone} /></dd>
@@ -498,7 +486,7 @@ function TenantSchedule({ tenantId, tenantName, tenant: tenantProp, onStorageCha
                     <li key={`${refusal.at}-${refusal.trigger}`} className="flex items-start gap-2 text-gray-900">
                       <ShieldAlert className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600" />
                       <span>
-                        {refusal.trigger === "tray" ? ui("settings.whenFromTheTray", { when: formatWhen(refusal.slot ?? refusal.at) }) : ui("settings.whenScheduled", { when: formatWhen(refusal.slot ?? refusal.at) })}
+                        {refusal.trigger === "tray" ? ui("settings.whenFromTheTray", { when: formatWhen(refusal.at) }) : ui("settings.whenScheduled", { when: formatWhen(refusal.at) })}
                         <span className="block text-xs text-gray-500">{uiKnown(refusal.reason)}</span>
                       </span>
                     </li>
@@ -640,7 +628,6 @@ function retentionText(retentionDays: number, community: boolean, nextDesktopBac
 /** The tenant's storage choice, edited here and in Settings through the same chooser. */
 function TenantStorageSettings({ tenant, tenantName, prefs, tierSummary, community, onStorageChange, cloudOnly }: { tenant: Tenant | null; tenantName: string; prefs: AppPreferences | null; tierSummary: string | null; community: boolean; onStorageChange?: (tenant: Tenant, choice: StorageChoice) => void; cloudOnly?: boolean }) {
   const ui = useUiText()
-  const waiting = waitingForSharedAccess(useHostedSetup(tenant?.credentials?.tenantId))
   const { confirm, confirmDialog } = useConfirm()
   const [editing, setEditing] = useState(false)
   const [choice, setChoice] = useState<StorageChoice | null>(null)
@@ -722,7 +709,7 @@ function TenantStorageSettings({ tenant, tenantName, prefs, tierSummary, communi
           </p>
         </div>
         <div className="flex w-full shrink-0 flex-wrap items-center justify-end gap-2">
-          {!waiting && local && tenant && savedAzureStorage(tenant) && <Button variant="outline" size="sm" disabled={!onStorageChange} onClick={() => onStorageChange?.(tenant, savedAzureStorage(tenant)!)}>{ui("settings.switchBackToSavedAzure")}</Button>}
+          {local && tenant && savedAzureStorage(tenant) && <Button variant="outline" size="sm" disabled={!onStorageChange} onClick={() => onStorageChange?.(tenant, savedAzureStorage(tenant)!)}>{ui("settings.switchBackToSavedAzure")}</Button>}
           <Button variant="outline" size="sm" disabled={!tenant?.credentials || !onStorageChange} onClick={() => { setChoice(null); setEditing(true) }}>
             {ui("settings.changeStorage")}
           </Button>

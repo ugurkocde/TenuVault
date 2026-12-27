@@ -11,17 +11,18 @@ export interface DeploymentDetail { deployment: Deployment; changeSet: ChangeSet
 export const listDeployments = (tenant: Tenant) => featureCall<{ deployments: Deployment[] }>(PATH, tenant, "list")
 export const getDeployment = (tenant: Tenant, id: string) => featureCall<DeploymentDetail>(PATH, tenant, "get", { id })
 
-export function deploymentActions(tenant: Tenant, deployment: Deployment): ChangeSetActions {
+export function deploymentActions(tenant: Tenant, deployment: Deployment, canRemediate = true) {
   const base = { id: deployment.id }
-  return {
+  const actions: ChangeSetActions = {
     preview: async () => (await featureCall<{ changeSet: ChangeSetPreview }>(PATH, tenant, "preview", base)).changeSet,
     approve: (input) => featureCall(PATH, tenant, "approve", { ...base, ...input }),
     reject: (input) => featureCall(PATH, tenant, "reject", { ...base, ...input }),
     apply: (contentHash) => featureCall(PATH, tenant, "apply", { ...base, contentHash, confirm: true }),
     retry: (contentHash) => featureCall(PATH, tenant, "retry", { ...base, contentHash, confirm: true }),
     rollbackPreview: () => featureCall<RollbackPreview>(PATH, tenant, "rollback-preview", base),
-    rollbackCreate: () => featureCall<{ changeSet: ChangeSet }>(PATH, tenant, "rollback-create", base),
+    rollbackCreate: (acknowledged) => featureCall<{ changeSet: ChangeSet }>(PATH, tenant, "rollback-create", { ...base, acknowledged }),
   }
+  return canRemediate ? actions : { rollbackPreview: actions.rollbackPreview, rollbackCreate: actions.rollbackCreate }
 }
 
 export function rollbackActions(tenant: Tenant, deployment: Deployment): ChangeSetActions {

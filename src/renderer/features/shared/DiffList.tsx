@@ -26,7 +26,7 @@ function SettingValues({ values, side }: { values: ReadableSettingValues; side: 
  * A bounded list of configuration differences; values are shortened, never secrets. With
  * `names`, Settings Catalog differences read by setting and option name, with the raw path below.
  */
-export function DiffList({ entries, truncated, names, friendly = false }: { entries: DiffEntry[]; truncated?: boolean; names?: SettingNames; friendly?: boolean }) {
+export function DiffList({ entries, truncated, names, friendly = false, undo }: { undo?: "delete" | "update"; entries: DiffEntry[]; truncated?: boolean; names?: SettingNames; friendly?: boolean }) {
   const ui = useUiText()
   const value = (text: string) => (friendly ? <SettingValue value={text} serialized /> : text)
   if (!entries.length) return <p className="text-sm text-gray-500">{ui("shared.noConfigurationDifferences")}</p>
@@ -34,7 +34,16 @@ export function DiffList({ entries, truncated, names, friendly = false }: { entr
     <div className="space-y-1">
       <ul className={`max-h-72 space-y-1 overflow-y-auto rounded-2xl bg-gray-50 p-3 text-xs dark:bg-gray-900 ${friendly || names ? "" : "font-mono"}`}>
         {entries.map((entry, index) => {
-          const shown = friendly || names ? readableDiffEntry(entry, names) : { label: entry.path, before: entry.before, after: entry.after }
+          const shown = friendly || names || undo ? readableDiffEntry(entry, names) : { label: entry.path, before: entry.before, after: entry.after }
+          if (undo) return <li key={index} className="space-y-1 break-words py-2">
+            <strong>{shown.label === entry.path ? humanize(entry.path.split(".").at(-1) ?? entry.path) : shown.label}</strong>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div><p className="font-medium">{ui(undo === "delete" ? "frameworks.hubAtCreation" : "frameworks.hubCurrentValue")}</p>
+                {shown.beforeValues ? <SettingValues values={shown.beforeValues} side="after" /> : shown.before ?? ui("common.missing")}</div>
+              <div><p className="font-medium">{ui(undo === "delete" ? "frameworks.hubCurrentValue" : "frameworks.hubAfterUndo")}</p>
+                {shown.afterValues ? <SettingValues values={shown.afterValues} side="after" /> : shown.after ?? ui("common.missing")}</div>
+            </div>
+          </li>
           return (
             <li key={index} className="break-all">
               <span className={entry.change === "added" ? "text-green-700 dark:text-green-400" : entry.change === "removed" ? "text-red-700 dark:text-red-400" : "text-amber-800 dark:text-amber-300"}>

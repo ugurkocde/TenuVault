@@ -45,8 +45,8 @@ import { FirstBackupHero, quietLink, scheduleHref, useFirstBackupHero } from "~/
 import { TenantTrialLine } from "@desktop/components/TenantTrial"
 import { TrialOfferCard } from "@desktop/components/TrialOfferCard"
 import type { Tenant } from "~/contexts/TenantContext"
-import { allows, type Plan } from "../../../../shared/plans"
-import { describeSchedule, formatWhen, useRefusals, useSchedules } from "@desktop/lib/schedules"
+import type { Plan } from "../../../../shared/plans"
+import { describeSchedule, formatWhen, useSchedules } from "@desktop/lib/schedules"
 import { settingsHref } from "@desktop/lib/settings-section"
 import type { SignedInAccount } from "../../../../shared/ipc"
 import { connectionNeedsMethod, type TenantConnection } from "../../../../shared/tenant-connection"
@@ -110,8 +110,7 @@ function TileSkeleton({ className }: { className?: string }) {
   )
 }
 
-/** Opens the audit log. It always navigates; a known plan without the audit log shows its plan badge, and the page explains the plan. */
-export function ViewAllActivityButton({ plan }: { plan: Plan | null }) {
+export function ViewAllActivityButton() {
   const ui = useUiText()
   const router = useRouter()
   return (
@@ -123,7 +122,6 @@ export function ViewAllActivityButton({ plan }: { plan: Plan | null }) {
     >
       <ArrowUpRight className="h-4 w-4" />
       {ui("dashboard.viewAllActivity")}
-      {plan !== null && !allows(plan, "auditLog") && <PlanBadge feature="auditLog" />}
     </Button>
   )
 }
@@ -249,8 +247,6 @@ function DashboardContent() {
   const nowDate = new Date(relativeNow)
   const historySummary = useMemo(() => stats && backupSummary(stats.backupHistory, stats.failedAttempts, { since: new Date(0), live: stats.scopedLiveRuns }), [stats])
   const schedule = schedules.find((s) => s.tenantId === tenantGuid)
-  const { refusals } = useRefusals(tenantGuid)
-  const skipped = refusals.find(entry => entry.tenantId === tenantGuid && entry.slot)
   const schedulesReady = !schedulesLoading && !schedulesError
   const scheduleEnabled = Boolean(schedule?.enabled)
   const hero = useFirstBackupHero(
@@ -277,7 +273,8 @@ function DashboardContent() {
   const trial = license?.entitled && license.source === "trial" && !license.trialAcknowledged ? license : null
   const needsMethod = connectionNeedsMethod(connection)
   const methodPaused = needsMethod || Boolean(schedule?.pausedReason?.includes("Choose a sign-in method")) // i18n-ignore: compared with the stored reason
-  const schedulePaused = Boolean(schedule?.lastSkipped || (schedule?.enabled && (methodPaused || schedule.pausedReason)))
+  const pausedAfterSyncRemoval = schedule?.pausedAfterSyncRemoval && !schedule.enabled
+  const schedulePaused = Boolean(pausedAfterSyncRemoval || (schedule?.enabled && (methodPaused || schedule.pausedReason)))
   const latest = stats?.latestBackup ?? null
   const protectedBackup = stats?.latestCompleteBackup ?? null
   const scheduleAction = schedulesReady && !scheduleEnabled && !schedulePaused
@@ -497,7 +494,7 @@ function DashboardContent() {
             </>
           ) : schedulePaused ? (
             <p className="mt-1 text-sm text-gray-500">
-              {methodPaused ? ui("dashboard.pausedUntilYouChooseA") : uiKnown(schedule?.pausedReason ?? schedule?.lastSkipped?.reason)}
+              {pausedAfterSyncRemoval ? ui("common.pausedAfterSyncRemoval") : methodPaused ? ui("dashboard.pausedUntilYouChooseA") : uiKnown(schedule?.pausedReason)}
             </p>
           ) : schedule?.enabled ? (
             <>
@@ -508,10 +505,6 @@ function DashboardContent() {
           ) : (
             <BigValue className="mt-1">{ui("dashboard.noScheduleYet")}</BigValue>
           )}
-          {schedule?.lastSkipped ? <p className="mt-2 text-xs text-gray-500">{ui("dashboard.skippedSlot", { slot: formatWhen(schedule.lastSkipped.slot) })}</p>
-            : skipped && (!schedule?.lastAttemptAt || skipped.at > schedule.lastAttemptAt) && (
-              <p className="mt-2 text-xs text-gray-500">{ui("dashboard.skippedSlotReason", { slot: formatWhen(skipped.slot), reason: uiKnown(skipped.reason) })}</p>
-            )}
           {schedule?.lastAttemptAt && (
             <p className={cn("mt-2 text-xs", schedule.lastStatus === "Failed" ? "text-red-700" : "text-gray-500")}>
               {schedule.lastStatus === "Failed" ? ui("common.lastAutomaticBackupAttemptFailedWhen", { when: formatWhen(schedule.lastAttemptAt) })
@@ -697,7 +690,7 @@ function DashboardContent() {
         <Tile className="md:col-span-2 xl:col-span-2" aria-label={ui("dashboard.recentActivity")}>
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-xl font-light tracking-tight text-gray-900">{ui("dashboard.recentActivity")}</h2>
-            <ViewAllActivityButton plan={plan} />
+            <ViewAllActivityButton />
           </div>
           <div className="mt-4 flex flex-1 flex-col">
             {statsLoading ? (

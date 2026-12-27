@@ -1,5 +1,4 @@
 import { UiText, uiKnown, uiText, useUiText } from "@desktop/lib/i18n"
-import { SharedSetupNotice, useHostedSetup, waitingForSharedAccess } from "./SharedSetupNotice"
 import { useEffect, useRef, useState } from "react"
 import { AlertCircle, Check, CheckCircle2, Cloud, Copy, ExternalLink, HardDrive, Loader2, Lock, RefreshCw } from "lucide-react"
 import { Alert, AlertDescription } from "~/components/ui/alert"
@@ -67,21 +66,7 @@ export function azureStorageBlocker(state: {
  * Azure choice is complete once access is confirmed: Azure encrypts the backups at rest and the
  * account's role assignments decide who reads them, so no recovery key is involved.
  */
-export function StorageChooser(props: StorageChooserProps) {
-  const ui = useUiText()
-  const state = useHostedSetup(props.onboarding ? undefined : props.tenantId)
-  const waiting = waitingForSharedAccess(state)
-  const checking = !props.onboarding && !!props.tenantId && !!bridge.hostedSettings && !waiting && !state?.alternate && (!state || state.phase === "syncing")
-  const { onChange } = props
-  useEffect(() => { if (waiting || checking) onChange(null) }, [waiting, checking, onChange])
-  return <>
-    <SharedSetupNotice state={state} tenantId={props.tenantId} />
-    {checking && <p role="status" aria-live="polite" className="text-sm text-muted-foreground">{ui("common.checkingForASharedBackup")}</p>}
-    {!waiting && !checking && <StorageOptions {...props} />}
-  </>
-}
-
-function StorageOptions({ tenantId, clientId, wizardId, onboarding = false, communityOnly, initial, savedAzure, initialDraft, onChange, onDraftChange, onBlockerChange }: StorageChooserProps) {
+export function StorageChooser({ tenantId, clientId, wizardId, onboarding = false, communityOnly, initial, savedAzure, initialDraft, onChange, onDraftChange, onBlockerChange }: StorageChooserProps) {
   const ui = useUiText()
   const [kind, setKind] = useState<StorageChoice["kind"]>(initialDraft?.kind ?? initial?.kind ?? "local")
   const [settingsFailed, setSettingsFailed] = useState(false)

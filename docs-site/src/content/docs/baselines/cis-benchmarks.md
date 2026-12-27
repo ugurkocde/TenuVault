@@ -21,26 +21,25 @@ The certification belongs to TenuVault, not to your tenant. Assessment results c
 
 ## Plans
 
-CIS Benchmarks is included in **Pro** and **MSP**. On Community, the sidebar entry carries a plan badge and opens the CIS Benchmarks page, which shows a preview instead of the benchmark picker:
+| Plan | What you can do |
+| --- | --- |
+| Community | Preview the certified scope and open a sample report with fictional data. Benchmark downloads and assessments require Pro or Enterprise. |
+| Pro | Assess all available Levels, inspect evidence, follow manual steps, re-check settings, compare results over time, export reports, track work and record exceptions. |
+| Enterprise | Fix one or more findings, manage assignments, automatically check changes and compare tenants in Portfolio. |
 
-- The certification statement and each certified benchmark Level with how many of its recommendations TenuVault checks automatically. For example, TenuVault checks 274 of the 308 recommendations of the Windows 11 benchmark Level 1 automatically; the rest are listed for a manual check.
-- What Pro and MSP add: assessment against the delivered benchmark pack per Level, readiness with pass rate and coverage, Manual recommendations and recommendations marked Not assessed or Not covered by the benchmark pack listed with their CIS text, remediation per recommendation through a reviewed deployment with backup, read-back and rollback, PDF, CSV and JSON exports, and on MSP, CIS scores across the tenants in your portfolio.
-- **Try Pro free** while the tenant can still start its 14 day trial, otherwise **Buy Pro**, plus links to see the plans and to add a license key.
-- **View sample report**, which saves a sample CIS readiness PDF where you choose. No license is needed to open it. It is marked SAMPLE DATA on every page and uses a fictional tenant, fictional results and placeholder recommendation titles and text, so it is not a real assessment and holds no CIS content. It shows the layout of a real report: readiness per Level, recommendation results with remediation labels, a Manual section, the certification statement and the limits of remediation.
-
-Benchmark packs and recommendation lists are delivered only to tenants on Pro or MSP, so the preview loads nothing from the delivery service. Assessments and deployments saved on an earlier plan stay readable, and changes a deployment applied can still be rolled back after the plan ends (see [Roll back](#roll-back)); the preview shows when you start a new assessment. See [Plans and features](/licensing/).
+Existing Pro subscriptions with remediation keep it until the current term ends. Saved assessments, local follow-up notes and rollback stay available after a downgrade. See [Plans and features](/licensing/).
 
 CIS Controls is not available yet and stays marked **Coming soon**.
 
 ## How benchmark content is delivered
 
-Benchmark packs and their recommendation lists are not part of the TenuVault installer. TenuVault downloads them at runtime from its delivery service, for licensed installations only, using the license of the selected tenant. A loaded pack is stored in encrypted storage on this device for that tenant. You may use CIS content only within TenuVault and in the reports and exports it produces, and share those reports and exports within your organization, with your auditors and advisers and, on MSP, with the customer whose tenant a report covers. Publishing or redistributing CIS content is not allowed (EULA section 5.3).
+Benchmark packs and their recommendation lists are not part of the TenuVault installer. TenuVault downloads them at runtime from its delivery service, using the selected tenant’s entitlement. Only Pro and Enterprise tenants can download this content. A loaded pack is stored in encrypted storage on this device for that tenant. You may use CIS content only within TenuVault and in the reports and exports it produces, and share those reports and exports within your organization, with your auditors and advisers and, on Enterprise, with the customer whose tenant a report covers. Publishing or redistributing CIS content is not allowed (EULA section 5.3).
 
-If the delivery service refuses the license, the page shows "CIS Benchmarks content is not available for this license yet." If delivery is switched off or temporarily unavailable, it shows "CIS Benchmarks content delivery is unavailable right now. Try again later." If the service cannot be reached at all, for example because a firewall or proxy blocks `https://www.tenuvault.com/cis/v1/` or the request times out, it shows "The CIS content delivery service could not be reached." (see [Network connections and data flows](/security/data-flows/#cis-benchmarks-content)). Click **Retry** to try again.
+On paid plans, if the delivery service refuses the license, the page shows "CIS Benchmarks content is not available for this license yet." If delivery is switched off or temporarily unavailable, it shows "CIS Benchmarks content delivery is unavailable right now. Try again later." If the service cannot be reached at all, for example because a firewall or proxy blocks `https://www.tenuvault.com/cis/v1/` or the request times out, it shows "The CIS content delivery service could not be reached." (see [Network connections and data flows](/security/data-flows/#cis-benchmarks-content)). Click **Retry** to try again.
 
 ## 1. Load a benchmark
 
-Select the tenant in the sidebar and open **CIS Benchmarks**. Under **1. Load benchmark**, TenuVault lists the benchmarks available to your license, each with its version and Levels. Every Level is marked **CIS Certified** or **Not certified**.
+Select the tenant in the sidebar and open **CIS Benchmarks**. The readiness table groups results by benchmark, version and Level. Open a saved result to inspect it or start an assessment for a Level you have yet to measure. Under **1. Load benchmark**, TenuVault lists the benchmarks available to your license, each with its version and Levels. Every Level is marked **CIS Certified** or **Not certified**.
 
 1. Click the Level you want to assess, for example **Level 1**. TenuVault loads the pack and saves it for the selected tenant.
 2. Click **Refresh available benchmarks** to check for updated benchmarks later.
@@ -70,34 +69,50 @@ The readiness view shows each Level of the benchmark:
 * **Coverage.** A line in plain words says how much of the full benchmark the pack covers, when the list of all its automated recommendations is available, and that pass rates do not depend on it.
 * **Recommendation results** list each recommendation with its settings and result, and whether TenuVault can remediate it (see [Remediation per recommendation](#remediation-per-recommendation)). A recommendation is **Not assessed** when the pack does not hold every setting it names; **Recommendations not assessed** counts them.
 * **Manual recommendations**, **Not assessed, in the benchmark pack** and **Not covered by the benchmark pack** list the recommendations TenuVault does not check. Manual recommendations need a manual check by design. Recommendations marked **Not assessed** are automated in CIS terms and in the pack, but the pack does not hold every setting they name. Recommendations marked **Not covered** are automated in CIS terms but not covered by the pack. All of them show their CIS description, impact, audit and remediation text when the delivered list includes it, for you to check them yourself. Each is marked **Remediation: manual action** with the reason.
-* **Findings** are grouped by pack policy. Only **Different** and **Missing** findings have a checkbox; **Present** and **Review** findings cannot be selected. In a saved assessment the findings are read-only: in place of **Select all deviating** the page says "Read-only. Run again to select findings."
-* **Exclusions.** Select findings and click **Exclude from score** to record an accepted exception with an owner, a reason and an expiry date. The pass rate with exclusions is shown next to the raw rate.
+* The **Findings** list starts on **Open** when there are gaps. Choose **All settings** to include matches. Search by setting or policy, filter by result or Level, or select **Group by policy**. The Level filter appears when both Levels are present. Only **Different** and **Missing** findings have a checkbox; **Present** and **Review** findings cannot be selected. Saved assessments are read-only. Run the assessment again to select findings.
+* **Follow-up.** On Pro and Enterprise, expand a finding to save an owner, due date and local note. These follow the same setting across runs of this benchmark, version and Level in this tenant. They leave the score unchanged. Clear all three fields and save to remove them.
+* **Exclusions.** On Pro and Enterprise, select findings and click **Exclude from score** to record an accepted exception with an owner, a reason and an expiry date. The pass rate with exclusions is shown next to the raw rate.
 
 Every readiness view and report carries the CIS notice: "Not all recommendations from the CIS Benchmarks are included in this tool. Please refer to the CIS website to access the free CIS Benchmarks PDFs for manual assessment instructions." with a link to [https://www.cisecurity.org/cis-benchmarks](https://www.cisecurity.org/cis-benchmarks).
 
 A configuration match is evidence for review. It does not prove that the setting is assigned to the right devices or enforced on them.
 
+When storage fills up, **Remove older assessments** keeps the newest ten runs and any older ones needed for waiting re-checks. To free more space, open **Saved assessments** and delete individual runs. The confirmation names any re-check that would lose its source.
+
 **Saved assessments** lists earlier runs of the tenant, newest first, each with its certification label. The run the results show is marked **Shown** and its **View read-only** button is unavailable; **View read-only** opens any other run. **Portfolio** compares the CIS readiness of your signed-in tenants side by side, from each tenant's newest saved assessment of each Level of one benchmark.
 
 ## 4. Remediate
 
-Under **Remediate or deploy from these results**, select **Different** or **Missing** findings, then:
+Expand a finding to see the recommended value beside the observed values. **Manual steps** explains what to check or change in Intune. After making a manual change, click **Run again**. Resolve a **Review** result by choosing the intended profile before making a change.
 
-* Click **Plan remediation for *N* selected findings** to change only those settings, or
-* Click **Deploy whole benchmark policies** to create the pack policies that hold the selected findings.
+### Fix one or more settings
 
-The planned deployment opens in **Remediation history**, where it goes through the same reviewed flow as every change set in TenuVault:
+**Fix** requires Enterprise. Existing Pro subscriptions that include remediation keep it through the current term.
 
-1. **Review** the preview: every policy that would be created or updated, the exact settings, and whether an updated policy is assigned. The preview is an offline comparison against the assessment, not a tenant dry run.
-2. **Approve** it. Approval reads the tenant again; a changed tenant stops the deployment before anything is written.
-3. **Apply** it. TenuVault runs a backup of the tenant first and captures the current state of every policy it changes; if the backup fails, nothing is written. Then it writes the changes and reads each one back to verify it.
-4. **Roll back** if needed, see below.
+On a current assessment, click **Fix** beside a finding or select several findings and click **Fix**. Check the tenant, policy names, values and assignment scope in the dialog.
 
-Run the assessment again after an apply or a rollback to confirm which findings closed.
+* **Create a new policy** is the default for **Missing**. A new policy starts unassigned. If another policy still sets a different value, assigning both to the same devices can cause a conflict. Check the policies named in the warning.
+* **Replace the setting** is the default for **Different**. It updates the policies that hold the setting and keeps their assignments. Check every affected group before proceeding.
+
+The conflict check covers Settings Catalog policies. It does not report the same setting in an older template or an endpoint security intent. Check those separately in Intune before assigning a new policy.
+
+Choose groups only if you intend to assign the new policies. The selection applies to every new policy in the dialog. Review included and excluded groups and any filters. **All devices** and **All users** each require explicit acknowledgement. To change scope later, expand the finding and select **Manage assignments** for the relevant policy. Review the merged scope, including any targets you explicitly removed.
+
+Confirm once with **Back up and fix**. The app checks the reviewed change against the live tenant, backs up before writing, records the writes and reads back the result. A changed target requires fresh review. For separate approval, choose **Review step by step** in the dialog to open the plan in **Remediation history**.
+
+Assignments requested with a new policy run as a separate linked change after the app verifies the new policy ID. If access is missing, check the permission named in the result and review assignments separately. A verified policy can still be unassigned.
+
+### Deploy whole benchmark policies
+
+Select findings and expand **Deploy whole benchmark policies**. If a filter hides any settings in the selected policies, click **Show all findings** first. A policy with an excluded setting cannot be deployed as a whole. This creates a new, unassigned copy of each selected benchmark policy, including settings you did not select. Review the additional settings, then open the plan in **Remediation history** for approval and deployment.
+
+### Check the outcome
+
+Check each write and its read-back, the comparison with the same pack and the assignment scope separately. An unassigned match still needs targeting. The app saves the comparison after a fix, retry or rollback when access and history space permit. If verification is unavailable, check your access and saved history, then run the same benchmark version and Level again. For a partial or uncertain result, open the recorded change and reconcile it before trying another write.
 
 ### Roll back
 
-A rollback is a new change set built from the state TenuVault captured before the apply. It deletes the policies the deployment created and writes back the previous settings of the policies it updated, through the same review, approval, backup and read-back as the deployment. It stays available after your plan ends, so you can always undo a deployment that was applied while the tenant was on Pro or MSP. A new deployment needs Pro or MSP again.
+A rollback is a new change set built from the state TenuVault captured before the apply. It deletes the policies the deployment created and writes back the previous settings of the policies it updated, through the same review, approval, backup and read-back as the deployment. Rollback stays available after your plan ends, including for deployments made under an earlier Pro subscription. Review the live assignments before deleting a created policy. To undo only an assignment change, open its separate record in **Remediation history**.
 
 A rollback does not always restore everything automatically:
 
@@ -113,8 +128,8 @@ See [How change sets work](/changes/#how-change-sets-work) for the review, apply
 * TenuVault remediates only recommendations it assesses automatically: the settings in the delivered benchmark pack, written to Intune Settings Catalog policies.
 * Manual recommendations and recommendations marked **Not covered by the benchmark pack** cannot be remediated by TenuVault. For recommendations marked **Not assessed**, TenuVault remediates only their settings that are in the delivered benchmark pack. All of them are listed for manual action, with their CIS text when the delivered list includes it.
 * **Review** findings hold alternative values in the pack. They cannot be selected for remediation until the profile is chosen.
-* **Missing** settings are created in new policies with no assignments. Nothing in them takes effect until an administrator assigns them in Intune.
-* **Different** settings are updated in place in the tenant policies that hold them. Those policies keep their assignments, so the change reaches their assigned devices.
+* **Missing** settings are created in new policies with no assignments. You can choose assignments during the fix or later.
+* **Different** settings default to an in-place update. Those policies keep their assignments.
 * Remediation changes Intune configuration only. It does not confirm that devices apply the settings.
 
 ### Remediation per recommendation
@@ -142,7 +157,7 @@ Open **Export** in the results header:
 
 Every CIS export, including the saved assessments JSON and the coverage export, carries the certified scope, the limits of remediation and the CIS notice with its link.
 
-Exports are built on this device from the saved assessment, without reading the tenant again, and saved where you choose. Pro and MSP can brand the PDF in [Settings](/settings/#pdf-branding). Under **Saved assessments** each earlier assessment is marked **CIS Certified** or **Not certified**, and you can view it read-only or delete it. The assessment the results show is marked **Shown**, and its **View read-only** is unavailable because it is already on screen. **Export saved assessments JSON** exports them all. **Run again** on a saved assessment assesses the pack of that assessment and makes it the loaded pack; when another pack is loaded, the page names the pack it replaces before you run. On MSP, the **Portfolio** card compares the readiness of your customer tenants on one benchmark, from the newest saved assessment of each tenant. It is collapsed until you open it; click **Load portfolio** to read the saved assessments of the tenants.
+Exports are built on this device from the saved assessment, without reading the tenant again, and saved where you choose. Pro and Enterprise can brand the PDF in [Settings](/settings/#pdf-branding). Under **Saved assessments** each earlier assessment is marked **CIS Certified** or **Not certified**, and you can view it read-only or delete it. The assessment the results show is marked **Shown**, and its **View read-only** is unavailable because it is already on screen. **Export saved assessments JSON** exports them all. **Run again** on a saved assessment assesses the pack of that assessment and makes it the loaded pack; when another pack is loaded, the page names the pack it replaces before you run. On Enterprise, the **Portfolio** card compares the readiness of your customer tenants on one benchmark, from the newest saved assessment of each tenant. It is collapsed until you open it; click **Load portfolio** to read the saved assessments of the tenants.
 
 ## Related pages
 

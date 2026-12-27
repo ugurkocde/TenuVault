@@ -1,5 +1,5 @@
 import type { LicenseStatus } from "../../shared/ipc"
-import { allows, FEATURE_PLAN, type Feature, type Plan } from "../../shared/plans"
+import { allows, allowsAuditLog, FEATURE_PLAN, type Feature, type Plan } from "../../shared/plans"
 import { useSelectedTenant } from "~/contexts/TenantContext"
 import { tenantLicense, tenantPlan, useLicense } from "./license"
 
@@ -44,7 +44,7 @@ export function anyTenantIncludes(status: LicenseStatus | null, signedInTenantId
   if (!status) return undefined
   const included = status.tenants.some((tenant) => {
     const plan = tenantPlan(tenant)
-    return plan !== null && allows(plan, feature)
+    return feature === "auditLog" ? allowsAuditLog(plan, tenant.auditLog) : plan !== null && allows(plan, feature)
   })
   if (included) return true
   if (!signedInTenantIds) return undefined
@@ -58,8 +58,8 @@ export function anyTenantIncludes(status: LicenseStatus | null, signedInTenantId
  * the features. Otherwise the feature of the lowest plan that includes any of them, so the badge
  * names the cheapest way in. A plan that cannot be used (null) includes none of them.
  */
-export function entryBadgeFeature(plan: Plan | null | undefined, features: readonly Feature[]): Feature | null {
+export function entryBadgeFeature(plan: Plan | null | undefined, features: readonly Feature[], auditLog?: false): Feature | null {
   if (plan === undefined || features.length === 0) return null
-  if (plan !== null && features.some((feature) => allows(plan, feature))) return null
+  if (plan !== null && features.some((feature) => feature === "auditLog" ? allowsAuditLog(plan, auditLog) : allows(plan, feature))) return null
   return features.find((feature) => FEATURE_PLAN[feature] === "pro") ?? features[0]!
 }

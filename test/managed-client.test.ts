@@ -1,3 +1,6 @@
+import { auditFacts, auditCoverage } from "../src/main/api/audit-coverage"
+import { auditActions } from "../src/shared/audit-coverage"
+import { AuditSink } from "../src/main/api/audit-sink"
 import { randomUUID } from "node:crypto"
 import { it, expect, vi } from "vitest"
 import { ManagedConnections, managedKey, serviceFailure } from "../src/main/managed-backup/client"
@@ -79,4 +82,118 @@ it("reports long pipe contention as busy and permits a later read without discon
     expect(await client.connectedStatus(tenant, null)).toMatchObject({ revision: 1 })
     expect(serviceFailure(1).message).toContain("Cannot reach")
   } finally { vi.useRealTimers() }
+})
+
+it("shares one audit status read and returns unknown after three seconds", async () => {
+  vi.useFakeTimers()
+  try {
+    const store = memoryStore()
+    store.set(managedKey(tenant), "yes")
+    const send = vi.fn(() => new Promise<never>(() => {}))
+    const client = new ManagedConnections(store, "", "1", send)
+    const reads = [client.auditStatus(tenant, null), client.auditStatus(tenant, null)]
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(await Promise.all(reads)).toEqual([null, null])
+    expect(send).toHaveBeenCalledTimes(1)
+  } finally { vi.useRealTimers() }
+})
+
+it.each([[3, 0], [3, 3], [4, 0]] as const)("disconnect %i after a full copy with %i waiting", async (code, count) => {
+  const store = memoryStore()
+  store.set(managedKey(tenant), "yes")
+  const time = "2025-01-01T00:00:00.000Z"
+  let online = true
+  const client = new ManagedConnections(store, "", "1", async () => {
+    if (!online) throw serviceFailure(code)
+    return { status: { revision: 1, serviceVersion: "1", protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA,
+      account: "tvlocal-" + tenant, auditPending: count, auditLatest: time } as ManagedStatus }
+  })
+  const sink = new AuditSink({ store, bind: () => undefined, transport: async () => { throw Error() },
+    serviceStatus: id => client.auditStatus(id, null), serviceCopy: () => time })
+  const read = async () => auditCoverage([], await sink.coverage(tenant, "tvlocal-" + tenant))
+  const before = await read()
+  expect(auditActions(before)).toEqual(count ? ["recover"] : [])
+  online = false
+  const after = await read()
+  const lost = code === 4 || count > 0
+  expect(after).toEqual({ ...before, service: { ...before.service, connected: false, readable: false },
+    knownGaps: lost ? [{ source: "service", count: code === 4 ? null : count, range: null, noticed: expect.any(String), id: expect.any(String) }] : [] })
+  expect(auditActions(after)).toEqual(lost ? ["accept"] : [])
+  expect(await read()).toEqual(after)
+})
+
+it("detects a replacement and keeps each operator's copy separate", async () => {
+  for (const copy of ["2025-02-01", "2099-01-01", null]) {
+    const store = memoryStore()
+    const facts = auditFacts(store)
+    facts.observe(tenant, { auditInstance: "a", auditPending: 3 })
+    facts.observe(tenant, { account: "tvlocal-" + tenant, auditInstance: "b", auditPending: 0, auditLatest: "2025-01-01" })
+    const sink = new AuditSink({ store, bind: () => undefined, transport: async () => { throw Error() },
+      serviceStatus: async () => ({ auditPending: 0 }), serviceCopy: () => copy })
+    const block = auditCoverage([], await sink.coverage(tenant, "tvlocal-" + tenant))
+    const copied = copy === "2025-02-01"
+    expect(block.service).toEqual({ connected: true, readable: true, firstSeen: expect.any(String), confirmed: expect.any(String),
+      storage: "tvlocal-" + tenant, storageDiffers: false, waiting: 0, lastDelivered: "2025-01-01", lastCopy: copied ? copy : null })
+    expect(block.knownGaps).toMatchObject([{ source: "service", count: 3 }])
+    expect(auditActions(block)).toEqual(copied ? ["accept"] : ["copy", "accept"])
+  }
+})
+
+it.each([["azure", "tvlocal-" + tenant, false], ["tvlocal-" + tenant, "azure", false],
+  ["tvlocal-" + tenant, "tvlocal-" + tenant, true], ["azure", "other", false]] as const)(
+  "uses service storage %s with profile %s for the copy action", async (account, profile, copy) => {
+    const store = memoryStore()
+    auditFacts(store).observe(tenant, { account, auditPending: 0 })
+    const sink = new AuditSink({ store, bind: () => undefined, transport: async () => { throw Error() },
+      serviceStatus: async () => ({ account, auditPending: 0 }) })
+    const block = auditCoverage([], await sink.coverage(tenant, profile))
+    expect(block.service).toMatchObject({ storage: account, storageDiffers: account !== profile })
+    expect(block.service?.lastCopy).toBe(account.startsWith("tvlocal-") ? null : undefined)
+    expect(auditActions(block)).toEqual(copy ? ["copy"] : [])
+  })
+
+it("records uncopied local delivery on service replacement even with an empty queue", () => {
+  const facts = auditFacts(memoryStore())
+  const account = "tvlocal-" + tenant
+  facts.observe(tenant, { account, auditInstance: "a", auditLatest: "2026-01-02", auditPending: 0 })
+  facts.observe(tenant, { account, auditInstance: "b", auditPending: 0 }, "2026-01-01")
+  expect(facts.gaps(tenant)).toMatchObject([{ source: "service", count: null }])
+})
+
+it("marks prior use on upgrade and stops showing accepted service damage in settings", async () => {
+  const store = memoryStore()
+  store.set(managedKey(tenant), "yes")
+  const time = "2026-01-02T00:00:00Z"
+  const client = new ManagedConnections(store, "", "1", async () => ({ status: {
+    account: "store", revision: 1, serviceVersion: "1", protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA,
+    auditPending: 0, auditFailure: { source: "windows-service", count: 2, first: time, last: time },
+    auditGaps: [{ source: "device", count: null, id: "damage", noticed: time, range: null }],
+  } as ManagedStatus }))
+  const facts = auditFacts(store)
+  expect((await client.auditStatus(tenant, null))?.auditFailure?.count).toBe(2)
+  expect(facts.service(tenant)?.inUseBefore).toBe(true)
+  facts.accept(tenant, facts.gaps(tenant), "Alex")
+  const next = await client.auditStatus(tenant, null)
+  expect(next?.auditFailure).toBeUndefined()
+  expect(next?.auditGaps).toEqual([])
+  expect(facts.gaps(tenant)).toHaveLength(2)
+})
+
+it("ignores cancelled joins and observes the first committed service connection", async () => {
+  const store = memoryStore()
+  const status = { revision: 1, serviceVersion: "1", protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA,
+    auditPending: 2 } as ManagedStatus
+  const client = new ManagedConnections(store, "", "1", async () => ({ status }))
+  const facts = auditFacts(store)
+  await client.request(tenant, { action: "read" }, null)
+  client.preview(tenant, randomUUID(), "cancelled")
+  expect(facts.service(tenant)).toBeUndefined()
+  const response = await client.request(tenant, { action: "read" }, null)
+  client.connect(tenant, response.status)
+  expect(store.get(managedKey(tenant))).toBe("yes")
+  expect(facts.service(tenant)).toMatchObject({ connected: true, waiting: 2 })
+  expect(facts.service(tenant)?.inUseBefore).toBeUndefined()
+  client.disconnect(tenant)
+  await client.request(tenant, { action: "read" }, null)
+  expect(facts.service(tenant)?.connected).toBe(false)
 })

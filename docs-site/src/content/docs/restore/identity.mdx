@@ -9,7 +9,7 @@ Restore supported [Conditional Access policies, named locations and authenticati
 
 ## Automatic enrollment
 
-With Pro or MSP, a signed-in admin can restore the MDM or MAM user scope on the original policy. [Add the extra delegated permission](/security/permissions/#entra-id) first. App-only connections cannot restore these policies.
+With Pro or Enterprise, a signed-in admin can restore the MDM or MAM user scope on the original policy. [Add the extra delegated permission](/security/permissions/#entra-id) first. App-only connections cannot restore these policies.
 
 In the backup’s **Restore** tab, expand **MDM enrollment policies** or **MAM enrollment policies** and choose **Review this configuration**. Allow removal if the restore will remove groups. Choose **Preview exact changes**, check who can enroll and select **Confirm and restore this policy**. This changes only the scope and its selected groups. TenuVault compares the service URLs and the MDM setting for enrollment during registration and leaves them unchanged.
 
@@ -17,7 +17,7 @@ When switching from **All** to **Selected**, TenuVault verifies every group, set
 
 ## Groups
 
-Directory restore for Entra ID groups is included in TenuVault Pro and MSP. Open **Settings** > **Services and permissions** > **Entra ID** and expand **Areas and access** to enable **Groups** and review its restore permissions.
+Directory restore for Entra ID groups is included in TenuVault Pro and Enterprise. Open **Settings** > **Services and permissions** > **Entra ID** and expand **Areas and access** to enable **Groups** and review its restore permissions.
 
 In the backup's **Restore** tab, eligible group rows say **Groups are restored one at a time in a review step.** Select **Review this group** to open the review for that group. The review has two steps, **Bring back** the group and then **Members and owners**. Select **Preview directory changes** to list each change as a plain sentence. Each row has one **Approve** checkbox, and the **This approves** list under it names everything that approval covers. A blocked row shows its reason and has no checkbox. There is no approve-all. **Details** holds the technical values. When a fully approved step finishes, the review moves to the next step.
 
@@ -58,7 +58,7 @@ On the **Choose what to restore** step, the top of the backup's item list shows 
 
 Each item shows its state and one action. A user or group in the recycle bin shows the days left and **Restore**. A missing one shows **Recreate**. One that was recreated under a new ID shows **Review memberships**. A missing device shows **Confirm device**, and a matched one shows **Review groups**. The action opens the same guided review inline. An item TenuVault cannot check shows **Could not be checked** and has no action.
 
-The overview only reads. It lists up to 5,000 objects per type and says when the list is cut off. It is included in TenuVault Pro and MSP, like directory restore.
+The overview only reads. It lists up to 5,000 objects per type and says when the list is cut off. It is included in TenuVault Pro and Enterprise, like directory restore.
 
 ### Device matching
 

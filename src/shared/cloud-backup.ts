@@ -10,7 +10,7 @@ import { describeSchedule, normalizeSchedule, upcomingSlots, VALID_TIME } from "
  * can show where backups run, when the next one is due, and how the last one ended.
  */
 
-import { allows, type Plan } from "./plans"
+import { allowsAuditLog, type Plan } from "./plans"
 
 type CloudRecurrence = Pick<ScheduleInput, "frequency" | "time" | "times" | "weekday" | "weekdays" | "intervalHours" | "monthDay">
 
@@ -257,6 +257,7 @@ export function cloudSetupCommand(options: CloudRecurrence & {
   scope: "everything" | "policies"
   /** Omit for scripts without the archive switch. Null means the current plan is unknown. */
   plan?: Plan | null
+  auditLog?: false
   /**
    * Change reports by email through the notification watcher, when the admin chose a level in this
    * hand-off. Left out, the command carries no change report parameter, so a rerun keeps the
@@ -302,7 +303,7 @@ export function cloudSetupCommand(options: CloudRecurrence & {
   if (name && reportOn) parts.push(`-TenantName '${name.replace(/'/g, "''")}'`)
   const { plan } = options
   if (plan !== undefined) {
-    const archiveIntuneAudit = plan !== null && allows(plan, "auditLog")
+    const archiveIntuneAudit = allowsAuditLog(plan, options.auditLog)
     parts.push(archiveIntuneAudit ? "-ArchiveIntuneAudit" : "-ArchiveIntuneAudit:$false")
   }
   parts.push("-GrantGraphRoles")

@@ -63,7 +63,7 @@ describe("dashboard trial card", () => {
   it("offers the trial to an eligible Community tenant with neutral copy", async () => {
     await render()
     expect(container.textContent).toContain(title)
-    expect(container.textContent).toContain("Pro adds daily backups, full restore, replace in place, drift revert, Azure storage, the audit log and white-label PDF reports.")
+    expect(container.textContent).toContain("Pro adds daily backups, full restore, replace in place, drift revert, Azure storage and white-label PDF reports.")
     expect(container.textContent).toContain("Nothing in Community changes. When the trial ends, this tenant continues on Community Free unless another tenant uses Community by then, in which case it needs a license; backups and settings are kept.")
     expect([...container.querySelectorAll("button")].map(b => b.textContent)).toEqual(["Start free trial", "Not now"])
   })

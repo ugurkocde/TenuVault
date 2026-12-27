@@ -162,7 +162,7 @@ In Codex, check the session's enabled plugins and tools as well as the `tenuvaul
 | A configuration edit went wrong | Quit the client. Before editing an existing config, TenuVault saves the previous file beside it with the suffix `.tenuvault.bak`. Compare the files before restoring the backup. It can contain credentials for other servers. |
 | **Test local server** works but the client has no tools | Confirm the native install prompt, check client policy and restart the client. Some clients cache tool lists. The test only checks the bridge and local server. |
 | A tenant is missing or a call needs sign-in | Check **Shared tenants**, the account, storage and [plan coverage](/licensing/) in TenuVault. To change the selection, turn off Local MCP first. Supply the tenant ID explicitly when sharing several tenants. |
-| A restore request timed out | Check **Pending approvals**, **Recent activity** and the [audit log](/audit-log/) before making another request. A client timeout can occur while TenuVault is still waiting or executing. |
+| A restore request timed out | Check **Pending approvals**, **Recent activity** and the [audit trail](/audit-log/) before making another request. A client timeout can occur while TenuVault is still waiting or executing. |
 
 ### Can I use ordinary ChatGPT chat?
 

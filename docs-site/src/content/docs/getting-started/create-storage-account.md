@@ -44,7 +44,7 @@ The script creates `audit-logs` and also creates `intune-backups` and `intune-ba
 
 ## Immutable storage
 
-Azure backups on Pro and MSP can use a time-based Azure policy to protect backup versions from deletion, including after a compromised account or an accidental cleanup. Enable it before the first backup. Use Az.Storage 4.1.0 or later and a StorageV2 account with hierarchical namespace, NFS and SFTP disabled.
+Azure backups on Pro and Enterprise can use a time-based Azure policy to protect backup versions from deletion, including after a compromised account or an accidental cleanup. Enable it before the first backup. Use Az.Storage 4.1.0 or later and a StorageV2 account with hierarchical namespace, NFS and SFTP disabled.
 
 ```powershell
 ./New-TenuVaultStorage.ps1 -AdminGroupId 00000000-0000-0000-0000-000000000000 -Location westeurope -Immutable -ImmutableDays 90
@@ -58,7 +58,7 @@ Azure bills for stored versions. TenuVault keeps an entire backup while any of i
 
 ## Optional: let the Backup Reader write backups
 
-This section is only for tenants that use the optional [Backup Reader](/backups/backup-reader/) (Pro and MSP): a separate, read-only app registration that keeps scheduled backups running when Conditional Access sign-in frequency ends the admin's session. The Intune administrator will ask you for this after an Entra administrator has created the reader, and will give you its **application (client) ID**. Run the Backup Reader setup first; without the app registration there is nothing to assign the role to, and the script stops with that message.
+This section is only for tenants that use the optional [Backup Reader](/backups/backup-reader/) (Pro and Enterprise): a separate, read-only app registration that keeps scheduled backups running when Conditional Access sign-in frequency ends the admin's session. The Intune administrator will ask you for this after an Entra administrator has created the reader, and will give you its **application (client) ID**. Run the Backup Reader setup first; without the app registration there is nothing to assign the role to, and the script stops with that message.
 
 You need **Owner**, or **Contributor** plus **User Access Administrator**, on the storage account's resource group, the same roles as for the rest of the script. User Access Administrator alone is not enough: it covers creating the custom role definition and assigning it, but creating the container, turning on versioning and setting the lifecycle rule are storage management operations that need Contributor (or Owner, which includes both). If you use PIM, activate the roles before you run the script.
 
@@ -116,7 +116,7 @@ Backups store tenant configuration as JSON files, so most tenants store a modest
 * **Container-level immutability policies and legal holds** also stop the cleanup of expired backups. TenuVault keeps those backups and says so in the backup log. Use the version-level policy described in [Immutable storage](#immutable-storage) instead.
 * **Lifecycle management rules** that move backup blobs to Cool, Cold or Archive, or that delete them, fight with TenuVault retention and can remove files a backup still lists. Let TenuVault decide what to delete.
 * A **CannotDelete** resource lock is compatible and recommended: it blocks deleting the storage account itself, while blob writes and deletes continue normally.
-* Backups are stored as plain JSON policies, protected by Azure encryption at rest and these role assignments, and audit log events are plain JSON too. Everyone who can read the containers can read the backups, including the plain-text values of secret OMA-URI settings, and everyone who can write to `intune-backups` is trusted like an Intune admin, because a restore writes what it finds there. Keep the roles above limited to the admin group. See [Backups in Azure](/security/encryption/#backups-in-azure).
+* Backups are stored as plain JSON policies, protected by Azure encryption at rest and these role assignments, and audit trail events are plain JSON too. Everyone who can read the containers can read the backups, including the plain-text values of secret OMA-URI settings, and everyone who can write to `intune-backups` is trusted like an Intune admin, because a restore writes what it finds there. Keep the roles above limited to the admin group. See [Backups in Azure](/security/encryption/#backups-in-azure).
 
 ## After the account exists
 

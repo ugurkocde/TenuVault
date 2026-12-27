@@ -162,6 +162,11 @@ describe("cloudSetupCommand", () => {
     expect(cloudSetupCommand({ ...base, plan })).toContain(`${flag} -GrantGraphRoles`)
   })
 
+  it("omits audit archiving for restricted Pro but keeps it for Enterprise", () => {
+    expect(cloudSetupCommand({ ...base, plan: "pro", auditLog: false })).toContain("-ArchiveIntuneAudit:$false -GrantGraphRoles")
+    expect(cloudSetupCommand({ ...base, plan: "msp", auditLog: false })).toContain("-ArchiveIntuneAudit -GrantGraphRoles")
+  })
+
   it("keeps the old command for scripts without the archive switch", () => {
     expect(cloudSetupCommand(base)).not.toContain("-ArchiveIntuneAudit")
   })

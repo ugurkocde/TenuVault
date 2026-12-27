@@ -1,3 +1,4 @@
+import { POST as stats } from "../src/portal/app/api/audit/stats/route"
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { POST as exportLogs } from '../src/portal/app/api/audit/export/route'
 import { POST as queryLogs } from '../src/portal/app/api/audit/logs/route'
@@ -25,7 +26,7 @@ function storage(entries: AuditLogEntry[]) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input))
     if (url.hostname === 'login.microsoftonline.com') return Response.json({ access_token: 'storage-token' })
-    if (url.searchParams.get('comp') === 'list') return new Response(url.searchParams.get('prefix')!.includes('20260924')
+    if (url.searchParams.get('comp') === 'list') return new Response((!url.searchParams.get('prefix') || url.searchParams.get('prefix')!.includes('20260924'))
       ? '<Blobs><Blob><Name>day.json</Name></Blob></Blobs><NextMarker></NextMarker>' : '<Blobs />')
     return Response.json({ entries })
   }))
@@ -62,18 +63,19 @@ describe('own-operation history exports', () => {
   })
 
   it('keeps only the requested tenant and older unstamped entries of its own storage', () => {
-    expect(entriesForTenant(history(), TENANT).map(e => e.id)).toEqual(['mine', 'legacy'])
-    expect(entriesForTenant(history(), OTHER.toUpperCase()).map(e => e.id)).toEqual(['theirs', 'legacy'])
+    expect(entriesForTenant(history(), TENANT, true).map(e => e.id)).toEqual(['mine', 'legacy'])
+    expect(entriesForTenant(history(), TENANT).map(e => e.id)).toEqual(['mine'])
+    expect(entriesForTenant(history(), OTHER.toUpperCase()).map(e => e.id)).toEqual(['theirs'])
   })
 
   it('states the history scope, completeness and redaction in both formats', () => {
     const meta = { tenantId: TENANT, exportedAt: '2026-09-30T00:00:00Z', filter, pendingCount: 2 }
     const json = JSON.parse(auditExportJSON(history(), meta))
     expect(json).toMatchObject({ notice: OWN_OPERATION_NOTICE, tenantId: TENANT, count: 3 })
-    expect(json.completeness).toContain('2 recorded events are still waiting')
+    expect(json.Coverage.desktopWaiting).toBe(2)
     const csv = auditExportCSV(history(), { ...meta, pendingCount: null })
     expect(csv).toContain('not a complete Microsoft tenant audit')
-    expect(csv).toContain('could not be counted')
+    expect(csv).toContain('Desktop queue: count unknown.')
     expect(csv).not.toContain(JWT)
   })
 })
@@ -85,7 +87,7 @@ describe('own-operation history routes', () => {
     expect(response.status).toBe(200)
     const json = await response.json()
     expect(json.notice).toBe(OWN_OPERATION_NOTICE)
-    expect(json.logs.map((e: AuditLogEntry) => e.id)).toEqual(['mine', 'legacy'])
+    expect(json.logs.map((e: AuditLogEntry) => e.id)).toEqual(['mine'])
     expect(JSON.stringify(json)).not.toContain(JWT)
     expect(JSON.stringify(json)).not.toContain('storage-token')
   })
@@ -105,14 +107,130 @@ describe('own-operation history routes', () => {
     storage(history())
     queueEvent('store', entry('pending'))
     const csv = await (await exportLogs(new NextRequest('http://tenuvault.internal/api/audit/export', { method: 'POST', body: body({ exportOptions: { format: 'csv', filter } }) }))).text()
-    expect(csv).toContain('1 recorded events are still waiting')
+    expect(csv).toContain('Desktop queue: 1 waiting.')
   })
 
   it('pages this tenant only in the history view', async () => {
     storage(history())
     const response = await queryLogs(new NextRequest('http://tenuvault.internal/api/audit/logs', { method: 'POST', body: body({ filter: { ...filter, limit: 1, offset: 1 } }) }))
     const json = await response.json()
-    expect(json.data.map((e: AuditLogEntry) => e.id)).toEqual(['legacy'])
+    expect(json.data.map((e: AuditLogEntry) => e.id)).toEqual([])
     expect(JSON.stringify(json.data)).not.toContain('clientSecret":"shh')
   })
+})
+
+it('separates unassigned counts from both tenant summaries without exposing their details', async () => {
+  storage(history())
+  for (const tenantId of [TENANT, OTHER]) {
+    const response = await stats(new NextRequest('http://tenuvault.internal/api/audit/stats', { method: 'POST', body: body({ tenantId, filter }) }))
+    const { data } = await response.json()
+    expect(data).toMatchObject({ totalEvents: 1, unassignedCount: 1 })
+    expect(JSON.stringify(data)).not.toContain('legacy')
+  }
+})
+
+it('matches review and operation filters before paging and includes filter provenance in both formats', async () => {
+  storage([...history(), entry('review', { severity: AuditSeverity.WARNING })])
+  const request = (path: string, extra: object) => new NextRequest('http://tenuvault.internal/api/audit/' + path,
+    { method: 'POST', body: body(extra) })
+  const scope = { ...filter, needsReview: true, searchQuery: 'review' }
+  const logs = await queryLogs(request('logs', { filter: { ...scope, limit: 1 } }))
+  expect((await logs.json()).data.map((row: AuditLogEntry) => row.id)).toEqual(['review'])
+  const unrelated = await queryLogs(request('logs', { filter: { ...filter, operationId: 'unrelated' } }))
+  expect((await unrelated.json()).data).toEqual([])
+  for (const format of ['json', 'csv']) {
+    const response = await exportLogs(request('export', { exportOptions: { format, filter: scope } }))
+    const result = await response.text()
+    expect(result).toContain('needsReview')
+    expect(result).toContain('searchQuery')
+    expect(result).toContain('review')
+    expect(result).not.toContain('legacy')
+    expect(result).not.toContain('theirs')
+  }
+})
+
+it('keeps unstamped local history while isolating same-ID entries across tenants', async () => {
+  const { AuditStorageService } = await import('../src/portal/lib/audit/storage')
+  storage([history()[1]!, ...history().map(row => ({ ...row, id: row.id === 'mine' ? 'theirs' : row.id }))])
+  const local = new AuditStorageService({ storageAccountName: 'tvlocal-' + TENANT, accessToken: '' })
+  const shared = new AuditStorageService({ storageAccountName: 'store', accessToken: '' })
+  const scope = { tenantId: TENANT, ...filter }
+  expect((await local.queryLogs(scope)).map(row => row.id)).toEqual(['theirs', 'legacy'])
+  expect((await shared.queryLogs(scope)).map(row => row.user.tenantId)).toEqual([TENANT])
+  expect((await shared.queryLogs({ ...scope, tenantId: OTHER })).map(row => row.user.tenantId)).toEqual([OTHER])
+})
+
+it("lists unstamped history outside the filter separately, even without an actor", async () => {
+  const legacy = entry("older", { timestamp: "2019-01-01T00:00:00Z" })
+  Reflect.deleteProperty(legacy, "user")
+  storage([...history(), legacy])
+  const request = (unassigned: boolean) => queryLogs(new NextRequest("http://tenuvault.internal/api/audit/logs", {
+    method: "POST", body: body({ unassigned, filter }),
+  })).then(response => response.json())
+  expect((await request(false)).data.map((row: AuditLogEntry) => row.id)).toEqual(["mine"])
+  expect((await request(true)).data.map((row: AuditLogEntry) => row.id)).toEqual(["legacy", "older"])
+})
+
+it.each(["json", "csv"])("describes excluded and incomplete entries in %s", async format => {
+  const rows = history()
+  rows[0]!.job = { detailsIncomplete: true } as AuditLogEntry["job"]
+  storage(rows)
+  const response = await exportLogs(new NextRequest("http://tenuvault.internal/api/audit/export", {
+    method: "POST", body: body({ exportOptions: { format, filter } }),
+  }))
+  const text = await response.text()
+  expect(text).toContain("Coverage")
+  expect(text).toMatch(/(?:unassignedExcluded|Entries without a tenant excluded).{1,12}1/)
+  expect(text).toMatch(/(?:incompleteDetails|Entries with incomplete details).{1,12}1/)
+  expect(text).toContain("does not certify")
+})
+
+it("keeps the original CSV columns after a blank line and normalizes success", () => {
+  const csv = auditExportCSV([entry("one"), entry("two", { details: { outcome: "succeeded" } })],
+    { tenantId: TENANT, exportedAt: "2026-09-30T00:00:00Z", filter, pendingCount: 0 })
+  expect(csv.replaceAll('"', "")).toContain("\r\n\r\nTimestamp,Operation,Event type,Actor,Affected scope,Outcome,Severity,Correlation ID,Details,Event ID")
+  expect(csv.match(/Succeeded/g)).toHaveLength(2)
+})
+
+it("returns the same Coverage for MCP and desktop without a verdict", async () => {
+  const { executionMetadata } = await import("../src/main/api/execution-metadata")
+  storage(history())
+  const read = async () => (await queryLogs(new NextRequest("http://tenuvault.internal/api/audit/logs", { method: "POST", body: body({ filter }) }))).json()
+  const page = await read()
+  const mcp = await executionMetadata.run({ trigger: "mcp" }, read)
+  expect(mcp.Coverage).toEqual({ ...page.Coverage, desktopWaiting: null })
+  expect(mcp.Coverage.unassignedExcluded).toBe(1)
+  expect(mcp).not.toHaveProperty("completeness")
+})
+
+it("reads the linked cloud status in page and exports and clears the notice after recovery", async () => {
+  const { AuditSink, setMainAuditSink } = await import("../src/main/api/audit-sink")
+  const { memoryStore } = await import("./helpers")
+  const store = memoryStore()
+  store.set("renderer.tenuvault_cloud_backup_" + TENANT, JSON.stringify({ tenantId: TENANT, linked: true, storageAccount: "store" }))
+  setMainAuditSink(new AuditSink({ store, bind: () => undefined, transport: async () => { throw new Error() } }))
+  let pending = 3
+  storage([])
+  const base = fetch
+  vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) => String(url).includes("cloud-backup-status-")
+    ? Response.json({ Source: "TenuVault Cloud Backup", TenantId: TENANT, AuditCapability: true, AuditPending: pending })
+    : base(url, init))
+  try {
+    const read = async () => (await queryLogs(new NextRequest("http://tenuvault.internal/api/audit/logs", { method: "POST", body: body({ filter }) }))).json()
+    expect((await read()).Coverage.cloud).toMatchObject({ readable: true, waiting: 3 })
+    for (const format of ["csv", "json", "pdf"]) {
+      const result = await exportLogs(new NextRequest("http://tenuvault.internal/api/audit/export", { method: "POST", body: body({ exportOptions: { format, filter } }) }))
+      expect(await result.text()).toMatch(/waiting.{1,12}3|at least 3 waiting/)
+    }
+    pending = 0
+    expect((await read()).Coverage.cloud.waiting).toBe(0)
+  } finally { setMainAuditSink(undefined) }
+})
+
+it.each([51, 52, 500])("reports more entries without inventing gaps in a healthy Azure list of %i", async count => {
+  storage(Array.from({ length: count }, (_, index) => entry(String(index))))
+  const result = await (await queryLogs(new NextRequest("http://tenuvault.internal/api/audit/logs", { method: "POST",
+    body: body({ filter: { ...filter, limit: 51, offset: 0 }, pageSize: 50 }) }))).json()
+  expect(result.Coverage.knownGaps).toEqual([])
+  expect(result.moreEntries).toBe(true)
 })

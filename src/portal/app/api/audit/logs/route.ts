@@ -1,7 +1,10 @@
+import { cloudAuditReader } from "../../../../../main/api/audit-cloud"
+import { operationAudit } from "../../../../../main/api/operation-audit"
 import { executionMetadata } from "../../../../../main/api/execution-metadata"
 import { LOCAL_STORAGE_PREFIX } from "../../../../../shared/constants"
 import { isGuid } from "../../../../../shared/security"
 import { mainAuditSink } from "../../../../../main/api/audit-sink"
+import { auditCoverage } from "../../../../../main/api/audit-coverage"
 import { pendingEvents, auditOutboxIsDurable } from "~/lib/audit/outbox"
 import { type NextRequest, NextResponse } from "next/server"
 import { AuditStorageService, AuditRangeError } from "~/lib/audit/storage"
@@ -39,12 +42,13 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
     const { 
-      tenantId, 
+      tenantId: requestedTenant,
       appId, 
       clientSecret, 
       storageAccountName,
       filter
     } = body
+    const tenantId = typeof requestedTenant === "string" ? requestedTenant.toLowerCase() : ""
 
     const local = typeof storageAccountName === "string" && storageAccountName.startsWith(LOCAL_STORAGE_PREFIX)
     if (!tenantId || (!local && (!appId || !clientSecret)) || !storageAccountName) {
@@ -59,6 +63,20 @@ export async function POST(request: NextRequest) {
 
     account = storageAccountName
     tenant = tenantId.toLowerCase()
+    const mcp = executionMetadata.getStore()?.trigger === "mcp"
+    if (body.acceptGaps) {
+      const sink = mainAuditSink()
+      if (mcp || !sink) return NextResponse.json({ error: "Unavailable" }, { status: 403 })
+      const record = operationAudit(tenant, "Accept audit gap")
+      try {
+        const count = sink.accept(tenant, body.acceptGaps)
+        if (count) record("succeeded", { count })
+      } catch {
+        // The API host records and groups failed acceptance attempts.
+        return NextResponse.json({ error: "Unavailable" }, { status: 409 })
+      }
+      return NextResponse.json({ success: true })
+    }
     // Get access token for Azure Storage
     const accessToken = await getAccessToken(tenantId, appId ?? "", clientSecret ?? "")
 
@@ -69,12 +87,16 @@ export async function POST(request: NextRequest) {
     })
 
     // Parse filter parameters
-    const mcp = executionMetadata.getStore()?.trigger === "mcp"
+    if (body.unassigned === true) {
+      if (local || mcp) return NextResponse.json({ error: "Unavailable" }, { status: 403 })
+      const { rows, total, unreadable } = await storageService.unassignedHistory(filter?.offset ?? 0, filter?.limit ?? 100)
+      return NextResponse.json({ data: rows.map(redactAuditEntry), total, unreadable })
+    }
     const auditFilter: AuditLogFilter = {
       tenantId,
       startDate: filter?.startDate ? new Date(filter.startDate) : undefined,
       endDate: filter?.endDate ? new Date(filter.endDate) : undefined,
-      requireTenantStamp: mcp && !local || undefined,
+      requireTenantStamp: !local,
       action: mcp && typeof filter?.action === "string" ? filter.action : undefined,
       eventTypes: filter?.eventTypes as AuditEventType[],
       severities: filter?.severities as AuditSeverity[],
@@ -82,6 +104,8 @@ export async function POST(request: NextRequest) {
       userEmails: filter?.userEmails,
       resourceTypes: filter?.resourceTypes,
       resourceIds: filter?.resourceIds,
+      operationId: !mcp && typeof filter?.operationId === "string" ? filter.operationId : undefined,
+      needsReview: filter?.needsReview === true,
       results: filter?.results as AuditResult[],
       searchQuery: filter?.searchQuery,
       ipAddress: filter?.ipAddress,
@@ -93,15 +117,21 @@ export async function POST(request: NextRequest) {
     }
 
     // Query logs
-    const queued = mcp ? null : await storageService.retryPending(tenantId)
-    const pendingCount = mainAuditSink()?.pendingForStorage(account, tenant) ?? queued
-    const logs = await storageService.queryLogs(auditFilter)
+    const queued = mcp ? null : await storageService.retryPending(tenantId).catch(() => null)
+    const excluded = new Set<string>()
+    storageService.reportReadGaps = true
+    const logs = await storageService.queryLogs(auditFilter, excluded)
+    const coverage = await mainAuditSink()?.coverage(tenant, storageAccountName, cloudAuditReader(tenant, storageAccountName, accessToken)) ?? { pendingCount: queued }
+    const Coverage = auditCoverage(logs, { unassignedCount: excluded.size, ...storageService.auditRead, ...coverage })
 
     return NextResponse.json({
       success: true,
       data: logs.map(redactAuditEntry),
       count: logs.length,
-      pendingCount,
+      canReadUnassigned: !mcp && !local,
+      Coverage,
+      moreEntries: !mcp && Number.isSafeInteger(body.pageSize) && body.pageSize > 0
+        ? logs.length > body.pageSize : storageService.auditRead.partialRead,
       pendingDurable: auditOutboxIsDurable(),
       filter: auditFilter,
     })
@@ -112,7 +142,7 @@ export async function POST(request: NextRequest) {
     let pendingCount: number | null = null
     try {
       if (account) pendingCount = mainAuditSink()?.pendingForStorage(account, tenant) ??
-        pendingEvents(account).filter(entry => !entry.user.tenantId || entry.user.tenantId === tenant).length
+        pendingEvents(account).filter(entry => (account.startsWith(LOCAL_STORAGE_PREFIX) && !entry.user.tenantId) || entry.user.tenantId?.toLowerCase() === tenant).length
     } catch { /* Preserve unknown pending state. */ }
     return NextResponse.json(
       { error: "Internal server error while querying audit logs", pendingCount, pendingDurable: auditOutboxIsDurable() },

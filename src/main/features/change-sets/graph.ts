@@ -1,3 +1,4 @@
+import { rootMatches, type Json as PolicyValue } from "../../../shared/frameworks/policies"
 import { CreateRefusedError } from "../../../shared/intune/corporate-identifiers"
 import { fetchPrecondition } from "../../../shared/fetch-precondition"
 import { dispatchIdentityRestore } from "../../restore/dispatch"
@@ -6,7 +7,7 @@ import { readLive, type GraphCall } from "../../../portal/lib/policies/graph-res
 import { buildRestorePlan, buildUpdatePlan, resolveStep, writeBlocker } from "../../../shared/intune/restore-plan"
 import { restoreCapability, type IntuneType, type Item, type Json, type Step } from "../../../shared/intune/registry"
 import { isGraphId } from "../../../shared/security"
-import { withEmptyTexts, matchesProposed, operationFingerprint, sameAssignments, sanitizeSnapshot, type OperationAction } from "./model"
+import { snapshotHash, hashOf, withEmptyTexts, matchesProposed, operationFingerprint, sameAssignments, sanitizeSnapshot, type OperationAction } from "./model"
 
 /**
  * Graph access of the change-set engine: reading target state, writing one operation through
@@ -83,7 +84,7 @@ async function listAllFresh(graph: GraphCall, path: string): Promise<Item[]> {
 }
 
 /** Graph says the object does not exist: 404, or 400 ResourceNotFound as Settings Catalog answers reads and deletes. */
-const notFound = (response: { status: number; body: Item }): boolean => response.status === 404 || (response.status === 400 && /ResourceNotFound/i.test(JSON.stringify(response.body)))
+export const notFound = (response: { status: number; body: Item }): boolean => response.status === 404 || (response.status === 400 && /ResourceNotFound/i.test(JSON.stringify(response.body)))
 
 /** One GET; null on 404 (or the Settings Catalog 400 ResourceNotFound), GraphReadError otherwise. */
 export async function getOne(graph: GraphCall, path: string): Promise<Item | null> {
@@ -122,13 +123,86 @@ export interface Observation {
   redacted: boolean
   sameNameIds: string[]
   fingerprint: string
+  conflicts?: string[]
 }
 
+/** Access probe only. No fingerprint ever uses this partial page. The full
+ * conflict scan follows the backup and each create gets a fresh listing. */
+export async function checkListingAccess(graph: GraphCall, type: IntuneType) {
+  const response = await graph("GET", type.path + "?$select=id&$top=1")
+  if (response.status !== 200 || !Array.isArray(response.body.value)) {
+    throw new GraphReadError(graphMessage(response.body, response.status), response.status)
+  }
+}
+
+export type VerifiedPolicies = Map<string, { hash: string; before: Item | null }>
+
 /** Reads what one operation would change in the target and fingerprints it. */
-export async function observe(graph: GraphCall, type: IntuneType, operation: { action: OperationAction; targetId: string | null; name: string }, memo?: ListingMemo): Promise<Observation> {
+export async function observe(graph: GraphCall, type: IntuneType, operation: { action: OperationAction; targetId: string | null; name: string }, memo?: ListingMemo, cisCreate?: Item | null, verified?: VerifiedPolicies): Promise<Observation> {
   if (operation.action === "create") {
-    const ids = await sameNameIds(graph, type, operation.name, memo)
-    return { snapshot: null, redacted: false, sameNameIds: ids, fingerprint: operationFingerprint("create", { snapshot: null, sameNameIds: ids }) }
+    if (!cisCreate) {
+      const ids = await sameNameIds(graph, type, operation.name, memo)
+      const fingerprint = operationFingerprint("create", { snapshot: null, sameNameIds: ids })
+      return { snapshot: null, redacted: false, sameNameIds: ids, fingerprint }
+    }
+    const key = "cis-live-settings"
+    let policies = memo?.get(key)
+    if (!policies) {
+      policies = (async () => {
+        const listed = await listAll(graph, type.path + "?$select=id,name", memo)
+        const result: Item[] = []
+        for (let i = 0; i < listed.length; i += 4) {
+          result.push(...await Promise.all(listed.slice(i, i + 4).map(async item => {
+            const live = typeof item.id === "string" && isGraphId(item.id) && await readCurrent(graph, type, item.id)
+            if (!live || !Array.isArray(live.settings)) throw new GraphReadError("The target tenant could not be read.", 409)
+            return live
+          })))
+        }
+        return result
+      })()
+      memo?.set(key, policies)
+    }
+    const wanted = (cisCreate.settings as Item[]).map(s => s.settingInstance as Item)
+    const relevant = (policy: Item) => (policy.settings as Item[]).some(s =>
+      wanted.some(w => w.settingDefinitionId === (s.settingInstance as Item).settingDefinitionId))
+    const matches = []
+    const scanned = await policies
+    const candidates = [...scanned]
+    // Filtered name lookups can page through every policy. A single fresh
+    // listing immediately before each create checks both names and new IDs.
+    // Only the post-backup scan may reuse its own listing.
+    const rows = await listAll(graph, type.path + "?$select=id,name", verified ? undefined : memo)
+    const known = new Set(scanned.map(row => String(row.id).toLowerCase()))
+    const named = new Set<string>()
+    const wantedName = operation.name.trim().toLowerCase()
+    for (const row of rows) {
+      if (!isGraphId(row.id) || typeof row.name !== "string") throw new GraphReadError("The target tenant could not be read.", 409)
+      const id = row.id.toLowerCase()
+      if (row.name.trim().toLowerCase() === wantedName) named.add(id)
+      if (verified && !known.has(id)) candidates.push({ id: row.id })
+    }
+    for (const candidate of candidates) {
+      const id = String(candidate.id)
+      const own = verified?.get(id.toLowerCase())
+      if (candidate.settings && !relevant(candidate) && !named.has(id.toLowerCase()) && !(own?.before && relevant(own.before))) continue
+      const current = verified ? await readCurrent(graph, type, id) : candidate
+      if (!current || !Array.isArray(current.settings) || !Array.isArray(current.assignments)) throw new GraphReadError("The target tenant could not be read.", 409)
+      let policy = current
+      if (own) {
+        if (snapshotHash(type, current) !== own.hash) throw new GraphReadError("The target tenant changed since your preview. Preview again before approving.", 409)
+        if (!own.before) { named.delete(id.toLowerCase()); continue }
+        policy = own.before
+      }
+      const settings = (policy.settings as Item[]).map(s => s.settingInstance as Item)
+        .filter(live => wanted.some(w => w.settingDefinitionId === live.settingDefinitionId))
+      if (!settings.length && !named.has(id.toLowerCase())) continue
+      const conflict = settings.some(live => wanted.some(w => w.settingDefinitionId === live.settingDefinitionId && !rootMatches(w as PolicyValue, live as PolicyValue)))
+      matches.push({ id, name: String(policy.name), hash: snapshotHash(type, policy), conflict })
+    }
+    matches.sort((a, b) => a.id.localeCompare(b.id))
+    const reviewedIds = [...named]
+    const base = operationFingerprint("create", { snapshot: null, sameNameIds: reviewedIds })
+    return { snapshot: null, redacted: false, sameNameIds: reviewedIds, fingerprint: hashOf({ fingerprint: base, matches }), conflicts: matches.filter(m => m.conflict).map(m => m.name) }
   }
   const live = await readCurrent(graph, type, operation.targetId!)
   if (!live) return { snapshot: null, redacted: false, sameNameIds: [], fingerprint: "missing" }
@@ -177,6 +251,7 @@ export async function writeOperation(
     assignments: Item[] | null
     current: Item | null
     assignmentBlockers?: () => Promise<string[]>
+    assignmentOnly?: boolean
     resumeAssignmentId?: string
   },
   onCreated: (id: string) => void,
@@ -205,6 +280,7 @@ export async function writeOperation(
   const finishAssignments = async (id: string, failure: string): Promise<WriteOutcome> => {
     const assigned = await assign(id)
     if (!assigned.ok && assigned.approval) return blocked(assigned, id, true)
+    if (!assigned.ok && input.assignmentOnly && assigned.rejected) return { state: "rejected", objectId: id, message: assigned.message, notSent: assigned.notSent }
     if (!assigned.ok) return { state: "unknown", objectId: id, message: `${failure}: ${assigned.notSent ? "Request not sent. " : ""}${assigned.message}` }
     return { state: "written", objectId: id }
   }

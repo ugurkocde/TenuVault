@@ -94,7 +94,7 @@ describe("benchmark names before and after the catalog loads", () => {
   it("states what a planned deployment does to new and existing policies", () => {
     const item = (action: "create" | "update", assignedExposure: boolean) => ({ policyIndex: 0, policyName: "P", action, targetId: null, targetName: null, findingKeys: [], assignedExposure, assignmentCount: assignedExposure ? 2 : 0 })
     expect(deploymentImpactText([item("create", false)])).toBe("Creates 1 new policy with no assignments: it takes no effect until an administrator assigns it in Intune. Assignments are never copied or changed by this flow.")
-    expect(deploymentImpactText([item("create", false), item("update", true), item("update", false)])).toBe("Creates 1 new policy with no assignments: it takes no effect until an administrator assigns it in Intune. Updates 2 existing tenant policies in place for the Different findings. 1 of them is assigned and keeps its assignments, so the change reaches those devices after apply. Assignments are never copied or changed by this flow.")
+    expect(deploymentImpactText([item("create", false), item("update", true), item("update", false)])).toBe("Creates 1 new policy with no assignments: it takes no effect until an administrator assigns it in Intune. Updates 2 existing tenant policies in place for the Different findings. 1 of them keeps its existing assignments. Verify device status in Intune. Assignments are never copied or changed by this flow.")
   })
 })
 

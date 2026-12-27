@@ -1,3 +1,7 @@
+import type { CloudBackupStatus } from "../../shared/cloud-backup"
+import { auditFacts } from "./audit-coverage"
+import type { RecordingFailure } from '~/lib/audit/types'
+import { LOCAL_STORAGE_PREFIX } from '../../shared/constants'
 import { randomUUID } from 'node:crypto'
 import { assertStorageAccountName } from '../../shared/storage-account'
 import { isGuid } from '../../shared/security'
@@ -5,7 +9,7 @@ import type { KeyValueStore } from '../storage/secure-store'
 import type { BackupRunIdentity } from '../backup/run-history'
 import { AuditEventType, AuditResult, AuditSeverity, type AuditJob, type AuditJobItem, type AuditLogEntry, type AuditUser, type CreateAuditLogInput } from '~/lib/audit/types'
 import { projectEntry, projectItem } from '~/lib/audit/projection'
-import { pendingEvents, queueEvent, queuedAccounts } from '~/lib/audit/outbox'
+import { quarantineDamagedEvents, moveEvent, pendingEvents, queueEvent, queuedAccounts, readyForDelivery } from '~/lib/audit/outbox'
 import { AuditStorageService } from '~/lib/audit/storage'
 import { executionMetadata } from './execution-metadata'
 
@@ -15,7 +19,14 @@ export interface AuditBinding {
   user: AuditUser
 }
 
+const awaitingStorage = 'awaiting-storage:'
+
 interface AuditSinkOptions {
+  serviceWorker?: boolean
+  facts?: ReturnType<typeof auditFacts>
+  actor?: (tenant: string) => AuditUser
+  serviceStatus?: (tenant: string) => Promise<Partial<import("../../shared/managed-backup").ManagedStatus> | null | undefined>
+  serviceCopy?: (tenant: string) => string | null | undefined
   store?: KeyValueStore
   bind: (tenant: string) => AuditBinding | undefined
   transport: (account: string, entry: AuditLogEntry) => Promise<AuditStorageService>
@@ -84,7 +95,9 @@ export class AuditSink {
   private retrying = false
   private readonly retryOffsets = new Map<string, number>()
 
+  private readonly facts
   constructor(private readonly options: AuditSinkOptions) {
+    this.facts = options.facts ?? auditFacts(options.store)
     this.checkpoints = this.load(JOURNAL, (value): value is Checkpoint => {
       const checkpoint = value as Partial<Checkpoint> | null
       return typeof checkpoint?.binding?.storageAccountName === 'string' && typeof checkpoint.entry?.id === 'string' &&
@@ -106,7 +119,8 @@ export class AuditSink {
       warning()
       if (raw != null) {
         try {
-          this.options.store?.set(`${key}.quarantine`, raw)
+          this.options.store?.set(`${key}.quarantine.${randomUUID()}`, raw)
+          this.facts.gap("device", "device", null)
           this.options.store?.delete(key)
         } catch { warning() }
       }
@@ -118,6 +132,11 @@ export class AuditSink {
     const binding = this.options.bind(tenant)
     if (binding) assertStorageAccountName(binding.storageAccountName)
     return binding
+  }
+
+  beforeSetup(tenant: string): AuditBinding | undefined {
+    if (!isGuid(tenant) || !this.options.actor) return
+    return { tenantId: tenant, storageAccountName: awaitingStorage + tenant.toLowerCase(), user: this.options.actor(tenant) }
   }
 
   private save(next: Record<string, Checkpoint>): void {
@@ -132,11 +151,65 @@ export class AuditSink {
       ...input, id: stamp?.id ?? randomUUID(), timestamp: stamp?.timestamp ?? new Date().toISOString(),
       result: input.result ?? AuditResult.SUCCESS, severity: input.severity ?? AuditSeverity.INFO,
       user: { ...binding.user, tenantId: binding.tenantId.toLowerCase() },
-      context: { ipAddress: 'unknown', userAgent: isMcp ? 'TenuVault Desktop (MCP)' : 'TenuVault Desktop', correlationId: isMcp ? mcpMeta?.correlationId : input.job?.operationId },
+      context: { ipAddress: 'unknown', userAgent: isMcp ? 'TenuVault Desktop (MCP)' : 'TenuVault Desktop', correlationId: isMcp ? mcpMeta?.correlationId : input.job?.operationId ?? input.details?.operationId },
     })
   }
 
-  async record(binding: AuditBinding, input: CreateAuditLogInput, stamp?: { id: string; timestamp: string }): Promise<void> {
+  failureRanges(tenant: string): RecordingFailure[] {
+    return this.facts.gaps(tenant.toLowerCase()).flatMap(row => row.source === "desktop" && row.range
+      ? [{ ...row.range, source: "desktop" as const, count: row.count! }] : [])
+  }
+
+  failure(tenant: string) { return this.failureRanges(tenant).at(-1) }
+  markFailure(tenant: string, count = 1) {
+    if (isGuid(tenant)) this.facts.gap(tenant.toLowerCase(), "desktop", count)
+  }
+
+  accept(tenant: string, shown: { id: string; count: number | null }[]) {
+    const actor = this.bind(tenant)?.user ?? this.options.actor?.(tenant)
+    if (!actor || !Array.isArray(shown)) throw Error()
+    return this.facts.accept(tenant, shown, actor.email || actor.name || actor.id)
+  }
+
+  private isolateDamage() {
+    if (this.options.serviceWorker) return
+    try {
+      const counts = new Map<string, number | null>()
+      quarantineDamagedEvents((account, tenant) => {
+        const owner = account.startsWith(LOCAL_STORAGE_PREFIX) ? account.slice(LOCAL_STORAGE_PREFIX.length) :
+          account.startsWith(awaitingStorage) ? account.slice(awaitingStorage.length) : tenant
+        const id = owner && isGuid(owner) && (!tenant || owner === tenant) ? owner.toLowerCase() : "device"
+        counts.set(id, account ? (counts.get(id) ?? 0) + 1 : null)
+      })
+      for (const [id, count] of counts) this.facts.gap(id, id === "device" ? "device" : "queue", count)
+    } catch { warning() }
+  }
+
+  observeCloud(tenant: string, account: string, status: CloudBackupStatus) {
+    return this.facts.cloud(tenant.toLowerCase(), async linked => linked === account ? status : null)
+  }
+
+  async coverage(tenant: string, profile: string, readCloud?: (account: string) => Promise<Partial<CloudBackupStatus> | null>) {
+    const id = tenant.toLowerCase()
+    this.isolateDamage()
+    const cloud = this.facts.cloud(id, readCloud)
+    const status = await this.options.serviceStatus?.(id).catch(() => null)
+    const use = this.facts.service(id)
+    let pendingCount: number | null = null
+    try { pendingCount = this.pendingForTenant(id) } catch { /* No current count. */ }
+    let copy
+    try { copy = this.options.serviceCopy?.(id) } catch { /* No confirmed copy. */ }
+    const storage = status?.account ?? use?.storage ?? null
+    const service = use && { firstSeen: use.firstSeen, confirmed: use.confirmed, waiting: use.waiting, connected: use.connected,
+      readable: !!status && use.readable, lastDelivered: use.lastDelivered, inUseBefore: use.inUseBefore,
+      storage, storageDiffers: storage ? storage !== profile : undefined,
+      lastCopy: storage?.startsWith(LOCAL_STORAGE_PREFIX) ? copy && Date.parse(copy) <= Date.now() ? copy : null : undefined }
+    return { pendingCount, service, cloud: await cloud, knownGaps: this.facts.gaps(id) }
+  }
+
+  async record(binding: AuditBinding, input: CreateAuditLogInput, stamp?: { id: string; timestamp: string },
+    reportFailure = () => this.markFailure(binding.tenantId)): Promise<void> {
+    this.facts.flush()
     const entry = this.entry(binding, input, stamp)
     const checkpoint = { binding: { ...binding, user: entry.user }, entry }
     if (isBackupCheckpoint(entry) && entry.job?.status === 'uncertain' && entry.job.reason === 'WRITE_UNCONFIRMED') {
@@ -149,11 +222,14 @@ export class AuditSink {
     else {
       try { queueEvent(binding.storageAccountName, entry) }
       catch (error) {
-        if (!isStandaloneTerminal(entry)) throw error
+        if (!isStandaloneTerminal(entry)) {
+          reportFailure()
+          throw error
+        }
         this.finishCheckpoint(checkpoint)
       }
     }
-    await this.deliver(binding.storageAccountName, entry)
+    if (!binding.storageAccountName.startsWith(awaitingStorage) && readyForDelivery(entry)) await this.deliver(binding.storageAccountName, entry)
   }
 
   private async deliver(account: string, entry: AuditLogEntry): Promise<void> {
@@ -338,6 +414,7 @@ export class AuditSink {
 
   /** Called at startup before new work is admitted. Never replay Graph writes. */
   recover(): void {
+    this.isolateDamage()
     for (const [id, checkpoint] of Object.entries(this.checkpoints)) {
       try {
         if (!checkpoint.finished) {
@@ -353,9 +430,11 @@ export class AuditSink {
     }
   }
 
-  async retry(): Promise<void> {
+  async retry(all = false): Promise<void> {
+    this.facts.flush()
     if (this.retrying) return
     this.retrying = true
+    this.isolateDamage()
     try {
       for (const [id, checkpoint] of Object.entries(this.checkpoints)) {
         if (checkpoint.finished) {
@@ -363,13 +442,24 @@ export class AuditSink {
         }
       }
       for (const account of queuedAccounts()) {
-        const pending = pendingEvents(account)
-        const offset = (this.retryOffsets.get(account) ?? 0) % Math.max(1, pending.length)
-        this.retryOffsets.set(account, offset + 10)
-        for (const entry of pending.slice(offset, offset + 10)) {
+        const pending = pendingEvents(account).filter(readyForDelivery)
+        const offset = all ? 0 : (this.retryOffsets.get(account) ?? 0) % Math.max(1, pending.length)
+        this.retryOffsets.set(account, offset + 100)
+        for (const entry of all ? pending : pending.slice(offset, offset + 100)) {
           // Keep outbox evidence until any stale on-disk checkpoint has been removed.
           if (this.checkpoints[entry.id]) continue
-          try { await this.deliver(account, entry) } catch { /* A pending event cannot block the next tenant. */ }
+          try {
+            let destination = account
+            if (account.startsWith(awaitingStorage)) {
+              const tenant = entry.user.tenantId
+              if (!tenant || account !== awaitingStorage + tenant) continue
+              const binding = this.bind(tenant)
+              if (!binding || binding.tenantId.toLowerCase() !== tenant) continue
+              destination = binding.storageAccountName
+              moveEvent(account, destination, entry)
+            }
+            await this.deliver(destination, entry)
+          } catch { /* A pending event cannot block the next tenant. */ }
         }
       }
     } finally {
@@ -413,9 +503,13 @@ export class AuditSink {
     return this.countPending(queuedAccounts(), entry => entry.user.tenantId === tenant.toLowerCase() && entry.job?.producer === producer)
   }
 
+  pendingForTenant(tenant: string): number {
+    return this.countPending(queuedAccounts(), entry => entry.user.tenantId?.toLowerCase() === tenant.toLowerCase())
+  }
+
   pendingForStorage(account: string, tenant: string): number {
     return this.countPending([account], (entry, boundAccount) => boundAccount === account &&
-      (!entry.user.tenantId || entry.user.tenantId.toLowerCase() === tenant.toLowerCase()))
+      ((account.startsWith(LOCAL_STORAGE_PREFIX) && !entry.user.tenantId) || entry.user.tenantId?.toLowerCase() === tenant.toLowerCase()))
   }
 }
 

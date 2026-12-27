@@ -87,7 +87,7 @@ describe("License page trial", () => {
     expect(container.textContent).toContain("up to 14 days of Pro")
     expect(container.textContent).toContain("One tenant continues free on Community")
     expect(container.textContent).toContain("Already bought a license?")
-    expect(container.textContent).toContain("MSP covers customer tenants")
+    expect(container.textContent).toContain("Enterprise also covers customer tenants")
     expect(container.textContent).not.toContain("You are on Community")
   })
 
@@ -120,7 +120,7 @@ describe("License page trial", () => {
       const link = container.querySelector<HTMLAnchorElement>('a[href^="mailto:support@tenuvault.com"]')!
       expect(link.textContent).toBe("support@tenuvault.com")
       await act(async () => { link.click() })
-      expect(state.openExternal).toHaveBeenLastCalledWith("mailto:support@tenuvault.com?subject=TenuVault%20invoice%20or%20quote%20request")
+      expect(state.openExternal).toHaveBeenLastCalledWith("mailto:support@tenuvault.com?subject=TenuVault%20Enterprise%20invoice%20or%20quote%20request")
       for (const root of roots.splice(0)) act(() => root.unmount())
       document.body.innerHTML = ""
     }
@@ -188,11 +188,11 @@ it.each([false, true])("shows a tenant trial key refusal with purchasing actions
   expect(button(container, "Try Pro free")).toBeUndefined()
   expect(Boolean(button(container, "Extend your trial"))).toBe(canExtend)
   const buy = button(container, "Buy Pro")!
-  const mailto = container.querySelector<HTMLAnchorElement>('a[href^="mailto:support@tenuvault.com?subject=TenuVault%20Pro"]')!
+  const mailto = container.querySelector<HTMLAnchorElement>('a[href^="mailto:support@tenuvault.com?subject=TenuVault%20Enterprise"]')!
   expect(buy).toBeTruthy()
   expect(mailto).toBeTruthy()
   expect(buy.compareDocumentPosition(mailto) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  expect(new URL(mailto.href).searchParams.get("subject")).toBe("TenuVault Pro: quote or invoice")
+  expect(new URL(mailto.href).searchParams.get("subject")).toBe("TenuVault Enterprise: quote or invoice")
   expect(new URL(mailto.href).searchParams.has("body")).toBe(false)
   expect(mailto.href).not.toContain(tenant.tenantId)
   await act(async () => { buy.click(); mailto.click() })
@@ -352,7 +352,7 @@ describe("License page after a used tenant trial", () => {
     expect(button(container, "Try Pro free")).toBeUndefined()
     expect(button(container, "Start free trial")).toBeUndefined()
     expect(buyButtons(container)).toHaveLength(1)
-    const mailto = container.querySelector<HTMLAnchorElement>('a[href^="mailto:support@tenuvault.com?subject=TenuVault%20Pro"]')
+    const mailto = container.querySelector<HTMLAnchorElement>('a[href^="mailto:support@tenuvault.com?subject=TenuVault%20Enterprise"]')
     expect(mailto).toBeTruthy()
     await act(async () => { buyButtons(container)[0]!.click() })
     expect(state.open).toHaveBeenCalledTimes(1)

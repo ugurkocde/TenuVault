@@ -18,7 +18,9 @@ export function trialUsageSummary(app: Pick<KeyValueStore, "get">, workspace: Pi
   const during = (at: unknown) => typeof at === "string" && Date.parse(at) >= since && Date.parse(at) <= Math.min(until, Date.now())
   const counts: Array<{ count: number; singular: string; plural: string }> = []
   const add = (feature: Feature, count: number, singular: string, plural: string) => {
-    if (FEATURE_PLAN[feature] === "pro" && count > 0) counts.push({ count, singular, plural })
+    // A grandfathered Pro trial can still have successful remediation records.
+    // Report those past writes without granting access to any new operation.
+    if ((FEATURE_PLAN[feature] === "pro" || feature === "cisRemediation") && count > 0) counts.push({ count, singular, plural })
   }
   try {
     add("dailySchedule", tally.dailyBackups ?? 0, "backup on a daily or flexible schedule", "backups on daily or flexible schedules")
@@ -32,7 +34,7 @@ export function trialUsageSummary(app: Pick<KeyValueStore, "get">, workspace: Pi
     }
     const records = (domain: string) => rows(read(workspace, `records.v1.${domain}.${tenant}`)).filter(row => row.tenantId === tenant)
     add("promotion", records("promotions").filter(row => row.status === "applied" && during(row.createdAt) && during(row.updatedAt)).length, "promotion", "promotions")
-    add("baselineAllPlatforms", records("cis-remediations").filter(row => row.status === "applied" && during(row.createdAt) && during(row.updatedAt)).length, "CIS remediation", "CIS remediations")
+    add("cisRemediation", records("cis-remediations").filter(row => row.status === "applied" && during(row.createdAt) && during(row.updatedAt)).length, "CIS remediation", "CIS remediations")
     add("healthReview", records("health-reviews").filter(row => row.kind === "run" && row.status === "completed" && during(row.finishedAt)).length, "health review", "health reviews")
     const alerts = records("notification-outbox").filter(row => row.state === "sent" && during(row.sentAt) && object(row.envelope).test !== true && object(row.envelope).type !== "test")
     add("notifications", new Set(alerts.map(row => row.eventId || row.id).filter(id => typeof id === "string" && id.length > 0)).size, "alert sent", "alerts sent")

@@ -193,7 +193,7 @@ describe("CIS Benchmarks top-level sidebar entry", () => {
     expect(container.textContent).toContain("CIS page opened")
     expect(link?.getAttribute("aria-current")).toBe("page")
     // No dialog: the page itself explains the plan.
-    expect(document.body.textContent).not.toContain("Included in TenuVault Pro and MSP")
+    expect(document.body.textContent).not.toContain("Included in TenuVault Pro and Enterprise")
   })
 
   it("shows the plan badge for a selected Community tenant even when the machine is entitled", async () => {
@@ -321,7 +321,7 @@ describe("CIS Benchmarks route", () => {
     const container = render(
       createElement(
         MemoryRouter,
-        { initialEntries: ["/portal/frameworks/cis-benchmarks"] },
+        { initialEntries: ["/portal/frameworks/cis-benchmarks?view=results"] },
         createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) })),
       ),
     )
@@ -340,21 +340,21 @@ describe("CIS Benchmarks route", () => {
     expect(stepper).not.toBeNull()
     // The number shows once: in the marker. The label carries it only for screen readers.
     const visible = (item: Element) => [...item.querySelectorAll(":scope > span:not([aria-hidden])")].map((span) => [...span.childNodes].filter((node) => !(node instanceof Element && node.classList.contains("sr-only"))).map((node) => node.textContent).join("")).join("")
-    expect([...stepper!.querySelectorAll("li")].map(visible)).toEqual(["Load benchmark", "Compare with tenant", "Review results"])
-    expect([...stepper!.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["1Step 1: Load benchmark", "2Step 2: Compare with tenant", "3Step 3: Review results"])
-    expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Load benchmark")
-    const heading = [...container.querySelectorAll("h1")].find((item) => item.textContent === "CIS Benchmarks")
-    expect(heading?.className).toContain("text-4xl")
-    expect(heading?.className).toContain("font-light")
+    expect([...stepper!.querySelectorAll("li")].map(visible)).toEqual(["Assess", "Understand", "Remediate", "Verify"])
+    expect([...stepper!.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["1Step 1: Assess", "2Step 2: Understand", "3Step 3: Remediate", "4Step 4: Verify"])
+    expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Assess")
+    const heading = [...container.querySelectorAll("h1")].find((item) => item.textContent === "New assessment")
+    expect(heading?.className).toContain("text-3xl")
+    expect(heading?.className).toContain("font-medium")
     const frameworksLinks = [...container.querySelectorAll('a[href="/portal/frameworks"]')]
     expect(frameworksLinks.some((link) => link.textContent.trim() === "Frameworks")).toBe(false)
   })
 
-  function renderCisRoute(): HTMLDivElement {
+  function renderCisRoute(query = "view=results"): HTMLDivElement {
     return render(
       createElement(
         MemoryRouter,
-        { initialEntries: ["/portal/frameworks/cis-benchmarks"] },
+        { initialEntries: ["/portal/frameworks/cis-benchmarks?" + query] },
         createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) })),
       ),
     )
@@ -394,7 +394,7 @@ describe("CIS Benchmarks route", () => {
   it("shows Community the preview of what Pro and MSP add instead of the benchmark picker, with no CIS content request", async () => {
     const { container, fetch } = communityPage()
     await flush()
-    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments, remediation and reports preview"]')
+    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments and reports preview"]')
     expect(preview).not.toBeNull()
     expect(preview?.textContent).toContain("Pro")
     // The certification statement and every certified benchmark Level with its automatic check count.
@@ -408,7 +408,12 @@ describe("CIS Benchmarks route", () => {
     expect(preview?.textContent).toContain("TenuVault checks 88 of 90 recommendations automatically; the rest are listed for a manual check.")
     expect(preview?.textContent).toContain("TenuVault checks all 52 recommendations automatically.")
     // What the plans add, then the ways to get them.
-    for (const line of CIS_PLAN_ADDITIONS) expect(preview?.textContent).toContain(uiText(line))
+    const additions = [...preview!.querySelectorAll('ul[aria-label="What Pro and Enterprise add"] > li')].map(item => item.textContent)
+    expect(additions).toEqual(CIS_PLAN_ADDITIONS.map(line => uiText(line)))
+    expect(additions.slice(-2)).toEqual([
+      expect.stringMatching(/^On Enterprise, remediation per recommendation/),
+      "On Enterprise, CIS scores across the tenants in your portfolio.",
+    ])
     // The listed recommendations are named as the results page names them: Manual, Not assessed and Not covered.
     expect(preview?.textContent).toContain("Manual recommendations and recommendations marked Not assessed or Not covered by the benchmark pack, listed with their CIS text for a manual check.")
     // Plain words: no dashes used as punctuation anywhere in the preview.
@@ -424,19 +429,16 @@ describe("CIS Benchmarks route", () => {
     expect(container.textContent).not.toContain("Coming soon")
     expect(container.textContent).not.toContain("Refresh available benchmarks")
     expect(container.querySelector("#cis-delivered-title")?.textContent).toBe("1. Load benchmark")
-    // No catalog, pack or recommendation list is requested for Community, and no pack is saved.
-    expect(actions(fetch).filter((action) => /^cis-(catalog|fetch|list)/.test(action))).toEqual([])
-    for (const [, init] of fetch.mock.calls) {
-      const body = JSON.parse(String((init as RequestInit).body)) as { action: string; policies?: unknown[] }
-      if (body.action === "workspace-save") expect(body.policies).toEqual([])
-    }
+    // Only the local workspace is opened to find saved assessments after a downgrade.
+    expect(actions(fetch)).toEqual(["workspace-open"])
+    expect(preview?.textContent).toContain("CIS Benchmarks is included in TenuVault Pro and Enterprise.")
     vi.unstubAllGlobals()
   })
 
   it("offers Pro checkout from the Community preview", async () => {
     const { container } = communityPage()
     await flush()
-    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments, remediation and reports preview"]')!
+    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments and reports preview"]')!
     const button = (label: string) => [...preview.querySelectorAll<HTMLElement>("button, a")].find((item) => item.textContent === label)!
     const { bridge } = await import("../../src/renderer/lib/bridge")
     const open = vi.spyOn(bridge.license, "open")
@@ -449,19 +451,19 @@ describe("CIS Benchmarks route", () => {
   it("opens the License page from Add a license key in the Community preview", async () => {
     const { container } = communityPage()
     await flush()
-    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments, remediation and reports preview"]')!
+    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments and reports preview"]')!
     const button = (label: string) => [...preview.querySelectorAll<HTMLElement>("button, a")].find((item) => item.textContent === label)!
     // Add a license key leaves the CIS page for the License page.
     await act(async () => { button("Add a license key").click() })
     await flush()
-    expect(container.querySelector('[aria-label="CIS Benchmarks assessments, remediation and reports preview"]')).toBeNull()
+    expect(container.querySelector('[aria-label="CIS Benchmarks assessments and reports preview"]')).toBeNull()
     vi.unstubAllGlobals()
   })
 
   it("offers See plans instead of the trial when a license key is on this machine", async () => {
     const { container } = communityPage({ ...communityStatus(), hasKey: true, keyState: "failed" })
     await flush()
-    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments, remediation and reports preview"]')!
+    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments and reports preview"]')!
     expect(previewActions(preview)).toEqual(["See plans", "Add a license key", "View sample report"])
     vi.unstubAllGlobals()
   })
@@ -470,7 +472,7 @@ describe("CIS Benchmarks route", () => {
     Element.prototype.scrollIntoView = () => undefined
     const { container, fetch } = communityPage()
     await flush()
-    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments, remediation and reports preview"]')!
+    const preview = container.querySelector('[aria-label="CIS Benchmarks assessments and reports preview"]')!
     const sample = [...preview.querySelectorAll("button")].find((item) => item.textContent === "View sample report")!
     const before = fetch.mock.calls.length
     await act(async () => { sample.click() })
@@ -479,11 +481,11 @@ describe("CIS Benchmarks route", () => {
     // One request: the sample, built in main from synthetic data and saved there. No tenant, pack or list.
     expect(sent).toEqual([{ action: "cis-sample-pdf", save: "dialog" }])
     expect(preview.textContent).toContain("TenuVault sample CIS readiness report (sample data).pdf")
-    expect(actions(fetch).filter((action) => /^cis-(catalog|fetch|list)/.test(action))).toEqual([])
+    expect(actions(fetch)).toEqual(["workspace-open", "cis-sample-pdf"])
     vi.unstubAllGlobals()
   })
 
-  const PREVIEW = '[aria-label="CIS Benchmarks assessments, remediation and reports preview"]'
+  const PREVIEW = '[aria-label="CIS Benchmarks assessments and reports preview"]'
   const CIS_CONTENT_ACTION = /^cis-(catalog|fetch|list|pack|content)/
 
   /** Clicks View sample report and returns every request body sent from then on. */
@@ -513,6 +515,19 @@ describe("CIS Benchmarks route", () => {
       return Response.json(body.includes("workspace-open") ? { workspace, activeJob: null } : workspace)
     })
   }
+
+  it("keeps sign-in available for a notification with no saved tenants", async () => {
+    appInfo.mockResolvedValue({ internalCisBenchmarks: false })
+    licenseStatus.current = { ...communityStatus(), communityTenantId: null, tenants: [] }
+    selectedTenantState.current = null
+    const fetch = sampleFetch()
+    vi.stubGlobal("fetch", fetch)
+    const container = renderCisRoute("tenant=former&run=old")
+    await flush()
+    expect(container.querySelector(PREVIEW)).not.toBeNull()
+    expect(actions(fetch).filter(action => CIS_CONTENT_ACTION.test(action))).toEqual([])
+    vi.unstubAllGlobals()
+  })
 
   it("shows the preview with no tenant selected, as on a fresh install, and sends no CIS content request", async () => {
     appInfo.mockResolvedValue({ internalCisBenchmarks: false })
@@ -656,7 +671,7 @@ describe("CIS Benchmarks route", () => {
     expectNoCisContent(container, fetch)
     licenseStatus.current = entitledStatus("pro")
     const root = roots[roots.length - 1]
-    await act(async () => { root?.render(createElement(MemoryRouter, { initialEntries: ["/portal/frameworks/cis-benchmarks"] }, createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) })))) })
+    await act(async () => { root?.render(createElement(MemoryRouter, { initialEntries: ["/portal/frameworks/cis-benchmarks?view=results"] }, createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) })))) })
     await flush()
     expect(container.querySelector(PREVIEW)).toBeNull()
     expect(container.textContent).toContain("Refresh available benchmarks")
@@ -699,7 +714,7 @@ describe("CIS Benchmarks route", () => {
     vi.stubGlobal("fetch", fetch)
     const container = renderCisRoute()
     await flush()
-    expect(container.querySelector('[aria-label="CIS Benchmarks assessments, remediation and reports preview"]')).toBeNull()
+    expect(container.querySelector('[aria-label="CIS Benchmarks assessments and reports preview"]')).toBeNull()
     expect(container.textContent).not.toContain("View sample report")
     expect(container.textContent).toContain("Refresh available benchmarks")
     const note = container.querySelector('[aria-label="CIS certification"]')
@@ -786,14 +801,10 @@ describe("CIS Benchmarks route", () => {
     const container = render(
       createElement(
         MemoryRouter,
-        { initialEntries: ["/portal/frameworks/cis-benchmarks"] },
+        { initialEntries: ["/portal/frameworks/cis-benchmarks?view=results"] },
         createElement(Routes, null, createElement(Route, { path: "/portal/frameworks/:frameworkId", element: createElement(FrameworksPage) })),
       ),
     )
-    await flush()
-    const view = [...container.querySelectorAll("button")].find((item) => item.textContent === "View read-only")
-    expect(view).toBeDefined()
-    await act(async () => { view!.click() })
     await flush()
     return container
   }
@@ -813,7 +824,7 @@ describe("CIS Benchmarks route", () => {
       expect(option, label).toBeDefined()
       // Visible with the plan badge, and choosing it explains the plan instead of exporting.
       expect(option?.hasAttribute("data-disabled"), label).toBe(false)
-      expect(option?.getAttribute("title"), label).toContain("CIS Benchmarks assessments, remediation and reports")
+      expect(option?.getAttribute("title"), label).toContain("CIS Benchmarks assessments and reports")
     }
     const readinessCsv = menuItems().find((item) => item.textContent?.startsWith("Readiness CSV"))!
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>
@@ -821,18 +832,18 @@ describe("CIS Benchmarks route", () => {
     await act(async () => { readinessCsv.click() })
     await flush()
     // The click explains the plan; nothing is exported or sent.
-    expect(document.body.textContent).toContain("Included in TenuVault Pro and MSP")
+    expect(document.body.textContent).toContain("Included in TenuVault Pro and Enterprise")
     expect(fetchMock.mock.calls.length).toBe(before)
     // Closing the plan dialog returns focus to the Export button.
     await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })) })
     await flush()
-    expect(document.body.textContent).not.toContain("Included in TenuVault Pro and MSP")
+    expect(document.body.textContent).not.toContain("Included in TenuVault Pro and Enterprise")
     expect(document.activeElement).toBe(exportTrigger)
     const runAgain = [...container.querySelectorAll("button")].find((item) => item.textContent === "Run again")
     expect(runAgain?.disabled).toBe(true)
     expect(container.textContent).toContain("Saved results stay readable.")
     // The saved results show without the preview; it shows where a new assessment would start.
-    const preview = '[aria-label="CIS Benchmarks assessments, remediation and reports preview"]'
+    const preview = '[aria-label="CIS Benchmarks assessments and reports preview"]'
     expect(container.querySelector(preview)).toBeNull()
     expect(container.querySelector('[aria-label="CIS certification"]')).not.toBeNull()
     const newAssessment = [...container.querySelectorAll("button")].find((item) => item.textContent === "New assessment")!
@@ -860,7 +871,7 @@ describe("CIS Benchmarks route", () => {
     await act(async () => { findingsCsv.click() })
     await flush()
     expect(fetchMock.mock.calls.some(([, init]) => String((init as RequestInit | undefined)?.body).includes('"workspace-csv"'))).toBe(true)
-    expect(document.body.textContent).not.toContain("Included in TenuVault Pro and MSP")
+    expect(document.body.textContent).not.toContain("Included in TenuVault Pro and Enterprise")
     expect(document.body.querySelector('[role="menu"]')).toBeNull()
     vi.unstubAllGlobals()
   })
@@ -873,9 +884,13 @@ describe("CIS Benchmarks route", () => {
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>
     expect(container.querySelector('[aria-label="CIS readiness"]')).not.toBeNull()
     expect(container.textContent).toContain("Saved results stay readable.")
-    // The remediation history, where rollback starts, still loads for the tenant.
+    // Recovery remains reachable on the history route.
+    const visit = async (label: string) => act(async () => { [...container.querySelectorAll("button")].find(item => item.textContent === label)!.click() })
+    await visit("History")
+    await flush()
     expect(fetchMock.mock.calls.some(([path]) => path === "/api/cis-remediation")).toBe(true)
-    const preview = '[aria-label="CIS Benchmarks assessments, remediation and reports preview"]'
+    await visit("Back to results")
+    const preview = '[aria-label="CIS Benchmarks assessments and reports preview"]'
     expect(container.querySelector(preview)).toBeNull()
     await act(async () => { [...container.querySelectorAll("button")].find((item) => item.textContent === "New assessment")!.click() })
     await flush()
@@ -926,11 +941,12 @@ describe("CIS Benchmarks route", () => {
     vi.unstubAllGlobals()
   })
 
-  it("states the limits of remediation in the readiness view and in the Remediate panel", async () => {
+  it("states the limits of remediation in the readiness view and certification disclosure", async () => {
+    licenseStatus.current = { ...entitledStatus("msp"), tenants: [keyTenant("11111111-1111-1111-1111-111111111111", "msp", 10)] }
     const container = await renderSavedAssessment()
     const readiness = container.querySelector('[aria-label="CIS readiness"]')
     expect(readiness?.querySelector('[aria-label="Limits of remediation"]')?.textContent).toContain(CIS_REMEDIATION_LIMITS[0]!)
-    const panel = container.querySelector('section[aria-labelledby="cis-deploy-title"]')
+    const panel = container.querySelector('[aria-label="CIS certification"]')
     const limits = panel?.querySelector('[aria-label="Limits of remediation"]')
     for (const line of CIS_REMEDIATION_LIMITS) expect(limits?.textContent).toContain(uiText(line))
     vi.unstubAllGlobals()
@@ -956,7 +972,7 @@ describe("CIS Benchmarks route", () => {
   it("shows the recommendation identity on findings and the recommendation results when the pack lists them", async () => {
     const container = await renderSavedAssessment({ recommendations: [{ id: "7.1.1", title: "Synthetic recommendation", level: 1, settings: ["synthetic_setting"] }],
       provenance: { schemaVersion: 1, benchmark: "synthetic-os", version: "9.9.9", level: "Level 1", sourceFile: "synthetic.json", benchmarkName: "Synthetic Display Benchmark" } })
-    const row = container.querySelector('[aria-label="Synthetic policy"]')
+    const row = container.querySelector("details.group")
     expect(row?.textContent).toContain("7.1.1 Synthetic recommendation")
     expect(container.textContent).toContain("Recommendation results, Level 1: 0 passed, 1 failed, 0 not assessed")
     const summary = container.querySelector('[aria-label="Level 1 summary"]')

@@ -50,27 +50,29 @@ Rather set it up together? Book a [free setup call](https://www.tenuvault.com/se
 
 - **Entra ID.** Back up device registration and enrollment, authentication methods and contexts, terms of use, and Conditional Access. Turn on groups and device inventory separately. See [Entra ID coverage](https://docs.tenuvault.com/backups/entra/).
 - **Intune.** Back up policies, scripts and enrollment settings, including Defender settings you manage in Intune, with their assignments where supported. Restore eligible policies and review dependencies before copying them to another tenant. See [Intune coverage](https://docs.tenuvault.com/backups/intune/).
-- **Backup storage and schedules.** Back up on demand or on a desktop schedule, to encrypted local storage or your Azure storage account. [Azure Automation](https://docs.tenuvault.com/backups/cloud/) supports Intune and separately configured Conditional Access on Pro and MSP.
-- **[Shared Windows service](https://docs.tenuvault.com/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer).** On Pro and MSP, admins on one Windows computer can manage a shared schedule that runs even when everyone is signed out.
-- **[Secondary copies](https://docs.tenuvault.com/settings/#secondary-copies).** On Pro and MSP, keep an encrypted recovery copy of new backups in a separate folder, on a network share or in Amazon S3.
+- **[CIS Benchmarks](https://docs.tenuvault.com/baselines/cis-benchmarks/).** Community shows a preview and a sample report. Pro and Enterprise include assessments at all available Levels, evidence, manual steps, exports, trends, owners, due dates and exceptions. Enterprise adds reviewed fixes, assignments, automatic re-checks and portfolio results. Existing Pro subscriptions with remediation retain it through the current term. Saved results and rollback remain available on every plan.
+- **Backup storage and schedules.** Back up on demand or on a desktop schedule, to encrypted local storage or your Azure storage account. [Azure Automation](https://docs.tenuvault.com/backups/cloud/) supports Intune and separately configured Conditional Access on Pro and Enterprise.
+- **[Shared Windows service](https://docs.tenuvault.com/getting-started/multiple-admins/#share-a-schedule-on-one-windows-computer).** On Pro and Enterprise, admins on one Windows computer can manage a shared schedule that runs even when everyone is signed out.
+- **[Secondary copies](https://docs.tenuvault.com/settings/#secondary-copies).** On Pro and Enterprise, keep an encrypted recovery copy of new backups in a separate folder, on a network share or in Amazon S3.
 - **[Drift detection](https://www.tenuvault.com/intune-drift-detection).** See what changed between backups, down to the setting, and export the result
   as JSON or CSV.
-- **[Local MCP](https://docs.tenuvault.com/mcp/)** lets Pro, Pro trial and MSP admins choose tenants and connect [GitHub Copilot, Codex, Claude or another local client](https://docs.tenuvault.com/mcp/clients/). Check backup health, coverage, storage, schedules and cached connection status. Search or compare policies and preview a restore. Start read-only and verify each restore on your device.
+- **[Local MCP](https://docs.tenuvault.com/mcp/)** lets Pro, Pro trial and Enterprise admins choose tenants and connect [GitHub Copilot, Codex, Claude or another local client](https://docs.tenuvault.com/mcp/clients/). Check backup health, coverage, storage, schedules and cached connection status. Search or compare policies and preview a restore. Start read-only and verify each restore on your device.
 - **OpenIntuneBaseline.** Deploy, compare and validate OpenIntuneBaseline policies from the latest
   upstream version, with a backup first and undo per run. New policies are created unassigned.
 - **Frameworks.** Compare your Intune configuration with framework controls such as NIST, ISO 27001
   and UK NCSC Device Security Guidance. See how to [compare Intune with security frameworks](https://www.tenuvault.com/guides/compare-intune-with-security-frameworks).
 - **Deprecated settings.** Find Settings Catalog policies that still use settings Microsoft marks
-  as deprecated or obsolete, in the hygiene scan (Pro and MSP), and get a warning in the restore
+  as deprecated or obsolete, in the hygiene scan (Pro and Enterprise), and get a warning in the restore
   wizard before restoring one. See how to [find deprecated Intune settings](https://www.tenuvault.com/guides/find-deprecated-intune-settings).
 
 ## How it keeps your data yours
 
 - **Runs on your machine.** The app talks to Microsoft (sign-in, Microsoft Graph, Azure) and, for
   app services, to tenuvault.com. Microsoft access tokens go only to Microsoft. Feedback you choose to send may
-  contain tenant details. [Hosted settings sync](https://docs.tenuvault.com/settings/#hosted-settings-sync) is
-  **optional and off by default for each tenant**. The app checks at sign-in for shared settings and uploads
-  settings only after an eligible admin enables sharing. Backup contents and credentials are excluded.
+  contain tenant details. Apart from feedback and setup diagnostics you choose to share, TenuVault
+  servers do not receive or store tenant configuration, settings, backups, Microsoft access or refresh
+  tokens, or credentials. License and trial checks can include a short-lived Microsoft ID token, tenant ID,
+  client ID and installation ID.
   See [Outbound network access](#outbound-network-access).
 - **Local MCP is off by default.** The server connects to your client on this computer. TenuVault keeps Microsoft credentials and decryption keys out of tool results. When you use a cloud model, the client sends results outside your Microsoft tenant to its AI provider, even in read-only mode. Local MCP cannot control the desktop. Disable separate computer use, file and shell permissions in your client for an MCP-only session. Review the [data flow and managed policy](https://docs.tenuvault.com/security/data-flows/#local-mcp-access) before enabling it.
 - **Signs in as you.** Delegated sign-in with your own admin account through an app registration in
@@ -79,6 +81,9 @@ Rather set it up together? Book a [free setup call](https://www.tenuvault.com/se
 - **Backups stay where you want them.** Encrypted on this device by default (AES-256-GCM, key
   protected by Windows DPAPI or the macOS Keychain), or in your own Azure storage account, where
   Azure encrypts them at rest and your role assignments decide which admins share them.
+  Admins who share backups in that account can also read the shared audit history if their
+  tenant has audit trail access. They can hand over settings with an
+  [exported settings file](https://docs.tenuvault.com/settings/#import-and-export).
 
 ## Frequently asked questions
 
@@ -107,16 +112,18 @@ for the Entra ID breakdown and restore limits.
 ### Where is my data stored?
 
 Encrypted on your device by default, in a folder you choose (a network share works), or in your own
-Azure storage account on Pro and MSP, as plain JSON protected by Azure encryption at rest and your
+Azure storage account on Pro and Enterprise, as plain JSON protected by Azure encryption at rest and your
 Azure role assignments. Backups never reach a TenuVault server. See
 [Backup storage and retention](https://docs.tenuvault.com/backups/storage/).
 
 ### Is TenuVault free?
 
-Community is free for one tenant and needs no license key. Pro covers two tenants and MSP the
-subscribed number of tenants (new subscriptions include five). An eligible new tenant
-starts a Pro trial of up to 14 days automatically, with no card and no email needed. See
-[Plans and features](https://docs.tenuvault.com/licensing/) and [pricing](https://tenuvault.com/pricing).
+Community is free for one tenant and needs no license key. Pro covers two tenants and Enterprise the
+subscribed number of tenants. New [Enterprise subscriptions](https://docs.tenuvault.com/licensing/)
+cover up to three tenants, and you can add more.
+Existing annual subscriptions to Pro or MSP keep their tenant count until the end of the current 12-month term.
+An eligible new tenant starts a Pro trial of up to 14 days automatically, with no card and no email needed.
+See [pricing](https://tenuvault.com/pricing).
 
 ## Restore, recovery and assessment scope
 
@@ -223,7 +230,7 @@ Electron with a React renderer (Vite) and a Node main process.
   create copies or replace objects in place. App installer files, Apple tokens and certificates
   cannot be exported by Microsoft Graph; those items are kept for reference.
 - **Schedules** (`src/main/backup/scheduler.ts`): daily or weekly per tenant, run either on the
-  admin's computer or, on Pro and MSP, in Azure with no computer on. On the computer the app runs
+  admin's computer or, on Pro and Enterprise, in Azure with no computer on. On the computer the app runs
   them while it is open or in the system tray; slots missed while the computer was off or
   TenuVault was not running run once at the next start. Optional start at login. After each
   backup, backups older than the retention period (default 30 days) are deleted, always keeping
@@ -275,9 +282,12 @@ a real tenant. It needs `TENUVAULT_E2E_TENANT_ID`, `TENUVAULT_E2E_CLIENT_ID` and
 
 ## Licensing
 
-Community is free for one tenant and needs no license key. Pro covers two tenants and MSP the
-subscribed quantity (new subscriptions include five tenants; existing subscriptions keep their quantity, minimum three); the features each plan includes are defined in
-`src/shared/plans.ts`. Pro and MSP are bought on [tenuvault.com/pricing](https://tenuvault.com/pricing)
+Community is free for one tenant and needs no license key. Pro covers two tenants and Enterprise the
+subscribed quantity. Existing annual subscriptions to Pro or MSP keep their tenant count until the end of the current 12-month term.
+Enterprise includes the [audit trail and Intune audit archive](https://docs.tenuvault.com/audit-log/).
+Existing Pro keys retain both features unless the signed license explicitly excludes them. Cached paid access can continue offline for up to 14 days after term end. Every plan records operations. Without trail access, Recent activity shows up to five recent backups.
+The features each plan includes are defined in
+`src/shared/plans.ts`. Pro and Enterprise are bought on [tenuvault.com/pricing](https://tenuvault.com/pricing)
 (Polar checkout). An eligible new tenant starts a Pro trial of up to 14 days automatically, with
 no card and no email needed, within the limit of tenant trials per installation. Another installation
 joins the same trial with its existing end date.
@@ -292,12 +302,12 @@ page. Other admins can use a shared organization license without receiving the k
   drops the paid token; an outage preserves it only until expiry. A paid activation with an unavailable service is not silently downgraded. Community can work offline without a licensing token, but Microsoft sign-in and live tenant operations still require connectivity.
 - **Paid activation per tenant.** Each paid tenant gets its own Polar activation, one per installation and tenant, created
   the first time the tenant is signed in or used. The service ranks a key's tenants by their oldest
-  activation: a Pro key covers 2 tenants, an MSP key as many as the subscription quantity, and each
+  activation: a Pro key covers 2 tenants, an Enterprise key as many as the subscription quantity, and each
   tenant allows 5 installations. Feature and storage access checks use the tenant's effective
   Community or paid plan (`authorizeTenant` in `src/main/api/fetch-bridge.ts`). Removing a tenant releases
   its activation and frees its place on the key. Scheduled and tray backups check the tenant's
   plan first; a tenant that fits neither a paid license nor the one-tenant Community allowance is not backed up, and the failure shows as a
-  notification and on the tenant's schedule. The tenant's audit log lives in its own storage, which
+  notification and on the tenant's schedule. The tenant's audit trail lives in its own storage, which
   is closed without a license, so each refusal is also kept in a log on this device (the most recent
   200, in the encrypted app store) and listed on the tenant's Schedule tab.
 - **Adding a tenant.** The license is checked when the admin signs in to a new tenant and again
@@ -313,7 +323,7 @@ page. Other admins can use a shared organization license without receiving the k
   license does not cover.
 - **Organization licenses.** The key holder can share the license with a tenant's other admins. They
   sign in with the same app registration and are licensed through the `tenant` route, checked with a
-  fresh Microsoft ID token; the key never reaches their machine. Pro keys share by default, MSP keys
+  fresh Microsoft ID token; the key never reaches their machine. Pro keys share by default, Enterprise keys
   do not. Shared admins count toward the same per-tenant installation limit.
 - **Storage.** Key, activations and tokens live in the app's encrypted store (`safeStorage`: DPAPI or
   Keychain). Without OS encryption they are kept in memory only.
@@ -386,7 +396,7 @@ available, not open source:
   access), or offering it, a derivative or its functionality to others, whether paid or free,
   requires a commercial license from Ugurlabs UG.
 - Official builds (the signed installers and updates we publish) are licensed under the
-  [TenuVault Desktop EULA](EULA.txt), which follows the TenuVault plans (Community, Pro, MSP)
+  [TenuVault Desktop EULA](EULA.txt), which follows the TenuVault plans (Community, Pro, Enterprise)
   described in [Licensing](#licensing). The installers show it before installation.
 - Four years after each version is published, that version becomes available under the Apache
   License 2.0.
