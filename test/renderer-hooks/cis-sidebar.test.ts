@@ -408,7 +408,12 @@ describe("CIS Benchmarks route", () => {
     expect(preview?.textContent).toContain("TenuVault checks 88 of 90 recommendations automatically; the rest are listed for a manual check.")
     expect(preview?.textContent).toContain("TenuVault checks all 52 recommendations automatically.")
     // What the plans add, then the ways to get them.
-    for (const line of CIS_PLAN_ADDITIONS) expect(preview?.textContent).toContain(uiText(line))
+    const additions = [...preview!.querySelectorAll('ul[aria-label="What Pro and Enterprise add"] > li')].map(item => item.textContent)
+    expect(additions).toEqual(CIS_PLAN_ADDITIONS.map(line => uiText(line)))
+    expect(additions.slice(-2)).toEqual([
+      expect.stringMatching(/^On Enterprise, remediation per recommendation/),
+      "On Enterprise, CIS scores across the tenants in your portfolio.",
+    ])
     // The listed recommendations are named as the results page names them: Manual, Not assessed and Not covered.
     expect(preview?.textContent).toContain("Manual recommendations and recommendations marked Not assessed or Not covered by the benchmark pack, listed with their CIS text for a manual check.")
     // Plain words: no dashes used as punctuation anywhere in the preview.
@@ -424,12 +429,9 @@ describe("CIS Benchmarks route", () => {
     expect(container.textContent).not.toContain("Coming soon")
     expect(container.textContent).not.toContain("Refresh available benchmarks")
     expect(container.querySelector("#cis-delivered-title")?.textContent).toBe("1. Load benchmark")
-    // No catalog, pack or recommendation list is requested for Community, and no pack is saved.
-    expect(actions(fetch).filter((action) => /^cis-(catalog|fetch|list)/.test(action))).toEqual([])
-    for (const [, init] of fetch.mock.calls) {
-      const body = JSON.parse(String((init as RequestInit).body)) as { action: string; policies?: unknown[] }
-      if (body.action === "workspace-save") expect(body.policies).toEqual([])
-    }
+    // Only the local workspace is opened to find saved assessments after a downgrade.
+    expect(actions(fetch)).toEqual(["workspace-open"])
+    expect(preview?.textContent).toContain("CIS Benchmarks is included in TenuVault Pro and Enterprise.")
     vi.unstubAllGlobals()
   })
 
@@ -479,7 +481,7 @@ describe("CIS Benchmarks route", () => {
     // One request: the sample, built in main from synthetic data and saved there. No tenant, pack or list.
     expect(sent).toEqual([{ action: "cis-sample-pdf", save: "dialog" }])
     expect(preview.textContent).toContain("TenuVault sample CIS readiness report (sample data).pdf")
-    expect(actions(fetch).filter((action) => /^cis-(catalog|fetch|list)/.test(action))).toEqual([])
+    expect(actions(fetch)).toEqual(["workspace-open", "cis-sample-pdf"])
     vi.unstubAllGlobals()
   })
 

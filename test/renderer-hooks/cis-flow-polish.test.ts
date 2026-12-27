@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+const tenantPlan = vi.hoisted(() => vi.fn(() => "pro"))
 const appInfo = vi.hoisted(() => vi.fn())
 const tenantId = "11111111-1111-1111-1111-111111111111"
 const appId = "22222222-2222-2222-2222-222222222222"
@@ -18,7 +19,7 @@ vi.mock("../../src/portal/contexts/TenantContext", () => ({
   useTenantById: () => undefined, useTenants: () => [],
 }))
 vi.mock("../../src/renderer/lib/license", () => ({
-  useTenantPlan: () => "pro",
+  useTenantPlan: tenantPlan,
   useLicense: () => ({ status: null, error: null, refresh: async () => undefined }),
   tenantLicense: () => undefined,
   tenantPlan: () => null,
@@ -100,6 +101,7 @@ afterEach(() => {
   clearCisCatalogs()
   clearCisSettingNames()
   vi.unstubAllGlobals()
+  tenantPlan.mockReset()
   vi.clearAllMocks()
 })
 
@@ -156,11 +158,16 @@ describe("CIS flow on the page", () => {
     expect(container.querySelector('[aria-label="Available benchmarks"]')).toBeNull()
   })
 
-  it("shows finding detail by setting name and option label, with the raw id as secondary text", async () => {
-    stubService()
+  it.each(["pro", "community"])("loads setting and option names for a saved assessment on %s with an empty cache", async plan => {
+    tenantPlan.mockReturnValue(plan)
+    appInfo.mockResolvedValue({ internalCisBenchmarks: false })
+    clearCisSettingNames()
+    const actions = stubService()
     await refreshInternalCisBenchmarks()
     const container = renderPage()
     await waitFor(() => container.textContent!.includes("Require Encryption"))
+    expect(actions).toContainEqual({ action: "cis-setting-names", frameworkId: "cis-benchmarks", tenantId, appId, ids: [ENCRYPTION] })
+    if (plan === "community") expect(actions.map(body => body.action)).toEqual(["workspace-open", "cis-setting-names"])
     const row = container.querySelector("details.group")!
     const summary = row.querySelector("summary")!
     expect(row.querySelector(".font-mono")!.textContent).toBe(ENCRYPTION)

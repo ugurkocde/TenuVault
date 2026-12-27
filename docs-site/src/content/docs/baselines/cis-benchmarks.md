@@ -23,8 +23,8 @@ The certification belongs to TenuVault, not to your tenant. Assessment results c
 
 | Plan | What you can do |
 | --- | --- |
-| Community | Assess Level 1 when the delivery service enables it for your signed-in tenant. Inspect evidence, follow manual steps and run the check again. Until then, the preview shows the certified scope and a sample report with fictional data. |
-| Pro | Assess all available Levels, compare results over time, export reports, track work and record exceptions. |
+| Community | Preview the certified scope and open a sample report with fictional data. Benchmark downloads and assessments require Pro or Enterprise. |
+| Pro | Assess all available Levels, inspect evidence, follow manual steps, re-check settings, compare results over time, export reports, track work and record exceptions. |
 | Enterprise | Fix one or more findings, manage assignments, automatically check changes and compare tenants in Portfolio. |
 
 Existing Pro subscriptions with remediation keep it until the current term ends. Saved assessments, local follow-up notes and rollback stay available after a downgrade. See [Plans and features](/licensing/).
@@ -33,7 +33,7 @@ CIS Controls is not available yet and stays marked **Coming soon**.
 
 ## How benchmark content is delivered
 
-Benchmark packs and their recommendation lists are not part of the TenuVault installer. TenuVault downloads them at runtime from its delivery service, using the selected tenant’s entitlement. Community uses a separate short-lived grant tied to the signed-in tenant and installation for Level 1. The app requests this grant using the tenant’s sign-in proof. A loaded pack is stored in encrypted storage on this device for that tenant. You may use CIS content only within TenuVault and in the reports and exports it produces, and share those reports and exports within your organization, with your auditors and advisers and, on Enterprise, with the customer whose tenant a report covers. Publishing or redistributing CIS content is not allowed (EULA section 5.3).
+Benchmark packs and their recommendation lists are not part of the TenuVault installer. TenuVault downloads them at runtime from its delivery service, using the selected tenant’s entitlement. Only Pro and Enterprise tenants can download this content. A loaded pack is stored in encrypted storage on this device for that tenant. You may use CIS content only within TenuVault and in the reports and exports it produces, and share those reports and exports within your organization, with your auditors and advisers and, on Enterprise, with the customer whose tenant a report covers. Publishing or redistributing CIS content is not allowed (EULA section 5.3).
 
 On paid plans, if the delivery service refuses the license, the page shows "CIS Benchmarks content is not available for this license yet." If delivery is switched off or temporarily unavailable, it shows "CIS Benchmarks content delivery is unavailable right now. Try again later." If the service cannot be reached at all, for example because a firewall or proxy blocks `https://www.tenuvault.com/cis/v1/` or the request times out, it shows "The CIS content delivery service could not be reached." (see [Network connections and data flows](/security/data-flows/#cis-benchmarks-content)). Click **Retry** to try again.
 
@@ -87,6 +87,8 @@ Expand a finding to see the recommended value beside the observed values. **Manu
 
 ### Fix one or more settings
 
+**Fix** requires Enterprise. Existing Pro subscriptions that include remediation keep it through the current term.
+
 On a current assessment, click **Fix** beside a finding or select several findings and click **Fix**. Check the tenant, policy names, values and assignment scope in the dialog.
 
 * **Create a new policy** is the default for **Missing**. A new policy starts unassigned. If another policy still sets a different value, assigning both to the same devices can cause a conflict. Check the policies named in the warning.
@@ -110,7 +112,7 @@ Check each write and its read-back, the comparison with the same pack and the as
 
 ### Roll back
 
-A rollback is a new change set built from the state TenuVault captured before the apply. It deletes the policies the deployment created and writes back the previous settings of the policies it updated, through the same review, approval, backup and read-back as the deployment. It stays available after your plan ends, so you can always undo a deployment that was applied while the tenant was on Pro or Enterprise. Review the live assignments before deleting a created policy. To undo only an assignment change, open its separate record in **Remediation history**.
+A rollback is a new change set built from the state TenuVault captured before the apply. It deletes the policies the deployment created and writes back the previous settings of the policies it updated, through the same review, approval, backup and read-back as the deployment. Rollback stays available after your plan ends, including for deployments made under an earlier Pro subscription. Review the live assignments before deleting a created policy. To undo only an assignment change, open its separate record in **Remediation history**.
 
 A rollback does not always restore everything automatically:
 

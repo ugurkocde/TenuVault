@@ -19,11 +19,10 @@ export function hubRows(catalog: CisBenchmark[], trend: CisTrendPoint[]) {
   }))
 }
 
-export function CisHome({ catalog, trend, disabled, historyBlocked, open, assess, history, community, setup }: {
+export function CisHome({ catalog, trend, disabled, historyBlocked, open, assess, history, setup }: {
   catalog: CisBenchmark[]
   trend: CisTrendPoint[]
   history: { assessment: Assessment }[]
-  community: boolean
   setup: () => void
   disabled: boolean
   historyBlocked?: { title: string; "aria-describedby": string }
@@ -50,15 +49,15 @@ export function CisHome({ catalog, trend, disabled, historyBlocked, open, assess
       {lead?.result && <div className="min-w-64 flex-1 border-l pl-6">
         <p className="text-sm text-gray-600">{ui(lead.result.basis === "recommendations" ? "common.levelLevelRecommendationPassRate" : "common.levelLevelSettingsPassRate", { level: lead.level })}</p>
         <p className="text-4xl font-light tabular-nums">{rateText(trendRate(lead.result))}</p>
-        {!community && lead.points.length > 1 && <div className="text-orange-700 [&_svg]:h-20 [&_svg]:w-full"><TrendSparkline points={lead.points} level={lead.level} /></div>}
-        {!community && <p className="mt-2 text-sm text-gray-600">{uiKnown(trendChangeText(lead.result))}</p>}
+        {lead.points.length > 1 && <div className="text-orange-700 [&_svg]:h-20 [&_svg]:w-full"><TrendSparkline points={lead.points} level={lead.level} /></div>}
+        <p className="mt-2 text-sm text-gray-600">{uiKnown(trendChangeText(lead.result))}</p>
       </div>}
     </section>
     <section className="overflow-x-auto rounded-3xl bg-white p-6">
       <h2 className="mb-4 text-xl font-medium tracking-tight">{ui("frameworks.hubReadiness")}</h2>
       <table className="w-full text-left text-sm tabular-nums">
         <thead className="bg-gray-50 text-xs text-gray-600"><tr>
-          {[ui("frameworks.benchmark"), ui("frameworks.hubRate"), ...(community ? [] : [ui("common.change")]), ui("frameworks.hubLastRun"), ui("frameworks.hubAction")].map(label => <th className="p-3 font-medium" key={label}>{label}</th>)}
+          {[ui("frameworks.benchmark"), ui("frameworks.hubRate"), ui("common.change"), ui("frameworks.hubLastRun"), ui("frameworks.hubAction")].map(label => <th className="p-3 font-medium" key={label}>{label}</th>)}
         </tr></thead>
         <tbody className="divide-y divide-gray-100">{rows.map(row => {
           const { benchmark, level, result, last } = row
@@ -68,7 +67,7 @@ export function CisHome({ catalog, trend, disabled, historyBlocked, open, assess
               <div>{heading(row)}<p className="text-xs font-normal text-gray-600">{benchmark.version} · {ui("frameworks.levelLevel", { level })}</p></div>
             </div></th>
             <td className="p-3">{result ? <>{rateText(trendRate(result))}<span className="ml-2 hidden h-1 w-16 overflow-hidden rounded-full bg-gray-100 align-middle xl:inline-block"><span className="block h-full bg-primary" style={{ width: String((trendRate(result) ?? 0) * 100) + "%" }} /></span><p className="text-xs text-gray-600">{ui(result.basis === "recommendations" ? "frameworks.recommendations" : "common.settings")}</p></> : ui("frameworks.hubNoRun")}</td>
-            {!community && <td className="p-3">{result && uiKnown(trendChangeText(result))}</td>}
+            <td className="p-3">{result && uiKnown(trendChangeText(result))}</td>
             <td className="p-3">{last && new Date(last.assessedAt).toLocaleDateString(uiLocale())}</td>
             <td className="p-3">{last ? <button className="font-medium text-blue-700 hover:underline" disabled={disabled} onClick={() => open(last.runId)}>{count(row) === 1 ? ui("frameworks.hubOneReview") : ui("frameworks.countFindings", { count: count(row) })} ›</button>
               : <button className={action} disabled={disabled || !!historyBlocked} {...historyBlocked} onClick={() => assess(benchmark, level)}>{ui("frameworks.hubLoadRun")}</button>}</td>

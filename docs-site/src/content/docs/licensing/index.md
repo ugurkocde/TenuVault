@@ -95,8 +95,8 @@ Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://ww
 | Native framework comparisons | Yes | Yes | Yes |
 | Framework PDF reports and CSV or JSON exports (except CIS Benchmarks) | Yes | Yes | Yes |
 | Administrator-imported Microsoft, STIG and Custom comparisons | Yes | Yes | Yes |
-| [CIS Benchmarks](/baselines/cis-benchmarks/) Level 1 assessment, evidence, manual steps and re-check | When enabled by the delivery service | Yes | Yes |
-| All available CIS Levels, reports, exports, history, trends, follow-up and exceptions | | Yes | Yes |
+| [CIS Benchmarks](/baselines/cis-benchmarks/) assessment at all available Levels, evidence, manual steps and re-check | | Yes | Yes |
+| CIS reports, exports, history, trends, follow-up and exceptions | | Yes | Yes |
 | CIS fixes, bulk fixes, assignments and automatic re-checks | | Existing terms only | Yes |
 | CIS portfolio | | | Yes |
 | Read saved CIS results and roll back applied changes | Yes | Yes | Yes |
@@ -119,7 +119,7 @@ Eligible nonprofits can use Pro at no cost. [Apply for nonprofit Pro](https://ww
 | Actions across several tenants: **Backup Selected**, **Copy to other tenants instead** when restoring, **Also deploy to** in OpenIntuneBaseline | | | Yes |
 
 :::note
-Community includes New Deployment, Existing Deployment comparison, Policy Validation and deployment of new policies for every OpenIntuneBaseline platform, and framework PDF, CSV and JSON reports for every framework except CIS Benchmarks. Existing Pro keys retain the audit trail and Intune audit archive unless the signed license explicitly excludes them. Cached paid access can continue offline for up to 14 days after term end. Existing Pro subscriptions with CIS remediation keep it through the current term. Community needs a signed-in tenant and a separate Level 1 grant. Until the service offers it, Community shows a preview. CIS Controls is not available yet on any plan.
+Community includes New Deployment, Existing Deployment comparison, Policy Validation and deployment of new policies for every OpenIntuneBaseline platform, and framework PDF, CSV and JSON reports for every framework except CIS Benchmarks. Existing Pro keys retain the audit trail and Intune audit archive unless the signed license explicitly excludes them. Cached paid access can continue offline for up to 14 days after term end. Without audit trail access, **Recent activity** shows up to five recent backups. Existing Pro subscriptions with CIS remediation keep it through the current term. Community shows a CIS Benchmarks preview and a sample report. Benchmark content and assessments require Pro or Enterprise. CIS Controls is not available yet on any plan.
 :::
 
 TenuVault enforces these limits in the app itself, not just in the interface. When you try a feature your plan does not include, the app shows which plan includes it, for example: "Replacing items in place: included in TenuVault Pro and Enterprise. Upgrade on the License page." Features that need a higher plan are marked with a plan badge in the app. The badges in the sidebar follow the plan of the selected tenant once you are signed in to it. With no tenant selected, or a selected tenant you are not signed in to, they follow the license key on this computer, or Community without one. While a plan is still being checked, for example right after you sign in, no badge shows.
