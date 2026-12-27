@@ -75,7 +75,9 @@ export function managedAudit(store: KeyValueStore, tenant: string, account: stri
     // A checkpoint whose old manifest cannot be read retains its uncertain outcome.
     await sink.recoverBackups(async (_binding, entry) => entry)
     let failed = 0
-    for (const originalAccount of queuedAccounts()) {
+    // Visit the destination first so a failed move cannot be counted again in this pass.
+    const sources = queuedAccounts().filter(source => source !== account)
+    for (const originalAccount of [account, ...sources]) {
       for (const entry of pendingEvents(originalAccount)) {
         if (entry.user.tenantId !== tenant) continue
         try {

@@ -963,3 +963,21 @@ it("serializes recovery behind an in-flight original-account retry", async () =>
   expect(writes).toEqual(["audittest.blob.core.windows.net"])
   expect(next.pending()).toBe(0)
 })
+
+it("counts a failed move once when the destination also has pending entries", async () => {
+  const state = memoryStore()
+  const remote = storage()
+  const reader = { mode: "app-only" as const, registrationId: registration, storage: async () => "storage", graph: async () => "" }
+  remote.deny()
+  for (const account of [storageAccountName, "newstore"]) {
+    const service = managedAudit(state, tenantId, account, "1.0", fetch, () => reader)
+    const run = { id: randomUUID(), tenantId, storageAccountName: account, status: "Completed" as const, progress: 100,
+      progressMessage: "", log: [], startTime: new Date().toISOString() }
+    service.callbacks.onFinished!(run, { tenantId, storageAccountName: account, clientId: registration }, reader)
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  const next = managedAudit(state, tenantId, "newstore", "1.0", fetch, () => reader)
+  expect(await next.recoverToCurrent()).toEqual({ failed: 2 })
+  expect(pendingEvents(storageAccountName)).toHaveLength(0)
+  expect(pendingEvents("newstore")).toHaveLength(2)
+})
