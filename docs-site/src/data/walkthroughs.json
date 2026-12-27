@@ -160,15 +160,15 @@
     },
     {
       "id": "FV-19",
-      "title": "Assess and remediate a CIS Benchmark",
+      "title": "Assess a CIS Benchmark and fix a finding",
       "docsFile": "src/content/docs/baselines/cis-benchmarks.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-19-cis-remediation/56c5308e7616f7fa/fv-19-cis-remediation.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-19-cis-remediation/56c5308e7616f7fa/fv-19-cis-remediation-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-19-cis-remediation/56c5308e7616f7fa/fv-19-cis-remediation.vtt",
-      "transcriptMarkdown": "# Assess and remediate a CIS Benchmark\n\n**00:00:05.000** Load a CIS Benchmark and Level from the delivery service, then start the assessment.\n\n**00:00:15.600** Read the pass rate, then filter to the findings whose setting differs from the benchmark.\n\n**00:00:27.000** Select the finding and plan its remediation. It updates the one policy that holds it.\n\n**00:00:38.700** Review the change against the live tenant, then approve it with a note.\n\n**00:00:51.567** Apply backs up first and captures the current state, so a rollback can be planned.\n\n**00:01:01.033** The operation is verified in the tenant. Preview rollback plans the way back.\n",
-      "videoSha256": "56c5308e7616f7fa529ab8f3ba53c9c948e7245092f2fceb1a7f2b0fd15fb3fb",
-      "publishedAt": "2026-12-14T19:08:27.969Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-19-cis-remediation/54361e805e774efa/fv-19-cis-remediation.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-19-cis-remediation/54361e805e774efa/fv-19-cis-remediation-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-19-cis-remediation/54361e805e774efa/fv-19-cis-remediation.vtt",
+      "transcriptMarkdown": "# Assess a CIS Benchmark and fix a finding\n\n**00:00:02.400** Find the Defender Level 1 benchmark.\n\n**00:00:05.867** Assess the tenant against Level 1.\n\n**00:00:09.200** Look for settings marked “Different”.\n\n**00:00:12.733** Open the real-time monitoring finding.\n\n**00:00:16.333** CIS recommends allowing monitoring.\n\n**00:00:19.733** The current policy blocks it.\n\n**00:00:22.733** Open the remediation plan.\n\n**00:00:25.900** Keep Replace the setting selected.\n\n**00:00:29.233** Check the before and after values.\n\n**00:00:32.567** Check which group will be affected.\n\n**00:00:35.967** Back up the tenant and apply the fix.\n\n**00:00:39.500** Verify that Intune returned the change.\n\n**00:00:43.167** Confirm the setting now matches.\n",
+      "videoSha256": "54361e805e774efa3ce7c60277482a87d44a1024bec9ca83f9db9aee27891e73",
+      "publishedAt": "2026-12-27T22:10:05.629Z"
     },
     {
       "id": "FV-20",
