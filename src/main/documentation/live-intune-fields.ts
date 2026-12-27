@@ -97,18 +97,22 @@ function display(value: unknown): string {
   if (Array.isArray(value)) return String(value.length)
   if (typeof value !== "string" || !title(value)) return ""
   // Preserve Graph durations verbatim, including zero and fractional seconds.
-  if (/^P(?=\d|T\d)(?:\d+D)?(?:T(?=\d)(?:\d+H)?(?:\d+M)?(?:\d+(?:\.\d+)?S)?)?$/.test(value)) return value
+  if (/^P(?:\d+W|(?=\d|T\d)(?:\d+Y)?(?:\d+M)?(?:\d+D)?(?:T(?=\d)(?:\d+H)?(?:\d+M)?(?:\d+(?:\.\d+)?S)?)?)$/.test(value)) return value
   if (/^[A-Za-z][A-Za-z0-9]{0,55}$/.test(value)) return humanize(value)
   return /^[\d.:TZ+-]{1,35}$/.test(value) ? value : ""
 }
 
 export function enrich(folder: string, row: Item, item: DocumentItem) {
-  const fields = item.fields.filter(f => !f.empty && f.label !== "Top-level properties omitted" && f.label !== "Coverage")
+  const fields = item.fields.filter(f => !f.empty && f.label !== "Top-level properties omitted" && f.label !== "Coverage" &&
+    !(f.coverage && f.label === "OMA values" && Array.isArray(row.omaSettings) && !row.omaSettings.length))
   const shown = new Set<string>()
   const schema = graphPropertyNames(folder, row["@odata.type"])
   if (folder === "MobileThreatDefenseConnectors") for (const key of connectorSwitches) schema.add(key)
   for (const path of inventoryFields.get(folder)?.split(" ") ?? []) {
     if (!path) continue
+    // A collection count cannot stand in for the values explicitly withheld
+    // from a custom profile or an administrative template.
+    if (path === "omaSettings" || (path === "definitionValues" && fields.some(f => f.coverage && f.label === "ADMX presentation values"))) continue
     const label = humanize(path)
     const field = fields.find(f => (f.countOf ?? f.label) === label)
     if (!field) continue

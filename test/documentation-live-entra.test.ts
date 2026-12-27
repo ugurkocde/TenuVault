@@ -21,6 +21,42 @@ function reader(data: Record<string, Item[] | Error> = {}): LiveReader {
 }
 
 describe("live Entra configuration", () => {
+  it("distinguishes built-in scopes from individual targets in PDF and Word without revealing target IDs", async () => {
+    const source = reader({
+      "policies/crossTenantAccessPolicy/partners": [{
+        tenantId: groupId, b2bCollaborationInbound: {
+          usersAndGroups: { accessType: "blocked", targets: [{ target: "AllUsers" }] },
+          applications: { accessType: "allowed", targets: [{ target: "AllApplications" }] },
+        }, b2bDirectConnectInbound: {
+          usersAndGroups: { accessType: "blocked", targets: [{ target: "CANARY" }] },
+          applications: { accessType: "allowed", targets: [{ target: "Office365" }, { target: "CANARY" }] },
+        },
+      }],
+    })
+    const get = source.get
+    source.get = async (path, opts) => path === "policies/authenticationMethodsPolicy"
+      ? { authenticationMethodConfigurations: [{ id: "Sms", state: "enabled", includeTargets: [{ id: "all_users" }], excludeTargets: [{ id: "CANARY" }] }] }
+      : get(path, opts)
+    const sections = (await collectEntra(source)).filter(s => ["CrossTenantAccessPartners", "AuthenticationMethodsPolicy"].includes(s.folder))
+    expect(Object.fromEntries(sections.flatMap(s => s.items[0]!.fields.map(f => [f.label, f.value])))).toMatchObject({
+      "Inbound collaboration identity targets (count)": "1 · All users",
+      "Inbound collaboration application targets (count)": "1 · All applications",
+      "Inbound direct connect identity targets (count)": "1",
+      "Inbound direct connect application targets (count)": "2 · Office 365",
+      "Sms · Included targets": "1 · All users",
+      "Sms · Excluded targets": "1",
+    })
+    const doc = { tenantId: "tenant", tenantName: "Sample", collectedAt: "now", generatedAt: "now",
+      sections: sections.map(s => ({ ...s, workload: "entra" as const })) }
+    let html = ""
+    await renderLiveDocument(doc, "pdf", undefined, source.signal, async markup => { html = markup; return Buffer.from("%PDF-test") })
+    const word = await JSZip.loadAsync(await renderLiveDocument(doc, "docx", undefined, source.signal))
+    for (const body of [html, await word.file("word/document.xml")!.async("string")]) {
+      for (const scope of ["1 · All users", "1 · All applications", "2 · Office 365"]) expect(body).toContain(scope)
+      expect(body).not.toContain("CANARY")
+    }
+  })
+
   it("reports cross-tenant access, target counts and consent without exporting target values", async () => {
     const allow = { accessType: "allowed", targets: [{ target: "CANARY" }] }
     const block = { accessType: "blocked", targets: [] }

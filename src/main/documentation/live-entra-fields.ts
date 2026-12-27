@@ -24,6 +24,19 @@ export function safe(value: unknown): string {
 
 export type Fields = Record<string, string>
 
+// A built-in target is a scope, even though Graph encodes it as one entry.
+// Only fixed Graph identifiers may contribute a name to the count.
+export function targetSummary(targets: unknown[], key: "id" | "target"): string {
+  const scopes = new Set<string>()
+  for (const entry of targets) {
+    const value = record(entry)?.[key]
+    if (value === "AllUsers" || value === "all_users") scopes.add("All users")
+    if (key === "target" && value === "AllApplications") scopes.add("All applications")
+    if (key === "target" && value === "Office365") scopes.add("Office 365")
+  }
+  return [String(targets.length), ...scopes].join(" · ")
+}
+
 // Only paths listed by a section can reach the renderer. Arrays are counted,
 // never serialized (they can contain redirects, policy definitions or people).
 export function add(section: DocumentSection, row: Item, fields: Fields, title = row.displayName, key = row.id): DocumentItem | undefined {
@@ -39,7 +52,12 @@ export function add(section: DocumentSection, row: Item, fields: Fields, title =
     const count = path.endsWith("[]")
     const value = path.replace(/\[\]$/, "").split(".").reduce<unknown>((parent, part) => record(parent)?.[part], row)
     if (value == null || value === "") continue
-    const shown = count ? (Array.isArray(value) ? String(value.length) : "") : safe(value)
+    if (count) {
+      if (!Array.isArray(value)) { warn(section); continue }
+      item.fields.push({ label, value: path.endsWith(".targets[]") ? targetSummary(value, "target") : String(value.length) })
+      continue
+    }
+    const shown = safe(value)
     if (shown) item.fields.push({ label, value: shown })
     else warn(section)
   }

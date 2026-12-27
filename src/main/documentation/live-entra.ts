@@ -1,7 +1,7 @@
 import type { DocumentSection } from "../../shared/documentation"
 import type { Item } from "../../shared/intune/registry"
 import { isGuid } from "../../shared/security"
-import { add, application, enterprise, graphAppId, record, safe, scheduleFields, trustFields, warn, type Fields } from "./live-entra-fields"
+import { add, application, enterprise, graphAppId, record, safe, scheduleFields, targetSummary, trustFields, warn, type Fields } from "./live-entra-fields"
 import type { LiveReader } from "./live-reader"
 import { projectSections, strengthDetails } from "./projection"
 
@@ -278,7 +278,7 @@ export async function collectEntra(reader: LiveReader): Promise<DocumentSection[
       for (const [key, label] of [["includeTargets", "Included targets"], ["excludeTargets", "Excluded targets"]] as const) {
         const targets = method?.[key]
         if (targets == null) continue
-        if (Array.isArray(targets)) item.fields.push({ label: id + " · " + label, value: String(targets.length) })
+        if (Array.isArray(targets)) item.fields.push({ label: id + " · " + label, value: targetSummary(targets, "id") })
         else warn(result)
       }
     }

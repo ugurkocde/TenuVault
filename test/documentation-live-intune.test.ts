@@ -65,10 +65,12 @@ it("documents live settings, nested choices, assignments, compliance actions and
   })
   const sections = await collectIntune(reader)
   const item = (folder: string) => sections.find(s => s.folder === folder)!.items[0]!
-  // The fixture includes a filter rule, an installation command and a script
-  // body. Count the withheld properties without disclosing their values.
-  expect(sections.filter(s => s.status !== "complete").map(s => s.folder)).toEqual(["AssignmentFilters", "Apps", "PowerShellScripts"])
-  for (const folder of ["AssignmentFilters", "Apps", "PowerShellScripts"]) expect(item(folder).omitted).toBe(1)
+  // Count each property with withheld data once, including OMA and ADMX
+  // collections whose sizes or enabled flags are displayed.
+  const gaps = ["AssignmentFilters", "DeviceConfigurations", "GroupPolicyConfigurations", "Apps", "PowerShellScripts"]
+  expect(sections.filter(s => s.status === "partial").map(s => s.folder)).toEqual(gaps)
+  expect(sections.filter(s => s.status === "unavailable")).toEqual([])
+  for (const folder of gaps) expect(item(folder).omitted).toBe(1)
   expect(progress).toEqual(sections.map(s => s.label))
   expect(item("ConfigurationPolicies").fields).toContainEqual(expect.objectContaining({ label: "1 Allow Camera", value: "True" }))
   expect(item("ConfigurationPolicies").fields.map(f => f.value)).toEqual(expect.arrayContaining(["2", "false", "0", "Unset", "Value withheld", "Endpoint security"]))
@@ -84,6 +86,32 @@ it("documents live settings, nested choices, assignments, compliance actions and
   expect(calls.filter(path => path.startsWith("groups/"))).toEqual(["groups/" + groupId + "?$select=id,displayName"])
   expect(calls.join(" ")).not.toMatch(/getOma|plainText|scriptContent|managedDevices|users\/|autopilotDeviceIdentities|https:/i)
   expect(JSON.stringify(sections)).not.toContain(secret)
+})
+
+it("keeps empty OMA collections and templates without presentation values complete", async () => {
+  const { reader } = fixture({
+    "deviceManagement/deviceConfigurations": [{ id: "custom", omaSettings: [] }],
+    "deviceManagement/groupPolicyConfigurations": [{ id: "template" }],
+    "deviceManagement/groupPolicyConfigurations/template/definitionValues": [
+      { definition: { id: "id", displayName: "Setting" }, enabled: false, presentationValues: [] },
+    ],
+  })
+  const sections = await collectIntune(reader)
+  for (const folder of ["DeviceConfigurations", "GroupPolicyConfigurations"]) {
+    const section = sections.find(s => s.folder === folder)!
+    expect(section.status).toBe("complete")
+    expect(section.items[0]!.fields.some(f => f.coverage)).toBe(false)
+    expect(section.items[0]!.omitted).toBeUndefined()
+  }
+})
+
+it("preserves day, week, month and year periods without interpreting them as enum names", async () => {
+  const periods = ["P7D", "P1W", "P1M", "P1Y", "P2Y6M3DT4H30M0.5S", "PT12H", "PT0S"]
+  const { reader } = fixture({
+    "deviceAppManagement/iosManagedAppProtections": periods.map((periodBeforePinReset, i) => ({ id: "p" + i, periodBeforePinReset })),
+  })
+  const section = (await collectIntune(reader)).find(s => s.folder === "AppProtectionIOS")!
+  expect(section.items.map(i => i.fields.find(f => f.label === "Period before PIN reset")?.value)).toEqual(periods)
 })
 
 it("preserves app protection controls, ISO durations and Autopilot locales and discloses withheld settings", async () => {

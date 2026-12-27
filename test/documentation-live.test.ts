@@ -17,7 +17,14 @@ function fixture(plan: Plan = "community") {
   const graph = vi.fn<GraphCall>(async (_method, path): ReturnType<GraphCall> => {
     switch (path.split("?")[0]) {
       case "deviceManagement/deviceConfigurations":
-        return { status: 200, body: { value: [{ id: "shared", displayName: "Camera policy", cameraBlocked: true, assignments: [], secret }] } }
+        return { status: 200, body: { value: [
+          { id: "shared", displayName: "Camera policy", cameraBlocked: true, assignments: [], secret },
+          { id: "custom", displayName: "Custom profile", omaSettings: [{ value: secret }, { value: secret }], assignments: [] },
+        ] } }
+      case "deviceManagement/groupPolicyConfigurations":
+        return { status: 200, body: { value: [{ id: "admx", displayName: "Managed browser", assignments: [] }] } }
+      case "deviceManagement/groupPolicyConfigurations/admx/definitionValues":
+        return { status: 200, body: { value: [{ definition: { id: "rule" }, enabled: true, presentationValues: [{ value: secret }] }] } }
       case "deviceAppManagement/androidManagedAppProtections":
         return { status: 200, body: { value: [{ id: "android", displayName: "Managed apps", screenCaptureBlocked: true, encryptAppData: true,
           appActionIfDeviceComplianceRequired: "wipe", requiredAndroidSafetyNetDeviceAttestationType: "basicIntegrity", assignments: [], apps: [] }] } }
@@ -67,6 +74,11 @@ it.each(["community", "pro", "msp"] as const)("%s exports live PDF and Word with
   expect(graph.mock.calls.every(([method]) => method === "GET")).toBe(true)
   expect(camera.index).not.toBe(mfa.index)
   expect(camera.omitted).toBe(1)
+  for (const name of ["Custom profile", "Managed browser"]) {
+    const section = live.sections.find(s => s.items.some(i => i.name === name))!
+    expect(section.status).toBe("partial")
+    expect(section.items.find(i => i.name === name)?.omitted).toBe(1)
+  }
   expect(items.find(i => i.name === "Managed apps")).toMatchObject({ settings: 4 })
   expect(items.find(i => i.name === "Enrollment")).toMatchObject({ omitted: 1, settings: 1 })
   expect(live.sections.find(s => s.label === "Mobile and desktop apps")?.selectedFieldsOnly).toBe(true)
