@@ -38,7 +38,9 @@ function SectionRow({ section, selected, onChange, matching }: Picker & { sectio
       <GroupCheck items={section.items} label={label} selected={selected} onChange={onChange} />
       <button className="flex min-w-0 flex-1 items-center gap-3 py-4 text-left hover:text-muted-foreground" aria-expanded={expanded}
         onClick={() => setOpen(!expanded)}>
-        <span className="min-w-0 flex-1">{label}</span>
+        <span className="min-w-0 flex-1">{label}
+          {section.selectedFieldsOnly && <span className="mt-0.5 block text-xs text-muted-foreground">{uiKnown("Selected fields only")}</span>}
+        </span>
         {section.status !== "complete" && <AlertTriangle className="size-4 shrink-0 text-amber-600" aria-label={ui("documentation.limitations")} />}
         <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{section.items.filter(item => selected.has(item.index)).length} / {section.items.length}</span>
         <ChevronDown className={"size-4 shrink-0 transition-transform " + (expanded ? "rotate-180" : "")} />

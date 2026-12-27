@@ -50,7 +50,7 @@ const live: LivePreview = {
       { index: 0, name: "Windows Hello", settings: 6, assignments: 1, omitted: 3 },
       { index: 1, name: "Phone security", settings: 2, assignments: 2 },
     ] },
-    { workload: "entra", label: "Conditional Access", status: "partial", warnings: ["Read denied"], items: [
+    { workload: "entra", label: "Conditional Access", status: "partial", selectedFieldsOnly: true, warnings: ["Read denied"], items: [
       { index: 2, name: "Require MFA", settings: 3, assignments: 4 },
     ] },
   ],
@@ -101,6 +101,7 @@ it("lets Community document current configurations without consulting backups or
   expect(api.schedule).not.toHaveBeenCalled()
   expect(api.preview).not.toHaveBeenCalled()
   expect(host.textContent).toContain("Read denied")
+  expect(host.textContent).toContain("Selected fields only")
   await click(button("Clear"))
   expect(button("Create PDF").disabled).toBe(true)
   await change(host.querySelector('input[type="search"]')!, "hello")

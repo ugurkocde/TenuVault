@@ -40,6 +40,9 @@ export async function collectEntra(reader: LiveReader): Promise<DocumentSection[
   }
   function section(folder: string, label: string, collect: (section: DocumentSection) => Promise<void>) {
     const result: DocumentSection = { folder, label, status: "complete", warnings: [], items: [] }
+    // Inventories and policy summaries intentionally project selected fields.
+    // Conditional Access and strengths have their own coverage checks.
+    if (folder !== "ConditionalAccessPolicies" && folder !== "AuthenticationStrengths") result.selectedFieldsOnly = true
     sections.push(result)
     jobs.push(async () => {
       signal.throwIfAborted()

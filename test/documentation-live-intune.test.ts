@@ -21,7 +21,8 @@ function fixture(data: Record<string, Item[]>, controller = new AbortController(
     },
     get: async (path): Promise<Item> => {
       calls.push(path)
-      return path.startsWith("groups/") ? { id: groupId, displayName: "Engineering" } : { secureByDefault: true }
+      if (path.startsWith("groups/")) return { id: groupId, displayName: "Engineering" }
+      return path === "deviceManagement/settings" ? { secureByDefault: true } : {}
     },
   }
   return { reader, calls, progress }
@@ -64,7 +65,10 @@ it("documents live settings, nested choices, assignments, compliance actions and
   })
   const sections = await collectIntune(reader)
   const item = (folder: string) => sections.find(s => s.folder === folder)!.items[0]!
-  expect(sections.filter(s => s.status !== "complete")).toEqual([])
+  // The fixture includes a filter rule, an installation command and a script
+  // body. Count the withheld properties without disclosing their values.
+  expect(sections.filter(s => s.status !== "complete").map(s => s.folder)).toEqual(["AssignmentFilters", "Apps", "PowerShellScripts"])
+  for (const folder of ["AssignmentFilters", "Apps", "PowerShellScripts"]) expect(item(folder).omitted).toBe(1)
   expect(progress).toEqual(sections.map(s => s.label))
   expect(item("ConfigurationPolicies").fields).toContainEqual(expect.objectContaining({ label: "1 Allow Camera", value: "True" }))
   expect(item("ConfigurationPolicies").fields.map(f => f.value)).toEqual(expect.arrayContaining(["2", "false", "0", "Unset", "Value withheld", "Endpoint security"]))
@@ -80,6 +84,87 @@ it("documents live settings, nested choices, assignments, compliance actions and
   expect(calls.filter(path => path.startsWith("groups/"))).toEqual(["groups/" + groupId + "?$select=id,displayName"])
   expect(calls.join(" ")).not.toMatch(/getOma|plainText|scriptContent|managedDevices|users\/|autopilotDeviceIdentities|https:/i)
   expect(JSON.stringify(sections)).not.toContain(secret)
+})
+
+it("preserves app protection controls, ISO durations and Autopilot locales and discloses withheld settings", async () => {
+  const { reader } = fixture({
+    "deviceAppManagement/androidManagedAppProtections": [{ id: "android", screenCaptureBlocked: true, encryptAppData: true,
+      appActionIfDeviceComplianceRequired: "wipe", requiredAndroidSafetyNetDeviceAttestationType: "basicIntegrity" }],
+    "deviceAppManagement/iosManagedAppProtections": [{ id: "ios", deviceComplianceRequired: true, appActionIfDeviceComplianceRequired: "wipe",
+      periodOfflineBeforeAccessCheck: "PT12H", periodOnlineBeforeAccessCheck: "PT30M", periodOfflineBeforeWipeIsEnforced: "P30D",
+      periodBeforePinReset: "PT0S", minimumWipeOsVersion: "17.1", faceIdBlocked: false, appDataEncryptionType: "whenDeviceLocked", purviewContentEvaluationRequired: "notRequired",
+      managedBrowser: "microsoftEdge", disableAppPinIfDevicePinIsSet: true, exemptedAppProtocols: [{ value: secret }] }],
+    "deviceAppManagement/windowsManagedAppProtections": [{ id: "windows", periodOfflineBeforeAccessCheck: "P1DT2H30M",
+      maximumWarningOsVersion: "11.0", allowedOutboundDataTransferDestinationApps: [secret], allowedInboundDataTransferSourceApps: "none" }],
+    "deviceManagement/windowsAutopilotDeploymentProfiles": [{ id: "auto", language: "en-US", locale: "os-default", deviceNameTemplate: secret,
+      outOfBoxExperienceSettings: { hideEULA: true, userType: "standard" }, outOfBoxExperienceSetting: { privacySettingsHidden: true } }],
+    "deviceAppManagement/mobileApps": [{ id: "app", publisher: "Contoso", isAssigned: false, categories: [], assignments: [] }],
+  })
+  const sections = (await collectIntune(reader)).filter(s => s.folder.startsWith("AppProtection") || ["AutopilotProfiles", "Apps"].includes(s.folder))
+  const fields = (id: string) => Object.fromEntries(sections.flatMap(s => s.items).find(i => i.id === id)!.fields.map(f => [f.label, f.value]))
+  expect(fields("android")).toMatchObject({ "Screen capture blocked": "true", "Encrypt app data": "true",
+    "App action if device compliance required": "Wipe", "Required android safety net device attestation type": "Basic integrity" })
+  expect(fields("ios")).toMatchObject({ "Device compliance required": "true", "Period offline before access check": "PT12H",
+    "Period online before access check": "PT30M", "Period offline before wipe is enforced": "P30D", "Period before PIN reset": "PT0S",
+    "Minimum wipe OS version": "17.1", "Face ID blocked": "false", "App data encryption type": "When device locked",
+    "Managed browser": "Microsoft edge", "Disable app PIN if device PIN is set": "true", "Exempted app protocols (count)": "1" })
+  expect(fields("ios")["Purview content evaluation required"]).toBe("Not required")
+  expect(fields("windows")).toMatchObject({ "Period offline before access check": "P1DT2H30M", "Maximum warning OS version": "11.0",
+    "Allowed inbound data transfer source apps": "None", "Allowed outbound data transfer destination apps (count)": "1" })
+  expect(fields("auto")).toMatchObject({ Language: "en-US", Locale: "os-default", "Out of box experience setting privacy settings hidden": "true" })
+  for (const section of sections.filter(s => s.folder.startsWith("AppProtection"))) expect(section.status).toBe("complete")
+  expect(sections.find(s => s.folder === "AutopilotProfiles")).toMatchObject({ status: "partial", items: [{ omitted: 1 }] })
+  expect(sections.find(s => s.folder === "Apps")).toMatchObject({ status: "complete", selectedFieldsOnly: true })
+  const doc = { tenantId: "tenant", tenantName: "Sample", collectedAt: "now", generatedAt: "now",
+    sections: sections.map(s => ({ ...s, workload: "intune" as const })) }
+  let html = ""
+  await renderLiveDocument(doc, "pdf", undefined, reader.signal, async markup => { html = markup; return Buffer.from("%PDF-test") })
+  const word = await JSZip.loadAsync(await renderLiveDocument(doc, "docx", undefined, reader.signal))
+  for (const body of [html, await word.file("word/document.xml")!.async("string")]) {
+    for (const label of ["Screen capture blocked", "Encrypt app data", "Wipe", "PT12H", "en-US", "Top-level properties omitted", "Selected fields only"])
+      expect(body).toContain(label)
+    expect(body).not.toContain(secret)
+  }
+})
+
+it("recognizes template versions, flag sets and repeated role permissions without suppressing real coverage gaps", async () => {
+  const resourceActions = [{ allowedResourceActions: ["Device.Read"], notAllowedResourceActions: ["Device.Write"] }]
+  const { reader } = fixture({
+    "deviceManagement/configurationPolicies": [{ id: "p", settingCount: 0, technologies: "mdm,microsoftSense",
+      templateReference: { templateFamily: "endpointSecurityAntivirus", templateDisplayName: "Defender", templateDisplayVersion: "Version 23H2" } }],
+    "deviceManagement/roleDefinitions": [{ id: "r", rolePermissions: [{ resourceActions }], permissions: [{ actions: ["Device.Read"], resourceActions }] },
+      { id: "missing", permissions: [{ actions: ["https://example.test/" + secret] }] }],
+  })
+  const sections = await collectIntune(reader)
+  const catalog = sections.find(s => s.folder === "ConfigurationPolicies")!
+  expect(catalog.status).toBe("complete")
+  expect(catalog.items[0]?.fields).toEqual(expect.arrayContaining([
+    { label: "Template display version", value: "Version 23H2" }, { label: "Technologies", value: "MDM, Microsoft sense" },
+  ]))
+  const roles = sections.find(s => s.folder === "RoleDefinitions")!
+  const role = roles.items.find(i => i.id === "r")!
+  expect(role.omitted).toBeUndefined()
+  expect(role.fields.filter(f => ["Allowed", "Excluded"].includes(f.label))).toEqual([
+    { label: "Allowed", value: "Device.Read" }, { label: "Excluded", value: "Device.Write" },
+  ])
+  expect(roles.items.find(i => i.id === "missing")?.omitted).toBe(1)
+  expect(roles.status).toBe("partial")
+  expect(JSON.stringify(roles)).not.toContain(secret)
+})
+
+it("counts unsupported settings across families, including custom collectors, without printing their names", async () => {
+  const { reader } = fixture({
+    "deviceManagement/roleAssignments": [{ id: "r", roleDefinition: { displayName: "Help desk" }, members: [secret], unlisted: 0 }],
+    "deviceManagement/deviceCategories": [{ id: "c", unlisted: false }],
+    "deviceManagement/windowsAutopilotDeploymentProfiles": [{ id: "p", language: secret, outOfBoxExperienceSettings: { hideEULA: false, unlisted: true } }],
+    "deviceManagement/configurationPolicies": [{ id: "s", settingCount: 0, templateReference: { templateFamily: "none", unlisted: secret } }],
+    "deviceAppManagement/androidManagedAppProtections": [{ id: "a", unlisted: secret, appActionIfUnlisted: "CANARY" }],
+  })
+  const sections = await collectIntune(reader)
+  for (const [folder, omitted] of Object.entries({ RoleAssignments: 1, DeviceCategories: 1, AutopilotProfiles: 2, ConfigurationPolicies: 1, AppProtectionAndroid: 2 })) {
+    expect(sections.find(s => s.folder === folder)).toMatchObject({ status: "partial", items: [{ omitted }] })
+  }
+  expect(JSON.stringify(sections)).not.toMatch(/unlisted|CANARY|NEVER_PRINT_X92/i)
 })
 
 it("documents compliance settings and single-platform enrollment restrictions in both formats", async () => {

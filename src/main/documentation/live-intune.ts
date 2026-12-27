@@ -1,7 +1,7 @@
-import type { DocumentSection } from "../../shared/documentation"
+import type { DocumentItem, DocumentSection } from "../../shared/documentation"
 import { INTUNE_TYPES, type Item } from "../../shared/intune/registry"
 import { isGuid } from "../../shared/security"
-import { enrich, record, title } from "./live-intune-fields"
+import { discloseOmissions, enrich, record, title } from "./live-intune-fields"
 import type { LiveReader } from "./live-reader"
 import { projectSections } from "./projection"
 
@@ -88,6 +88,7 @@ export async function collectIntune(reader: LiveReader): Promise<DocumentSection
     reader.signal.throwIfAborted()
     reader.progress(label)
     const section: DocumentSection = { folder, label, status: "complete", warnings: [], items: [] }
+    if (select || folder === "NotificationTemplates") section.selectedFieldsOnly = true
     sections.push(section)
     function warn(message = incomplete) {
       section.status = "partial"
@@ -108,16 +109,23 @@ export async function collectIntune(reader: LiveReader): Promise<DocumentSection
               warn(failure(error))
             }
           }
-          const fields = []
+          const item: DocumentItem = { id, name: title(role.displayName) || label, fields: [], assignments: [] }
+          const shown = new Set<string>()
+          const add = (key: string, label: string, value: string) => {
+            item.fields.push({ label, value })
+            shown.add(key)
+          }
           const name = title(record(role.roleDefinition)?.displayName)
-          if (name) fields.push({ label: "Role", value: name })
+          if (name) add("roleDefinition", "Role", name)
           else warn()
-          if (title(role.scopeType)) fields.push({ label: "Scope", value: title(role.scopeType) })
+          if (title(role.scopeType)) add("scopeType", "Scope", title(role.scopeType))
           for (const [key, caption] of Object.entries({ members: "Admin groups", scopeMembers: "Scope groups", resourceScopes: "Resource scopes" })) {
             const values = role[key]
-            if (Array.isArray(values)) fields.push({ label: caption, value: String(values.length) })
+            if (Array.isArray(values)) add(key, caption, String(values.length))
           }
-          section.items.push({ id, name: title(role.displayName) || label, fields, assignments: [] })
+          discloseOmissions(role, item, shown)
+          if (item.omitted) warn()
+          section.items.push(item)
         }
         continue
       }

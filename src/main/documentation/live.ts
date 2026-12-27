@@ -88,8 +88,8 @@ export class LiveDocumentation {
     let count = 0
     const handle = randomUUID()
     const collectedAt = deps.now().toISOString()
-    const preview = sections.map(({ workload, label, status, warnings, items }) => ({
-      workload, label, status, warnings,
+    const preview = sections.map(({ workload, label, status, warnings, items, selectedFieldsOnly }) => ({
+      workload, label, status, warnings, selectedFieldsOnly,
       items: items.map(item => ({
         index: count++, name: item.name, settings: item.fields.filter(field => !field.coverage).length,
         assignments: item.assignments.filter(target => target !== "Assignments not fully captured").length,

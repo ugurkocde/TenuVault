@@ -18,6 +18,11 @@ function fixture(plan: Plan = "community") {
     switch (path.split("?")[0]) {
       case "deviceManagement/deviceConfigurations":
         return { status: 200, body: { value: [{ id: "shared", displayName: "Camera policy", cameraBlocked: true, assignments: [], secret }] } }
+      case "deviceAppManagement/androidManagedAppProtections":
+        return { status: 200, body: { value: [{ id: "android", displayName: "Managed apps", screenCaptureBlocked: true, encryptAppData: true,
+          appActionIfDeviceComplianceRequired: "wipe", requiredAndroidSafetyNetDeviceAttestationType: "basicIntegrity", assignments: [], apps: [] }] } }
+      case "deviceManagement/windowsAutopilotDeploymentProfiles":
+        return { status: 200, body: { value: [{ id: "autopilot", displayName: "Enrollment", language: "en-US", deviceNameTemplate: secret, assignments: [] }] } }
       case "deviceManagement/roleAssignments":
         return { status: 200, body: { value: [{ displayName: "Incomplete assignment without an ID" }] } }
       case "identity/conditionalAccess/policies":
@@ -62,6 +67,10 @@ it.each(["community", "pro", "msp"] as const)("%s exports live PDF and Word with
   expect(graph.mock.calls.every(([method]) => method === "GET")).toBe(true)
   expect(camera.index).not.toBe(mfa.index)
   expect(camera.omitted).toBe(1)
+  expect(items.find(i => i.name === "Managed apps")).toMatchObject({ settings: 4 })
+  expect(items.find(i => i.name === "Enrollment")).toMatchObject({ omitted: 1, settings: 1 })
+  expect(live.sections.find(s => s.label === "Mobile and desktop apps")?.selectedFieldsOnly).toBe(true)
+  expect(JSON.stringify(live)).not.toMatch(/screenCaptureBlocked|basicIntegrity|en-US|deviceNameTemplate/)
   graph.mockClear()
   expect(await service.exportLive(live.handle, [camera.index], "pdf", randomUUID())).toEqual({ saved: true })
   expect(destination.mock.lastCall![0]).toMatch(/^Intune-configuration-.*\.pdf$/)

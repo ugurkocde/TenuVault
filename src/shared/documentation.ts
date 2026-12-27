@@ -26,6 +26,8 @@ export interface DocumentItem {
 export interface DocumentSection {
   folder: string
   label: string
+  /** The live query or inventory intentionally covers only selected fields. */
+  selectedFieldsOnly?: true
   status: "complete" | "partial" | "unavailable" | "excluded"
   warnings: string[]
   items: DocumentItem[]
@@ -105,6 +107,7 @@ export interface LivePreview {
   sections: Array<{
     workload: Workload
     label: string
+    selectedFieldsOnly?: true
     status: DocumentSection["status"]
     warnings: string[]
     items: Array<{ index: number; name: string; settings: number; assignments: number; omitted?: number }>

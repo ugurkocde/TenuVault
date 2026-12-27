@@ -4,7 +4,7 @@ import { deepStrictEqual } from "node:assert"
 const tenantId = "11111111-1111-1111-1111-111111111111"
 
 // Runs in the outer renderer. Only the child running the built UI sees the fixture.
-async function mount(plan, tenantId, route = "reports") {
+async function mount(plan, tenantId, route = "reports", language = "en") {
   const tenant = {
     id: 1, name: "Contoso Reports", domain: "reports.example.test", tags: [], status: "healthy",
     credentials: { tenantId, appId: "22222222-2222-2222-2222-222222222222", clientSecret: "fixture" },
@@ -40,7 +40,8 @@ async function mount(plan, tenantId, route = "reports") {
   frame.contentWindow.location.hash = "#/portal/" + route
   frame.contentWindow.tenuvault = {
     ...real,
-    auth: { ...real.auth, onSignInRequired: () => () => {}, accounts: async () => [{ tenantId, name: "Alex" }] },
+    preferences: { ...real.preferences, get: async () => ({ ...await real.preferences.get(), language }) },
+    auth: { ...real.auth, onSignInRequired: () => () => {}, onAccountsChanged: () => () => {}, accounts: async () => [{ tenantId, name: "Alex" }] },
     storage: {
       getItemSync: key => storage.get(key) ?? null,
       setItem: async (key, value) => { storage.set(key, value) },
@@ -63,9 +64,11 @@ async function mount(plan, tenantId, route = "reports") {
           ["entra", "Conditional Access", ["Require MFA for administrators", "LongName".repeat(26)]],
           ["entra", "Named locations", ["Head office"]],
           ["entra", "Directory role assignments", []],
+          ["intune", "iOS app protection", ["Managed phones"]],
         ].map(([workload, label, rows], i) => ({
-          workload, label, status: i === 5 ? "unavailable" : "complete", warnings: i === 5 ? ["Access denied by Microsoft Graph."] : [],
-          items: rows.map((name, j) => ({ index: 10 * i + j, name, settings: 6 + j, assignments: 2 })),
+          workload, label, selectedFieldsOnly: i === 4, status: i === 5 ? "unavailable" : i === 6 ? "partial" : "complete",
+          warnings: i === 5 ? ["Access denied by Microsoft Graph."] : i === 6 ? ["Some captured details were incomplete or unsupported."] : [],
+          items: rows.map((name, j) => ({ index: 10 * i + j, name, settings: 6 + j, assignments: 2, omitted: i === 6 ? 1 : undefined })),
         }))
         return { handle: "live-" + plan, collectedAt: "2026-11-03T09:30:00Z", sections }
       },
@@ -217,4 +220,27 @@ export async function checkReports({ check, evaluate, waitForCondition, screensh
     deepStrictEqual(await run("f.saves"), [["preview-evidence", "zip", true]])
   })
   await evaluate("window.__reports?.frame.remove(); delete window.__reports")
+  await check("Documentation labels and coverage in all translated languages", async () => {
+    const previous = await evaluate('localStorage.getItem("tenuvault.language")')
+    try {
+      for (const [locale, load, protection] of [
+        ["de", "Konfigurationen laden", "App-Schutz für iOS"],
+        ["es", "Cargar configuraciones", "Protección de aplicaciones para iOS"],
+        ["fr", "Charger les configurations", "Protection des applications iOS"],
+        ["nl", "Configuraties laden", "App-beveiliging voor iOS"],
+        ["tr", "Yapılandırmaları yükle", "iOS uygulama koruması"],
+      ]) {
+        await evaluate(`localStorage.setItem("tenuvault.language", "${locale}")`)
+        await evaluate(`(${mount})("community", ${JSON.stringify(tenantId)}, "documentation", "${locale}")`)
+        await click(load)
+        await expect(`f.doc.body.innerText.includes(${JSON.stringify(protection)})`, "wrong iOS app protection label for " + locale)
+        await run(`f.change(f.doc.querySelector('fieldset input[type="search"]'), ${JSON.stringify(protection)})`)
+        await expect('f.doc.body.innerText.includes("Managed phones") && f.doc.body.innerText.includes("· 1")', "missing coverage for " + locale)
+        assert(!await run('f.doc.body.innerText.includes("Top-level properties omitted")'), "untranslated omission for " + locale)
+        await evaluate("window.__reports.frame.remove(); delete window.__reports")
+      }
+    } finally {
+      await evaluate(previous == null ? 'localStorage.removeItem("tenuvault.language")' : `localStorage.setItem("tenuvault.language", ${JSON.stringify(previous)})`)
+    }
+  })
 }

@@ -82,7 +82,9 @@ async function project(doc: LiveDocument, signal: AbortSignal): Promise<LiveRepo
       items.push({ name: clean(item.name), id: clean(item.id), fields, assignments: targets })
     }
     const unavailable = section.status === "unavailable" || section.status === "excluded"
-    const status = { complete: "Complete", partial: "Partial", unavailable: "Unavailable", excluded: "Excluded" }[section.status]
+    const status = { complete: section.selectedFieldsOnly ? "Selected fields only" : "Complete",
+      partial: "Partial", unavailable: "Unavailable", excluded: "Excluded" }[section.status]
+    if (section.selectedFieldsOnly && section.status === "partial") notes.unshift("Selected fields only")
     sections.push({ product, label: clean(section.label), status, count: unavailable ? "—" : String(items.length), notes, items })
   }
   const title = [...new Set(sections.map(s => s.product))].join(" & ") || "Tenant"

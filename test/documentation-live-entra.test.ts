@@ -21,6 +21,48 @@ function reader(data: Record<string, Item[] | Error> = {}): LiveReader {
 }
 
 describe("live Entra configuration", () => {
+  it("reports cross-tenant access, target counts and consent without exporting target values", async () => {
+    const allow = { accessType: "allowed", targets: [{ target: "CANARY" }] }
+    const block = { accessType: "blocked", targets: [] }
+    const settings = {
+      b2bCollaborationInbound: { usersAndGroups: allow, applications: block },
+      b2bCollaborationOutbound: { usersAndGroups: block, applications: allow },
+      b2bDirectConnectInbound: { usersAndGroups: block, applications: allow },
+      b2bDirectConnectOutbound: { usersAndGroups: allow, applications: block },
+      tenantRestrictions: { usersAndGroups: allow, applications: block, devices: { rule: "CANARY" } },
+    }
+    const source = reader({
+      "policies/crossTenantAccessPolicy/partners": [{
+        tenantId: groupId, ...settings, automaticUserConsentSettings: { inboundAllowed: true, outboundAllowed: false },
+      }],
+    })
+    const get = source.get
+    source.get = async (path, opts) => path === "policies/crossTenantAccessPolicy/default"
+      ? { ...settings, automaticUserConsentSettings: { inboundAllowed: false, outboundAllowed: true } }
+      : get(path, opts)
+    const sections = await collectEntra(source)
+    for (const folder of ["CrossTenantAccessDefault", "CrossTenantAccessPartners"]) {
+      const section = sections.find(s => s.folder === folder)!
+      const partner = folder === "CrossTenantAccessPartners"
+      expect(section.status).toBe("complete")
+      expect(Object.fromEntries(section.items[0]!.fields.map(f => [f.label, f.value]))).toMatchObject({
+        "Inbound automatic user consent": partner ? "Yes" : "No",
+        "Outbound automatic user consent": partner ? "No" : "Yes",
+        "Inbound collaboration identity targets (count)": "1",
+        "Outbound collaboration application targets (count)": "1",
+        "Inbound direct connect applications": "allowed",
+        "Inbound direct connect application targets (count)": "1",
+        "Outbound direct connect applications": "blocked",
+        "Outbound direct connect application targets (count)": "0",
+        "Tenant restriction identities": "allowed",
+        "Tenant restriction identity targets (count)": "1",
+        "Tenant restriction applications": "blocked",
+        "Tenant restriction application targets (count)": "0",
+      })
+      expect(JSON.stringify(section)).not.toContain("CANARY")
+    }
+  })
+
   it("shows allowed method combinations and the number of restrictions without exposing restriction values", async () => {
     const sections = await collectEntra(reader({
       "identity/conditionalAccess/authenticationStrength/policies": [{
