@@ -391,16 +391,16 @@
     },
     {
       "id": "FV-43",
-      "title": "Update an existing OpenIntuneBaseline deployment",
+      "title": "Review a baseline update",
       "docsFile": "src/content/docs/baselines/quick-start.md",
       "docsSection": "existing-deployment",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-43-oib-existing-deployment/ba07cfa53bd4020e/fv-43-oib-existing-deployment.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-43-oib-existing-deployment/ba07cfa53bd4020e/fv-43-oib-existing-deployment-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-43-oib-existing-deployment/ba07cfa53bd4020e/fv-43-oib-existing-deployment.vtt",
-      "transcriptMarkdown": "# Update an existing OpenIntuneBaseline deployment\n\n**00:00:04.000** In Existing deployment, choose the platform to compare. Here, Windows.\n\n**00:00:12.767** Compare matches tenant policies by OIBID or name. The cards count each status.\n\n**00:00:21.333** Filter on Update available. Show what changes reads the tenant policy and compares it setting by setting.\n\n**00:00:30.700** Select the policy. Update the existing policy in place keeps its assignments.\n\n**00:00:39.067** Accepted lists versions an admin chose to keep, with the reason. Undo returns them to the list.\n\n**00:00:47.133** Select all missing and outdated adds the new Edge policy. Then open Review deployment.\n\n**00:00:54.000** Choose Replace the existing policy, then keep or take each setting changed on both sides.\n",
-      "videoSha256": "ba07cfa53bd4020e17c709886a78bf33282bc99515118a0bd20087625a8664ba",
-      "publishedAt": "2026-12-14T11:23:51.305Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-43-oib-existing-deployment/5b11f5cc025769d9/fv-43-oib-existing-deployment.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-43-oib-existing-deployment/5b11f5cc025769d9/fv-43-oib-existing-deployment-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-43-oib-existing-deployment/5b11f5cc025769d9/fv-43-oib-existing-deployment.vtt",
+      "transcriptMarkdown": "# Review a baseline update\n\n**00:00:02.400** Select Windows in Existing deployment.\n\n**00:00:06.000** Check the target version.\n\n**00:00:08.967** Compare it with your tenant.\n\n**00:00:12.133** Filter for available updates.\n\n**00:00:15.300** Show what changes in the BitLocker policy.\n\n**00:00:19.167** Compare the current and new encryption levels.\n\n**00:00:23.300** Select the BitLocker policy.\n\n**00:00:26.467** Return to all policies.\n\n**00:00:29.600** Include the missing policy.\n\n**00:00:32.767** Review both policies before deployment.\n\n**00:00:36.433** Choose to replace the existing policy.\n\n**00:00:40.033** Check the plan for one update in place.\n\n**00:00:43.700** Resolve each conflict before deploying.\n",
+      "videoSha256": "5b11f5cc025769d998ef43f8761722b984d3c1c57349715797ff0c57b0ae3d77",
+      "publishedAt": "2026-12-27T22:10:32.732Z"
     },
     {
       "id": "FV-44",
