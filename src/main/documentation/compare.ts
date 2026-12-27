@@ -16,16 +16,41 @@ function byId(section: DocumentSection) {
 
 /** Catalog settings are compared as trees below. */
 function values(item: DocumentItem) {
-  const fields = new Map<string, string[]>()
-  fields.set("Display name", [item.name])
-  for (const { label, value, setting } of item.fields) {
+  const fields = new Map<string, Array<{ value: string; referenceId?: string }>>()
+  fields.set("Display name", [{ value: item.name }])
+  for (const { label, value, setting, referenceId } of item.fields) {
     if (setting) continue
     const key = "Setting · " + label
     const entries = fields.get(key) ?? []
-    entries.push(value)
+    entries.push({ value, referenceId })
     fields.set(key, entries)
   }
-  return fields
+  // Sort comparison keys only. Keep the report in the captured order.
+  return new Map([...fields].map(([label, entries]) => [label, {
+    keys: entries.map(entry => entry.referenceId ?? entry.value).sort(),
+    display: entries.map(entry => entry.value),
+  }]))
+}
+
+function assignmentDelta(before: DocumentItem, after: DocumentItem) {
+  const targets = new Map<string, { count: number; display: string }>()
+  function count(item: DocumentItem, direction: number) {
+    item.assignments.forEach((display, index) => {
+      const key = item.assignmentKeys?.[index] ?? display
+      const previous = targets.get(key)
+      // Keep the original display for removals and the new one for additions.
+      const count = (previous?.count ?? 0) + direction
+      targets.set(key, { count, display: count < 0 && previous ? previous.display : display })
+    })
+  }
+  count(before, -1)
+  count(after, 1)
+  const assignments = []
+  for (const key of [...targets.keys()].sort()) {
+    const { count, display } = targets.get(key)!
+    for (let i = 0; i < Math.abs(count); i++) assignments.push((count > 0 ? "Added · " : "Removed · ") + display)
+  }
+  return assignments
 }
 
 interface SettingNode {
@@ -120,21 +145,13 @@ function compareItem(before: DocumentItem, after: DocumentItem): DocumentItem | 
   const fields = []
   for (const key of new Set([...old.keys(), ...current.keys()])) {
     const a = old.get(key), b = current.get(key)
-    if (JSON.stringify(a) === JSON.stringify(b)) continue
-    for (const value of a ?? ["Not captured"]) fields.push({ label: key + " · Before", value })
-    for (const value of b ?? ["Not captured"]) fields.push({ label: key + " · After", value })
+    if (JSON.stringify(a?.keys) === JSON.stringify(b?.keys)) continue
+    for (const value of a?.display ?? ["Not captured"]) fields.push({ label: key + " · Before", value })
+    for (const value of b?.display ?? ["Not captured"]) fields.push({ label: key + " · After", value })
   }
   const signatures = new Map<string, number>()
   compareSettings(settingTree(before, signatures), settingTree(after, signatures), fields)
-  // Count occurrences so reordering is ignored and repeated targets survive.
-  const deltas = new Map<string, number>()
-  for (const target of before.assignments) deltas.set(target, (deltas.get(target) ?? 0) - 1)
-  for (const target of after.assignments) deltas.set(target, (deltas.get(target) ?? 0) + 1)
-  const assignments = []
-  for (const target of [...deltas.keys()].sort()) {
-    const delta = deltas.get(target)!
-    for (let i = 0; i < Math.abs(delta); i++) assignments.push((delta > 0 ? "Added · " : "Removed · ") + target)
-  }
+  const assignments = assignmentDelta(before, after)
   if (fields.length || assignments.length) return { id: after.id, name: "Changed · " + after.name, fields, assignments }
 }
 

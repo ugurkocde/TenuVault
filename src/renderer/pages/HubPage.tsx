@@ -17,13 +17,19 @@ import { useLicense, useTenantPlan } from "../lib/license"
  * below it, whatever that screen stored on an earlier plan.
  */
 export default function HubPage({ hubId }: { hubId: string }) {
+  const { tabId } = useParams()
+  const { search } = useLocation()
+  // Keep the tenant and backup on links made before Documentation had its own hub.
+  if (hubId === "reports" && (tabId === "documentation" || tabId === "evidence")) {
+    const target = tabId === "documentation" ? "export" : "evidence"
+    return <Navigate to={{ pathname: "/portal/documentation/" + target, search }} replace />
+  }
   return <RequestedTenant><HubContent hubId={hubId} /></RequestedTenant>
 }
 
 function HubContent({ hubId }: { hubId: string }) {
   const ui = useUiText()
   const { tabId } = useParams()
-  const location = useLocation()
   const { selectedTenant, setSelectedTenantId } = useSelectedTenant()
   const tenants = useTenants()
   // Links from background task notifications name the tenant the work ran for.
@@ -46,13 +52,16 @@ function HubContent({ hubId }: { hubId: string }) {
   const known = status !== null
   const hub = HUBS.find((candidate) => candidate.id === hubId)
   if (!hub) return <Navigate to="/portal/dashboard" replace />
-  // Keep existing change-report links working while Community lands on its free tab.
-  const defaultTab = hubId === "reports" && plan !== "community" ? "changes" : hub.tabs[0]!.id
-  const tab = hub.tabs.find(candidate => candidate.id === (tabId ?? defaultTab)) ?? hub.tabs[0]!
+  const tab = hub.tabs.find(candidate => candidate.id === tabId) ?? hub.tabs[0]!
   const allowed = tab.feature === "community" ? plan !== null : canUse(plan, tab.feature)
   const intune = hubId === "changes" || (hubId === "governance" && !["deviations", "customizations"].includes(tab.id))
-  const screenKey = hubId === "reports" && tab.id !== "changes"
-    ? JSON.stringify([location.key, selectedTenant?.id, selectedTenant?.credentials?.tenantId, selectedTenant?.resources?.storageAccountName])
+  const documentation = hubId === "documentation"
+  const sourceTenant = params.get("sourceTenant")?.toLowerCase()
+  const backup = params.get("backup")
+  const backupSearch = documentation && backup && sourceTenant && sourceTenant === selectedTenant?.credentials?.tenantId.toLowerCase()
+    ? new URLSearchParams({ backup, sourceTenant }).toString() : ""
+  const screenKey = documentation
+    ? JSON.stringify([tab.id, selectedTenant?.id, selectedTenant?.credentials?.tenantId, selectedTenant?.resources?.storageAccountName, plan])
     : `${tab.id}:${selectedTenant?.id}`
   const content = selectedTenant && <>
     {known && !allowed && tab.feature !== "community" && <LockedPreview feature={tab.feature} summary={ui(tab.summary)} points={tab.points.map((point) => ui(point))} />}
@@ -76,7 +85,10 @@ function HubContent({ hubId }: { hubId: string }) {
         {hub.tabs.map((candidate) => (
           <Link
             key={candidate.id}
-            to={`/portal/${hub.id}/${candidate.id}`}
+            to={{
+              pathname: `/portal/${hub.id}/${candidate.id}`,
+              search: candidate.id === "export" || candidate.id === "compare" ? backupSearch : "",
+            }}
             aria-current={candidate.id === tab.id ? "page" : undefined}
             className={cn(
               "flex h-10 items-center gap-2 rounded-full px-4 text-sm font-medium transition-colors",

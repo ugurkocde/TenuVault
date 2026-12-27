@@ -3,9 +3,11 @@ title: Tenant documentation
 description: Save a redacted PDF or Word document from a backup, compare two captures, schedule local reports or verify a period evidence ZIP.
 ---
 
-Use **Reports → Tenant documentation** to show how a tenant was configured when you backed it up. Community includes on-demand PDF and editable Word (.docx) exports for one covered tenant. The report shows the backup ID, capture time and generation time separately.
+In the sidebar under **Oversight**, open **Documentation**. The **Export** tab opens by default and shows **Tenant documentation** for a single backup. Community includes on-demand PDF and editable Word (.docx) exports for one covered tenant. The report shows the backup ID, capture time and generation time separately.
 
 ## Document a backup
+
+From **Backup Details**, select **Generate documentation** to open **Documentation → Export** with the tenant and backup already selected.
 
 1. Select the tenant and a completed backup. You can review a backup that finished with warnings. If none is available, choose **Create backup**.
 2. Choose PDF or Word. Leave **All** selected or use **Custom** to choose sections.
@@ -19,13 +21,13 @@ Coverage depends on [what the backup captured](/backups/coverage/). The report c
 
 ## Compare two captures
 
-On Pro or Enterprise, select the newer backup first, then choose an earlier backup from the same tenant under **Compare with baseline**. Both PDF and Word use your [branding settings](/settings/#pdf-branding).
+On Pro or Enterprise, open **Documentation → Compare** and select the newer backup first, then choose an earlier backup from the same tenant under **Compare with baseline**. Both PDF and Word use your [branding settings](/settings/#pdf-branding).
 
 The report compares documented fields and assignments only in complete sections with unique object IDs in both backups. You need at least one such section. Desktop matches Settings Catalog entries by definition and group, so reordering alone does not count as a change. Redacted changes and changes undone between captures can be invisible. For matching audit events, use [Change reports](/reports/). Community still includes [backup comparison](/backups/compare/) and [drift detection](/drift/).
 
 ## Schedule local reports
 
-On Pro or Enterprise, open **After scheduled backup** and select **Set up scheduled reports**. Choose the format, sections and frequency. Set **Reports to keep** to a number from 1 to 365, or enter 0 to keep all reports. Select **Choose folder and enable** and use the system folder picker to choose a private local folder outside backup storage.
+On Pro or Enterprise, open **Documentation → Schedule**. Under **After scheduled backup**, select **Set up scheduled reports**. Choose the format, sections and frequency. Set **Reports to keep** to a number from 1 to 365, or enter 0 to keep all reports. Select **Choose folder and enable** and use the system folder picker to choose a private local folder outside backup storage.
 
 The folder must support hard links so scheduled reports cannot overwrite an existing file. Desktop checks this when you select the folder.
 
@@ -35,7 +37,7 @@ Check the last result in **After scheduled backup**. Desktop skips backups that 
 
 ## Period evidence
 
-On Enterprise, open **Reports → Period evidence**. Choose up to 366 days including both dates in UTC, the frameworks and up to 20 covered tenants. Include actor names only if you can share personal data. Select **Preview**, review each tenant's coverage and authorize each ZIP separately. Save each customer's files in a separate location. Evidence summaries use the TenuVault design so a shared branding setting cannot put the wrong logo in a customer archive.
+On Enterprise, open **Documentation → Period evidence**. Choose up to 366 days including both dates in UTC, the frameworks and up to 20 covered tenants. Include actor names only if you can share personal data. Select **Preview**, review each tenant's coverage and authorize each ZIP separately. Save each customer's files in a separate location. Evidence summaries use the TenuVault design so a shared branding setting cannot put the wrong logo in a customer archive.
 
 For a period that includes today, the preview time is the cutoff for new events. The pending delivery count is also taken at preview. If a retained observation changes before you save, preview again. In `coverage.json`, `endExclusive` is the requested boundary and `observedEndExclusive` is the cutoff used for the evidence.
 

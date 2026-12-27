@@ -6,10 +6,14 @@ export interface DocumentItem {
   fields: Array<{
     label: string
     value: string
+    /** Stable identity when the value includes a resolved name. */
+    referenceId?: string
     /** Within this item, parent indexes reconstruct the definition path and group instances. */
     setting?: { definitionId: string; parent?: number }
   }>
   assignments: string[]
+  /** Parallel comparison keys for projected assignments. Never rendered. */
+  assignmentKeys?: string[]
 }
 export interface DocumentSection {
   folder: string

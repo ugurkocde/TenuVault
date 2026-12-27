@@ -49,7 +49,7 @@ interface Ticket {
 
 type Purpose = "document" | "compare" | "schedule" | "evidence"
 const purpose = (request: Request): Purpose => "frameworks" in request ? "evidence" : request.compareTo ? "compare" : "document"
-const paid = { compare: "changeReports", schedule: "scheduledDocumentation", evidence: "periodEvidence" } as const
+const paid = { compare: "documentationComparison", schedule: "scheduledDocumentation", evidence: "periodEvidence" } as const
 const one = z.string().refine(isGuid)
 const stale = () => new DocumentationError("The tenant, plan or source changed. Preview the report again.")
 

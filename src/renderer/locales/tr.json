@@ -1949,7 +1949,13 @@
     "start": "Başlangıç tarihi",
     "title": "Kiracı belgeleri",
     "twoPoints": "Yalnızca iki kayıt arasındaki farklar gösterilir. Ara değişiklikler eksik olabilir.",
-    "word": "Word (.docx)"
+    "word": "Word (.docx)",
+    "hub": "Belgelendirme",
+    "compareTitle": "Yedekleri karşılaştır",
+    "newer": "Daha yeni yedek",
+    "noEarlier": "Daha eski bir yedek yok. Karşılaştırma için daha yeni bir yedek seçin.",
+    "compareSummary": "Ayar ve atama değişikliklerini PDF veya Word belgesine kaydetmek için iki yedek seçin.",
+    "scheduleSummary": "Başarılı zamanlanmış yedeklemelerin ardından yerel bir klasöre PDF veya Word belgesi kaydedin."
   },
   "drift": {
     "aChosenBackupCompletedWith": "Seçilen yedeklerden biri uyarılarla tamamlandı. Okunamayan öğeler silinmiş veya eklenmiş olarak görünebilir.",
@@ -2936,6 +2942,7 @@
     "urlsAndSecretsAreStored": "URL'ler ve gizli diziler bu bilgisayarda saklanır ve bir daha gösterilmez.",
     "versionedRecordsRetiringOneKeeps": "Sürümlü kayıtlar; bir kayıt kullanımdan kaldırıldığında geçmişi korunur.",
     "webhooksReceiveASignedJson": "Webhook'lar, değişen ayarları alan olarak içeren imzalı bir JSON olayı alır.",
+    "whatChangedBetweenTwoBackups": "İki yedek arasında nelerin değiştiği, ayar ayar, ve kimin değiştirdiği.",
     "whatWillWeChangeAnd": "Neyi değiştireceğiz, bunu kim inceledi ve onayladı? Geliştirmeden üretime taşıma ve temel yükseltmeleri; yalnızca incelenmiş değişiklik kümeleriyle uygulanır.",
     "whereAlertsGoATeams": "Uyarıların gittiği yer: Workflows üzerinden bir Teams kanalı, Microsoft Graph üzerinden e-posta, imzalı bir Webhook veya bu bilgisayar; kendi Teams kart düzeninizle.",
     "withoutRecordedProvenanceItOffers": "Kayıtlı köken bilgisi yoksa el ile yapılan, incelemeli bir karşılaştırma sunar."
@@ -8297,7 +8304,8 @@
       "thePolicyConflictAndHygiene": "İlke çakışması ve hijyen gezgini",
       "evidenceAcrossAReportingPeriod": "Raporlama dönemi boyunca toplanan kanıtlar",
       "nis2AndDoraTechnicalAssessments": "NIS2 ve DORA teknik değerlendirmeleri ve raporları",
-      "scheduledTenantDocumentation": "Zamanlanmış kiracı belgelendirmesi"
+      "scheduledTenantDocumentation": "Zamanlanmış kiracı belgelendirmesi",
+      "tenantDocumentationComparisons": "Kiracı belgelendirmesi karşılaştırmaları"
     },
     "preferences": {
       "enterAWholeNumberFrom": "Aylık ve yıllık kopyalar için 0 ile {{1}} arasında bir tam sayı girin.",
@@ -13911,6 +13919,7 @@
     "thisScreenCouldNotBe": "Bu ekran yüklenemedi",
     "tryProFreeWithNo": "Pro'yu kart veya e-posta gerekmeden ücretsiz deneyin ya da lisans anahtarınızı ekleyin.",
     "unpinPage": "{{page}} sayfasını kaldır",
+    "whatChangedSettingBySetting": "Ayar ayar nelerin değiştiği ve kimin değiştirdiği",
     "whatTenuvaultDidWhenAnd": "TenuVault'un ne yaptığı, ne zaman yaptığı ve başarılı olup olmadığı",
     "youAreOnCommunityThe": "Ücretsiz plan olan Community'yi kullanıyorsunuz. Bu kiracının, bu oturumun kullanamadığı bir kuruluş lisansı var. Nasıl kullanılacağını görmek için Lisans'ı açın.",
     "yourLicenseKeyExpiredOn": "Lisans anahtarınızın süresi {{date}} tarihinde doldu.",

@@ -1949,7 +1949,13 @@
     "start": "Startdatum",
     "title": "Mandantendokumentation",
     "twoPoints": "Nur Unterschiede zwischen den beiden Sicherungen werden angezeigt. Zwischenzeitliche Änderungen können fehlen.",
-    "word": "Word (.docx)"
+    "word": "Word (.docx)",
+    "hub": "Dokumentation",
+    "compareTitle": "Sicherungen vergleichen",
+    "newer": "Neuere Sicherung",
+    "noEarlier": "Es ist keine frühere Sicherung verfügbar. Wählen Sie zum Vergleich eine neuere Sicherung.",
+    "compareSummary": "Wählen Sie zwei Sicherungen, um Änderungen an Einstellungen und Zuweisungen als PDF oder Word-Dokument festzuhalten.",
+    "scheduleSummary": "Speichern Sie nach erfolgreichen geplanten Sicherungen ein PDF- oder Word-Dokument in einem lokalen Ordner."
   },
   "drift": {
     "aChosenBackupCompletedWith": "Eine ausgewählte Sicherung wurde mit Warnungen abgeschlossen. Elemente, die sie nicht lesen konnte, werden möglicherweise als gelöscht oder hinzugefügt angezeigt.",
@@ -2936,6 +2942,7 @@
     "urlsAndSecretsAreStored": "URLs und Geheimnisse werden auf diesem Computer gespeichert und nie wieder angezeigt.",
     "versionedRecordsRetiringOneKeeps": "Versionierte Einträge; beim Außerkraftsetzen eines Eintrags bleibt sein Verlauf erhalten.",
     "webhooksReceiveASignedJson": "Webhooks erhalten ein signiertes JSON-Ereignis mit den geänderten Einstellungen als Felder.",
+    "whatChangedBetweenTwoBackups": "Was sich zwischen zwei Sicherungen geändert hat, Einstellung für Einstellung, und wer es geändert hat.",
     "whatWillWeChangeAnd": "Was werden wir ändern, und wer hat es geprüft und genehmigt? Übertragung von Dev zu Prod und Baseline-Upgrades, nur über geprüfte Änderungssätze angewendet.",
     "whereAlertsGoATeams": "Wohin Warnungen gehen: ein Teams-Kanal über Workflows, E-Mail über Microsoft Graph, ein signierter Webhook oder dieser Computer, mit Ihrem eigenen Teams-Kartenlayout.",
     "withoutRecordedProvenanceItOffers": "Ohne aufgezeichnete Herkunft wird ein manueller, geprüfter Vergleich angeboten."
@@ -8297,7 +8304,8 @@
       "thePolicyConflictAndHygiene": "Der Explorer für Richtlinienkonflikte und Richtlinienhygiene",
       "evidenceAcrossAReportingPeriod": "Nachweise für einen Berichtszeitraum",
       "nis2AndDoraTechnicalAssessments": "Technische Bewertungen und Berichte zu NIS2 und DORA",
-      "scheduledTenantDocumentation": "Geplante Mandantendokumentation"
+      "scheduledTenantDocumentation": "Geplante Mandantendokumentation",
+      "tenantDocumentationComparisons": "Vergleiche der Mandantendokumentation"
     },
     "preferences": {
       "enterAWholeNumberFrom": "Geben Sie für Monats- und Jahreskopien eine ganze Zahl von 0 bis {{1}} ein.",
@@ -13911,6 +13919,7 @@
     "thisScreenCouldNotBe": "Diese Ansicht konnte nicht geladen werden",
     "tryProFreeWithNo": "Testen Sie Pro kostenlos ohne Kreditkarte oder E-Mail-Adresse, oder fügen Sie Ihren Lizenzschlüssel hinzu.",
     "unpinPage": "{{page}} lösen",
+    "whatChangedSettingBySetting": "Was sich geändert hat, Einstellung für Einstellung, und wer es geändert hat",
     "whatTenuvaultDidWhenAnd": "Was TenuVault getan hat, wann und ob es funktioniert hat",
     "youAreOnCommunityThe": "Sie verwenden Community, den kostenlosen Plan. Dieser Mandant hat eine Organisationslizenz, die diese Anmeldung nicht verwenden kann. Öffnen Sie \"Lizenz\", um zu erfahren, wie Sie sie verwenden.",
     "yourLicenseKeyExpiredOn": "Ihr Lizenzschlüssel ist am {{date}} abgelaufen.",

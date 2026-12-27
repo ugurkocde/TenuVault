@@ -113,7 +113,7 @@ function selectTenant(appId = "app-1") {
   selectedTenantState.current = { id: 1, name: "Contoso", credentials: { tenantId: "t-1", appId, clientSecret: "" } }
 }
 
-const PAID_ENTRIES = [["Audit trail", "/portal/audit"], ["Copy to Tenants", "/portal/sync"], ["Governance", "/portal/governance"], ["Changes", "/portal/changes"], ["Operations", "/portal/operations"], ["Alerts", "/portal/alerts"]] as const
+const PAID_ENTRIES = [["Audit trail", "/portal/audit"], ["Copy to Tenants", "/portal/sync"], ["Governance", "/portal/governance"], ["Changes", "/portal/changes"], ["Operations", "/portal/operations"], ["Reports", "/portal/reports"], ["Alerts", "/portal/alerts"]] as const
 
 function sidebarLink(container: HTMLElement, href: string): HTMLAnchorElement {
   return container.querySelector<HTMLAnchorElement>(`nav[aria-label="Main navigation"] a[href="${href}"]`)!
@@ -139,8 +139,22 @@ describe("sidebar plan badges for paid screens", () => {
     expect(NAV_PLAN_FEATURES["/portal/mcp"]).toEqual(["mcpServer"])
     expect(NAV_PLAN_FEATURES["/portal/audit"]).toEqual(["auditLog"])
     expect(NAV_PLAN_FEATURES["/portal/sync"]).toEqual(["sync"])
-    for (const hub of HUBS.filter(hub => hub.id !== "reports")) expect(NAV_PLAN_FEATURES[`/portal/${hub.id}`]).toEqual(hub.tabs.map((tab) => tab.feature))
-    expect(Object.keys(NAV_PLAN_FEATURES).sort()).toEqual(["/portal/alerts", "/portal/audit", "/portal/changes", "/portal/governance", "/portal/mcp", "/portal/operations", "/portal/sync"])
+    for (const hub of HUBS.filter(hub => hub.id !== "documentation")) expect(NAV_PLAN_FEATURES[`/portal/${hub.id}`]).toEqual(hub.tabs.map((tab) => tab.feature))
+    expect(Object.keys(NAV_PLAN_FEATURES).sort()).toEqual(["/portal/alerts", "/portal/audit", "/portal/changes", "/portal/governance", "/portal/mcp", "/portal/operations", "/portal/reports", "/portal/sync"])
+  })
+
+  it("keeps Documentation active on nested tabs with Reports as a distinct paid destination", async () => {
+    licenseStatus.current = statusFor("community")
+    selectTenant()
+    const container = await render(createElement(DesktopLayout), "/portal/documentation/compare")
+    const docs = sidebarLink(container, "/portal/documentation")
+    expect(docs.textContent).toBe("Documentation")
+    expect(docs.getAttribute("aria-current")).toBe("page")
+    const reports = sidebarLink(container, "/portal/reports")
+    expect(reports.hasAttribute("aria-current")).toBe(false)
+    expect(reports.textContent).toBe("ReportsPro")
+    expect(HUBS.find(h => h.id === "reports")?.tabs.map(t => t.id)).toEqual(["changes"])
+    expect(HUBS.find(h => h.id === "documentation")?.tabs.map(t => t.id)).toEqual(["export", "compare", "schedule", "evidence"])
   })
 
   it("lists Sync directly under Drift Detection, with its hint", async () => {
@@ -164,7 +178,7 @@ describe("sidebar plan badges for paid screens", () => {
       expect(link.textContent).toBe(href === "/portal/audit" ? "Recent activity" : name + "Pro")
     }
     // Screens Community has carry no badge.
-    for (const href of ["/portal/dashboard", "/portal/tenants", "/portal/backup", "/portal/drift", "/portal/oib", "/portal/reports"]) expect(sidebarLink(container, href).textContent).not.toMatch(/Pro$|Enterprise$/)
+    for (const href of ["/portal/dashboard", "/portal/tenants", "/portal/backup", "/portal/drift", "/portal/oib", "/portal/documentation"]) expect(sidebarLink(container, href).textContent).not.toMatch(/Pro$|Enterprise$/)
   })
 
   it("marks the audit log for restricted Pro, even when another tenant has access", async () => {
@@ -490,7 +504,7 @@ describe("sidebar groups and More", () => {
     expect(headings).toEqual(["Protect", "Baselines", "Oversight"])
     expect(hrefs(groupOf(container, "Protect"))).toEqual(["/portal/backup", "/portal/backup?service=entra", "/portal/backup?service=intune", "/portal/app-backup", "/portal/drift", "/portal/sync", "/portal/alerts"])
     expect(hrefs(groupOf(container, "Baselines"))).toEqual(expect.arrayContaining(["/portal/oib", "/portal/frameworks/cis-benchmarks", "/portal/frameworks"]))
-    expect(hrefs(groupOf(container, "Oversight"))).toEqual(["/portal/reports", "/portal/audit", "/portal/governance", "/portal/changes", "/portal/operations"])
+    expect(hrefs(groupOf(container, "Oversight"))).toEqual(["/portal/documentation", "/portal/reports", "/portal/audit", "/portal/governance", "/portal/changes", "/portal/operations"])
   })
 
   it("keeps pending approvals visible and shows MCP status and plan inside More", async () => {

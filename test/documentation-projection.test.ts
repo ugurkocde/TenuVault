@@ -238,3 +238,9 @@ it("distinguishes captured, withheld and absent names while keeping inventory co
   expect(section.items[1]?.fields).toContainEqual({ label: "Coverage", value: "Inventory only" })
   expect(JSON.stringify(section)).not.toMatch(/NEVER_PRINT_X92|privateKey/)
 })
+
+it("keeps unsupported target types and unrecognized intent out of comparison keys", async () => {
+  const result = await run({ Apps: [{ id: "p", assignments: [{ ...target(canary), intent: canary }] }] })
+  expect(result.sections[0]?.status).toBe("partial")
+  expect(JSON.stringify(result).toLowerCase()).not.toContain(canary.toLowerCase())
+})

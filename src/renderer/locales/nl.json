@@ -1949,7 +1949,13 @@
     "start": "Begindatum",
     "title": "Tenantdocumentatie",
     "twoPoints": "Alleen verschillen tussen de twee momentopnamen worden getoond. Tussentijdse wijzigingen kunnen ontbreken.",
-    "word": "Word (.docx)"
+    "word": "Word (.docx)",
+    "hub": "Documentatie",
+    "compareTitle": "Back-ups vergelijken",
+    "newer": "Nieuwere back-up",
+    "noEarlier": "Er is geen eerdere back-up beschikbaar. Kies een nieuwere back-up om te vergelijken.",
+    "compareSummary": "Kies twee back-ups om wijzigingen in instellingen en toewijzingen vast te leggen in PDF of Word.",
+    "scheduleSummary": "Sla na geslaagde geplande back-ups een PDF- of Word-document op in een lokale map."
   },
   "drift": {
     "aChosenBackupCompletedWith": "Een gekozen back-up is voltooid met waarschuwingen. Items die niet konden worden gelezen, kunnen als verwijderd of toegevoegd worden weergegeven.",
@@ -2936,6 +2942,7 @@
     "urlsAndSecretsAreStored": "URL's en geheimen worden op deze computer opgeslagen en nooit meer weergegeven.",
     "versionedRecordsRetiringOneKeeps": "Records met versiebeheer; als u er een buiten gebruik stelt, blijft de geschiedenis behouden.",
     "webhooksReceiveASignedJson": "Webhooks ontvangen een ondertekende JSON-gebeurtenis met de gewijzigde instellingen als velden.",
+    "whatChangedBetweenTwoBackups": "Wat er tussen twee back-ups is gewijzigd, per instelling, en wie het heeft gewijzigd.",
     "whatWillWeChangeAnd": "Wat gaan we wijzigen en wie heeft dat gecontroleerd en goedgekeurd? Promotie van Dev naar Prod en basislijnupgrades, alleen toegepast via gecontroleerde wijzigingensets.",
     "whereAlertsGoATeams": "Waar waarschuwingen naartoe gaan: een Teams-kanaal via Workflows, e-mail via Microsoft Graph, een ondertekende webhook of deze computer, met uw eigen indeling voor de Teams-kaart.",
     "withoutRecordedProvenanceItOffers": "Zonder vastgelegde herkomst wordt een handmatig gecontroleerde vergelijking aangeboden."
@@ -8297,7 +8304,8 @@
       "thePolicyConflictAndHygiene": "De verkenner voor beleidsconflicten en hygiëne",
       "evidenceAcrossAReportingPeriod": "Bewijs over een rapportageperiode",
       "nis2AndDoraTechnicalAssessments": "Technische beoordelingen en rapporten voor NIS2 en DORA",
-      "scheduledTenantDocumentation": "Geplande tenantdocumentatie"
+      "scheduledTenantDocumentation": "Geplande tenantdocumentatie",
+      "tenantDocumentationComparisons": "Vergelijkingen van tenantdocumentatie"
     },
     "preferences": {
       "enterAWholeNumberFrom": "Voer voor maand- en jaarkopieën een geheel getal van 0 tot en met {{1}} in.",
@@ -13911,6 +13919,7 @@
     "thisScreenCouldNotBe": "Dit scherm kan niet worden geladen",
     "tryProFreeWithNo": "Probeer Pro gratis zonder betaalkaart of e-mailadres, of voeg uw licentiesleutel toe.",
     "unpinPage": "{{page}} losmaken",
+    "whatChangedSettingBySetting": "Wat er is gewijzigd, instelling voor instelling, en wie dat heeft gedaan",
     "whatTenuvaultDidWhenAnd": "Wat TenuVault heeft gedaan, wanneer en of het is gelukt",
     "youAreOnCommunityThe": "U gebruikt Community, het gratis abonnement. Deze tenant heeft een organisatielicentie die met deze aanmelding niet kan worden gebruikt. Open Licentie om te zien hoe u deze gebruikt.",
     "yourLicenseKeyExpiredOn": "Uw licentiesleutel is verlopen op {{date}}.",

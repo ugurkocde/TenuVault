@@ -5,10 +5,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { FeatureTabProps } from "../../src/renderer/features/types"
 import type { DocumentPreview, DocumentRule } from "../../src/shared/documentation"
 import HubPage from "../../src/renderer/pages/HubPage"
-import DocumentationTab from "../../src/renderer/features/reports/DocumentationTab"
-import EvidenceTab from "../../src/renderer/features/reports/EvidenceTab"
+import DocumentationTab, { CompareTab } from "../../src/renderer/features/documentation/DocumentationTab"
+import ScheduleTab from "../../src/renderer/features/documentation/SchedulePanel"
+import EvidenceTab from "../../src/renderer/features/documentation/EvidenceTab"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+const selectedPlan = vi.hoisted(() => ({ value: "community" }))
 const api = vi.hoisted(() => ({
   preview: vi.fn(), save: vi.fn(), evidence: vi.fn(), evidenceBatch: vi.fn(),
   cancel: vi.fn(async (_id: string) => {}), schedule: vi.fn(), configure: vi.fn(), retry: vi.fn(),
@@ -23,7 +25,7 @@ vi.mock("~/contexts/TenantContext", () => ({
 }))
 vi.mock("@desktop/lib/license", async original => ({
   ...await original<typeof import("../../src/renderer/lib/license")>(),
-  useTenantPlan: () => "community",
+  useTenantPlan: () => selectedPlan.value,
   useLicense: () => ({ status: { tenants: customers.map(({ id }) => ({
     tenantId: id, signedIn: true, entitled: true, plan: id === "free" ? "community" : "msp",
   })) } }),
@@ -43,6 +45,7 @@ let host: HTMLDivElement
 let root: Root
 beforeEach(() => {
   vi.clearAllMocks()
+  selectedPlan.value = "community"
   api.preview.mockResolvedValue(result)
   api.schedule.mockResolvedValue(rule)
   api.configure.mockImplementation(async (_tenant, next) => next)
@@ -56,10 +59,11 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
 })
-async function show(plan: FeatureTabProps["plan"], evidence = false, customer = 0) {
+async function show(plan: FeatureTabProps["plan"], screen: "export" | "compare" | "schedule" | "evidence" = "export", customer = 0) {
+  const Component = { export: DocumentationTab, compare: CompareTab, schedule: ScheduleTab, evidence: EvidenceTab }[screen]
   const tenant = customers[customer] as unknown as FeatureTabProps["tenant"]
   await act(async () => root.render(createElement(MemoryRouter, { initialEntries: ["/?backup=current&sourceTenant=alpha"] },
-    createElement(evidence ? EvidenceTab : DocumentationTab, { tenant, plan, allowed: evidence ? plan === "msp" : !!plan, key: tenant.id }))))
+    createElement(Component, { tenant, plan, allowed: screen === "evidence" ? plan === "msp" : !!plan, key: tenant.id }))))
 }
 const button = (text: string) => [...host.querySelectorAll("button")].find(item => item.textContent === text)!
 const click = async (item: HTMLElement) => act(async () => item.click())
@@ -70,11 +74,11 @@ const change = async (item: HTMLInputElement | HTMLSelectElement, value: string)
 const select = (index: number) => host.querySelectorAll("select")[index]!
 const box = (text: string) => [...host.querySelectorAll("label")].find(label => label.textContent?.includes(text))!.querySelector("input")!
 
-it("preselects an owned Community backup, locks paid options and requires confirmation for a partial Word file", async () => {
+it("preselects an owned Community backup and requires confirmation for a partial Word file", async () => {
   await show("community")
   expect(select(0).value).toBe("current")
   expect(select(0).textContent).not.toMatch(/unowned|unfinished/)
-  expect(host.querySelectorAll('[aria-disabled="true"]')).toHaveLength(2)
+  expect(host.querySelectorAll("select")).toHaveLength(2)
   expect(api.schedule).not.toHaveBeenCalled()
   await change(select(1), "docx")
   await click(button("Preview"))
@@ -84,13 +88,14 @@ it("preselects an owned Community backup, locks paid options and requires confir
   await click(button("Save DOCX"))
   expect(api.save).toHaveBeenCalledWith("one", "docx", true)
   expect(host.textContent).toContain("abc123")
-  await show("pro", true)
+  await show("pro", "evidence")
   expect(host.textContent).toBe("")
   expect(api.evidence).not.toHaveBeenCalled()
 })
 
 it("passes the baseline and selected folders and invalidates the preview after a scope change", async () => {
-  await show("pro")
+  await show("pro", "compare")
+  expect(button("Preview").disabled).toBe(true)
   await change(select(1), "old")
   await click(button("Custom"))
   expect(button("Preview").disabled).toBe(true)
@@ -109,7 +114,7 @@ it("cancels the job on tenant switch and releases a late reply without reusing t
   await click(button("Preview"))
   const job = api.preview.mock.calls[0]![1]
   expect(job).toMatch(/^[a-f0-9-]{36}$/)
-  await show("community", false, 1)
+  await show("community", "export", 1)
   expect(api.cancel).toHaveBeenCalledWith(job)
   await act(async () => resolve(result))
   expect(api.cancel).toHaveBeenCalledWith("one")
@@ -122,7 +127,7 @@ it("shows incomplete discovery separately from the saved report and clears it af
   const warning = "Some backup history could not be read. Check access and retention before retrying."
   api.schedule.mockResolvedValue({ ...rule, enabled: true, last, warnings: [warning] })
   api.retry.mockResolvedValue({ ...rule, enabled: true, last })
-  await show("pro")
+  await show("pro", "schedule")
   expect(host.textContent).toMatch(/saved · report.pdf/i)
   expect(host.querySelector('[role="alert"]')?.textContent).toBe(warning)
   await click(button("Retry"))
@@ -132,7 +137,7 @@ it("shows incomplete discovery separately from the saved report and clears it af
 
 it("offers retry and disable when the saved schedule cannot be loaded", async () => {
   api.schedule.mockRejectedValue(new Error("Unreadable schedule"))
-  await show("pro")
+  await show("pro", "schedule")
   await click(button("Retry"))
   expect(api.schedule).toHaveBeenCalledTimes(2)
   await click(button("Disable schedule"))
@@ -142,7 +147,7 @@ it("offers retry and disable when the saved schedule cannot be loaded", async ()
 })
 
 it("only configures scheduled output on opt-in with explicit retention and supports retry and disable", async () => {
-  await show("pro")
+  await show("pro", "schedule")
   await click(button("Set up scheduled reports"))
   expect(button("Choose folder and enable").disabled).toBe(true)
   expect(api.configure).not.toHaveBeenCalled()
@@ -156,7 +161,7 @@ it("only configures scheduled output on opt-in with explicit retention and suppo
 })
 
 it("limits dates and customers, uses catalog IDs, and saves each ZIP only after individual review", async () => {
-  await show("msp", true)
+  await show("msp", "evidence")
   expect(host.textContent).not.toMatch(/CIS|free/)
   await change(box("Start date"), "2025-01-01")
   await change(box("End date"), "2026-01-02")
@@ -177,18 +182,54 @@ it("limits dates and customers, uses catalog IDs, and saves each ZIP only after 
 })
 
 
-it("preserves Backup Details selection through lazy routing, shows individual locks and cancels on navigation", async () => {
-  await act(async () => root.render(createElement(MemoryRouter, {
-    initialEntries: ["/portal/reports/documentation?tenant=alpha&backup=current"],
-  }, createElement(Routes, {}, createElement(Route, { path: "/portal/reports/:tabId?", element: createElement(HubPage, { hubId: "reports" }) })))))
+async function hub(path: string) {
+  await act(async () => root.render(createElement(MemoryRouter, { initialEntries: [path] },
+    createElement(Routes, {}, ...["documentation", "reports"].map(hubId => createElement(Route, {
+      key: hubId, path: `/portal/${hubId}/:tabId?`, element: createElement(HubPage, { hubId }),
+    }))))))
+}
+
+it.each(["/portal/documentation/export", "/portal/reports/documentation"])("preserves Backup Details through %s and releases previews on navigation", async path => {
+  await hub(path + "?tenant=alpha&backup=current")
+  expect(host.querySelector("h1")?.textContent).toBe("Documentation")
   expect(select(0).value).toBe("current")
-  const links = [...host.querySelectorAll("nav a")]
-  expect(links.map(item => item.textContent)).toEqual(["Tenant documentation", "Change reportsPro", "Period evidenceEnterprise"])
+  const links = [...host.querySelectorAll<HTMLAnchorElement>("nav a")]
+  expect(links.map(item => item.textContent)).toEqual(["Export", "ComparePro", "SchedulePro", "Period evidenceEnterprise"])
+  expect(links[0]?.getAttribute("aria-current")).toBe("page")
   await click(button("Preview"))
-  await click(links[2] as HTMLElement)
+  await click(links[1]!)
   expect(api.cancel).toHaveBeenCalledWith("one")
+  expect(host.querySelector("select")).toBeNull()
+  await click(links[2]!)
+  expect(api.schedule).not.toHaveBeenCalled()
+  await click(links[3]!)
   expect(api.evidence).not.toHaveBeenCalled()
   expect(host.querySelector('input[type="date"]')).toBeNull()
+})
+
+it("defaults to export for Pro and carries only the selected tenant's backup to comparison", async () => {
+  selectedPlan.value = "pro"
+  await hub("/portal/documentation")
+  expect(host.querySelector('nav [aria-current="page"]')?.textContent).toBe("Export")
+  await change(select(0), "current")
+  const compare = host.querySelector<HTMLAnchorElement>('a[href*="/documentation/compare"]')!
+  await click(compare)
+  expect(select(0).value).toBe("current")
+  expect(button("Preview").disabled).toBe(true)
+  await change(select(1), "old")
+  await click(button("Preview"))
+  expect(api.preview).toHaveBeenLastCalledWith(expect.objectContaining({ backupId: "current", compareTo: "old" }), expect.any(String))
+  await click(host.querySelector<HTMLAnchorElement>('a[href*="/documentation/schedule"]')!)
+  expect(api.cancel).toHaveBeenCalledWith("one")
+  expect(api.schedule).toHaveBeenCalledWith("alpha")
+})
+
+it("redirects the former Reports evidence URL to the Enterprise evidence tab", async () => {
+  selectedPlan.value = "msp"
+  await hub("/portal/reports/evidence")
+  expect(host.querySelector("h1")?.textContent).toBe("Documentation")
+  expect(host.querySelector('nav [aria-current="page"]')?.textContent).toBe("Period evidence")
+  expect(host.querySelectorAll('input[type="date"]')).toHaveLength(2)
 })
 
 it("requires a fresh preview after the native save dialog is dismissed", async () => {
@@ -206,7 +247,7 @@ it("requires a fresh preview after the native save dialog is dismissed", async (
 
 it("sends a single evidence request with names only after opt-in", async () => {
   api.evidence.mockResolvedValueOnce(result)
-  await show("msp", true)
+  await show("msp", "evidence")
   await change(box("Start date"), "2024-01-01")
   await change(box("End date"), "2024-12-31")
   await click(box("Include names"))

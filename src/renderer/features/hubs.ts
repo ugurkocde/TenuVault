@@ -25,18 +25,49 @@ export interface Hub {
 /** The roadmap workflows and alerts, grouped into hubs so the sidebar stays short. */
 export const HUBS: Hub[] = [
   {
-    id: "reports",
-    title: uiSource("common.reports"),
+    id: "documentation",
+    title: uiSource("documentation.hub"),
     description: uiSource("documentation.description"),
     tabs: [
       {
-        id: "documentation",
-        label: uiSource("documentation.title"),
+        id: "export",
+        label: uiSource("common.export"),
         feature: "community",
         summary: uiSource("documentation.privacy"),
         points: [],
-        Component: lazy(() => import("./reports/DocumentationTab")),
+        Component: lazy(() => import("./documentation/DocumentationTab")),
       },
+      {
+        id: "compare",
+        label: uiSource("common.compare"),
+        feature: "documentationComparison",
+        summary: uiSource("documentation.compareSummary"),
+        points: [uiSource("documentation.twoPoints"), uiSource("documentation.privacy")],
+        Component: lazy(() => import("./documentation/DocumentationTab").then(module => ({ default: module.CompareTab }))),
+      },
+      {
+        id: "schedule",
+        label: uiSource("common.schedule"),
+        feature: "scheduledDocumentation",
+        summary: uiSource("documentation.scheduleSummary"),
+        points: [uiSource("documentation.retention"), uiSource("documentation.privacy")],
+        Component: lazy(() => import("./documentation/SchedulePanel")),
+      },
+      {
+        id: "evidence",
+        label: uiSource("documentation.evidence"),
+        feature: "periodEvidence",
+        summary: uiSource("documentation.package"),
+        points: [uiSource("documentation.dates"), uiSource("documentation.separate")],
+        Component: lazy(() => import("./documentation/EvidenceTab")),
+      },
+    ],
+  },
+  {
+    id: "reports",
+    title: uiSource("common.reports"),
+    description: uiSource("hubs.whatChangedBetweenTwoBackups"),
+    tabs: [
       {
         id: "changes",
         label: uiSource("hubs.changeReports"),
@@ -45,14 +76,6 @@ export const HUBS: Hub[] = [
         summary: uiSource("hubs.aReportOfEveryAdded"),
         points: [uiSource("hubs.pdfWithYourBrandingMarkdown"), uiSource("hubs.sentByEmailToAny"), uiSource("hubs.readsOnlyYourBackupsAnd")],
         Component: lazy(() => import("./reports/ChangeReportsTab")),
-      },
-      {
-        id: "evidence",
-        label: uiSource("documentation.evidence"),
-        feature: "periodEvidence",
-        summary: uiSource("documentation.package"),
-        points: [uiSource("documentation.dates"), uiSource("documentation.separate")],
-        Component: lazy(() => import("./reports/EvidenceTab")),
       },
     ],
   },

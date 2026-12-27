@@ -7,6 +7,13 @@ import { uiKnown, useUiText } from "../../lib/i18n"
 import type { DocumentRule, DocumentSchedule } from "../../../shared/documentation"
 import { field, FormatPicker } from "./DocumentReview"
 import { ScopePicker } from "./ScopePicker"
+import { canUse } from "../../components/PlanGate"
+import type { FeatureTabProps } from "../types"
+
+export default function ScheduleTab({ tenant, plan, allowed }: FeatureTabProps) {
+  if (!allowed || !canUse(plan, "scheduledDocumentation") || !tenant.credentials) return null
+  return <SchedulePanel tenantId={tenant.credentials.tenantId} />
+}
 
 export function SchedulePanel({ tenantId }: { tenantId: string }) {
   const ui = useUiText()
@@ -40,8 +47,9 @@ export function SchedulePanel({ tenantId }: { tenantId: string }) {
     } finally { setBusy(false) }
   }
   const last = schedule?.last
-  return <Tile className="gap-3" aria-busy={busy}>
+  return <Tile className="gap-3 text-sm" aria-busy={busy}>
     <h2 className="flex items-center gap-2 text-lg font-medium"><CalendarClock className="size-5" />{ui("documentation.after")}</h2>
+    <p className="text-gray-600">{ui("documentation.scheduleSummary")}</p>
     {busy && <p role="status">{ui("common.loading")}</p>}
     {error && <p role="alert">{error}</p>}
     {!schedule && !busy && <div className="flex flex-wrap gap-2">

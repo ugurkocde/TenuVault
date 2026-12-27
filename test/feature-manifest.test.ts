@@ -60,6 +60,7 @@ it("names every gated feature and uses its lowest plan", () => {
   expect(manifest.features.find(f => f.id === "framework-assessments")?.name).not.toMatch(/NIS2|DORA|CIS Benchmarks/)
   expect(manifest.features).toEqual(expect.arrayContaining([
     expect.objectContaining({ id: "regulatory-assessments", plan: "pro" }),
+    expect.objectContaining({ id: "documentation-comparison", plan: "pro" }),
     expect.objectContaining({ id: "scheduled-documentation", plan: "pro" }),
     expect.objectContaining({ id: "period-evidence", plan: "msp" }),
   ]))

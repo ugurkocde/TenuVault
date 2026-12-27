@@ -1,6 +1,6 @@
 "use client"
 
-import { documentSource } from "@desktop/features/reports/document-source"
+import { documentSource } from "@desktop/features/documentation/document-source"
 import { toast } from "@desktop/lib/toast"
 import { uiKnown, uiLocale, useUiText } from "@desktop/lib/i18n"
 import { TenantPrompt } from "@desktop/components/TenantPrompt"
@@ -846,7 +846,7 @@ function BackupDetails({ credentials, service, backup, first, storageAccountName
         </div>
         <div className="flex flex-wrap gap-2">
           {documentSource(backup) && <Button asChild size="sm" variant="outline">
-            <Link to={`/portal/reports/documentation?${new URLSearchParams({ tenant: String(credentials.tenantId), backup: backup.id })}`}>
+            <Link to={`/portal/documentation/export?${new URLSearchParams({ tenant: String(credentials.tenantId), backup: backup.id })}`}>
               {ui("documentation.generate")}
             </Link>
           </Button>}

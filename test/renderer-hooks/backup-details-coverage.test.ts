@@ -60,8 +60,8 @@ describe("Backup Details and coverage", () => {
     state.plan = "community"
     const entry = backup({ owned: true })
     const page = renderBackup(entry)
-    const link = page.querySelector('a[href*="/reports/documentation"]')
-    expect(link?.getAttribute("href")).toBe(`/portal/reports/documentation?tenant=${tenant.credentials.tenantId}&backup=${entry.id}`)
+    const link = page.querySelector('a[href*="/documentation/export"]')
+    expect(link?.getAttribute("href")).toBe(`/portal/documentation/export?tenant=${tenant.credentials.tenantId}&backup=${entry.id}`)
     expect(details(backup({ owned: false }))).not.toContain("Generate documentation")
     expect(details(backup({ owned: true, status: "running" }))).not.toContain("Generate documentation")
   })

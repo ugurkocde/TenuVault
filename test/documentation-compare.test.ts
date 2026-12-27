@@ -70,3 +70,75 @@ it("removes one group without attributing another group's edit to it", async () 
   const items = await changes([groups([a, simple("data", 10)], [b, simple("data", 20)])], [groups([b, simple("data", 30)])])
   expect(items[0]?.fields.map(f => f.value)).toEqual(["Group", "Not present", "1", "Not present", "10", "Not present", "20", "30"])
 })
+
+async function snapshot(day: "01" | "02", items: Record<string, Item[]>, groupNames = new Map<string, string>()) {
+  const { sections } = await projectSections({
+    snapshots: new Map(Object.entries(items)), groupNames, signal: new AbortController().signal,
+  })
+  return { tenantId: "t", tenantName: "Tenant", version: "1", generatedAt: "", warnings: [],
+    backupId: day, capturedAt: "2026-01-" + day, sections }
+}
+
+const assignment = (groupId = "g", kind = "group", filter = "f", mode = "include", intent = "required") => ({
+  intent, target: { "@odata.type": "#microsoft.graph." + kind + "AssignmentTarget", groupId,
+    deviceAndAppManagementAssignmentFilterId: filter, deviceAndAppManagementAssignmentFilterType: mode },
+})
+
+it("compares assignment identities independently of group and filter names, retaining duplicate counts", async () => {
+  const capture = (day: "01" | "02", assignments: Item[], name?: string) => snapshot(day, {
+    Apps: [{ id: "p", assignments }], AssignmentFilters: [{ id: "f", displayName: "Filter " + day }],
+  }, name ? new Map([["g", name]]) : undefined)
+  const before = await capture("01", [assignment(), assignment()], "Old")
+  const delta = async (rows: Item[], name?: string) => compareDocuments(before, await capture("02", rows, name))
+    .sections.find(s => s.folder === "Apps")!.items
+  expect(await delta([assignment(), assignment()])).toEqual([])
+  expect(await delta([assignment(), assignment()], "New")).toEqual([])
+  expect((await delta([assignment()], "New"))[0]?.assignments).toEqual([
+    "Removed · Include group · Old (g) · Filter include · Filter 01 (f) · required",
+  ])
+  for (const edit of [assignment("other"), assignment("g", "exclusionGroup"), assignment("g", "group", "other"),
+    assignment("g", "group", "f", "exclude"), assignment("g", "group", "f", "include", "available")]) {
+    const [item] = await delta([edit, assignment()], "New")
+    expect(item?.assignments).toHaveLength(2)
+    expect(item?.assignments).toContainEqual(expect.stringContaining("Added · "))
+    expect(item?.assignments).toContainEqual(expect.stringContaining("Removed · Include group · Old (g)"))
+  }
+})
+
+it("keeps enrollment group assignments with their profile when Graph reorders profiles", async () => {
+  const capture = (day: "01" | "02", profiles: [string, string][]) => snapshot(day, {
+    AppleAutomatedEnrollment: [{ id: "token", enrollmentProfiles: profiles.map(([id, group]) => ({ id, enrollmentTimeAzureAdGroupIds: [group] })) }],
+  })
+  const before = await capture("01", [["ios", "a"], ["mac", "b"]])
+  const reordered = await capture("02", [["mac", "b"], ["ios", "a"]])
+  const swapped = await capture("02", [["mac", "a"], ["ios", "b"]])
+  expect(compareDocuments(before, reordered).sections[1]?.items).toEqual([])
+  expect(compareDocuments(before, swapped).sections[1]?.items[0]?.assignments).toHaveLength(4)
+})
+
+it("compares CA targets, strength and app relationships by ID and repeated controls as multisets", async () => {
+  const capture = (day: "01" | "02", target = "g", controls = ["mfa", "block", "mfa"]) => snapshot(day, {
+    Groups: [{ id: "g", displayName: "Group " + day }],
+    AuthenticationStrengths: [{ id: "g", displayName: "Strength " + day }],
+    Apps: [{ id: "p", assignments: [], relationships: [{ "@odata.type": "mobileAppDependency", targetId: target }] },
+      { id: "g", assignments: [], displayName: "Dependency " + day }],
+    ConditionalAccessPolicies: [{ id: "ca", state: "enabled", conditions: {
+      users: { includeGroups: [target] }, applications: { includeApplications: ["All"] },
+      clientAppTypes: day === "01" ? ["browser", "other"] : ["other", "browser"],
+    }, grantControls: { operator: "OR", builtInControls: day === "01" ? controls : [...controls].sort(), authenticationStrength: { id: target } } }],
+  })
+  const before = await capture("01")
+  const delta = async (target?: string, controls?: string[]) => compareDocuments(before, await capture("02", target, controls))
+    .sections.filter(s => ["Apps", "ConditionalAccessPolicies"].includes(s.folder))
+  const renamed = await delta()
+  expect(renamed.map(s => s.status)).toEqual(["complete", "complete"])
+  expect(renamed.flatMap(s => s.items.map(i => i.id))).toEqual(["g"])
+  const changed = (await delta("other")).flatMap(s => s.items)
+  expect(changed.find(i => i.id === "p")?.fields.map(f => f.value)).toEqual(["Dependency 01 (g)", "other (name not captured)"])
+  const policy = changed.find(i => i.id === "ca")!
+  expect(policy.fields.map(f => f.value)).toEqual(["Strength 01 (g)", "other (name not captured)"])
+  expect(policy.assignments).toContain("Removed · Include groups · Group 01 (g)")
+  expect(policy.assignments).toContain("Added · Include groups · other (name not captured)")
+  const fewer = (await delta("g", ["mfa", "block"])).flatMap(s => s.items).find(i => i.id === "ca")
+  expect(fewer?.fields.map(f => f.value)).toEqual(["mfa", "block", "mfa", "block", "mfa"])
+})

@@ -34,6 +34,7 @@ const text = (v: unknown, name = false) => {
   return [...value].length > 160 ? [...value].slice(0, 159).join("") + "…" : value
 }
 const lookupKey = (key: string) => isGuid(key) ? key.toLowerCase() : key
+const referenceId = (value: unknown) => lookupKey(id(value))
 const named = (v: Item) => text(v.displayName, true) || text(v.name, true) || ([v.displayName, v.name].some(n => typeof n === "string" && n.trim()) ? "Name withheld" : "")
 const token = (v: unknown) => typeof v === "string" && v.length <= 160 && /^[a-z0-9, ]+$/i.test(v) && v.split(",").every(s => enumValues.has(s.trim().toLowerCase())) ? v : ""
 function scalar(v: unknown) {
@@ -91,9 +92,15 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     if (item.fields.length >= LIMIT) return warn(truncated)
     item.fields.push(setting ? { label, value, setting } : { label, value })
   }
-  function assign(value: string) {
+  function referenceField(label: string, value: unknown, names: Names) {
+    if (item.fields.length >= LIMIT) return warn(truncated)
+    item.fields.push({ label, value: ref(value, names), referenceId: referenceId(value) })
+  }
+  function assign(value: string, ...identity: string[]) {
     if (item.assignments.length >= LIMIT) return warn(truncated)
     item.assignments.push(value)
+    const keys = item.assignmentKeys ??= []
+    keys.push(identity.length ? JSON.stringify(identity) : value)
   }
   function ref(value: unknown, names?: Names): string {
     const target = id(value)
@@ -131,18 +138,23 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     const link = object(entry)
     const kind = idType(link)
     const relation = kind === "mobileappdependency" ? "Dependency" : kind === "mobileappsupersedence" ? "Supersedence" : "Related app"
-    field(relation, ref(link?.targetId, refs.Apps))
+    referenceField(relation, link?.targetId, refs.Apps)
   })
   if (folder === "AppleAutomatedEnrollment" && source.enrollmentProfiles != null) each(source.enrollmentProfiles, (profile, i) => {
-    const groups = object(profile)?.enrollmentTimeAzureAdGroupIds
-    if (groups != null) each(groups, value => assign(`Enrollment profile ${i + 1} · Include group · ${ref(value, refs.Assignments)}`))
+    const entry = object(profile)
+    const groups = entry?.enrollmentTimeAzureAdGroupIds
+    const profileId = referenceId(entry?.id)
+    if (groups != null) each(groups, value => {
+      if (!profileId) warn(incomplete)
+      assign(`Enrollment profile ${profileId || i + 1} · Include group · ${ref(value, refs.Assignments)}`, "enrollment", profileId, referenceId(value))
+    })
   })
   if (folder === "AuthenticationMethodsPolicy" && source.authenticationMethodConfigurations != null) each(source.authenticationMethodConfigurations, method => {
     const entry = object(method)
     field("Method " + (id(entry?.id) || "unknown"), token(entry?.state) || "Unknown")
   })
   if (folder === "MdmEnrollmentPolicies" || folder === "MamEnrollmentPolicies") {
-    if (source.appliesTo === "selected") each(source.includedGroups, v => assign("Include group · " + ref(v, refs.Groups)))
+    if (source.appliesTo === "selected") each(source.includedGroups, v => assign("Include group · " + ref(v, refs.Groups), "includedGroups", referenceId(v)))
   }
 
   if (type.expand?.includes("assignments") || type.extras?.some(e => e.property === "assignments")) {
@@ -153,13 +165,17 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     else each(source.assignments, entry => {
       const assignment = object(entry)
       const target = object(assignment?.target)
-      const kind = idType(target)
+      let kind = idType(target)
       let line = ""
-      if (kind === "alllicensedusersassignmenttarget" || kind === "allusersassignmenttarget") line = "Include All users"
+      let group = ""
+      if (kind === "alllicensedusersassignmenttarget") kind = "allusersassignmenttarget"
+      if (kind === "allusersassignmenttarget") line = "Include All users"
       else if (kind === "alldevicesassignmenttarget") line = "Include All devices"
       else if (kind === "groupassignmenttarget" || kind === "exclusiongroupassignmenttarget") {
+        group = referenceId(target?.groupId)
         line = (kind.startsWith("exclusion") ? "Exclude" : "Include") + " group · " + ref(target?.groupId, refs.Assignments)
       } else {
+        kind = "unknown"
         warn("Some assignment targets could not be classified.")
         line = "Unknown target" + (target?.groupId ? " · " + ref(target.groupId, refs.Assignments) : "")
       }
@@ -171,7 +187,8 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
         line += ` · Filter ${action} · ${ref(filter, refs.Filters)}`
       }
       const intent = token(assignment?.intent)
-      assign(line + (intent ? " · " + intent : ""))
+      // The target kind encodes both the target type and inclusion/exclusion.
+      assign(line + (intent ? " · " + intent : ""), kind, group, referenceId(filter), filter ? token(mode) : "", intent)
     })
   }
 
@@ -221,7 +238,7 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
     field("State", source.state === REPORT_ONLY ? "Report-only" : token(source.state) || "Unknown")
     const targets = (parent: Item | undefined, property: string, names?: Names, label = humanize(property)) => {
       if (parent?.[property] == null) return
-      each(parent[property], v => assign(label + " · " + (specials.has(id(v)) ? id(v) : ref(v, names))))
+      each(parent[property], v => assign(label + " · " + (specials.has(id(v)) ? id(v) : ref(v, names)), label, property, referenceId(v)))
     }
     const users = container(conditions?.users, "includeUsers excludeUsers includeGroups excludeGroups includeRoles excludeRoles includeGuestsOrExternalUsers excludeGuestsOrExternalUsers")
     const applications = container(conditions?.applications, "includeApplications excludeApplications includeUserActions includeAuthenticationContextClassReferences applicationFilter")
@@ -275,7 +292,7 @@ function project(type: IntuneType, source: Item, key: string, refs: References, 
       else if (grant.customAuthenticationFactors.length) field("Custom authentication factors (count)", String(grant.customAuthenticationFactors.length))
     }
     const strength = container(grant?.authenticationStrength, "id displayName description createdDateTime modifiedDateTime policyType requirementsSatisfied allowedCombinations combinationConfigurations")
-    if (strength) field("Authentication strength", ref(strength.id, refs.Strength))
+    if (strength) referenceField("Authentication strength", strength.id, refs.Strength)
     function flag(label: string, value: unknown) {
       if (value == null) return
       if (typeof value !== "boolean") unsupported()

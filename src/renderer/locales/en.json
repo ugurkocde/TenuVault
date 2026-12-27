@@ -1949,7 +1949,13 @@
     "start": "Start date",
     "title": "Tenant documentation",
     "twoPoints": "Only differences between the two captures are shown. Intermediate changes may be missing.",
-    "word": "Word (.docx)"
+    "word": "Word (.docx)",
+    "hub": "Documentation",
+    "compareTitle": "Compare backups",
+    "newer": "Newer backup",
+    "noEarlier": "No earlier backup is available. Choose a newer backup to compare.",
+    "compareSummary": "Choose two backups to document changes to settings and assignments in PDF or Word.",
+    "scheduleSummary": "Save a PDF or Word document to a local folder after successful scheduled backups."
   },
   "drift": {
     "aChosenBackupCompletedWith": "A chosen backup completed with warnings. Items it could not read may show up as deleted or added.",
@@ -2936,6 +2942,7 @@
     "urlsAndSecretsAreStored": "URLs and secrets are stored on this computer and never shown again.",
     "versionedRecordsRetiringOneKeeps": "Versioned records; retiring one keeps its history.",
     "webhooksReceiveASignedJson": "Webhooks receive a signed JSON event with the changed settings as fields.",
+    "whatChangedBetweenTwoBackups": "What changed between two backups, setting by setting, and who changed it.",
     "whatWillWeChangeAnd": "What will we change, and who reviewed and approved it? Dev to Prod promotion and baseline upgrades, applied only through reviewed change sets.",
     "whereAlertsGoATeams": "Where alerts go: a Teams channel through Workflows, email through Microsoft Graph, a signed webhook, or this computer, with your own Teams card layout.",
     "withoutRecordedProvenanceItOffers": "Without recorded provenance it offers a manual reviewed comparison."
@@ -8297,7 +8304,8 @@
       "thePolicyConflictAndHygiene": "The policy conflict and hygiene explorer",
       "evidenceAcrossAReportingPeriod": "Evidence across a reporting period",
       "nis2AndDoraTechnicalAssessments": "NIS2 and DORA technical assessments and reports",
-      "scheduledTenantDocumentation": "Scheduled tenant documentation"
+      "scheduledTenantDocumentation": "Scheduled tenant documentation",
+      "tenantDocumentationComparisons": "Tenant documentation comparisons"
     },
     "preferences": {
       "enterAWholeNumberFrom": "Enter a whole number from 0 to {{1}} for monthly and yearly copies.",
@@ -13911,6 +13919,7 @@
     "thisScreenCouldNotBe": "This screen could not be loaded",
     "tryProFreeWithNo": "Try Pro free with no card or email, or add your license key.",
     "unpinPage": "Unpin {{page}}",
+    "whatChangedSettingBySetting": "What changed, setting by setting, and who changed it",
     "whatTenuvaultDidWhenAnd": "What TenuVault did, when, and did it work",
     "youAreOnCommunityThe": "You are on Community, the free plan. This tenant has an organization license that this sign-in cannot use. Open License to see how to use it.",
     "yourLicenseKeyExpiredOn": "Your license key expired on {{date}}.",

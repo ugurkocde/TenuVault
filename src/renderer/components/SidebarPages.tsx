@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react"
 import { Link, useLocation } from "react-router-dom"
-import { Activity, ClipboardCheck, GitPullRequest, Building2, BookOpen, Database, FileText, GitCompare, LayoutDashboard, LayoutGrid, Copy, Shield, Siren, Package, Search, Star, Settings, Unplug, KeyRound } from "lucide-react"
+import { Activity, ClipboardCheck, GitPullRequest, Building2, BookOpen, BookOpenText, Database, FileText, GitCompare, LayoutDashboard, LayoutGrid, Copy, Shield, Siren, Package, Search, Star, Settings, Unplug, KeyRound } from "lucide-react"
 import { type UiKey, uiKnown, uiSource, useUiText } from "@desktop/lib/i18n"
 import { allowsAuditLog } from "../../shared/plans"
 import { tenantLicense, useLicense } from "../lib/license"
@@ -50,7 +50,8 @@ const navigationGroups: NavGroup[] = [
   // OpenIntuneBaseline, CIS Benchmarks and Frameworks are rendered by their own components after these items.
   { id: "Baselines", label: uiSource("common.baselines"), items: [{ name: uiSource("common.settingsExplorer"), href: "/portal/settings-explorer", icon: BookOpen }] },
   { id: "Oversight", label: uiSource("shell.oversight"), items: [
-    { name: uiSource("common.reports"), href: "/portal/reports", icon: FileText, hint: uiSource("documentation.description") },
+    { name: uiSource("documentation.hub"), href: "/portal/documentation", icon: BookOpenText, hint: uiSource("documentation.description") },
+    { name: uiSource("common.reports"), href: "/portal/reports", icon: FileText, hint: uiSource("shell.whatChangedSettingBySetting") },
     { name: uiSource("common.auditLog"), href: "/portal/audit", icon: Shield, hint: uiSource("shell.whatTenuvaultDidWhenAnd") },
     { name: uiSource("common.governance"), href: "/portal/governance", icon: ClipboardCheck, hint: uiSource("shell.postureAcceptedDeviationsAndStandards") },
     { name: uiSource("common.changes"), href: "/portal/changes", icon: GitPullRequest, hint: uiSource("shell.reviewedAndApprovedTenantWrites") },
@@ -190,7 +191,8 @@ export function SidebarPages() {
   const pages = [...home, ...groups.flatMap(group => group.pages), ...nested, cis]
   const pinned = pins.flatMap(id => pages.filter(page => page.pinnable && page.id === id)).slice(0, MAX_PINS)
   const available = (page: Page) => !pinned.includes(page)
-  const currentId = pathname === "/portal/backup" && serviceFilter !== "all" ? serviceFilter : pathname
+  const currentId = pathname === "/portal/backup" && serviceFilter !== "all" ? serviceFilter
+    : pages.find(page => pathname.startsWith(page.id + "/"))?.id ?? pathname
   const destination = pinned.some(page => page.id === currentId) ? undefined : activeGroup
   const { isFolded, toggle } = useFoldedGroups(destination, currentId)
   const activeLabel = pages.find(page => page.id === currentId)?.label

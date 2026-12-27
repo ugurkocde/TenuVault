@@ -1949,7 +1949,13 @@
     "start": "Date de début",
     "title": "Documentation du locataire",
     "twoPoints": "Seuls les écarts entre les deux captures sont affichés. Des modifications intermédiaires peuvent manquer.",
-    "word": "Word (.docx)"
+    "word": "Word (.docx)",
+    "hub": "Documentation",
+    "compareTitle": "Comparer les sauvegardes",
+    "newer": "Sauvegarde la plus récente",
+    "noEarlier": "Aucune sauvegarde antérieure n’est disponible. Choisissez une sauvegarde plus récente pour la comparaison.",
+    "compareSummary": "Choisissez deux sauvegardes pour documenter les modifications des paramètres et des affectations au format PDF ou Word.",
+    "scheduleSummary": "Enregistrez un document PDF ou Word dans un dossier local après chaque sauvegarde planifiée réussie."
   },
   "drift": {
     "aChosenBackupCompletedWith": "Une sauvegarde choisie s'est terminée avec des avertissements. Les éléments qu'elle n'a pas pu lire peuvent apparaître comme supprimés ou ajoutés.",
@@ -2936,6 +2942,7 @@
     "urlsAndSecretsAreStored": "Les URL et les secrets sont stockés sur cet ordinateur et ne sont plus jamais affichés.",
     "versionedRecordsRetiringOneKeeps": "Enregistrements versionnés ; la mise hors service de l'un d'eux conserve son historique.",
     "webhooksReceiveASignedJson": "Les webhooks reçoivent un événement JSON signé dont les champs contiennent les paramètres modifiés.",
+    "whatChangedBetweenTwoBackups": "Ce qui a changé entre deux sauvegardes, paramètre par paramètre, et qui l'a modifié.",
     "whatWillWeChangeAnd": "Qu'allons-nous modifier, et qui l'a examiné et approuvé ? Promotion Dev vers Prod et mises à niveau des bases de référence, appliquées uniquement au moyen d'ensembles de modifications examinés.",
     "whereAlertsGoATeams": "Destination des alertes : un canal Teams via Workflows, un e-mail via Microsoft Graph, un webhook signé ou cet ordinateur, avec votre propre disposition de carte Teams.",
     "withoutRecordedProvenanceItOffers": "En l'absence de provenance enregistrée, une comparaison manuelle avec examen est proposée."
@@ -8297,7 +8304,8 @@
       "thePolicyConflictAndHygiene": "L'explorateur de conflits et d'hygiène des stratégies",
       "evidenceAcrossAReportingPeriod": "Preuves sur une période de rapport",
       "nis2AndDoraTechnicalAssessments": "Évaluations techniques et rapports NIS2 et DORA",
-      "scheduledTenantDocumentation": "Génération planifiée de la documentation du locataire"
+      "scheduledTenantDocumentation": "Génération planifiée de la documentation du locataire",
+      "tenantDocumentationComparisons": "Comparaisons de la documentation du locataire"
     },
     "preferences": {
       "enterAWholeNumberFrom": "Saisissez un nombre entier compris entre 0 et {{1}} pour les copies mensuelles et annuelles.",
@@ -13911,6 +13919,7 @@
     "thisScreenCouldNotBe": "Cet écran n'a pas pu être chargé",
     "tryProFreeWithNo": "Essayez Pro gratuitement, sans carte ni e-mail, ou ajoutez votre clé de licence.",
     "unpinPage": "Désépingler {{page}}",
+    "whatChangedSettingBySetting": "Ce qui a changé, paramètre par paramètre, et l'auteur des modifications",
     "whatTenuvaultDidWhenAnd": "Ce que TenuVault a fait, quand et avec quel résultat",
     "youAreOnCommunityThe": "Vous utilisez Community, la formule gratuite. Ce locataire dispose d'une licence d'organisation que cette connexion ne peut pas utiliser. Ouvrez Licence pour savoir comment l'utiliser.",
     "yourLicenseKeyExpiredOn": "Votre clé de licence a expiré le {{date}}.",

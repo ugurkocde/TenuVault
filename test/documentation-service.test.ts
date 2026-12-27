@@ -241,9 +241,11 @@ describe("documentation service", () => {
     await expect(service.save(second.handle, "zip", true)).rejects.toThrow(stale)
   })
 
-  it("reports no change in a comparison or evidence ZIP when the catalog settings are only reordered", async () => {
+  it.each([false, true])("isolates real target changes from v1/v2 name resolution and reordered settings in DOCX and evidence ZIP (retargeted %s)", async retargeted => {
     const { service, blobs, api, output } = fixture("msp")
     const folder = "ConfigurationPolicies"
+    const caFolder = "ConditionalAccessPolicies"
+    const folders = [folder, caFolder]
     const snapshots = [
       { id: earlier, timestamp: "2026-12-09T12:05:00.000Z", owned: true, status: "Success" },
       { id: backupId, timestamp, owned: true, status: "Success" },
@@ -252,23 +254,53 @@ describe("documentation service", () => {
     const origin = "https://" + localStorageAccountName(TENANT_A) + ".blob.core.windows.net/"
     for (const row of snapshots) {
       const settings = ["alpha", "beta"].map((settingDefinitionId, value) => ({ settingDefinitionId, simpleSettingValue: { value } }))
-      const item = { id: "p", name: "Policy", assignments: [], settingCount: 2, settings: row.id === earlier ? settings : settings.reverse() }
+      const group = "11111111-2222-4333-8444-555555555555"
+      const groups = { version: 2, capturedAt: timestamp, groups: { [group]: {
+        id: group, displayName: "Captured group", description: null, mailNickname: "captured",
+        securityEnabled: true, mailEnabled: false, groupTypes: [], members: [],
+      } } }
+      const file = "assigned-groups.json"
+      if (row.id === backupId) blobs.set(origin + backupStoragePath(row.id + "/" + file), groups)
+      const groupId = retargeted && row.id === earlier ? "22222222-2222-4333-8444-555555555555" : group
+      const assignments = [{ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId } }]
+      const ca = { id: "ca", displayName: "Access", state: "enabled", conditions: {
+        users: { includeUsers: ["All"] }, applications: { includeApplications: ["All"] },
+        clientAppTypes: row.id === earlier ? ["browser", "other"] : ["other", "browser"],
+      }, grantControls: { operator: "AND", builtInControls: row.id === earlier ? ["mfa", "compliantDevice"] : ["compliantDevice", "mfa"] } }
+      blobs.set(origin + backupStoragePath(row.id + "/" + caFolder + "/ca.json"), ca)
+      const item = { id: "p", name: "Policy", assignments, settingCount: 2, settings: row.id === earlier ? settings : settings.reverse() }
       blobs.set(origin + backupStoragePath(row.id + "/metadata.json"), {
         BackupFolder: row.id, TenantId: TENANT_A, Status: row.status, CompletedAt: row.timestamp,
-        Items: { [folder + "/p"]: { file: "p.json", hash: snapshotHash(item), sha256: sha(JSON.stringify(item)) } },
+        ...(row.id === backupId && { FormatVersion: 2, AssignedGroups: { file, count: 1, sha256: sha(JSON.stringify(groups)) } }),
+        Items: {
+          [folder + "/p"]: { file: "p.json", hash: snapshotHash(item), sha256: sha(JSON.stringify(item)) },
+          [caFolder + "/ca"]: { file: "ca.json", hash: snapshotHash(ca), sha256: sha(JSON.stringify(ca)) },
+        },
       })
       blobs.set(origin + backupStoragePath(row.id + "/" + folder + "/p.json"), item)
     }
-    const comparison = await service.preview({ ...request, folders: [folder], compareTo: earlier }, randomUUID())
-    expect(comparison.sections.find(s => s.folder === folder)).toMatchObject({ count: 0, status: "complete" })
+    const report = await service.preview({ ...request, folders }, randomUUID())
+    expect(JSON.stringify(report)).not.toContain("Captured group")
+    await service.save(report.handle, "docx", false)
+    expect(await docxText(output())).toContain("Include group · Captured group")
+    const comparison = await service.preview({ ...request, folders, compareTo: earlier }, randomUUID())
+    expect(comparison.sections.find(s => s.folder === folder)).toMatchObject({ count: Number(retargeted), status: "complete" })
+    expect(comparison.sections.find(s => s.folder === caFolder)).toMatchObject({ count: 0, status: "complete" })
     await service.save(comparison.handle, "docx", false)
-    expect(await docxText(output())).not.toContain("Changed · Policy")
+    const text = await docxText(output())
+    expect(text).not.toContain("Changed · Access")
+    expect(text.includes("Changed · Policy")).toBe(retargeted)
+    expect(text.includes("Added · Include group · Captured group")).toBe(retargeted)
+    expect(text).not.toContain("groupassignmenttarget")
     const evidence = await service.evidence(batch[0], randomUUID())
     await service.save(evidence.handle, "zip", true)
     const zip = await JSZip.loadAsync(output())
-    expect(JSON.parse(await zip.file("comparison.json")!.async("string")).comparison).toEqual([
-      { folder, status: "complete", changes: [] },
-    ])
+    const comparisonJson = await zip.file("comparison.json")!.async("string")
+    expect(comparisonJson).not.toContain("Captured group")
+    expect(JSON.parse(comparisonJson).comparison).toEqual(expect.arrayContaining([
+      { folder, status: "complete", changes: retargeted ? [expect.objectContaining({ change: "changed" })] : [] },
+      { folder: caFolder, status: "complete", changes: [] },
+    ]))
   })
 
   it.each(["Αθήνα ΑΕ", "Банка ДСК", "株式会社", "İstanbul GmbH"])("preserves the original tenant name %s in evidence", async name => {

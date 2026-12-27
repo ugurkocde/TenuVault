@@ -24,6 +24,7 @@ export type Feature =
   | "crossTenant"
   | "bulkActions"
   | "regulatoryAssessments"
+  | "documentationComparison"
   | "scheduledDocumentation"
   | "periodEvidence"
   | "baselineScores"
@@ -61,6 +62,7 @@ export const FEATURE_PLAN: Record<Feature, Exclude<Plan, "community">> = {
   crossTenant: "msp",
   bulkActions: "msp",
   regulatoryAssessments: "pro",
+  documentationComparison: "pro",
   scheduledDocumentation: "pro",
   periodEvidence: "msp",
   baselineScores: "pro",
@@ -98,6 +100,7 @@ const FEATURE_NAMES: Record<Feature, string> = {
   crossTenant: "The cross tenant dashboard",
   bulkActions: "Actions across several tenants",
   regulatoryAssessments: "NIS2 and DORA technical assessments and reports",
+  documentationComparison: "Tenant documentation comparisons",
   scheduledDocumentation: "Scheduled tenant documentation",
   periodEvidence: "Evidence across a reporting period",
   baselineScores: "Dashboard baseline scores",
