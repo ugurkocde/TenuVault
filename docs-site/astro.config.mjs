@@ -25,7 +25,7 @@ export default defineConfig({
 	site: 'https://docs.tenuvault.com',
 	trailingSlash: 'always',
 	// Vercel redirects / in vercel.json; this keeps local preview and other hosts in sync.
-	redirects: { '/': '/getting-started/', '/sync': '/copy-to-tenants/' },
+	redirects: { '/': '/getting-started/', '/sync': '/copy-to-tenants/', '/app-backup': '/apps/app-backup/' },
 	markdown: {
 		remarkPlugins: [remarkFaq, remarkNightly],
 		// Heading ids first, so section walkthroughs can find their heading.
