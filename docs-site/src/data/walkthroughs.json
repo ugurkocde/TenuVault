@@ -244,15 +244,15 @@
     },
     {
       "id": "FV-28",
-      "title": "Start a Pro trial and activate a license",
+      "title": "Start a trial and activate Pro",
       "docsFile": "src/content/docs/licensing/manage.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-28-licensing/2857fea0db8f33e3/fv-28-licensing.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-28-licensing/2857fea0db8f33e3/fv-28-licensing-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-28-licensing/2857fea0db8f33e3/fv-28-licensing.vtt",
-      "transcriptMarkdown": "# Start a Pro trial and activate a license\n\n**00:00:04.000** Open License. This tenant is on Community, the free plan for one tenant with weekly backups.\n\n**00:00:14.267** Try Pro free starts a 30-day Pro trial for this tenant right away. No card and no email needed.\n\n**00:00:25.000** Use Community instead would end the trial early. Keep the trial to stay on Pro.\n\n**00:00:34.800** After you buy Pro, paste the license key and select Activate. The plan and its tenant allowance appear.\n\n**00:00:45.633** Tick Let other admins in this tenant use this license. They sign in and are licensed, and the key stays here.\n",
-      "videoSha256": "2857fea0db8f33e309e554e227353b9ed776aca8c6a922c3e589044fd9cbb89b",
-      "publishedAt": "2026-12-14T00:18:46.406Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-28-licensing/9815276c1db527be/fv-28-licensing.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-28-licensing/9815276c1db527be/fv-28-licensing-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-28-licensing/9815276c1db527be/fv-28-licensing.vtt",
+      "transcriptMarkdown": "# Start a trial and activate Pro\n\n**00:00:02.400** In License, find Add your license.\n\n**00:00:05.733** Select Try Pro free.\n\n**00:00:08.900** Check when the trial ends.\n\n**00:00:11.867** To activate Pro, paste your license key.\n\n**00:00:15.600** Select Activate.\n\n**00:00:18.767** Verify that the Pro plan is active.\n\n**00:00:22.167** Optionally, share Pro with other admins.\n\n**00:00:25.900** Check the sharing confirmation.\n",
+      "videoSha256": "9815276c1db527be594ca4db4a7eb77233eec350174cd5a8f79440436e2bd5fd",
+      "publishedAt": "2026-12-27T22:16:37.786Z"
     },
     {
       "id": "FV-29",
