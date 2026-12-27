@@ -16,11 +16,11 @@ export function formatTranscriptHtml(transcriptMarkdown, disclosureLine) {
 export const WALKTHROUGH_EMBED_STYLES = `
 /* The docs header, menu button and mobile table of contents stay fixed. Links
    to the player land below them. */
-.tv-walkthrough .tv-walkthrough-stage {
+.tv-walkthrough :is(.tv-walkthrough-stage, .tv-walkthrough-player) {
   scroll-margin-top: calc(var(--sl-nav-height, 3.5rem) + var(--sl-mobile-toc-height, 3rem) + 1rem);
 }
 @media (min-width: 50rem) {
-  .tv-walkthrough .tv-walkthrough-stage {
+  .tv-walkthrough :is(.tv-walkthrough-stage, .tv-walkthrough-player) {
     scroll-margin-top: calc(var(--sl-nav-height, 3.5rem) + 1rem);
   }
 }
@@ -63,6 +63,14 @@ export const WALKTHROUGH_EMBED_STYLES = `
 }
 .tv-walkthrough .tv-walkthrough-stage {
   margin: 0;
+}
+/* Leave the browser controls available until the custom player is ready. */
+.tv-walkthrough:not([data-walkthrough-ready]) :is(.tv-walkthrough-controls, .tv-walkthrough-caption-bar, .tv-walkthrough-surface) {
+  display: none;
+}
+.tv-walkthrough .tv-walkthrough-frame {
+  position: relative;
+  min-height: 0;
 }
 @media (min-width: 48rem) {
   .tv-walkthrough .tv-walkthrough-stage[data-aspect-ratio="9:16"] {
@@ -180,6 +188,54 @@ export const WALKTHROUGH_EMBED_STYLES = `
 .tv-walkthrough button[aria-pressed="true"]:hover {
   background: var(--tv-clay-hover, #a84830);
 }
+.tv-walkthrough button.tv-walkthrough-surface {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border-radius: var(--tv-radius-sm, .625rem) var(--tv-radius-sm, .625rem) 0 0;
+  background: transparent;
+  outline-offset: -4px;
+}
+.tv-walkthrough .tv-walkthrough-surface span {
+  position: absolute;
+  bottom: 5%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .5rem 1.125rem;
+  color: white;
+  background: var(--tv-clay, #bb543a);
+  border: 1px solid #ffffff80;
+  border-radius: 999px;
+  box-shadow: 0 2px 8px #0004;
+  font-weight: 600;
+}
+.tv-walkthrough .tv-walkthrough-surface span::before {
+  content: "";
+  border-block: .4em solid transparent;
+  border-left: .65em solid currentColor;
+}
+.tv-walkthrough .tv-walkthrough-surface:hover span {
+  background: var(--tv-clay-hover, #a84830);
+}
+.tv-walkthrough .tv-walkthrough-surface[data-playing] span {
+  display: none;
+}
+.tv-walkthrough .tv-walkthrough-error {
+  grid-area: 1 / 1;
+  font-size: 1rem;
+}
+.tv-walkthrough .tv-walkthrough-error a {
+  color: inherit;
+  text-decoration: underline;
+}
+.tv-walkthrough .tv-walkthrough-caption-bar:has(.tv-walkthrough-error:not([hidden])) span {
+  visibility: hidden;
+}
 .tv-walkthrough :is(button, summary, input):focus-visible {
   outline: 2px solid var(--tv-focus, #bb543a);
   outline-offset: 2px;
@@ -227,10 +283,13 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
   for (const embed of document.querySelectorAll(".tv-walkthrough:not([data-walkthrough-ready])")) {
     const video = embed.querySelector("video");
     const track = video.textTracks[0];
+    if (!track) continue;
     const bar = embed.querySelector(".tv-walkthrough-caption-bar");
     const captionText = bar.querySelector("span");
     const captions = embed.querySelector("#caption-toggle");
     const playback = embed.querySelector("#playback-toggle");
+    const surface = embed.querySelector(".tv-walkthrough-surface");
+    const error = embed.querySelector(".tv-walkthrough-error");
     const seek = embed.querySelector("#walkthrough-seek");
     const timeLabel = embed.querySelector("#walkthrough-time");
     const player = embed.querySelector(".tv-walkthrough-player");
@@ -297,12 +356,39 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     }
 
     function syncPlayback() {
-      const playing = !video.paused && !video.ended;
+      const playing = error.hidden && !video.paused && !video.ended;
       playback.setAttribute("aria-pressed", String(playing));
-      playback.textContent = playing ? "Pause video" : "Play video";
+      playback.textContent = !error.hidden ? "Retry video" : playing ? "Pause video" : "Play video";
+      surface.toggleAttribute("data-playing", playing);
+      surface.setAttribute("aria-label", !error.hidden ? "Retry walkthrough" : playing ? "Pause walkthrough" : "Play walkthrough");
+      surface.querySelector("span").textContent = error.hidden ? "Play" : "Retry";
     }
 
-    embed.dataset.walkthroughReady = "";
+    function showError() {
+      error.hidden = false;
+      syncPlayback();
+    }
+
+    async function togglePlayback() {
+      if (!error.hidden) {
+        error.hidden = true;
+        if (video.error) video.load();
+      } else if (!video.paused && !video.ended) {
+        video.pause();
+        return;
+      }
+      // The caption bar and controls can be below the fold on a laptop.
+      if (player.getBoundingClientRect().bottom > window.innerHeight && !document.fullscreenElement) {
+        player.scrollIntoView({ block: "nearest", behavior: "instant" });
+      }
+      try {
+        await video.play();
+      } catch (reason) {
+        // A second click can pause playback while the first play is still pending.
+        if (reason.name !== "AbortError") showError();
+      }
+    }
+
     syncTrackMode();
     syncPlayback();
     syncSeek();
@@ -334,11 +420,13 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
       bar.dataset.captionsActive = String(captionsEnabled);
       syncTrackMode();
     });
-    playback.addEventListener("click", () => {
-      if (video.paused || video.ended) video.play().catch(syncPlayback);
-      else video.pause();
-    });
+    surface.addEventListener("click", togglePlayback);
+    playback.addEventListener("click", togglePlayback);
+    video.addEventListener("error", showError);
     for (const event of ["play", "pause", "ended"]) video.addEventListener(event, syncPlayback);
+    if (video.error) showError();
+    video.controls = false;
+    embed.dataset.walkthroughReady = "";
   }
   };
   setUp();
@@ -367,11 +455,16 @@ export function renderWalkthroughEmbed({
   ${disclosure}
   <div class="tv-walkthrough-player">
     <div id="walkthrough-stage" class="tv-walkthrough-stage" data-aspect-ratio="${aspectRatio}">
-      <video id="walkthrough-video" aria-label="${escapeHtml(title)}" muted playsinline preload="metadata" crossorigin="anonymous" poster="${escapeHtml(posterUrl)}" width="${width}" height="${height}">
-        <source src="${escapeHtml(videoUrl)}" type="video/mp4">
-        <track id="walkthrough-captions" kind="captions" srclang="en" label="English" src="${escapeHtml(captionsUrl)}" default>
-      </video>
-      <div id="walkthrough-caption-bar" class="tv-walkthrough-caption-bar" role="region" aria-label="Captions" aria-live="polite" data-captions-active="true"><span></span></div>
+      <div class="tv-walkthrough-frame">
+        <video id="walkthrough-video" aria-label="${escapeHtml(title)}" controls muted playsinline preload="metadata" crossorigin="anonymous" poster="${escapeHtml(posterUrl)}" src="${escapeHtml(videoUrl)}" width="${width}" height="${height}">
+          <track id="walkthrough-captions" kind="captions" srclang="en" label="English" src="${escapeHtml(captionsUrl)}" default>
+        </video>
+        <button type="button" class="tv-walkthrough-surface" aria-label="Play walkthrough"><span>Play</span></button>
+      </div>
+      <div id="walkthrough-caption-bar" class="tv-walkthrough-caption-bar" role="region" aria-label="Captions" aria-live="polite" data-captions-active="true">
+        <span></span>
+        <div class="tv-walkthrough-error" hidden>Video unavailable. <a href="${escapeHtml(videoUrl)}">Open the MP4 directly</a></div>
+      </div>
     </div>
     <div id="walkthrough-controls" class="tv-walkthrough-controls">
       <div class="tv-walkthrough-seek">
