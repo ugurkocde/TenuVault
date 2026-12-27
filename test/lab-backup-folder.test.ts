@@ -163,7 +163,7 @@ it("skips a damaged recent file and uses the source file age for future service 
     fetch: async url => {
       if (String(url).includes("comp=list")) return new Response("<Blobs>" + ["broken", "recent", "future", "old"].map(id =>
         "<Blob><Name>" + id + ".json</Name><Last-Modified>" + now + "</Last-Modified></Blob>").join("") + "</Blobs>")
-      if (String(url).includes("broken")) return new Response(null, { status: 500 })
+      if (String(url).includes("broken")) return new Response("invalid JSON")
       const timestamp = String(url).includes("future") ? "2099-01-01T00:00:00Z" : String(url).includes("recent") ? now : old
       return Response.json({ entries: [{ timestamp, user: { tenantId }, details: { source: "windows-service" } }] },
         { headers: { "x-ms-meta-service_modified": old } })

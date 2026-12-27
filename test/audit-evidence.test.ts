@@ -272,5 +272,34 @@ it("records acceptance with the bound actor and refuses it through MCP", async (
   expect(pendingEvents("store")).toHaveLength(before)
   expect(pendingEvents("store").at(-1)).toMatchObject({ action: "Accept audit gap", user: { id: "operator" } })
   expect((await run("missing")).status).toBe(409)
-  expect(pendingEvents("store").at(-1)?.details?.outcome).toBe("failed")
+  expect(pendingEvents("store")).toHaveLength(before)
+})
+
+it.each([403, 409])("groups repeated gap acceptance failures once per attempt (%i)", async status => {
+  const { POST } = await import("../src/portal/app/api/audit/logs/route")
+  setMainAuditSink(new AuditSink({
+    bind: tenant => ({ tenantId: tenant, storageAccountName: "store", user: { id: "operator", email: "", name: "Operator" } }),
+    transport: async () => { throw new Error("offline") },
+  }))
+  const path = "/api/audit/logs"
+  const host = new ApiHost({ guard: () => status === 403 ? new Response(null, { status }) : null, routes: { [path]: { POST } } })
+  for (let i = 0; i < 2; i++) {
+    const response = await host.dispatch(new Request("http://tenuvault.internal" + path, { method: "POST",
+      body: JSON.stringify({ tenantId, storageAccountName: "store", appId: "app", clientSecret: "test", acceptGaps: [{ id: "missing", count: 1 }] }) }))
+    expect(response.status).toBe(status)
+  }
+  expect(pendingEvents("store")).toMatchObject([{ action: status === 403 ? "Write refused" : "Write failed", details: { route: path, count: 2 } }])
+})
+
+it.each([403, 500])("does not record a failed cleanup preview as a write (%i)", async status => {
+  setMainAuditSink(new AuditSink({
+    bind: tenant => ({ tenantId: tenant, storageAccountName: "store", user: { id: "operator", email: "", name: "Operator" } }),
+    transport: async () => { throw new Error("offline") },
+  }))
+  const path = "/api/audit/cleanup"
+  const host = new ApiHost({ routes: { [path]: { POST: () => new Response(null, { status }) } } })
+  const response = await host.dispatch(new Request("http://tenuvault.internal" + path, { method: "POST",
+    body: JSON.stringify({ tenantId, preview: true }) }))
+  expect(response.status).toBe(status)
+  expect(pendingEvents("store")).toEqual([])
 })

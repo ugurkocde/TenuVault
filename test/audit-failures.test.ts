@@ -82,3 +82,33 @@ it.each(Object.values(AuditEventType).filter(type => !DESKTOP_AUDIT_EVENT_TYPES.
   setAuditOutboxStore(store)
   expect(pendingEvents('store')).toEqual([legacy])
 })
+
+const tenantId = '11111111-1111-1111-1111-111111111111'
+const listing = (date: string) => new Response('<Blobs>' + ['broken', 'valid'].map(name =>
+  `<Blob><Name>${name}.json</Name><Last-Modified>${date}</Last-Modified></Blob>`).join('') + '</Blobs>')
+
+for (const storageAccountName of ['store', 'tvlocal-' + tenantId]) {
+  it.each([true, false])(`keeps damaged old files and continues on ${storageAccountName} (preview %s)`, async preview => {
+    const deleted: string[] = []
+    const storage = new AuditStorageService({ storageAccountName, accessToken: '', fetch: async (url, init) => {
+      if (String(url).includes('comp=list')) return listing('2020-01-01T00:00:00Z')
+      if (init?.method === 'DELETE') {
+        deleted.push(new URL(String(url)).pathname)
+        return new Response(null, { status: 202 })
+      }
+      if (String(url).endsWith('broken.json')) return new Response(preview ? '' : '{"entries":[')
+      return Response.json({ entries: [{ user: { tenantId } }] })
+    } })
+    const progress = { count: 0, files: 0, cutoff: '' }
+    expect(await storage.cleanupOldLogs(tenantId, 90, progress, preview)).toEqual({ kept: 1, deleted: preview ? 0 : 1 })
+    expect(progress).toMatchObject({ unreadable: 1, count: 1 })
+    expect(deleted).toEqual(preview ? [] : ['/audit-logs/valid.json'])
+  })
+
+  it(`propagates failed audit reads on ${storageAccountName}`, async () => {
+    const storage = new AuditStorageService({ storageAccountName, accessToken: '', fetch: async url =>
+      String(url).includes('comp=list') ? listing(storageAccountName === 'store' ? '2020-01-01T00:00:00Z' : new Date().toISOString())
+        : new Response(null, { status: 503 }) })
+    await expect(storage.cleanupOldLogs(tenantId)).rejects.toThrow('503')
+  })
+}

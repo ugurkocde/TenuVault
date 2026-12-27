@@ -68,6 +68,7 @@ const routeLabels: Record<string, UiKey> = {
   "/api/identity-recovery": uiSource("directoryRestore.directoryRestore"),
   "/api/notifications": uiSource("common.notifications"),
   "/api/audit/cleanup": uiSource("audit.cleanupAction"),
+  "/api/audit/logs": uiSource("audit.acceptGap"),
 }
 const actionLabels: Record<string, UiKey> = {
   "Export audit trail": uiSource("audit.trailExport"), // i18n-ignore: stored action

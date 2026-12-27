@@ -381,26 +381,13 @@ describe("Settings section list", () => {
   })
 })
 
-describe("View All Activity on the dashboard", () => {
-  const button = async (plan: "community" | "pro" | "msp" | null) => {
-    const container = await render(createElement(ViewAllActivityButton, { plan }))
-    return container.querySelector("button")!
-  }
-
-  it("carries the Enterprise badge for Community and still opens the audit log", async () => {
-    const community = await button("community")
-    expect(community.textContent).toBe("View All ActivityEnterprise")
-    expect(community.disabled).toBe(false)
-    act(() => community.click())
-    expect(routerPush).toHaveBeenCalledWith("/portal/audit")
-  })
-
-  it("shows no badge on Pro, MSP or while the plan is not known", async () => {
-    expect((await render(createElement(ViewAllActivityButton, { plan: "pro", auditLog: false }))).textContent).toBe("View All ActivityEnterprise")
-    expect((await button("pro")).textContent).toBe("View All Activity")
-    expect((await button("msp")).textContent).toBe("View All Activity")
-    expect((await button(null)).textContent).toBe("View All Activity")
-  })
+it("opens Recent activity without a plan badge on the dashboard", async () => {
+  const container = await render(createElement(ViewAllActivityButton))
+  const button = container.querySelector("button")!
+  expect(button.textContent).toBe("View All Activity")
+  expect(button.disabled).toBe(false)
+  act(() => button.click())
+  expect(routerPush).toHaveBeenCalledWith("/portal/audit")
 })
 
 

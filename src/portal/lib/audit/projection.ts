@@ -31,7 +31,7 @@ const numericDetails = [
   'attempt', 'operations', 'verified', 'uncertain', 'pending', 'deleted', 'reassigned', 'assignedPolicies',
 ]
 const enums: Record<string, readonly string[]> = {
-  route: ['/api/restore-backup', '/api/restore-directory', '/api/restore-configuration', '/api/revert-policy', '/api/oib', '/api/frameworks', '/api/promotion', '/api/baseline-upgrades', '/api/custom-baselines', '/api/standards', '/api/cis-remediation', '/api/recovery-drill', '/api/identity-recovery', '/api/notifications', '/api/audit/cleanup'],
+  route: ['/api/restore-backup', '/api/restore-directory', '/api/restore-configuration', '/api/revert-policy', '/api/oib', '/api/frameworks', '/api/promotion', '/api/baseline-upgrades', '/api/custom-baselines', '/api/standards', '/api/cis-remediation', '/api/recovery-drill', '/api/identity-recovery', '/api/notifications', '/api/audit/cleanup', '/api/audit/logs'],
   trigger: ['manual', 'mcp', 'scheduled'],
   outcome: ['started', 'succeeded', 'failed', 'partial', 'refused', 'cancelled'],
   format: ['csv', 'json', 'pdf'],

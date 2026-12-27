@@ -72,7 +72,7 @@ export async function POST(request: NextRequest) {
         const count = sink.accept(tenant, body.acceptGaps)
         if (count) record("succeeded", { count })
       } catch {
-        record("failed")
+        // The API host records and groups failed acceptance attempts.
         return NextResponse.json({ error: "Unavailable" }, { status: 409 })
       }
       return NextResponse.json({ success: true })

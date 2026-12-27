@@ -678,7 +678,7 @@ export class AuditStorageService {
   /**
    * Deletes this tenant's audit files older than the retention period. A file is deleted only
    * when every entry in it names this tenant; files with entries of another tenant or without
-   * a tenant stay. Recent local files with unreadable metadata are counted and skipped.
+   * a tenant stay. Files with invalid JSON are counted and kept.
    */
   async cleanupOldLogs(tenantId: string, retentionDays = RETENTION_DAYS, progress: { count: number; files: number; cutoff: string; oldest?: string; probes?: number; unreadable?: number } = { count: 0, files: 0, cutoff: "" }, preview = false): Promise<{ deleted: number; kept: number }> {
     const tenant = tenantId.toLowerCase()
@@ -707,15 +707,14 @@ export class AuditStorageService {
       if (decodeXml(name).startsWith('job-details/')) continue
       let blobUrl: string
       try { blobUrl = this.blobUrl(decodeXml(name)) } catch { continue }
-      let file: Response
+      const file = await this.fetch(blobUrl, { headers: this.getHeaders() })
+      if (file.status === 404) continue
+      if (!file.ok) throw new Error(`An audit file could not be read (${file.status}); nothing more was deleted.`)
+      const content = await file.text()
       let data
       try {
-        file = await this.fetch(blobUrl, { headers: this.getHeaders() })
-        if (file.status === 404) continue
-        if (!file.ok) throw new Error(`An audit file could not be read (${file.status}); nothing more was deleted.`)
-        data = await file.json()
-      } catch (error) {
-        if (!local || oldFile) throw error
+        data = JSON.parse(content)
+      } catch {
         progress.unreadable = (progress.unreadable ?? 0) + 1
         kept++
         continue

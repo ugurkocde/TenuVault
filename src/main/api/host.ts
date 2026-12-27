@@ -103,7 +103,8 @@ export class ApiHost {
     })
     const finishEvidence = auditInput && evidenceAudit(path, auditInput, metadata)
     // Bind before the asynchronous guards so a sign-in change cannot move a refusal.
-    const writes = auditInput ? administratorTargets(path, auditInput).filter(isGuid) : []
+    const cleanupPreview = path === "/api/audit/cleanup" && auditInput?.preview === true
+    const writes = auditInput && !cleanupPreview ? administratorTargets(path, auditInput).filter(isGuid) : []
     const refusals = finishEvidence ? [] : writes.map(id => operationAudit(id, "Write refused", { count: 1, route: path }, metadata))
     const auditOutcome = (response: Response) => {
       if (finishEvidence) finishEvidence(response)
