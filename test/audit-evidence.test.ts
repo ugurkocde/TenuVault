@@ -189,3 +189,13 @@ it("reports the last known service queue as stale when the next read times out",
   available = false
   expect(await sink.coverage(tenantId, {}, false)).toMatchObject({ servicePending: null, lastServicePending: 5 })
 })
+
+it("counts a setup operation once when both attempts to queue it fail", async () => {
+  const { auditChange } = await import("../src/main/api/operation-audit")
+  const sink = new AuditSink({ actor: () => ({ id: "operator", email: "", name: "Operator" }),
+    bind: () => undefined, transport: async () => { throw new Error() } })
+  setMainAuditSink(sink)
+  setAuditOutboxStore({ get: () => null, set: () => { throw new Error("full") }, delete: () => {} })
+  await auditChange([tenantId], "Activate license", () => true)
+  expect(sink.failure(tenantId)?.count).toBe(1)
+})

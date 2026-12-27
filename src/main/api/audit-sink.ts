@@ -218,7 +218,8 @@ export class AuditSink {
       !!item && Date.parse(item.last) >= (filter.startDate?.getTime() ?? 0) && Date.parse(item.first) <= (filter.endDate?.getTime() ?? Infinity))
   }
 
-  async record(binding: AuditBinding, input: CreateAuditLogInput, stamp?: { id: string; timestamp: string }): Promise<void> {
+  async record(binding: AuditBinding, input: CreateAuditLogInput, stamp?: { id: string; timestamp: string },
+    reportFailure = () => this.markFailure(binding.tenantId)): Promise<void> {
     this.flushMarkers()
     const entry = this.entry(binding, input, stamp)
     const checkpoint = { binding: { ...binding, user: entry.user }, entry }
@@ -233,7 +234,7 @@ export class AuditSink {
       try { queueEvent(binding.storageAccountName, entry) }
       catch (error) {
         if (!isStandaloneTerminal(entry)) {
-          this.markFailure(binding.tenantId)
+          reportFailure()
           throw error
         }
         this.finishCheckpoint(checkpoint)

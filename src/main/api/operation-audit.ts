@@ -13,6 +13,11 @@ const warn = () => console.warn("[audit] Audit delivery requires attention")
 export function operationAudit(tenant: string, action: string, facts: Facts = {}, metadata?: ExecutionMetadata, backup?: string) {
   const sink = mainAuditSink()
   const operationId = randomUUID()
+  let reported = false
+  const reportFailure = () => {
+    if (!reported) sink?.markFailure(tenant)
+    reported = true
+  }
   try {
     const binding = sink?.bind(tenant) ?? (["Start tenant trial", "Activate license", "Replace license"].includes(action)
       ? sink?.beforeSetup(tenant) : undefined)
@@ -26,14 +31,10 @@ export function operationAudit(tenant: string, action: string, facts: Facts = {}
         details: { source: "desktop", trigger: metadata?.trigger ?? "manual", operationId, outcome, ...facts, ...extra },
         result: failed ? AuditResult.FAILURE : partial ? AuditResult.PARTIAL : AuditResult.SUCCESS,
         severity: refused ? AuditSeverity.ERROR : partial ? AuditSeverity.WARNING : AuditSeverity.INFO,
-      }).catch(warn)
+      }, undefined, reportFailure).catch(warn)
     }
   } catch { warn() }
-  let reported = false
-  return () => {
-    if (!reported) sink?.markFailure(tenant)
-    reported = true
-  }
+  return reportFailure
 }
 
 export function evidenceAudit(path: string, input: Record<string, unknown>, metadata: ExecutionMetadata) {
