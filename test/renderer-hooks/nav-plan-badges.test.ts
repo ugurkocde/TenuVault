@@ -161,7 +161,7 @@ describe("sidebar plan badges for paid screens", () => {
       expect(link, name).not.toBeNull()
       expect(link.tagName).toBe("A")
       expect(link.getAttribute("aria-disabled")).toBeNull()
-      expect(link.textContent).toBe(`${name}${href === "/portal/audit" ? "Enterprise" : "Pro"}`)
+      expect(link.textContent).toBe(href === "/portal/audit" ? "Recent activity" : name + "Pro")
     }
     // Screens Community has carry no badge.
     for (const href of ["/portal/dashboard", "/portal/tenants", "/portal/backup", "/portal/drift", "/portal/oib"]) expect(sidebarLink(container, href).textContent).not.toMatch(/Pro$|Enterprise$/)
@@ -171,7 +171,7 @@ describe("sidebar plan badges for paid screens", () => {
     licenseStatus.current = { ...statusFor("pro"), tenants: [{ ...tenantEntry("t-1", "pro"), auditLog: false }, tenantEntry("t-2", "pro")] }
     selectTenant()
     const container = await render(createElement(DesktopLayout))
-    expect(sidebarLink(container, "/portal/audit").textContent).toBe("Audit trailEnterprise")
+    expect(sidebarLink(container, "/portal/audit").textContent).toBe("Recent activity")
     expect(sidebarLink(container, "/portal/sync").textContent).toBe("Copy to Tenants")
   })
 
@@ -229,7 +229,7 @@ describe("sidebar plan badges for paid screens", () => {
       document.body.replaceChildren()
       licenseStatus.current = { ...statusFor("community"), tenants: [] }
       const community = await render(createElement(DesktopLayout))
-      for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(community, href).textContent).toBe(`${name}${href === "/portal/audit" ? "Enterprise" : "Pro"}`)
+      for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(community, href).textContent).toBe(href === "/portal/audit" ? "Recent activity" : name + "Pro")
       expect(sidebarLink(community, "/portal/frameworks/cis-benchmarks").textContent).toBe("CIS BenchmarksPro")
     })
 
@@ -237,7 +237,7 @@ describe("sidebar plan badges for paid screens", () => {
       notSignedIn()
       licenseStatus.current = { ...statusFor("community"), tenants: [tenantEntry("t-1", "pro", false)] }
       const container = await render(createElement(DesktopLayout))
-      for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(container, href).textContent).toBe(`${name}${href === "/portal/audit" ? "Enterprise" : "Pro"}`)
+      for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(container, href).textContent).toBe(href === "/portal/audit" ? "Recent activity" : name + "Pro")
     })
   })
 
@@ -245,7 +245,7 @@ describe("sidebar plan badges for paid screens", () => {
     selectTenant()
     licenseStatus.current = { ...statusFor("msp"), tenants: [{ ...tenantEntry("t-1", "msp"), entitled: false }] }
     const container = await render(createElement(DesktopLayout))
-    for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(container, href).textContent).toBe(`${name}${href === "/portal/audit" ? "Enterprise" : "Pro"}`)
+    for (const [name, href] of PAID_ENTRIES) expect(sidebarLink(container, href).textContent).toBe(href === "/portal/audit" ? "Recent activity" : name + "Pro")
     expect(sidebarLink(container, "/portal/frameworks/cis-benchmarks").textContent).toBe("CIS BenchmarksPro")
   })
 

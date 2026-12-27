@@ -5,6 +5,8 @@ import { ErrorPanel } from "@desktop/components/ErrorBoundary"
 import { TenantPrompt } from "@desktop/components/TenantPrompt"
 import { useState, useLayoutEffect, useEffect, useRef, Suspense } from "react"
 import { Link, useSearchParams } from "react-router-dom"
+import { useBackupList } from "@desktop/lib/backup-list"
+import { statusLabel } from "~/components/backup/types"
 import { useSelectedTenant } from "~/contexts/TenantContext"
 import { Button } from "~/components/ui/button"
 import {
@@ -27,7 +29,7 @@ import {
 } from "lucide-react"
 import { AuditLogEntry, AuditEventType, AuditSeverity, AuditResult, DESKTOP_AUDIT_EVENT_TYPES, DESKTOP_AUDIT_SEVERITIES } from "~/lib/audit/types"
 import { allowsAuditLog, type Plan } from "../../../../shared/plans"
-import { GatedButton, LockedPreview } from "@desktop/components/PlanGate"
+import { GatedButton } from "@desktop/components/PlanGate"
 import { tenantLicense, tenantPlan, useLicense } from "@desktop/lib/license"
 import { toast } from "@desktop/lib/toast"
 import { OWN_OPERATION_NOTICE } from "~/lib/audit/export"
@@ -107,6 +109,35 @@ function AuditJobDetails({ entry }: { entry: AuditLogEntry }) {
       </div>
     </details>
   )
+}
+
+function RecentActivity() {
+  const ui = useUiText()
+  const { selectedTenant } = useSelectedTenant()
+  const { backups, retryBackups, loading, error, refresh } = useBackupList(selectedTenant)
+  const runs = [...(backups ?? []), ...(retryBackups ?? [])].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)).slice(0, 5)
+  return <div className="mx-auto w-full max-w-7xl space-y-6 p-8">
+    <h1 className="text-4xl font-medium tracking-tight">{ui("mcp.recentActivity")}</h1>
+    <p className="text-muted-foreground">{ui("audit.five", { tenant: selectedTenant?.name ?? "" })}</p>
+    <section className="rounded-3xl bg-card p-6">
+      <div className="mb-4 flex items-center justify-between">
+        <h2 className="text-xl font-medium">{ui("backup.backupHistory")}</h2>
+        <Link className="text-sm underline" to="/portal/backup">{ui("common.backupRestore")}</Link>
+      </div>
+      {error && <ErrorPanel title={ui("backupList.backupsAreUnavailableCheckThis")} message={uiKnown(error)}>
+        <Button onClick={() => void refresh({ force: true })}>{ui("common.retry")}</Button>
+      </ErrorPanel>}
+      {!runs.length && !error && <p role="status">{loading ? ui("common.loadingBackups") : ui("common.noBackupsYet")}</p>}
+      <div className="divide-y">{runs.map(run => <Link key={run.id} to={"/portal/backup?backup=" + encodeURIComponent(run.id)}
+        className="grid grid-cols-[1fr_1.7fr_1fr_1fr] items-center gap-4 py-4 text-sm hover:bg-muted/50">
+        <time title={new Date(run.timestamp).toLocaleString(uiLocale())}>{new Date(run.timestamp).toLocaleString(uiLocale(), { timeZone: "UTC" })} {utc}</time>
+        <span className="break-all font-medium">{run.id}</span>
+        <span>{run.type ? ui(triggerLabels[run.type]) : ui("backup.notRecorded")}</span>
+        <span>{uiKnown(statusLabel(run.status, run.coverage))}</span>
+      </Link>)}</div>
+    </section>
+    <p className="text-sm text-muted-foreground">{ui("audit.enterpriseNote")}</p>
+  </div>
 }
 
 function AuditPageContent() {
@@ -503,39 +534,19 @@ function AuditPageContent() {
     )
   }
 
-  if (!status) {
+  if (!status || !license) {
     return (
       <div className="flex-1 space-y-8 p-8">
         <h1 className="text-4xl font-medium tracking-tight text-gray-900">{ui("common.auditLog")}</h1>
-        {licenseError !== null ? (
-          <ErrorPanel title={ui("shell.couldNotLoadLicenseStatus")} message={uiKnown(licenseError)}>
+        {licenseError !== null || status ? (
+          <ErrorPanel title={ui("shell.couldNotLoadLicenseStatus")} message={licenseError ? uiKnown(licenseError) : ui("shell.couldNotLoadLicenseStatus")}>
             <Button type="button" onClick={() => void retryLicense().catch(() => {})}>{ui("common.retry")}</Button>
           </ErrorPanel>
         ) : <Loader2 className="h-5 w-5 animate-spin" />}
       </div>
     )
   }
-  if (!allowed) {
-    return (
-      <div className="flex-1 p-8">
-        <div className="mx-auto max-w-7xl space-y-8">
-          <div>
-            <h1 className="text-4xl font-medium tracking-tight text-gray-900">{ui("common.auditLog")}</h1>
-            <p className="mt-2 max-w-3xl text-base text-gray-500">{uiKnown(OWN_OPERATION_NOTICE)}</p>
-          </div>
-          <LockedPreview
-            feature="auditLog"
-            summary={ui("audit.aSearchableHistoryOfThe")}
-            points={[
-              ui("audit.backupsRestoresPolicyChangesAnd"),
-              ui("audit.filtersByDateEventType"),
-              ui("audit.csvAndJsonExportsWith"),
-            ]}
-          />
-        </div>
-      </div>
-    )
-  }
+  if (!allowed) return <RecentActivity />
 
   return (
     <div className="flex-1 p-8">

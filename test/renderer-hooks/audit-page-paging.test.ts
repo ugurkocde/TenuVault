@@ -47,6 +47,7 @@ function stubApi(count: (call: LogsCall) => number) {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body))
     if (String(input) === "/api/audit/stats") return Response.json({ data: { summary: { totalEvents: 0, successRate: "0%" } } })
+    if (String(input) === "/api/list-backups") return Response.json({ backups: [] })
     calls.push(body)
     return Response.json({ data: Array.from({ length: count(body) }, (_, index) => entry(body.filter.offset + index)), pendingCount: 0 })
   }))
@@ -92,12 +93,12 @@ describe("Audit log paging", () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it("shows a locked preview for a tenant missing from a loaded status", async () => {
+  it("offers a retry for a tenant missing from a loaded status", async () => {
     state.selected = tenant(1, "one")
     state.missing = true
     stubApi(() => 0)
     await render()
-    expect(text()).toContain("Included in TenuVault Enterprise")
+    expect(text()).toContain("Could not load license status")
     expect(document.querySelector(".animate-spin")).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -120,8 +121,9 @@ describe("Audit log paging", () => {
       expect(button("Export evidence")).toBeDefined()
       expect(button("Remove entries older than 90 days").getAttribute("aria-disabled")).toBeNull()
     } else {
-      expect(fetch).not.toHaveBeenCalled()
-      expect(text()).toContain("Included in TenuVault Enterprise")
+      expect(fetch).toHaveBeenCalledWith("/api/list-backups", expect.anything())
+      expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("/audit/"), expect.anything())
+      expect(text()).toContain("Recent activity")
     }
   })
 
@@ -298,6 +300,7 @@ it.each(["tenant", "storage", "access"])("discards a pending export and cleanup 
   const pending: Array<() => void> = []
   const reads: string[] = []
   vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit) => {
+    if (input.endsWith("/list-backups")) return Response.json({ backups: [] })
     if (JSON.parse(String(init.body)).preview) return Response.json({ count: 3, cutoff: new Date().toISOString() })
     if (input.endsWith("/export") || input.endsWith("/cleanup")) {
       return new Promise<Response>(resolve => pending.push(() => resolve(Response.json({ success: true }))))
@@ -339,4 +342,20 @@ it("applies review before paging and opens related events for the same operation
   await act(async () => document.querySelector<HTMLButtonElement>("tbody button")!.click())
   expect(filters.at(-1)?.operationId).toBe("op")
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("action 2")
+})
+
+it.each(["community", "pro"] as const)("opens only the newest five backups on restricted %s", async plan => {
+  state.selected = tenant(3, "recent-" + plan)
+  state.plan = plan
+  state.auditLog = false
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    expect(path).toBe("/api/list-backups")
+    return Response.json({ backups: Array.from({ length: 7 }, (_, index) => ({
+      id: "run-" + index, timestamp: new Date(1700000000000 + index * 1000).toISOString(), status: "Success", type: "scheduled",
+    })) })
+  }))
+  await render()
+  expect([...document.querySelectorAll('a[href*="?backup="]')].map(a => a.getAttribute("href"))).toEqual(
+    [6, 5, 4, 3, 2].map(index => "/portal/backup?backup=run-" + index))
+  expect(text()).not.toContain("Export evidence")
 })

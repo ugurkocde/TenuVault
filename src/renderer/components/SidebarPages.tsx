@@ -2,7 +2,10 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ComponentT
 import { Link, useLocation } from "react-router-dom"
 import { Activity, ClipboardCheck, GitPullRequest, Building2, BookOpen, Database, FileText, GitCompare, LayoutDashboard, LayoutGrid, Copy, Shield, Siren, Package, Search, Star, Settings, Unplug, KeyRound } from "lucide-react"
 import { type UiKey, uiKnown, uiSource, useUiText } from "@desktop/lib/i18n"
-import { useTenants } from "~/contexts/TenantContext"
+import { allowsAuditLog } from "../../shared/plans"
+import { tenantLicense, useLicense } from "../lib/license"
+import { useSelectedTenantPlan } from "../lib/selected-plan"
+import { useSelectedTenant, useTenants } from "~/contexts/TenantContext"
 import { cn } from "~/lib/utils"
 import { navigationFrameworks, CIS_BENCHMARKS_ROUTE } from "../../shared/frameworks/cis-internal"
 import { toast } from "../lib/toast"
@@ -118,6 +121,10 @@ function readPins(): string[] {
 export function SidebarPages() {
   const ui = useUiText()
   const tenants = useTenants()
+  const plan = useSelectedTenantPlan()
+  const { status } = useLicense()
+  const license = tenantLicense(status, useSelectedTenant().selectedTenant?.credentials?.tenantId)
+  const recent = plan !== undefined && !allowsAuditLog(plan, license?.signedIn ? license.auditLog : status?.auditLog)
   const services = useServicePages(sidebarLinkClass)
   const { pathname, search, key } = useLocation()
   const serviceFilter = parseBackupService(new URLSearchParams(search).get("service"))
@@ -160,14 +167,15 @@ export function SidebarPages() {
   function standard(item: NavItem, parent?: string): Page {
     const { href, icon: Icon } = item
     const active = (pathname === href || pathname.startsWith(href + "/")) && (href !== "/portal/backup" || serviceFilter === "all")
-    const label = ui(item.name)
+    const activity = href === "/portal/audit" && recent
+    const label = ui(activity ? "mcp.recentActivity" : item.name)
     return {
       id: href, label, parent, pinnable: !!parent && href !== "/portal/backup",
-      link: <Link to={href} title={item.hint ? ui(item.hint) : label} aria-current={active ? "page" : undefined} data-nav-row="" className={sidebarLinkClass(active)}>
+      link: <Link to={href} title={!activity && item.hint ? ui(item.hint) : label} aria-current={active ? "page" : undefined} data-nav-row="" className={sidebarLinkClass(active)}>
         <Icon className="size-[18px] shrink-0" />
         <span className="truncate">{label}</span>
         {href === "/portal/drift" && <DriftScanIndicator />}
-        {NAV_PLAN_FEATURES[href] && <NavPlanBadge features={NAV_PLAN_FEATURES[href]!} className="ml-auto" />}
+        {!activity && NAV_PLAN_FEATURES[href] && <NavPlanBadge features={NAV_PLAN_FEATURES[href]!} className="ml-auto" />}
       </Link>,
     }
   }
