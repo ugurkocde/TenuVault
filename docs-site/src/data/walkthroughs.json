@@ -780,6 +780,19 @@
       "transcriptMarkdown": "# Revoke Local MCP access\n\n**00:00:02.400** Open More in the sidebar.\n\n**00:00:05.567** Select Local MCP.\n\n**00:00:08.733** Check that the local server is running.\n\n**00:00:12.400** Review which tenants are shared.\n\n**00:00:15.600** Switch off the local server.\n\n**00:00:18.767** Changes already in progress will finish.\n\n**00:00:22.500** Disconnect clients and revoke the HTTP token.\n\n**00:00:26.567** Verify that Local server shows Off.\n\n**00:00:29.967** Confirm direct HTTP access is off too.\n",
       "videoSha256": "e2b94189104e25c2e8aadff7e2f3cf583eabc1436a0d2d9a2fc5c294e5c6a903",
       "publishedAt": "2026-12-27T22:18:01.901Z"
+    },
+    {
+      "id": "FV-75",
+      "title": "Turn off setup diagnostics",
+      "docsFile": "src/content/docs/security/data-flows.md",
+      "docsSection": "setup-diagnostics",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-75-data-flows/14be8c8c3d224426/fv-75-data-flows.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-75-data-flows/14be8c8c3d224426/fv-75-data-flows-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-75-data-flows/14be8c8c3d224426/fv-75-data-flows.vtt",
+      "transcriptMarkdown": "# Turn off setup diagnostics\n\n**00:00:02.400** In Settings, open About.\n\n**00:00:05.567** A check mark means sharing is on.\n\n**00:00:08.833** Diagnostics include Microsoft error codes.\n\n**00:00:12.700** Sharing lasts 30 days after you agree.\n\n**00:00:16.300** This link lists everything shared.\n\n**00:00:19.633** Opting out requests deletion of past events.\n\n**00:00:23.633** Clear Share setup diagnostics.\n\n**00:00:26.800** Confirm the box stays unchecked.\n",
+      "videoSha256": "14be8c8c3d2244265c1ca9202d1c71df01a8295aa386279d520c38056ee12685",
+      "publishedAt": "2026-12-27T22:18:14.895Z"
     }
   ]
 }
