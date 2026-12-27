@@ -76,15 +76,15 @@
     },
     {
       "id": "FV-07",
-      "title": "Find drift and revert a policy",
+      "title": "Compare backups and revert a policy",
       "docsFile": "src/content/docs/drift.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-07-drift-revert/3539421563dce7e9/fv-07-drift-revert.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-07-drift-revert/3539421563dce7e9/fv-07-drift-revert-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-07-drift-revert/3539421563dce7e9/fv-07-drift-revert.vtt",
-      "transcriptMarkdown": "# Find drift and revert a policy\n\n**00:00:05.000** In Drift Detection, compare the older backup with the newer one.\n\n**00:00:16.867** Open the modified policy to see each changed setting, before and after.\n\n**00:00:32.967** Revert puts the backed-up settings back. Assignments stay as they are.\n\n**00:00:41.633** The policy is reverted in Intune and marked Reverted in the drift results.\n",
-      "videoSha256": "3539421563dce7e998bff3ad6ac9bf2cd46eaebcf5b4136b704a4e3112f98c38",
-      "publishedAt": "2026-12-14T19:08:13.183Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-07-drift-revert/56db9e80129dd073/fv-07-drift-revert.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-07-drift-revert/56db9e80129dd073/fv-07-drift-revert-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-07-drift-revert/56db9e80129dd073/fv-07-drift-revert.vtt",
+      "transcriptMarkdown": "# Compare backups and revert a policy\n\n**00:00:02.400** Check the older baseline backup.\n\n**00:00:05.600** Check the newer backup.\n\n**00:00:08.567** Compare the two backups.\n\n**00:00:11.733** Inspect the modified policy.\n\n**00:00:14.900** Compare the old and new block levels.\n\n**00:00:18.433** Choose Revert to restore in place.\n\n**00:00:21.767** Reverting overwrites the live settings.\n\n**00:00:25.433** Confirm the policy to revert.\n\n**00:00:28.600** Verify the revert succeeded.\n\n**00:00:31.567** Return to the comparison.\n\n**00:00:34.733** Check the Reverted label.\n",
+      "videoSha256": "56db9e80129dd073648a8ac1680dcfe0738b7e848eee0b78d85581eaba9b2c47",
+      "publishedAt": "2026-12-27T22:09:43.747Z"
     },
     {
       "id": "FV-08",
