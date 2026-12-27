@@ -21,10 +21,10 @@ export function operationAudit(tenant: string, action: string, facts: Facts = {}
       const partial = outcome === "partial" || outcome === "cancelled"
       void sink.record(binding, {
         eventType: refused ? AuditEventType.SECURITY_PERMISSION_DENIED : action.startsWith("Export ") ? AuditEventType.CONFIG_EXPORTED : AuditEventType.CONFIG_UPDATED,
-        action, resource: { type: backup ? "backup" : "tenant", id: backup || tenant, name: action },
+        action: action === "Write refused" && !refused ? "Write failed" : action, resource: { type: backup ? "backup" : "tenant", id: backup || tenant, name: action },
         details: { source: "desktop", trigger: metadata?.trigger ?? "manual", operationId, outcome, ...facts, ...extra },
         result: failed ? AuditResult.FAILURE : partial ? AuditResult.PARTIAL : AuditResult.SUCCESS,
-        severity: failed ? AuditSeverity.ERROR : partial ? AuditSeverity.WARNING : AuditSeverity.INFO,
+        severity: refused ? AuditSeverity.ERROR : partial ? AuditSeverity.WARNING : AuditSeverity.INFO,
       }).catch(warn)
     }
   } catch { warn() }
@@ -46,7 +46,7 @@ export function evidenceAudit(path: string, input: Record<string, unknown>, meta
     const count = Number(response.headers.get("x-audit-count"))
     const cutoff = response.headers.get("x-audit-cutoff") ?? undefined
     record(response.headers.has(DOWNLOAD_CANCELLED_HEADER) ? "cancelled" : response.ok ? "succeeded" :
-      response.status < 500 ? "refused" : response.headers.has("x-audit-partial") ? "partial" : "failed", { count, cutoff })
+      [402, 403].includes(response.status) ? "refused" : response.headers.has("x-audit-partial") ? "partial" : "failed", { count, cutoff })
   }
 }
 
@@ -59,9 +59,10 @@ export async function auditChange<T>(ids: string[], action: Change, run: () => T
   for (const { record } of records) record("started")
   try {
     const result = await run()
-    const refused = result && typeof result === "object" && ("planError" in result || "error" in result)
+    const refused = result && typeof result === "object" && "planError" in result
     for (const { id, record } of records) {
-      if (refused || (accepted && !accepted(result, id))) record("refused", { count: 0 })
+      if (refused) record("refused", { count: 0 })
+      else if ((result && typeof result === "object" && "error" in result) || (accepted && !accepted(result, id))) record("failed", { count: 0 })
       else record("succeeded", { count: 1 })
     }
     return result

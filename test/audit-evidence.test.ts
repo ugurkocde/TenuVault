@@ -15,7 +15,7 @@ it.each([
   ["/api/download-backup", 200, "Export Intune audit archive", "succeeded"],
   ["/api/audit/cleanup", 500, "Clean up audit trail", "partial"],
   ["/api/audit/cleanup", 403, "Clean up audit trail", "refused"],
-  ["/api/restore-backup", 428, "Write refused", "refused"],
+  ["/api/audit/cleanup", 400, "Clean up audit trail", "failed"],
   ["/api/restore-backup", 403, "Write refused", "refused"],
 ] as const)("queues scoped %s audit records on storage failure (%i)", async (path, status, action, outcome) => {
   vi.spyOn(console, "warn").mockImplementation(() => {})
@@ -53,7 +53,7 @@ it("records license outcomes per tenant without recording values or blocking on 
   await auditChange([tenantId], "Change schedule", () => ({ planError: "secret-value" }))
   await expect(auditChange([second], "Change retention", () => { throw new Error("secret-value") })).rejects.toThrow()
   const records = pendingEvents("store")
-  expect(records.map(row => row.details?.outcome)).toEqual(["started", "started", "succeeded", "refused", "started", "refused", "started", "failed"])
+  expect(records.map(row => row.details?.outcome)).toEqual(["started", "started", "succeeded", "failed", "started", "refused", "started", "failed"])
   expect(JSON.stringify(records)).not.toContain("secret-value")
 })
 
@@ -87,4 +87,15 @@ it("groups repeated write refusals by actor and route and exposes queue failures
   setAuditOutboxStore({ get: () => null, set: () => { throw new Error("full") }, delete: () => {} })
   expect((await attempt()).status).toBe(403)
   expect(sink.recordingFailed(tenantId)).toBe(true)
+})
+
+it.each([400, 401, 428, 500])("does not classify a prompt or technical error as denial (%i)", async status => {
+  setMainAuditSink(new AuditSink({
+    bind: tenant => ({ tenantId: tenant, storageAccountName: "store", user: { id: "operator", email: "", name: "Operator" } }),
+    transport: async () => { throw new Error("offline") },
+  }))
+  const path = "/api/restore-backup"
+  const host = new ApiHost({ guard: () => new Response(null, { status }), routes: { [path]: { POST: () => new Response() } } })
+  await host.dispatch(new Request("http://tenuvault.internal" + path, { method: "POST", body: JSON.stringify({ tenantId }) }))
+  expect(pendingEvents("store").some(entry => entry.details?.outcome === "refused")).toBe(false)
 })

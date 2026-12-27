@@ -1,4 +1,3 @@
-import { ACKNOWLEDGEMENT_REQUIRED } from "../../shared/disclaimer"
 import { evidenceAudit, operationAudit } from "./operation-audit"
 import { executionMetadata, type ExecutionMetadata } from "./execution-metadata"
 import { assertStorageAccountName } from "../../shared/storage-account"
@@ -106,16 +105,15 @@ export class ApiHost {
     // Bind before the asynchronous guards so a sign-in change cannot move a refusal.
     const writes = auditInput ? administratorTargets(path, auditInput).filter(isGuid) : []
     const refusals = finishEvidence ? [] : writes.map(id => operationAudit(id, "Write refused", { count: 1, route: path }, metadata))
-    const auditOutcome = (response: Response, guarded = false) => {
+    const auditOutcome = (response: Response) => {
       if (finishEvidence) finishEvidence(response)
-      else if ((guarded && response.status >= 400 && response.status < 500) ||
-        [401, 402, 403, ACKNOWLEDGEMENT_REQUIRED].includes(response.status)) {
-        for (const refuse of refusals) refuse("refused")
+      else if (!response.ok && ![401, 428].includes(response.status)) {
+        for (const refuse of refusals) refuse([402, 403].includes(response.status) ? "refused" : "failed")
       }
     }
     const blocked = await this.options.guard?.(request)
     if (blocked) {
-      auditOutcome(blocked, true)
+      auditOutcome(blocked)
       return blocked
     }
 
