@@ -667,7 +667,7 @@ function AuditPageContent() {
     incompleteDetails: row => ui("audit.someAuditItemDetailsAre") + " (" + total(row) + ")",
     unreadableFiles: row => ui("audit.unreadableFiles", { total: total(row) }),
   }
-  const actionFor: Record<AuditSource, string> = {
+  const actionFor: Record<AuditSource, "refresh" | "recover" | "copy" | "cloud" | "retire" | "acknowledge"> = {
     desktopQueue: "refresh", cloudQueue: "cloud", recordingFailures: "acknowledge", unassigned: "refresh",
     incompleteDetails: "refresh", unreadableFiles: "refresh",
     serviceQueue: coverage.serviceQueue?.disconnected ? "retire" : waiting ? "recover" : "refresh",
@@ -744,21 +744,24 @@ function AuditPageContent() {
           {statsError && <p role="alert">{uiKnown(statsError)}</p>}
           {notices.length > 0 && <section data-audit-notice role="alert" className="mt-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-5 py-3 text-sm">
             <h2 className="mb-1 font-medium">{ui("audit.unknownCoverage")}</h2>
-            {notices.map(key => {
-              const row = coverage[key]!
-              const action = actionFor[key]
-              return <div key={key} className="flex flex-wrap items-center justify-between gap-2 py-1">
-                <span className={key === "recordingFailures" ? "text-destructive" : ""}>{labels[key](row)}
-                  {row.confirmed && row.state === "unknown" && <> · {ui("audit.lastServicePending", { total: row.previous ?? ui("common.unknown") })} · {utcTime(row.confirmed)}</>}
-                  {key === "recordingFailures" && row.first && row.last && <> · {utcTime(row.first)} → {utcTime(row.last)}</>}
-                </span>
+            {[...new Set(notices.map(key => actionFor[key]))].map(action => (
+              <div key={action} className="flex flex-wrap items-center justify-between gap-2 py-1">
+                <div className="min-w-0 flex-1 space-y-1">
+                  {notices.filter(key => actionFor[key] === action).map(key => {
+                    const row = coverage[key]!
+                    return <p key={key} className={key === "recordingFailures" ? "text-destructive" : ""}>{labels[key](row)}
+                      {row.confirmed && row.state === "unknown" && <> · {ui("audit.lastServicePending", { total: row.previous ?? ui("common.unknown") })} · {utcTime(row.confirmed)}</>}
+                      {key === "recordingFailures" && row.first && row.last && <> · {utcTime(row.first)} → {utcTime(row.last)}</>}
+                    </p>
+                  })}
+                </div>
                 {action === "cloud" ? <Link className="underline underline-offset-4" to="/portal/backup?tab=schedule&runner=azure">{ui("audit.openCloud")}</Link> :
                   <Button variant="outline" size="sm" disabled={copying} onClick={() => void manage(action)}>
                     {action === "retire" ? ui("audit.retireService") : action === "acknowledge" ? ui("common.acknowledge") :
                       action === "recover" ? ui("audit.recoverService") : action === "copy" ? ui("settings.copyServiceHistory") : ui("common.refresh")}
                   </Button>}
               </div>
-            })}
+            ))}
           </section>}
           <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl bg-card px-5 py-3 text-sm text-muted-foreground">
             <span className="flex items-center gap-2" title={pendingCount ? [pendingDurable ? ui("audit.theyAreKeptEncryptedOn") : ui("audit.theyAreHeldInMemory"), ui("audit.refreshThisHistoryToRetry")].join(" ") : undefined}><RefreshCw className="size-4" />{ui("audit.waiting", { total: pendingCount ?? ui("common.unknown") })}</span>

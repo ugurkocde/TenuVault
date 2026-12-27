@@ -4,14 +4,16 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import AuditPage from '../src/portal/app/portal/audit/page'
 import { AuditEventType, DESKTOP_AUDIT_EVENT_TYPES } from '../src/portal/lib/audit/types'
 
-const state = vi.hoisted(() => ({ hook: 0 }))
+const state = vi.hoisted(() => ({ afterFilters: 0 }))
 vi.mock('react', async original => ({
   ...await original<typeof import('react')>(),
   useEffect: () => undefined,
   useState: (initial: unknown) => {
-    const hook = state.hook++
-    if (hook === 12) return [true, vi.fn()]
-    if (hook === 13) return [{ summary: { totalEvents: 8, successRate: '75%', criticalEvents: 0, securityAlerts: 0 } }, vi.fn()]
+    // Anchor the filter panel and statistics to the filter model, independent of preceding notice state.
+    if (initial && typeof initial === 'object' && 'eventTypes' in initial && 'severities' in initial) state.afterFilters = 3
+    const position = state.afterFilters > 0 ? state.afterFilters-- : 0
+    if (position === 2) return [true, vi.fn()]
+    if (position === 1) return [{ summary: { totalEvents: 8, successRate: '75%', criticalEvents: 0, securityAlerts: 0 } }, vi.fn()]
     return [typeof initial === 'function' ? initial() : initial, vi.fn()]
   },
 }))
@@ -29,7 +31,7 @@ vi.mock('@desktop/components/PlanGate', () => ({
   LockedPreview: () => null,
 }))
 
-beforeEach(() => { state.hook = 0 })
+beforeEach(() => { state.afterFilters = 0 })
 
 it('shows the operation totals without permanently empty security cards', () => {
   const html = renderToStaticMarkup(createElement(AuditPage))

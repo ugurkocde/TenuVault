@@ -412,6 +412,7 @@ it("shows missing service copies and lets admins acknowledge a recording failure
   expect(text()).toContain("Waiting in Windows service (4)")
   expect(text()).toContain("This audit trail may be incomplete")
   expect(button("Recover waiting entries")).toBeTruthy()
+  expect([...document.querySelectorAll("[data-audit-notice] button")].filter(button => button.textContent === "Recover waiting entries")).toHaveLength(1)
   await act(async () => button("Acknowledge").click())
   expect(acknowledged).toBe(true)
   expect(text()).not.toContain("Recording failed")
@@ -465,4 +466,27 @@ it("shows a recent copy quietly with no notice or copy action", async () => {
   await render()
   expect(text()).toContain("Service entries included up to")
   expect(document.querySelector("[data-audit-notice]")).toBeNull()
+})
+
+it.each(["history", "recoverAudit"])("clears service gaps after %s succeeds", async action => {
+  state.selected = tenant(1, "one")
+  let healthy = false
+  const managed = vi.fn(async () => { healthy = true })
+  vi.doMock("@desktop/lib/bridge", () => ({ bridge: { backups: { managed } } }))
+  const key = action === "history" ? "serviceCopy" : "serviceQueue"
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("stats") ? Response.json({}) :
+    Response.json({ data: [], pendingCount: 0, serviceCopiedAt: healthy ? new Date().toISOString() : null,
+      sources: { [key]: { state: healthy ? "complete" : "gap", count: 2 } } })))
+  try {
+    await render()
+    const first = document.querySelector<HTMLButtonElement>("[data-audit-notice] button")!
+    await act(async () => first.click())
+    if (action === "recoverAudit") {
+      expect(managed).not.toHaveBeenCalled()
+      const accept = [...document.querySelectorAll("button")].find(button => button !== first && button.textContent === "Recover waiting entries")!
+      await act(async () => accept.click())
+    }
+    await vi.waitFor(() => expect(managed).toHaveBeenCalledWith("one", { action }))
+    expect(document.querySelector("[data-audit-notice]")).toBeNull()
+  } finally { vi.doUnmock("@desktop/lib/bridge") }
 })
