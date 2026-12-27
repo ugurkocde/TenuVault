@@ -4230,6 +4230,7 @@
       "auditEventCouldNotBe": "Auditgebeurtenis kon niet worden opgeslagen. Gebeurtenissen in behandeling worden op dit apparaat bewaard en opnieuw geprobeerd wanneer de auditgeschiedenis wordt vernieuwd.",
       "auditEventRequiresAValid": "Een auditgebeurtenis vereist een geldige id en tijdstempel",
       "auditEventSRemainUnsaved": "{{1}} auditgebeurtenis(sen) nog niet opgeslagen en in de wachtrij voor een nieuwe poging",
+      "auditPartialPeriod": "Slechts een deel van deze periode is gecontroleerd.",
       "auditHistoryIsUnavailableAn": "Auditgeschiedenis is niet beschikbaar: een gebeurtenisbestand kon niet worden gelezen ({{1}})",
       "auditHistoryIsUnavailableAnEvent": "Auditgeschiedenis is niet beschikbaar: een gebeurtenisbestand komt niet overeen met de metagegevens in de lijst",
       "auditJobExceedsTheDetail": "Audittaak overschrijdt de limiet voor detailpagina's",

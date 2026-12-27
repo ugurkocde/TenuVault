@@ -4230,6 +4230,7 @@
       "auditEventCouldNotBe": "Das Überwachungsereignis konnte nicht gespeichert werden. Ausstehende Ereignisse bleiben auf diesem Gerät erhalten, und das Speichern wird beim Aktualisieren des Überwachungsverlaufs erneut versucht.",
       "auditEventRequiresAValid": "Das Überwachungsereignis erfordert eine gültige ID und einen gültigen Zeitstempel",
       "auditEventSRemainUnsaved": "Nicht gespeicherte Überwachungsereignisse in der Warteschlange für einen erneuten Versuch: {{1}}",
+      "auditPartialPeriod": "Nur ein Teil dieses Zeitraums wurde geprüft.",
       "auditHistoryIsUnavailableAn": "Der Überwachungsverlauf ist nicht verfügbar: Eine Ereignisdatei konnte nicht gelesen werden ({{1}})",
       "auditHistoryIsUnavailableAnEvent": "Der Überwachungsverlauf ist nicht verfügbar: Eine Ereignisdatei stimmt nicht mit ihren Metadaten in der Auflistung überein",
       "auditJobExceedsTheDetail": "Der Überwachungsauftrag überschreitet das Limit für Detailseiten",

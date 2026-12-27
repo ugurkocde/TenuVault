@@ -4230,6 +4230,7 @@
       "auditEventCouldNotBe": "No se pudo guardar el evento de auditoría. Los eventos pendientes se conservan en este dispositivo y se reintentan al actualizar el historial de auditoría.",
       "auditEventRequiresAValid": "El evento de auditoría requiere un id. y una marca de tiempo válidos",
       "auditEventSRemainUnsaved": "Eventos de auditoría sin guardar y en cola para reintentarse: {{1}}",
+      "auditPartialPeriod": "Solo se comprobó una parte de este período.",
       "auditHistoryIsUnavailableAn": "El historial de auditoría no está disponible: no se pudo leer un archivo de eventos ({{1}})",
       "auditHistoryIsUnavailableAnEvent": "El historial de auditoría no está disponible: un archivo de eventos no coincide con los metadatos de su listado",
       "auditJobExceedsTheDetail": "El trabajo de auditoría supera el límite de páginas de detalles",

@@ -4230,6 +4230,7 @@
       "auditEventCouldNotBe": "Denetim olayı kaydedilemedi. Bekleyen olaylar bu cihazda tutulur ve denetim geçmişi yenilendiğinde yeniden denenir.",
       "auditEventRequiresAValid": "Denetim olayı için geçerli bir kimlik ve zaman damgası gerekir",
       "auditEventSRemainUnsaved": "{{1}} denetim olayı hâlâ kaydedilmedi ve yeniden denenmek üzere kuyrukta",
+      "auditPartialPeriod": "Bu dönemin yalnızca bir bölümü kontrol edildi.",
       "auditHistoryIsUnavailableAn": "Denetim geçmişi kullanılamıyor: bir olay dosyası okunamadı ({{1}})",
       "auditHistoryIsUnavailableAnEvent": "Denetim geçmişi kullanılamıyor: bir olay dosyası listeleme meta verileriyle eşleşmiyor",
       "auditJobExceedsTheDetail": "Denetim işi ayrıntı sayfası sınırını aşıyor",

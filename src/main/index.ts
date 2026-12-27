@@ -1820,8 +1820,8 @@ async function bootstrap(): Promise<void> {
     return (["retentionDays", "retentionMonths", "retentionYears"] as const)
       .some(key => changes[key] !== undefined && changes[key] !== before[key]) ? connectedTenantIds() : []
   }
-  // Install once on shared service instances before exposing them to IPC or imports.
   const oneTenant = (id: string) => [id]
+  // Install once on shared service instances before exposing them to IPC or imports.
   preferences.set = auditedSetter(preferences.set.bind(preferences), "Change retention", retentionChanges)
   scheduler.set = auditedSetter(scheduler.set.bind(scheduler), "Change schedule", input => [input.tenantId])
   scheduler.remove = auditedSetter(scheduler.remove.bind(scheduler), "Change schedule",

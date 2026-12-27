@@ -4230,6 +4230,7 @@
       "auditEventCouldNotBe": "Audit event could not be saved. Pending events are kept on this device and retried when audit history is refreshed.",
       "auditEventRequiresAValid": "Audit event requires a valid ID and timestamp",
       "auditEventSRemainUnsaved": "{{1}} audit event(s) remain unsaved and queued for retry",
+      "auditPartialPeriod": "Only part of this period was checked.",
       "auditHistoryIsUnavailableAn": "Audit history is unavailable: an event file could not be read ({{1}})",
       "auditHistoryIsUnavailableAnEvent": "Audit history is unavailable: an event file does not match its listing metadata",
       "auditJobExceedsTheDetail": "Audit job exceeds the detail page limit",

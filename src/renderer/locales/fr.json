@@ -4230,6 +4230,7 @@
       "auditEventCouldNotBe": "L'événement d'audit n'a pas pu être enregistré. Les événements en attente sont conservés sur cet appareil et un nouvel essai a lieu lors de l'actualisation de l'historique d'audit.",
       "auditEventRequiresAValid": "L'événement d'audit nécessite un ID et un horodatage valides",
       "auditEventSRemainUnsaved": "Événements d'audit non enregistrés et en attente d'un nouvel essai : {{1}}",
+      "auditPartialPeriod": "Seule une partie de cette période a été vérifiée.",
       "auditHistoryIsUnavailableAn": "L'historique d'audit n'est pas disponible : un fichier d'événement n'a pas pu être lu ({{1}})",
       "auditHistoryIsUnavailableAnEvent": "L'historique d'audit n'est pas disponible : un fichier d'événement ne correspond pas aux métadonnées de sa liste",
       "auditJobExceedsTheDetail": "La tâche d'audit dépasse la limite de pages de détails",

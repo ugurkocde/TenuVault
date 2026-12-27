@@ -67,7 +67,7 @@ async function fixture(history?: (request: Request) => Promise<Response>, extraI
   const audit = async (request: Request) => {
     const body = await request.json()
     auditFilter(body.filter)
-    return Response.json({ data: [{ id: "test-audit", tenantId: body.tenantId, clientSecret: "hidden" }], filter: body.filter })
+    return Response.json({ completeness: "Windows service queue unknown.", servicePending: null, data: [{ id: "test-audit", tenantId: body.tenantId, clientSecret: "hidden" }], filter: body.filter })
   }
   const bind = vi.fn((ids: readonly string[]) => new Map(ids.map(id => [id, CLIENT])))
   const host = new ApiHost({
@@ -431,7 +431,7 @@ describe("MCP read tool integration", () => {
     plans.set(TENANT_B, "msp")
     await call("list_backups", { tenantId: TENANT_B })
     const log = await call("get_audit_log", { tenantId: TENANT_A, action: "compare_backup_with_live", limit: 2 })
-    expect(log.structuredContent).toMatchObject({ entries: [{ tenantId: TENANT_A, clientSecret: "[redacted by MCP policy]" }],
+    expect(log.structuredContent).toMatchObject({ completeness: "Windows service queue unknown.", servicePending: null, entries: [{ tenantId: TENANT_A, clientSecret: "[redacted by MCP policy]" }],
       mcpActivity: [{ tenantId: TENANT_A, clientName: "Test client", clientNameUnverified: true }, { tenantId: TENANT_A }] })
     expect(auditFilter).toHaveBeenCalledWith({ action: "compare_backup_with_live", limit: 2 })
   })

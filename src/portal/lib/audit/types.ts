@@ -239,8 +239,8 @@ export interface AuditLogEntry {
 }
 
 export interface AuditLogFilter {
-  /** Only a tenant-bound local store may include unstamped entries. */
   tenantId?: string
+  /** Only a tenant-bound local store may include unstamped entries. */
   requireTenantStamp?: boolean
   startDate?: Date
   endDate?: Date
