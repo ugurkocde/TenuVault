@@ -42,7 +42,7 @@ export function queuedAccounts(): string[] { return Object.keys(read()) }
 const minute = (entry: AuditLogEntry) => Math.floor(Date.parse(entry.timestamp) / 60000)
 // A window stays mutable only while it is excluded from all delivery paths.
 export function readyForDelivery(entry: AuditLogEntry): boolean {
-  return entry.action !== 'Write refused' || !entry.details?.route || minute(entry) < Math.floor(Date.now() / 60000)
+  return (entry.action !== 'Write refused' && entry.action !== 'Write failed') || !entry.details?.route || minute(entry) < Math.floor(Date.now() / 60000)
 }
 
 export function queueEvent(account: string, entry: AuditLogEntry): void {

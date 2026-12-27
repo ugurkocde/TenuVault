@@ -69,7 +69,7 @@ it("requires a recording decision for security setters shared with imports and o
   }
 })
 
-it("groups repeated write refusals by actor and route and exposes queue failures", async () => {
+it.each([403, 500])("groups repeated write attempts by actor and route and exposes queue failures (%i)", async status => {
   vi.spyOn(console, "warn").mockImplementation(() => {})
   let actor = "first"
   const sink = new AuditSink({
@@ -78,7 +78,7 @@ it("groups repeated write refusals by actor and route and exposes queue failures
   })
   setMainAuditSink(sink)
   const path = "/api/restore-backup"
-  const host = new ApiHost({ guard: () => new Response(null, { status: 403 }), routes: { [path]: { POST: () => new Response() } } })
+  const host = new ApiHost({ guard: () => new Response(null, { status }), routes: { [path]: { POST: () => new Response() } } })
   const attempt = () => host.dispatch(new Request("http://tenuvault.internal" + path, { method: "POST", body: JSON.stringify({ tenantId }) }))
   await attempt()
   await attempt()
@@ -86,7 +86,7 @@ it("groups repeated write refusals by actor and route and exposes queue failures
   await attempt()
   expect(pendingEvents("store").map(entry => entry.details?.count)).toEqual([2, 1])
   setAuditOutboxStore({ get: () => null, set: () => { throw new Error("full") }, delete: () => {} })
-  expect((await attempt()).status).toBe(403)
+  expect((await attempt()).status).toBe(status)
   expect(sink.recordingFailed(tenantId)).toBe(true)
 })
 
