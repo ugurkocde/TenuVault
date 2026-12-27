@@ -87,3 +87,62 @@ it("accepts Settings Catalog ResourceNotFound on reads and DELETE without skippi
   await run.remove(catalog, id)
   expect(graph.mock.calls.map(([method]) => method)).toEqual(["GET", "DELETE", "GET", "GET", "GET"])
 })
+
+it("restarts the three-read readiness streak after either the group or its members disappear", async () => {
+  let group = 0, members = 0
+  const run = labResources(prefix, async (_, path) => {
+    if (path.includes("/members")) return ++members === 3 ? missing : ok({ value: [] })
+    return ++group === 2 ? missing : ok({ id, displayName: prefix + "pilot" })
+  }, vi.fn(), pause)
+  run.record("groups", id)
+  await run.waitForGroup(id)
+  expect(group).toBe(7)
+  expect(members).toBe(6)
+})
+
+it("rechecks ownership after missing members and never retries a nonempty or unreadable group", async () => {
+  let count = 0
+  const graph = vi.fn<GraphCall>(async (_, path) => {
+    if (!path.includes("/members")) return ok({ id, displayName: prefix + "pilot" })
+    return ++count === 1 ? missing : ok({ value: [] })
+  })
+  const run = labResources(prefix, graph, vi.fn(), pause)
+  run.record("groups", id)
+  await run.emptyGroup(id)
+  expect(graph).toHaveBeenCalledTimes(4)
+  for (const response of [ok({ value: [{ id }] }), ok({ value: [], "@odata.nextLink": "more" }), { status: 403, body: {} }]) {
+    graph.mockClear().mockImplementationOnce(async () => ok({ id, displayName: prefix + "pilot" })).mockImplementationOnce(async () => response)
+    await expect(run.waitForGroup(id)).rejects.toThrow(/empty|403/)
+    expect(graph).toHaveBeenCalledTimes(2)
+  }
+  graph.mockClear().mockImplementation(async () => missing)
+  await expect(run.emptyGroup(id)).rejects.toThrow(/missing/)
+  expect(graph).toHaveBeenCalledTimes(4)
+})
+
+it("waits for consecutive missing group reads even after a late reappearance", async () => {
+  let deleted = false, checks = 0
+  const run = labResources(prefix, async (method, path) => {
+    if (method === "DELETE") { deleted = true; return { status: 204, body: {} } }
+    if (path.includes("/members")) return ok({ value: [] })
+    if (deleted && (++checks % 3 !== 0 || checks > 12)) return missing
+    return ok({ id, displayName: prefix + "pilot" })
+  }, vi.fn(), pause)
+  run.record("groups", id)
+  await run.remove("groups", id)
+  expect(checks).toBeGreaterThanOrEqual(15)
+})
+
+it("rechecks a stale final group listing without repeating DELETE", async () => {
+  let listings = 0, deletes = 0
+  const group = { id, displayName: prefix + "group" }
+  const run = labResources(prefix, async (method, path) => {
+    if (path.startsWith("groups?")) return ok({ value: ++listings <= 2 ? [group] : [] })
+    if (method === "DELETE") { deletes++; return { status: 204, body: {} } }
+    if (path.includes("/members") || path.startsWith(catalog)) return ok({ value: [] })
+    return deletes ? missing : ok(group)
+  }, vi.fn(), pause)
+  await run.cleanup()
+  expect(listings).toBe(3)
+  expect(deletes).toBe(1)
+})

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { labResources } from "./cis-lab-cleanup"
+import { LabCheckError, labResources } from "./cis-lab-cleanup"
 import { cisSettings } from "../src/main/features/change-sets/cis-settings"
 import { graphCaller, type GraphCall } from "../src/portal/lib/policies/graph-restore"
 import { typeForFolder, type Item } from "../src/shared/intune/registry"
@@ -43,10 +43,8 @@ const grouped = (showFullName: boolean, retries?: number): Item => ({ settingIns
 } })
 
 export function check(condition: unknown, message: string): asserts condition {
-  if (!condition) throw new ScenarioError(message)
+  if (!condition) throw new LabCheckError(message)
 }
-
-class ScenarioError extends Error {}
 
 function requestKind(path: string, method: string) {
   const [route, query] = path.split("?")
@@ -67,6 +65,7 @@ const diagnosticWords = new Set(("a an and are as at be been by can cannot colle
   "or permission permissions policy provided request required resource setting settings specified supported template the this to type unable " +
   "unknown valid validation value values was were with write access denied forbidden badrequest authorization privileges operation " +
   "allowed already assignment assignments conflict definition definitions device id instance instances name object parameter property target " +
+  "fetch network timeout timed out connection reset aborted signal response read server closed socket disconnected parsing malformed body " +
   "com.apple.screensaver_modulename com.apple.loginwindow_showfullname com.apple.loginwindow_retriesuntilhint").split(" "))
 for (const id of [archive, email, removable, loginWindow]) diagnosticWords.add(id)
 
@@ -75,11 +74,22 @@ export function labWriteReason(body: Item, status: number) {
   if (typeof (body?.error as Item | undefined)?.message !== "string") return fallback
   let message: string
   try { message = graphMessage(body, status) } catch { return fallback }
+  return diagnosticMessage(message)
+}
+
+function diagnosticMessage(message: string) {
   const short = message.split(/(?:operation|activity|request|correlation)\s*id\b|https?:|url:|[\r\n]/i)[0]!.replace(/[ -]+$/, "")
   const reason = short.split(/\s+/).slice(0, 40).map(word =>
     diagnosticWords.has(word.toLowerCase().replace(/[.,:]$/, "")) ? word : "[redacted]"
   ).join(" ").replace(/(?:\[redacted\] ?)+/g, "[redacted] ").trim().slice(0, 240)
-  return reason && reason !== "[redacted]" ? reason : fallback
+  return reason && reason !== "[redacted]" ? reason : "No safe diagnostic message"
+}
+
+export function labFailureReason(error: unknown) {
+  if (error instanceof LabCheckError) return error.message
+  const name = error instanceof Error ? error.constructor.name : "Unexpected failure"
+  const kind = /^[A-Za-z]{1,36}Error$|^Error$|^DOMException$/.test(name) ? name : "Unexpected failure"
+  return kind + ": " + diagnosticMessage(error instanceof Error ? error.message : typeof error === "string" ? error : "")
 }
 
 /** Both runs exercise the same journal, routes, live reads and ownership checks.
@@ -116,7 +126,7 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
   const raw = reportWrites(graphCaller(token, timed))
   const journal = reportWrites(graphCaller(token, timed, { tenant: lab }))
   let cleanupGraph: GraphCall | undefined
-  const run = labResources(prefix, (...args) => (cleanupGraph ?? raw)(...args), log, pause)
+  const run = labResources(prefix, (...args) => (cleanupGraph ?? raw)(...args), log, pause, labFailureReason)
   async function cleanup(cleanupTransport = transport) {
     cleanupGraph = reportWrites(graphCaller(token, cleanupTransport))
     await run.cleanup()
@@ -130,17 +140,17 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
   const scoped = new Set<string>()
   async function step(name: typeof names[number], scenario: () => Promise<void>) {
     if (selection && !selection.has(name)) return
-    deadline?.throwIfAborted()
     stepName = name
     phase = "setup"
     scoped.clear()
     refuseUpdate = loseResponse = false
     try {
+      deadline?.throwIfAborted()
       await scenario()
       log(name + " | ok")
     } catch (error) {
       failed.push(name)
-      const reason = error instanceof ScenarioError ? error.message : error instanceof Error ? error.name : "Unexpected failure"
+      const reason = labFailureReason(error)
       log(name + " | failed | " + phase + " | " + reason)
     }
   }
@@ -250,7 +260,7 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
       const instance = rows.map(t => t.settingInstanceTemplate as Item).find(i => i?.settingDefinitionId === archive)
       if (instance?.settingInstanceTemplateId) return { template, instance }
     }
-    throw new ScenarioError("No archive choice in an active Windows antivirus template")
+    throw new LabCheckError("No archive choice in an active Windows antivirus template")
   }
   const seed = async (body: Item) => {
     const result = await graph("POST", catalog, body)
@@ -326,7 +336,7 @@ export function cisScenario({ tenant: lab, token, prefix, transport, log, pause,
       check(error instanceof Error && error.message.includes(root) && error.message.includes("manually"), "Missing manual instructions")
       return
     }
-    throw new ScenarioError("Ambiguous subtree was restored")
+    throw new LabCheckError("Ambiguous subtree was restored")
   }
   async function execute() {
     setInternalCisBenchmarksEnabled(true)

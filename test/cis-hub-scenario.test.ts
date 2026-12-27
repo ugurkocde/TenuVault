@@ -4,7 +4,7 @@ import type { GraphCall } from "../src/portal/lib/policies/graph-restore"
 import type { Item } from "../src/shared/intune/registry"
 import { FakeTenant } from "./feature-change-sets-fakes"
 import { TENANT_A } from "./feature-helpers"
-import { cisScenario, labWriteReason } from "./cis-hub-scenario"
+import { cisScenario, labFailureReason, labWriteReason } from "./cis-hub-scenario"
 
 const definitions = new Set([
   "device_vendor_msft_policy_config_defender_allowarchivescanning",
@@ -33,7 +33,8 @@ const refusal = () => ({ error: { code: "BadRequest", message: JSON.stringify({
 function offline(failGroup = false, steps?: string) {
   const tenant = new FakeTenant(TENANT_A)
   const send = tenant.graph(false)
-  const replicating = new Set<string>()
+  const replicating = new Map<string, number>()
+  const deleted = new Map<string, { row: Item; reads: number }>()
   const catalog = "deviceManagement/configurationPolicies"
   const templates = "deviceManagement/configurationPolicyTemplates"
   const template = { id: "synthetic-template", templateFamily: "endpointSecurityAntivirus", platforms: "windows10", technologies: "mdm", lifecycleState: "active" }
@@ -52,14 +53,26 @@ function offline(failGroup = false, steps?: string) {
       const id = randomUUID()
       const group = { ...body, id }
       tenant.groups.set(id, group)
-      replicating.add(id)
+      replicating.set(id, 0)
       return ok(group, 201)
     }
     if (route === "groups" && filter?.startsWith("id in ")) return ok({ value: [...tenant.groups.values()].filter(g => filter.includes(String(g.id))) })
     if (route!.startsWith("groups/")) {
       const id = route!.split("/")[1]!
-      if (method === "DELETE") return ok({}, tenant.groups.delete(id) ? 204 : 404)
-      if (replicating.delete(id)) return ok({}, 404)
+      if (method === "DELETE") {
+        const row = tenant.groups.get(id)
+        if (row) deleted.set(id, { row, reads: 0 })
+        return ok({}, tenant.groups.delete(id) ? 204 : 404)
+      }
+      const removed = deleted.get(id)
+      if (removed) return ++removed.reads === 3 ? ok(removed.row) : ok({}, 404)
+      const reads = replicating.get(id)
+      if (reads !== undefined) {
+        // First missing, then a good pair, a missing group, then missing members.
+        if (reads === 5) replicating.delete(id)
+        else replicating.set(id, reads + 1)
+        if ([0, 3, 5].includes(reads)) return ok({}, 404)
+      }
       if (route!.endsWith("/members") && tenant.groups.has(id)) return ok({ value: [] })
     }
     if (route!.startsWith(catalog) && body?.settings && !knownDefinitions(body.settings)) return ok({ error: { code: "UnknownDefinition" } }, 400)
@@ -84,14 +97,15 @@ function offline(failGroup = false, steps?: string) {
   }
   const lines: string[] = []
   const scenario = cisScenario({ steps, tenant: TENANT_A, prefix: "tv-check-" + randomUUID() + "-", token: "offline", transport, log: line => lines.push(line), pause: async () => {}, report: () => {} })
-  return { tenant, scenario, lines, graph }
+  return { tenant, scenario, lines, graph, deleted }
 }
 
 it("runs every isolated lab step and cleanup through the offline transport", async () => {
-  const { tenant, scenario, lines } = offline()
+  const { tenant, scenario, lines, deleted } = offline()
   try { await scenario.run() } finally { await scenario.cleanup() }
   expect(tenant.policies.size).toBe(0)
   expect(tenant.groups.size).toBe(0)
+  expect([...deleted.values()].map(item => item.reads)).toEqual([6, 6])
   expect(lines.at(-1)).toMatch(/Cleanup verified/)
   const outcomes = lines.filter(line => line.includes(" | "))
   console.log(outcomes.join("\n"))
@@ -110,7 +124,7 @@ it("continues independent cases after a failure, cleans up and fails the run", a
   try { await expect(scenario.run()).rejects.toThrow(/failed/) } finally { await scenario.cleanup() }
   expect(lines).toContain("POST policy 400: " + missingModule)
   expect(lines.join("\n")).not.toMatch(/private|https:|Operation ID|Activity ID/)
-  expect(lines.some(line => line.includes("group collection | failed"))).toBe(true)
+  expect(lines).toContain("group collection | failed | setup | Seed failed 400")
   expect(lines.some(line => line.includes("template | ok"))).toBe(true)
   expect(tenant.policies.size + tenant.groups.size).toBe(0)
 })
@@ -147,4 +161,12 @@ it("requires the screen saver module in each collection entry", async () => {
 it("limits plain refusal messages to diagnostic words and public setting IDs", () => {
   const message = "Invalid policy name Example Private tenant@example.invalid " + TENANT_A + " https://example.invalid/details"
   expect(labWriteReason({ error: { message } }, 400)).toBe("Invalid policy name [redacted]")
+})
+
+it("reports exception classes and safe diagnostics without tenant details", () => {
+  const error = new TypeError("fetch failed " + TENANT_A + " https://example.invalid/private")
+  error.name = "private"
+  expect(labFailureReason(error)).toBe("TypeError: fetch failed [redacted]")
+  expect(labFailureReason(new Error("Group missing"))).toBe("Error: Group missing")
+  expect(labFailureReason(new Error("private@example.invalid"))).toBe("Error: No safe diagnostic message")
 })
