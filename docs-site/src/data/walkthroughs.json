@@ -719,6 +719,18 @@
       "transcriptMarkdown": "# Enable Conditional Access backups\n\n**00:00:02.400** In Settings, open Services and permissions.\n\n**00:00:06.333** Find the Entra ID section.\n\n**00:00:09.300** Expand Areas and access.\n\n**00:00:12.467** Review the three supported types.\n\n**00:00:15.733** Turn on Conditional Access.\n\n**00:00:18.900** Confirm Conditional Access is on.\n\n**00:00:22.167** Backup and restore need separate permissions.\n\n**00:00:26.233** Run a backup to verify read access.\n",
       "videoSha256": "fe169a58d9a836909ab7e1658ceeb7328af452eb919337a8a939ab5183637af8",
       "publishedAt": "2026-12-27T22:12:57.979Z"
+    },
+    {
+      "id": "FV-70",
+      "title": "Back up selected Intune configuration types",
+      "docsFile": "src/content/docs/backups/intune.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-70-intune/40aea22aa002461f/fv-70-intune.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-70-intune/40aea22aa002461f/fv-70-intune-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-70-intune/40aea22aa002461f/fv-70-intune.vtt",
+      "transcriptMarkdown": "# Back up selected Intune configuration types\n\n**00:00:02.400** Open Run Backup for your tenant.\n\n**00:00:05.600** Choose Custom to select individual types.\n\n**00:00:09.400** Expand Intune device configuration.\n\n**00:00:12.800** Include device configuration profiles.\n\n**00:00:16.400** Include settings catalog policies.\n\n**00:00:19.733** Check the estimate for both types.\n\n**00:00:23.067** Start the backup.\n\n**00:00:26.233** Follow the Intune backup.\n\n**00:00:29.200** Refresh the backup timeline.\n\n**00:00:32.367** Check that all 25 policies were saved.\n",
+      "videoSha256": "40aea22aa002461fe4af080fe643f6514fcda9dc99dd4ace77f8c0654d1e480c",
+      "publishedAt": "2026-12-27T22:13:49.941Z"
     }
   ]
 }
