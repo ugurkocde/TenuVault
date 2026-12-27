@@ -281,16 +281,16 @@
     },
     {
       "id": "FV-31",
-      "title": "Document customizations and review accepted deviations",
+      "title": "Review accepted deviations",
       "docsFile": "src/content/docs/governance.md",
       "docsSection": "accepted-deviations",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-31-deviations/9dbee288690874a5/fv-31-deviations.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-31-deviations/9dbee288690874a5/fv-31-deviations-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-31-deviations/9dbee288690874a5/fv-31-deviations.vtt",
-      "transcriptMarkdown": "# Document customizations and review accepted deviations\n\n**00:00:04.000** Customizations records where this tenant deliberately differs from its baseline, with the reason, owner and re-review date.\n\n**00:00:16.967** Fill in the title, setting, reason and owner, add a re-review date, and select Document customization. The tenant is not changed.\n\n**00:00:37.467** Change owner saves a new version of the record. Retire ends it and keeps its history.\n\n**00:00:47.433** Accepted deviations lists customizations, reviewed hygiene findings and approved standard exceptions in one read-only register.\n\n**00:01:01.000** Expired entries sort first. Expired only shows what needs a new decision on its owning screen.\n\n**00:01:08.133** Filter by kind, then select Export CSV or Export JSON to save the register as shown.\n",
-      "videoSha256": "9dbee288690874a5b7cd9ba38e856cae9ea94fe09a05508afc6a090e4bb632f3",
-      "publishedAt": "2026-12-14T11:23:36.718Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-31-deviations/31e23e2f0f1f47f1/fv-31-deviations.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-31-deviations/31e23e2f0f1f47f1/fv-31-deviations-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-31-deviations/31e23e2f0f1f47f1/fv-31-deviations.vtt",
+      "transcriptMarkdown": "# Review accepted deviations\n\n**00:00:02.400** In Governance, open Customizations.\n\n**00:00:05.800** Give the customization a title.\n\n**00:00:08.933** Check the value your organization uses.\n\n**00:00:12.600** Explain why this setting is different.\n\n**00:00:16.200** Assign an owner for the review.\n\n**00:00:19.333** Document the customization.\n\n**00:00:22.467** Confirm the new record is listed.\n\n**00:00:25.733** Open Accepted deviations.\n\n**00:00:28.900** Show only expired deviations.\n\n**00:00:32.033** Find the entries due for review.\n\n**00:00:35.233** Export the full list after clearing the filter.\n",
+      "videoSha256": "31e23e2f0f1f47f12e176a41b8357de85535e4fcac7909f91dbe133aff265c91",
+      "publishedAt": "2026-12-27T22:12:32.746Z"
     },
     {
       "id": "FV-32",
