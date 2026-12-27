@@ -19,7 +19,7 @@ import { withTenantWrite } from "../write-lock"
 import { cisBenchmarksAllowed } from "../../frameworks/service"
 import { assignmentNames, groupState } from "../promotion/targets"
 import { requirePreChangeBackup } from "./backup"
-import { currentNameIds, type VerifiedPolicies, createListingMemo, GraphReadError, observe, readBack, readCurrent, sameNameIds, writeOperation, type Observation } from "./graph"
+import { checkListingAccess, type VerifiedPolicies, createListingMemo, GraphReadError, observe, readBack, readCurrent, sameNameIds, writeOperation, type Observation } from "./graph"
 import {
   incompleteReason,
   READ_IN_FULL,
@@ -964,11 +964,15 @@ export async function applyChangeSet(deps: FeatureDeps, tenantId: string, id: st
       if (!preChange) {
         const check = async (afterBackup = false) => {
           const observations: Record<string, Observation> = {}
+          const checkedFolders = new Set<string>()
           for (const operation of record.operations) {
             requireCisChangeSetEnabled(record.origin.workflow, tenantId, recovery)
             try {
               if (!afterBackup && record.origin.workflow === "cis-remediation" && operation.action === "create") {
-                await currentNameIds(gated, typeOf(operation.folder), operation.name)
+                if (!checkedFolders.has(operation.folder)) {
+                  await checkListingAccess(gated, typeOf(operation.folder))
+                  checkedFolders.add(operation.folder)
+                }
                 continue
               }
               observations[operation.key] = await observe(gated, typeOf(operation.folder), operation, listings, record.origin.workflow === "cis-remediation" ? entries[operation.key]?.body : null)

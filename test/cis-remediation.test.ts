@@ -866,7 +866,7 @@ it("undo restores the selected definition only and preserves other edits", async
   expect((live().settings as Item[]).map(s => s.settingInstance)).toEqual([setting(DEF_A, "off"), setting("other", "later")].map(s => s.settingInstance))
 })
 
-it("ignores verified sibling creates sharing a setting on retry and scans once", async () => {
+it("shares one settings scan on retry and refreshes names and IDs before each remaining create", async () => {
   const c = setup()
   const pack = ["First", "Second", "Third"].map(name => policyJson(name, DEF_A, "fake-on"))
   const findings = pack.map((_, i) => finding({ key: i + ":0", policyIndex: i, settingIndex: 0, status: "Missing" }))
@@ -878,7 +878,8 @@ it("ignores verified sibling creates sharing a setting on retry and scans once",
   c.tenant.failWrite = undefined
   c.tenant.calls = []
   expect((await run()).status).toBe("applied")
-  expect(c.tenant.calls.filter(item => item.path.includes("select=id,name") && !item.path.includes("$filter"))).toHaveLength(1)
+  // One shared scan and one fresh list per remaining create.
+  expect(c.tenant.calls.filter(item => item.path.includes("select=id,name"))).toHaveLength(3)
 })
 
 it("does not allocate a check when backup fails or the write is refused", async () => {
@@ -1013,7 +1014,7 @@ it("shares one post-backup conflict scan per confirm and normalizes only its ver
   const post = (action: string) => call(cisRoutes(c.deps), "/api/cis-remediation", { tenantId: TENANT_A, id: deployment.id, action, confirm: true, contentHash: changeSet.contentHash, targetFingerprint: changeSet.targetFingerprint })
   c.tenant.failWrite = (_m, _p, n) => n === 2 ? 403 : undefined
   expect((await post("fix")).body.changeSet.status).toBe("partial")
-  expect(c.tenant.calls.filter(item => item.path.includes("select=id,name") && !item.path.includes("$filter"))).toHaveLength(1)
+  expect(c.tenant.calls.filter(item => item.path.includes("select=id,name"))).toHaveLength(2)
   expect((await post("retry")).body.changeSet.status).toBe("applied")
 })
 
@@ -1059,11 +1060,12 @@ it("checks for newly added differently named conflicts at the create", async () 
 })
 
 it("follows empty filtered pages to the matching name", async () => {
-  const { currentNameIds } = await import("../src/main/features/change-sets/graph")
+  const { listAll } = await import("../src/main/features/change-sets/graph")
   const { typeForFolder } = await import("../src/shared/intune/registry")
   const c = setup()
   const policy = c.tenant.addPolicy({ name: "Named", settings: [] })
-  expect(await currentNameIds(c.tenant.graph(false), typeForFolder("ConfigurationPolicies")!, "Named")).toEqual([policy.id])
+  const path = typeForFolder("ConfigurationPolicies")!.path + "?$filter=name%20eq%20'Named'&$select=id,name"
+  expect(await listAll(c.tenant.graph(false), path)).toMatchObject([{ id: policy.id }])
   expect(c.tenant.calls.some(call => call.path.includes("$skiptoken"))).toBe(true)
 })
 
@@ -1143,4 +1145,50 @@ it("counts a setting already at the original value as done", async () => {
   expect(preview.operations).toEqual([])
   expect(preview.completed.join(" ")).toMatch(/already at the original value/i)
   expect((await post({ action: "rollback-create" })).status).toBe(409)
+})
+
+it("avoids paged name filters and shares the final ID and name check for a create", async () => {
+  const c = setup()
+  const { fix, post } = await createReview(c)
+  c.tenant.calls = []
+  expect((await post(fix)).body.changeSet.status).toBe("applied")
+  const lists = c.tenant.calls.filter(item => item.path.startsWith("deviceManagement/configurationPolicies?"))
+  expect(lists.map(item => item.path)).toEqual([
+    "deviceManagement/configurationPolicies?$select=id&$top=1",
+    "deviceManagement/configurationPolicies?$select=id,name",
+    "deviceManagement/configurationPolicies?$select=id,name",
+  ])
+})
+
+it("finds a same-name policy on a later page of the final create check", async () => {
+  const c = setup()
+  const { fix, post } = await createReview(c)
+  let listings = 0
+  const graph = c.deps.graph
+  c.deps.graph = async (...args) => {
+    const send = await graph(...args)
+    return async (method, path, ...other) => {
+      if (path.endsWith("?$select=id,name") && ++listings === 2) {
+        c.tenant.addPolicy({ name: "[Baseline] Fakebook Alpha", settings: [setting("different", "off")] })
+        return { status: 200, body: { value: [], "@odata.nextLink": "https://graph.microsoft.com/beta/" + path + "&$skiptoken=last" } }
+      }
+      return send(method, path, ...other)
+    }
+  }
+  expect((await post(fix)).body.changeSet.status).toBe("failed")
+  expect(c.tenant.writeCount()).toBe(0)
+  expect(c.tenant.calls.some(call => call.path.includes("$skiptoken=last"))).toBe(true)
+})
+
+it("stops before backup on a denied create access probe", async () => {
+  const c = setup()
+  const { fix, post } = await createReview(c)
+  const graph = c.deps.graph
+  c.deps.graph = async (...args) => {
+    const send = await graph(...args)
+    return async (method, path, ...other) => path.includes("$top=1") ? { status: 403, body: {} } : send(method, path, ...other)
+  }
+  expect((await post(fix)).status).toBe(403)
+  expect(c.backups).toEqual([])
+  expect(c.tenant.writeCount()).toBe(0)
 })
