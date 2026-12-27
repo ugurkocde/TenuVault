@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto"
-import { describe, it } from "vitest"
+import { appendFileSync, writeFileSync } from "node:fs"
+import { afterAll, describe, it } from "vitest"
+import { labResources } from "./cis-lab-cleanup"
+import { cisSettings } from "../src/main/features/change-sets/cis-settings"
 import { graphCaller, type GraphCall } from "../src/portal/lib/policies/graph-restore"
 import { typeForFolder, type Item } from "../src/shared/intune/registry"
 import { assignmentEvidence } from "../src/shared/frameworks/evidence"
@@ -8,7 +11,7 @@ import { isGuid } from "../src/shared/security"
 import { routes } from "../src/main/features/cis-remediation"
 import { recheck } from "../src/main/features/cis-remediation/recheck"
 import { getChangeSet } from "../src/main/features/change-sets/engine"
-import { getOne, listAll, readCurrent } from "../src/main/features/change-sets/graph"
+import { listAll, readCurrent } from "../src/main/features/change-sets/graph"
 import { snapshotHash, writableBody, type ChangeSetRecord } from "../src/main/features/change-sets/model"
 import { assessPolicySet, setCisBenchmarksPlanProvider, setInternalCisBenchmarksEnabled } from "../src/main/frameworks/service"
 import { loadWorkspace, saveWorkspace, setFrameworkStore } from "../src/main/frameworks/workspaces"
@@ -16,7 +19,8 @@ import { setRestoreJournalStore } from "../src/main/storage/restore-journal"
 import { call, fakeDeps } from "./feature-helpers"
 import { wire } from "./feature-change-sets-fakes"
 
-const enabled = !process.env.CI && !process.env.GITHUB_ACTIONS && process.env.TENUVAULT_CIS_LAB === "isolated-write"
+const cleanupOnly = process.env.TENUVAULT_CIS_LAB === "cleanup"
+const enabled = !process.env.CI && !process.env.GITHUB_ACTIONS && (cleanupOnly || process.env.TENUVAULT_CIS_LAB === "isolated-write")
 const lab = "ffc10f05-e837-4803-81b1-7c4dee678c2a"
 const type = typeForFolder("ConfigurationPolicies")!
 const catalog = type.path
@@ -37,7 +41,6 @@ const grouped = (logging: string, sibling: string): Item => ({ settingInstance: 
     choice(domain + "_enablelogdroppedpackets", logging), choice(domain + "_enablelogsuccessconnections", sibling),
   ] }],
 } })
-const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message)
 }
@@ -49,8 +52,8 @@ function labToken() {
   let claims: { tid?: string; exp?: number; aud?: string }
   try { claims = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8")) }
   catch { throw new Error("Cannot verify the lab token tenant") }
-  check(claims.tid?.toLowerCase() === tenant && Number(claims.exp) > Date.now() / 1000 &&
-    ["00000003-0000-0000-c000-000000000000", "https://graph.microsoft.com", "https://graph.microsoft.com/"].includes(claims.aud ?? ""), "Wrong or expired lab token")
+  check(claims.tid?.toLowerCase() === tenant && Number(claims.exp) >= Date.now() / 1000 + 1800 &&
+    ["00000003-0000-0000-c000-000000000000", "https://graph.microsoft.com", "https://graph.microsoft.com/"].includes(claims.aud ?? ""), "Wrong lab token or less than 30 minutes remaining")
   return token
 }
 
@@ -58,39 +61,51 @@ function labToken() {
 // the independent write switch. The app's record store and backup inventory
 // are restricted to this run. No tokens or policy contents are printed.
 describe.skipIf(!enabled)("CIS hub isolated lab", () => {
-  it("reviews, applies, verifies and undoes disposable policies", async () => {
+  let cleanup: (() => Promise<void>) | undefined
+  afterAll(async () => {
+    setInternalCisBenchmarksEnabled(null)
+    setCisBenchmarksPlanProvider(null)
+    await cleanup?.()
+  }, 600_000)
+
+  it(cleanupOnly ? "removes a single lab run" : "reviews, applies, verifies and undoes disposable policies", async () => {
     const token = labToken()
-    const prefix = "tv-check-" + randomUUID() + "-"
-    const owns = (name: unknown) => typeof name === "string" && (name.startsWith(prefix) || name.startsWith("[Baseline] " + prefix))
-    const policies = new Set<string>()
-    const groups = new Set<string>()
+    const prefix = cleanupOnly ? process.env.TENUVAULT_CIS_LAB_PREFIX ?? "" : "tv-check-" + randomUUID() + "-"
+    const logPath = process.env.TENUVAULT_CIS_LAB_LOG
+    check(logPath, "Provide a new private TENUVAULT_CIS_LAB_LOG file path")
+    const log = (line: string) => {
+      console.log(line)
+      appendFileSync(logPath, line + "\n", { flush: true })
+    }
+    const deadline = AbortSignal.timeout(16 * 60_000)
+    let refuseUpdate = false
     const metrics: { operation: string; requests: number; ms: number; status: string }[] = []
     let requests = 0
     let loseResponse = false
-    const transport: typeof fetch = (input, init) => {
+    const transport = (signal: AbortSignal): typeof fetch => (input, init) => {
+      signal.throwIfAborted()
       const url = new URL(input instanceof Request ? input.url : input)
       check(url.origin === "https://graph.microsoft.com" && url.pathname.startsWith("/beta/"), "Outside lab Graph beta")
       requests++
-      return fetch(input, { ...init, redirect: "error", signal: AbortSignal.timeout(45000) })
+      return fetch(input, { ...init, redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(45000)]) })
     }
     const deps = fakeDeps({ plans: { [lab]: "msp" }, now: () => new Date() })
     setRestoreJournalStore(deps.store)
     setFrameworkStore(deps.store)
-    const raw = graphCaller(token, transport)
-    const journal = graphCaller(token, transport, { tenant: lab })
-    async function readOwned(collection: string, id: string) {
-      check((collection === catalog ? policies : groups).has(id) && isGuid(id), "Object is outside this run")
-      const result = await getOne(raw, collection + "/" + id)
-      if (!result) return null
-      const row = collection === catalog && result.value && typeof result.value === "object" && !Array.isArray(result.value) ? result.value : result
-      check(row.id === id && owns(collection === catalog ? row.name : row.displayName), "Ownership check failed")
-      return row
+    const raw = graphCaller(token, transport(deadline))
+    const journal = graphCaller(token, transport(deadline), { tenant: lab })
+    // The scenario cannot start a request after its deadline. Cleanup has its
+    // own transport and timeout even if Vitest aborts the test body.
+    let cleanupGraph: GraphCall | undefined
+    const run = labResources(prefix, (...args) => (cleanupGraph ?? raw)(...args), log)
+    writeFileSync(logPath, "", { flag: "wx", mode: 0o600 })
+    log(prefix)
+    cleanup = async () => {
+      cleanupGraph = graphCaller(token, transport(AbortSignal.timeout(570_000)))
+      await run.cleanup()
     }
-    async function emptyGroup(id: string) {
-      check(await readOwned("groups", id), "Group missing")
-      const members = await raw("GET", "groups/" + id + "/members?$top=1&$select=id")
-      check(members.status === 200 && Array.isArray(members.body.value) && !members.body.value.length && !members.body["@odata.nextLink"], "Group is not verifiably empty")
-    }
+    if (cleanupOnly) return
+    const { policies, groups, owns, readOwned, emptyGroup, remove } = run
     const graph: GraphCall = async (method, path, body, options) => {
       check(!options?.version || options.version === "beta", "Unexpected API version")
       const route = path.split("?")[0]!
@@ -98,7 +113,7 @@ describe.skipIf(!enabled)("CIS hub isolated lab", () => {
         if (route === catalog) {
           // Keep the real list query, paging and filters. Expose only run-owned IDs to the engine.
           const result = await raw(method, path, body, options)
-          if (Array.isArray(result.body.value)) result.body.value = (result.body.value as Item[]).filter(row => policies.has(String(row.id)) && owns(row.name))
+          if (Array.isArray(result.body.value)) result.body.value = (result.body.value as Item[]).filter(row => policies.has(String(row.id)) && (row.name === undefined || owns(row.name)))
           return result
         }
         check(route === "groups" || route.startsWith("groups/") || route.startsWith(catalog + "/"), "Unexpected read")
@@ -122,11 +137,15 @@ describe.skipIf(!enabled)("CIS hub isolated lab", () => {
           }
         }
       }
+      if (refuseUpdate && method === "PUT") {
+        refuseUpdate = false
+        return { status: 400, body: { error: { code: "SimulatedRefusal" } } }
+      }
       const result = await journal(method, path, body, { ...options, version: "beta", noRetry: true })
       if (result.status < 300) {
         if (creating) {
           check(isGuid(result.body.id), "No policy ID returned")
-          policies.add(result.body.id)
+          run.record(catalog, result.body.id)
         }
         if (loseResponse && creating) { loseResponse = false; throw new Error("Simulated response loss") }
       }
@@ -223,7 +242,7 @@ describe.skipIf(!enabled)("CIS hub isolated lab", () => {
       await verify(changeSet)
       return changeSet as ChangeSetRecord
     }
-    const undo = async (id: string, between?: () => Promise<void>) => {
+    const undo = async (id: string, between?: () => Promise<void>, partial = false) => {
       const preview = await post("rollback-preview", { id })
       check(!preview.acknowledgement, "Unexpected change to a created policy")
       check(!JSON.stringify(preview.operations).includes("changed since the fix"), "Untouched fix flagged as edited")
@@ -233,31 +252,15 @@ describe.skipIf(!enabled)("CIS hub isolated lab", () => {
       await between?.()
       const result = await post("rollback-apply", { id, confirm: true, contentHash }, between ? 409 : 200)
       if (!between) {
-        check(result.changeSet.status === "applied", "Undo incomplete")
+        check(result.changeSet.status === (partial ? "partial" : "applied"), "Unexpected Undo result")
         await verify(result.changeSet)
       }
+      return result.changeSet
     }
     const setScope = async (id: string, ids: string[]) => {
       const response = await graph("POST", catalog + "/" + id + "/assign", { assignments: ids.map(groupId => ({ target: { "@odata.type": "#microsoft.graph.groupAssignmentTarget", groupId } })) })
       check(response.status < 300, "Scope edit failed")
     }
-    const remove = async (collection: string, id: string) => {
-      if (await readOwned(collection, id)) {
-        if (collection === "groups") await emptyGroup(id)
-        check(await readOwned(collection, id), "Delete ownership check failed")
-        const result = await raw("DELETE", collection + "/" + id, undefined, { noRetry: true })
-        check(result.status < 300 || result.status === 404, "Cleanup refused")
-      }
-      for (let i = 0; i < 10; i++) {
-        if (!await readOwned(collection, id)) {
-          ;(collection === catalog ? policies : groups).delete(id)
-          return
-        }
-        await wait(1000)
-      }
-      throw new Error("Deletion was not confirmed")
-    }
-    const left: string[] = []
     setInternalCisBenchmarksEnabled(true)
     setCisBenchmarksPlanProvider(tenant => tenant === lab ? "msp" : null)
     try {
@@ -265,8 +268,8 @@ describe.skipIf(!enabled)("CIS hub isolated lab", () => {
         const displayName = prefix + label
         const result = await raw("POST", "groups", { displayName, securityEnabled: true, mailEnabled: false, mailNickname: displayName.replaceAll("-", ""), groupTypes: [] }, { noRetry: true })
         check(result.status === 201 && isGuid(result.body.id), "Group creation failed")
-        groups.add(result.body.id)
-        await emptyGroup(result.body.id)
+        run.record("groups", result.body.id)
+        await run.waitForGroup(result.body.id)
       }
       const [a, b] = [...groups] as [string, string]
       const original = [setting(archive, "0"), setting(email, "0")]
@@ -291,14 +294,61 @@ describe.skipIf(!enabled)("CIS hub isolated lab", () => {
       await undo(mixed)
       const restored = await live(target)
       check(other.every(s => (restored.settings as Item[]).some(t => rootMatches(s.settingInstance!, t.settingInstance!))), "Unrelated edit lost")
+      // Exercise the real read-back shapes without sending invalid child
+      // definitions to the lab. A switched option must never inherit children.
+      const blockedSubtree = (before: Item, applied: Item, later: Item, root: string) => {
+        try { cisSettings({ settings: [later] }, { settings: [before] }, [root], { settings: [applied] }) }
+        catch (error) {
+          check(error instanceof Error && error.message.includes(root) && error.message.includes("manually"), "Missing manual instructions")
+          return
+        }
+        throw new Error("Ambiguous subtree was restored")
+      }
+      const withChild = (row: Item, child: Item) => {
+        const instance = row.settingInstance as Item
+        return { settingInstance: { ...instance, choiceSettingValue: { ...instance.choiceSettingValue as Item, children: [child.settingInstance!] } } }
+      }
+      const actual = (restored.settings as Item[]).find(row => (row.settingInstance as Item).settingDefinitionId === archive)!
+      blockedSubtree(withChild(actual, original[1]!), replacement[0]!, withChild(replacement[0]!, setting(removable, "1")), archive)
+
+      for (const mode of ["gone", "blocked", "partial"]) {
+        await edit(target, original)
+        const id = await plan(desired, policy(mode, [setting(removable, "1")]))
+        const set = await fix(id)
+        const op = set.operations.find(entry => entry.action === "create")!
+        const createdId = set.results[op.key]!.objectId!
+        if (mode === "gone") await remove(catalog, createdId)
+        if (mode === "blocked") await edit(target, [setting(email, "1")])
+        if (mode === "partial") {
+          refuseUpdate = true
+          await undo(id, undefined, true)
+          await edit(target, [setting(archive, "1"), setting(email, "1")])
+        }
+        const preview = await post("rollback-preview", { id })
+        check(preview.operations.filter((item: Item) => !item.blocked).length === 1, "Expected one safe operation")
+        const result = await undo(id)
+        check(result.operations.length === 1 && result.operations[0].action === (mode === "blocked" ? "delete" : "update"), "Wrong Undo subset")
+        check(!await readOwned(catalog, createdId), "Undo left the created policy")
+        const remaining = (await live(target)).settings as Item[]
+        const expected = mode === "partial" ? other : mode === "gone" ? original : [setting(email, "1")]
+        check(expected.length === remaining.length && expected.every(s => remaining.some(t => rootMatches(s.settingInstance!, t.settingInstance!))), "Undo affected an unrelated setting")
+      }
       await remove(catalog, target)
 
       const groupPolicy = await seed(policy("grouped", [grouped("false", "false")]))
       const groupFix = await plan(policy("group-fix", [grouped("true", "false")]))
       await fix(groupFix)
       await edit(groupPolicy, [grouped("true", "true")])
+      // Even one group collection entry has no stable identity. A replaced
+      // entry and a sibling edit are both manual without a definition bound.
+      const changedGroup = ((await live(groupPolicy)).settings as Item[])[0]!
+      blockedSubtree(grouped("false", "false"), grouped("true", "false"), changedGroup, domain)
+      const groupPreview = await post("rollback-preview", { id: groupFix })
+      check(groupPreview.operations[0]?.blocked?.includes(domain), "Edited collection must be blocked")
+      await post("rollback-create", { id: groupFix }, 409)
+      check(rootMatches(grouped("true", "true").settingInstance!, ((await live(groupPolicy)).settings as Item[])[0]!.settingInstance!), "Sibling lost")
+      await edit(groupPolicy, [grouped("true", "false")])
       await undo(groupFix)
-      check(rootMatches(grouped("false", "true").settingInstance!, ((await live(groupPolicy)).settings as Item[])[0]!.settingInstance!), "Sibling lost")
       await remove(catalog, groupPolicy)
 
       const pack = policy("scope", [setting(archive, "1")])
@@ -365,16 +415,7 @@ describe.skipIf(!enabled)("CIS hub isolated lab", () => {
       await undo(templateFix)
       check(((await live(templateId)).templateReference as Item).templateId === template.id, "Template binding changed")
     } finally {
-      setInternalCisBenchmarksEnabled(null)
-      setCisBenchmarksPlanProvider(null)
-      for (const [collection, ids] of [[catalog, policies], ["groups", groups]] as const) {
-        for (const id of ids) {
-          try { await remove(collection, id) } catch { left.push(collection + "/" + id) }
-        }
-      }
       console.table(metrics)
-      if (left.length) console.error("Cleanup unconfirmed for " + left.join(", "))
     }
-    check(!left.length, "Lab cleanup incomplete")
-  }, 1_200_000)
+  }, 1_080_000)
 })
