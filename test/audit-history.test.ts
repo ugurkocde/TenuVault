@@ -225,12 +225,12 @@ it.each(["desktop", "service", "unknown", "never copied", "old copy", "recording
       const read = async () => (await queryLogs(new NextRequest("http://tenuvault.internal/api/audit/logs", { method: "POST", body: body({ ...fields, filter }) }))).json()
       const page = await read()
       const mcp = await executionMetadata.run({ trigger: "mcp" }, read)
-      expect(page.completeness).toBeTruthy()
+      expect(page.gaps).toBe(source !== "clean")
       expect(page.completeness.includes("may be incomplete")).toBe(source !== "clean")
       expect(mcp.completeness).toBe(page.completeness)
       for (const format of ["json", "csv", "pdf"]) {
         const response = await exportLogs(new NextRequest("http://tenuvault.internal/api/audit/export", { method: "POST", body: body({ ...fields, exportOptions: { format, filter } }) }))
-        expect(await response.text()).toContain(page.completeness)
+        expect(await response.text()).toContain(page.completeness.replace("This audit trail", "This export"))
       }
     } finally { setMainAuditSink(undefined); vi.restoreAllMocks() }
   })

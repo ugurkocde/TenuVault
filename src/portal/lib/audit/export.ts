@@ -48,6 +48,11 @@ export interface AuditExportMeta {
   pendingCount: number | null
   unassignedCount?: number
   failures?: import("./types").RecordingFailure[]
+  serviceUse?: import('../../../shared/audit-coverage').ServiceUse
+  serviceLatest?: string
+  cloud?: Partial<import('../../../shared/cloud-backup').CloudBackupStatus> | null
+  cloudConfirmed?: string
+  cloudPrevious?: number
   servicePending?: number | null
   lastServicePending?: number
   unreadable?: number
@@ -93,7 +98,7 @@ export function auditExportCSV(entries: AuditLogEntry[], meta: AuditExportMeta):
     ['Notice', OWN_OPERATION_NOTICE],
     ['Tenant', meta.tenantId.toLowerCase()],
     ['Exported', meta.exportedAt],
-    ['Completeness', auditCompleteness(entries, meta).completeness],
+    ['Completeness', auditCompleteness(entries, meta, 'csv').completeness],
     ['Filters', JSON.stringify(filterSummary(meta.filter))],
     [],
     ['Timestamp', 'Operation', 'Event type', 'Actor', 'Affected scope', 'Outcome', 'Severity', 'Correlation ID', 'Details', 'Event ID'],

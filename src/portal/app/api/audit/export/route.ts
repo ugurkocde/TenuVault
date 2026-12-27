@@ -206,7 +206,7 @@ export async function POST(request: NextRequest) {
         break
 
       case 'pdf':
-        content = generatePDFContent(logs.map(redactAuditEntry), auditCompleteness(logs, meta).completeness)
+        content = generatePDFContent(logs.map(redactAuditEntry), auditCompleteness(logs, meta, 'pdf').completeness)
         contentType = 'text/html' // Return HTML for client-side PDF generation
         filename = `audit-logs-${new Date().toISOString().split('T')[0]}.html`
         break

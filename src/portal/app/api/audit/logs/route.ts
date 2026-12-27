@@ -111,7 +111,7 @@ export async function POST(request: NextRequest) {
     const logs = await storageService.queryLogs(auditFilter, excluded)
     const coverage = await mainAuditSink()?.coverage(tenant, auditFilter, local) ?? { pendingCount: queued }
     const summary = auditCompleteness(logs, { tenantId: tenant, exportedAt: new Date().toISOString(), filter: auditFilter,
-      unassignedCount: excluded.size, ...storageService.auditRead, ...coverage })
+      unassignedCount: excluded.size, ...storageService.auditRead, ...coverage }, mcp ? "mcp" : "page")
 
     return NextResponse.json({
       success: true,
