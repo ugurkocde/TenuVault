@@ -292,8 +292,8 @@
   "audit": {
     "unreadableFiles": "Onleesbare bestanden: {{total}}",
     "recoveryFailed": "Vermeldingen in wachtrij na herstel: {{total}}",
-    "neverCopied": "Servicevermeldingen nog niet gekopieerd",
-    "copyUntil": "Servicevermeldingen gekopieerd tot {{time}}",
+    "neverCopied": "Dit profiel heeft de servicegeschiedenis nog nooit gekopieerd",
+    "copyUntil": "Laatste kopie van de servicegeschiedenis door dit profiel: {{time}}",
     "writeFailed": "Schrijven mislukt",
     "sharedPolicy": "Gedeelde planning en bewaartermijn wijzigen",
     "release": "Licentie vrijgeven",
@@ -315,15 +315,10 @@
     "recordingFailed": "Registratie mislukt. Sommige vermeldingen konden niet in de wachtrij worden gezet.",
     "lastServicePending": "Laatst bekende aantal: {{total}}",
     "serviceWaiting": "In behandeling bij de Windows-service ({{total}})",
-    "unknownCoverage": "Dit auditspoor is mogelijk onvolledig",
-    "retireService": "Service buiten gebruik, resterende hiaten accepteren",
     "openCloud": "Cloudback-up openen",
     "cloudQueue": "Audititems van cloudback-up ({{total}})",
-    "includedUntil": "Service-items opgenomen tot {{time}}",
     "missingTenant": "Items zonder tenant ({{total}})",
-    "recoverBeforeCopy": "Er staan nog service-items in de wachtrij. Herstel ze voordat u opnieuw kopieert.",
-    "acceptedRetirement": "Hiaten van buiten gebruik gestelde service geaccepteerd",
-    "acknowledgeFailed": "De registratiefout kon niet worden bevestigd.",
+    "acknowledgeFailed": "Dit hiaat kon niet worden geaccepteerd.",
     "serviceIncomplete": "Servicegeschiedenis onvolledig. Controleer de herstelsleutel en kopieer opnieuw.",
     "recoverExplain": "Wachtende vermeldingen naar de huidige opslag sturen? Elke verplaatste vermelding noemt het oorspronkelijke account. Een uitvoering kan onzeker blijven.",
     "recoverService": "Wachtende vermeldingen herstellen",
@@ -498,7 +493,19 @@
     "unattemptedInline": "niet geprobeerd",
     "uncertain": "Onzeker",
     "unchanged": "Ongewijzigd",
-    "userInline": "gebruiker"
+    "userInline": "gebruiker",
+    "acceptGap": "Hiaat in audittrail accepteren",
+    "accept": "Accepteren",
+    "knownGap": "Bekend hiaat",
+    "deviceDamage": "Beschadigde wachtrij op dit apparaat",
+    "queueDamage": "Beschadigd wachtrij-item",
+    "timeUnknown": "Tijd onbekend",
+    "noticed": "Opgemerkt op {{time}}",
+    "acceptedBy": "Geaccepteerd door {{actor}} op {{time}}",
+    "cloudSource": "Cloudback-up",
+    "linked": "Verbonden",
+    "statusUnavailable": "Status niet beschikbaar",
+    "disconnected": "Verbinding verbroken"
   },
   "backgroundTaskStore": {
     "theTaskFailed": "De taak is mislukt."
@@ -3054,21 +3061,7 @@
       "undoOpenintunebaselineRun": "OpenIntuneBaseline-uitvoering ongedaan maken",
       "unexpectedError": "Onverwachte fout",
       "unknownUser": "Onbekende gebruiker",
-      "cloudAuditDeliveryGaps": "Hiaten in de levering van cloudaudititems: ",
-      "cloudBackupQueueUnknown": "Status van de cloudback-upwachtrij onbekend.",
-      "entriesWithIncompleteDetails": "Items met onvolledige details: ",
-      "eventsWaitingToBeSaved": "De nog op te slaan gebeurtenissen konden niet worden geteld.",
-      "recordedEventsAreStillWaiting": "Er wachten nog {{1}} geregistreerde gebeurtenissen op opslag.",
-      "recordingFailed": "Registratie mislukt: ",
-      "serviceEntriesCopiedUpTo": "Service-items gekopieerd tot ",
-      "serviceEntriesIncludedUpTo": "Service-items opgenomen tot ",
-      "serviceRetired": "Service buiten gebruik.",
-      "serviceUnavailable": "Service niet beschikbaar",
-      "thisAuditTrailMayBe": "Dit auditspoor is mogelijk onvolledig.",
-      "unassignedEntriesExcludedInThis": "Uitgesloten items zonder tenant in deze periode: ",
-      "unreadableFiles": "Onleesbare bestanden: ",
-      "waitingInWindowsService": "Wachtend in de Windows-service: ",
-      "windowsServiceQueueUnknown": "Status van de Windows-servicewachtrij onbekend."
+      "coverageNotice": "TenuVault vermeldt wat bekend is over ontbrekende items. Het verklaart niet dat deze export volledig is."
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "Versleutelde serviceback-ups en auditvermeldingen voor {{1}} naar dit profiel kopiëren?",
@@ -3281,13 +3274,13 @@
       "useThisFolder": "Deze map gebruiken",
       "useThisRecoveryKeyFor": "Deze herstelsleutel gebruiken voor nieuwe back-ups?",
       "verifiedAndCopiedBackupFolders": "Geverifieerde en gekopieerde back-upmappen: {{1}}. Overgeslagen onleesbare of conflicterende back-ups of bestanden: {{2}}.",
-      "verifiedBackupFoldersSkippedUnreadable": "{{1}} back-upmappen geverifieerd. {{2}} onleesbare of conflicterende mappen of bestanden overgeslagen.",
       "waitForThisBackupTo": "Wacht tot deze back-up is voltooid.",
       "windowsCertificatesAndManagedIdentities": "Windows-certificaten en beheerde identiteiten zijn beschikbaar in Windows.",
       "yourAccountCannotWriteTo": "Uw account kan niet schrijven naar de statuscontainer van de watcher. Het account heeft Storage Blob Data Contributor nodig voor het opslagaccount voor back-ups, zoals New-TenuVaultStorage.ps1 toekent.",
       "yourProxyAsksTenuvaultTo": "Uw proxy vraagt TenuVault om zich aan te melden",
       "chooseRecoverWaitingEntriesBefore": "Kies Wachtende items herstellen voordat u de servicegeschiedenis opnieuw kopieert.",
-      "refreshServiceStatusBeforeCopying": "Vernieuw de servicestatus voordat u de geschiedenis opnieuw kopieert."
+      "refreshServiceStatusBeforeCopying": "Vernieuw de servicestatus voordat u de geschiedenis opnieuw kopieert.",
+      "verifiedBackupFoldersSkippedBackup": "{{1}} back-upmappen gecontroleerd. {{2}} back-upmappen en {{3}} auditbestanden overgeslagen."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Deze pc valt onder een apparaattoewijzing.",
@@ -4212,7 +4205,6 @@
       "yourComputersClockDiffersFrom": "De klok van uw computer wijkt ongeveer {{1}} uur af van de tijd van Microsoft. Oude back-ups worden bewaard totdat dit is gecorrigeerd."
     },
     "backupApi": {
-      "thisExportMayBeIncomplete": "Deze export is mogelijk onvolledig.",
       "invalidPage": "Ongeldige pagina",
       "auditCapacityReservedForOperations": "Auditcapaciteit gereserveerd voor bewerkingen",
       "aBackupFileCouldNot": "Een back-upbestand kon niet worden gelezen ({{1}})",
@@ -4251,7 +4243,6 @@
       "auditEventCouldNotBe": "Auditgebeurtenis kon niet worden opgeslagen. Gebeurtenissen in behandeling worden op dit apparaat bewaard en opnieuw geprobeerd wanneer de auditgeschiedenis wordt vernieuwd.",
       "auditEventRequiresAValid": "Een auditgebeurtenis vereist een geldige id en tijdstempel",
       "auditEventSRemainUnsaved": "{{1}} auditgebeurtenis(sen) nog niet opgeslagen en in de wachtrij voor een nieuwe poging",
-      "auditPartialPeriod": "Slechts een deel van deze periode is gecontroleerd.",
       "auditHistoryIsUnavailableAn": "Auditgeschiedenis is niet beschikbaar: een gebeurtenisbestand kon niet worden gelezen ({{1}})",
       "auditHistoryIsUnavailableAnEvent": "Auditgeschiedenis is niet beschikbaar: een gebeurtenisbestand komt niet overeen met de metagegevens in de lijst",
       "auditJobExceedsTheDetail": "Audittaak overschrijdt de limiet voor detailpagina's",
@@ -7318,8 +7309,7 @@
       "waitForActiveWorkTo": "Wacht tot actieve bewerkingen zijn voltooid en probeer het opnieuw.",
       "waitForTheCurrentTransfer": "Wacht op de huidige overdracht.",
       "windowsInstallationRequired": "Windows-installatie vereist",
-      "workerInitializationFailed": "Initialisatie van werkproces mislukt",
-      "serviceIsStillConnected": "De service is nog verbonden"
+      "workerInitializationFailed": "Initialisatie van werkproces mislukt"
     },
     "mcp": {
       "aRestoreRequiresInApp": "Voor herstel is goedkeuring in de app vereist.",

@@ -1,3 +1,4 @@
+import { auditFacts, saveCloudLink } from "./api/audit-coverage"
 import { auditedSetter, auditChange, operationAudit } from "./api/operation-audit"
 import { failWorker } from "./managed-backup/entry"
 import { saveRecoveryIndex, saveServiceKey } from "./managed-backup/export"
@@ -1436,13 +1437,12 @@ async function bootstrap(): Promise<void> {
   const auditByApp = (tenantId: string) => !accounts.get(tenantId) && readsWithApp(tenantId)
   const fetchLocalAudit = (tenantId: string, account: string): typeof fetch =>
     (input, init) => withRouteTenant(tenantId, () => handleLocalBlobRequest(getLocalStore(), new Request(input, init)), account)
-  const serviceCopyKey = (id: string, folder: string) => "audit.serviceCopy." + id + "." + createHash("sha256").update(folder).digest("hex")
+  const serviceCopyKey = (id: string, folder: string, instance?: string) =>
+    "audit.serviceCopy." + id + "." + createHash("sha256").update(folder + (instance ?? "")).digest("hex")
   const auditSink = new AuditSink({
-    actor: backupAuditActor,
-    serviceUse: id => managed.serviceUse(id),
-    retireService: id => managed.retireService(id),
+    actor: backupAuditActor, facts: auditFacts(appStore),
     serviceStatus: id => managed.auditStatus(id, license.entitlementToken(id)),
-    serviceCopy: id => managed.usedService(id) ? appStore.get(serviceCopyKey(id, localFolder())) : undefined,
+    serviceCopy: id => managed.usedService(id) ? appStore.get(serviceCopyKey(id, localFolder(), auditFacts(appStore).service(id)?.instance)) : undefined,
     store: encrypted ? appStore : undefined,
     bind: (tenantId) => {
       const profile = isGuid(tenantId) ? tenantProfile(tenantId) : null
@@ -2761,7 +2761,8 @@ async function bootstrap(): Promise<void> {
         if (profile.storageAccountName !== next.storageAccountName) operationAudit(id, "Change storage")("succeeded", { count: 1 })
         if (profile.clientId !== next.clientId) operationAudit(id, "Change sign-in method")("succeeded", { count: 1 })
       }
-    } else appStore.set(RENDERER_STORAGE_PREFIX + name, text)
+    } else if (name.startsWith("tenuvault_cloud_backup_")) saveCloudLink(appStore, RENDERER_STORAGE_PREFIX + name, text)
+    else appStore.set(RENDERER_STORAGE_PREFIX + name, text)
     if (name === "tenuvault_tenants") for (const tenant of new Set([...previousTenants, ...connectedTenantIds()])) health.connectionsChanged(tenant)
     if (firstTenant && connectedTenantIds().length > 0) diagnostics?.record({ name: "tenant_added" })
   })
@@ -2769,6 +2770,7 @@ async function bootstrap(): Promise<void> {
     const name = rendererStorageKey(key)
     const previousTenants = name === "tenuvault_tenants" ? connectedTenantIds() : []
     if (name === "tenuvault_tenants") connections.saveProfiles(null)
+    else if (name.startsWith("tenuvault_cloud_backup_")) saveCloudLink(appStore, RENDERER_STORAGE_PREFIX + name, null)
     else appStore.delete(RENDERER_STORAGE_PREFIX + name)
     for (const tenant of previousTenants) health.connectionsChanged(tenant)
   })
@@ -2905,16 +2907,14 @@ async function bootstrap(): Promise<void> {
       try {
         const snapshot = new Date().toISOString()
         const folder = localFolder()
-        appStore.set("audit.serviceIncomplete." + id, "1")
-        const { copied, skipped } = await copyVerifiedBackups(source, folder, backupKeys.existingKeyring(), path => {
+        const { copied, skipped, auditSkipped = 0 } = await copyVerifiedBackups(source, folder, backupKeys.existingKeyring(), path => {
           if (isStableBackupFolder(path, source) || isStableBackupFolder(source, path)) throw new Error("Choose a separate local folder.")
         }, current.account)
-        if (!skipped && current.auditPending === 0) {
-          appStore.set(serviceCopyKey(id, folder), snapshot)
-          appStore.delete("audit.serviceIncomplete." + id)
+        if (!auditSkipped && current.auditPending === 0) {
+          appStore.set(serviceCopyKey(id, folder, current.auditInstance), snapshot)
         }
-        await dialog.showMessageBox(mainWindow!, { type: skipped || current.auditPending !== 0 ? "warning" : "info", title: "Shared backup history",
-          message: `Verified ${copied} backup folders. Skipped ${skipped} unreadable or conflicting folders or files.`,
+        await dialog.showMessageBox(mainWindow!, { type: skipped || auditSkipped || current.auditPending !== 0 ? "warning" : "info", title: "Shared backup history",
+          message: `Verified ${copied} backup folders. Skipped ${skipped} backup folders and ${auditSkipped} audit files.`,
           detail: current.auditPending == null ? "Refresh service status before copying history again."
             : current.auditPending > 0 ? "Choose Recover waiting entries before copying service history again."
             : "If backups are missing, check the service recovery key and try again after the backup finishes." })

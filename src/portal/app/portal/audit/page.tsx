@@ -4,7 +4,7 @@ import { type UiKey, uiKnown, uiLocale, uiSource, useUiText } from "@desktop/lib
 import { ErrorPanel } from "@desktop/components/ErrorBoundary"
 import { TenantPrompt } from "@desktop/components/TenantPrompt"
 import { useState, useLayoutEffect, useEffect, useRef, Suspense } from "react"
-import { auditSources, type AuditSource, type AuditSources, type SourceStatus } from "../../../../shared/audit-coverage"
+import { auditActions, type AuditCoverage, type KnownGap } from "../../../../shared/audit-coverage"
 import { Link, useSearchParams } from "react-router-dom"
 import { useBackupList } from "@desktop/lib/backup-list"
 import { statusKind, statusLabel } from "~/components/backup/types"
@@ -28,7 +28,7 @@ import {
   GitCompare,
   Loader2
 } from "lucide-react"
-import { type RecordingFailure, AuditLogEntry, AuditEventType, AuditSeverity, AuditResult, DESKTOP_AUDIT_EVENT_TYPES, DESKTOP_AUDIT_SEVERITIES } from "~/lib/audit/types"
+import { AuditLogEntry, AuditEventType, AuditSeverity, AuditResult, DESKTOP_AUDIT_EVENT_TYPES, DESKTOP_AUDIT_SEVERITIES } from "~/lib/audit/types"
 import { allowsAuditLog, type Plan } from "../../../../shared/plans"
 import { GatedButton } from "@desktop/components/PlanGate"
 import { tenantLicense, tenantPlan, useLicense } from "@desktop/lib/license"
@@ -77,7 +77,7 @@ const actionLabels: Record<string, UiKey> = {
   "Change service access": uiSource("audit.serviceAccess"), // i18n-ignore: stored action
   "Change MCP settings": uiSource("audit.mcpSettings"), // i18n-ignore: stored action
   "Start tenant trial": uiSource("audit.trialStart"), // i18n-ignore: stored action
-  "Accept retired service gap": uiSource("audit.acceptedRetirement"), // i18n-ignore: stored action
+  "Accept audit gap": uiSource("audit.acceptGap"), // i18n-ignore: stored action
   "Release license": uiSource("audit.release"), // i18n-ignore: stored action
   "Change shared schedule and retention": uiSource("audit.sharedPolicy"), // i18n-ignore: stored action
   "Write failed": uiSource("audit.writeFailed"), // i18n-ignore: stored action
@@ -207,7 +207,6 @@ function AuditPageContent() {
   const plan = tenantPlan(license)
   const allowed = allowsAuditLog(plan, license?.auditLog)
   const [cleaning, setCleaning] = useState(false)
-  const [failures, setFailures] = useState<RecordingFailure[]>([])
   const [pendingCount, setPendingCount] = useState<number | null>(null)
   const [statsError, setStatsError] = useState<string | null>(null)
   const [logs, setLogs] = useState<AuditLogEntry[]>([])
@@ -228,8 +227,7 @@ function AuditPageContent() {
   const [needsReview, setNeedsReview] = useState(false)
   const [detail, setDetail] = useState<AuditLogEntry | null>(null)
   const [pendingDurable, setPendingDurable] = useState(false)
-  const [coverage, setCoverage] = useState<Partial<AuditSources>>({})
-  const [serviceCopy, setServiceCopy] = useState<string | null>()
+  const [coverage, setCoverage] = useState<AuditCoverage>()
   const [copying, setCopying] = useState(false)
   const [canReadUnassigned, setCanReadUnassigned] = useState(false)
   const [unassignedPage, setUnassignedPage] = useState<number | null>(null)
@@ -377,7 +375,7 @@ function AuditPageContent() {
         const error = await response.json()
         if (request.signal.aborted) return
         setPendingCount(typeof error.pendingCount === "number" ? error.pendingCount : null)
-        setCoverage({ desktopQueue: { state: "unknown" } })
+        setCoverage(undefined)
         throw new Error(error.error || ui("audit.failedToFetchAuditLogs"))
       }
 
@@ -387,12 +385,10 @@ function AuditPageContent() {
       setLastRefresh(new Date())
       setLogs(entries.slice(0, pagination.pageSize))
       setHasMore(data.moreEntries ?? entries.length > pagination.pageSize)
-      setFailures(data.failures ?? [])
-      setServiceCopy(data.serviceCopiedAt)
-      setCoverage(data.sources ?? {})
+      setCoverage(data.Coverage)
       setPendingDurable(data.pendingDurable === true)
       setCanReadUnassigned(!!data.canReadUnassigned)
-      setPendingCount(data.pendingCount ?? null)
+      setPendingCount(data.Coverage?.desktopWaiting ?? data.pendingCount ?? null)
     } catch (err) {
       if (request.signal.aborted) return
       setError(err instanceof Error ? err.message : ui("audit.anErrorOccurred"))
@@ -650,48 +646,35 @@ function AuditPageContent() {
   }
   if (!allowed) return <RecentActivity />
 
-  const notices = auditSources.filter(key => {
-    const row = coverage[key]
-    return row && !row.retired && (row.state === "gap" || row.state === "unknown")
-  })
-  const waiting = coverage.serviceQueue?.state === "gap"
-  const visibleFailures = failures.filter(row => !row.acknowledged)
-  const total = (row: SourceStatus) => row.count ?? ui("common.unknown")
-  const labels: Record<AuditSource, (row: SourceStatus) => string> = {
-    desktopQueue: row => row.state === "unknown" ? ui("audit.pendingAuditEventsCouldNot") : ui("audit.pendingCountAuditEventS", { pendingCount: total(row) }),
-    serviceQueue: row => ui("audit.serviceWaiting", { total: total(row) }),
-    serviceCopy: () => waiting ? ui("audit.recoverBeforeCopy") : serviceCopy ? ui("audit.copyUntil", { time: utcTime(serviceCopy) }) : ui("audit.neverCopied"),
-    cloudQueue: row => ui("audit.cloudQueue", { total: total(row) }),
-    recordingFailures: row => ui("audit.recordingFailed") + " " + ui("audit.count") + " " + total(row),
-    unassigned: row => ui("audit.missingTenant", { total: total(row) }),
-    incompleteDetails: row => ui("audit.someAuditItemDetailsAre") + " (" + total(row) + ")",
-    unreadableFiles: row => ui("audit.unreadableFiles", { total: total(row) }),
-  }
-  const actionFor: Record<AuditSource, "refresh" | "recover" | "copy" | "cloud" | "retire" | "acknowledge"> = {
-    desktopQueue: "refresh", cloudQueue: "cloud", recordingFailures: "acknowledge", unassigned: "refresh",
-    incompleteDetails: "refresh", unreadableFiles: "refresh",
-    serviceQueue: coverage.serviceQueue?.disconnected ? "retire" : waiting ? "recover" : "refresh",
-    serviceCopy: coverage.serviceCopy?.disconnected ? "retire" : waiting ? "recover" : "copy",
-  }
-  const manage = async (action: string) => {
+  const notices = coverage ? auditActions(coverage) : []
+  const service = coverage?.service
+  const cloud = coverage?.cloud
+  const gaps = coverage?.knownGaps ?? []
+  const copyLabel = service?.lastCopy ? ui("audit.copyUntil", { time: utcTime(service.lastCopy) }) : ui("audit.neverCopied")
+  const gapLabel = (gap: KnownGap) => [
+    { desktop: ui("audit.recordingFailed"), "windows-service": ui("audit.windows"), service: ui("audit.windows"),
+      cloud: ui("audit.cloudSource"), device: ui("audit.deviceDamage"), queue: ui("audit.queueDamage") }[gap.source],
+    ui("audit.count") + " " + (gap.count ?? ui("common.unknown")),
+    gap.range ? utcTime(gap.range.first) + " → " + utcTime(gap.range.last) : ui("audit.timeUnknown"),
+    ui("audit.noticed", { time: utcTime(gap.noticed) }),
+    gap.accepted && ui("audit.acceptedBy", { actor: gap.accepted.by, time: utcTime(gap.accepted.at) }),
+  ].filter(Boolean).join(" · ")
+  const manage = async (action: string, id?: string) => {
     const tenant = selectedTenant.credentials?.tenantId
     if (!tenant || !active.current) return
     setCopying(true)
     try {
-      if (action === "acknowledge" || action === "retire") {
-        for (const change of action === "retire" ? [{ retireService: true }] : visibleFailures.map(acknowledgeFailure => ({ acknowledgeFailure }))) {
-          if (!active.current) return
-          const response = await fetch("/api/audit/logs", { method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ ...selectedTenant.credentials, storageAccountName: selectedTenant.resources?.storageAccountName, ...change }) })
-          if (!response.ok) throw new Error()
-        }
+      if (action === "accept") {
+        const response = await fetch("/api/audit/logs", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...selectedTenant.credentials, storageAccountName: selectedTenant.resources?.storageAccountName, acceptGaps: [id] }) })
+        if (!response.ok) throw new Error()
       } else if (action === "copy" || action === "recover") {
         if (action === "recover" && !await confirm({ title: ui("audit.recoverService"), confirmLabel: ui("audit.recoverService"), description: ui("audit.recoverExplain") })) return
         const { bridge } = await import("@desktop/lib/bridge")
         if (active.current) await bridge.backups.managed(tenant, action === "copy" ? { action: "history" } : { action: "recoverAudit" })
       }
     } catch {
-      if (active.current) toast(action === "acknowledge" ? ui("audit.acknowledgeFailed") : action === "copy" ? ui("audit.serviceIncomplete") : ui("audit.failedToFetchAuditLogs"), "error")
+      if (active.current) toast(action === "accept" ? ui("audit.acknowledgeFailed") : action === "copy" ? ui("audit.serviceIncomplete") : ui("audit.failedToFetchAuditLogs"), "error")
     } finally {
       if (active.current) { setCopying(false); void fetchLogs(); void fetchStats() }
     }
@@ -743,34 +726,40 @@ function AuditPageContent() {
 
           {statsError && <p role="alert">{uiKnown(statsError)}</p>}
           {notices.length > 0 && <section data-audit-notice role="alert" className="mt-4 rounded-2xl border border-amber-500/40 bg-amber-500/10 px-5 py-3 text-sm">
-            <h2 className="mb-1 font-medium">{ui("audit.unknownCoverage")}</h2>
-            {[...new Set(notices.map(key => actionFor[key]))].map(action => (
+            {notices.map(action => action === "accept" ? gaps.filter(gap => !gap.accepted).map(gap => (
+              <div key={gap.id} className="flex items-center justify-between gap-3 py-1">
+                <p>{ui("audit.knownGap")} · {gapLabel(gap)}</p>
+                <Button variant="outline" size="sm" disabled={copying} onClick={() => void manage(action, gap.id)}>{ui("audit.accept")}</Button>
+              </div>
+            )) : (
               <div key={action} className="flex flex-wrap items-center justify-between gap-2 py-1">
-                <div className="min-w-0 flex-1 space-y-1">
-                  {notices.filter(key => actionFor[key] === action).map(key => {
-                    const row = coverage[key]!
-                    return <p key={key} className={key === "recordingFailures" ? "text-destructive" : ""}>{labels[key](row)}
-                      {row.confirmed && row.state === "unknown" && <> · {ui("audit.lastServicePending", { total: row.previous ?? ui("common.unknown") })} · {utcTime(row.confirmed)}</>}
-                      {key === "recordingFailures" && row.first && row.last && <> · {utcTime(row.first)} → {utcTime(row.last)}</>}
-                    </p>
-                  })}
-                </div>
+                <p>{action === "cloud" ? ui("audit.cloudQueue", { total: cloud!.waiting! }) : action === "recover" ?
+                  ui("audit.serviceWaiting", { total: service!.waiting! }) : copyLabel}</p>
                 {action === "cloud" ? <Link className="underline underline-offset-4" to="/portal/backup?tab=schedule&runner=azure">{ui("audit.openCloud")}</Link> :
                   <Button variant="outline" size="sm" disabled={copying} onClick={() => void manage(action)}>
-                    {action === "retire" ? ui("audit.retireService") : action === "acknowledge" ? ui("common.acknowledge") :
-                      action === "recover" ? ui("audit.recoverService") : action === "copy" ? ui("settings.copyServiceHistory") : ui("common.refresh")}
+                    {action === "recover" ? ui("audit.recoverService") : ui("settings.copyServiceHistory")}
                   </Button>}
               </div>
             ))}
           </section>}
           <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl bg-card px-5 py-3 text-sm text-muted-foreground">
             <span className="flex items-center gap-2" title={pendingCount ? [pendingDurable ? ui("audit.theyAreKeptEncryptedOn") : ui("audit.theyAreHeldInMemory"), ui("audit.refreshThisHistoryToRetry")].join(" ") : undefined}><RefreshCw className="size-4" />{ui("audit.waiting", { total: pendingCount ?? ui("common.unknown") })}</span>
-            {serviceCopy && <span>{ui("audit.includedUntil", { time: utcTime(serviceCopy) })}</span>}
             <span className="flex items-center gap-2"><Shield className="size-4" />{ui("audit.integrity")}</span>
             <span className="flex items-center gap-2"><Calendar className="size-4" />{ui("audit.retention")}</span>
             <details className="ml-auto open:w-full">
               <summary className="cursor-pointer font-medium text-foreground">{ui("audit.storageRetention")}</summary>
               <p className="mt-4 break-all">{ui("common.storage")} · {selectedTenant.resources?.storageAccountName}</p>
+              {[service, cloud].map((source, i) => source && <p key={i} className="mt-2">
+                {i ? ui("audit.cloudSource") : ui("audit.windows")} · {("connected" in source ? source.connected : source.linked)
+                  ? source.readable ? ui("audit.linked") : ui("audit.statusUnavailable") : ui("audit.disconnected")}
+                {" · "}{ui("audit.lastServicePending", { total: source.waiting ?? ui("common.unknown") })}
+                {source.confirmed && <> · {utcTime(source.confirmed)}</>}
+                {"lastCopy" in source && source.lastCopy !== undefined && <> · {copyLabel}</>}
+              </p>)}
+              {!!coverage?.unassignedExcluded && <p>{ui("audit.missingTenant", { total: coverage.unassignedExcluded })}</p>}
+              {!!coverage?.incompleteDetails && <p>{ui("audit.someAuditItemDetailsAre")} ({coverage.incompleteDetails})</p>}
+              {!!coverage?.unreadableFiles && <p>{ui("audit.unreadableFiles", { total: coverage.unreadableFiles })}</p>}
+              {gaps.map(gap => <p key={gap.id} className="mt-2">{ui("audit.knownGap")} · {gapLabel(gap)}</p>)}
               <p className="mt-2">{ui("audit.limits")}</p>
               <div className="mt-3 flex flex-wrap items-center gap-3">
                 {stats && <span>{ui("audit.totalEvents")} {stats.summary.totalEvents} · {ui("audit.successRate")} {auditRateText(stats.summary.successRate)}</span>}

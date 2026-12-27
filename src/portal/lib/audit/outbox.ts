@@ -44,7 +44,8 @@ export function quarantineDamagedEvents(report?: (account: string, tenant?: stri
   try { pending = read() }
   catch (error) {
     if (!store || raw == null) throw error
-    store.set(KEY + '.quarantine', raw)
+    store.set(KEY + '.quarantine.' + crypto.randomUUID(), raw)
+    report?.('')
     store.delete(KEY)
     return 1
   }

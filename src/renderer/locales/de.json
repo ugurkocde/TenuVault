@@ -292,8 +292,8 @@
   "audit": {
     "unreadableFiles": "Nicht lesbare Dateien: {{total}}",
     "recoveryFailed": "Nach Wiederherstellung ausstehende Einträge: {{total}}",
-    "neverCopied": "Diensteinträge noch nicht kopiert",
-    "copyUntil": "Diensteinträge kopiert bis {{time}}",
+    "neverCopied": "Dieses Profil hat den Dienstverlauf noch nie kopiert",
+    "copyUntil": "Letzte Kopie des Dienstverlaufs durch dieses Profil: {{time}}",
     "writeFailed": "Schreiben fehlgeschlagen",
     "sharedPolicy": "Gemeinsamen Zeitplan und Aufbewahrung ändern",
     "release": "Lizenz freigeben",
@@ -315,15 +315,10 @@
     "recordingFailed": "Aufzeichnung fehlgeschlagen. Einige Einträge konnten nicht vorgemerkt werden.",
     "lastServicePending": "Letzter bekannter Stand: {{total}}",
     "serviceWaiting": "Im Windows-Dienst ausstehend ({{total}})",
-    "unknownCoverage": "Dieser Prüfverlauf ist möglicherweise unvollständig",
-    "retireService": "Dienst stillgelegt, verbleibende Lücke akzeptieren",
     "openCloud": "Cloudsicherung öffnen",
     "cloudQueue": "Prüfeinträge der Cloudsicherung ({{total}})",
-    "includedUntil": "Diensteinträge bis {{time}} enthalten",
     "missingTenant": "Einträge ohne Mandanten ({{total}})",
-    "recoverBeforeCopy": "Einträge des Dienstes stehen noch aus. Stellen Sie diese vor dem erneuten Kopieren wieder her.",
-    "acceptedRetirement": "Lücke des stillgelegten Dienstes akzeptiert",
-    "acknowledgeFailed": "Der Aufzeichnungsfehler konnte nicht bestätigt werden.",
+    "acknowledgeFailed": "Diese Lücke konnte nicht akzeptiert werden.",
     "serviceIncomplete": "Dienstverlauf unvollständig. Wiederherstellungsschlüssel prüfen und erneut kopieren.",
     "recoverExplain": "Nicht zugestellte Einträge an den aktuellen Speicher senden? Jeder verschobene Eintrag nennt das ursprüngliche Konto. Ein Lauf kann den Status „Ungewiss“ behalten.",
     "recoverService": "Wartende Einträge wiederherstellen",
@@ -498,7 +493,19 @@
     "unattemptedInline": "nicht versucht",
     "uncertain": "Ungewiss",
     "unchanged": "Unverändert",
-    "userInline": "Benutzer"
+    "userInline": "Benutzer",
+    "acceptGap": "Protokolllücke akzeptieren",
+    "accept": "Akzeptieren",
+    "knownGap": "Bekannte Lücke",
+    "deviceDamage": "Beschädigte Warteschlange auf diesem Gerät",
+    "queueDamage": "Beschädigter Warteschlangeneintrag",
+    "timeUnknown": "Zeit unbekannt",
+    "noticed": "Bemerkt am {{time}}",
+    "acceptedBy": "Akzeptiert von {{actor}} am {{time}}",
+    "cloudSource": "Cloudsicherung",
+    "linked": "Verbunden",
+    "statusUnavailable": "Status nicht verfügbar",
+    "disconnected": "Getrennt"
   },
   "backgroundTaskStore": {
     "theTaskFailed": "Die Aufgabe ist fehlgeschlagen."
@@ -3054,21 +3061,7 @@
       "undoOpenintunebaselineRun": "OpenIntuneBaseline-Lauf rückgängig machen",
       "unexpectedError": "Unerwarteter Fehler",
       "unknownUser": "Unbekannter Benutzer",
-      "cloudAuditDeliveryGaps": "Lücken bei der Cloud-Protokollierung: ",
-      "cloudBackupQueueUnknown": "Status der Cloud-Warteschlange unbekannt.",
-      "entriesWithIncompleteDetails": "Einträge mit unvollständigen Details: ",
-      "eventsWaitingToBeSaved": "Ausstehende Ereignisse konnten nicht gezählt werden.",
-      "recordedEventsAreStillWaiting": "{{1}} aufgezeichnete Ereignisse warten noch auf das Speichern.",
-      "recordingFailed": "Aufzeichnung fehlgeschlagen: ",
-      "serviceEntriesCopiedUpTo": "Diensteinträge kopiert bis ",
-      "serviceEntriesIncludedUpTo": "Diensteinträge enthalten bis ",
-      "serviceRetired": "Dienst stillgelegt.",
-      "serviceUnavailable": "Dienst nicht verfügbar",
-      "thisAuditTrailMayBe": "Dieser Prüfverlauf ist möglicherweise unvollständig.",
-      "unassignedEntriesExcludedInThis": "Ausgeschlossene Einträge ohne Mandanten in diesem Zeitraum: ",
-      "unreadableFiles": "Nicht lesbare Dateien: ",
-      "waitingInWindowsService": "Im Windows-Dienst ausstehend: ",
-      "windowsServiceQueueUnknown": "Status der Windows-Dienstwarteschlange unbekannt."
+      "coverageNotice": "TenuVault listet auf, was über fehlende Einträge bekannt ist. Es bestätigt nicht die Vollständigkeit dieses Exports."
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "Verschlüsselte Dienstsicherungen und Protokolleinträge für {{1}} in dieses Profil kopieren?",
@@ -3281,13 +3274,13 @@
       "useThisFolder": "Diesen Ordner verwenden",
       "useThisRecoveryKeyFor": "Diesen Wiederherstellungsschlüssel für neue Sicherungen verwenden?",
       "verifiedAndCopiedBackupFolders": "Überprüfte und kopierte Sicherungsordner: {{1}}. Übersprungene nicht lesbare oder in Konflikt stehende Sicherungen oder Dateien: {{2}}.",
-      "verifiedBackupFoldersSkippedUnreadable": "{{1}} Sicherungsordner überprüft. {{2}} nicht lesbare oder widersprüchliche Ordner oder Dateien übersprungen.",
       "waitForThisBackupTo": "Warten Sie, bis diese Sicherung abgeschlossen ist.",
       "windowsCertificatesAndManagedIdentities": "Windows-Zertifikate und verwaltete Identitäten sind unter Windows verfügbar.",
       "yourAccountCannotWriteTo": "Ihr Konto kann nicht in den Statuscontainer des Watchers schreiben. Es benötigt die Rolle \"Mitwirkender an Storage-Blobdaten\" (Storage Blob Data Contributor) für das Speicherkonto für Sicherungen, wie sie New-TenuVaultStorage.ps1 zuweist.",
       "yourProxyAsksTenuvaultTo": "Ihr Proxy fordert TenuVault zur Anmeldung auf",
       "chooseRecoverWaitingEntriesBefore": "Wählen Sie „Ausstehende Einträge wiederherstellen“, bevor Sie den Dienstverlauf erneut kopieren.",
-      "refreshServiceStatusBeforeCopying": "Aktualisieren Sie den Dienststatus, bevor Sie den Verlauf erneut kopieren."
+      "refreshServiceStatusBeforeCopying": "Aktualisieren Sie den Dienststatus, bevor Sie den Verlauf erneut kopieren.",
+      "verifiedBackupFoldersSkippedBackup": "{{1}} Sicherungsordner überprüft. {{2}} Sicherungsordner und {{3}} Protokolldateien übersprungen."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Eine Gerätezuweisung schließt diesen PC ein.",
@@ -4212,7 +4205,6 @@
       "yourComputersClockDiffersFrom": "Die Uhr Ihres Computers weicht um etwa {{1}} Stunden von der Microsoft-Zeit ab. Alte Sicherungen werden beibehalten, bis dies korrigiert ist."
     },
     "backupApi": {
-      "thisExportMayBeIncomplete": "Dieser Export ist möglicherweise unvollständig.",
       "invalidPage": "Ungültige Seite",
       "auditCapacityReservedForOperations": "Protokollkapazität für Vorgänge reserviert",
       "aBackupFileCouldNot": "Eine Sicherungsdatei konnte nicht gelesen werden ({{1}})",
@@ -4251,7 +4243,6 @@
       "auditEventCouldNotBe": "Das Überwachungsereignis konnte nicht gespeichert werden. Ausstehende Ereignisse bleiben auf diesem Gerät erhalten, und das Speichern wird beim Aktualisieren des Überwachungsverlaufs erneut versucht.",
       "auditEventRequiresAValid": "Das Überwachungsereignis erfordert eine gültige ID und einen gültigen Zeitstempel",
       "auditEventSRemainUnsaved": "Nicht gespeicherte Überwachungsereignisse in der Warteschlange für einen erneuten Versuch: {{1}}",
-      "auditPartialPeriod": "Nur ein Teil dieses Zeitraums wurde geprüft.",
       "auditHistoryIsUnavailableAn": "Der Überwachungsverlauf ist nicht verfügbar: Eine Ereignisdatei konnte nicht gelesen werden ({{1}})",
       "auditHistoryIsUnavailableAnEvent": "Der Überwachungsverlauf ist nicht verfügbar: Eine Ereignisdatei stimmt nicht mit ihren Metadaten in der Auflistung überein",
       "auditJobExceedsTheDetail": "Der Überwachungsauftrag überschreitet das Limit für Detailseiten",
@@ -7318,8 +7309,7 @@
       "waitForActiveWorkTo": "Warten Sie, bis aktive Vorgänge abgeschlossen sind, und versuchen Sie es erneut.",
       "waitForTheCurrentTransfer": "Warten Sie auf die aktuelle Übertragung.",
       "windowsInstallationRequired": "Windows-Installation erforderlich",
-      "workerInitializationFailed": "Initialisierung des Workers fehlgeschlagen",
-      "serviceIsStillConnected": "Der Dienst ist noch verbunden"
+      "workerInitializationFailed": "Initialisierung des Workers fehlgeschlagen"
     },
     "mcp": {
       "aRestoreRequiresInApp": "Eine Wiederherstellung erfordert eine Genehmigung in der App.",

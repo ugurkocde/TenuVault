@@ -60,6 +60,7 @@ export function compatibleService(status: ManagedStatus) {
 
 export interface ManagedStatus {
   recoveryFailed?: number
+  auditInstance?: string
   auditLatest?: string
   auditFailures?: import("../portal/lib/audit/types").RecordingFailure[]
   auditFailure?: import("../portal/lib/audit/types").RecordingFailure

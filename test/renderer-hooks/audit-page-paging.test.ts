@@ -392,80 +392,50 @@ it("places the closed whole-history inventory after activity and reports the tot
   expect(text().indexOf("Recorded activity")).toBeLessThan(text().indexOf("Not assigned to a tenant"))
 })
 
-it("shows missing service copies and lets admins acknowledge a recording failure below the title", async () => {
+it("accepts only the displayed gap and keeps the accepted fact in storage details", async () => {
   state.selected = tenant(1, "one")
-  let acknowledged = false
-  const gap = { first: "2026-10-01T01:00:00Z", last: "2026-10-01T02:00:00Z", count: 2, source: "desktop" }
+  const time = "2026-10-01T01:00:00Z"
+  let accepted: { at: string; by: string } | undefined
   vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
     if (path.endsWith("stats")) return Response.json({})
     const input = JSON.parse(String(init.body))
-    if (input.acknowledgeFailure) {
-      expect(input.acknowledgeFailure).toEqual({ ...gap, acknowledged: false })
-      acknowledged = true
+    if (input.acceptGaps) {
+      expect(input.acceptGaps).toEqual(["gap"])
+      accepted = { at: time, by: "Alex" }
     }
-    return Response.json({ sources: { serviceQueue: { state: "gap", count: 4 }, serviceCopy: { state: "gap" },
-      recordingFailures: { state: acknowledged ? "complete" : "gap", count: 2 } }, serviceCopiedAt: null, data: [entry(1)], failures: [{ ...gap, acknowledged }] })
+    return Response.json({ Coverage: { knownGaps: [{ id: "gap", source: "desktop", noticed: time, range: null, count: 2, accepted }] }, data: [entry(1)] })
   }))
   await render()
-  expect(text().indexOf("Audit trail")).toBeLessThan(text().indexOf("Recording failed"))
-  expect(text()).toContain("Recover them before copying again")
-  expect(text()).toContain("Waiting in Windows service (4)")
-  expect(text()).toContain("This audit trail may be incomplete")
-  expect(button("Recover waiting entries")).toBeTruthy()
-  expect([...document.querySelectorAll("[data-audit-notice] button")].filter(button => button.textContent === "Recover waiting entries")).toHaveLength(1)
-  await act(async () => button("Acknowledge").click())
-  expect(acknowledged).toBe(true)
-  expect(text()).not.toContain("Recording failed")
+  expect(document.querySelector("[data-audit-notice]")?.textContent).toContain("Recording failed")
+  await act(async () => button("Accept").click())
+  expect(document.querySelector("[data-audit-notice]")).toBeNull()
+  expect(text()).toContain("Accepted by Alex")
 })
 
 it.each([51, 52, 500])("healthy paging has no coverage warning (%i)", async total => {
   state.selected = tenant(1, "one")
   stubApi(() => total)
   await render()
-  expect(text()).not.toContain("This audit trail may be incomplete")
-  expect(text()).not.toContain("Coverage is incomplete or unknown")
+  expect(document.querySelector("[data-audit-notice]")).toBeNull()
 }, 30000)
 
-it("combines gaps and clears retired service notice without hiding cloud status", async () => {
-  state.selected = tenant(1, "one")
-  let retired = false
-  vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
-    if (path.endsWith("stats")) return Response.json({})
-    if (JSON.parse(String(init.body)).retireService) retired = true
-    return Response.json({ data: [], pendingCount: 0, sources: {
-      serviceQueue: { state: "unknown", disconnected: true, retired }, cloudQueue: { state: "gap", count: 3 },
-    } })
-  }))
-  await render()
-  expect(text()).toContain("This audit trail may be incomplete")
-  expect(text()).toContain("Open cloud backup")
-  expect(document.querySelectorAll('[data-audit-notice]')).toHaveLength(1)
-  await act(async () => button("Service retired, accept remaining gap").click())
-  expect(retired).toBe(true)
-  expect(text()).not.toContain("Service retired, accept remaining gap")
-  expect(text()).toContain("Open cloud backup")
-})
-
-it.each(["desktopQueue", "serviceQueue", "unassigned", "incompleteDetails", "unreadableFiles"])("clears the %s notice after refresh confirms recovery", async key => {
-  state.selected = tenant(1, "one")
-  let healthy = false
-  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("stats") ? Response.json({}) :
-    Response.json({ data: [], pendingCount: 0, sources: { [key]: { state: healthy ? "complete" : "unknown" } } })))
-  await render()
-  const notice = document.querySelector("[data-audit-notice]")
-  expect(notice).toBeTruthy()
-  healthy = true
-  await act(async () => notice!.querySelector("button")!.click())
-  expect(document.querySelector("[data-audit-notice]")).toBeNull()
-})
-
-it("shows a recent copy quietly with no notice or copy action", async () => {
+it("only offers cloud recovery for a current confirmed backlog", async () => {
   state.selected = tenant(1, "one")
   vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("stats") ? Response.json({}) :
-    Response.json({ data: [], pendingCount: 0, serviceCopiedAt: new Date().toISOString(), sources: { serviceCopy: { state: "complete" } } })))
+    Response.json({ data: [], Coverage: { knownGaps: [], cloud: { linked: true, readable: true, waiting: 4 } } })))
   await render()
-  expect(text()).toContain("Service entries included up to")
+  expect(document.querySelector("[data-audit-notice] a")?.getAttribute("href")).toContain("runner=azure")
+})
+
+it("shows unavailable and read facts in storage without a notice", async () => {
+  state.selected = tenant(1, "one")
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("stats") ? Response.json({}) :
+    Response.json({ data: [], Coverage: { knownGaps: [], desktopWaiting: 3, unreadableFiles: 1, unassignedExcluded: 2, incompleteDetails: 1,
+      service: { connected: true, readable: false, waiting: 4, lastCopy: null }, cloud: { linked: true, readable: false, waiting: null } } })))
+  await render()
   expect(document.querySelector("[data-audit-notice]")).toBeNull()
+  expect(document.querySelector("details")?.textContent).toContain("Status unavailable")
+  expect(text()).toContain("Files that could not be read: 1")
 })
 
 it.each(["history", "recoverAudit"])("clears service gaps after %s succeeds", async action => {
@@ -473,10 +443,9 @@ it.each(["history", "recoverAudit"])("clears service gaps after %s succeeds", as
   let healthy = false
   const managed = vi.fn(async () => { healthy = true })
   vi.doMock("@desktop/lib/bridge", () => ({ bridge: { backups: { managed } } }))
-  const key = action === "history" ? "serviceCopy" : "serviceQueue"
   vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("stats") ? Response.json({}) :
-    Response.json({ data: [], pendingCount: 0, serviceCopiedAt: healthy ? new Date().toISOString() : null,
-      sources: { [key]: { state: healthy ? "complete" : "gap", count: 2 } } })))
+    Response.json({ data: [], Coverage: { knownGaps: [], service: { connected: true, readable: true,
+      waiting: !healthy && action === "recoverAudit" ? 2 : 0, lastCopy: !healthy && action === "history" ? null : new Date().toISOString() } } })))
   try {
     await render()
     const first = document.querySelector<HTMLButtonElement>("[data-audit-notice] button")!

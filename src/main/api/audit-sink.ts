@@ -1,6 +1,6 @@
 import type { CloudBackupStatus } from "../../shared/cloud-backup"
-import type { ServiceUse } from "../../shared/audit-coverage"
-import type { RecordingFailure, AuditLogFilter } from '~/lib/audit/types'
+import { auditFacts } from "./audit-coverage"
+import type { RecordingFailure } from '~/lib/audit/types'
 import { LOCAL_STORAGE_PREFIX } from '../../shared/constants'
 import { randomUUID } from 'node:crypto'
 import { assertStorageAccountName } from '../../shared/storage-account'
@@ -23,11 +23,9 @@ const awaitingStorage = 'awaiting-storage:'
 
 interface AuditSinkOptions {
   serviceWorker?: boolean
+  facts?: ReturnType<typeof auditFacts>
   actor?: (tenant: string) => AuditUser
-  serviceUse?: (tenant: string) => ServiceUse | undefined
-  retireService?: (tenant: string) => void
   serviceStatus?: (tenant: string) => Promise<{ auditPending?: number | null; auditFailure?: RecordingFailure; auditFailures?: RecordingFailure[]; auditLatest?: string } | null | undefined>
-  serviceFailure?: (tenant: string) => Promise<RecordingFailure | undefined>
   serviceCopy?: (tenant: string) => string | null | undefined
   store?: KeyValueStore
   bind: (tenant: string) => AuditBinding | undefined
@@ -97,7 +95,9 @@ export class AuditSink {
   private retrying = false
   private readonly retryOffsets = new Map<string, number>()
 
+  private readonly facts
   constructor(private readonly options: AuditSinkOptions) {
+    this.facts = options.facts ?? auditFacts(options.store)
     this.checkpoints = this.load(JOURNAL, (value): value is Checkpoint => {
       const checkpoint = value as Partial<Checkpoint> | null
       return typeof checkpoint?.binding?.storageAccountName === 'string' && typeof checkpoint.entry?.id === 'string' &&
@@ -119,7 +119,8 @@ export class AuditSink {
       warning()
       if (raw != null) {
         try {
-          this.options.store?.set(`${key}.quarantine`, raw)
+          this.options.store?.set(`${key}.quarantine.${randomUUID()}`, raw)
+          this.facts.gap("device", "device", null)
           this.options.store?.delete(key)
         } catch { warning() }
       }
@@ -154,55 +155,21 @@ export class AuditSink {
     })
   }
 
-  private readonly unsaved = new Set<string>()
-
-  private flushMarkers() {
-    for (const key of this.unsaved) {
-      try {
-        this.options.store?.set(key, JSON.stringify(this.markers.get(key)))
-        this.unsaved.delete(key)
-      } catch { warning() }
-    }
+  failureRanges(tenant: string): RecordingFailure[] {
+    return this.facts.gaps(tenant.toLowerCase()).flatMap(row => row.source === "desktop" && row.range
+      ? [{ ...row.range, source: "desktop" as const, count: row.count! }] : [])
   }
 
-  private readonly markers = new Map<string, RecordingFailure[]>()
-
-  failureRanges(tenant: string, source: RecordingFailure['source'] = 'desktop'): RecordingFailure[] {
-    const key = 'audit.failure.' + source + '.' + tenant.toLowerCase()
-    this.flushMarkers()
-    try {
-      const saved = this.markers.get(key) ?? JSON.parse(this.options.store?.get(key) ?? '[]')
-      return Array.isArray(saved) ? saved : saved ? [saved] : []
-    } catch { return [] }
-  }
-
-  failure(tenant: string, source: RecordingFailure['source'] = 'desktop') {
-    return this.failureRanges(tenant, source).at(-1)
-  }
-
-  private persistFailure(tenant: string, marker: RecordingFailure) {
-    const key = 'audit.failure.' + marker.source + '.' + tenant.toLowerCase()
-    const ranges = this.failureRanges(tenant, marker.source).filter(item => item.first !== marker.first)
-    this.markers.set(key, [...ranges, marker].sort((a, b) => Date.parse(a.first) - Date.parse(b.first)).slice(-50))
-    this.unsaved.add(key)
-    this.flushMarkers()
-  }
-
-  markFailure(tenant: string, count = 1) {
-    if (!isGuid(tenant)) return
-    const latest = this.failure(tenant)
-    const now = new Date().toISOString()
-    const elapsed = latest ? Date.parse(now) - Date.parse(latest.first) : Infinity
-    const before = elapsed >= 0 && elapsed <= 3600000 ? latest : undefined
-    this.persistFailure(tenant, { source: 'desktop', first: before?.first ?? now, last: now, count: (before?.count ?? 0) + count })
-  }
-
+  failure(tenant: string) { return this.failureRanges(tenant).at(-1) }
   recordingFailed(tenant: string) { return !!this.failure(tenant) }
+  markFailure(tenant: string, count = 1) {
+    if (isGuid(tenant)) this.facts.gap(tenant.toLowerCase(), "desktop", count)
+  }
 
-  acknowledgeFailure(tenant: string, notice: RecordingFailure) {
-    if (!['desktop', 'windows-service'].includes(notice?.source)) return
-    const current = this.failureRanges(tenant, notice.source).find(item => item.first === notice.first)
-    if (current && current.last === notice.last && current.count === notice.count) this.persistFailure(tenant, { ...current, acknowledged: true })
+  accept(tenant: string, ids: string[]) {
+    const actor = this.bind(tenant)?.user ?? this.options.actor?.(tenant)
+    if (!actor || !Array.isArray(ids)) throw Error()
+    this.facts.accept(tenant, ids, actor.email || actor.name || actor.id)
   }
 
   private isolateDamage() {
@@ -211,73 +178,35 @@ export class AuditSink {
       quarantineDamagedEvents((account, tenant) => {
         const owner = account.startsWith(LOCAL_STORAGE_PREFIX) ? account.slice(LOCAL_STORAGE_PREFIX.length) :
           account.startsWith(awaitingStorage) ? account.slice(awaitingStorage.length) : tenant
-        if (owner && (!tenant || owner === tenant)) this.markFailure(owner)
+        if (owner && isGuid(owner) && (!tenant || owner === tenant)) this.facts.gap(owner, "queue", 1)
+        else this.facts.gap("device", "device", account ? 1 : null)
       })
     } catch { warning() }
   }
 
-  private readonly lastPending = new Map<string, number>()
-
-  retireService(tenant: string) {
-    if (!this.options.retireService) throw new Error('Service unavailable')
-    this.options.retireService(tenant.toLowerCase())
+  observeCloud(tenant: string, account: string, status: CloudBackupStatus) {
+    return this.facts.cloud(tenant.toLowerCase(), async linked => linked === account ? status : null)
   }
 
-  private async cloudCoverage(tenant: string, read?: (account: string) => Promise<Partial<CloudBackupStatus> | null>) {
-    const key = 'audit.cloudQueue.' + tenant
-    try {
-      const setup = JSON.parse(this.options.store?.get('renderer.tenuvault_cloud_backup_' + tenant) ?? 'null')
-      if (setup?.tenantId?.toLowerCase() !== tenant || setup.linked !== true) return {}
-      const cloud = await read?.(setup.storageAccount).catch(() => null) ?? null
-      if (cloud && cloud.auditPending !== undefined && !cloud.auditStatusUnavailable && !cloud.auditScanIncomplete && !cloud.auditOlderUnchecked) {
-        this.options.store?.set(key, JSON.stringify({ cloudConfirmed: new Date().toISOString(),
-          cloudPrevious: cloud.auditPending + (cloud.auditOlderPending ?? 0) + Number(!!cloud.auditReceiptFailed) }))
-        return { cloud }
-      }
-      const previous = JSON.parse(this.options.store?.get(key) ?? '{}')
-      return { cloud, cloudConfirmed: previous.cloudConfirmed as string | undefined, cloudPrevious: previous.cloudPrevious as number | undefined }
-    } catch { return { cloud: null } }
-  }
-
-  async coverage(tenant: string, filter: AuditLogFilter, local: boolean, readCloud?: (account: string) => Promise<Partial<CloudBackupStatus> | null>) {
-    tenant = tenant.toLowerCase()
-    const cloud = this.cloudCoverage(tenant, readCloud)
-    const status = await this.options.serviceStatus?.(tenant).catch(() => null)
-    const serviceUse = this.options.serviceUse?.(tenant)
-    const servicePending = status === undefined && !serviceUse ? undefined :
-      typeof status?.auditPending === 'number' && Number.isSafeInteger(status.auditPending) && status.auditPending >= 0 ? status.auditPending : null
-    let pendingCount: number | null = null
-    try {
-      pendingCount = this.countPending(queuedAccounts(), entry => entry.user.tenantId?.toLowerCase() === tenant &&
-        Date.parse(entry.timestamp) >= (filter.startDate?.getTime() ?? 0) && Date.parse(entry.timestamp) <= (filter.endDate?.getTime() ?? Infinity))
-    } catch { /* Report unknown. */ }
+  async coverage(tenant: string, local: boolean, readCloud?: (account: string) => Promise<Partial<CloudBackupStatus> | null>) {
     const id = tenant.toLowerCase()
-    if (typeof servicePending === 'number') this.lastPending.set(id, servicePending)
-    const lastServicePending = servicePending === null ? serviceUse?.count ?? this.lastPending.get(id) : undefined
-    for (const row of status?.auditFailures ?? []) this.mergeServiceFailure(tenant, row)
-    return { ...await cloud, serviceUse, serviceLatest: status?.auditLatest, pendingCount, servicePending, lastServicePending, serviceCopiedAt: local ? this.serviceCopy(tenant) : undefined,
-      serviceIncomplete: local && this.serviceIncomplete(tenant), failures: await this.failures(tenant, filter, status?.auditFailure) }
-  }
-
-  private mergeServiceFailure(tenant: string, latest: RecordingFailure) {
-    const saved = this.failureRanges(tenant, 'windows-service').find(row => row.first === latest.first)
-    if (!saved || latest.last > saved.last || latest.count > saved.count) {
-      this.persistFailure(tenant, { source: 'windows-service', count: latest.count, first: latest.first, last: latest.last })
-    }
-  }
-
-  async failures(tenant: string, filter: AuditLogFilter, reported?: RecordingFailure) {
-    try {
-      const latest = reported ?? await this.options.serviceFailure?.(tenant)
-      if (latest) this.mergeServiceFailure(tenant, latest)
-    } catch { /* Retain the last known service notice when the service is unreachable. */ }
-    return [...this.failureRanges(tenant), ...this.failureRanges(tenant, 'windows-service')].filter((item): item is RecordingFailure =>
-      !!item && Date.parse(item.last) >= (filter.startDate?.getTime() ?? 0) && Date.parse(item.first) <= (filter.endDate?.getTime() ?? Infinity))
+    this.isolateDamage()
+    const cloud = this.facts.cloud(id, readCloud)
+    const status = await this.options.serviceStatus?.(id).catch(() => null)
+    const use = this.facts.service(id)
+    let pendingCount: number | null = null
+    try { pendingCount = this.pendingForTenant(id) } catch { /* No current count. */ }
+    let copy
+    try { copy = this.options.serviceCopy?.(id) } catch { /* No confirmed copy. */ }
+    const service = use && { firstSeen: use.firstSeen, confirmed: use.confirmed, waiting: use.waiting, connected: use.connected,
+      readable: !!status && use.readable, newestEntry: use.newestEntry,
+      lastCopy: local ? copy && Date.parse(copy) <= Date.now() ? copy : null : undefined }
+    return { pendingCount, service, cloud: await cloud, knownGaps: this.facts.gaps(id) }
   }
 
   async record(binding: AuditBinding, input: CreateAuditLogInput, stamp?: { id: string; timestamp: string },
     reportFailure = () => this.markFailure(binding.tenantId)): Promise<void> {
-    this.flushMarkers()
+    this.facts.flush()
     const entry = this.entry(binding, input, stamp)
     const checkpoint = { binding: { ...binding, user: entry.user }, entry }
     if (isBackupCheckpoint(entry) && entry.job?.status === 'uncertain' && entry.job.reason === 'WRITE_UNCONFIRMED') {
@@ -499,7 +428,7 @@ export class AuditSink {
   }
 
   async retry(all = false): Promise<void> {
-    this.flushMarkers()
+    this.facts.flush()
     if (this.retrying) return
     this.retrying = true
     this.isolateDamage()
@@ -569,12 +498,6 @@ export class AuditSink {
 
   pending(tenant: string, producer: AuditJob['producer']): number {
     return this.countPending(queuedAccounts(), entry => entry.user.tenantId === tenant.toLowerCase() && entry.job?.producer === producer)
-  }
-
-  serviceCopy(tenant: string) { return this.options.serviceCopy?.(tenant.toLowerCase()) }
-
-  serviceIncomplete(tenant: string) {
-    return !!this.options.store?.get('audit.serviceIncomplete.' + tenant)
   }
 
   pendingForTenant(tenant: string): number {

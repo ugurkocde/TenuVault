@@ -1,5 +1,5 @@
 import { cloudAuditReader } from "../../../../../main/api/audit-cloud"
-import { auditCompleteness } from "../../../../../main/api/audit-completeness"
+import { auditCoverage } from "../../../../../main/api/audit-coverage"
 import { LOCAL_STORAGE_PREFIX } from "../../../../../shared/constants"
 import { isGuid } from "../../../../../shared/security"
 import { known, say, sayLocale } from "../../../../../shared/localize"
@@ -60,7 +60,7 @@ function actorText(log: AuditLogEntry): string {
   return actor === 'Not recorded' ? say("Not recorded") : actor
 }
 
-function generatePDFContent(logs: AuditLogEntry[], completeness: string): string {
+function generatePDFContent(logs: AuditLogEntry[], coverage: string): string {
   // For now, return a simple HTML that can be converted to PDF client-side
   // In production, you might want to use a proper PDF generation library
   const html = `
@@ -90,7 +90,7 @@ function generatePDFContent(logs: AuditLogEntry[], completeness: string): string
         <p>${escape(say("Generated: {{time}}", { time: new Date().toISOString() }))}</p>
         <p>${escape(say("Total Records: {{count}}", { count: logs.length }))}</p>
         <p>${escape(known(OWN_OPERATION_NOTICE))}</p>
-        <p>${escape(completeness)}</p>
+        <h2>Coverage</h2><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${escape(coverage)}</pre>
       </div>
       <table>
         <thead>
@@ -184,7 +184,7 @@ export async function POST(request: NextRequest) {
     const excluded = new Set<string>()
     storageService.reportReadGaps = true
     const logs = await storageService.queryAllLogs(auditFilter, excluded)
-    const coverage = await mainAuditSink()?.coverage(tenantId, auditFilter, local, cloudAuditReader(tenantId, storageAccountName, accessToken))
+    const coverage = await mainAuditSink()?.coverage(tenantId, local, cloudAuditReader(tenantId, storageAccountName, accessToken))
     const meta = { tenantId, exportedAt: new Date().toISOString(), filter: auditFilter, unassignedCount: excluded.size,
       ...storageService.auditRead, ...(coverage ?? { pendingCount: storageService.pendingCount(tenantId) }) }
 
@@ -207,7 +207,7 @@ export async function POST(request: NextRequest) {
         break
 
       case 'pdf':
-        content = generatePDFContent(logs.map(redactAuditEntry), auditCompleteness(logs, meta, 'pdf').completeness)
+        content = generatePDFContent(logs.map(redactAuditEntry), JSON.stringify(auditCoverage(logs, meta), null, 2))
         contentType = 'text/html' // Return HTML for client-side PDF generation
         filename = `audit-logs-${new Date().toISOString().split('T')[0]}.html`
         break

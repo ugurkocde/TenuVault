@@ -1,69 +1,112 @@
 import { expect, it } from "vitest"
-import { auditCompleteness, summarizeSources } from "../src/main/api/audit-completeness"
-import { auditExportCSV, auditExportJSON } from "../src/portal/lib/audit/export"
-import { auditSources, type AuditSources } from "../src/shared/audit-coverage"
+import { AuditSink } from "../src/main/api/audit-sink"
+import { auditCoverage, saveCloudLink } from "../src/main/api/audit-coverage"
+import { auditActions } from "../src/shared/audit-coverage"
+import { memoryStore } from "./helpers"
+import { auditExportJSON, auditExportCSV } from "../src/portal/lib/audit/export"
+import { setAuditOutboxStore } from "../src/portal/lib/audit/outbox"
 
-const tenantId = "11111111-1111-1111-1111-111111111111"
-const day = 86400000
-const now = Date.parse("2026-09-24T12:00:00Z")
-const iso = (offset: number) => new Date(now + offset * day).toISOString()
-const meta = { tenantId, exportedAt: iso(0), pendingCount: 0, filter: { startDate: new Date(iso(-7)), endDate: new Date(iso(1)) } }
+const tenant = "11111111-1111-1111-1111-111111111111"
+const time = "2026-09-10T00:00:00.000Z"
+const later = "2026-09-11T00:00:00.000Z"
+const base = { desktopWaiting: 0, unassignedExcluded: 0, incompleteDetails: 0, unreadableFiles: 0, knownGaps: [],
+  notice: "TenuVault lists what it knows about missing entries. It does not certify that this export is complete." }
+function setup() {
+  const store = memoryStore()
+  setAuditOutboxStore(store)
+  let pending = 0
+  const sink = new AuditSink({ store, bind: () => undefined, transport: async () => { throw Error() },
+    actor: () => ({ id: "operator", name: "Alex", email: "" }) })
+  const read = async () => auditCoverage([], await sink.coverage(tenant, true, async () => ({ auditPending: pending })))
+  return { store, sink, read, waiting: (n: number) => pending = n }
+}
+it("keeps all gaps and current backlog in past exports, even after acceptance", async () => {
+  const { sink, read, store, waiting } = setup()
+  expect(await read()).toEqual(base)
+  sink.markFailure(tenant)
+  store.set("renderer.tenuvault_cloud_backup_" + tenant, JSON.stringify({ tenantId: tenant, linked: true, storageAccount: "shared" }))
+  waiting(3)
+  const facts = await read()
+  expect(auditActions(facts)).toEqual(["cloud", "accept"])
+  const meta = { ...await sink.coverage(tenant, true, async () => ({ auditPending: 3 })), tenantId: tenant, exportedAt: later, filter: { endDate: new Date(0) } }
+  const block = JSON.parse(auditExportJSON([], meta)).Coverage
+  expect(block).toEqual({ ...base, cloud: { linked: true, confirmed: expect.any(String), waiting: 3, readable: true }, knownGaps: facts.knownGaps })
+  expect(auditExportCSV([], meta)).toContain(JSON.stringify(block).replaceAll('"', '""'))
+  waiting(0)
+  expect(auditActions(await read())).toEqual(["accept"])
+  sink.accept(tenant, [facts.knownGaps[0]!.id])
+  const accepted = await sink.coverage(tenant, true, async () => ({ auditPending: 0 }))
+  expect(auditActions(auditCoverage([], accepted))).toEqual([])
+  expect(JSON.parse(auditExportJSON([], { ...meta, ...accepted })).Coverage.knownGaps).toEqual([
+    { ...facts.knownGaps[0], accepted: { by: "Alex", at: expect.any(String) } }])
+  sink.markFailure(tenant)
+  expect((await read()).knownGaps).toHaveLength(2)
+})
+it("retains three waiting on unlink and never labels it a live queue", async () => {
+  const { store, read, waiting } = setup()
+  const key = "renderer.tenuvault_cloud_backup_" + tenant
+  store.set(key, JSON.stringify({ tenantId: tenant, linked: true, storageAccount: "shared" }))
+  waiting(3)
+  const cloud = (await read()).cloud!
+  store.delete(key)
+  const result = await read()
+  expect(result).toEqual({ ...base, cloud: { ...cloud, linked: false, readable: false }, knownGaps: [
+    { id: expect.any(String), source: "cloud", count: 3, noticed: expect.any(String), range: null }] })
+  expect(auditActions(result)).toEqual(["accept"])
+  expect(await read()).toEqual(result)
+})
+it("uses the current profile copy, ignores future dates and never expires a copy by age", () => {
+  const service = { firstSeen: time, confirmed: later, waiting: 0, connected: true, readable: true, newestEntry: time, lastCopy: time }
+  const actions = (lastCopy: string | null, newestEntry = time) => auditActions({ ...base, service: { ...service, lastCopy, newestEntry } })
+  expect(actions(time)).toEqual([])
+  expect(actions(null)).toEqual(["copy"])
+  expect(actions(time, later)).toEqual(["copy"])
+  expect(actions(later, later)).toEqual([])
+  expect(auditActions({ ...base, service: { ...service, connected: false } })).toEqual([])
+})
+it("ignores an unreadable fact record", async () => {
+  const { store, read } = setup()
+  store.set("audit.cloudQueue." + tenant, "{")
+  expect(await read()).toEqual(base)
+})
 
-it.each(["before", "overlap", "after", "running"])("checks every source, state and output for %s", period => {
-  const filter = { startDate: new Date(iso(period === "before" ? -8 : period === "after" ? -1 : -4)),
-    endDate: new Date(iso(period === "before" ? -5 : period === "running" ? 1 : 0)) }
-  for (const key of auditSources) for (const state of ["notUsed", "complete", "unknown", "gap"] as const) {
-    const sources = Object.fromEntries(auditSources.map(source => [source, { state: "notUsed" }])) as AuditSources
-    sources[key] = { state, count: 2, first: iso(-3), last: iso(-2) }
-    const gap = ["unknown", "gap"].includes(state) && ["overlap", "running"].includes(period)
-    for (const output of ["page", "mcp", "json", "csv", "pdf"] as const) {
-      const result = summarizeSources(sources, { ...meta, filter }, output)
-      expect(result.gaps, [key, state, period, output].join("/")).toBe(gap)
-      expect(result.completeness.includes("may be incomplete")).toBe(gap)
-    }
+it("remembers a cloud link replaced between reads and reports a first run as unknown", async () => {
+  const { store, sink } = setup()
+  const key = "renderer.tenuvault_cloud_backup_" + tenant
+  const link = (storageAccount: string) => saveCloudLink(store, key, JSON.stringify({ tenantId: tenant, linked: true, storageAccount }))
+  link("one")
+  const read = async () => auditCoverage([], await sink.coverage(tenant, false))
+  const first = await read()
+  expect(first).toEqual({ ...base, cloud: { linked: true, readable: false, confirmed: null, waiting: null } })
+  expect(auditActions(first)).toEqual([])
+  await sink.coverage(tenant, false, async () => ({ auditPending: 3 }))
+  link("two")
+  const next = await read()
+  expect(next).toEqual({ ...first, knownGaps: [{ id: expect.any(String), source: "cloud", count: 3, noticed: expect.any(String), range: null }] })
+  expect(auditActions(next)).toEqual(["accept"])
+})
+it("preserves every quarantined desktop queue and shows unattributed damage to each tenant", async () => {
+  const { store, sink } = setup()
+  for (const raw of ["{one", "{two"]) {
+    store.set("audit.pending-events", raw)
+    await sink.retry()
+  }
+  expect(store.keys().filter(key => key.includes(".quarantine.")).map(key => store.get(key))).toEqual(["{one", "{two"])
+  for (const id of [tenant, "22222222-2222-2222-2222-222222222222"]) {
+    const block = auditCoverage([], await sink.coverage(id, true))
+    expect(block).toEqual({ ...base, knownGaps: [1, 2].map(() => ({
+      id: expect.any(String), source: "device", count: null, noticed: expect.any(String), range: null })) })
+    expect(auditActions(block)).toEqual(["accept"])
+    sink.accept(id, block.knownGaps.map(row => row.id))
+    expect(auditActions(auditCoverage([], await sink.coverage(id, true)))).toEqual([])
   }
 })
 
-it.each([51, 52, 500])("keeps healthy Azure paging separate from gaps (%i)", count => {
-  const data = { ...meta, partialRead: count > 50 }
-  expect(auditCompleteness([], data, "page").gaps).toBe(false)
-  expect(auditCompleteness([], data, "mcp").completeness).toContain("Only part")
-  expect(auditCompleteness([], data, "page").moreEntries).toBe(true)
-})
-it("keeps healthy local, cloud, recent service copies and confirmed empty retired queues quiet", () => {
-  for (const setup of [{}, { cloud: { auditPending: 0 } }, { serviceCopiedAt: iso(-1 / 24), servicePending: 0 },
-    { servicePending: null, serviceUse: { first: iso(-3), last: iso(-2), confirmed: iso(-2), count: 0, connected: false } }]) {
-    expect(auditCompleteness([], { ...meta, ...setup }, "page").gaps).toBe(false)
-  }
-})
-it.each(["auditPending", "auditOlderPending", "auditOlderUnchecked", "auditScanIncomplete", "auditReceiptFailed", "auditStatusUnavailable"])("checks cloud %s and clears it after a healthy read", key => {
-  const data = { ...meta, cloud: { auditPending: 0, [key]: key.endsWith("Pending") ? 1 : true } }
-  expect(auditCompleteness([], data).gaps).toBe(true)
-  expect(auditCompleteness([], { ...meta, cloud: null }).sources.cloudQueue.state).toBe("unknown")
-  expect(auditCompleteness([], { ...meta, cloud: { auditPending: 0 } }).gaps).toBe(false)
-})
-it("keeps accepted service gaps in exports only for the affected period", () => {
-  const data = { ...meta, servicePending: null, serviceUse: { first: iso(-3), last: iso(-2), connected: false, retired: true } }
-  expect(auditCompleteness([], data, "page").gaps).toBe(false)
-  for (const text of [auditExportJSON([], data), auditExportCSV([], data)]) expect(text).toContain("This export may be incomplete")
-  expect(auditCompleteness([], { ...data, filter: { startDate: new Date(iso(-1)) } }).gaps).toBe(false)
-})
-it("warns for newer service entries and stale copies and clears after copying", () => {
-  for (const data of [{ serviceCopiedAt: iso(-2) }, { serviceCopiedAt: iso(-0.2), serviceLatest: iso(-0.1) }]) {
-    expect(auditCompleteness([], { ...meta, ...data }).gaps).toBe(true)
-    expect(auditCompleteness([], { ...meta, ...data, serviceCopiedAt: iso(0) }).gaps).toBe(false)
-  }
-})
-
-it("limits unknown service queue state to time since the last confirmation", () => {
-  const data = { ...meta, servicePending: null, serviceUse: { first: iso(-6), last: iso(-2), confirmed: iso(-4), count: 0, connected: false } }
-  expect(auditCompleteness([], { ...data, filter: { endDate: new Date(iso(-5)) } }).gaps).toBe(false)
-  expect(auditCompleteness([], data).gaps).toBe(true)
-  expect(auditCompleteness([], { ...data, filter: { startDate: new Date(iso(-1)) } }).gaps).toBe(false)
-})
-
-it("limits cloud receipt failures to the run date and does not hide older pending receipts", () => {
-  const data = { ...meta, cloud: { auditPending: 0, lastRunAt: iso(-12), auditReceiptFailed: true } }
-  expect(auditCompleteness([], data).gaps).toBe(false)
-  expect(auditCompleteness([], { ...data, cloud: { ...data.cloud, lastRunAt: iso(-1), auditOlderPending: 2 } }).gaps).toBe(true)
+it("imports earlier recording ranges once and keeps them after the profile restarts", async () => {
+  const { store, read } = setup()
+  store.set("audit.failure.desktop." + tenant, JSON.stringify([{ first: time, last: later, count: 2 }]))
+  const block = await read()
+  expect(block).toEqual({ ...base, knownGaps: [{ id: expect.any(String), source: "desktop", count: 2, noticed: time, range: { first: time, last: later } }] })
+  const restart = new AuditSink({ store: { ...store }, bind: () => undefined, transport: async () => { throw Error() } })
+  expect(auditCoverage([], await restart.coverage(tenant, false))).toEqual(block)
 })

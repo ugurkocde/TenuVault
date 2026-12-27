@@ -66,6 +66,8 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       return Buffer.concat([cipher.update(data.subarray(12, -16)), cipher.final()]).toString()
     },
   })
+  const auditInstance = state.get("audit.instance") ?? randomBytes(16).toString("hex")
+  if (!state.get("audit.instance")) state.set("audit.instance", auditInstance)
   const db = new DatabaseSync(join(root, "managed.sqlite"))
   if (Number(db.prepare("PRAGMA user_version").get()?.user_version) > MANAGED_SCHEMA) throw new Error("Unsupported service database")
   db.exec("PRAGMA auto_vacuum=FULL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS operations (actor TEXT, action TEXT, time TEXT DEFAULT CURRENT_TIMESTAMP)")
@@ -317,7 +319,7 @@ export function startWorker(tenant: string, root: string, serviceVersion: string
       })),
       savedKey, secondaryId: destinationId,
       destination: location?.kind === "folder" ? location.root : location ? "s3://" + location.bucket + "/" + location.prefix : undefined,
-      auditLatest: state.get("audit.latest") ?? undefined, auditFailures: audit.failures(),
+      auditInstance, auditLatest: state.get("audit.latest") ?? undefined, auditFailures: audit.failures(),
       recoveryFailed, auditFailure: audit.failure(), auditPending: audit.pending(), stagingPending,
       transferring: !!transfer, copies, pending: unfinishedCopies(copies),
       last: JSON.parse(state.get("last") ?? "null") ?? undefined, interrupted, running,

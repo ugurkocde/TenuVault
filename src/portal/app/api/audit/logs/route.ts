@@ -4,7 +4,7 @@ import { executionMetadata } from "../../../../../main/api/execution-metadata"
 import { LOCAL_STORAGE_PREFIX } from "../../../../../shared/constants"
 import { isGuid } from "../../../../../shared/security"
 import { mainAuditSink } from "../../../../../main/api/audit-sink"
-import { auditCompleteness } from "../../../../../main/api/audit-completeness"
+import { auditCoverage } from "../../../../../main/api/audit-coverage"
 import { pendingEvents, auditOutboxIsDurable } from "~/lib/audit/outbox"
 import { type NextRequest, NextResponse } from "next/server"
 import { AuditStorageService, AuditRangeError } from "~/lib/audit/storage"
@@ -64,15 +64,13 @@ export async function POST(request: NextRequest) {
     account = storageAccountName
     tenant = tenantId.toLowerCase()
     const mcp = executionMetadata.getStore()?.trigger === "mcp"
-    if (body.retireService || body.acknowledgeFailure) {
+    if (body.acceptGaps) {
       const sink = mainAuditSink()
       if (mcp || !sink) return NextResponse.json({ error: "Unavailable" }, { status: 403 })
-      if (body.retireService === true) {
-        const record = operationAudit(tenant, "Accept retired service gap")
-        record("started")
-        try { sink.retireService(tenant); record("succeeded", { count: 1 }) }
-        catch { record("refused"); return NextResponse.json({ error: "Unavailable" }, { status: 409 }) }
-      } else sink.acknowledgeFailure(tenant, body.acknowledgeFailure)
+      const record = operationAudit(tenant, "Accept audit gap")
+      record("started")
+      try { sink.accept(tenant, body.acceptGaps); record("succeeded", { count: body.acceptGaps.length }) }
+      catch { record("refused"); return NextResponse.json({ error: "Unavailable" }, { status: 409 }) }
       return NextResponse.json({ success: true })
     }
     // Get access token for Azure Storage
@@ -115,23 +113,21 @@ export async function POST(request: NextRequest) {
     }
 
     // Query logs
-    const queued = mcp ? null : await storageService.retryPending(tenantId)
+    const queued = mcp ? null : await storageService.retryPending(tenantId).catch(() => null)
     const excluded = new Set<string>()
     storageService.reportReadGaps = true
     const logs = await storageService.queryLogs(auditFilter, excluded)
-    const coverage = await mainAuditSink()?.coverage(tenant, auditFilter, local, cloudAuditReader(tenant, storageAccountName, accessToken)) ?? { pendingCount: queued }
-    const summary = auditCompleteness(logs, { tenantId: tenant, exportedAt: new Date().toISOString(), filter: auditFilter,
-      unassignedCount: excluded.size, ...storageService.auditRead, ...coverage }, mcp ? "mcp" : "page")
+    const coverage = await mainAuditSink()?.coverage(tenant, local, cloudAuditReader(tenant, storageAccountName, accessToken)) ?? { pendingCount: queued }
+    const Coverage = auditCoverage(logs, { unassignedCount: excluded.size, ...storageService.auditRead, ...coverage })
 
     return NextResponse.json({
       success: true,
       data: logs.map(redactAuditEntry),
       count: logs.length,
       canReadUnassigned: !mcp && !local,
-      pendingCount: coverage.pendingCount, ...summary,
-      ...("failures" in coverage ? { failures: coverage.failures, serviceCopiedAt: coverage.serviceCopiedAt } : {}),
+      Coverage,
       moreEntries: !mcp && Number.isSafeInteger(body.pageSize) && body.pageSize > 0
-        ? logs.length > body.pageSize : summary.moreEntries,
+        ? logs.length > body.pageSize : storageService.auditRead.partialRead,
       pendingDurable: auditOutboxIsDurable(),
       filter: auditFilter,
     })

@@ -72,10 +72,10 @@ describe('own-operation history exports', () => {
     const meta = { tenantId: TENANT, exportedAt: '2026-09-30T00:00:00Z', filter, pendingCount: 2 }
     const json = JSON.parse(auditExportJSON(history(), meta))
     expect(json).toMatchObject({ notice: OWN_OPERATION_NOTICE, tenantId: TENANT, count: 3 })
-    expect(json.completeness).toContain('2 recorded events are still waiting')
+    expect(json.Coverage.desktopWaiting).toBe(2)
     const csv = auditExportCSV(history(), { ...meta, pendingCount: null })
     expect(csv).toContain('not a complete Microsoft tenant audit')
-    expect(csv).toContain('could not be counted')
+    expect(csv).toContain('desktopWaiting""' + ':null')
     expect(csv).not.toContain(JWT)
   })
 })
@@ -107,7 +107,7 @@ describe('own-operation history routes', () => {
     storage(history())
     queueEvent('store', entry('pending'))
     const csv = await (await exportLogs(new NextRequest('http://tenuvault.internal/api/audit/export', { method: 'POST', body: body({ exportOptions: { format: 'csv', filter } }) }))).text()
-    expect(csv).toContain('1 recorded events are still waiting')
+    expect(csv).toContain('desktopWaiting"":1')
   })
 
   it('pages this tenant only in the history view', async () => {
@@ -179,9 +179,10 @@ it.each(["json", "csv"])("describes excluded and incomplete entries in %s", asyn
     method: "POST", body: body({ exportOptions: { format, filter } }),
   }))
   const text = await response.text()
-  expect(text).toContain("Unassigned entries excluded in this period: 1")
-  expect(text).toContain("Entries with incomplete details: 1")
-  expect(text).toContain("may be incomplete")
+  expect(text).toContain("Coverage")
+  expect(text).toMatch(/unassignedExcluded.{1,12}1/)
+  expect(text).toMatch(/incompleteDetails.{1,12}1/)
+  expect(text).toContain("does not certify")
 })
 
 it("keeps the original CSV columns after a blank line and normalizes success", () => {
@@ -191,49 +192,16 @@ it("keeps the original CSV columns after a blank line and normalizes success", (
   expect(csv.match(/Succeeded/g)).toHaveLength(2)
 })
 
-it.each([null, "2026-09-20T00:00:00.000Z", "2026-09-26T00:00:00.000Z"])("reports local service copy coverage through %s", serviceCopiedAt => {
-  const meta = { tenantId: TENANT, exportedAt: "2026-09-27T00:00:00Z", filter, pendingCount: 0, serviceCopiedAt }
-  for (const text of [auditExportCSV([], meta), auditExportJSON([], meta)]) {
-    expect(text).toContain(serviceCopiedAt ? "Service entries copied up to " + serviceCopiedAt : "Service entries not copied yet")
-    expect(text.includes("may be incomplete")).toBe(!serviceCopiedAt || Date.parse(serviceCopiedAt) < filter.endDate.getTime())
-  }
+it("returns the same Coverage for MCP and desktop without a verdict", async () => {
+  const { executionMetadata } = await import("../src/main/api/execution-metadata")
+  storage(history())
+  const read = async () => (await queryLogs(new NextRequest("http://tenuvault.internal/api/audit/logs", { method: "POST", body: body({ filter }) }))).json()
+  const page = await read()
+  const mcp = await executionMetadata.run({ trigger: "mcp" }, read)
+  expect(mcp.Coverage).toEqual({ ...page.Coverage, desktopWaiting: null })
+  expect(mcp.Coverage.unassignedExcluded).toBe(1)
+  expect(mcp).not.toHaveProperty("completeness")
 })
-
-it.each(["desktop", "service", "unknown", "never copied", "old copy", "recording", "unassigned", "details", "unreadable", "clean"])(
-  "reports %s consistently across the page, MCP, JSON, CSV and PDF", async source => {
-    const { AuditSink, setMainAuditSink } = await import("../src/main/api/audit-sink")
-    const { executionMetadata } = await import("../src/main/api/execution-metadata")
-    const { AuditStorageService } = await import("../src/portal/lib/audit/storage")
-    const local = source.includes("cop")
-    const fields = { storageAccountName: local ? "tvlocal-" + TENANT : "store" }
-    const rows = source === "unassigned" ? history() : [entry("mine")]
-    if (source === "details") rows[0]!.job = { detailsIncomplete: true } as AuditLogEntry["job"]
-    storage(rows)
-    if (source === "unreadable") vi.spyOn(AuditStorageService.prototype as unknown as { readLogBlob(): Promise<never> }, "readLogBlob").mockRejectedValue(new Error("offline"))
-    if (source === "desktop") queueEvent("elsewhere", entry("waiting"))
-    const sink = new AuditSink({ bind: () => undefined, transport: async () => { throw new Error() },
-      serviceStatus: async () => source === "unknown" ? null : { auditPending: source === "service" ? 3 : 0 },
-      serviceCopy: () => source === "old copy" ? "2025-01-01T00:00:00Z" : null })
-    if (source === "recording") {
-      vi.useFakeTimers()
-      vi.setSystemTime(new Date("2026-09-24T12:00:00Z"))
-      sink.markFailure(TENANT)
-      vi.useRealTimers()
-    }
-    setMainAuditSink(sink)
-    try {
-      const read = async () => (await queryLogs(new NextRequest("http://tenuvault.internal/api/audit/logs", { method: "POST", body: body({ ...fields, filter }) }))).json()
-      const page = await read()
-      const mcp = await executionMetadata.run({ trigger: "mcp" }, read)
-      expect(page.gaps).toBe(source !== "clean")
-      expect(page.completeness.includes("may be incomplete")).toBe(source !== "clean")
-      expect(mcp.completeness).toBe(page.completeness)
-      for (const format of ["json", "csv", "pdf"]) {
-        const response = await exportLogs(new NextRequest("http://tenuvault.internal/api/audit/export", { method: "POST", body: body({ ...fields, exportOptions: { format, filter } }) }))
-        expect(await response.text()).toContain(page.completeness.replace("This audit trail", "This export"))
-      }
-    } finally { setMainAuditSink(undefined); vi.restoreAllMocks() }
-  })
 
 it("reads the linked cloud status in page and exports and clears the notice after recovery", async () => {
   const { AuditSink, setMainAuditSink } = await import("../src/main/api/audit-sink")
@@ -249,13 +217,13 @@ it("reads the linked cloud status in page and exports and clears the notice afte
     : base(url, init))
   try {
     const read = async () => (await queryLogs(new NextRequest("http://tenuvault.internal/api/audit/logs", { method: "POST", body: body({ filter }) }))).json()
-    expect((await read()).sources.cloudQueue).toMatchObject({ state: "gap", count: 3 })
+    expect((await read()).Coverage.cloud).toMatchObject({ readable: true, waiting: 3 })
     for (const format of ["csv", "json", "pdf"]) {
       const result = await exportLogs(new NextRequest("http://tenuvault.internal/api/audit/export", { method: "POST", body: body({ exportOptions: { format, filter } }) }))
-      expect(await result.text()).toContain("Cloud audit delivery gaps: 3")
+      expect(await result.text()).toMatch(/waiting.{1,12}3/)
     }
     pending = 0
-    expect((await read()).gaps).toBe(false)
+    expect((await read()).Coverage.cloud.waiting).toBe(0)
   } finally { setMainAuditSink(undefined) }
 })
 
@@ -263,6 +231,6 @@ it.each([51, 52, 500])("reports more entries without inventing gaps in a healthy
   storage(Array.from({ length: count }, (_, index) => entry(String(index))))
   const result = await (await queryLogs(new NextRequest("http://tenuvault.internal/api/audit/logs", { method: "POST",
     body: body({ filter: { ...filter, limit: 51, offset: 0 }, pageSize: 50 }) }))).json()
-  expect(result.gaps).toBe(false)
+  expect(result.Coverage.knownGaps).toEqual([])
   expect(result.moreEntries).toBe(true)
 })

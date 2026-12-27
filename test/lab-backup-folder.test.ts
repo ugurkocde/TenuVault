@@ -124,7 +124,7 @@ it("copies service audit pages and roots once per operator without replacing con
     expect(await operator.list(account, container)).toHaveLength(2)
   }
   await put("foreign.json", { entries: [{ user: { tenantId: "foreign" } }] })
-  expect((await copyVerifiedBackups(stable, lab, keys, guard, account)).skipped).toBeGreaterThan(0)
+  expect((await copyVerifiedBackups(stable, lab, keys, guard, account)).auditSkipped).toBeGreaterThan(0)
   expect(await new LocalBlobStore(lab, keys).list(account, container)).toHaveLength(2)
 })
 

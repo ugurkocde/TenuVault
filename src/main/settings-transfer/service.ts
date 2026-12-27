@@ -1,3 +1,4 @@
+import { saveCloudLink } from "../api/audit-coverage"
 import { createHash, randomUUID } from "node:crypto"
 import { validRetentionTier } from "../../shared/backup-retention"
 import { describeCloudSchedule, parseCloudSetup, type CloudBackupConfig } from "../../shared/cloud-backup"
@@ -752,7 +753,7 @@ export class SettingsTransfer {
       items.push(this.item(`${prefix}cloudBackup`, "Cloud backup setup", describeCloud(current), config ? describeCloud(config) : "Not valid", !otherTenant && sameCloud(config, current), !config ? NOT_VALID : otherTenant ? "The cloud backup setup in the file belongs to another tenant." : null, {
         note: [fields, "A record of the Azure resources an Azure administrator created. Applying it changes nothing in Azure."].filter(Boolean).join(" "),
         state: current,
-        apply: () => void this.deps.store.set(cloudKey(tenantId), JSON.stringify(config)),
+        apply: () => saveCloudLink(this.deps.store, cloudKey(tenantId), JSON.stringify(config)),
       }))
     }
 

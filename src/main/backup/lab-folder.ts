@@ -59,12 +59,12 @@ export async function copyVerifiedBackups(source: string, target: string, keys: 
   if (!keys.length) throw new Error("Import the recovery key before copying backups.")
   const reader = new LocalBlobStore(source, keys, undefined, () => { throw new Error("The source backup folder is read-only.") })
   const writer = new LocalBlobStore(target, keys, undefined, guard)
-  let copied = 0, skipped = 0
+  let copied = 0, skipped = 0, auditSkipped = 0
   for (const entry of await readdir(source, { withFileTypes: true })) {
     if (!entry.isDirectory() || !/^tvlocal-[a-f0-9-]+$/i.test(entry.name)) continue
     const account = entry.name
     if (accountFilter && account !== accountFilter) continue
-    if (accountFilter) skipped += await copyServiceAudit(reader, writer, account)
+    if (accountFilter) auditSkipped += await copyServiceAudit(reader, writer, account)
     const verifiedLarge = new Set<string>()
     for (const container of [LARGE_BACKUP_CONTAINER, BACKUP_CONTAINER]) {
       if (!await reader.containerExists(account, container)) continue
@@ -122,7 +122,7 @@ export async function copyVerifiedBackups(source: string, target: string, keys: 
       }
     }
   }
-  return { copied, skipped }
+  return { copied, skipped, ...(auditSkipped ? { auditSkipped } : {}) }
 }
 
 

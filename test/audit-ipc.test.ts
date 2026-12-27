@@ -133,7 +133,7 @@ it.each([null, undefined, 2, 0])("only records a complete history copy with a co
     managed: { request: async () => ({ status: { account: "local", auditPending } }) },
     dialog: { showMessageBox: async (_: unknown, box: { detail: string }) => { messages.push(box.detail); return { response: 1 } } }, assertLocalFolderIdle: () => {}, importingArchive: false,
     localFolder: () => "folder", backupKeys: { existingKeyring: () => [] }, serviceCopyKey: () => "copy",
-    copyVerifiedBackups: async () => ({ copied: 1, skipped: 0 }),
+    copyVerifiedBackups: async () => ({ copied: 1, skipped: 1 }),
     appStore: { set: (key: string) => keys.push(key), delete: () => {} },
   })
   await invoke(id, { action: "history" })

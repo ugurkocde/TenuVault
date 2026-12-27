@@ -1,4 +1,4 @@
-import type { ServiceUse } from "../../shared/audit-coverage"
+import { auditFacts } from "../api/audit-coverage"
 import type { RecoveryPage } from "./copies"
 import { execFile } from "node:child_process"
 import type { KeyValueStore } from "../storage/secure-store"
@@ -25,11 +25,12 @@ export async function managedRequest(executable: string, tenant: string, request
 }
 
 export class ServiceDisconnected extends Error {}
+class GroupAccessLost extends ServiceDisconnected {}
 class ServiceUnavailable extends Error {}
 
 export function serviceFailure(code: unknown) {
   if (code === 3) return new ServiceDisconnected("This tenant's Windows service is not installed.")
-  if (code === 4) return new ServiceDisconnected("Access denied. Check Windows operator group membership.")
+  if (code === 4) return new GroupAccessLost("Access denied. Check Windows operator group membership.")
   if (code === 5) return new ServiceUnavailable(SERVICE_BUSY)
   const message = "Cannot reach the Windows service. Check the service status and try again."
   return code === 1 ? new ServiceUnavailable(message) : new Error(message)
@@ -58,40 +59,13 @@ export class ManagedConnections {
     return this.store.get(managedKey(tenant)) === "yes" || this.store.get("managed.used." + tenant.toLowerCase()) === "yes"
   }
 
-  serviceUse(tenant: string): ServiceUse | undefined {
-    const id = tenant.toLowerCase()
-    const saved = this.store.get("audit.serviceUse." + id)
-    if (!saved && !this.usedService(id)) return
-    const now = new Date().toISOString()
-    const connected = this.store.get(managedKey(id)) === "yes"
-    const use: ServiceUse = saved ? JSON.parse(saved) : { first: now, last: now, connected }
-    if (!saved) this.store.set("audit.serviceUse." + id, JSON.stringify(use))
-    return { ...use, connected }
-  }
-
-  retireService(tenant: string) {
-    const use = this.serviceUse(tenant)
-    if (!use || use.connected) throw new Error("Service is still connected")
-    this.store.set("audit.serviceUse." + tenant.toLowerCase(), JSON.stringify({ ...use, retired: true }))
-  }
-
-  private observe(tenant: string, status: ManagedStatus) {
-    const now = new Date().toISOString()
-    const previous = this.serviceUse(tenant)
-    const use: ServiceUse = { ...previous, first: previous?.first ?? now, last: now, connected: true,
-      retired: false, latest: status.auditLatest ?? previous?.latest }
-    if (typeof status.auditPending === "number" && Number.isSafeInteger(status.auditPending) && status.auditPending >= 0) {
-      use.confirmed = now
-      use.count = status.auditPending
-    }
-    this.store.set("audit.serviceUse." + tenant.toLowerCase(), JSON.stringify(use))
-  }
-
   private auditReads = new Map<string, Promise<ManagedStatus | null>>()
 
   async auditStatus(tenant: string, token: string | null) {
     const id = tenant.toLowerCase()
-    if (!this.serviceUse(id)) return undefined
+    if (!this.usedService(id)) return undefined
+    const facts = auditFacts(this.store)
+    if (!facts.service(id) && this.store.get(managedKey(id)) === "yes") facts.observe(id, {})
     if (this.store.get(managedKey(id)) !== "yes") return null
     let read = this.auditReads.get(id)
     if (!read) {
@@ -105,9 +79,9 @@ export class ManagedConnections {
     } finally { clearTimeout(timer) }
   }
 
-  disconnect(tenant: string) {
+  disconnect(tenant: string, denied = false) {
     if (this.store.get(managedKey(tenant)) === "yes") {
-      this.serviceUse(tenant)
+      auditFacts(this.store).disconnect(tenant.toLowerCase(), denied)
       this.store.set("managed.used." + tenant.toLowerCase(), "yes")
     }
     if (this.setup?.tenant === tenant.toLowerCase()) this.setup = undefined
@@ -127,10 +101,10 @@ export class ManagedConnections {
       const status = result.status
       if (!compatibleService(status)) throw new Error("Incompatible Windows service. Run Install-TenuVaultService.ps1 with -Update.")
       status.desktopVersion = this.desktopVersion
-      try { this.observe(tenant, status) } catch { /* Do not block a service operation on local recording. */ }
+      try { auditFacts(this.store).observe(tenant.toLowerCase(), status) } catch { /* Do not block a service operation on local recording. */ }
       return result
     } catch (error) {
-      if (error instanceof ServiceDisconnected) this.disconnect(tenant)
+      if (error instanceof ServiceDisconnected) this.disconnect(tenant, error instanceof GroupAccessLost)
       throw error
     }
   }

@@ -132,17 +132,13 @@ it("retains scoped recording failures across restart and acknowledgement without
   setMainAuditSink(restart())
   operationAudit(tenantId, "Change schedule")("succeeded")
   const sink = restart()
-  const failures = await sink.failures(tenantId, {})
-  expect(failures).toMatchObject([{ count: 1, source: "desktop" }])
-  expect(await sink.failures(tenantId, { endDate: new Date(0) })).toEqual([])
-  expect(await sink.failures("22222222-2222-2222-2222-222222222222", {})).toEqual([])
-  sink.acknowledgeFailure(tenantId, failures[0]!)
-  const after = await restart().failures(tenantId, {})
-  expect(after[0]?.acknowledged).toBe(true)
-  const meta = { tenantId, exportedAt: new Date().toISOString(), filter: {}, pendingCount: 0, failures: after }
+  const { knownGaps } = await sink.coverage(tenantId, false)
+  expect(knownGaps).toMatchObject([{ count: 1, source: "desktop" }])
+  expect((await sink.coverage("22222222-2222-2222-2222-222222222222", false)).knownGaps).toEqual([])
+  const meta = { tenantId, exportedAt: new Date().toISOString(), filter: { endDate: new Date(0) }, pendingCount: 0, knownGaps }
   for (const text of [auditExportCSV([], meta), auditExportJSON([], meta)]) {
-    expect(text).toContain(after[0]!.first)
-    expect(text).toContain("may be incomplete")
+    expect(text).toContain(knownGaps[0]!.noticed)
+    expect(text).toContain("does not certify")
   }
 })
 
@@ -181,15 +177,6 @@ it("counts an unbound operation once and retries an unsaved marker on subsequent
   expect(restart().failure(tenantId)?.count).toBe(1)
 })
 
-it("reports the last known service queue as stale when the next read times out", async () => {
-  let available = true
-  const sink = new AuditSink({ bind: () => undefined, transport: async () => { throw new Error() },
-    serviceStatus: async () => available ? { auditPending: 5 } : null })
-  expect((await sink.coverage(tenantId, {}, false)).servicePending).toBe(5)
-  available = false
-  expect(await sink.coverage(tenantId, {}, false)).toMatchObject({ servicePending: null, lastServicePending: 5 })
-})
-
 it("counts a setup operation once when both attempts to queue it fail", async () => {
   const { auditChange } = await import("../src/main/api/operation-audit")
   const sink = new AuditSink({ actor: () => ({ id: "operator", email: "", name: "Operator" }),
@@ -217,17 +204,21 @@ it("quarantines desktop damage by account and tenant and moves malformed queues 
   const other = "22222222-2222-2222-2222-222222222222"
   store.set("audit.pending-events", JSON.stringify({ shared: [{ user: { tenantId } }], other: [null] }))
   await sink.retry()
-  expect(sink.failure(tenantId)?.count).toBe(1)
-  expect(sink.failure(other)).toBeUndefined()
+  expect((await sink.coverage(tenantId, false)).knownGaps.map(gap => gap.source)).toEqual(["queue", "device"])
+  expect((await sink.coverage(other, false)).knownGaps.map(gap => gap.source)).toEqual(["device"])
   expect(pendingEvents("shared")).toEqual([])
   store.set("audit.pending-events", "{bad")
   await sink.retry()
-  expect(store.get("audit.pending-events.quarantine")).toBe("{bad")
+  store.set("audit.pending-events", "{bad2")
+  await sink.retry()
+  const gaps = (await sink.coverage(other, false)).knownGaps
+  expect(gaps.map(row => row.count)).toEqual([1, null, null])
+  expect(JSON.stringify(gaps)).not.toContain(tenantId)
   expect(sink.failure(other)).toBeUndefined()
   expect(pendingEvents("other")).toEqual([])
 })
 
-it("merges recording gaps within one hour and retains the newest fifty separate ranges", async () => {
+it("merges recording gaps within one hour and retains all separate ranges", async () => {
   const { memoryStore } = await import("./helpers")
   const store = memoryStore()
   const restart = () => new AuditSink({ store, bind: () => undefined, transport: async () => { throw new Error() } })
@@ -239,11 +230,9 @@ it("merges recording gaps within one hour and retains the newest fifty separate 
       sink.markFailure(tenantId)
       sink.markFailure(tenantId)
     }
-    const rows = await restart().failures(tenantId, {})
-    expect(rows).toHaveLength(50)
+    const rows = restart().failureRanges(tenantId)
+    expect(rows).toHaveLength(53)
     expect(rows.every(row => row.count === 2)).toBe(true)
-    const between = new Date(Date.now() - 3600000)
-    expect(await sink.failures(tenantId, { startDate: between, endDate: between })).toEqual([])
   } finally { vi.useRealTimers() }
 })
 
@@ -252,27 +241,30 @@ it("reads only linked tenant cloud queues and retains the confirmation on failur
   const store = memoryStore()
   const read = vi.fn(async () => ({ auditPending: 0 }))
   const sink = new AuditSink({ store, bind: () => undefined, transport: async () => { throw new Error() } })
-  expect((await sink.coverage(tenantId, {}, false, read)).cloud).toBeUndefined()
+  expect((await sink.coverage(tenantId, false, read)).cloud).toBeUndefined()
   expect(read).not.toHaveBeenCalled()
   store.set("renderer.tenuvault_cloud_backup_" + tenantId, JSON.stringify({ tenantId, linked: true, storageAccount: "store" }))
-  expect((await sink.coverage(tenantId, {}, false, read)).cloud).toMatchObject({ auditPending: 0 })
+  expect((await sink.coverage(tenantId, false, read)).cloud).toMatchObject({ waiting: 0, readable: true })
   read.mockRejectedValueOnce(new Error("offline"))
-  expect(await sink.coverage(tenantId, {}, false, read)).toMatchObject({ cloud: null, cloudPrevious: 0, cloudConfirmed: expect.any(String) })
+  expect(await sink.coverage(tenantId, false, read)).toMatchObject({ cloud: { readable: false, waiting: 0, confirmed: expect.any(String) } })
 })
 
-it("records retirement with the bound actor and refuses it through MCP", async () => {
+it("records acceptance with the bound actor and refuses it through MCP", async () => {
   const { POST } = await import("../src/portal/app/api/audit/logs/route")
   const { executionMetadata } = await import("../src/main/api/execution-metadata")
   const { NextRequest } = await import("../src/main/api/next-server-shim")
-  const retireService = vi.fn()
+
   vi.stubGlobal("fetch", async () => Response.json({ access_token: "mock" }))
-  setMainAuditSink(new AuditSink({ retireService, bind: tenant => ({ tenantId: tenant, storageAccountName: "store",
-    user: { id: "operator", name: "Operator", email: "" } }), transport: async () => { throw new Error("offline") } }))
+  const sink = new AuditSink({ bind: tenant => ({ tenantId: tenant, storageAccountName: "store",
+    user: { id: "operator", name: "Operator", email: "" } }), transport: async () => { throw new Error("offline") } })
+  setMainAuditSink(sink)
+  sink.markFailure(tenantId)
+  const gap = (await sink.coverage(tenantId, false)).knownGaps[0]!
   const run = () => POST(new NextRequest("http://tenuvault.internal/api/audit/logs", { method: "POST",
-    body: JSON.stringify({ tenantId, storageAccountName: "store", appId: "app", clientSecret: "test", retireService: true }) }))
+    body: JSON.stringify({ tenantId, storageAccountName: "store", appId: "app", clientSecret: "test", acceptGaps: [gap.id], by: "forged" }) }))
   expect((await executionMetadata.run({ trigger: "mcp" }, run)).status).toBe(403)
-  expect(retireService).not.toHaveBeenCalled()
+  expect((await sink.coverage(tenantId, false)).knownGaps[0]?.accepted).toBeUndefined()
   expect((await run()).status).toBe(200)
-  expect(retireService).toHaveBeenCalledWith(tenantId)
-  expect(pendingEvents("store").at(-1)).toMatchObject({ action: "Accept retired service gap", user: { id: "operator" } })
+  expect((await sink.coverage(tenantId, false)).knownGaps).toEqual([{ ...gap, accepted: { by: "Operator", at: expect.any(String) } }])
+  expect(pendingEvents("store").at(-1)).toMatchObject({ action: "Accept audit gap", user: { id: "operator" } })
 })

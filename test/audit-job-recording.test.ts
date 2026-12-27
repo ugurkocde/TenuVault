@@ -140,9 +140,9 @@ it("quarantines corrupt audit state and allows new audit events", async () => {
   local.set("audit.restore-receipts", '{"id":null}')
   const remote = storage()
   const sink = new AuditSink({ store: local, bind: () => binding, transport: async () => remote.service })
-  expect(local.get("audit.restore-jobs.quarantine")).toBe("{invalid")
-  expect(local.get("audit.restore-receipts.quarantine")).toBe('{"id":null}')
   expect(local.get("audit.restore-jobs")).toBeNull()
+  expect(local.get("audit.restore-receipts")).toBeNull()
+  expect(local.keys().filter(key => key.includes(".quarantine."))).toHaveLength(2)
   await sink.record(binding, input(job()))
   expect(remote.blobs.size).toBe(1)
 })
@@ -178,7 +178,7 @@ it("journals an App Backup preparation failure when the outbox cannot be written
   const logs = await auditLogs(new NextRequest("http://tenuvault.internal/api/audit/logs", {
     method: "POST", body: JSON.stringify({ tenantId, storageAccountName, appId: registration, clientSecret: "test" }),
   }))
-  expect(await logs.json()).toMatchObject({ success: true, pendingCount: 1 })
+  expect(await logs.json()).toMatchObject({ success: true, Coverage: { desktopWaiting: 1 } })
 
   outboxUnavailable = false
   const restarted = new AuditSink(options)

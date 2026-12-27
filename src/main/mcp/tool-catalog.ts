@@ -21,7 +21,7 @@ export const MCP_TOOL_DESCRIPTIONS = {
   diff_backups: "Compare two backup inventories and their redacted field changes.",
   what_changed_since_previous: "Compare a backup with the previous comparable backup for each folder.",
   compare_backup_with_live: "Compare up to 25 backed-up items with the live tenant.",
-  get_audit_log: "Read recorded TenuVault operations, coverage gaps and recent MCP activity. Unknown or waiting entries mean the history may be incomplete.",
+  get_audit_log: "Read recorded TenuVault operations, queue counts, known gaps across all dates and recent MCP activity.",
   preview_restore: "Preview what restoring up to 10 backed-up items would do, without changing anything.",
   request_restore: "Request a previewed restore. The admin must review it and verify on their device. Never interact with the prompt.",
   start_backup: "Request a backup. Only the saved scope can be auto-allowed. Leave device approval to the admin. Check progress with get_action_status and the returned jobId.",

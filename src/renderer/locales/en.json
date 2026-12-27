@@ -292,8 +292,8 @@
   "audit": {
     "unreadableFiles": "Files that could not be read: {{total}}",
     "recoveryFailed": "Entries still waiting after recovery: {{total}}",
-    "neverCopied": "Service entries not copied yet",
-    "copyUntil": "Service entries copied up to {{time}}",
+    "neverCopied": "This profile has never copied service history",
+    "copyUntil": "Last service history copy by this profile: {{time}}",
     "writeFailed": "Write failed",
     "sharedPolicy": "Change shared schedule and retention",
     "release": "Release license",
@@ -315,15 +315,10 @@
     "recordingFailed": "Recording failed. Some entries could not be queued.",
     "lastServicePending": "Last known count: {{total}}",
     "serviceWaiting": "Waiting in Windows service ({{total}})",
-    "unknownCoverage": "This audit trail may be incomplete",
-    "retireService": "Service retired, accept remaining gap",
     "openCloud": "Open cloud backup",
     "cloudQueue": "Cloud backup audit entries ({{total}})",
-    "includedUntil": "Service entries included up to {{time}}",
     "missingTenant": "Entries without a tenant ({{total}})",
-    "recoverBeforeCopy": "Service history still has waiting entries. Recover them before copying again.",
-    "acceptedRetirement": "Accepted retired service gap",
-    "acknowledgeFailed": "Could not acknowledge the recording failure.",
+    "acknowledgeFailed": "Could not accept this gap.",
     "serviceIncomplete": "Service history could not be fully copied. Check the recovery key and copy history again.",
     "recoverExplain": "Send undelivered entries to current storage? Each moved entry names its original account. A run may remain Uncertain.",
     "recoverService": "Recover waiting entries",
@@ -498,7 +493,19 @@
     "unattemptedInline": "unattempted",
     "uncertain": "Uncertain",
     "unchanged": "Unchanged",
-    "userInline": "user"
+    "userInline": "user",
+    "acceptGap": "Accept audit gap",
+    "accept": "Accept",
+    "knownGap": "Known gap",
+    "deviceDamage": "Damaged queue on this device",
+    "queueDamage": "Damaged queue entry",
+    "timeUnknown": "Time unknown",
+    "noticed": "Noticed {{time}}",
+    "acceptedBy": "Accepted by {{actor}} at {{time}}",
+    "cloudSource": "Cloud backup",
+    "linked": "Connected",
+    "statusUnavailable": "Status unavailable",
+    "disconnected": "Disconnected"
   },
   "backgroundTaskStore": {
     "theTaskFailed": "The task failed."
@@ -3054,21 +3061,7 @@
       "undoOpenintunebaselineRun": "Undo OpenIntuneBaseline run",
       "unexpectedError": "Unexpected error",
       "unknownUser": "Unknown user",
-      "cloudAuditDeliveryGaps": "Cloud audit delivery gaps: ",
-      "cloudBackupQueueUnknown": "Cloud backup queue unknown.",
-      "entriesWithIncompleteDetails": "Entries with incomplete details: ",
-      "eventsWaitingToBeSaved": "Events waiting to be saved could not be counted.",
-      "recordedEventsAreStillWaiting": "{{1}} recorded events are still waiting to be saved.",
-      "recordingFailed": "Recording failed: ",
-      "serviceEntriesCopiedUpTo": "Service entries copied up to ",
-      "serviceEntriesIncludedUpTo": "Service entries included up to ",
-      "serviceRetired": "Service retired.",
-      "serviceUnavailable": "Service unavailable",
-      "thisAuditTrailMayBe": "This audit trail may be incomplete.",
-      "unassignedEntriesExcludedInThis": "Unassigned entries excluded in this period: ",
-      "unreadableFiles": "Unreadable files: ",
-      "waitingInWindowsService": "Waiting in Windows service: ",
-      "windowsServiceQueueUnknown": "Windows service queue unknown."
+      "coverageNotice": "TenuVault lists what it knows about missing entries. It does not certify that this export is complete."
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "Copy encrypted service backups and audit entries for {{1}} to this profile?",
@@ -3281,13 +3274,13 @@
       "useThisFolder": "Use this folder",
       "useThisRecoveryKeyFor": "Use this recovery key for new backups?",
       "verifiedAndCopiedBackupFolders": "Verified and copied {{1}} backup folders. Skipped {{2}} unreadable or conflicting backups or files.",
-      "verifiedBackupFoldersSkippedUnreadable": "Verified {{1}} backup folders. Skipped {{2}} unreadable or conflicting folders or files.",
       "waitForThisBackupTo": "Wait for this backup to finish.",
       "windowsCertificatesAndManagedIdentities": "Windows certificates and managed identities are available on Windows.",
       "yourAccountCannotWriteTo": "Your account cannot write to the watcher's state container. It needs Storage Blob Data Contributor on the backup storage account, as New-TenuVaultStorage.ps1 grants.",
       "yourProxyAsksTenuvaultTo": "Your proxy asks TenuVault to sign in",
       "chooseRecoverWaitingEntriesBefore": "Choose Recover waiting entries before copying service history again.",
-      "refreshServiceStatusBeforeCopying": "Refresh service status before copying history again."
+      "refreshServiceStatusBeforeCopying": "Refresh service status before copying history again.",
+      "verifiedBackupFoldersSkippedBackup": "Verified {{1}} backup folders. Skipped {{2}} backup folders and {{3}} audit files."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "A device assignment includes this PC.",
@@ -4212,7 +4205,6 @@
       "yourComputersClockDiffersFrom": "Your computer's clock differs from Microsoft's time by about {{1}} hours. Old backups are kept until it is corrected."
     },
     "backupApi": {
-      "thisExportMayBeIncomplete": "This export may be incomplete.",
       "invalidPage": "Invalid page",
       "auditCapacityReservedForOperations": "Audit capacity reserved for operations",
       "aBackupFileCouldNot": "A backup file could not be read ({{1}})",
@@ -4251,7 +4243,6 @@
       "auditEventCouldNotBe": "Audit event could not be saved. Pending events are kept on this device and retried when audit history is refreshed.",
       "auditEventRequiresAValid": "Audit event requires a valid ID and timestamp",
       "auditEventSRemainUnsaved": "{{1}} audit event(s) remain unsaved and queued for retry",
-      "auditPartialPeriod": "Only part of this period was checked.",
       "auditHistoryIsUnavailableAn": "Audit history is unavailable: an event file could not be read ({{1}})",
       "auditHistoryIsUnavailableAnEvent": "Audit history is unavailable: an event file does not match its listing metadata",
       "auditJobExceedsTheDetail": "Audit job exceeds the detail page limit",
@@ -7318,8 +7309,7 @@
       "waitForActiveWorkTo": "Wait for active work to finish and try again.",
       "waitForTheCurrentTransfer": "Wait for the current transfer.",
       "windowsInstallationRequired": "Windows installation required",
-      "workerInitializationFailed": "Worker initialization failed",
-      "serviceIsStillConnected": "Service is still connected"
+      "workerInitializationFailed": "Worker initialization failed"
     },
     "mcp": {
       "aRestoreRequiresInApp": "A restore requires in-app approval.",

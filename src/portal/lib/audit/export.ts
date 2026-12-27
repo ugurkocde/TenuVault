@@ -1,4 +1,4 @@
-import { auditCompleteness } from "../../../main/api/audit-completeness"
+import { auditCoverage } from "../../../main/api/audit-coverage"
 import { csvCell } from '../../../shared/security'
 import { REDACTED, redactSecrets, redactText } from '../../../shared/compliance/export'
 import { auditId, projectEntry } from './projection'
@@ -47,18 +47,10 @@ export interface AuditExportMeta {
   /** Events recorded on this device that are not yet in storage, or null when unknown. */
   pendingCount: number | null
   unassignedCount?: number
-  failures?: import("./types").RecordingFailure[]
-  serviceUse?: import('../../../shared/audit-coverage').ServiceUse
-  serviceLatest?: string
-  cloud?: Partial<import('../../../shared/cloud-backup').CloudBackupStatus> | null
-  cloudConfirmed?: string
-  cloudPrevious?: number
-  servicePending?: number | null
-  lastServicePending?: number
+  knownGaps?: import("../../../shared/audit-coverage").KnownGap[]
+  service?: import("../../../shared/audit-coverage").AuditCoverage["service"]
+  cloud?: import("../../../shared/audit-coverage").AuditCoverage["cloud"]
   unreadable?: number
-  partialRead?: boolean
-  serviceIncomplete?: boolean
-  serviceCopiedAt?: string | null
 }
 
 function filterSummary(filter: AuditLogFilter) {
@@ -77,7 +69,7 @@ export function auditExportJSON(entries: AuditLogEntry[], meta: AuditExportMeta)
     tenantId: meta.tenantId.toLowerCase(),
     exportedAt: meta.exportedAt,
     filter: filterSummary(meta.filter),
-    ...auditCompleteness(entries, meta),
+    Coverage: auditCoverage(entries, meta),
     redaction: `Tokens, credentials, secrets, policy payloads and stack traces are replaced with ${REDACTED} or omitted.`,
     count: entries.length,
     logs: entries.map(redactAuditEntry),
@@ -98,7 +90,7 @@ export function auditExportCSV(entries: AuditLogEntry[], meta: AuditExportMeta):
     ['Notice', OWN_OPERATION_NOTICE],
     ['Tenant', meta.tenantId.toLowerCase()],
     ['Exported', meta.exportedAt],
-    ['Completeness', auditCompleteness(entries, meta, 'csv').completeness],
+    ['Coverage', JSON.stringify(auditCoverage(entries, meta))],
     ['Filters', JSON.stringify(filterSummary(meta.filter))],
     [],
     ['Timestamp', 'Operation', 'Event type', 'Actor', 'Affected scope', 'Outcome', 'Severity', 'Correlation ID', 'Details', 'Event ID'],

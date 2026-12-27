@@ -292,8 +292,8 @@
   "audit": {
     "unreadableFiles": "Okunamayan dosyalar: {{total}}",
     "recoveryFailed": "Kurtarmadan sonra bekleyen kayıtlar: {{total}}",
-    "neverCopied": "Hizmet kayıtları henüz kopyalanmadı",
-    "copyUntil": "Hizmet kayıtları {{time}} tarihine kadar kopyalandı",
+    "neverCopied": "Bu profil hizmet geçmişini hiç kopyalamadı",
+    "copyUntil": "Bu profilin son hizmet geçmişi kopyası: {{time}}",
     "writeFailed": "Yazma başarısız",
     "sharedPolicy": "Paylaşılan zamanlama ve saklamayı değiştir",
     "release": "Lisansı serbest bırak",
@@ -315,15 +315,10 @@
     "recordingFailed": "Kayıt başarısız. Bazı kayıtlar kuyruğa alınamadı.",
     "lastServicePending": "Bilinen son sayı: {{total}}",
     "serviceWaiting": "Windows hizmetinde bekleyen ({{total}})",
-    "unknownCoverage": "Bu denetim izi eksik olabilir",
-    "retireService": "Hizmet kullanımdan kaldırıldı, kalan boşluğu kabul et",
     "openCloud": "Bulut yedeklemesini aç",
     "cloudQueue": "Bulut yedeklemesi denetim kayıtları ({{total}})",
-    "includedUntil": "{{time}} tarihine kadar olan hizmet kayıtları dahil",
     "missingTenant": "Kiracısı olmayan kayıtlar ({{total}})",
-    "recoverBeforeCopy": "Hizmet kayıtları bekliyor. Yeniden kopyalamadan önce bunları kurtarın.",
-    "acceptedRetirement": "Kaldırılan hizmetin eksik kayıtları kabul edildi",
-    "acknowledgeFailed": "Kayıt hatası onaylanamadı.",
+    "acknowledgeFailed": "Bu boşluk kabul edilemedi.",
     "serviceIncomplete": "Hizmet geçmişi eksik. Kurtarma anahtarını kontrol edip yeniden kopyalayın.",
     "recoverExplain": "Bekleyen kayıtlar geçerli depoya gönderilsin mi? Taşınan kayıtlarda özgün hesap belirtilir. Çalışma durumu belirsiz kalabilir.",
     "recoverService": "Bekleyen kayıtları kurtar",
@@ -498,7 +493,19 @@
     "unattemptedInline": "denenmedi",
     "uncertain": "Belirsiz",
     "unchanged": "Değişmedi",
-    "userInline": "kullanıcı"
+    "userInline": "kullanıcı",
+    "acceptGap": "Denetim kaydı boşluğunu kabul et",
+    "accept": "Kabul et",
+    "knownGap": "Bilinen boşluk",
+    "deviceDamage": "Bu cihazdaki kuyruk hasarlı",
+    "queueDamage": "Hasarlı kuyruk kaydı",
+    "timeUnknown": "Saat bilinmiyor",
+    "noticed": "Fark edildi: {{time}}",
+    "acceptedBy": "{{actor}} tarafından {{time}} tarihinde kabul edildi",
+    "cloudSource": "Bulut yedeklemesi",
+    "linked": "Bağlı",
+    "statusUnavailable": "Durum alınamıyor",
+    "disconnected": "Bağlantı kesildi"
   },
   "backgroundTaskStore": {
     "theTaskFailed": "Görev başarısız oldu."
@@ -3054,21 +3061,7 @@
       "undoOpenintunebaselineRun": "OpenIntuneBaseline çalıştırmasını geri al",
       "unexpectedError": "Beklenmeyen hata",
       "unknownUser": "Bilinmeyen kullanıcı",
-      "cloudAuditDeliveryGaps": "Bulut denetimi teslimat eksikleri: ",
-      "cloudBackupQueueUnknown": "Bulut yedekleme kuyruğu bilinmiyor.",
-      "entriesWithIncompleteDetails": "Ayrıntıları eksik kayıtlar: ",
-      "eventsWaitingToBeSaved": "Kaydedilmeyi bekleyen olaylar sayılamadı.",
-      "recordedEventsAreStillWaiting": "{{1}} olay hâlâ kaydedilmeyi bekliyor.",
-      "recordingFailed": "Kayıt başarısız: ",
-      "serviceEntriesCopiedUpTo": "Hizmet kayıtlarının kopyalandığı son tarih: ",
-      "serviceEntriesIncludedUpTo": "Dahil edilen son hizmet kaydı tarihi: ",
-      "serviceRetired": "Hizmet kullanımdan kaldırıldı.",
-      "serviceUnavailable": "Hizmet kullanılamıyor",
-      "thisAuditTrailMayBe": "Bu denetim izi eksik olabilir.",
-      "unassignedEntriesExcludedInThis": "Bu dönemde hariç tutulan kiracısız kayıtlar: ",
-      "unreadableFiles": "Okunamayan dosyalar: ",
-      "waitingInWindowsService": "Windows hizmetinde bekleyen: ",
-      "windowsServiceQueueUnknown": "Windows hizmet kuyruğu bilinmiyor."
+      "coverageNotice": "TenuVault eksik kayıtlar hakkında bildiklerini listeler. Bu dışa aktarımın eksiksiz olduğunu onaylamaz."
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "{{1}} için şifreli hizmet yedekleri ve denetim kayıtları bu profile kopyalansın mı?",
@@ -3281,13 +3274,13 @@
       "useThisFolder": "Bu klasörü kullan",
       "useThisRecoveryKeyFor": "Bu kurtarma anahtarı yeni yedekler için kullanılsın mı?",
       "verifiedAndCopiedBackupFolders": "Doğrulanan ve kopyalanan yedekleme klasörleri: {{1}}. Atlanan okunamayan veya çakışan yedekler ya da dosyalar: {{2}}.",
-      "verifiedBackupFoldersSkippedUnreadable": "{{1}} yedek klasörü doğrulandı. Okunamayan veya çakışan {{2}} klasör ya da dosya atlandı.",
       "waitForThisBackupTo": "Bu yedeklemenin tamamlanmasını bekleyin.",
       "windowsCertificatesAndManagedIdentities": "Windows sertifikaları ve yönetilen kimlikler Windows'ta kullanılabilir.",
       "yourAccountCannotWriteTo": "Hesabınız izleyicinin durum kapsayıcısına yazamıyor. Hesabın yedek depolama hesabında, New-TenuVaultStorage.ps1 betiğinin verdiği Storage Blob Data Contributor rolüne ihtiyacı var.",
       "yourProxyAsksTenuvaultTo": "Ara sunucunuz TenuVault'tan oturum açmasını istiyor",
       "chooseRecoverWaitingEntriesBefore": "Hizmet geçmişini yeniden kopyalamadan önce Bekleyen kayıtları kurtar seçeneğini belirleyin.",
-      "refreshServiceStatusBeforeCopying": "Geçmişi yeniden kopyalamadan önce hizmet durumunu yenileyin."
+      "refreshServiceStatusBeforeCopying": "Geçmişi yeniden kopyalamadan önce hizmet durumunu yenileyin.",
+      "verifiedBackupFoldersSkippedBackup": "{{1}} yedekleme klasörü doğrulandı. {{2}} yedekleme klasörü ve {{3}} denetim dosyası atlandı."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Bir cihaz ataması bu bilgisayarı içeriyor.",
@@ -4212,7 +4205,6 @@
       "yourComputersClockDiffersFrom": "Bilgisayarınızın saati ile Microsoft'un saati arasında yaklaşık {{1}} saat fark var. Bu düzeltilene kadar eski yedekler tutulur."
     },
     "backupApi": {
-      "thisExportMayBeIncomplete": "Bu dışa aktarma eksik olabilir.",
       "invalidPage": "Geçersiz sayfa",
       "auditCapacityReservedForOperations": "Denetim kapasitesi işlemler için ayrıldı",
       "aBackupFileCouldNot": "Bir yedek dosyası okunamadı ({{1}})",
@@ -4251,7 +4243,6 @@
       "auditEventCouldNotBe": "Denetim olayı kaydedilemedi. Bekleyen olaylar bu cihazda tutulur ve denetim geçmişi yenilendiğinde yeniden denenir.",
       "auditEventRequiresAValid": "Denetim olayı için geçerli bir kimlik ve zaman damgası gerekir",
       "auditEventSRemainUnsaved": "{{1}} denetim olayı hâlâ kaydedilmedi ve yeniden denenmek üzere kuyrukta",
-      "auditPartialPeriod": "Bu dönemin yalnızca bir bölümü kontrol edildi.",
       "auditHistoryIsUnavailableAn": "Denetim geçmişi kullanılamıyor: bir olay dosyası okunamadı ({{1}})",
       "auditHistoryIsUnavailableAnEvent": "Denetim geçmişi kullanılamıyor: bir olay dosyası listeleme meta verileriyle eşleşmiyor",
       "auditJobExceedsTheDetail": "Denetim işi ayrıntı sayfası sınırını aşıyor",
@@ -7318,8 +7309,7 @@
       "waitForActiveWorkTo": "Etkin işlerin bitmesini bekleyin ve yeniden deneyin.",
       "waitForTheCurrentTransfer": "Geçerli aktarımı bekleyin.",
       "windowsInstallationRequired": "Windows yüklemesi gerekli",
-      "workerInitializationFailed": "Çalışan işlemi başlatılamadı",
-      "serviceIsStillConnected": "Hizmet hâlâ bağlı"
+      "workerInitializationFailed": "Çalışan işlemi başlatılamadı"
     },
     "mcp": {
       "aRestoreRequiresInApp": "Geri yükleme için uygulama içinde onay gerekir.",

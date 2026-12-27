@@ -292,8 +292,8 @@
   "audit": {
     "unreadableFiles": "Fichiers illisibles : {{total}}",
     "recoveryFailed": "Entrées en attente après récupération : {{total}}",
-    "neverCopied": "Entrées du service pas encore copiées",
-    "copyUntil": "Entrées du service copiées jusqu’au {{time}}",
+    "neverCopied": "Ce profil n’a jamais copié l’historique du service",
+    "copyUntil": "Dernière copie de l’historique du service par ce profil : {{time}}",
     "writeFailed": "Échec de l’écriture",
     "sharedPolicy": "Modifier la planification et la conservation partagées",
     "release": "Libérer la licence",
@@ -315,15 +315,10 @@
     "recordingFailed": "Échec de l’enregistrement. Certaines entrées n’ont pas pu être mises en attente.",
     "lastServicePending": "Dernier nombre connu: {{total}}",
     "serviceWaiting": "En attente dans le service Windows ({{total}})",
-    "unknownCoverage": "Cette piste d’audit peut être incomplète",
-    "retireService": "Service retiré, accepter les lacunes restantes",
     "openCloud": "Ouvrir la sauvegarde cloud",
     "cloudQueue": "Entrées d’audit de sauvegarde cloud ({{total}})",
-    "includedUntil": "Entrées du service incluses jusqu’au {{time}}",
     "missingTenant": "Entrées sans locataire ({{total}})",
-    "recoverBeforeCopy": "Des entrées du service sont en attente. Récupérez-les avant de refaire la copie.",
-    "acceptedRetirement": "Lacunes du service retiré acceptées",
-    "acknowledgeFailed": "Impossible de confirmer la prise en compte de l’échec d’enregistrement.",
+    "acknowledgeFailed": "Impossible d’accepter cette lacune.",
     "serviceIncomplete": "Historique du service incomplet. Vérifiez la clé de récupération et relancez la copie.",
     "recoverExplain": "Envoyer les entrées en attente au stockage actuel ? Chaque entrée déplacée indique le compte initial. Une exécution peut rester incertaine.",
     "recoverService": "Récupérer les entrées en attente",
@@ -498,7 +493,19 @@
     "unattemptedInline": "non tenté",
     "uncertain": "Incertain",
     "unchanged": "Inchangé",
-    "userInline": "utilisateur"
+    "userInline": "utilisateur",
+    "acceptGap": "Accepter une lacune du journal",
+    "accept": "Accepter",
+    "knownGap": "Lacune connue",
+    "deviceDamage": "File endommagée sur cet appareil",
+    "queueDamage": "Entrée de file endommagée",
+    "timeUnknown": "Heure inconnue",
+    "noticed": "Détectée le {{time}}",
+    "acceptedBy": "Acceptée par {{actor}} le {{time}}",
+    "cloudSource": "Sauvegarde cloud",
+    "linked": "Connecté",
+    "statusUnavailable": "État indisponible",
+    "disconnected": "Déconnecté"
   },
   "backgroundTaskStore": {
     "theTaskFailed": "La tâche a échoué."
@@ -3054,21 +3061,7 @@
       "undoOpenintunebaselineRun": "Annuler l'exécution OpenIntuneBaseline",
       "unexpectedError": "Erreur inattendue",
       "unknownUser": "Utilisateur inconnu",
-      "cloudAuditDeliveryGaps": "Lacunes de transmission de l’audit cloud : ",
-      "cloudBackupQueueUnknown": "État de la file de sauvegarde cloud inconnu.",
-      "entriesWithIncompleteDetails": "Entrées avec des détails incomplets : ",
-      "eventsWaitingToBeSaved": "Impossible de compter les événements en attente d’enregistrement.",
-      "recordedEventsAreStillWaiting": "{{1}} événements consignés sont toujours en attente d’enregistrement.",
-      "recordingFailed": "Échec de l’enregistrement : ",
-      "serviceEntriesCopiedUpTo": "Entrées du service copiées jusqu’au ",
-      "serviceEntriesIncludedUpTo": "Entrées du service incluses jusqu’au ",
-      "serviceRetired": "Service retiré.",
-      "serviceUnavailable": "Service indisponible",
-      "thisAuditTrailMayBe": "Cette piste d’audit peut être incomplète.",
-      "unassignedEntriesExcludedInThis": "Entrées sans locataire exclues sur cette période : ",
-      "unreadableFiles": "Fichiers illisibles : ",
-      "waitingInWindowsService": "En attente dans le service Windows : ",
-      "windowsServiceQueueUnknown": "État de la file du service Windows inconnu."
+      "coverageNotice": "TenuVault indique ce qu’il sait des entrées manquantes. Il ne certifie pas que cet export est complet."
     },
     "app": {
       "copyEncryptedServiceBackupsAnd": "Copier les sauvegardes chiffrées du service et les entrées du journal pour {{1}} dans ce profil ?",
@@ -3281,13 +3274,13 @@
       "useThisFolder": "Utiliser ce dossier",
       "useThisRecoveryKeyFor": "Utiliser cette clé de récupération pour les nouvelles sauvegardes ?",
       "verifiedAndCopiedBackupFolders": "Dossiers de sauvegarde vérifiés et copiés : {{1}}. Sauvegardes ou fichiers illisibles ou en conflit ignorés : {{2}}.",
-      "verifiedBackupFoldersSkippedUnreadable": "{{1}} dossiers de sauvegarde vérifiés. {{2}} dossiers ou fichiers illisibles ou en conflit ignorés.",
       "waitForThisBackupTo": "Attendez la fin de cette sauvegarde.",
       "windowsCertificatesAndManagedIdentities": "Les certificats Windows et les identités managées sont disponibles sous Windows.",
       "yourAccountCannotWriteTo": "Votre compte ne peut pas écrire dans le conteneur d'état du watcher. Il lui faut le rôle Storage Blob Data Contributor sur le compte de stockage des sauvegardes, tel que New-TenuVaultStorage.ps1 l'attribue.",
       "yourProxyAsksTenuvaultTo": "Votre proxy demande à TenuVault de se connecter",
       "chooseRecoverWaitingEntriesBefore": "Choisissez Récupérer les entrées en attente avant de recopier l’historique du service.",
-      "refreshServiceStatusBeforeCopying": "Actualisez l’état du service avant de recopier l’historique."
+      "refreshServiceStatusBeforeCopying": "Actualisez l’état du service avant de recopier l’historique.",
+      "verifiedBackupFoldersSkippedBackup": "{{1}} dossiers de sauvegarde vérifiés. {{2}} dossiers de sauvegarde et {{3}} fichiers d’audit ignorés."
     },
     "appBackup": {
       "aDeviceAssignmentIncludesThis": "Une affectation d'appareil inclut ce PC.",
@@ -4212,7 +4205,6 @@
       "yourComputersClockDiffersFrom": "L'horloge de votre ordinateur présente un écart d'environ {{1}} heures avec l'heure de Microsoft. Les anciennes sauvegardes sont conservées jusqu'à ce qu'elle soit corrigée."
     },
     "backupApi": {
-      "thisExportMayBeIncomplete": "Cet export peut être incomplet.",
       "invalidPage": "Page non valide",
       "auditCapacityReservedForOperations": "Capacité du journal réservée aux opérations",
       "aBackupFileCouldNot": "Un fichier de sauvegarde n'a pas pu être lu ({{1}})",
@@ -4251,7 +4243,6 @@
       "auditEventCouldNotBe": "L'événement d'audit n'a pas pu être enregistré. Les événements en attente sont conservés sur cet appareil et un nouvel essai a lieu lors de l'actualisation de l'historique d'audit.",
       "auditEventRequiresAValid": "L'événement d'audit nécessite un ID et un horodatage valides",
       "auditEventSRemainUnsaved": "Événements d'audit non enregistrés et en attente d'un nouvel essai : {{1}}",
-      "auditPartialPeriod": "Seule une partie de cette période a été vérifiée.",
       "auditHistoryIsUnavailableAn": "L'historique d'audit n'est pas disponible : un fichier d'événement n'a pas pu être lu ({{1}})",
       "auditHistoryIsUnavailableAnEvent": "L'historique d'audit n'est pas disponible : un fichier d'événement ne correspond pas aux métadonnées de sa liste",
       "auditJobExceedsTheDetail": "La tâche d'audit dépasse la limite de pages de détails",
@@ -7318,8 +7309,7 @@
       "waitForActiveWorkTo": "Attendez la fin des tâches actives et réessayez.",
       "waitForTheCurrentTransfer": "Attendez la fin du transfert en cours.",
       "windowsInstallationRequired": "Installation Windows requise",
-      "workerInitializationFailed": "Échec de l'initialisation du processus de travail",
-      "serviceIsStillConnected": "Le service est toujours connecté"
+      "workerInitializationFailed": "Échec de l'initialisation du processus de travail"
     },
     "mcp": {
       "aRestoreRequiresInApp": "Une restauration nécessite une approbation dans l'application.",

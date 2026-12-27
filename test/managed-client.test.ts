@@ -1,3 +1,6 @@
+import { auditFacts, auditCoverage } from "../src/main/api/audit-coverage"
+import { auditActions } from "../src/shared/audit-coverage"
+import { AuditSink } from "../src/main/api/audit-sink"
 import { randomUUID } from "node:crypto"
 import { it, expect, vi } from "vitest"
 import { ManagedConnections, managedKey, serviceFailure } from "../src/main/managed-backup/client"
@@ -81,21 +84,6 @@ it("reports long pipe contention as busy and permits a later read without discon
   } finally { vi.useRealTimers() }
 })
 
-it.each([3, 4])("preserves service history coverage across two exports around disconnect %i", async code => {
-  const store = memoryStore()
-  store.set(managedKey(tenant), "yes")
-  const client = new ManagedConnections(store, "", "1", async () => { throw serviceFailure(code) })
-  const { auditExportJSON } = await import("../src/portal/lib/audit/export")
-  const evidence = () => auditExportJSON([], { tenantId: tenant, filter: {}, exportedAt: new Date().toISOString(),
-    pendingCount: 0, serviceCopiedAt: client.usedService(tenant) ? null : undefined })
-  expect(evidence()).toContain("Service entries not copied yet")
-  await client.connectedStatus(tenant, null)
-  expect(store.get(managedKey(tenant))).toBeNull()
-  expect(evidence()).toContain("Service entries not copied yet")
-  expect(new ManagedConnections(store, "", "1").usedService(tenant)).toBe(true)
-  expect(client.usedService(randomUUID())).toBe(false)
-})
-
 it("shares one audit status read and returns unknown after three seconds", async () => {
   vi.useFakeTimers()
   try {
@@ -110,16 +98,43 @@ it("shares one audit status read and returns unknown after three seconds", async
   } finally { vi.useRealTimers() }
 })
 
-it.each([0, 3])("persists service use and last confirmed count %i after uninstall and restart", async count => {
+it.each([[3, 0], [3, 3], [4, 0]] as const)("disconnect %i after a full copy with %i waiting", async (code, count) => {
   const store = memoryStore()
   store.set(managedKey(tenant), "yes")
-  const status = { revision: 1, serviceVersion: "1", protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA, auditPending: count } as ManagedStatus
-  const client = new ManagedConnections(store, "", "1", async () => ({ status }))
-  await client.auditStatus(tenant.toUpperCase(), null)
-  expect(() => client.retireService(tenant)).toThrow()
-  client.disconnect(tenant)
-  const next = new ManagedConnections(store, "", "1")
-  expect(next.serviceUse(tenant)).toMatchObject({ connected: false, confirmed: expect.any(String), count })
-  next.retireService(tenant)
-  expect(next.serviceUse(tenant)?.retired).toBe(true)
+  const time = "2025-01-01T00:00:00.000Z"
+  let online = true
+  const client = new ManagedConnections(store, "", "1", async () => {
+    if (!online) throw serviceFailure(code)
+    return { status: { revision: 1, serviceVersion: "1", protocolVersion: MANAGED_PROTOCOL, schemaVersion: MANAGED_SCHEMA,
+      auditPending: count, auditLatest: time } as ManagedStatus }
+  })
+  const sink = new AuditSink({ store, bind: () => undefined, transport: async () => { throw Error() },
+    serviceStatus: id => client.auditStatus(id, null), serviceCopy: () => time })
+  const read = async () => auditCoverage([], await sink.coverage(tenant, true))
+  const before = await read()
+  expect(auditActions(before)).toEqual(count ? ["recover"] : [])
+  online = false
+  const after = await read()
+  const lost = code === 4 || count > 0
+  expect(after).toEqual({ ...before, service: { ...before.service, connected: false, readable: false },
+    knownGaps: lost ? [{ source: "service", count: code === 4 ? null : count, range: null, noticed: expect.any(String), id: expect.any(String) }] : [] })
+  expect(auditActions(after)).toEqual(lost ? ["accept"] : [])
+  expect(await read()).toEqual(after)
+})
+
+it("detects a replacement and keeps each operator's copy separate", async () => {
+  for (const copy of ["2025-02-01", "2099-01-01", null]) {
+    const store = memoryStore()
+    const facts = auditFacts(store)
+    facts.observe(tenant, { auditInstance: "a", auditPending: 3 })
+    facts.observe(tenant, { auditInstance: "b", auditPending: 0, auditLatest: "2025-01-01" })
+    const sink = new AuditSink({ store, bind: () => undefined, transport: async () => { throw Error() },
+      serviceStatus: async () => ({ auditPending: 0 }), serviceCopy: () => copy })
+    const block = auditCoverage([], await sink.coverage(tenant, true))
+    const copied = copy === "2025-02-01"
+    expect(block.service).toEqual({ connected: true, readable: true, firstSeen: expect.any(String), confirmed: expect.any(String),
+      waiting: 0, newestEntry: "2025-01-01", lastCopy: copied ? copy : null })
+    expect(block.knownGaps).toMatchObject([{ source: "service", count: 3 }])
+    expect(auditActions(block)).toEqual(copied ? ["accept"] : ["copy", "accept"])
+  }
 })
