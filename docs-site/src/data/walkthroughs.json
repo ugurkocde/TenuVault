@@ -623,6 +623,18 @@
       "transcriptMarkdown": "# Prepare a Backup Reader certificate\n\n**00:00:02.400** Find Backup Reader in Background backups.\n\n**00:00:06.200** Keep Certificate from TenuVault selected.\n\n**00:00:10.000** Create the certificate on this computer.\n\n**00:00:13.733** Save only the public certificate.\n\n**00:00:17.000** Share the .cer file with your Entra admin.\n\n**00:00:20.867** Include the setup request for your admin.\n\n**00:00:24.667** Enter the app ID returned by the script.\n\n**00:00:28.867** After admin approval, select Verify.\n",
       "videoSha256": "ea56f201d6143a1b774e20336c83dcfe52cb9b8c32bd8c2617d5b5a16f8cb345",
       "publishedAt": "2026-12-27T22:15:34.379Z"
+    },
+    {
+      "id": "FV-62",
+      "title": "Check Intune backup coverage",
+      "docsFile": "src/content/docs/backups/coverage.md",
+      "aspectRatio": "16:9",
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-62-coverage/e75e3cecb774e181/fv-62-coverage.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-62-coverage/e75e3cecb774e181/fv-62-coverage-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-62-coverage/e75e3cecb774e181/fv-62-coverage.vtt",
+      "transcriptMarkdown": "# Check Intune backup coverage\n\n**00:00:02.400** Open What’s covered in Backup & Restore.\n\n**00:00:06.133** Filter by Endpoint security.\n\n**00:00:09.300** Search for firewall policies.\n\n**00:00:12.467** Find the matching firewall feature.\n\n**00:00:15.867** Check whether the policy can be restored.\n\n**00:00:19.667** Reusable settings are restored first.\n",
+      "videoSha256": "e75e3cecb774e1817f55ebd44f536c2e73174ba587a7cc9f82d1402994437458",
+      "publishedAt": "2026-12-27T22:16:12.918Z"
     }
   ]
 }
