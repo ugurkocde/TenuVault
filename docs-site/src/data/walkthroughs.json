@@ -256,15 +256,15 @@
     },
     {
       "id": "FV-29",
-      "title": "Review governance posture and baseline scores",
+      "title": "Investigate a baseline score",
       "docsFile": "src/content/docs/governance.md",
       "aspectRatio": "16:9",
-      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-29-governance-scores/54e7b049a4ced338/fv-29-governance-scores.mp4",
-      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-29-governance-scores/54e7b049a4ced338/fv-29-governance-scores-poster.png",
-      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-29-governance-scores/54e7b049a4ced338/fv-29-governance-scores.vtt",
-      "transcriptMarkdown": "# Review governance posture and baseline scores\n\n**00:00:04.000** In Governance, the overview shows the latest score, open findings, accepted deviations and standards, each with its source.\n\n**00:00:20.867** Needs attention lists what to work on first. Export evidence pack saves these figures in one file.\n\n**00:00:34.633** Baseline scores show each framework’s score with its coverage, unknown count, trend and top gaps.\n\n**00:00:49.567** How this score is counted lists every capability by result, with the evidence and priority behind each gap.\n\n**00:01:04.633** On MSP, Load portfolio lists each customer’s own scores, coverage and assessed dates.\n\n**00:01:16.733** Details opens the same breakdown for that customer tenant, from its own saved comparison.\n",
-      "videoSha256": "54e7b049a4ced3385922f100b15857fd4807771e4abd07c959e49a9fb5690e4a",
-      "publishedAt": "2026-12-14T00:18:54.773Z"
+      "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-29-governance-scores/dcf22e85da5c01ee/fv-29-governance-scores.mp4",
+      "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-29-governance-scores/dcf22e85da5c01ee/fv-29-governance-scores-poster.png",
+      "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-29-governance-scores/dcf22e85da5c01ee/fv-29-governance-scores.vtt",
+      "transcriptMarkdown": "# Investigate a baseline score\n\n**00:00:02.400** Find the latest score in Governance.\n\n**00:00:05.867** Open Baseline scores.\n\n**00:00:09.033** Find the NIST CSF assessment.\n\n**00:00:12.033** Read the score alongside its coverage.\n\n**00:00:15.633** Check the top gaps.\n\n**00:00:18.600** Open the score breakdown.\n\n**00:00:21.767** Check how many capabilities were counted.\n\n**00:00:25.567** Expand the evidence for BitLocker.\n\n**00:00:28.900** Compare the observed and expected values.\n\n**00:00:32.700** Identify the policy to review.\n",
+      "videoSha256": "dcf22e85da5c01ee6dc27cf22e9d41b3a7c6eb3598896d79034be0f3ed4cda76",
+      "publishedAt": "2026-12-27T22:11:25.667Z"
     },
     {
       "id": "FV-30",
