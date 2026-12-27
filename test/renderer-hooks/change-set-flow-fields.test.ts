@@ -185,3 +185,15 @@ it("shows readable Undo values and requires acknowledgement of the exact changed
   await act(async () => button.click())
   expect(rollbackCreate).toHaveBeenCalledWith("binding")
 })
+
+it("states which part of Undo can proceed", async () => {
+  await render({
+    changeSet: { ...changeSet("applied"), origin: { workflow: "cis-remediation" }, preChange: { objects: [], capturedAt: new Date().toISOString() } },
+    actions, initialRollback: { changeSetId: "cs", manual: [], operations: [
+      { key: "a", name: "First", action: "update", warnings: [], diff: [], blocked: "Restore manually in Intune." },
+      { key: "b", name: "Second", action: "delete", warnings: [], diff: [] },
+    ] },
+  })
+  expect(document.body.textContent).toContain("Undo 1 of 2")
+  expect(document.body.textContent).toContain("Restore manually in Intune.")
+})

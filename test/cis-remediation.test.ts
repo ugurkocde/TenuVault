@@ -851,13 +851,13 @@ it.each(["replace", "create"] as const)("rechecks the policy at its PUT during a
   expect(live().settings).toContainEqual(setting("other", "later"))
 })
 
-it("undo restores the selected definition only, warning about edits to that definition", async () => {
+it("undo restores the selected definition only and preserves other edits", async () => {
   const c = setup()
   const { post, fix, live } = await mixedReview(c, "none")
   await fix()
-  live().settings = [setting(DEF_A, "third"), setting("other", "later")]
+  live().settings = [setting(DEF_A, "fake-on"), setting("other", "later")]
   const preview = (await post({ action: "rollback-preview" })).body.operations as { warnings: string[]; diff: unknown[] }[]
-  expect(preview[0]!.warnings.length).toBeGreaterThan(0)
+  expect(preview[0]!.warnings).toEqual([])
   expect(JSON.stringify(preview[0]!.diff)).not.toContain("later")
   await post({ action: "rollback-create" })
   const review = await post({ action: "rollback-review" })
@@ -1015,4 +1015,64 @@ it("shares one post-backup conflict scan per confirm and normalizes only its ver
   expect((await post("fix")).body.changeSet.status).toBe("partial")
   expect(c.tenant.calls.filter(item => item.path.includes("select=id,name") && !item.path.includes("$filter"))).toHaveLength(1)
   expect((await post("retry")).body.changeSet.status).toBe("applied")
+})
+
+it.each(["gone", "blocked", "partial"] as const)("plans only remaining safe Undo operations after %s", async mode => {
+  const c = setup()
+  const { post, fix, live } = await mixedReview(c, "create")
+  expect((await fix()).body.changeSet.status).toBe("applied")
+  const created = [...c.tenant.policies.keys()].find(id => id !== live().id)!
+  if (mode === "gone") c.tenant.policies.delete(created)
+  if (mode === "blocked") live().settings = [setting("other", "later")]
+  if (mode === "partial") {
+    await post({ action: "rollback-create" })
+    const review = (await post({ action: "rollback-review" })).body
+    await post({ action: "rollback-approve", contentHash: review.contentHash, targetFingerprint: review.targetFingerprint })
+    c.tenant.failWrite = m => m === "PUT" ? 400 : undefined
+    expect((await post({ action: "rollback-apply", contentHash: review.contentHash, confirm: true })).body.changeSet.status).toBe("partial")
+    c.tenant.failWrite = undefined
+    live().settings = [setting(DEF_A, "fake-on"), setting("other", "later")]
+  }
+  const preview = (await post({ action: "rollback-preview" })).body
+  expect(preview.operations.filter((o: { blocked: string | null }) => !o.blocked)).toHaveLength(1)
+  if (mode === "blocked") expect(JSON.stringify(preview.operations)).toMatch(/manually/)
+  const response = await post({ action: "rollback-create" })
+  expect(response.status).toBe(200)
+  const review = (await post({ action: "rollback-review" })).body
+  await post({ action: "rollback-approve", contentHash: review.contentHash, targetFingerprint: review.targetFingerprint })
+  const applied = (await post({ action: "rollback-apply", contentHash: review.contentHash, confirm: true })).body.changeSet
+  expect(applied.status).toBe("applied")
+  expect(applied.operations).toHaveLength(1)
+  if (mode === "blocked") expect(listCisRemediations(c.deps, TENANT_A)[0]!.rollbackStatus).toBe("partial")
+  expect(c.tenant.policies.has(created)).toBe(false)
+  expect((await post({ action: "rollback-preview" })).body.operations.filter((o: { blocked: string | null }) => !o.blocked)).toHaveLength(0)
+})
+
+it("checks for newly added differently named conflicts at the create", async () => {
+  const c = setup()
+  const { fix } = await mixedReview(c, "create")
+  c.tenant.failWrite = (_m, _p, n) => {
+    if (n === 1) c.tenant.addPolicy({ name: "Unexpected", settings: [setting(DEF_B, "other")] })
+    return undefined
+  }
+  expect((await fix()).body.changeSet.status).toBe("partial")
+})
+
+it("follows empty filtered pages to the matching name", async () => {
+  const { currentNameIds } = await import("../src/main/features/change-sets/graph")
+  const { typeForFolder } = await import("../src/shared/intune/registry")
+  const c = setup()
+  const policy = c.tenant.addPolicy({ name: "Named", settings: [] })
+  expect(await currentNameIds(c.tenant.graph(false), typeForFolder("ConfigurationPolicies")!, "Named")).toEqual([policy.id])
+  expect(c.tenant.calls.some(call => call.path.includes("$skiptoken"))).toBe(true)
+})
+
+it("asks to plan again when an older update lacks a policy fingerprint", async () => {
+  const c = setup()
+  await mixedReview(c, "none")
+  const { DOMAINS } = await import("../src/main/features/domains")
+  const id = listCisRemediations(c.deps, TENANT_A)[0]!.changeSetId!
+  c.deps.records.update<import("../src/main/features/change-sets/model").ChangeSetRecord>(DOMAINS.changeSets, TENANT_A, id,
+    row => ({ ...row, operations: row.operations.map(({ cisBase: _base, ...op }) => op) }), { actor: null, reason: "Older version" })
+  expect((await previewChangeSet(c.deps, TENANT_A, id)).blockers.join(" ")).toMatch(/plan again/i)
 })

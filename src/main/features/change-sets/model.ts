@@ -157,6 +157,7 @@ export type ChangeSetStatus =
  * `proposalId` and `preChange.captureId`, so progress updates never copy it into history.
  */
 export interface ChangeSetRecord extends ListedRecord {
+  undoIncomplete?: boolean
   dialogSession?: string
   cisCheck?: {
     runId: string

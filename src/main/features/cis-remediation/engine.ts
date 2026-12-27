@@ -85,10 +85,10 @@ export type ListedCisRemediation = Omit<Stored<CisRemediationRecord>, "history">
 
 /** Every deployment of a tenant, newest first, without record history. */
 export function listCisRemediations(deps: FeatureDeps, tenantId: string): ListedCisRemediation[] {
-  return deps.records.list<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(({ history: _history, ...record }) => ({
-    ...record,
-    rollbackStatus: record.rollbackChangeSetId ? deps.records.get<ChangeSetRecord>(DOMAINS.changeSets, tenantId, record.rollbackChangeSetId)?.status ?? null : null,
-  }))
+  return deps.records.list<CisRemediationRecord>(DOMAINS.cisRemediations, tenantId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(({ history: _history, ...record }) => {
+    const undo = record.rollbackChangeSetId && deps.records.get<ChangeSetRecord>(DOMAINS.changeSets, tenantId, record.rollbackChangeSetId)
+    return { ...record, rollbackStatus: !undo ? null : undo.undoIncomplete && undo.status === "applied" ? "partial" : undo.status }
+  })
 }
 
 export function getCisRemediation(deps: FeatureDeps, tenantId: string, id: string): Stored<CisRemediationRecord> {

@@ -167,10 +167,21 @@ export async function observe(graph: GraphCall, type: IntuneType, operation: { a
       wanted.some(w => w.settingDefinitionId === (s.settingInstance as Item).settingDefinitionId))
     const matches = []
     const named = new Set(ids.map(id => id.toLowerCase()))
-    for (const candidate of await policies) {
+    const scanned = await policies
+    const candidates = [...scanned]
+    if (verified) {
+      // A policy under another name may have appeared since the shared
+      // post-backup scan. Page through IDs only, then inspect new policies.
+      const known = new Set(scanned.map(row => String(row.id).toLowerCase()))
+      for (const row of await listAll(graph, type.path + "?$select=id")) {
+        if (!isGraphId(row.id)) throw new GraphReadError("The target tenant could not be read.", 409)
+        if (!known.has(row.id.toLowerCase())) candidates.push({ id: row.id })
+      }
+    }
+    for (const candidate of candidates) {
       const id = String(candidate.id)
       const own = verified?.get(id.toLowerCase())
-      if (!relevant(candidate) && !named.has(id.toLowerCase()) && !(own?.before && relevant(own.before))) continue
+      if (candidate.settings && !relevant(candidate) && !named.has(id.toLowerCase()) && !(own?.before && relevant(own.before))) continue
       const current = verified ? await readCurrent(graph, type, id) : candidate
       if (!current || !Array.isArray(current.settings) || !Array.isArray(current.assignments)) throw new GraphReadError("The target tenant could not be read.", 409)
       let policy = current

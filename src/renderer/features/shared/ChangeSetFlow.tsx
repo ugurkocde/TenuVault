@@ -110,6 +110,7 @@ export function ChangeSetFlow({ changeSet, initialRollback, actions, tenantName,
   const issues = actions ? access.issuesFor(changeSet.operations.map(operation => operation.folder)) : []
   const canApply = !!reviewActions && changeSet.status === "approved" && issues.length === 0
   const canRetry = !!reviewActions && issues.length === 0 && Object.values(changeSet.results).some(result => !(result.status === "approval" && result.partial) && result.status !== "verified") && ["partial", "failed", "uncertain", "applying"].includes(changeSet.status)
+  const eligible = rollback?.operations.filter(op => !op.blocked).length ?? 0
   const canRollback = !!actions && changeSet.kind === "change" && !!changeSet.preChange
 
   return (
@@ -284,8 +285,10 @@ export function ChangeSetFlow({ changeSet, initialRollback, actions, tenantName,
                 <input type="checkbox" className="mt-1" checked={acknowledged === rollback.acknowledgement} onChange={event => setAcknowledged(event.target.checked ? rollback.acknowledgement : undefined)} />
                 {ui("frameworks.hubDeleteAck")}
               </label>}
-              <Button type="button" size="sm" disabled={!!busy || (!!rollback.acknowledgement && acknowledged !== rollback.acknowledgement) || rollback.operations.every((operation) => operation.blocked)} onClick={() => void run("rollback-create", () => rollback.acknowledgement ? actions!.rollbackCreate(acknowledged) : actions!.rollbackCreate(), rollbackHint ?? ui("shared.rollbackChangeSetCreatedReview"))}>
-                {ui(cis ? "frameworks.hubUndoReview" : "shared.createRollbackChangeSetFor")}
+              <Button type="button" size="sm" disabled={!!busy || (!!rollback.acknowledgement && acknowledged !== rollback.acknowledgement) || !eligible} onClick={() => void run("rollback-create", () => rollback.acknowledgement ? actions!.rollbackCreate(acknowledged) : actions!.rollbackCreate(), rollbackHint ?? ui("shared.rollbackChangeSetCreatedReview"))}>
+                {cis && !rollback.operations.length ? ui("frameworks.hubNothingToUndo")
+                  : cis && eligible < rollback.operations.length ? ui("frameworks.hubUndoSubset", { eligible, total: rollback.operations.length })
+                    : ui(cis ? "frameworks.hubUndoReview" : "shared.createRollbackChangeSetFor")}
               </Button>
             </div>
           )}
