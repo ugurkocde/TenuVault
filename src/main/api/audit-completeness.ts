@@ -70,6 +70,10 @@ export function auditCompleteness(entries: AuditLogEntry[], meta: AuditExportMet
   const cloudQueue = cloud === undefined ? unused : cloudCount ? counted(cloudCount) :
     !cloud || cloud.auditStatusUnavailable || cloud.auditScanIncomplete || cloud.auditOlderUnchecked || cloud.auditPending === undefined ?
       { ...counted(null), first: meta.cloudConfirmed ?? period.first, confirmed: meta.cloudConfirmed, previous: meta.cloudPrevious } : clean
+  if (cloudCount && cloud?.lastRunAt && Number.isFinite(Date.parse(cloud.lastRunAt))) {
+    cloudQueue.last = cloud.lastRunAt
+    if (!cloud.auditOlderPending && !cloud.auditPending) cloudQueue.first = cloud.lastRunAt
+  }
   const failures = (meta.failures ?? []).filter(row => !(output === 'page' && row.acknowledged) && Date.parse(row.last) >= start && Date.parse(row.first) <= end)
   const incompleteDetails = entries.filter(entry => entry.job?.detailsIncomplete).length
   const unassignedCount = meta.unassignedCount ?? 0

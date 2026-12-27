@@ -258,3 +258,11 @@ it("reads the linked cloud status in page and exports and clears the notice afte
     expect((await read()).gaps).toBe(false)
   } finally { setMainAuditSink(undefined) }
 })
+
+it.each([51, 52, 500])("reports more entries without inventing gaps in a healthy Azure list of %i", async count => {
+  storage(Array.from({ length: count }, (_, index) => entry(String(index))))
+  const result = await (await queryLogs(new NextRequest("http://tenuvault.internal/api/audit/logs", { method: "POST",
+    body: body({ filter: { ...filter, limit: 51, offset: 0 }, pageSize: 50 }) }))).json()
+  expect(result.gaps).toBe(false)
+  expect(result.moreEntries).toBe(true)
+})

@@ -128,7 +128,10 @@ export async function POST(request: NextRequest) {
       data: logs.map(redactAuditEntry),
       count: logs.length,
       canReadUnassigned: !mcp && !local,
-      ...coverage, ...summary,
+      pendingCount: coverage.pendingCount, ...summary,
+      ...("failures" in coverage ? { failures: coverage.failures, serviceCopiedAt: coverage.serviceCopiedAt } : {}),
+      moreEntries: !mcp && Number.isSafeInteger(body.pageSize) && body.pageSize > 0
+        ? logs.length > body.pageSize : summary.moreEntries,
       pendingDurable: auditOutboxIsDurable(),
       filter: auditFilter,
     })

@@ -358,6 +358,7 @@ function AuditPageContent() {
           appId: selectedTenant.credentials?.appId,
           clientSecret: selectedTenant.credentials?.clientSecret,
           storageAccountName: selectedTenant.resources?.storageAccountName,
+          pageSize: pagination.pageSize,
           filter: {
             ...dateFilter,
             searchQuery: appliedSearch || undefined, needsReview,
@@ -385,7 +386,7 @@ function AuditPageContent() {
       const entries: AuditLogEntry[] = data.data || []
       setLastRefresh(new Date())
       setLogs(entries.slice(0, pagination.pageSize))
-      setHasMore(entries.length > pagination.pageSize)
+      setHasMore(data.moreEntries ?? entries.length > pagination.pageSize)
       setFailures(data.failures ?? [])
       setServiceCopy(data.serviceCopiedAt)
       setCoverage(data.sources ?? {})

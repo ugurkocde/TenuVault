@@ -54,3 +54,16 @@ it("warns for newer service entries and stale copies and clears after copying", 
     expect(auditCompleteness([], { ...meta, ...data, serviceCopiedAt: iso(0) }).gaps).toBe(false)
   }
 })
+
+it("limits unknown service queue state to time since the last confirmation", () => {
+  const data = { ...meta, servicePending: null, serviceUse: { first: iso(-6), last: iso(-2), confirmed: iso(-4), count: 0, connected: false } }
+  expect(auditCompleteness([], { ...data, filter: { endDate: new Date(iso(-5)) } }).gaps).toBe(false)
+  expect(auditCompleteness([], data).gaps).toBe(true)
+  expect(auditCompleteness([], { ...data, filter: { startDate: new Date(iso(-1)) } }).gaps).toBe(false)
+})
+
+it("limits cloud receipt failures to the run date and does not hide older pending receipts", () => {
+  const data = { ...meta, cloud: { auditPending: 0, lastRunAt: iso(-12), auditReceiptFailed: true } }
+  expect(auditCompleteness([], data).gaps).toBe(false)
+  expect(auditCompleteness([], { ...data, cloud: { ...data.cloud, lastRunAt: iso(-1), auditOlderPending: 2 } }).gaps).toBe(true)
+})
