@@ -38,6 +38,16 @@ export const WALKTHROUGH_EMBED_STYLES = `
   font-weight: 400;
   line-height: 1.2;
 }
+.tv-walkthrough .tv-walkthrough-title {
+  margin: 0 0 .75rem;
+  color: var(--sl-color-white, #161514);
+  font-size: 1.125rem;
+  font-weight: 550;
+  line-height: 1.35;
+}
+.tv-walkthrough .tv-walkthrough-player {
+  container-type: inline-size;
+}
 .tv-walkthrough .tv-walkthrough-disclosure {
   display: flex;
   flex-wrap: wrap;
@@ -73,23 +83,30 @@ export const WALKTHROUGH_EMBED_STYLES = `
 }
 .tv-walkthrough .tv-walkthrough-caption-bar {
   box-sizing: border-box;
-  min-height: 3.75rem;
+  min-height: 3em;
   display: grid;
   place-items: center;
   margin: 0;
-  padding: .5rem .75rem;
+  padding: .625rem 1rem;
   border-radius: 0 0 var(--tv-radius-sm, .625rem) var(--tv-radius-sm, .625rem);
   background: var(--tv-ink, #161514);
   color: #f7f5f2;
-  font-size: 1rem;
-  line-height: 1.4;
+  font-size: clamp(1.25rem, 3.5cqi, 1.5rem);
+  font-weight: 500;
+  line-height: 1.3;
   text-align: center;
+  text-wrap: balance;
   white-space: pre-line;
   overflow-wrap: break-word;
 }
 .tv-walkthrough .tv-walkthrough-caption-bar span {
+  grid-area: 1 / 1;
   min-width: 0;
   max-width: 100%;
+}
+.tv-walkthrough .tv-walkthrough-caption-bar [data-cue]::before {
+  content: attr(data-cue);
+  visibility: hidden;
 }
 .tv-walkthrough .tv-walkthrough-caption-bar[data-captions-active="false"] span {
   visibility: hidden;
@@ -116,29 +133,35 @@ export const WALKTHROUGH_EMBED_STYLES = `
 .tv-walkthrough .tv-walkthrough-player:fullscreen {
   display: flex;
   flex-direction: column;
+  justify-content: center;
   padding: .5rem;
   background: var(--tv-ink, #161514);
   color: #f7f5f2;
 }
 .tv-walkthrough .tv-walkthrough-player:fullscreen .tv-walkthrough-stage {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
-  flex: 1;
   min-height: 0;
   max-inline-size: none;
   margin: 0;
 }
 .tv-walkthrough .tv-walkthrough-player:fullscreen video {
   height: 100%;
+  min-height: 0;
   object-fit: contain;
+}
+.tv-walkthrough .tv-walkthrough-player:fullscreen .tv-walkthrough-caption-bar {
+  font-size: clamp(1.25rem, min(2.5vw, 4svh), 2.5rem);
 }
 .tv-walkthrough .tv-walkthrough-player:fullscreen .tv-walkthrough-controls {
   margin: .25rem 0 0;
 }
 .tv-walkthrough button {
   min-height: 2.5rem;
+  min-width: 8.25em;
   max-width: 100%;
-  padding: .35rem 1rem;
+  padding: .35rem .75rem;
   border: 0;
   border-radius: 999px;
   background: var(--tv-surface, #f4f3f1);
@@ -157,7 +180,7 @@ export const WALKTHROUGH_EMBED_STYLES = `
 .tv-walkthrough button[aria-pressed="true"]:hover {
   background: var(--tv-clay-hover, #a84830);
 }
-.tv-walkthrough button:focus-visible {
+.tv-walkthrough :is(button, summary, input):focus-visible {
   outline: 2px solid var(--tv-focus, #bb543a);
   outline-offset: 2px;
 }
@@ -167,17 +190,32 @@ export const WALKTHROUGH_EMBED_STYLES = `
   border-radius: var(--tv-radius-md, 1rem);
   background: var(--tv-surface, #f4f3f1);
 }
-.tv-walkthrough .tv-walkthrough-transcript h2 {
+.tv-walkthrough .tv-walkthrough-transcript summary {
+  cursor: pointer;
   margin: 0;
   color: var(--sl-color-white, #161514);
-  font-size: 1.125rem;
   font-weight: 500;
 }
 .tv-walkthrough .tv-walkthrough-transcript p {
   margin: .5rem 0 0;
 }
-@media (max-width: 480px) {
-  .tv-walkthrough .tv-walkthrough-caption-bar { font-size: .875rem; }
+@container (max-width: 30rem) {
+  .tv-walkthrough .tv-walkthrough-caption-bar {
+    font-size: 1.125rem;
+    padding: .5rem .75rem;
+  }
+  .tv-walkthrough .tv-walkthrough-controls { gap: .25rem; }
+  .tv-walkthrough button {
+    flex: 1;
+    min-width: 0;
+    font-size: .875rem;
+    padding-inline: .125rem;
+  }
+}
+@media (max-height: 30rem) {
+  .tv-walkthrough .tv-walkthrough-player:fullscreen .tv-walkthrough-seek { flex: 1 1 11rem; }
+  .tv-walkthrough .tv-walkthrough-player:fullscreen button { font-size: .875rem; padding-inline: .5rem; }
+  .tv-walkthrough .tv-walkthrough-player:fullscreen .tv-walkthrough-caption-bar { padding-block: .25rem; }
 }
 `
 
@@ -197,25 +235,37 @@ export const WALKTHROUGH_EMBED_SCRIPT = `
     const timeLabel = embed.querySelector("#walkthrough-time");
     const player = embed.querySelector(".tv-walkthrough-player");
     const fullscreenButton = embed.querySelector("#fullscreen-toggle");
-    const transcript = embed.querySelector(".tv-walkthrough-transcript");
-    const transcriptHeading = transcript?.querySelector("h2");
     let captionsEnabled = true;
 
     // Keep the first embed's anchors and give subsequent instances distinct IDs.
     for (const element of [embed, ...embed.querySelectorAll("[id]")]) {
-      if (transcript?.contains(element) && element !== transcript && element !== transcriptHeading) continue;
       if (document.getElementById(element.id) === element) continue;
       const base = element.id;
       let suffix = 2;
       while (document.getElementById(base + "-" + suffix)) suffix++;
       element.id = base + "-" + suffix;
     }
-    if (transcript && transcriptHeading) transcript.setAttribute("aria-labelledby", transcriptHeading.id);
+
+    function cueText(cue) {
+      return (cue.getCueAsHTML?.().textContent ?? cue.text).trim();
+    }
+
+    // Let the browser size one grid cell to the tallest cue at this width and font.
+    // This keeps the video and controls still across cue changes, gaps and CC toggles.
+    function reserveCaptionSpace() {
+      for (const cue of Array.from(track.cues ?? [])) {
+        const sizingCue = document.createElement("span");
+        sizingCue.setAttribute("aria-hidden", "true");
+        sizingCue.dataset.cue = cueText(cue);
+        bar.append(sizingCue);
+      }
+    }
+    const trackElement = video.querySelector("track");
+    if (trackElement.readyState === HTMLTrackElement.LOADED) reserveCaptionSpace();
+    else trackElement.addEventListener("load", reserveCaptionSpace, { once: true });
 
     function syncCaptionText() {
-      const text = Array.from(track.activeCues ?? [], cue =>
-        (cue.getCueAsHTML?.().textContent ?? cue.text).trim()
-      ).filter(Boolean).join("\\n");
+      const text = Array.from(track.activeCues ?? [], cueText).filter(Boolean).join("\\n");
       if (captionText.textContent !== text) captionText.textContent = text;
     }
 
@@ -313,7 +363,7 @@ export function renderWalkthroughEmbed({
   </div>` : ""
 
   return `<article id="walkthrough-embed" class="tv-walkthrough not-content">
-  ${showHeading ? `<h1>${escapeHtml(title)}</h1>` : ""}
+  ${showHeading ? `<h1>${escapeHtml(title)}</h1>` : `<p class="tv-walkthrough-title">${escapeHtml(title)}</p>`}
   ${disclosure}
   <div class="tv-walkthrough-player">
     <div id="walkthrough-stage" class="tv-walkthrough-stage" data-aspect-ratio="${aspectRatio}">
@@ -333,10 +383,10 @@ export function renderWalkthroughEmbed({
       <button id="fullscreen-toggle" type="button" aria-pressed="false">Fullscreen</button>
     </div>
   </div>
-  ${showTranscript ? `<section id="walkthrough-transcript" class="tv-walkthrough-transcript" aria-labelledby="transcript-heading">
-    <h2 id="transcript-heading">Transcript</h2>
+  ${showTranscript && transcriptHtml ? `<details id="walkthrough-transcript" class="tv-walkthrough-transcript">
+    <summary id="transcript-heading">Transcript</summary>
     ${disclosureLine ? `<p>${escapeHtml(disclosureLine)}</p>` : ""}
     ${transcriptHtml}
-  </section>` : ""}
+  </details>` : ""}
 </article>`
 }

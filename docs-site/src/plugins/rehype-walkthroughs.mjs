@@ -7,7 +7,7 @@
  */
 import { fromHtml } from 'hast-util-from-html';
 import manifest from '../data/walkthroughs.json' with { type: 'json' };
-import { renderWalkthroughEmbed } from '../lib/walkthrough-embed.mjs';
+import { formatTranscriptHtml, renderWalkthroughEmbed } from '../lib/walkthrough-embed.mjs';
 
 const HEADING = /^h[2-6]$/;
 
@@ -32,11 +32,11 @@ function embedFor(walkthrough) {
 		videoUrl: walkthrough.videoUrl,
 		posterUrl: walkthrough.posterUrl,
 		captionsUrl: walkthrough.captionsUrl,
+		transcriptHtml: formatTranscriptHtml(walkthrough.transcriptMarkdown, walkthrough.disclosureLine),
 		disclosureBadge: walkthrough.disclosureBadge,
 		disclosureLine: walkthrough.disclosureLine,
 		aspectRatio: walkthrough.aspectRatio,
 		showHeading: false,
-		showTranscript: false,
 	});
 	const article = fromHtml(html, { fragment: true }).children.find((child) => child.type === 'element');
 	return {
