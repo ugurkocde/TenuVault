@@ -59,6 +59,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Retention must be between 30 and 3650 days" }, { status: 400 })
     }
 
+    if (typeof body.cutoff === "string" && Number.isFinite(Date.parse(body.cutoff))) progress.cutoff = body.cutoff
     // Get access token for Azure Storage
     const accessToken = await getAccessToken(tenantId, appId, clientSecret)
 
@@ -69,10 +70,11 @@ export async function POST(request: NextRequest) {
     })
 
     // Only this tenant's files are deleted; any failed read or delete fails the request.
-    const { deleted, kept } = await storageService.cleanupOldLogs(tenantId, days, progress)
+    const { deleted, kept } = await storageService.cleanupOldLogs(tenantId, days, progress, body.preview === true)
+    if (body.preview === true) return NextResponse.json({ count: progress.count, cutoff: progress.cutoff, kept })
 
     return NextResponse.json({
-      success: true,
+      success: true, count: progress.count,
       deleted,
       kept,
       message: `Removed ${deleted} audit file${deleted === 1 ? "" : "s"} older than ${days} days${kept ? `; kept ${kept} that also hold entries of another tenant or of no tenant` : ""}.`,
@@ -81,7 +83,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error("Audit cleanup error:", error)
     return NextResponse.json(
-      { error: error instanceof Error ? `Audit cleanup failed: ${error.message}` : "Audit cleanup failed" },
+      { count: progress.count, partial: progress.files > 0, error: error instanceof Error ? `Audit cleanup failed: ${error.message}` : "Audit cleanup failed" },
       { status: 500, headers: headers() }
     )
   }

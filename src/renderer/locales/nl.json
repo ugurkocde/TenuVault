@@ -290,6 +290,9 @@
     "yourExistingMicrosoftSessionIs": "Uw bestaande Microsoft-sessie wordt automatisch gebruikt."
   },
   "audit": {
+    "cleanupPartial": "Opschonen gestopt na {{total}} verwijderingen. Probeer opnieuw.",
+    "cleanupDone": "Verwijderde vermeldingen: {{total}}",
+    "cleanupPreview": "Te verwijderen vermeldingen in bestanden die vóór {{date}} zijn gewijzigd (90 dagen): {{total}}. Dit kan niet ongedaan worden gemaakt.",
     "unassigned": "Niet toegewezen aan een tenant ({{total}}). Uitgesloten van deze weergave en exports.",
     "aSearchableHistoryOfThe": "Een doorzoekbare geschiedenis van de bewerkingen die TenuVault voor deze tenant uitvoert, bewaard in de eigen opslag van de tenant.",
     "action": "Actie",
@@ -317,7 +320,6 @@
     "decisionTimeUnavailable": "Tijdstip van beslissing niet beschikbaar",
     "destinationItemTargetId": "Doelitem {{targetId}}",
     "destinationTenantDestination": "Doeltenant {{destination}}",
-    "entriesOlderThan90Days": "Vermeldingen ouder dan 90 dagen zijn verwijderd.",
     "error": "Fout",
     "event": "Gebeurtenis",
     "eventBackupCancelled": "back-up geannuleerd",
@@ -401,7 +403,6 @@
     "removeEntries": "Vermeldingen verwijderen",
     "removeEntriesOlderThan90": "Vermeldingen ouder dan 90 dagen verwijderen",
     "removeOldOperationHistory": "Oude bewerkingsgeschiedenis verwijderen?",
-    "removeOperationHistoryEntriesOlder": "Vermeldingen in de bewerkingsgeschiedenis die ouder zijn dan 90 dagen uit de opslag van deze tenant verwijderen? Dit kan niet ongedaan worden gemaakt.",
     "resource": "Resource",
     "result": "Resultaat",
     "reviewWhoRanBackupsRestored": "Controleer wie back-ups heeft uitgevoerd, items heeft hersteld of instellingen in een tenant heeft gewijzigd.",

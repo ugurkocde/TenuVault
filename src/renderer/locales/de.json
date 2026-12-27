@@ -290,6 +290,9 @@
     "yourExistingMicrosoftSessionIs": "Ihre vorhandene Microsoft-Sitzung wird automatisch verwendet."
   },
   "audit": {
+    "cleanupPartial": "Bereinigung nach {{total}} Einträgen gestoppt. Erneut versuchen.",
+    "cleanupDone": "Gelöschte Einträge: {{total}}",
+    "cleanupPreview": "Zu löschende Einträge in Dateien mit letzter Änderung vor {{date}} (90 Tage): {{total}}. Dies kann nicht rückgängig gemacht werden.",
     "unassigned": "Keinem Mandanten zugeordnet ({{total}}). Aus Ansicht und Exporten ausgeschlossen.",
     "aSearchableHistoryOfThe": "Ein durchsuchbarer Verlauf der Vorgänge, die TenuVault für diesen Mandanten ausführt, gespeichert im eigenen Speicher des Mandanten.",
     "action": "Aktion",
@@ -317,7 +320,6 @@
     "decisionTimeUnavailable": "Entscheidungszeitpunkt nicht verfügbar",
     "destinationItemTargetId": "Zielelement {{targetId}}",
     "destinationTenantDestination": "Zielmandant {{destination}}",
-    "entriesOlderThan90Days": "Einträge, die älter als 90 Tage waren, wurden entfernt.",
     "error": "Fehler",
     "event": "Ereignis",
     "eventBackupCancelled": "Sicherung abgebrochen",
@@ -401,7 +403,6 @@
     "removeEntries": "Einträge entfernen",
     "removeEntriesOlderThan90": "Einträge entfernen, die älter als 90 Tage sind",
     "removeOldOperationHistory": "Alten Vorgangsverlauf entfernen?",
-    "removeOperationHistoryEntriesOlder": "Einträge des Vorgangsverlaufs, die älter als 90 Tage sind, aus dem Speicher dieses Mandanten entfernen? Dies kann nicht rückgängig gemacht werden.",
     "resource": "Ressource",
     "result": "Ergebnis",
     "reviewWhoRanBackupsRestored": "Prüfen Sie, wer in einem Mandanten Sicherungen ausgeführt, Elemente wiederhergestellt oder Einstellungen geändert hat.",

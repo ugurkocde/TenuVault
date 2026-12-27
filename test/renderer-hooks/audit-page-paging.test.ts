@@ -298,6 +298,7 @@ it.each(["tenant", "storage", "access"])("discards a pending export and cleanup 
   const pending: Array<() => void> = []
   const reads: string[] = []
   vi.stubGlobal("fetch", vi.fn(async (input: string, init: RequestInit) => {
+    if (JSON.parse(String(init.body)).preview) return Response.json({ count: 3, cutoff: new Date().toISOString() })
     if (input.endsWith("/export") || input.endsWith("/cleanup")) {
       return new Promise<Response>(resolve => pending.push(() => resolve(Response.json({ success: true }))))
     }

@@ -290,6 +290,9 @@
     "yourExistingMicrosoftSessionIs": "Mevcut Microsoft oturumunuz otomatik olarak kullanılır."
   },
   "audit": {
+    "cleanupPartial": "{{total}} kayıt silindikten sonra temizleme durdu. Yeniden deneyin.",
+    "cleanupDone": "Silinen kayıt sayısı: {{total}}",
+    "cleanupPreview": "{{date}} öncesinde (90 gün) değiştirilen dosyalardan silinecek kayıt sayısı: {{total}}. Bu işlem geri alınamaz.",
     "unassigned": "Kiracıya atanmamış ({{total}}). Bu görünüme ve dışa aktarımlara dahil edilmez.",
     "aSearchableHistoryOfThe": "TenuVault'un bu kiracı için çalıştırdığı işlemlerin, kiracının kendi depolamasında tutulan aranabilir geçmişi.",
     "action": "Eylem",
@@ -317,7 +320,6 @@
     "decisionTimeUnavailable": "Karar zamanı bilgisi yok",
     "destinationItemTargetId": "Hedef öğe {{targetId}}",
     "destinationTenantDestination": "Hedef kiracı {{destination}}",
-    "entriesOlderThan90Days": "90 günden eski girdiler kaldırıldı.",
     "error": "Hata",
     "event": "Olay",
     "eventBackupCancelled": "yedekleme iptal edildi",
@@ -401,7 +403,6 @@
     "removeEntries": "Girdileri kaldır",
     "removeEntriesOlderThan90": "90 günden eski girdileri kaldır",
     "removeOldOperationHistory": "Eski işlem geçmişi kaldırılsın mı?",
-    "removeOperationHistoryEntriesOlder": "90 günden eski işlem geçmişi girdileri bu kiracının depolamasından kaldırılsın mı? Bu işlem geri alınamaz.",
     "resource": "Kaynak",
     "result": "Sonuç",
     "reviewWhoRanBackupsRestored": "Bir kiracıda kimlerin yedekleme çalıştırdığını, öğeleri geri yüklediğini veya ayarları değiştirdiğini inceleyin.",

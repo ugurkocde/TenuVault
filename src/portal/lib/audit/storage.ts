@@ -636,9 +636,10 @@ export class AuditStorageService {
    * a tenant stay. Reads every listing page, and any failed list, read or delete throws so the
    * caller never reports a cleanup that did not happen.
    */
-  async cleanupOldLogs(tenantId: string, retentionDays = RETENTION_DAYS, progress = { count: 0, files: 0, cutoff: "" }): Promise<{ deleted: number; kept: number }> {
+  async cleanupOldLogs(tenantId: string, retentionDays = RETENTION_DAYS, progress = { count: 0, files: 0, cutoff: "" }, preview = false): Promise<{ deleted: number; kept: number }> {
     const tenant = tenantId.toLowerCase()
-    const cutoffDate = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000)
+    const latest = Date.now() - retentionDays * 86400_000
+    const cutoffDate = new Date(progress.cutoff ? Math.min(Date.parse(progress.cutoff), latest) : latest)
     progress.cutoff = cutoffDate.toISOString()
     let text: string
     try {
@@ -669,12 +670,15 @@ export class AuditStorageService {
         kept++
         continue
       }
-      const response = await this.fetch(blobUrl, { method: 'DELETE', headers: this.getHeaders() })
-      if (!response.ok && response.status !== 404) throw new Error(`An audit file could not be deleted (${response.status}); ${deleted} older file${deleted === 1 ? ' was' : 's were'} deleted before it.`)
-      if (response.status === 404) continue
-      progress.count += entries?.length ?? 0
-      progress.files++
-      deleted++
+      if (preview) {
+        progress.count += entries?.length ?? 0
+        continue
+      }
+      const conditional = (response: Response) => {
+        const etag = response.headers.get("etag")
+        return etag ? { ...this.getHeaders(), "If-Match": etag } : this.getHeaders()
+      }
+      // A retry can find the remaining pages only while the root still exists.
       for (const entry of entries ?? []) {
         const pages = entry.job?.detailPages
         if (!pages || !Number.isSafeInteger(pages) || pages < 1 || pages > MAX_DETAIL_PAGES ||
@@ -687,13 +691,19 @@ export class AuditStorageService {
           if (!page.ok) throw new Error(`An audit detail page could not be read (${page.status}).`)
           const pageTenant = (await page.json().catch(() => null))?.tenantId
           if (typeof pageTenant !== "string" || pageTenant.toLowerCase() !== tenant) { kept++; continue }
-          const removed = await this.fetch(detailUrl, { method: 'DELETE', headers: this.getHeaders() })
+          const removed = await this.fetch(detailUrl, { method: 'DELETE', headers: conditional(page) })
           if (removed.status === 404) continue
           if (!removed.ok) throw new Error(`An audit detail page could not be deleted (${removed.status}).`)
           progress.files++
           deleted++
         }
       }
+      const response = await this.fetch(blobUrl, { method: 'DELETE', headers: conditional(file) })
+      if (!response.ok && response.status !== 404) throw new Error(`An audit file could not be deleted (${response.status}); ${deleted} older file${deleted === 1 ? ' was' : 's were'} deleted before it.`)
+      if (response.status === 404) continue
+      progress.count += entries?.length ?? 0
+      progress.files++
+      deleted++
     }
     return { deleted, kept }
   }

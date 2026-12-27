@@ -38,13 +38,9 @@ import { auditDateFilter, defaultAuditDateRange, wideAuditDateRange } from "~/li
 
 function CleanupButton({ plan, auditLog, cleaning, loading, onCleanup }: { plan: Plan | null; auditLog?: false; cleaning: boolean; loading: boolean; onCleanup: () => void }) {
   const ui = useUiText()
-  const { confirm, confirmDialog } = useConfirm()
   return (
     <>
-      {confirmDialog}
-      <GatedButton feature="auditLog" plan={plan} auditLog={auditLog} variant="outline" size="lg" disabled={cleaning || loading} onClick={async () => {
-        if (await confirm({ title: ui("audit.removeOldOperationHistory"), description: ui("audit.removeOperationHistoryEntriesOlder"), confirmLabel: ui("audit.removeEntries"), destructive: true })) onCleanup()
-      }}>
+      <GatedButton feature="auditLog" plan={plan} auditLog={auditLog} variant="outline" size="lg" disabled={cleaning || loading} onClick={onCleanup}>
         {cleaning ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : null}
         {ui("audit.removeEntriesOlderThan90")}
       </GatedButton>
@@ -392,35 +388,42 @@ function AuditPageContent() {
     }
   }
 
-  // Removes entries older than 90 days from this tenant's storage. The main process checks the entitlement.
+  const { confirm, confirmDialog } = useConfirm()
   const handleCleanup = async () => {
     if (!active.current || !allowed || !selectedTenant?.credentials || !selectedTenant.resources?.storageAccountName) return
-    setCleaning(true)
     const request = startRequest(cleanupRequest)
-    try {
+    setCleaning(true)
+    const run = async (preview: boolean, cutoff?: string) => {
       const response = await fetch("/api/audit/cleanup", {
-        signal: request.signal,
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+        signal: request.signal, method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          tenantId: selectedTenant.credentials.tenantId,
-          appId: selectedTenant.credentials.appId,
-          clientSecret: selectedTenant.credentials.clientSecret,
-          storageAccountName: selectedTenant.resources.storageAccountName,
-          retentionDays: 90,
+          tenantId: selectedTenant.credentials?.tenantId, appId: selectedTenant.credentials?.appId,
+          clientSecret: selectedTenant.credentials?.clientSecret, storageAccountName: selectedTenant.resources?.storageAccountName,
+          retentionDays: 90, preview, cutoff,
         }),
       })
-      const data = await response.json().catch(() => ({}))
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.partial ? ui("audit.cleanupPartial", { total: data.count }) : ui("audit.cleanupFailed"))
+      return data
+    }
+    try {
+      const preview = await run(true)
       if (request.signal.aborted) return
-      if (!response.ok) throw new Error(data.error || ui("audit.cleanupFailed"))
-      toast(typeof data.message === "string" ? data.message : ui("audit.entriesOlderThan90Days"), "success")
-      fetchLogs()
-      fetchStats()
+      if (!Number.isSafeInteger(preview.count) || !Number.isFinite(Date.parse(preview.cutoff))) throw new Error(ui("audit.cleanupFailed"))
+      const description = ui("audit.cleanupPreview", { total: preview.count, date: new Date(preview.cutoff).toISOString() })
+      if (!preview.count) { toast(description, "success"); return }
+      const ready = await confirm({ title: ui("audit.removeOldOperationHistory"), description, confirmLabel: ui("audit.removeEntries"), destructive: true })
+      if (!ready || request.signal.aborted) return
+      const result = await run(false, preview.cutoff)
+      if (!request.signal.aborted) toast(ui("audit.cleanupDone", { total: result.count }), "success")
     } catch (err) {
-      if (request.signal.aborted) return
-      toast(err instanceof Error ? err.message : ui("audit.cleanupFailed"), "error")
+      if (!request.signal.aborted) toast(err instanceof Error ? err.message : ui("audit.cleanupFailed"), "error")
     } finally {
-      if (!request.signal.aborted) setCleaning(false)
+      if (!request.signal.aborted) {
+        setCleaning(false)
+        fetchLogs()
+        fetchStats()
+      }
     }
   }
 
@@ -528,6 +531,7 @@ function AuditPageContent() {
               <p className="mt-2 max-w-3xl text-base text-gray-500">{uiKnown(OWN_OPERATION_NOTICE)}</p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
+              {confirmDialog}
               <CleanupButton plan={plan} auditLog={license?.auditLog} cleaning={cleaning} loading={loading} onCleanup={() => void handleCleanup()} />
               {/* Auto-refresh toggle */}
               <div className="flex h-11 items-center gap-2 rounded-full border border-gray-200 bg-white px-4">

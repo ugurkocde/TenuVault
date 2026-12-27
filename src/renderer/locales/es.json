@@ -290,6 +290,9 @@
     "yourExistingMicrosoftSessionIs": "Su sesión de Microsoft existente se usa automáticamente."
   },
   "audit": {
+    "cleanupPartial": "Limpieza interrumpida tras eliminar {{total}} entradas. Inténtelo de nuevo.",
+    "cleanupDone": "Entradas eliminadas: {{total}}",
+    "cleanupPreview": "Entradas que se eliminarán de archivos modificados antes de {{date}} (90 días): {{total}}. No se puede deshacer.",
     "unassigned": "Sin inquilino asignado ({{total}}). Se excluyen de la vista y las exportaciones.",
     "aSearchableHistoryOfThe": "Un historial con búsqueda de las operaciones que TenuVault ejecuta para este inquilino, guardado en el propio almacenamiento del inquilino.",
     "action": "Acción",
@@ -317,7 +320,6 @@
     "decisionTimeUnavailable": "Hora de la decisión no disponible",
     "destinationItemTargetId": "Elemento de destino {{targetId}}",
     "destinationTenantDestination": "Inquilino de destino {{destination}}",
-    "entriesOlderThan90Days": "Se han quitado las entradas con más de 90 días.",
     "error": "Error",
     "event": "Evento",
     "eventBackupCancelled": "copia de seguridad cancelada",
@@ -401,7 +403,6 @@
     "removeEntries": "Quitar entradas",
     "removeEntriesOlderThan90": "Quitar entradas con más de 90 días",
     "removeOldOperationHistory": "¿Quitar el historial de operaciones antiguo?",
-    "removeOperationHistoryEntriesOlder": "¿Quitar del almacenamiento de este inquilino las entradas del historial de operaciones con más de 90 días? Esta acción no se puede deshacer.",
     "resource": "Recurso",
     "result": "Resultado",
     "reviewWhoRanBackupsRestored": "Revise quién ejecutó copias de seguridad, restauró elementos o cambió la configuración en un inquilino.",

@@ -290,6 +290,9 @@
     "yourExistingMicrosoftSessionIs": "Votre session Microsoft existante est utilisée automatiquement."
   },
   "audit": {
+    "cleanupPartial": "Nettoyage interrompu après {{total}} suppressions. Réessayez.",
+    "cleanupDone": "Entrées supprimées : {{total}}",
+    "cleanupPreview": "Entrées à supprimer dans les fichiers modifiés avant le {{date}} (90 jours) : {{total}}. Action irréversible.",
     "unassigned": "Sans locataire attribué ({{total}}). Exclus de cette vue et des exports.",
     "aSearchableHistoryOfThe": "Un historique consultable des opérations que TenuVault exécute pour ce locataire, conservé dans le propre stockage du locataire.",
     "action": "Action",
@@ -317,7 +320,6 @@
     "decisionTimeUnavailable": "Heure de décision non disponible",
     "destinationItemTargetId": "Élément de destination {{targetId}}",
     "destinationTenantDestination": "Locataire de destination {{destination}}",
-    "entriesOlderThan90Days": "Les entrées de plus de 90 jours ont été supprimées.",
     "error": "Erreur",
     "event": "Événement",
     "eventBackupCancelled": "sauvegarde annulée",
@@ -401,7 +403,6 @@
     "removeEntries": "Supprimer les entrées",
     "removeEntriesOlderThan90": "Supprimer les entrées de plus de 90 jours",
     "removeOldOperationHistory": "Supprimer l'ancien historique des opérations ?",
-    "removeOperationHistoryEntriesOlder": "Supprimer du stockage de ce locataire les entrées de l'historique des opérations de plus de 90 jours ? Cette action est irréversible.",
     "resource": "Ressource",
     "result": "Résultat",
     "reviewWhoRanBackupsRestored": "Vérifiez qui a exécuté des sauvegardes, restauré des éléments ou modifié des paramètres dans un locataire.",

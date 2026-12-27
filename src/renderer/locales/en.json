@@ -290,6 +290,9 @@
     "yourExistingMicrosoftSessionIs": "Your existing Microsoft session is used automatically."
   },
   "audit": {
+    "cleanupPartial": "Cleanup stopped after removing {{total}} entries. Retry to finish.",
+    "cleanupDone": "Entries removed: {{total}}",
+    "cleanupPreview": "Entries in files last modified before {{date}} (90 days) to remove: {{total}}. This cannot be undone.",
     "unassigned": "Not assigned to a tenant ({{total}}). Excluded from this view and exports.",
     "aSearchableHistoryOfThe": "A searchable history of the operations TenuVault runs for this tenant, kept in the tenant's own storage.",
     "action": "Action",
@@ -317,7 +320,6 @@
     "decisionTimeUnavailable": "Decision time unavailable",
     "destinationItemTargetId": "Destination item {{targetId}}",
     "destinationTenantDestination": "Destination tenant {{destination}}",
-    "entriesOlderThan90Days": "Entries older than 90 days were removed.",
     "error": "Error",
     "event": "Event",
     "eventBackupCancelled": "backup cancelled",
@@ -401,7 +403,6 @@
     "removeEntries": "Remove entries",
     "removeEntriesOlderThan90": "Remove entries older than 90 days",
     "removeOldOperationHistory": "Remove old operation history?",
-    "removeOperationHistoryEntriesOlder": "Remove operation history entries older than 90 days from this tenant's storage? This cannot be undone.",
     "resource": "Resource",
     "result": "Result",
     "reviewWhoRanBackupsRestored": "Review who ran backups, restored items or changed settings in a tenant.",

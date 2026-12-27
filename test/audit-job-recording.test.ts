@@ -820,3 +820,26 @@ it("replays Windows service events once after restart and lost acknowledgments",
   expect(records.map(row => row.eventType).sort()).toEqual(["BACKUP_COMPLETED", "BACKUP_STARTED"])
   expect(records.every(row => row.job?.operationId === run.id && row.details?.source === "windows-service")).toBe(true)
 })
+
+it("previews root entry counts and keeps the root discoverable after a detail deletion fails", async () => {
+  const remote = storage()
+  const sink = new AuditSink({ bind: () => binding, transport: async () => remote.service })
+  await sink.record(binding, input(job(Array.from({ length: 105 }, () => ({ folder: "Policy", outcome: "updated" })))))
+  for (const key of remote.blobs.keys()) remote.ages.set(key, new Date(0).toUTCString())
+  const preview = { count: 0, files: 0, cutoff: "" }
+  await remote.service.cleanupOldLogs(tenantId, 90, preview, true)
+  expect(preview.count).toBe(1)
+  expect(remote.blobs.size).toBe(3)
+  const original = fetch
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    init?.method === "DELETE" && url.endsWith("/1.json") ? new Response(null, { status: 403 }) : original(url, init))
+  const progress = { ...preview, count: 0 }
+  await expect(remote.service.cleanupOldLogs(tenantId, 90, progress)).rejects.toThrow("403")
+  expect(progress).toMatchObject({ files: 1, count: 0 })
+  expect([...remote.blobs.keys()].some(key => key.includes("-event-"))).toBe(true)
+  vi.stubGlobal("fetch", original)
+  await sink.record(binding, { action: "Clean up audit trail", resource: input(job()).resource, eventType: AuditEventType.CONFIG_UPDATED })
+  await remote.service.cleanupOldLogs(tenantId, 90, progress)
+  expect(remote.blobs.size).toBe(1)
+  expect([...remote.blobs.values()][0]!.body).toContain("Clean up audit trail")
+})
