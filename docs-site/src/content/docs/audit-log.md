@@ -17,7 +17,12 @@ An operation started through the [Local MCP](/mcp/) uses the same audit trail. T
 | Start backup | BACKUP_STARTED | The shared Windows service starts a backup, or an older desktop version recorded a start request |
 | Export audit trail or Intune audit archive | CONFIG_EXPORTED | The export starts and ends. For the trail, success means the file was generated. For the archive, the save dialog reports the result. |
 | Clean up audit trail | CONFIG_UPDATED | The cleanup starts and ends, including the cutoff and number of entries removed when available |
-| Change settings or a license | CONFIG_UPDATED | Desktop license activation, replacement, removal, sharing, schedule, retention, storage, sign-in method and app sign-in changes |
+| Change a license | CONFIG_UPDATED | Activation, replacement, removal, tenant release, trial start or a sharing change |
+| Change backup settings | CONFIG_UPDATED | Personal or shared schedule changes, retention, or storage changes |
+| Change access | CONFIG_UPDATED | Sign-in method, app sign-in, Backup Reader removal, service access or MCP settings change |
+| Failed write | CONFIG_UPDATED | A protected desktop write fails validation or encounters a technical error |
+| Delete recovery drill copies | DRILL_COPIES_DELETED | A cleanup attempt finishes, including copies kept |
+| Send change report | REPORT_SENT | A manual or automatic change report is sent successfully |
 | Refused operation | SECURITY_PERMISSION_DENIED | A protected write or export reaches the desktop request guard and is denied |
 | Download backup | BACKUP DOWNLOADED | You download a backup as a ZIP file |
 | Restore backup as policy copies | RESTORE COMPLETED or RESTORE FAILED | A restore with **Create copies** ends |
@@ -38,7 +43,9 @@ An operation started through the [Local MCP](/mcp/) uses the same audit trail. T
 | Retire customization | GOVERNANCE_CUSTOMIZATION_RETIRED | An organization customization is retired, with its record reference |
 | Start standard adoption | GOVERNANCE_STANDARD_ADOPTED | An adoption of a golden standard is started for this customer tenant. Applying it later is recorded as a change set apply |
 
-The result field can contain **SUCCESS**, **FAILURE**, or **PARTIAL** for a cancelled backup or when a restore, deployment or change set apply worked for some items and not for others, or left an operation uncertain. It also has a severity: **INFO** for success and cancellation, **WARNING** for partial restores, deployments and change set applies, and **ERROR** for failures. A **BACKUP_CANCELLED** event records **PARTIAL** with **INFO**.
+The desktop groups repeated refused or failed writes for the same tenant, actor, route and outcome within one minute. The count shows how many attempts occurred. The first-use disclaimer and sign-in prompt do not count as denials.
+
+The result field can contain **SUCCESS**, **FAILURE**, or **PARTIAL** for a cancelled backup or when a restore, deployment or change set apply worked for some items and not for others, or left an operation uncertain. Severity is separate from the result. For example, a failed validation can have **INFO** severity, a partial restore can have **WARNING**, and a denied write can have **ERROR**. A **BACKUP_CANCELLED** event records **PARTIAL** with **INFO**.
 
 Restore events can show changed top-level policy fields and verified Settings Catalog definition IDs. For in-place restores, the setting list shows the IDs that differ from the live policy. When Microsoft Graph cannot verify a definition ID, the event shows the parent settings field. Audit records field names and setting IDs, without their values.
 
@@ -57,7 +64,7 @@ The audit trail lives in the tenant's backup storage, in a container named `audi
 * **This device:** encrypted like the backups.
 * **Your Azure storage account:** stored as plain JSON. Anyone with read access to the container can read it.
 
-Audit events are recorded for every plan. Viewing, exporting and cleaning them up requires [audit trail access](#plan-requirements). In Azure, the app only displays and exports entries stamped with the selected tenant ID. Open **Not assigned to a tenant** to review unstamped entries across all dates. They stay out of tenant exports. In a tenant’s own local storage, older entries without a tenant ID remain readable. After a downgrade or when a license ends, the recorded history stays in the tenant's storage.
+Audit events are recorded for every plan. Viewing, exporting and cleaning them up requires [audit trail access](#plan-requirements). In Azure, the app only displays and exports entries stamped with the selected tenant ID. Open **Not assigned to a tenant** to review unstamped entries across all dates. They stay out of tenant exports. If any files cannot be read, the list reports how many and shows the total from readable files. In a tenant’s own local storage, older entries without a tenant ID remain readable. After a downgrade or when a license ends, the recorded history stays in the tenant's storage.
 
 Backup retention does not delete audit events. If you change where a tenant's backups go, the audit trail shown is the one in the newly selected storage.
 
@@ -65,12 +72,12 @@ Framework coverage policy creation records are written to the tenant’s configu
 
 ### Events that could not be saved yet
 
-TenuVault attempts to queue events before delivery. A failed recording does not stop the operation. A full, damaged or unavailable queue can leave gaps. The Windows service has its own encrypted retry queue and checkpoints, separate from the desktop waiting count. The desktop retries in the background, including after restart. Refreshing **Audit trail** can retry pending desktop entries in the selected tenant. Backup Reader retries use the Reader registration that ran the backup. The page shows the number of events waiting for delivery:
+TenuVault attempts to queue events before delivery. A failed recording does not stop the operation. A full, damaged or unavailable queue can leave gaps. If recording fails, TenuVault tries to save a separate notice with the first and last failure times and count. The notice can survive a restart only if the local store accepts it. **Acknowledge** hides the notice in this profile. Exports for overlapping periods still mention it. The Windows service reports its own notice through service status. The Windows service has its own encrypted retry queue and checkpoints, separate from the desktop waiting count. The desktop retries in the background, including after restart. Refreshing **Audit trail** can retry pending desktop entries in the selected tenant. Backup Reader retries use the Reader registration that ran the backup. The page shows the number of events waiting for delivery:
 
 * If they "are kept encrypted on this device", keep this installation until they are saved.
 * If they "are held in memory for this session", keep TenuVault open until they are saved.
 
-For local shared backups, import the recovery key and copy service history into each operator profile. Repeat the copy to see newer service events. Existing entries are verified and kept. In shared administration, **Recover waiting entries** retries delivery to the original account before moving remaining events to current storage. Moved events retain the original account name.
+For local shared backups, import the recovery key and copy service history into each operator profile. The audit trail shows when the last complete copy began. Use **Copy service history** to include newer service events. Exports flag a gap if the service history has never been copied or the last copy predates the end of the selected period. Existing entries are verified and kept. In shared administration, **Recover waiting entries** retries delivery to the original account before moving remaining events to current storage. Moved events retain the original account name. Recovery remains available after the license lapses. An interrupted run may stay **Uncertain** if its final outcome cannot be read. A failed delivery stays queued and does not stop recovery of other entries.
 
 Replaying an event keeps its original ID and date. The table, totals and exports count it once. The backup outcome remains available while audit delivery is pending. For cloud jobs, check [cloud backup status and replay](/backups/cloud/#audit-events-and-replay).
 
@@ -94,7 +101,7 @@ Choose **Export evidence** and select JSON or CSV. Both formats include all matc
 
 ## Cleanup
 
-Under **Details**, choose **Remove entries older than 90 days**. Check the count and cutoff before confirming. Cleanup uses file modification time and skips files with missing or mixed tenant IDs. It removes detail pages before the parent file. If it stops partway through, review the result and retry. The cleanup itself is recorded separately. It does not remove archived Microsoft events inside backups.
+Under **Storage and retention**, choose **Remove entries older than 90 days**. Check the count and cutoff before confirming. Cleanup uses file modification time, except for copied local service entries, which use the event date. An encrypted receipt in this profile prevents repeated copies from restoring deleted service entries. Cleanup skips files with missing or mixed tenant IDs. It removes detail pages before the parent file. If it stops partway through, review the result and retry. The cleanup itself is recorded separately. It does not remove archived Microsoft events inside backups.
 
 ## Plan requirements
 
