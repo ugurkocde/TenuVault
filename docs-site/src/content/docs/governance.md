@@ -3,7 +3,7 @@ title: "Governance"
 description: Read baseline scores, review policy conflicts and hygiene findings, and record organization customizations and golden standards.
 ---
 
-Governance answers three questions for the tenant selected in the tenant switcher: are we compliant, where do we deviate on purpose, and who accepted it? It groups six screens: **Overview**, **Baseline scores**, **Conflicts and hygiene**, **Accepted deviations**, **Customizations**, and **Golden standards**. Decisions made on these screens (hygiene reviews, customizations, standard adoptions and exception decisions) are recorded in the [audit log](/audit-log/). Golden standard publications are shared across customers, so they stay in the version's own history instead of one customer's audit log. Applying changes happens in [Changes](/changes/), never here.
+Governance answers three questions for the tenant selected in the tenant switcher: are we compliant, where do we deviate on purpose, and who accepted it? It groups six screens: **Overview**, **Baseline scores**, **Conflicts and hygiene**, **Accepted deviations**, **Customizations**, and **Golden standards**. Decisions made on these screens (hygiene reviews, customizations, standard adoptions and exception decisions) are recorded in the [audit trail](/audit-log/). Golden standard publications are shared across customers, so they stay in the version's own history instead of one customer's audit trail. Applying changes happens in [Changes](/changes/), never here.
 
 Open **Governance** in the sidebar, then choose a screen at the top of the page. Without a connected tenant the page says "Connect or select a tenant to use governance." and no screen runs.
 
@@ -146,7 +146,7 @@ Deprecated does not prove a setting no longer applies on devices, and the catalo
 3. To mark a finding that does not apply, write the reason first, then click **Mark as false positive**. The button stays disabled until a reason is entered.
 4. To return an acknowledged or false positive finding to the open list, write a reason for reopening if you want one, then click **Reopen**.
 
-Reviews never change or delete a policy. A review is reopened automatically when the evidence changes. The **History** section of a finding lists earlier reviews, and each review decision is recorded in the [audit log](/audit-log/) and listed in [Accepted deviations](#accepted-deviations). **Document this setting as a customization** records a deliberate difference with the setting and policy prefilled.
+Reviews never change or delete a policy. A review is reopened automatically when the evidence changes. The **History** section of a finding lists earlier reviews, and each review decision is recorded in the [audit trail](/audit-log/) and listed in [Accepted deviations](#accepted-deviations). **Document this setting as a customization** records a deliberate difference with the setting and policy prefilled.
 
 ### Fleet summary (Enterprise)
 

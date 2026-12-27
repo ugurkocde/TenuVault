@@ -108,7 +108,11 @@ Choose **Export evidence** and select JSON or CSV. Both formats include all matc
 
 ## Cleanup
 
-Under **Storage and retention**, choose **Remove entries older than 90 days**. Check the count and cutoff before confirming. Cleanup checks file modification time. Copied service entries must also have an old event date. For a future event timestamp, the source file date determines eligibility. Older copies without a source date use the local file date. Cleanup skips and counts files with invalid JSON in either storage location, damaged encrypted local files of any age and other unreadable recent local files. It skips missing files. Other read errors stop cleanup. An encrypted receipt in this profile prevents repeated copies from restoring deleted service entries. Cleanup skips files with missing or mixed tenant IDs. It removes detail pages before the parent file. If it stops partway through, review the result and retry. The cleanup itself is recorded separately. It does not remove archived Microsoft events inside backups.
+Under **Storage and retention**, choose **Remove entries older than 90 days**. Check the count and cutoff before confirming. Cleanup checks file modification time. Copied service entries must also have an old event date. For a future event timestamp, the source file date determines eligibility. Older copies without a source date use the local file date.
+
+Preview and cleanup check the entry file and its detail pages before counting or removing the entries. If any of these files contains invalid JSON or TenuVault cannot decrypt its contents on this device, cleanup keeps the entry file and all its pages, counts the file once as unreadable and continues. A damaged local file header can prevent TenuVault from listing the files at all. Cleanup skips missing files and counts other unreadable recent local entry files as skipped. Other read errors stop cleanup.
+
+Cleanup keeps entry files with missing or mixed tenant IDs. It removes only detail pages for the selected tenant, then removes the entry file. For copied service entries, it first saves an encrypted receipt in this profile so another copy cannot restore the removed entries. If it stops partway through, review the result and retry. The cleanup itself is recorded separately. It does not remove archived Microsoft events inside backups.
 
 ## Plan requirements
 

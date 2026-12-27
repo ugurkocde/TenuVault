@@ -25,7 +25,7 @@ Multi Admin Approval is an Intune feature. For the separate Entra ID review and 
 Multi Admin Approval only intercepts **changes**: creating, updating, assigning and deleting. It never intercepts reads. Everything in TenuVault that only reads Intune works as usual in a tenant with Multi Admin Approval:
 
 * Backups, manual and scheduled, including the [Backup Reader](/backups/backup-reader/) and [cloud backups](/backups/cloud/)
-* [Drift detection](/drift/), [change reports](/reports/), the [audit log](/audit-log/) and [alerts](/notifications/)
+* [Drift detection](/drift/), [change reports](/reports/), the [audit trail](/audit-log/) and [alerts](/notifications/)
 * Framework coverage and CIS assessments
 
 Tenants that have no access policy at all see no change, and the restore wizard shows no approval fields for them. The wizard checks the tenant as a whole: when it has any access policy, the justification field appears even if the items you restore are not protected. Unprotected items are then restored directly; the justification is only used for protected ones.
@@ -90,7 +90,7 @@ When a request shows **Approved, ready to complete**, select **Complete**. TenuV
 
 * checks that you are the admin who sent the request (only that admin can complete it, as in Intune),
 * for **Replace in place**, checks that the live policy has not changed since you sent the request,
-* sends exactly the change that was approved, and records it in the [audit log](/audit-log/) and [Restore write history](/restore/limitations/#restore-write-history) like any restore.
+* sends exactly the change that was approved, and records it in the [audit trail](/audit-log/) and [Restore write history](/restore/limitations/#restore-write-history) like any restore.
 
 ### Assignments need a second round
 

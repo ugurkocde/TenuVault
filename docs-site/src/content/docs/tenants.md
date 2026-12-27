@@ -82,7 +82,7 @@ Use the **Reporting period** list to choose **Last 24 hours**, **Last 7 days** (
 | **Drift** | When backups of this tenant were last compared, and whether the comparison worked. **Check drift** opens [Drift detection](/drift/). |
 | **License** | **Licensed**, **Free plan**, **Not licensed** or **Not checked**, the plan name and how the tenant is licensed. **Manage license** or **Check license** opens the License page. |
 | **Storage** | **This device** or the Azure storage account name, and the account you are **Signed in as**. |
-| **Recent Activity** | The five newest events for the tenant from backups and the audit log. **View All Activity** opens the [Audit trail](/audit-log/). If you lack access to the audit trail, it opens **Recent activity**. |
+| **Recent Activity** | The five newest events for the tenant from backups and the audit trail. **View All Activity** opens the [Audit trail](/audit-log/). If you lack access to the audit trail, it opens **Recent activity**. |
 | **Quick Actions** | Shortcuts to **Run Backup**, **Restore policies**, **Connect tenant** and **Settings**. |
 
 **Tenant Health** is based on the newest successful backup. A backup that saved everything it could read and only skipped types for missing access counts as successful. Coverage is reported separately.
@@ -95,7 +95,7 @@ Use the **Reporting period** list to choose **Last 24 hours**, **Last 7 days** (
 | **Critical** | The newest successful backup is at least 48 hours old, or there is no successful backup and at least one backup failed or was incomplete |
 
 :::note
-The Drift tile and the audit part of Recent Activity come from the audit log. Without [audit log access](/audit-log/#plan-requirements), these show only backup activity.
+The Drift tile and the audit part of Recent Activity come from the audit trail. Without [audit trail access](/audit-log/#plan-requirements), these show only backup activity.
 :::
 
 <figure class="docs-screenshot">

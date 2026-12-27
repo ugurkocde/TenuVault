@@ -56,7 +56,7 @@ Try a specific question. If you have more than one tenant connected, have the cl
 | “Find the Windows Wi-Fi policy and show its saved assignments.” | `search_policies`, `get_policy_snapshot` |
 | “What changed since the previous comparable backup? Show only modified compliance policies.” | `what_changed_since_previous`, `diff_backups` |
 | “Which of these three policies differ from the live tenant?” | `compare_backup_with_live` |
-| “Show recent restore activity for this tenant.” | `get_audit_log` requires [audit log access](/audit-log/). |
+| “Show recent restore activity for this tenant.” | `get_audit_log` requires [audit trail access](/audit-log/). |
 | “Preview restoring this policy as a copy. Stop after the preview.” | `preview_restore` |
 | “Check the status of the request I just approved.” | `get_action_status` |
 
@@ -101,7 +101,7 @@ Check the destination tenant and ID, backup, mode, assignments and the changes l
 
 An action call can return after 45 seconds with `pending_approval` or `executing`. Ask for `get_action_status` with the action ID. For a backup, a successful start only confirms the job was accepted. Check the returned job status for its final result. For `awaiting_intune_approval`, use [Multi Admin Approval](/restore/multi-admin-approval/) in TenuVault to finish the request. Approval alone does not mean the change was applied.
 
-**Recent activity** shows the last 100 calls in this app session. Executed jobs also use the tenant's [audit log](/audit-log/). Pending approvals and action IDs stay in memory and disappear when the app quits. If a client disconnects during a write, check the outcome before requesting another one.
+**Recent activity** shows the last 100 calls in this app session. Executed jobs also use the tenant's [audit trail](/audit-log/). Pending approvals and action IDs stay in memory and disappear when the app quits. If a client disconnects during a write, check the outcome before requesting another one.
 
 ## Stop access
 

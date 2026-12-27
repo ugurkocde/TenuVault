@@ -1585,13 +1585,6 @@ export class LicenseService {
     })
   }
 
-  /**
-   * Replaces this machine's key with another one, such as a trial key with the paid key.
-   * The new key is activated for the signed-in tenants while the current key and its
-   * activations stay in place. Only once the service accepted the new key for at least one
-   * tenant are the current key's activations released and the new key saved. A refused key
-   * changes nothing, and the first error is thrown.
-   */
   hasInstalledKey(): boolean {
     this.load()
     return !!this.state?.key
@@ -1602,6 +1595,13 @@ export class LicenseService {
     return this.state?.key === candidate.trim()
   }
 
+  /**
+   * Replaces this machine's key with another one, such as a trial key with the paid key.
+   * The new key is activated for the signed-in tenants while the current key and its
+   * activations stay in place. Only once the service accepted the new key for at least one
+   * tenant are the current key's activations released and the new key saved. A refused key
+   * changes nothing, and the first error is thrown.
+   */
   async replaceKey(key: string, tenantIds: string[]): Promise<void> {
     this.load()
     const trimmed = key.trim()

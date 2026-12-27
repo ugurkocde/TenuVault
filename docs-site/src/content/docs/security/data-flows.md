@@ -198,7 +198,7 @@ On Pro and Enterprise, the [CIS Benchmarks](/baselines/cis-benchmarks/) page dow
 
 On Community, the CIS Benchmarks preview and sample report use local data. The app sends no CIS content request or sign-in proof for this preview.
 
-* **Sent on paid plans:** the signed entitlement from the last license check, as a bearer token. It contains your license key ID, the activation ID, the tenant ID, the installation ID, your plan and, where applicable, whether the audit log and CIS remediation are included. No tenant configuration, assessment results or Microsoft tokens are sent.
+* **Sent on paid plans:** the signed entitlement from the last license check, as a bearer token. It contains your license key ID, the activation ID, the tenant ID, the installation ID, your plan and, where applicable, whether the audit trail and CIS remediation are included. No tenant configuration, assessment results or Microsoft tokens are sent.
 * **Logged on paid plans:** each download is logged with the tenant ID, installation ID, license key ID and the time, and pack and list downloads also with the benchmark, version and Level.
 * **Stored on your machine:** the downloaded content is saved in the app's encrypted storage for the selected tenant. It is never bundled in the installer.
 * **If blocked:** benchmarks you already loaded stay available on the device; new benchmarks or Levels cannot be loaded. Allow `https://www.tenuvault.com/cis/v1/` alongside `https://www.tenuvault.com/api/desktop-license/` if your proxy filters by path.

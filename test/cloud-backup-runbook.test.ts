@@ -648,8 +648,8 @@ describe("Cloud audit contract", () => {
 
   it("describes cloud audit records by runbook version in the history and replay sections", () => {
     const guide = readFileSync(new URL("../docs-site/src/content/docs/backups/cloud.md", import.meta.url), "utf8")
-    expect(guide).toMatch(/Audit Log.*starting with runbook 1\.5\.0/)
-    expect(guide).not.toMatch(/audit log.*gets no entries/i)
+    expect(guide).toMatch(/Audit trail.*starting with runbook 1\.5\.0/)
+    expect(guide).not.toMatch(/audit (?:log|trail).*gets no entries/i)
     expect(guide).toContain("the latest run's audit delivery health")
   })
 

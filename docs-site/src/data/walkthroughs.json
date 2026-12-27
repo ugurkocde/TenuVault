@@ -219,13 +219,13 @@
     },
     {
       "id": "FV-26",
-      "title": "Review the audit log",
+      "title": "Review the audit trail",
       "docsFile": "src/content/docs/audit-log.md",
       "aspectRatio": "16:9",
       "videoUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-26-audit-log/3725a0a396f4f990/fv-26-audit-log.mp4",
       "posterUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-26-audit-log/3725a0a396f4f990/fv-26-audit-log-poster.png",
       "captionsUrl": "https://fc6nl0fsyd8n2sy1.public.blob.vercel-storage.com/walkthroughs/fv-26-audit-log/3725a0a396f4f990/fv-26-audit-log.vtt",
-      "transcriptMarkdown": "# Review the audit log\n\n**00:00:04.000** Open Audit Log. It lists the backups, restores, reverts and decisions TenuVault recorded for this tenant.\n\n**00:00:14.267** Search by user, action or resource. Here, every operation on the Defender baseline.\n\n**00:00:22.967** Use Filters to narrow by date, event type, severity and result. Warnings and errors show what needs a look.\n\n**00:00:32.767** Job details of a restore list each item, its outcome and who approved it.\n\n**00:00:44.033** Export saves the filtered list as JSON or CSV, with tokens and secrets removed.\n\n**00:00:51.800** Remove entries older than 90 days from this tenant’s storage. Confirm first, because it cannot be undone.\n\n**00:01:00.000** TenuVault reports how many entries it removed and reloads the history.\n",
+      "transcriptMarkdown": "# Review the audit trail\n\n**00:00:04.000** Open Audit Log. It lists the backups, restores, reverts and decisions TenuVault recorded for this tenant.\n\n**00:00:14.267** Search by user, action or resource. Here, every operation on the Defender baseline.\n\n**00:00:22.967** Use Filters to narrow by date, event type, severity and result. Warnings and errors show what needs a look.\n\n**00:00:32.767** Job details of a restore list each item, its outcome and who approved it.\n\n**00:00:44.033** Export saves the filtered list as JSON or CSV, with tokens and secrets removed.\n\n**00:00:51.800** Remove entries older than 90 days from this tenant’s storage. Confirm first, because it cannot be undone.\n\n**00:01:00.000** TenuVault reports how many entries it removed and reloads the history.\n",
       "videoSha256": "3725a0a396f4f990aac0e0874ce521b993c5d2fda55bd2e42bba07f48985cb4a",
       "publishedAt": "2026-12-14T00:18:29.641Z"
     },

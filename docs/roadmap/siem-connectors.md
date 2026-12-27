@@ -23,7 +23,7 @@ Every phase is one pull request. Phase 2 reuses the Phase 1 formatter and adds L
 
 * Webhook channel with the `tenuvault.notification/v1` event, optional static header, optional HMAC signing, up to five attempts per alert and a stable `eventId` to remove duplicates. Code: `src/shared/notifications/envelope.ts`, `src/main/features/notifications/service.ts`.
 * The same event format from the Azure watcher while the computer is off, for Intune and Conditional Access changes, cloud backup results and missed backups.
-* Audit log (TenuVault's own history), drift results, JSON and CSV exports, Teams cards and email.
+* Audit trail (TenuVault's own history), drift results, JSON and CSV exports, Teams cards and email.
 
 Limits that stay: webhook addresses must be public https, the desktop app only sends while it runs, and the event never carries policy content or setting values. From runbook 1.7.0 the Azure watcher sends the same presets, formats and secret headers as the desktop app.
 
