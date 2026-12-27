@@ -80,7 +80,8 @@ Rather set it up together? Book a [free setup call](https://www.tenuvault.com/se
 - **Backups stay where you want them.** Encrypted on this device by default (AES-256-GCM, key
   protected by Windows DPAPI or the macOS Keychain), or in your own Azure storage account, where
   Azure encrypts them at rest and your role assignments decide which admins share them.
-  Admins can share backups and the audit log in that account and hand over settings with an
+  Admins who share backups in that account can also read the shared audit history if their
+  tenant has audit log access. They can hand over settings with an
   [exported settings file](https://docs.tenuvault.com/settings/#import-and-export).
 
 ## Frequently asked questions
