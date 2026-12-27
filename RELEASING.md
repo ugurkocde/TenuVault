@@ -275,10 +275,11 @@ Use an installed Windows service in a test environment and two operator profiles
 
 1. Copy local service history in only one profile. Disconnect, uninstall, then repeat with the
    operator removed from the Windows group. Compare exports before and after each change.
-   Missing or stale copies and unknown queues must remain visible.
+   Check Coverage for the copy date in each profile, last confirmed queue count and known
+   gaps. Accept a gap, then export a past period. The gap and acceptance must remain visible.
 2. Leave entries waiting in Azure, then switch to local storage. Verify both profiles report
    the service queue. A copy while entries wait must leave the previous copy time unchanged.
-3. Hang the service and then stop it. Verify the audit page reports an unknown state within
+3. Hang the service and then stop it. Verify the audit page shows unavailable status in Storage and retention within
    three seconds of the status request. Restart and verify the queue count returns.
 4. Kill the worker during a backup. Restart and verify the run has one start and one outcome
    after recovery. An unconfirmed outcome may remain Uncertain.
